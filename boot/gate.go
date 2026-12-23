@@ -393,9 +393,12 @@ func GateWith(c Composition, in GateInput) GateResult {
 	add := func(fs []RowResult) {
 		for _, f := range fs {
 			s := &res.Slots[f.Check-1]
-			if s.Evaluated && f.Check == CheckKeyHookClass && f.Rule == RuleMigrator && in.Entry == EntryCheck {
-				const why = "the site distribution manifest may add the plugin to the allowed set of jobs"
-				clause := "migrator: " + why
+			// Two clauses of check 7 need the site's manifest, and plugin check has the
+			// release's: it names them and never refuses on one (ADR-064 decision 26).
+			why := map[Rule]string{RuleMigrator: "the site distribution manifest may add the plugin to the allowed set of jobs",
+				RuleDurableName: "the site distribution manifest says which plugins stand beside it, and one of the release derives its durable name"}[f.Rule]
+			if s.Evaluated && f.Check == CheckKeyHookClass && why != "" && in.Entry == EntryCheck {
+				clause := string(f.Rule) + ": " + why
 				if !slices.Contains(s.Clauses, clause) {
 					s.Clauses = append(s.Clauses, clause)
 				}

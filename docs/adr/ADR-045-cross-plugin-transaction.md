@@ -1,6 +1,6 @@
 # ADR-045: Caller transactions and SQL authority — S0 findings
 
-- Status: **S0 continuation scope approved by the owner, 2026-11-12; typed operations adopted as the plugin transaction surface by the owner, 2026-11-19 (decision section at the end).** The original raw-SQL gate remains recorded as failed.
+- Status: **S0 continuation scope approved by the owner, 2026-11-12; typed operations adopted as the plugin transaction surface by the owner, 2026-11-19 (decision section at the end).** The original raw-SQL gate remains recorded as failed. **The S3 legs were ratified on 2026-12-23** under the owner's delegation of 2026-12-05, on a run that passed on a shared host (the result section of that date); a run on a dedicated host is owed before 0.1.0. The `audit` leg stays open to S5 and the replica leg to S4b.
 - Date: 2026-11-12.
 - Scope: S0 correctness evidence and the next experiment, not an accepted change
   to the canonical SQL contract or the later S3 definitions.
@@ -681,6 +681,12 @@ group-1 commits and later groups as ADR-064 decision 45 lists; nothing here reco
 them as built, and the transaction leg remains unratified until group 3.
 
 ## Addition of 2026-12-20 (docs-only): typed operation execution surface
+
+Note of 2026-12-24: the first paragraph and the rule on tenant tables stand. The rest is the
+state of its day and is superseded. The fake of `sql` runs operations on PostgreSQL and has
+no `SetExec`; `platformSql` implements `Executor`, finds the catalog of its caller through
+`moduleTable` and runs under the caller's role; and the suite of `sql` passes on the real
+providers (ADR-064, decisions 8 and 20 and the notes from 2026-12-21 on).
 
 This addition records the group-1 typed execution slice behind `Tx` without
 rewriting the addition of 2026-12-19 or ratifying the transaction leg.

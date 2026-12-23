@@ -9,6 +9,7 @@ package conformance
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -331,6 +332,14 @@ func malformed(t *testing.T, env *Env) {
 	} {
 		if got, err := h.view.Allow(a, c.name, c.rate, c.n); got || !errors.Is(err, limiter.ErrRequest) {
 			t.Errorf("Allow(%q, %+v, %d) = %t, %v; want ErrRequest", c.name, c.rate, c.n, got, err)
+		}
+	}
+	for what, name := range map[string]string{"a control character": "a\x00b", "no UTF-8": "a\xffb", "513 bytes": strings.Repeat("n", 513)} {
+		if _, err := h.view.Allow(a, name, ok, 1); !errors.Is(err, limiter.ErrRequest) {
+			t.Errorf("Allow of a name with %s = %v; want ErrRequest", what, err)
+		}
+		if _, err := h.view.Acquire(h.c, a, limiter.Request{Name: name, Amount: 1, Limit: 1}); !errors.Is(err, limiter.ErrRequest) {
+			t.Errorf("Acquire of a name with %s = %v; want ErrRequest", what, err)
 		}
 	}
 	// The largest limit adds up without an overflow.

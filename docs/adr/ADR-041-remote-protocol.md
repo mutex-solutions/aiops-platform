@@ -3297,7 +3297,14 @@ list against the code and the texts at `bbfd839` shows these facts:
     - **Their errors.** `found: false` of `secrets` is the definition's own not-found
       error on the plugin side. Any other error of a definition crosses as `UNKNOWN` with
       its text, `kernel.ErrInactive` as `inactive`, and an ended context as decision 10
-      has it. No text of an error of `secrets` holds a value. An object of `blob` or a
+      has it. Note of 2026-12-24, under the same delegation: an error of a definition is one
+      that matches an error which the definition exports. Any other one of its provider
+      crosses as `UNKNOWN` with the text "the provider of `kv` failed", with the name of its
+      definition, and the log of the proxy row has it in full. The process of a remote plugin
+      is third-party code behind a boundary, and the error of a driver names the login, the
+      database and the address of the site's store. Not chosen: to strip those from the
+      text, which each driver writes in its own way; and the check in each provider, since
+      one outside the release may not make it. No text of an error of `secrets` holds a value. An object of `blob` or a
       value of `kv` that does not fit a frame is refused with `bound` on the side that
       would send it (decision 19). Not chosen: a chunked form of `blob`, which waits for a
       plugin that needs objects over 4 MiB.

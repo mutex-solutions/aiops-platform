@@ -549,7 +549,7 @@ func (v *sqlView) EmitTx(tx sql.Tx, e events.Event) error {
 	switch {
 	case tx == nil:
 		return events.ErrInvalidSpec
-	case e.Topic == "":
+	case events.CheckTopic(e.Topic) != nil:
 		return events.ErrTopicRequired
 	case tx.Tenant().Tenant() == "":
 		return events.ErrRule4
@@ -575,7 +575,7 @@ func (v *sqlView) Subscribe(c *kernel.Context, topic string, h events.Handler) e
 		return kernel.ErrInactive
 	}
 	defer leave()
-	if topic == "" {
+	if events.CheckTopic(topic) != nil {
 		return events.ErrTopicRequired
 	}
 	if h == nil {

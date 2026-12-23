@@ -1885,6 +1885,13 @@ record the group-1 decisions of ADR-064 that touch this ADR and the group that e
 part lands in. Each keeps every written requirement it touches; where it changes a
 line above, it names it.
 
+Note of 2026-12-24, on this section and the one of 2026-12-20: the decisions in them stand.
+Their paragraphs on what had landed, on what is pending and on the tests of a feature are the
+state of their day, and no open item; some of the tests that they name are gone or have
+another name. The manifests carry `pluginApi` 0.6 and their `durable` entries, `sqlfake` and
+the fake of `sql` run on PostgreSQL, the embedded engine and the object store are built, and
+the exits ran in CI. ADR-064 records how each part is built and what is open.
+
 ### `Spec.Durable`, `pluginApi` and the manifest's `durable` entries
 
 Decision 4 and decision 29 above place `Spec.Durable` and the manifest's `durable`

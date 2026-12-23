@@ -107,7 +107,8 @@ type Fake struct {
 	entries map[kernel.Entry]string
 	seq     int
 	jobs    map[string]*record
-	staged  []staged
+	staged  []staged   // the jobs that an open transaction enqueued
+	ending  []staged   // and those that waited and that it cancelled
 	procs   []*process // the first one leads
 	led     time.Time  // since when
 }
@@ -319,7 +320,7 @@ func (f *Fake) schedule(now time.Time) {
 func (f *Fake) due(now time.Time, seen map[*record]bool) *record {
 	var first *record
 	for _, r := range f.jobs {
-		if r.State != Waiting || r.Job.RunAt.After(now) || seen[r] {
+		if r.State != Waiting || r.Job.RunAt.After(now) || seen[r] || slices.ContainsFunc(f.ending, func(s staged) bool { return s.r == r }) {
 			continue
 		}
 		if first == nil || cmp.Or(cmp.Compare(first.Job.Priority, r.Job.Priority),
@@ -421,7 +422,7 @@ func (r *record) sameKey(o *record) bool {
 // the first; here both get an id, and at the second commit both ids name the first job.
 func (f *Fake) insert(r *record) string {
 	id := r.Job.ID
-	if o := f.holder(r); o != nil {
+	if o := f.holder(r); o != nil && !r.State.final() { // its own transaction may have cancelled r
 		r = o
 	}
 	f.jobs[id] = r
@@ -531,27 +532,32 @@ func (v *view) EnqueueTx(tx sql.Tx, job jobs.Job) (string, error) {
 	defer f.lock()()
 	r := f.record(plugin, h, job)
 	for _, s := range f.staged {
-		if s.tx == tx && r.sameKey(s.r) {
+		if s.tx == tx && r.sameKey(s.r) && !s.r.State.final() {
 			return s.r.Job.ID, nil
 		}
 	}
-	if o := f.holder(r); o != nil {
+	if o := f.holder(r); o != nil && !slices.Contains(f.ending, staged{tx, o}) {
 		return o.Job.ID, nil
 	}
-	f.staged = append(f.staged, staged{tx, r})
+	f.stage(&f.staged, tx, r, func() { f.insert(r) })
+	return r.Job.ID, nil
+}
+
+// stage keeps r in list while tx is open, and runs commit, with f locked, when tx commits.
+func (f *Fake) stage(list *[]staged, tx sql.Tx, r *record, commit func()) {
+	*list = append(*list, staged{tx, r})
 	drop := func() {
-		f.staged = slices.DeleteFunc(f.staged, func(s staged) bool { return s.r == r })
+		*list = slices.DeleteFunc(*list, func(s staged) bool { return s == staged{tx, r} })
 	}
 	tx.AfterCommit(func() {
 		defer f.lock()()
 		drop()
-		f.insert(r)
+		commit()
 	})
 	tx.OnRollback(func() {
 		defer f.lock()()
 		drop()
 	})
-	return r.Job.ID, nil
 }
 
 func (v *view) Handle(c *kernel.Context, kind string, h jobs.Handler) error {
@@ -636,11 +642,20 @@ func (v *view) own(ctx context.Context, id string, fn func(*record) error) error
 		return err
 	}
 	defer v.f.lock()()
-	r := v.f.jobs[id]
-	if r == nil || r.State.final() || r.Plugin != plugin || r.Tenant != h.Tenant() {
-		return fmt.Errorf("%w: %s", jobs.ErrNotFound, id)
+	r, err := v.find(plugin, h.Tenant(), id)
+	if err != nil {
+		return err
 	}
 	return fn(r)
+}
+
+// find returns the job id of a plugin and a tenant that is not final. f is locked.
+func (v *view) find(plugin, tenant, id string) (*record, error) {
+	r := v.f.jobs[id]
+	if r == nil || r.State.final() || r.Plugin != plugin || r.Tenant != tenant {
+		return nil, fmt.Errorf("%w: %s", jobs.ErrNotFound, id)
+	}
+	return r, nil
 }
 
 func (v *view) Cancel(ctx context.Context, id string) error {
@@ -657,7 +672,6 @@ func (v *view) cancel(r *record) error {
 	return nil
 }
 
-// CancelTx knows the jobs that are committed, and none that tx itself enqueued.
 func (v *view) CancelTx(tx sql.Tx, id string) error {
 	if tx == nil {
 		return fmt.Errorf("%w: CancelTx needs a transaction", jobs.ErrInvalidSpec)
@@ -665,11 +679,39 @@ func (v *view) CancelTx(tx sql.Tx, id string) error {
 	if tx.Tenant().Tenant() == "" {
 		return fmt.Errorf("CancelTx in a transaction with no tenant: %w", jobs.ErrRule4)
 	}
-	ctx := tenants.With(context.Background(), tx.Tenant())
-	if err := v.own(ctx, id, func(*record) error { return nil }); err != nil {
+	leave, err := v.enter()
+	if err != nil {
 		return err
 	}
-	tx.AfterCommit(func() { _ = v.own(ctx, id, v.cancel) }) // it may have ended meanwhile
+	defer leave()
+	plugin, err := v.plugin("")
+	if err != nil {
+		return err
+	}
+	f := v.f
+	defer f.lock()()
+	for _, s := range f.staged {
+		if s.tx == tx && s.r.Job.ID == id && s.r.Plugin == plugin && !s.r.State.final() {
+			return v.cancel(s.r)
+		}
+	}
+	r, err := v.find(plugin, tx.Tenant().Tenant(), id)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(f.ending, staged{tx, r}) {
+		return fmt.Errorf("%w: %s", jobs.ErrNotFound, id)
+	}
+	end := func() {
+		if !r.State.final() { // it may have ended meanwhile
+			_ = v.cancel(r)
+		}
+	}
+	if r.State == Running {
+		tx.AfterCommit(func() { defer f.lock()(); end() })
+		return nil
+	}
+	f.stage(&f.ending, tx, r, end)
 	return nil
 }
 

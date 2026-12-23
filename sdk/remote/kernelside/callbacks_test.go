@@ -288,14 +288,53 @@ func (slowStore) Get(context.Context, string) ([]byte, bool, error) {
 func TestTimeoutOfTheProviderIsUnknown(t *testing.T) {
 	srv := remotekv.Serve(slowStore{})
 	_, err := srv.ServeCallback(timeout(t, time.Minute), "Get", nil, nil)
-	if st := remote.StatusOf(err); st.Code != codes.Unknown || st.Message != "the store: context deadline exceeded" {
-		t.Errorf("a timeout of the provider: %+v, want UNKNOWN with its text", st)
+	if st := remote.StatusOf(err); st.Code != codes.Unknown || st.Message != "the provider of kv failed" {
+		t.Errorf("a timeout of the provider: %+v, want UNKNOWN", st)
 	}
 	past, cancel := context.WithDeadline(t.Context(), time.Now())
 	defer cancel()
 	_, err = srv.ServeCallback(past, "Get", nil, nil)
 	if st := remote.StatusOf(err); st.Code != codes.DeadlineExceeded {
 		t.Errorf("the deadline of the call: %+v, want DEADLINE_EXCEEDED", st)
+	}
+}
+
+// awayKV, awayBlob and awaySecrets are what the kernel resolves while the store does not
+// answer: the error of a driver names the login and the host.
+type (
+	awayKV      struct{ kv.KV }
+	awayBlob    struct{ blob.Blob }
+	awaySecrets struct{ secrets.Secrets }
+)
+
+var errAway = errors.New("failed to connect to `user=runtime database=site`: db.internal:5432: connection refused")
+
+func (awayKV) Get(context.Context, string) ([]byte, bool, error)        { return nil, false, errAway }
+func (awayKV) Set(context.Context, string, []byte, time.Duration) error { return errAway }
+func (awayKV) Delete(context.Context, string) error                     { return errAway }
+func (awayBlob) Get(context.Context, string) ([]byte, bool, error)      { return nil, false, errAway }
+func (awayBlob) Put(context.Context, string, []byte) error              { return errAway }
+func (awayBlob) Delete(context.Context, string) error                   { return errAway }
+func (awaySecrets) Get(context.Context, string) ([]byte, error)         { return nil, errAway }
+
+// An error of a provider that is none of the definition crosses without its text, which may
+// name the login and the host of a store: the process of the plugin is not trusted with them
+// (ADR-064 decision 39).
+func TestAnErrorOfTheStoreStaysInTheKernel(t *testing.T) {
+	for definition, c := range map[string]struct {
+		srv     remote.CallbackServer
+		methods []string
+	}{
+		"kv":      {remotekv.Serve(awayKV{}), []string{"Get", "Set", "Delete"}},
+		"blob":    {remoteblob.Serve(awayBlob{}), []string{"Get", "Put", "Delete"}},
+		"secrets": {remotesecrets.Serve(awaySecrets{}), []string{"Get"}},
+	} {
+		for _, method := range c.methods {
+			_, err := c.srv.ServeCallback(t.Context(), method, nil, nil)
+			if st := remote.StatusOf(err); st.Code != codes.Unknown || st.Message != "the provider of "+definition+" failed" {
+				t.Errorf("%s of %s while the store is away crosses as %+v", method, definition, st)
+			}
+		}
 	}
 }
 
@@ -312,7 +351,7 @@ func TestUnknownMethodIsUnknown(t *testing.T) {
 		t.Errorf("a payload that does not decode: %v, want protocol", err)
 	}
 	// An error of the provider names no unknown method, whatever it wraps.
-	if _, err := remotekv.Serve(failing{}).ServeCallback(ctx, "Get", nil, nil); err == nil || errors.Is(err, errors.ErrUnsupported) || err.Error() != "the store: unsupported operation" {
+	if _, err := remotekv.Serve(failing{}).ServeCallback(ctx, "Get", nil, nil); err == nil || errors.Is(err, errors.ErrUnsupported) || err.Error() != "the provider of kv failed" {
 		t.Errorf("an error of the provider: %#v", err)
 	}
 	if err := p.kv.Set(ctx, "k", nil, 0); err != nil || conn.Err() != nil {

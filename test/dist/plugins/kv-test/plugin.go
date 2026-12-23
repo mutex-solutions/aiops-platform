@@ -162,9 +162,10 @@ func (v *view) call(tenant, name string, ttl time.Duration, fn func(key)) error 
 		return fmt.Errorf("kv-test after release: %w", kernel.ErrInactive)
 	}
 	defer leave()
+	if err := kv.CheckKey(name); err != nil {
+		return err
+	}
 	switch {
-	case name == "":
-		return kv.ErrKeyRequired
 	case ttl < 0:
 		return kv.ErrInvalidTTL
 	case tenant == "":

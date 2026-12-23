@@ -187,6 +187,17 @@ func TestCatalogRefusesInvalidOperations(t *testing.T) {
 	}
 }
 
+// A filter takes its value from the one input field of its column, so two bounds on one column
+// would compare it with one value, which no row meets.
+func TestCatalogRefusesTwoFiltersOnOneColumn(t *testing.T) {
+	window := []sql.Filter{{Column: "status", Op: sql.FilterGreaterOrEqual}, {Column: "status", Op: sql.FilterLess}}
+	for _, op := range []sql.OperationDecl{sql.List[listIn, rowOut]("op", "rows", window, []sql.Order{{Column: "name"}}, 10), sql.Count[listIn]("op", "rows", window)} {
+		if _, err := (sql.Catalog{Operations: []sql.OperationDecl{op}}).Descriptors(); !errors.Is(err, sql.ErrCatalog) {
+			t.Errorf("two filters on one column = %v, want ErrCatalog", err)
+		}
+	}
+}
+
 func TestCatalogRefusesDuplicateNamesAndAllowsTenantOutput(t *testing.T) {
 	op := sql.Get[keyIn, tenantOut]("same", "rows", []string{"id"})
 	if _, err := (sql.Catalog{Operations: []sql.OperationDecl{op}}).Descriptors(); err != nil {

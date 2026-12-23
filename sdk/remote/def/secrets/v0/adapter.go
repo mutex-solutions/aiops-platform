@@ -48,5 +48,5 @@ func (s server) Get(ctx context.Context, in *GetRequest) (*GetReply, error) {
 	if errors.Is(err, def.ErrNotFound) {
 		return &GetReply{}, nil
 	}
-	return &GetReply{Value: value, Found: true}, err
+	return &GetReply{Value: value, Found: true}, remote.ErrorOf(ctx, def.Key.Name(), err, def.ErrNameRequired, def.ErrTenantRequired, def.ErrDamaged)
 }

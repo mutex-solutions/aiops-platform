@@ -718,6 +718,14 @@ func (g *gate) durableClauses(r ComposedRow, s *subject, what string) []RowResul
 			}
 		}
 	}
+	// Check 7: no plugin beside those of the distribution derives the durable name of one.
+	if g.in.Dist != nil && !g.distHasPlugin(s.id) {
+		for _, other := range slices.Sorted(maps.Keys(g.in.Dist.Plugins)) {
+			if n, err := DurableName(other); err == nil && n == name {
+				out = append(out, g.fail(CheckKeyHookClass, r.Row, RuleDurableName, false, "row %q: %s: the plugins %q and %q derive the same durable name %q", r.ID, what, s.id, other, name))
+			}
+		}
+	}
 	// Check 7: a schema entry with a migrator is admitted only for a plugin that the
 	// allowed set of jobs lists. A distribution plugin is judged once in binaryFaults.
 	if schema != nil && schema.migrator && (g.in.Dist == nil || !g.distHasPlugin(s.id)) {

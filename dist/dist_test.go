@@ -40,6 +40,45 @@ func bindings(t *testing.T, signed []byte) boot.DistManifest {
 	return d.Bindings()
 }
 
+// A raw transaction and the mint of tenant handles have exactly these consumers in the release,
+// and migrationSql has durable alone in the test release too, whose rows are more. An addition
+// is a decision of its own, and no golden file says that one happened (ADR-064 decisions 7, 8
+// and 43). TestThePrivilegedKeysHaveOneConsumer holds the keys with one consumer.
+func TestTheKeysOfTheDatabaseHaveTheirConsumersAlone(t *testing.T) {
+	_, signed, _, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	of := func(man boot.DistManifest, key string) []string {
+		i := slices.IndexFunc(man.Consumers, func(b boot.Binding) bool { return b.Key == key })
+		if i < 0 {
+			return nil
+		}
+		return slices.Sorted(slices.Values(man.Consumers[i].Plugins))
+	}
+	for key, want := range map[string][]string{
+		"sqlDriver":  {"aiops/events-outbox", "aiops/jobs-queue", "aiops/kv-postgres"},
+		"tenantMint": {"aiops/durable", "aiops/events-outbox", "aiops/jobs-queue", "aiops/remote", "aiops/secrets"},
+	} {
+		if got := of(bindings(t, signed), key); !slices.Equal(got, want) {
+			t.Errorf("the consumers of %s are %v, want %v", key, got, want)
+		}
+	}
+	for _, file := range []string{"../test/release/dist.yaml", "../test/dist/dist.yaml"} {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		man, err := boot.ParseDist("dist.yaml", data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := of(man, "migrationSql"); !slices.Equal(got, []string{"aiops/durable"}) {
+			t.Errorf("%s: the consumers of migrationSql are %v, want aiops/durable alone", file, got)
+		}
+	}
+}
+
 func TestLoadHoldsTheCoreRowsAndTheirBindings(t *testing.T) {
 	reg, signed, lim, err := Load()
 	if err != nil {
@@ -602,5 +641,28 @@ func TestEntryKeepsExplicitDurable(t *testing.T) {
 	}
 	if len(e.Durable.Entries) != 1 || e.Durable.Catalog != "explicit" {
 		t.Fatalf("explicit Durable = %#v", e.Durable)
+	}
+}
+
+// The keys that carry a privilege reach one row each, whose binding check 7 of the gate and
+// the kernel hold every other row to: the statements on roles and schemas, the migrations of
+// every module, the purge, the keys of the tenants' data and the registry of secret
+// references (ADR-064 decisions 3, 8, 9, 14, 32, 38 and 43).
+func TestThePrivilegedKeysHaveOneConsumer(t *testing.T) {
+	_, signed, _, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound := map[string][]string{}
+	for _, b := range bindings(t, signed).Consumers {
+		bound[b.Key] = b.Plugins
+	}
+	for key, want := range map[string]string{
+		"migrationSql": "aiops/durable", "platformSql": "aiops/durable", "moduleSchemas": "aiops/durable",
+		"durablePurge": "aiops/reload-socket", "kek": "aiops/secrets", "configRefsResolvers": "aiops/secrets",
+	} {
+		if !slices.Equal(bound[key], []string{want}) {
+			t.Errorf("%s has the consumers %q, want %s alone", key, bound[key], want)
+		}
 	}
 }

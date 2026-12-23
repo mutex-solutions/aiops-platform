@@ -615,7 +615,7 @@ python: python-env
 	sed '/^#/d' tools/python-stdlib.txt | diff -u - $(PYLOCAL)/stdlib.txt
 	$(PY) -I -c 'import keyword; print("\n".join(sorted(keyword.kwlist)))' > $(PYLOCAL)/keywords.txt
 	sed '/^#/d' tools/internal/pynames/keywords.txt | diff -u - $(PYLOCAL)/keywords.txt
-	$(KC) lines python 4300 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+	$(KC) lines python 4200 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
 	$(PY) -I -m pip check
 	$(MAKE) --no-print-directory python-dist
 	@# ADR-048 decisions 26 and 27, and G4-D46: the command writes the whole of plugin.yaml,
@@ -786,11 +786,11 @@ check-steps:
 	@# module sdk/remote do.
 	@# ADR-060 decision 35: the caps fixed at the S2a exit, each the count measured on the
 	@# commit that closes S2a plus ten per cent, rounded up to the next hundred.
-	$(KC) lines sdk/plugin 2100
-	$(KC) lines internal/plugingen 1600
+	$(KC) lines sdk/plugin 1800
+	$(KC) lines internal/plugingen 1400
 	@# cmd/aiopsctl and its launcher, internal/aiopsctl, which the aiopsctl that dist build
 	@# writes runs too, share one budget (ADR-060 decision 35, second note of 2026-11-25).
-	$(KC) lines cmd/aiopsctl/smokeboot 300
+	$(KC) lines cmd/aiopsctl/smokeboot 400
 	$(KC) lines cmd/aiopsctl:internal/aiopsctl 300 smokeboot
 	$(KC) lines internal/builder 4900
 	@# ADR-061: the operations library, plugins/operations: the row package, internal/
@@ -798,14 +798,14 @@ check-steps:
 	@# decision 16), each. The exit cap follows ADR-063 decision 36. The internal
 	@# package had 7,600 lines while provisional (6,200 until 2026-12-07).
 	$(KC) lines plugins/operations 200 internal
-	$(KC) lines plugins/operations/internal/operations 8500
+	$(KC) lines plugins/operations/internal/operations 8400
 	@# The other production packages that S2a adds (owner answer (4d) of 2026-11-25), and
 	@# the root package, manifests.go, each directory under the root a tree of its own.
 	$(KC) lines internal/vet 1500
 	$(KC) lines internal/packsuite 400
-	$(KC) lines internal/authoring 1900
+	$(KC) lines internal/authoring 2100
 	$(KC) lines plugins/reload-socket 400 internal
-	$(KC) lines plugins/reload-socket/internal/socket 400
+	$(KC) lines plugins/reload-socket/internal/socket 200
 	$(KC) lines templates 300
 	$(KC) lines sdk/testkit/cycle 200
 	$(KC) lines sdk/testkit/ocitest 400
@@ -813,7 +813,7 @@ check-steps:
 	@# adds, at its exit cap under decision 36.
 	$(KC) lines sdk/testkit/expectfail 200
 	$(KC) lines sdk/testkit/sqlfake 300 embedded
-	$(KC) lines sdk/testkit/sqlfake/embedded 500
+	$(KC) lines sdk/testkit/sqlfake/embedded 400
 	@# ADR-063 decision 36: the packages that S2b adds, each at its exit cap
 	@# from its first commit: a directory that is not in the tree yet holds no line. The
 	@# kernel side of the protocol and the adapter generator, whose directories the
@@ -822,7 +822,7 @@ check-steps:
 	@# 2026-12-05, the kernel side 1,900 until 2026-12-07, and the adapter generator 2,100
 	@# from the group 4 note of 2026-12-11). The proxy plugin with its internal package,
 	@# plugins/remote and plugins/remote/internal/proxy, which the note of 2026-12-05 and
-	@# ADR-044 decision 39 name, has 2,300 lines during S3 (1,400 at the S2b exit), its internal package
+	@# ADR-044 decision 39 name, has 2,200 lines at the S3 exit (1,400 at the S2b exit), its internal package
 	@# counted with it (1,500 while provisional, from its first commit). The note of
 	@# 2026-11-30 at decision 36 gives the module sdk/remote its rows: the root package,
 	@# its subpackages skipped, each sdk/remote/def/<name>/v<N> by the pattern def/*/v*, and
@@ -836,88 +836,89 @@ check-steps:
 	@# 2026-12-11), and plugins/operations/internal/unit has 300 (700 while provisional).
 	$(KC) lines internal/remotesuite 500
 	$(KC) lines internal/sqlsite 200
-	$(KC) lines internal/container 2600
+	$(KC) lines internal/container 2800
 	$(KC) lines plugins/operations/internal/unit 300
-	$(KC) lines sdk/remotehost:sdk/remotehost/telemetry 2900 telemetry
+	$(KC) lines sdk/remotehost:sdk/remotehost/telemetry 2700 telemetry
 	$(KC) lines sdk/remote 500 handshake v0 kernelside 'def/*/v*'
 	$(KC) lines sdk/remote/handshake 100 generated=*.pb.go generated=zz_*.go
 	$(KC) lines sdk/remote/v0 100 generated=*.pb.go generated=zz_*.go
-	$(KC) lines sdk/remote/kernelside 2600
+	$(KC) lines sdk/remote/kernelside 2200
 	@# ADR-063 decisions 36 and 53: the hand-written Python of the SDK, every .py under
 	@# python/ except tests/ and the generated files, _build/ included, counted from the
 	@# commit that creates the directory (G4-D1).
-	$(KC) lines python 4300 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
-	$(KC) lines tools/adaptergen 2800
+	$(KC) lines python 4200 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+	$(KC) lines tools/adaptergen 2500
 	$(KC) lines tools/teststores 200
 	$(KC) lines sdk/def/sidecars/v0 100 fake conformance
 	$(KC) lines sdk/def/sidecars/v0/fake 200
 	$(KC) lines sdk/def/sidecars/v0/conformance 300
+	$(KC) lines sdk/def/internal/scopetest 200
 	@# ADR-064 decision 22: the sql definition, its driver package, fake and suite.
-	@# ADR-064 decision 54: provisional caps of S3 group 1 for sql, durable and their
-	@# providers.
+	@# ADR-064 decision 54: the caps of what S3 adds or grows, here and above, were settled at
+	@# its exit on 2026-12-24 by the same rule.
 	$(KC) lines sdk/def/sql/v0 800 fake conformance driver
-	$(KC) lines sdk/def/sql/v0/driver 2800
-	$(KC) lines sdk/def/sql/v0/fake 800
-	$(KC) lines sdk/def/sql/v0/conformance 1700
-	$(KC) lines plugins/sql-postgres 2500
-	$(KC) lines plugins/sql-platform 1000
-	$(KC) lines sdk/def/durable/v0 500 fake conformance
-	$(KC) lines sdk/def/durable/v0/fake 500
-	$(KC) lines sdk/def/durable/v0/conformance 1000
-	$(KC) lines plugins/durable:plugins/durable/internal/core 2800 internal
-	$(KC) lines sdk/def/kv/v0 300 fake conformance
-	$(KC) lines sdk/def/kv/v0/fake 300
-	$(KC) lines sdk/def/kv/v0/conformance 700
-	$(KC) lines plugins/kv-postgres 900
-	$(KC) lines sdk/def/kek/v0 150 fake conformance
+	$(KC) lines sdk/def/sql/v0/driver 3000
+	$(KC) lines sdk/def/sql/v0/fake 900
+	$(KC) lines sdk/def/sql/v0/conformance 1800
+	$(KC) lines plugins/sql-postgres 1200
+	$(KC) lines plugins/sql-platform 600
+	$(KC) lines sdk/def/durable/v0 600 fake conformance
+	$(KC) lines sdk/def/durable/v0/fake 300
+	$(KC) lines sdk/def/durable/v0/conformance 400
+	$(KC) lines plugins/durable:plugins/durable/internal/core 3100 internal
+	$(KC) lines sdk/def/kv/v0 100 fake conformance
+	$(KC) lines sdk/def/kv/v0/fake 400
+	$(KC) lines sdk/def/kv/v0/conformance 800
+	$(KC) lines plugins/kv-postgres 500
+	$(KC) lines sdk/def/kek/v0 100 fake conformance
 	$(KC) lines sdk/def/kek/v0/fake 200
-	$(KC) lines sdk/def/kek/v0/conformance 500
-	$(KC) lines plugins/kek-local-file 400
-	$(KC) lines sdk/def/secrets/v0 300 fake conformance
+	$(KC) lines sdk/def/kek/v0/conformance 300
+	$(KC) lines plugins/kek-local-file 300
+	$(KC) lines sdk/def/secrets/v0 100 fake conformance
 	$(KC) lines sdk/def/secrets/v0/fake 300
-	$(KC) lines sdk/def/secrets/v0/conformance 600
-	$(KC) lines plugins/secrets:plugins/secrets/internal/envelope 1000 internal
-	$(KC) lines sdk/def/limiter/v0 300 fake conformance
+	$(KC) lines sdk/def/secrets/v0/conformance 400
+	$(KC) lines plugins/secrets:plugins/secrets/internal/envelope 600 internal
+	$(KC) lines sdk/def/limiter/v0 200 fake conformance
 	$(KC) lines sdk/def/limiter/v0/fake 300
-	$(KC) lines sdk/def/limiter/v0/conformance 700
-	$(KC) lines plugins/limiter:plugins/limiter/internal/bucket 900 internal
-	$(KC) lines sdk/def/metrics/v0 300 fake conformance
+	$(KC) lines sdk/def/limiter/v0/conformance 400
+	$(KC) lines plugins/limiter:plugins/limiter/internal/bucket 700 internal
+	$(KC) lines sdk/def/metrics/v0 400 fake conformance
 	$(KC) lines sdk/def/metrics/v0/fake 300
 	$(KC) lines sdk/def/metrics/v0/conformance 500
-	$(KC) lines sdk/def/tracer/v0 300 fake conformance
-	$(KC) lines sdk/def/tracer/v0/fake 300
-	$(KC) lines sdk/def/tracer/v0/conformance 500
-	$(KC) lines plugins/telemetry 900
-	$(KC) lines sdk/def/blob/v0 300 fake conformance
-	$(KC) lines sdk/def/blob/v0/fake 300
-	$(KC) lines sdk/def/blob/v0/conformance 700
-	$(KC) lines plugins/blob-s3:plugins/blob-s3/internal/s3 1500 internal
-	$(KC) lines plugins/jobs-queue:plugins/jobs-queue/internal/core 2500 internal
-	$(KC) lines sdk/def/http/v0 400 fake conformance
-	$(KC) lines sdk/def/http/v0/fake 400
-	$(KC) lines sdk/def/http/v0/conformance 900
-	$(KC) lines plugins/http-server:plugins/http-server/internal/core 1500 internal
-	$(KC) lines plugins/events-outbox:plugins/events-outbox/internal/core 1600 internal
-	$(KC) lines sdk/def/jobs/v0 600 fake conformance
-	$(KC) lines sdk/def/jobs/v0/fake 700
+	$(KC) lines sdk/def/tracer/v0 200 fake conformance
+	$(KC) lines sdk/def/tracer/v0/fake 200
+	$(KC) lines sdk/def/tracer/v0/conformance 400
+	$(KC) lines plugins/telemetry 400
+	$(KC) lines sdk/def/blob/v0 100 fake conformance
+	$(KC) lines sdk/def/blob/v0/fake 200
+	$(KC) lines sdk/def/blob/v0/conformance 500
+	$(KC) lines plugins/blob-s3:plugins/blob-s3/internal/s3 700 internal
+	$(KC) lines plugins/jobs-queue:plugins/jobs-queue/internal/core 1700 internal
+	$(KC) lines sdk/def/http/v0 200 fake conformance
+	$(KC) lines sdk/def/http/v0/fake 300
+	$(KC) lines sdk/def/http/v0/conformance 500
+	$(KC) lines plugins/http-server:plugins/http-server/internal/core 500 internal
+	$(KC) lines plugins/events-outbox:plugins/events-outbox/internal/core 1200 internal
+	$(KC) lines sdk/def/jobs/v0 400 fake conformance
+	$(KC) lines sdk/def/jobs/v0/fake 900
 	$(KC) lines sdk/def/jobs/v0/conformance 1400
-	$(KC) lines sdk/def/events/v0 500 fake conformance
+	$(KC) lines sdk/def/events/v0 200 fake conformance
 	$(KC) lines sdk/def/events/v0/fake 500
-	$(KC) lines sdk/def/events/v0/conformance 1200
-	$(KC) lines plugins/config-refs 400 internal
-	$(KC) lines plugins/config-refs/internal/refs 400
+	$(KC) lines sdk/def/events/v0/conformance 900
+	$(KC) lines plugins/config-refs 200 internal
+	$(KC) lines plugins/config-refs/internal/refs 300
 	$(KC) lines sdk/def/configrefs/v0 300 fake conformance
-	$(KC) lines sdk/def/launch/v0 1296 fake conformance
-	$(KC) lines sdk/def/loader/v0 500 fake conformance
-	$(KC) lines sdk/def/composition/v0 209 fake conformance
-	$(KC) lines plugins/reload:plugins/reload/internal/engine 1176 internal
-	$(KC) lines sdk/def/reload/v0 682 fake conformance
+	$(KC) lines sdk/def/launch/v0 1400 fake conformance
+	$(KC) lines sdk/def/loader/v0 600 fake conformance
+	$(KC) lines sdk/def/composition/v0 200 fake conformance
+	$(KC) lines plugins/reload:plugins/reload/internal/engine 1100 internal
+	$(KC) lines sdk/def/reload/v0 700 fake conformance
 	$(KC) lines plugins/sidecars-static 700
-	$(KC) lines sdk/def/tenants/v0:sdk/def/tenants/v0/internal 300 fake conformance internal
-	$(KC) lines sdk/def/tenants/v0/fake 200
-	$(KC) lines sdk/def/tenants/v0/conformance 400
-	$(KC) lines plugins/tenant-handle 200
-	$(KC) lines plugins/remote:plugins/remote/internal/proxy 2300 internal
+	$(KC) lines sdk/def/tenants/v0:sdk/def/tenants/v0/internal 200 fake conformance internal
+	$(KC) lines sdk/def/tenants/v0/fake 100
+	$(KC) lines sdk/def/tenants/v0/conformance 200
+	$(KC) lines plugins/tenant-handle 100
+	$(KC) lines plugins/remote:plugins/remote/internal/proxy 2200 internal
 	$(KC) lines . 100 $$(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')
 	go run ./tools/pluginapi .
 	$(KC) vocab sdk/kernel tools/kernelcheck/vocabulary.txt
@@ -956,9 +957,9 @@ check-steps:
 	go run ./tools/register .
 	go test -count=1 -coverprofile=cover-boot.out ./boot
 	go test -count=1 -coverprofile=cover-loader.out ./loader
-	@# ADR-063 decision 36: boot's exit cap settled at the S2b exit, above the 10,900 fixed
-	@# at the S2a exit (ADR-060 decision 35).
-	$(KC) lines boot 12900
+	@# ADR-064 decision 54: boot's cap settled at the S3 exit, above the 11,900 of S2b (ADR-063
+	@# decision 36).
+	$(KC) lines boot 13600
 	$(KC) vocab boot tools/kernelcheck/vocabulary-boot.txt
 	$(KC) coverage cover-boot.out $(MOD)/boot
 	$(KC) lines loader 1300
@@ -977,28 +978,27 @@ check-steps:
 		$(KC) lines $$p 100 generated=*.pb.go generated=zz_*.go || exit 1; \
 	done
 	@# ADR-060 decision 35: the suite of each other definition, a package of its own, at
-	@# the cap fixed at the S2a exit; the suite of launch has its exit cap of 600, by the
-	@# note of 2026-12-07 at ADR-063 decision 36 (500, fixed, until then).
+	@# the cap fixed at the S2a exit; those that S3 grows were
+	@# settled at its exit (ADR-064 decision 54).
 	$(KC) lines sdk/def/clock/v0/conformance 200
 	$(KC) lines sdk/def/composition/v0/conformance 400
-	$(KC) lines sdk/def/configrefs/v0/conformance 500
-	$(KC) lines sdk/def/reload/v0/conformance 400
-	$(KC) lines sdk/def/launch/v0/conformance 900
+	$(KC) lines sdk/def/configrefs/v0/conformance 400
+	$(KC) lines sdk/def/reload/v0/conformance 200
+	$(KC) lines sdk/def/launch/v0/conformance 800
 	@# ADR-060 decision 35 and ADR-061, Consequences: the commands definition, its fake and its
-	@# suite; the cli row and each command row. command-plugin has its exit cap of S2b
-	@# (ADR-063 decision 36).
+	@# suite; the cli row and each command row. command-plugin has its cap of the S3 exit
+	@# (ADR-064 decision 54).
 	$(KC) lines sdk/def/commands/v0 700 fake conformance
 	$(KC) lines sdk/def/commands/v0/fake 200
 	$(KC) lines sdk/def/commands/v0/conformance 800
 	$(KC) lines plugins/cli 200
 	$(KC) lines plugins/command-profile 300
-	$(KC) lines plugins/command-plugin 800
+	$(KC) lines plugins/command-plugin 700
 	$(KC) lines plugins/command-trust 100
 	$(KC) lines plugins/command-dist 200
 	$(KC) lines plugins/command-key 100
 	@# ADR-061 and ADR-063 decision 36: the operations definition, its fake and its suite,
-	@# at their exit caps of S2b; the suite has 2,200 and the fake 2,000 by the rule of
-	@# decision 36 (their notes of 2026-12-07 and 2026-12-11 raised them while provisional).
+	@# at their caps of the S3 exit (ADR-064 decision 54).
 	$(KC) lines sdk/def/operations/v0 1100 fake conformance
 	$(KC) lines sdk/def/operations/v0/fake 2100
 	$(KC) lines sdk/def/operations/v0/conformance 2400

@@ -35,6 +35,26 @@ The recovery is that of the longest cycle, and the last result is counted from t
 the acknowledgement; the bounds are 5 s and 30 s. No operation was lost, none started more than
 50 ms late, and none had two results.
 
+## The commit
+
+The runs were made on commit `24901b3f`, as `invocation.json` says, and decision 40 asks for the
+exit commit. Since then:
+
+- **The harness** changed in two places that no run here needed. `Cut` leaves a ledger of the
+  size of what stays, which makes the process of the driver smaller at bound 6, and the case
+  reads the file system of the database in CI. No bound, rate or time changed, and
+  `dist/limits.yaml` changed in its comments alone.
+- **The review of the ninth wave changed providers**: how `jobs-queue` cancels a job that runs,
+  with a queue of its own for it, how a delivery of `events-outbox` takes over from the one
+  before it, and the check of a key in `kv-postgres` and of a name in `limiter`. The other nine
+  have the code that ran here, but each run has all 13 rows in it.
+
+So the verdicts hold for the nine by their own code. For the four, and for the site as a whole,
+[`../restart-w9/`](../restart-w9/) has a run of each on the changed code. `events-outbox`
+changed once more after it, in how long a batch of events goes on, and
+[`../restart-w10/`](../restart-w10/) has its run on that. The run on a dedicated host, which is
+owed before 0.1.0, is one of all 13 on the commit of the release.
+
 ## The host
 
 - **It is shared.** A server with 224 logical CPUs. The runs had a container with 128 of them

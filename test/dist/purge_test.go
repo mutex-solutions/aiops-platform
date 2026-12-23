@@ -549,6 +549,8 @@ func (s *purgeSite) spoiled(t *testing.T) {
 		sees(what, smokeboot.Exec(t.Context(), s.db, q))
 	}
 	sees("an object", s.bucket.Put(t.Context(), "aiops/default/"+ledger.ID+"/plain", []byte("x")))
+	sees("the time at which a job is due", smokeboot.Exec(t.Context(), s.db, `UPDATE jobs_queue.river_job SET scheduled_at = scheduled_at + interval '1 day'`+
+		of+` AND state = 'scheduled' AND scheduled_at > now() + interval '1 hour'`))
 	sees("a job that waited and is cancelled", smokeboot.Exec(t.Context(), s.db, `UPDATE jobs_queue.river_job SET state = 'cancelled', finalized_at = now()`+
 		of+` AND state = 'scheduled' AND scheduled_at > now() + interval '1 hour'`))
 	// The packs of the next case have secrets under that key too.

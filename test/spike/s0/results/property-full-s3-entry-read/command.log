@@ -1,0 +1,11 @@
+=== RUN   TestRuntimeProperties
+    runtime_test.go:732: mode=full-1000-seeds-x-1000-operations-per-real-candidate PRNG=SplitMix64 seed=0x53000000+index seeds=1000 operations=1000 providers=8 consumers=8 criteria=628bd6ec24e5983bfbe9fcdada096eaa84db3e95227f11e8fd5a7fa33a26f19c baseline=8f2ef3a8933d034773e2f087adc3d2f837044405 source=9f681c2bf11f1be06793851473cd1451bdfa862d9bda40567b8014fafc7cf901 executable=e04e1112921fb1cb462d38e137e6f6b386799577263c47034a8565c2ac6b0d5f go=go1.26.8 GOMAXPROCS=8
+=== RUN   TestRuntimeProperties/reconciler
+=== RUN   TestRuntimeProperties/graph-lock
+=== RUN   TestRuntimeProperties/kernel
+--- PASS: TestRuntimeProperties (4589.98s)
+    --- PASS: TestRuntimeProperties/reconciler (1477.53s)
+    --- PASS: TestRuntimeProperties/graph-lock (1342.75s)
+    --- PASS: TestRuntimeProperties/kernel (1769.53s)
+PASS
+ok  	github.com/mutex-solutions/aiops-platform/test/spike/s0/properties	4591.036s

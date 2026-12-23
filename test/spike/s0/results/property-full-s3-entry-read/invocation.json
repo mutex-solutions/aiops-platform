@@ -1,0 +1,33 @@
+{
+ "classification": "PASS full frozen property workload on three backends, on 8f2ef3a8, the s3/integration commit that carries EntryOf (ADR-034, addition of 2026-12-19; ADR-064 decision 3)",
+ "exitCode": 0,
+ "sourceSHA256": "9f681c2bf11f1be06793851473cd1451bdfa862d9bda40567b8014fafc7cf901",
+ "commit": "8f2ef3a8",
+ "publicCommitOfTheSameTree": "a3cb89bd",
+ "race": true,
+ "gomaxprocs": 8,
+ "elapsedSeconds": 4589.98,
+ "backendSeconds": {
+  "reconciler": 1477.53,
+  "graph-lock": 1342.75,
+  "kernel": 1769.53
+ },
+ "hostNote": "a server that others share, in a container with other builds and tests of this repository; elapsed time is not a performance observation",
+ "argv": [
+  "go",
+  "test",
+  "-mod=readonly",
+  "-race",
+  "-count=1",
+  "-timeout=6h",
+  "-v",
+  "-run",
+  "^TestRuntimeProperties$",
+  "./test/spike/s0/properties"
+ ],
+ "environment": {
+  "S0_PROPERTY_FULL": "1",
+  "GOMAXPROCS": "8"
+ },
+ "note": "the criteria digest is that of ../property-full-g13/; summary.json lists each source with its sha256"
+}

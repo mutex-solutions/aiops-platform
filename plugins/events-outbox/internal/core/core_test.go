@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -64,7 +65,7 @@ func (m *partMint) Mint(tenant string) (tenants.Handle, error) {
 }
 
 // onDSN mounts a row with the subscriber h on an outbox of its own, and starts no loop of it.
-func onDSN(t *testing.T, h events.Handler) (*row, *partMint, *jobsfake.Fake, *sqlfake.Bundle) {
+func onDSN(t *testing.T, h events.Handler) (*row, *partMint, *jobsfake.Fake, *sqlfake.Bundle, *kernel.Fiber) {
 	t.Helper()
 	if strings.TrimSpace(os.Getenv("AIOPS_TEST_DSN")) == "" {
 		t.Skip("AIOPS_TEST_DSN is unset")
@@ -76,15 +77,20 @@ func onDSN(t *testing.T, h events.Handler) (*row, *partMint, *jobsfake.Fake, *sq
 	fake, jobsPlugin := jobsfake.New()
 	_, tenantsPlugin := tenantsfake.New()
 	mint := &partMint{refused: "tenant-a"}
-	r := &row{cfg: Config{Retain: minRetain}, log: slog.New(slog.DiscardHandler), mint: mint, wake: make(chan struct{}, 1), live: map[topicKey]*subscriber{}}
-	kerneltest.Mount(kerneltest.New(t), db.Plugin, jobsPlugin, tenantsPlugin, kernel.Define(kernel.Plugin{ID: ID,
+	r := &row{cfg: Config{Retain: minRetain}, log: slog.New(slog.DiscardHandler), mint: mint, wake: make(chan struct{}, 1), live: map[topicKey]*subscriber{}, last: map[string]string{}}
+	root := kerneltest.New(t)
+	kerneltest.Mount(root, db.Plugin, jobsPlugin, tenantsPlugin)
+	f := root.Plugin(kernel.Define(kernel.Plugin{ID: ID,
 		Inject: []kernel.Dep{kernel.Need(driver.DriverKey), kernel.Need(jobs.Key), kernel.Need(tenants.Key)},
 		Apply: func(c *kernel.Context, _ any) error {
 			r.act, r.drv, r.jobs, mint.site = c, driver.DriverKey.Of(c), jobs.Key.Of(c), tenants.Key.Of(c)
 			r.done = metrics.For(c).Counter("aiops_events_deliver_total", "The deliveries of an event to a subscriber.", "outcome")
 			return errors.Join(r.jobs.Handle(c, deliverKind, r.deliver), r.add(c, topicKey{"reader", "work"}, h))
-		}}))
-	return r, mint, fake, db
+		}}), nil)
+	if err := f.Await(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return r, mint, fake, db, f
 }
 
 func accept(context.Context, events.Event) error { return nil }
@@ -92,7 +98,7 @@ func accept(context.Context, events.Event) error { return nil }
 // TestPassOnDSN runs single passes of the relay: one sweeps what is past its retention and
 // that no subscriber waits for, and a tenant that fails holds up no other.
 func TestPassOnDSN(t *testing.T) {
-	r, mint, fake, _ := onDSN(t, accept)
+	r, mint, fake, _, _ := onDSN(t, accept)
 	emit := func(tenant, topic string) {
 		t.Helper()
 		if err := r.drv.InTx(tenantsfake.As(t.Context(), tenant), func(tx sql.Tx) error {
@@ -158,7 +164,7 @@ func TestAttemptGoesOnOnDSN(t *testing.T) {
 	var fake *jobsfake.Fake
 	var calls []int64
 	var r *row
-	r, _, fake, _ = onDSN(t, func(_ context.Context, e events.Event) error {
+	r, _, fake, _, _ = onDSN(t, func(_ context.Context, e events.Event) error {
 		calls = append(calls, e.Seq)
 		running, waiting := "", 0
 		for _, h := range fake.Held() {
@@ -187,17 +193,7 @@ func TestAttemptGoesOnOnDSN(t *testing.T) {
 		}
 		return nil
 	})
-	ctx := tenantsfake.As(t.Context(), "tenant-b")
-	if err := r.drv.InTx(ctx, func(tx sql.Tx) error {
-		_, err := r.drv.Pgx(tx).Exec(ctx, "SELECT events_outbox.emit('writer', 'work', 'x') FROM generate_series(1, $1)", all)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	p := &pass{row: r, swept: time.Now(), failed: map[string]time.Time{}}
-	if err := p.run(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	emitted(t, r, all)
 	acked := func(want string) {
 		t.Helper()
 		if got, err := collect[cell](t.Context(), r, "SELECT acked_through::text FROM events_outbox.subscription"); err != nil || len(got) != 1 || got[0].V != want {
@@ -227,6 +223,135 @@ func TestAttemptGoesOnOnDSN(t *testing.T) {
 	}
 }
 
+// emitted commits n events of tenant-b to the subscriber of r, has the relay enqueue the job of
+// the first, and returns the context of the tenant.
+func emitted(t *testing.T, r *row, n int) context.Context {
+	t.Helper()
+	ctx := tenantsfake.As(t.Context(), "tenant-b")
+	if err := r.drv.InTx(ctx, func(tx sql.Tx) error {
+		_, err := r.drv.Pgx(tx).Exec(ctx, "SELECT events_outbox.emit('writer', 'work', 'x') FROM generate_series(1, $1)", n)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := &pass{row: r, swept: time.Now(), failed: map[string]time.Time{}}
+	if err := p.run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return ctx
+}
+
+// lateResults is a provider of jobs that writes the end of an attempt after a while, as River
+// does: until then the job late is running.
+type lateResults struct {
+	jobs.Jobs
+	late string
+}
+
+func (l lateResults) Snooze(ctx context.Context, id string, until time.Time) error {
+	if id == l.late {
+		return jobs.ErrRunning
+	}
+	return l.Jobs.Snooze(ctx, id, until)
+}
+
+// The job that takes over from an attempt which has ended here goes on at once, though the
+// provider of jobs still says that the attempt runs.
+func TestAnAttemptThatEndedHoldsUpNoneOnDSN(t *testing.T) {
+	var calls []int64
+	r, _, fake, _, _ := onDSN(t, func(_ context.Context, e events.Event) error {
+		if calls = append(calls, e.Seq); len(calls) == 2 {
+			return errors.New("the first time")
+		}
+		return nil
+	})
+	ctx := emitted(t, r, 3)
+	waiting := func() (out []jobs.Job) {
+		for _, h := range fake.Held() {
+			if h.State == jobsfake.Waiting {
+				out = append(out, h.Job)
+			}
+		}
+		return out
+	}
+	first := waiting()[0]
+	r.jobs = lateResults{r.jobs, first.ID}
+	if err := errors.Join(r.deliver(ctx, first), r.jobs.Cancel(ctx, first.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.deliver(ctx, waiting()[0]); err != nil || !slices.Equal(calls, []int64{1, 2, 2, 3}) {
+		t.Errorf("the attempt after one that ended = %v, and the events came as %v", err, calls)
+	}
+}
+
+// An unload of the row can write nothing more, whether it begins in the handler or in the
+// acknowledgement: the events of the batch come again, which is no warning.
+func TestAnUnloadWarnsOfNothingOnDSN(t *testing.T) {
+	for _, in := range []string{"the handler", "the acknowledgement"} {
+		t.Run(in, func(t *testing.T) {
+			var log strings.Builder
+			var f *kernel.Fiber
+			var r *row
+			unload := sync.OnceValue(func() error {
+				if err := f.Dispose(context.Background()); err != nil {
+					return err
+				}
+				<-r.act.Std().Done()
+				return nil
+			})
+			r, _, _, _, f = onDSN(t, func(_ context.Context, e events.Event) error {
+				if in == "the handler" && e.Seq == 3 { // of the second batch, the events of which have jobs
+					return unload()
+				}
+				return nil
+			})
+			if in == "the acknowledgement" {
+				r.jobs = cancelling{r.jobs, unload}
+			}
+			r.log = slog.New(slog.NewTextHandler(&log, nil))
+			ctx := emitted(t, r, 5)
+			leave, ok := r.act.Enter() // as the provider of jobs holds the registrant of a handler
+			if !ok {
+				t.Fatal("the row is not active")
+			}
+			err := r.deliver(ctx, work{Event: "1", Seq: 1, Subscription: subscription(t, r)}.job(time.Time{}))
+			leave()
+			if err := errors.Join(err, f.Await(t.Context())); err != nil {
+				t.Error(err)
+			}
+			if r.act.Std().Err() == nil {
+				t.Error("no unload began")
+			}
+			if log.Len() > 0 {
+				t.Errorf("an unload of the row logged\n%s", log.String())
+			}
+		})
+	}
+}
+
+// cancelling is a provider of jobs that calls first before a job ends in a transaction.
+type cancelling struct {
+	jobs.Jobs
+	first func() error
+}
+
+func (c cancelling) CancelTx(tx sql.Tx, id string) error {
+	if err := c.first(); err != nil {
+		return err
+	}
+	return c.Jobs.CancelTx(tx, id)
+}
+
+// subscription is the id of the one subscription.
+func subscription(t *testing.T, r *row) string {
+	t.Helper()
+	got, err := collect[cell](t.Context(), r, "SELECT id::text FROM events_outbox.subscription")
+	if err != nil || len(got) != 1 {
+		t.Fatalf("the subscriptions are %v, %v", got, err)
+	}
+	return got[0].V
+}
+
 // cell is a row of one column.
 type cell struct{ V string }
 
@@ -254,7 +379,7 @@ func TestElsewhere(t *testing.T) {
 func TestJobThatMeetsTheAttemptBeforeIt(t *testing.T) {
 	k := topicKey{"reader", "work"}
 	r := &row{live: map[topicKey]*subscriber{k: {running: map[string]context.CancelFunc{"s": func() {}}}}}
-	if s, _, _, _, wait := r.begin(t.Context(), work{Subscription: "s"}, k); s != nil || wait > 2*time.Second {
+	if s, _, _, _, wait := r.begin(t.Context(), work{Subscription: "s"}, "2", k); s != nil || wait > 2*time.Second {
 		t.Errorf("a job whose subscription is at work gets the subscriber %v and waits %s, want none and a second or two", s, wait)
 	}
 }
@@ -265,7 +390,7 @@ func TestJobThatMeetsTheAttemptBeforeIt(t *testing.T) {
 // and further with each event that it is behind. PostgreSQL knows nothing of the tables at
 // first, as before the first autovacuum, and has their statistics then.
 func TestCallsReadNoBacklogOnDSN(t *testing.T) {
-	r, _, _, db := onDSN(t, accept)
+	r, _, _, db, _ := onDSN(t, accept)
 	const held, acked = 20000, 10000
 	ctx := tenantsfake.As(t.Context(), "tenant-b")
 	admin, err := pgx.Connect(t.Context(), db.DSN)

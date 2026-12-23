@@ -91,7 +91,8 @@ func ident(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"
 // queries say what a scope holds of each kind but the rows of its schema and its objects:
 // lines "<name>", or "<name>\t<hash>" for what has contents. The hash of a secret also covers
 // the data key that it is sealed under, without which it is lost, and that of a job what no
-// run of it changes.
+// run of it changes, with the time at which it is due when that is an hour away: jobs-queue
+// moves the time of a job that it withholds by far less.
 //
 // A job belongs to the scope by its kind or by its stamp, and any job names it when its
 // arguments do: jobs-queue keeps the payload and the keys in them in base64, and an id that
@@ -108,7 +109,8 @@ var queries = []struct{ kind, query string }{
 	{Entry, `SELECT scope || ' ' || key || E'\t' || md5(concat_ws('|', value, expires_at)) FROM kv_postgres.entries WHERE tenant_id = $tenant AND (scope = $scope OR key ^@ ('bucket/' || $schema || '.'))`},
 	{Secret, `SELECT name || E'\t' || md5(concat_ws('|', dek_id, ciphertext, (SELECT wrapped FROM secrets.tenant_dek k WHERE k.tenant_id = s.tenant_id AND k.dek_id = s.dek_id)))
 		FROM secrets.secret s WHERE tenant_id = $tenant AND scope = $scope`},
-	{Job, `SELECT kind || ' ' || state || ' ' || id || E'\t' || md5(concat_ws('|', args, queue, priority, max_attempts)) FROM jobs_queue.river_job
+	{Job, `SELECT kind || ' ' || state || ' ' || id || E'\t' || md5(concat_ws('|', args, queue, priority, max_attempts,
+			CASE WHEN state = 'scheduled' AND scheduled_at > now() + interval '1 hour' THEN scheduled_at END)) FROM jobs_queue.river_job
 		WHERE tenant_id = $tenant AND (scope = $scope OR kind ^@ ($schema || '.') OR concat_ws(' ', args::text, encode(decode(args->>'payload', 'base64'), 'escape'),
 			encode(decode(args->'key'->>'unique', 'base64'), 'escape'), encode(decode(args->'key'->>'schedule', 'base64'), 'escape')) ~ ('(^|[^a-z0-9/-])' || $scope || '($|[^a-z0-9-])'))`},
 	{Subscription, `SELECT topic FROM events_outbox.subscriber WHERE scope = $scope

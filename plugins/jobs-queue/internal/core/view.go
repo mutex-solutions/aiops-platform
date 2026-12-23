@@ -261,6 +261,12 @@ func (v *view) cancel(ctx context.Context) func(pgx.Tx, int64, rivertype.JobStat
 	}
 }
 
+var errRuns = errors.New("the job runs")
+
+// CancelTx locks a job that waits until tx ends, so no process fetches it. A lock on one that
+// runs would hold back the end of its attempt, and with it the results of every other job of
+// its client, which River writes together. So the savepoint gives that lock back, and tx
+// enqueues a job of this row that cancels the other one after the commit.
 func (v *view) CancelTx(tx sql.Tx, id string) error {
 	leave, err := v.r.enter()
 	if err != nil {
@@ -275,7 +281,25 @@ func (v *view) CancelTx(tx sql.Tx, id string) error {
 		return fmt.Errorf("CancelTx in a transaction with no tenant: %w", jobs.ErrRule4)
 	}
 	return v.r.drv.As(tx, func(ctx context.Context) error {
-		return v.find(ctx, v.r.drv.Pgx(tx), tenant, id, v.cancel(ctx))
+		raw := v.r.drv.Pgx(tx)
+		err := pgx.BeginFunc(ctx, raw, func(tx pgx.Tx) error {
+			return v.find(ctx, tx, tenant, id, func(tx pgx.Tx, id int64, state rivertype.JobState) error {
+				if state == rivertype.JobStateRunning {
+					return errRuns
+				}
+				return v.cancel(ctx)(tx, id, state)
+			})
+		})
+		if !errors.Is(err, errRuns) {
+			return err
+		}
+		info, err := v.r.caller(v.c)
+		if err != nil {
+			return err
+		}
+		_, err = v.r.inserts.InsertTx(ctx, raw, envelope{kind: cancelKind, Payload: []byte(id)},
+			&river.InsertOpts{Queue: queueOf(cancelClass), Metadata: kind{plugin: info.ID}.stamp(tenant)})
+		return err
 	})
 }
 

@@ -242,7 +242,7 @@ func TestImagePathTakesOrStartsBothStores(t *testing.T) {
 		"config": reg.Blob("aiops/release", ocitest.EmptyType, []byte("{}")), "layers": []any{layer}, "annotations": map[string]string{builder.BuilderAnnotation: "sha256:" + strings.Repeat("b", 64)}})
 	release := reg.Host + "/aiops/release@" + reg.Manifest("aiops/release", "latest", ocitest.ManifestType, m).Digest
 	bin, log := t.TempDir(), filepath.Join(t.TempDir(), "calls")
-	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$DOCKER_LOG\"\necho 'row clock: ACTIVE'\nexit $DOCKER_EXIT\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\nprintf '%s\\n%s %s' \"$*\" \"$AIOPS_TEST_DSN\" \"$AIOPS_TEST_S3\" >> \"$DOCKER_LOG\"\necho 'row clock: ACTIVE'\nexit $DOCKER_EXIT\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -263,9 +263,10 @@ func TestImagePathTakesOrStartsBothStores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := regexp.MustCompile(`^run --rm --network (aiops-run-[0-9a-f]{16}) .* -e AIOPS_TEST_DSN=(postgres://postgres@aiops-store-postgres-[0-9a-f]{16}:5432/\S+) ` +
-		`-e AIOPS_TEST_S3=(http://aiops[0-9a-f]{16}:[0-9a-f]{32}@aiops-store-object-store-[0-9a-f]{16}:8333/aiops-test) `).FindStringSubmatch(ran)
-	if args == nil || !strings.Contains(ran, " --dsn "+args[2]+" --s3 "+args[3]+" --network "+args[1]) {
+	// The arguments name the variables, and the environment of the client holds the stores.
+	args := regexp.MustCompile(`^run --rm --network (aiops-run-[0-9a-f]{16}) [^@]* -e AIOPS_TEST_DSN -e AIOPS_TEST_S3 [^\n]* --network (aiops-run-[0-9a-f]{16})\n` +
+		`postgres://postgres@aiops-store-postgres-[0-9a-f]{16}:5432/\S+ http://aiops[0-9a-f]{16}:[0-9a-f]{32}@aiops-store-object-store-[0-9a-f]{16}:8333/aiops-test$`).FindStringSubmatch(ran)
+	if args == nil || args[1] != args[2] {
 		t.Fatalf("the builder ran as %s", ran)
 	}
 	if e.ran("docker network connect "+args[1]+" aiops-store-") != 2 || slices.ContainsFunc(e.calls, func(c string) bool { return strings.Contains(c, " -p ") }) {
@@ -283,7 +284,7 @@ func TestImagePathTakesOrStartsBothStores(t *testing.T) {
 	const dsn, s3 = "postgres://db.example.test/x", "http://id:secret@s3.example.test/x"
 	e = &storeEngine{}
 	if ran, err := smoke(e, launch.BuildRequest{DSN: dsn, S3: s3, Network: "stores"}); err != nil || len(e.calls) != 0 || !strings.Contains(ran, "--network stores ") ||
-		!strings.Contains(ran, " --dsn "+dsn+" --s3 "+s3+" ") {
+		!strings.Contains(ran, " -e AIOPS_TEST_DSN -e AIOPS_TEST_S3 ") || !strings.HasSuffix(ran, "\n"+dsn+" "+s3) {
 		t.Errorf("with the operator's stores: %v, the builder ran as %s, and the stores as %q", err, ran, e.calls)
 	}
 	for want, q := range map[string]launch.BuildRequest{"--s3 (or AIOPS_TEST_S3)": {DSN: dsn, Network: "stores"}, "--dsn (or AIOPS_TEST_DSN)": {S3: s3, Network: "stores"},

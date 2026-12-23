@@ -27,6 +27,7 @@ const (
 	step = 250 * time.Millisecond // of the provider's time, between two looks
 	soon = 30 * time.Second       // of the provider's time, for what should come at once
 	runs = 150 * time.Second      // of the provider's time, for a run of a schedule of every minute
+	past = 8 * time.Second        // of the provider's time, in which each looks for the jobs whose time has come
 
 	pluginOne = "conformance/one"
 	pluginTwo = "conformance/two"
@@ -217,6 +218,7 @@ func Run(t *testing.T, mount Mount) {
 			{"jobs.O11 one process leads, and the schedules follow the leadership", leadership},
 			{"jobs.O12 a purge drops the jobs of one plugin and tenant in every state", purge},
 			{"jobs.O13 Drained() counts every job and answers from a disposer", drain},
+			{"jobs.O14 a transaction ends a job that runs and one of its own, and holds up no result", cancelWhileOpen},
 		} {
 			rec.Run(t, c.name, func(t *testing.T) {
 				t.Parallel() // a case of a provider on the wall clock mostly waits
@@ -509,6 +511,95 @@ func cancelSnooze(t *testing.T, env *Env) {
 		t.Fatalf("a job that was cancelled while it ran had %d attempts, want 1", n)
 	}
 	wantErr(t, "Cancel of the job that was cancelled while it ran", c.Jobs.Cancel(a, id), jobs.ErrNotFound)
+}
+
+// cancelWhileOpen: CancelTx also finds a job that its transaction enqueued. While a transaction
+// that cancels a running job is open, the attempt of that job goes on, and its result and
+// those of the jobs beside it are stored. The commit ends the attempt, and no other follows. A
+// job that waits starts for nobody while such a transaction is open, though its time comes.
+func cancelWhileOpen(t *testing.T, env *Env) {
+	var got inbox
+	c, a := env.Consumer(t, pluginOne, kinds("work", "hold")...), as(t, tenantA)
+	gates, ended := map[string]*gate{"returns": newGate(t), "stays": newGate(t)}, newGate(t)
+	must(t, c.Jobs.Handle(c.Context, "work", got.handler(env, nil)))
+	must(t, c.Jobs.Handle(c.Context, "hold", got.handler(env, func(ctx context.Context, j jobs.Job) error {
+		err := gates[string(j.Payload)].hold(ctx)
+		if string(j.Payload) == "stays" {
+			ended.begin()
+		}
+		return err
+	})))
+
+	// Each of the two is replaced under its key in the transaction that cancels it.
+	keyed := func(payload, key string) jobs.Job {
+		return jobs.Job{Kind: "work", Payload: []byte(payload), Unique: key, RunAt: env.Now().Add(time.Second)}
+	}
+	waits := enqueue(t, c, tenantA, keyed("cancelled", "waits"))
+	must(t, c.InTx(a, func(tx sql.Tx) error {
+		own, err := c.Jobs.EnqueueTx(tx, keyed("cancelled", "own"))
+		if err != nil {
+			return err
+		}
+		for key, id := range map[string]string{"waits": waits, "own": own} {
+			if err := c.Jobs.CancelTx(tx, id); err != nil {
+				return fmt.Errorf("CancelTx of the job %s: %w", key, err)
+			}
+			wantErr(t, "CancelTx of a job that the transaction has cancelled", c.Jobs.CancelTx(tx, id), jobs.ErrNotFound)
+			if next, err := c.Jobs.EnqueueTx(tx, keyed("next", key)); err != nil || next == id {
+				return fmt.Errorf("EnqueueTx after CancelTx of the job %s of the key = %s, %v", id, next, err)
+			}
+		}
+		return nil
+	}))
+	until(t, env, soon, "delivered in place of the two that a transaction cancelled", func() bool { return got.count("next") == 2 })
+
+	id := enqueue(t, c, tenantA, jobs.Job{Kind: "hold", Payload: []byte("returns"), MaxAttempts: 3})
+	join := background(t, env, gates["returns"])
+	must(t, c.InTx(a, func(tx sql.Tx) error {
+		if err := c.Jobs.CancelTx(tx, id); err != nil {
+			return err
+		}
+		gates["returns"].let()
+		join()
+		beside := jobs.Job{Kind: "work", Payload: []byte("beside"), Unique: "beside"}
+		first := enqueue(t, c, tenantA, beside)
+		until(t, env, soon, "final beside an open transaction that cancels a running job", func() bool { return enqueue(t, c, tenantA, beside) != first })
+		wantErr(t, "Cancel of a job whose attempt returned", c.Jobs.Cancel(a, id), jobs.ErrNotFound)
+		return nil
+	}))
+
+	id = enqueue(t, c, tenantA, jobs.Job{Kind: "hold", Payload: []byte("stays"), MaxAttempts: 3})
+	join = background(t, env, gates["stays"])
+	wantErr(t, "the transaction that rolls back", c.InTx(a, func(tx sql.Tx) error { return errors.Join(c.Jobs.CancelTx(tx, id), errBoom) }), errBoom)
+	select {
+	case <-ended.started:
+		t.Fatal("a cancellation that was rolled back ended the attempt")
+	case <-time.After(step):
+	}
+	must(t, c.InTx(a, func(tx sql.Tx) error { return c.Jobs.CancelTx(tx, id) }))
+	wait(t, "ended the attempt of a job that a transaction cancelled", ended.started)
+	join()
+	env.Advance(soon / 3) // more than the first backoff
+	wantErr(t, "Cancel of a job that a transaction cancelled while it ran", c.Jobs.Cancel(a, id), jobs.ErrNotFound)
+	if cancelled, returned, stayed := got.count("cancelled"), got.count("returns"), got.count("stays"); cancelled != 0 || returned != 1 || stayed != 1 {
+		t.Fatalf("the jobs cancelled as they waited ran %d times, and those cancelled as they ran %d and %d, want 0, 1 and 1", cancelled, returned, stayed)
+	}
+
+	// No other job tells here that the provider looks for jobs: it may hold back those behind.
+	id = enqueue(t, c, tenantA, jobs.Job{Kind: "work", Payload: []byte("due"), RunAt: env.Now().Add(time.Second)})
+	wantErr(t, "the transaction that rolls back", c.InTx(a, func(tx sql.Tx) error {
+		if err := c.Jobs.CancelTx(tx, id); err != nil {
+			return err
+		}
+		for until := env.Now().Add(time.Second + past); env.Now().Before(until); {
+			env.Advance(step)
+		}
+		if n := got.count("due"); n != 0 {
+			return fmt.Errorf("a job started %d times beside the open transaction that cancels it", n)
+		}
+		return errBoom
+	}), errBoom)
+	until(t, env, soon, "run once the transaction that cancelled it rolled back", func() bool { return got.count("due") == 1 })
 }
 
 func retry(t *testing.T, env *Env) {

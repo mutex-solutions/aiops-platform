@@ -52,7 +52,7 @@ func (v *view) EmitTx(tx sql.Tx, event events.Event) error {
 	switch {
 	case tx == nil:
 		return fmt.Errorf("%w: EmitTx needs a transaction", events.ErrInvalidSpec)
-	case event.Topic == "":
+	case events.CheckTopic(event.Topic) != nil:
 		return events.ErrTopicRequired
 	case tx.Tenant().Tenant() == "":
 		return events.ErrRule4
@@ -77,7 +77,7 @@ func (v *view) Subscribe(c *kernel.Context, topic string, h events.Handler) erro
 		return err
 	}
 	defer leave()
-	if topic == "" {
+	if events.CheckTopic(topic) != nil {
 		return events.ErrTopicRequired
 	}
 	if h == nil {

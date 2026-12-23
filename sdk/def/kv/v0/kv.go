@@ -9,7 +9,10 @@ package kv
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -20,10 +23,21 @@ var Key = kernel.NewKey[KV]("kv", 0)
 
 // Errors of the kv definition.
 var (
-	ErrKeyRequired    = errors.New("kv: key is required")
+	// ErrKeyRequired refuses a key that breaks the rule of CheckKey.
+	ErrKeyRequired    = errors.New("kv: a key is required, 1 to 512 bytes of UTF-8 with no control character")
 	ErrTenantRequired = errors.New("kv: a tenant handle is required")
 	ErrInvalidTTL     = errors.New("kv: ttl must not be negative")
 )
+
+const maxKey = 512 // bytes
+
+// CheckKey is the rule of a key, which every provider applies: ErrKeyRequired or nil.
+func CheckKey(key string) error {
+	if key == "" || len(key) > maxKey || !utf8.ValidString(key) || strings.ContainsFunc(key, unicode.IsControl) {
+		return ErrKeyRequired
+	}
+	return nil
+}
 
 // KV is the kv view of one row. Its entries belong to the scope of that row, the installed
 // artifact it mounts under or else its plugin, and to one tenant: that of the handle in ctx,

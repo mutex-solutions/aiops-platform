@@ -210,13 +210,10 @@ func tenantOf(ctx context.Context) (string, error) {
 }
 
 func checkKey(key string, ttl time.Duration) error {
-	if key == "" {
-		return kv.ErrKeyRequired
-	}
 	if ttl < 0 {
 		return kv.ErrInvalidTTL
 	}
-	return nil
+	return kv.CheckKey(key)
 }
 
 // stored is what the column takes for value: a nil one is an empty value, not NULL.
@@ -234,8 +231,8 @@ func (v *view) Get(ctx context.Context, key string) (value []byte, found bool, e
 		return nil, false, err
 	}
 	defer leave()
-	if key == "" {
-		return nil, false, kv.ErrKeyRequired
+	if err := kv.CheckKey(key); err != nil {
+		return nil, false, err
 	}
 	scope, err := v.scope()
 	if err != nil {
@@ -289,8 +286,8 @@ func (v *view) Delete(ctx context.Context, key string) (err error) {
 		return err
 	}
 	defer leave()
-	if key == "" {
-		return kv.ErrKeyRequired
+	if err := kv.CheckKey(key); err != nil {
+		return err
 	}
 	scope, err := v.scope()
 	if err != nil {
@@ -353,8 +350,8 @@ func (v *view) DeleteTx(tx sql.Tx, key string) (err error) {
 		return err
 	}
 	defer leave()
-	if key == "" {
-		return kv.ErrKeyRequired
+	if err := kv.CheckKey(key); err != nil {
+		return err
 	}
 	if tx == nil {
 		return fmt.Errorf("kv-postgres: a transaction is required")

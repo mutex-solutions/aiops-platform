@@ -6,9 +6,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -398,6 +400,82 @@ func TestTelemetryBounds(t *testing.T) {
 		})
 		until(t, "no Logs over the rate is counted", func() bool { return w.value("aiops_remote_dropped_total", "reason", "rate") > 0 })
 	})
+}
+
+// tracing is a tracer that says whether two calls of Record ever ran at once.
+type tracing struct {
+	tracer.Tracer
+	running, beside atomic.Int32
+}
+
+func (s *tracing) Record(context.Context, tracer.SpanData) error {
+	if s.running.Add(1) > 1 {
+		s.beside.Add(1)
+	}
+	time.Sleep(200 * time.Millisecond)
+	s.running.Add(-1)
+	return nil
+}
+
+// One export of a row is read at a time, so a burst of them costs the memory of one (ADR-041
+// decision 35, its addition of 2026-12-23).
+func TestExportsAreReadOneAtATime(t *testing.T) {
+	w := telemetry{world: newWorld(t)}
+	var mp kernel.Plugin
+	w.metrics, mp = metricsfake.New()
+	sink := &tracing{}
+	kerneltest.Mount(w.root, mp, kernel.Define(kernel.Plugin{ID: "test/tracer", Provides: []kernel.AnyKey{tracer.Key},
+		Apply: func(c *kernel.Context, _ any) error { return tracer.Key.Provide(c, sink) }}))
+	const exports = 4
+	w.run(metrics.Bounds{ExportsPerSecond: exports}, func(p *peer) {
+		sent := map[uint64]bool{}
+		for range exports {
+			n, err := p.send(&remotev0.PluginFrame{Message: &remotev0.PluginFrame_Callback{Callback: &remotev0.Callback{Activation: p.open.Activation,
+				Definition: remotetracer.Definition, Method: "Export", Payload: encode(&remotetracer.ExportRequest{Data: spansData(span(1, "work"))}), TimeoutMs: 10000}}})
+			if err != nil {
+				t.Error(err)
+			}
+			sent[n] = true
+		}
+		for len(sent) > 0 {
+			f := p.await(func(f *remotev0.KernelFrame) bool { return f.GetResult() != nil && sent[f.Re] })
+			if f == nil || f.GetResult().GetStatus().GetCode() != 0 {
+				t.Errorf("an export is answered %v", f)
+				return
+			}
+			delete(sent, f.Re)
+		}
+	})
+	if n := sink.beside.Load(); n != 0 {
+		t.Errorf("%d exports were read beside another one", n)
+	}
+}
+
+// awayStore is a kv whose database does not answer.
+type awayStore struct{ kv.KV }
+
+func (awayStore) Get(context.Context, string) ([]byte, bool, error) {
+	return nil, false, errors.New("failed to connect to `user=runtime`: db.internal:5432")
+}
+
+// The instance is told that a store failed and not why, which the log of the row has.
+func TestTheLogHasTheErrorOfACallback(t *testing.T) {
+	w := newWorld(t)
+	kerneltest.Mount(w.root, kernel.Define(kernel.Plugin{ID: "test/kv", Provides: []kernel.AnyKey{kv.Key},
+		Apply: func(c *kernel.Context, _ any) error { return kv.Key.Provide(c, awayStore{}) }}))
+	got := make(chan *remotev0.Status, 1)
+	w.serve(&instance{play: func(_ int, p *peer) error {
+		p.activate(nil)
+		got <- p.call(remotekv.Definition, "Get", &remotekv.GetRequest{Key: "k"}, nil)
+		return p.hold()
+	}}, &w.instance, "a1")
+	w.want(w.root.Plugin(w.using("kv need"), nil), kernel.Active)
+	if st := next(t, got); st.GetMessage() != "the provider of kv failed" {
+		t.Errorf("the instance is told %v", st)
+	}
+	if log := w.logs.String(); !strings.Contains(log, "db.internal:5432") || !strings.Contains(log, "method=Get") {
+		t.Errorf("the log has no error of the store:\n%s", log)
+	}
 }
 
 // The points, the spans and their fields that are in the bounds reach the providers.

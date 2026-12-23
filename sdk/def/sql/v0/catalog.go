@@ -52,7 +52,7 @@ const (
 )
 
 // Filter is one comparison of a list or count operation on a declared column.
-// Its value is read from the input field mapped to Column.
+// Its value is read from the input field mapped to Column, so a column has one filter.
 type Filter struct {
 	Column string
 	Op     FilterOp
@@ -339,7 +339,12 @@ func compileOperation(s operationSpec) (Descriptor, error) {
 		return nil
 	}
 	requireFilters := func() error {
+		seen := map[string]bool{}
 		for _, f := range s.filters {
+			if seen[f.Column] {
+				return fmt.Errorf("%s: filter column %q is repeated, and a column has one input field for its value", s.name, f.Column)
+			}
+			seen[f.Column] = true
 			if !validIdent(f.Column) {
 				return fmt.Errorf("%s: filter column %q is not a lowercase SQL identifier of at most 63 bytes", s.name, f.Column)
 			}

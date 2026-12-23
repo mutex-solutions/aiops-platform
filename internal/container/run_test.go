@@ -68,6 +68,7 @@ type runner struct {
 	report     string // what the runner writes, "" for nothing
 	block      bool   // the runner runs until the context ends
 	calls      []string
+	env        []string               // what the calls add to the environment
 	seen       map[string]fs.FileMode // the files of the run directory as the runner found them, by path under it
 	dirs       []string               // the run directory and the directory of the binary that the runner bound
 	removed    bool                   // the container was removed
@@ -104,7 +105,7 @@ func mountSrc(args []string, dst string) string {
 
 func (f *runner) exec(ctx context.Context, c Cmd) ([]byte, error) {
 	line := c.Name + " " + strings.Join(c.Args, " ")
-	f.calls = append(f.calls, line)
+	f.calls, f.env = append(f.calls, line), append(f.env, c.Env...)
 	a := c.Args
 	switch {
 	case line == "docker version --format {{json .Server}}":
@@ -544,7 +545,8 @@ func TestBootRemovesThePulledImageOnAFailure(t *testing.T) {
 // removes only the network that this start created (ADR-061 decision 55; s2b report
 // §4 (bv)).
 // The test stores of the request reach the kernel container as the two variables of the
-// suites, and a store that is not given as none (ADR-064 decision 36).
+// suites, each by its name alone, and a store that is not given as none (ADR-064 decision 36;
+// ADR-047 decision 15).
 func TestBootPassesTheTestStores(t *testing.T) {
 	for _, q := range []launch.BootRequest{{DSN: "postgres://db/x", S3: "http://id:secret@s3/b"}, {S3: "http://id:secret@s3/b"}, {}} {
 		f := newRunner(t)
@@ -553,8 +555,9 @@ func TestBootPassesTheTestStores(t *testing.T) {
 			t.Fatal(err)
 		}
 		calls := strings.Join(f.calls, "\n")
-		if strings.Contains(calls, " -e AIOPS_TEST_DSN="+q.DSN+" ") != (q.DSN != "") || strings.Contains(calls, " -e AIOPS_TEST_S3="+q.S3+" ") != (q.S3 != "") {
-			t.Errorf("Boot with DSN %q and S3 %q ran %s", q.DSN, q.S3, calls)
+		if strings.Contains(calls, " -e AIOPS_TEST_DSN ") != (q.DSN != "") || strings.Contains(calls, " -e AIOPS_TEST_S3 ") != (q.S3 != "") ||
+			strings.Contains(calls, "://") || slices.Contains(f.env, "AIOPS_TEST_DSN="+q.DSN) != (q.DSN != "") || slices.Contains(f.env, "AIOPS_TEST_S3="+q.S3) != (q.S3 != "") {
+			t.Errorf("Boot with DSN %q and S3 %q ran %s with %q", q.DSN, q.S3, calls, f.env)
 		}
 	}
 }
@@ -954,7 +957,7 @@ func TestBootForwardsDSNAndMountsRefs(t *testing.T) {
 	}
 	run := f.calls[i]
 	wantMount := "--mount type=bind,readonly,src=" + refs + ",dst=" + refs
-	if !strings.Contains(run, " -e AIOPS_TEST_DSN="+dsn+" ") || !strings.Contains(run, wantMount) ||
+	if !strings.Contains(run, " -e AIOPS_TEST_DSN") || !strings.Contains(run, wantMount) ||
 		!strings.Contains(run, " --refs-dir "+refs) {
 		t.Errorf("Boot start with DSN and refs-dir = %s; want AIOPS_TEST_DSN, the read-only refs mount and --refs-dir", run)
 	}

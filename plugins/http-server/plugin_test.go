@@ -359,6 +359,17 @@ func TestOwnerIsTheRowOfTheView(t *testing.T) {
 	s.status(httpdef.Public, "/x", nethttp.StatusNotFound)
 }
 
+// A caller that the module table does not know has no plugin to answer for its route.
+func TestACallerOutsideTheTableHasNoRoute(t *testing.T) {
+	s := newSite(t, "")
+	s.active(httpserver.New())
+	s.launcher.TableFn = func(kernel.Entry, string) (launch.ModuleInfo, bool) { return launch.ModuleInfo{}, false }
+	if err := s.user(nil, on(httpdef.Public, "GET /x")).Await(t.Context()); err == nil || !strings.Contains(err.Error(), "no module-table entry") {
+		t.Errorf("Handle by a caller outside the module table = %v; want a refusal", err)
+	}
+	s.status(httpdef.Public, "/x", nethttp.StatusNotFound)
+}
+
 // Requests never see a table in the middle of a change: the route that stays always answers
 // 401, and the ones that come and go 401, 503 or 404.
 func TestTableUnderConcurrentChange(t *testing.T) {

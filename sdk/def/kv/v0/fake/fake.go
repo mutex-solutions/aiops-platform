@@ -182,9 +182,10 @@ func (v *view) call(tenant, key string, ttl time.Duration, fn func(entryKey)) er
 		return err
 	}
 	defer leave()
+	if err := kv.CheckKey(key); err != nil {
+		return err
+	}
 	switch {
-	case key == "":
-		return kv.ErrKeyRequired
 	case ttl < 0:
 		return kv.ErrInvalidTTL
 	case tenant == "":

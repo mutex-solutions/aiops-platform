@@ -414,38 +414,99 @@ func TestEventsOutboxKeepsUpOnDSN(t *testing.T) {
 			t.Errorf("%d deliveries, not each event once and in order", len(got))
 		}
 	}
-	// The job of an event that was delivered behind another does not run once more.
-	if n := s.count(jobsTable + " WHERE kind = 'events_outbox.deliver' AND state = 'scheduled'"); n > 2 {
-		t.Errorf("%d jobs of delivered events wait", n)
+	// The job of an event that was delivered behind another ends with its acknowledgement, which
+	// comes just after the last call of the handler, and does not wait out its claim of a minute.
+	eventually(t, 10*time.Second, "no job of a delivered event waits", func() bool {
+		return s.count(jobsTable+" WHERE kind = 'events_outbox.deliver' AND state = 'scheduled'") <= 2
+	})
+}
+
+// TestEventsOutboxHandsOverOnDSN: a backlog takes several attempts, and none of them waits for
+// long until the one before it is known to have ended.
+func TestEventsOutboxHandsOverOnDSN(t *testing.T) {
+	t.Parallel()
+	const n = 5000
+	s := newOutboxSite(t, 10)
+	var last time.Time // the handler is called by one attempt at a time
+	var longest time.Duration
+	r := subscriber(t, s.env, "reader", func(string, events.Event) error {
+		if now := time.Now(); !last.IsZero() {
+			longest = max(longest, now.Sub(last))
+		}
+		time.Sleep(3 * time.Millisecond)
+		last = time.Now()
+		return nil
+	}, "work")
+	begun := time.Now()
+	r.emitAll(t, "tenant-a", "work", numbered("e", n)...)
+	eventually(t, 2*time.Minute, "every event", func() bool { return r.called() >= n })
+	s.unload(r.fiber) // which waits for the handler
+	t.Logf("%d events in %s, and at the most %s without one", n, time.Since(begun), longest)
+	if longest > 3*time.Second {
+		t.Errorf("nothing was delivered for %s", longest)
 	}
 }
 
-// TestEventsOutboxKeepsUpOnASlowDiskOnDSN: with 10 ms added to each flush of the log of the
-// database, an event of a backlog waits for the commit of its handler and for little more:
-// not for a flush of its acknowledgement and one of the end of its job too. It is measured in
-// commits of an emit, which the handler makes, so the disk of the host has no part in it. No
-// other case runs beside it.
+// TestEventsOutboxKeepsUpOnASlowDiskOnDSN: on a slow disk an event of a backlog waits for the
+// commit of its handler and for little more: not for a flush of its acknowledgement and one of
+// the end of its job too, however long a flush takes. A wait added to each flush of the log
+// makes the disk slow. The disk of the host adds its own, and may change from one second to
+// the next, so the time of a commit is that of the handler's own ones, and a call that comes
+// 10 ms or more after the one before it waited for a flush between the two, which is one of
+// an acknowledgement. No other case runs beside it.
 func TestEventsOutboxKeepsUpOnASlowDiskOnDSN(t *testing.T) {
-	const n, alone = 300, 50
-	s := newOutboxSite(t, 10)
-	s.slowLog(t, 10*time.Millisecond)
-	ctx := tenantsfake.As(t.Context(), "tenant-a")
-	var r *reader
-	r = subscriber(t, s.env, "reader", func(_ string, e events.Event) error { return r.try(ctx, "nobody", string(e.Payload)) }, "work")
-	ids := numbered("e", n)
-	eventually(t, 30*time.Second, "an emit on new sessions", func() bool { return r.try(ctx, "work", ids[0]) == nil })
-	eventually(t, 30*time.Second, "the first event", func() bool { return len(r.took("tenant-a")) > 0 })
-	begun := time.Now()
-	r.emit(t, "tenant-a", "nobody", numbered("alone", alone)...)
-	commit := time.Since(begun) / alone
-	begun = time.Now()
-	r.emitAll(t, "tenant-a", "work", ids[1:]...)
-	eventually(t, time.Minute, "every event", func() bool { return len(once(r.took("tenant-a"))) >= n })
-	each := time.Since(begun) / n
-	t.Logf("%d events take %s each, and a commit %s", n, each, commit)
-	s.same("the events in order", once(r.took("tenant-a")), ids...)
-	if each > commit*9/4 {
-		t.Errorf("an event takes %s, the time of %.1f commits", each, float64(each)/float64(commit))
+	for _, c := range []struct {
+		flush time.Duration
+		n     int
+	}{{10 * time.Millisecond, 300}, {60 * time.Millisecond, 60}} {
+		t.Run(c.flush.String(), func(t *testing.T) {
+			s := newOutboxSite(t, 10)
+			s.slowLog(t, c.flush)
+			ctx := tenantsfake.As(t.Context(), "tenant-a")
+			var r *reader
+			var last time.Time // the handler is called by one attempt at a time
+			var commits, waits []time.Duration
+			r = subscriber(t, s.env, "reader", func(_ string, e events.Event) error {
+				begun := time.Now()
+				if !last.IsZero() {
+					waits = append(waits, begun.Sub(last))
+				}
+				err := r.try(ctx, "nobody", string(e.Payload))
+				last = time.Now()
+				commits = append(commits, last.Sub(begun))
+				return err
+			}, "work")
+			ids := numbered("e", c.n)
+			eventually(t, 30*time.Second, "an emit on new sessions", func() bool { return r.try(ctx, "work", ids[0]) == nil })
+			eventually(t, 30*time.Second, "the first event", func() bool { return len(r.took("tenant-a")) > 0 })
+			r.emitAll(t, "tenant-a", "work", ids[1:]...)
+			eventually(t, 2*time.Minute, "every event", func() bool { return len(once(r.took("tenant-a"))) >= c.n })
+			s.same("the events in order", once(r.took("tenant-a")), ids...)
+			s.unload(r.fiber) // which waits for the handler
+
+			// The first wait is that for the backlog.
+			waits, commits = waits[1:], commits[1:]
+			var work, idle, longest time.Duration
+			for _, d := range commits {
+				work += d
+			}
+			acks := 0
+			for _, d := range waits {
+				idle, longest = idle+d, max(longest, d)
+				if d >= 10*time.Millisecond {
+					acks++
+				}
+			}
+			slices.Sort(commits)
+			t.Logf("a commit of the handler takes %s, %s to %s; %d events waited %d times for an acknowledgement, %s in all and %s at the most",
+				work/time.Duration(len(commits)), commits[0], commits[len(commits)-1], len(commits), acks, idle, longest)
+			if each := float64(work+idle) / float64(work); each > 2.25 {
+				t.Errorf("an event takes the time of %.1f commits", each)
+			}
+			if acks*3 > len(commits) {
+				t.Errorf("an acknowledgement has %.1f events", float64(len(commits))/float64(acks))
+			}
+		})
 	}
 }
 

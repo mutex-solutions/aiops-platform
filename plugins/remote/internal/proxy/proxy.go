@@ -483,6 +483,9 @@ func (r *row) peer(s *session) kernelside.Peer {
 			if errors.Is(err, errors.ErrUnsupported) {
 				return nil, unknown(cb.Definition + " has no callback " + strconv.Quote(cb.Method))
 			}
+			if held, ok := errors.AsType[*remote.Withheld](err); ok {
+				r.log.Warn("a callback failed, and the instance is not told why", "definition", held.Definition, "method", cb.Method, "error", held.Err)
+			}
 			return out, err
 		},
 	}

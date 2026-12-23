@@ -63,6 +63,7 @@ type gateFix struct {
 	// unbuilt is an installed in-process plugin that the module table does not hold yet;
 	// the signed manifest does not list it either.
 	unbuilt string
+	code    map[string]launch.Durable // what the code of a plugin of the module table declares
 }
 
 // newGateFix is a clean case: the rows plain, user and prov of in-process plugins of the
@@ -162,6 +163,9 @@ func (fx *gateFix) run(t testing.TB) GateResult {
 		if m, err := ReadManifest(id, d.Plugins[id].Manifest, ManifestLenient); err == nil {
 			in.Mods[id] = m.Entry()
 		}
+	}
+	for id, d := range fx.code {
+		in.Mods[id] = ModuleEntry{ID: id, Durable: d}
 	}
 	return GateWith(c, in)
 }

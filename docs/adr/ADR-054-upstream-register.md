@@ -2460,7 +2460,8 @@ five graph lines) is in `Makefile`, CI and the `kernelcheck modfile` test; and
 `sdk/go.sum` records the pgx test-dependency sums reached through testkit without
 changing `sdk`'s closed require list. The first slice of `sdk/testkit/sqlfake`
 exists; the embedded engine of group 5, the engine-backed fake and RLS, and real
-PostgreSQL execution remain pending.
+PostgreSQL execution remain pending. Note of 2026-12-24: all of them are built, and the
+last addition of this record has the entry of the engine.
 
 ### Register clauses for sql, sql-postgres, sql-platform and durable
 
@@ -2574,3 +2575,25 @@ that group 4 adds to the register.
 Note of 2026-12-23 (S3, group 8): the S0 probes are deleted (ADR-064 decision 49), so
 `plugins/jobs-river` leaves the importers of River and of pgx, and `jobs-queue` is the one
 importer of River.
+
+## Addition of 2026-12-24 (S3, groups 5 and 6; ADR-064 decisions 37, 39 and 51): the engine and OTLP
+
+Status: dated addition under the owner's delegation of 2026-12-05. It names the four entries
+that groups 5 and 6 brought into the register, which ADR-064 decision 51 asks of this record.
+The entries hold the pins, the digests and the evidence.
+
+- **`postgresql-binaries`** (group 5) is an entry of mode `tool`, `ok-with-conditions`: the
+  archive of PostgreSQL 16.15 that `sdk/testkit/sqlfake/embedded` fetches by SHA-256 on the
+  machine that runs a test. It holds GPL, LGPL and Sleepycat libraries, so nothing of ours
+  links, ships, mirrors or bakes it in (L5).
+- **`opentelemetry-proto-go`** (group 6) is `go.opentelemetry.io/proto/otlp`, linked under
+  Apache-2.0: `sdk/remotehost` encodes telemetry with its data packages and `plugins/remote`
+  decodes it.
+- **`opentelemetry-proto-collector`** (group 6) is refused by name: the service packages of the
+  same module, which alone need `grpc-gateway`. No import of them passes U2.
+- **`opentelemetry-proto-python`** (group 6) is the wheel `opentelemetry-proto`, linked under
+  Apache-2.0 by the telemetry clients of `aiops-sdk`.
+
+ADR-063 has the choice of the three OTLP entries in its addition of 2026-12-23 on the require
+lists, and the licence record a row for each of the four. All of them wait for the approval of
+the owner, as their mark `needs-approval` says.

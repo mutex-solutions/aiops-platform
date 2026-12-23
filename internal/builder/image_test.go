@@ -462,6 +462,7 @@ func TestImagePathStoresNetworkAndRefusal(t *testing.T) {
 	bin := t.TempDir()
 	const logDocker = `#!/bin/sh
 printf 'CALL %s\n' "$*" >> "$DOCKER_LOG"
+printf '%s %s' "$AIOPS_TEST_DSN" "$AIOPS_TEST_S3" > "$DOCKER_LOG.env"
 for a in "$@"; do case "$a" in *:/work/build) printf 'manifest\n' > "${a%:/work/build}/distribution.yaml";; esac; done
 `
 	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(logDocker), 0o755); err != nil {
@@ -497,17 +498,18 @@ for a in "$@"; do case "$a" in *:/work/build) printf 'manifest\n' > "${a%:/work/
 		}
 		return out
 	}
-	// A store with a named network joins that network and is forwarded, and the other one
-	// is not named at all.
-	const dsn, s3 = "postgres://postgres@db:5432/postgres?sslmode=disable", "http://id:secret@objects:8333/aiops-test"
+	// A store with a named network joins that network and is forwarded, by the name of its
+	// variable: /proc shows the arguments to every user of the host. The other one is not
+	// named at all, whatever the environment holds.
+	const dsn, s3 = "postgres://ci:pass@db:5432/postgres?sslmode=disable", "http://id:secret@objects:8333/aiops-test"
 	const net = " --network run-net-1"
+	t.Setenv("AIOPS_TEST_DSN", "postgres://caller/db")
+	t.Setenv("AIOPS_TEST_S3", "http://caller/bucket")
 	for _, c := range []struct {
 		dsn, s3 string
 		want    []string
 	}{
-		{dsn, "", []string{"-e AIOPS_TEST_DSN=" + dsn, "--dsn " + dsn}},
-		{"", s3, []string{"-e AIOPS_TEST_S3=" + s3, "--s3 " + s3}},
-		{dsn, s3, []string{"-e AIOPS_TEST_DSN=" + dsn, "--dsn " + dsn, "-e AIOPS_TEST_S3=" + s3, "--s3 " + s3}},
+		{dsn, "", []string{"-e AIOPS_TEST_DSN"}}, {"", s3, []string{"-e AIOPS_TEST_S3"}}, {dsn, s3, []string{"-e AIOPS_TEST_DSN", "-e AIOPS_TEST_S3"}},
 	} {
 		if _, err := RunImage(context.Background(), ImageRequest{DistYAML: site("plugins: []\n"), ModCache: modcache,
 			Mirrors: mirrors, DSN: c.dsn, S3: c.s3, Network: "run-net-1", Progress: io.Discard}); err != nil {
@@ -522,8 +524,12 @@ for a in "$@"; do case "$a" in *:/work/build) printf 'manifest\n' > "${a%:/work/
 				t.Errorf("the run has no %q: %s", w, calls[0])
 			}
 		}
-		if n := strings.Count(calls[0], "AIOPS_TEST_") + strings.Count(calls[0], " --dsn ") + strings.Count(calls[0], " --s3 "); n != len(c.want) {
-			t.Errorf("the run names a store that it is not given: %s", calls[0])
+		if strings.Count(calls[0], "AIOPS_TEST_") != len(c.want) || strings.Contains(calls[0], "://ci:") || strings.Contains(calls[0], "://id:") {
+			t.Errorf("the run names a store that it is not given, or the address of one: %s", calls[0])
+		}
+		env, err := os.ReadFile(log + ".env")
+		if dsn, s3, _ := strings.Cut(string(env), " "); err != nil || c.dsn != "" && dsn != c.dsn || c.s3 != "" && s3 != c.s3 {
+			t.Errorf("the client of the runtime has the stores %q, %v, want %q and %q", env, err, c.dsn, c.s3)
 		}
 	}
 	// A store with no network is refused, naming --network: a network made for the run

@@ -37,8 +37,13 @@ a plugin, on the real provider and as the runtime login of a site.
 `sql.O10` to `sql.G7` are cases of the suite of `sql`, which `TestConformance` of
 `plugins/sql-postgres` runs on a real server, and `jobs.O2` to `jobs.O8` those of the suite of
 `jobs`, which `TestConformance` of `plugins/jobs-queue` runs there. `make infra-suites` runs
-every test of the table but the full scale of `TestRestart`. `TestEachCaseOfADeletedProbeIsCovered`
-holds the table to the records and to the names of the tests.
+the tests of the two tables that need a store. These run elsewhere: `TestRestart` at its full
+scale by hand (`make s3-restart-full`), `TestS3ExitRestart` in the CI job `s3-exit-restart`, and
+in `make check`, since they need no store, `TestReconcileSortsEachOperation`,
+`TestTheLedgerIsHeldAgainstTheDriver`, `TestFibersReadsARestartOfTheKernel`,
+`TestBound5CatchesAnUncleanUnload`, `TestBound6CatchesALeak` and
+`TestProcessFindsWhatThisProcessLeaks`. `TestEachCaseOfADeletedProbeIsCovered` holds the tables
+to the records and to the names of the tests.
 
 | Case of the SQL probe, s0probe | What it saw | Held now by |
 |---|---|---|

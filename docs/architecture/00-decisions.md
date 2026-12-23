@@ -356,7 +356,7 @@ Every tenant table carries `tenant_id` (platform tables excepted). RLS is on in 
 | `audit_chain` (was `audit`) | `audit_event`, `audit_chain_head` (a trigger blocks update and delete; the `tenant_purge(tenant)` SECURITY DEFINER function is the only path past it) |
 | `dashboard_sync` (was `dashboards`; P2) | `dashboard_org` (tenant, pool or instance URL, org id, token references) |
 | `estate` (P2) | `entity`, `entity_alias`, `relation`, `source_run`; a projection, rebuilt from its sources (§2.1 row 15) |
-| `events_outbox`; `jobs_queue`; `limiter`; `kv_postgres` (the first three were `events`; the last is new) | `outbox` with the counter of each tenant, the subscriptions and the acknowledgements; `river_*`; `tenant_lease` (LLM spend, TPM, concurrency and run slots; 03 §8.2), `lease_holder` (when each lease ends, for a holder that was killed; ADR-064 decision 15); keyed state with TTL |
+| `events_outbox`; `jobs_queue`; `limiter`; `kv_postgres` (the first three were `events`; the last is new) | `outbox` with the counter of each tenant, the subscriptions and the acknowledgements; `river_*`, `client_beat` (the last sign of life of each client, by which the jobs of a killed one are given back; ADR-064 decision 11, note of 2026-12-22); `tenant_lease` (LLM spend, TPM, concurrency and run slots; 03 §8.2), `lease_holder` (when each lease ends, for a holder that was killed; ADR-064 decision 15); keyed state with TTL |
 | `billing_meter` (was `billing`; H, P2) | `usage_hourly` |
 
 ### 5.3 What the observability backends store

@@ -50,15 +50,19 @@ func Serve(v def.Blob) remote.CallbackServer { return Callbacks(server{v}) }
 
 type server struct{ blob def.Blob }
 
+func answer(ctx context.Context, err error) error {
+	return remote.ErrorOf(ctx, def.Key.Name(), err, def.ErrKey, def.ErrTenantRequired, def.ErrTooLarge)
+}
+
 func (s server) Put(ctx context.Context, in *PutRequest) (*PutReply, error) {
-	return &PutReply{}, s.blob.Put(ctx, in.Key, in.Value)
+	return &PutReply{}, answer(ctx, s.blob.Put(ctx, in.Key, in.Value))
 }
 
 func (s server) Get(ctx context.Context, in *GetRequest) (*GetReply, error) {
 	value, found, err := s.blob.Get(ctx, in.Key)
-	return &GetReply{Value: value, Found: found}, err
+	return &GetReply{Value: value, Found: found}, answer(ctx, err)
 }
 
 func (s server) Delete(ctx context.Context, in *DeleteRequest) (*DeleteReply, error) {
-	return &DeleteReply{}, s.blob.Delete(ctx, in.Key)
+	return &DeleteReply{}, answer(ctx, s.blob.Delete(ctx, in.Key))
 }

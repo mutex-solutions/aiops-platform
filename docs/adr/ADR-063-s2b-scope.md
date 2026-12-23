@@ -3048,6 +3048,12 @@ accepted before the S3 group-1 code merges (ADR-064 decision 2 and decision 51).
 amend the decision 26 table row and the decision 27 exit paragraph above, as ADR-064
 decision 51 requires.
 
+Note of 2026-12-24: the two decisions of this section stand. Its paragraphs headed "State on
+the group-1 line" and "Later on 2026-12-20", with their lists of what was pending and the
+tests that they name, are the state of those days and no open item; some of those tests are
+gone, as the fakes that they tested were rewritten. ADR-064 records how each part is built
+and what is open.
+
 ### The tenant-handle, tenantMint and the handle move to S3 (decision 26 table row)
 
 The row "The bound view of `sidecars`, `tenant-handle` and the tenant handle" is

@@ -248,6 +248,14 @@ func TestClient(t *testing.T) {
 		code := client(t, func(w http.ResponseWriter, r *http.Request) {
 			answer(http.StatusForbidden, "<Error><Code>"+r.Header.Get("Authorization")+strings.Repeat("x", 60_000)+"</Code></Error>")(w, r)
 		})
+		// A code that has the one fault or the other is no code of S3.
+		long := client(t, answer(http.StatusForbidden, "<Error><Code>"+strings.Repeat("x", maxCode+1)+"</Code></Error>"))
+		form := client(t, answer(http.StatusForbidden, "<Error><Code>of/storage</Code></Error>"))
+		ends := client(t, func(w http.ResponseWriter, _ *http.Request) {
+			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+				conn.Close()
+			}
+		})
 		unknown := client(t, nil)
 		unknown.Endpoint = &url.URL{Scheme: "http", Host: "storage.invalid"}
 		srv := httptest.NewTLSServer(nil)
@@ -256,7 +264,7 @@ func TestClient(t *testing.T) {
 		other := client(t, nil)
 		other.transport.TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
 		other.Endpoint = &url.URL{Scheme: "https", Host: strings.Replace(srv.Listener.Addr().String(), "127.0.0.1", "localhost", 1)}
-		for _, c := range []*Client{down, echo, code, unknown, other} {
+		for _, c := range []*Client{down, echo, code, long, form, ends, unknown, other} {
 			for _, err := range all(ctx, c) {
 				if err == nil {
 					t.Fatal("a call passes")

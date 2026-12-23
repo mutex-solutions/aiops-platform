@@ -157,9 +157,14 @@ type Jobs interface {
 	// never runs; the context of a running attempt ends, and no other follows it. A job
 	// that is final, unknown or another's is ErrNotFound.
 	Cancel(ctx context.Context, id string) error
-	// CancelTx is Cancel in the caller's transaction, for a job of its tenant: the job ends
-	// once tx commits, and goes on when it rolls back. ErrNotFound leaves tx as it was. A tx
-	// with no tenant is refused with ErrRule4.
+	// CancelTx is Cancel in the caller's transaction, for a job of its tenant, one that tx
+	// enqueued included: the job ends once tx commits, and goes on when it rolls back. It
+	// frees the unique key of a job that waits for a later EnqueueTx of tx. ErrNotFound
+	// leaves tx as it was. A tx with no tenant is refused with ErrRule4.
+	//
+	// A job that runs goes on until the commit, and its context ends soon after. One that
+	// waits is held by tx and starts for nobody before tx ends, so a tx that cancels one has
+	// to end soon: a provider may hold back every job that has become due behind it.
 	CancelTx(tx sql.Tx, id string) error
 	// Snooze lets a job, chosen as in Cancel, wait until the given time. A handler that
 	// snoozes the job it is running ends that attempt as a snooze, whatever it returns. A

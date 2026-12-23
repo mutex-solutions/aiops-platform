@@ -5828,15 +5828,17 @@ state of the implementation and weakens no written requirement.
   created or run. A non-empty `RefsDir` must be an absolute path to an existing
   directory (refused before any pull, network creation or container run), is bound read-only at its own path and is
   passed to the kernel as `--refs-dir`; a non-empty `DSN` is forwarded to the container
-  as `-e AIOPS_TEST_DSN=<dsn>`. Neither appears when the field is empty.
+  as `-e AIOPS_TEST_DSN`, by its name, with the value in the environment of the client
+  (corrected on 2026-12-24, by decision 15). Neither appears when the field is empty.
   `internal/authoring.Tools.Boot` reads neither from the environment: a start that names no
   network and no references directory gets stores of its own, as `plugin smoke` of remote
   code does (replaced on 2026-12-23; ADR-061 decision 55). Fake-runtime tests in
   `internal/container/run_test.go` cover network selection and the `--network none`
   refusal, DSN environment forwarding and the read-only refs mount with `--refs-dir`.
   Note of 2026-12-23: what this list still held open is built, with the object store beside
-  the database from group 4, but for three things. No run on a real container runtime is
-  recorded on this line: `Boot`, the attach with no detach and the exits run in CI. The
+  the database from group 4, but for two things (2026-12-24: the third was a run on a real
+  container runtime; `s2a-exit`, `s2b-exit` and `s3-exit`, which run `Boot`, the attach with
+  no detach and the exits, are jobs of the CI runs 51338962207 and 51355345389 of S3). The
   exit harness still applies the bootstrap file with `docker exec`, not as an init file of
   the store. The network wiring of compose and Helm is S7's. The path of the builder to the
   stores is recorded in ADR-044, in its additions of 2026-12-19 and 2026-12-22.

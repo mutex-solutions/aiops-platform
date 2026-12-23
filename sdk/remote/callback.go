@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -56,6 +57,33 @@ func Answer[Q, R proto.Message](ctx context.Context, payload []byte, in Q, call 
 		return nil, err
 	}
 	return proto.Marshal(reply)
+}
+
+// Withheld is an error of a provider that a plugin does not read, since the process of the
+// plugin is not trusted with what a driver says of a store: its address or a login. The error
+// crosses as UNKNOWN with the name of the definition, and the kernel side logs Err (ADR-041
+// decision 35, its addition of 2026-12-23).
+type Withheld struct {
+	Definition string
+	Err        error
+}
+
+func (w *Withheld) Error() string { return "the provider of " + w.Definition + " failed" }
+
+// ErrorOf is the error that a callback of definition answers where its provider returned err:
+// err itself where it is one of own, the errors that the definition exports, and otherwise the
+// end of ctx, kernel.ErrInactive or a *Withheld.
+func ErrorOf(ctx context.Context, definition string, err error, own ...error) error {
+	is := func(target error) bool { return errors.Is(err, target) }
+	switch {
+	case err == nil || slices.ContainsFunc(own, is):
+		return err
+	case ctx.Err() != nil && is(ctx.Err()):
+		return ctx.Err()
+	case is(kernel.ErrInactive):
+		return kernel.ErrInactive
+	}
+	return &Withheld{definition, err}
 }
 
 // CallbackAdapter is the Adapter of a definition that the kernel calls nothing of: in the

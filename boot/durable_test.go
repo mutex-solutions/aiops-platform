@@ -1,8 +1,12 @@
 package boot
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -226,11 +230,87 @@ func TestDurableCheck7DistributionClauses(t *testing.T) {
 	if fs := g.binaryFaults(); len(fs) != 0 {
 		t.Fatalf("listed migrator: %+v", fs)
 	}
-	// Two modules deriving one name are refused (with an injected derivation to reach
-	// the collision, since DurableName is injective).
-	fs := durableNameFaults([]string{"a/one", "a/two", "a/one"}, func(id string) (string, error) { return "same", nil })
-	if len(fs) != 1 || fs[0].rule != RuleDurableName || !strings.Contains(fs[0].why, `"a/one"`) || !strings.Contains(fs[0].why, `"a/two"`) {
+	// Two modules that derive one name are refused.
+	fs := durableNameFaults([]string{oneName[0], oneName[1], oneName[0]}, DurableName)
+	if len(fs) != 1 || fs[0].rule != RuleDurableName || !strings.Contains(fs[0].why, strconv.Quote(oneName[0])) || !strings.Contains(fs[0].why, strconv.Quote(oneName[1])) {
 		t.Fatalf("collision faults: %+v", fs)
+	}
+}
+
+// oneName are two plugin ids that derive one durable name: a long id is cut to 44 bytes, the
+// last of which are a hash of 40 bits.
+var oneName = [2]string{"acme/" + strings.Repeat("a", 40) + "-x499553", "acme/" + strings.Repeat("a", 40) + "-x1210168"}
+
+// installEchoer has the artifact acme/echoer be the plugin id instead, with the lines set in
+// its manifest, and leaves the plugin out of the signed manifest. Its row stays disabled, as
+// install leaves it.
+func (fx *gateFix) installEchoer(id string, set ...string) {
+	delete(fx.dist.plugins, "acme/echoer")
+	a := fx.arts["acme/echoer"]
+	delete(fx.arts, "acme/echoer")
+	a.ID, a.Record.ID, a.Kept.Manifest = id, id, []byte(manifestText(id, append([]string{echoRegisters, echoRequires}, set...)...))
+	a.Kept.Bundle = []byte(strings.ReplaceAll(string(a.Kept.Bundle), "acme/echoer", id))
+	a.Record.Attestation = []byte(strings.Replace(string(a.Record.Attestation), "acme/echoer@", id+"@", 1))
+	fx.arts[id], fx.disabled = a, true
+}
+
+// A plugin whose name the release's plugins derive too: plugin check cannot know the plugins
+// of the site, so it names the clause and refuses nothing, and where the plugins of the site
+// are known the row is denied (ADR-064 decisions 26 and 43).
+func TestAnInstalledPluginDerivesNoNameOfTheDistribution(t *testing.T) {
+	for entry, want := range map[Entry]Status{EntryCheck: StatusNotEvaluated, EntryOffline: StatusFail, EntryInstall: StatusFail, EntryBoot: StatusFail} {
+		fx := newGateFix()
+		fx.in.Entry = entry
+		fx.dist.add(manifestText(oneName[0]), "")
+		fx.installEchoer(oneName[1])
+		slot := fx.run(t).Slots[CheckKeyHookClass-1]
+		var got []RowResult
+		for _, r := range append(slot.Fails, slot.Open...) {
+			if r.Rule == RuleDurableName {
+				got = append(got, r)
+			}
+		}
+		if len(got) != 1 || !strings.HasSuffix(got[0].Row, ":e2") || got[0].Status != want ||
+			want == StatusNotEvaluated && !slices.ContainsFunc(slot.Clauses, func(c string) bool { return strings.Contains(c, "durable-name: the site distribution manifest") }) {
+			t.Errorf("%s: %+v with the clauses %q, want one %s of check 7 for the row of the artifact", entry, got, slot.Clauses, want)
+		}
+	}
+}
+
+// Each clause of check 1 on a durable entry of in-process code denies the row at every entry
+// point that reads the manifest of an installed plugin (ADR-064 decision 43). Those of remote
+// code are TestCheck9RefusesRemoteSchemaAndJobKinds.
+func TestDurableClausesAtEveryEntryPoint(t *testing.T) {
+	base := strings.Repeat("a", 64)
+	schema := func(version int, migrations, tables string) string {
+		return fmt.Sprintf("durable: [{kind: schema, version: %d, migrator: false, migrations: [%s], catalog: %q, platformTables: [%s]}]", version, migrations, base, tables)
+	}
+	const one = "{kind: expand, version: 1}"
+	for _, c := range []struct{ name, id, durable, want string }{
+		{"a gap in the versions", "", schema(2, one+", {kind: expand, version: 3}", ""), ""},
+		{"an unmarked migration", "", schema(1, `{kind: "", version: 1}`, ""), ""},
+		{"a contract migration", "", schema(1, "{kind: contract, version: 1}", ""), "contract migration"},
+		{"a catalog that differs from the code", "", schema(1, one, ""), "differs from the code's catalog digest"},
+		{"the name of a definition-owned namespace", "aiops/events-outbox", schema(1, one, ""), "definition-owned namespace"},
+		{"platform tables without platformSql", "", schema(1, one, "platform_rows"), "platformSql"},
+		{"a sidecar", "", "durable: [{kind: sidecar, name: engine}]", "sidecar"},
+		{"an external store", "", "durable: [{kind: external, name: backend}]", "external"},
+		{"a name of the manifest's own", "", strings.Replace(schema(1, one, ""), "version: 1,", "version: 1, name: other,", 1), `unknown field "name"`},
+	} {
+		id := cmp.Or(c.id, "acme/stateful")
+		for _, entry := range []Entry{EntryCheck, EntryOffline, EntryInstall, EntryInstallUsed, EntryBoot, EntryRender} {
+			fx := newGateFix()
+			fx.in.Entry = entry
+			if strings.Contains(c.name, "the code") {
+				fx.code = map[string]launch.Durable{id: launchDurable(t, digestStub{d: strings.Repeat("b", 64)})}
+			}
+			fx.installEchoer(id, c.durable)
+			if !slices.ContainsFunc(fx.run(t).Slots[CheckManifest-1].Fails, func(r RowResult) bool {
+				return strings.HasSuffix(r.Row, ":e2") && strings.Contains(r.Reason, c.want)
+			}) {
+				t.Errorf("%s at %s: check 1 does not deny the row for it", c.name, entry)
+			}
+		}
 	}
 }
 

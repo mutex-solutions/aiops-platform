@@ -26,6 +26,9 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
+// badTopics are topics that the outbox cannot keep.
+var badTopics = map[string]string{"a control character": "a\x00b", "no UTF-8": "a\xffb", "513 bytes": strings.Repeat("t", 513)}
+
 // Mount mounts a provider of events.Key on a root and a store of its own.
 type Mount func(t *testing.T) Env
 
@@ -340,6 +343,16 @@ func Run(t *testing.T, mount Mount) {
 			}); err != nil {
 				t.Error(err)
 			}
+			for what, topic := range badTopics {
+				if err := db.InTx(tenantsfake.As(t.Context(), tenantA), func(tx sql.Tx) error {
+					if err := view.EmitTx(tx, events.Event{Topic: topic}); !errors.Is(err, events.ErrTopicRequired) {
+						t.Errorf("EmitTx of a topic with %s = %v, want ErrTopicRequired", what, err)
+					}
+					return nil
+				}); err != nil {
+					t.Errorf("the transaction of a refused topic with %s = %v", what, err)
+				}
+			}
 			p.emit(t, tenantA, work, "last")
 			env.wait(t, "delivery of the last event", func() bool { return len(p.took("last")) > 0 })
 			if got := p.called("no tenant", ""); len(got) > 0 {
@@ -602,6 +615,11 @@ func Run(t *testing.T, mount Mount) {
 			}
 			if err := view.Subscribe(c, "", accept); !errors.Is(err, events.ErrTopicRequired) {
 				t.Errorf("Subscribe with no topic = %v", err)
+			}
+			for what, topic := range badTopics {
+				if err := view.Subscribe(c, topic, accept); !errors.Is(err, events.ErrTopicRequired) {
+					t.Errorf("Subscribe to a topic with %s = %v, want ErrTopicRequired", what, err)
+				}
 			}
 			if err := view.Subscribe(c, "other", nil); !errors.Is(err, events.ErrInvalidSpec) {
 				t.Errorf("Subscribe with no handler = %v", err)

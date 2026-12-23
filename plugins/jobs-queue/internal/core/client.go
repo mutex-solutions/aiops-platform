@@ -6,6 +6,7 @@ import (
 	"context"
 	crand "crypto/rand"
 	"encoding/json"
+	"errors"
 	"maps"
 	"math/rand/v2"
 	"strconv"
@@ -23,9 +24,14 @@ import (
 // schema is the derived name of ID.
 const schema = "jobs_queue"
 
-// nothing is a kind that no plugin can declare. River starts no client without a worker,
-// and a site whose plugins declare no kind still has a leader and a cleaner.
-const nothing = schema + ".-"
+// cancelKind is a kind that no plugin can declare: its jobs cancel the one that they name, for
+// CancelTx. River starts no client without a worker, so a site whose plugins declare no kind
+// still has a leader and a cleaner. The queue is one of its own, since the job to cancel may
+// hold the last worker of its class.
+const (
+	cancelKind  = schema + ".-"
+	cancelClass = "cancel"
+)
 
 // fetchCooldown is how long the client rests between two looks for the jobs of one class. Each
 // look takes no more jobs than the class has free workers, so Workers jobs in this time are
@@ -84,7 +90,7 @@ func (r *row) start(ctx context.Context) (*river.Client[pgx.Tx], *pgxpool.Pool, 
 	for name := range linked {
 		stored = append(stored, name)
 	}
-	for _, name := range append(stored, nothing) {
+	for _, name := range append(stored, cancelKind) {
 		if !known[name] {
 			known[name] = true
 			river.AddWorkerArgs(workers, envelope{kind: name}, &worker{r: r, name: linked[name].name})
@@ -103,7 +109,7 @@ func (r *row) start(ctx context.Context) (*river.Client[pgx.Tx], *pgxpool.Pool, 
 
 // join makes the client with the schedules of now. One registered from here on finds it.
 func (r *row) join(pool *pgxpool.Pool, workers *river.Workers) (*river.Client[pgx.Tx], error) {
-	queues := map[string]river.QueueConfig{}
+	queues := map[string]river.QueueConfig{queueOf(cancelClass): {MaxWorkers: r.cfg.Workers}}
 	for _, class := range classes() {
 		queues[queueOf(class)] = river.QueueConfig{MaxWorkers: r.cfg.Workers}
 	}
@@ -157,6 +163,15 @@ func (w *worker) Work(ctx context.Context, job *river.Job[envelope]) error {
 	r := w.r
 	h := r.handlers.get(job.Kind)
 	switch {
+	case job.Kind == cancelKind:
+		id, err := strconv.ParseInt(string(job.Args.Payload), 10, 64)
+		if err != nil {
+			return err
+		}
+		if _, err = river.ClientFromContext[pgx.Tx](ctx).JobCancel(ctx, id); errors.Is(err, river.ErrNotFound) {
+			return nil // purged
+		}
+		return err
 	case w.name == "": // left by a plugin that is not linked here, until its purge
 		return river.JobSnooze(r.wait(job.Kind, time.Minute))
 	}

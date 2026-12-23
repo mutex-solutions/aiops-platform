@@ -186,8 +186,9 @@ jobs:
         # ADR-063 decision 36: the caps that S2b grows or adds were settled at the S2b
         # exit on 2026-12-15, each the measured count plus ten per cent, rounded up to
         # the next hundred (at least 100), here, in the Makefile and in the ADR
-        # together; every other package keeps the cap fixed at the S2a exit. No
-        # provisional cap remains. A package that S2b adds is under its cap from its
+        # together; every other package keeps the cap fixed at the S2a exit. What S3 adds
+        # or grows was settled by the same rule at its exit on 2026-12-24 (ADR-064 decision
+        # 54). No provisional cap remains. A package that S2b adds is under its cap from its
         # first commit: a directory that is not in the tree yet holds no line. The
         # kernel side of the protocol and the adapter
         # generator, whose directories the addition of 2026-11-30 under ADR-041
@@ -195,7 +196,7 @@ jobs:
         # and 1,600 while provisional (1,500 each until 2026-12-05, the kernel side 1,900
         # until 2026-12-07, and the adapter generator 2,100 from the group 4 note of
         # 2026-12-11). The proxy plugin with its internal package, which the note of
-        # 2026-12-05 and ADR-044 decision 39 name, has 2,300 lines during S3 (1,400 at the S2b exit), its
+        # 2026-12-05 and ADR-044 decision 39 name, has 2,200 lines at the S3 exit (1,400 at the S2b exit), its
         # internal package counted with it (1,500 while provisional, from its first
         # commit). The note of
         # 2026-11-30 at decision 36 gives the module sdk/remote its
@@ -218,102 +219,103 @@ jobs:
         # hand-written Python of the SDK is counted from the commit that creates python/,
         # every .py under it except tests/ and the generated files (G4-D1).
         run: |
-          go run ./tools/kernelcheck lines sdk/plugin 2100
-          go run ./tools/kernelcheck lines internal/plugingen 1600
-          go run ./tools/kernelcheck lines cmd/aiopsctl/smokeboot 300
+          go run ./tools/kernelcheck lines sdk/plugin 1800
+          go run ./tools/kernelcheck lines internal/plugingen 1400
+          go run ./tools/kernelcheck lines cmd/aiopsctl/smokeboot 400
           go run ./tools/kernelcheck lines cmd/aiopsctl:internal/aiopsctl 300 smokeboot
           go run ./tools/kernelcheck lines internal/builder 4900
           go run ./tools/kernelcheck lines plugins/operations 200 internal
-          go run ./tools/kernelcheck lines plugins/operations/internal/operations 8500
+          go run ./tools/kernelcheck lines plugins/operations/internal/operations 8400
           go run ./tools/kernelcheck lines internal/vet 1500
           go run ./tools/kernelcheck lines internal/packsuite 400
-          go run ./tools/kernelcheck lines internal/authoring 1900
+          go run ./tools/kernelcheck lines internal/authoring 2100
           go run ./tools/kernelcheck lines plugins/reload-socket 400 internal
-          go run ./tools/kernelcheck lines plugins/reload-socket/internal/socket 400
+          go run ./tools/kernelcheck lines plugins/reload-socket/internal/socket 200
           go run ./tools/kernelcheck lines templates 300
           go run ./tools/kernelcheck lines sdk/testkit/cycle 200
           go run ./tools/kernelcheck lines sdk/testkit/ocitest 400
           go run ./tools/kernelcheck lines sdk/testkit/expectfail 200
           go run ./tools/kernelcheck lines sdk/testkit/sqlfake 300 embedded
-          go run ./tools/kernelcheck lines sdk/testkit/sqlfake/embedded 500
+          go run ./tools/kernelcheck lines sdk/testkit/sqlfake/embedded 400
           go run ./tools/kernelcheck lines internal/remotesuite 500
           go run ./tools/kernelcheck lines internal/sqlsite 200
-          go run ./tools/kernelcheck lines internal/container 2600
+          go run ./tools/kernelcheck lines internal/container 2800
           go run ./tools/kernelcheck lines plugins/operations/internal/unit 300
-          go run ./tools/kernelcheck lines sdk/remotehost:sdk/remotehost/telemetry 2900 telemetry
+          go run ./tools/kernelcheck lines sdk/remotehost:sdk/remotehost/telemetry 2700 telemetry
           go run ./tools/kernelcheck lines sdk/remote 500 handshake v0 kernelside 'def/*/v*'
           go run ./tools/kernelcheck lines sdk/remote/handshake 100 generated=*.pb.go generated=zz_*.go
           go run ./tools/kernelcheck lines sdk/remote/v0 100 generated=*.pb.go generated=zz_*.go
-          go run ./tools/kernelcheck lines sdk/remote/kernelside 2600
-          go run ./tools/kernelcheck lines python 4300 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
-          go run ./tools/kernelcheck lines tools/adaptergen 2800
+          go run ./tools/kernelcheck lines sdk/remote/kernelside 2200
+          go run ./tools/kernelcheck lines python 4200 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+          go run ./tools/kernelcheck lines tools/adaptergen 2500
           go run ./tools/kernelcheck lines tools/teststores 200
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0 100 fake conformance
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0/fake 200
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0/conformance 300
+          go run ./tools/kernelcheck lines sdk/def/internal/scopetest 200
           go run ./tools/kernelcheck lines sdk/def/sql/v0 800 fake conformance driver
-          go run ./tools/kernelcheck lines sdk/def/sql/v0/driver 2800
-          go run ./tools/kernelcheck lines sdk/def/sql/v0/fake 800
-          go run ./tools/kernelcheck lines sdk/def/sql/v0/conformance 1700
-          go run ./tools/kernelcheck lines plugins/sql-postgres 2500
-          go run ./tools/kernelcheck lines plugins/sql-platform 1000
-          go run ./tools/kernelcheck lines sdk/def/durable/v0 500 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/durable/v0/fake 500
-          go run ./tools/kernelcheck lines sdk/def/durable/v0/conformance 1000
-          go run ./tools/kernelcheck lines plugins/durable:plugins/durable/internal/core 2800 internal
-          go run ./tools/kernelcheck lines sdk/def/kv/v0 300 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/kv/v0/fake 300
-          go run ./tools/kernelcheck lines sdk/def/kv/v0/conformance 700
-          go run ./tools/kernelcheck lines plugins/kv-postgres 900
-          go run ./tools/kernelcheck lines sdk/def/kek/v0 150 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/sql/v0/driver 3000
+          go run ./tools/kernelcheck lines sdk/def/sql/v0/fake 900
+          go run ./tools/kernelcheck lines sdk/def/sql/v0/conformance 1800
+          go run ./tools/kernelcheck lines plugins/sql-postgres 1200
+          go run ./tools/kernelcheck lines plugins/sql-platform 600
+          go run ./tools/kernelcheck lines sdk/def/durable/v0 600 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/durable/v0/fake 300
+          go run ./tools/kernelcheck lines sdk/def/durable/v0/conformance 400
+          go run ./tools/kernelcheck lines plugins/durable:plugins/durable/internal/core 3100 internal
+          go run ./tools/kernelcheck lines sdk/def/kv/v0 100 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/kv/v0/fake 400
+          go run ./tools/kernelcheck lines sdk/def/kv/v0/conformance 800
+          go run ./tools/kernelcheck lines plugins/kv-postgres 500
+          go run ./tools/kernelcheck lines sdk/def/kek/v0 100 fake conformance
           go run ./tools/kernelcheck lines sdk/def/kek/v0/fake 200
-          go run ./tools/kernelcheck lines sdk/def/kek/v0/conformance 500
-          go run ./tools/kernelcheck lines plugins/kek-local-file 400
-          go run ./tools/kernelcheck lines sdk/def/secrets/v0 300 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/kek/v0/conformance 300
+          go run ./tools/kernelcheck lines plugins/kek-local-file 300
+          go run ./tools/kernelcheck lines sdk/def/secrets/v0 100 fake conformance
           go run ./tools/kernelcheck lines sdk/def/secrets/v0/fake 300
-          go run ./tools/kernelcheck lines sdk/def/secrets/v0/conformance 600
-          go run ./tools/kernelcheck lines plugins/secrets:plugins/secrets/internal/envelope 1000 internal
-          go run ./tools/kernelcheck lines sdk/def/limiter/v0 300 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/secrets/v0/conformance 400
+          go run ./tools/kernelcheck lines plugins/secrets:plugins/secrets/internal/envelope 600 internal
+          go run ./tools/kernelcheck lines sdk/def/limiter/v0 200 fake conformance
           go run ./tools/kernelcheck lines sdk/def/limiter/v0/fake 300
-          go run ./tools/kernelcheck lines sdk/def/limiter/v0/conformance 700
-          go run ./tools/kernelcheck lines plugins/limiter:plugins/limiter/internal/bucket 900 internal
-          go run ./tools/kernelcheck lines sdk/def/metrics/v0 300 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/limiter/v0/conformance 400
+          go run ./tools/kernelcheck lines plugins/limiter:plugins/limiter/internal/bucket 700 internal
+          go run ./tools/kernelcheck lines sdk/def/metrics/v0 400 fake conformance
           go run ./tools/kernelcheck lines sdk/def/metrics/v0/fake 300
           go run ./tools/kernelcheck lines sdk/def/metrics/v0/conformance 500
-          go run ./tools/kernelcheck lines sdk/def/tracer/v0 300 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/tracer/v0/fake 300
-          go run ./tools/kernelcheck lines sdk/def/tracer/v0/conformance 500
-          go run ./tools/kernelcheck lines plugins/telemetry 900
-          go run ./tools/kernelcheck lines sdk/def/blob/v0 300 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/blob/v0/fake 300
-          go run ./tools/kernelcheck lines sdk/def/blob/v0/conformance 700
-          go run ./tools/kernelcheck lines plugins/blob-s3:plugins/blob-s3/internal/s3 1500 internal
-          go run ./tools/kernelcheck lines plugins/jobs-queue:plugins/jobs-queue/internal/core 2500 internal
-          go run ./tools/kernelcheck lines sdk/def/http/v0 400 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/http/v0/fake 400
-          go run ./tools/kernelcheck lines sdk/def/http/v0/conformance 900
-          go run ./tools/kernelcheck lines plugins/http-server:plugins/http-server/internal/core 1500 internal
-          go run ./tools/kernelcheck lines plugins/events-outbox:plugins/events-outbox/internal/core 1600 internal
-          go run ./tools/kernelcheck lines sdk/def/jobs/v0 600 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/jobs/v0/fake 700
+          go run ./tools/kernelcheck lines sdk/def/tracer/v0 200 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/tracer/v0/fake 200
+          go run ./tools/kernelcheck lines sdk/def/tracer/v0/conformance 400
+          go run ./tools/kernelcheck lines plugins/telemetry 400
+          go run ./tools/kernelcheck lines sdk/def/blob/v0 100 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/blob/v0/fake 200
+          go run ./tools/kernelcheck lines sdk/def/blob/v0/conformance 500
+          go run ./tools/kernelcheck lines plugins/blob-s3:plugins/blob-s3/internal/s3 700 internal
+          go run ./tools/kernelcheck lines plugins/jobs-queue:plugins/jobs-queue/internal/core 1700 internal
+          go run ./tools/kernelcheck lines sdk/def/http/v0 200 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/http/v0/fake 300
+          go run ./tools/kernelcheck lines sdk/def/http/v0/conformance 500
+          go run ./tools/kernelcheck lines plugins/http-server:plugins/http-server/internal/core 500 internal
+          go run ./tools/kernelcheck lines plugins/events-outbox:plugins/events-outbox/internal/core 1200 internal
+          go run ./tools/kernelcheck lines sdk/def/jobs/v0 400 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/jobs/v0/fake 900
           go run ./tools/kernelcheck lines sdk/def/jobs/v0/conformance 1400
-          go run ./tools/kernelcheck lines sdk/def/events/v0 500 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/events/v0 200 fake conformance
           go run ./tools/kernelcheck lines sdk/def/events/v0/fake 500
-          go run ./tools/kernelcheck lines sdk/def/events/v0/conformance 1200
-          go run ./tools/kernelcheck lines plugins/config-refs 400 internal
-          go run ./tools/kernelcheck lines plugins/config-refs/internal/refs 400
+          go run ./tools/kernelcheck lines sdk/def/events/v0/conformance 900
+          go run ./tools/kernelcheck lines plugins/config-refs 200 internal
+          go run ./tools/kernelcheck lines plugins/config-refs/internal/refs 300
           go run ./tools/kernelcheck lines sdk/def/configrefs/v0 300 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/launch/v0 1296 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/loader/v0 500 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/composition/v0 209 fake conformance
-          go run ./tools/kernelcheck lines plugins/reload:plugins/reload/internal/engine 1176 internal
-          go run ./tools/kernelcheck lines sdk/def/reload/v0 682 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/launch/v0 1400 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/loader/v0 600 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/composition/v0 200 fake conformance
+          go run ./tools/kernelcheck lines plugins/reload:plugins/reload/internal/engine 1100 internal
+          go run ./tools/kernelcheck lines sdk/def/reload/v0 700 fake conformance
           go run ./tools/kernelcheck lines plugins/sidecars-static 700
-          go run ./tools/kernelcheck lines sdk/def/tenants/v0:sdk/def/tenants/v0/internal 300 fake conformance internal
-          go run ./tools/kernelcheck lines sdk/def/tenants/v0/fake 200
-          go run ./tools/kernelcheck lines sdk/def/tenants/v0/conformance 400
-          go run ./tools/kernelcheck lines plugins/tenant-handle 200
-          go run ./tools/kernelcheck lines plugins/remote:plugins/remote/internal/proxy 2300 internal
+          go run ./tools/kernelcheck lines sdk/def/tenants/v0:sdk/def/tenants/v0/internal 200 fake conformance internal
+          go run ./tools/kernelcheck lines sdk/def/tenants/v0/fake 100
+          go run ./tools/kernelcheck lines sdk/def/tenants/v0/conformance 200
+          go run ./tools/kernelcheck lines plugins/tenant-handle 100
+          go run ./tools/kernelcheck lines plugins/remote:plugins/remote/internal/proxy 2200 internal
           go run ./tools/kernelcheck lines . 100 $(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')
       - name: pluginApi check
         # ADR-060 decision 8: fails when the exported API of sdk/kernel or sdk/plugin
@@ -383,7 +385,7 @@ jobs:
         # vocabulary). An upstream name leaves it in the commit that adds the register entry
         # carrying it, from which the name lint U1 reads it (ADR-054 decisions 14 and 20).
         run: |
-          go run ./tools/kernelcheck lines boot 12900
+          go run ./tools/kernelcheck lines boot 13600
           go run ./tools/kernelcheck vocab boot tools/kernelcheck/vocabulary-boot.txt
           go run ./tools/kernelcheck coverage cover-boot.out github.com/mutex-solutions/aiops-platform/boot
       - name: Loader structural checks
@@ -409,33 +411,32 @@ jobs:
           done
       - name: Definition suite line caps
         # ADR-060 decision 35: a definition's suite is a package of its own, with the cap
-        # fixed at the S2a exit; the suite of launch has its exit cap of 600, by the
-        # note of 2026-12-07 at ADR-063 decision 36 (500, fixed, until then).
+        # fixed at the S2a exit; those that S3 grows were settled at its
+        # exit (ADR-064 decision 54).
         run: |
           go run ./tools/kernelcheck lines sdk/def/clock/v0/conformance 200
           go run ./tools/kernelcheck lines sdk/def/composition/v0/conformance 400
-          go run ./tools/kernelcheck lines sdk/def/configrefs/v0/conformance 500
-          go run ./tools/kernelcheck lines sdk/def/reload/v0/conformance 400
-          go run ./tools/kernelcheck lines sdk/def/launch/v0/conformance 900
+          go run ./tools/kernelcheck lines sdk/def/configrefs/v0/conformance 400
+          go run ./tools/kernelcheck lines sdk/def/reload/v0/conformance 200
+          go run ./tools/kernelcheck lines sdk/def/launch/v0/conformance 800
       - name: Command line caps
         # ADR-060 decision 35 and ADR-061, Consequences: the commands definition, its fake
         # and its suite, the cli row and each command row, with the caps fixed at the S2a
-        # exit; command-plugin has its exit cap of S2b (ADR-063 decision 36).
+        # exit; command-plugin has its cap of the S3 exit (ADR-064 decision 54).
         run: |
           go run ./tools/kernelcheck lines sdk/def/commands/v0 700 fake conformance
           go run ./tools/kernelcheck lines sdk/def/commands/v0/fake 200
           go run ./tools/kernelcheck lines sdk/def/commands/v0/conformance 800
           go run ./tools/kernelcheck lines plugins/cli 200
           go run ./tools/kernelcheck lines plugins/command-profile 300
-          go run ./tools/kernelcheck lines plugins/command-plugin 800
+          go run ./tools/kernelcheck lines plugins/command-plugin 700
           go run ./tools/kernelcheck lines plugins/command-trust 100
           go run ./tools/kernelcheck lines plugins/command-dist 200
           go run ./tools/kernelcheck lines plugins/command-key 100
       - name: Operations definition line caps
         # ADR-060 decision 35 and ADR-061: the operations definition, its fake and its
-        # suite are packages of their own, with their exit caps of S2b (ADR-063 decision
-        # 36): the suite 2,200 and the fake 2,000 by the rule (their notes of 2026-12-07
-        # and 2026-12-11 raised them while provisional).
+        # suite are packages of their own, with their caps of the S3 exit (ADR-064 decision
+        # 54).
         run: |
           go run ./tools/kernelcheck lines sdk/def/operations/v0 1100 fake conformance
           go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 2100

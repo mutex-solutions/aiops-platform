@@ -146,31 +146,13 @@ func (v *view) EnqueueTx(tx sql.Tx, j jobs.Job) (string, error) {
 	s := v.w.s
 	defer s.lock()()
 	made := s.make(owner{id, h.Tenant()}, h, j)
-	for _, written := range [][]*job{s.jobs, s.open[tx]} {
-		if o := made.holder(written); o != nil {
+	w := s.writes(tx)
+	for _, written := range [][]*job{s.jobs, w.made} {
+		if o := made.holder(written); o != nil && !w.ended(o) {
 			return o.ID, nil
 		}
 	}
-	if s.open == nil {
-		s.open = map[sql.Tx][]*job{}
-	}
-	s.open[tx] = append(s.open[tx], made)
-	if len(s.open[tx]) > 1 {
-		return made.ID, nil // the first job of tx registered what follows its end
-	}
-	end := func(commit bool) func() {
-		return func() {
-			defer s.lock()()
-			for _, o := range s.open[tx] {
-				if commit {
-					s.insert(o)
-				}
-			}
-			delete(s.open, tx)
-		}
-	}
-	tx.AfterCommit(end(true))
-	tx.OnRollback(end(false))
+	w.made = append(w.made, made)
 	return made.ID, nil
 }
 
@@ -259,26 +241,15 @@ func (v *view) own(ctx context.Context, id string, fn func(*job) error) error {
 		return err
 	}
 	defer v.w.s.lock()()
-	for _, j := range v.w.s.jobs {
-		if j.ID == id && j.owner == (owner{plugin, h.Tenant()}) && j.state != final {
-			return fn(j)
-		}
+	j, err := v.w.s.find(owner{plugin, h.Tenant()}, id, v.w.s.jobs)
+	if err != nil {
+		return err
 	}
-	return fmt.Errorf("%w: %s", jobs.ErrNotFound, id)
+	return fn(j)
 }
 
 func (v *view) Cancel(ctx context.Context, id string) error {
-	return v.own(ctx, id, v.cancel)
-}
-
-func (v *view) cancel(j *job) error {
-	if j.state == running {
-		j.cancelled = true
-		j.stop()
-		return nil
-	}
-	j.state, j.ended = final, v.w.s.now()
-	return nil
+	return v.own(ctx, id, v.w.s.cancel)
 }
 
 func (v *view) CancelTx(tx sql.Tx, id string) error {
@@ -288,11 +259,23 @@ func (v *view) CancelTx(tx sql.Tx, id string) error {
 	if tx.Tenant().Tenant() == "" {
 		return fmt.Errorf("CancelTx in a transaction with no tenant: %w", jobs.ErrRule4)
 	}
-	ctx := tenants.With(context.Background(), tx.Tenant())
-	if err := v.own(ctx, id, func(*job) error { return nil }); err != nil {
+	leave, err := v.enter()
+	if err != nil {
 		return err
 	}
-	tx.AfterCommit(func() { _ = v.own(ctx, id, v.cancel) }) // it may have ended meanwhile
+	defer leave()
+	plugin, err := v.plugin("")
+	if err != nil {
+		return err
+	}
+	s := v.w.s
+	defer s.lock()()
+	w := s.writes(tx)
+	j, err := s.find(owner{plugin, tx.Tenant().Tenant()}, id, s.jobs, w.made)
+	if err != nil || w.ended(j) {
+		return fmt.Errorf("%w: %s", jobs.ErrNotFound, id)
+	}
+	w.ends = append(w.ends, j)
 	return nil
 }
 

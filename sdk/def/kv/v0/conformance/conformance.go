@@ -9,6 +9,7 @@ package conformance
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,6 +53,7 @@ func Run(t *testing.T, mount Mount) {
 			{"kv.O11 the sweep reaches every tenant and no other table, the caller path one tenant", 0, roles},
 			{"kv.O12 a TTL counts from the call, however old its transaction is", 0, lateTTL},
 			{"kv.O13 a write that waits for another ends with its own transaction", 0, waits},
+			{"kv.O14 a key that breaks the rule is refused before the store", 0, keys},
 		} {
 			rec.Run(t, c.name, func(t *testing.T) { c.run(t, mount(t, c.every)) })
 		}
@@ -123,6 +125,37 @@ func handles(t *testing.T, env *Env) {
 	wantErr(t, "Set of no key", v.Set(a, "", nil, 0), kv.ErrKeyRequired)
 	wantErr(t, "Delete of no key", v.Delete(a, ""), kv.ErrKeyRequired)
 	wantErr(t, "Set with a negative TTL", v.Set(a, "k", nil, -time.Second), kv.ErrInvalidTTL)
+}
+
+// badKeys are keys that a store of text with an index cannot take, and a file system neither.
+var badKeys = map[string]string{"a control character": "a\x00b", "no UTF-8": "a\xffb", "513 bytes": strings.Repeat("k", 513)}
+
+// keys: every call refuses a key that breaks the rule of the definition, and a refused one
+// leaves the transaction of the caller as it was. The longest key passes.
+func keys(t *testing.T, env *Env) {
+	c, a := env.Consumer(t, One, ""), as(t, tenantA)
+	longest := strings.Repeat("é", 256)
+	must(t, c.KV.Set(a, longest, []byte("v"), 0))
+	want(t, c.KV, tenantA, longest, "v")
+	for what, key := range badKeys {
+		_, _, err := c.KV.Get(a, key)
+		for call, err := range map[string]error{"Get": err, "Set": c.KV.Set(a, key, nil, 0), "Delete": c.KV.Delete(a, key)} {
+			if !errors.Is(err, kv.ErrKeyRequired) {
+				t.Errorf("%s of a key with %s = %v, want ErrKeyRequired", call, what, err)
+			}
+		}
+		if err := c.InTx(a, func(tx sql.Tx) error {
+			if err := c.Write(a, tx, what); err != nil {
+				return err
+			}
+			if s, d := c.KV.SetTx(tx, key, nil, 0), c.KV.DeleteTx(tx, key); !errors.Is(s, kv.ErrKeyRequired) || !errors.Is(d, kv.ErrKeyRequired) {
+				t.Errorf("SetTx and DeleteTx of a key with %s = %v and %v, want ErrKeyRequired", what, s, d)
+			}
+			return nil
+		}); err != nil {
+			t.Errorf("the transaction of a refused key with %s = %v", what, err)
+		}
+	}
 }
 
 func expiry(t *testing.T, env *Env) {

@@ -3234,9 +3234,15 @@ of the view. The two scope cases have their tests: case O6 of the suite of `secr
 the provider the context of another fiber, and
 `TestADispatcherReadsTheViewOfAContextThatItKept` in `test/kernels3` and
 `TestAKeptContextReadsAsItsRow` in `plugins/secrets` are the dispatcher that kept a context.
-The differential corpus runs on every commit. The property workload at full scale and the
-call-path gate have no recorded run on this line; both stay due on the head of group 1
-before it merges.
+The differential corpus runs on every commit; the next note has the other two checks.
+
+Note of 2026-12-24. **The property workload at full scale passed on this line**, on `8f2ef3a8`,
+on the three backends under `-race` in 4,589.98 s, with the criteria digest of
+`property-full-g13` (`test/spike/s0/results/property-full-s3-entry-read/`). **The call-path gate
+is owed on the measurement host before the release 0.1.0**, as the closing note of ADR-064
+decides. The production code of `sdk/kernel` differs from that of `d124a40`, on which the gate
+last passed, in the 13 lines of this addition alone. No group of S3 merged into `main` before
+the whole line, so the head of the line takes the place of the head of group 1.
 
 ## 2026-12-23 addition: the lease cost under the load of S3 (group 8; ADR-064 decisions 3 and 40)
 

@@ -53,15 +53,19 @@ func Serve(v def.KV) remote.CallbackServer { return Callbacks(server{v}) }
 
 type server struct{ kv def.KV }
 
+func answer(ctx context.Context, err error) error {
+	return remote.ErrorOf(ctx, def.Key.Name(), err, def.ErrKeyRequired, def.ErrInvalidTTL, def.ErrTenantRequired)
+}
+
 func (s server) Get(ctx context.Context, in *GetRequest) (*GetReply, error) {
 	value, found, err := s.kv.Get(ctx, in.Key)
-	return &GetReply{Value: value, Found: found}, err
+	return &GetReply{Value: value, Found: found}, answer(ctx, err)
 }
 
 func (s server) Set(ctx context.Context, in *SetRequest) (*SetReply, error) {
-	return &SetReply{}, s.kv.Set(ctx, in.Key, in.Value, time.Duration(in.TtlNanos))
+	return &SetReply{}, answer(ctx, s.kv.Set(ctx, in.Key, in.Value, time.Duration(in.TtlNanos)))
 }
 
 func (s server) Delete(ctx context.Context, in *DeleteRequest) (*DeleteReply, error) {
-	return &DeleteReply{}, s.kv.Delete(ctx, in.Key)
+	return &DeleteReply{}, answer(ctx, s.kv.Delete(ctx, in.Key))
 }

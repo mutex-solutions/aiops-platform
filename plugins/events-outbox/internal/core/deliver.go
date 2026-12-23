@@ -30,16 +30,18 @@ const (
 	// subscriber with them before it acknowledges those that are through and ends their jobs, in
 	// one transaction. With one for each event, each would wait for a flush of the log of the
 	// database, at which a subscription on a slow disk falls behind its emitters. A process that
-	// dies has at most those events delivered again.
+	// dies has at most those events delivered again. Where the acknowledgement before it took
+	// long, as on a disk that slows down, a batch goes on for worth times as long: a bound of
+	// its own would leave it with one event just there. So acknowledgements take at most about
+	// a fifth of an attempt, and a handler that is slow beside them has each event acknowledged.
 	ahead  = 10
 	gather = 50 * time.Millisecond
+	worth  = 4
 	// claimed is how long the job of an event waits that another attempt goes on to. It names
 	// that attempt, and waits on for as long as that runs.
 	claimed = time.Minute
-	// waits is the pause between two looks at whether it does.
-	waits = 5 * time.Second
 	// again is the wait of an event that failed behind another, before its own first attempt,
-	// and of one whose subscription is still at work.
+	// and of one whose subscription is still at work, here or on another process.
 	again = time.Second
 	// A process with no live subscriber gives a job back at once for longer than the interval
 	// at which another process looks for jobs, and then keeps it back, at first for twice as
@@ -103,7 +105,7 @@ func (r *row) next(ctx context.Context, tx sql.Tx, subscription string, n int) (
 // with the event of the job, acknowledges it, and goes on to the events behind it for a
 // slice. A failure of the first is a failed attempt of the job; one of another is left to
 // the job of that event.
-func (r *row) deliver(ctx context.Context, j jobs.Job) error {
+func (r *row) deliver(ctx context.Context, j jobs.Job) (failed error) {
 	var w work
 	if err := json.Unmarshal(j.Payload, &w); err != nil {
 		return fmt.Errorf("events-outbox: the argument of a deliver job: %w", err)
@@ -115,36 +117,47 @@ func (r *row) deliver(ctx context.Context, j jobs.Job) error {
 	if len(due) == 0 || due[0].event.Seq != w.Seq {
 		return nil // the subscription is gone, or another job delivers the event
 	}
-	s, own, run, end, wait := r.begin(ctx, w, due[0].topicKey)
+	s, own, run, end, wait := r.begin(ctx, w, j.ID, due[0].topicKey)
 	if s == nil {
 		return jobs.SnoozeFor(wait)
 	}
-	defer end()
+	defer func() { end(failed == nil) }()
 	for _, id := range w.After {
-		if on, err := r.runs(own, id); err != nil {
+		if on, err := r.runs(own, w.Subscription, id); err != nil {
 			return err
 		} else if on {
-			return jobs.SnoozeFor(waits)
+			return jobs.SnoozeFor(again)
 		}
 	}
 	leaves := func() bool { return s.c.Std().Err() != nil }
+	batch := gather
 	for until := time.Now().Add(slice); len(due) > 0; {
 		n, on, err := 0, true, error(nil)
-		for begun := time.Now(); on && err == nil && n < len(due) && (n == 0 || time.Since(begun) < gather); {
+		for begun := time.Now(); on && err == nil && n < len(due) && (n == 0 || time.Since(begun) < batch); {
 			on = time.Now().Before(until) && !leaves() && r.act.Std().Err() == nil
 			if err = call(run, s.h, due[n].event); err == nil {
 				n++
 			}
 		}
 		early, tried := n < len(due), 1 // the job of the next event waits out a claim, and what failed
-		if n > 0 {
+		gone := r.act.Std().Err()
+		if gone == nil && n > 0 {
+			begun := time.Now()
 			behind, lost := r.acknowledge(own, w.Subscription, due[:n], on && err == nil, j.ID)
+			batch = max(gather, worth*time.Since(begun))
 			if lost != nil {
-				err, tried = lost, n
+				err, tried, gone = lost, n, r.act.Std().Err()
 			} else {
 				r.done.Record(ctx, float64(n), "ok")
 				due = behind
 			}
+		}
+		if gone != nil { // the row unloads, and what it still writes is refused
+			r.done.Record(ctx, float64(max(n, 1)), "snoozed")
+			if due[0].job != "" {
+				return nil
+			}
+			return gone
 		}
 		if err != nil {
 			outcome := "error"
@@ -177,9 +190,10 @@ func (r *row) deliver(ctx context.Context, j jobs.Job) error {
 }
 
 // move has the job id of the head of a subscription, which waits out a claim, run after d. When
-// that fails, as in an outage, the relay moves the job once it reaches the database.
+// that fails, as in an outage, the relay moves the job once it reaches the database. That of a
+// row which unloads is the next one's, which is no warning.
 func (r *row) move(ctx context.Context, s *subscriber, subscription, id string, d time.Duration) {
-	if err := r.jobs.Snooze(ctx, id, time.Now().Add(d)); err != nil && !errors.Is(err, jobs.ErrNotFound) && !errors.Is(err, jobs.ErrRunning) {
+	if err := r.jobs.Snooze(ctx, id, time.Now().Add(d)); err != nil && r.act.Std().Err() == nil && !errors.Is(err, jobs.ErrNotFound) && !errors.Is(err, jobs.ErrRunning) {
 		r.log.Warn("a deliver job is left to the relay", "error", err)
 		r.mu.Lock()
 		delete(s.sent, subscription)
@@ -190,8 +204,15 @@ func (r *row) move(ctx context.Context, s *subscriber, subscription, id string, 
 // runs says whether another process runs an attempt of the job id: a job that waits is moved
 // to now, which does no harm to one whose event is settled, and one that is final is not
 // found. The job of a process that was killed runs until the provider of jobs gives it back.
-// The caller holds the subscription here, so no attempt of this process has the job.
-func (r *row) runs(ctx context.Context, id string) (bool, error) {
+// The caller holds the subscription here, so no attempt of this process has the job: one that
+// was done here has ended, though the provider of jobs may take a moment to write that.
+func (r *row) runs(ctx context.Context, subscription, id string) (bool, error) {
+	r.mu.Lock()
+	ended := r.last[subscription] == id
+	r.mu.Unlock()
+	if ended {
+		return false, nil
+	}
 	err := r.jobs.Snooze(ctx, id, time.Now())
 	switch {
 	case errors.Is(err, jobs.ErrRunning):
@@ -204,9 +225,10 @@ func (r *row) runs(ctx context.Context, id string) (bool, error) {
 
 // begin finds the live subscriber of k and holds it until end, with the context of the
 // attempt and that of its handler. Both end with ctx, and once the subscriber unloads: that of
-// the handler at once, and that of the attempt, which writes how it went, after a grace.
-// Without a subscriber it returns how long the job waits.
-func (r *row) begin(ctx context.Context, w work, k topicKey) (s *subscriber, own, run context.Context, end func(), wait time.Duration) {
+// the handler at once, and that of the attempt, which writes how it went, after a grace. The
+// caller tells end whether the job id is done. Without a subscriber it returns how long that
+// job waits.
+func (r *row) begin(ctx context.Context, w work, id string, k topicKey) (s *subscriber, own, run context.Context, end func(done bool), wait time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s = r.live[k]
@@ -231,12 +253,15 @@ func (r *row) begin(ctx context.Context, w work, k topicKey) (s *subscriber, own
 		cancel() // the unload may have passed over this delivery
 	}
 	s.running[w.Subscription] = cancel
-	return s, own, run, func() {
+	return s, own, run, func(done bool) {
 		cancel()
 		r.drop(s, &stop)
 		stop(nil)
 		r.mu.Lock()
 		delete(s.running, w.Subscription)
+		if done { // the job does not come back, here or elsewhere
+			r.last[w.Subscription] = id
+		}
 		r.mu.Unlock()
 		leave()
 		r.ring() // the relay passed over the subscription

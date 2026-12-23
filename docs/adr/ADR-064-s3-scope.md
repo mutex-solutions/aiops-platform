@@ -1584,6 +1584,12 @@ applies to a profile that is not a server profile (ADR-061:1153-1158). ADR-062 d
     capabilities for every plugin; (c) reviewed SQL text per plugin. Taken: (a), as
     `00:265` words it ("the provider generates and binds the statements"); (b) is less
     reviewable, and (c) is excluded by the owner's decision of 2026-11-19.
+    Note of 2026-12-24, under the same delegation: a filter reads the one input field that
+    is mapped to its column, so a column has one filter in an operation. Two bounds on one
+    column shared one value and found nothing; the catalog refuses them now. A window with
+    a value for each end needs a filter that names its input field, which is a minor of
+    `sql` when the first plugin needs one: no operation of S3 does. Alternative: that minor
+    now, for no consumer.
 
 21. **Catalog review and versioning** (decided under the owner's delegation of
     2026-12-05). The catalog is part of the schema declaration: its digest is in the
@@ -2857,7 +2863,9 @@ items of its list. They are outside S3 and remain in force after the report clos
       a distribution that derive one name, and a migrator in a plugin that the allowed
       set of `jobs` does not list, each refused by check 7 at `dist build` and at boot
       and reported not evaluated by `plugin check` when the release's manifest does not
-      decide it; a long plugin id whose derived name stays within 44 bytes; a
+      decide it (note of 2026-12-24: the shape of ADR-048 gives a schema entry no name, so
+      the first case is a field that the reader does not know, and check 1 refuses the
+      manifest for it); a long plugin id whose derived name stays within 44 bytes; a
       participant `aiops-test/ev` beside a plugin `aiops-test/ev-m`, no role of one named
       as a role of the other (decision 23); `durable` refusing to create a name that its
       registry holds for another plugin id (decision 26); a remote manifest with a
@@ -3295,6 +3303,123 @@ adds gets a provisional cap by a dated note in the commit that adds it, and any 
 S2b-added package, `sdk/testkit/cycle` and `sdk/testkit/ocitest` included, keeps its
 S2b exit cap. The coverage gate of 100 per cent stays on `sdk/kernel`, `boot` and
 `loader` (`00:305`).
+#### The caps at the S3 exit
+
+Note of 2026-12-24. No cap of S3 is provisional any more. Each is the measured count plus ten
+per cent, rounded up to the next hundred, at least 100, in this table, the Makefile, `ci.yml`
+and `tools/kernelcheck/caps_test.go`, and `TestS3CapsAreSettled` holds the four together.
+`sdk/def/internal/scopetest`, a package of S3 that had no cap, has one from here. The counts are
+of the commit that settles them; where a later fix takes a count past the hundred of its cap,
+the row is measured again, as at the exit of S2b.
+
+| Package | Measured | S3 exit cap |
+|---|---|---|
+| `boot` | 12,306 | 13,600 |
+| `cmd/aiopsctl/smokeboot` | 298 | 400 |
+| `internal/authoring` | 1,900 | 2,100 |
+| `internal/builder` | 4,393 | 4,900 |
+| `internal/container` | 2,544 | 2,800 |
+| `internal/plugingen` | 1,190 | 1,400 |
+| `internal/sqlsite` | 111 | 200 |
+| `internal/vet` | 1,278 | 1,500 |
+| `plugins/blob-s3:plugins/blob-s3/internal/s3` | 587 | 700 |
+| `plugins/command-plugin` | 612 | 700 |
+| `plugins/config-refs` | 130 | 200 |
+| `plugins/config-refs/internal/refs` | 192 | 300 |
+| `plugins/durable:plugins/durable/internal/core` | 2,774 | 3,100 |
+| `plugins/events-outbox:plugins/events-outbox/internal/core` | 1,033 | 1,200 |
+| `plugins/http-server:plugins/http-server/internal/core` | 454 | 500 |
+| `plugins/jobs-queue:plugins/jobs-queue/internal/core` | 1,485 | 1,700 |
+| `plugins/kek-local-file` | 186 | 300 |
+| `plugins/kv-postgres` | 381 | 500 |
+| `plugins/limiter:plugins/limiter/internal/bucket` | 625 | 700 |
+| `plugins/operations/internal/operations` | 7,615 | 8,400 |
+| `plugins/reload-socket/internal/socket` | 138 | 200 |
+| `plugins/reload:plugins/reload/internal/engine` | 972 | 1,100 |
+| `plugins/remote:plugins/remote/internal/proxy` | 1,957 | 2,200 |
+| `plugins/secrets:plugins/secrets/internal/envelope` | 522 | 600 |
+| `plugins/sql-platform` | 464 | 600 |
+| `plugins/sql-postgres` | 1,034 | 1,200 |
+| `plugins/telemetry` | 326 | 400 |
+| `plugins/tenant-handle` | 26 | 100 |
+| `python` | 3,784 | 4,200 |
+| `sdk/def/blob/v0` | 90 | 100 |
+| `sdk/def/blob/v0/conformance` | 448 | 500 |
+| `sdk/def/blob/v0/fake` | 149 | 200 |
+| `sdk/def/composition/v0` | 127 | 200 |
+| `sdk/def/composition/v0/conformance` | 278 | 400 |
+| `sdk/def/configrefs/v0` | 215 | 300 |
+| `sdk/def/configrefs/v0/conformance` | 351 | 400 |
+| `sdk/def/durable/v0` | 495 | 600 |
+| `sdk/def/durable/v0/conformance` | 346 | 400 |
+| `sdk/def/durable/v0/fake` | 257 | 300 |
+| `sdk/def/events/v0` | 146 | 200 |
+| `sdk/def/events/v0/conformance` | 786 | 900 |
+| `sdk/def/events/v0/fake` | 372 | 500 |
+| `sdk/def/http/v0` | 95 | 200 |
+| `sdk/def/http/v0/conformance` | 390 | 500 |
+| `sdk/def/http/v0/fake` | 208 | 300 |
+| `sdk/def/internal/scopetest` | 129 | 200 |
+| `sdk/def/jobs/v0` | 306 | 400 |
+| `sdk/def/jobs/v0/conformance` | 1,188 | 1,400 |
+| `sdk/def/jobs/v0/fake` | 742 | 900 |
+| `sdk/def/kek/v0` | 41 | 100 |
+| `sdk/def/kek/v0/conformance` | 205 | 300 |
+| `sdk/def/kek/v0/fake` | 124 | 200 |
+| `sdk/def/kv/v0` | 64 | 100 |
+| `sdk/def/kv/v0/conformance` | 696 | 800 |
+| `sdk/def/kv/v0/fake` | 276 | 400 |
+| `sdk/def/launch/v0` | 1,255 | 1,400 |
+| `sdk/def/launch/v0/conformance` | 655 | 800 |
+| `sdk/def/limiter/v0` | 116 | 200 |
+| `sdk/def/limiter/v0/conformance` | 363 | 400 |
+| `sdk/def/limiter/v0/fake` | 250 | 300 |
+| `sdk/def/loader/v0` | 461 | 600 |
+| `sdk/def/metrics/v0` | 298 | 400 |
+| `sdk/def/metrics/v0/conformance` | 404 | 500 |
+| `sdk/def/metrics/v0/fake` | 205 | 300 |
+| `sdk/def/operations/v0` | 967 | 1,100 |
+| `sdk/def/operations/v0/conformance` | 2,110 | 2,400 |
+| `sdk/def/operations/v0/fake` | 1,824 | 2,100 |
+| `sdk/def/reload/v0` | 612 | 700 |
+| `sdk/def/reload/v0/conformance` | 154 | 200 |
+| `sdk/def/secrets/v0` | 59 | 100 |
+| `sdk/def/secrets/v0/conformance` | 324 | 400 |
+| `sdk/def/secrets/v0/fake` | 224 | 300 |
+| `sdk/def/sql/v0` | 684 | 800 |
+| `sdk/def/sql/v0/conformance` | 1,629 | 1,800 |
+| `sdk/def/sql/v0/driver` | 2,721 | 3,000 |
+| `sdk/def/sql/v0/fake` | 773 | 900 |
+| `sdk/def/tenants/v0/conformance` | 145 | 200 |
+| `sdk/def/tenants/v0/fake` | 36 | 100 |
+| `sdk/def/tenants/v0:sdk/def/tenants/v0/internal` | 96 | 200 |
+| `sdk/def/tracer/v0` | 130 | 200 |
+| `sdk/def/tracer/v0/conformance` | 275 | 400 |
+| `sdk/def/tracer/v0/fake` | 107 | 200 |
+| `sdk/plugin` | 1,565 | 1,800 |
+| `sdk/remote/kernelside` | 1,947 | 2,200 |
+| `sdk/remotehost:sdk/remotehost/telemetry` | 2,435 | 2,700 |
+| `sdk/testkit/sqlfake` | 266 | 300 |
+| `sdk/testkit/sqlfake/embedded` | 334 | 400 |
+| `tools/adaptergen` | 2,205 | 2,500 |
+| `tools/teststores` | 171 | 200 |
+
+S3 leaves these as the exits before it fixed them: `sdk/kernel` at 8,200, `loader` at 1,300,
+`plugins/operations/internal/unit` at 300, `internal/packsuite` at 400,
+`internal/remotesuite` at 500, `sdk/remote` at 500, `sdk/remote/handshake` at 100,
+`sdk/remote/v0` at 100, `sdk/testkit/expectfail` at 200, `templates` at 300,
+`sdk/def/sidecars/v0` at 100, `sdk/def/sidecars/v0/fake` at 200,
+`sdk/def/sidecars/v0/conformance` at 300, `plugins/sidecars-static` at 700, `.` at 100,
+`cmd/aiopsctl:internal/aiopsctl` at 300, `plugins/operations` at 200,
+`plugins/reload-socket` at 400, `sdk/testkit/cycle` at 200, `sdk/testkit/ocitest` at 400,
+`sdk/def/echoers/v0` at 100, `sdk/def/echoers/v0/fake` at 300,
+`sdk/def/echoers/v0/conformance` at 800, `sdk/def/stampers/v0` at 100,
+`sdk/def/stampers/v0/fake` at 300, `sdk/def/stampers/v0/conformance` at 800,
+`sdk/def/clock/v0/conformance` at 200, `sdk/def/commands/v0` at 700,
+`sdk/def/commands/v0/fake` at 200, `sdk/def/commands/v0/conformance` at 800, `plugins/cli`
+at 200, `plugins/command-profile` at 300, `plugins/command-trust` at 100,
+`plugins/command-dist` at 200, `plugins/command-key` at 100, `sdk/remote/def/*/v*` at 100.
+
 ### CI jobs
 
 55. Added to `.github/workflows/ci.yml` and mirrored in the Makefile:
@@ -4290,10 +4415,10 @@ decision; every requirement and every open item above stands.
   - **Not run where this was written:** the exits, `remote-runtime`, `systemd-units` and `builder-image`, which need a container runtime that only CI has. The parts of them that this changes have cases on a runtime that is a stand-in. The case of the job `builder` ran on PostgreSQL and on the stand-in S3 server of the tests of `blob-s3`, so its build is held and the store is not.
 - **2026-12-23: the closing text of groups 1 to 4 (decisions 5, 7, 45 and 51).** Decided under the owner's delegation of 2026-12-05.
   - **The lines of decision 5** for groups 1 to 4 are edited: in `03`, `07` and `08`, harness:210, plugin:401 and the record of `00`. Decision 5 has each line edited in the commit that builds the part, and has the texts that name `jobs-river` edited in the commit that adds the row. Those commits left most of them, so the record contradicted merged code for a time; this one ends that. The two figures that draw the jobs provider and the one that names the type of `Spec.Durable` are drawn again.
-  - **The notes of 2026-12-20 stand here alone.** `07`, `08` and ADR-044, 047 and 054 held copies of them, with lists of what was pending on that day. The copies are removed. In the notes of 2026-12-19 and 2026-12-20 above, a list that says "pending and not claimed" is the state of that day and no open item; the dated notes that follow them, and this one, say what is open.
+  - **The notes of 2026-12-20 stand here alone.** `07`, `08` and ADR-044, 047 and 054 held copies of them, with lists of what was pending on that day. The copies are removed. ADR-045, 048, 060 and 063 keep theirs, each under a note of 2026-12-24 that says what replaces it. In the notes of 2026-12-19 and 2026-12-20 above, a list that says "pending and not claimed" is the state of that day and no open item; the dated notes that follow them, and this one, say what is open.
   - **The generated two-tenant case** names what it waits for: a record of the tenant of each call in every fake, and `tenant-trees` (decision 7).
   - **The counts of the bound keys.** From S3 there are 21 consumer-bound keys, the 20 of decision 3 and `configRefsResolvers`, and 47 provider-bound ones. The three keys of `configrefs` are among the 47; the count of 39 at the S2b exit had left out the two that existed then.
-  - **Open in group 1:** a recorded run of the full property workload and of the call-path gate on the head of the group (decision 3), and one of the container paths on a real runtime, which only CI makes.
+  - **Open in group 1** (closed or handed on by the closing note of 2026-12-24)**:** a recorded run of the full property workload and of the call-path gate on the head of the group (decision 3), and one of the container paths on a real runtime, which only CI makes.
   - **Closed in group 2** since the review of the second wave: the jobs of a process that is killed go on within about a minute and a half, and so does a subscription whose `deliver` job was one of them (the notes of 2026-12-22 on `jobs-queue` and `events-outbox`).
   - **Open in group 3:** a run of the measurements of decision 25 on a dedicated host, owed before 0.1.0. The run of 2026-12-23 passed on a shared host, and on it the S3 legs of ADR-045 are ratified (its result section of that date). A plugin that subscribes on the edge or the api role alone gets no event, since the `deliver` jobs run on the worker role, and nothing refuses it.
   - **Open in group 4:** nothing of its cards: the cases that run two packs of the test release, and `secret:` references, on the built binary are in the note that follows (decisions 33, 38 and 43). `00` section 5.4 gives a tenant's data key a yearly rotation, and `tenant_dek` holds one key for each tenant: no decision here builds the rotation, and a later step has to extend the schema for it. The key of a tenant leaves with the delete saga (S4b).
@@ -4424,7 +4549,7 @@ decision; every requirement and every open item above stands.
   - **The cause was a ceiling of `jobs-queue`.** River looks for the jobs of one queue class at most every 100 ms and takes no more of them than the class has free workers, of which there are ten. So a class started 100 jobs a second at most, however short they are, and the load of decision 40 enqueues 100 a second. What waited after a restart was never worked off, and each restart added its own share. In ten cycles of `events-outbox` the jobs that waited grew from 4 to 433, by some 40 in each cycle, the oldest of them was 4.3 s old, and the last result came after 6.6 s. The number of restarts has no part in it: without a pause in the load the same backlog comes from anything that stops a class for a moment.
   - **The client rests 20 ms between two looks**, so ten workers start up to 500 short jobs a second. In the same ten cycles at most ten jobs waited and the last result came after 0.8 to 1.5 s, with no growth. `TestJobsQueueWorksOffABacklogOnDSN` holds a class to working off 600 jobs faster than the load brings them: by the old ceiling they took 5.9 s, and now 1.2 s. A class that has work asks the database up to 50 times a second, and one that is idle asks as before. A handler that comes back for a missing kind or subscriber still comes at half of the workers in 100 ms, so many of them take a tenth of what a class can fetch. Alternatives: 50 ms, the first repair, which gives 200 jobs a second, so what waits takes as long to be worked off under the load as it took to gather; 20 workers in each class, which lifts the ceiling to 200 and lets twice as many jobs of a class wait for the same connections; a lower rate in the suite, which is another load than that of decision 40 and leaves the ceiling to an operator.
   - **A subscription has a ceiling too, and the disk of the database sets it.** It was open in this note, and the note "a subscription acknowledges its events in batches" at the end of this record closes it. The events of one subscription come one after the other, and each waits for three commits, of its handler, of its acknowledgement and of the end of its job. At 100 events a second they have 10 ms together. Measured with four processors for the process and both stores, and a wait added to each flush of the log: with none a subscription keeps up; with 1 ms up to 244 events waited, and were worked off; with 2 ms `events-outbox` passed twice, its last result after 1.0 s and 4.2 s, while `sql-postgres` and `jobs-queue` failed bound 3 with 9,000 events waiting after four cycles; with 3 ms 1,000 waited after 80 s. So this one also grows with the restarts, on a disk that is slow. A hosted runner has delivered 1,000 events at 100 a second to each of two subscribers with 0.1 s to go (`TestEventsOutboxKeepsUpOnDSN`), beside a smaller load than that of X5. An acknowledgement that does not wait for the flush, which a crash of the database turns into a second delivery and no loss, took the 4.2 s to 0.9 s in one comparison. It is not made here, since it is a change of `events-outbox` and not of the exit.
-  - **X5** is `TestS3ExitRestart/<provider>` of `test/infra`. It builds the test release, starts the site of the exit without its author, and gives the running kernel container the command of the restart case with `AIOPS_RESTART_PROVIDER` as the only variable of the case, so nothing makes the run smaller; `AIOPS_EXIT_DATABASE` says where the database of the site keeps its data (the last note of this record). Each provider has a home, stores and a container of its own. After the last cycle the container, its start and its count of restarts are those of before (bound 1). The report stays with the logs of the job, of a run that passes too. Beside it `queues.log` has every 15 s how many jobs and events wait and how old the oldest job is, so a log tells the two ceilings apart, and how long a flush of the log of the database took on average so far. The rows of the two ledgers are those of the bundle: no step of X5 installs an artifact.
+  - **X5** is `TestS3ExitRestart/<provider>` of `test/infra`. It builds the test release, starts the site of the exit without its author, and gives the running kernel container the command of the restart case with `AIOPS_RESTART_PROVIDER` as the only variable of the case, so nothing makes the run smaller; `AIOPS_EXIT_DATABASE` says where the database of the site keeps its data (the note of 2026-12-23 on that). Each provider has a home, stores and a container of its own. After the last cycle the container, its start and its count of restarts are those of before (bound 1). The report stays with the logs of the job, of a run that passes too. Beside it `queues.log` has every 15 s how many jobs and events wait and how old the oldest job is, so a log tells the two ceilings apart, and how long a flush of the log of the database took on average so far. The rows of the two ledgers are those of the bundle: no step of X5 installs an artifact.
   - **The kernel of that site starts twice.** Its pools have the eight connections of the restart case, which are in the DSN of the runtime login, and the harness writes that file as it starts the stores. Alternative: a size in the harness of every exit, which the other steps do not need.
   - **The time.** The job has 120 minutes and `go test` 105 of them for one provider, so that the test keeps the logs before the job is ended. `make s3-exit-restart` without `PROVIDER` takes the 13 in turn, in 300.
 - **2026-12-23: steps X1 to X4, X6 and X7 of the exit (decisions 30, 33, 37, 42, 43 and 55).** Decided under the owner's delegation of 2026-12-05.
@@ -4442,8 +4567,8 @@ decision; every requirement and every open item above stands.
   - **A run that fails keeps** what every container of each runtime wrote and its state, and the files of the homes without `remote/`, in the directory of the logs, which the job uploads. A step that fails stops no other, and the same is kept three minutes before the time of `go test` ends.
 - **2026-12-23: a subscription acknowledges its events in batches (decisions 11, 12, 40 and 54).** Decided under the owner's delegation of 2026-12-05.
   - **What was open.** Each event of a subscription waited for three commits one after the other: that of its handler, that of its acknowledgement, which also enqueues the job of the next event, and that of the end of its own job. With 2 ms added to each flush of the log a subscription went through 110 events a second, where the load of decision 40 brings 100, so what waited after a restart was never worked off.
-  - **An attempt goes on to up to ten events at a time.** It calls the subscriber with them one after the other, and one transaction acknowledges those that are through, ends their jobs and enqueues the jobs of the next ten. It does so when the ten are through, when one fails, when the subscriber unloads, and once it has called the subscriber for 50 ms, so a slow handler has each event acknowledged as before. When nothing waits behind an event, the batch is that event. The acknowledgement waits for the flush, as every commit of the row does.
-  - **Measured**, with a handler that commits, in events a second of one subscription, over two runs of 300 events:
+  - **An attempt goes on to up to ten events at a time.** It calls the subscriber with them one after the other, and one transaction acknowledges those that are through, ends their jobs and enqueues the jobs of the next ten. It does so when the ten are through, when one fails, when the subscriber unloads, and once it has called the subscriber for 50 ms, or for four times as long as the acknowledgement before it took where that is more (a note of 2026-12-24 below), so a slow handler has each event acknowledged as before. When nothing waits behind an event, the batch is that event. The acknowledgement waits for the flush, as every commit of the row does. An unload of the row itself, or of a row that it needs, acknowledges nothing: `sql-postgres` admits no commit of a row that unloads, so the attempt ends there and logs no warning, also when the unload begins while the acknowledgement runs (2026-12-24).
+  - **Measured**, with a handler that commits, in events a second of one subscription, over two runs of 300 events, with a batch that ended after 50 ms on every disk:
 
     | Added to each flush | Before | The acknowledgement alone does not wait | Neither does its transaction with the enqueue | Batches, taken |
     |---|---|---|---|---|
@@ -4456,13 +4581,13 @@ decision; every requirement and every open item above stands.
 
     The restart case of `sql-postgres`, four cycles with four processors: with 3 ms it failed bounds 3 and 4 before, with 5,448 events waiting at the most, and now passes all seven, with 67 at the most and the last result after 0.8 s. With 5 ms it passes too: up to 1,168 events waited after a restart and were worked off, and the last result came after 12.9 s of the 30 s.
   - **Options for the acknowledgement**: (a) batches, as above; (b) an acknowledgement that commits without waiting for the flush, which a crash of the database turns into a second delivery and no loss; (c) several events of a subscription at once; (d) as it was. Taken: (a). (b) gains nothing as it may be done: the enqueue of the next job is in the transaction of the acknowledgement and has to wait for its flush, so in a transaction of its own it takes the place of the flush that was saved. With the enqueue left unflushed too it reaches 100 events a second up to 3 ms and no further, since the handler and the end of the job still wait. (c) breaks the `seq` order of `03:107`; several subscriptions run beside each other already. (d) waits for three flushes an event, and (a) for little more than one.
-  - **What a batch costs.** A process that is killed, or a database that crashes, has the events of the batch delivered again that were handled and not acknowledged: up to ten where it was one, and with a handler that takes over 50 ms still one. Decision 12 promises at least once, and a subscriber is idempotent on the id of the event. Up to ten payloads of a subscription are in memory at once.
-  - **Each event keeps a job of its own** (`03:121`). The job of an event that an attempt goes on to waits for a minute and names, in `after`, the job of that attempt and those of the events between the two. Any of them may be the attempt that delivers the subscription when that job is fetched: the first, or one that took over from it. While one of them runs, the job is left alone. Alternative: a job for each batch, which was refused with "one job for many events" in the note of 2026-12-22.
-  - **`jobs` has `CancelTx(tx, id)`**, `Cancel` in the transaction of the caller, beside `EnqueueTx`; the suite holds every provider to it in O5. `jobs` stays at 0.1, which is not on `main`. The end of each job in a transaction of its own takes a flush for each, and PostgreSQL lets no two commits that notify flush at once: River notifies of a job that is cancelled and `emit` notifies of an event, so those ends, made beside the deliveries, by one to ten at once, left a subscription at 2.3 to 4.4 flushes an event against 3.4 before. Alternatives: to leave the jobs of delivered events to run out and find nothing, which takes a worker for each event a second time, a minute later; an end of several jobs at once in `jobs`, which has a flush of its own.
+  - **What a batch costs.** A process that is killed, or a database that crashes, has the events of the batch delivered again that were handled and not acknowledged: up to ten where it was one, and still one with a handler that takes over 50 ms and longer than four acknowledgements. So does a restart in place of `events-outbox`, or of a row that it needs, under a backlog: four restarts of `events-outbox` with a handler of 4 ms had 2, 10, 10 and 10 events delivered again. Decision 12 promises at least once, and a subscriber is idempotent on the id of the event. Up to ten payloads of a subscription are in memory at once.
+  - **Each event keeps a job of its own** (`03:121`). The job of an event that an attempt goes on to waits for a minute and names, in `after`, the job of that attempt and those of the events between the two. Any of them may be the attempt that delivers the subscription when that job is fetched: the first, or one that took over from it. While one of them runs, the job is left alone, and looks again after a second. An attempt that ended in this process is no such one, though River writes its end up to a quarter of a second later (2026-12-24): before, the job that took over in that moment waited 5 s, which 2 of 18 hand-overs of a backlog did. `TestEventsOutboxHandsOverOnDSN` delivers a backlog over several attempts and allows no pause over 3 s; the longest was 0.4 to 0.8 s, the time in which a job that is moved to now is found. Alternative: a job for each batch, which was refused with "one job for many events" in the note of 2026-12-22.
+  - **`jobs` has `CancelTx(tx, id)`**, `Cancel` in the transaction of the caller, beside `EnqueueTx`; the suite holds every provider to it in O5 and O14. The note of 2026-12-24 on the review of the ninth wave says how it cancels a job that runs. `jobs` stays at 0.1, which is not on `main`. The end of each job in a transaction of its own takes a flush for each, and PostgreSQL lets no two commits that notify flush at once: River notifies of a job that is cancelled and `emit` notifies of an event, so those ends, made beside the deliveries, by one to ten at once, left a subscription at 2.3 to 4.4 flushes an event against 3.4 before. Alternatives: to leave the jobs of delivered events to run out and find nothing, which takes a worker for each event a second time, a minute later; an end of several jobs at once in `jobs`, which has a flush of its own.
   - **After an outage a subscription goes on at once.** When an attempt could not move the job of the next event, since the database did not answer, that job waited out its minute. The relay brings it forward now in its next pass that reaches the database.
-  - **The tests.** `TestEventsOutboxDatabaseCrashOnEmbedded` has a server of its own and kills one of its processes, at which PostgreSQL ends all others and recovers from its log, as after an immediate stop. It does so between the handler and the acknowledgement: 11 of 60 events were acknowledged, the 7 that were handled after them came again, none was missing or out of order, and none of the 11 came back. With an acknowledgement that does not wait for the flush the 11 came again, so the test sees the difference. `TestEventsOutboxKeepsUpOnASlowDiskOnDSN` adds 10 ms to each flush and allows an event the time of 2.25 commits: it took 3.1 to 3.4 and takes 1.5 to 1.8. `TestAttemptGoesOnOnDSN` holds the jobs and what they name.
-  - **What is left.** The commit of the handler remains for each event, so with some 7 ms for a flush one subscription alone is at 100 events a second again, and beside the whole load of X5 with 6 ms already: there the restart case of `tenant-handle` had 4,900 events waiting in its sixth minute and failed bounds 3 and 4. A subscriber that expects more on such a disk has to take several topics. So the exit still rests on its disk, and the last note of this record says where X5 keeps its database.
-- **2026-12-23: the full restart runs and the end of the S0 probes (decisions 3, 40 and 49).** Decided under the owner's delegation of 2026-12-05. All 13 providers passed 30 cycles on a shared host with their data in memory. `test/spike/s3/results/restart` has the reports, ADR-059 the limits, which stay, and ADR-034 the lease cost. A run on a dedicated host is owed before 0.1.0. The last two S0 probes are deleted, and `test/spike/s0/README.md` maps each of their cases to its test.
+  - **The tests.** `TestEventsOutboxDatabaseCrashOnEmbedded` has a server of its own and kills one of its processes, at which PostgreSQL ends all others and recovers from its log, as after an immediate stop. It does so between the handler and the acknowledgement: 11 of 60 events were acknowledged, the 7 that were handled after them came again, none was missing or out of order, and none of the 11 came back. With an acknowledgement that does not wait for the flush the 11 came again, so the test sees the difference. `TestEventsOutboxKeepsUpOnASlowDiskOnDSN` adds 10 ms and then 60 ms to each flush, and allows an event the time of 2.25 commits of its handler and an acknowledgement for every three events. With 10 ms an event took 3.1 to 3.4 commits before the batches, and takes 1.3. `TestAttemptGoesOnOnDSN` holds the jobs and what they name.
+  - **What is left.** The commit of the handler remains for each event, so with some 7 ms for a flush one subscription alone is at 100 events a second again, and beside the whole load of X5 with 6 ms already: there the restart case of `tenant-handle` had 4,900 events waiting in its sixth minute and failed bounds 3 and 4. A subscriber that expects more on such a disk has to take several topics. So the exit still rests on its disk, and the note of 2026-12-23 on where X5 keeps its database follows from it.
+- **2026-12-23: the full restart runs and the end of the S0 probes (decisions 3, 40 and 49).** Decided under the owner's delegation of 2026-12-05. All 13 providers passed 30 cycles on a shared host with their data in memory. `test/spike/s3/results/restart` has the reports, ADR-059 the limits, which stay, and ADR-034 the lease cost. They ran on commit `24901b3f`, and `README.md` there says what changed since. The four providers that the review of the ninth wave changed ran 30 cycles again on commit `72689864` (`test/spike/s3/results/restart-w9`), and `events-outbox` once more on `c0f2e602`, after its batches changed (`restart-w10`). A run of all 13 on a dedicated host is owed before 0.1.0. The last two S0 probes are deleted, and `test/spike/s0/README.md` maps each of their cases to its test.
 - **2026-12-23: where X5 keeps its database in CI (decisions 37, 40, 42 and 55).** Decided under the owner's delegation of 2026-12-05.
   - **What the first runs in CI said.** X5 passed for all 13 providers in one run. In the next, on the same platform, `events-outbox`, `kv-postgres`, `tenant-handle` and `kek-local-file` failed bounds 3 and 4: every operation was acknowledged and its event came too late or not at all, with 16,000 to 32,000 events waiting at the most. Once the load had stopped they were worked off.
   - **The time of a flush there** is an estimate, since nothing measured it: the rate of the one subscription, held against the table of the note on batches, column "Before". Over the ten minutes of load the four came to 75, 74, 49 and 68 events a second, which is an added 3.5 to 6 ms. In their slowest minute it was 23, 22, 6 and 20 a second, which is over 10 ms and more, while short jobs that need no order waited up to 31 s for a worker too. Some seconds after the load it was 200 to 260 a second, which is about 1 ms. So the disk of a hosted runner changes twentyfold from one minute to the next.
@@ -4472,3 +4597,25 @@ decision; every requirement and every open item above stands.
   - **What this leaves to say**: CI shows that a restart in place loses nothing and settles in time, in the containers of a site. It says nothing of the rate that a site reaches on its disk. The table of batches and the owed run do.
   - **Bound 0 failed in one cycle each of `tenant-handle` and `kek-local-file` from the same disk**, and not from the events that waited. The transaction, the job and the leases of the work in flight are held for 0.4 s, 0.2 s of it before the request. Between the two the driver reads the open transactions through the pool of the site, whose connections all waited for a flush, so the request came after their end. The work had opened, or the report would have a note, and the call of the route, which no database holds, was open.
   - **Bound 6 of `kek-local-file` was the harness and no leak.** Its heap was 1.27 MB above the baseline, and 1 MiB is allowed. The same case with the events piled up was 0.87 MB above it: 0.57 MB of that was the ledger of the driver, a map that keeps the size of the most that it held, and 0.40 MB the ids of the 6,000 lost operations of the last cycle. Without both the process was 0.09 MB below its baseline. `Cut` leaves a ledger of the size of what stays now, which also takes 0.46 MB from a run that passes, so the bound is nearer to the process. The limit stays.
+- **2026-12-24: what the review of the ninth wave changed (decisions 8, 10 to 12, 15, 18, 26, 39 and 43).** Decided under the owner's delegation of 2026-12-05.
+  - **`CancelTx` keeps no lock on a job that runs.** It held the row of the job until the caller's transaction ended. River writes the results of all jobs of a client in one statement, so while such a transaction was open no job of that process got its result, came back from a snooze or left for an unload. The lock is given back at once now, and the transaction enqueues a job of `jobs-queue` that cancels the other one: it exists when the caller commits, survives a process that dies there, and carries the tenant and the plugin of the caller, so a purge takes it. It has a queue of its own, `stable_cancel`, since the job to cancel may hold the last worker of its class. So the context of a running attempt ends some milliseconds after the commit, or up to a second. Alternatives: the cancellation after the commit in the process of the caller, which a crash in between loses; a table of cancellations that each attempt reads first, which costs every job a query.
+  - **A job that waits stays locked** until the transaction that cancels it ends, or it could start before the commit. The leader of River moves the jobs that have become due with a statement that waits for such a lock, so a transaction that cancels a waiting job has to end soon. `jobs` says so.
+  - **`CancelTx` finds a job that the same transaction enqueued**, and frees the unique key of a waiting job for the rest of it. `jobs-queue` did so, and the two fakes did not; O14 holds all three. The fake of `jobs` grows by it, and the table of the caps at the S3 exit counts it.
+  - **A key of `kv`, a name of `limiter` and a topic of `events` have the rule of a name of `secrets`**: 1 to 512 bytes of UTF-8 with no control character, `ErrKeyRequired`, `ErrRequest` and `ErrTopicRequired`. Each definition has the rule once, which its fake and its providers share. PostgreSQL takes no NUL byte in a text and no entry of an index over 2,704 bytes, so a plugin that passed on the fake got a database error on a site, which in a transaction of the caller ended that too. The revisions of the suites stay at 1, since none of the three is on `main`. The kinds of `jobs` come from the manifest, and its unique keys and schedule ids are stored as bytes and hashed, so they need no such rule.
+  - **An error of a provider that the definition does not export stays in the kernel** (ADR-041, its note of this date).
+  - **The clause of check 7 on derived names reads an installed plugin too.** `plugin check` names it as not evaluated when a plugin of the release derives the same name, and `plugin gate --against`, install and boot deny the row. A name is cut to 44 bytes with 40 bits of a hash, so two ids can collide: the case has a pair that does. Before, only a distribution that held both was refused, at its build.
+  - **The clauses of check 1 on a durable entry** run at every entry point that reads the manifest of an installed plugin in `TestDurableClausesAtEveryEntryPoint`; they had been tested at boot alone.
+- **2026-12-24: the bound of a batch follows the disk (decisions 11, 12 and 40).** Decided under the owner's delegation of 2026-12-05.
+  - **What was open.** A batch ended once its handler had been called for 50 ms. Where the commit of a handler takes that long, each batch had one event, and each event waited for a second flush: the gain went just where a disk is slowest. With 60 ms added to each flush 59 events took 58 acknowledgements.
+  - **How it came out.** `TestEventsOutboxKeepsUpOnASlowDiskOnDSN` failed once in CI, in the job of the exit of run 51390045780, and passed in the same run in part 3 of `infra-suites`: an event took 42 ms, and a commit had taken 13 ms. The case timed the commit before the deliveries, and the disk of a hosted runner changes from one second to the next. On the lab host an event took 35 to 36 ms where a commit takes 22 ms, and 23 ms where it takes 15, both with four processors, so 42 ms is what a disk with some 26 ms for a commit gives. That the disk slowed down between the two parts of the case is concluded from this, since the run recorded no time of a commit during the deliveries. So two things were wrong: the case, which held the deliveries against a commit of another moment, and the bound, which lost most of the gain at that speed: two events a batch.
+  - **Taken**: a batch goes on for 50 ms, or for four times as long as the acknowledgement before it took, where that is more, and never past the ten events or the 5 s of an attempt. So the acknowledgements take at most about a fifth of an attempt whatever the disk does, and the bound still does what it is for: a handler that is slow beside its acknowledgement has each event acknowledged. The first batch of an attempt is one event, so each later one has a time to go by. With 60 ms added the 59 events take 10 or 11 acknowledgements, and with 10 ms 299 events take 30, where they took 61 or 62. On a disk that changes from one flush to the next, by up to 30 ms on top of the 10 and with 27 ms for a commit on average, the 299 take 41 to 48.
+  - **What it costs.** On a slow disk a handler of between 50 ms and four acknowledgements has several events delivered again after a crash, where it had one. Ten stays the most.
+  - **Alternatives**: a longer fixed bound, which is again too short for some disk and has a slow handler repeat more on a fast one; no bound but the ten events, with which a handler of a second repeats ten seconds of work; the time of a commit measured apart, which takes a commit for nothing.
+  - **The case** times each commit of its handler, holds the deliveries against those, and counts the waits between two calls that are long enough for a flush. No allowance is wider.
+  - **What is left** is what the note on batches says: the commit of the handler remains for each event.
+- **2026-12-24: what the close of S3 decides (decisions 1, 3, 27, 33, 43, 45, 47 and 54).** Decided under the owner's delegation of 2026-12-05. The record of the exit is `docs/design/s3-report.md`; `TestReportNamesRealTests` and `TestReportCoversEveryDecision` hold it to the repository and to this ADR.
+  - **S3 reaches `main` in one merge.** Decisions 1 and 45 have each group merge on its own, after a round and a CI run on its head. The groups were built in waves of several at once, since most parts of a later group need one part of an earlier one and not all of it, and each wave was reviewed on its integrated head. No commit of the line is the head of one group and of no other. Options: (a) one merge of the whole line, after the strict round and a CI run on its head; (b) eight merges of heads that would have to be put together now, none of which was ever built or reviewed. Taken: (a). What the decisions want of a merge, no open finding and a green CI on the head that merges, holds for the one merge.
+  - **The verification of the kernel read** (decision 3). The differential corpus runs on every push, and ADR-034 has the run of the property workload on this line. The call-path gate is owed on the measurement host before 0.1.0, beside the measurement of decision 25. This replaces what the closing text of 2026-12-23 has as open in group 1; CI has run the container paths since. Options: (a) S3 closes with the gate owed; (b) S3 waits for the host. Taken: (a), since the addition is one function that no path of the gate calls, and the later steps change no kernel line without the gate. A miss is a fix of the kernel before the release.
+  - **The form of a migration file** (decision 27). The plugins of the release hold the text of each version as a Go literal. A plugin that embeds files does it with `//go:embed` on a package-level variable, which plugin vet admits with the marker `//kernelcheck:allow-var` and a reason, as it does for `plugin.yaml` in the templates. What the leader applies is the same: files by version and mark, which `moduleSchemas` serves. Alternative: an exemption in vet for each embedded variable, which would let one be written to.
+  - **Two cases of decision 43 had no test.** `TestNoSwapTakesTheLocalKeyAway` restarts `kek-local-file` in place after a `Wrap` in a running process and has a swap of `kek` away from it refused. `TestThePrivilegedKeysHaveOneConsumer` holds the signed manifest to `aiops/durable` as the one consumer of `migrationSql`, and five more keys to theirs; the gate and the kernel refuse a row that is outside a binding, and nothing had held the binding.
+  - **"Everything stays" covers when a job is due** (decision 33), where that is over an hour away. The comparison left the time out, since `jobs-queue` moves that of a job that it withholds, by a minute at the most.

@@ -77,9 +77,75 @@ type store struct {
 	now     func() time.Time
 	seq     int
 	jobs    []*job
-	open    map[sql.Tx][]*job // what an open transaction wrote
-	workers []*worker         // the first one leads
-	led     time.Time         // since when
+	open    map[sql.Tx]*writes // of each open transaction
+	workers []*worker          // the first one leads
+	led     time.Time          // since when
+}
+
+// writes are the jobs that a transaction enqueued and those that it cancelled.
+type writes struct{ made, ends []*job }
+
+// ended reports whether j waited and the transaction cancelled it.
+func (w *writes) ended(j *job) bool { return j.state != running && slices.Contains(w.ends, j) }
+
+// writes returns those of tx, which take effect when it commits.
+func (s *store) writes(tx sql.Tx) *writes {
+	if w := s.open[tx]; w != nil {
+		return w
+	}
+	if s.open == nil {
+		s.open = map[sql.Tx]*writes{}
+	}
+	w := &writes{}
+	s.open[tx] = w
+	tx.AfterCommit(func() {
+		defer s.lock()()
+		delete(s.open, tx)
+		for _, j := range w.ends {
+			if j.state != final { // it may have ended meanwhile
+				_ = s.cancel(j)
+			}
+		}
+		for _, j := range w.made {
+			s.insert(j)
+		}
+	})
+	tx.OnRollback(func() {
+		defer s.lock()()
+		delete(s.open, tx)
+	})
+	return w
+}
+
+// find returns the job id of o in one of lists that is not final.
+func (s *store) find(o owner, id string, lists ...[]*job) (*job, error) {
+	for _, j := range slices.Concat(lists...) {
+		if j.ID == id && j.owner == o && j.state != final {
+			return j, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %s", jobs.ErrNotFound, id)
+}
+
+// ending reports whether an open transaction has cancelled j.
+func (s *store) ending(j *job) bool {
+	for _, w := range s.open {
+		if slices.Contains(w.ends, j) {
+			return true
+		}
+	}
+	return false
+}
+
+// cancel ends a job, or the attempt that runs of it.
+func (s *store) cancel(j *job) error {
+	if j.state == running {
+		j.cancelled = true
+		j.stop()
+		return nil
+	}
+	j.state, j.ended = final, s.now()
+	return nil
 }
 
 func (s *store) lock() func() { s.mu.Lock(); return s.mu.Unlock }
@@ -131,7 +197,7 @@ func (j *job) holder(list []*job) *job {
 
 // insert stores j, or finds the job that holds its unique key, and returns the id.
 func (s *store) insert(j *job) string {
-	if h := j.holder(s.jobs); h != nil {
+	if h := j.holder(s.jobs); h != nil && j.state != final { // its own transaction may have cancelled j
 		return h.ID
 	}
 	s.jobs = append(s.jobs, j)
@@ -211,7 +277,7 @@ func (w *worker) claim(ctx context.Context) func() {
 	for {
 		var j *job
 		for _, o := range s.jobs {
-			if !passed[o] && o.state == waiting && !o.RunAt.After(now) && (j == nil ||
+			if !passed[o] && o.state == waiting && !s.ending(o) && !o.RunAt.After(now) && (j == nil ||
 				cmp.Or(cmp.Compare(j.Priority, o.Priority), o.RunAt.Compare(j.RunAt)) < 0) {
 				j = o
 			}

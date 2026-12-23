@@ -414,11 +414,15 @@ func RunImage(ctx context.Context, q ImageRequest) (Result, error) {
 	args := []string{"run", "--rm", "--network", network, "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"-v", q.ModCache + ":/modcache:ro", "-v", scratch + ":/scratch",
 		"-e", "TMPDIR=/scratch", "-e", "GOPROXY=file:///modcache", "-e", "GOSUMDB=off", "-e", "GOTOOLCHAIN=local", "-e", "GOFLAGS=-mod=readonly"}
+	// The stores go by the names of their variables, which the aiopsctl in the image reads, so
+	// no key of theirs is on argv, which /proc lets every user of the host read (ADR-047
+	// decision 15).
+	env := os.Environ()
 	if q.DSN != "" {
-		args = append(args, "-e", "AIOPS_TEST_DSN="+q.DSN)
+		args, env = append(args, "-e", "AIOPS_TEST_DSN"), append(env, "AIOPS_TEST_DSN="+q.DSN)
 	}
 	if q.S3 != "" {
-		args = append(args, "-e", S3Var+"="+q.S3)
+		args, env = append(args, "-e", S3Var), append(env, S3Var+"="+q.S3)
 	}
 	if q.Smoke != "" {
 		args = append(args, "-v", q.Smoke+":/work/plugin:ro", image, "plugin", "smoke", "/work/plugin", "--against", site.Release)
@@ -432,18 +436,12 @@ func RunImage(ctx context.Context, q ImageRequest) (Result, error) {
 	for _, m := range q.AllowBump {
 		args = append(args, "--allow-bump", m)
 	}
-	if q.DSN != "" {
-		args = append(args, "--dsn", q.DSN)
-	}
-	if q.S3 != "" {
-		args = append(args, "--s3", q.S3)
-	}
 	if q.Network != "" {
 		args = append(args, "--network", q.Network)
 	}
 	fmt.Fprintf(q.Progress, "the builder image %s, which the release artifact %s names\n", image, site.Release)
 	cmd := exec.CommandContext(ctx, "docker", args...)
-	cmd.Stdout, cmd.Stderr = q.Stdout, q.Progress
+	cmd.Stdout, cmd.Stderr, cmd.Env = q.Stdout, q.Progress, env
 	// docker run hands a signal on to the container, which --rm then removes; a client that
 	// is killed leaves it running, on the network of the run. The wait leaves the rest of
 	// the drain bound of aiopsctl, 10 seconds, to the removal of the test stores.

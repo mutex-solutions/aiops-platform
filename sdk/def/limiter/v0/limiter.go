@@ -11,7 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -51,11 +54,19 @@ type Request struct {
 	Keep bool
 }
 
+const maxName = 512 // bytes
+
+var errName = fmt.Errorf("%w: a name is required, 1 to %d bytes of UTF-8 with no control character", ErrRequest, maxName)
+
+func badName(name string) bool {
+	return name == "" || len(name) > maxName || !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl)
+}
+
 // Validate checks what every provider refuses with ErrRequest.
 func (r Request) Validate() error {
 	switch {
-	case r.Name == "":
-		return fmt.Errorf("%w: a name is required", ErrRequest)
+	case badName(r.Name):
+		return errName
 	case r.Amount <= 0 || r.Limit < 0 || r.Limit > MaxLimit:
 		return fmt.Errorf("%w: amount %d of limit %d of %q", ErrRequest, r.Amount, r.Limit, r.Name)
 	}
@@ -81,8 +92,8 @@ type Rate struct {
 // Validate checks what every provider refuses with ErrRequest in an Allow of n units.
 func (r Rate) Validate(name string, n int64) error {
 	switch {
-	case name == "":
-		return fmt.Errorf("%w: a name is required", ErrRequest)
+	case badName(name):
+		return errName
 	case r.Limit <= 0 || r.Limit > MaxLimit || r.Per <= 0 || r.Burst <= 0 || r.Burst > MaxLimit:
 		return fmt.Errorf("%w: rate of %d in %s with a burst of %d of %q", ErrRequest, r.Limit, r.Per, r.Burst, name)
 	case n <= 0 || n > r.Burst:

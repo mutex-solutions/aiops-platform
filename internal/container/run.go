@@ -306,11 +306,12 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 	// of this process, so no value of the site reaches argv, which /proc lets every user
 	// of the host read (ADR-047 decision 14; the note of 2026-12-11 at decision 15).
 	form := []string{"-e", "AIOPS_HOME=" + q.Home}
+	var stores []string // of the environment of the runtime's client
 	if q.DSN != "" {
-		form = append(form, "-e", "AIOPS_TEST_DSN="+q.DSN)
+		form, stores = append(form, "-e", "AIOPS_TEST_DSN"), append(stores, "AIOPS_TEST_DSN="+q.DSN)
 	}
 	if q.S3 != "" {
-		form = append(form, "-e", "AIOPS_TEST_S3="+q.S3)
+		form, stores = append(form, "-e", "AIOPS_TEST_S3"), append(stores, "AIOPS_TEST_S3="+q.S3)
 	}
 	var names []string
 	for _, e := range os.Environ() {
@@ -333,7 +334,7 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 	}
 	args := slices.Concat([]string{"run", "-d", "--name", name, "--pull=never", "--network", network, "--label", pulledLabel + "=" + strconv.FormatBool(!had),
 		"--label", patchLabel + "=" + patch, "--label", networkLabel + "=" + createdNet}, more, mounts, form, kernelArgs)
-	if _, err := r.run(ctx, Cmd{Name: prog, Args: args}); err != nil {
+	if _, err := r.run(ctx, Cmd{Name: prog, Args: args, Env: stores}); err != nil {
 		return undo(fmt.Errorf("%s run of %s: %w", prog, ref, err))
 	}
 	st, err := r.booted(ctx, q, name)

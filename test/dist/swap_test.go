@@ -3,7 +3,9 @@
 package testdist
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,8 +19,10 @@ import (
 	"github.com/mutex-solutions/aiops-platform/internal/aiopsctl"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
 	"github.com/mutex-solutions/aiops-platform/internal/serve"
+	kek "github.com/mutex-solutions/aiops-platform/sdk/def/kek/v0"
 	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
@@ -102,25 +106,26 @@ func (p *proc) render(d serve.Distribution, patch string) (int, string) {
 	return code, errb.String()
 }
 
-// swapDistribution is the test distribution with two providers of kv, aiops-test/swap-one
-// and aiops-test/swap-two, and a consumer, aiops-test/swap-user.
-func swapDistribution(t *testing.T, one, two *holder) serve.Distribution {
+// extra is a plugin that a case adds to the test distribution, with the definitions that its
+// manifest names and what its attestation says of them.
+type extra struct {
+	plugin kernel.Plugin
+	defs   []string
+	ran    string
+}
+
+// distributionWith is the test distribution with the plugins of a case.
+func distributionWith(t *testing.T, extras ...extra) serve.Distribution {
 	t.Helper()
-	users := kernel.Define(kernel.Plugin{ID: "aiops-test/swap-user", Inject: []kernel.Dep{kernel.Need(kv.Key)},
-		Apply: func(c *kernel.Context, _ any) error { _ = kv.Key.Of(c); return nil }})
 	d, err := Distribution()
 	if err != nil {
 		t.Fatal(err)
 	}
 	keys, mods := d.Registry.Keys, Modules()
-	for _, p := range []kernel.Plugin{one.plugin("aiops-test/swap-one"), two.plugin("aiops-test/swap-two"), users} {
-		defs, ran := []string{"kv", "launch"}, `{"kv": {"version": "0.1", "suite": 1}, "launch": {"version": "0.8"}}`
-		if p.ID == users.ID {
-			defs, ran = defs[:1], `{"kv": {"version": "0.1"}}`
-		}
-		man := manifestOf(t, p, defs...)
-		mods = append(mods, dist.Module{Plugin: p, Manifest: man})
-		if d.Signed, err = trusted.With(d.Signed, dist.ModulePath+"/test/dist", man, ran); err != nil {
+	for _, e := range extras {
+		man := manifestOf(t, e.plugin, e.defs...)
+		mods = append(mods, dist.Module{Plugin: e.plugin, Manifest: man})
+		if d.Signed, err = trusted.With(d.Signed, dist.ModulePath+"/test/dist", man, e.ran); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -128,18 +133,21 @@ func swapDistribution(t *testing.T, one, two *holder) serve.Distribution {
 		t.Fatal(err)
 	}
 	d.Registry.Keys = keys
-	// The manifest holds the bound consumers sorted.
-	head, rest, ok := strings.Cut(string(d.Signed), "\n    drained:\n")
-	if !ok || strings.Contains(rest, "\n    drained:\n") {
-		t.Fatal("the signed manifest does not bind drained once")
+	return d
+}
+
+// swapDistribution is the test distribution with two providers of kv, aiops-test/swap-one
+// and aiops-test/swap-two, and a consumer, aiops-test/swap-user.
+func swapDistribution(t *testing.T, one, two *holder) serve.Distribution {
+	t.Helper()
+	users := kernel.Define(kernel.Plugin{ID: "aiops-test/swap-user", Inject: []kernel.Dep{kernel.Need(kv.Key)},
+		Apply: func(c *kernel.Context, _ any) error { _ = kv.Key.Of(c); return nil }})
+	const ran = `{"kv": {"version": "0.1", "suite": 1}, "launch": {"version": "0.8"}}`
+	d := distributionWith(t, extra{one.plugin("aiops-test/swap-one"), []string{"kv", "launch"}, ran},
+		extra{two.plugin("aiops-test/swap-two"), []string{"kv", "launch"}, ran}, extra{users, []string{"kv"}, `{"kv": {"version": "0.1"}}`})
+	for _, id := range []string{"aiops-test/swap-one", "aiops-test/swap-two"} {
+		d.Signed = bind(t, d.Signed, "drained", id)
 	}
-	bound := []string{"      - aiops-test/swap-one\n", "      - aiops-test/swap-two\n"}
-	for strings.HasPrefix(rest, "      - ") {
-		line, after, _ := strings.Cut(rest, "\n")
-		bound, rest = append(bound, line+"\n"), after
-	}
-	slices.Sort(bound)
-	d.Signed = []byte(head + "\n    drained:\n" + strings.Join(bound, "") + rest)
 	return d
 }
 
@@ -197,6 +205,74 @@ func TestDurableSwapInARunningProcess(t *testing.T) {
 			t.Fatalf("%s: %+v (rollback %+v)", step.name, s.Reload, s.Reload.Rollback)
 		}
 		waitState(t, p, func(s teststate.State) bool { return runs(s, step.runs) })
+	}
+	if code := p.stop(); code != boot.ExitOK {
+		t.Fatalf("exit %d; stderr:\n%s", code, p.errb.String())
+	}
+}
+
+// No swap takes a site away from kek-local-file: a data key that it wrapped, also before it
+// restarted in place, is lost without its key, so Drained() is false for good (ADR-064
+// decisions 14, 29 and 43). The user keeps the key that it had wrapped at its first start.
+func TestNoSwapTakesTheLocalKeyAway(t *testing.T) {
+	ctx, wrapped := tenantsfake.As(t.Context(), "acme"), []byte(nil)
+	user := kernel.Define(kernel.Plugin{ID: "aiops-test/kek-user", Inject: []kernel.Dep{kernel.Need(kek.Key)},
+		Apply: func(c *kernel.Context, _ any) (err error) {
+			if wrapped != nil {
+				_, err = kek.Key.Of(c).KeyID(wrapped)
+				return err
+			}
+			wrapped, err = kek.Key.Of(c).Wrap(ctx, []byte("the data key of a tenant"))
+			return err
+		}})
+	two := kernel.Define(kernel.Plugin{ID: "aiops-test/kek-two", Inject: []kernel.Dep{kernel.Need(launch.DrainedKey)}, Provides: []kernel.AnyKey{kek.Key},
+		Apply: func(c *kernel.Context, _ any) error {
+			return errors.Join(launch.DrainedKey.Of(c).Register(c, kek.Key, func(context.Context) (bool, error) { return true, nil }),
+				kek.Key.Provide(c, struct{ kek.KEK }{}))
+		}})
+	d := distributionWith(t, extra{user, []string{"kek"}, `{"kek": {"version": "0.1"}}`},
+		extra{two, []string{"kek", "launch"}, `{"kek": {"version": "0.1", "suite": 1}, "launch": {"version": "0.8"}}`})
+	d.Signed = bind(t, bind(t, d.Signed, "kek", user.ID), "drained", two.ID)
+	const provider = "\n    kek:\n      - "
+	d.Signed = bytes.Replace(d.Signed, []byte(provider+"aiops/kek-local-file\n"), []byte(provider+two.ID+"\n      - aiops/kek-local-file\n"), 1)
+
+	live := filepath.Join(t.TempDir(), "live.yml")
+	write := func(provider, config string) {
+		body := fmt.Sprintf("- insert:\n    - {id: key, plugin: %s, roles: [api]%s}\n    - {id: key-user, plugin: %s, roles: [api]}\n", provider, config, user.ID)
+		if err := os.WriteFile(live, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := func(b string) string { return ", config: {key: " + strings.Repeat(b, 32) + "}" }
+	write("aiops/kek-local-file", key("a"))
+	p := startDist(t, d, nil, "smoke", live)
+	p.ready()
+	runs := func(s teststate.State) bool {
+		return s.Ready && slices.ContainsFunc(s.Rows, func(r teststate.Row) bool {
+			return r.ID == "key" && r.Plugin == "aiops/kek-local-file" && r.State == "ACTIVE"
+		})
+	}
+	waitState(t, p, runs)
+	for i, step := range []struct{ name, plugin, config, status, stage, says string }{
+		{"restarted in place", "aiops/kek-local-file", key("b"), "passed", "publish", ""},
+		{"swapped", two.ID, "", "rejected", "admit", `Drained() of "kek"`},
+		{"left without a successor", "aiops/kek-local-file", key("b") + ", enabled: false", "rejected", "", ""},
+	} {
+		write(step.plugin, step.config)
+		control := filepath.Join(p.home, "run", "submit.json")
+		if err := errors.Join(os.WriteFile(control+".tmp", []byte(fmt.Sprint(i+1)), 0o600), os.Rename(control+".tmp", control)); err != nil {
+			t.Fatal(err)
+		}
+		s := waitState(t, p, func(s teststate.State) bool {
+			return s.Reload != nil && s.Reload.ID == uint64(i+1) && s.Reload.Status != "queued" && s.Reload.Status != "running"
+		})
+		if s.Reload.Status != step.status || step.stage != "" && s.Reload.Stage != step.stage || !strings.Contains(s.Reload.Error, step.says) {
+			t.Fatalf("%s: %+v (rollback %+v)", step.name, s.Reload, s.Reload.Rollback)
+		}
+		waitState(t, p, runs)
+	}
+	if wrapped == nil {
+		t.Error("the user wrapped no key")
 	}
 	if code := p.stop(); code != boot.ExitOK {
 		t.Fatalf("exit %d; stderr:\n%s", code, p.errb.String())

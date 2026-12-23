@@ -2427,8 +2427,10 @@ addition of 2026-12-19 for the object store and corrects its clause on a network
   beside `--dsn`, the object test store as `http://<key id>:<secret>@<host>:<port>/<bucket>`.
   `launch.BuildRequest`, `launch.BootRequest`, `operations.SpecRequest`, `builder.Request`
   and `builder.ImageRequest` carry it as `S3`. The suites, the builder's container and the
-  kernel container of `plugin smoke` of remote code read it as `AIOPS_TEST_S3`, and the
-  inner command takes it as `--s3`. With neither the flag nor another network, a container
+  kernel container of `plugin smoke` of remote code read it as `AIOPS_TEST_S3`, and so does
+  the inner command (corrected on 2026-12-24: it was on argv as `--s3`, and the DSN as
+  `--dsn`; the two reach the container by the names of their variables alone, as ADR-047
+  decision 15 has it). With neither the flag nor another network, a container
   takes `AIOPS_TEST_NETWORK_S3`, as it takes `AIOPS_TEST_NETWORK_DSN`. One URL holds the
   endpoint, the bucket and the key, so a store is one value everywhere; the alternative,
   four variables, lets a run mix the key of one store with the endpoint of another.
@@ -2468,7 +2470,11 @@ addition of 2026-12-19 for the object store and corrects its clause on a network
 - **Open.** The container of the object store and both paths on a real container runtime
   are proven by CI alone: `infra-suites` requires a signed list on the URL of the host and
   on that of the run network, and `builder` and `builder-image` run both paths on both
-  stores. No such run is recorded yet.
+  stores. Note of 2026-12-24: they passed in the runs
+  [51338962207](https://github.com/mutex-solutions/aiops-platform/actions/runs/51338962207)
+  and [51355345389](https://github.com/mutex-solutions/aiops-platform/actions/runs/51355345389)
+  of the exit of S3 in CI, `infra-suites`, `builder` and `builder-image` among their jobs,
+  which prove the image path, both stores and their network on Docker.
 
 ## Addition of 2026-12-23 (S3, group 4; ADR-064 decisions 23, 34 and 36)
 

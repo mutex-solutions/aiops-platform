@@ -2158,6 +2158,11 @@ on an instantiable manifest.
 
 ### State on the group-1 line
 
+Note of 2026-12-24: what this section and its later paragraphs of 2026-12-19 and 2026-12-20
+call pending is the state of those days. All of it is built: the clauses of checks 1 and 7,
+the leader with its registry and migrations, `sqlfake`, the `durable` entries of remote code,
+and the runs on PostgreSQL. The dated notes of ADR-064 say what is open.
+
 `Spec.Durable` and `sdk/def/durable/v0` carry the entry kinds and `Entries` writes the
 shape above; `sdk/def/durable/v0` computes the catalog digest through
 `sdk/def/sql/v0`; `plugins/durable/internal/core` implements the name derivation, the

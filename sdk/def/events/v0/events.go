@@ -9,6 +9,9 @@ package events
 import (
 	"context"
 	"errors"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -19,7 +22,8 @@ var Key = kernel.NewKey[Events]("events", 0, kernel.ProviderBound())
 
 // Errors of the events definition.
 var (
-	ErrTopicRequired = errors.New("events: topic is required")
+	// ErrTopicRequired refuses a topic that breaks the rule of CheckTopic.
+	ErrTopicRequired = errors.New("events: a topic is required, 1 to 512 bytes of UTF-8 with no control character")
 	// ErrTenantRequired is the answer of a provider's reconciler to a call whose context
 	// carries no tenant handle.
 	ErrTenantRequired = errors.New("events: a tenant handle is required")
@@ -44,6 +48,16 @@ type Event struct {
 // event again, under the same ID, and holds the later events of that subscription in that
 // tenant until then.
 type Handler func(ctx context.Context, event Event) error
+
+const maxTopic = 512 // bytes
+
+// CheckTopic is the rule of a topic, which every provider applies: ErrTopicRequired or nil.
+func CheckTopic(topic string) error {
+	if topic == "" || len(topic) > maxTopic || !utf8.ValidString(topic) || strings.ContainsFunc(topic, unicode.IsControl) {
+		return ErrTopicRequired
+	}
+	return nil
+}
 
 // Events is the outbox view.
 type Events interface {
