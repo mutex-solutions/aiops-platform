@@ -709,6 +709,7 @@ plugins:
         - {key: events, major: 0, as: need}
         - {key: http, major: 0, as: need}
         - {key: jobs, major: 0, as: need}
+        - {key: kek, major: 0, as: need}
         - {key: kv, major: 0, as: need}
         - {key: limiter, major: 0, as: need}
         - {key: logger, major: 0, as: need}
@@ -752,6 +753,7 @@ plugins:
           events: ["0.1"]
           http: ["0.1"]
           jobs: ["0.1"]
+          kek: ["0.1"]
           kv: ["0.1"]
           limiter: ["0.1"]
           load: ["0.1"]
@@ -759,7 +761,7 @@ plugins:
           secrets: ["0.1"]
           sql: ["0.1"]
           tenants: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"blob":{"version":"0.1"},"events":{"version":"0.1"},"http":{"version":"0.1"},"jobs":{"version":"0.1"},"kv":{"version":"0.1"},"limiter":{"version":"0.1"},"load":{"version":"0.1","suite":0},"metrics":{"version":"0.1"},"secrets":{"version":"0.1"},"sql":{"version":"0.1"},"tenants":{"version":"0.1"}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"61dc65c0707ac91ff44b18292967a954e0deeaa0a7f6fd6819c5525ed7bf59f1"},"name":"aiops-test/load@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"blob":{"version":"0.1"},"events":{"version":"0.1"},"http":{"version":"0.1"},"jobs":{"version":"0.1"},"kek":{"version":"0.1"},"kv":{"version":"0.1"},"limiter":{"version":"0.1"},"load":{"version":"0.1","suite":0},"metrics":{"version":"0.1"},"secrets":{"version":"0.1"},"sql":{"version":"0.1"},"tenants":{"version":"0.1"}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"9bd70b27148ea82a9ed6a1ea19ca87713b4fd3097bde6578f1c436e8e54dec10"},"name":"aiops-test/load@0.1.0"}]}'
   aiops-test/load-driver:
     package: github.com/mutex-solutions/aiops-platform/test/dist/plugins/load-driver
     manifest: |
@@ -4271,6 +4273,7 @@ bindings:
     durablePurge:
       - aiops/reload-socket
     kek:
+      - aiops-test/load
       - aiops/secrets
     loader:
       - aiops-test/load-driver

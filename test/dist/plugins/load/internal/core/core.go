@@ -20,6 +20,7 @@ import (
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
+	kek "github.com/mutex-solutions/aiops-platform/sdk/def/kek/v0"
 	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
 	limiter "github.com/mutex-solutions/aiops-platform/sdk/def/limiter/v0"
 	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
@@ -98,7 +99,7 @@ func Durable() durable.Spec {
 // runs without the leader (ADR-064 decision 9), and metrics is never a need (decision 18).
 func Inject() []kernel.Dep {
 	return []kernel.Dep{kernel.Need(sql.Key), kernel.Need(driver.DriverKey), kernel.Need(events.Key), kernel.Need(jobs.Key),
-		kernel.Need(kv.Key), kernel.Need(blob.Key), kernel.Need(limiter.Key), kernel.Need(secrets.Key), kernel.Need(httpdef.Key),
+		kernel.Need(kv.Key), kernel.Need(blob.Key), kernel.Need(limiter.Key), kernel.Need(secrets.Key), kernel.Need(kek.Key), kernel.Need(httpdef.Key),
 		kernel.Need(tenants.Key), kernel.Need(kernel.LoggerKey), kernel.Want(metrics.Key)}
 }
 
@@ -117,6 +118,8 @@ type Work struct {
 	objects blob.Blob
 	limits  limiter.Limiter
 	secrets secrets.Secrets
+	kek     kek.KEK
+	mint    tenants.Mint
 	count   metrics.Instrument
 	series  func(c *kernel.Context, ctx context.Context) ([]metrics.Series, error) // Gather of the metrics that c has
 
@@ -132,7 +135,7 @@ func Mount(c *kernel.Context, ttl time.Duration, paused func() []string) (*Work,
 		return nil, err
 	}
 	w := &Work{c: c, tenant: h, ttl: ttl, paused: paused, db: sql.Key.Of(c), drv: driver.DriverKey.Of(c), out: events.Key.Of(c),
-		queue: jobs.Key.Of(c), store: kv.Key.Of(c), objects: blob.Key.Of(c), limits: limiter.Key.Of(c), secrets: secrets.Key.Of(c),
+		queue: jobs.Key.Of(c), store: kv.Key.Of(c), objects: blob.Key.Of(c), limits: limiter.Key.Of(c), secrets: secrets.Key.Of(c), kek: kek.Key.Of(c), mint: tenants.Key.Of(c),
 		count: metrics.For(c).Counter(counter, "The operations of the load that were done."),
 		series: func(c *kernel.Context, ctx context.Context) ([]metrics.Series, error) {
 			return metrics.Key.Of(c).Gather(ctx)
@@ -207,7 +210,7 @@ func (w *Work) Do(ctx context.Context, id string) error {
 	for _, part := range []struct {
 		name string
 		do   func(context.Context, string) error
-	}{{"transaction", w.write}, {"blob", w.object}, {"limiter", w.lease}, {"secrets", w.secret}, {"metrics", w.observe}} {
+	}{{"transaction", w.write}, {"blob", w.object}, {"limiter", w.lease}, {"secrets", w.secret}, {"kek", w.wrap}, {"tenants", w.minted}, {"metrics", w.observe}} {
 		if err := part.do(ctx, id); err != nil {
 			return fmt.Errorf("load: %s: %w", part.name, err)
 		}
@@ -216,7 +219,8 @@ func (w *Work) Do(ctx context.Context, id string) error {
 }
 
 // looks says whether the operation id also reads back what most of them only ask for: one of
-// ten does, whose requests of the limiter and copies of every series the load can bear.
+// ten does, whose requests of the limiter and copies of every series the load can bear. It also
+// asks the providers that the others do not reach.
 func looks(id string) bool { return strings.HasSuffix(id, "0") }
 
 // observe counts the operation, and may look whether the metrics have it.
@@ -375,6 +379,36 @@ func (w *Work) secret(ctx context.Context, _ string) error {
 	got, err := w.secrets.Get(ctx, "load")
 	if err == nil && !bytes.Equal(got, secretValue) {
 		err = errors.New("the secret is another one")
+	}
+	return err
+}
+
+// wrap has kek wrap a data key and open it again. secrets keeps the key of its tenant open for a
+// minute, so a kek that answers it once and then fails would show in no operation.
+func (w *Work) wrap(ctx context.Context, id string) error {
+	if !looks(id) {
+		return nil
+	}
+	dek := []byte(rand.Text())
+	wrapped, err := w.kek.Wrap(ctx, dek)
+	if err != nil {
+		return err
+	}
+	got, err := w.kek.Unwrap(ctx, wrapped)
+	if err == nil && !bytes.Equal(got, dek) {
+		err = errors.New("the data key is another one")
+	}
+	return err
+}
+
+// minted has tenantMint mint the handle of the load again, which it has from its mount.
+func (w *Work) minted(_ context.Context, id string) error {
+	if !looks(id) {
+		return nil
+	}
+	h, err := w.mint.Mint(w.tenant.Tenant())
+	if err == nil && h != w.tenant {
+		err = fmt.Errorf("the handle is of the tenant %q", h.Tenant())
 	}
 	return err
 }

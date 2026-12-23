@@ -55,8 +55,10 @@ type Exit struct {
 	CheckOutput  func(*testing.T, []byte) // optional checks before reporting command output
 	OnSigned     func(func([]byte) bool)  // arm the check before the second phase runs
 	SelfKey      string                   // the public key of the artifacts of SelfPack
-	owned        *objects
-	suite        *Stores // the throwaway stores of the pipeline, once started
+
+	DatabaseInMemory bool // of the sites that StartSite starts
+	owned            *objects
+	suite            *Stores // the throwaway stores of the pipeline, once started
 }
 
 // NewExit returns the pipeline of an exit of the repository at repo, whose clean machine

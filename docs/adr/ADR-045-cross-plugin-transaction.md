@@ -216,7 +216,7 @@ retroactively convert the original raw-SQL gate failure into a pass.
 
 ## Restart gate observation, 2026-11-18
 
-The first frozen-scale run of the [full restart gate](../../plugins/jobs-river/internal/s0workers/restart-README.md)
+The first frozen-scale run of the [full restart gate](https://github.com/mutex-solutions/aiops-platform/blob/66c0131e35144b12139bb684f1867550f51582e6/plugins/jobs-river/internal/s0workers/restart-README.md)
 on an idle dedicated host failed and was stopped in pool cycle 20 of 30. Every
 acknowledged ID completed in cycles 1 to 6; from cycle 7 completion fell behind,
 and from cycle 10 none of a cycle's own IDs completed in time. The retained job
@@ -464,7 +464,7 @@ authority gate, which remains failed, and acceptance stays with the owner.
 ### Note, 2026-11-19: resource and leak accounting added after that pass
 
 The restart gate's section 10 accounting (warmed baseline, checkpoints after cycles 0/10/20/30,
-teardown check against the harness baseline; see `plugins/jobs-river/internal/s0workers/restart-README.md`,
+teardown check against the harness baseline; see [`restart-README.md`](https://github.com/mutex-solutions/aiops-platform/blob/66c0131e35144b12139bb684f1867550f51582e6/plugins/jobs-river/internal/s0workers/restart-README.md),
 "Section 10 requirements") was added after the recorded frozen-scale pass above. That pass ran a
 binary without it, so it does not cover section 10: for section 10 it is "not evaluated", and the
 per-cycle goroutine and descriptor counts in its log are observations only. Section 10 needs a rerun
@@ -855,3 +855,21 @@ What the numbers do not say:
 - The maximum of 144.68 ms is one of 600,000. Its cause was not looked for: the harness keeps no
   trace of a single transaction, and the control arm, which switches no role, has a maximum of
   the same order.
+
+## Addition of 2026-12-23 (S3, group 8): the last two probes are deleted
+
+`s0probe` and `s0workers` are deleted (ADR-064 decision 49). Commit `66c0131e` holds their
+last form, and their results stay under `test/spike/s0/results/`. **The raw-SQL gate stays
+failed**: a session that holds SQL text still enters the jobs role, goes back to the login and
+changes the tenant, and nothing here turns that result into a pass. What the gate was to
+protect rests on the decision of 2026-11-19, that a plugin holds no SQL text.
+
+`test/spike/s0/README.md` has the table from each escape, and from each other case of the two
+probes, to the test that holds it now, and a test keeps it whole. Each escape was planted in
+`sql-postgres` and in the generator of its statements before the probes went, one at a time: a
+value that runs as `SET LOCAL` of the tenant, as `RESET ROLE` or as `set_config`, and a
+transaction with a method that takes SQL. The suite of `sql` found every one, the first three
+in `sql.O10` and the last in `sql.G2`. Two gaps were closed first: the suite gives each
+operation a value with `SET LOCAL` of the tenant too, and
+`TestJobsQueueRetentionKeepsTheRestOnDSN` holds what the cleaner of River leaves, a recent
+job and one that is not finished.

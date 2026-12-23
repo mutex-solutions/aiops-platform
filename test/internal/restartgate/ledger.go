@@ -117,12 +117,15 @@ func (l *Ledger) Cut(until time.Time) []Op {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var out []Op
+	kept := map[string]*Op{} // a map never gets smaller, and bound 6 would read that as a leak too
 	for id, op := range l.ops {
 		if op.Scheduled.Before(until) {
 			out = append(out, *op)
-			delete(l.ops, id)
+		} else {
+			kept[id] = op
 		}
 	}
+	l.ops = kept
 	slices.SortFunc(out, func(a, b Op) int { return cmp.Or(a.Scheduled.Compare(b.Scheduled), cmp.Compare(a.ID, b.ID)) })
 	return out
 }
@@ -154,6 +157,8 @@ type Ops struct {
 	Lost      []string `json:"lost,omitempty"`      // written, and a result or its kv entry is missing
 	FalseAcks []string `json:"falseAcks,omitempty"` // no write is there
 	Slow      []string `json:"slow,omitempty"`      // completed after the limit of bound 3
+	// Of the others.
+	Unserved []string `json:"unserved,omitempty"` // given up while the provider was there, for which outage is no excuse
 	// Of every operation.
 	Reordered  []string `json:"reordered,omitempty"`  // its event was delivered first after a later one
 	Duplicates []string `json:"duplicates,omitempty"` // written twice, or with two results of one kind
@@ -180,10 +185,10 @@ type Recovery struct {
 }
 
 // Reconcile accounts for the operations of one cycle, as Cut returns them, against the rows
-// that the stores hold of them. recovered is the moment of the recovery (Cycle.Recovered),
-// zero when there was none. The rows are not read for HTTPServer, whose answer is the whole
-// of the operation.
-func Reconcile(cfg Config, ops []Op, rows map[string]Row, recovered time.Time) (Ops, Recovery) {
+// that the stores hold of them. requested is the moment of the restart request, and recovered
+// that of the recovery (Cycle.Recovered), zero when there was none. The rows are not read for
+// HTTPServer, whose answer is the whole of the operation.
+func Reconcile(cfg Config, ops []Op, rows map[string]Row, requested, recovered time.Time) (Ops, Recovery) {
 	out := Ops{Scheduled: len(ops), Failures: map[string]int{}}
 	for _, op := range ops {
 		row := rows[op.ID]
@@ -203,6 +208,9 @@ func Reconcile(cfg Config, ops []Op, rows map[string]Row, recovered time.Time) (
 		}
 		if op.Acked.IsZero() {
 			out.Unanswered += one(row.Written > 0)
+			if !outage(cfg, op, requested, recovered) {
+				out.Unserved = append(out.Unserved, op.ID)
+			}
 			continue
 		}
 		out.Acked++
@@ -232,6 +240,16 @@ func Reconcile(cfg Config, ops []Op, rows map[string]Row, recovered time.Time) (
 	}
 	out.Reordered = reordered(ops, rows)
 	return out, recovery(cfg, ops, recovered)
+}
+
+// outage says that op has the restart for its excuse: it was due between the request and the
+// recovery, or its time ended between them.
+func outage(cfg Config, op Op, requested, recovered time.Time) bool {
+	if !recovered.IsZero() && !op.Scheduled.Before(recovered) {
+		return false
+	}
+	end := op.Scheduled.Add(cfg.OpTimeout)
+	return !op.Scheduled.Before(requested) || end.After(requested) && (recovered.IsZero() || !end.After(recovered))
 }
 
 // reordered names the operations whose event was delivered first after the event of a later

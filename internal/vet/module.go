@@ -205,9 +205,6 @@ func Module(dir string, std Std) ([]Finding, error) {
 		if inMain {
 			allow = []string{"os/signal.NotifyContext", "os.Exit"}
 		}
-		if vetSkipped(p) {
-			return nil
-		}
 		r, err := vetFile(p, rel, false, id, allow...)
 		for _, v := range r.violations {
 			out = append(out, findingOf(v))

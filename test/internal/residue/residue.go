@@ -53,8 +53,9 @@ const riverKeeps = `'river_leader', 'river_queue', 'river_notification', 'river_
 // systemSchemas are those of PostgreSQL itself.
 const systemSchemas = `(nspname ^@ 'pg_' OR nspname = 'information_schema')`
 
-// held is one thing that a scope holds.
-type held struct{ kind, name string }
+// held is one thing that a scope holds. sum is the hash of its contents, "" for one that is
+// no more than its name.
+type held struct{ kind, name, sum string }
 
 // place is a scope of a tenant with the names that durable derives from it. A scope that is
 // the id of a pack has the names too, and nothing under them.
@@ -87,7 +88,10 @@ func literal(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + 
 // ident quotes the name of a table that a query returned.
 func ident(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
 
-// queries say what a scope holds of each kind but the rows of its schema and its objects.
+// queries say what a scope holds of each kind but the rows of its schema and its objects:
+// lines "<name>", or "<name>\t<hash>" for what has contents. The hash of a secret also covers
+// the data key that it is sealed under, without which it is lost, and that of a job what no
+// run of it changes.
 //
 // A job belongs to the scope by its kind or by its stamp, and any job names it when its
 // arguments do: jobs-queue keeps the payload and the keys in them in base64, and an id that
@@ -101,9 +105,10 @@ var queries = []struct{ kind, query string }{
 		WHERE d.refclassid = 'pg_authid'::regclass AND r.rolname IN ($plugin, $maintenance)
 		UNION ALL SELECT m.member::regrole || ' in ' || m.roleid::regrole FROM pg_auth_members m
 		WHERE m.roleid IN (SELECT oid FROM pg_roles WHERE rolname IN ($plugin, $maintenance)) OR m.member IN (SELECT oid FROM pg_roles WHERE rolname IN ($plugin, $maintenance))`},
-	{Entry, `SELECT scope || ' ' || key FROM kv_postgres.entries WHERE tenant_id = $tenant AND (scope = $scope OR key ^@ ('bucket/' || $schema || '.'))`},
-	{Secret, `SELECT name FROM secrets.secret WHERE tenant_id = $tenant AND scope = $scope`},
-	{Job, `SELECT kind || ' ' || state || ' ' || id FROM jobs_queue.river_job
+	{Entry, `SELECT scope || ' ' || key || E'\t' || md5(concat_ws('|', value, expires_at)) FROM kv_postgres.entries WHERE tenant_id = $tenant AND (scope = $scope OR key ^@ ('bucket/' || $schema || '.'))`},
+	{Secret, `SELECT name || E'\t' || md5(concat_ws('|', dek_id, ciphertext, (SELECT wrapped FROM secrets.tenant_dek k WHERE k.tenant_id = s.tenant_id AND k.dek_id = s.dek_id)))
+		FROM secrets.secret s WHERE tenant_id = $tenant AND scope = $scope`},
+	{Job, `SELECT kind || ' ' || state || ' ' || id || E'\t' || md5(concat_ws('|', args, queue, priority, max_attempts)) FROM jobs_queue.river_job
 		WHERE tenant_id = $tenant AND (scope = $scope OR kind ^@ ($schema || '.') OR concat_ws(' ', args::text, encode(decode(args->>'payload', 'base64'), 'escape'),
 			encode(decode(args->'key'->>'unique', 'base64'), 'escape'), encode(decode(args->'key'->>'schedule', 'base64'), 'escape')) ~ ('(^|[^a-z0-9/-])' || $scope || '($|[^a-z0-9-])'))`},
 	{Subscription, `SELECT topic FROM events_outbox.subscriber WHERE scope = $scope
@@ -125,7 +130,8 @@ func (p Probe) holds(ctx context.Context, scope, tenant string) ([]held, error) 
 			return nil, fmt.Errorf("%s of %s: %w", q.kind, scope, err)
 		}
 		for _, n := range names {
-			out = append(out, held{q.kind, n})
+			name, sum, _ := strings.Cut(n, "\t")
+			out = append(out, held{q.kind, name, sum})
 		}
 	}
 	tables, err := p.Column(ctx, at.fill(`SELECT tablename::text FROM pg_tables WHERE schemaname = $schema AND tablename <> `+literal(driver.VersionTable)))
@@ -133,18 +139,19 @@ func (p Probe) holds(ctx context.Context, scope, tenant string) ([]held, error) 
 		if err != nil {
 			break
 		}
-		var n []string
-		if n, err = p.Column(ctx, `SELECT count(*)::text FROM `+ident(at.schema)+`.`+ident(t)); err == nil && n[0] != "0" {
-			out = append(out, held{Row, n[0] + " in " + t})
+		var all []string
+		if all, err = p.Column(ctx, `SELECT count(*) || E'\t' || md5(string_agg(t::text, E'\n' ORDER BY t::text)) FROM `+ident(at.schema)+`.`+ident(t)+` t HAVING count(*) > 0`); err == nil && len(all) == 1 {
+			n, sum, _ := strings.Cut(all[0], "\t")
+			out = append(out, held{Row, n + " in " + t, sum})
 		}
 	}
 	if err != nil {
 		return nil, err
 	}
 	objects, err := p.Objects(ctx)
-	for k := range objects {
+	for k, sum := range objects {
 		if strings.HasPrefix(k, "aiops/"+tenant+"/"+scope+"/") {
-			out = append(out, held{Object, k})
+			out = append(out, held{Object, k, sum})
 		}
 	}
 	return out, err
@@ -171,6 +178,30 @@ func (p Probe) Present(ctx context.Context, scope, tenant string) ([]string, err
 	}
 	slices.Sort(out)
 	return slices.Compact(out), err
+}
+
+// Kept returns what a disable or a removal of the scope has to leave as it is: all that Left
+// names, by the name, with the hash of its contents. A job has the state in which it ended, or
+// "waits": with its handler gone it goes on moving between the states before the end, and never
+// reaches one. Kept leaves out what the two may change, the roles that a login may take, and the
+// token buckets of jobs-queue, which expire. Changed compares two.
+func (p Probe) Kept(ctx context.Context, scope, tenant string) (map[string]string, error) {
+	all, err := p.holds(ctx, scope, tenant)
+	out := map[string]string{}
+	for _, h := range all {
+		switch f := strings.Fields(h.name); {
+		case h.kind == Job:
+			state := f[1]
+			if !slices.Contains([]string{"cancelled", "completed", "discarded"}, state) {
+				state = "waits"
+			}
+			h.name = f[0] + " " + f[2] + " " + state
+		case h.kind == Grant && f[1] == "in", h.kind == Entry && f[0] != scope:
+			continue
+		}
+		out[h.kind+" "+h.name] = h.sum
+	}
+	return out, err
 }
 
 // State returns the state in which the registry of durable holds each namespace of a scope,
@@ -213,10 +244,11 @@ var digests = []string{
 
 // owners is, for each table whose rows a digest takes, the expression of the scope that a row
 // belongs to, ” for a table of one plugin: its column scope, its column plugin_id, and for
-// an acknowledgement that of its subscription. It leaves out what changes with no purge: the
-// tables of River above, the beats, and the events with their counter, which the sweep of the
-// provider deletes once they are old and which no scope owns.
+// an acknowledgement that of its subscription. No scope owns an event, so those of the outbox
+// are apart, by the scope that emitted them, the purged one among them. It leaves out what
+// changes with no purge: the tables of River above and the beats.
 const owners = `SELECT format('%I.%I', nspname, relname) || E'\t' || CASE
+		WHEN nspname = 'events_outbox' AND relname = 'outbox' THEN '''emitted by '' || t.scope'
 		WHEN nspname = 'events_outbox' AND relname = 'ack' THEN '(SELECT scope FROM events_outbox.subscription s WHERE s.id = t.subscription_id)'
 		WHEN EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = c.oid AND attname = 'scope' AND NOT attisdropped) THEN 't.scope'
 		WHEN EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = c.oid AND attname = 'plugin_id' AND NOT attisdropped) THEN 't.plugin_id'
@@ -224,14 +256,15 @@ const owners = `SELECT format('%I.%I', nspname, relname) || E'\t' || CASE
 	FROM pg_class c JOIN pg_namespace n ON n.oid = relnamespace
 	WHERE NOT ` + systemSchemas + ` AND nspname <> $schema AND relkind IN ('r', 'p')
 		AND relname NOT IN (` + riverKeeps + `, 'client_beat')
-		AND NOT (nspname = 'events_outbox' AND relname IN ('outbox', 'tenant_seq'))
 	ORDER BY 1`
 
 // Digest returns a hash of each thing that the scopes of the site but except own, and of what
 // they share: every schema with its owner and rights, every table with its constraints,
 // defaults and triggers, every function and policy, the rows of each scope in each table, every role with its memberships, and every object. Two
-// digests are equal when nothing of any other scope changed between them.
-func (p Probe) Digest(ctx context.Context, except string) (map[string]string, error) {
+// digests are equal when nothing of any other scope changed between them. Of the events it has
+// those emitted after since, a time of PostgreSQL: the sweep of the provider deletes one that is
+// five minutes old.
+func (p Probe) Digest(ctx context.Context, except, since string) (map[string]string, error) {
 	at, err := p.place(except, "")
 	if err != nil {
 		return nil, err
@@ -252,8 +285,12 @@ func (p Probe) Digest(ctx context.Context, except string) (map[string]string, er
 	all := slices.Clone(digests)
 	for _, l := range tables {
 		table, owner, _ := strings.Cut(l, "\t")
+		of := table + ` t`
+		if table == "events_outbox.outbox" {
+			of += ` WHERE emitted_at > ` + literal(since)
+		}
 		all = append(all, `SELECT rtrim('rows `+strings.ReplaceAll(table, "'", "''")+` ' || coalesce(o, '')) || E'\t' || md5(string_agg(r, E'\n' ORDER BY r))
-			FROM (SELECT `+owner+` AS o, t::text AS r FROM `+table+` t) x WHERE o IS DISTINCT FROM $scope GROUP BY o`)
+			FROM (SELECT `+owner+` AS o, t::text AS r FROM `+of+`) x WHERE o IS DISTINCT FROM $scope GROUP BY o`)
 	}
 	out := map[string]string{}
 	for _, q := range all {

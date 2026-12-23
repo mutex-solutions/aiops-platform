@@ -30,15 +30,6 @@ const (
 	docListen = "ADR-062 decision 13"
 )
 
-// vetSkip lists directories, as slash path fragments, that plugin vet does not
-// read: the S0 spike probes of plugins/jobs-river. They are measurement
-// harnesses that open pools and spawn goroutines by design and are not plugin
-// code; delete an entry when its directory is deleted.
-var vetSkip = []string{
-	"plugins/jobs-river/internal/s0probe",
-	"plugins/jobs-river/internal/s0workers",
-}
-
 // forbiddenCalls maps an import path to the selectors that may not be used.
 // A "!" entry names the only permitted selector of the package. kernel.WithCommit
 // gives a Plugin the hand-off that runs at every commit, which only sdk/plugin may
@@ -535,16 +526,6 @@ func vetVarOK(vs *ast.ValueSpec, imports map[string]string) bool {
 	return true
 }
 
-func vetSkipped(p string) bool {
-	s := "/" + filepath.ToSlash(p)
-	for _, k := range vetSkip {
-		if strings.Contains(s, "/"+k+"/") || strings.HasSuffix(s, "/"+k) {
-			return true
-		}
-	}
-	return false
-}
-
 // PluginVet reads the non-test Go files under each dir and prints each exemption to w.
 // A dir whose base name is boot gets the allow-go relaxation for every goroutine
 // starter. A file belongs to the plugin whose root holds it (manifestID).
@@ -555,7 +536,7 @@ func PluginVet(w io.Writer, dirs []string) error {
 		boot := filepath.Base(dir) == "boot"
 		pkgs := map[string]map[string]string{} // directory -> file path -> report name
 		err := walkGo(dir, "", func(p, rel string, test bool) error {
-			if test || vetSkipped(filepath.Dir(p)) {
+			if test {
 				return nil
 			}
 			name := filepath.ToSlash(filepath.Join(dir, rel))

@@ -414,28 +414,22 @@ func (s *purgeSite) records(what, scope, state string, kinds ...string) {
 	}
 }
 
-// data returns what a scope has left, less what a disable or a removal may change: the state
-// of a job, whose handler is gone, the roles that a login may take, and the token buckets,
-// which expire.
-func (s *purgeSite) data(scope string) []string {
+// data returns what a scope has to keep over a disable and a removal, with the contents.
+func (s *purgeSite) data(scope string) map[string]string {
 	s.t.Helper()
-	all, err := s.Left(s.t.Context(), scope, "default")
+	out, err := s.Kept(s.t.Context(), scope, "default")
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	var out []string
-	for _, l := range all {
-		f := strings.Fields(l)
-		switch {
-		case f[0] == residue.Job:
-			l = f[0] + " " + f[1] + " " + f[3]
-		case f[0] == residue.Grant && f[2] == "in", strings.HasPrefix(l, residue.Entry+" aiops/jobs-queue "):
-			continue
-		}
-		out = append(out, l)
-	}
-	slices.Sort(out)
 	return out
+}
+
+// same holds a scope to having what it had before, with the contents.
+func (s *purgeSite) same(what, scope string, before map[string]string) {
+	s.t.Helper()
+	if changed := residue.Changed(before, s.data(scope)); len(changed) != 0 {
+		s.t.Errorf("%s changed what %s holds:\n%s", what, scope, strings.Join(changed, "\n"))
+	}
 }
 
 // everyKind are the kinds under which the registry holds the namespaces of a ledger.
@@ -470,15 +464,9 @@ func TestResidueOnDSN(t *testing.T) {
 			t.Errorf("no token bucket of the job kind among %q, %v", all, err)
 		}
 		before := s.data(ledger.ID)
-		same := func(what string) {
-			t.Helper()
-			if after := s.data(ledger.ID); !slices.Equal(before, after) {
-				t.Errorf("%s changed what the plugin holds:\nbefore %q\n after %q", what, before, after)
-			}
-		}
 
 		s.row("disable", keepsRow)
-		same("the disable")
+		s.same("the disable", ledger.ID, before)
 		s.records("after the disable", ledger.ID, "active", everyKind...)
 		s.row("enable", keepsRow)
 		if got := s.asks(ledger.ID, ledger.Request{Op: "status"}); got.Holds != whole {
@@ -486,10 +474,11 @@ func TestResidueOnDSN(t *testing.T) {
 		}
 
 		s.plugin("remove", ledger.ID)
-		same("the removal")
+		s.same("the removal", ledger.ID, before)
 		s.presents("after the removal", ledger.ID, residue.Kinds()...)
 		s.records("after the removal", ledger.ID, "detached", everyKind...)
 
+		s.spoiled(t)
 		s.purges(ledger.ID, drops(ledger.ID, ledgerSchema)...)
 		s.leaves("after the purge", ledger.ID)
 		s.unlisted("after the purge")
@@ -517,7 +506,9 @@ func TestResidueOnDSN(t *testing.T) {
 			return slices.Equal(one, held(vaultOne)) && slices.Equal(two, held(vaultTwo)), errors.Join(err, err2)
 		})
 		kinds := []string{"blob", "kv", "secrets"}
+		one, two := s.data(vaultOne), s.data(vaultTwo)
 		s.plugin("remove", vaultOne)
+		s.same("the removal", vaultOne, one)
 		s.leaves("after the removal", vaultOne, held(vaultOne)...)
 		s.records("after the removal", vaultOne, "detached", kinds...)
 		s.refuses("vault-two:keeps", "purge", scoped.ID, "--confirm") // the plugin of a row that stays
@@ -526,8 +517,42 @@ func TestResidueOnDSN(t *testing.T) {
 		s.leaves("after the purge", vaultOne)
 		s.records("after the purge", vaultOne, "purged", kinds...)
 		s.leaves("after the purge of the other pack", vaultTwo, held(vaultTwo)...)
+		s.same("the purge of the other pack", vaultTwo, two)
 		s.records("after the purge of the other pack", vaultTwo, "active", kinds...)
 	})
+}
+
+// spoiled writes over one value of each kind that has one and ends a job that waits, as a removal
+// that keeps the keys and destroys the data would, and holds data to seeing each.
+func (s *purgeSite) spoiled(t *testing.T) {
+	t.Helper()
+	last := s.data(ledger.ID)
+	sees := func(what string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		now := s.data(ledger.ID)
+		if got := residue.Changed(last, now); len(got) == 0 {
+			t.Errorf("nothing shows that %s changed", what)
+		}
+		last = now
+	}
+	const of = " WHERE scope = '" + ledger.ID + "'"
+	for what, q := range map[string]string{
+		"an entry":         `UPDATE kv_postgres.entries SET value = 'x'` + of + ` AND key = '00'`,
+		"a row":            `UPDATE ` + ledgerSchema + `.entries SET note = 'x' WHERE id = '00'`,
+		"a secret":         `UPDATE secrets.secret SET ciphertext = 'x'` + of + ` AND name = '00'`,
+		"the tenant's key": `UPDATE secrets.tenant_dek SET wrapped = wrapped || 'x'`,
+		"a job":            `UPDATE jobs_queue.river_job SET args = args || '{"payload": "eA=="}'` + of + ` AND state = 'scheduled'`,
+	} {
+		sees(what, smokeboot.Exec(t.Context(), s.db, q))
+	}
+	sees("an object", s.bucket.Put(t.Context(), "aiops/default/"+ledger.ID+"/plain", []byte("x")))
+	sees("a job that waited and is cancelled", smokeboot.Exec(t.Context(), s.db, `UPDATE jobs_queue.river_job SET state = 'cancelled', finalized_at = now()`+
+		of+` AND state = 'scheduled' AND scheduled_at > now() + interval '1 hour'`))
+	// The packs of the next case have secrets under that key too.
+	sees("the tenant's key", smokeboot.Exec(t.Context(), s.db, `UPDATE secrets.tenant_dek SET wrapped = substring(wrapped FOR length(wrapped) - 1)`))
 }
 
 // planted puts one leftover of each kind back after a purge, by hand, and holds Left to it:
@@ -606,7 +631,7 @@ func encoded(s string) string { return base64.StdEncoding.EncodeToString([]byte(
 
 func (s *purgeSite) digests() map[string]string {
 	s.t.Helper()
-	d, err := s.Digest(s.t.Context(), ledger.ID)
+	d, err := s.Digest(s.t.Context(), ledger.ID, "-infinity")
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -625,14 +650,6 @@ func TestPurgeIsolationOnDSN(t *testing.T) {
 	s.presents("after the fill", ledger.ID, residue.Kinds()...)
 	s.presents("after the fill", ledgertwo.ID, residue.Kinds()...)
 	s.plugin("remove", ledger.ID)
-	emitted := func() []string {
-		t.Helper()
-		got, err := s.Column(t.Context(), `SELECT scope || ' ' || topic || ' ' || count(*) FROM events_outbox.outbox GROUP BY scope, topic ORDER BY 1`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return got
-	}
 	// rows are the mounted rows with their states, and the instances of the process.
 	rows := func() (states []string, instances map[uint64]string) {
 		t.Helper()
@@ -651,9 +668,9 @@ func TestPurgeIsolationOnDSN(t *testing.T) {
 	if err := smokeboot.Exec(t.Context(), s.db, `INSERT INTO limiter.tenant_lease (tenant_id, name, held, bound) VALUES ('default', 'other', 1, 2)`); err != nil {
 		t.Fatal(err)
 	}
-	before, events := s.digests(), emitted()
+	before := s.digests()
 	for _, of := range []string{"rows durable.", "rows events_outbox.", "rows jobs_queue.", "rows kv_postgres.", "rows limiter.", "rows secrets.", "rows " + ledgerTwoSchema + ".",
-		"object aiops/default/" + ledgertwo.ID + "/"} {
+		"rows events_outbox.outbox emitted by " + ledger.ID, "object aiops/default/" + ledgertwo.ID + "/"} {
 		if !slices.ContainsFunc(slices.Collect(maps.Keys(before)), func(item string) bool { return strings.HasPrefix(item, of) }) {
 			t.Errorf("the digest before the purge holds nothing of %q", of)
 		}
@@ -670,9 +687,6 @@ func TestPurgeIsolationOnDSN(t *testing.T) {
 	s.leaves("after the purge", ledger.ID)
 	if changed := residue.Changed(before, s.digests()); len(changed) != 0 {
 		t.Errorf("the purge of %s changed what it does not own:\n%s", ledger.ID, strings.Join(changed, "\n"))
-	}
-	if after := emitted(); !slices.Equal(events, after) || !slices.Contains(events, fmt.Sprintf("%s %s %d", ledger.ID, ledger.ID, ledger.Acked)) {
-		t.Errorf("the outbox held %q before the purge and holds %q; a purge deletes no event", events, after)
 	}
 	if got, same := rows(); !slices.Equal(states, got) || !maps.Equal(instances, same) {
 		t.Errorf("the purge changed the rows of the process:\nbefore %q %v\n after %q %v", states, instances, got, same)
@@ -706,6 +720,9 @@ func (s *purgeSite) changes(t *testing.T) {
 		{`UPDATE events_outbox.subscription SET acked_through = 1` + of, "changed: rows events_outbox.subscription " + ledgertwo.ID},
 		{`INSERT INTO events_outbox.ack (subscription_id, tenant_id, seq) SELECT s.id, o.tenant_id, max(o.seq) FROM events_outbox.subscription s JOIN events_outbox.outbox o ON o.topic = s.topic` +
 			` WHERE s.scope = '` + ledgertwo.ID + `' GROUP BY 1, 2`, "new: rows events_outbox.ack " + ledgertwo.ID},
+		{`DELETE FROM events_outbox.outbox WHERE scope = '` + ledger.ID + `'`, "gone: rows events_outbox.outbox emitted by " + ledger.ID},
+		{`UPDATE events_outbox.outbox SET payload = 'x'` + of, "changed: rows events_outbox.outbox emitted by " + ledgertwo.ID},
+		{`UPDATE events_outbox.tenant_seq SET last = 0`, "changed: rows events_outbox.tenant_seq"},
 		{`DELETE FROM events_outbox.subscriber` + of, "gone: rows events_outbox.subscriber " + ledgertwo.ID},
 		{`UPDATE durable.durable_namespace SET state = 'detached'` + of + ` AND kind = 'kv'`, "changed: rows durable.durable_namespace " + ledgertwo.ID},
 		{`UPDATE durable.durable_schema SET state = 'detached' WHERE plugin_id = '` + ledgertwo.ID + `'`, "changed: rows durable.durable_schema " + ledgertwo.ID},
@@ -738,7 +755,7 @@ func (s *purgeSite) changes(t *testing.T) {
 	if err := smokeboot.Exec(t.Context(), s.db, `CREATE TABLE jobs_queue.river_new (n int)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Digest(t.Context(), ledger.ID); err == nil || !strings.Contains(err.Error(), "jobs_queue.river_new") {
+	if _, err := s.Digest(t.Context(), ledger.ID, "-infinity"); err == nil || !strings.Contains(err.Error(), "jobs_queue.river_new") {
 		t.Errorf("the digest with a table of River that it does not know = %v", err)
 	}
 }
@@ -754,7 +771,7 @@ func TestDigestCoversConstraintsDefaultsAndTriggersOnDSN(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := func() map[string]string {
-		d, err := p.Digest(t.Context(), ledger.ID)
+		d, err := p.Digest(t.Context(), ledger.ID, "-infinity")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -786,9 +803,7 @@ func TestPurgeRefusedWhileComposed(t *testing.T) {
 			s.row(verb, keepsRow)
 		}
 		s.refuses("nothing was purged of "+ledger.ID+": durable: the scope has a row in the running composition: "+ledger.ID+": rows [ledger "+keepsRow+"]", "purge", ledger.ID, "--confirm")
-		if after := s.data(ledger.ID); !slices.Equal(held, after) {
-			t.Errorf("a purge refused after the %s changed what the plugin holds:\nbefore %q\n after %q", verb, held, after)
-		}
+		s.same("a purge refused after the "+verb, ledger.ID, held)
 		s.records("after the "+verb, ledger.ID, "active", everyKind...)
 	}
 	s.row("enable", keepsRow)
@@ -827,9 +842,7 @@ func TestPurgeBlocksOnAKind(t *testing.T) {
 	held := s.data(ledger.ID)
 	s.refuses("nothing was purged of "+ledger.ID+": durable: no reconciler declared for the kind: kind [blob] of "+ledger.ID, "purge", ledger.ID, "--confirm")
 	s.presents("after the refusal", ledger.ID, residue.Kinds()...)
-	if after := s.data(ledger.ID); !slices.Equal(held, after) {
-		t.Errorf("a purge that is blocked changed what the plugin holds:\nbefore %q\n after %q", held, after)
-	}
+	s.same("a purge that is blocked", ledger.ID, held)
 	s.records("after the refusal", ledger.ID, "detached", everyKind...)
 
 	s.row("enable", "blob-s3")

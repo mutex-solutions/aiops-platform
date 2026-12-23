@@ -167,7 +167,15 @@ func (x *Exit) jobImages(t *testing.T) map[string]string {
 type StoreSet struct {
 	Objects bool   // the object store beside the database
 	Network string // the network that they join, of MachineNetwork; a network of their own where empty
+	Memory  bool   // the database keeps its data in memory (databaseMemory), and not on the disk of rt
 }
+
+const (
+	databaseData = "/var/lib/postgresql/data" // of the image of the database, and a volume of it
+	// databaseMemory is the bound of a database in memory: its log has 1 GiB before a checkpoint,
+	// and the data of ten restarts under the load less than that.
+	databaseMemory = 4 << 30
+)
 
 // StartStoreSet starts the stores of q on rt and removes them when t ends. With a
 // references directory they are those of a site, as StartStores leaves them, with the
@@ -266,7 +274,7 @@ func RefsDirForHome(home string) string {
 // startSet starts the stores of q with one owner and removes them when the test ends. They
 // have no port on the host, except where relay is given, the program that forwards one. With no
 // relay the database keeps the time of each commit, from which an exit reads the order of
-// the commits (ADR-064 decision 42, X3 and X4).
+// the commits (ADR-064 decision 42, X3 and X4), and how long the flushes of its log took.
 func startSet(ctx context.Context, t testing.TB, rt StoreRuntime, q StoreSet, relay func() (string, error)) Stores {
 	t.Helper()
 	owner, network := container.NewStoreOwner(), q.Network
@@ -283,7 +291,10 @@ func startSet(ctx context.Context, t testing.TB, rt StoreRuntime, q StoreSet, re
 		if e[0] == launch.StoreDatabase && relay == nil { // a relay runs in a container of its own, with other arguments
 			runtime.Exec = func(ctx context.Context, c container.Cmd) ([]byte, error) {
 				if c.Args[0] == "run" { // whose arguments end with those of the server
-					c.Args = append(slices.Clone(c.Args), "-c", "track_commit_timestamp=on")
+					c.Args = append(slices.Clone(c.Args), "-c", "track_commit_timestamp=on", "-c", "track_wal_io_timing=on")
+					if q.Memory {
+						c.Args = slices.Insert(c.Args, 1, "--mount", fmt.Sprintf("type=tmpfs,destination=%s,tmpfs-size=%d", databaseData, int64(databaseMemory)))
+					}
 				}
 				return rt.Exec(ctx, c)
 			}
@@ -391,6 +402,16 @@ func (s Stores) checkNetwork(data []byte, kernelID string) error {
 		return fmt.Errorf("the store network lacks the kernel or a store of the set: kernel %v, absent %v", kernel, slices.Sorted(maps.Keys(want)))
 	}
 	return nil
+}
+
+// DatabaseFiles is the type of the file system that holds the data of the database, as its
+// container sees it: tmpfs where they are in memory.
+func (s Stores) DatabaseFiles(ctx context.Context) (string, error) {
+	out, err := s.rt.RunInput(ctx, "docker", []string{"exec", s.Store.Container, "stat", "-f", "-c", "%T", databaseData}, nil)
+	if err != nil {
+		return "", fmt.Errorf("the file system of the database of the exit: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // Query runs the one statement sql on the database as its superuser, through the psql of its

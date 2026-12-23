@@ -22,7 +22,11 @@
 // for one, PROVIDER=<id>; restart-full.yml runs it on hosted runners as a rehearsal. The
 // variables of restartgate.FromEnv make a run smaller, AIOPS_RESTART_PROVIDER names one
 // provider, and AIOPS_RESTART_FAULT plants a fault that a bound has to catch: drop-ack,
-// leak-conn or slow-dispose.
+// stop-later, leak-conn or slow-dispose.
+//
+// AIOPS_RESTART_HOST_NOTE is a text on the host that the report of each provider repeats: no
+// file says that others share a host, or what its disk is. Providers may run at the same time,
+// each in a process of its own on stores of its own, with their reports in one directory.
 //
 // AIOPS_RESTART_REPORT names a new file for the report, one JSON value on each line: the
 // baseline, each cycle with the time that each fiber took to drain and to dispose, and at the

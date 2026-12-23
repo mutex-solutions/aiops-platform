@@ -59,7 +59,7 @@ func load(cfg Config, n int, change func(*Ledger, map[string]Row)) (Cycle, []Op,
 }
 
 func account(cfg Config, c Cycle, ops []Op, rows map[string]Row) Cycle {
-	c.Ops, c.After = Reconcile(cfg, ops, rows, c.Recovered())
+	c.Ops, c.After = Reconcile(cfg, ops, rows, c.Requested, c.Recovered())
 	return c
 }
 
@@ -264,6 +264,29 @@ func TestBound3CatchesLostWork(t *testing.T) {
 			}
 		})
 	}
+	// The outage alone excuses an operation that is given up: one that the provider had time for
+	// before the request or after the recovery at 6.5 s fails the bound (s0-spike-criteria.md
+	// section 4: a timeout remains a failure).
+	for name, c := range map[string]struct {
+		op   int
+		pass bool
+	}{
+		"before the request": {490, false}, "at the request": {500, true}, "at the end of the outage": {649, true},
+		"at the recovery": {650, false}, "after the new ids": {1900, false},
+	} {
+		t.Run("an operation given up "+name, func(t *testing.T) {
+			cfg, id := shortConfig("kv-postgres"), fmt.Sprint("op-", c.op)
+			b := Evaluate(cfg, run(cfg, func(l *Ledger, rows map[string]Row) {
+				l.Start(id, due(c.op), due(c.op))
+				l.Attempt(id)
+				l.TimeOut(id)
+				delete(rows, id)
+			}, nil), owned(1))[3]
+			if b.Pass != c.pass || !c.pass && b.Observed != "cycle 2: 1 given up while the provider was there: "+id {
+				t.Errorf("%+v", b)
+			}
+		})
+	}
 	t.Run("a request that is answered late", func(t *testing.T) {
 		failsAlone(t, shortConfig(HTTPServer), 3, fault{want: "1 requests got their answer after 5s", ledger: func(l *Ledger, _ map[string]Row) {
 			l.Ack("op-510", due(510).Add(5*time.Second+time.Millisecond))
@@ -281,17 +304,19 @@ func TestBound4CatchesNewWorkThatIsNotServed(t *testing.T) {
 			l.Attempt("op-700")
 		}},
 		"a second attempt after no failure": {want: "999 acknowledged at the first attempt and 1000", ledger: func(l *Ledger, _ map[string]Row) { l.Attempt("op-700") }},
+		"too few ids":                       {want: "999 were scheduled", change: func(c *Cycle) { c.After.IDs = 999 }},
+		"no recovery":                       {want: "0 were scheduled", change: func(c *Cycle) { c.After = Recovery{} }},
+		"a rate not kept":                   {want: "they took 15.001s, and the rate and the timeout allow 15s", change: func(c *Cycle) { c.After.Span = 15001 * time.Millisecond }},
+		"ids offered late":                  {want: "1 ids were offered more than 50ms late", change: func(c *Cycle) { c.After.Late = 1 }},
+		"an id not in time":                 {want: "999 completed", change: func(c *Cycle) { c.After.Completed = 999 }},
+	})
+	catches(t, 4, map[string]fault{ // which bound 3 sees too
 		"an id with no answer": {want: "999 acknowledged at the first attempt and 999 completed", ledger: func(l *Ledger, rows map[string]Row) {
 			l.Start("op-1649", due(1649), due(1649))
 			l.Attempt("op-1649")
 			delete(rows, "op-1649")
 		}},
-		"too few ids":       {want: "999 were scheduled", change: func(c *Cycle) { c.After.IDs = 999 }},
-		"no recovery":       {want: "0 were scheduled", change: func(c *Cycle) { c.After = Recovery{} }},
-		"a rate not kept":   {want: "they took 15.001s, and the rate and the timeout allow 15s", change: func(c *Cycle) { c.After.Span = 15001 * time.Millisecond }},
-		"ids offered late":  {want: "1 ids were offered more than 50ms late", change: func(c *Cycle) { c.After.Late = 1 }},
-		"an id not in time": {want: "999 completed", change: func(c *Cycle) { c.After.Completed = 999 }},
-	})
+	}, 3)
 	t.Run("a request with a second attempt", func(t *testing.T) {
 		failsAlone(t, shortConfig(HTTPServer), 4, fault{want: "999 acknowledged at the first attempt", ledger: func(l *Ledger, _ map[string]Row) { l.Fail("op-700", "eof") }})
 	})

@@ -36,11 +36,21 @@ import (
 // logsVar names the directory that keeps the logs and, of X5, the reports of a run.
 const logsVar = "AIOPS_EXIT_LOGS"
 
+// databaseVar says where X5 keeps the data of the database of its site: "memory" in the job of
+// the matrix, whose runner has a disk that the bounds would measure in place of the platform,
+// and on the disk of the container runtime where it is not set. The report names the file system.
+const (
+	databaseVar = "AIOPS_EXIT_DATABASE"
+	inMemory    = "memory"
+)
+
 // TestS3ExitRestart is step X5 of the exit, which make s3-exit-restart runs (ADR-064 decisions
 // 40, 42 and 55): each provider of S3 restarts in place for ten cycles of a minute under the
 // load, within every bound of decision 40, in the kernel container of the test release and on
 // stores of its own. AIOPS_RESTART_PROVIDER names the one provider of a job of the matrix; with
-// none they take turns, each on a fresh site. No variable makes the run smaller.
+// none they take turns, each on a fresh site. No variable makes the run smaller. In the matrix
+// the database keeps its data in memory (databaseVar): a flush of its log is made and costs
+// nothing. The run with it on a disk is that of a dedicated host.
 //
 // It has the pipeline and the site of TestS3Exit and not its author. The report of each
 // provider stays in the directory of the logs, of a run that passes too.
@@ -64,11 +74,16 @@ func TestS3ExitRestart(t *testing.T) {
 		}
 		return ""
 	})
+	where := os.Getenv(databaseVar)
+	if where != "" && where != inMemory {
+		t.Fatalf("%s is %s or not set, got %q", databaseVar, inMemory, where)
+	}
 	// The harness starts every store of the exit itself (decisions 42 and 55).
 	t.Setenv("AIOPS_TEST_DSN", "")
 	t.Setenv(builder.S3Var, "")
 
 	e := newExit(t)
+	e.DatabaseInMemory = where == inMemory
 	defer e.keep()()
 	e.stage("pipeline: the registry")
 	registry := e.StartRegistry()
@@ -92,6 +107,14 @@ func TestS3ExitRestart(t *testing.T) {
 					return rows[0][0], nil
 				}
 				h := &host{dir: runfile.Dir(k.Home), peers: port(t, k.Stores.ObjectStore.NetworkDSN), database: serverOf(t, ask)}
+				files, err := k.Stores.DatabaseFiles(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if (files == tmpfs) != e.DatabaseInMemory {
+					t.Fatalf("the database of the site is on %s, with %s=%q", files, databaseVar, where)
+				}
+				h.database[fileSystem] = files
 				watchQueues(t, ask)
 				// Bound 1 in a container: its process id says nothing, and the container, its start
 				// and its count of restarts do.
@@ -248,12 +271,15 @@ func serverOf(t *testing.T, ask func(ctx context.Context, query string) (string,
 }
 
 // waiting is what waits in the queues of the load: the jobs that a class has not started and
-// those that run, with the age of the oldest, and how far each subscription is behind.
+// those that run, with the age of the oldest, and how far each subscription is behind. Behind
+// them is what the flushes of the log of the database took so far, where it keeps that.
 const waiting = `SELECT 'jobs: ' || coalesce((SELECT string_agg(format('%s %s %s, oldest %s ms', n, queue, state, ms), '; ' ORDER BY queue, state)
 		FROM (SELECT queue, state, count(*) n, round(1000 * extract(epoch FROM max(clock_timestamp() - scheduled_at))) ms
 			FROM jobs_queue.river_job WHERE state IN ('available', 'running') GROUP BY queue, state) j), 'none')
 	|| '. events: ' || coalesce((SELECT string_agg(format('%s of %s', q.last - s.acked_through, s.topic), '; ' ORDER BY s.topic)
-		FROM events_outbox.subscription s JOIN events_outbox.tenant_seq q USING (tenant_id)), 'none')`
+		FROM events_outbox.subscription s JOIN events_outbox.tenant_seq q USING (tenant_id)), 'none')
+	|| (SELECT format('. flushes: %s, %s ms each', wal_sync, round((wal_sync_time / greatest(wal_sync, 1))::numeric, 2))
+		FROM pg_stat_wal WHERE current_setting('track_wal_io_timing') = 'on' UNION ALL SELECT '' LIMIT 1)`
 
 // watchQueues writes what waits, every 15 s until t ends, into the file queues.log beside the
 // report. A last result that comes late or not at all says nothing of where its operation

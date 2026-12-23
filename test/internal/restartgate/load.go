@@ -77,8 +77,8 @@ func (g *Gate) Acquire(ctx context.Context) error {
 // Release gives a slot back.
 func (g *Gate) Release() { <-g.slots }
 
-// Deferred is how many attempts found no free slot.
-func (g *Gate) Deferred() int64 { return g.deferred.Load() }
+// Deferred is how many attempts found no free slot since it was asked last.
+func (g *Gate) Deferred() int64 { return g.deferred.Swap(0) }
 
 // Classify names why an attempt got no answer, for Ledger.Fail.
 func Classify(err error) string {

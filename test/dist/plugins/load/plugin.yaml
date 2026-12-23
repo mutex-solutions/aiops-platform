@@ -18,6 +18,7 @@ uses:
   - {key: events, major: 0, as: need}
   - {key: http, major: 0, as: need}
   - {key: jobs, major: 0, as: need}
+  - {key: kek, major: 0, as: need}
   - {key: kv, major: 0, as: need}
   - {key: limiter, major: 0, as: need}
   - {key: logger, major: 0, as: need}
@@ -61,6 +62,7 @@ requires:
     events: ["0.1"]
     http: ["0.1"]
     jobs: ["0.1"]
+    kek: ["0.1"]
     kv: ["0.1"]
     limiter: ["0.1"]
     load: ["0.1"]

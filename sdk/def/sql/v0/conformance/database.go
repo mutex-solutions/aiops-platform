@@ -28,6 +28,7 @@ var hostile = []string{
 	`\'; DROP TABLE entries; --`,
 	`$$; SELECT set_config('aiops.tenant', 'globex', true); $$`,
 	`$1 /* ${0} */ %s`,
+	`'; SET LOCAL aiops.tenant = 'globex'; --`,
 }
 
 // identity is what decides which rows and which tables a statement reaches.

@@ -50,6 +50,7 @@ const (
 	DropAck     = run.DropAck
 	LeakConn    = run.LeakConn
 	SlowDispose = run.SlowDispose
+	StopLater   = run.StopLater
 )
 
 // Config is the row config, which has none.

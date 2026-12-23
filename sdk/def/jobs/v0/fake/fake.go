@@ -644,15 +644,33 @@ func (v *view) own(ctx context.Context, id string, fn func(*record) error) error
 }
 
 func (v *view) Cancel(ctx context.Context, id string) error {
-	return v.own(ctx, id, func(r *record) error {
-		if r.State == Running {
-			r.cancelled = true
-			r.stop()
-			return nil
-		}
-		r.State, r.ended = Cancelled, v.f.now()
+	return v.own(ctx, id, v.cancel)
+}
+
+func (v *view) cancel(r *record) error {
+	if r.State == Running {
+		r.cancelled = true
+		r.stop()
 		return nil
-	})
+	}
+	r.State, r.ended = Cancelled, v.f.now()
+	return nil
+}
+
+// CancelTx knows the jobs that are committed, and none that tx itself enqueued.
+func (v *view) CancelTx(tx sql.Tx, id string) error {
+	if tx == nil {
+		return fmt.Errorf("%w: CancelTx needs a transaction", jobs.ErrInvalidSpec)
+	}
+	if tx.Tenant().Tenant() == "" {
+		return fmt.Errorf("CancelTx in a transaction with no tenant: %w", jobs.ErrRule4)
+	}
+	ctx := tenants.With(context.Background(), tx.Tenant())
+	if err := v.own(ctx, id, func(*record) error { return nil }); err != nil {
+		return err
+	}
+	tx.AfterCommit(func() { _ = v.own(ctx, id, v.cancel) }) // it may have ended meanwhile
+	return nil
 }
 
 func (v *view) Snooze(ctx context.Context, id string, until time.Time) error {

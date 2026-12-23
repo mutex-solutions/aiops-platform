@@ -158,7 +158,6 @@ entries:
     mark: needs-approval
     importers:
       - {dir: plugins/jobs-queue, decision: "ADR-064 decision 11: the jobs provider, under a role id until the mark is cleared (decision 53)"}
-      - {dir: plugins/jobs-river, decision: "07-c4-plugin-sdk.md:70, the S0 probes"}
     contains:
       - {module: github.com/tidwall/gjson, version: v1.20.0, licence: MIT}
       - {module: github.com/tidwall/match, version: v1.2.0, licence: MIT}
@@ -181,7 +180,6 @@ entries:
     mark: needs-approval
     importers:
       - {dir: plugins/jobs-queue, decision: "ADR-064 decision 11: the jobs provider hands the transaction and the pool of sqlDriver to its library"}
-      - {dir: plugins/jobs-river, decision: "07-c4-plugin-sdk.md:70, the S0 probes"}
       - {dir: plugins/sql-postgres, decision: "ADR-064 decisions 8 and 22: the PostgreSQL dialect provider"}
       - {dir: plugins/sql-platform, decision: "ADR-064 decisions 8 and 22: the platform and migration provider"}
       - {dir: plugins/durable, decision: "ADR-064 decisions 9 and 26: the durable leader's platform transactions and its test doubles"}

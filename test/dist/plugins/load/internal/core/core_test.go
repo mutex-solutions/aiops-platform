@@ -19,6 +19,8 @@ import (
 	httpfake "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0/fake"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	jobsfake "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0/fake"
+	kek "github.com/mutex-solutions/aiops-platform/sdk/def/kek/v0"
+	kekfake "github.com/mutex-solutions/aiops-platform/sdk/def/kek/v0/fake"
 	kvfake "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0/fake"
 	limiter "github.com/mutex-solutions/aiops-platform/sdk/def/limiter/v0"
 	limiterfake "github.com/mutex-solutions/aiops-platform/sdk/def/limiter/v0/fake"
@@ -27,6 +29,7 @@ import (
 	secretsfake "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/fake"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
@@ -47,6 +50,34 @@ type site struct {
 	forget atomic.Bool                   // the limiter gives no lease back, and says that it did
 	drop   atomic.Bool                   // the metrics drop every observation
 	mute   atomic.Bool                   // their Gather fails
+	sealed atomic.Bool                   // kek unwraps nothing
+	mints  atomic.Bool                   // tenantMint mints nothing
+}
+
+// shut is a kek that may stop unwrapping.
+type shut struct {
+	kek.KEK
+	s *site
+}
+
+// idle is a tenantMint that may stop minting.
+type idle struct {
+	of tenants.Mint
+	s  *site
+}
+
+func (k shut) Unwrap(ctx context.Context, wrapped []byte) ([]byte, error) {
+	if k.s.sealed.Load() {
+		return nil, kek.ErrWrapped
+	}
+	return k.KEK.Unwrap(ctx, wrapped)
+}
+
+func (m idle) Mint(tenant string) (tenants.Handle, error) {
+	if m.s.mints.Load() {
+		return tenants.Handle{}, tenants.ErrNoTenant
+	}
+	return m.of.Mint(tenant)
 }
 
 // refusing is the view of a store that may refuse a Put.
@@ -131,6 +162,8 @@ func newSite(t testing.TB, without ...string) *site {
 	take(p)
 	_, p = secretsfake.New()
 	take(p)
+	_, p = kekfake.New()
+	take(p)
 	_, p = httpfake.New()
 	take(p)
 	_, p = tenantsfake.New()
@@ -144,6 +177,7 @@ func newSite(t testing.TB, without ...string) *site {
 		out.Work, err = Mount(c, time.Minute, func() []string { return nil })
 		if err == nil {
 			out.objects, out.limits, out.count = refusing{out.objects, out}, careless{out.limits, out}, deaf{out.count, out}
+			out.kek, out.mint = shut{out.kek, out}, idle{out.mint, out}
 			gather := out.series
 			out.series = func(c *kernel.Context, ctx context.Context) ([]metrics.Series, error) {
 				if out.mute.Load() {
@@ -292,7 +326,9 @@ func TestRowsShowWhatAProviderLoses(t *testing.T) {
 
 // A provider that answers and does nothing fails the operation that finds it out: a limiter
 // that grants over its limit or gives nothing back, metrics that drop what they get or cannot
-// be read, and an object store that deletes nothing. One operation of ten looks at the first two.
+// be read, a kek that unwraps nothing, which secrets asks once a minute alone, a tenantMint that
+// mints nothing, and an object store that deletes nothing. One operation of ten looks at all but
+// the last.
 func TestAnOperationFindsAProviderThatDoesNothing(t *testing.T) {
 	s := newSite(t)
 	ctx := t.Context()
@@ -309,6 +345,8 @@ func TestAnOperationFindsAProviderThatDoesNothing(t *testing.T) {
 		"limiter: not given back": s.forget.Store,
 		"metrics: dropped":        s.drop.Store,
 		"metrics: not read":       s.mute.Store,
+		"kek":                     s.sealed.Store,
+		"tenants":                 s.mints.Store,
 		"blob":                    s.keep.Store,
 	} {
 		plant(true)

@@ -407,6 +407,30 @@ func handle(t *testing.T, env *Env) {
 	}
 }
 
+// cancelInTx ends the job id with the transaction that says so, and not the job kept, whose
+// transaction rolls back.
+func cancelInTx(t *testing.T, c, other *Consumer, ctx context.Context, id, kept string) {
+	t.Helper()
+	wantErr(t, "CancelTx with no transaction", c.Jobs.CancelTx(nil, id), jobs.ErrInvalidSpec)
+	wantErr(t, "CancelTx in a transaction with no handle", c.InTx(t.Context(), func(tx sql.Tx) error { return c.Jobs.CancelTx(tx, id) }), jobs.ErrRule4)
+	wantErr(t, "CancelTx in a transaction of another tenant", c.InTx(as(t, tenantB), func(tx sql.Tx) error { return c.Jobs.CancelTx(tx, id) }), jobs.ErrNotFound)
+	wantErr(t, "CancelTx by another plugin", other.InTx(ctx, func(tx sql.Tx) error { return other.Jobs.CancelTx(tx, id) }), jobs.ErrNotFound)
+	wantErr(t, "the transaction that rolls back", c.InTx(ctx, func(tx sql.Tx) error {
+		if err := c.Jobs.CancelTx(tx, kept); err != nil {
+			return err
+		}
+		return errBoom
+	}), errBoom)
+	must(t, c.InTx(ctx, func(tx sql.Tx) error {
+		wantErr(t, "CancelTx of no such job", c.Jobs.CancelTx(tx, "missing"), jobs.ErrNotFound)
+		if err := c.Jobs.CancelTx(tx, id); err != nil {
+			return err
+		}
+		return c.Write(tx) // which the refusal left able to
+	}))
+	wantErr(t, "CancelTx of a final job", c.InTx(ctx, func(tx sql.Tx) error { return c.Jobs.CancelTx(tx, id) }), jobs.ErrNotFound)
+}
+
 func cancelSnooze(t *testing.T, env *Env) {
 	var got inbox
 	c := env.Consumer(t, pluginOne, kinds("work", "hold")...)
@@ -453,6 +477,7 @@ func cancelSnooze(t *testing.T, env *Env) {
 	must(t, c.Jobs.Cancel(a, cancelled))
 	wantErr(t, "Cancel of a final job", c.Jobs.Cancel(a, cancelled), jobs.ErrNotFound)
 	wantErr(t, "Snooze of a final job", c.Jobs.Snooze(a, cancelled, now), jobs.ErrNotFound)
+	cancelInTx(t, c, other, a, enqueue(t, c, tenantA, payload("cancelled")), sooner)
 	must(t, c.Jobs.Snooze(a, off, later))
 	must(t, c.Jobs.Snooze(a, sooner, now.Add(time.Second)))
 	until(t, env, soon, "delivered once it was snoozed to an earlier time", func() bool { return got.count("sooner") == 1 })
@@ -794,6 +819,7 @@ func released(t *testing.T, env *Env) {
 	s := jobs.Schedule{ID: "s", Kind: "work", Cron: "* * * * *"}
 	wantErr(t, "Schedule after release", c.Jobs.Schedule(c.Context, a, s), kernel.ErrInactive)
 	wantErr(t, "Cancel after release", c.Jobs.Cancel(a, "1"), kernel.ErrInactive)
+	wantErr(t, "CancelTx after release", c.InTx(a, func(tx sql.Tx) error { return c.Jobs.CancelTx(tx, "1") }), kernel.ErrInactive)
 	wantErr(t, "Snooze after release", c.Jobs.Snooze(a, "1", env.Now()), kernel.ErrInactive)
 	_, err = c.Jobs.Leader(t.Context())
 	wantErr(t, "Leader after release", err, kernel.ErrInactive)

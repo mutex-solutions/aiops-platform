@@ -89,7 +89,7 @@ func TestTheDatabaseKeepsTheTimesOfCommits(t *testing.T) {
 		if !strings.HasPrefix(call, "docker run ") {
 			continue
 		}
-		if on := strings.HasSuffix(call, " -c track_commit_timestamp=on"); on != strings.Contains(call, container.PostgresImage) {
+		if on := strings.HasSuffix(call, " -c track_commit_timestamp=on -c track_wal_io_timing=on"); on != strings.Contains(call, container.PostgresImage) {
 			t.Errorf("a store starts as %s", call)
 		} else if on {
 			kept++
@@ -97,6 +97,22 @@ func TestTheDatabaseKeepsTheTimesOfCommits(t *testing.T) {
 	}
 	if kept != 1 {
 		t.Errorf("%d databases keep the time of a commit, want 1", kept)
+	}
+}
+
+// A site may keep the data of its database in memory, and no other store: X5 does so on a hosted
+// runner (ADR-064 decision 40).
+func TestADatabaseInMemoryIsAskedFor(t *testing.T) {
+	const mount = "docker run --mount type=tmpfs,destination=/var/lib/postgresql/data,tmpfs-size=4294967296 -d "
+	for _, memory := range []bool{false, true} {
+		f := &storeRuntimeFake{}
+		startSet(t.Context(), t, StoreRuntime{Exec: f.exec, RunInput: f.runInput}, StoreSet{Objects: true, Memory: memory}, nil)
+		for _, call := range f.calls {
+			if want := memory && strings.Contains(call, container.PostgresImage) && strings.HasPrefix(call, "docker run "); strings.HasPrefix(call, mount) != want ||
+				strings.Contains(call, "tmpfs") != want {
+				t.Errorf("with a database in memory %t: %s", memory, call)
+			}
+		}
 	}
 }
 

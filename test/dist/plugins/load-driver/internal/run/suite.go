@@ -42,7 +42,8 @@ type suite struct {
 	stop     context.CancelFunc
 	poller   sync.WaitGroup
 	baseline restartgate.Resources
-	leaked   []net.Conn // of the fault
+	leaked   []net.Conn                // of the fault LeakConn
+	dead     atomic.Pointer[time.Time] // of the fault StopLater
 
 	mu      sync.Mutex
 	failed  error // the last one of an attempt
@@ -198,6 +199,9 @@ func (s *suite) operate(ctx context.Context, id string, scheduled time.Time, dro
 }
 
 func (s *suite) do(ctx context.Context, id string) error {
+	if dead := s.dead.Load(); dead != nil && time.Now().After(*dead) {
+		return errors.New("the fault " + StopLater)
+	}
 	w, err := s.d.current()
 	if err != nil {
 		return err

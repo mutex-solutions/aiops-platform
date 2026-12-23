@@ -62,6 +62,7 @@ func (d *Driver) cycles(ctx context.Context, cmd Command, write func(Line) error
 		return err
 	}
 
+	s.gate.Deferred() // those of the warm-up
 	s.quiet.Store(false)
 	start, length := time.Now().Add(cmd.Interval()), time.Duration(cmd.Arrivals())*cmd.Interval()
 	var schedule sync.WaitGroup
@@ -213,6 +214,10 @@ func (s *suite) cycle(ctx context.Context, n int, begin, end time.Time) (Line, e
 	for _, stack := range s.orphans(ctx, c, fibers, old, workers, before) {
 		note("a worker of an unloaded plugin: %s", stack)
 	}
+	if s.cmd.Fault == StopLater {
+		dead := c.Requested.Add(cfg.After / 2)
+		s.dead.Store(&dead)
+	}
 	if s.cmd.Fault == LeakConn {
 		if conn, err := net.Dial("tcp", s.address); err == nil {
 			s.leaked = append(s.leaked, conn)
@@ -267,7 +272,7 @@ func (s *suite) cycle(ctx context.Context, n int, begin, end time.Time) (Line, e
 			c.Orphans["route"] = s.strayAnswers(f.Unloaded, loading)
 		}
 	}
-	line.LeaseCost = s.cost()
+	line.LeaseCost, line.Deferred = s.cost(), s.gate.Deferred()
 	if c.Use, err = s.resources(ctx, false); err != nil {
 		note("the resources: %v", err)
 	}
@@ -355,7 +360,7 @@ func (s *suite) account(ctx context.Context, c *restartgate.Cycle, end time.Time
 			}
 		}
 	}
-	c.Ops, c.After = restartgate.Reconcile(cfg, ops, rows, c.Recovered())
+	c.Ops, c.After = restartgate.Reconcile(cfg, ops, rows, c.Requested, c.Recovered())
 	return nil
 }
 

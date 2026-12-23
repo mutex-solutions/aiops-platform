@@ -152,6 +152,7 @@ s2b-exit: runtime-files python-env
 # in the private runtime of the site. s3-exit-restart is X5, for one provider, PROVIDER=<id>,
 # within the 120 minutes of its CI job, or for all of them in turn. The harness starts every
 # store of an environment, so neither reads stores.env, and a store that is given is left out.
+# AIOPS_EXIT_DATABASE=memory keeps the database of X5 in memory, as in CI (test/infra/x5_test.go).
 # The test binary is race-built, GORACE writes every race report of a race-built process to a
 # file, and any report fails the target, as a skip does. Each run keeps a directory of its own
 # in S3_EXIT_LOGS: the output, which is written there as it comes, so that a job that ends for

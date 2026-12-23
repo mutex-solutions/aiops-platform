@@ -680,6 +680,21 @@ func TestJobsQueueRetentionOnDSN(t *testing.T) {
 	eventually(t, 90*time.Second, "drained by the cleaner alone", func() bool { ok, err := s.env.Drained(t.Context()); return ok && err == nil })
 }
 
+// TestJobsQueueRetentionKeepsTheRestOnDSN: of the finished jobs the cleaner removes those that
+// are past their retention, and never a job that is not finished, however old it is.
+func TestJobsQueueRetentionKeepsTheRestOnDSN(t *testing.T) {
+	t.Parallel()
+	s := newJobsSite(t, map[string]any{"keepCompleted": "1h", "keepCancelled": "1h", "keepDiscarded": "1h"})
+	c := s.env.Consumer(t, jobsCaller, jobKinds("work")...)
+	ids := enqueueJobs(t, c.Jobs, "acme", 5, jobs.Job{Kind: "work", RunAt: time.Now().Add(time.Hour)})
+	s.exec("UPDATE " + jobsTable + " SET created_at = now() - interval '1 day'")
+	for i, j := range [][2]string{{"completed", "10 minutes"}, {"completed", "2 hours"}, {"cancelled", "2 hours"}, {"discarded", "2 hours"}} {
+		s.exec("UPDATE "+jobsTable+" SET state = $2::text::jobs_queue.river_job_state, finalized_at = now() - $3::text::interval WHERE id = $1::text::bigint", ids[i], j[0], j[1])
+	}
+	eventually(t, 90*time.Second, "the old finished jobs removed", func() bool { return s.count(jobsTable+" WHERE finalized_at < now() - interval '1 h'") == 0 })
+	s.same("what the cleaner left", s.column("SELECT id || ' ' || state FROM "+jobsTable+" ORDER BY id"), ids[0]+" completed", ids[4]+" scheduled")
+}
+
 // TestJobsQueueBucketOnDSN: two processes share the token bucket of a tenant and kind, a
 // steady rate under the budget is never refused, and a budget of zero starts nothing.
 func TestJobsQueueBucketOnDSN(t *testing.T) {

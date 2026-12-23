@@ -441,25 +441,20 @@ func (s *site) records(t *testing.T, what, scope, state string, kinds ...string)
 	}
 }
 
-// data is what a scope has left, less what a disable or a removal may change: the state of a
-// job, whose handler is gone, and the roles that a login may take.
-func (s *site) data(t *testing.T, scope string) []string {
+// data is what a scope has to keep over a disable and a removal, with the contents.
+func (s *site) data(t *testing.T, scope string) map[string]string {
 	t.Helper()
-	all, err := s.Left(t.Context(), scope, "default")
+	out, err := s.Kept(t.Context(), scope, "default")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out []string
-	for _, l := range all {
-		switch f := strings.Fields(l); {
-		case f[0] == residue.Job:
-			out = append(out, f[0]+" "+f[1]+" "+f[3])
-		case f[0] != residue.Grant || f[2] != "in":
-			out = append(out, l)
-		}
-	}
-	slices.Sort(out)
 	return out
+}
+
+// names are those of what a scope has to keep.
+func (s *site) names(t *testing.T, scope string) []string {
+	t.Helper()
+	return slices.Sorted(maps.Keys(s.data(t, scope)))
 }
 
 // purges purges a scope over the socket, and holds the command to naming what it dropped and

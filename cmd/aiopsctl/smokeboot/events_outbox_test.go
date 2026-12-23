@@ -6,9 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -25,6 +28,7 @@ import (
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake/embedded"
 )
 
 // outboxCallers is the module of every plugin that a case mounts: they share a schema and
@@ -202,6 +206,21 @@ func (r *reader) emit(t *testing.T, tenant, topic string, payloads ...string) {
 		if err := r.try(tenantsfake.As(t.Context(), tenant), topic, p); err != nil {
 			t.Fatalf("emit %s for %s: %v", p, tenant, err)
 		}
+	}
+}
+
+// emitAll commits the events in one transaction, so that one attempt goes on from the first.
+func (r *reader) emitAll(t *testing.T, tenant, topic string, payloads ...string) {
+	t.Helper()
+	if err := r.db.InTx(tenantsfake.As(t.Context(), tenant), func(tx sql.Tx) error {
+		for _, p := range payloads {
+			if err := r.view.EmitTx(tx, events.Event{Topic: topic, Payload: []byte(p)}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -401,6 +420,122 @@ func TestEventsOutboxKeepsUpOnDSN(t *testing.T) {
 	}
 }
 
+// TestEventsOutboxKeepsUpOnASlowDiskOnDSN: with 10 ms added to each flush of the log of the
+// database, an event of a backlog waits for the commit of its handler and for little more:
+// not for a flush of its acknowledgement and one of the end of its job too. It is measured in
+// commits of an emit, which the handler makes, so the disk of the host has no part in it. No
+// other case runs beside it.
+func TestEventsOutboxKeepsUpOnASlowDiskOnDSN(t *testing.T) {
+	const n, alone = 300, 50
+	s := newOutboxSite(t, 10)
+	s.slowLog(t, 10*time.Millisecond)
+	ctx := tenantsfake.As(t.Context(), "tenant-a")
+	var r *reader
+	r = subscriber(t, s.env, "reader", func(_ string, e events.Event) error { return r.try(ctx, "nobody", string(e.Payload)) }, "work")
+	ids := numbered("e", n)
+	eventually(t, 30*time.Second, "an emit on new sessions", func() bool { return r.try(ctx, "work", ids[0]) == nil })
+	eventually(t, 30*time.Second, "the first event", func() bool { return len(r.took("tenant-a")) > 0 })
+	begun := time.Now()
+	r.emit(t, "tenant-a", "nobody", numbered("alone", alone)...)
+	commit := time.Since(begun) / alone
+	begun = time.Now()
+	r.emitAll(t, "tenant-a", "work", ids[1:]...)
+	eventually(t, time.Minute, "every event", func() bool { return len(once(r.took("tenant-a"))) >= n })
+	each := time.Since(begun) / n
+	t.Logf("%d events take %s each, and a commit %s", n, each, commit)
+	s.same("the events in order", once(r.took("tenant-a")), ids...)
+	if each > commit*9/4 {
+		t.Errorf("an event takes %s, the time of %.1f commits", each, float64(each)/float64(commit))
+	}
+}
+
+// TestEventsOutboxDatabaseCrashOnEmbedded ends the server as an immediate stop does, while a
+// subscriber has events that it handled and that are not acknowledged. The outbox delivers
+// those again, none is missing or out of order, and none that was acknowledged comes back. It
+// runs on a server of its own.
+func TestEventsOutboxDatabaseCrashOnEmbedded(t *testing.T) {
+	if os.Getenv("AIOPS_TEST_DSN") != "" && os.Getenv("AIOPS_TEST_EMBEDDED") != "1" {
+		t.Skip("set AIOPS_TEST_EMBEDDED=1, or no AIOPS_TEST_DSN, to run on the embedded engine")
+	}
+	dsn, stop, err := embedded.Start(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := stop(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Setenv("AIOPS_TEST_DSN", dsn)
+	s := newOutboxSite(t, 10)
+	ids := numbered("e", 60)
+	const at = 17
+	reached, crashed := make(chan struct{}), make(chan struct{})
+	recovered := sync.OnceFunc(func() { close(crashed) })
+	defer recovered() // before the unload, which waits for the handler
+	var first sync.Once
+	r := subscriber(t, s.env, "reader", func(_ string, e events.Event) error {
+		if string(e.Payload) == ids[at] {
+			first.Do(func() { close(reached); <-crashed })
+		}
+		return nil
+	}, "work")
+	r.emitAll(t, "tenant-a", "work", ids...)
+	<-reached
+	acked := s.count("events_outbox.outbox o, events_outbox.subscription s WHERE o.seq <= s.acked_through")
+	// A server whose process is killed ends every other one with no word to its client, drops
+	// what the log holds in memory, and recovers from what it has on the disk.
+	before := s.column("SELECT unnest(ARRAY[pg_backend_pid()::text, clock_timestamp()::text])")
+	backend, err := strconv.Atoi(before[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(backend, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 30*time.Second, "every process of the server made again", func() (again bool) {
+		conn, err := pgx.Connect(t.Context(), s.db.DSN)
+		if err != nil {
+			return false
+		}
+		defer conn.Close(t.Context())
+		return conn.QueryRow(t.Context(), "SELECT min(backend_start)::text > $1 FROM pg_stat_activity", before[1]).Scan(&again) == nil && again
+	})
+	s.admin.Reset() // its sessions are gone
+	begun := time.Now()
+	recovered()
+	eventually(t, 40*time.Second, "every event", func() bool { return len(once(r.took("tenant-a"))) >= len(ids) })
+	took := r.took("tenant-a")
+	t.Logf("%d of %d events were acknowledged at the crash, in event %d; every one was delivered %s after it, %d of them again", acked, len(ids), at+1, time.Since(begun), len(took)-len(ids))
+	s.same("the events in order", once(took), ids...)
+	for _, id := range ids {
+		n := 0
+		for _, p := range took {
+			if p == id {
+				n++
+			}
+		}
+		if i := slices.Index(ids, id); i < acked && n != 1 || i >= acked && i <= at && n < 2 {
+			t.Errorf("%s was delivered %d times, and %d events were acknowledged at the crash", id, n, acked)
+		}
+	}
+	eventually(t, 30*time.Second, "true Drained()", func() bool { ok, err := s.env.Drained(t.Context()); return ok && err == nil })
+}
+
+// slowLog adds d to each flush of the log that a session of the runtime login makes. The
+// sessions end, since one takes the setting when it begins.
+func (s *outboxSite) slowLog(t *testing.T, d time.Duration) {
+	t.Helper()
+	login, err := s.db.BootstrapRole(driver.PrincipalRuntimeLogin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := pgx.Identifier{s.db.Database}.Sanitize()
+	s.exec(fmt.Sprintf("ALTER DATABASE %s SET commit_delay = %d", db, d.Microseconds()))
+	s.exec("ALTER DATABASE " + db + " SET commit_siblings = 0")
+	s.column("SELECT pg_terminate_backend(pid, 3000)::text FROM pg_stat_activity WHERE datname = current_database() AND usename = $1", login)
+}
+
 // TestEventsOutboxRestartsOnDSN restarts the provider in place while events come in: every
 // emit that was acknowledged is delivered, in order.
 func TestEventsOutboxRestartsOnDSN(t *testing.T) {
@@ -547,17 +682,7 @@ func TestEventsOutboxLongHandlerOnTwoProcessesOnDSN(t *testing.T) {
 		return nil
 	}
 	a, b := subscriber(t, s.env, "reader", verdict, "work"), subscriber(t, s.second(t), "reader", verdict, "work")
-	ctx := tenantsfake.As(t.Context(), "tenant-a")
-	if err := a.db.InTx(ctx, func(tx sql.Tx) error { // together, so that one attempt goes on from the first
-		for _, p := range []string{"quick", "long", "after"} {
-			if err := a.view.EmitTx(tx, events.Event{Topic: "work", Payload: []byte(p)}); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	a.emitAll(t, "tenant-a", "work", "quick", "long", "after")
 	took := func() []string { return slices.Concat(a.took("tenant-a"), b.took("tenant-a")) }
 	eventually(t, 100*time.Second, "the last event", func() bool { return slices.Contains(took(), "after") })
 	if n := a.called() + b.called(); n != 3 {

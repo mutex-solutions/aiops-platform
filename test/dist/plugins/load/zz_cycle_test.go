@@ -10,6 +10,7 @@ import (
 	eventsfake "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0/fake"
 	httpfake "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0/fake"
 	jobsfake "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0/fake"
+	kekfake "github.com/mutex-solutions/aiops-platform/sdk/def/kek/v0/fake"
 	kvfake "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0/fake"
 	limiterfake "github.com/mutex-solutions/aiops-platform/sdk/def/limiter/v0/fake"
 	metricsfake "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0/fake"
@@ -27,6 +28,7 @@ func TestCycle(t *testing.T) {
 	eventsFake, eventsPlugin := eventsfake.New()
 	httpFake, httpPlugin := httpfake.New()
 	jobsFake, jobsPlugin := jobsfake.New()
+	kekFake, kekPlugin := kekfake.New()
 	kvFake, kvPlugin := kvfake.New()
 	limiterFake, limiterPlugin := limiterfake.New()
 	metricsFake, metricsPlugin := metricsfake.New()
@@ -38,6 +40,7 @@ func TestCycle(t *testing.T) {
 		cycle.Fake{Plugin: eventsPlugin, Inventory: eventsFake.Inventory},
 		cycle.Fake{Plugin: httpPlugin, Inventory: httpFake.Inventory},
 		cycle.Fake{Plugin: jobsPlugin, Inventory: jobsFake.Inventory},
+		cycle.Fake{Plugin: kekPlugin, Inventory: kekFake.Inventory},
 		cycle.Fake{Plugin: kvPlugin, Inventory: kvFake.Inventory},
 		cycle.Fake{Plugin: limiterPlugin, Inventory: limiterFake.Inventory},
 		cycle.Fake{Plugin: metricsPlugin, Inventory: metricsFake.Inventory},

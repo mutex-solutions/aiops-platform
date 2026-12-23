@@ -4,9 +4,10 @@
 // decisions 12, 30, 40 and 42). It consumes every infrastructure key. One operation writes a
 // row of its own, emits an event, enqueues a job and sets a kv entry in one transaction,
 // each named by the id of the operation; then it puts and gets an object, takes and gives
-// back a lease of limiter, reads a secret and writes a metric. The handlers of its job and
-// of its event write one result each. aiops-test/load-driver runs the operations through
-// testLoad, or the row runs them by itself, one after the other, at a rate of its config.
+// back a lease of limiter, reads a secret and writes a metric; one of ten also asks kek and
+// tenantMint. The handlers of its job and of its event write one result each.
+// aiops-test/load-driver runs the operations through testLoad, or the row runs them by itself,
+// one after the other, at a rate of its config.
 //
 // The volatile field pause is the switch of the swap procedure: it stops what the row writes
 // to a key, or its event handler, while the row and its other writes go on.

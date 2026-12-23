@@ -604,3 +604,50 @@ decisions win.
     and `serve.Distribution`. That field is the one test hook outside the two test-only
     rows; the suites use it only to observe, through `Root.Inspect`, and it is nil in
     every shipped binary.
+
+## Addition of 2026-12-23 (S3, group 8; ADR-064 decision 40): the limits against the restarts under load
+
+Status: dated addition under the owner's delegation of 2026-12-05. Decision 30 revisits the
+three deadlines with the restart-under-load measurements of S3.
+
+### The rule, written before the runs
+
+- A deadline of 10 s stays unless a maximum over the 30 cycles of a provider is above a third
+  of it, 3.3 s. Then it is raised to three times that maximum.
+- No deadline is lowered on the numbers of one host.
+- The drain and the disposal of a fiber are judged apart, by the ledger of the kernel. The
+  drain of a fiber ends with its first disposed effect, so it has the wait for its own leases
+  and for the fibers that need it.
+
+### What the runs say: the three deadlines stay at 10 s
+
+The runs are in `test/spike/s3/results/restart/`: 30 cycles for each of the 13 providers, all
+passed, on a shared host. The times are those of the restarted provider, in milliseconds. With
+30 values the nearest-rank p99 is the maximum.
+
+| Provider | Drain p50 | p99 | max | Dispose p50 | p99 | max |
+|---|---|---|---|---|---|--- |
+| `sql-postgres` | 356.7 | 383.0 | 383.0 | 0.6 | 1.5 | 1.5 |
+| `sql-platform` | 233.0 | 303.5 | 303.5 | 0.1 | 0.4 | 0.4 |
+| `durable` | 233.6 | 312.8 | 312.8 | 0.1 | 0.2 | 0.2 |
+| `kv-postgres` | 244.3 | 294.9 | 294.9 | 0.1 | 0.3 | 0.3 |
+| `jobs-queue` | 234.6 | 303.7 | 303.7 | 0.1 | 0.3 | 0.3 |
+| `events-outbox` | 252.4 | 313.1 | 313.1 | 0.1 | 0.3 | 0.3 |
+| `secrets` | 235.0 | 285.5 | 285.5 | 0.1 | 0.3 | 0.3 |
+| `kek-local-file` | 253.3 | 314.0 | 314.0 | 0.1 | 0.3 | 0.3 |
+| `limiter` | 244.6 | 293.4 | 293.4 | 0.1 | 0.6 | 0.6 |
+| `blob-s3` | 234.7 | 294.0 | 294.0 | 0.2 | 0.4 | 0.4 |
+| `http-server` | 272.2 | 303.8 | 303.8 | 0.1 | 0.2 | 0.2 |
+| `telemetry` | 232.1 | 303.4 | 303.4 | 0.0 | 0.1 | 0.1 |
+| `tenant-handle` | 235.8 | 306.6 | 306.6 | 0.0 | 0.0 | 0.0 |
+
+- **The longest drain of any fiber was 383.0 ms and the longest disposal 1.5 ms**, both of
+  `sql-postgres`. That is a twenty-sixth of the deadline for the drain, so by the rule both stay
+  at 10 s, and neither is lowered. The load holds its work for 200 ms before each request, and
+  the drains follow from that: they say how long a provider waits for work of that length, and
+  nothing of a handler that runs longer.
+- **The load deadline** is no part of the unload. What bounds it is the recovery, unload and
+  start together, which took at most 969 ms, so it stays too.
+- `dist/limits.yaml` keeps its values, and its comment points here.
+- **Owed before 0.1.0**: the same runs on a dedicated host with its data on a disk. If they
+  pass a third of a deadline, the rule applies to them.

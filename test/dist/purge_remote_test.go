@@ -4,7 +4,6 @@ package testdist
 
 import (
 	"path"
-	"slices"
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/test/internal/residue"
@@ -30,16 +29,18 @@ func TestResidueRemoteOnDSN(t *testing.T) {
 		s.leaves(what, id, held(id)...)
 		s.records(what, id, state, durableKinds...)
 	}
-	other := s.data(callbacksB)
+	own, other := s.data(callbacksA), s.data(callbacksB)
 	keeps("after the fill", callbacksA, "active")
 	keeps("after the fill", callbacksB, "active")
 
 	s.refuses("durable: the scope has a row in the running composition: "+callbacksA, "purge", callbacksA, "--confirm")
 	s.row("disable", remoteRow(callbacksA))
 	keeps("after the disable", callbacksA, "active")
+	s.same("the disable", callbacksA, own)
 	s.refuses("durable: the scope has a row in the running composition: "+callbacksA, "purge", callbacksA, "--confirm")
 	s.plugin("remove", callbacksA)
 	keeps("after the removal", callbacksA, "detached")
+	s.same("the removal", callbacksA, own)
 
 	s.purges(callbacksA, "blob "+callbacksA, "kv "+callbacksA, "secrets "+callbacksA)
 	s.leaves("after the purge", callbacksA)
@@ -47,9 +48,7 @@ func TestResidueRemoteOnDSN(t *testing.T) {
 	s.refuses("nothing is recorded for "+callbacksA, "purge", callbacksA, "--confirm")
 
 	s.ids = []string{callbacksB}
-	if now := s.data(callbacksB); !slices.Equal(other, now) {
-		t.Errorf("the purge of %s changed what %s holds:\nbefore %q\n after %q", callbacksA, callbacksB, other, now)
-	}
+	s.same("the purge of "+callbacksA, callbacksB, other)
 	keeps("after the purge of the other plugin", callbacksB, "active")
 	s.wants(callbacksB, call{Op: "kv.get", Key: "shared"}, path.Base(callbacksB))
 	s.wants(callbacksB, call{Op: "blob.get", Key: "a/b"}, "v")

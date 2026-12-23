@@ -2570,3 +2570,7 @@ that group 4 adds to the register.
   no linked module and no importer. `blob-s3` stays on the base provider allow-list as the
   provider of the S3 API, one of the protocols of decision 9; whether "S3" may stand in an
   id is question Q14 of the licence record (ADR-064 decision 53).
+
+Note of 2026-12-23 (S3, group 8): the S0 probes are deleted (ADR-064 decision 49), so
+`plugins/jobs-river` leaves the importers of River and of pgx, and `jobs-queue` is the one
+importer of River.

@@ -223,6 +223,11 @@ func (v *view) own(ctx context.Context, id string, fn func(tx pgx.Tx, id int64, 
 	if err != nil {
 		return err
 	}
+	return v.r.drv.InTx(ctx, func(tx sql.Tx) error { return v.find(ctx, v.r.drv.Pgx(tx), h.Tenant(), id, fn) })
+}
+
+// find is own in tx, which runs under the role of the provider.
+func (v *view) find(ctx context.Context, tx pgx.Tx, tenant, id string, fn func(tx pgx.Tx, id int64, state rivertype.JobState) error) error {
 	info, err := v.r.caller(v.c)
 	if err != nil {
 		return err
@@ -231,27 +236,46 @@ func (v *view) own(ctx context.Context, id string, fn func(tx pgx.Tx, id int64, 
 	if err != nil {
 		return fmt.Errorf("%w: %q", jobs.ErrNotFound, id)
 	}
-	return v.r.drv.InTx(ctx, func(tx sql.Tx) error {
-		raw := v.r.drv.Pgx(tx)
-		var state rivertype.JobState
-		err := raw.QueryRow(ctx, "SELECT state::text FROM river_job WHERE id = $1 AND tenant_id = $2 AND scope = $3 AND finalized_at IS NULL FOR UPDATE",
-			n, h.Tenant(), info.ID).Scan(&state)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("%w: %s", jobs.ErrNotFound, id)
-		}
-		if err != nil {
-			return err
-		}
-		return fn(raw, n, state)
-	})
+	var state rivertype.JobState
+	err = tx.QueryRow(ctx, "SELECT state::text FROM river_job WHERE id = $1 AND tenant_id = $2 AND scope = $3 AND finalized_at IS NULL FOR UPDATE",
+		n, tenant, info.ID).Scan(&state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("%w: %s", jobs.ErrNotFound, id)
+	}
+	if err != nil {
+		return err
+	}
+	return fn(tx, n, state)
 }
 
 // Cancel is River's: a job that waits is final at once, and the process that runs one is
 // told to end the context of the attempt, whose result then changes nothing.
 func (v *view) Cancel(ctx context.Context, id string) error {
-	return v.own(ctx, id, func(tx pgx.Tx, id int64, _ rivertype.JobState) error {
+	return v.own(ctx, id, v.cancel(ctx))
+}
+
+func (v *view) cancel(ctx context.Context) func(pgx.Tx, int64, rivertype.JobState) error {
+	return func(tx pgx.Tx, id int64, _ rivertype.JobState) error {
 		_, err := v.r.inserts.JobCancelTx(ctx, tx, id)
 		return err
+	}
+}
+
+func (v *view) CancelTx(tx sql.Tx, id string) error {
+	leave, err := v.r.enter()
+	if err != nil {
+		return err
+	}
+	defer leave()
+	if tx == nil {
+		return fmt.Errorf("%w: CancelTx needs a transaction", jobs.ErrInvalidSpec)
+	}
+	tenant := tx.Tenant().Tenant()
+	if tenant == "" {
+		return fmt.Errorf("CancelTx in a transaction with no tenant: %w", jobs.ErrRule4)
+	}
+	return v.r.drv.As(tx, func(ctx context.Context) error {
+		return v.find(ctx, v.r.drv.Pgx(tx), tenant, id, v.cancel(ctx))
 	})
 }
 

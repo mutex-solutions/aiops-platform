@@ -3237,3 +3237,35 @@ the provider the context of another fiber, and
 The differential corpus runs on every commit. The property workload at full scale and the
 call-path gate have no recorded run on this line; both stay due on the head of group 1
 before it merges.
+
+## 2026-12-23 addition: the lease cost under the load of S3 (group 8; ADR-064 decisions 3 and 40)
+
+Status: dated addition under the owner's delegation of 2026-12-05. It is the review that the
+tracking point of 2026-11-22 asks for. **The shard choice stays as it is**, and no kernel line
+changes.
+
+The load driver of the restart runs times one bare `Enter` and its leave at every 50th
+operation, two a second, while 100 operations a second run and providers restart. Over the 390
+cycles of the 13 providers in `test/spike/s3/results/restart/` that is 47,190 leases, on a
+shared host. A cycle has 121 of them, so its p99 is its second longest.
+
+| `Enter` and leave | p50 | p99 | Bound |
+|---|---|---|---|
+| S3, one at a time under the load, the median cycle | 890 ns | 1,500 ns | 2 µs |
+| S3, the range over the cycles | 650 to 1,400 ns | 1,150 to 11,320 ns | |
+| S0, final port, 1, 8 and 32 callers in a loop | 151, 315, 332 ns | 370, 1,054, 1,073 ns | 2 µs |
+
+- **In 49 of the 390 cycles the p99 was above 2 µs.** The bound is that of the call-path gate,
+  whose callers take leases one after the other, millions of them. These runs do not repeat
+  that gate, and a single call after half a second is another thing: its cache lines are cold.
+- **Contention has no part in it.** On the same host a fiber that nothing else used was timed
+  by a throwaway test: 65 to 74 ns at p50 and 242 to 316 ns at p99 in a loop, and 944 ns and 2.9
+  to 3.0 µs with one call in 10 ms, where the two readings of the clock alone took 0.2 µs. So a
+  lease under the load of S3 costs what a cold one costs on an idle fiber, and another choice
+  of the shard, which helps callers that meet on a line, would not change it.
+- **What it costs an operation**: a few leases of about a microsecond, beside transactions of
+  milliseconds.
+- **Not answered here**: many callers at once on one fiber. The load of S3 has at most 32
+  operations open, and the call-path gate stays the measure of that case; it is due again
+  whenever `sdk/kernel` changes. Alternative: to choose the shard by processor now, a kernel
+  change with no measurement of S3 behind it.

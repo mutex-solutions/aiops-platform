@@ -55,12 +55,13 @@ type Command struct {
 }
 
 // The faults. DropAck acknowledges an operation of each cycle that never ran, LeakConn keeps
-// a connection for each cycle, and SlowDispose holds the work in flight past the drain
-// deadline.
+// a connection for each cycle, SlowDispose holds the work in flight past the drain deadline,
+// and StopLater has the provider answer no operation from half of the time after its restart on.
 const (
 	DropAck     = "drop-ack"
 	LeakConn    = "leak-conn"
 	SlowDispose = "slow-dispose"
+	StopLater   = "stop-later"
 )
 
 func (c Command) validate() error {
@@ -73,7 +74,7 @@ func (c Command) validate() error {
 		return errors.New("every duration must be positive, and before no shorter than hold and than the time between two operations")
 	}
 	switch c.Fault {
-	case "", DropAck, LeakConn, SlowDispose:
+	case "", DropAck, LeakConn, SlowDispose, StopLater:
 		return nil
 	}
 	return fmt.Errorf("no such fault: %q", c.Fault)
@@ -86,6 +87,7 @@ type Line struct {
 	Baseline  *restartgate.Resources `json:"baseline,omitempty"`
 	Cycle     *restartgate.Cycle     `json:"cycle,omitempty"`
 	LeaseCost *Cost                  `json:"leaseCost,omitempty"` // with a cycle
+	Deferred  int64                  `json:"deferred,omitempty"`  // attempts that found every slot of the load taken, with a cycle
 	Notes     []string               `json:"notes,omitempty"`     // why a part of the cycle is not there
 	Done      bool                   `json:"done,omitempty"`
 	Error     string                 `json:"error,omitempty"`

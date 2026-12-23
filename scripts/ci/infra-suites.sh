@@ -86,7 +86,7 @@ part1() {
 	suite $smokeboot TestShippedRefsReachTheStoreOnS3
 	# How the exit reads the bucket of a site under load.
 	suite ./test/internal/exitenv TestObjectsOfABusyBucketOnS3
-	suite ./plugins/events-outbox/internal/core TestPassOnDSN TestCallsReadNoBacklogOnDSN
+	suite ./plugins/events-outbox/internal/core TestPassOnDSN TestAttemptGoesOnOnDSN TestCallsReadNoBacklogOnDSN
 	suite ./test/dist/plugins/events-poll TestRelayOnDSN TestSubscriberLeavesInAnOutageOnDSN
 	module=sdk suite ./def/sql/v0/driver \
 		TestCheckCatalogRefusesMissingTableAndColumnOnDSN TestUpsertWithoutTenantIndexRefusedOnDSN
@@ -131,6 +131,7 @@ part2() {
 		TestJobsQueueReplicaOnDSN \
 		TestJobsQueueStopKeepsWorkOnDSN \
 		TestJobsQueueRetentionOnDSN \
+		TestJobsQueueRetentionKeepsTheRestOnDSN \
 		TestJobsQueueBucketOnDSN \
 		TestJobsQueueTenantColumnOnDSN \
 		TestJobsQueueRunsAConsumerOnDSN \
@@ -200,10 +201,13 @@ part3() {
 		TestEventsOutboxOnDSN \
 		TestEventsOutboxRegistersAgainOnDSN \
 		TestEventsOutboxKeepsUpOnDSN \
+		TestEventsOutboxKeepsUpOnASlowDiskOnDSN \
 		TestEventsOutboxRestartsOnDSN \
 		TestEventsOutboxTwoProcessesOnDSN \
 		TestEventsOutboxLetsASubscriberGoOnDSN \
 		TestEventsOutboxLongHandlerOnTwoProcessesOnDSN
+	# It ends its server, so it has one of its own.
+	AIOPS_TEST_DSN='' AIOPS_TEST_EMBEDDED=1 suite $smokeboot TestEventsOutboxDatabaseCrashOnEmbedded
 	suite $smokeboot \
 		TestMigratorSchemaKeepsItsOwnRightsOnDSN \
 		TestOldBinaryRunsOnNewerSchemaOnDSN \

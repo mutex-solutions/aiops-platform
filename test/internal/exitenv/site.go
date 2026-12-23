@@ -55,7 +55,7 @@ func (x *Exit) StartSite(t *testing.T, m *Machine, home, profile, patch string) 
 	if patch != "" {
 		Write(t, filepath.Join(home, "profiles", profile, "aiops.patch.yml"), patch)
 	}
-	s.Stores = x.StartStoreSet(t, RefsDirForHome(home), StoreRuntimeAt(m.RuntimeSocket()), StoreSet{Objects: true})
+	s.Stores = x.StartStoreSet(t, RefsDirForHome(home), StoreRuntimeAt(m.RuntimeSocket()), StoreSet{Objects: true, Memory: x.DatabaseInMemory})
 	t.Cleanup(func() { _ = m.Run("", "docker", "rm", "-f", SiteContainer) })
 	t.Cleanup(func() {
 		if t.Failed() {

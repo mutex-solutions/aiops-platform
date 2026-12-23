@@ -92,7 +92,7 @@ consumers:
   moduleTable: [aiops/sql-postgres, aiops/sql-platform, aiops/durable, aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops/telemetry, aiops/http-server, aiops-test/events-poll, aiops-test/kv-test, aiops/secrets, aiops/blob-s3]
   moduleSchemas: [aiops/durable]
   configRefsResolvers: [aiops/secrets]
-  kek: [aiops/secrets]
+  kek: [aiops/secrets, aiops-test/load]
   availabilityRecheck: [aiops/sql-postgres, aiops/durable, aiops/config-refs]
   sqlDriver: [aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops-test/events-poll, aiops-test/load]
   drained: [aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops-test/events-poll, aiops-test/kv-test, aiops/kek-local-file, aiops/blob-s3]

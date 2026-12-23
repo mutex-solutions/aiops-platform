@@ -192,7 +192,7 @@ func TestAccountReadsPastTheNextRestart(t *testing.T) {
 
 // Each fault that the command plants fails its bound, and no other one.
 func TestAPlantedFaultFailsItsBound(t *testing.T) {
-	for fault, bound := range map[string]int{loaddriver.DropAck: 3, loaddriver.LeakConn: 6, loaddriver.SlowDispose: 5} {
+	for fault, bound := range map[string]int{loaddriver.DropAck: 3, loaddriver.StopLater: 3, loaddriver.LeakConn: 6, loaddriver.SlowDispose: 5} {
 		t.Run(fault, func(t *testing.T) {
 			cmd := command()
 			cmd.Cycles, cmd.Fault = 1, fault

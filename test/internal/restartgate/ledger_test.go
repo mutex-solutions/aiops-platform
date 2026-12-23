@@ -4,6 +4,7 @@ package restartgate
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -71,7 +72,7 @@ func TestReconcileSortsEachOperation(t *testing.T) {
 	rows["k7"] = Row{Written: 1, Results: map[string]Seen{"job": {1, 1}}}
 	delete(rows, "k8") // never written
 
-	o, _ := Reconcile(testConfig(), l.Cut(at(1000)), rows, at(200))
+	o, _ := Reconcile(testConfig(), l.Cut(at(1000)), rows, at(150), at(200))
 	if o.Scheduled != 9 || o.Acked != 7 || o.Completed != 4 || o.Unanswered != 1 || o.TimedOut != 1 || o.Retries != 1 ||
 		o.Failures["timeout"] != 1 || o.Redelivered != 3 || o.Late != 0 || o.Overdue != 0 {
 		t.Errorf("counts %+v", o)
@@ -95,7 +96,7 @@ func TestAnEntryThatIsGoneIsALoss(t *testing.T) {
 	row := rows["gone"]
 	row.Gone = true
 	rows["gone"] = row
-	if o, _ := Reconcile(testConfig(), l.Cut(at(1000)), rows, at(200)); !slices.Equal(o.Lost, []string{"gone"}) || o.Completed != 1 {
+	if o, _ := Reconcile(testConfig(), l.Cut(at(1000)), rows, at(150), at(200)); !slices.Equal(o.Lost, []string{"gone"}) || o.Completed != 1 {
 		t.Errorf("the account is %+v, want one lost", o)
 	}
 }
@@ -112,7 +113,7 @@ func TestAnEventThatComesAfterALaterOneIsReported(t *testing.T) {
 		row.Seq, row.First = place[0], place[1]
 		rows[id] = row
 	}
-	o, _ := Reconcile(testConfig(), l.Cut(at(1000)), rows, at(200))
+	o, _ := Reconcile(testConfig(), l.Cut(at(1000)), rows, at(150), at(200))
 	if !slices.Equal(o.Reordered, []string{"e3", "e5", "e6"}) {
 		t.Errorf("out of order are %q, want those of seq 3, 6 and 5", o.Reordered)
 	}
@@ -140,7 +141,7 @@ func TestCompletionIsMeasuredFromTheRecoveryOrTheAcknowledgement(t *testing.T) {
 		if c.recovered >= 0 {
 			recovered = at(c.recovered)
 		}
-		o, _ := Reconcile(testConfig(), l.Cut(at(1)), map[string]Row{"a": {Written: 1, Results: map[string]Seen{"job": {1, 1}}}}, recovered)
+		o, _ := Reconcile(testConfig(), l.Cut(at(1)), map[string]Row{"a": {Written: 1, Results: map[string]Seen{"job": {1, 1}}}}, at(0), recovered)
 		if len(o.Slow) != c.slow {
 			t.Errorf("%s: slow %v, latest %s", name, o.Slow, o.Latest)
 		}
@@ -178,6 +179,29 @@ func TestLedgerPendingAndCut(t *testing.T) {
 	}
 }
 
+// What waited for a slow store is in the ledger until its cycle is cut. A ledger that is empty
+// again is small again, so that bound 6 does not take it for a leak of the process.
+func TestACutLedgerGivesItsMemoryBack(t *testing.T) {
+	heap := func() uint64 {
+		runtime.GC()
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	l, n := NewLedger("job", "event"), 0
+	before := heap()
+	for i := range 12_000 {
+		l.Start(fmt.Sprint(i), at(i), at(i))
+	}
+	n = len(l.Cut(at(12_000)))
+	after := heap()
+	if n != 12_000 || after > before+100_000 {
+		t.Errorf("%d operations were cut, and the empty ledger has the heap at %d bytes, from %d", n, after, before)
+	}
+	runtime.KeepAlive(l)
+}
+
 func TestRecoveryIsStrictOnTheNewIDs(t *testing.T) {
 	cfg := testConfig()
 	cfg.RecoveryIDs = 3
@@ -191,7 +215,7 @@ func TestRecoveryIsStrictOnTheNewIDs(t *testing.T) {
 		if change != nil {
 			change(l)
 		}
-		_, r := Reconcile(cfg, l.Cut(at(10000)), rows, at(300))
+		_, r := Reconcile(cfg, l.Cut(at(10000)), rows, at(250), at(300))
 		return r
 	}
 	if got, want := run(nil), (Recovery{IDs: 3, Acked: 3, Completed: 3, Span: 205 * time.Millisecond}); got != want {
@@ -210,7 +234,31 @@ func TestRecoveryIsStrictOnTheNewIDs(t *testing.T) {
 	if r := run(nil); r.IDs != 5 {
 		t.Errorf("five ids were scheduled after the recovery: %+v", r)
 	}
-	if _, r := Reconcile(cfg, []Op{{ID: "a", Scheduled: at(1)}}, nil, time.Time{}); r != (Recovery{}) {
+	if _, r := Reconcile(cfg, []Op{{ID: "a", Scheduled: at(1)}}, nil, at(0), time.Time{}); r != (Recovery{}) {
 		t.Errorf("with no recovery no id is new: %+v", r)
+	}
+}
+
+// An operation is excused while the provider is away, and where its time ended meanwhile.
+func TestTheOutageExcusesWhatItCutOff(t *testing.T) {
+	for name, c := range map[string]struct {
+		due, recovered int
+		want           bool
+	}{
+		"over before the request":          {900, 9000, false},
+		"its time ended in the outage":     {5500, 10500, true},
+		"it had time after the recovery":   {5501, 10500, false},
+		"due at the request":               {6000, 6500, true},
+		"due at the recovery":              {6500, 6500, false},
+		"cut off, with no recovery":        {5500, -1, true},
+		"over before it, with no recovery": {900, -1, false},
+	} {
+		var recovered time.Time
+		if c.recovered >= 0 {
+			recovered = at(c.recovered)
+		}
+		if got := outage(testConfig(), Op{Scheduled: at(c.due)}, at(6000), recovered); got != c.want {
+			t.Errorf("%s: excused %t", name, got)
+		}
 	}
 }

@@ -63,14 +63,14 @@ func (s *site) stepX6(t *testing.T, specs map[string]string) {
 			}
 		}
 		for _, id := range []string{vaultOne, vaultTwo} {
-			if got := s.data(t, id); !slices.Equal(got, held(id)) {
+			if got := s.names(t, id); !slices.Equal(got, held(id)) {
 				t.Fatalf("the pack %s holds %q, want %q", id, got, held(id))
 			}
 		}
 		s.goes(t, vaultOne, path.Base(vaultOne)+":keeps", []string{residue.Entry, residue.Object, residue.Secret}, toyKinds,
 			"blob "+vaultOne, "kv "+vaultOne, "secrets "+vaultOne)
 		// The second pack instantiates the same plugin, and keeps what it holds and serves it.
-		if got := s.data(t, vaultTwo); !slices.Equal(got, held(vaultTwo)) {
+		if got := s.names(t, vaultTwo); !slices.Equal(got, held(vaultTwo)) {
 			t.Errorf("after the purge of the other pack %s holds %q, want %q", vaultTwo, got, held(vaultTwo))
 		}
 		s.records(t, "after the purge of the other pack", vaultTwo, "active", toyKinds...)
@@ -95,7 +95,7 @@ func (s *site) stepX6(t *testing.T, specs map[string]string) {
 				t.Fatalf("the call %s: %s", msg, r.Error)
 			}
 		}
-		if got, want := s.data(t, callbacks), []string{"kv entry " + callbacks + " k", "kv entry " + callbacks + " k2",
+		if got, want := s.names(t, callbacks), []string{"kv entry " + callbacks + " k", "kv entry " + callbacks + " k2",
 			"object aiops/default/" + callbacks + "/a/b", "object aiops/default/" + callbacks + "/o"}; !slices.Equal(got, want) {
 			t.Fatalf("the remote plugin holds %q, want %q", got, want)
 		}
@@ -115,8 +115,8 @@ func (s *site) goes(t *testing.T, scope, row string, present, kinds []string, dr
 		t.Helper()
 		s.presents(t, what, scope, present...)
 		s.records(t, what, scope, state, kinds...)
-		if now := s.data(t, scope); !slices.Equal(held, now) {
-			t.Errorf("%s what %s holds changed:\nbefore %q\n   now %q", what, scope, held, now)
+		if changed := residue.Changed(held, s.data(t, scope)); len(changed) != 0 {
+			t.Errorf("%s what %s holds changed:\n%s", what, scope, strings.Join(changed, "\n"))
 		}
 		s.same(t)
 	}
@@ -161,11 +161,15 @@ func (s *site) events(st teststate.State) (now, other string) {
 
 // stepX7 is the purge case of decision 33 on the site, through aiopsctl plugin purge over the
 // socket (decision 32): with both ledgers filled, the load paused and the backlog of the relay
-// drained, the digest of what every other scope owns is the same before and after the purge of
-// one ledger, and every row stays as it is in the same process. It comes before X6: a new
+// drained, the digest of what every other scope owns, and of the events that this step has seen
+// emitted, is the same before and after the purge of one ledger, and every row stays as it is in the same process. It comes before X6: a new
 // subscriber starts at the oldest event that the outbox holds, so a ledger that is installed
 // again meets the events that the fill of X6 has it refuse, and the backlog never ends.
 func (s *site) stepX7(t *testing.T, specs map[string]string) {
+	begun, err := s.Column(t.Context(), "SELECT clock_timestamp()::text")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for id, row := range map[string]string{ledger.ID: ledgerRow, ledgertwo.ID: ledgerTwoRow} {
 		s.install(t, specs[id])
 		s.row(t, "enable", row)
@@ -192,7 +196,7 @@ func (s *site) stepX7(t *testing.T, specs map[string]string) {
 	s.commits(t, "remove", ledger.ID)
 	digest := func() map[string]string {
 		t.Helper()
-		d, err := s.Digest(t.Context(), ledger.ID)
+		d, err := s.Digest(t.Context(), ledger.ID, begun[0])
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -213,6 +217,7 @@ func (s *site) stepX7(t *testing.T, specs map[string]string) {
 	}
 	mounted, before := rows(), digest()
 	for _, of := range []string{"rows durable.", "rows events_outbox.", "rows jobs_queue.", "rows kv_postgres.", "rows limiter.", "rows secrets.", "rows aiops_test__ledger_two.",
+		"rows events_outbox.outbox emitted by " + ledger.ID, "rows events_outbox.outbox emitted by aiops-test/load",
 		"object aiops/default/" + ledgertwo.ID + "/"} {
 		if !slices.ContainsFunc(slices.Collect(maps.Keys(before)), func(item string) bool { return strings.HasPrefix(item, of) }) {
 			t.Errorf("the digest before the purge holds nothing of %q", of)

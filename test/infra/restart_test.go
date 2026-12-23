@@ -14,17 +14,21 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/url"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -430,9 +434,14 @@ func cut(events []restartgate.Event, r *record, cmd loaddriver.Command) (c resta
 	return c, true
 }
 
+// hostNote is the variable that says of the host what none of its files does, as that others
+// share it. It is in the report of each provider, which may be read alone.
+const hostNote = "AIOPS_RESTART_HOST_NOTE"
+
 // verdict is the last line of the report of a provider.
 type verdict struct {
 	Provider   string                       `json:"provider"`
+	Host       string                       `json:"host,omitempty"`                // AIOPS_RESTART_HOST_NOTE
 	LateIsFree bool                         `json:"lateStartsNotJudged,omitempty"` // host.shared
 	Config     restartgate.Config           `json:"config"`
 	Fault      string                       `json:"fault,omitempty"`
@@ -460,7 +469,7 @@ func spreadOf(d []time.Duration) spread {
 func (r *record) judge(cmd loaddriver.Command, shared bool) verdict {
 	var cycles []restartgate.Cycle
 	parts := map[string]map[string][]time.Duration{}
-	v := verdict{Provider: cmd.Provider, LateIsFree: shared, Config: cmd.Config, Fault: cmd.Fault, Acceptance: cmd.Acceptance() && cmd.Fault == "" && !shared, Unload: map[string]map[string]spread{}}
+	v := verdict{Provider: cmd.Provider, Host: redact([]string{os.Getenv(hostNote)})[0], LateIsFree: shared, Config: cmd.Config, Fault: cmd.Fault, Acceptance: cmd.Acceptance() && cmd.Fault == "" && !shared, Unload: map[string]map[string]spread{}}
 	for _, c := range r.cycles {
 		one := *c.Cycle
 		if shared {
@@ -509,7 +518,8 @@ func (r *record) report(w io.Writer, v verdict) error {
 		c.Notes = redact(c.Notes)
 		one := *c.Cycle // it was judged with every id
 		c.Cycle, c.LeftOut = &one, map[string]int{}
-		for name, ids := range map[string]*[]string{"lost": &one.Ops.Lost, "falseAcks": &one.Ops.FalseAcks, "slow": &one.Ops.Slow, "duplicates": &one.Ops.Duplicates} {
+		for name, ids := range map[string]*[]string{"lost": &one.Ops.Lost, "falseAcks": &one.Ops.FalseAcks, "slow": &one.Ops.Slow, "unserved": &one.Ops.Unserved,
+			"reordered": &one.Ops.Reordered, "duplicates": &one.Ops.Duplicates} {
 			if n := len(*ids) - maxIDs; n > 0 {
 				c.LeftOut[name], *ids = n, (*ids)[:maxIDs]
 			}
@@ -548,6 +558,7 @@ type arm struct {
 	StartedUTC      time.Time        `json:"startedUTC"`
 	EndedUTC        time.Time        `json:"endedUTC"`
 	Argv            []string         `json:"argv"`
+	Host            map[string]any   `json:"host"`      // as it was when this one began: its preflight
 	Noise           map[string]int64 `json:"hostNoise"` // while it ran (s0-spike-criteria.md section 4)
 	ReportSHA256    string           `json:"reportSHA256"`
 }
@@ -565,6 +576,13 @@ type invocation struct {
 	Limits         []string          `json:"limits"` // why the results are no more than they are
 }
 
+// fileSystem is the entry of host.database that says what its data are on, of a site alone, and
+// tmpfs what it says of one that keeps them in memory.
+const (
+	fileSystem = "file system of the data"
+	tmpfs      = "tmpfs"
+)
+
 func newInvocation(h *host) (inv invocation, err error) {
 	inv = invocation{Classification: "restart of the infrastructure providers in place under load, host " + map[bool]string{true: onSite, false: onBinary}[h.binary == ""],
 		Environment: map[string]string{}, Database: h.database, Arms: map[string]arm{}}
@@ -576,13 +594,16 @@ func newInvocation(h *host) (inv invocation, err error) {
 	if changed, err := exec.Command("git", "status", "--porcelain", "--untracked-files=no").Output(); err != nil || len(changed) > 0 {
 		inv.Limits = append(inv.Limits, "The sources are not those of the commit, or git cannot tell.")
 	}
+	if h.database[fileSystem] == tmpfs {
+		inv.Limits = append(inv.Limits, "The database keeps its data in memory, so a flush of its log costs nothing: the run says nothing of a disk.")
+	}
 	for _, name := range []string{"GOMAXPROCS", "GOTOOLCHAIN", "GOFLAGS"} {
 		if v := os.Getenv(name); v != "" {
 			inv.Environment[name] = v
 		}
 	}
 	for _, kv := range os.Environ() {
-		if name, v, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "AIOPS_RESTART_") && !slices.Contains([]string{"AIOPS_RESTART_REPORT", "AIOPS_RESTART_HOME", "AIOPS_RESTART_PROVIDER"}, name) {
+		if name, v, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "AIOPS_RESTART_") && !slices.Contains([]string{"AIOPS_RESTART_REPORT", "AIOPS_RESTART_HOME", "AIOPS_RESTART_PROVIDER", hostNote}, name) {
 			inv.Environment[name] = v
 		}
 	}
@@ -607,7 +628,11 @@ func newInvocation(h *host) (inv invocation, err error) {
 	inv.Host = map[string]any{"platform": runtime.GOOS + "/" + runtime.GOARCH, "kernel": first("/proc/sys/kernel/osrelease", ""), "cpu": first("/proc/cpuinfo", "model name"),
 		"logicalCPUs": runtime.NumCPU(), "cpuAffinity": first("/proc/self/status", "Cpus_allowed_list"), "gomaxprocs": runtime.GOMAXPROCS(0),
 		"memoryTotal": first("/proc/meminfo", "MemTotal"), "memoryAvailable": first("/proc/meminfo", "MemAvailable"), "swapTotal": first("/proc/meminfo", "SwapTotal"),
-		"swapFree": first("/proc/meminfo", "SwapFree"), "loadAverage1m": load, "go": runtime.Version()}
+		"swapFree": first("/proc/meminfo", "SwapFree"), "loadAverage1m": load, "go": runtime.Version(),
+		"cgroupCPUMax": first("/sys/fs/cgroup/cpu.max", ""), "cgroupMemoryMax": first("/sys/fs/cgroup/memory.max", "")}
+	if note := redact([]string{os.Getenv(hostNote)})[0]; note != "" {
+		inv.Host["note"] = note
+	}
 	return inv, nil
 }
 
@@ -643,9 +668,18 @@ func noise() map[string]int64 {
 const invocationFile = "invocation.json"
 
 // add puts the arm of v into the invocation beside the report. The arms of one invocation are
-// of one commit and one kind of host: results of two are no one run.
+// of one commit and one kind of host: results of two are no one run. Runs that end at the
+// same time add theirs one after the other.
 func (inv invocation) add(report string, a arm, v verdict) error {
-	file := filepath.Join(filepath.Dir(report), invocationFile)
+	dir, err := os.Open(filepath.Dir(report))
+	if err != nil {
+		return err
+	}
+	defer dir.Close() // with its lock
+	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	file := filepath.Join(dir.Name(), invocationFile)
 	if data, err := os.ReadFile(file); err == nil {
 		var old invocation
 		if err := json.Unmarshal(data, &old); err != nil {
@@ -714,7 +748,7 @@ func restart(t *testing.T, start func(*testing.T) *host, cmd loaddriver.Command,
 		t.Fatal(err)
 	}
 	a := arm{StartedUTC: time.Now().UTC(), Argv: []string{"go", "test", "-count=1", "-timeout", flag.Lookup("test.timeout").Value.String(), "-v",
-		"-run", flag.Lookup("test.run").Value.String(), "./test/infra"}, Noise: noise()}
+		"-run", flag.Lookup("test.run").Value.String(), "./test/infra"}, Host: inv.Host, Noise: noise()}
 	r := h.run(t, cmd)
 	if h.stop != nil && !closed(h.ended) {
 		r.problems = append(r.problems, h.stop()...)
@@ -889,7 +923,7 @@ func checkReport(t *testing.T, report string, v verdict) {
 		t.Fatal(err)
 	}
 	a, sum := inv.Arms[v.Provider], sha256.Sum256(data)
-	if a.Verdict != v.Verdict || a.Cycles != 1 || a.Scheduled != v.Config.Arrivals() || a.ReportSHA256 != hex.EncodeToString(sum[:]) || inv.Database["server_version"] == "" || inv.Executable == "" {
+	if a.Verdict != v.Verdict || a.Cycles != 1 || a.Scheduled != v.Config.Arrivals() || a.ReportSHA256 != hex.EncodeToString(sum[:]) || inv.Database["server_version"] == "" || inv.Executable == "" || a.Host["loadAverage1m"] == nil {
 		t.Errorf("%s does not say what ran: %s", invocationFile, body)
 	}
 	root, err := filepath.Abs(filepath.Join("..", ".."))
@@ -909,7 +943,7 @@ func checkReport(t *testing.T, report string, v verdict) {
 }
 
 // Each fault that the driver plants fails its bound on the real process, and says what was
-// planted. The first two leave the process as it is, so they run on it as on a site; the last
+// planted. The first three leave the process as it is, so they run on it as on a site; the last
 // one passes the drain deadline, for which the launcher replaces the process.
 func TestRestartFaults(t *testing.T) {
 	needStores(t)
@@ -922,6 +956,7 @@ func TestRestartFaults(t *testing.T) {
 		start func(*testing.T) *host
 	}{
 		{loaddriver.DropAck, 3, "1 acknowledged with no write", attach},
+		{loaddriver.StopLater, 3, "given up while the provider was there", attach},
 		{loaddriver.LeakConn, 6, "descriptors of dialled:public: want 0, got 1", attach},
 		{loaddriver.SlowDispose, 5, "leaked", func(*testing.T) *host { return h }},
 	} {
@@ -1072,6 +1107,26 @@ func TestTheReportOfAFailureIsSmall(t *testing.T) {
 	}
 }
 
+// Every list of ids of an account is cut in the report, also one that is added to it.
+func TestTheReportCutsEveryListOfIDs(t *testing.T) {
+	c := &restartgate.Cycle{N: 1}
+	want := map[string]int{}
+	for i, ops := 0, reflect.ValueOf(&c.Ops).Elem(); i < ops.NumField(); i++ {
+		if f := ops.Field(i); f.Type() == reflect.TypeFor[[]string]() {
+			f.Set(reflect.ValueOf(make([]string, maxIDs+7)))
+			name, _, _ := strings.Cut(ops.Type().Field(i).Tag.Get("json"), ",")
+			want[name] = 7
+		}
+	}
+	var out bytes.Buffer
+	if err := (&record{cycles: []cycle{{Line: loaddriver.Line{Cycle: c}}}}).report(&out, verdict{}); err != nil {
+		t.Fatal(err)
+	}
+	if lines := decode[cycle](out.Bytes()); len(want) == 0 || len(lines) != 3 || !maps.Equal(lines[1].LeftOut, want) {
+		t.Errorf("the report leaves out %v, want %v", lines[1].LeftOut, want)
+	}
+}
+
 // One invocation.json is of one commit. It adds up the providers that ran, and says why they
 // are no more than they are.
 func TestAnInvocationIsOfOneCommit(t *testing.T) {
@@ -1094,5 +1149,46 @@ func TestAnInvocationIsOfOneCommit(t *testing.T) {
 	other := invocation{Commit: "two", Arms: map[string]arm{}}
 	if err := other.add(report, arm{}, verdict{}); err == nil {
 		t.Error("an arm of another commit joins the results")
+	}
+}
+
+// Providers that run at the same time write into one directory of results, and none loses the
+// arm of another one.
+func TestArmsThatEndTogetherAreAllThere(t *testing.T) {
+	dir := t.TempDir()
+	var ends sync.WaitGroup
+	for range 20 {
+		for _, p := range Providers() {
+			ends.Go(func() {
+				inv := invocation{Commit: "one", Arms: map[string]arm{}}
+				if err := inv.add(filepath.Join(dir, p+".jsonl"), arm{Verdict: "passed"}, verdict{Provider: p}); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		ends.Wait()
+		data, err := os.ReadFile(filepath.Join(dir, invocationFile))
+		var got invocation
+		if err = errors.Join(err, json.Unmarshal(data, &got)); err != nil || len(got.Arms) != len(Providers()) {
+			t.Fatalf("%d arms, %v", len(got.Arms), err)
+		}
+		if err := os.Remove(filepath.Join(dir, invocationFile)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// What no file of a host says of it, as that others share it, is in the report of each
+// provider: one that is read alone says so too.
+func TestTheReportStatesItsHost(t *testing.T) {
+	const note = "a shared host"
+	t.Setenv("AIOPS_RESTART_HOST_NOTE", note+" at 192.0.2.3")
+	r := &record{provider: "kek-local-file"}
+	var out bytes.Buffer
+	if err := r.report(&out, r.judge(loaddriver.Command{Config: restartgate.Config{Rate: 1}}, false)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), note) || strings.Contains(out.String(), "192.0.2.3") {
+		t.Errorf("the report has no %q, or the address with it:\n%s", note, out.String())
 	}
 }

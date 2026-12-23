@@ -268,15 +268,32 @@ func (v *view) own(ctx context.Context, id string, fn func(*job) error) error {
 }
 
 func (v *view) Cancel(ctx context.Context, id string) error {
-	return v.own(ctx, id, func(j *job) error {
-		if j.state == running {
-			j.cancelled = true
-			j.stop()
-			return nil
-		}
-		j.state, j.ended = final, v.w.s.now()
+	return v.own(ctx, id, v.cancel)
+}
+
+func (v *view) cancel(j *job) error {
+	if j.state == running {
+		j.cancelled = true
+		j.stop()
 		return nil
-	})
+	}
+	j.state, j.ended = final, v.w.s.now()
+	return nil
+}
+
+func (v *view) CancelTx(tx sql.Tx, id string) error {
+	if tx == nil {
+		return fmt.Errorf("%w: CancelTx needs a transaction", jobs.ErrInvalidSpec)
+	}
+	if tx.Tenant().Tenant() == "" {
+		return fmt.Errorf("CancelTx in a transaction with no tenant: %w", jobs.ErrRule4)
+	}
+	ctx := tenants.With(context.Background(), tx.Tenant())
+	if err := v.own(ctx, id, func(*job) error { return nil }); err != nil {
+		return err
+	}
+	tx.AfterCommit(func() { _ = v.own(ctx, id, v.cancel) }) // it may have ended meanwhile
+	return nil
 }
 
 func (v *view) Snooze(ctx context.Context, id string, until time.Time) error {

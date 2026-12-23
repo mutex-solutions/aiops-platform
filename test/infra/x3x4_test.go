@@ -317,9 +317,13 @@ func TestEventFaultsOnDSN(t *testing.T) {
 	takes := func(seq int) string {
 		return fmt.Sprintf(`INSERT INTO aiops_test__load.results (tenant_id, id, via, source) SELECT tenant_id, '%[1]d', 'event', event_id FROM events_outbox.outbox WHERE seq = %[1]d`, seq)
 	}
-	timed := s.holds(t, "current_setting('track_commit_timestamp') = 'on'")
-	if !timed {
-		t.Log("the test store keeps no time of a commit, as those of the exit do, so the order of the commits is not asked")
+	if !s.holds(t, "current_setting('track_commit_timestamp') = 'on'") {
+		// The test store keeps no time of a commit, as those of the exit do, and the query fails on
+		// it. Here a transaction begins after the one before it has ended, so its id grows as the
+		// time of its commit would, and stands in for it.
+		exec(`CREATE SCHEMA times;
+			CREATE FUNCTION times.pg_xact_commit_timestamp(xid) RETURNS timestamptz LANGUAGE sql AS 'SELECT to_timestamp($1::text::float8)';
+			DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET search_path = times, pg_catalog', current_database()); END $$`)
 	}
 	for name, c := range map[string]struct {
 		breaks []string // each a transaction of its own
@@ -344,9 +348,7 @@ func TestEventFaultsOnDSN(t *testing.T) {
 		}
 		var got []string
 		for fault, query := range eventFaults {
-			if fault == commits && !timed {
-				c.faults = slices.DeleteFunc(c.faults, func(f string) bool { return f == commits })
-			} else if s.number(t, query) != 0 {
+			if s.number(t, query) != 0 {
 				got = append(got, fault)
 			}
 		}

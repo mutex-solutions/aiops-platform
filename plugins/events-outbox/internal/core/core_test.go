@@ -4,9 +4,11 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	jobsfake "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0/fake"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
@@ -60,8 +63,8 @@ func (m *partMint) Mint(tenant string) (tenants.Handle, error) {
 	return m.site.Mint(tenant)
 }
 
-// onDSN mounts a row with a subscriber on an outbox of its own, and starts no loop of it.
-func onDSN(t *testing.T) (*row, *partMint, *jobsfake.Fake, *sqlfake.Bundle) {
+// onDSN mounts a row with the subscriber h on an outbox of its own, and starts no loop of it.
+func onDSN(t *testing.T, h events.Handler) (*row, *partMint, *jobsfake.Fake, *sqlfake.Bundle) {
 	t.Helper()
 	if strings.TrimSpace(os.Getenv("AIOPS_TEST_DSN")) == "" {
 		t.Skip("AIOPS_TEST_DSN is unset")
@@ -78,15 +81,18 @@ func onDSN(t *testing.T) (*row, *partMint, *jobsfake.Fake, *sqlfake.Bundle) {
 		Inject: []kernel.Dep{kernel.Need(driver.DriverKey), kernel.Need(jobs.Key), kernel.Need(tenants.Key)},
 		Apply: func(c *kernel.Context, _ any) error {
 			r.act, r.drv, r.jobs, mint.site = c, driver.DriverKey.Of(c), jobs.Key.Of(c), tenants.Key.Of(c)
-			return r.add(c, topicKey{"reader", "work"}, func(context.Context, events.Event) error { return nil })
+			r.done = metrics.For(c).Counter("aiops_events_deliver_total", "The deliveries of an event to a subscriber.", "outcome")
+			return errors.Join(r.jobs.Handle(c, deliverKind, r.deliver), r.add(c, topicKey{"reader", "work"}, h))
 		}}))
 	return r, mint, fake, db
 }
 
+func accept(context.Context, events.Event) error { return nil }
+
 // TestPassOnDSN runs single passes of the relay: one sweeps what is past its retention and
 // that no subscriber waits for, and a tenant that fails holds up no other.
 func TestPassOnDSN(t *testing.T) {
-	r, mint, fake, _ := onDSN(t)
+	r, mint, fake, _ := onDSN(t, accept)
 	emit := func(tenant, topic string) {
 		t.Helper()
 		if err := r.drv.InTx(tenantsfake.As(t.Context(), tenant), func(tx sql.Tx) error {
@@ -143,6 +149,84 @@ func TestPassOnDSN(t *testing.T) {
 	}
 }
 
+// TestAttemptGoesOnOnDSN: an attempt goes on to the events behind its own, a few at a time, each
+// with a job of its own that waits and names the attempt that has the subscription, also when
+// that is one which took over. An event that fails ends the attempt, is tried again by its own
+// job, and those before it are acknowledged.
+func TestAttemptGoesOnOnDSN(t *testing.T) {
+	const all, bad = 25, 5
+	var fake *jobsfake.Fake
+	var calls []int64
+	var r *row
+	r, _, fake, _ = onDSN(t, func(_ context.Context, e events.Event) error {
+		calls = append(calls, e.Seq)
+		running, waiting := "", 0
+		for _, h := range fake.Held() {
+			if h.State == jobsfake.Running {
+				running = h.Job.ID
+			}
+		}
+		for _, h := range fake.Held() {
+			if h.State != jobsfake.Waiting {
+				continue
+			}
+			var w struct {
+				Seq   int64
+				After []string
+			}
+			if err := json.Unmarshal(h.Job.Payload, &w); err != nil || w.Seq > e.Seq && !slices.Contains(w.After, running) {
+				t.Errorf("at event %d of the attempt %s a job waits for %+v, %v", e.Seq, running, w, err)
+			}
+			waiting++
+		}
+		if e.Seq == 3 && waiting < 5 {
+			t.Errorf("%d jobs wait beside an attempt with a backlog", waiting)
+		}
+		if e.Seq == bad && len(calls) == bad {
+			return errors.New("the first time")
+		}
+		return nil
+	})
+	ctx := tenantsfake.As(t.Context(), "tenant-b")
+	if err := r.drv.InTx(ctx, func(tx sql.Tx) error {
+		_, err := r.drv.Pgx(tx).Exec(ctx, "SELECT events_outbox.emit('writer', 'work', 'x') FROM generate_series(1, $1)", all)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := &pass{row: r, swept: time.Now(), failed: map[string]time.Time{}}
+	if err := p.run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	acked := func(want string) {
+		t.Helper()
+		if got, err := collect[cell](t.Context(), r, "SELECT acked_through::text FROM events_outbox.subscription"); err != nil || len(got) != 1 || got[0].V != want {
+			t.Errorf("acknowledged through %v, %v, want %s", got, err, want)
+		}
+	}
+	fake.Advance(time.Since(fake.Now())) // the relay has just moved the first job to now
+	for _, want := range []string{"4", "25"} {
+		if _, err := fake.RunDue(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		acked(want)
+		fake.Advance(30 * time.Second) // past the wait of the event that failed, and within a claim
+	}
+	for i, seq := range calls {
+		if want := int64(i + 1); i < bad && seq != want || i >= bad && seq != want-1 {
+			t.Fatalf("the events came as %v", calls)
+		}
+	}
+	for _, h := range fake.Held() {
+		if h.State == jobsfake.Waiting || h.State == jobsfake.Running {
+			t.Errorf("the job %s is left: %+v", h.Job.ID, h)
+		}
+	}
+	if len(calls) != all+1 || len(fake.Held()) != all {
+		t.Errorf("%d calls and %d jobs for %d events, one of which failed once", len(calls), len(fake.Held()), all)
+	}
+}
+
 // cell is a row of one column.
 type cell struct{ V string }
 
@@ -181,7 +265,7 @@ func TestJobThatMeetsTheAttemptBeforeIt(t *testing.T) {
 // and further with each event that it is behind. PostgreSQL knows nothing of the tables at
 // first, as before the first autovacuum, and has their statistics then.
 func TestCallsReadNoBacklogOnDSN(t *testing.T) {
-	r, _, _, db := onDSN(t)
+	r, _, _, db := onDSN(t, accept)
 	const held, acked = 20000, 10000
 	ctx := tenantsfake.As(t.Context(), "tenant-b")
 	admin, err := pgx.Connect(t.Context(), db.DSN)
@@ -216,9 +300,9 @@ func TestCallsReadNoBacklogOnDSN(t *testing.T) {
 		seq := int64(acked + 1 + at)
 		for what, n := range map[string]int64{
 			"next": read(r.drv.InTx, func(tx sql.Tx) error {
-				i, err := r.next(ctx, tx, id)
-				if err == nil && (i == nil || i.event.Seq != seq) {
-					t.Errorf("the next event is %+v, want %d", i, seq)
+				got, err := r.next(ctx, tx, id, ahead)
+				if err == nil && (len(got) != ahead || got[0].event.Seq != seq) {
+					t.Errorf("the next events are %+v, want %d from %d", got, ahead, seq)
 				}
 				return err
 			}),

@@ -35,13 +35,13 @@ func write(t testing.TB, dir, name, content string) {
 }
 
 // testRegister holds what U2 reads of the upstream register (ADR-054 decision 13): the
-// YAML library with its importers, pgx and River for the S0 probes, an upstream that a
+// YAML library with its importers, pgx and River for the jobs provider, an upstream that a
 // plugin wraps, two entries where one module path holds the other, and the wire of the
 // two remote modules.
 var testRegister = []Upstream{
 	{ID: "go-yaml", Modules: []string{"go.yaml.in/yaml/v3"}, Importers: append(dirs("boot", "tools", "internal/plugingen"), ImportDir{Dir: "cmd/aiopsctl", Tests: true})},
-	{ID: "river", Modules: []string{"github.com/riverqueue/river", "github.com/riverqueue/river/rivertype"}, Importers: dirs("plugins/jobs-river")},
-	{ID: "pgx", Modules: []string{"github.com/jackc/pgx/v5"}, Importers: dirs("plugins/jobs-river", "sdk/def/sql/v0/driver", "sdk/def/sql/v0/fake", "sdk/def/sql/v0/conformance")},
+	{ID: "river", Modules: []string{"github.com/riverqueue/river", "github.com/riverqueue/river/rivertype"}, Importers: dirs("plugins/jobs-queue")},
+	{ID: "pgx", Modules: []string{"github.com/jackc/pgx/v5"}, Importers: dirs("plugins/jobs-queue", "sdk/def/sql/v0/driver", "sdk/def/sql/v0/fake", "sdk/def/sql/v0/conformance")},
 	{ID: "wrapped", Modules: []string{"example.org/wrapped"}, Plugins: []string{"aiops/wrapper"}},
 	{ID: "a", Modules: []string{"example.org/a"}, Importers: dirs("internal/serve")},
 	{ID: "b", Modules: []string{"example.org/a/b"}, Importers: dirs("tools")},
@@ -102,7 +102,7 @@ func TestImports(t *testing.T) {
 		{"boot imports sdk/plugin", "boot/a.go", imp(mp + "/sdk/plugin"), "boot imports"},
 		{"loader imports sdk/plugin", "loader/a.go", imp(mp + "/sdk/plugin"), "loader imports"},
 		{"plugin third party", "plugins/a/internal/x/x.go", imp("github.com/jackc/pgx/v5"), "U2: imported outside the plugins and importers of its register entry pgx"},
-		{"importer of pgx and River", "plugins/jobs-river/internal/s0/x.go", imp("github.com/jackc/pgx/v5", "github.com/riverqueue/river/rivertype"), ""},
+		{"importer of pgx and River", "plugins/jobs-queue/internal/core/x.go", imp("github.com/jackc/pgx/v5", "github.com/riverqueue/river/rivertype"), ""},
 		{"an importer is a directory", "plugins/a/internal/x/x.go", imp("github.com/riverqueue/river"), "U2: imported outside the plugins and importers of its register entry river"},
 		{"the plugin of an entry", "plugins/wrapper/internal/x/x.go", imp("example.org/wrapped/client"), ""},
 		{"another plugin of no entry", "plugins/other/internal/x/x.go", imp("example.org/wrapped/client"), "U2: imported outside the plugins and importers of its register entry wrapped"},
@@ -557,8 +557,6 @@ func TestPluginVet(t *testing.T) {
 		{"promauto default", "plugins/a/plugin.go", pk("import \"github.com/prometheus/client_golang/prometheus/promauto\"\n", "func f() { promauto.NewCounter(nil) }\n"), "promauto.NewCounter"},
 		{"promauto with", "plugins/a/plugin.go", pk("import \"github.com/prometheus/client_golang/prometheus/promauto\"\n", "func f() { promauto.With(nil) }\n"), ""},
 		{"test file ignored", "plugins/a/plugin_test.go", pk("", "func init() { go func() {}() }\n"), ""},
-		{"spike probe grandfathered", "plugins/jobs-river/internal/s0workers/w.go", pk("", "var n int\nfunc init() {}\n"), ""},
-		{"jobs-river elsewhere not grandfathered", "plugins/jobs-river/internal/other/w.go", pk("", "var n int\n"), "mutable state"},
 		{"boot bare go", "boot/a.go", pk("", "func f() { go f() }\n"), "boot needs a //kernelcheck:allow-go"},
 		{"boot allow-go above", "boot/a.go", pk("", "func f() {\n\t//kernelcheck:allow-go signal goroutine, ends with the context\n\tgo f()\n}\n"), ""},
 		{"boot allow-go same line", "boot/a.go", pk("", "func f() {\n\tgo f() //kernelcheck:allow-go signal goroutine\n}\n"), ""},
@@ -612,6 +610,17 @@ func TestPluginVet(t *testing.T) {
 				t.Fatalf("want %q, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+// The S0 probes were the one code of a plugin that plugin vet did not read.
+func TestPluginVetSkipsNoDirectory(t *testing.T) {
+	for _, dir := range []string{"s0probe", "s0workers"} {
+		d := t.TempDir()
+		write(t, d, "plugins/jobs-river/internal/"+dir+"/w.go", "package p\nvar n int\n")
+		if err := PluginVet(io.Discard, []string{filepath.Join(d, "plugins")}); err == nil || !strings.Contains(err.Error(), "mutable state") {
+			t.Errorf("%s: %v, want its mutable state refused", dir, err)
+		}
 	}
 }
 

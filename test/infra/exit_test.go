@@ -268,7 +268,7 @@ func (e *exit) startAuthor(t *testing.T, image, netns string) string {
 
 // networks holds each environment to what decision 42 lets it reach: the author the module
 // proxy and its database, the site the registry, and neither the other's services nor the
-// host. What the container runtime of the site runs reaches no more than the site does, and on
+// host nor a public address. What the container runtime of the site runs reaches no more than the site does, and on
 // the default network nothing.
 func (e *exit) networks(t *testing.T, netd, dsn string) {
 	l, err := net.Listen("tcp", ":0") // a port of the host, which none may reach
@@ -286,6 +286,7 @@ func (e *exit) networks(t *testing.T, netd, dsn string) {
 	}
 	reach := map[*exitenv.Machine][]string{e.author: {"proxy:80", u.Host}, e.clean: {e.Reg, "registry:5000"}, e.fresh: {e.Reg, "registry:5000"}}
 	targets := slices.Compact(slices.Sorted(slices.Values(slices.Concat(slices.Collect(maps.Values(reach))...))))
+	targets = append(targets, "1.1.1.1:443") // a public address
 	for _, a := range addrs {
 		if n, ok := a.(*net.IPNet); ok && !n.IP.IsLinkLocalUnicast() {
 			targets = append(targets, net.JoinHostPort(n.IP.String(), strconv.Itoa(l.Addr().(*net.TCPAddr).Port)))
@@ -444,9 +445,12 @@ var s3Keys = map[string]string{"sql": "sql", "sqlDriver": "sql", "platformSql": 
 	"kv": "kv", "blob": "blob", "jobs": "jobs", "events": "events", "secrets": "secrets", "kek": "kek", "limiter": "limiter", "http": "http",
 	"tenantMint": "tenants", "metrics": "metrics", "tracer": "tracer", "configRefsResolvers": "configrefs"}
 
+// earlierDefs are the definitions of sdk/def that S3 found there.
+var earlierDefs = []string{"clock", "commands", "composition", "echoers", "launch", "loader", "operations", "reload", "sidecars", "stampers"}
+
 // X1 of the exit is make infra-suites: the suite of each definition of S3 against its fake and
 // against each provider of its keys in the test release. So a definition or a provider that is
-// added is one that the target runs.
+// added is one that the target runs, or a definition that one of the two lists above has to name.
 func TestX1RunsEverySuite(t *testing.T) {
 	script, err := os.ReadFile(filepath.Join("..", "..", "scripts", "ci", "infra-suites.sh"))
 	if err != nil {
@@ -468,6 +472,17 @@ func TestX1RunsEverySuite(t *testing.T) {
 	release, err := boot.ParseDist("dist.yaml", input)
 	if err != nil {
 		t.Fatal(err)
+	}
+	defs := slices.Compact(slices.Sorted(maps.Values(s3Keys)))
+	there, err := filepath.Glob(filepath.Join("..", "..", "sdk", "def", "*", "v0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, dir := range there {
+		there[i] = filepath.Base(filepath.Dir(dir))
+	}
+	if known := slices.Sorted(slices.Values(slices.Concat(defs, earlierDefs))); !slices.Equal(there, known) {
+		t.Errorf("sdk/def has the definitions %q, and s3Keys and earlierDefs name %q", there, known)
 	}
 	providers := 0
 	for _, m := range release.Modules {
@@ -491,7 +506,7 @@ func TestX1RunsEverySuite(t *testing.T) {
 	if providers < len(Providers())+2 { // and the second ones of events and kv
 		t.Errorf("the test release has %d providers of the keys of S3", providers)
 	}
-	for _, def := range slices.Compact(slices.Sorted(maps.Values(s3Keys))) {
+	for _, def := range defs {
 		if def == "sql" { // whose fake is sqlfake, on both its engines
 			for _, name := range []string{"TestConformanceOnDSN", "TestConformanceOnEmbedded"} {
 				if !strings.Contains(string(script), name) {
@@ -501,6 +516,40 @@ func TestX1RunsEverySuite(t *testing.T) {
 		} else if !ran["sdk/def/"+def+"/v0/fake"] {
 			t.Errorf("infra-suites does not run the suite of %s against its fake", def)
 		}
+	}
+}
+
+// Each machine, and each container that the runtime of one runs, is asked for a public address
+// too. The stand-in for docker connects what decision 42 allows, and nothing else.
+func TestNetworksAsksForAPublicAddress(t *testing.T) {
+	dir := t.TempDir()
+	exitenv.Write(t, filepath.Join(dir, "docker"), `#!/bin/sh
+all="$*"
+case "$all" in
+*'docker load '*) echo 'Loaded image ID: inner'; exit ;;
+*'run --rm inner '*) may= ;;
+'exec author '*) may='proxy:80 database:5432' ;;
+*'/exitnet dial '*) may='127.0.0.1:1 registry:5000' ;;
+*) exit ;;
+esac
+echo "$all" >> "$DIR/dials"
+for a in ${all#*/exitnet dial }; do
+	case " $may " in *" $a "*) echo "$a connected" ;; *) echo "$a refused" ;; esac
+done
+`)
+	if err := os.Chmod(filepath.Join(dir, "docker"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DIR", dir)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	e := newExit(t)
+	e.Reg = "127.0.0.1:1"
+	e.author, e.clean, e.fresh = e.NewMachine("author", "image", "author", "/bin", nil), e.NewMachine("clean", "image", "clean", "/bin", nil), e.NewMachine("fresh", "image", "fresh", "/bin", nil)
+	e.clean.Runtime, e.fresh.Runtime = true, true
+	e.networks(t, "netd", "postgres://database:5432/x")
+	dials := exitenv.Read(t, filepath.Join(dir, "dials"))
+	if lines, public := strings.Count(dials, "\n"), strings.Count(dials, " 1.1.1.1:443"); lines != 7 || public != lines {
+		t.Errorf("%d of %d dials ask for a public address, want each of 7:\n%s", public, lines, dials)
 	}
 }
 
