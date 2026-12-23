@@ -146,7 +146,7 @@ plugins:
             type: string
         type: object
       durable:
-        - {digest: 5c7a6f1988acdc859f3c461aabd685dcaca02e59d8f6e8892f09b5770e9cecae, key: events, kind: definitionOwned, name: events_outbox, version: 1}
+        - {digest: 11d56fa144ce7c7d37bba92de37228a582f93ef696773ef787f6b0d303a08785, key: events, kind: definitionOwned, name: events_outbox, version: 1}
       requires:
         pluginApi: "0.6"
         definitions:
@@ -154,7 +154,7 @@ plugins:
           launch: ["0.8"]
           sql: ["0.1"]
           tenants: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"events":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"launch":{"version":"0.8"},"sql":{"version":"0.1"},"tenants":{"version":"0.1"}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"8ad38b01afed800783b2dc45d2fd5600b294770a71304617f515a689cfc9ec9d"},"name":"aiops-test/events-poll@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"events":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"launch":{"version":"0.8"},"sql":{"version":"0.1"},"tenants":{"version":"0.1"}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"41be1f63db2e988c64f90a583697ae027ab089d95512cbaefdde3f3944b66604"},"name":"aiops-test/events-poll@0.1.0"}]}'
   aiops-test/events-probe:
     package: github.com/mutex-solutions/aiops-platform/test/dist/plugins/events-probe
     manifest: |
@@ -1858,7 +1858,7 @@ plugins:
         type: object
       durable:
         - {class: deliver, kind: jobKind, name: deliver}
-        - {digest: 5c7a6f1988acdc859f3c461aabd685dcaca02e59d8f6e8892f09b5770e9cecae, key: events, kind: definitionOwned, name: events_outbox, version: 1}
+        - {digest: 11d56fa144ce7c7d37bba92de37228a582f93ef696773ef787f6b0d303a08785, key: events, kind: definitionOwned, name: events_outbox, version: 1}
       requires:
         pluginApi: "0.6"
         definitions:
@@ -1868,7 +1868,7 @@ plugins:
           metrics: ["0.1"]
           sql: ["0.1"]
           tenants: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"events":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"jobs":{"version":"0.1"},"launch":{"version":"0.8"},"metrics":{"version":"0.1"},"sql":{"version":"0.1"},"tenants":{"version":"0.1"}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"4d1516f61263998b28d15eb1ac34eb8daee39c0f2421ce08e414cec07f942df4"},"name":"aiops/events-outbox@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"events":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"jobs":{"version":"0.1"},"launch":{"version":"0.8"},"metrics":{"version":"0.1"},"sql":{"version":"0.1"},"tenants":{"version":"0.1"}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"a5989e70f1b1f1211e05b963a68d7251724d39d08960a9d0ef3dbd64fa53df47"},"name":"aiops/events-outbox@0.1.0"}]}'
   aiops/example-caller:
     package: github.com/mutex-solutions/aiops-platform/examples/caller
     manifest: |

@@ -585,7 +585,9 @@ jobs:
     # registry and, from the author's repository, the module proxy, which a container
     # serves, with a container runtime of its own on that network where it has one; the
     # clean machine's builds run on the builder image and its kernel runs as a container
-    # on the home it bound read-only (see the s2a-exit target of the Makefile).
+    # on the home it bound read-only (see the s2a-exit target of the Makefile). The harness
+    # starts the stores of each environment, those of the pipeline's suites too, so the job
+    # starts none (ADR-064 decision 55).
     # Race-built; a race report or a skip fails the job. Nothing is pushed or published
     # outside the job, and no key outlives it.
     runs-on: ubuntu-24.04
@@ -595,16 +597,7 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
-      - name: Start test stores
-        # ADR-064 decision 55: the release build runs the suites of its stateful plugins on
-        # the test store, never as a service container.
-        run: |
-          make test-stores
-          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       - run: make s2a-exit EXIT_BUILDERS=image
-      - name: Stop test stores
-        if: always()
-        run: make test-stores-clean
 
   s2a-exit-local:
     name: S2a exit, the clean machine on a local toolchain
@@ -618,20 +611,13 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
-      - name: Start test stores
-        # ADR-064 decision 55: as in the s2a-exit job.
-        run: |
-          make test-stores
-          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       - run: make s2a-exit EXIT_BUILDERS=local
-      - name: Stop test stores
-        if: always()
-        run: make test-stores-clean
 
   s2b-exit:
     name: S2b exit, Go and Python remote plugins
     # ADR-063 decisions 27 and 37: a separate runner and a job-local
-    # registry. The test builds a release, not a checkout in a container.
+    # registry. The test builds a release, not a checkout in a container. Its harness starts
+    # the stores, as that of the s2a-exit job.
     runs-on: ubuntu-24.04
     timeout-minutes: 170
     steps:
@@ -642,15 +628,76 @@ jobs:
       - run: |
           make container-runtime
           cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
-      - name: Start test stores
-        # ADR-064 decision 55: as in the s2a-exit job, on the pinned runtime.
-        run: |
-          make test-stores
-          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       - run: make s2b-exit
-      - name: Stop test stores
+
+  s3-exit:
+    name: S3 exit, the infrastructure definitions on one process
+    # ADR-064 decisions 42 and 55: X1, make infra-suites, whose target starts and removes its
+    # own stores, and then X2 to X4, X6 and X7 on the pinned runtime. The test builds the test
+    # release once and drives the pipeline, the third-party author and the site, each a set of
+    # containers on an internal network of its own. The harness starts every store of them, so
+    # this job starts none and has no service container. Race-built; a race report or a skip
+    # fails the job. The output stays as an artifact, with that of every container of a run
+    # that failed. Nothing is pushed or published outside the job, and no key outlives it. X5
+    # is the job s3-exit-restart.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - name: The pinned container runtime
+        run: |
+          make container-runtime
+          cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
+      - name: X1, every suite of the definitions
+        id: suites
+        run: make infra-suites
+      - name: X2 to X4, X6 and X7
+        # Also where X1 fails, so that one run says as much as it can.
+        if: success() || steps.suites.outcome == 'failure'
+        run: make s3-exit-steps
+      - name: Keep the logs of the exit
         if: always()
-        run: make test-stores-clean
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: s3-exit-logs
+          path: ${{ runner.temp }}/aiops-runtime/s3-exit-logs
+
+  s3-exit-restart:
+    name: S3 exit, X5, ${{ matrix.provider }} restarts under load
+    # ADR-064 decisions 40, 42 and 55: X5, one infrastructure provider to a job. The test builds
+    # the test release, starts a site on the pinned runtime, with both its stores, and restarts
+    # the provider in place for ten cycles of a minute under the load, within every bound of
+    # decision 40. The harness starts every store, so this job starts none and has no service
+    # container. Race-built; a race report or a skip fails the job. The report of the provider
+    # stays as an artifact, with the output of every container of a run that failed. Nothing is
+    # pushed or published outside the job, and no key outlives it. TestCIMatrixIsTheProviderList
+    # holds the matrix to the providers.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [sql-postgres, sql-platform, durable, kv-postgres, jobs-queue, events-outbox, secrets, kek-local-file, limiter, blob-s3, http-server, telemetry, tenant-handle]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - name: The pinned container runtime
+        run: |
+          make container-runtime
+          cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
+      - name: X5, ten restarts under load
+        run: make s3-exit-restart PROVIDER=${{ matrix.provider }}
+      - name: Keep the report and the logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: s3-exit-restart-${{ matrix.provider }}
+          path: ${{ runner.temp }}/aiops-runtime/s3-exit-logs
 
   cosign:
     name: cosign and aiopsctl, both ways in key mode

@@ -95,7 +95,9 @@
 # adds its cases, O53 to O56, and Purge among the methods of G4.
 # 0.7 also carries CheckRequest.Seed and CheckReport.Calls, plugin check --seed and the
 # callbacks that a check of remote code answered, in the same unreleased minor, and suite
-# revision 25 its case, O57 (ADR-041, the addition of 2026-12-23 under decision 35).
+# revision 25 its case, O57 (ADR-041, the addition of 2026-12-23 under decision 35). The
+# requests of plugin pack, plugin verify and plugin smoke carry the same Seed, since each
+# runs the suites again.
 key: operations
 version: "0.7"
 stability: preview

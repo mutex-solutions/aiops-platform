@@ -6,14 +6,15 @@
 // code instantiates it by a row, so two packs show that each reads and writes only what is
 // its own. It is in no shipped bundle.
 //
-// It answers three messages, under the tenant default:
+// It answers four messages, under the tenant default:
 //
 //   - "put <v>" writes v under Name, one fixed name, in each of the three stores;
 //   - "get", or "get" and a space and anything, reads the three again;
+//   - "delete" deletes the value from each of them;
 //   - any other message is answered as it is.
 //
 // Each reply ends with the message, as echoers asks. That of a get has what is stored now
-// before it, so it is the same each time only until a put.
+// before it, so it is the same each time only until a put or a delete.
 //
 // Its config is Config, decoded by the rules of sdk/plugin.
 package scoped
@@ -101,6 +102,10 @@ func (e *echo) Echo(ctx context.Context, msg string) (string, error) {
 	switch verb, v, has := strings.Cut(msg, " "); {
 	case verb == "put" && has:
 		if err := errors.Join(e.kv.Set(ctx, Name, []byte(v), 0), e.blob.Put(ctx, Name, []byte(v)), e.secrets.Put(ctx, Name, []byte(v))); err != nil {
+			return "", err
+		}
+	case msg == "delete":
+		if err := errors.Join(e.kv.Delete(ctx, Name), e.blob.Delete(ctx, Name), e.secrets.Delete(ctx, Name)); err != nil {
 			return "", err
 		}
 	case verb == "get":

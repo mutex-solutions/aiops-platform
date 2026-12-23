@@ -33,7 +33,7 @@ var (
 	// exists, a signature that no trusted key verifies, a profile that the binary does
 	// not ship. A refused method writes nothing, but Start: a refusal of its run phase
 	// keeps the pair, the pin, the line of the endpoint table and the label that its write
-	// phase wrote (ADR-061 decision 45).
+	// phase wrote (ADR-061 decision 45). A Purge writes no file of the home either way.
 	ErrRefused = errors.New("operations: refused")
 	// ErrLocked is a write that did not get the write lock of the home within its
 	// bound; its text names the holder from the record in write.lock (ADR-061
@@ -204,6 +204,10 @@ type BuildRequest struct {
 	// <registry>/<repository> with no tag and no digest; it is not read for in-process
 	// code (added at 0.5; ADR-061 decision 71).
 	Repository string
+	// Seed is that of CheckRequest, for the suites of the pack that plugin smoke of remote code
+	// makes alone: the site that it boots holds no secret. For other code it is ErrUsage
+	// (added at 0.7).
+	Seed string
 }
 
 // SignDistRequest is dist sign: the distribution manifest of Image signed with the
@@ -227,10 +231,13 @@ type UseRequest struct {
 // bundle.yaml, go.mod for in-process code and content/ and fixtures/ for a pack,
 // written as one artifact into the OCI image layout Out, a directory that does not
 // exist or is empty, with its attestation as a referrer, unsigned (ADR-047 decisions 1
-// to 3; ADR-020 decisions 9 and 24).
+// to 3; ADR-020 decisions 9 and 24). Seed is that of CheckRequest: the suites that the
+// attestation names run again, and those of remote code need what plugin check gave them
+// (added at 0.7).
 type PackRequest struct {
 	Caller
 	Dir, Out string
+	Seed     string
 }
 
 // SignRequest is plugin sign: the artifact of the layout Out and its attestation
@@ -257,13 +264,16 @@ type Pushed struct{ Spec string }
 // and Builder the builder of its suites, image or local. For in-process code plugin
 // verify builds the artifact's module on the release artifact Against, by digest, from
 // the module source ModCache, through Mirrors (added at 0.4; ADR-044 decision 1). DSN, S3
-// and Network are the test stores of its suites, as in launch.BuildRequest.
+// and Network are the test stores of its suites, as in launch.BuildRequest. Seed is that of
+// CheckRequest, for the suites of remote code; for an artifact of other code it is ErrUsage
+// (added at 0.7).
 type SpecRequest struct {
 	Caller
 	Spec, Home, Builder string
 	Against, ModCache   string
 	Mirrors             map[string]string
 	DSN, S3, Network    string
+	Seed                string
 }
 
 // Inspected is what plugin inspect read of an artifact, its manifest and its bundle
@@ -674,7 +684,8 @@ type Operations interface {
 	// of ADR-062, under the write lock, and writes no file of the home: it takes no snapshot
 	// and leaves one that it finds. It is no submission. It refuses, with nothing purged,
 	// where no process runs the profile or none answers within ConnectWait, where the
-	// process refuses, and where nothing is recorded for the scope.
+	// process refuses; and where nothing is recorded for the scope, when what a store still
+	// held under it without a record is deleted, as the text says (ADR-042 decision 4).
 	Purge(ctx context.Context, r PurgeRequest) (Purged, error)
 	// New is plugin new (added at 0.2). It writes the files of the template into Dir
 	// and returns their paths, sorted; it refuses a Dir that holds anything, a template

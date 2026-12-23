@@ -31,6 +31,7 @@ if [ "$1 $2" = 'run --rm' ]; then
     'aiopsctl dist use '*) printf 'image: %s\n' "$last" > "$SITE/image.yaml"; mkdir -p "$SITE/verified" "$SITE/run"; echo "$CURRENT" > "$SITE/verified/current"
       echo 'restart-required: image' >&2 ;;
     'docker pull '*) : ;;
+    'docker logs '*) echo "$last says" ;;
     'docker run -d '*)
       [ ! -e "$TRACE.running" ] || { echo 'the name is taken' >&2; exit 125; }
       [ ! -e "$SITE/run/$STATE_FILE" ] || { echo 'the state of another kernel' >&2; exit 2; }
@@ -132,6 +133,15 @@ func TestASiteRunsItsProfileAndTakesAnotherImage(t *testing.T) {
 	}
 	if stop := index("docker stop -t 60 " + first.ID); stop < 0 || stop > slices.Index(lines, kernels[1]) {
 		t.Error("the first kernel is not stopped before the second starts")
+	}
+	if logs, gone := index("docker logs "+first.ID), index("docker rm "+first.ID); logs < 0 || logs > gone {
+		t.Errorf("the log of the first kernel is read at %d and the kernel removed at %d", logs, gone)
+	}
+	s.logs(m)
+	for _, name := range []string{SiteContainer, s.Stores.Store.Container, s.Stores.ObjectStore.Container} {
+		if name == "" || !strings.Contains(Read(t, trace), "docker logs "+name+"\n") {
+			t.Errorf("a site that failed keeps no log of the container %q", name)
+		}
 	}
 	if n := strings.Count(Read(t, trace+".stores"), "\n"); n != 2 {
 		t.Errorf("%d stores started; want one database and one object store for both kernels", n)

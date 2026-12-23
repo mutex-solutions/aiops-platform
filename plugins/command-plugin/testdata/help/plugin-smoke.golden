@@ -1,4 +1,4 @@
-usage: aiopsctl plugin smoke <dir> --against <release> [--repository <repository>] [--modcache <dir>] [--mirror <prefix>=<site prefix>]... [--dsn <dsn>] [--s3 <url>] [--network <network>] [--builder image|local]
+usage: aiopsctl plugin smoke <dir> --against <release> [--repository <repository>] [--modcache <dir>] [--mirror <prefix>=<site prefix>]... [--dsn <dsn>] [--s3 <url>] [--network <network>] [--builder image|local] [--seed <file>]
 
 Build a throwaway distribution with the plugin and boot its test-only profile.
 
@@ -11,6 +11,7 @@ Flags:
   --s3 <url>                       the object test store the suites run against, as http://<key id>:<secret>@<host>:<port>/<bucket>
   --network <network>              the run network the builder image joins with --dsn or --s3
   --builder image|local            the builder: the builder image, or the local toolchain
+  --seed <file>                    for remote code, the tenant and the secrets that the suites of the pack get, as JSON in a file of mode 0600; the site that boots holds none
 
 Exit codes:
   0  success, or help that was asked for

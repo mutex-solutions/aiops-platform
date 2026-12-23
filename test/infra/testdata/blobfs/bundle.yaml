@@ -1,0 +1,4 @@
+# One row, disabled. The site gives it the directory of the objects, which the process may
+# write, before it enables the row in place of the provider of blob that it has.
+- insert:
+    - {id: blob-fs, plugin: acme/blob-fs, roles: [edge, api, worker], enabled: false}

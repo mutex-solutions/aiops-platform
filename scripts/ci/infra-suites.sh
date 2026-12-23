@@ -137,6 +137,7 @@ part2() {
 		TestJobsQueueIdleKindOnDSN \
 		TestJobsQueueOldJobIsNotHeldBackOnDSN \
 		TestJobsQueueRescueOnDSN \
+		TestJobsQueueWorksOffABacklogOnDSN \
 		TestJobsQueueGivesBackTheJobsOfAGoneClientOnDSN \
 		TestStatefulTxOnDSN
 	suite ./plugins/jobs-queue/internal/core TestARunIsUniqueInItsMinuteOnDSN
@@ -245,11 +246,21 @@ part3() {
 		TestOutboxSQLPassesTheSuiteOnDSN
 	# Each fault that the restart case can plant fails its bound.
 	suite ./test/infra TestRestartFaults
+	# The third-party provider of events of the exit on the SDK of this commit, and what the
+	# exit holds the events of a swap to (decision 42, X3 and X4).
+	suite ./test/infra TestEventsPullSuiteOnDSN TestEventFaultsOnDSN
 }
 
-# The test distribution as a process of its own, with its live swaps, and the T3 boot of
-# each row.
+# The test distribution as a process of its own, with its live swaps, the T3 boot of each row,
+# and the suites that need no store.
 part4() {
+	# With part1 the suite of each definition of S3 runs against its fake and against each
+	# provider of its keys in the test release: step X1 of the exit (TestX1RunsEverySuite).
+	passes=6 suite './plugins/config-refs ./plugins/durable ./plugins/http-server ./plugins/kek-local-file ./plugins/tenant-handle ./test/dist/plugins/kv-test' \
+		TestConformance
+	suite ./plugins/telemetry TestMetricsConformance TestTracerConformance
+	passes=13 module=sdk suite './def/blob/v0/fake ./def/configrefs/v0/fake ./def/durable/v0/fake ./def/events/v0/fake ./def/http/v0/fake ./def/jobs/v0/fake ./def/kek/v0/fake ./def/kv/v0/fake ./def/limiter/v0/fake ./def/metrics/v0/fake ./def/secrets/v0/fake ./def/tenants/v0/fake ./def/tracer/v0/fake' \
+		TestConformance
 	suite ./test/dist \
 		TestRemoveDetachesDisableKeepsOnDSN \
 		TestStandbyBootsAndServesOnDSN \

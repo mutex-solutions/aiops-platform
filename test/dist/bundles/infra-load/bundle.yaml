@@ -3,8 +3,9 @@
 # two rows through which a test sees the process. The driver has the schedule of the load,
 # so the load row starts nothing by itself; an exit step that wants a load without the
 # driver sets its rate. The account of a cycle reads the kv entries of its operations, so they
-# live longer than a cycle and its account. The two ledgers hold nothing until a test asks one to fill its stores
-# (decision 33); a site that installs them as artifacts disables these rows.
+# live longer than a cycle and its account. The two ledgers hold nothing until a test asks one
+# to fill its stores (decision 33); a site that installs them as artifacts has a copy of this
+# bundle without their rows.
 - insert:
     - {id: load, plugin: aiops-test/load, roles: [worker], config: {rate: 0, ttl: 15m}}
     - {id: load-driver, plugin: aiops-test/load-driver, roles: [worker]}

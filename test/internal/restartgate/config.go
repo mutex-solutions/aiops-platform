@@ -19,9 +19,9 @@ import (
 	"time"
 )
 
-// HTTPServer is the provider whose operations are the requests to its route. At S3 an
-// answer of any status, the 401 of the guard or the 503 of an owner that is not ACTIVE,
-// completes one, so bounds 3 and 4 read for it as "every request gets its answer within
+// HTTPServer is the provider whose operations are the requests to its route. At S3 the 401
+// of the guard completes one, and so does the 503 of an owner that is not ACTIVE, while the
+// owner is away; so bounds 3 and 4 read for it as "every request gets its answer within
 // the operation timeout" (decision 40).
 const HTTPServer = "http-server"
 

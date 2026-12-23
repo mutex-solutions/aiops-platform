@@ -45,7 +45,7 @@ var VerifyBound = 10 * time.Minute
 // drives a remote process, the one that this aiopsctl embeds, run once in a runner
 // container of q.RunnerImage on the network of the unit of q.ID that Unit started in the
 // throwaway home q.Home. Its run directory holds the copy of plugin.yaml of q.Dir, the
-// signed manifest that the run is judged against, the address of the unit, which the
+// signed manifest that the run is judged against, q.Seed, the address of the unit, which the
 // endpoint table of the home names, and copies of the kernel pair and of the pin of the
 // home; the throwaway home itself stays outside it. With no embedded binary the answer
 // is launch.ErrNotCarried. The run is bounded by VerifyBound. With q.Preflight it runs
@@ -64,8 +64,7 @@ func (t Tools) verifyRemote(ctx context.Context, q launch.SuiteRequest) (launch.
 	if q.Preflight {
 		return launch.SuiteReport{}, t.Runtime.Preflight(ctx, q.RunnerImage, bin)
 	}
-	signed := t.Signed
-	var err error
+	signed, err := t.Signed, error(nil)
 	if q.Against != "" {
 		signed, err = os.ReadFile(q.Against)
 	}
@@ -85,7 +84,8 @@ func (t Tools) verifyRemote(ctx context.Context, q launch.SuiteRequest) (launch.
 	if err = errors.Join(err, kerr, aerr); err != nil {
 		return launch.SuiteReport{}, err
 	}
-	files[runManifest], files[runAddress] = kept, []byte(addr+"\n")
+	seed, _ := json.Marshal(q.Seed) // of strings alone
+	files[runManifest], files[runAddress], files[runSeed] = kept, []byte(addr+"\n"), seed
 	unit, _, _ := net.SplitHostPort(addr)
 	test := "^TestActivation$"
 	if len(q.Definitions) > 0 {

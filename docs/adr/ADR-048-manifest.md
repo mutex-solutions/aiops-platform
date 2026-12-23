@@ -2305,7 +2305,9 @@ points of the generated half are added.
   the other callbacks give none. `plugin.toml` gains no key, since the entry of these kinds
   has no field but its kind, and a plugin that keeps state it did not declare, or declares
   state it cannot reach, is then impossible to write. A Go plugin states the same in
-  `Spec.Durable`. Not chosen: a key of `plugin.toml`, a second place that can differ from
+  `Spec.Durable`, and check 9 holds it to that: `uses` of remote code with `kv`, `blob` or
+  `secrets` and `durable` without the kind of it is refused at every entry point. Before, a
+  Go plugin that forgot the entry kept state that no registry named. Not chosen: a key of `plugin.toml`, a second place that can differ from
   `uses`.
 - **The names of the client** (decision 31). The module of a definition marked `callback`
   holds the class `Client` over `CallbackEnvelope`, which it imports, and one method per

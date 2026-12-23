@@ -70,13 +70,8 @@ func (s served) Check(_ context.Context, r operations.CheckRequest) (operations.
 				return operations.CheckReport{}, err
 			}
 		}
-		if r.Seed != "" {
-			if err := absolute("the seed", r.Seed); err != nil {
-				return operations.CheckReport{}, err
-			}
-			if !s.f.remote() {
-				return operations.CheckReport{}, usage("--seed is for a plugin of the runtime remote alone")
-			}
+		if err := seedOf(r.Seed, s.f.remote()); err != nil {
+			return operations.CheckReport{}, err
 		}
 		c := s.f.cfg
 		outcome := []string{operations.StepPass, operations.StepPass, operations.StepPass, operations.StepPass,
@@ -161,6 +156,20 @@ func (s served) Smoke(_ context.Context, r operations.BuildRequest) (launch.Buil
 		if err := operations.SmokeForm(form); err != nil {
 			return launch.Built{}, err
 		}
+		if err := seedOf(r.Seed, s.f.remote()); err != nil {
+			return launch.Built{}, err
+		}
 		return s.f.cfg.Built, operations.Smoked(s.f.cfg.Built.Rows)
 	})
+}
+
+// seedOf refuses the path of a seed that is not absolute, and one for code that is not remote.
+func seedOf(p string, remote bool) error {
+	if p != "" && !remote {
+		return usage("--seed is for a plugin of the runtime remote alone")
+	}
+	if p != "" {
+		return absolute("the seed", p)
+	}
+	return nil
 }

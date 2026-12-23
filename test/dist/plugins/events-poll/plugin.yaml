@@ -37,7 +37,7 @@ configSchema:
       type: string
   type: object
 durable:
-  - {digest: 5c7a6f1988acdc859f3c461aabd685dcaca02e59d8f6e8892f09b5770e9cecae, key: events, kind: definitionOwned, name: events_outbox, version: 1}
+  - {digest: 11d56fa144ce7c7d37bba92de37228a582f93ef696773ef787f6b0d303a08785, key: events, kind: definitionOwned, name: events_outbox, version: 1}
 requires:
   pluginApi: "0.6"
   definitions:

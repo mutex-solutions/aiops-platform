@@ -1,0 +1,3 @@
+# The row of the provider, disabled: a site has one provider of events at a time.
+- insert:
+    - {id: events-pull, plugin: acme/events-pull, roles: [edge, api, worker], enabled: false}

@@ -27,6 +27,13 @@ const schema = "jobs_queue"
 // and a site whose plugins declare no kind still has a leader and a cleaner.
 const nothing = schema + ".-"
 
+// fetchCooldown is how long the client rests between two looks for the jobs of one class. Each
+// look takes no more jobs than the class has free workers, so Workers jobs in this time are
+// the most that a class starts. River's default of 100 ms gives ten workers 100 jobs a second,
+// however short the jobs are: a load of that rate, as that of ADR-064 decision 40, leaves what
+// waits after a restart there for good. This one gives them 500.
+const fetchCooldown = 20 * time.Millisecond
+
 // resultsStop is how long an unload waits for the results of the last attempts.
 const resultsStop = 4 * time.Second
 
@@ -105,6 +112,7 @@ func (r *row) join(pool *pgxpool.Pool, workers *river.Workers) (*river.Client[pg
 		JobTimeout: r.cfg.JobTimeout, RescueStuckJobsAfter: r.cfg.RescueAfter, SoftStopTimeout: r.cfg.SoftStop,
 		CompletedJobRetentionPeriod: r.cfg.KeepCompleted, CancelledJobRetentionPeriod: r.cfg.KeepCancelled,
 		DiscardedJobRetentionPeriod: r.cfg.KeepDiscarded,
+		FetchCooldown:               fetchCooldown,
 		// Each client looks for jobs at a pace of its own. Two that keep one pace look one just
 		// behind the other for as long as they run, and the second never finds a job that the
 		// first takes and gives back, since it has no handler or no subscriber for it.
@@ -253,15 +261,15 @@ func (r *row) unowned(kind string, since time.Time) time.Duration {
 }
 
 // wait returns d, or longer, so that the jobs that wait for one thing come back one after
-// the other and take at most half of what this process can fetch of their queue. Many of
-// them at a high priority would otherwise hold up every job behind them.
+// the other, at half of workers in 100 ms, and take at most a tenth of what this process can
+// fetch of their queue. Many of them at a high priority would otherwise hold up every job behind them.
 func (r *row) wait(what string, d time.Duration) time.Duration {
 	now := time.Now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	maps.DeleteFunc(r.waits, func(_ string, end time.Time) bool { return end.Before(now) })
 	at := now.Add(d)
-	if next := r.waits[what].Add(2 * river.FetchCooldownDefault / time.Duration(r.cfg.Workers)); next.After(at) {
+	if next := r.waits[what].Add(200 * time.Millisecond / time.Duration(r.cfg.Workers)); next.After(at) {
 		at = next
 	}
 	r.waits[what] = at

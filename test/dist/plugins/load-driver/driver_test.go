@@ -55,12 +55,18 @@ func (l *tree) Apply(ctx context.Context, ops []loader.Op) ([]loader.Result, err
 }
 
 // drive runs one command against the fake of the load, whose provider is away for a while at
-// each restart and which reads a row in read, and returns the report.
-func drive(t testing.TB, away, read time.Duration, cmd loaddriver.Command) (baseline restartgate.Resources, cycles []restartgate.Cycle) {
+// each restart and which reads a row in read, and returns the report. status is what the route
+// answers to a request after so many mounts of the provider, 401 where it is nil.
+func drive(t testing.TB, away, read time.Duration, cmd loaddriver.Command, status func(mounts int32) int) (baseline restartgate.Resources, cycles []restartgate.Cycle) {
 	t.Helper()
+	var mounts atomic.Int32
 	server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
-		w.WriteHeader(nethttp.StatusUnauthorized)
+		code := nethttp.StatusUnauthorized
+		if status != nil {
+			code = status(mounts.Load())
+		}
+		w.WriteHeader(code)
 	}))
 	defer server.Close()
 	_, port, _ := net.SplitHostPort(server.Listener.Addr().String())
@@ -82,7 +88,6 @@ func drive(t testing.TB, away, read time.Duration, cmd loaddriver.Command) (base
 		Apply: func(c *kernel.Context, _ any) error { return loader.Key.Provide(c, loader.Loader(l)) }}),
 		kernel.Define(kernel.Plugin{ID: "test/latch", Inject: []kernel.Dep{kernel.Need(launch.ReadyKey)},
 			Apply: func(c *kernel.Context, _ any) error { launch.ReadyKey.Of(c).Set(); return nil }}))
-	var mounts atomic.Int32
 	provider := root.Plugin(kernel.Define(kernel.Plugin{ID: "test/store", Provides: []kernel.AnyKey{store}, Apply: func(c *kernel.Context, _ any) error {
 		if mounts.Add(1) > 1 {
 			time.Sleep(away)
@@ -158,7 +163,7 @@ func judge(t *testing.T, cfg restartgate.Config, cycles []restartgate.Cycle, bas
 // row is back, and none is lost. The report passes every bound.
 func TestDriverKeepsTheScheduleWhileLoadIsAway(t *testing.T) {
 	cmd := command()
-	baseline, cycles := drive(t, 300*time.Millisecond, 0, cmd)
+	baseline, cycles := drive(t, 300*time.Millisecond, 0, cmd, nil)
 	for _, b := range judge(t, cmd.Config, cycles, baseline) {
 		if !b.Pass {
 			t.Errorf("bound %d, %s: %s; want %s", b.ID, b.Name, b.Observed, b.Limit)
@@ -180,7 +185,7 @@ func TestDriverKeepsTheScheduleWhileLoadIsAway(t *testing.T) {
 func TestAccountReadsPastTheNextRestart(t *testing.T) {
 	cmd := command()
 	cmd.Before, cmd.After, cmd.OpTimeout, cmd.Recovery = 2400*time.Millisecond, 1600*time.Millisecond, time.Second, time.Second
-	if _, cycles := drive(t, 300*time.Millisecond, 10*time.Millisecond, cmd); len(cycles) != cmd.Cycles {
+	if _, cycles := drive(t, 300*time.Millisecond, 10*time.Millisecond, cmd, nil); len(cycles) != cmd.Cycles {
 		t.Errorf("the run has %d cycles, want %d", len(cycles), cmd.Cycles)
 	}
 }
@@ -194,12 +199,29 @@ func TestAPlantedFaultFailsItsBound(t *testing.T) {
 			if fault == loaddriver.SlowDispose { // the unload takes 2.2 s
 				cmd.Drain, cmd.After, cmd.OpTimeout, cmd.Recovery = 200*time.Millisecond, 5*time.Second, 5*time.Second, 4*time.Second
 			}
-			baseline, cycles := drive(t, 0, 0, cmd)
+			baseline, cycles := drive(t, 0, 0, cmd, nil)
 			for _, b := range judge(t, cmd.Config, cycles, baseline) {
 				if b.Pass == (b.ID == bound) {
 					t.Errorf("bound %d, %s: pass %t: %s", b.ID, b.Name, b.Pass, b.Observed)
 				}
 			}
 		})
+	}
+}
+
+// A route that answers 503 for good once its server has restarted is not back: that answer
+// completes a request only while the owner of the route is away.
+func TestA503OfAnOwnerThatIsThereCompletesNothing(t *testing.T) {
+	cmd := command()
+	cmd.Cycles = 1
+	baseline, cycles := drive(t, 0, 0, cmd, func(mounts int32) int {
+		if mounts > 1 {
+			return nethttp.StatusServiceUnavailable
+		}
+		return nethttp.StatusUnauthorized
+	})
+	cycles[0].Ops.Late, cycles[0].After.Late = 0, 0
+	if b := restartgate.Evaluate(cmd.Config, cycles, baseline)[4]; b.Pass || cycles[0].Ops.Failures["503"] == 0 {
+		t.Errorf("bound %d, %s: pass %t: %s; the failures are %v", b.ID, b.Name, b.Pass, b.Observed, cycles[0].Ops.Failures)
 	}
 }

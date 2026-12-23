@@ -109,7 +109,7 @@ func (b *runBox) Boot(_ context.Context, q launch.BootRequest) (launch.BootState
 // verifySite is a home whose trust.yaml lists the author of p for acme/* and the runtime
 // remote, and whose image.yaml names the kernel image by digest, on a library of b; and
 // the spec of remotePlugin that p signed and pushed.
-func verifySite(t *testing.T, b *runBox) (Library, *publisher, string, string) {
+func verifySite(t testing.TB, b *runBox) (Library, *publisher, string, string) {
 	t.Helper()
 	l := Library{Box: b, LockWait: time.Second}
 	p := newPublisher(t, l, "remote")
@@ -337,7 +337,7 @@ func smokeOf(t *testing.T, l Library, dir, repo, against string) (launch.Built, 
 // smokeRelease pushes a release artifact to reg, an image and the distribution manifest
 // as its referrer, and returns the repository of plugin smoke beside it and the released
 // image by digest.
-func smokeRelease(t *testing.T, reg *ocitest.Registry) (repo, image, against string) {
+func smokeRelease(t testing.TB, reg *ocitest.Registry) (repo, image, against string) {
 	t.Helper()
 	img := reg.Artifact("smoke-release", "", "application/vnd.example.image.v1", nil, ocitest.Layer{MediaType: "application/vnd.example.layer.v1", Data: []byte("server")})
 	rel := reg.Artifact("smoke-release", "", def.DistributionType, &img, ocitest.Layer{MediaType: def.DistributionLayer, Data: []byte("distVersion: 1\n")})

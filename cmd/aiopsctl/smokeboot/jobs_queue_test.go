@@ -568,6 +568,34 @@ func TestJobsQueueOldJobIsNotHeldBackOnDSN(t *testing.T) {
 	eventually(t, 15*time.Second, "every job run", func() bool { return got.len() == 20 })
 }
 
+// TestJobsQueueWorksOffABacklogOnDSN: a class works more than the 100 jobs a second of the
+// load of ADR-064 decision 40, or what waits after a pause never becomes less. With ten
+// workers and a look for jobs every 100 ms, 600 jobs take 5.9 s on any host. No other case
+// runs beside it, since it measures a time.
+func TestJobsQueueWorksOffABacklogOnDSN(t *testing.T) {
+	const backlog = 600
+	s := newJobsSite(t, nil)
+	c := s.env.Consumer(t, jobsCaller, jobKinds("work")...)
+	var got jobInbox
+	var first sync.Once
+	var began time.Time
+	if err := c.Jobs.Handle(c.Context, "work", func(_ context.Context, j jobs.Job) error {
+		first.Do(func() { began = time.Now() })
+		got.add(j.ID)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	enqueueJobs(t, c.Jobs, "acme", backlog, jobs.Job{Kind: "work", RunAt: time.Now().Add(time.Hour)})
+	s.exec("UPDATE " + jobsTable + " SET scheduled_at = now(), state = 'available'")
+	eventually(t, 30*time.Second, "every job run", func() bool { return got.len() == backlog })
+	took := time.Since(began)
+	t.Logf("%d jobs in %s", backlog, took)
+	if took > 5*time.Second {
+		t.Errorf("%d jobs took %s", backlog, took)
+	}
+}
+
 // TestJobsQueueRescueOnDSN: the leader gives the jobs of a process that was killed to
 // another one, and its attempt counts, so a job with one attempt ends there.
 func TestJobsQueueRescueOnDSN(t *testing.T) {

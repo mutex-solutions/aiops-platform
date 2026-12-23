@@ -244,4 +244,37 @@ func TestCallsReadNoBacklogOnDSN(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A subscriber whose topic has no event has no subscription, so each pass asks for its first
+	// event again, and one may subscribe to a topic with one event in thousands. The planner
+	// takes a topic for a common one where the statistics name few.
+	if _, err := admin.Exec(t.Context(), "INSERT INTO events_outbox.subscriber VALUES ('quiet', 'none'), ('other', 'nothing')"); err != nil {
+		t.Fatal(err)
+	}
+	missing := func(tx sql.Tx) error {
+		_, err := r.drv.Pgx(tx).Exec(ctx, "SELECT * FROM events_outbox.missing()")
+		return err
+	}
+	if n := read(r.drv.Maintain, missing); n > 10 {
+		t.Errorf("missing reads %d events for two topics with none", n)
+	}
+	// Nothing waits, so drained asks for the subscriptions to make.
+	if _, err := admin.Exec(t.Context(), "UPDATE events_outbox.subscription SET acked_through = $1", held); err != nil {
+		t.Fatal(err)
+	}
+	if n := read(r.drv.Maintain, func(tx sql.Tx) (err error) {
+		var drained bool
+		if err = r.drv.Pgx(tx).QueryRow(ctx, "SELECT events_outbox.drained()").Scan(&drained); err == nil && !drained {
+			err = errors.New("the outbox is not drained")
+		}
+		return err
+	}); n > 10 {
+		t.Errorf("drained reads %d events of an outbox in which none waits", n)
+	}
+	if _, err := admin.Exec(t.Context(), `WITH l AS (INSERT INTO events_outbox.subscriber VALUES ('rare', 'rare'))
+		UPDATE events_outbox.outbox SET topic = 'rare' WHERE seq = $1`, acked); err != nil {
+		t.Fatal(err)
+	}
+	if n := read(r.drv.Maintain, missing); n > 10 {
+		t.Errorf("missing reads %d events for a topic with one", n)
+	}
 }

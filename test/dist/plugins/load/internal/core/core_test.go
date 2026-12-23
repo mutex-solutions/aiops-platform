@@ -20,7 +20,9 @@ import (
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	jobsfake "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0/fake"
 	kvfake "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0/fake"
+	limiter "github.com/mutex-solutions/aiops-platform/sdk/def/limiter/v0"
 	limiterfake "github.com/mutex-solutions/aiops-platform/sdk/def/limiter/v0/fake"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	metricsfake "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0/fake"
 	secretsfake "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/fake"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
@@ -39,7 +41,12 @@ type site struct {
 	fiber  *kernel.Fiber
 	jobs   *jobsfake.Fake
 	events *eventsfake.Fake
-	refuse atomic.Bool // the object store takes nothing
+	refuse atomic.Bool                   // the object store takes nothing
+	keep   atomic.Bool                   // it deletes nothing, and says that it did
+	lease  atomic.Pointer[limiter.Lease] // what the limiter grants with no look at its store
+	forget atomic.Bool                   // the limiter gives no lease back, and says that it did
+	drop   atomic.Bool                   // the metrics drop every observation
+	mute   atomic.Bool                   // their Gather fails
 }
 
 // refusing is the view of a store that may refuse a Put.
@@ -55,7 +62,47 @@ func (r refusing) Put(ctx context.Context, key string, value []byte) error {
 	return r.Blob.Put(ctx, key, value)
 }
 
-func newSite(t *testing.T, without ...string) *site {
+func (r refusing) Delete(ctx context.Context, key string) error {
+	if r.s.keep.Load() {
+		return nil
+	}
+	return r.Blob.Delete(ctx, key)
+}
+
+// careless is a limiter that may grant what is used up or keep what is given back.
+type careless struct {
+	limiter.Limiter
+	s *site
+}
+
+func (l careless) Acquire(c *kernel.Context, ctx context.Context, r limiter.Request) (limiter.Lease, error) {
+	if granted := l.s.lease.Load(); granted != nil {
+		return *granted, nil
+	}
+	lease, err := l.Limiter.Acquire(c, ctx, r)
+	if err == nil && l.s.forget.Load() {
+		return kept{}, nil
+	}
+	return lease, err
+}
+
+type kept struct{}
+
+func (kept) Release(context.Context, int64) error { return nil }
+
+// deaf is an instrument that may drop what it is given.
+type deaf struct {
+	metrics.Instrument
+	s *site
+}
+
+func (d deaf) Record(ctx context.Context, v float64, values ...string) {
+	if !d.s.drop.Load() {
+		d.Instrument.Record(ctx, v, values...)
+	}
+}
+
+func newSite(t testing.TB, without ...string) *site {
 	t.Helper()
 	db := sqlfake.New(t)
 	s := Durable().Schema
@@ -96,7 +143,14 @@ func newSite(t *testing.T, without ...string) *site {
 	out.fiber = root.Plugin(kernel.Define(kernel.Plugin{ID: "aiops-test/load", Inject: Inject(), Apply: func(c *kernel.Context, _ any) (err error) {
 		out.Work, err = Mount(c, time.Minute, func() []string { return nil })
 		if err == nil {
-			out.objects = refusing{out.objects, out}
+			out.objects, out.limits, out.count = refusing{out.objects, out}, careless{out.limits, out}, deaf{out.count, out}
+			gather := out.series
+			out.series = func(c *kernel.Context, ctx context.Context) ([]metrics.Series, error) {
+				if out.mute.Load() {
+					return nil, errors.New("the metrics cannot be read")
+				}
+				return gather(c, ctx)
+			}
 		}
 		return err
 	}}), nil)
@@ -115,7 +169,7 @@ func newSite(t *testing.T, without ...string) *site {
 	return out
 }
 
-func (s *site) deliver(t *testing.T) {
+func (s *site) deliver(t testing.TB) {
 	t.Helper()
 	if _, err := s.jobs.RunDue(t.Context()); err != nil {
 		t.Error(err)
@@ -155,7 +209,7 @@ func TestDoIsIdempotentByID(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.result(of, "one", load.Job, id); err != nil { // the job once more
+	if err := s.result(of, "one", load.Job, id, 0); err != nil { // the job once more
 		t.Fatal(err)
 	}
 	rows, err := s.Rows(ctx, []string{"one"})
@@ -165,6 +219,31 @@ func TestDoIsIdempotentByID(t *testing.T) {
 	job, event := rows["one"].Results[load.Job], rows["one"].Results[load.Event]
 	if rows["one"].Written != 1 || job.Count != 1 || job.Deliveries != 2 || event.Count != 1 || event.Deliveries != 1 {
 		t.Errorf("the store holds %+v; want one row, one result of each kind and two deliveries of the job", rows["one"])
+	}
+}
+
+// cutting is a store in which a Put is the last call that its context sees.
+type cutting struct {
+	blob.Blob
+	cut context.CancelFunc
+}
+
+func (c cutting) Put(ctx context.Context, key string, value []byte) error {
+	defer c.cut()
+	return c.Blob.Put(ctx, key, value)
+}
+
+// An operation that is cut short, as one of the row by itself is when the row unloads, leaves
+// no object: nothing would delete it, and the provider of blob would never be drained.
+func TestAnOperationCutShortLeavesNoObject(t *testing.T) {
+	s := newSite(t)
+	ctx, cut := context.WithCancel(t.Context())
+	s.objects = cutting{s.objects, cut}
+	if err := s.Do(ctx, "one"); !errors.Is(err, context.Canceled) {
+		t.Errorf("the operation = %v; want the error of its context", err)
+	}
+	if ok, err := s.objects.Drained(t.Context()); err != nil || !ok {
+		t.Errorf("Drained() = %t, %v", ok, err)
 	}
 }
 
@@ -208,6 +287,56 @@ func TestRowsShowWhatAProviderLoses(t *testing.T) {
 	}
 	if err := s.Do(ctx, "after"); err == nil {
 		t.Error("an operation is acknowledged without its secret")
+	}
+}
+
+// A provider that answers and does nothing fails the operation that finds it out: a limiter
+// that grants over its limit or gives nothing back, metrics that drop what they get or cannot
+// be read, and an object store that deletes nothing. One operation of ten looks at the first two.
+func TestAnOperationFindsAProviderThatDoesNothing(t *testing.T) {
+	s := newSite(t)
+	ctx := t.Context()
+	if err := errors.Join(s.Do(ctx, "whole-00"), s.Do(ctx, "whole-01")); err != nil {
+		t.Fatal(err)
+	}
+	granted := limiter.Lease(kept{})
+	for name, plant := range map[string]func(on bool){
+		"limiter: over the limit": func(on bool) {
+			if s.lease.Store(nil); on {
+				s.lease.Store(&granted)
+			}
+		},
+		"limiter: not given back": s.forget.Store,
+		"metrics: dropped":        s.drop.Store,
+		"metrics: not read":       s.mute.Store,
+		"blob":                    s.keep.Store,
+	} {
+		plant(true)
+		part, _, _ := strings.Cut(name, ":")
+		if err := s.Do(ctx, name+"-10"); err == nil || !strings.Contains(err.Error(), "load: "+part) {
+			t.Errorf("%s: the operation = %v, want it failed", name, err)
+		}
+		plant(false)
+		if err := s.Do(ctx, name+"-10"); err != nil {
+			t.Errorf("%s: the operation after it = %v", name, err)
+		}
+	}
+}
+
+// The account has the place of each event in the order of the tenant, and the transaction of
+// its first delivery.
+func TestRowsHoldTheOrderOfTheEvents(t *testing.T) {
+	s := newSite(t)
+	ctx := t.Context()
+	for _, id := range []string{"b", "a"} {
+		if err := s.Do(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.deliver(t)
+	rows, err := s.Rows(ctx, []string{"a", "b"})
+	if a, b := rows["a"], rows["b"]; err != nil || b.Seq != 1 || a.Seq != 2 || b.First <= 0 || a.First <= b.First {
+		t.Errorf("the rows are %+v, %v; want b before a", rows, err)
 	}
 }
 

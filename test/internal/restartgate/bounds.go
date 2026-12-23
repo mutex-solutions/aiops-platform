@@ -71,7 +71,7 @@ type Bound struct {
 // has stopped. The result has the seven bounds in their order, and one cycle that fails a
 // bound fails it. A run with no cycle passes none.
 func Evaluate(cfg Config, cycles []Cycle, baseline Resources) []Bound {
-	work := fmt.Sprintf("no acknowledged operation is lost, falsely acknowledged or doubled, and each completes within %s of the recovery", cfg.Complete)
+	work := fmt.Sprintf("no acknowledged operation is lost, falsely acknowledged or doubled, the events keep their order, and each completes within %s of the recovery", cfg.Complete)
 	news := "%d new ids are acknowledged at the first attempt and completed, at %d a second"
 	if cfg.routed() {
 		work = fmt.Sprintf("every request gets its answer within %s", cfg.OpTimeout)
@@ -219,6 +219,7 @@ func (cfg Config) noWorkLost(c Cycle) (fails []string) {
 		what string
 		ids  []string
 	}{{"acknowledged and lost", o.Lost}, {"acknowledged with no write", o.FalseAcks}, {"with a duplicate result", o.Duplicates},
+		{"whose event came after a later one", o.Reordered},
 		{fmt.Sprintf("completed more than %s after the recovery", cfg.Complete), o.Slow}} {
 		if len(l.ids) > 0 {
 			fails = append(fails, fmt.Sprintf("%d %s: %s", len(l.ids), l.what, short(l.ids, 5, ", ")))

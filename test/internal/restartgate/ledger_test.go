@@ -5,6 +5,7 @@ package restartgate
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -96,6 +97,28 @@ func TestAnEntryThatIsGoneIsALoss(t *testing.T) {
 	rows["gone"] = row
 	if o, _ := Reconcile(testConfig(), l.Cut(at(1000)), rows, at(200)); !slices.Equal(o.Lost, []string{"gone"}) || o.Completed != 1 {
 		t.Errorf("the account is %+v, want one lost", o)
+	}
+}
+
+// The events of a tenant come in the order of their seq (ADR-064 decision 12), whatever the
+// order in which the operations were due: one whose first delivery came after that of a later
+// one is out of order, and the later ones are not.
+func TestAnEventThatComesAfterALaterOneIsReported(t *testing.T) {
+	l, rows := NewLedger("job", "event"), map[string]Row{}
+	for i, place := range [][2]int64{{2, 20}, {1, 10}, {4, 30}, {3, 31}, {0, 0}, {6, 60}, {5, 61}, {7, 59}} {
+		id := fmt.Sprint("e", i)
+		complete(l, id, i*10)
+		row := wrote()
+		row.Seq, row.First = place[0], place[1]
+		rows[id] = row
+	}
+	o, _ := Reconcile(testConfig(), l.Cut(at(1000)), rows, at(200))
+	if !slices.Equal(o.Reordered, []string{"e3", "e5", "e6"}) {
+		t.Errorf("out of order are %q, want those of seq 3, 6 and 5", o.Reordered)
+	}
+	c := Cycle{Ops: Ops{Scheduled: testConfig().Arrivals(), Acked: 1, Completed: 1, Reordered: []string{"e3"}}}
+	if fails := testConfig().noWorkLost(c); len(fails) != 1 || !strings.Contains(fails[0], "1 whose event came after a later one: e3") {
+		t.Errorf("bound 3 says %q", fails)
 	}
 }
 

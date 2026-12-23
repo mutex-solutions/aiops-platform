@@ -179,6 +179,9 @@ func (s *suite) operate(ctx context.Context, id string, scheduled time.Time, dro
 		if errors.Is(err, errAway) {
 			class = "away"
 		}
+		if errors.Is(err, errUnserved) {
+			class = "503"
+		}
 		s.ledger.Fail(id, class)
 		s.mu.Lock()
 		s.failed = err
@@ -202,9 +205,13 @@ func (s *suite) do(ctx context.Context, id string) error {
 	return w.Do(ctx, id)
 }
 
+// errUnserved is the 503 of a route whose owner is there.
+var errUnserved = errors.New("the route answers 503 while its owner is ACTIVE")
+
 // request asks for the route of the load row. The 401 of the guard, the 503 for an owner that
 // is not ACTIVE and what the handler answers once a request has an identity complete it; an
-// answer that the route is not known does not.
+// answer that the route is not known does not, and neither does a 503 while the load row is
+// there. The row leaves a moment after the server says so, and that request is tried again.
 func (s *suite) request(ctx context.Context, id string) error {
 	req, err := nethttp.NewRequestWithContext(ctx, nethttp.MethodPost, "http://"+s.address+load.Path, strings.NewReader(id))
 	if err != nil {
@@ -226,7 +233,11 @@ func (s *suite) request(ctx context.Context, id string) error {
 			s.answers = append(s.answers, answer{sent, time.Now()})
 		}
 		s.mu.Unlock()
-	case nethttp.StatusServiceUnavailable, nethttp.StatusNoContent:
+	case nethttp.StatusServiceUnavailable:
+		if _, err := s.d.current(); err == nil {
+			return errUnserved
+		}
+	case nethttp.StatusNoContent:
 	default:
 		return fmt.Errorf("the route answers %s", resp.Status)
 	}

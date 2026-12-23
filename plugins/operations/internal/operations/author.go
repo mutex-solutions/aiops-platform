@@ -220,7 +220,7 @@ func outcome(ds []launch.Diagnostic) string {
 // Step 7 of remote code on a host with no container runtime is not run, and NotRun names
 // it (ADR-061 decision 53). The report lists the callbacks that steps 4 and 5 answered, and
 // holds no value of a secret of r.Seed.
-func (l Library) Check(ctx context.Context, r def.CheckRequest) (def.CheckReport, error) {
+func (l Library) Check(ctx context.Context, r def.CheckRequest) (_ def.CheckReport, err error) {
 	if err := absolute("the plugin directory", r.Dir); err != nil {
 		return def.CheckReport{}, err
 	}
@@ -233,6 +233,7 @@ func (l Library) Check(ctx context.Context, r def.CheckRequest) (def.CheckReport
 	if err != nil {
 		return def.CheckReport{}, err
 	}
+	defer func() { err = hideInError(err, seed) }()
 	c := &checkRun{l: l, ctx: ctx, r: r, seed: seed}
 	// With --write the generated half is written before step 1 reads it, since a fresh
 	// plugin has none, and a Python plugin's manifest is that half (ADR-048 decision 15;
@@ -303,7 +304,7 @@ func (c *checkRun) manifest() (string, []launch.Diagnostic, error) {
 	}
 	c.sum, c.code = sum, len(sum.Runtimes) > 0
 	if c.r.Seed != "" && !c.remote() && !hasError(ds) {
-		return "", nil, usage("--seed is for a plugin of the runtime remote alone, whose callbacks the fakes of the run answer")
+		return "", nil, remoteSeed()
 	}
 	if hasError(ds) && hasError(c.gen) { // the manifest lacks what --write failed to write: say why
 		ds = append(ds, c.gen...)
@@ -718,6 +719,9 @@ func (l Library) Smoke(ctx context.Context, r def.BuildRequest) (launch.Built, e
 	}
 	if err := def.SmokeForm(r); err != nil {
 		return launch.Built{}, err
+	}
+	if r.Seed != "" {
+		return launch.Built{}, remoteSeed()
 	}
 	q := r.BuildRequest
 	q.DistYAML, q.Module = "", ""

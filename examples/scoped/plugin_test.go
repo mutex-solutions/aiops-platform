@@ -76,6 +76,30 @@ func TestPutAndGet(t *testing.T) {
 	}
 }
 
+// A delete leaves nothing in any of the three stores, also where there was nothing.
+func TestDelete(t *testing.T) {
+	root := kerneltest.New(t)
+	rec, p := echoersfake.New()
+	blobs, bp := blobfake.New()
+	kerneltest.Mount(root, append(stores(bp), p)...)
+	if err := root.Plugin(scoped.Plugin, vault).Await(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ msg, want string }{
+		{"put v", "vault: put v"},
+		{"delete", "vault: delete"},
+		{"get", scoped.Values{Note: "from the config"}.Reply("vault", "get")},
+		{"delete", "vault: delete"},
+	} {
+		if got, err := rec.Echo(t.Context(), "vault", c.msg); err != nil || got != c.want {
+			t.Errorf("Echo(%q) = %q, %v; want %q", c.msg, got, err, c.want)
+		}
+	}
+	if ok, err := blobs.Drained(t.Context()); err != nil || !ok {
+		t.Errorf("Drained() = %t, %v", ok, err)
+	}
+}
+
 // broken is a store of objects that is away.
 type broken struct{ blob.Blob }
 

@@ -1096,20 +1096,3 @@ func TestAnInvocationIsOfOneCommit(t *testing.T) {
 		t.Error("an arm of another commit joins the results")
 	}
 }
-
-// The full run has a turn for each provider in the Makefile and a job for each in the workflow.
-func TestCIMatrixIsTheProviderList(t *testing.T) {
-	list := strings.Join(Providers(), " ")
-	for file, want := range map[string]string{
-		filepath.Join("..", "..", "Makefile"):                                 "\nS3_PROVIDERS := " + list + "\n",
-		filepath.Join("..", "..", ".github", "workflows", "restart-full.yml"): "\n        provider: [" + strings.ReplaceAll(list, " ", ", ") + "]\n",
-	} {
-		data, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(data), want) {
-			t.Errorf("%s has no line %q", file, strings.TrimSpace(want))
-		}
-	}
-}

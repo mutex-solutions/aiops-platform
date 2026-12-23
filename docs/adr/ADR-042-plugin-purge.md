@@ -119,6 +119,14 @@ Three facts of the code shaped the decisions:
    deletes nothing and returns an empty list, and the command says that nothing is
    recorded for the id, which is also what a mistyped id gets.
 
+   Note of 2026-12-23: step 2 of decision 4 asks every reconciler for a scope with nothing on
+   record too, so a purge deletes what an in-process plugin kept and did not declare. The
+   command said then that the id left no durable data. It says now that what a store still
+   held under the id without a record is deleted; a reconciler does not say whether it found
+   any. For remote code check 9 refuses such a plugin (ADR-048, its note of 2026-12-23).
+   Alternative: to ask no reconciler for a scope with nothing on record, which leaves the
+   data with no way to remove it.
+
 6. **Tenants.** A purge drops every namespace of the scope for every tenant that the
    registry holds for it. Up to S4b that is `default` alone (ADR-064 decision 32), and
    `--tenant <id>`, which limits a purge to one tenant, arrives at S4b (`08` §1.5).

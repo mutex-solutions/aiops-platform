@@ -264,7 +264,9 @@ func RefsDirForHome(home string) string {
 }
 
 // startSet starts the stores of q with one owner and removes them when the test ends. They
-// have no port on the host, except where relay is given, the program that forwards one.
+// have no port on the host, except where relay is given, the program that forwards one. With no
+// relay the database keeps the time of each commit, from which an exit reads the order of
+// the commits (ADR-064 decision 42, X3 and X4).
 func startSet(ctx context.Context, t testing.TB, rt StoreRuntime, q StoreSet, relay func() (string, error)) Stores {
 	t.Helper()
 	owner, network := container.NewStoreOwner(), q.Network
@@ -277,13 +279,22 @@ func startSet(ctx context.Context, t testing.TB, rt StoreRuntime, q StoreSet, re
 		if relay == nil {
 			request.NetworkOnly, request.Loaded = true, rt.jobImages[e[0]]
 		}
+		runtime := rt.runtime()
+		if e[0] == launch.StoreDatabase && relay == nil { // a relay runs in a container of its own, with other arguments
+			runtime.Exec = func(ctx context.Context, c container.Cmd) ([]byte, error) {
+				if c.Args[0] == "run" { // whose arguments end with those of the server
+					c.Args = append(slices.Clone(c.Args), "-c", "track_commit_timestamp=on")
+				}
+				return rt.Exec(ctx, c)
+			}
+		}
 		if rt.privateSocket != "" {
 			var err error
 			if request.Loaded, err = loadStore(ctx, rt.privateSocket, e[0], e[1]); err != nil {
 				t.Fatalf("prepare private store: %v", err)
 			}
 		}
-		st, err := rt.runtime().StartStore(ctx, request) // one that fails removes those of its owner
+		st, err := runtime.StartStore(ctx, request) // one that fails removes those of its owner
 		if err != nil {
 			t.Fatalf("start the exit's %s: %v", e[0], err)
 		}

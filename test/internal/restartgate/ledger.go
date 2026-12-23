@@ -5,6 +5,7 @@ package restartgate
 import (
 	"cmp"
 	"maps"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -131,6 +132,9 @@ type Row struct {
 	Written int             // rows that the transaction of the operation wrote: 1, or 0 when it did not commit
 	Results map[string]Seen // by the names given to NewLedger
 	Gone    bool            // what it wrote beside its results, a kv entry, is not there or is another one
+	// Seq is the place of its event in the order of the tenant, and First the transaction that
+	// wrote the result of the first delivery, which grows with time; zero for no event.
+	Seq, First int64
 }
 
 // Seen is one kind of result of an id. Count is how many events or jobs brought it, which a
@@ -151,6 +155,7 @@ type Ops struct {
 	FalseAcks []string `json:"falseAcks,omitempty"` // no write is there
 	Slow      []string `json:"slow,omitempty"`      // completed after the limit of bound 3
 	// Of every operation.
+	Reordered  []string `json:"reordered,omitempty"`  // its event was delivered first after a later one
 	Duplicates []string `json:"duplicates,omitempty"` // written twice, or with two results of one kind
 
 	// Latest is the longest that an acknowledged operation took to complete, from the
@@ -225,7 +230,26 @@ func Reconcile(cfg Config, ops []Op, rows map[string]Row, recovered time.Time) (
 			out.Slow = append(out.Slow, op.ID)
 		}
 	}
+	out.Reordered = reordered(ops, rows)
 	return out, recovery(cfg, ops, recovered)
+}
+
+// reordered names the operations whose event was delivered first after the event of a later
+// seq, of the ones that the cycle holds, in the order of the schedule.
+func reordered(ops []Op, rows map[string]Row) (ids []string) {
+	placed := slices.DeleteFunc(slices.Clone(ops), func(op Op) bool { return rows[op.ID].Seq == 0 })
+	slices.SortFunc(placed, func(a, b Op) int { return cmp.Compare(rows[b.ID].Seq, rows[a.ID].Seq) })
+	late, first := map[string]bool{}, int64(math.MaxInt64) // the first delivery of all the later ones
+	for _, op := range placed {
+		late[op.ID] = rows[op.ID].First > first
+		first = min(first, rows[op.ID].First)
+	}
+	for _, op := range ops {
+		if late[op.ID] {
+			ids = append(ids, op.ID)
+		}
+	}
+	return ids
 }
 
 func recovery(cfg Config, ops []Op, recovered time.Time) (r Recovery) {

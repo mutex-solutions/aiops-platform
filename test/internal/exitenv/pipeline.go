@@ -319,8 +319,12 @@ func (x *Exit) BuildRelease(releaseFile []byte, version string, forms []Form) {
 	}
 }
 
-// PrimeProxy adds the dependencies of each template to the module proxy.
+// PrimeProxy adds the dependencies of each template to the module proxy. An exit whose author
+// starts from no template has none.
 func (x *Exit) PrimeProxy(version string, forms []Form) {
+	if len(forms) == 0 {
+		return
+	}
 	x.prime("proxy", func(t *testing.T, dir string) (dirs []string) {
 		for _, form := range forms {
 			name := form.Registry

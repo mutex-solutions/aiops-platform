@@ -1099,6 +1099,20 @@
     it as `CheckRequest.Seed`, and `CheckReport.Calls` lists the callbacks that steps 4 and 5
     answered. The library, which alone writes the report, takes the values of the secrets out
     of it. Not chosen: a warning for a file that others read, which leaves the secret there.
+    `plugin pack`, `plugin verify` and `plugin smoke` take the same `--seed <file>` under the
+    same rules, as `Seed` of their requests in the same minor: each runs the suites of steps
+    4 and 5 again, so a remote plugin that reads a secret passed `plugin check` and could not
+    be packed. No refusal and no reason of a step holds a value of the secrets. The
+    attestation does not name the seed: it says which suites passed, and `plugin verify`,
+    whose operator has the artifact alone, takes the seed that its author states. Not chosen:
+    the seed inside the artifact, which would publish it, and an attestation taken over from
+    `plugin check`, which `plugin pack` could not hold to the directory that it packs. The
+    seed of `plugin smoke` serves the suites of its pack alone. The released image that it
+    boots answers the callbacks from the stores of a new site, which holds no secret, so
+    remote code that reads one in `Apply` does not become ACTIVE there, and the refusal of
+    step 6 says so; code that reads it in a call passes. Not chosen: writing the secrets of
+    the seed into that site, for which no command exists and the kernel that boots would need
+    a way in that a site does not have.
 
 ### Tests
 

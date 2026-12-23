@@ -110,7 +110,7 @@ type Binary struct {
 }
 
 // run is the run directory and what the binary reads of it: the socket, or for plugin
-// verify the address of the unit; and the seed of plugin check.
+// verify the address of the unit; and the seed.
 type run struct {
 	seed                     launch.Seed
 	dir, sock, addr, attempt string

@@ -70,6 +70,26 @@ func TestPurgeRefusesAComposedRow(t *testing.T) {
 	}
 }
 
+// ADR-042 decision 4, step 2: a purge asks every reconciler, also for a scope with nothing on
+// record, so that state which its plugin did not declare does not stay. It has no name to
+// answer for that state, and plugin purge says so.
+func TestPurgeAsksEveryReconcilerWithoutARecord(t *testing.T) {
+	root, _, _, _ := mountProvider(t)
+	var asked []string
+	active(t, root.Plugin(kernel.Define(kernel.Plugin{ID: "test/kv", Inject: []kernel.Dep{kernel.Need(sd.Key)},
+		Apply: func(c *kernel.Context, _ any) error {
+			return sd.Key.Of(c).Declare(c, sd.KindKV, func(_ context.Context, op sd.Operation, scope string) error {
+				if op == sd.OpPurge {
+					asked = append(asked, scope)
+				}
+				return nil
+			})
+		}}), nil))
+	if dropped, err := purgeOn(t, root).Purge(t.Context(), "acme/undeclared", "default"); err != nil || len(dropped) != 0 || !slices.Equal(asked, []string{"acme/undeclared"}) {
+		t.Errorf("Purge = %v, %v, and kv was asked for %q; want no name and the scope asked for", dropped, err, asked)
+	}
+}
+
 // ADR-064 decision 3: who declares is read from the view that durable gave the consumer,
 // and never from the context that Declare receives.
 func TestDeclareReadsItsCallerFromTheView(t *testing.T) {

@@ -1012,3 +1012,19 @@ func TestSmokeAndVerifyTakeTheTestStores(t *testing.T) {
 		}
 	}
 }
+
+// plugin pack, plugin verify and plugin smoke take the seed of plugin check, by its absolute
+// path: each runs the suites again (ADR-041, the addition of 2026-12-23 under decision 35).
+func TestPackVerifyAndSmokeNameTheSeed(t *testing.T) {
+	s := &stub{v: operations.Verified{Passed: true}}
+	rec := world(t, s)
+	for _, argv := range [][]string{{"pack", "x"}, {"verify", "x"}, {"smoke", "x", "--against", "oci://r.example/release@sha256:ab"}} {
+		if code, _, errOut := dispatch(t, rec, append([]string{"plugin"}, append(argv, "--seed", "seed.json")...)...); code != 0 {
+			t.Errorf("plugin %s: exit %d, stderr %q", argv[0], code, errOut)
+			continue
+		}
+		if got := fmt.Sprintf("%+v", s.last()); !strings.Contains(got, "Seed:/work/seed.json") {
+			t.Errorf("plugin %s: request %s", argv[0], got)
+		}
+	}
+}

@@ -18,7 +18,7 @@ import (
 )
 
 // jobBlock returns the lines of the named job of the workflow.
-func jobBlock(t *testing.T, ci, job string) string {
+func jobBlock(t testing.TB, ci, job string) string {
 	t.Helper()
 	lines := strings.Split(ci, "\n")
 	start := -1
@@ -65,7 +65,7 @@ func stepBlocks(job string) []string {
 }
 
 // targetBody returns the recipe of a Makefile target, through its last continuation line.
-func targetBody(t *testing.T, mk, target string) string {
+func targetBody(t testing.TB, mk, target string) string {
 	t.Helper()
 	lines := strings.Split(mk, "\n")
 	start := -1
@@ -93,18 +93,17 @@ func targetBody(t *testing.T, mk, target string) string {
 }
 
 // ADR-064 decision 55: the CI jobs test, builder, builder-image, s1-suites, infra-suites,
-// remote-runtime, systemd-units and the exits of S2a and S2b start the test stores through
-// make test-stores after make container-runtime where the job runs it, append stores.env to
-// $GITHUB_ENV, and end with an always-run make test-stores-clean step. None adds a service
-// container or --skip.
+// remote-runtime and systemd-units start the test stores through make test-stores after make
+// container-runtime where the job runs it, append stores.env to $GITHUB_ENV, and end with an
+// always-run make test-stores-clean step. The exits of S2a and S2b start none: their harness
+// does, for the pipeline too. None of them adds a service container or --skip.
 func TestCITestStoresWiring(t *testing.T) {
 	b, err := os.ReadFile("../../.github/workflows/ci.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	ci := string(b)
-	for _, name := range []string{"test", "builder", "builder-image", "s1-suites", "remote-runtime", "systemd-units", "infra-suites",
-		"s2a-exit", "s2a-exit-local", "s2b-exit"} {
+	for _, name := range []string{"test", "builder", "builder-image", "s1-suites", "remote-runtime", "systemd-units", "infra-suites"} {
 		job := jobBlock(t, ci, name)
 		steps := stepBlocks(job)
 		if len(steps) == 0 {
@@ -138,7 +137,16 @@ func TestCITestStoresWiring(t *testing.T) {
 			t.Errorf("%s: passes --skip", name)
 		}
 	}
+	for _, name := range exits {
+		job := jobBlock(t, ci, name)
+		if strings.Contains(job, "test-stores") || strings.Contains(job, "stores.env") || strings.Contains(job, "services:") || strings.Contains(job, "--skip") {
+			t.Errorf("%s: the harness of the exit starts its stores, and the job none", name)
+		}
+	}
 }
+
+// exits are the jobs whose harness starts the stores of each environment.
+var exits = []string{"s2a-exit", "s2a-exit-local", "s2b-exit"}
 
 // ADR-064 decision 55: the Makefile mirrors the store wiring, and the targets that run
 // the suites source stores.env so the image-path smoke and verify receive the DSN.
@@ -160,10 +168,15 @@ func TestMakefileTestStoresWiring(t *testing.T) {
 			t.Errorf("Makefile target %s does not source stores.env and trap cleanup:\n%s", target, body)
 		}
 	}
-	for _, target := range []string{"builder", "builder-image", "s1-suites", "remote-runtime", "systemd-units", "s2a-exit", "s2b-exit"} {
+	for _, target := range []string{"builder", "builder-image", "s1-suites", "remote-runtime", "systemd-units"} {
 		body := targetBody(t, mk, target)
 		if !strings.Contains(body, "$(TEST_STORES_ENV)") {
 			t.Errorf("Makefile target %s sources no stores.env for the DSN:\n%s", target, body)
+		}
+	}
+	for _, target := range []string{"s2a-exit", "s2b-exit"} {
+		if body := targetBody(t, mk, target); strings.Contains(body, "$(TEST_STORES_ENV)") || !strings.Contains(body, "env -u AIOPS_TEST_DSN -u AIOPS_TEST_S3 ") {
+			t.Errorf("Makefile target %s hands its harness the stores of another run:\n%s", target, body)
 		}
 	}
 	if strings.Contains(mk, "--skip") {
@@ -241,6 +254,9 @@ var infraSuites = []infraCase{
 		"TestReleasedLeaseFreesTheLockOnDSN"),
 	{cmd: "go test -race -count=1 -v -run ^(TestConformance)$ ./plugins/sql-postgres ./plugins/sql-platform ./plugins/kv-postgres ./plugins/limiter ./plugins/jobs-queue ./plugins/events-outbox ./test/dist/plugins/events-poll ./plugins/secrets", names: []string{"TestConformance"}, passes: 8},
 	infraSuite("./plugins/blob-s3", "TestConformance"),
+	{cmd: "go test -race -count=1 -v -run ^(TestConformance)$ ./plugins/config-refs ./plugins/durable ./plugins/http-server ./plugins/kek-local-file ./plugins/tenant-handle ./test/dist/plugins/kv-test", names: []string{"TestConformance"}, passes: 6},
+	infraSuite("./plugins/telemetry", "TestMetricsConformance", "TestTracerConformance"),
+	{cmd: "go -C sdk test -race -count=1 -v -run ^(TestConformance)$ ./def/blob/v0/fake ./def/configrefs/v0/fake ./def/durable/v0/fake ./def/events/v0/fake ./def/http/v0/fake ./def/jobs/v0/fake ./def/kek/v0/fake ./def/kv/v0/fake ./def/limiter/v0/fake ./def/metrics/v0/fake ./def/secrets/v0/fake ./def/tenants/v0/fake ./def/tracer/v0/fake", names: []string{"TestConformance"}, passes: 13},
 	infraSuite(smokeboot, "TestShippedRefsReachTheStoreOnS3"),
 	infraSuite(smokeboot,
 		"TestDurableOnDSN",
@@ -269,6 +285,7 @@ var infraSuites = []infraCase{
 		"TestJobsQueueIdleKindOnDSN",
 		"TestJobsQueueOldJobIsNotHeldBackOnDSN",
 		"TestJobsQueueRescueOnDSN",
+		"TestJobsQueueWorksOffABacklogOnDSN",
 		"TestJobsQueueGivesBackTheJobsOfAGoneClientOnDSN",
 		"TestStatefulTxOnDSN"),
 	infraSuite("./plugins/jobs-queue/internal/core", "TestARunIsUniqueInItsMinuteOnDSN"),
@@ -357,6 +374,7 @@ var infraSuites = []infraCase{
 	{cmd: "go test -race -count=1 -v -run ^TestRestartShort$/^sql-postgres$ ./test/infra", names: []string{"TestRestartShort/sql-postgres"}},
 	{cmd: "go test -race -count=1 -v -run ^TestRestartShort$/^http-server$ ./test/infra", names: []string{"TestRestartShort/http-server"}},
 	infraSuite("./test/infra", "TestRestartFaults"),
+	infraSuite("./test/infra", "TestEventsPullSuiteOnDSN", "TestEventFaultsOnDSN"),
 	infraSuite("./test/dist", "TestResidueOnDSN", "TestPurgeIsolationOnDSN", "TestDigestCoversConstraintsDefaultsAndTriggersOnDSN", "TestPurgeRefusedWhileComposed", "TestPurgeBlocksOnAKind", "TestPurgeAfterKVSwapOnDSN"),
 	infraSuite("./test/dist/plugins/events-poll", "TestRelayOnDSN", "TestSubscriberLeavesInAnOutageOnDSN"),
 	infraSuite(smokeboot, "TestSQLPostgresOnDSN"),

@@ -112,10 +112,13 @@ END $$;
 -- missing returns the subscriptions to make: one of each subscriber in each tenant that has
 -- an event of its topic. It asks for one event of each pair and reads no others, since the
 -- relay calls it in each pass. Before the tables have statistics the planner takes them for so
--- large that it would compile the query, which lasts longer than the query itself.
+-- large that it would compile the query, which lasts longer than the query itself. With
+-- statistics that name few topics it takes each topic for a common one and looks for the one
+-- event from the start of the table, so a topic with none reads the whole of it. drained
+-- calls it, and needs no setting of its own.
 CREATE OR REPLACE FUNCTION events_outbox.missing()
 RETURNS TABLE (tenant_id text, scope text, topic text)
-LANGUAGE sql STABLE SET search_path = events_outbox, pg_temp SET jit = off AS $$
+LANGUAGE sql STABLE SET search_path = events_outbox, pg_temp SET jit = off SET enable_seqscan = off AS $$
   SELECT q.tenant_id, l.scope, l.topic
   FROM subscriber l CROSS JOIN tenant_seq q CROSS JOIN LATERAL (
     SELECT 1 FROM outbox o WHERE o.tenant_id = q.tenant_id AND o.topic = l.topic LIMIT 1) h

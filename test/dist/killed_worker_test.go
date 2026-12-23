@@ -44,11 +44,17 @@ func TestKilledWorkerProcess(t *testing.T) {
 }
 
 // TestKilledWorkerOnDSN kills a process with SIGKILL while a subscriber is at work on an
-// event. With the defaults of every row another process, which runs already, delivers that
-// event and the one behind it, in order, within three minutes: the attempt of a job may last
-// for over an hour. A process that starts after the kill counts the minute without a sign of
-// life from its own start, and that start alone took over a minute on four busy CPUs.
+// event. With the defaults of every row another process delivers that event and the one behind
+// it, in order, within three minutes: the attempt of a job may last for over an hour. The other
+// one runs already, or it starts once the first is gone, as on a site of one process. That one
+// counts the minute without a sign of life from its own start, so the time is taken from the
+// moment when its client is there: the start alone took over a minute on four busy CPUs.
 func TestKilledWorkerOnDSN(t *testing.T) {
+	t.Run("beside a process that runs", func(t *testing.T) { t.Parallel(); killWorker(t, true) })
+	t.Run("before another process starts", func(t *testing.T) { t.Parallel(); killWorker(t, false) })
+}
+
+func killWorker(t *testing.T, beside bool) {
 	s := newLedgerSite(t)
 	s.write(`    - {id: kv, plugin: aiops/kv-postgres, roles: [api]}
     - {id: jobs, plugin: aiops/jobs-queue, roles: [api]}
@@ -124,18 +130,28 @@ func TestKilledWorkerOnDSN(t *testing.T) {
 	poll(t, "the lock", func() bool { return locks("granted") })
 	emit("two") // whose handler waits for it
 	poll(t, "a handler at work", func() bool { return locks("NOT granted") })
-	defer start()()
-	booted("the client of the other process", "SELECT count(*)::text FROM jobs_queue.client_beat", "2")
+	other := func() (kill func()) {
+		kill = start()
+		booted("the client of the other process", "SELECT count(*)::text FROM jobs_queue.client_beat", "2") // that of the first stays
+		return kill
+	}
+	if beside {
+		defer other()()
+	}
 	kill()
-	killed := time.Now()
+	began := time.Now()
 	release()
 	<-released
 	emit("three")
-	for len(taken()) < 3 && time.Since(killed) < 3*time.Minute {
+	if !beside {
+		defer other()()
+		began = time.Now()
+	}
+	for len(taken()) < 3 && time.Since(began) < 3*time.Minute {
 		time.Sleep(200 * time.Millisecond)
 	}
 	if got := taken(); !slices.Equal(got, []string{"one", "two", "three"}) {
-		t.Fatalf("%s after the kill the deliveries are %q, want one, two and three", time.Since(killed).Round(time.Second), got)
+		t.Fatalf("after %s the deliveries are %q, want one, two and three", time.Since(began).Round(time.Second), got)
 	}
-	t.Logf("the last event came %s after the kill", time.Since(killed).Round(time.Second))
+	t.Logf("the last event came %s after the kill, or after the start that followed it", time.Since(began).Round(time.Second))
 }

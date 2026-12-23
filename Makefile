@@ -109,15 +109,16 @@ builder-image:
 # of a race-built process to a file, and any report fails the target, as s1-suites does;
 # so does a skip. It needs a container runtime, whose daemon programs are on PATH, and
 # the module cache of the builder job, so `make check` (-short) skips it. It removes the
-# containers, with their volumes, and the networks and images it makes or pulls.
+# containers, with their volumes, and the networks and images it makes or pulls. The
+# harness starts the stores of each environment, so stores that are given are left out, here
+# and in s2b-exit (ADR-064 decision 55).
 EXIT_BUILDERS ?= image local
 .PHONY: s2a-exit
 s2a-exit:
 	go mod download $(TOOLCHAIN)
-	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
 	r=$$(mktemp -d); s=0; \
 	for b in $(EXIT_BUILDERS); do \
-		out=$$(AIOPS_EXIT_BUILDER=$$b GOFLAGS='$(GOFLAGS) -race' GORACE="log_path=$$r/report" \
+		out=$$(env -u AIOPS_TEST_DSN -u AIOPS_TEST_S3 AIOPS_EXIT_BUILDER=$$b GOFLAGS='$(GOFLAGS) -race' GORACE="log_path=$$r/report" \
 			go test -count=1 -v -timeout 120m -run '^TestS2aExit$$' ./test/authoring 2>&1); c=$$?; \
 		echo "$$out"; \
 		if [ $$c -ne 0 ] || echo "$$out" | grep -q -- '--- SKIP' || ! echo "$$out" | grep -q -- '^--- PASS: TestS2aExit'; then \
@@ -133,9 +134,9 @@ s2a-exit:
 .PHONY: s2b-exit
 s2b-exit: runtime-files python-env
 	go mod download $(TOOLCHAIN)
-	set -a; . "$(PYENV)"; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
+	set -a; . "$(PYENV)"; set +a; \
 	r=$$(mktemp -d) || exit 1; s=0; \
-	AIOPS_RUNTIME_DIR="$(abspath $(RUNTIME_DIR))" AIOPS_PYDIR="$(abspath $(PYDIR))" \
+	env -u AIOPS_TEST_DSN -u AIOPS_TEST_S3 AIOPS_RUNTIME_DIR="$(abspath $(RUNTIME_DIR))" AIOPS_PYDIR="$(abspath $(PYDIR))" \
 		GOFLAGS='$(GOFLAGS) -race' GORACE="log_path=$$r/report" \
 		go test -count=1 -v -timeout 150m -run '^TestS2bExit$$' ./test/remote >"$$r/out" 2>&1 || s=$$?; \
 	cat "$$r/out"; \
@@ -143,6 +144,43 @@ s2b-exit: runtime-files python-env
 		echo 's2b-exit: the exit did not pass in full'; s=1; fi; \
 	if ls "$$r"/report.* >/dev/null 2>&1; then cat "$$r"/report.*; echo 's2b-exit: a race-built process reported a data race'; s=1; fi; \
 	rm -rf "$$r"; exit $$s
+
+# `make s3-exit` is the exit of S3 (ADR-064 decisions 42 and 55): X1, make infra-suites, and
+# then the two jobs of the exit. s3-exit-steps is the test of X2 to X4, X6 and X7: it builds
+# the test release with throwaway keys and drives the pipeline, the third-party author and the
+# site, each a set of containers on an internal network of its own, with the pinned programs
+# in the private runtime of the site. s3-exit-restart is X5, for one provider, PROVIDER=<id>,
+# within the 120 minutes of its CI job, or for all of them in turn. The harness starts every
+# store of an environment, so neither reads stores.env, and a store that is given is left out.
+# The test binary is race-built, GORACE writes every race report of a race-built process to a
+# file, and any report fails the target, as a skip does. Each run keeps a directory of its own
+# in S3_EXIT_LOGS: the output, which is written there as it comes, so that a job that ends for
+# its time says where it was, the race reports, the reports of X5, and of a run that failed what
+# every container wrote and the files of the home of the site. Only the CI job sets up the
+# outer engine.
+S3_EXIT_LOGS ?= $(RUNTIME_DIR)/s3-exit-logs
+S3_EXIT_JOBS := s3-exit-steps s3-exit-restart
+# $(call S3_EXIT,<test>,<bound of go test>)
+define S3_EXIT
+	go mod download $(TOOLCHAIN)
+	mkdir -p "$(S3_EXIT_LOGS)"
+	if [ -f $(RUNTIME_DIR)/env ]; then set -a; . $(RUNTIME_DIR)/env; set +a; fi; \
+	d=$$(mktemp -d "$(abspath $(S3_EXIT_LOGS))/$@.XXXXXXXX") || exit 1; s=0; \
+	{ env -u AIOPS_TEST_DSN -u AIOPS_TEST_S3 AIOPS_RUNTIME_DIR="$(abspath $(RUNTIME_DIR))" AIOPS_EXIT_LOGS="$$d" \
+		$(if $(PROVIDER),AIOPS_RESTART_PROVIDER=$(PROVIDER)) GOFLAGS='$(GOFLAGS) -race' GORACE="log_path=$$d/race" \
+		go test -count=1 -v -timeout $(2) -run '^$(1)$$' ./test/infra 2>&1; echo $$? > "$$d/status"; } | tee "$$d/output"; \
+	if [ "$$(cat "$$d/status")" != 0 ] || grep -q -- '--- SKIP' "$$d/output" || ! grep -q '^--- PASS: $(1) (' "$$d/output"; then \
+		echo '$@: the exit did not pass in full'; s=1; fi; \
+	if ls "$$d"/race.* >/dev/null 2>&1; then cat "$$d"/race.*; echo '$@: a race-built process reported a data race'; s=1; fi; \
+	echo "$@: the logs are in $$d"; exit $$s
+endef
+.PHONY: s3-exit $(S3_EXIT_JOBS)
+s3-exit: infra-suites
+	$(MAKE) --no-print-directory $(S3_EXIT_JOBS)
+s3-exit-steps: runtime-files
+	$(call S3_EXIT,TestS3Exit,170m)
+s3-exit-restart: runtime-files
+	$(call S3_EXIT,TestS3ExitRestart,$(if $(PROVIDER),105m,300m))
 
 # `make cosign` is the cosign job (ADR-060 decision 36; ADR-020 decisions 1, 2 and 4):
 # cosign verifies an artifact and a distribution manifest that aiopsctl signs, and

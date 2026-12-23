@@ -1,0 +1,12 @@
+# The hand-written half of the manifest. The author's plugin check --write writes the other
+# half below it, from the Spec.
+manifestVersion: "1.0"
+id: acme/events-pull
+version: 0.1.0
+title: Events pull
+description: A provider of events outside the release, over the outbox of the definition, whose subscribers pull.
+license: Apache-2.0
+publisher: {id: acme}
+stability: experimental
+scope: [process]
+runtimes: [inproc]

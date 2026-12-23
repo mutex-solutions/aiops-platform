@@ -91,7 +91,7 @@ func purgeAnswer(t *testing.T, mount Mount) {
 	}
 	// A mistyped id has nothing on record.
 	u, _ = purging(t, mount, Setup{}, dropped())
-	if got, err := u.purge("acme/legder", true); !errors.Is(err, operations.ErrRefused) || !strings.Contains(err.Error(), "nothing is recorded for acme/legder") || len(got.Namespaces) != 0 {
+	if got, err := u.purge("acme/legder", true); !errors.Is(err, operations.ErrRefused) || !strings.Contains(err.Error(), "nothing is recorded for acme/legder") || !strings.Contains(err.Error(), "without a record is deleted") || len(got.Namespaces) != 0 {
 		t.Errorf("a purge of what is not on record: %+v, %v; want ErrRefused that says so", got, err)
 	}
 }

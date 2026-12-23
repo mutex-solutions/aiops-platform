@@ -320,7 +320,7 @@ func (g *gate) versions(r ComposedRow, s *subject, what string) []RowResult {
 // requires.remoteProtocol against those that the distribution serves, and the
 // contribution-set clause by the table of ADR-048 decision 39, which admits a uses entry
 // that registers lists too (ADR-048 decision 46), and of durable the three kinds that
-// follow the scope of the row (ADR-064 decision 26).
+// follow the scope of the row (ADR-064 decision 26), each where uses holds its key.
 func (g *gate) remoteClauses(r ComposedRow, s *subject, what string) []RowResult {
 	m := s.man
 	if !slices.Contains(m.Runtimes, "remote") {
@@ -379,6 +379,11 @@ func (g *gate) remoteClauses(r ComposedRow, s *subject, what string) []RowResult
 	for _, e := range entries {
 		if !scopedKind(e.kind) {
 			f(c, rule, "durable holds %s: remote code declares a kv prefix, a blob prefix and a secret scope alone (ADR-064 decision 26)", strings.TrimSpace(e.kind+" "+e.name))
+		}
+	}
+	for _, u := range m.Uses {
+		if kind := scopedKindOf(u.Key); kind != "" && !slices.ContainsFunc(entries, func(e durableEntry) bool { return e.kind == kind }) {
+			f(c, rule, "uses %s, and durable holds no %s: remote code declares the state that it keeps, or a purge finds none on record (ADR-048, its note of 2026-12-23)", u.Key, kind)
 		}
 	}
 	return out
@@ -618,6 +623,18 @@ func durableNameFaults(ids []string, derive func(string) (string, error)) []bina
 // row, and not to its plugin: the kinds that an instantiable plugin and remote code may
 // declare (ADR-064 decision 26).
 func scopedKind(kind string) bool { return kind == "kv" || kind == "blob" || kind == "secretScope" }
+
+// scopedKindOf is that kind for the key through which a plugin keeps such state, "" for any
+// other key.
+func scopedKindOf(key string) string {
+	switch key {
+	case "kv", "blob":
+		return key
+	case "secrets":
+		return "secretScope"
+	}
+	return ""
+}
 
 // durableClauses are the clauses of gate check 1 that read the durable entries of one
 // in-process manifest, and that of check 7 on a migrator (ADR-064 decisions 26 and 27;

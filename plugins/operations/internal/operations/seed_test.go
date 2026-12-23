@@ -11,9 +11,12 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
 // seedFile writes data as a seed of mode and returns its path.
@@ -140,5 +143,80 @@ func TestReportHoldsNoSecret(t *testing.T) {
 				t.Errorf("the report holds %q: %s", c.never, text)
 			}
 		})
+	}
+}
+
+// needsSeed answers a run that has the secret, and fails one that has not, naming what it has.
+type needsSeed struct{ *runBox }
+
+func (b needsSeed) Suite(ctx context.Context, q launch.SuiteRequest) (launch.SuiteReport, error) {
+	rep, err := b.runBox.Suite(ctx, q)
+	if v := q.Seed.Secrets["api-token"]; v != "a long value" && !q.Preflight {
+		rep.Definitions = []launch.SuiteResult{{Failed: []string{"the entrypoint has " + v}}}
+	}
+	return rep, err
+}
+
+// plugin pack, plugin verify and plugin smoke run the suites again, and give remote code the
+// seed that plugin check gave it: a plugin that reads a secret passes neither without. A
+// refusal holds no value of the seed, and other code has none (ADR-041, the addition of
+// 2026-12-23 under decision 35).
+func TestPackVerifyAndSmokeTakeTheSeed(t *testing.T) {
+	b := needsSeed{newRunBox()}
+	l := Library{Box: b, LockWait: time.Second}
+	good, other := seedFile(t, `{"secrets": {"api-token": "a long value"}}`, 0o600), seedFile(t, `{"secrets": {"api-token": "another value"}}`, 0o600)
+	dir := pluginDir(t, remotePlugin)
+	pack := func(seed string) (string, error) {
+		out := filepath.Join(t.TempDir(), "artifact")
+		_, err := l.Pack(t.Context(), def.PackRequest{Caller: caller(), Dir: dir, Out: out, Seed: seed})
+		return out, err
+	}
+	if _, err := pack(""); !errors.Is(err, def.ErrRefused) {
+		t.Fatalf("Pack with no seed: %v; want the refusal of its suites", err)
+	}
+	if _, err := pack(other); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "[secret]") || strings.Contains(err.Error(), "another value") {
+		t.Errorf("Pack with another secret: %v; want a refusal without its value", err)
+	}
+	if _, err := pack(good); err != nil {
+		t.Errorf("Pack with the seed: %v", err)
+	}
+	verify := func(seed string) (def.Verified, error) {
+		_, _, home, spec := verifySite(t, b.runBox)
+		return l.Verify(t.Context(), def.SpecRequest{Caller: caller(), Spec: spec, Home: home, Seed: seed})
+	}
+	if v, err := verify(good); err != nil || !v.Passed {
+		t.Errorf("Verify with the seed: %+v, %v", v, err)
+	}
+	if v, err := verify(other); err != nil || v.Passed || strings.Contains(v.Steps[len(v.Steps)-1].Reason, "another value") {
+		t.Errorf("Verify with another secret: %+v, %v; want its suites failed, without the value", v, err)
+	}
+	b.unitBox.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
+	repo, _, against := smokeRelease(t, ocitest.New(t, ocitest.Options{}))
+	if _, err := l.Smoke(t.Context(), def.BuildRequest{Caller: caller(), BuildRequest: launch.BuildRequest{Plugin: dir, Against: against}, Repository: repo, Seed: good}); err != nil {
+		t.Errorf("Smoke with the seed: %v", err)
+	}
+	inproc := newRunBox()
+	inproc.sum = remoteSummary()
+	inproc.sum.Runtimes = []string{"inproc"}
+	in := Library{Box: inproc}
+	_, err := in.Pack(t.Context(), def.PackRequest{Caller: caller(), Dir: dir, Out: filepath.Join(t.TempDir(), "a"), Seed: good})
+	_, serr := in.Smoke(t.Context(), def.BuildRequest{Caller: caller(), BuildRequest: launch.BuildRequest{Plugin: dir, ModCache: dir,
+		Against: "oci://registry.test/release@sha256:" + strings.Repeat("ab", 32)}, Seed: good})
+	if !errors.Is(err, def.ErrUsage) || !errors.Is(serr, def.ErrUsage) {
+		t.Errorf("in-process code with a seed: pack %v, smoke %v; want ErrUsage", err, serr)
+	}
+}
+
+// The site that plugin smoke boots holds no secret of the seed, so remote code that reads one
+// in Apply is not ACTIVE there, and the refusal says why.
+func TestSmokeSaysThatItsSeedServesThePackAlone(t *testing.T) {
+	b := needsSeed{newRunBox()}
+	b.unitBox.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
+	b.rows = []launch.RowWait{{ID: "echo-remote:echo", State: kernel.Failed}}
+	repo, _, against := smokeRelease(t, ocitest.New(t, ocitest.Options{}))
+	_, err := Library{Box: b, LockWait: time.Second, smoke: 100 * time.Millisecond}.Smoke(t.Context(), def.BuildRequest{Caller: caller(),
+		BuildRequest: launch.BuildRequest{Plugin: pluginDir(t, remotePlugin), Against: against}, Repository: repo, Seed: seedFile(t, `{"secrets": {"api-token": "a long value"}}`, 0o600)})
+	if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "is not ACTIVE within") || !strings.Contains(err.Error(), "the site of this run holds none of its secrets") {
+		t.Errorf("Smoke of a row that is not ACTIVE, with a seed: %v", err)
 	}
 }

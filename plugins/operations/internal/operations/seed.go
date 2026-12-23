@@ -19,7 +19,7 @@ import (
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
 
-// readSeed reads the file p of plugin check --seed, or the empty seed where p is "": one JSON
+// readSeed reads the file p of --seed of plugin check, pack, verify and smoke, or the empty seed where p is "": one JSON
 // object of a launch.Seed, in a regular file that its owner alone may read, since it holds
 // secrets (ADR-041, the addition of 2026-12-23 under decision 35).
 func readSeed(p string) (s launch.Seed, err error) {
@@ -53,6 +53,11 @@ func readSeed(p string) (s launch.Seed, err error) {
 	return s, nil
 }
 
+// remoteSeed is the usage error of a seed for code that is not remote.
+func remoteSeed() error {
+	return usage("--seed is for a plugin of the runtime remote alone, whose callbacks the fakes of the run answer")
+}
+
 const (
 	hiddenSecret = "[secret]"
 	// longSecret is the length in bytes from which a value is taken out of the middle of a
@@ -60,17 +65,41 @@ const (
 	longSecret = 8
 )
 
-// hideSecrets takes the values of the secrets of s out of the texts of rep: each diagnostic
-// and each argument of a callback, but for the name of a secret in a callback of secrets. A
-// value stands in a text as it is or as Go quotes it.
-func hideSecrets(rep *def.CheckReport, s launch.Seed) {
-	var values []string
+// secretValues are the values of the secrets of s as a text may hold them, the longest that
+// fits first: as they are, and as Go quotes them.
+func secretValues(s launch.Seed) (values []string) {
 	for _, v := range s.Secrets {
 		if quoted := strconv.Quote(v); v != "" {
 			values = append(values, v, quoted[1:len(quoted)-1])
 		}
 	}
-	slices.SortFunc(values, func(a, b string) int { return cmp.Compare(len(b), len(a)) }) // the longest that fits
+	slices.SortFunc(values, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	return values
+}
+
+// hideInError takes the values of the secrets of s out of the text of err.
+func hideInError(err error, s launch.Seed) error {
+	if err == nil {
+		return nil
+	}
+	if text := hide(err.Error(), secretValues(s)); text != err.Error() {
+		return hidden{text, err}
+	}
+	return err
+}
+
+type hidden struct {
+	text string
+	err  error
+}
+
+func (h hidden) Error() string { return h.text }
+func (h hidden) Unwrap() error { return h.err }
+
+// hideSecrets takes the values of the secrets of s out of the texts of rep: each diagnostic
+// and each argument of a callback, but for the name of a secret in a callback of secrets.
+func hideSecrets(rep *def.CheckReport, s launch.Seed) {
+	values := secretValues(s)
 	for _, st := range rep.Steps {
 		for i := range st.Diagnostics {
 			st.Diagnostics[i].Text = hide(st.Diagnostics[i].Text, values)

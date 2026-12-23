@@ -77,6 +77,27 @@ func TestAStoreSetJoinsTheNetworkOfAMachine(t *testing.T) {
 	}
 }
 
+// The exit reads the order of the commits on a site from the database (ADR-064 decision 42, X3
+// and X4), which keeps the time of a commit only where its server starts so.
+func TestTheDatabaseKeepsTheTimesOfCommits(t *testing.T) {
+	f := &storeRuntimeFake{}
+	startSet(t.Context(), t, StoreRuntime{Exec: f.exec, RunInput: f.runInput}, StoreSet{Objects: true}, nil)
+	kept := 0
+	for _, call := range f.calls {
+		if !strings.HasPrefix(call, "docker run ") {
+			continue
+		}
+		if on := strings.HasSuffix(call, " -c track_commit_timestamp=on"); on != strings.Contains(call, container.PostgresImage) {
+			t.Errorf("a store starts as %s", call)
+		} else if on {
+			kept++
+		}
+	}
+	if kept != 1 {
+		t.Errorf("%d databases keep the time of a commit, want 1", kept)
+	}
+}
+
 // The suites of the release build run on the host, so the stores of the pipeline have a port
 // there, on the loopback interface.
 func TestTheStoresOfThePipelineReachTheHost(t *testing.T) {

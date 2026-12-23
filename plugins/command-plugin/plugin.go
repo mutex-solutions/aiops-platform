@@ -92,6 +92,9 @@ func specs() []commands.Spec {
 	// and 10).
 	connect := commands.Flag{Name: "connect-wait", Kind: commands.String, Value: "<duration>", Usage: "how long to try the socket of a running process (default: 60s)"}
 	wait := commands.Flag{Name: "wait", Kind: commands.String, Value: "<duration>", Usage: "how long to wait for the final result (default: 10m)"}
+	seed := commands.Flag{Name: "seed", Kind: commands.String, Value: "<file>", Usage: "for remote code, the tenant and the secrets of its callbacks, as JSON in a file of mode 0600"}
+	packSeed := seed
+	packSeed.Usage = "for remote code, the tenant and the secrets that the suites of the pack get, as JSON in a file of mode 0600; the site that boots holds none"
 	return []commands.Spec{
 		// --runtime is read by the library, whose default is the language's: inproc for go
 		// and remote for python (ADR-061 decision 50; G4-D49).
@@ -102,20 +105,19 @@ func specs() []commands.Spec {
 			against, commands.Flag{Name: "plugin", Kind: commands.List, Value: "<id>", Usage: "an instantiable plugin of the release that a connector pack rows"}),
 		spec("check", "Run the eight steps of the plugin check on a plugin directory.", []string{"[<dir>]"}, 0, 1,
 			commands.Flag{Name: "write", Kind: commands.Bool, Usage: "write the generated half of plugin.yaml and the generated tests"},
-			commands.Flag{Name: "json", Kind: commands.Bool, Usage: "print the report as JSON"}, against,
-			commands.Flag{Name: "seed", Kind: commands.String, Value: "<file>", Usage: "for remote code, the tenant and the secrets of its callbacks, as JSON in a file of mode 0600"}),
+			commands.Flag{Name: "json", Kind: commands.Bool, Usage: "print the report as JSON"}, against, seed),
 		// The library requires --modcache for in-process code and --repository for remote
 		// code, and reads neither for the other (ADR-061 decisions 55, 71 and 74).
 		spec("smoke", "Build a throwaway distribution with the plugin and boot its test-only profile.", []string{"<dir>"}, 1, 1,
 			required(release), commands.Flag{Name: "repository", Kind: commands.String, Value: "<repository>",
 				Usage: "where smoke of remote code pushes its artifact: a registry and a repository, with no tag and no digest"},
-			modcache, mirror, dsn, s3, network, builder),
-		spec("pack", "Pack a plugin directory into the layout of an artifact.", []string{"[<dir>]"}, 0, 1, out),
+			modcache, mirror, dsn, s3, network, builder, packSeed),
+		spec("pack", "Pack a plugin directory into the layout of an artifact.", []string{"[<dir>]"}, 0, 1, out, seed),
 		spec("sign", "Sign the packed artifact and its attestation.", nil, 0, 0,
 			required(commands.Flag{Name: "key", Kind: commands.String, Value: "<file>", Usage: "the private key file"}), out),
 		spec("push", "Push the signed artifact to a registry.", []string{"<registry>"}, 1, 1, out),
 		spec("inspect", "Show what a spec names, fetching only its manifest and its bundle.", []string{"<spec>"}, 1, 1),
-		spec("verify", "Verify the signer of an artifact and run its suites.", []string{"<spec>"}, 1, 1, builder, release, modcache, mirror, dsn, s3, network),
+		spec("verify", "Verify the signer of an artifact and run its suites.", []string{"<spec>"}, 1, 1, builder, release, modcache, mirror, dsn, s3, network, seed),
 		spec("gate", "Run the clauses of the gate on an artifact against a published release.", []string{"<spec>"}, 1, 1, required(against)),
 		spec("install", "Install an artifact into a profile of the home.", []string{"<spec>"}, 1, 1, profile, connect, wait),
 		spec("enable", "Enable a row in a profile of the home.", []string{"<row>"}, 1, 1, profile, connect, wait),
@@ -264,7 +266,7 @@ func pack(ctx context.Context, ops operations.Operations, inv commands.Invocatio
 	if o := inv.Value("out"); o != "" {
 		out = abs(inv, o)
 	}
-	w, err := ops.Pack(ctx, operations.PackRequest{Caller: caller(inv), Dir: dir, Out: out})
+	w, err := ops.Pack(ctx, operations.PackRequest{Caller: caller(inv), Dir: dir, Out: out, Seed: abs(inv, inv.Value("seed"))})
 	for _, p := range w.Paths {
 		fmt.Fprintln(inv.Err, "wrote "+p)
 	}
@@ -360,7 +362,7 @@ func smoke(ctx context.Context, ops operations.Operations, inv commands.Invocati
 	b, err := ops.Smoke(ctx, operations.BuildRequest{Caller: caller(inv), BuildRequest: launch.BuildRequest{Plugin: abs(inv, inv.Args[0]),
 		Against: inv.Value("against"), ModCache: abs(inv, inv.Value("modcache")), Mirrors: m, Builder: inv.Value("builder"),
 		DSN: inv.Value("dsn"), S3: inv.Value("s3"), Network: inv.Value("network")},
-		Repository: inv.Value("repository")})
+		Repository: inv.Value("repository"), Seed: abs(inv, inv.Value("seed"))})
 	for _, r := range b.Rows {
 		line := fmt.Sprintf("row %s: %s", shown(r.ID), cmp.Or(string(r.State), "-"))
 		if len(r.WaitsFor) > 0 {
@@ -380,7 +382,7 @@ func verify(ctx context.Context, ops operations.Operations, inv commands.Invocat
 	}
 	v, err := ops.Verify(ctx, operations.SpecRequest{Caller: caller(inv), Spec: specOf(inv, inv.Args[0]), Home: inv.Home, Builder: inv.Value("builder"),
 		Against: inv.Value("against"), ModCache: abs(inv, inv.Value("modcache")), Mirrors: m,
-		DSN: inv.Value("dsn"), S3: inv.Value("s3"), Network: inv.Value("network")})
+		DSN: inv.Value("dsn"), S3: inv.Value("s3"), Network: inv.Value("network"), Seed: abs(inv, inv.Value("seed"))})
 	if err != nil {
 		return err
 	}

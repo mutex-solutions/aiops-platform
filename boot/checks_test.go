@@ -923,11 +923,17 @@ func remoteDurable(t testing.TB, entries ...string) string {
 func remoteDurableDenials(t *testing.T, entries ...string) map[Entry][]string {
 	t.Helper()
 	remoteDurable(t, entries...)
+	return remoteDenials(t, "durable: ["+strings.Join(entries, ", ")+"]")
+}
+
+// remoteDenials is remoteDurableDenials for the lines set of the manifest.
+func remoteDenials(t *testing.T, set ...string) map[Entry][]string {
+	t.Helper()
 	b := newBox(t)
 	b.extra["clean/profiles/p/profile.yaml"] = &fstest.MapFile{Data: []byte("bundles: [b]")}
 	b.extra["clean/bundles/b/bundle.yaml"] = &fstest.MapFile{Data: []byte(boxBundle)}
 	tb := b.start(t, nil)
-	man, _, att, digest := artifact("acme/echo", "runtimes: [remote]", "requires: {remoteProtocol: [0], definitions: {}}", "durable: ["+strings.Join(entries, ", ")+"]")
+	man, _, att, digest := artifact("acme/echo", append([]string{"runtimes: [remote]", "requires: {remoteProtocol: [0], definitions: {}}"}, set...)...)
 	own := []byte("- insert:\n    - {id: e1, plugin: acme/echo, roles: [api], enabled: false}\n")
 	out := map[Entry][]string{}
 	for _, q := range []launch.GateRequest{
@@ -948,7 +954,7 @@ func remoteDurableDenials(t *testing.T, entries ...string) map[Entry][]string {
 	}
 	for _, entry := range []Entry{EntryBoot, EntryRender} {
 		out[entry] = []string{}
-		for _, s := range newRemoteFix(remoteDurable(t, entries...)).gateAt(t, entry).Slots {
+		for _, s := range newRemoteFix(remoteText("acme/echo", set...)).gateAt(t, entry).Slots {
 			for _, f := range s.Fails {
 				out[entry] = append(out[entry], fmt.Sprint(f.Check, " ", f.Reason))
 			}
@@ -982,6 +988,29 @@ func TestCheck9RefusesRemoteSchemaAndJobKinds(t *testing.T) {
 		for entry, got := range remoteDurableDenials(t, "{kind: kv}", c.entry) {
 			if len(got) != 1 || !strings.HasPrefix(got[0], "9 ") || !strings.Contains(got[0], "durable holds "+c.kind+":") {
 				t.Errorf("%s at %s: %q, want one denial of check 9 that names it", c.kind, entry, got)
+			}
+		}
+	}
+}
+
+// Remote code that uses a store declares the kind of state that it keeps there, or no
+// registry names the state and a purge finds none on record (ADR-048, its note of 2026-12-23
+// on the callbacks of S3).
+func TestCheck9RefusesStateThatRemoteCodeDoesNotDeclare(t *testing.T) {
+	for key, kind := range map[string]string{"kv": "kv", "blob": "blob", "secrets": "secretScope"} {
+		uses, want := "uses: [{key: "+key+", major: 0, as: need}]", "uses "+key+", and durable holds no "+kind
+		has := func(denials []string) bool {
+			return slices.ContainsFunc(denials, func(d string) bool { return strings.HasPrefix(d, "9 ") && strings.Contains(d, want) })
+		}
+		without, with := remoteDenials(t, uses, "durable: []"), remoteDenials(t, uses, "durable: [{kind: "+kind+"}]")
+		for entry, got := range without {
+			if !has(got) {
+				t.Errorf("%s at %s: %q, want check 9 to say %q", key, entry, got, want)
+			}
+		}
+		for entry, got := range with {
+			if has(got) {
+				t.Errorf("%s at %s is refused with its kind declared: %q", key, entry, got)
 			}
 		}
 	}

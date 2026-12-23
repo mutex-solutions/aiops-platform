@@ -192,3 +192,13 @@ func TestPurgeTransport(t *testing.T) {
 		}
 	})
 }
+
+// The process asks every store for a scope with nothing on record too (ADR-042 decision 4), so
+// the answer must not say that nothing was there.
+func TestPurgeWithoutARecordSaysWhatItDeleted(t *testing.T) {
+	_, err := def.PurgeAnswer("acme/ledger", reload.Reply{V: reload.WireVersion, Purged: &reload.WirePurged{Scope: "acme/ledger"}})
+	if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "nothing is recorded for acme/ledger") ||
+		!strings.Contains(err.Error(), "what a store still held under that id without a record is deleted") {
+		t.Errorf("the answer to a purge with nothing on record is %v", err)
+	}
+}

@@ -1380,6 +1380,14 @@ func Run(t *testing.T, mount Mount) {
 					_, err := u.ops.Check(t.Context(), operations.CheckRequest{Caller: u.caller(), Dir: u.s.Dir, Seed: "relative"})
 					return err
 				}},
+				{"pack seed", func() error {
+					_, err := u.ops.Pack(t.Context(), operations.PackRequest{Caller: u.caller(), Dir: u.s.Dir, Out: abs, Seed: "relative"})
+					return err
+				}},
+				{"verify seed", func() error {
+					_, err := u.ops.Verify(t.Context(), operations.SpecRequest{Caller: u.caller(), Spec: "oci://" + u.s.Registry + "/x@sha256:" + strings.Repeat("ab", 32), Home: u.s.Home, Seed: "relative"})
+					return err
+				}},
 				{"build module cache", func() error {
 					_, err := u.ops.Build(t.Context(), operations.BuildRequest{Caller: u.caller(), BuildRequest: launch.BuildRequest{DistYAML: filepath.Join(u.s.Dir, "dist.yaml"), ModCache: "relative"}})
 					return err
@@ -1403,16 +1411,25 @@ func Run(t *testing.T, mount Mount) {
 		rec.Run(t, casePurgeProcess, func(t *testing.T) { purgeProcess(t, mount) })
 		rec.Run(t, casePurgeRefused, func(t *testing.T) { purgeRefused(t, mount) })
 
-		rec.Run(t, "operations.O57 plugin check refuses a seed for code that is not remote", func(t *testing.T) {
+		rec.Run(t, "operations.O57 plugin check, pack and smoke refuse a seed for code that is not remote", func(t *testing.T) {
 			u := use(t, mount, Setup{Plugin: Plugin{Summary: Echo}})
-			dir, seed := filepath.Join(u.s.Dir, "plugin"), filepath.Join(u.s.Dir, "seed.json")
-			if err := errors.Join(os.Mkdir(dir, 0o755), os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte("id: acme/echo\n"), 0o644), os.WriteFile(seed, []byte("{}"), 0o600)); err != nil {
+			dir, seed := u.plugin(), filepath.Join(u.s.Dir, "seed.json")
+			if err := os.WriteFile(seed, []byte("{}"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if r, err := u.ops.Check(t.Context(), operations.CheckRequest{Caller: u.caller(), Dir: dir, Seed: seed}); !errors.Is(err, operations.ErrUsage) {
 				t.Errorf("Check of in-process code with a seed: %+v, %v; want ErrUsage", r, err)
 			}
+			if w, err := u.ops.Pack(t.Context(), operations.PackRequest{Caller: u.caller(), Dir: dir, Out: filepath.Join(u.s.Dir, "artifact"), Seed: seed}); !errors.Is(err, operations.ErrUsage) {
+				t.Errorf("Pack of in-process code with a seed: %+v, %v; want ErrUsage", w, err)
+			}
+			q := operations.BuildRequest{Caller: u.caller(), Seed: seed, BuildRequest: launch.BuildRequest{Plugin: dir, ModCache: u.s.Dir,
+				Against: "oci://registry.test/aiops/release@sha256:" + strings.Repeat("ab", 32), Builder: "local"}}
+			if b, err := u.ops.Smoke(t.Context(), q); !errors.Is(err, operations.ErrUsage) {
+				t.Errorf("Smoke of in-process code with a seed: %+v, %v; want ErrUsage", b, err)
+			}
 		})
+
 	})
 
 	rec.Run(t, "guard", func(t *testing.T) {

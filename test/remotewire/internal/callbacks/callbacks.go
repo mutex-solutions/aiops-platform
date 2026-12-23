@@ -7,7 +7,8 @@
 //
 // It is an echoer. Each call makes one operation, the one of the row config, in which a
 // message that is a JSON object replaces the fields that it has. A message whose "to" names
-// another echoer does nothing.
+// another echoer does nothing. The reply to any other message ends with it, as echoers asks,
+// so the plugin passes the suite that plugin pack runs.
 package callbacks
 
 import (
@@ -126,8 +127,12 @@ func (u *user) Echo(ctx context.Context, msg string) (string, error) {
 		return "", kernel.ErrInactive
 	}
 	defer leave()
-	r := request{Config: u.cfg}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	r, text := request{Config: u.cfg}, msg
 	if strings.HasPrefix(msg, "{") {
+		text = ""
 		if err := json.Unmarshal([]byte(msg), &r); err != nil {
 			return "", err
 		}
@@ -139,7 +144,7 @@ func (u *user) Echo(ctx context.Context, msg string) (string, error) {
 	if err == nil && r.Fail {
 		err = errors.New("the call fails after its operation")
 	}
-	return out, err
+	return out + text, err
 }
 
 func (u *user) do(ctx context.Context, r Config) (string, error) {

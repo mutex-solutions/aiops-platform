@@ -166,7 +166,8 @@ func PurgeForm(r PurgeRequest) error {
 // PurgeAnswer is what the answer of the process to the purge of scope comes to (added at
 // 0.7; ADR-061 decision 86): what was dropped; ErrRefused where a cause says that nothing
 // was; and ErrNotPurged for any other error, which may follow a purge of a part, and for a
-// line of another form. A scope with nothing on record is refused, as a mistyped id is one.
+// line of another form. A scope with nothing on record is refused, as a mistyped id is one;
+// the process asked each store for it all the same (ADR-042 decision 4).
 func PurgeAnswer(scope string, r reload.Reply) (Purged, error) {
 	switch e := r.Error; {
 	case r.V != reload.WireVersion:
@@ -182,7 +183,7 @@ func PurgeAnswer(scope string, r reload.Reply) (Purged, error) {
 	case r.Purged == nil || r.Purged.Scope != scope:
 		return Purged{}, NotPurged(scope, VerdictUnknown+": the process answered in another form")
 	case len(r.Purged.Namespaces) == 0:
-		return Purged{}, refused("nothing is recorded for %s: no plugin or artifact of that id left durable data, or it is purged already", scope)
+		return Purged{}, refused("nothing is recorded for %s: no plugin or artifact of that id declared durable data, or it is purged already; what a store still held under that id without a record is deleted", scope)
 	}
 	return Purged{Scope: scope, Namespaces: r.Purged.Namespaces}, nil
 }

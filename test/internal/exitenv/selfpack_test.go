@@ -76,6 +76,15 @@ func TestSelfPackSumIsTheServedOne(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
+	// Step 7 of plugin check lists the whole module graph, which SelfPack reads from the module
+	// proxy of the exit, filled by BuildRelease, and from the module cache, never from a
+	// network. Here the module cache is its one source, and a build leaves there only the part
+	// that it reads. The same listing adds the rest, from the module proxy of the job.
+	cmd = exec.Command("go", "list", "-m", "-json", "all")
+	cmd.Dir = x.Repo
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go list -m -json all, which fills the module cache: %v\n%s", err, out)
+	}
 	trusted.Write(t, x.selfHome(), []byte(Read(t, filepath.Join(x.Repo, "dist", "distribution.yaml"))))
 	reg := ocitest.New(t, ocitest.Options{NoReferrers: true}) // as the pinned image of the exit
 	x.Reg = reg.Host

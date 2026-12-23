@@ -57,8 +57,22 @@ func (x *Exit) StartSite(t *testing.T, m *Machine, home, profile, patch string) 
 	}
 	s.Stores = x.StartStoreSet(t, RefsDirForHome(home), StoreRuntimeAt(m.RuntimeSocket()), StoreSet{Objects: true})
 	t.Cleanup(func() { _ = m.Run("", "docker", "rm", "-f", SiteContainer) })
+	t.Cleanup(func() {
+		if t.Failed() {
+			s.logs(m)
+		}
+	})
 	s.Start(t, ref)
 	return s
+}
+
+// logs prints what the kernel and the stores of the site have written, one after the other,
+// so that a kernel which never became ready says why. Run logs what it runs, and withholds a
+// private key.
+func (s *Site) logs(m *Machine) {
+	for _, name := range []string{SiteContainer, s.Stores.Store.Container, s.Stores.ObjectStore.Container} {
+		_ = m.Run("", "docker", "logs", name)
+	}
 }
 
 // Start runs the kernel from the image ref, by digest, of the registry of the exit, in place
@@ -69,6 +83,7 @@ func (s *Site) Start(t *testing.T, ref string) {
 	m := s.machine(t)
 	if s.ID != "" {
 		m.Must("", "docker", "stop", "-t", "60", s.ID)
+		_ = m.Run("", "docker", "logs", s.ID) // it goes with the container
 		m.Must("", "docker", "rm", s.ID)
 		// The state of the kernel before it says nothing of this one.
 		if err := os.Remove(filepath.Join(s.Home, "run", teststate.File)); err != nil && !errors.Is(err, fs.ErrNotExist) {
