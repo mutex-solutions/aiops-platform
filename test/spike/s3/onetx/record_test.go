@@ -60,6 +60,10 @@ type run struct {
 	Started    time.Time            `json:"started"`
 	Scheduled  int                  `json:"scheduled"` // in the window
 	Outcomes   map[string]quantiles `json:"outcomes"`  // of the window, by class
+	// WarmUp counts what became of the arrivals before the window. No bound holds them, and
+	// the ledger holds only those that committed: without this count one that did not would
+	// show nowhere.
+	WarmUp map[string]int `json:"warm_up"`
 	// Over every attempt of the window. One that failed counts as slower than any that did
 	// not: with opTimeout, or its own latency when that is more.
 	Transaction quantiles `json:"transaction"`
@@ -76,11 +80,13 @@ type run struct {
 
 func (r *run) measure(all []attempt, from time.Time, window time.Duration) {
 	by, ended := map[string][]time.Duration{}, 0
+	r.WarmUp = map[string]int{}
 	for _, a := range all {
 		if a.acked && !a.finished.Before(from) && a.finished.Before(from.Add(window)) {
 			ended++
 		}
 		if a.scheduled.Before(from) {
+			r.WarmUp[a.outcome]++
 			continue
 		}
 		r.Scheduled++
@@ -311,6 +317,7 @@ type arm struct {
 	Runs        int       `json:"runs"`
 	Scheduled   int       `json:"scheduled"`
 	Committed   int       `json:"committed"`
+	WarmUpLost  int       `json:"warm_up_not_committed_in_time"`
 	Transaction quantiles `json:"transaction"`
 	JobsRole    quantiles `json:"jobs_role_round_trip"`
 	Throughput  float64   `json:"committed_per_second"`
@@ -376,6 +383,11 @@ func judge(q settings, runs []run) (s summary) {
 			a.Runs++
 			a.Scheduled += r.Scheduled
 			a.Committed += r.Outcomes[committed].N
+			for outcome, n := range r.WarmUp {
+				if outcome != committed {
+					a.WarmUpLost += n
+				}
+			}
 			transaction, jobsRole = append(transaction, r.transaction...), append(jobsRole, r.jobsRole...)
 			throughput = append(throughput, r.Throughput)
 			l := r.Ledger

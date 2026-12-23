@@ -195,6 +195,7 @@ func (s *jobsSite) lead(t *testing.T, p *pgSite) (*compositionfake.Reader, []com
 // and schemas of their own, a purge goes through durablePurge, and a second process works
 // on the same store.
 func TestJobsQueueSuiteOnDSN(t *testing.T) {
+	t.Parallel()
 	needDSN(t)
 	conformance.Run(t, func(t *testing.T) *conformance.Env {
 		return newJobsSite(t, map[string]any{"workers": int64(1)}).env

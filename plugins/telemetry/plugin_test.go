@@ -185,6 +185,43 @@ func TestTheOldestSpansGiveWay(t *testing.T) {
 	}
 }
 
+// A plugin with many spans takes the room of its own ones, not of those of the others.
+func TestAPluginKeepsItsShareOfTheSpans(t *testing.T) {
+	const kept = 1024
+	s := newSite(t, false)
+	s.provide(t)
+	var few, many user
+	s.mount(t, s.root.Context(), few.plugin())
+	s.mount(t, s.root.Context(), many.plugin())
+	finish := func(u *user, n int) {
+		for i := range n {
+			_, span := u.h.Start(t.Context(), fmt.Sprint(i))
+			span.End(nil)
+		}
+	}
+	finish(&many, 100)
+	finish(&few, 10)
+	finish(&many, 3*kept)
+	finish(&few, 10)
+	got, err := few.t.Finished(t.Context())
+	if err != nil || len(got) != kept {
+		t.Fatalf("Finished holds %d spans, %v; want %d", len(got), err, kept)
+	}
+	var names []string
+	last := map[string]tracer.SpanData{}
+	for _, g := range got {
+		if g.End.Before(last[g.Plugin].End) {
+			t.Errorf("the span %s of %s is not in its order", g.Name, g.Plugin)
+		}
+		if last[g.Plugin] = g; g.Plugin == "test/plugin-1" {
+			names = append(names, g.Name)
+		}
+	}
+	if want := "0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9"; strings.Join(names, " ") != want || last["test/plugin-2"].Name != fmt.Sprint(3*kept-1) {
+		t.Errorf("the spans %v of the plugin with few are left, want all; the last of the other is %s", names, last["test/plugin-2"].Name)
+	}
+}
+
 // A dropped observation is said once for each metric, with the plugin that made it.
 func TestDroppedObservationIsLoggedOnce(t *testing.T) {
 	var log bytes.Buffer

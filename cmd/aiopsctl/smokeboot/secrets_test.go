@@ -297,6 +297,7 @@ func TestSecretsInATransactionOnDSN(t *testing.T) {
 // TestSecretsUnloadsUnderALockOnDSN: a call under a context that never ends waits for a lock
 // that is not given. Its row unloads all the same, well before the drain deadline.
 func TestSecretsUnloadsUnderALockOnDSN(t *testing.T) {
+	BesideOthers(t)
 	needDSN(t)
 	s := newSecretsSite(t)
 	_, v := s.Rows.Mount(conformance.One, "")

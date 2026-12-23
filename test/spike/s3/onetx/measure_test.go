@@ -110,9 +110,9 @@ func (s *site) load(q settings) (all []attempt, begun time.Time) {
 					a.outcome = timedOut
 				default:
 					a.outcome = failed
-					if told.Add(1) <= 20 { // a server that is gone fails every one
-						s.Logf("%s: %v", idOf(i), err)
-					}
+				}
+				if a.outcome != committed && told.Add(1) <= 20 { // a server that is gone fails every one
+					s.Logf("%s: %s after %s: %v", idOf(i), a.outcome, a.latency, err)
 				}
 				cancel()
 			}

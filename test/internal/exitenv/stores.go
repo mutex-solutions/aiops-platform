@@ -4,17 +4,24 @@ package exitenv
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"encoding/xml"
+	"errors"
 	"fmt"
+	"maps"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
+	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	"github.com/mutex-solutions/aiops-platform/internal/container"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 )
@@ -155,12 +162,63 @@ func (x *Exit) jobImages(t *testing.T) map[string]string {
 	return ids
 }
 
-// StartStores is the package's StartStores with the bootstrap file that the release of the
-// exit ships beside its aiopsctl.
-func (x *Exit) StartStores(t *testing.T, refsDir string, rt StoreRuntime) Stores {
+// StoreSet says which stores an environment has and on which network. The database is in
+// every set.
+type StoreSet struct {
+	Objects bool   // the object store beside the database
+	Network string // the network that they join, of MachineNetwork; a network of their own where empty
+}
+
+// StartStoreSet starts the stores of q on rt and removes them when t ends. With a
+// references directory they are those of a site, as StartStores leaves them, with the
+// bootstrap file that the release of the exit ships beside its aiopsctl. With none they are
+// throwaway stores of the suites of an environment, which NetworkDSN of each names to it
+// (ADR-064 decisions 36 and 42).
+func (x *Exit) StartStoreSet(t *testing.T, refsDir string, rt StoreRuntime, q StoreSet) Stores {
 	t.Helper()
 	rt.jobImages = x.jobImages(t)
-	return StartStores(t, Read(t, filepath.Join(filepath.Dir(x.AIOPSctl), BootstrapFile)), refsDir, rt)
+	if refsDir != "" {
+		return StartStores(t, Read(t, filepath.Join(filepath.Dir(x.AIOPSctl), BootstrapFile)), refsDir, rt, q)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	return startSet(ctx, t, rt, q, nil)
+}
+
+// MachineNetwork is the network of the machine that Networks made as name.
+func (x *Exit) MachineNetwork(name string) string { return x.objects().name(name) }
+
+// suiteStores returns the URLs, on the host, of the database and of the object store for
+// the suites that the pipeline runs: those of AIOPS_TEST_DSN and AIOPS_TEST_S3 and, where
+// one is not set, those of throwaway stores that it starts for the exit (ADR-064 decisions
+// 42 and 55).
+func (x *Exit) suiteStores() (dsn, s3 string) {
+	t := x.t
+	t.Helper()
+	dsn, s3 = os.Getenv("AIOPS_TEST_DSN"), os.Getenv(builder.S3Var)
+	if dsn != "" && s3 != "" {
+		return dsn, s3
+	}
+	if x.suite == nil {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+		defer cancel()
+		x.jobImages(t)
+		st := startSet(ctx, t, HostStoreRuntime(), StoreSet{Objects: true}, x.relay)
+		x.suite = &st
+	}
+	return cmp.Or(dsn, x.suite.Store.DSN), cmp.Or(s3, x.suite.ObjectStore.DSN)
+}
+
+// relay builds the static program that forwards a loopback port to a store on an internal
+// network, whose ports Docker does not publish.
+func (x *Exit) relay() (string, error) {
+	out := filepath.Join(x.Root, "relay", "teststores")
+	cmd := exec.Command("go", "build", "-o", out, "./tools/teststores")
+	cmd.Dir, cmd.Env = x.Repo, append(os.Environ(), "CGO_ENABLED=0", "GOFLAGS=-mod=readonly")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("go build of tools/teststores: %w: %s", err, b)
+	}
+	return out, nil
 }
 
 // SmokeStores starts both stores on the job runtime, on the network of the author's machine
@@ -169,12 +227,8 @@ func (x *Exit) StartStores(t *testing.T, refsDir string, rt StoreRuntime) Stores
 // runtime of m runs the builder image on its host network, which is that of m.
 func (x *Exit) SmokeStores(t *testing.T, m *Machine) []string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
-	defer cancel()
-	rt := HostStoreRuntime()
-	rt.jobImages = x.jobImages(t)
-	db, objects := startBoth(ctx, t, rt, x.objects().name(m.Name))
-	flags := []string{"--dsn", db.NetworkDSN, "--s3", objects.NetworkDSN}
+	s := x.StartStoreSet(t, "", HostStoreRuntime(), StoreSet{Objects: true, Network: x.MachineNetwork(m.Name)})
+	flags := []string{"--dsn", s.Store.NetworkDSN, "--s3", s.ObjectStore.NetworkDSN}
 	if x.Builder == "image" {
 		flags = append(flags, "--network", "host")
 	}
@@ -196,11 +250,12 @@ func (x *Exit) LoadStores(t *testing.T, m *Machine) {
 	}
 }
 
-// Stores are the started stores, the database and the object store, and the references
-// directory of an exit's clean machine.
+// Stores are the started stores of one owner, the database and, where the set has one, the
+// object store, on the runtime rt, and the references directory of an exit's clean machine.
 type Stores struct {
-	Store, Objects container.Store
-	RefsDir        string
+	Store, ObjectStore container.Store
+	RefsDir            string
+	rt                 StoreRuntime
 }
 
 // RefsDirForHome is the references directory beside the site home of the clean machine.
@@ -208,14 +263,20 @@ func RefsDirForHome(home string) string {
 	return filepath.Join(filepath.Dir(home), "refs")
 }
 
-// startBoth starts both stores of one owner on network, or on a network of their own where
-// it is empty, and removes them when the test ends.
-func startBoth(ctx context.Context, t testing.TB, rt StoreRuntime, network string) (db, objects container.Store) {
+// startSet starts the stores of q with one owner and removes them when the test ends. They
+// have no port on the host, except where relay is given, the program that forwards one.
+func startSet(ctx context.Context, t testing.TB, rt StoreRuntime, q StoreSet, relay func() (string, error)) Stores {
 	t.Helper()
-	owner := container.NewStoreOwner()
-	var started []container.Store
-	for _, e := range storeEngines {
-		request := container.StoreRequest{Engine: e[0], Owner: owner, Network: network, NetworkOnly: true, Loaded: rt.jobImages[e[0]]}
+	owner, network := container.NewStoreOwner(), q.Network
+	s := Stores{rt: rt}
+	for i, e := range storeEngines {
+		if e[0] == launch.StoreObject && !q.Objects {
+			continue
+		}
+		request := container.StoreRequest{Engine: e[0], Owner: owner, Network: network, RelayBinary: relay}
+		if relay == nil {
+			request.NetworkOnly, request.Loaded = true, rt.jobImages[e[0]]
+		}
 		if rt.privateSocket != "" {
 			var err error
 			if request.Loaded, err = loadStore(ctx, rt.privateSocket, e[0], e[1]); err != nil {
@@ -226,7 +287,7 @@ func startBoth(ctx context.Context, t testing.TB, rt StoreRuntime, network strin
 		if err != nil {
 			t.Fatalf("start the exit's %s: %v", e[0], err)
 		}
-		if len(started) == 0 {
+		if i == 0 {
 			t.Cleanup(func() {
 				cctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 				defer cancel()
@@ -235,21 +296,25 @@ func startBoth(ctx context.Context, t testing.TB, rt StoreRuntime, network strin
 				}
 			})
 		}
-		started, network = append(started, st), st.Network
+		if network = st.Network; e[0] == launch.StoreObject {
+			s.ObjectStore = st
+		} else {
+			s.Store = st
+		}
 	}
-	return started[0], started[1]
+	return s
 }
 
-// StartStores starts the database and the object store on rt through internal/container on
-// one network, writes the bootstrap file and those that the rows of aiops-base name into
-// refsDir, runs the bootstrap file, and removes the stores and their network when the test
-// ends.
-func StartStores(t testing.TB, bootstrap, refsDir string, rt StoreRuntime) Stores {
+// StartStores starts the stores of q on rt through internal/container on one network, writes
+// the bootstrap file and those that the rows of aiops-base name into refsDir, runs the
+// bootstrap file, and removes the stores and their network when the test ends. The rows of
+// aiops-base name both stores, so a set without the object store fails here.
+func StartStores(t testing.TB, bootstrap, refsDir string, rt StoreRuntime, q StoreSet) Stores {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
-	db, objects := startBoth(ctx, t, rt, "")
-	refs, err := smokeboot.Refs(db.NetworkDSN, RolePrefix, objects.NetworkDSN)
+	s := startSet(ctx, t, rt, q, nil)
+	refs, err := smokeboot.Refs(s.Store.NetworkDSN, RolePrefix, s.ObjectStore.NetworkDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,18 +327,19 @@ func StartStores(t testing.TB, bootstrap, refsDir string, rt StoreRuntime) Store
 			t.Fatal(err)
 		}
 	}
-	if _, err := rt.RunInput(ctx, "docker", []string{"exec", "-i", "-e", "PGOPTIONS=-c aiops.bootstrap_role_prefix=" + RolePrefix, db.Container,
+	if _, err := rt.RunInput(ctx, "docker", []string{"exec", "-i", "-e", "PGOPTIONS=-c aiops.bootstrap_role_prefix=" + RolePrefix, s.Store.Container,
 		"psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-f", "-"}, refs[BootstrapFile]); err != nil {
-		t.Fatalf("apply the bootstrap file on %s: %v", db.Container, err)
+		t.Fatalf("apply the bootstrap file on %s: %v", s.Store.Container, err)
 	}
-	return Stores{Store: db, Objects: objects, RefsDir: refsDir}
+	s.RefsDir = refsDir
+	return s
 }
 
-// CheckStoreNetwork checks the isolated kernel and its two stores on the same daemon
-// that created them. A unit network or a publishing bridge is not a substitute.
-func (s Stores) CheckStoreNetwork(t testing.TB, rt StoreRuntime, kernelID string) {
+// CheckStoreNetwork checks the isolated kernel and the stores of its set, and nothing else,
+// on the same daemon that created them. A unit network or a publishing bridge is not a substitute.
+func (s Stores) CheckStoreNetwork(t testing.TB, kernelID string) {
 	t.Helper()
-	out, err := rt.Exec(t.Context(), container.Cmd{Name: "docker", Args: []string{"network", "inspect", "--format", "{{json .}}", s.Store.Network}})
+	out, err := s.rt.Exec(t.Context(), container.Cmd{Name: "docker", Args: []string{"network", "inspect", "--format", "{{json .}}", s.Store.Network}})
 	if err != nil {
 		t.Fatalf("inspect exit store network: %v", err)
 	}
@@ -295,25 +361,135 @@ func (s Stores) checkNetwork(data []byte, kernelID string) error {
 	if !network.Internal || network.Driver != "bridge" || network.Name != s.Store.Network || s.Store.Owner == "" || network.Labels[container.StoreLabel+".owner"] != s.Store.Owner {
 		return fmt.Errorf("expected the internal store bridge of this run")
 	}
-	got := map[string]bool{}
-	for id, member := range network.Containers {
-		got[member.Name] = id != kernelID
+	want := map[string]bool{s.Store.Container: true}
+	if s.ObjectStore.Container != "" {
+		want[s.ObjectStore.Container] = true
 	}
-	if len(network.Containers) != 3 || kernelID == "" || network.Containers[kernelID].Name == "" || !got[s.Store.Container] || !got[s.Objects.Container] {
-		return fmt.Errorf("the store network must contain the kernel, the database and the object store only")
+	kernel := false
+	for id, member := range network.Containers {
+		if id == kernelID && member.Name != "" && !want[member.Name] {
+			kernel = true
+			continue
+		}
+		if !want[member.Name] {
+			return fmt.Errorf("the store network has the member %q, which is neither the kernel nor a store of the set", member.Name)
+		}
+		delete(want, member.Name)
+	}
+	if !kernel || len(want) != 0 {
+		return fmt.Errorf("the store network lacks the kernel or a store of the set: kernel %v, absent %v", kernel, slices.Sorted(maps.Keys(want)))
 	}
 	return nil
 }
 
-// KernelArgs is the options and arguments of the kernel container's docker run on the
-// store network: the home read-only at its path, run/ read-write, the references
-// directory read-only at its path, the user of the test, AIOPS_HOME, the dev profile
-// and --refs-dir naming the references directory (ADR-064 decision 36).
+// Query runs the one statement sql on the database as its superuser, through the psql of its
+// container, and returns the rows as text, a NULL as "". The ASCII unit and record
+// separators delimit them, so no value may hold one.
+func (s Stores) Query(ctx context.Context, sql string) ([][]string, error) {
+	out, err := s.rt.RunInput(ctx, "docker", []string{"exec", "-i", s.Store.Container, "psql", "-X", "-q", "-U", "postgres", "-d", "postgres",
+		"-v", "ON_ERROR_STOP=1", "-A", "-t", "-F", "\x1f", "-R", "\x1e", "-f", "-"}, []byte(sql))
+	if err != nil {
+		return nil, fmt.Errorf("query the database of the exit: %w", err)
+	}
+	text, ok := strings.CutSuffix(string(out), "\n") // psql ends the last row so, also one empty value
+	if !ok {
+		return nil, nil
+	}
+	var rows [][]string
+	for _, row := range strings.Split(text, "\x1e") {
+		rows = append(rows, strings.Split(row, "\x1f"))
+	}
+	return rows, nil
+}
+
+// signedCurl is a request with the key of the store, which its container has in its
+// environment, as the readiness probe of internal/container sends it.
+const signedCurl = `curl -sSf -m 60 --aws-sigv4 aws:amz:us-east-1:s3 --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY"`
+
+// Objects returns every object of the bucket, its key and its SHA-256 in hexadecimal, read
+// inside the container of the object store and not through a provider of blob. An object
+// that goes away meanwhile is an error: the site is at rest when a case compares.
+func (s Stores) Objects(ctx context.Context) (map[string]string, error) {
+	u, err := url.Parse(s.ObjectStore.NetworkDSN)
+	if err != nil || u.Host == "" {
+		return nil, errors.New("the set has no object store")
+	}
+	bucket := "http://" + u.Host + u.Path
+	inside := func(stdin, script, arg string) ([]byte, error) {
+		out, err := s.rt.RunInput(ctx, "docker", []string{"exec", "-i", s.ObjectStore.Container, "sh", "-c", script, arg}, []byte(stdin))
+		if err != nil {
+			return nil, fmt.Errorf("read the bucket of the exit: %w", err)
+		}
+		return out, nil
+	}
+	escape := func(v string) string { return strings.ReplaceAll(url.QueryEscape(v), "+", "%20") } // as Signature Version 4 encodes
+	var keys []string
+	for token := ""; ; {
+		query := "list-type=2&max-keys=1000"
+		if token != "" {
+			query = "continuation-token=" + escape(token) + "&" + query
+		}
+		out, err := inside("", signedCurl+` "$0"`, bucket+"?"+query)
+		if err != nil {
+			return nil, err
+		}
+		var page struct {
+			XMLName               xml.Name `xml:"ListBucketResult"`
+			Contents              []struct{ Key string }
+			IsTruncated           bool
+			NextContinuationToken string
+		}
+		if err := xml.Unmarshal(out, &page); err != nil {
+			return nil, fmt.Errorf("the list of the bucket of the exit: %w", err)
+		}
+		for _, o := range page.Contents {
+			keys = append(keys, o.Key)
+		}
+		if !page.IsTruncated {
+			break
+		}
+		if page.NextContinuationToken == "" || page.NextContinuationToken == token {
+			return nil, errors.New("a page of the list of the bucket is cut and says not where to go on")
+		}
+		token = page.NextContinuationToken
+	}
+	got := map[string]string{}
+	if len(keys) == 0 {
+		return got, nil
+	}
+	var paths strings.Builder
+	for _, k := range keys {
+		paths.WriteString("/" + strings.ReplaceAll(escape(k), "%2F", "/") + "\n")
+	}
+	out, err := inside(paths.String(), `set -e; f=$(mktemp); while IFS= read -r p; do `+signedCurl+` -o "$f" "$0$p" </dev/null; sha256sum <"$f"; done; rm "$f"`, bucket)
+	if err != nil {
+		return nil, err
+	}
+	sums := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(sums) != len(keys) {
+		return nil, fmt.Errorf("%d sums of %d objects of the exit", len(sums), len(keys))
+	}
+	for i, k := range keys {
+		got[k], _, _ = strings.Cut(sums[i], " ")
+	}
+	return got, nil
+}
+
+// KernelArgs is KernelArgsFor on the dev profile.
 func KernelArgs(home, refsDir, network, image string) []string {
+	return KernelArgsFor("dev", home, refsDir, network, image)
+}
+
+// KernelArgsFor is the options and arguments of the kernel container's docker run on the
+// store network: the home read-only at its path, run/ read-write, the references
+// directory read-only at its path, the user of the test, AIOPS_HOME, the profile with every
+// role in the one process, and --refs-dir naming the references directory (ADR-064 decisions
+// 34, 36 and 42).
+func KernelArgsFor(profile, home, refsDir, network, image string) []string {
 	run := filepath.Join(home, "run")
 	return []string{"--pull=never", "--network", network,
 		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"-v", home + ":" + home + ":ro", "-v", run + ":" + run,
 		"-v", refsDir + ":" + refsDir + ":ro",
-		"-e", "AIOPS_HOME=" + home, image, "--profile", "dev", "--refs-dir", refsDir}
+		"-e", "AIOPS_HOME=" + home, image, "--profile", profile, "--role", "all", "--refs-dir", refsDir}
 }

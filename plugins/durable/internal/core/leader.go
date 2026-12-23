@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -76,9 +77,10 @@ type activation struct {
 	needed   map[sd.Kind]map[string]bool // the scopes of the rows seen mounted
 	created  map[sd.Kind]map[string]bool
 	createMu sync.Mutex
-	trying   context.CancelCauseFunc // ends the try of the loop, or the first pass of a term, that runs; nil without one
-	at       composition.Row         // the row that the pass which runs is at
-	yields   int                     // operations that begin or end and purges that wait for reconcile or have it: no try starts
+	trying   context.CancelCauseFunc       // ends the try of the loop, or the first pass of a term, that runs; nil without one
+	at       composition.Row               // the row that the pass which runs is at
+	met      map[launch.MountedModule]bool // the modules of the rows that a pass of this term was at
+	yields   int                           // operations that begin or end and purges that wait for reconcile or have it: no try starts
 
 	// reconcile holds one token, which serialises the expansion, the end of an operation and
 	// a purge, and guards the rest. Unlike a mutex, a wait for it can end with a context.
@@ -98,11 +100,12 @@ type activation struct {
 // operation may restart the row itself, as those of restart-policy do (ADR-059 decision 19).
 type flight struct {
 	mu        sync.Mutex
-	operating bool            // a reload is in flight, whose verdict waits for its rows
-	open      bool            // the same, or one ended with its candidate neither committed nor restored
-	slow      map[string]bool // the rows that were slow when it began, or for a leader that came later; nil when none runs
-	candidate map[string]bool // the scopes that became active since it began, over its terms
-	undone    map[string]bool // those of candidates that were restored, until they are detached
+	operating bool                         // a reload is in flight, whose verdict waits for its rows
+	open      bool                         // the same, or one ended with its candidate neither committed nor restored
+	slow      map[string]bool              // the rows that were slow when it began, or for a leader that came later; nil when none runs
+	declared  map[string]launch.ModuleInfo // what each row declared when it began, which an upgrade of the row changes; nil when none runs
+	candidate map[string]bool              // the scopes that became active since it began, over its terms
+	undone    map[string]bool              // those of candidates that were restored, until they are detached
 }
 
 // Flights holds a flight for each launcher run on one plugin value, by its Booted.
@@ -330,7 +333,7 @@ func (a *activation) lead(ctx context.Context) (err error) {
 	a.unsettled, a.slowBy = true, time.Time{}
 	a.expanded, a.schemata, a.faults, a.made = map[unit]bool{}, map[string]bool{}, map[string]fault{}, map[launch.MountedModule]bool{}
 	a.mu.Lock()
-	a.needed, a.created = map[sd.Kind]map[string]bool{}, map[sd.Kind]map[string]bool{}
+	a.needed, a.created, a.met = map[sd.Kind]map[string]bool{}, map[sd.Kind]map[string]bool{}, map[launch.MountedModule]bool{}
 	a.mu.Unlock()
 	if err := a.openRegistry(t.ctx); err != nil {
 		return err
@@ -479,16 +482,23 @@ func (a *activation) notify() {
 // its verdict does. Any other mount belongs to the start of a group, which has a deadline of
 // its own: it waits as long as the start of this row may, and the loop does the rest. It
 // waits for no row that has left the tree, as those of a candidate have when a rollback
-// mounts a row.
+// mounts a row. Outside an operation a row that no pass was at ends the try of the loop, whose
+// next one comes to it first.
 func (a *activation) adopted(ctx context.Context) {
+	operating := a.op.inFlight()
 	a.mu.Lock()
-	at, end := a.at, a.trying
+	at, end, leads, met := a.at, a.trying, a.now != nil, maps.Clone(a.met)
 	a.mu.Unlock()
-	if end != nil && at.ID != "" && !holds(a.comp.Mounted(composition.ScopeProcess), at) {
+	rows, refs := a.comp.Mounted(composition.ScopeProcess), a.schemas.Mounted()
+	late := leads && !operating && slices.ContainsFunc(rows, func(row composition.Row) bool {
+		ref, ok := refs[row.ID]
+		return ok && !met[ref]
+	})
+	if end != nil && at.ID != "" && (late || !holds(rows, at)) {
 		end(errYield)
 	}
 	var by time.Time
-	if !a.op.inFlight() {
+	if !operating {
 		by = a.until
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithDeadlineCause(ctx, by, errLater)

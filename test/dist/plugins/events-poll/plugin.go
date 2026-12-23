@@ -564,10 +564,13 @@ func (r *row) deliver(ctx context.Context, t task) error {
 func (r *row) next(ctx context.Context, h head) (*events.Event, error) {
 	e := &events.Event{Topic: h.Topic}
 	err := r.drv.InTx(ctx, func(tx sql.Tx) error {
-		return r.drv.Pgx(tx).QueryRow(ctx, `SELECT o.event_id::text, o.seq, o.payload
-			FROM events_outbox.subscription s JOIN events_outbox.outbox o ON o.tenant_id = s.tenant_id AND o.topic = s.topic AND o.seq > s.acked_through
-			WHERE s.id = $1 AND NOT EXISTS (SELECT 1 FROM events_outbox.ack a WHERE a.subscription_id = s.id AND a.seq = o.seq)
-			ORDER BY o.seq LIMIT 1`, h.Subscription).Scan(&e.ID, &e.Seq, &e.Payload)
+		return r.drv.Pgx(tx).QueryRow(ctx, `SELECT h.event_id::text, h.seq, h.payload
+			FROM events_outbox.subscription s CROSS JOIN LATERAL (
+				SELECT o.event_id, o.seq, o.payload FROM events_outbox.outbox o
+				WHERE o.tenant_id = s.tenant_id AND o.topic = s.topic AND o.seq > s.acked_through
+					AND NOT EXISTS (SELECT 1 FROM events_outbox.ack a WHERE a.subscription_id = s.id AND a.seq = o.seq)
+				ORDER BY o.seq LIMIT 1) h
+			WHERE s.id = $1`, h.Subscription).Scan(&e.ID, &e.Seq, &e.Payload)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

@@ -1700,7 +1700,11 @@ to a question, the decision here settles it.
     text of the test file from the function of the builder that gives it to the release
     build, writes it into a build overlay, compiles it in the root module and runs the
     result as it runs an embedded binary. Outside the root module the answer stays
-    `launch.ErrNotCarried`.
+    `launch.ErrNotCarried`. Note of 2026-12-23: a binary mounts the plugin of a row beside
+    the fake of every other definition that an instantiable plugin of the release
+    requires, since such a plugin may keep a `kv` or a `blob` prefix and a secret scope
+    from S3 on (ADR-064 decision 26). With the fake of its registry alone its row stays
+    PENDING and no pack on it can be packed.
 
 47. **`enable`, `disable` and `remove` are built at S2a, `purge` at S3** (Q11 (a)). The
     three run on the operations library; `enable` and `disable` write only a departure

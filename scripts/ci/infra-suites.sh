@@ -38,6 +38,14 @@ suite() {
 	needs "$*" go ${module:+-C "$module"} test -race -count=1 -v -run "^($(IFS='|' && echo "$*"))\$" $packages
 }
 
+# restart_short PROVIDER: one short cycle of the restart case, the command of the full run
+# (ADR-064 decision 40). It is no acceptance, and its report says so. Each takes about two
+# minutes, most of it the wait until the clients of HTTP close what they have at rest, so
+# the two are in two parts.
+restart_short() {
+	needs "TestRestartShort/$1" go test -race -count=1 -v -run "^TestRestartShort\$/^$1\$" ./test/infra
+}
+
 smokeboot=./cmd/aiopsctl/smokeboot
 
 # The stores themselves, the suites of the providers in their own packages, the boot of
@@ -76,7 +84,7 @@ part1() {
 	suite ./plugins/blob-s3 TestConformance
 	# The row of blob-s3 as aiops-base ships it, on the files that a deployment writes.
 	suite $smokeboot TestShippedRefsReachTheStoreOnS3
-	suite ./plugins/events-outbox/internal/core TestPassOnDSN
+	suite ./plugins/events-outbox/internal/core TestPassOnDSN TestCallsReadNoBacklogOnDSN
 	suite ./test/dist/plugins/events-poll TestRelayOnDSN TestSubscriberLeavesInAnOutageOnDSN
 	module=sdk suite ./def/sql/v0/driver \
 		TestCheckCatalogRefusesMissingTableAndColumnOnDSN TestUpsertWithoutTenantIndexRefusedOnDSN
@@ -89,13 +97,15 @@ part1() {
 	suite ./test/dist \
 		TestResidueOnDSN \
 		TestPurgeIsolationOnDSN \
+		TestDigestCoversConstraintsDefaultsAndTriggersOnDSN \
 		TestPurgeRefusedWhileComposed \
 		TestPurgeBlocksOnAKind \
 		TestPurgeAfterKVSwapOnDSN
+	restart_short sql-postgres
 }
 
 # The steps with no DSN; sql and jobs, booted; and what a row reads in its own scope: secret:
-# references and packs.
+# references, packs and remote plugins, with what a purge leaves of one.
 part2() {
 	# A step that needs PostgreSQL runs with no DSN on the embedded engine (ADR-064 decision
 	# 55): plugin smoke, the shipped dev, and plugin check with the tests and the suite of a
@@ -162,6 +172,9 @@ part2() {
 		TestSecretRefOfSqlPostgresNamesTheCycle
 	suite ./cmd/aiopsctl TestSecretRefInTheCliProfile
 	suite $smokeboot TestTwoPacksReadOnlyTheirOwnOnDSN
+	# Two remote Go plugins and a Python one, each a process of its own.
+	suite ./test/dist TestRemoteCallbacksOnDSN TestResidueRemoteOnDSN
+	restart_short http-server
 }
 
 # The durable leader, its migrations and purges, kv, limiter, secrets and events, booted.
@@ -217,6 +230,7 @@ part3() {
 	suite $smokeboot \
 		TestDurablePurgeOnDSN \
 		TestInterruptedPurgeOnDSN \
+		TestPurgeRefusesASchemaThatOthersDependOnOnDSN \
 		TestRegistryFollowsTheVersionTableOnDSN \
 		TestPurgeAfterRestartNamesTheMissingKindOnDSN \
 		TestPurgeKeepsTheSchemaOfAnotherTenantOnDSN \
@@ -229,6 +243,8 @@ part3() {
 		TestOutboxSQLOnDSN \
 		TestOutboxSQLRelayRegistersAgainOnDSN \
 		TestOutboxSQLPassesTheSuiteOnDSN
+	# Each fault that the restart case can plant fails its bound.
+	suite ./test/infra TestRestartFaults
 }
 
 # The test distribution as a process of its own, with its live swaps, and the T3 boot of
@@ -252,7 +268,7 @@ part4() {
 	suite ./test/dist TestEnableEventsPollLiveOnDSN
 	# The profile and the two load rows of the restart suite.
 	suite ./test/dist TestSelfHostFullShapeBoots TestLoadDriverRestartsOnDSN
-	suite ./test/dist/plugins/load/internal/core TestDoIsIdempotentByID TestDoneLeavesNoResultOut TestHoldNeedsEveryPart
+	suite ./test/dist/plugins/load/internal/core TestDoIsIdempotentByID TestRowsShowWhatAProviderLoses TestDoneLeavesNoResultOut TestHoldNeedsEveryPart
 	suite ./cmd/aiopsctl TestBootOfEachPluginsRow
 	suite $smokeboot TestProvidersRecordTheirSeriesOnDSN TestSeriesHoldNoIdentifier
 	needs 'TestPluginCheckOnEveryPlugin/plugins/durable TestPluginCheckOnEveryPlugin/plugins/sql-postgres

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -439,6 +440,22 @@ var report = operations.CheckReport{Steps: []operations.Step{
 		{Check: "echoers/reply", Text: "echoers/reply: the obligation failed"}, {Check: "echoers/stable", Text: "echoers/stable: the obligation failed"}}},
 	{N: 6, Name: "effects", Outcome: operations.StepSkipped},
 }}
+
+// plugin check --seed names the file of the seed to Check, by its absolute path, and with
+// --json the report lists the callbacks that the runs answered (ADR-041, the addition of
+// 2026-12-23 under decision 35).
+func TestCheckNamesTheSeed(t *testing.T) {
+	calls := []launch.Call{{Definition: "secrets", Tenant: "acme", Method: "Get", Args: []string{"api-token"}}}
+	s := &stub{rep: operations.CheckReport{Steps: []operations.Step{{N: 1, Name: "manifest", Outcome: operations.StepPass}}, Calls: calls}}
+	code, out, errOut := dispatch(t, world(t, s), "plugin", "check", "echo", "--json", "--seed", "seed.json")
+	var got operations.CheckReport
+	if err := json.Unmarshal([]byte(out), &got); code != 0 || err != nil || !reflect.DeepEqual(got.Calls, calls) {
+		t.Errorf("--seed: exit %d, stdout %q (%v), stderr %q", code, out, err, errOut)
+	}
+	if len(s.checks) != 1 || s.checks[0].Seed != "/work/seed.json" {
+		t.Errorf("requests %+v; want the seed /work/seed.json", s.checks)
+	}
+}
 
 // plugin check calls Check on the directory, the working directory by default, prints
 // each step on stderr with one line per failed obligation, and exits 1 on a failed

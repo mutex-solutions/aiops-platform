@@ -36,8 +36,9 @@ func TestMeasureCommandOnDSN(t *testing.T) {
 	if _, err := os.Stat(dir); err == nil {
 		t.Error("the refused run wrote results")
 	}
-	if out, err := measureS3(t, append(small, "-rehearsal")...); err != nil {
-		t.Fatalf("the rehearsal: %v\n%s", err, out)
+	rehearsal, err := measureS3(t, append(small, "-rehearsal")...)
+	if err != nil {
+		t.Fatalf("the rehearsal: %v\n%s", err, rehearsal)
 	}
 	read := func(name string, raw []byte, v any) {
 		t.Helper()
@@ -70,14 +71,18 @@ func TestMeasureCommandOnDSN(t *testing.T) {
 			Arm       string
 			Scheduled int
 			Outcomes  map[string]struct{ N int }
+			WarmUp    map[string]int `json:"warm_up"`
 			Ledger    map[string]int
 		}
 		read("runs.jsonl", []byte(line), &run)
 		arms = append(arms, run.Arm)
 		// 60 ids of the load and the two that open a run, all of them whole.
-		if run.Scheduled != 40 || run.Outcomes["committed"].N != 40 || run.Ledger["whole"] != 62 || run.Ledger["partial_commits"] != 0 || run.Ledger["committed_ids_missing"] != 0 {
+		if run.Scheduled != 40 || run.Outcomes["committed"].N != 40 || run.WarmUp["committed"] != 20 || run.Ledger["whole"] != 62 || run.Ledger["partial_commits"] != 0 || run.Ledger["committed_ids_missing"] != 0 {
 			t.Errorf("a run: %+v", run)
 		}
+	}
+	if t.Failed() { // the command says why an arrival did not commit
+		t.Logf("the rehearsal:\n%s", rehearsal)
 	}
 	if got := strings.Join(arms, " "); got != "protected cost-control cost-control protected" {
 		t.Errorf("the arms ran as %q, want them to alternate", got)

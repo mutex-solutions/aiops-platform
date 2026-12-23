@@ -32,6 +32,9 @@ const Path = "/load"
 // Work is the load view. Every method but Activity returns kernel.ErrInactive once the row
 // unloads.
 type Work interface {
+	// Prepare writes what every operation reads and none writes: the secret of the load. It
+	// comes once, before the first operation of a run, so that one that is lost stays lost.
+	Prepare(ctx context.Context) error
 	// Do is one operation. nil acknowledges it: its transaction has committed, and every
 	// part after that has been done. A second call with one id writes nothing twice, so a
 	// caller that got no answer tries again under the same id.
@@ -43,7 +46,7 @@ type Work interface {
 	// Done returns the results that committed since the cursor after, 0 for all, and the
 	// next cursor. It leaves none out, in whatever order their transactions end.
 	Done(ctx context.Context, after int64) (results []Result, next int64, err error)
-	// Rows returns what the store holds of each id that it has a row of.
+	// Rows returns what the stores hold of each id that has a row.
 	Rows(ctx context.Context, ids []string) (map[string]restartgate.Row, error)
 	// Sessions lists the sessions of the logins of the site on the database, and the port of
 	// the server, 0 for a Unix socket.

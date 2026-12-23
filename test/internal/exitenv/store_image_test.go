@@ -81,7 +81,7 @@ func offline(t *testing.T, trace, socket string) {
 
 func TestPrivateStoresUseTheJobImagesWithoutPulling(t *testing.T) {
 	socket, trace := usePrivateDocker(t)
-	StartStores(t, "bootstrap", filepath.Join(filepath.Dir(trace), "refs"), StoreRuntimeAt(socket))
+	StartStores(t, "bootstrap", filepath.Join(filepath.Dir(trace), "refs"), StoreRuntimeAt(socket), StoreSet{Objects: true})
 	got := Read(t, trace)
 	offline(t, got, socket)
 	for _, want := range []string{"--pull=never", "psql -U postgres"} {

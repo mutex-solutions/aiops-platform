@@ -154,6 +154,7 @@ func newKVSite(t *testing.T, sweepEvery time.Duration) *kvSite {
 // TestKVPostgresSuiteOnDSN is the suite of kv on the real chain: the callers have roles and
 // schemas of their own, and a purge goes through durablePurge.
 func TestKVPostgresSuiteOnDSN(t *testing.T) {
+	BesideOthers(t)
 	needDSN(t)
 	conformance.Run(t, func(t *testing.T, sweepEvery time.Duration) *conformance.Env { return newKVSite(t, sweepEvery).env })
 }

@@ -4,7 +4,9 @@
 // both as a plugin does, through For, so it runs with no provider of them and through a
 // restart of one. A test reads what it wrote and what the provider gave back in the file
 // <home>/run/telemetry-probe.json, and has it restart the provider in place with the file
-// <home>/run/telemetry-probe.restart, whose content is the id of the row.
+// <home>/run/telemetry-probe.restart, whose content is the id of the row. With the file
+// <home>/run/telemetry-probe.watch it also reads the series and the spans of every plugin
+// whose names have the prefix that is its content.
 package telemetryprobe
 
 import (
@@ -14,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -26,12 +29,13 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 )
 
-// ID is the plugin id, File the state file, Restart the control file and Writes the counter
-// that the probe adds one to at each round.
+// ID is the plugin id, File the state file, Restart and Watch the control files and Writes the
+// counter that the probe adds one to at each round.
 const (
 	ID      = "aiops-test/telemetry-probe"
 	File    = "telemetry-probe.json"
 	Restart = "telemetry-probe.restart"
+	Watch   = "telemetry-probe.watch"
 	Writes  = "aiops_test_probe_writes_total"
 )
 
@@ -49,6 +53,10 @@ type State struct {
 	Spans   int              `json:"spans"`   // the spans of the probe that the provider kept
 	Spanned string           `json:"spanned"` // the plugin that the last of them names
 	Error   string           `json:"error"`   // of the reads and of the restart
+
+	Watch   string            `json:"watch,omitempty"`   // the prefix that Watch holds
+	Watched []metrics.Series  `json:"watched,omitempty"` // the series of every plugin whose names have it
+	Traced  []tracer.SpanData `json:"traced,omitempty"`  // and the spans
 }
 
 var applied atomic.Int64 // of the process, which links one value of the plugin
@@ -98,6 +106,8 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 				span.End(nil)
 				s.Writes++
 				s.Bound, s.Series, s.Spans, s.Spanned = bound.Load(), nil, 0, ""
+				watch, _ := os.ReadFile(filepath.Join(dir, Watch)) // absent until a test writes it
+				s.Watch, s.Watched, s.Traced = string(watch), nil, nil
 				if r := cur.Load(); r != nil {
 					s.read(ctx, r)
 				}
@@ -133,10 +143,16 @@ func (s *State) read(ctx context.Context, r *reader) {
 		if one.Name == Writes {
 			s.Series = append(s.Series, one)
 		}
+		if s.Watch != "" && strings.HasPrefix(one.Name, s.Watch) {
+			s.Watched = append(s.Watched, one)
+		}
 	}
 	for _, one := range done {
 		if one.Name == "round" {
 			s.Spans, s.Spanned = s.Spans+1, one.Plugin
+		}
+		if s.Watch != "" && strings.HasPrefix(one.Name, s.Watch) {
+			s.Traced = append(s.Traced, one)
 		}
 	}
 }

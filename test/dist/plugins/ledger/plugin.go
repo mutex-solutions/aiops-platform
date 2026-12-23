@@ -2,7 +2,9 @@
 
 // Package ledger is the test-only stateful plugin of the residue and purge cases (ADR-064
 // decision 33): it owns a namespace of every kind that S3 reconciles, and writes into each
-// when a test asks. aiops-test/ledger-two is the same plugin under an id of its own.
+// when a test asks. aiops-test/ledger and aiops-test/ledger-two are one plugin under two ids,
+// in one file but for the names (TestTheLedgersAreOnePlugin): a plugin that is packed
+// imports no other one, and nothing of internal/ either.
 //
 // A test asks through <home>/run/<name>.json, where <name> is the part of the plugin id
 // after the slash, and reads the answer in <home>/run/<name>.result.json. A request is
@@ -24,7 +26,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mutex-solutions/aiops-platform/internal/runfile"
 	blob "github.com/mutex-solutions/aiops-platform/sdk/def/blob/v0"
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
@@ -132,29 +133,23 @@ var (
 )
 
 // Plugin is the row.
-var Plugin = plugin.Define(Spec(ID))
-
-// Spec returns the spec of the plugin under an id.
-func Spec(id string) plugin.Spec[Config] {
-	return plugin.Spec[Config]{
-		ID: id,
-		Inject: []kernel.Dep{kernel.Need(sql.Key), kernel.Need(kv.Key), kernel.Need(blob.Key), kernel.Need(jobs.Key), kernel.Need(events.Key),
-			kernel.Need(secrets.Key), kernel.Need(tenants.Key), kernel.Need(launch.CmdlineKey)},
-		Durable: durable.Spec{
-			KV: true, Blob: true, Secrets: true,
-			JobKinds: []durable.JobKind{{Name: kindWork, Class: durable.QueueIngest}, {Name: kindHold, Class: durable.QueueReport}},
-			Schema: &durable.Schema{
-				Version:    1,
-				Migrations: []durable.Migration{{Version: 1, Kind: durable.MigrationExpand, SQL: schema}},
-				Catalog:    sql.Catalog{Operations: []sql.OperationDecl{putEntry, listEntries}},
-			},
+var Plugin = plugin.Define(plugin.Spec[Config]{
+	ID: ID,
+	Inject: []kernel.Dep{kernel.Need(sql.Key), kernel.Need(kv.Key), kernel.Need(blob.Key), kernel.Need(jobs.Key), kernel.Need(events.Key),
+		kernel.Need(secrets.Key), kernel.Need(tenants.Key), kernel.Need(launch.CmdlineKey)},
+	Durable: durable.Spec{
+		KV: true, Blob: true, Secrets: true,
+		JobKinds: []durable.JobKind{{Name: kindWork, Class: durable.QueueIngest}, {Name: kindHold, Class: durable.QueueReport}},
+		Schema: &durable.Schema{
+			Version:    1,
+			Migrations: []durable.Migration{{Version: 1, Kind: durable.MigrationExpand, SQL: schema}},
+			Catalog:    sql.Catalog{Operations: []sql.OperationDecl{putEntry, listEntries}},
 		},
-		Apply: func(c *kernel.Context, _ *Config) error { return apply(c, id) },
-	}
-}
+	},
+	Apply: apply,
+})
 
 type row struct {
-	id      string
 	db      sql.DB
 	kv      kv.KV
 	blob    blob.Blob
@@ -163,7 +158,7 @@ type row struct {
 	secrets secrets.Secrets
 }
 
-func apply(c *kernel.Context, id string) error {
+func apply(c *kernel.Context, _ *Config) error {
 	home, ok := launch.CmdlineKey.Of(c).Flag("home")
 	if !ok {
 		return errors.New("ledger: no --home")
@@ -172,16 +167,16 @@ func apply(c *kernel.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	r := &row{id, sql.Key.Of(c), kv.Key.Of(c), blob.Key.Of(c), jobs.Key.Of(c), events.Key.Of(c), secrets.Key.Of(c)}
+	r := &row{sql.Key.Of(c), kv.Key.Of(c), blob.Key.Of(c), jobs.Key.Of(c), events.Key.Of(c), secrets.Key.Of(c)}
 	if err := errors.Join(
 		r.jobs.Handle(c, kindWork, func(_ context.Context, j jobs.Job) error { return refused(j.Payload) }),
 		r.jobs.Handle(c, kindHold, func(ctx context.Context, _ jobs.Job) error { <-ctx.Done(); return ctx.Err() }),
-		r.events.Subscribe(c, id, func(_ context.Context, e events.Event) error { return refused(e.Payload) }),
+		r.events.Subscribe(c, ID, func(_ context.Context, e events.Event) error { return refused(e.Payload) }),
 	); err != nil {
 		return err
 	}
-	dir := runfile.Dir(home)
-	request, result := Files(id)
+	dir := filepath.Join(home, "run")
+	request, result := Files(ID)
 	c.Go("ledger", func(std context.Context) error {
 		var last Result // that of the process before, when it left one
 		read(dir, result, &last)
@@ -194,7 +189,7 @@ func apply(c *kernel.Context, id string) error {
 					return nil // cut short, so the next activation does it again
 				}
 				b, _ := json.Marshal(last) // strings and numbers always marshal
-				if err := runfile.Write(dir, result, b); err != nil {
+				if err := write(dir, result, b); err != nil {
 					return err
 				}
 			}
@@ -219,6 +214,15 @@ func refused(payload []byte) error {
 func read(dir, name string, v any) bool {
 	b, err := os.ReadFile(filepath.Join(dir, name))
 	return err == nil && json.Unmarshal(b, v) == nil
+}
+
+// write replaces the file name in dir, so a reader sees the old one or the whole new one.
+func write(dir, name string, data []byte) error {
+	tmp := filepath.Join(dir, "."+name)
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(dir, name))
 }
 
 func (r *row) serve(ctx context.Context, q Request) Result {
@@ -253,24 +257,24 @@ func (r *row) fill(ctx context.Context, q Request) (reserved []string, err error
 		}
 	}
 	for n := range Entries {
-		if err := r.kv.Set(ctx, name(n), []byte(r.id), ttl); err != nil {
+		if err := r.kv.Set(ctx, name(n), []byte(ID), ttl); err != nil {
 			return nil, err
 		}
 	}
 	for _, key := range Objects() {
-		if err := r.blob.Put(ctx, key, []byte(r.id+" "+key)); err != nil {
+		if err := r.blob.Put(ctx, key, []byte(ID+" "+key)); err != nil {
 			return nil, err
 		}
 	}
 	for _, key := range Reserved() {
-		if err := r.blob.Put(ctx, key, []byte(r.id)); errors.Is(err, blob.ErrKey) {
+		if err := r.blob.Put(ctx, key, []byte(ID)); errors.Is(err, blob.ErrKey) {
 			reserved = append(reserved, key)
 		} else if err != nil {
 			return nil, err
 		}
 	}
 	for n := range Secrets {
-		if err := r.secrets.Put(ctx, name(n), []byte(r.id)); err != nil {
+		if err := r.secrets.Put(ctx, name(n), []byte(ID)); err != nil {
 			return nil, err
 		}
 	}
@@ -281,7 +285,7 @@ func (r *row) fill(ctx context.Context, q Request) (reserved []string, err error
 func (r *row) write(ctx context.Context, q Request) error {
 	return r.db.InTx(ctx, func(tx sql.Tx) error {
 		for n := range Rows {
-			if _, err := sql.Exec(ctx, tx, putEntry, entry{name(n), r.id}); err != nil {
+			if _, err := sql.Exec(ctx, tx, putEntry, entry{name(n), ID}); err != nil {
 				return err
 			}
 		}
@@ -294,7 +298,7 @@ func (r *row) write(ctx context.Context, q Request) error {
 			if i >= Acked {
 				payload = failure
 			}
-			if err := r.events.EmitTx(tx, events.Event{Topic: r.id, Payload: []byte(payload)}); err != nil {
+			if err := r.events.EmitTx(tx, events.Event{Topic: ID, Payload: []byte(payload)}); err != nil {
 				return err
 			}
 		}

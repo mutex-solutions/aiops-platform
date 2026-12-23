@@ -17,6 +17,8 @@
 package loader
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -595,11 +597,9 @@ func typed(k kernel.AnyKey, v any) (any, error) {
 		return v, nil
 	}
 	b, err := json.Marshal(v)
-	if err != nil {
-		return nil, fmt.Errorf("intercept %q: %w", k.Name(), err)
-	}
-	out := reflect.New(t)
-	if err := json.Unmarshal(b, out.Interface()); err != nil {
+	out, dec := reflect.New(t), json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields() // a misspelt bound is an error, and not the default one
+	if err := cmp.Or(err, dec.Decode(out.Interface())); err != nil {
 		return nil, fmt.Errorf("intercept %q: %w", k.Name(), err)
 	}
 	return out.Elem().Interface(), nil

@@ -6,6 +6,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"net/http"
@@ -34,6 +35,9 @@ import (
 // register entry distribution-registry (ADR-047 decision 4; ADR-060 decision 34).
 const registryImage = "registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c"
 
+// rootModule is the module of the repository. The SDK modules have it as their prefix.
+const rootModule = "github.com/mutex-solutions/aiops-platform"
+
 // Exit is what the release pipeline of the exit built.
 type Exit struct {
 	t            *testing.T
@@ -50,7 +54,9 @@ type Exit struct {
 	BuilderImage string                   // the builder image, by digest
 	CheckOutput  func(*testing.T, []byte) // optional checks before reporting command output
 	OnSigned     func(func([]byte) bool)  // arm the check before the second phase runs
+	SelfKey      string                   // the public key of the artifacts of SelfPack
 	owned        *objects
+	suite        *Stores // the throwaway stores of the pipeline, once started
 }
 
 // NewExit returns the pipeline of an exit of the repository at repo, whose clean machine
@@ -260,6 +266,7 @@ func InProcess(registries ...string) []Form {
 // artifact to the registry of the job.
 func (x *Exit) BuildRelease(releaseFile []byte, version string, forms []Form) {
 	t := x.t
+	dsn, s3 := x.suiteStores() // on the caches of the job, before the pipeline takes its own
 	x.Proxy = filepath.Join(x.Root, "proxy")
 	if err := builder.Serve(x.Repo, version, x.Proxy); err != nil {
 		t.Fatal(err)
@@ -275,7 +282,7 @@ func (x *Exit) BuildRelease(releaseFile []byte, version string, forms []Form) {
 	t.Setenv("GOPROXY", "")
 	var progress bytes.Buffer
 	// A release build runs the suites of its plugins, some of which need a test store.
-	q := builder.Request{Input: releaseFile, Root: version, ModCache: x.Proxy, Cache: filepath.Join(cache, "aiopsctl"), DSN: os.Getenv("AIOPS_TEST_DSN"), S3: os.Getenv(builder.S3Var), Out: filepath.Join(x.Root, "release-first"), Progress: &progress}
+	q := builder.Request{Input: releaseFile, Root: version, ModCache: x.Proxy, Cache: filepath.Join(cache, "aiopsctl"), DSN: dsn, S3: s3, Out: filepath.Join(x.Root, "release-first"), Progress: &progress}
 	first, err := builder.Build(context.Background(), q)
 	checkOutput(t, x.CheckOutput, progress.Bytes())
 	if err != nil {
@@ -313,26 +320,8 @@ func (x *Exit) BuildRelease(releaseFile []byte, version string, forms []Form) {
 }
 
 // PrimeProxy adds the dependencies of each template to the module proxy.
-// Run plugin check --write's generator and go mod tidy at the served SDK
-// version: tidy reads the tests of dependencies too, which can need modules
-// outside the release's build list. Only the job may fetch these modules.
 func (x *Exit) PrimeProxy(version string, forms []Form) {
-	x.t.Run("proxy", func(t *testing.T) {
-		gopath := t.TempDir()
-		t.Cleanup(func() { Writable(gopath) })
-		env := func(name string) string {
-			out, err := exec.Command("go", "env", name).Output()
-			if err != nil {
-				t.Fatal(err)
-			}
-			return strings.TrimSpace(string(out))
-		}
-		t.Setenv("GOPROXY", "file://"+x.Proxy+",file://"+filepath.Join(env("GOMODCACHE"), "cache", "download")+","+env("GOPROXY"))
-		t.Setenv("GONOSUMDB", "github.com/mutex-solutions/aiops-platform")
-		t.Setenv("GOMODCACHE", filepath.Join(gopath, "mod"))
-		t.Setenv("GOFLAGS", "-mod=mod")
-		t.Setenv("GOTOOLCHAIN", "local")
-		t.Setenv("GOWORK", "off")
+	x.prime("proxy", func(t *testing.T, dir string) (dirs []string) {
 		for _, form := range forms {
 			name := form.Registry
 			if form.Remote {
@@ -347,19 +336,93 @@ func (x *Exit) PrimeProxy(version string, forms []Form) {
 			if err != nil {
 				t.Fatalf("the template form %s: %v", name, err)
 			}
-			dir := filepath.Join(gopath, name)
+			dirs = append(dirs, filepath.Join(dir, name))
 			for file, b := range files {
-				Write(t, filepath.Join(dir, filepath.FromSlash(file)), string(b))
+				Write(t, filepath.Join(dir, name, filepath.FromSlash(file)), string(b))
 			}
+		}
+		return dirs
+	})
+}
+
+// PrimeModule adds the dependencies of the third-party module in dir to the module proxy,
+// with each module of the repository that it requires at version, which its go.mod names by
+// any version. It changes nothing in dir. A replace line is refused: the author of the exit
+// has none (ADR-064 decision 42).
+func (x *Exit) PrimeModule(version, dir string) {
+	x.prime("module "+filepath.Base(dir), func(t *testing.T, tmp string) []string {
+		to := filepath.Join(tmp, "module")
+		CopyDir(t, dir, to)
+		for _, path := range ownRequires(t, to) {
+			cmd := exec.Command("go", "mod", "edit", "-require="+path+"@"+version)
+			cmd.Dir = to
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("go mod edit in the module of %s: %v\n%s", dir, err, out)
+			}
+		}
+		return []string{to}
+	})
+}
+
+// prime adds to the module proxy, in a subtest named name, what the modules need that write
+// makes under a directory of its own and returns. Run plugin check --write's generator and go mod tidy at the served SDK
+// version: tidy reads the tests of dependencies too, which can need modules
+// outside the release's build list. Only the job may fetch these modules.
+func (x *Exit) prime(name string, write func(t *testing.T, dir string) (dirs []string)) {
+	x.t.Run(name, func(t *testing.T) {
+		gopath := t.TempDir()
+		t.Cleanup(func() { Writable(gopath) })
+		t.Setenv("GOPROXY", "file://"+x.Proxy+",file://"+filepath.Join(goEnv(t, "GOMODCACHE"), "cache", "download")+","+goEnv(t, "GOPROXY"))
+		t.Setenv("GONOSUMDB", rootModule)
+		t.Setenv("GOMODCACHE", filepath.Join(gopath, "mod"))
+		t.Setenv("GOFLAGS", "-mod=mod")
+		t.Setenv("GOTOOLCHAIN", "local")
+		t.Setenv("GOWORK", "off")
+		for _, dir := range write(t, filepath.Join(gopath, "src")) {
 			if ds, err := authoring.New().Generate(context.Background(), launch.GenerateRequest{Dir: dir, Write: true}); err != nil || len(ds) > 0 {
-				t.Fatalf("plugin check --write of the template of %s: %+v, %v", name, ds, err)
+				t.Fatalf("plugin check --write of %s: %+v, %v", filepath.Base(dir), ds, err)
 			}
 			cmd := exec.Command("go", "mod", "tidy")
 			cmd.Dir = dir
 			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("go mod tidy of the template of %s: %v\n%s", name, err, out)
+				t.Fatalf("go mod tidy of %s: %v\n%s", filepath.Base(dir), err, out)
 			}
 		}
 		modsrc.Merge(t, filepath.Join(gopath, "mod", "cache", "download"), x.Proxy)
 	})
+}
+
+// ownRequires returns the modules of the repository that the go.mod in dir requires. It
+// refuses a replace line, which no module of an exit has.
+func ownRequires(t *testing.T, dir string) (paths []string) {
+	t.Helper()
+	cmd := exec.Command("go", "mod", "edit", "-json")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	var m struct {
+		Require []struct{ Path string }
+		Replace []any
+	}
+	if err := errors.Join(json.Unmarshal(out, &m), err); err != nil {
+		t.Fatalf("go mod edit -json in %s: %v", dir, err)
+	}
+	if len(m.Replace) > 0 {
+		t.Fatalf("the go.mod in %s has a replace line", dir)
+	}
+	for _, r := range m.Require {
+		if r.Path == rootModule || strings.HasPrefix(r.Path, rootModule+"/") {
+			paths = append(paths, r.Path)
+		}
+	}
+	return paths
+}
+
+// goEnv is what go env answers for name.
+func goEnv(t *testing.T, name string) string {
+	t.Helper()
+	out, err := exec.Command("go", "env", name).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(out))
 }

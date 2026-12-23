@@ -19,23 +19,23 @@ import (
 )
 
 func TestCycle(t *testing.T) {
+	blobFake, blobPlugin := blobfake.New()
 	tenantsFake, tenantsPlugin := tenantsfake.New()
 	sqlFake := sqlfake.For(t, zzplugin.Plugin)
-	launchFake, launchPlugin := launchfake.New()
-	launchFake.Flags = map[string]string{"home": t.TempDir()}
-	blobFake, blobPlugin := blobfake.New()
 	eventsFake, eventsPlugin := eventsfake.New()
 	jobsFake, jobsPlugin := jobsfake.New()
 	kvFake, kvPlugin := kvfake.New()
+	launchFake, launchPlugin := launchfake.New()
+	launchFake.Flags = map[string]string{"home": t.TempDir()}
 	secretsFake, secretsPlugin := secretsfake.New()
 	cycle.Run(t, zzplugin.Plugin, nil, nil,
+		cycle.Fake{Plugin: blobPlugin, Inventory: blobFake.Inventory},
 		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
 		cycle.Fake{Plugin: sqlFake.Plugin, Inventory: sqlFake.Fake.Inventory},
-		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
-		cycle.Fake{Plugin: blobPlugin, Inventory: blobFake.Inventory},
 		cycle.Fake{Plugin: eventsPlugin, Inventory: eventsFake.Inventory},
 		cycle.Fake{Plugin: jobsPlugin, Inventory: jobsFake.Inventory},
 		cycle.Fake{Plugin: kvPlugin, Inventory: kvFake.Inventory},
+		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
 		cycle.Fake{Plugin: secretsPlugin, Inventory: secretsFake.Inventory},
 	)
 }

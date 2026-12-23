@@ -17,6 +17,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/remote/internal/proxy"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0"
 	echoersfake "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/fake"
+	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	sidecarsfake "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0/fake"
@@ -200,6 +201,23 @@ func TestFactoryServesTheCallbacksOfItsCaller(t *testing.T) {
 	sealed := strings.Replace(uses, "cb/heard", "cb/sealed", 1)
 	if _, err := Factory(kernelside.Timings{}, served)([]byte(sealed), noRun, nil); err == nil || !strings.Contains(err.Error(), "the hook is sealed") {
 		t.Errorf("a manifest that names a sealed hook of the set: %v", err)
+	}
+}
+
+// An entry of the caller for a definition that the release serves takes the place of the
+// release's, so the check runner serves its fakes through the wire forms of its own file
+// (ADR-064 decision 39): with a kv that is a need alone, a manifest that wants kv builds no
+// value, which the table of the release admits.
+func TestACallbackOfTheCallerReplacesTheReleases(t *testing.T) {
+	served := []Callback{{Definition: "kv", Need: kernel.Need(kv.Key), Of: func(c *kernel.Context) any { return kv.Key.Of(c) }}}
+	for as, ok := range map[string]bool{"need": true, "want": false} {
+		uses := []byte(strings.Replace(kept, "uses: []", "uses:\n  - {key: kv, major: 0, as: "+as+"}", 1))
+		if _, err := Proxy(uses, noRun, nil); err != nil {
+			t.Errorf("kv as a %s in a release: %v", as, err)
+		}
+		if _, err := Factory(kernelside.Timings{}, served)(uses, noRun, nil); (err == nil) != ok {
+			t.Errorf("kv as a %s with the entry of the caller: %v, want a value: %v", as, err, ok)
+		}
 	}
 }
 

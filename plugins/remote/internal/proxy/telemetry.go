@@ -56,6 +56,8 @@ const (
 	textValues = 32
 	// maxBuckets bounds the buckets of a histogram, which each of its series holds.
 	maxBuckets = 256
+	// ownLabels is how many attributes of a record are removed and not counted.
+	ownLabels = 2
 )
 
 // boundsOf is the bounds of the row: those of the process, and in their place each one that
@@ -107,14 +109,6 @@ func (r *row) count(d drops) (n uint64) {
 		}
 	}
 	return n
-}
-
-// take is how many of the next n records of an export are read, of which left are.
-func (d drops) take(n int, left *int) int {
-	read := min(n, *left)
-	*left -= read
-	d[overRecords] += n - read
-	return read
 }
 
 // telemetry is what one activation of the instance sent. Its series are effects of a child
@@ -213,9 +207,14 @@ type exports struct {
 }
 
 func (e exports) ServeCallback(ctx context.Context, method string, payload, handle []byte) ([]byte, error) {
-	if method == "Export" && !e.r.rate.take(e.r.bounds.ExportsPerSecond) {
-		// The replies of the two definitions have one form.
-		return proto.Marshal(&remotemetrics.ExportReply{Dropped: e.r.count(drops{overRate: 1})})
+	if method == "Export" {
+		if !e.r.rate.take(e.r.bounds.ExportsPerSecond) {
+			// The replies of the two definitions have one form.
+			return proto.Marshal(&remotemetrics.ExportReply{Dropped: e.r.count(drops{overRate: 1})})
+		}
+		// A burst of exports costs the memory of one.
+		e.r.reading.Lock()
+		defer e.r.reading.Unlock()
 	}
 	return e.CallbackServer.ServeCallback(ctx, method, payload, handle)
 }
@@ -235,6 +234,9 @@ func (s tracerServer) Export(ctx context.Context, in *remotetracer.ExportRequest
 // attributes is what the proxy reads of kvs, and the reason of a drop or "". The labels of
 // the provider are removed first, so an instance cannot speak for another plugin or tenant.
 func (r *row) attributes(kvs []*commonv1.KeyValue) (out []tracer.Attr, reason string) {
+	if len(kvs) > r.bounds.AttributeKeys+ownLabels {
+		return nil, overKeys // also where decode left some out
+	}
 	for _, kv := range kvs {
 		if kv.GetKey() == metrics.LabelPlugin || kv.GetKey() == metrics.LabelTenant {
 			continue
@@ -256,14 +258,12 @@ func (r *row) attributes(kvs []*commonv1.KeyValue) (out []tracer.Attr, reason st
 // readMetrics records the points of one MetricsData.
 func (t *telemetry) readMetrics(ctx context.Context, data []byte) drops {
 	var in metricsv1.MetricsData
-	if proto.Unmarshal(data, &in) != nil {
-		return drops{badForm: 1}
-	}
-	d, left := drops{}, t.r.bounds.RecordsPerExport
+	read, _, _ := otlp()
+	d := t.r.decode(data, read, &in)
 	for _, rm := range in.ResourceMetrics {
 		for _, sm := range rm.ScopeMetrics {
 			for _, m := range sm.Metrics {
-				t.readMetric(ctx, m, d, &left)
+				t.readMetric(ctx, m, d)
 			}
 		}
 	}
@@ -291,10 +291,10 @@ func numbers(ps []*metricsv1.NumberDataPoint) func(int) point {
 	}
 }
 
-func (t *telemetry) readMetric(ctx context.Context, m *metricsv1.Metric, d drops, left *int) {
+func (t *telemetry) readMetric(ctx context.Context, m *metricsv1.Metric, d drops) {
 	const delta = metricsv1.AggregationTemporality_AGGREGATION_TEMPORALITY_DELTA
 	desc := metrics.Desc{Name: m.GetName(), Help: m.GetDescription()}
-	n, ok, at := 1, false, (func(int) point)(nil) // a metric with no data that is known counts as one
+	n, ok, at := 0, false, (func(int) point)(nil)
 	switch x := m.GetData().(type) {
 	case *metricsv1.Metric_Sum:
 		ps := x.Sum.GetDataPoints()
@@ -314,7 +314,6 @@ func (t *telemetry) readMetric(ctx context.Context, m *metricsv1.Metric, d drops
 	case *metricsv1.Metric_Summary:
 		n = len(x.Summary.GetDataPoints())
 	}
-	n = d.take(n, left)
 	switch {
 	case !ok:
 		d[badForm] += n
@@ -387,13 +386,11 @@ func (t *telemetry) observe(ctx context.Context, d metrics.Desc, p point) (reaso
 // readSpans records the finished spans of one TracesData.
 func (t *telemetry) readSpans(ctx context.Context, data []byte) drops {
 	var in tracev1.TracesData
-	if proto.Unmarshal(data, &in) != nil {
-		return drops{badForm: 1}
-	}
-	d, left := drops{}, t.r.bounds.RecordsPerExport
+	_, read, _ := otlp()
+	d := t.r.decode(data, read, &in)
 	for _, rs := range in.ResourceSpans {
 		for _, ss := range rs.ScopeSpans {
-			for _, s := range ss.Spans[:d.take(len(ss.Spans), &left)] {
+			for _, s := range ss.Spans {
 				if reason := t.span(ctx, s); reason != "" {
 					d[reason]++
 				}
@@ -443,14 +440,11 @@ func (r *row) logs(ctx context.Context, data []byte) {
 		return
 	}
 	var in logsv1.LogsData
-	if proto.Unmarshal(data, &in) != nil {
-		r.count(drops{badForm: 1})
-		return
-	}
-	d, left := drops{}, r.bounds.RecordsPerExport
+	_, _, read := otlp()
+	d := r.decode(data, read, &in)
 	for _, rl := range in.ResourceLogs {
 		for _, sl := range rl.ScopeLogs {
-			for _, l := range sl.LogRecords[:d.take(len(sl.LogRecords), &left)] {
+			for _, l := range sl.LogRecords {
 				if reason := r.line(ctx, l); reason != "" {
 					d[reason]++
 				}
@@ -482,6 +476,10 @@ func (r *row) line(ctx context.Context, l *logsv1.LogRecord) (reason string) {
 	}
 	out := make([]slog.Attr, len(attrs))
 	for i, a := range attrs {
+		switch a.Key {
+		case slog.TimeKey, slog.LevelKey, slog.MessageKey, slog.SourceKey: // those of the line are the kernel's
+			a.Key = "remote." + a.Key
+		}
 		out[i] = slog.String(a.Key, a.Value)
 	}
 	r.log.LogAttrs(ctx, level, body.StringValue, out...)

@@ -260,7 +260,7 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/durable/v0 500 fake conformance
           go run ./tools/kernelcheck lines sdk/def/durable/v0/fake 500
           go run ./tools/kernelcheck lines sdk/def/durable/v0/conformance 1000
-          go run ./tools/kernelcheck lines plugins/durable:plugins/durable/internal/core 2700 internal
+          go run ./tools/kernelcheck lines plugins/durable:plugins/durable/internal/core 2800 internal
           go run ./tools/kernelcheck lines sdk/def/kv/v0 300 fake conformance
           go run ./tools/kernelcheck lines sdk/def/kv/v0/fake 300
           go run ./tools/kernelcheck lines sdk/def/kv/v0/conformance 700

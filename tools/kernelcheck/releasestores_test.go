@@ -12,7 +12,8 @@ import (
 
 // ADR-064 decision 55: a release build runs the suites of every first-party plugin, and the
 // builder hands them nothing of the caller's environment. So each build that a case hands
-// the database gets the object store too. Only jobs of CI run these cases.
+// the database gets the object store too: from the environment, or the two of suiteStores in
+// test/internal/exitenv. Only jobs of CI run these cases.
 func TestReleaseBuildsOfTheCasesGetBothStores(t *testing.T) {
 	builds := 0
 	for _, dir := range []string{"../../cmd", "../../test"} {
@@ -23,10 +24,10 @@ func TestReleaseBuildsOfTheCasesGetBothStores(t *testing.T) {
 			b, err := os.ReadFile(p)
 			for _, build := range strings.Split(string(b), "builder.Request{")[1:] {
 				build, _, _ = strings.Cut(build, "}")
-				if !strings.Contains(build, `DSN: os.Getenv("AIOPS_TEST_DSN")`) {
+				if !strings.Contains(build, "DSN: ") {
 					continue
 				}
-				if builds++; !strings.Contains(build, "S3: os.Getenv(builder.S3Var)") {
+				if builds++; !strings.Contains(build, "S3: os.Getenv(builder.S3Var)") && !strings.Contains(build, "DSN: dsn, S3: s3") {
 					t.Errorf("%s: a release build takes the DSN and no S3 endpoint: %s", p, build)
 				}
 			}

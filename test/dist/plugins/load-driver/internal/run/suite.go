@@ -332,7 +332,7 @@ func (s *suite) results(ctx, polls context.Context) {
 // settled reads what the process owns with no load. A library has goroutines that come and go
 // at rest, as those of the fetch of a queue of jobs, so one reading tells nothing: with a
 // baseline it is one that agrees with it, or the last one, and with none the one that came
-// most often.
+// most often, with what the others had more or less of.
 func (s *suite) settled(ctx context.Context, baseline *restartgate.Resources) (now restartgate.Resources, err error) {
 	wait := 10 * time.Second
 	if baseline != nil {
@@ -342,7 +342,7 @@ func (s *suite) settled(ctx context.Context, baseline *restartgate.Resources) (n
 	s.polling.Lock()
 	defer s.polling.Unlock()
 	open := map[string]time.Time{} // the transactions, by the first time that they were seen
-	seen, most := map[string]int{}, 0
+	seen, most, all := map[string]int{}, 0, []restartgate.Resources(nil)
 	often, begun := restartgate.Resources{}, time.Now()
 	poll(ctx, 50*time.Millisecond, time.Now().Add(wait), func() bool {
 		time.Sleep(rand.N(200 * time.Millisecond)) // no even pace, which those may have too
@@ -369,6 +369,7 @@ func (s *suite) settled(ctx context.Context, baseline *restartgate.Resources) (n
 		if baseline != nil {
 			return len(restartgate.Leaks(*baseline, now)) == 0
 		}
+		all = append(all, now)
 		alike := now
 		alike.Heap = 0
 		key := fmt.Sprint(alike)
@@ -379,6 +380,7 @@ func (s *suite) settled(ctx context.Context, baseline *restartgate.Resources) (n
 	})
 	if baseline == nil && most > 0 {
 		now = often
+		now.Varied = restartgate.Varied(all)
 	}
 	if err == nil {
 		err = ctx.Err()

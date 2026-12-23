@@ -132,6 +132,14 @@ func histogram(name string, count uint64, v float64, bounds ...float64) *metrics
 		DataPoints: []*metricsv1.HistogramDataPoint{{Count: count, Sum: &v, ExplicitBounds: bounds}}}}}
 }
 
+// ascending is n bounds of buckets.
+func ascending(n int) (out []float64) {
+	for i := range n {
+		out = append(out, float64(i))
+	}
+	return out
+}
+
 func metricsData(ms ...*metricsv1.Metric) []byte {
 	return encode(&metricsv1.MetricsData{ResourceMetrics: []*metricsv1.ResourceMetrics{{ScopeMetrics: []*metricsv1.ScopeMetrics{{Metrics: ms}}}}})
 }
@@ -169,6 +177,13 @@ func newTelemetry(t testing.TB) telemetry {
 	return w
 }
 
+// counting waits until the row counts what it drops: its series binds to metrics beside its
+// activation, and a drop before that is in the answer alone.
+func (w telemetry) counting() {
+	w.t.Helper()
+	until(w.t, "the row has no series of its drops", func() bool { return slices.Contains(w.metrics.Inventory(), "aiops_remote_dropped_total") })
+}
+
 // run mounts the proxy, with the intercept bounds of metrics, and plays the activation of
 // its instance, which holds the session after it.
 func (w telemetry) run(bounds metrics.Bounds, play func(p *peer)) *kernel.Fiber {
@@ -176,6 +191,7 @@ func (w telemetry) run(bounds metrics.Bounds, play func(p *peer)) *kernel.Fiber 
 	played := make(chan struct{})
 	w.serve(&instance{play: func(_ int, p *peer) error {
 		p.activate(nil)
+		w.counting()
 		play(p)
 		close(played)
 		return p.hold()
@@ -309,7 +325,7 @@ func TestTelemetryBounds(t *testing.T) {
 			logsData(line(9, "kept"), line(9, "over", "op", long), line(9, wide)), [3]int{2, 3, 2}},
 		{"name", metrics.Bounds{}, first(counter("calls_total", number(1)), counter("aiops_echo_calls_ms", number(1)), histogram("aiops_echo_calls_total", 1, 1),
 			counter("aiops_remote_dropped_total", number(9, "reason", "rate"))), nil, nil, [3]int{4, 0, 0}},
-		{"form", metrics.Bounds{}, first(total, histogram("aiops_echo_time_seconds", 2, 1), histogram("aiops_echo_time_seconds", 1, 1, make([]float64, 300)...), histogram("aiops_echo_time_seconds", 1, 1, 2, 1),
+		{"form", metrics.Bounds{}, first(total, histogram("aiops_echo_time_seconds", 2, 1), histogram("aiops_echo_time_seconds", 1, 1, ascending(257)...), histogram("aiops_echo_time_seconds", 1, 1, 2, 1),
 			counter(m, number(-1)), counter(m, &metricsv1.NumberDataPoint{}), counter(m, &metricsv1.NumberDataPoint{Attributes: flag, Value: number(1).Value}), counter(m, number(1, "Op", "a")), &metricsv1.Metric{Name: m},
 			&metricsv1.Metric{Name: m, Data: &metricsv1.Metric_Summary{Summary: &metricsv1.Summary{DataPoints: []*metricsv1.SummaryDataPoint{{}, {}}}}},
 			counter("aiops_echo_kept_total", number(1, "op", "a"))), // another key than the metric has
@@ -372,6 +388,16 @@ func TestTelemetryBounds(t *testing.T) {
 		})
 		until(t, "no export over the rate is counted", func() bool { return w.value("aiops_remote_dropped_total", "reason", "rate") > 0 })
 	})
+	// Logs has no answer, so the series of the row alone tells of a frame that was dropped.
+	t.Run("rate of logs", func(t *testing.T) {
+		w := newTelemetry(t)
+		w.run(metrics.Bounds{ExportsPerSecond: 1}, func(p *peer) {
+			for range 10 {
+				p.logs(t, []byte{0xff})
+			}
+		})
+		until(t, "no Logs over the rate is counted", func() bool { return w.value("aiops_remote_dropped_total", "reason", "rate") > 0 })
+	})
 }
 
 // The points, the spans and their fields that are in the bounds reach the providers.
@@ -382,7 +408,7 @@ func TestTelemetryReachesItsProviders(t *testing.T) {
 	child.Status = &tracev1.Status{Code: tracev1.Status_STATUS_CODE_ERROR, Message: "it broke"}
 	w.run(metrics.Bounds{}, func(p *peer) {
 		whole := &metricsv1.NumberDataPoint{Attributes: attrs("b", "2", "a", "1"), Value: &metricsv1.NumberDataPoint_AsInt{AsInt: 3}}
-		ms := metricsData(counter("aiops_echo_calls_total", number(2, "a", "1", "b", "2"), whole), histogram("aiops_echo_time_seconds", 1, 3, 1, 5),
+		ms := metricsData(counter("aiops_echo_calls_total", number(2, "a", "1", "b", "2"), whole), histogram("aiops_echo_time_seconds", 1, 3, 1, 5), histogram("aiops_echo_wide_seconds", 1, 3, ascending(256)...),
 			&metricsv1.Metric{Name: "aiops_echo_queue_items", Data: &metricsv1.Metric_Gauge{Gauge: &metricsv1.Gauge{DataPoints: []*metricsv1.NumberDataPoint{number(4), number(6)}}}})
 		if n := p.metrics(t, ms) + p.spans(t, spansData(child)); n != 0 {
 			t.Errorf("%d records in the bounds were dropped", n)
@@ -492,6 +518,7 @@ func TestSeriesLeaveWithTheProxyRow(t *testing.T) {
 	sent, end := make(chan int, 2), make(chan struct{})
 	w.serve(&instance{play: func(n int, p *peer) error {
 		p.activate(nil)
+		w.counting()
 		p.metrics(t, metricsData(counter(fmt.Sprintf("aiops_echo_session%d_total", n), number(1)), counter("bad", number(1))))
 		sent <- n
 		if n == 1 {

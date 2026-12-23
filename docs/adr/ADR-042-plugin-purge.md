@@ -104,6 +104,14 @@ Three facts of the code shaped the decisions:
    three logins; (c) a state `purging` that the next leader resumes by itself, which
    deletes data after a restart that the operator may have made to stop it. Taken: (a).
 
+   Note of 2026-12-23: a purge also refuses, before step 2, while anything in another
+   schema depends on the plugin's, as a foreign key, a view or a trigger, and names each.
+   So it does with what is in no schema and not the plugin's alone: a cast, the membership
+   in a publication or an event trigger.
+   No plugin that passes the migration lint has one, but the lint is no boundary (ADR-064
+   decision 27), and the drop of the schema would take it along without a word. The operator
+   removes it and purges again.
+
 5. **The registry keeps the record** (ADR-064 decision 26). A purged namespace stays in
    the registry as `purged`, so the name derived from the plugin id stays held for that id
    and is refused to any other. Installing and enabling the same plugin again makes the

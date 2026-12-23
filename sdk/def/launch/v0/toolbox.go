@@ -342,6 +342,9 @@ type GenerateRequest struct {
 // RunnerImage of a registry by digest, the image held under it and the binary fit to
 // its platform, and answers an empty report or the error of the first that fails, so
 // that plugin verify starts no unit for a run that cannot happen (ADR-061 decision 81).
+//
+// Seed is what the run gives the fakes behind the callbacks of a local process of the
+// runtime remote (added at 0.8; ADR-041, the addition of 2026-12-23 under decision 35).
 type SuiteRequest struct {
 	Dir         string
 	Definitions map[string]string
@@ -353,12 +356,31 @@ type SuiteRequest struct {
 	RunnerImage string
 	Home, ID    string
 	Preflight   bool
+	Seed        Seed
+}
+
+// Seed is the file of plugin check --seed: the tenant under which the run serves the
+// callbacks, "default" where it is empty, and the values, by name, that the fake of secrets
+// holds in the scope of the plugin (added at 0.8).
+type Seed struct {
+	Tenant  string            `json:"tenant,omitempty"`
+	Secrets map[string]string `json:"secrets,omitempty"`
 }
 
 // SuiteReport is per definition its suite revision, the halves that ran and each
-// failed obligation by id.
+// failed obligation by id; and the callbacks that a local process of the runtime remote
+// made and the run answered, in their order (added at 0.8). A text of it may hold a value of
+// the Seed, which the operations library takes out of its own report.
 type SuiteReport struct {
 	Definitions []SuiteResult
+	Calls       []Call
+}
+
+// Call is one callback that a run answered with no error: the name of its definition, the
+// tenant that it was served under, its method and the string fields of its request.
+type Call struct {
+	Definition, Tenant, Method string
+	Args                       []string
 }
 
 // SuiteResult is the run of one definition's suite, or of the plugin's own tests: each

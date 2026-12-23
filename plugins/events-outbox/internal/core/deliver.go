@@ -68,13 +68,17 @@ type item struct {
 	event events.Event
 }
 
-// next reads the item of a subscription, and nil when it waits for none or is gone.
+// next reads the item of a subscription, and nil when it waits for none or is gone. As a plain
+// join PostgreSQL would read every event that the sweep has not taken yet, or that waits.
 func (r *row) next(ctx context.Context, tx sql.Tx, subscription string) (*item, error) {
 	var i item
-	err := r.drv.Pgx(tx).QueryRow(ctx, `SELECT s.scope, s.topic, o.event_id::text, o.seq, o.payload
-		FROM events_outbox.subscription s JOIN events_outbox.outbox o ON o.tenant_id = s.tenant_id AND o.topic = s.topic AND o.seq > s.acked_through
-		WHERE s.id = $1 AND NOT EXISTS (SELECT 1 FROM events_outbox.ack a WHERE a.subscription_id = s.id AND a.seq = o.seq)
-		ORDER BY o.seq LIMIT 1`, subscription).Scan(&i.scope, &i.topic, &i.event.ID, &i.event.Seq, &i.event.Payload)
+	err := r.drv.Pgx(tx).QueryRow(ctx, `SELECT s.scope, s.topic, h.event_id::text, h.seq, h.payload
+		FROM events_outbox.subscription s CROSS JOIN LATERAL (
+			SELECT o.event_id, o.seq, o.payload FROM events_outbox.outbox o
+			WHERE o.tenant_id = s.tenant_id AND o.topic = s.topic AND o.seq > s.acked_through
+				AND NOT EXISTS (SELECT 1 FROM events_outbox.ack a WHERE a.subscription_id = s.id AND a.seq = o.seq)
+			ORDER BY o.seq LIMIT 1) h
+		WHERE s.id = $1`, subscription).Scan(&i.scope, &i.topic, &i.event.ID, &i.event.Seq, &i.event.Payload)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

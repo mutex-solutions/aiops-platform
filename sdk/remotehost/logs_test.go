@@ -194,6 +194,31 @@ func TestTheLinesFitTheirFrames(t *testing.T) {
 	k.ping()
 }
 
+// A flush that fails puts its lines back, and the count of those that the full buffer had
+// dropped stays right: each line is written, or it is in the count of the last notice.
+func TestAFailedFlushKeepsTheCount(t *testing.T) {
+	var out bytes.Buffer
+	b := &logBuffer{}
+	log := slog.New(b.to(slog.NewTextHandler(&out, nil)))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	a := &activation{s: &session{ctx: ctx}} // whose session takes nothing
+	b.hold(a)
+	for range 5 * keptLines {
+		log.Info("x")
+	}
+	b.flush()
+	b.flush()
+	for range 10 {
+		log.Info("x")
+	}
+	b.release(a)
+	left := strings.Count(out.String(), "msg=x")
+	if want := "lines=" + strconv.Itoa(5*keptLines+10-left); left != keptLines-1 || strings.Count(out.String(), "were dropped") != 1 || !strings.Contains(out.String(), want+"\n") {
+		t.Errorf("%d lines are left, and the first line is %.200s, want one with %s", left, &out, want)
+	}
+}
+
 // The values of a line cross as the text handler of the standard error stream writes them.
 func TestTheAttributesReadAsOnStderr(t *testing.T) {
 	var out bytes.Buffer

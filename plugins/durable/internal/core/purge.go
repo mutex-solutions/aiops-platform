@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -163,6 +164,11 @@ func (a *activation) Purge(ctx context.Context, scope, tenant string) ([]sd.Drop
 	if len(needed) != 0 {
 		return nil, fmt.Errorf("%w: kind %v of %s", sd.ErrNoReconciler, slices.Sorted(maps.Keys(needed)), scope)
 	}
+	if s, ok := a.memory.Schema(scope); ok && s.Version != 0 {
+		if err := a.alone(ctx, s.Name); err != nil {
+			return nil, fmt.Errorf("durable: purge of %s: %w", scope, err)
+		}
+	}
 
 	a.forget(scope) // whatever happens now, an enable makes it again
 	var errs []error
@@ -230,6 +236,43 @@ func (a *activation) unused(scope string) error {
 		return fmt.Errorf("%w: %s: rows %v", sd.ErrInUse, scope, slices.Sorted(maps.Keys(rows)))
 	}
 	return nil
+}
+
+// dependents names what would go with the schema $1 and is not part of it. A constraint, a
+// rule, a trigger, a policy or a default is part of what it is on. Anything else is when all
+// that it depends on is, as a cast between two types of the schema; one in another schema
+// depends on that one, the membership in a publication on the publication, and an event
+// trigger, which no plugin may make, on its function alone.
+const dependents = `WITH own AS (SELECT classid, objid FROM pg_depend WHERE refclassid = 'pg_namespace'::regclass AND refobjid = $1::text::regnamespace AND deptype = 'n'
+		UNION SELECT 'pg_class'::regclass, oid FROM pg_class WHERE relnamespace = $1::text::regnamespace
+		UNION SELECT 'pg_type'::regclass, oid FROM pg_type WHERE typnamespace = $1::text::regnamespace
+		UNION SELECT 'pg_namespace'::regclass, $1::text::regnamespace)
+	SELECT DISTINCT concat(pg_describe_object(d.classid, d.objid, 0), ' on domain ' || t.oid::regtype) FROM pg_depend d
+	LEFT JOIN pg_class c ON c.oid = CASE d.classid WHEN 'pg_constraint'::regclass THEN (SELECT conrelid FROM pg_constraint WHERE oid = d.objid)
+		WHEN 'pg_rewrite'::regclass THEN (SELECT ev_class FROM pg_rewrite WHERE oid = d.objid)
+		WHEN 'pg_trigger'::regclass THEN (SELECT tgrelid FROM pg_trigger WHERE oid = d.objid)
+		WHEN 'pg_policy'::regclass THEN (SELECT polrelid FROM pg_policy WHERE oid = d.objid)
+		WHEN 'pg_attrdef'::regclass THEN (SELECT adrelid FROM pg_attrdef WHERE oid = d.objid) END
+	LEFT JOIN pg_type t ON d.classid = 'pg_constraint'::regclass AND t.oid = (SELECT contypid FROM pg_constraint WHERE oid = d.objid)
+	WHERE d.deptype IN ('n', 'a') AND (d.refclassid, d.refobjid) IN (TABLE own) AND (d.classid, d.objid) NOT IN (TABLE own)
+		AND coalesce(coalesce(c.relnamespace, t.typnamespace) <> $1::text::regnamespace,
+			d.classid = 'pg_event_trigger'::regclass OR EXISTS (SELECT FROM pg_depend o
+				WHERE (o.classid, o.objid) = (d.classid, d.objid) AND (o.refclassid, o.refobjid) NOT IN (TABLE own))) ORDER BY 1`
+
+// alone refuses a schema that something of another one depends on. The migration lint allows
+// no plugin that, and is no boundary (ADR-064 decision 27).
+func (a *activation) alone(ctx context.Context, schema string) error {
+	return a.migration.MigrationTx(ctx, schema, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, dependents, pgx.Identifier{schema}.Sanitize())
+		if err != nil {
+			return err
+		}
+		names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err == nil && len(names) != 0 {
+			err = fmt.Errorf("schema %s: nothing is deleted while others depend on it: %s", schema, strings.Join(names, "; "))
+		}
+		return err
+	})
 }
 
 // dropSchema drops a schema with its version table, and has every process read again what

@@ -22,6 +22,8 @@ import (
 	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
 	"github.com/mutex-solutions/aiops-platform/examples/scoped"
 	"github.com/mutex-solutions/aiops-platform/internal/aiopsctl"
+	"github.com/mutex-solutions/aiops-platform/internal/authoring"
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
@@ -48,6 +50,22 @@ const (
 	vaultTwo    = "acme/vault-two"
 )
 
+// A plugin that is packed imports no other one, so the second ledger is a copy of the first.
+func TestTheLedgersAreOnePlugin(t *testing.T) {
+	read := func(dir string) string {
+		b, err := os.ReadFile(filepath.Join("plugins", dir, "plugin.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	names := strings.NewReplacer("// Package ledger is ", "// Package ledgertwo is ", "\npackage ledger\n", "\npackage ledgertwo\n",
+		`const ID = "`+ledger.ID+`"`, `const ID = "`+ledgertwo.ID+`"`)
+	if names.Replace(read("ledger")) != read("ledger-two") {
+		t.Error("plugins/ledger-two/plugin.go is not plugins/ledger/plugin.go under the other names")
+	}
+}
+
 // purgeSite is one running process with a database and a bucket of its own.
 type purgeSite struct {
 	t      *testing.T
@@ -67,8 +85,8 @@ func purgeStores(t *testing.T) {
 }
 
 // newPurgeSite boots the site with the rows more on the profile layer. The home installs
-// both ledgers, each with one disabled row.
-func newPurgeSite(t *testing.T, more string) *purgeSite {
+// both ledgers, each with one disabled row, and what install adds to it.
+func newPurgeSite(t *testing.T, more string, install ...func(home string) error) *purgeSite {
 	t.Helper()
 	purgeStores(t)
 	bin := harness.Binary(t) // which skips under -short
@@ -104,7 +122,13 @@ func newPurgeSite(t *testing.T, more string) *purgeSite {
 	}
 	s.p, err = harness.Start(t, bin, harness.Options{Profile: "dev", Context: t.Context(), Limits: harness.ReleaseLimits, RefsDir: refs, Install: func(home string) error {
 		s.patch = filepath.Join(home, "profiles", "dev", "aiops.patch.yml")
-		return installPurged(home, fmt.Sprintf(purgeRows, s.db.RolePrefix)+smokeboot.AnyPorts+more)
+		err := installPurged(home, fmt.Sprintf(purgeRows, s.db.RolePrefix)+smokeboot.AnyPorts+more)
+		for _, add := range install {
+			if err == nil {
+				err = add(home)
+			}
+		}
+		return err
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -237,6 +261,15 @@ func (s *purgeSite) settles(what string, ok func() (bool, error)) {
 	}
 }
 
+// noUnits are the tools of aiopsctl on a host where it reaches no container runtime, as inside
+// a container: the unit of a remote plugin is stopped there by a command of its own. An
+// instance of these cases is a process of the test and no unit.
+type noUnits struct{ launch.Tools }
+
+func (noUnits) Unit(context.Context, launch.UnitRequest) (launch.UnitReport, error) {
+	return launch.UnitReport{}, launch.ErrNotCarried
+}
+
 type ctlResult struct {
 	code        int
 	out, errOut string
@@ -250,9 +283,12 @@ func (s *purgeSite) ctl(dir string, args ...string) ctlResult {
 		s.t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer
+	tools := authoring.New()
+	tools.Signed, tools.Progress, tools.Suites = d.Signed, &errOut, packSuites
 	code := aiopsctl.Run(s.t.Context(), args, aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &errOut, Dir: dir, Files: os.DirFS("/"),
 		Environ: []string{"PWD=" + dir, "AIOPS_HOME=" + s.p.Home, "AIOPS_KEY_PASSWORD=test"}},
-		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Release: d.Release, Limits: d.Limits, Shipped: d.Shipped, Suites: packSuites})
+		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Release: d.Release, Limits: d.Limits, Shipped: d.Shipped, Suites: packSuites,
+			Tools: noUnits{tools}})
 	return ctlResult{code, out.String(), errOut.String()}
 }
 
@@ -704,6 +740,37 @@ func (s *purgeSite) changes(t *testing.T) {
 	}
 	if _, err := s.Digest(t.Context(), ledger.ID); err == nil || !strings.Contains(err.Error(), "jobs_queue.river_new") {
 		t.Errorf("the digest with a table of River that it does not know = %v", err)
+	}
+}
+
+// A digest covers what a relation has beside its columns and rights, so that a purge that
+// takes a foreign key, or anything like it, from another schema is seen.
+func TestDigestCoversConstraintsDefaultsAndTriggersOnDSN(t *testing.T) {
+	db := sqlfake.New(t)
+	p := residue.Probe{Prefix: db.RolePrefix, Objects: func(context.Context) (map[string]string, error) { return nil, nil },
+		Column: func(ctx context.Context, q string) ([]string, error) { return smokeboot.Column(ctx, db, q) }}
+	if err := smokeboot.Exec(t.Context(), db, `CREATE SCHEMA `+ledgerSchema+`; CREATE TABLE `+ledgerSchema+`.entries (id text PRIMARY KEY);
+		CREATE SCHEMA other; CREATE TABLE other.entries (id text CONSTRAINT leads REFERENCES `+ledgerSchema+`.entries, n int DEFAULT 1 CHECK (n > 0))`); err != nil {
+		t.Fatal(err)
+	}
+	digest := func() map[string]string {
+		d, err := p.Digest(t.Context(), ledger.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	last := digest()
+	for _, q := range []string{"DROP SCHEMA " + ledgerSchema + " CASCADE", "ALTER TABLE other.entries DROP CONSTRAINT entries_n_check", "ALTER TABLE other.entries ALTER n SET DEFAULT 2",
+		"CREATE TRIGGER planted BEFORE UPDATE ON other.entries FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()", "ALTER TABLE other.entries DISABLE TRIGGER planted"} {
+		if err := smokeboot.Exec(t.Context(), db, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		now := digest()
+		if got := residue.Changed(last, now); !slices.Equal(got, []string{"changed: relation other.entries"}) {
+			t.Errorf("%s: the digest shows %q, want the table", q, got)
+		}
+		last = now
 	}
 }
 

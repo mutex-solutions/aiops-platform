@@ -116,6 +116,9 @@ func builtAiopsctl(t *testing.T, repo string) (bin, home string) {
 // step 4 starts `python -m example_stamper_remote` on the pinned interpreter, and step 7
 // packs its image from the base image by digest and the wheels that the Makefile filled
 // (G4-D24, G4-D25).
+//
+// The two ledgers of test/dist/plugins are checked too: the exit of S3 packs them as an
+// author does, and pack refuses what check refuses (ADR-064 decisions 33 and 42).
 func TestPluginCheckOnEveryPlugin(t *testing.T) {
 	if testing.Short() {
 		t.Skip(standingRule)
@@ -123,14 +126,14 @@ func TestPluginCheckOnEveryPlugin(t *testing.T) {
 	repo := abs(t, filepath.Join("..", ".."))
 	bin, home := builtAiopsctl(t, repo)
 	against := filepath.Join(repo, "test", "dist", "distribution.yaml")
-	checkEach(t, plugins(t, repo), func(t *testing.T, dir string) {
+	checkEach(t, append(plugins(t, repo), "test/dist/plugins/ledger", "test/dist/plugins/ledger-two"), func(t *testing.T, dir string) {
 		checkOne(t, bin, home, repo, against, dir)
 	})
 }
 
 func pluginCheckCommand(t testing.TB, bin, home, repo, against, dir string) *exec.Cmd {
 	args := []string{"plugin", "check", "--json"}
-	if strings.HasPrefix(dir, "examples/") {
+	if !strings.HasPrefix(dir, "plugins/") {
 		args = append(args, "--against", against)
 	}
 	cmd := exec.CommandContext(t.Context(), bin, args...)

@@ -44,8 +44,10 @@ func TestKilledWorkerProcess(t *testing.T) {
 }
 
 // TestKilledWorkerOnDSN kills a process with SIGKILL while a subscriber is at work on an
-// event. With the defaults of every row another process delivers that event and the one behind
-// it, in order, within three minutes: the attempt of a job may last for over an hour.
+// event. With the defaults of every row another process, which runs already, delivers that
+// event and the one behind it, in order, within three minutes: the attempt of a job may last
+// for over an hour. A process that starts after the kill counts the minute without a sign of
+// life from its own start, and that start alone took over a minute on four busy CPUs.
 func TestKilledWorkerOnDSN(t *testing.T) {
 	s := newLedgerSite(t)
 	s.write(`    - {id: kv, plugin: aiops/kv-postgres, roles: [api]}
@@ -75,7 +77,7 @@ func TestKilledWorkerOnDSN(t *testing.T) {
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}
-		return func() { _ = c.Process.Kill(); _ = c.Wait() }
+		return func() { _ = c.Process.Kill(); _ = c.Wait() } // a second call does nothing
 	}
 	ask := func(query string) string {
 		got, err := smokeboot.Column(t.Context(), s.db, query)
@@ -96,14 +98,18 @@ func TestKilledWorkerOnDSN(t *testing.T) {
 		return got
 	}
 
-	kill := start()
-	defer func() { kill() }()
-	// The boot of a process of its own takes most of poll's 30 s on a busy machine.
-	for begun := time.Now(); ask("SELECT topic FROM events_outbox.subscriber") != "news"; time.Sleep(100 * time.Millisecond) {
-		if time.Since(begun) > 2*time.Minute {
-			t.Fatal("timed out waiting for a subscriber")
+	// The boot of a process of its own takes most of poll's 30 s on a busy machine, and more.
+	booted := func(what, query, want string) {
+		t.Helper()
+		for begun := time.Now(); ask(query) != want; time.Sleep(100 * time.Millisecond) {
+			if time.Since(begun) > 2*time.Minute {
+				t.Fatalf("timed out waiting for %s: %s", what, ask(query))
+			}
 		}
 	}
+	kill := start()
+	defer kill()
+	booted("a subscriber", "SELECT topic FROM events_outbox.subscriber", "news")
 	emit("one")
 	poll(t, "the first event", func() bool { return slices.Equal(taken(), []string{"one"}) })
 	locks := func(granted string) bool {
@@ -118,12 +124,13 @@ func TestKilledWorkerOnDSN(t *testing.T) {
 	poll(t, "the lock", func() bool { return locks("granted") })
 	emit("two") // whose handler waits for it
 	poll(t, "a handler at work", func() bool { return locks("NOT granted") })
+	defer start()()
+	booted("the client of the other process", "SELECT count(*)::text FROM jobs_queue.client_beat", "2")
 	kill()
 	killed := time.Now()
 	release()
 	<-released
 	emit("three")
-	kill = start()
 	for len(taken()) < 3 && time.Since(killed) < 3*time.Minute {
 		time.Sleep(200 * time.Millisecond)
 	}

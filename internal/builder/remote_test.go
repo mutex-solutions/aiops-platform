@@ -4,8 +4,11 @@ package builder
 
 import (
 	"fmt"
+	"go/format"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -43,11 +46,8 @@ func TestRemoteSuiteTest(t *testing.T) {
 			src, err := RemoteSuiteTest(d)
 			for _, want := range []string{rootModule + "/internal/remotesuite", rootModule + "/sdk/def/launch/v0/fake", rootModule + "/sdk/def/sidecars/v0/fake",
 				rootModule + "/sdk/def/echoers/v0/conformance", rootModule + "/sdk/def/echoers/v0/fake", rootModule + "/sdk/def/stampers/v0/conformance",
-				rootModule + "/sdk/def/blob/v0/fake", `{Definition: "blob", Need: kernel.Need(d1.Key), Want: kernel.Want(d1.Key)`,
-				rootModule + "/sdk/def/kv/v0/fake", `{Definition: "kv", Need: kernel.Need(d3.Key), Want: kernel.Want(d3.Key)`,
-				rootModule + "/sdk/def/metrics/v0/fake", `{Definition: "metrics", Need: kernel.Need(d4.Key), Want: kernel.Want(d4.Key)`,
-				rootModule + "/sdk/def/secrets/v0/fake", `{Definition: "secrets", Need: kernel.Need(d6.Key), Want: kernel.Want(d6.Key)`,
-				rootModule + "/sdk/def/tracer/v0/fake", `{Definition: "tracer", Need: kernel.Need(d8.Key), Want: kernel.Want(d8.Key)`,
+				rootModule + "/sdk/def/blob/v0/fake", rootModule + "/sdk/def/kv/v0/fake", rootModule + "/sdk/def/metrics/v0/fake",
+				rootModule + "/sdk/def/secrets/v0/fake", rootModule + "/sdk/def/tracer/v0/fake",
 				fmt.Sprintf(`{Name: "echoers", Revision: %d,`, d.Serves.Definitions["echoers"][0].Suite), fmt.Sprintf(`{Name: "stampers", Revision: %d,`, d.Serves.Definitions["stampers"][0].Suite),
 				rootModule + "/test/dist/def/probe/v0/fake", `{Definition: "probe", Need: kernel.Need(d5.Key), Want: kernel.Want(d5.Key)`,
 				`d5.Seen.Use("early"), d5.Seen.Use("late"), d5.Signed.Use("default")`, "func TestActivation(t *testing.T)", "func TestSuites(t *testing.T)"} {
@@ -62,7 +62,7 @@ func TestRemoteSuiteTest(t *testing.T) {
 		{"the text passes the dispatch of each hook marked remote", func(t testing.TB) {
 			src, err := RemoteSuiteTest(read(t, "test/dist/distribution.yaml"))
 			for _, want := range []string{
-				"Fake: func() (kernel.Plugin, map[string]remotesuite.Dispatch) {",
+				"Fake: func(id string, seed launch.Seed) (kernel.Plugin, map[string]remotesuite.Dispatch) {",
 				`"probe/seen": func(ctx context.Context, msg string) (any, error) { return f.Dispatch(ctx, d5.Seen, msg) }`,
 				`"probe/signed": func(ctx context.Context, msg string) (any, error) { return f.Dispatch(ctx, d5.Signed, msg) }`,
 			} {
@@ -100,6 +100,88 @@ func TestRemoteSuiteTest(t *testing.T) {
 	}
 }
 
+// callbackOf is the line of the callback definition name in src, a test file of
+// suites/runtime-remote.test, up to its fake.
+func callbackOf(src []byte, name string) string {
+	_, rest, _ := strings.Cut(string(src), fmt.Sprintf("{Definition: %q", name))
+	line, _, _ := strings.Cut(rest, "Fake:")
+	return line
+}
+
+// Of each callback definition of sdk/def the binary serves the wire form that the generator
+// writes, over the fake, so that step 4 answers a plugin as a server does (ADR-064 decision
+// 39). kv and blob are a need or a want; secrets, which is provider-bound, a need alone; and
+// metrics and tracer a want alone, which the proxy answers itself.
+func TestRemoteSuiteFileServesKV(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "dist", "distribution.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := boot.ReadDistribution("dist/distribution.yaml", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := RemoteSuiteTest(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := format.Source(src); err != nil {
+		t.Fatalf("the file is no Go source: %v\n%s", err, src)
+	}
+	for name, form := range map[string][3]bool{ // the need, the want and the wire form
+		"kv": {true, true, true}, "blob": {true, true, true}, "secrets": {true, false, true}, "metrics": {false, true, false}, "tracer": {false, true, false},
+	} {
+		line := callbackOf(src, name)
+		if got := [3]bool{strings.Contains(line, "Need: kernel.Need("), strings.Contains(line, "Want: kernel.Want("), strings.Contains(line, ".Serve(")}; got != form {
+			t.Errorf("the entry of %s has the need, the want and the wire form %v, want %v:\n%s", name, got, form, line)
+		}
+		if adapter := rootModule + "/sdk/remote/def/" + name + "/v0"; !strings.Contains(string(src), strconv.Quote(adapter)) {
+			t.Errorf("the file imports no %s", adapter)
+		}
+	}
+}
+
+// A release build fails where its serves hold a callback definition whose fake or whose
+// adapter the binary does not link (ADR-044 decision 32; ADR-064 decision 39), so no step 4
+// runs with a callback that the binary cannot serve.
+func TestReleaseWithACallbackAndNoFakeFails(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "dist", "distribution.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := boot.ReadDistribution("dist/distribution.yaml", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := []Package{{ImportPath: rootModule + "/boot", Module: Module{Path: rootModule}}}
+	marks := func(drop string) error {
+		var graph []Package
+		for _, name := range []string{"echoers", "stampers"} {
+			graph = append(graph, Package{ImportPath: rootModule + "/sdk/def/" + name + "/v0/conformance", Module: Module{Path: rootModule}})
+		}
+		for _, name := range []string{"blob", "kv", "metrics", "secrets", "tracer", "launch", "sidecars", "tenants"} {
+			graph = append(graph, Package{ImportPath: rootModule + "/sdk/def/" + name + "/v0/fake", Module: Module{Path: rootModule}})
+		}
+		for _, name := range []string{"blob", "echoers", "kv", "metrics", "secrets", "stampers", "tracer"} {
+			graph = append(graph, Package{ImportPath: rootModule + "/sdk/remote/def/" + name + "/v0", Module: Module{Path: rootModule}})
+		}
+		return remoteMarks(d, slices.DeleteFunc(graph, func(p Package) bool { return p.ImportPath == drop }), server)
+	}
+	if err := marks(""); err != nil {
+		t.Fatalf("a binary that links what the release serves: %v", err)
+	}
+	for _, name := range []string{"blob", "kv", "metrics", "secrets", "tracer"} {
+		refused := func(t testing.TB, pkg string) {
+			want := "the served major " + name + "@0.1 is marked callback, and the binary links no " + pkg
+			if err := marks(pkg); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("a binary with no %s: %v; want %q", pkg, err, want)
+			}
+		}
+		refused(t, rootModule+"/sdk/def/"+name+"/v0/fake")
+		refused(t, rootModule+"/sdk/remote/def/"+name+"/v0")
+	}
+}
+
 // The marks of the serves fail a release build closed (ADR-044 decisions 32 and 37): the
 // binary that drives a remote process links, of each served major marked contrib, its
 // suite and its adapter, of each marked callback its fake, and of each definition that the
@@ -128,7 +210,7 @@ func TestTheMarksOfTheRemoteBinaryFailClosed(t *testing.T) {
 	links := func(drop string, more ...Package) []Package {
 		out := []Package{{ImportPath: "testing", Standard: true}}
 		for _, p := range []string{"/internal/remotesuite", "/sdk/def/echoers/v0/conformance", "/sdk/remote/def/echoers/v0", "/sdk/def/stampers/v0/conformance",
-			"/sdk/remote/def/stampers/v0", "/sdk/def/blob/v0/fake", "/sdk/def/kv/v0/fake", "/sdk/def/metrics/v0/fake", "/sdk/def/secrets/v0/fake", "/sdk/def/tenants/v0/fake", "/sdk/def/tracer/v0/fake", "/test/dist/def/probe/v0/fake", "/sdk/def/launch/v0/fake", "/sdk/def/sidecars/v0/fake", "/sdk/testkit/kerneltest"} {
+			"/sdk/remote/def/stampers/v0", "/sdk/remote/def/blob/v0", "/sdk/remote/def/kv/v0", "/sdk/remote/def/metrics/v0", "/sdk/remote/def/secrets/v0", "/sdk/remote/def/tracer/v0", "/sdk/def/blob/v0/fake", "/sdk/def/kv/v0/fake", "/sdk/def/metrics/v0/fake", "/sdk/def/secrets/v0/fake", "/sdk/def/tenants/v0/fake", "/sdk/def/tracer/v0/fake", "/test/dist/def/probe/v0/fake", "/sdk/def/launch/v0/fake", "/sdk/def/sidecars/v0/fake", "/sdk/testkit/kerneltest"} {
 			if p != drop {
 				out = append(out, pkg(rootModule+p))
 			}

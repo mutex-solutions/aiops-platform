@@ -196,7 +196,10 @@ func (p Probe) State(ctx context.Context, scope string) (map[string]string, erro
 var digests = []string{
 	`SELECT 'schema ' || nspname || E'\t' || md5(concat_ws('|', nspowner::regrole, nspacl)) FROM pg_namespace WHERE NOT ` + systemSchemas + ` AND nspname <> $schema`,
 	`SELECT 'relation ' || nspname || '.' || relname || E'\t' || md5(concat_ws('|', relkind, relowner::regrole, relacl, relrowsecurity, relforcerowsecurity,
-			(SELECT string_agg(concat_ws(' ', attname, format_type(atttypid, atttypmod), attnotnull, attacl), ',' ORDER BY attnum) FROM pg_attribute WHERE attrelid = c.oid AND attnum > 0 AND NOT attisdropped)))
+			(SELECT string_agg(concat_ws(' ', attname, format_type(atttypid, atttypmod), attnotnull, attacl), ',' ORDER BY attnum) FROM pg_attribute WHERE attrelid = c.oid AND attnum > 0 AND NOT attisdropped),
+			(SELECT string_agg(conname || ' ' || pg_get_constraintdef(oid), ',' ORDER BY conname) FROM pg_constraint WHERE conrelid = c.oid),
+			(SELECT string_agg(adnum || ' ' || pg_get_expr(adbin, adrelid), ',' ORDER BY adnum) FROM pg_attrdef WHERE adrelid = c.oid),
+			(SELECT string_agg(tgenabled::text || ' ' || pg_get_triggerdef(oid), ',' ORDER BY tgname) FROM pg_trigger WHERE tgrelid = c.oid AND NOT tgisinternal)))
 		FROM pg_class c JOIN pg_namespace n ON n.oid = relnamespace WHERE NOT ` + systemSchemas + ` AND nspname <> $schema AND relkind <> 't'`,
 	`SELECT 'function ' || nspname || '.' || proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' || E'\t' || md5(concat_ws('|', proowner::regrole, proacl, prosecdef, proconfig, prosrc))
 		FROM pg_proc p JOIN pg_namespace n ON n.oid = pronamespace WHERE NOT ` + systemSchemas + ` AND nspname <> $schema`,
@@ -225,8 +228,8 @@ const owners = `SELECT format('%I.%I', nspname, relname) || E'\t' || CASE
 	ORDER BY 1`
 
 // Digest returns a hash of each thing that the scopes of the site but except own, and of what
-// they share: every schema with its owner and rights, every table, function and policy, the
-// rows of each scope in each table, every role with its memberships, and every object. Two
+// they share: every schema with its owner and rights, every table with its constraints,
+// defaults and triggers, every function and policy, the rows of each scope in each table, every role with its memberships, and every object. Two
 // digests are equal when nothing of any other scope changed between them.
 func (p Probe) Digest(ctx context.Context, except string) (map[string]string, error) {
 	at, err := p.place(except, "")

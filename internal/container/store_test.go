@@ -130,9 +130,22 @@ func TestStartStoreDocker(t *testing.T) {
 		t.Errorf("no internal network create: %q", f.calls)
 	}
 	run := "docker run -d --name " + st.Container + " --pull=never --network " + st.Network +
-		" --label org.aiops.store=postgres --label org.aiops.store.owner=" + st.Owner + " -p 127.0.0.1::5432 --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=postgres " + PostgresImage
+		" --label org.aiops.store=postgres --label org.aiops.store.owner=" + st.Owner + " -p 127.0.0.1::5432 --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=postgres " + PostgresImage + " -c max_connections=400"
 	if !hasCall(f.calls, run) {
 		t.Errorf("run call differs:\n%q\nwant %q", f.calls, run)
+	}
+}
+
+// The race line of the test job runs four packages at once on the one server, whose cases
+// open over 70 connections in cmd/aiopsctl/smokeboot alone. PostgreSQL takes 100 by default,
+// and refuses what comes on top in whichever case is the last to ask.
+func TestStartStoreTakesTheConnectionsOfEveryPackage(t *testing.T) {
+	f := &storeFake{}
+	if _, err := (Runtime{Exec: f.exec}).StartStore(t.Context(), StoreRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(f.calls, func(c string) bool { return strings.HasSuffix(c, " "+PostgresImage+" -c max_connections=400") }) {
+		t.Errorf("no server with 400 connections: %q", f.calls)
 	}
 }
 
@@ -260,7 +273,7 @@ func TestStartStoreGivenNetworkAndPodman(t *testing.T) {
 	if strings.Contains(strings.Join(f.calls, "\n"), "podman network create ") {
 		t.Error("given network was created")
 	}
-	if !hasCall(f.calls, "podman run -d --name pg --pull=never --network given-net --label org.aiops.store=postgres --label org.aiops.store.owner="+st.Owner+" -p 127.0.0.1::5432 --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=postgres --http-proxy=false "+PostgresImage) {
+	if !hasCall(f.calls, "podman run -d --name pg --pull=never --network given-net --label org.aiops.store=postgres --label org.aiops.store.owner="+st.Owner+" -p 127.0.0.1::5432 --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=postgres --http-proxy=false "+PostgresImage+" -c max_connections=400") {
 		t.Errorf("podman run call differs: %q", f.calls)
 	}
 }

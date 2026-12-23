@@ -115,7 +115,7 @@ key tenantMint: tenant-handle
 key tracer: telemetry
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:3cebd4f447f17f46b35a4eda373c6cc71e6aa141cbcefe2cd0ba00b2fbea20ca is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:a59e769609821dea1f9d33d9b2c4615c6e48a2022bdccc090bf64561e7727780 is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)

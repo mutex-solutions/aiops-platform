@@ -225,6 +225,7 @@ func once(all []string) (out []string) {
 // TestEventsOutboxSuiteOnDSN is the suite of events on the real chain: the outbox is made
 // by durable, the jobs run on River, and a purge goes through durablePurge.
 func TestEventsOutboxSuiteOnDSN(t *testing.T) {
+	t.Parallel()
 	needDSN(t)
 	conformance.Run(t, func(t *testing.T) conformance.Env { return newOutboxSite(t, 10).env })
 }
@@ -234,6 +235,7 @@ func TestEventsOutboxSuiteOnDSN(t *testing.T) {
 // again (ADR-064 decision 12). It does so under a lease on the subscriber, so it brings
 // back none that left and was purged.
 func TestEventsOutboxRegistersAgainOnDSN(t *testing.T) {
+	t.Parallel()
 	s := newOutboxSite(t, 10)
 	purge := func(ctx context.Context, scope string) error {
 		_, err := s.ask(ctx, "p_events_outbox", "SELECT events_outbox.purge($1, '{}')", scope)
@@ -285,6 +287,7 @@ func TestEventsOutboxRegistersAgainOnDSN(t *testing.T) {
 // TestEventsOutboxOnDSN holds the relay to what one bad neighbour must not do: a topic
 // with no subscriber, a handler that fails or panics, a subscriber that left and a purge.
 func TestEventsOutboxOnDSN(t *testing.T) {
+	t.Parallel()
 	const a, b = "tenant-a", "tenant-b"
 	s := newOutboxSite(t, 10)
 	poison := func(tenant string, e events.Event) error {
@@ -375,6 +378,7 @@ func TestEventsOutboxOnDSN(t *testing.T) {
 // the load row, and every one of them within the 30 s of ADR-064 decision 40, though the
 // events of a tenant come one after the other.
 func TestEventsOutboxKeepsUpOnDSN(t *testing.T) {
+	t.Parallel()
 	s := newOutboxSite(t, 10)
 	one, two := subscriber(t, s.env, "one", nil, "work"), subscriber(t, s.env, "two", nil, "work")
 	ids := numbered("e", 1000)
@@ -400,6 +404,7 @@ func TestEventsOutboxKeepsUpOnDSN(t *testing.T) {
 // TestEventsOutboxRestartsOnDSN restarts the provider in place while events come in: every
 // emit that was acknowledged is delivered, in order.
 func TestEventsOutboxRestartsOnDSN(t *testing.T) {
+	t.Parallel()
 	s := newOutboxSite(t, 10)
 	r := subscriber(t, s.env, "reader", nil, "work")
 	var acknowledged []string
@@ -441,6 +446,7 @@ func TestEventsOutboxRestartsOnDSN(t *testing.T) {
 // TestEventsOutboxTwoProcessesOnDSN: the subscriber lives on one of two processes, and each
 // of them may fetch its jobs. Then every session of both ends, the doorbells too.
 func TestEventsOutboxTwoProcessesOnDSN(t *testing.T) {
+	t.Parallel()
 	s := newOutboxSite(t, 10)
 	other := s.second(t)
 	emitter := subscriber(t, s.env, "emitter", nil)

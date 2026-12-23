@@ -12,6 +12,7 @@ import (
 	"time"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 )
 
@@ -34,11 +35,19 @@ func (a *activation) operation(ctx context.Context, op reload.Result) {
 	}
 	resume := sync.OnceFunc(a.interrupt())
 	defer resume()
-	if !begins {
+	if begins {
+		declared := map[string]launch.ModuleInfo{}
+		for id, ref := range a.schemas.Mounted() {
+			declared[id] = a.declares(ref)
+		}
+		a.op.mu.Lock()
+		a.op.declared = declared
+		a.op.mu.Unlock()
+	} else {
 		defer func() {
 			a.op.mu.Lock()
 			again := len(a.op.slow) != 0
-			a.op.slow = nil
+			a.op.slow, a.op.declared = nil, nil
 			a.op.mu.Unlock()
 			if again {
 				a.poke(true)

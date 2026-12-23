@@ -3,6 +3,7 @@
 package loader
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"reflect"
@@ -153,7 +154,7 @@ func newFx(t testing.TB, o fxOpt) *fx {
 		mount = func(ps ...kernel.Plugin) { kerneltest.Mount(root, ps...) }
 		mount(lp)
 	}
-	l.RoleName, l.Keys, l.Modules = cmp(o.role, "api"), o.keys, o.modules
+	l.RoleName, l.Keys, l.Modules = cmp.Or(o.role, "api"), o.keys, o.modules
 	for _, s := range o.rows {
 		l.Current.Rows = append(l.Current.Rows, launch.Row{ID: s.ID, Plugin: s.Plugin, Parent: s.Parent, Origin: s.Origin, Enabled: s.Enabled, Roles: s.Roles})
 	}
@@ -185,13 +186,6 @@ func bareKernel(t *testing.T) (*kernel.Root, *launchfake.Launcher) {
 	l.RoleName = "api"
 	kerneltest.Mount(root, lp)
 	return root, l
-}
-
-func cmp(a, b string) string {
-	if a == "" {
-		return b
-	}
-	return a
 }
 
 func (x *fx) settle() {

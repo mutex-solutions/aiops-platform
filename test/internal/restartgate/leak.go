@@ -45,6 +45,10 @@ type Resources struct {
 	// Live is the generation of each owner that runs. What another generation of it still
 	// holds is a leak, whatever the counts are.
 	Live map[string]int `json:"live,omitempty"`
+
+	// Varied is of a baseline: the most that was there of each goroutine and entry that came
+	// and went while it was taken (Varied).
+	Varied []Count `json:"varied,omitempty"`
 }
 
 // The states of a session that no quiet process has. The first is the prefix of two states of
@@ -101,9 +105,10 @@ func (r Resources) unmeasured() (kinds []string) {
 }
 
 // Leaks says how now differs from the baseline, one line for each owner and name, so that a
-// worker that ended never makes up for one that leaked. What a pool opens on demand, a
-// connection to a server and its goroutines, may be fewer than at the baseline and not more;
-// everything else is the same count. The heap may grow by the larger of 1 MiB and 5%.
+// worker that ended never makes up for one that leaked. What comes and goes on demand, as a
+// connection of a pool with its goroutines (pooled), may be fewer than at the baseline and not
+// more; everything else is the same count, but for what varied at the baseline, which may be
+// there up to the most that was seen. The heap may grow by the larger of 1 MiB and 5%.
 func Leaks(baseline, now Resources) (found []string) {
 	for _, r := range []struct {
 		name string
@@ -120,6 +125,7 @@ func Leaks(baseline, now Resources) (found []string) {
 		}
 		return roles
 	}
+	most, _ := baseline.current(baseline.Varied)
 	for _, kind := range []struct {
 		name      string
 		want, got []Count
@@ -139,7 +145,12 @@ func Leaks(baseline, now Resources) (found []string) {
 		all := maps.Clone(want)
 		maps.Copy(all, got)
 		for c := range all {
-			if w, g := want[c], got[c]; g > w || g < w && !kind.pooled(c) {
+			w, g := want[c], got[c]
+			if n, varied := most[c]; varied {
+				if g > n {
+					lines = append(lines, fmt.Sprintf("%s of %s: want at most %d, got %d", kind.name, c, n, g))
+				}
+			} else if g > w || g < w && !kind.pooled(c) {
 				lines = append(lines, fmt.Sprintf("%s of %s: want %d, got %d", kind.name, c, w, g))
 			}
 			if c.Owner == unclassified {
@@ -174,6 +185,32 @@ func Leaks(baseline, now Resources) (found []string) {
 	return found
 }
 
+// Varied returns the goroutines and the entries that readings have a different count of, each
+// with the highest: a goroutine of a library or a timer that comes and goes at rest is in one
+// reading and not in the next, whichever of them is the baseline.
+func Varied(readings []Resources) (varied []Count) {
+	least, most := map[Count]int{}, map[Count]int{}
+	for i, r := range readings {
+		now, _ := r.current(slices.Concat(r.Goroutines, r.Entries))
+		for c := range most {
+			least[c] = min(least[c], now[c])
+		}
+		for c, n := range now {
+			if _, had := most[c]; !had && i == 0 {
+				least[c] = n // and 0 for one that an earlier reading had not
+			}
+			most[c] = max(most[c], n)
+		}
+	}
+	for c, n := range most {
+		if least[c] != n {
+			c.Count = n
+			varied = append(varied, c)
+		}
+	}
+	return varied
+}
+
 // current splits counts into those of owners as they run now, by owner and name alone, and
 // those of a generation that is over.
 func (r Resources) current(counts []Count) (now map[Count]int, over []Count) {
@@ -192,9 +229,11 @@ func (r Resources) current(counts []Count) (now map[Count]int, over []Count) {
 
 func (c Count) String() string { return strings.Trim(c.Owner+" "+c.Name, " ") }
 
-// pooled says that a connection pool opens and closes c on demand.
+// pooled says that c comes and goes on demand: what a connection pool opens, and the goroutine
+// that a producer of a River queue has for the cooldown after each fetch.
 func pooled(c Count) bool {
-	return strings.HasPrefix(c.Name, "peer:") || c.Name == otherSocket ||
+	return strings.HasPrefix(c.Name, "github.com/riverqueue/river/internal/util/chanutil.(*DebouncedChan)") ||
+		strings.HasPrefix(c.Name, "peer:") || c.Name == otherSocket ||
 		strings.HasPrefix(c.Name, "net/http.(*persistConn)") || strings.HasPrefix(c.Name, "net/http.(*http2clientConn")
 }
 

@@ -145,6 +145,7 @@ func TestLimiterOnDSN(t *testing.T) {
 		return
 	}
 	needDSN(t)
+	BesideOthers(t)
 	const term = 3 * time.Second
 	s := limiterSite(t)
 	for _, table := range []string{"tenant_lease", "lease_holder"} {

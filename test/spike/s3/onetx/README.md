@@ -58,7 +58,11 @@ caller's scope with raw SQL, which no plugin has, and counts only the refusal th
 - `record.json`: the settings, the revision, the hash of the binary, the preflight of the
   host and of the server, and why the run is no evidence, if it is none. It names no host,
   user or path.
-- `runs.jsonl`: one line for each repetition of an arm, written as it ends.
+- `runs.jsonl`: one line for each repetition of an arm, written as it ends. `outcomes` is of the
+  window and `ledger` of the warm-up too, with the two transactions that open a run. `warm_up`
+  counts what became of the arrivals before the window, which no bound holds, so
+  `whole` is those two and every arrival that committed. The output of the command says why the
+  first twenty that did not commit in time failed.
 - `summary.json`: both arms over all their repetitions, the overhead, and the verdict:
   `pass`, `fail`, `repeat` when the host throttled or swapped or the throughput varied by
   more than 10 per cent, or `rehearsal`. Commit the three files whatever the verdict says.

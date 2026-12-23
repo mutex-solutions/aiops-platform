@@ -25,10 +25,14 @@ type Fake struct {
 	// Take lists the attempts to refuse an operation, nil for none. Set it before the
 	// plugin is mounted.
 	Take func(id string, attempt int) error
+	// Read is how long Rows takes for each id, as one that asks a store for each. Set it
+	// before the plugin is mounted.
+	Read time.Duration
 
 	mu       sync.Mutex
 	attempts map[string]int
 	done     []load.Result
+	prepared bool
 }
 
 // New returns the fake and the plugin that provides testLoad.
@@ -69,6 +73,18 @@ func (w *work) enter() (func(), error) {
 	return leave, nil
 }
 
+func (w *work) Prepare(context.Context) error {
+	leave, err := w.enter()
+	if err != nil {
+		return err
+	}
+	defer leave()
+	w.f.mu.Lock()
+	defer w.f.mu.Unlock()
+	w.f.prepared = true
+	return nil
+}
+
 func (w *work) Do(_ context.Context, id string) error {
 	leave, err := w.enter()
 	if err != nil {
@@ -77,6 +93,9 @@ func (w *work) Do(_ context.Context, id string) error {
 	defer leave()
 	w.f.mu.Lock()
 	defer w.f.mu.Unlock()
+	if !w.f.prepared {
+		return errors.New("load fake: an operation before Prepare")
+	}
 	w.f.attempts[id]++
 	if w.f.Take != nil {
 		if err := w.f.Take(id, w.f.attempts[id]); err != nil {
@@ -132,6 +151,7 @@ func (w *work) Rows(_ context.Context, ids []string) (map[string]restartgate.Row
 		return nil, err
 	}
 	defer leave()
+	time.Sleep(time.Duration(len(ids)) * w.f.Read)
 	w.f.mu.Lock()
 	defer w.f.mu.Unlock()
 	rows := map[string]restartgate.Row{}

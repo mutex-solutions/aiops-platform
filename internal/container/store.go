@@ -68,6 +68,7 @@ type engine struct {
 var engines = []engine{{
 	name: launch.StoreDatabase, label: "postgres", image: PostgresImage, config: PostgresConfigID, port: "5432",
 	options: []string{"--env", "POSTGRES_HOST_AUTH_METHOD=trust", "--env", "POSTGRES_DB=postgres"},
+	command: []string{"-c", "max_connections=400"}, // for the packages that go test runs at once
 	env:     func([2]string) []string { return nil },
 	ready:   pgReady, relayed: pgReady,
 	url: func(_ [2]string, host, port string) string {

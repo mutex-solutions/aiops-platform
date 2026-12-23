@@ -670,6 +670,27 @@ infra-suites $(INFRA_SUITES): python-env
 	set -a; . $(PYENV) || exit 1; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
 	scripts/ci/infra-suites.sh $@
 
+# `make s3-restart-full` is the full run of the restart case (ADR-064 decision 40): 30 cycles
+# of a minute for each infrastructure provider of S3 in turn, about 6.5 hours, or for one,
+# PROVIDER=<id>. The evidence is this target by hand on the dedicated host, with GOMAXPROCS=8;
+# restart-full.yml rehearses it on hosted runners. It writes one report for each provider and
+# invocation.json into S3_RESTART_RESULTS, and overwrites none: a run that is there may be
+# evidence. A provider that fails stops no other. TestCIMatrixIsTheProviderList holds the
+# list to the rows of the profile.
+S3_PROVIDERS := sql-postgres sql-platform durable kv-postgres jobs-queue events-outbox secrets kek-local-file limiter blob-s3 http-server telemetry tenant-handle
+S3_RESTART_RESULTS ?= test/spike/s3/results/restart
+.PHONY: s3-restart-full
+s3-restart-full:
+	@make --no-print-directory test-stores || exit 1; \
+	trap 'make --no-print-directory test-stores-clean' EXIT INT TERM; \
+	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
+	mkdir -p "$(S3_RESTART_RESULTS)" || exit 1; s=0; \
+	for p in $(or $(PROVIDER),$(S3_PROVIDERS)); do \
+		AIOPS_RESTART_HOST=binary AIOPS_RESTART_PROVIDER=$$p AIOPS_RESTART_CYCLES=30 \
+			AIOPS_RESTART_REPORT="$(abspath $(S3_RESTART_RESULTS))/$$p.jsonl" \
+			go test -count=1 -timeout 60m -v -run '^TestRestart$$' ./test/infra || s=1; \
+	done; exit $$s
+
 # `make check` runs its steps in one recipe under a shell trap that stops the stores
 # that test-stores started, on success and on failure (ADR-064 decision 55).
 .PHONY: check
@@ -804,7 +825,7 @@ check-steps:
 	$(KC) lines sdk/def/durable/v0 500 fake conformance
 	$(KC) lines sdk/def/durable/v0/fake 500
 	$(KC) lines sdk/def/durable/v0/conformance 1000
-	$(KC) lines plugins/durable:plugins/durable/internal/core 2700 internal
+	$(KC) lines plugins/durable:plugins/durable/internal/core 2800 internal
 	$(KC) lines sdk/def/kv/v0 300 fake conformance
 	$(KC) lines sdk/def/kv/v0/fake 300
 	$(KC) lines sdk/def/kv/v0/conformance 700

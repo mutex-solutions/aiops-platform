@@ -58,7 +58,8 @@ func (s served) New(_ context.Context, r operations.NewRequest) (operations.Writ
 
 // Check is plugin check on the plugin of the config: steps 1 to 4 and 7 pass, 6 and 8
 // do not apply to code, and step 5 fails each obligation of Failed; the attestation of
-// a pass names each registry the plugin registers with at suite revision 1.
+// a pass names each registry the plugin registers with at suite revision 1. It makes no
+// callback, so it reads no seed and reports no call.
 func (s served) Check(_ context.Context, r operations.CheckRequest) (operations.CheckReport, error) {
 	return do(s, "Check", func() (operations.CheckReport, error) {
 		if !filepath.IsAbs(r.Dir) {
@@ -67,6 +68,14 @@ func (s served) Check(_ context.Context, r operations.CheckRequest) (operations.
 		if r.Against != "" {
 			if err := absolute("the release of --against", r.Against); err != nil {
 				return operations.CheckReport{}, err
+			}
+		}
+		if r.Seed != "" {
+			if err := absolute("the seed", r.Seed); err != nil {
+				return operations.CheckReport{}, err
+			}
+			if !s.f.remote() {
+				return operations.CheckReport{}, usage("--seed is for a plugin of the runtime remote alone")
 			}
 		}
 		c := s.f.cfg

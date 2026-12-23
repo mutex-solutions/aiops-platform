@@ -28,8 +28,8 @@ func (k KernelContainer) Running(t *testing.T) string {
 }
 
 // StartKernel starts the image that image.yaml of home names in the container form
-// of ADR-047 decision 15, on the store network beside the stores that StartStores
-// starts, with the references directory mounted and named by --refs-dir
+// of ADR-047 decision 15, on the store network beside the stores that
+// StartStoreSet starts, with the references directory mounted and named by --refs-dir
 // (ADR-064 decision 36).
 func (x *Exit) StartKernel(t *testing.T, home string) KernelContainer {
 	t.Helper()
@@ -43,7 +43,7 @@ func (x *Exit) StartKernel(t *testing.T, home string) KernelContainer {
 	o := x.objects()
 	o.pull(ref)
 	refs := RefsDirForHome(home)
-	stores := x.StartStores(t, refs, HostStoreRuntime())
+	stores := x.StartStoreSet(t, refs, HostStoreRuntime(), StoreSet{Objects: true})
 	id := o.run("kernel", KernelArgs(home, refs, stores.Store.Network, ref)...)
 	k := KernelContainer{ID: id}
 	t.Cleanup(func() {
@@ -52,6 +52,6 @@ func (x *Exit) StartKernel(t *testing.T, home string) KernelContainer {
 		}
 		_ = exec.Command("docker", "rm", "-f", id).Run()
 	})
-	stores.CheckStoreNetwork(t, HostStoreRuntime(), id)
+	stores.CheckStoreNetwork(t, id)
 	return k
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"reflect"
 	"slices"
 	"time"
 
@@ -56,16 +57,19 @@ func (a *activation) expand(ctx context.Context, by time.Time, loop bool) error 
 		return errors.New("mounted module identities unavailable")
 	}
 	a.op.mu.Lock()
-	slow := a.op.slow // since before the operation in flight; this map is never written again
+	slow, declared := maps.Clone(a.op.slow), a.op.declared // since before the operation in flight
 	a.op.mu.Unlock()
 	// The rows that an operation did not bring get no more time than all of those together, also
-	// from a leader that is new in it and does not know them as slow. Its own have no limit.
+	// from a leader that is new in it and does not know them as slow. Its own have no limit, and
+	// one that declares something else than before is its own: the operation changed it.
 	kept := map[string]bool{}
-	maps.Copy(kept, slow)
-	if g, ok := a.comp.Committed(composition.ScopeProcess); ok && by.IsZero() {
-		for _, row := range rows {
-			kept[row.ID] = kept[row.ID] || holds(g.Rows, row)
+	g, _ := a.comp.Committed(composition.ScopeProcess)
+	for _, row := range rows {
+		if was, ok := declared[row.ID]; ok && !reflect.DeepEqual(was, a.declares(refs[row.ID])) {
+			delete(slow, row.ID)
+			continue
 		}
+		kept[row.ID] = slow[row.ID] || by.IsZero() && holds(g.Rows, row)
 	}
 	brought := func(row composition.Row) bool { return slow != nil && !kept[row.ID] }
 	faults := map[string]fault{}
@@ -114,6 +118,7 @@ func (a *activation) expand(ctx context.Context, by time.Time, loop bool) error 
 			}
 			a.mu.Lock()
 			a.at = row // before the tree is read: adopted reads them the other way round
+			a.met[refs[row.ID]] = true
 			a.mu.Unlock()
 			if !holds(a.comp.Mounted(composition.ScopeProcess), row) {
 				delete(faults, row.ID)
@@ -155,6 +160,13 @@ func (a *activation) expand(ctx context.Context, by time.Time, loop bool) error 
 	}
 	a.faults = faults
 	return nil
+}
+
+// declares is what the leader reads of a row. The digest of its catalog is among the entries.
+func (a *activation) declares(ref launch.MountedModule) launch.ModuleInfo {
+	info, _ := a.modules.Lookup(ref.Entry, ref.Origin)
+	info.Durable.Catalog = nil
+	return info
 }
 
 // holds says whether row is one of rows, whatever its state.

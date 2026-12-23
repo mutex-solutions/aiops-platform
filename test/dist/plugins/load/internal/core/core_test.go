@@ -14,8 +14,10 @@ import (
 	blob "github.com/mutex-solutions/aiops-platform/sdk/def/blob/v0"
 	blobfake "github.com/mutex-solutions/aiops-platform/sdk/def/blob/v0/fake"
 	durablefake "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0/fake"
+	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	eventsfake "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0/fake"
 	httpfake "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0/fake"
+	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	jobsfake "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0/fake"
 	kvfake "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0/fake"
 	limiterfake "github.com/mutex-solutions/aiops-platform/sdk/def/limiter/v0/fake"
@@ -107,6 +109,9 @@ func newSite(t *testing.T, without ...string) *site {
 	if out.Work == nil {
 		t.Fatal("the row is not ACTIVE")
 	}
+	if err := out.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	return out
 }
 
@@ -143,7 +148,14 @@ func TestDoIsIdempotentByID(t *testing.T) {
 		t.Errorf("before the deliveries the store holds %+v, %v", rows, err)
 	}
 	s.deliver(t)
-	if err := s.result(tenantsfake.As(ctx, "default"), "one", load.Job); err != nil { // the job once more
+	of := tenantsfake.As(ctx, "default")
+	var id string
+	if err := s.raw(of, func(tx sql.Tx) error {
+		return s.drv.Pgx(tx).QueryRow(of, "SELECT source FROM results WHERE via = 'job'").Scan(&id)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.result(of, "one", load.Job, id); err != nil { // the job once more
 		t.Fatal(err)
 	}
 	rows, err := s.Rows(ctx, []string{"one"})
@@ -153,6 +165,49 @@ func TestDoIsIdempotentByID(t *testing.T) {
 	job, event := rows["one"].Results[load.Job], rows["one"].Results[load.Event]
 	if rows["one"].Written != 1 || job.Count != 1 || job.Deliveries != 2 || event.Count != 1 || event.Deliveries != 1 {
 		t.Errorf("the store holds %+v; want one row, one result of each kind and two deliveries of the job", rows["one"])
+	}
+}
+
+// What a provider loses or doubles is in the account of the operation: a kv entry that is
+// gone or changed, an event that was emitted twice, a job that is there twice. A secret that
+// is gone fails the operation that reads it, which writes none.
+func TestRowsShowWhatAProviderLoses(t *testing.T) {
+	s := newSite(t)
+	ctx := tenantsfake.As(t.Context(), "default")
+	ids := []string{"whole", "gone", "other", "twice"}
+	for _, id := range ids {
+		if err := s.Do(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(s.store.Delete(ctx, "gone"), s.store.Set(ctx, "other", []byte("x"), time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.InTx(ctx, func(tx sql.Tx) error {
+		_, err := s.queue.EnqueueTx(tx, jobs.Job{Kind: Kind, Payload: []byte("twice")})
+		return errors.Join(err, s.out.EmitTx(tx, events.Event{Topic: Topic, Payload: []byte("twice")}))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.deliver(t)
+	rows, err := s.Rows(ctx, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		n := 1
+		if id == "twice" {
+			n = 2
+		}
+		if r := rows[id]; r.Written != 1 || r.Gone != (id == "gone" || id == "other") || r.Results[load.Job].Count != n || r.Results[load.Event].Count != n {
+			t.Errorf("the store holds %+v of %s", r, id)
+		}
+	}
+	if err := s.secrets.Delete(ctx, "load"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Do(ctx, "after"); err == nil {
+		t.Error("an operation is acknowledged without its secret")
 	}
 }
 
@@ -166,7 +221,7 @@ func TestDoneLeavesNoResultOut(t *testing.T) {
 		wrote, release, ended := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 		go func() {
 			ended <- s.raw(ctx, func(tx sql.Tx) error {
-				_, err := s.drv.Pgx(tx).Exec(ctx, `INSERT INTO results (tenant_id, id, via) VALUES ('default', $1, 'job')`, id)
+				_, err := s.drv.Pgx(tx).Exec(ctx, `INSERT INTO results (tenant_id, id, via, source) VALUES ('default', $1, 'job', '1')`, id)
 				close(wrote)
 				<-release
 				return err
@@ -203,8 +258,12 @@ func TestDoneLeavesNoResultOut(t *testing.T) {
 	third := one("third")
 	read()
 	third()
-	read()
-	read()
+	// A transaction that is open in any database of the server holds the cursor back, and other
+	// packages run on this server at the same time.
+	for end := time.Now().Add(time.Minute); len(got) < 3 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		read()
+	}
+	read() // and none a second time
 	slices.Sort(got)
 	if !slices.Equal(got, []string{"first", "second", "third"}) {
 		t.Errorf("Done gave %v; want each result once", got)

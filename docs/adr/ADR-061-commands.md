@@ -1018,7 +1018,7 @@
     | `profile init` | `profile init <p>` | `08:72` row 30; ADR-060 decision 27 |
     | `profile sanitize` | `profile sanitize [<p>]` | `08:72` row 30; dsh §3.4; question Q9 |
     | `plugin new` | `plugin new <registry> <id> --lang go [--contrib]`, and from S2b `plugin new <registry> <id> [--lang go\|python] [--runtime inproc\|remote] [--contrib]`; `plugin new connector <id> [--contrib] [--against <dist.yaml>] [--plugin <id>]...` | `07:1528`, `:1551`; ADR-047 decision 12; ADR-060 decision 24. `--lang python` arrives at S2b (`07:1551`). Note of 2026-11-27: from S2b the Go form also takes `--runtime remote`, with `inproc` the default (ADR-063 decision 60). Note of 2026-11-27, on the acceptance of the S2b part: `--lang` defaults to `go`, and `--runtime` to `inproc` for Go and to `remote` for Python (decision 50) |
-    | `plugin check` | `plugin check [<dir>] [--write] [--json] [--against <dist.yaml>]` | `07:1531`, `:1543`, `:1565`; ADR-060 decision 23 |
+    | `plugin check` | `plugin check [<dir>] [--write] [--json] [--against <dist.yaml>]`, and from S3 `[--seed <file>]` | `07:1531`, `:1543`, `:1565`; ADR-060 decision 23 |
     | `plugin smoke` | `plugin smoke <dir> --against <release> [--builder image\|local]`; from S2b `plugin smoke <dir> --against <release> [--modcache <dir>] [--mirror <prefix>=<site prefix>]... [--builder image\|local]` | `07:1578`; ADR-044 decision 1; decision 55: `--modcache` is required where the manifest lists `inproc`, and none of the three flags is read for a manifest that lists `remote` alone |
     | `plugin pack` | `plugin pack [<dir>] [--out <dir>]` | `07:1533`; ADR-047 decision 1 |
     | `plugin sign` | `plugin sign --key <file> [--out <dir>]` | `07:1859`; ADR-020 decision 4; ADR-047 decision 1 |
@@ -1089,6 +1089,16 @@
     manifest as read reaches this report from `ManifestSummary.Manifest` of `launch`
     0.6, and `operations` is 0.6 with it. No decision moves, and the earlier text is
     read with this note.
+
+    Note of 2026-12-23, decided under the owner's delegation of 2026-12-05. `plugin check`
+    gains `--seed <file>`, which the fixture of the Python SDK writes (ADR-041, the addition
+    of this date under decision 35): one JSON object with the keys `tenant` and `secrets`,
+    each optional and no other admitted. It is a usage error, before a suite runs, for a
+    manifest that does not list the runtime `remote`, for a file that is not regular and for
+    one that others than its owner may read, since it holds secrets. `operations` 0.7 carries
+    it as `CheckRequest.Seed`, and `CheckReport.Calls` lists the callbacks that steps 4 and 5
+    answered. The library, which alone writes the report, takes the values of the secrets out
+    of it. Not chosen: a warning for a file that others read, which leaves the secret there.
 
 ### Tests
 

@@ -28,7 +28,8 @@ import (
 // ID is the plugin id.
 const ID = "aiops/telemetry"
 
-// keptSpans is how many finished spans the row keeps.
+// keptSpans is how many finished spans the row keeps. Once there are as many, the plugin with
+// the most of them gives one up for each new one, so none pushes out those of the others.
 const keptSpans = 1024
 
 // Config is the row config, which has none.
@@ -41,7 +42,7 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 	Provides: []kernel.AnyKey{metrics.Key, tracer.Key},
 	Apply: func(c *kernel.Context, _ *Config) error {
 		r := &row{act: c, modules: launch.ModuleTableKey.Of(c), log: kernel.LoggerKey.Of(c).For(c),
-			off: launch.KillSwitchesKey.Of(c).On(launch.TelemetryDisabled)}
+			off: launch.KillSwitchesKey.Of(c).On(launch.TelemetryDisabled), held: map[string]int{}}
 		if err := metrics.Key.ProvideFor(c, func(caller *kernel.Context) metrics.Metrics {
 			return metricsView{r, r.pluginOf(caller)}
 		}); err != nil {
@@ -60,8 +61,9 @@ type row struct {
 	off     bool // the kill switch, which the process reads once
 
 	mu      sync.Mutex
-	metrics []*metric // in the order they were registered
-	spans   []tracer.SpanData
+	metrics []*metric         // in the order they were registered
+	spans   []tracer.SpanData // the oldest first
+	held    map[string]int    // how many of them a plugin has
 }
 
 // pluginOf is the id of the plugin whose row caller is, that of the remote plugin for a row
@@ -283,11 +285,29 @@ func (v tracerView) Record(ctx context.Context, s tracer.SpanData) error {
 	s.Plugin, s.Tenant, s.Attrs = v.plugin, h.Tenant(), slices.Clone(s.Attrs)
 	v.r.mu.Lock()
 	defer v.r.mu.Unlock()
-	if len(v.r.spans) == keptSpans {
-		v.r.spans = v.r.spans[1:] // append moves the rest once the array is used up
-	}
-	v.r.spans = append(v.r.spans, s)
+	v.r.keep(s)
 	return nil
+}
+
+// keep adds s to the spans. The caller holds r.mu.
+func (r *row) keep(s tracer.SpanData) {
+	if len(r.spans) == keptSpans {
+		most := s.Plugin
+		for id, n := range r.held {
+			if n > r.held[most] {
+				most = id
+			}
+		}
+		// The ones before its oldest move up by one, and there are few when it has the most.
+		i := slices.IndexFunc(r.spans, func(o tracer.SpanData) bool { return o.Plugin == most })
+		copy(r.spans[1:i+1], r.spans[:i])
+		r.spans = r.spans[1:] // append moves the rest once the array is used up
+		if r.held[most]--; r.held[most] == 0 {
+			delete(r.held, most)
+		}
+	}
+	r.spans = append(r.spans, s)
+	r.held[s.Plugin]++
 }
 
 func (v tracerView) Finished(ctx context.Context) ([]tracer.SpanData, error) {

@@ -723,6 +723,7 @@ func (r *sqlRelay) deliver(ctx context.Context, d sqlRow) (err error) {
 // The suite of the definition holds for the SQL of the definition: a provider that adds
 // only a polling relay to events.Outbox passes it on PostgreSQL.
 func TestOutboxSQLPassesTheSuiteOnDSN(t *testing.T) {
+	BesideOthers(t)
 	outboxDSN(t)
 	conformance.Run(t, func(t *testing.T) conformance.Env { _, env := mountSQLRelay(t); return env })
 }

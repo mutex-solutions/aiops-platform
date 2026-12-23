@@ -194,6 +194,8 @@ type checkRun struct {
 	scene       *def.Scenario           // the scenario a pack ran
 	scenery     []launch.Diagnostic     // its failures, step 8
 	attestation []byte                  // the statement that step 7 packed, of the artifact's digest
+	seed        launch.Seed             // what the runs of remote code give their fakes
+	calls       []launch.Call           // the callbacks that the runs of remote code answered
 	unit        *launch.SuiteRequest    // for plugin verify of remote code: the image, the runner image, the home and the id
 }
 
@@ -216,7 +218,8 @@ func outcome(ds []launch.Diagnostic) string {
 // the report when no step failed and every step ran; and the report carries the manifest
 // as read at step 1 (ADR-048 decision 41; ADR-061 decision 30, its note of 2026-12-11).
 // Step 7 of remote code on a host with no container runtime is not run, and NotRun names
-// it (ADR-061 decision 53).
+// it (ADR-061 decision 53). The report lists the callbacks that steps 4 and 5 answered, and
+// holds no value of a secret of r.Seed.
 func (l Library) Check(ctx context.Context, r def.CheckRequest) (def.CheckReport, error) {
 	if err := absolute("the plugin directory", r.Dir); err != nil {
 		return def.CheckReport{}, err
@@ -226,7 +229,11 @@ func (l Library) Check(ctx context.Context, r def.CheckRequest) (def.CheckReport
 			return def.CheckReport{}, err
 		}
 	}
-	c := &checkRun{l: l, ctx: ctx, r: r}
+	seed, err := readSeed(r.Seed)
+	if err != nil {
+		return def.CheckReport{}, err
+	}
+	c := &checkRun{l: l, ctx: ctx, r: r, seed: seed}
 	// With --write the generated half is written before step 1 reads it, since a fresh
 	// plugin has none, and a Python plugin's manifest is that half (ADR-048 decision 15;
 	// ADR-061 decision 51).
@@ -237,7 +244,6 @@ func (l Library) Check(ctx context.Context, r def.CheckRequest) (def.CheckReport
 		}
 		c.gen = gen
 	}
-	var err error
 	steps := [8]func() (string, []launch.Diagnostic, error){c.manifest, c.parity, c.static, c.alone, c.conformance,
 		c.effects, c.packAndVerify, c.scenario}
 	var rep def.CheckReport
@@ -270,6 +276,8 @@ func (l Library) Check(ctx context.Context, r def.CheckRequest) (def.CheckReport
 	// The manifest as boot's strict reader read it at step 1, in the form of G4-D43, so
 	// that a test reads the fields as read (ADR-048 decision 41; ADR-061 decision 30).
 	rep.Manifest = c.sum.Manifest
+	rep.Calls = c.calls
+	hideSecrets(&rep, seed)
 	return rep, nil
 }
 
@@ -294,6 +302,9 @@ func (c *checkRun) manifest() (string, []launch.Diagnostic, error) {
 		return "", nil, err
 	}
 	c.sum, c.code = sum, len(sum.Runtimes) > 0
+	if c.r.Seed != "" && !c.remote() && !hasError(ds) {
+		return "", nil, usage("--seed is for a plugin of the runtime remote alone, whose callbacks the fakes of the run answer")
+	}
 	if hasError(ds) && hasError(c.gen) { // the manifest lacks what --write failed to write: say why
 		ds = append(ds, c.gen...)
 	}
@@ -315,7 +326,7 @@ func (c *checkRun) remote() bool { return slices.Contains(c.sum.Runtimes, "remot
 func (c *checkRun) suiteRequest(defs map[string]string) launch.SuiteRequest {
 	q := launch.SuiteRequest{Dir: c.r.Dir, Definitions: defs}
 	if c.remote() {
-		q.Runtime, q.Against = "remote", c.r.Against
+		q.Runtime, q.Against, q.Seed = "remote", c.r.Against, c.seed
 	}
 	if u := c.unit; u != nil {
 		q.Image, q.RunnerImage, q.Home, q.ID = u.Image, u.RunnerImage, u.Home, u.ID
@@ -406,6 +417,7 @@ func (c *checkRun) alone() (string, []launch.Diagnostic, error) {
 	if err != nil {
 		return "", nil, err
 	}
+	c.calls = append(c.calls, rep.Calls...)
 	var ds []launch.Diagnostic
 	for _, res := range rep.Definitions {
 		for _, t := range res.Failed {
@@ -491,6 +503,7 @@ func (c *checkRun) conformance() (string, []launch.Diagnostic, error) {
 		return "", nil, err
 	}
 	ran()
+	c.calls = append(c.calls, rep.Calls...)
 	var ds []launch.Diagnostic
 	for _, res := range rep.Definitions {
 		d := c.defs[res.Name]

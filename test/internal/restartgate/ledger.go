@@ -130,10 +130,12 @@ func (l *Ledger) Cut(until time.Time) []Op {
 type Row struct {
 	Written int             // rows that the transaction of the operation wrote: 1, or 0 when it did not commit
 	Results map[string]Seen // by the names given to NewLedger
+	Gone    bool            // what it wrote beside its results, a kv entry, is not there or is another one
 }
 
-// Seen is one kind of result of an id: at-least-once delivery may deliver it more than once,
-// and it stays one result.
+// Seen is one kind of result of an id. Count is how many events or jobs brought it, which a
+// transaction that emits or enqueues once leaves one of. At-least-once delivery may deliver
+// that one more than once, and it stays one result.
 type Seen struct{ Count, Deliveries int }
 
 // Ops is the account of the operations of one cycle.
@@ -145,7 +147,7 @@ type Ops struct {
 	Overdue   int `json:"overdue"`   // acknowledged after the operation timeout
 
 	// Of acknowledged operations.
-	Lost      []string `json:"lost,omitempty"`      // written, and a result is missing
+	Lost      []string `json:"lost,omitempty"`      // written, and a result or its kv entry is missing
 	FalseAcks []string `json:"falseAcks,omitempty"` // no write is there
 	Slow      []string `json:"slow,omitempty"`      // completed after the limit of bound 3
 	// Of every operation.
@@ -204,7 +206,7 @@ func Reconcile(cfg Config, ops []Op, rows map[string]Row, recovered time.Time) (
 			out.FalseAcks = append(out.FalseAcks, op.ID)
 			continue
 		}
-		kept := !op.Completed.IsZero()
+		kept := !op.Completed.IsZero() && !row.Gone
 		for via := range op.seen {
 			kept = kept && row.Results[via].Count > 0
 		}

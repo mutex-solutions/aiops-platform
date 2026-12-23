@@ -102,7 +102,8 @@ func specs() []commands.Spec {
 			against, commands.Flag{Name: "plugin", Kind: commands.List, Value: "<id>", Usage: "an instantiable plugin of the release that a connector pack rows"}),
 		spec("check", "Run the eight steps of the plugin check on a plugin directory.", []string{"[<dir>]"}, 0, 1,
 			commands.Flag{Name: "write", Kind: commands.Bool, Usage: "write the generated half of plugin.yaml and the generated tests"},
-			commands.Flag{Name: "json", Kind: commands.Bool, Usage: "print the report as JSON"}, against),
+			commands.Flag{Name: "json", Kind: commands.Bool, Usage: "print the report as JSON"}, against,
+			commands.Flag{Name: "seed", Kind: commands.String, Value: "<file>", Usage: "for remote code, the tenant and the secrets of its callbacks, as JSON in a file of mode 0600"}),
 		// The library requires --modcache for in-process code and --repository for remote
 		// code, and reads neither for the other (ADR-061 decisions 55, 71 and 74).
 		spec("smoke", "Build a throwaway distribution with the plugin and boot its test-only profile.", []string{"<dir>"}, 1, 1,
@@ -194,7 +195,7 @@ func check(ctx context.Context, ops operations.Operations, inv commands.Invocati
 		dir = inv.Args[0]
 	}
 	r, err := ops.Check(ctx, operations.CheckRequest{Caller: caller(inv), Dir: abs(inv, dir), Write: inv.Bool("write"),
-		Against: abs(inv, inv.Value("against"))})
+		Against: abs(inv, inv.Value("against")), Seed: abs(inv, inv.Value("seed"))})
 	if err != nil {
 		return err
 	}

@@ -46,7 +46,7 @@ func TestKernelStartUsesStoreNetwork(t *testing.T) {
 }
 
 func TestExitStoreNetworkIsOwnedInternalAndExclusive(t *testing.T) {
-	stores := Stores{Store: container.Store{Container: "store", Network: "test-net", Owner: "this-run"}, Objects: container.Store{Container: "objects"}}
+	stores := Stores{Store: container.Store{Container: "store", Network: "test-net", Owner: "this-run"}, ObjectStore: container.Store{Container: "objects"}}
 	const members = `{"Name":"test-net","Driver":"bridge","Internal":true,"Labels":{"org.aiops.store.owner":"this-run"},"Containers":{"kernel-id":{"Name":"kernel"},"db-id":{"Name":"store"},"s3-id":{"Name":"objects"}}}`
 	if err := stores.checkNetwork([]byte(members), "kernel-id"); err != nil {
 		t.Fatal(err)
@@ -108,8 +108,8 @@ func TestStartStoresCreatesRefsAndBootstraps(t *testing.T) {
 	const bootstrap = "the bootstrap file of the release"
 	refs := RefsDirForHome(filepath.Join(t.TempDir(), "site", "home"))
 	f := &storeRuntimeFake{}
-	stores := StartStores(t, bootstrap, refs, StoreRuntime{Exec: f.exec, RunInput: f.runInput})
-	if stores.Store.Host != "" || stores.Store.Port != "" || stores.Store.DSN != "" || stores.Objects.DSN != "" {
+	stores := StartStores(t, bootstrap, refs, StoreRuntime{Exec: f.exec, RunInput: f.runInput}, StoreSet{Objects: true})
+	if stores.Store.Host != "" || stores.Store.Port != "" || stores.Store.DSN != "" || stores.ObjectStore.DSN != "" {
 		t.Error("an exit must use only the internal store network, not a host port")
 	}
 	var ran []string
@@ -122,7 +122,7 @@ func TestStartStoresCreatesRefsAndBootstraps(t *testing.T) {
 		}
 	}
 	if len(ran) != 2 || !strings.Contains(ran[0], container.PostgresImage) || !strings.Contains(ran[1], container.ObjectStoreImage) ||
-		!strings.Contains(ran[1], " --name "+stores.Objects.Container+" ") || stores.Objects.Owner != stores.Store.Owner {
+		!strings.Contains(ran[1], " --name "+stores.ObjectStore.Container+" ") || stores.ObjectStore.Owner != stores.Store.Owner {
 		t.Fatalf("on the network %s ran %q; want the database and the object store of one owner", stores.Store.Network, ran)
 	}
 	if !slices.ContainsFunc(f.calls, func(call string) bool {
@@ -151,9 +151,9 @@ func TestStartStoresCreatesRefsAndBootstraps(t *testing.T) {
 			t.Errorf("%s = %q, %v; want role %s at %s", file, got[file], err, role, stores.Store.Container)
 		}
 	}
-	if got["s3-endpoint"] != "http://"+stores.Objects.Container+":8333" || got["s3-bucket"] != container.ObjectStoreBucket ||
+	if got["s3-endpoint"] != "http://"+stores.ObjectStore.Container+":8333" || got["s3-bucket"] != container.ObjectStoreBucket ||
 		!slices.Contains(f.env, "AWS_ACCESS_KEY_ID="+got["s3-access-key"]) || !slices.Contains(f.env, "AWS_SECRET_ACCESS_KEY="+got["s3-secret-key"]) {
-		t.Errorf("the files of blob-s3 do not name the store %s", stores.Objects.Container) // without their text, which holds its key
+		t.Errorf("the files of blob-s3 do not name the store %s", stores.ObjectStore.Container) // without their text, which holds its key
 	}
 	if want := []string{"exec", "-i", "-e", "PGOPTIONS=-c aiops.bootstrap_role_prefix=" + RolePrefix, stores.Store.Container, "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-f", "-"}; !slices.Equal(f.psqlArgs, want) {
 		t.Errorf("bootstrap psql args = %q, want %q", f.psqlArgs, want)

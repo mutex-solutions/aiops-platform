@@ -120,7 +120,8 @@ func Proxy(manifest []byte, limits launch.RemoteLimits, report func(string)) (ke
 // build decodes manifest into the plugin.Manifest of FromManifest with go-yaml, as boot's
 // strict reader admitted it before the factory runs (answer G2-Q15), and makes the value
 // on the contribution set of the adapter table, of the callbacks of the release and of
-// served, whose entry of a definition that the release has is left out.
+// served, whose entry of a definition takes the place of the release's: the check runner
+// serves its fakes through the wire forms of its own file (ADR-064 decision 39).
 func build(manifest []byte, limits launch.RemoteLimits, report func(string), dial Dial, served []Callback, t kernelside.Timings) (kernel.Plugin, error) {
 	var m plugin.Manifest
 	if err := yaml.Unmarshal(manifest, &m); err != nil {
@@ -133,9 +134,7 @@ func build(manifest []byte, limits launch.RemoteLimits, report func(string), dia
 	}
 	calls := callbacks()
 	for _, k := range served {
-		if !slices.ContainsFunc(calls, func(c Callback) bool { return c.Definition == k.Definition }) {
-			calls = append(calls, k)
-		}
+		calls = append(slices.DeleteFunc(calls, func(c Callback) bool { return c.Definition == k.Definition }), k)
 	}
 	for _, k := range calls {
 		set.Callbacks = append(set.Callbacks, k.Need, k.Want)

@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package exitenv
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
+)
+
+// SiteContainer is the name of the kernel container of a Site.
+const SiteContainer = "exit-kernel"
+
+// Site is a site on the private runtime of a clean machine: a home, both stores, and the
+// kernel container on their network, with one profile (ADR-064 decisions 36 and 42). The
+// embedded Process is the kernel that runs.
+type Site struct {
+	Process
+	Machine       *Machine
+	Home, Profile string
+	Stores        Stores
+}
+
+// StartSite makes the test release current on m with dist use, writes patch, unless it is empty, as
+// the layer of the profile in home, starts the stores and starts the kernel. The bundles and the profile
+// that the release does not ship are files of home, which the caller writes before.
+func (x *Exit) StartSite(t *testing.T, m *Machine, home, profile, patch string) *Site {
+	t.Helper()
+	s := &Site{Machine: m, Home: home, Profile: profile}
+	m = s.machine(t)
+	// The released image is the subject of the distribution artifact. Only
+	// dist use writes image.yaml and the record of the signed manifest.
+	if r := m.Must("", "aiopsctl", "dist", "use", x.ServerImage); !strings.Contains(r.ErrOut, "restart-required: image") {
+		t.Fatalf("dist use did not require a restart for the image: %s", r.ErrOut)
+	}
+	ref, ok := strings.CutPrefix(strings.TrimSpace(Read(t, filepath.Join(home, "image.yaml"))), "image: ")
+	if !ok || ref != x.ServerImage {
+		t.Fatalf("dist use selected %q, want %s", ref, x.ServerImage)
+	}
+	want := fmt.Sprintf("sha256:%x", sha256.Sum256(x.Manifest))
+	if cur, err := boot.ReadCurrent(os.DirFS(home)); err != nil || cur != want {
+		t.Fatalf("verified/current: %q, %v; want %s", cur, err, want)
+	}
+	if patch != "" {
+		Write(t, filepath.Join(home, "profiles", profile, "aiops.patch.yml"), patch)
+	}
+	s.Stores = x.StartStoreSet(t, RefsDirForHome(home), StoreRuntimeAt(m.RuntimeSocket()), StoreSet{Objects: true})
+	t.Cleanup(func() { _ = m.Run("", "docker", "rm", "-f", SiteContainer) })
+	s.Start(t, ref)
+	return s
+}
+
+// Start runs the kernel from the image ref, by digest, of the registry of the exit, in place
+// of the one that runs, on the same home and the same stores, and waits until it is ready.
+// It is how a site takes the distribution that its dist build wrote.
+func (s *Site) Start(t *testing.T, ref string) {
+	t.Helper()
+	m := s.machine(t)
+	if s.ID != "" {
+		m.Must("", "docker", "stop", "-t", "60", s.ID)
+		m.Must("", "docker", "rm", s.ID)
+		// The state of the kernel before it says nothing of this one.
+		if err := os.Remove(filepath.Join(s.Home, "run", teststate.File)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	m.Must("", "docker", "pull", ref)
+	id := strings.TrimSpace(m.Must("", append([]string{"docker", "run", "-d", "--name", SiteContainer},
+		KernelArgsFor(s.Profile, s.Home, s.Stores.RefsDir, s.Stores.Store.Network, ref)...)...).Out)
+	s.Stores.CheckStoreNetwork(t, id)
+	if s.Process = m.InspectProcess(t, id); s.ID != id || s.Image != ref {
+		t.Fatalf("the clean machine started %+v, want %s from %s", s.Process, id, ref)
+	}
+	WaitState(t, s.Home, func(st teststate.State) bool { return st.Ready && Active(st, "reload-socket") })
+}
+
+// Unchanged fails t unless the kernel is the process that Start left.
+func (s *Site) Unchanged(t *testing.T) {
+	t.Helper()
+	s.Process.Unchanged(t, s.Machine)
+}
+
+// machine is the clean machine for the test t.
+func (s *Site) machine(t *testing.T) *Machine {
+	m := s.Machine.With()
+	m.T = t
+	return m
+}
+
+// Process is one container of a machine's runtime and the process in it.
+type Process struct {
+	ID, Image, Started string
+	PID                int
+}
+
+// InspectProcess returns the container name of m, which runs and has never restarted, from
+// the image of its reference.
+func (m *Machine) InspectProcess(t *testing.T, name string) Process {
+	t.Helper()
+	// Read only the facts needed here. In particular do not dump the
+	// environment. Config.Image is the requested reference, not proof of
+	// the image that the runtime actually used.
+	const fields = `{{.Id}} {{.Config.Image}} {{.State.StartedAt}} {{.State.Pid}} {{.State.Running}} {{.RestartCount}} {{.Image}}`
+	out := m.Must("", "docker", "container", "inspect", "-f", fields, name).Out
+	var p Process
+	var imageID string
+	var running bool
+	var restarts int
+	if _, err := fmt.Sscan(out, &p.ID, &p.Image, &p.Started, &p.PID, &running, &restarts, &imageID); err != nil ||
+		len(p.ID) != 64 || !running || p.PID <= 0 || restarts != 0 || !strings.HasPrefix(imageID, "sha256:") {
+		t.Fatalf("%s: expected one running process without a restart: %q, %v", name, out, err)
+	}
+	// The classic store returns the config id instead of the manifest digest.
+	if _, digest, ok := strings.Cut(p.Image, "@"); ok && imageID == digest {
+		return p
+	}
+	refs := m.Must("", "docker", "image", "inspect", "-f", "{{json .RepoDigests}}", imageID).Out
+	var digests []string
+	if err := json.Unmarshal([]byte(refs), &digests); err != nil || !slices.Contains(digests, p.Image) {
+		t.Fatalf("%s: image %s does not hold %s: %q, %v", name, imageID, p.Image, refs, err)
+	}
+	return p
+}
+
+// Unchanged fails t unless the container of p on m is still that process.
+func (p Process) Unchanged(t *testing.T, m *Machine) {
+	t.Helper()
+	m = m.With()
+	m.T = t
+	if got := m.InspectProcess(t, p.ID); got != p {
+		t.Fatalf("the process changed from %+v to %+v", p, got)
+	}
+}
+
+// Active reports whether the row id of s is ACTIVE.
+func Active(s teststate.State, id string) bool {
+	return slices.ContainsFunc(s.Rows, func(r teststate.Row) bool { return r.ID == id && r.State == "ACTIVE" })
+}
+
+// WaitState returns the state that the row of test-state wrote in home once ready accepts it.
+func WaitState(t *testing.T, home string, ready func(teststate.State) bool) teststate.State {
+	t.Helper()
+	var s teststate.State
+	for end := time.Now().Add(2 * time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		b, err := os.ReadFile(filepath.Join(home, "run", teststate.File))
+		var next teststate.State
+		if err == nil && json.Unmarshal(b, &next) == nil {
+			s = next
+			if ready(s) {
+				return s
+			}
+		}
+	}
+	t.Fatalf("the kernel never reached the expected state: %+v", s)
+	return s
+}

@@ -292,6 +292,18 @@ func TestARowThatCannotBeBuiltFailsAloneAndSaysWhy(t *testing.T) {
 	}
 }
 
+// A bound that is misspelt would otherwise be the default one, and nothing says so.
+func TestAMisspeltInterceptFailsTheRow(t *testing.T) {
+	keyed := kernel.NewKey[int]("keyed", 0, kernel.InterceptConfig[limitCfg]())
+	r := row("r", "t/ok")
+	r.Intercept = map[string]any{"keyed": map[string]any{"Mx": 1}}
+	x := newFx(t, fxOpt{plugins: plugins(newProbe().plugin("t/ok", nil)), keys: map[string]kernel.AnyKey{"keyed": keyed}, rows: []def.EntrySpec{r}})
+	x.want("r", kernel.Failed)
+	if err := x.failure("r"); !contains(err, `unknown field "Mx"`) {
+		t.Errorf("the row fails with %q", err)
+	}
+}
+
 func TestRowInjectIsNotDeclaredTwice(t *testing.T) {
 	k := kernel.NewKey[int]("k", 0)
 	p := newProbe()

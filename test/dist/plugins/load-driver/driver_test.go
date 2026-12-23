@@ -55,8 +55,8 @@ func (l *tree) Apply(ctx context.Context, ops []loader.Op) ([]loader.Result, err
 }
 
 // drive runs one command against the fake of the load, whose provider is away for a while at
-// each restart, and returns the report.
-func drive(t *testing.T, away time.Duration, cmd loaddriver.Command) (baseline restartgate.Resources, cycles []restartgate.Cycle) {
+// each restart and which reads a row in read, and returns the report.
+func drive(t testing.TB, away, read time.Duration, cmd loaddriver.Command) (baseline restartgate.Resources, cycles []restartgate.Cycle) {
 	t.Helper()
 	server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -93,7 +93,8 @@ func drive(t *testing.T, away time.Duration, cmd loaddriver.Command) (baseline r
 		t.Fatal(err)
 	}
 	l.fiber.Store(provider)
-	_, load := loadfake.New()
+	work, load := loadfake.New()
+	work.Read = read
 	load.Inject = append(load.Inject, kernel.Need(store))
 	kerneltest.Mount(root, load, loaddriver.Plugin)
 
@@ -157,7 +158,7 @@ func judge(t *testing.T, cfg restartgate.Config, cycles []restartgate.Cycle, bas
 // row is back, and none is lost. The report passes every bound.
 func TestDriverKeepsTheScheduleWhileLoadIsAway(t *testing.T) {
 	cmd := command()
-	baseline, cycles := drive(t, 300*time.Millisecond, cmd)
+	baseline, cycles := drive(t, 300*time.Millisecond, 0, cmd)
 	for _, b := range judge(t, cmd.Config, cycles, baseline) {
 		if !b.Pass {
 			t.Errorf("bound %d, %s: %s; want %s", b.ID, b.Name, b.Observed, b.Limit)
@@ -173,6 +174,17 @@ func TestDriverKeepsTheScheduleWhileLoadIsAway(t *testing.T) {
 	}
 }
 
+// The rows of a cycle take a second for each hundred here, so their reading lasts past the
+// restart of the next cycle, at which the load row is away. The limit of the account is for
+// the wait until that row is back, and not for the reading.
+func TestAccountReadsPastTheNextRestart(t *testing.T) {
+	cmd := command()
+	cmd.Before, cmd.After, cmd.OpTimeout, cmd.Recovery = 2400*time.Millisecond, 1600*time.Millisecond, time.Second, time.Second
+	if _, cycles := drive(t, 300*time.Millisecond, 10*time.Millisecond, cmd); len(cycles) != cmd.Cycles {
+		t.Errorf("the run has %d cycles, want %d", len(cycles), cmd.Cycles)
+	}
+}
+
 // Each fault that the command plants fails its bound, and no other one.
 func TestAPlantedFaultFailsItsBound(t *testing.T) {
 	for fault, bound := range map[string]int{loaddriver.DropAck: 3, loaddriver.LeakConn: 6, loaddriver.SlowDispose: 5} {
@@ -182,7 +194,7 @@ func TestAPlantedFaultFailsItsBound(t *testing.T) {
 			if fault == loaddriver.SlowDispose { // the unload takes 2.2 s
 				cmd.Drain, cmd.After, cmd.OpTimeout, cmd.Recovery = 200*time.Millisecond, 5*time.Second, 5*time.Second, 4*time.Second
 			}
-			baseline, cycles := drive(t, 0, cmd)
+			baseline, cycles := drive(t, 0, 0, cmd)
 			for _, b := range judge(t, cmd.Config, cycles, baseline) {
 				if b.Pass == (b.ID == bound) {
 					t.Errorf("bound %d, %s: pass %t: %s", b.ID, b.Name, b.Pass, b.Observed)

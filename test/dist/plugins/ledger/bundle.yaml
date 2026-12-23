@@ -1,0 +1,3 @@
+# The row of aiops-test/ledger as an artifact carries it: one row, disabled.
+- insert:
+    - {id: ledger, plugin: aiops-test/ledger, roles: [worker], enabled: false}

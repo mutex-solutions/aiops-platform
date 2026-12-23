@@ -60,13 +60,14 @@ const schema = `CREATE TABLE operations (
 	wrote text NOT NULL,
 	PRIMARY KEY (tenant_id, id)
 );
-CREATE TABLE results ( -- one for each way, however often it was delivered
+CREATE TABLE results ( -- one for each event and job, however often it was delivered
 	tenant_id text NOT NULL,
 	id text NOT NULL, -- of the operation
 	via text NOT NULL, -- job or event
+	source text NOT NULL, -- the id of the job or of the event
 	deliveries bigint NOT NULL DEFAULT 1,
 	xid xid8 NOT NULL DEFAULT pg_current_xact_id(), -- that wrote the first
-	PRIMARY KEY (tenant_id, id, via)
+	PRIMARY KEY (tenant_id, id, via, source)
 );
 CREATE INDEX results_xid ON results (tenant_id, xid);`
 
@@ -128,13 +129,13 @@ func Mount(c *kernel.Context, ttl time.Duration, paused func() []string) (*Work,
 		queue: jobs.Key.Of(c), store: kv.Key.Of(c), objects: blob.Key.Of(c), limits: limiter.Key.Of(c), secrets: secrets.Key.Of(c),
 		count: metrics.For(c).Counter("aiops_test_load_operations_total", "The operations of the load that were done.")}
 	if err := errors.Join(
-		w.queue.Handle(c, Kind, func(ctx context.Context, j jobs.Job) error { return w.result(ctx, string(j.Payload), load.Job) }),
+		w.queue.Handle(c, Kind, func(ctx context.Context, j jobs.Job) error { return w.result(ctx, string(j.Payload), load.Job, j.ID) }),
 		w.queue.Handle(c, HoldKind, w.held),
 		w.out.Subscribe(c, Topic, func(ctx context.Context, e events.Event) error {
 			if slices.Contains(w.paused(), Consume) {
 				return errors.New("load: the consumer is paused")
 			}
-			return w.result(ctx, string(e.Payload), load.Event)
+			return w.result(ctx, string(e.Payload), load.Event, e.ID)
 		})); err != nil {
 		return nil, err
 	}
@@ -173,6 +174,16 @@ func (w *Work) raw(ctx context.Context, fn func(sql.Tx) error) error {
 	w.activity.Transactions.Add(1)
 	defer w.activity.Transactions.Add(-1)
 	return w.drv.InTx(ctx, fn)
+}
+
+// Prepare is load.Work.Prepare.
+func (w *Work) Prepare(ctx context.Context) error {
+	ctx, leave, err := w.enter(ctx)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	return w.secrets.Put(ctx, "load", secretValue)
 }
 
 // Do is load.Work.Do.
@@ -250,26 +261,23 @@ func (w *Work) lease(ctx context.Context, _ string) error {
 
 var secretValue = []byte("the secret of the load")
 
-// secret reads the secret of the load, which the first operation of a store writes.
+// secret reads the secret of the load.
 func (w *Work) secret(ctx context.Context, _ string) error {
 	got, err := w.secrets.Get(ctx, "load")
-	if errors.Is(err, secrets.ErrNotFound) {
-		return w.secrets.Put(ctx, "load", secretValue)
-	}
 	if err == nil && !bytes.Equal(got, secretValue) {
 		err = errors.New("the secret is another one")
 	}
 	return err
 }
 
-// result writes that a job ran or that an event came. A delivery after the first one counts
-// and gives no second result.
-func (w *Work) result(ctx context.Context, id, via string) error {
+// result writes that a job ran or that an event came. A delivery after the first one of the
+// same source counts and gives no second result.
+func (w *Work) result(ctx context.Context, id, via, source string) error {
 	w.activity.Handlers.Add(1)
 	defer w.activity.Handlers.Add(-1)
 	return w.raw(ctx, func(tx sql.Tx) error {
-		_, err := w.drv.Pgx(tx).Exec(ctx, `INSERT INTO results (tenant_id, id, via) VALUES (current_setting('`+driver.TenantSetting+`'), $1, $2)
-			ON CONFLICT (tenant_id, id, via) DO UPDATE SET deliveries = results.deliveries + 1`, id, via)
+		_, err := w.drv.Pgx(tx).Exec(ctx, `INSERT INTO results (tenant_id, id, via, source) VALUES (current_setting('`+driver.TenantSetting+`'), $1, $2, $3)
+			ON CONFLICT (tenant_id, id, via, source) DO UPDATE SET deliveries = results.deliveries + 1`, id, via, source)
 		return err
 	})
 }
@@ -315,19 +323,20 @@ func (w *Work) Rows(ctx context.Context, ids []string) (map[string]restartgate.R
 		return nil, err
 	}
 	defer leave()
-	out := map[string]restartgate.Row{}
+	out, stored := map[string]restartgate.Row{}, []string(nil)
 	err = w.raw(ctx, func(tx sql.Tx) error {
 		clear(out)
-		rows, err := w.drv.Pgx(tx).Query(ctx, `SELECT id, '', 0 FROM operations WHERE id = ANY($1) UNION ALL
-			SELECT id, via, deliveries FROM results WHERE id = ANY($1)`, ids)
+		stored = nil
+		rows, err := w.drv.Pgx(tx).Query(ctx, `SELECT id, wrote, '', 0 FROM operations WHERE id = ANY($1) UNION ALL
+			SELECT id, '', via, deliveries FROM results WHERE id = ANY($1)`, ids)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var id, via string
+			var id, wrote, via string
 			var deliveries int
-			if err := rows.Scan(&id, &via, &deliveries); err != nil {
+			if err := rows.Scan(&id, &wrote, &via, &deliveries); err != nil {
 				return err
 			}
 			r, ok := out[id]
@@ -336,6 +345,9 @@ func (w *Work) Rows(ctx context.Context, ids []string) (map[string]restartgate.R
 			}
 			if via == "" {
 				r.Written++
+				if slices.Contains(strings.Split(wrote, ","), kv.Key.Name()) {
+					stored = append(stored, id)
+				}
 			} else {
 				s := r.Results[via]
 				r.Results[via] = restartgate.Seen{Count: s.Count + 1, Deliveries: s.Deliveries + deliveries}
@@ -344,6 +356,17 @@ func (w *Work) Rows(ctx context.Context, ids []string) (map[string]restartgate.R
 		}
 		return rows.Err()
 	})
+	for _, id := range stored {
+		if err != nil {
+			break
+		}
+		var got []byte
+		if got, _, err = w.store.Get(ctx, id); string(got) != id {
+			r := out[id]
+			r.Gone = true
+			out[id] = r
+		}
+	}
 	return out, err
 }
 

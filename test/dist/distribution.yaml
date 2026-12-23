@@ -146,7 +146,7 @@ plugins:
             type: string
         type: object
       durable:
-        - {digest: 09fdfc379b067ac44ee9862eca945bf16d57849cefdedc7d4382f4e07c960aff, key: events, kind: definitionOwned, name: events_outbox, version: 1}
+        - {digest: 5c7a6f1988acdc859f3c461aabd685dcaca02e59d8f6e8892f09b5770e9cecae, key: events, kind: definitionOwned, name: events_outbox, version: 1}
       requires:
         pluginApi: "0.6"
         definitions:
@@ -154,7 +154,7 @@ plugins:
           launch: ["0.8"]
           sql: ["0.1"]
           tenants: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"events":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"launch":{"version":"0.8"},"sql":{"version":"0.1"},"tenants":{"version":"0.1"}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"1f74a9abfe444f3bbbdd40cb163fca46fff44dea0f9e1f7f0f0355333f3da627"},"name":"aiops-test/events-poll@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"events":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"launch":{"version":"0.8"},"sql":{"version":"0.1"},"tenants":{"version":"0.1"}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"8ad38b01afed800783b2dc45d2fd5600b294770a71304617f515a689cfc9ec9d"},"name":"aiops-test/events-poll@0.1.0"}]}'
   aiops-test/events-probe:
     package: github.com/mutex-solutions/aiops-platform/test/dist/plugins/events-probe
     manifest: |
@@ -552,7 +552,7 @@ plugins:
       # A stateful plugin of the residue and purge cases (ADR-064 decision 33).
       manifestVersion: "1.0"
       id: aiops-test/ledger
-      version: 0.1.0
+      version: 0.3.0-s3.exit # that of the exit of S3, which packs the module that its release links
       title: Ledger
       description: Test-only owner of a namespace of every durable kind, which it fills when a test asks.
       license: Apache-2.0
@@ -596,7 +596,7 @@ plugins:
           secrets: ["0.1"]
           sql: ["0.1"]
           tenants: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"blob":{"version":"0.1"},"events":{"version":"0.1"},"jobs":{"version":"0.1"},"kv":{"version":"0.1"},"launch":{"version":"0.8"},"secrets":{"version":"0.1"},"sql":{"version":"0.1"},"tenants":{"version":"0.1"}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"7982c8a4585b49760766ac1e1b455198a8e68f624d2b0e4077aace8e70a12948"},"name":"aiops-test/ledger@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"blob":{"version":"0.1"},"events":{"version":"0.1"},"jobs":{"version":"0.1"},"kv":{"version":"0.1"},"launch":{"version":"0.8"},"secrets":{"version":"0.1"},"sql":{"version":"0.1"},"tenants":{"version":"0.1"}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"9c4d039339a3d2d63cb39ddff37b241070f6b0314afa7f8bee91081d4e07e8c1"},"name":"aiops-test/ledger@0.3.0-s3.exit"}]}'
   aiops-test/ledger-two:
     package: github.com/mutex-solutions/aiops-platform/test/dist/plugins/ledger-two
     manifest: |
@@ -606,7 +606,7 @@ plugins:
       # A stateful plugin of the residue and purge cases (ADR-064 decision 33).
       manifestVersion: "1.0"
       id: aiops-test/ledger-two
-      version: 0.1.0
+      version: 0.3.0-s3.exit # that of the exit of S3, which packs the module that its release links
       title: Ledger two
       description: Test-only owner of a namespace of every durable kind, which it fills when a test asks.
       license: Apache-2.0
@@ -650,7 +650,7 @@ plugins:
           secrets: ["0.1"]
           sql: ["0.1"]
           tenants: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"blob":{"version":"0.1"},"events":{"version":"0.1"},"jobs":{"version":"0.1"},"kv":{"version":"0.1"},"launch":{"version":"0.8"},"secrets":{"version":"0.1"},"sql":{"version":"0.1"},"tenants":{"version":"0.1"}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"cbfe7d58f9c878065ea7473c7ef5143ef3ef28140c5b5af8bcfde13847552a5b"},"name":"aiops-test/ledger-two@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"blob":{"version":"0.1"},"events":{"version":"0.1"},"jobs":{"version":"0.1"},"kv":{"version":"0.1"},"launch":{"version":"0.8"},"secrets":{"version":"0.1"},"sql":{"version":"0.1"},"tenants":{"version":"0.1"}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"89fc60f04a2eeee52161b680db52a85f5f1b860787450c01c0b7a4b4f39e11ab"},"name":"aiops-test/ledger-two@0.3.0-s3.exit"}]}'
   aiops-test/limiter-probe:
     package: github.com/mutex-solutions/aiops-platform/test/dist/plugins/limiter-probe
     manifest: |
@@ -1858,7 +1858,7 @@ plugins:
         type: object
       durable:
         - {class: deliver, kind: jobKind, name: deliver}
-        - {digest: 09fdfc379b067ac44ee9862eca945bf16d57849cefdedc7d4382f4e07c960aff, key: events, kind: definitionOwned, name: events_outbox, version: 1}
+        - {digest: 5c7a6f1988acdc859f3c461aabd685dcaca02e59d8f6e8892f09b5770e9cecae, key: events, kind: definitionOwned, name: events_outbox, version: 1}
       requires:
         pluginApi: "0.6"
         definitions:
@@ -1868,7 +1868,7 @@ plugins:
           metrics: ["0.1"]
           sql: ["0.1"]
           tenants: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"events":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"jobs":{"version":"0.1"},"launch":{"version":"0.8"},"metrics":{"version":"0.1"},"sql":{"version":"0.1"},"tenants":{"version":"0.1"}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"aebb33d31ae704e6400712e1264c07d3d3d31a544ca8af6684977f0a56ef0351"},"name":"aiops/events-outbox@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"events":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"jobs":{"version":"0.1"},"launch":{"version":"0.8"},"metrics":{"version":"0.1"},"sql":{"version":"0.1"},"tenants":{"version":"0.1"}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"4d1516f61263998b28d15eb1ac34eb8daee39c0f2421ce08e414cec07f942df4"},"name":"aiops/events-outbox@0.1.0"}]}'
   aiops/example-caller:
     package: github.com/mutex-solutions/aiops-platform/examples/caller
     manifest: |

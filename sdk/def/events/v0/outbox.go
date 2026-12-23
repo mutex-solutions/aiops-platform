@@ -59,6 +59,7 @@ var Outbox = durable.Namespace{
 			"subscription": "SELECT",
 			"ack":          "SELECT",
 			"subscriber":   "SELECT",
+			"tenant_seq":   "SELECT",
 		},
 	},
 }

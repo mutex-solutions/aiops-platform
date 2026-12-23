@@ -210,6 +210,52 @@ func TestLeaksAllowsASmallerPool(t *testing.T) {
 	}
 }
 
+// A goroutine or an entry that came and went while the baseline was taken may be there or
+// not in the reading, up to the most that was seen. One more of it is a leak, and so is any
+// change of what stood still.
+func TestLeaksAllowsWhatVariedAtTheBaseline(t *testing.T) {
+	with := func(generation, timers, waits int) Resources {
+		r := owned(generation)
+		r.Entries = append(r.Entries, Count{"test-state", 0, "clock timer", timers})
+		if waits != 0 {
+			r.Goroutines = append(r.Goroutines, Count{"river", 0, "river.waitForTimerLoop", waits})
+		}
+		return r
+	}
+	readings := []Resources{with(1, 2, 0), with(1, 1, 1), with(1, 2, 0)}
+	base := readings[0]
+	if base.Varied = Varied(readings); len(base.Varied) != 2 {
+		t.Errorf("%v varied, want the timer and the goroutine", base.Varied)
+	}
+	for _, now := range []Resources{with(4, 2, 0), with(4, 1, 1), with(4, 0, 0)} {
+		if found := Leaks(base, now); len(found) != 0 {
+			t.Errorf("found %q", found)
+		}
+	}
+	want := []string{"goroutines of river river.waitForTimerLoop: want at most 1, got 2", "entries of test-state clock timer: want at most 2, got 3"}
+	if found := Leaks(base, with(4, 3, 2)); !slices.Equal(found, want) {
+		t.Errorf("found %q, want %q", found, want)
+	}
+	if still := Varied([]Resources{with(1, 1, 1), with(1, 1, 1)}); len(still) != 0 {
+		t.Errorf("%v varied in two equal readings", still)
+	}
+}
+
+// The producer of a River queue has a goroutine for the cooldown after each fetch and none at
+// rest, so a baseline may hold any number of them, and only more than that is a leak.
+func TestLeaksAllowsAFetchThatCoolsDown(t *testing.T) {
+	cooling := func(n int) Resources {
+		r := owned(1)
+		r.Goroutines = append(r.Goroutines, Count{"github.com/riverqueue/river/internal/util/chanutil", 0, "github.com/riverqueue/river/internal/util/chanutil.(*DebouncedChan).waitForTimerLoop", n})
+		return r
+	}
+	for n, leaks := range map[int]int{0: 0, 1: 0, 5: 0, 6: 1} {
+		if found := Leaks(cooling(5), cooling(n)); len(found) != leaks {
+			t.Errorf("five at the baseline and %d now: %q, want %d leaks", n, found, leaks)
+		}
+	}
+}
+
 // After the process has ended nothing of any generation may remain.
 func TestLeaksAfterTheEnd(t *testing.T) {
 	harness := Resources{Quiet: true, Goroutines: []Count{{"testing", 0, "testing.tRunner", 2}}, Sessions: []Count{{"driver", 0, "active", 1}},

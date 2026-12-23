@@ -41,7 +41,7 @@ type logBuffer struct {
 	mu    sync.Mutex
 	acts  []*activation // the newest is the last
 	lines []*logsv1.LogRecord
-	lost  int // the lines that a full buffer dropped since the last flush
+	lost  int // the lines that a full buffer dropped and no notice that was sent has counted
 }
 
 // to is the handler of the process, whose lines go to out where they do not go to the kernel.
@@ -67,7 +67,8 @@ func (b *logBuffer) release(a *activation) {
 	if len(b.acts) > 0 {
 		return
 	}
-	for _, l := range b.take() {
+	lines, _ := b.take()
+	for _, l := range lines {
 		r := slog.NewRecord(time.Unix(0, int64(l.TimeUnixNano)), slog.Level(l.SeverityNumber)-9, l.Body.GetStringValue(), 0)
 		for _, kv := range l.Attributes {
 			r.AddAttrs(slog.String(kv.Key, kv.Value.GetStringValue()))
@@ -94,15 +95,16 @@ func (b *logBuffer) every(d time.Duration) (stop func()) {
 }
 
 // take empties the buffer. A line that says how many a full buffer dropped stands in the
-// place of the oldest, so that no more than the buffer holds cross. The caller holds b.mu.
-func (b *logBuffer) take() []*logsv1.LogRecord {
-	lines := b.lines
+// place of the oldest, so that no more than the buffer holds cross. lost is
+// how many were dropped before that one, 0 with no such line. The caller holds b.mu.
+func (b *logBuffer) take() (lines []*logsv1.LogRecord, lost int) {
+	lines = b.lines
 	if b.lines = nil; b.lost > 0 {
+		lost, b.lost = b.lost, 0
 		lines[0] = record(slog.NewRecord(time.Now(), slog.LevelWarn, "lines of the plugin process were dropped: the buffer was full", 0),
-			[]slog.Attr{slog.Int("lines", b.lost+1)})
-		b.lost = 0
+			[]slog.Attr{slog.Int("lines", lost+1)})
 	}
-	return lines
+	return lines, lost
 }
 
 // put adds lines, before or after the ones that wait, and drops the oldest of more than the
@@ -125,7 +127,8 @@ func (b *logBuffer) flush() {
 		b.mu.Unlock()
 		return
 	}
-	a, lines := b.acts[len(b.acts)-1], b.take()
+	a, oldest := b.acts[len(b.acts)-1], b.lines[0]
+	lines, lost := b.take()
 	b.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), flushEvery)
 	defer cancel()
@@ -141,9 +144,13 @@ func (b *logBuffer) flush() {
 		if err != nil || a.s.ctx.Err() != nil || !a.s.sendBy(ctx, &remotev0.PluginFrame{Message: &remotev0.PluginFrame_Logs{Logs: &remotev0.Logs{Activation: wireID(a.id), Data: data}}}) {
 			break
 		}
-		lines = lines[n:]
+		lines, lost = lines[n:], 0
+	}
+	if lost > 0 { // the notice was not sent
+		lines[0] = oldest
 	}
 	b.mu.Lock()
+	b.lost += lost
 	b.put(append(slices.Clone(lines), b.lines...))
 	b.mu.Unlock()
 }

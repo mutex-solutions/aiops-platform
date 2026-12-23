@@ -1,0 +1,5 @@
+{"calls": [
+  {"row": "keeps", "message": "hello", "reply": "vault-two: hello"},
+  {"row": "keeps", "message": "put a", "reply": "vault-two: put a"},
+  {"row": "keeps", "message": "get", "reply": "vault-two: kv \"a\" blob \"a\" secret \"a\" note \"\": get"}
+]}

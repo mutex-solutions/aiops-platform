@@ -4,17 +4,70 @@ package smokeboot
 
 import (
 	"bytes"
+	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
+
+// The cases that need seconds and more spend them on a wait: for a timeout of the product, a
+// pause of the relay, a lease that runs out. They call t.Parallel, and what bounds how many
+// run at once is not the number of processors but the connections of the one server: a case
+// with a jobsSite holds one of jobsSites, and any other one of slots.
+func TestMain(m *testing.M) {
+	flag.Parse()
+	_ = flag.Set("test.parallel", "64")
+	os.Exit(m.Run())
+}
+
+var slots = make(chan struct{}, 2)
+
+// BesideOthers lets t run at once with other cases, each on a database and roles of its own.
+// The cases of smokeboot_test call it too.
+func BesideOthers(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	slots <- struct{}{}
+	t.Cleanup(func() { <-slots })
+}
+
+const ownProcess = "AIOPS_OWN_PROCESS"
+
+// inOwnProcess runs t beside other cases in a process of its own, and is false in there,
+// where the case goes on. A case that emits an event, as each does that has an operation of
+// reload, needs one: a hook is a value of the process, so its event reaches the listeners
+// of every kernel root there, and so the durable leader of any case that runs at the time.
+func inOwnProcess(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv(ownProcess) != "" {
+		return false
+	}
+	needDSN(t)
+	BesideOthers(t)
+	name := strings.Split(t.Name(), "/")
+	for i, n := range name {
+		name[i] = "^" + regexp.QuoteMeta(n) + "$"
+	}
+	args := []string{"-test.v", "-test.count=1", "-test.run=" + strings.Join(name, "/")}
+	if end, ok := t.Deadline(); ok {
+		args = append(args, "-test.timeout="+time.Until(end).String())
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], args...)
+	cmd.Env = append(os.Environ(), ownProcess+"=1")
+	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()+" (") {
+		t.Errorf("in a process of its own: %v\n%s", err, out)
+	}
+	return true
+}
 
 // The DSN of a login keeps the socket directory of the server: a URL may name its host in
 // the query alone. One that names no host at all is refused, since pgx would take a server

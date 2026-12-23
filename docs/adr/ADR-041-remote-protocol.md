@@ -3396,10 +3396,25 @@ list against the code and the texts at `bbfd839` shows these facts:
     - **A drop is no failure.** What passes a bound is dropped, the rest of the export is
       taken, the callback is answered `OK` with `dropped`, and the session and the row stay.
       `aiops_remote_dropped_total`, a counter of the proxy row with the one label `reason`,
-      counts each record. The rate is read before anything is decoded, so an export
+      counts each record. As every series of a row, it begins when the row's handle is bound to
+      `metrics`, which happens beside the activation: a drop in the first moments of the row,
+      or while `metrics` has no provider, is in the answer alone, and one of a `Logs` frame,
+      which has no answer, in neither. The rate is read before anything is decoded, so an export
       refused for it, or one that does not decode, counts as one, in `dropped` as in the
       series. Not chosen: the status `bound` as for a callback over a bound of decision 19,
       which makes telemetry fail the work that it is about.
+      Later on 2026-12-23, after a review and under the same delegation: a frame bounds the
+      bytes of an export and not what it costs to decode, since an empty message of OTLP has
+      two bytes in it and a hundred or more in the process. The proxy walks the bytes first,
+      decodes only the fields that it reads of the first `remoteRecordsPerExport` records, and
+      reads one export of a row at a time. A message without the record that belongs in it, as
+      a metric with no point, counts as one record, with the reason `form`, or `records` past
+      the first ones. Of a resource, a scope, an event or a link nothing is decoded, so what is
+      wrong inside one is no drop. Not chosen: to refuse an export with more messages than the
+      bounds can need, which drops the first records of an honest one with too many; and a
+      lower bound on the frame, which each definition shares. An attribute of a log line named
+      `time`, `level`, `msg` or `source` is written with `remote.` before it, so a line of the
+      kernel has each of its fields once.
     - **The fixture.** `host(plugin, *, against=None, tenant=None, secrets=None)`. `tenant`
       is the id under which the run serves the callbacks, `default` when it is absent, and
       `secrets` maps names to values, which the fake of `secrets` holds in the scope of the

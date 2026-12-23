@@ -3,6 +3,7 @@
 package onetx
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -64,6 +65,32 @@ func TestFailedAttemptsStayInTheTail(t *testing.T) {
 	}
 	if r.Transaction.P99 != 5000 || r.JobsRole.P99 != 5000 || r.Transaction.P95 != 3 {
 		t.Errorf("transaction %+v, jobs role %+v; want a p99 of the whole timeout", r.Transaction, r.JobsRole)
+	}
+}
+
+// TestWarmUpIsAccountedFor: no bound holds an arrival of the warm-up, so what became of each
+// has to be in the files: the ledger alone says nothing of one that did not commit.
+func TestWarmUpIsAccountedFor(t *testing.T) {
+	lost := func(i int, a *attempt) {
+		switch {
+		case i < 2:
+			a.outcome, a.acked = failed, false
+		case i == 2:
+			a.outcome = timedOut
+		}
+	}
+	runs := []run{load1000(false, lost), load1000(true, nil)}
+	line, err := json.Marshal(runs[0])
+	if want := `"warm_up":{"committed":97,"failed":2,"timeout":1}`; err != nil || !strings.Contains(string(line), want) {
+		t.Errorf("the line of the run lacks %s: %s, %v", want, line, err)
+	}
+	sum := judge(settings{Repetitions: 1}, runs)
+	file, err := json.Marshal(sum)
+	if want := `"warm_up_not_committed_in_time":3`; err != nil || strings.Count(string(file), want) != 1 {
+		t.Errorf("the summary lacks %s: %s, %v", want, file, err)
+	}
+	if sum.Verdict != verdictPass {
+		t.Errorf("verdict %s, want %s: the bounds are of the window", sum.Verdict, verdictPass)
 	}
 }
 

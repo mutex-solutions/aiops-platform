@@ -194,6 +194,67 @@ func TestInterruptedPurgeOnDSN(t *testing.T) {
 	s.wantLeft("record", "0  purged", "default kv purged")
 }
 
+// No plugin declares what depends on the schema of another one, but the lint of plugin check
+// is no boundary. A purge refuses such a schema and names what would go with it, before it
+// deletes anything (ADR-042 decisions 2 and 4). What is part of the schema is no such thing,
+// also where the catalog gives it none, as a cast.
+func TestPurgeRefusesASchemaThatOthersDependOnOnDSN(t *testing.T) {
+	s := newSite(t)
+	l := s.process(stateful)
+	k := l.consume()
+	l.start()
+	s.active(l.f)
+	s.until("the reconciler", func() bool { return len(k.called()) == 1 })
+	l.compose()
+	_, purge := k.held()
+	s.exec(`ALTER TABLE ledger.entries ADD UNIQUE (id);
+		CREATE FUNCTION ledger.one() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+		CREATE FUNCTION ledger.even(int) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 % 2 = 0';
+		CREATE DOMAIN ledger.pairs AS int CHECK (ledger.even(value));
+		CREATE TYPE ledger.pair AS (id text);
+		CREATE CAST (ledger.pair AS ledger.pairs) WITH INOUT;
+		CREATE FUNCTION ledger.dropped() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN END';
+		CREATE SCHEMA shared;
+		CREATE TABLE shared.things (id text CONSTRAINT other REFERENCES ledger.entries (id));
+		CREATE VIEW shared.seen AS SELECT id FROM ledger.entries;
+		CREATE TRIGGER one BEFORE INSERT ON shared.things FOR EACH ROW EXECUTE FUNCTION ledger.one();
+		CREATE FUNCTION shared.of(ledger.entries) RETURNS int LANGUAGE sql AS 'SELECT 1';
+		CREATE DOMAIN shared.pairs AS int CONSTRAINT even CHECK (ledger.even(value));
+		CREATE OPERATOR shared.@@@ (FUNCTION = ledger.even, RIGHTARG = int);
+		CREATE CAST (shared.things AS ledger.pair) WITH INOUT;
+		CREATE PUBLICATION entries FOR TABLE ledger.entries;
+		CREATE PUBLICATION tables FOR TABLES IN SCHEMA ledger;
+		CREATE EVENT TRIGGER dropped ON sql_drop WHEN TAG IN ('DROP CONVERSION') EXECUTE FUNCTION ledger.dropped()`)
+	others := func() {
+		s.exec("DROP EVENT TRIGGER IF EXISTS dropped; DROP PUBLICATION IF EXISTS entries, tables; DROP SCHEMA IF EXISTS shared CASCADE")
+	}
+	defer others()
+	called := len(k.called())
+	got, err := purge.Purge(t.Context(), stateful.id, "default")
+	if err == nil || got != nil {
+		t.Fatalf("Purge = %v, %v; want a refusal", got, err)
+	}
+	for _, name := range []string{"constraint other on table shared.things", "view shared.seen", "trigger one on table shared.things", "function shared.of(",
+		"constraint even on domain shared.pairs", "operator shared.@@@(", "cast from shared.things to ", "in publication entries",
+		"publication of schema ledger in publication tables", "event trigger dropped"} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("the refusal does not name the %s: %v", name, err)
+		}
+	}
+	if strings.Contains(err.Error(), "pairs_check") || strings.Contains(err.Error(), "to pairs") || strings.Contains(err.Error(), "to ledger.pairs") {
+		t.Errorf("the refusal names what is part of the schema: %v", err)
+	}
+	if n := len(k.called()); n != called {
+		t.Errorf("the refused purge called the reconciler %d times", n-called)
+	}
+	s.wantLeft("schema", "ledger")
+	others()
+	if got, err := purge.Purge(t.Context(), stateful.id, "default"); err != nil || len(got) != 2 {
+		t.Fatalf("Purge once nothing depends on it = %v, %v", got, err)
+	}
+	s.wantLeft("schema")
+}
+
 // ADR-042 decision 4: the registry in the database follows the version table of a schema,
 // also back, as an older binary finds it that enables a plugin after a purge was
 // interrupted.

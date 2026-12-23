@@ -447,7 +447,7 @@ plugins:
         type: object
       durable:
         - {class: deliver, kind: jobKind, name: deliver}
-        - {digest: 09fdfc379b067ac44ee9862eca945bf16d57849cefdedc7d4382f4e07c960aff, key: events, kind: definitionOwned, name: events_outbox, version: 1}
+        - {digest: 5c7a6f1988acdc859f3c461aabd685dcaca02e59d8f6e8892f09b5770e9cecae, key: events, kind: definitionOwned, name: events_outbox, version: 1}
       requires:
         pluginApi: "0.6"
         definitions:
@@ -457,7 +457,7 @@ plugins:
           metrics: ["0.1"]
           sql: ["0.1"]
           tenants: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"events":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"jobs":{"version":"0.1"},"launch":{"version":"0.8"},"metrics":{"version":"0.1"},"sql":{"version":"0.1"},"tenants":{"version":"0.1"}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"aebb33d31ae704e6400712e1264c07d3d3d31a544ca8af6684977f0a56ef0351"},"name":"aiops/events-outbox@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"events":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"jobs":{"version":"0.1"},"launch":{"version":"0.8"},"metrics":{"version":"0.1"},"sql":{"version":"0.1"},"tenants":{"version":"0.1"}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"4d1516f61263998b28d15eb1ac34eb8daee39c0f2421ce08e414cec07f942df4"},"name":"aiops/events-outbox@0.1.0"}]}'
   aiops/http-server:
     package: github.com/mutex-solutions/aiops-platform/plugins/http-server
     manifest: |

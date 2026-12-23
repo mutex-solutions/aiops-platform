@@ -1376,6 +1376,10 @@ func Run(t *testing.T, mount Mount) {
 					_, err := u.ops.Check(t.Context(), operations.CheckRequest{Caller: u.caller(), Dir: u.s.Dir, Against: "relative"})
 					return err
 				}},
+				{"check seed", func() error {
+					_, err := u.ops.Check(t.Context(), operations.CheckRequest{Caller: u.caller(), Dir: u.s.Dir, Seed: "relative"})
+					return err
+				}},
 				{"build module cache", func() error {
 					_, err := u.ops.Build(t.Context(), operations.BuildRequest{Caller: u.caller(), BuildRequest: launch.BuildRequest{DistYAML: filepath.Join(u.s.Dir, "dist.yaml"), ModCache: "relative"}})
 					return err
@@ -1398,6 +1402,17 @@ func Run(t *testing.T, mount Mount) {
 		rec.Run(t, casePurgeAnswer, func(t *testing.T) { purgeAnswer(t, mount) })
 		rec.Run(t, casePurgeProcess, func(t *testing.T) { purgeProcess(t, mount) })
 		rec.Run(t, casePurgeRefused, func(t *testing.T) { purgeRefused(t, mount) })
+
+		rec.Run(t, "operations.O57 plugin check refuses a seed for code that is not remote", func(t *testing.T) {
+			u := use(t, mount, Setup{Plugin: Plugin{Summary: Echo}})
+			dir, seed := filepath.Join(u.s.Dir, "plugin"), filepath.Join(u.s.Dir, "seed.json")
+			if err := errors.Join(os.Mkdir(dir, 0o755), os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte("id: acme/echo\n"), 0o644), os.WriteFile(seed, []byte("{}"), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			if r, err := u.ops.Check(t.Context(), operations.CheckRequest{Caller: u.caller(), Dir: dir, Seed: seed}); !errors.Is(err, operations.ErrUsage) {
+				t.Errorf("Check of in-process code with a seed: %+v, %v; want ErrUsage", r, err)
+			}
+		})
 	})
 
 	rec.Run(t, "guard", func(t *testing.T) {

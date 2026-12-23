@@ -168,6 +168,7 @@ type row struct {
 	tenant  tenants.Handle                        // of every callback
 	bounds  metrics.Bounds                        // of what the instance sends as telemetry
 	rate    bucket                                // of its exports, over every session
+	reading sync.Mutex                            // held by the export of metrics or of tracer that is read
 	dropped metrics.Instrument                    // what passed a bound, by its reason
 	wants   map[string]*atomic.Pointer[boundView] // by definition, of the keys that uses lists as want
 

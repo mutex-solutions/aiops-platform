@@ -76,11 +76,19 @@ func apply(c *kernel.Context, cfg *Config) error {
 		begun := time.Now().UnixNano()
 		tick := time.NewTicker(time.Second / time.Duration(cfg.Rate))
 		defer tick.Stop()
+		prepared := false
 		for n := 0; ; n++ {
 			select {
 			case <-ctx.Done():
 				return nil
 			case <-tick.C:
+			}
+			if !prepared {
+				if err := w.Prepare(ctx); err != nil {
+					log.Warn("the load is not prepared", "error", err)
+					continue
+				}
+				prepared = true
 			}
 			// The ids of a later activation come after those of this one.
 			id := fmt.Sprintf("%019d-%08d", begun, n)

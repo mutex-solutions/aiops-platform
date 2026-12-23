@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
@@ -58,9 +60,9 @@ func (m *partMint) Mint(tenant string) (tenants.Handle, error) {
 	return m.site.Mint(tenant)
 }
 
-// TestPassOnDSN runs single passes of the relay: one sweeps what is past its retention and
-// that no subscriber waits for, and a tenant that fails holds up no other.
-func TestPassOnDSN(t *testing.T) {
+// onDSN mounts a row with a subscriber on an outbox of its own, and starts no loop of it.
+func onDSN(t *testing.T) (*row, *partMint, *jobsfake.Fake, *sqlfake.Bundle) {
+	t.Helper()
 	if strings.TrimSpace(os.Getenv("AIOPS_TEST_DSN")) == "" {
 		t.Skip("AIOPS_TEST_DSN is unset")
 	}
@@ -78,6 +80,13 @@ func TestPassOnDSN(t *testing.T) {
 			r.act, r.drv, r.jobs, mint.site = c, driver.DriverKey.Of(c), jobs.Key.Of(c), tenants.Key.Of(c)
 			return r.add(c, topicKey{"reader", "work"}, func(context.Context, events.Event) error { return nil })
 		}}))
+	return r, mint, fake, db
+}
+
+// TestPassOnDSN runs single passes of the relay: one sweeps what is past its retention and
+// that no subscriber waits for, and a tenant that fails holds up no other.
+func TestPassOnDSN(t *testing.T) {
+	r, mint, fake, _ := onDSN(t)
 	emit := func(tenant, topic string) {
 		t.Helper()
 		if err := r.drv.InTx(tenantsfake.As(t.Context(), tenant), func(tx sql.Tx) error {
@@ -163,5 +172,76 @@ func TestJobThatMeetsTheAttemptBeforeIt(t *testing.T) {
 	r := &row{live: map[topicKey]*subscriber{k: {running: map[string]context.CancelFunc{"s": func() {}}}}}
 	if s, _, _, _, wait := r.begin(t.Context(), work{Subscription: "s"}, k); s != nil || wait > 2*time.Second {
 		t.Errorf("a job whose subscription is at work gets the subscriber %v and waits %s, want none and a second or two", s, wait)
+	}
+}
+
+// TestCallsReadNoBacklogOnDSN: what the relay and a delivery ask of the outbox reads the event
+// that it is about and not the thousands beside it, acknowledged ones that the sweep has not
+// taken yet and ones that wait. Otherwise a subscription at 100 events a second falls behind,
+// and further with each event that it is behind. PostgreSQL knows nothing of the tables at
+// first, as before the first autovacuum, and has their statistics then.
+func TestCallsReadNoBacklogOnDSN(t *testing.T) {
+	r, _, _, db := onDSN(t)
+	const held, acked = 20000, 10000
+	ctx := tenantsfake.As(t.Context(), "tenant-b")
+	admin, err := pgx.Connect(t.Context(), db.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(context.Background())
+	var id string
+	if err := admin.QueryRow(t.Context(), `WITH s AS (INSERT INTO events_outbox.subscriber VALUES ('reader', 'work')),
+		n AS (INSERT INTO events_outbox.tenant_seq VALUES ('tenant-b', $1)),
+		o AS (INSERT INTO events_outbox.outbox (tenant_id, seq, scope, topic, payload) SELECT 'tenant-b', n, 'writer', 'work', 'x' FROM generate_series(1, $1) n)
+		INSERT INTO events_outbox.subscription (tenant_id, scope, topic, acked_through) VALUES ('tenant-b', 'reader', 'work', $2) RETURNING id::text`, held, acked).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	// read is how many events call reads. The counts of a session go on over its transactions.
+	read := func(do func(context.Context, func(sql.Tx) error) error, call func(tx sql.Tx) error) (n int64) {
+		t.Helper()
+		if err := do(ctx, func(tx sql.Tx) error {
+			var before, after int64
+			count := func(n *int64) error {
+				return r.drv.Pgx(tx).QueryRow(ctx, "SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_xact_all_tables WHERE relid = 'events_outbox.outbox'::regclass").Scan(n)
+			}
+			err := errors.Join(count(&before), call(tx), count(&after))
+			n = after - before
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for at, stats := range []string{"without statistics", "with statistics"} {
+		seq := int64(acked + 1 + at)
+		for what, n := range map[string]int64{
+			"next": read(r.drv.InTx, func(tx sql.Tx) error {
+				i, err := r.next(ctx, tx, id)
+				if err == nil && (i == nil || i.event.Seq != seq) {
+					t.Errorf("the next event is %+v, want %d", i, seq)
+				}
+				return err
+			}),
+			"missing": read(r.drv.Maintain, func(tx sql.Tx) error {
+				_, err := r.drv.Pgx(tx).Exec(ctx, "SELECT * FROM events_outbox.missing()")
+				return err
+			}),
+			"due": read(r.drv.Maintain, func(tx sql.Tx) error {
+				_, err := r.drv.Pgx(tx).Exec(ctx, "SELECT * FROM events_outbox.due(ARRAY['reader'], ARRAY['work'])")
+				return err
+			}),
+			"ack": read(r.drv.InTx, func(tx sql.Tx) error {
+				_, err := r.drv.Pgx(tx).Exec(ctx, "SELECT events_outbox.ack($1::uuid, $2)", id, seq)
+				return err
+			}),
+		} {
+			t.Logf("%s, %s reads %d events", stats, what, n)
+			if n > 10 {
+				t.Errorf("%s, %s reads %d events of %d", stats, what, n, held)
+			}
+		}
+		if _, err := admin.Exec(t.Context(), "ANALYZE"); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

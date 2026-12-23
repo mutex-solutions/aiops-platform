@@ -338,6 +338,7 @@ func TestSQLPlatformOnDSN(t *testing.T) {
 // PostgreSQL, as a restart or a failover does. The holder learns it from Done, without a
 // call of its own, and a call under the lease learns it at once.
 func TestLeaseDoneClosesOnSessionLossOnDSN(t *testing.T) {
+	BesideOthers(t)
 	needDSN(t)
 	const key = 640006
 	site := sqlsite.Mount(t)

@@ -1,0 +1,24 @@
+# A remote fixture of the cases of Suite with a Seed: it calls the callbacks of kv and
+# secrets in its Apply. cmd/seeded/plugin.yaml is a copy, which its main embeds.
+manifestVersion: "1.0"
+id: acme/seeded
+version: 0.1.0
+title: Seeded
+license: Apache-2.0
+publisher: {id: acme}
+stability: experimental
+scope: [process]
+runtimes: [remote]
+entrypoint: ./seeded
+uses:
+  - {key: kv, major: 0, as: need}
+  - {key: metrics, major: 0, as: want}
+  - {key: secrets, major: 0, as: need}
+provides: []
+registers: []
+hooks: []
+configSchema: {}
+durable:
+  - {kind: kv}
+  - {kind: secretScope}
+requires: {remoteProtocol: [0], definitions: {kv: ["0.1"], metrics: ["0.1"], secrets: ["0.1"]}}

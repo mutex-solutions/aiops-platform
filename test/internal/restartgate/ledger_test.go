@@ -86,6 +86,19 @@ func TestReconcileSortsEachOperation(t *testing.T) {
 	}
 }
 
+// An acknowledged operation whose kv entry is gone is lost, though each of its results came.
+func TestAnEntryThatIsGoneIsALoss(t *testing.T) {
+	l, rows := NewLedger("job", "event"), map[string]Row{"kept": wrote(), "gone": wrote()}
+	complete(l, "kept", 0)
+	complete(l, "gone", 10)
+	row := rows["gone"]
+	row.Gone = true
+	rows["gone"] = row
+	if o, _ := Reconcile(testConfig(), l.Cut(at(1000)), rows, at(200)); !slices.Equal(o.Lost, []string{"gone"}) || o.Completed != 1 {
+		t.Errorf("the account is %+v, want one lost", o)
+	}
+}
+
 // An operation that is acknowledged before the recovery has the limit from the recovery on,
 // and a later one from its own acknowledgement.
 func TestCompletionIsMeasuredFromTheRecoveryOrTheAcknowledgement(t *testing.T) {

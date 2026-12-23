@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path"
@@ -124,6 +125,16 @@ func (s *suite) back(requested time.Time) bool {
 // warm runs the load for the time before a restart and holds the operations to their end: a
 // load that does not run, or that does not complete, is no load to restart anything under.
 func (s *suite) warm(ctx context.Context) error {
+	var err error
+	if !poll(ctx, 20*time.Millisecond, time.Now().Add(s.cmd.OpTimeout), func() bool {
+		var w load.Work
+		if w, err = s.d.current(); err == nil {
+			err = w.Prepare(ctx)
+		}
+		return err == nil
+	}) {
+		return fmt.Errorf("before the first operation: %w", err)
+	}
 	want := int(s.cmd.Before / s.cmd.Interval())
 	s.load(ctx, time.Now(), want, "warm")
 	s.ops.Wait()
@@ -323,19 +334,25 @@ func (s *suite) account(ctx context.Context, c *restartgate.Cycle, end time.Time
 	for i, op := range ops {
 		ids[i] = op.ID
 	}
-	var rows map[string]restartgate.Row
+	rows := map[string]restartgate.Row{}
 	if !s.routed() {
-		var err error
-		read := func() bool {
-			var w load.Work
-			if w, err = s.d.current(); err == nil {
-				rows, err = w.Rows(ctx, ids)
+		// A few at a time: a call holds a lease, and the restart of the next cycle may wait for it.
+		for few := range slices.Chunk(ids, 100) {
+			var err error
+			read := func() bool {
+				var w load.Work
+				var some map[string]restartgate.Row
+				if w, err = s.d.current(); err == nil {
+					some, err = w.Rows(ctx, few)
+				}
+				maps.Copy(rows, some)
+				return err == nil
 			}
-			return err == nil
-		}
-		// The load row may be away for the restart of the next cycle.
-		if !poll(ctx, 100*time.Millisecond, time.Now().Add(cfg.Recovery+cfg.OpTimeout), read) {
-			return fmt.Errorf("cycle %d: the rows of its operations: %w", c.N, err)
+			// The load row may be away for that restart. The limit is that of the wait for it,
+			// so it begins again with each part: all of them may take longer than that.
+			if !poll(ctx, 100*time.Millisecond, time.Now().Add(cfg.Recovery+cfg.OpTimeout), read) {
+				return fmt.Errorf("cycle %d: the rows of its operations: %w", c.N, err)
+			}
 		}
 	}
 	c.Ops, c.After = restartgate.Reconcile(cfg, ops, rows, c.Recovered())

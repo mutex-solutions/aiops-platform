@@ -388,6 +388,9 @@ func TestStandbyIsActiveAndWithholdsDurableOnDSN(t *testing.T) {
 
 // The standby leads once the leader is gone, and makes what its own rows declare.
 func TestStandbyTakesOverOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	s := newSite(t)
 	first := s.process()
 	first.start()
@@ -410,6 +413,9 @@ func TestStandbyTakesOverOnDSN(t *testing.T) {
 // A leader whose session ends leads again on its own, with its registry read afresh and its
 // consumers mounted again: no fiber fails, and a row that comes later is served.
 func TestLeaderRecoversAfterSessionLossOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	s := newSite(t)
 	kv := module{id: "aiops/caller", entries: []any{map[string]any{"kind": "kv"}}}
 	l := s.process(kv)
@@ -437,6 +443,9 @@ func TestLeaderRecoversAfterSessionLossOnDSN(t *testing.T) {
 // Operations that follow each other faster than the leader pauses between two tries do not
 // put the next try off.
 func TestLeaderReturnsBetweenOperationsOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	s := newSite(t)
 	l := s.process(ledger)
 	k := l.consume()
@@ -462,6 +471,9 @@ func TestLeaderReturnsBetweenOperationsOnDSN(t *testing.T) {
 // A row that an outage kept from its schema gets it once the database answers again, with
 // no change of the composition. The launcher names why it waits.
 func TestExpansionRetriesAfterAnOutageOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	s := newSite(t)
 	l := s.process()
 	l.start()
@@ -557,6 +569,9 @@ func slowly(id string, d time.Duration) module {
 // A start makes every row but the slow one, wherever that stands: a required row has all of
 // the time that is left, and the optional ones share it.
 func TestSlowRowTakesNoTimeOfTheOthersOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	s := newSite(t)
 	needed := slowly("aiops/needed", 2*time.Second)
 	needed.required = true
@@ -575,8 +590,12 @@ func TestSlowRowTakesNoTimeOfTheOthersOnDSN(t *testing.T) {
 // The loop gives a slow row longer with each try, and no try lasts for good: a row that
 // never ends holds up neither another slow one nor an operation, which leaves it alone.
 func TestRowThatNeverEndsHoldsUpNothingOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	s := newSite(t)
-	blocked, long := slowly("aiops/blocked", time.Hour), slowly("aiops/long", 1500*time.Millisecond)
+	blocked, tries := counted("aiops/blocked")
+	long := slowly("aiops/long", 1500*time.Millisecond)
 	l := s.process(blocked, long)
 	l.startWith(map[string]any{"bootWait": "1s"})
 	s.active(l.f)
@@ -589,12 +608,39 @@ func TestRowThatNeverEndsHoldsUpNothingOnDSN(t *testing.T) {
 	if took := time.Since(begun); l.mem.SchemaVersion(ledger.id) != 1 || took > 10*time.Second {
 		t.Errorf("the operation took %s and left the new row at version %d", took, l.mem.SchemaVersion(ledger.id))
 	}
+	// Nor a row that is mounted outside an operation, as one of a group that starts late: it ends
+	// the try that runs, and a mount that brings no row does not.
+	mount := func(id string, mods ...module) {
+		t.Helper()
+		rows, before := l.rows(mods), tries.Load()
+		s.until("a try of the loop", func() bool { return tries.Load() > before })
+		l.comp.Mount(composition.ScopeProcess, rows)
+		l.comp.Commit(composition.Generation{Scope: composition.ScopeProcess, Rows: rows})
+		if err := l.loader.Create(t.Context(), loader.EntrySpec{ID: id, Plugin: "test/row", Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	late := slowly("aiops/late", 0)
+	mount("late", blocked, long, ledger, late)
+	time.Sleep(time.Second) // the try has four at least
+	if l.mem.SchemaVersion(late.id) != 1 {
+		t.Errorf("a second after its mount the late row is not made, and rows wait for %q", l.launch.Waits())
+	}
+	mount("again", blocked, long, ledger, late)
+	during := tries.Load()
+	time.Sleep(time.Second)
+	if n := tries.Load(); n != during {
+		t.Errorf("a mount that brings no row had the loop try the slow one %d times more", n-during)
+	}
 }
 
 // An operation gives all the rows that were slow before it bootWait once, however many rows
 // it mounts and however long the try is that runs when it begins, and the loop leaves them
 // alone until it has ended.
 func TestOperationWaitsOnceForSlowRowsOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	s := newSite(t)
 	var tries atomic.Int32
 	blocked := module{id: "aiops/blocked", version: 1, migrator: func(ctx context.Context, _ sql.Tx, _ sd.MigrationStep) error {
@@ -642,6 +688,36 @@ func TestOperationWaitsOnceForSlowRowsOnDSN(t *testing.T) {
 // While an operation is in flight nothing that it brought is detached, neither by the tries of
 // the loop for a slow row beside it nor by a term that begins meanwhile (ADR-064 decision 28).
 func TestOperationKeepsTheRolesOfItsCandidateOnDSN(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		run  func(testing.TB)
+	}{
+		{"beside a slow row", operationKeepsItsRoles},
+		{"of a leader that it restarts", operationRestartsTheLeader},
+		{"of a leader that it restarts beside a long migration", operationWaitsForItsOwnRow},
+		{"of a leader that lost its term", operationEndsTheFirstPass},
+		{"of a leader that it brings", operationBringsTheLeader},
+		{"of a leader whose term begins with it", operationMeetsANewTerm},
+		{"of a leader whose first pass runs", operationMeetsTheFirstPass},
+		{"of a leader that comes beside an old slow row", operationMeetsAnOldRow},
+		{"that goes while the loop tries its row", rollbackMeetsTheLoop},
+		{"that goes while the first pass makes its row", rollbackMeetsTheFirstPass},
+		{"that brings nothing beside a first pass", operationMeetsHealthyRows},
+		{"that brings nothing beside a try of the loop", operationMeetsAHealthyTry},
+		{"that brings a row beside several slow ones", operationMeetsSlowRows},
+		{"that brings nothing beside a late row", operationMeetsALateRow},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if !inOwnProcess(t) {
+				c.run(t)
+			}
+		})
+	}
+}
+
+// The operation goes on over tries of the loop, the loss of its term and a rollback that failed.
+func operationKeepsItsRoles(t testing.TB) {
 	s := newSite(t)
 	blocked := slowly("aiops/blocked", time.Hour)
 	l := s.process(blocked)
@@ -670,19 +746,6 @@ func TestOperationKeepsTheRolesOfItsCandidateOnDSN(t *testing.T) {
 		t.Fatal(err)
 	}
 	keeps("after the commit")
-	t.Run("of a leader that it restarts", func(t *testing.T) { operationRestartsTheLeader(t) })
-	t.Run("of a leader that it restarts beside a long migration", operationWaitsForItsOwnRow)
-	t.Run("of a leader that lost its term", operationEndsTheFirstPass)
-	t.Run("of a leader that it brings", func(t *testing.T) { operationBringsTheLeader(t) })
-	t.Run("of a leader whose term begins with it", func(t *testing.T) { operationMeetsANewTerm(t) })
-	t.Run("of a leader whose first pass runs", func(t *testing.T) { operationMeetsTheFirstPass(t) })
-	t.Run("of a leader that comes beside an old slow row", func(t *testing.T) { operationMeetsAnOldRow(t) })
-	t.Run("that goes while the loop tries its row", func(t *testing.T) { rollbackMeetsTheLoop(t) })
-	t.Run("that goes while the first pass makes its row", func(t *testing.T) { rollbackMeetsTheFirstPass(t) })
-	t.Run("that brings nothing beside a first pass", func(t *testing.T) { operationMeetsHealthyRows(t) })
-	t.Run("that brings nothing beside a try of the loop", func(t *testing.T) { operationMeetsAHealthyTry(t) })
-	t.Run("that brings a row beside several slow ones", func(t *testing.T) { operationMeetsSlowRows(t) })
-	t.Run("that brings nothing beside a late row", func(t *testing.T) { operationMeetsALateRow(t) })
 }
 
 // keepsRole returns a check that the grant of role is the one of now: one that is taken and
@@ -770,7 +833,7 @@ func operationRestartsTheLeader(t testing.TB) {
 
 // A row that an operation brings has no limit, also where the operation restarts the leader,
 // whose first pass makes the row.
-func operationWaitsForItsOwnRow(t *testing.T) {
+func operationWaitsForItsOwnRow(t testing.TB) {
 	s := newSite(t)
 	l := s.process()
 	l.launch.Boot() // the start of durable waits for bootWait alone from here on
@@ -796,7 +859,7 @@ func operationWaitsForItsOwnRow(t *testing.T) {
 
 // The first pass of a term ends with the operation whose rows it waits for, and the leader
 // goes on without the one that never ends.
-func operationEndsTheFirstPass(t *testing.T) {
+func operationEndsTheFirstPass(t testing.TB) {
 	s := newSite(t)
 	l := s.process()
 	k := l.consume()
@@ -1103,7 +1166,9 @@ func operationMeetsAHealthyTry(t testing.TB) {
 }
 
 // The rows that a pass was cut for have one bootWait between them at the begin of an
-// operation, however many they are, and hold no mount of it after that.
+// operation, however many they are, and hold no mount of it after that. The row of a remote
+// plugin keeps its id, plugin and origin in an upgrade: what its new version declares is made
+// before the verdict, as that of a row that the operation brings.
 func operationMeetsSlowRows(t testing.TB) {
 	s := newSite(t)
 	first := s.process()
@@ -1116,7 +1181,19 @@ func operationMeetsSlowRows(t testing.TB) {
 		m, n := counted(id)
 		mods, tries = append(mods, m), append(tries, n)
 	}
-	l := s.process(mods...)
+	// The first version of the second one is refused, so no pass came to the end of it.
+	far, broken := module{id: "acme/one", origin: "acme/one"}, module{id: "acme/two", origin: "acme/two", entries: []any{map[string]any{"kind": "none"}}}
+	l := s.process(append(slices.Clone(mods), far, broken)...)
+	var made sync.Map // by scope, whether the create had time left
+	kerneltest.Mount(l.root, kernel.Define(kernel.Plugin{ID: "test/kv-provider", Apply: func(c *kernel.Context, _ any) error {
+		c.When([]kernel.Dep{kernel.Need(sd.Key)}, func(w *kernel.Context) error {
+			return sd.Key.Of(w).Declare(w, sd.KindKV, func(ctx context.Context, _ sd.Operation, scope string) error {
+				made.Store(scope, ctx.Err() == nil) // as a provider whose create asks its store
+				return ctx.Err()
+			})
+		})
+		return nil
+	}}))
 	l.launch.Boot()
 	l.startWith(map[string]any{"bootWait": bootWait.String()})
 	s.active(l.f)
@@ -1137,7 +1214,10 @@ func operationMeetsSlowRows(t testing.TB) {
 	}
 	before := count()
 	time.Sleep(100 * time.Millisecond) // what the loader disposes of before it mounts
-	l.comp.Mount(composition.ScopeProcess, l.rows(append(slices.Clone(mods), ledger)))
+	kv := []any{map[string]any{"kind": "kv"}}
+	far.entries, broken.entries = kv, kv
+	mods[2] = module{id: mods[2].id, entries: kv} // a slow one, whose new version has no migration
+	l.comp.Mount(composition.ScopeProcess, l.rows(append(slices.Clone(mods), far, broken, ledger)))
 	mount := time.Now()
 	if err := l.loader.Create(t.Context(), loader.EntrySpec{ID: "new", Plugin: "test/row", Enabled: true}); err != nil {
 		t.Fatal(err)
@@ -1148,8 +1228,13 @@ func operationMeetsSlowRows(t testing.TB) {
 	if n := count() - before; n != 0 {
 		t.Errorf("the slow rows had %d tries more after the begin of the operation", n)
 	}
-	if v, waits := l.mem.SchemaVersion(ledger.id), l.launch.Waits(); v != 1 || len(waits) != len(mods) {
-		t.Errorf("the verdict finds the new row at version %d and rows that wait for %q, want 1 and the slow ones", v, waits)
+	if v, waits := l.mem.SchemaVersion(ledger.id), l.launch.Waits(); v != 1 || len(waits) != 2 {
+		t.Errorf("the verdict finds the new row at version %d and rows that wait for %q, want 1 and the slow ones that did not change", v, waits)
+	}
+	for _, m := range []module{far, broken, mods[2]} {
+		if ok, _ := made.Load(m.id); ok != true {
+			t.Errorf("the verdict finds the prefix of the changed %s not made", m.id)
+		}
 	}
 }
 
@@ -1181,6 +1266,9 @@ func operationMeetsALateRow(t testing.TB) {
 // A row whose first try of the loop runs when an operation begins, as one of a group that
 // came up after the boot, is slow for the operation as well: it waits for it once.
 func TestOperationMeetsTheFirstTryOfARowOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	s := newSite(t)
 	var tries atomic.Int32
 	blocked := module{id: "aiops/blocked", version: 1, migrator: func(ctx context.Context, _ sql.Tx, _ sd.MigrationStep) error {
@@ -1211,6 +1299,9 @@ func TestOperationMeetsTheFirstTryOfARowOnDSN(t *testing.T) {
 
 // A purge ends the try of a slow row, which it would wait for, and the loop goes on after it.
 func TestPurgeDoesNotWaitForASlowRowOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	s := newSite(t)
 	var tries atomic.Int32
 	blocked := module{id: "aiops/blocked", version: 1, migrator: func(ctx context.Context, _ sql.Tx, _ sd.MigrationStep) error {
@@ -1237,6 +1328,9 @@ func TestPurgeDoesNotWaitForASlowRowOnDSN(t *testing.T) {
 // What a candidate brought is detached when it is restored, also when the leader lost its
 // session before the verdict, whether it leads again by then or later.
 func TestRestoredCandidateOfALostTermOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	for _, later := range []bool{false, true} {
 		s := newSite(t)
 		l := s.process()
@@ -1318,6 +1412,9 @@ func TestDetachIsTriedAgainAfterAnOutageOnDSN(t *testing.T) {
 // What is tried again is what an outage left: a migration that was refused runs no second
 // time before the composition changes.
 func TestRefusedRowIsNotTriedAgainOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	s := newSite(t)
 	refusals := 0
 	l := s.process(

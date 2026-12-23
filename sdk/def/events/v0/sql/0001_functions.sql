@@ -76,9 +76,11 @@ BEGIN
     RETURN FALSE; -- a sweep took the event meanwhile, so this subscription had acknowledged it
   END;
   -- seq order is commit order within a tenant, so no event appears below the head later.
-  SELECT min(o.seq) INTO head FROM outbox o
+  -- With min() the planner reads every event that waits.
+  SELECT o.seq INTO head FROM outbox o
     WHERE o.tenant_id = s.tenant_id AND o.topic = s.topic AND o.seq > s.acked_through
-      AND NOT EXISTS (SELECT 1 FROM ack a WHERE a.subscription_id = s.id AND a.seq = o.seq);
+      AND NOT EXISTS (SELECT 1 FROM ack a WHERE a.subscription_id = s.id AND a.seq = o.seq)
+    ORDER BY o.seq LIMIT 1;
   UPDATE subscription
     SET acked_through = coalesce(head - 1, (SELECT max(a.seq) FROM ack a WHERE a.subscription_id = s.id))
     WHERE id = s.id;
@@ -108,14 +110,17 @@ BEGIN
 END $$;
 
 -- missing returns the subscriptions to make: one of each subscriber in each tenant that has
--- an event of its topic.
+-- an event of its topic. It asks for one event of each pair and reads no others, since the
+-- relay calls it in each pass. Before the tables have statistics the planner takes them for so
+-- large that it would compile the query, which lasts longer than the query itself.
 CREATE OR REPLACE FUNCTION events_outbox.missing()
 RETURNS TABLE (tenant_id text, scope text, topic text)
-LANGUAGE sql STABLE SET search_path = events_outbox, pg_temp AS $$
-  SELECT DISTINCT o.tenant_id, l.scope, l.topic
-  FROM subscriber l JOIN outbox o ON o.topic = l.topic
+LANGUAGE sql STABLE SET search_path = events_outbox, pg_temp SET jit = off AS $$
+  SELECT q.tenant_id, l.scope, l.topic
+  FROM subscriber l CROSS JOIN tenant_seq q CROSS JOIN LATERAL (
+    SELECT 1 FROM outbox o WHERE o.tenant_id = q.tenant_id AND o.topic = l.topic LIMIT 1) h
   WHERE NOT EXISTS (SELECT 1 FROM subscription s
-    WHERE s.tenant_id = o.tenant_id AND s.scope = l.scope AND s.topic = l.topic)
+    WHERE s.tenant_id = q.tenant_id AND s.scope = l.scope AND s.topic = l.topic)
 $$;
 
 -- due returns the lowest unacknowledged event of each subscription of the live

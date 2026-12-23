@@ -227,7 +227,7 @@ var caps = []string{
 	"sdk/def/sql/v0/fake 800", "sdk/def/sql/v0/conformance 1700",
 	"plugins/sql-postgres 2500", "plugins/sql-platform 1000",
 	"sdk/def/durable/v0 500 fake conformance", "sdk/def/durable/v0/fake 500",
-	"sdk/def/durable/v0/conformance 1000", "plugins/durable:plugins/durable/internal/core 2700 internal",
+	"sdk/def/durable/v0/conformance 1000", "plugins/durable:plugins/durable/internal/core 2800 internal",
 	"sdk/def/kv/v0 300 fake conformance", "sdk/def/kv/v0/fake 300", "sdk/def/kv/v0/conformance 700",
 	"plugins/kv-postgres 900",
 	"sdk/def/kek/v0 150 fake conformance", "sdk/def/kek/v0/fake 200",

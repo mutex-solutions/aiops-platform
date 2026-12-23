@@ -4,7 +4,7 @@
 # A stateful plugin of the residue and purge cases (ADR-064 decision 33).
 manifestVersion: "1.0"
 id: aiops-test/ledger
-version: 0.1.0
+version: 0.3.0-s3.exit # that of the exit of S3, which packs the module that its release links
 title: Ledger
 description: Test-only owner of a namespace of every durable kind, which it fills when a test asks.
 license: Apache-2.0

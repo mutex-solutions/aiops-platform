@@ -43,6 +43,7 @@ func TestTwoPacksReadOnlyTheirOwnOnDSN(t *testing.T) {
 	if os.Getenv("AIOPS_TEST_DSN") == "" || s3 == "" {
 		t.Skip("AIOPS_TEST_DSN or AIOPS_TEST_S3 is unset; set both to run this case on PostgreSQL and the object test store")
 	}
+	smokeboot.BesideOthers(t)
 	s := newPackSite(t, s3)
 	// The bucket is the shared one of the store, so the packs have names of their own there.
 	run := strings.ToLower(rand.Text()[:8])

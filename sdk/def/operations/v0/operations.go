@@ -325,12 +325,16 @@ const Connector = "connector"
 // CheckRequest is plugin check on the plugin in Dir (07-c4-plugin-sdk.md:1565-1574).
 // Write writes the generated half of plugin.yaml and the generated tests first, as
 // plugingen does; Against is the signed manifest of the release that step 7 gates
-// against, "" for the one this binary embeds.
+// against, "" for the one this binary embeds. Seed is the file, readable by its owner
+// alone, that holds a launch.Seed for a plugin of the runtime remote, "" for none; for
+// another plugin it is ErrUsage (added at 0.7; ADR-041, the addition of 2026-12-23 under
+// decision 35).
 type CheckRequest struct {
 	Caller
 	Dir     string
 	Write   bool
 	Against string
+	Seed    string
 }
 
 // The outcomes of a step of plugin check.
@@ -373,6 +377,9 @@ type CheckReport struct {
 	// nil when step 1 did not read the manifest (added at 0.6; ADR-048 decision 41;
 	// ADR-061 decision 30, its note of 2026-12-11).
 	Manifest json.RawMessage
+	// Calls are the callbacks of remote code that the runs of steps 4 and 5 answered, in
+	// their order. No text of the report holds a value of the secrets of Seed (added at 0.7).
+	Calls []launch.Call
 }
 
 // AttestationType is the predicate type of the conformance attestation (ADR-020
