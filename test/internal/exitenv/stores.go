@@ -402,9 +402,12 @@ func (s Stores) Query(ctx context.Context, sql string) ([][]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("query the database of the exit: %w", err)
 	}
+	if len(out) == 0 {
+		return nil, nil
+	}
 	text, ok := strings.CutSuffix(string(out), "\n") // psql ends the last row so, also one empty value
 	if !ok {
-		return nil, nil
+		return nil, errors.New("query the database of the exit: the answer is cut off")
 	}
 	var rows [][]string
 	for _, row := range strings.Split(text, "\x1e") {
@@ -418,8 +421,9 @@ func (s Stores) Query(ctx context.Context, sql string) ([][]string, error) {
 const signedCurl = `curl -sSf -m 60 --aws-sigv4 aws:amz:us-east-1:s3 --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY"`
 
 // Objects returns every object of the bucket, its key and its SHA-256 in hexadecimal, read
-// inside the container of the object store and not through a provider of blob. An object
-// that goes away meanwhile is an error: the site is at rest when a case compares.
+// inside the container of the object store and not through a provider of blob. The load of a
+// site deletes objects meanwhile: one that cannot be read has left when the bucket lists it no
+// more, and is an error while it does.
 func (s Stores) Objects(ctx context.Context) (map[string]string, error) {
 	u, err := url.Parse(s.ObjectStore.NetworkDSN)
 	if err != nil || u.Host == "" {
@@ -434,37 +438,42 @@ func (s Stores) Objects(ctx context.Context) (map[string]string, error) {
 		return out, nil
 	}
 	escape := func(v string) string { return strings.ReplaceAll(url.QueryEscape(v), "+", "%20") } // as Signature Version 4 encodes
-	var keys []string
-	for token := ""; ; {
-		query := "list-type=2&max-keys=1000"
-		if token != "" {
-			query = "continuation-token=" + escape(token) + "&" + query
+	list := func() (keys []string, err error) {
+		for token := ""; ; {
+			query := "list-type=2&max-keys=1000"
+			if token != "" {
+				query = "continuation-token=" + escape(token) + "&" + query
+			}
+			out, err := inside("", signedCurl+` "$0"`, bucket+"?"+query)
+			if err != nil {
+				return nil, err
+			}
+			var page struct {
+				XMLName               xml.Name `xml:"ListBucketResult"`
+				Contents              []struct{ Key string }
+				IsTruncated           bool
+				NextContinuationToken string
+			}
+			if err := xml.Unmarshal(out, &page); err != nil {
+				return nil, fmt.Errorf("the list of the bucket of the exit: %w", err)
+			}
+			for _, o := range page.Contents {
+				keys = append(keys, o.Key)
+			}
+			if !page.IsTruncated {
+				return keys, nil
+			}
+			if page.NextContinuationToken == "" || page.NextContinuationToken == token {
+				return nil, errors.New("a page of the list of the bucket is cut and says not where to go on")
+			}
+			token = page.NextContinuationToken
 		}
-		out, err := inside("", signedCurl+` "$0"`, bucket+"?"+query)
-		if err != nil {
-			return nil, err
-		}
-		var page struct {
-			XMLName               xml.Name `xml:"ListBucketResult"`
-			Contents              []struct{ Key string }
-			IsTruncated           bool
-			NextContinuationToken string
-		}
-		if err := xml.Unmarshal(out, &page); err != nil {
-			return nil, fmt.Errorf("the list of the bucket of the exit: %w", err)
-		}
-		for _, o := range page.Contents {
-			keys = append(keys, o.Key)
-		}
-		if !page.IsTruncated {
-			break
-		}
-		if page.NextContinuationToken == "" || page.NextContinuationToken == token {
-			return nil, errors.New("a page of the list of the bucket is cut and says not where to go on")
-		}
-		token = page.NextContinuationToken
 	}
-	got := map[string]string{}
+	keys, err := list()
+	if err != nil {
+		return nil, err
+	}
+	got, unread := map[string]string{}, map[string]string{}
 	if len(keys) == 0 {
 		return got, nil
 	}
@@ -472,16 +481,32 @@ func (s Stores) Objects(ctx context.Context) (map[string]string, error) {
 	for _, k := range keys {
 		paths.WriteString("/" + strings.ReplaceAll(escape(k), "%2F", "/") + "\n")
 	}
-	out, err := inside(paths.String(), `set -e; f=$(mktemp); while IFS= read -r p; do `+signedCurl+` -o "$f" "$0$p" </dev/null; sha256sum <"$f"; done; rm "$f"`, bucket)
+	out, err := inside(paths.String(), `set -e; f=$(mktemp); while IFS= read -r p; do if e=$(`+signedCurl+` -o "$f" "$0$p" </dev/null 2>&1); then sha256sum <"$f"; else echo "! $e"; fi; done; rm "$f"`, bucket)
 	if err != nil {
 		return nil, err
 	}
-	sums := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(sums) != len(keys) {
-		return nil, fmt.Errorf("%d sums of %d objects of the exit", len(sums), len(keys))
+	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	if len(lines) != len(keys) {
+		return nil, fmt.Errorf("%d answers of %d objects of the exit", len(lines), len(keys))
 	}
 	for i, k := range keys {
-		got[k], _, _ = strings.Cut(sums[i], " ")
+		sum, _, _ := strings.Cut(lines[i], " ")
+		if sum == "!" {
+			unread[k] = lines[i]
+		} else {
+			got[k] = sum
+		}
+	}
+	if len(unread) == 0 {
+		return got, nil
+	}
+	if keys, err = list(); err != nil {
+		return nil, err
+	}
+	for _, k := range keys {
+		if why, ok := unread[k]; ok {
+			return nil, fmt.Errorf("the bucket of the exit lists %s and does not give it: %s", k, why)
+		}
 	}
 	return got, nil
 }

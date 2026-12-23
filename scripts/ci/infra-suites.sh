@@ -84,6 +84,8 @@ part1() {
 	suite ./plugins/blob-s3 TestConformance
 	# The row of blob-s3 as aiops-base ships it, on the files that a deployment writes.
 	suite $smokeboot TestShippedRefsReachTheStoreOnS3
+	# How the exit reads the bucket of a site under load.
+	suite ./test/internal/exitenv TestObjectsOfABusyBucketOnS3
 	suite ./plugins/events-outbox/internal/core TestPassOnDSN TestCallsReadNoBacklogOnDSN
 	suite ./test/dist/plugins/events-poll TestRelayOnDSN TestSubscriberLeavesInAnOutageOnDSN
 	module=sdk suite ./def/sql/v0/driver \

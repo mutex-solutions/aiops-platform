@@ -258,6 +258,7 @@ var infraSuites = []infraCase{
 	infraSuite("./plugins/telemetry", "TestMetricsConformance", "TestTracerConformance"),
 	{cmd: "go -C sdk test -race -count=1 -v -run ^(TestConformance)$ ./def/blob/v0/fake ./def/configrefs/v0/fake ./def/durable/v0/fake ./def/events/v0/fake ./def/http/v0/fake ./def/jobs/v0/fake ./def/kek/v0/fake ./def/kv/v0/fake ./def/limiter/v0/fake ./def/metrics/v0/fake ./def/secrets/v0/fake ./def/tenants/v0/fake ./def/tracer/v0/fake", names: []string{"TestConformance"}, passes: 13},
 	infraSuite(smokeboot, "TestShippedRefsReachTheStoreOnS3"),
+	infraSuite("./test/internal/exitenv", "TestObjectsOfABusyBucketOnS3"),
 	infraSuite(smokeboot,
 		"TestDurableOnDSN",
 		"TestDurableLeaderLockOnDSN",

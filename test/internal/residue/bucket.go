@@ -84,21 +84,35 @@ func (b *Bucket) Get(ctx context.Context, key string) ([]byte, bool, error) {
 }
 
 // Objects returns the SHA-256 of every object that the bucket lists, by key: what Probe
-// takes.
+// takes. One that the store does not give has left when the bucket lists it no more, and is an
+// error while it does.
 func (b *Bucket) Objects(ctx context.Context) (map[string]string, error) {
 	keys, err := b.list(ctx)
-	out := map[string]string{}
+	if err != nil {
+		return nil, err
+	}
+	out, unread := map[string]string{}, map[string]bool{}
 	for _, k := range keys {
+		v, ok, err := b.Get(ctx, k)
 		if err != nil {
-			break
+			return nil, err
 		}
-		var v []byte
-		var ok bool
-		if v, ok, err = b.Get(ctx, k); ok { // one that left meanwhile is none
+		if unread[k] = !ok; ok {
 			out[k] = fmt.Sprintf("%x", sha256.Sum256(v))
 		}
 	}
-	return out, err
+	if len(out) == len(keys) {
+		return out, nil
+	}
+	if keys, err = b.list(ctx); err != nil {
+		return nil, err
+	}
+	for _, k := range keys {
+		if unread[k] {
+			return nil, fmt.Errorf("the bucket lists %s and does not give it", k)
+		}
+	}
+	return out, nil
 }
 
 func (b *Bucket) list(ctx context.Context) (keys []string, err error) {

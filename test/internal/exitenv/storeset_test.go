@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"os/exec"
 	"reflect"
 	"slices"
@@ -23,6 +24,7 @@ import (
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/internal/container"
+	"github.com/mutex-solutions/aiops-platform/test/internal/residue"
 )
 
 // The store network of a site holds the kernel and the stores of its set, one or two, and no
@@ -245,6 +247,81 @@ func TestObjectsHashesEveryObjectOfTheBucket(t *testing.T) {
 	}
 	if _, err := (Stores{}).Objects(t.Context()); err == nil {
 		t.Error("a set without an object store has objects")
+	}
+}
+
+// An answer that ends in no newline is cut off, and is not the answer of no row.
+func TestQueryRefusesAnAnswerCutShort(t *testing.T) {
+	s := Stores{rt: StoreRuntime{RunInput: func(context.Context, string, []string, []byte) ([]byte, error) { return []byte("a\x1fb\x1ec"), nil }}}
+	if got, err := s.Query(t.Context(), "select 1"); err == nil {
+		t.Errorf("a cut answer is %q and no error", got)
+	}
+}
+
+// The load of a site puts and deletes objects while X6 of the S3 exit reads the bucket: one
+// that is listed and has left when its turn comes is none. A bucket that gives no list is an
+// error and never an empty one. The store is a real one, read in its container where
+// make test-stores started it, and else by the curl of the host.
+func TestObjectsOfABusyBucketOnS3(t *testing.T) {
+	given := os.Getenv("AIOPS_TEST_S3")
+	if given == "" {
+		t.Skip("AIOPS_TEST_S3 is unset; make test-stores sets it")
+	}
+	store, err := residue.OpenBucket(given)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := store.Make(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := b.Remove(context.Background()); err != nil {
+			t.Errorf("remove the bucket of the case: %v", err)
+		}
+	})
+	const leaves = "aiops/default/aiops-test/load/1"
+	want := map[string]string{}
+	for _, k := range []string{leaves, "aiops/default/t/s/a b+c&d=é%2F$(x)'\"~*", "aiops/default/t/s/empty", "aiops/default/t/s/plain"} {
+		v := []byte(k)
+		if strings.HasSuffix(k, "empty") {
+			v = nil
+		}
+		if err := b.Put(t.Context(), k, v); err != nil {
+			t.Fatal(err)
+		}
+		if k != leaves {
+			want[k] = fmt.Sprintf("%x", sha256.Sum256(v))
+		}
+	}
+
+	at, err := url.Parse(b.URL())
+	if err != nil {
+		t.Fatal("the bucket has no URL") // without its text, which holds a key
+	}
+	secret, _ := at.User.Password()
+	name, run := "", func(ctx context.Context, _ string, args []string, in []byte) ([]byte, error) {
+		return runCommand(ctx, args[3], args[4:], in, "AWS_ACCESS_KEY_ID="+at.User.Username(), "AWS_SECRET_ACCESS_KEY="+secret)
+	}
+	if inside, err := url.Parse(os.Getenv("AIOPS_TEST_NETWORK_S3")); err == nil && inside.Host != "" && os.Getenv("AIOPS_TEST_STORE_OWNER") != "" {
+		at.Host, name, run = inside.Host, inside.Hostname(), HostStoreRuntime().RunInput
+	}
+	calls := 0
+	s := Stores{ObjectStore: container.Store{Container: name, NetworkDSN: at.String()}, rt: StoreRuntime{
+		RunInput: func(ctx context.Context, name string, args []string, in []byte) ([]byte, error) {
+			if calls++; calls == 2 { // the list is read, and no object
+				if err := b.Delete(ctx, leaves); err != nil {
+					return nil, err
+				}
+			}
+			return run(ctx, name, args, in)
+		}}}
+	if got, err := s.Objects(t.Context()); err != nil || !maps.Equal(got, want) {
+		t.Errorf("the bucket is %v, %v; want %v", got, err, want)
+	}
+	s.ObjectStore.NetworkDSN += "-none"
+	if got, err := s.Objects(t.Context()); err == nil {
+		t.Errorf("a bucket that does not exist gave %v and no error", got)
 	}
 }
 
