@@ -188,6 +188,9 @@ func infraSuite(pkg string, names ...string) infraCase {
 
 const smokeboot = "./cmd/aiopsctl/smokeboot"
 
+// noDSN is before a case that runs on the embedded engine.
+const noDSN = "AIOPS_TEST_DSN= AIOPS_TEST_EMBEDDED=1 "
+
 // infraSuites is the full list of make infra-suites (ADR-064 decision 55): what the parts
 // run together, each case in one of them.
 var infraSuites = []infraCase{
@@ -207,8 +210,9 @@ var infraSuites = []infraCase{
 		"TestGrantNamespaceRunsAgainAfterADeadlockOnDSN",
 		"TestTwoInstancesOfAnEventsProviderOnDSN",
 		"TestBadMigrationRollsBackOnDSN",
+		"TestForMakesWhatThePluginDeclaresOnDSN",
 	}},
-	{cmd: "AIOPS_TEST_DSN= AIOPS_TEST_EMBEDDED=1 go -C sdk/testkit test -race -count=1 -v -run ^(TestOpenOnEmbedded|TestConformanceOnEmbedded|TestTwoInstancesOnEmbedded|TestProvisionSchemaOnDSN|TestFourKeysOnDSN|TestTypedOperationsOnDSN|TestBadMigrationRollsBackOnDSN|TestProvisionThroughAMigratorOnDSN|TestAFileReachesTheRowsOfEveryTenantOnDSN|TestApplyNamespaceAfterAnEndBetweenStepsOnDSN|TestNamespaceVersionsAndRightsOnDSN|TestGrantNamespaceRunsAgainAfterADeadlockOnDSN|TestTwoInstancesOfAnEventsProviderOnDSN|TestStopLeavesNoProcess|TestServerEndsWithItsProcess)$ ./sqlfake/...", names: []string{
+	{cmd: "AIOPS_TEST_DSN= AIOPS_TEST_EMBEDDED=1 go -C sdk/testkit test -race -count=1 -v -run ^(TestOpenOnEmbedded|TestConformanceOnEmbedded|TestTwoInstancesOnEmbedded|TestProvisionSchemaOnDSN|TestFourKeysOnDSN|TestTypedOperationsOnDSN|TestBadMigrationRollsBackOnDSN|TestProvisionThroughAMigratorOnDSN|TestAFileReachesTheRowsOfEveryTenantOnDSN|TestApplyNamespaceAfterAnEndBetweenStepsOnDSN|TestNamespaceVersionsAndRightsOnDSN|TestGrantNamespaceRunsAgainAfterADeadlockOnDSN|TestTwoInstancesOfAnEventsProviderOnDSN|TestForMakesWhatThePluginDeclaresOnDSN|TestStopLeavesNoProcess|TestServerEndsWithItsProcess)$ ./sqlfake/...", names: []string{
 		"TestOpenOnEmbedded",
 		"TestConformanceOnEmbedded",
 		"TestTwoInstancesOnEmbedded",
@@ -222,6 +226,7 @@ var infraSuites = []infraCase{
 		"TestNamespaceVersionsAndRightsOnDSN",
 		"TestGrantNamespaceRunsAgainAfterADeadlockOnDSN",
 		"TestTwoInstancesOfAnEventsProviderOnDSN",
+		"TestForMakesWhatThePluginDeclaresOnDSN",
 		"TestStopLeavesNoProcess",
 		"TestServerEndsWithItsProcess",
 	}},
@@ -266,6 +271,7 @@ var infraSuites = []infraCase{
 		"TestJobsQueueRescueOnDSN",
 		"TestJobsQueueGivesBackTheJobsOfAGoneClientOnDSN",
 		"TestStatefulTxOnDSN"),
+	infraSuite("./plugins/jobs-queue/internal/core", "TestARunIsUniqueInItsMinuteOnDSN"),
 	infraSuite(smokeboot,
 		"TestEventsOutboxSuiteOnDSN",
 		"TestEventsOutboxOnDSN",
@@ -322,17 +328,31 @@ var infraSuites = []infraCase{
 		"TestSecretRefBehindTheLeaderNamesTheCycleOnDSN",
 		"TestKilledWorkerOnDSN",
 		"TestRoleAPIOnAppliedDatabaseOnDSN"),
+	infraSuite(smokeboot, "TestProvidersRecordTheirSeriesOnDSN", "TestSeriesHoldNoIdentifier"),
 	infraSuite(smokeboot,
 		"TestOutboxNamespaceOnDSN",
 		"TestOutboxSQLOnDSN",
 		"TestOutboxSQLRelayRegistersAgainOnDSN",
 		"TestOutboxSQLPassesTheSuiteOnDSN"),
+	infraSuite("./test/dist",
+		"TestSecretRefResolvesInItsOwnScope",
+		"TestSecretRefOfAnotherScopeIsRejected",
+		"TestSecretRefWaitsAtBootAndNeedsNoOtherEvent",
+		"TestMissingSecretFailsAnOptionalRow",
+		"TestMissingSecretStopsBootForARequiredRow",
+		"TestSecretRefWithNoResolverComposed",
+		"TestSecretRefOfSqlPostgresNamesTheCycle"),
+	infraSuite("./cmd/aiopsctl", "TestSecretRefInTheCliProfile"),
+	infraSuite(smokeboot, "TestTwoPacksReadOnlyTheirOwnOnDSN"),
 	infraSuite("./test/dist", "TestDurableReloadOnDSN"),
 	infraSuite("./test/dist", "TestRemoteDurableOnDSN"),
 	infraSuite("./test/dist", "TestKVSwapThatRestartsItsDatabaseOnDSN"),
 	infraSuite("./test/dist", "TestKVSwapOnDSN"),
 	infraSuite("./test/dist", "TestEventsSwapOnDSN"),
 	infraSuite("./test/dist", "TestEnableEventsPollLiveOnDSN"),
+	infraSuite("./test/dist", "TestSelfHostFullShapeBoots", "TestLoadDriverRestartsOnDSN"),
+	infraSuite("./test/dist/plugins/load/internal/core", "TestDoIsIdempotentByID", "TestDoneLeavesNoResultOut", "TestHoldNeedsEveryPart"),
+	infraSuite("./test/dist", "TestResidueOnDSN", "TestPurgeIsolationOnDSN", "TestPurgeRefusedWhileComposed", "TestPurgeBlocksOnAKind", "TestPurgeAfterKVSwapOnDSN"),
 	infraSuite("./test/dist/plugins/events-poll", "TestRelayOnDSN", "TestSubscriberLeavesInAnOutageOnDSN"),
 	infraSuite(smokeboot, "TestSQLPostgresOnDSN"),
 	infraSuite("./test/spike/s3/onetx", "TestMeasureCommandOnDSN", "TestProbesSeeAWayOutOnDSN"),
@@ -361,6 +381,9 @@ var infraSuites = []infraCase{
 		"TestMigrationEndsWithItsConsumerOnDSN"),
 	infraSuite("./internal/authoring", "TestBoot"),
 	infraSuite("./cmd/aiops", "TestBootsTheShippedDevProfile"),
+	{cmd: noDSN + "go test -race -count=1 -v -run ^(TestSmokeWithNoDSNUsesTheEngine)$ " + smokeboot, names: []string{"TestSmokeWithNoDSNUsesTheEngine"}},
+	{cmd: noDSN + "go test -race -count=1 -v -run ^(TestBootsTheShippedDevProfile)$ ./cmd/aiops", names: []string{"TestBootsTheShippedDevProfile"}},
+	{cmd: noDSN + "go test -race -count=1 -v -run ^TestPluginCheckOnEveryPlugin$/^plugins$/^durable$ ./cmd/aiopsctl", names: []string{"TestPluginCheckOnEveryPlugin/plugins/durable"}},
 	infraSuite("./cmd/aiopsctl", "TestBootOfEachPluginsRow"),
 	{cmd: "go test -race -count=1 -v -run ^TestPluginCheckOnEveryPlugin$/^plugins$/^(durable|sql-postgres|sql-platform|tenant-handle|kek-local-file|secrets|limiter|blob-s3)$ ./cmd/aiopsctl", names: []string{
 		"TestPluginCheckOnEveryPlugin/plugins/durable", "TestPluginCheckOnEveryPlugin/plugins/sql-postgres", "TestPluginCheckOnEveryPlugin/plugins/sql-platform", "TestPluginCheckOnEveryPlugin/plugins/tenant-handle",

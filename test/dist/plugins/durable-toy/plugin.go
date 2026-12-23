@@ -49,7 +49,7 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 			return err
 		}
 		ctx, want := tenants.With(c.Std(), h), entry{ID: "toy"}
-		err = sql.Key.Of(c).InTx(ctx, func(tx sql.Tx) error {
+		return sql.Key.Of(c).InTx(ctx, func(tx sql.Tx) error {
 			got, err := sql.Exec(ctx, tx, getEntry, want)
 			if errors.Is(err, sql.ErrNotFound) { // the first activation on this database
 				if _, err := sql.Exec(ctx, tx, putEntry, want); err != nil {
@@ -62,9 +62,5 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 			}
 			return err
 		})
-		if errors.Is(err, sql.ErrNoExecutor) { // the in-memory fake of sql, in the cycle test
-			return nil
-		}
-		return err
 	},
 })

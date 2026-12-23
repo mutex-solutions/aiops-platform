@@ -276,6 +276,29 @@ func (failing) Get(context.Context, string) ([]byte, bool, error) {
 	return nil, false, fmt.Errorf("the store: %w", errors.ErrUnsupported)
 }
 
+// slowStore is a kv whose server takes longer than the provider waits for it.
+type slowStore struct{ kv.KV }
+
+func (slowStore) Get(context.Context, string) ([]byte, bool, error) {
+	return nil, false, fmt.Errorf("the store: %w", context.DeadlineExceeded)
+}
+
+// A timeout of the provider is an error of the definition, and DEADLINE_EXCEEDED is the
+// deadline of the plugin's own call (ADR-041 decision 10).
+func TestTimeoutOfTheProviderIsUnknown(t *testing.T) {
+	srv := remotekv.Serve(slowStore{})
+	_, err := srv.ServeCallback(timeout(t, time.Minute), "Get", nil, nil)
+	if st := remote.StatusOf(err); st.Code != codes.Unknown || st.Message != "the store: context deadline exceeded" {
+		t.Errorf("a timeout of the provider: %+v, want UNKNOWN with its text", st)
+	}
+	past, cancel := context.WithDeadline(t.Context(), time.Now())
+	defer cancel()
+	_, err = srv.ServeCallback(past, "Get", nil, nil)
+	if st := remote.StatusOf(err); st.Code != codes.DeadlineExceeded {
+		t.Errorf("the deadline of the call: %+v, want DEADLINE_EXCEEDED", st)
+	}
+}
+
 func TestUnknownMethodIsUnknown(t *testing.T) {
 	p, _, conn := callbacks(t)
 	ctx := timeout(t, 10*time.Second)

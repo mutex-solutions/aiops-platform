@@ -22,6 +22,7 @@ import (
 
 	aiopsremote "github.com/mutex-solutions/aiops-platform/plugins/remote"
 	"github.com/mutex-solutions/aiops-platform/plugins/remote/internal/proxy"
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
@@ -487,10 +488,10 @@ func TestSession(t *testing.T) {
 		// addition of 2026-11-30 under decision 35).
 		{"the kernel's Hello carries the release", func(t testing.TB) {
 			bi, _ := debug.ReadBuildInfo()
-			for name, factory := range map[string]func([]byte, time.Duration, func(string)) (kernel.Plugin, error){"Proxy": aiopsremote.Proxy, "Factory": aiopsremote.Factory(short, nil)} {
+			for name, factory := range map[string]func([]byte, launch.RemoteLimits, func(string)) (kernel.Plugin, error){"Proxy": aiopsremote.Proxy, "Factory": aiopsremote.Factory(short, nil)} {
 				w := newWorld(t)
 				in := w.serve(&instance{}, &w.instance, "a1")
-				v, err := factory([]byte(kept), w.load, nil)
+				v, err := factory([]byte(kept), w.limits(), nil)
 				if err != nil {
 					t.Fatal(err)
 				}

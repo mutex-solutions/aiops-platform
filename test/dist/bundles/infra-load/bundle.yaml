@@ -1,0 +1,17 @@
+# Test-only bundle of the profile self-host-full-shape: the load of the restart suite and
+# of the exit on the infrastructure of aiops-base (ADR-064 decisions 34, 40 and 42), and the
+# two rows through which a test sees the process. The driver has the schedule of the load,
+# so the load row starts nothing by itself; an exit step that wants a load without the
+# driver sets its rate. The two ledgers hold nothing until a test asks one to fill its stores
+# (decision 33); a site that installs them as artifacts disables these rows.
+- insert:
+    - {id: load, plugin: aiops-test/load, roles: [worker], config: {rate: 0}}
+    - {id: load-driver, plugin: aiops-test/load-driver, roles: [worker]}
+    - {id: state, plugin: aiops-test/test-state, roles: [worker]}
+    - {id: submit, plugin: aiops-test/test-submit, roles: [worker]}
+    - {id: ledger, plugin: aiops-test/ledger, roles: [worker]}
+    - {id: ledger-two, plugin: aiops-test/ledger-two, roles: [worker]}
+    # Disabled until a generation enables one in place of the first-party provider: the
+    # second providers of events and of kv, for the swaps of a durable key.
+    - {id: events-poll, plugin: aiops-test/events-poll, roles: [worker], enabled: false}
+    - {id: kv-test, plugin: aiops-test/kv-test, roles: [worker], enabled: false}

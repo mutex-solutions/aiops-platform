@@ -15,6 +15,7 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -30,7 +31,7 @@ func TestRowProvidesAndInjectsTheAllowedKeys(t *testing.T) {
 	for _, d := range Plugin.Inject {
 		needs = append(needs, d.Key().Name())
 	}
-	if want := []string{launch.ModuleTableKey.Name(), launch.AvailabilityRecheckKey.Name(), kernel.LoggerKey.Name()}; !slices.Equal(needs, want) {
+	if want := []string{launch.ModuleTableKey.Name(), launch.AvailabilityRecheckKey.Name(), kernel.LoggerKey.Name(), metrics.Key.Name()}; !slices.Equal(needs, want) {
 		t.Fatalf("Inject = %v, want %v", needs, want)
 	}
 }

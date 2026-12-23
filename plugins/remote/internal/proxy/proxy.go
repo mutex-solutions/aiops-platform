@@ -28,7 +28,14 @@
 //     that of the definition, as the key probe is that of the definition probe. A listener
 //     is a child fiber, as a registration is, that needs that key and declares the hook at
 //     its stage. A definition with no Callback, a value with no wire form, and a method
-//     that the value does not have are answered unknown.
+//     that the value does not have are answered unknown. The value of a key that uses lists
+//     as want is held by a When child while a provider is ACTIVE, and a callback of it is
+//     answered inactive while none is, so the instance keeps its telemetry until then.
+//   - Each callback runs under the handle of the tenant of the connection, default, which
+//     the proxy mints once per activation of its own. No frame names a tenant (the addition
+//     of 2026-12-23 under decision 35; ADR-064 decision 39).
+//   - What an instance sends of metrics, spans and log lines is read in telemetry.go, within
+//     the bounds of the row.
 //   - The generation of Activate is a label for logs, and the proxy hears no generation
 //     of the composition: it writes the activation id there.
 package proxy
@@ -54,7 +61,9 @@ import (
 	"google.golang.org/grpc/status"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
@@ -77,7 +86,10 @@ type Adapter struct {
 // (answers G2-QA and G2-Q7): its name, as a Callback and a listener Register name it
 // before the @; the Need and the Want of its key, which a uses entry takes; the hooks
 // marked remote that it owns, one HookUse per stage; and Of, which reads the value of the
-// key on the context of a fiber that needs it.
+// key on the context of a fiber that needs it. A form that a class does not have is the zero
+// Dep, which no uses entry takes: metrics and tracer are never a Need, and a key that is
+// provider-bound never a Want. Of is nil for metrics and tracer, which the proxy answers
+// itself within the bounds of the row.
 type Callback struct {
 	Definition string
 	Need, Want kernel.Dep
@@ -88,16 +100,17 @@ type Callback struct {
 // Options is what the caller of New passes besides the manifest: the dial of the seam,
 // which takes the endpoint that sidecars gave and the files under the home (answers
 // G2-Q4 and G2-QC), the construction data of the kernel side (ADR-041 decision 16), the
+// limits of the process for a remote plugin, whose Load is the kernel's load deadline, the
 // table of the adapters, the callbacks that the values may serve and the release that
 // Hello.diagnostics carries.
 type Options struct {
-	Dial         func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error)
-	Timings      kernelside.Timings
-	LoadDeadline time.Duration // the kernel's positive load deadline; zero only for a value never mounted
-	Report       func(string)  // optional, one mount's first-party reason; empty clears it
-	Adapters     []Adapter
-	Callbacks    []Callback
-	Release      string
+	Dial      func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error)
+	Timings   kernelside.Timings
+	Limits    launch.RemoteLimits // each positive; zero only for a value never mounted
+	Report    func(string)        // optional, one mount's first-party reason; empty clears it
+	Adapters  []Adapter
+	Callbacks []Callback
+	Release   string
 
 	reconnectEnd func(time.Time) // a hook of the tests, called with the end of each reconnect budget
 }
@@ -152,6 +165,12 @@ type row struct {
 	log   *slog.Logger
 	files kernelside.Files
 
+	tenant  tenants.Handle                        // of every callback
+	bounds  metrics.Bounds                        // of what the instance sends as telemetry
+	rate    bucket                                // of its exports, over every session
+	dropped metrics.Instrument                    // what passed a bound, by its reason
+	wants   map[string]*atomic.Pointer[boundView] // by definition, of the keys that uses lists as want
+
 	mu      sync.Mutex
 	cur     *session                      // the session of the last activation
 	entries map[string]*entry             // the registrations, by definition and name
@@ -174,6 +193,7 @@ type session struct {
 	endpoint, attempt string
 	since             time.Time              // Activate was sent
 	denied            atomic.Pointer[string] // the denial of the gate's verdict
+	sent              *telemetry             // what its activation sent, from just before Activate
 }
 
 // entry is one registration with a dispatcher: a child fiber, the context that holds
@@ -214,6 +234,14 @@ func (r *row) apply(c *kernel.Context) error {
 	r.c, r.side, r.gate, r.log = c, sidecars.Key.Of(c), gate, kernel.LoggerKey.Of(c).For(c)
 	r.files = kernelside.Files{Plugin: r.m.ID, Key: filepath.Join(home, "remote", "kernel", "key.pem"),
 		Cert: filepath.Join(home, "remote", "kernel", "cert.pem"), Pin: filepath.Join(home, "remote", "pins", filepath.FromSlash(r.m.ID), "cert.pem")}
+	if r.bounds, err = r.boundsOf(c); err != nil {
+		return err
+	}
+	if r.tenant, err = tenants.Key.Of(c).Mint("default"); err != nil {
+		return fmt.Errorf("%s: the handle of the tenant of its callbacks: %w", r.m.ID, err)
+	}
+	r.dropped = metrics.For(c).Counter(droppedTotal, "What an instance of a remote plugin sent past a bound of telemetry, by the reason.", "reason")
+	r.want()
 	c.Defer("remote session", r.dispose)
 	c.Go("remote unload", func(std context.Context) error {
 		<-std.Done()
@@ -223,7 +251,7 @@ func (r *row) apply(c *kernel.Context) error {
 		return nil
 	})
 	std := c.Std()
-	end := start.Add(r.o.LoadDeadline)
+	end := start.Add(r.o.Limits.Load)
 	until := r.handshakeBound(start, end)
 	var last *session
 	for {
@@ -300,6 +328,9 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 	defer func() {
 		if out == unloading && s != nil && s.conn != nil {
 			s.conn.Close()
+		}
+		if out != activated && s != nil {
+			s.sent.end()
 		}
 	}()
 	config, err := json.Marshal(r.cfg.Tree())
@@ -389,11 +420,12 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 	}
 	// At load, by already bounds the whole Apply. On reconnect it is the
 	// budget end, so cap Activate itself at one load duration (decision 16).
-	if limit := time.Now().Add(r.o.LoadDeadline); limit.Before(by) {
+	if limit := time.Now().Add(r.o.Limits.Load); limit.Before(by) {
 		by = limit
 	}
 	actx, cancel := context.WithDeadline(std, by)
 	defer cancel()
+	s.sent = r.collect(actx)
 	s.since = time.Now()
 	err = r.step(std, s, func() error { return s.conn.Activate(actx, s.id.String(), config) })
 	switch {
@@ -437,22 +469,85 @@ func (r *row) peer(s *session) kernelside.Peer {
 		},
 		Register:   func(_ context.Context, reg *remotev0.Register) error { return r.register(s, reg) },
 		Unregister: func(_ context.Context, effect uint64) error { return r.unregister(s, effect) },
+		Logs:       r.logs,
 		Callback: func(ctx context.Context, cb *remotev0.Callback) ([]byte, error) {
 			if err := r.gate.Callback(cb.Definition); err != nil {
 				return nil, gateStatus(err)
 			}
-			k, ok := r.callback(cb.Definition)
-			srv, _ := of(r.c, k).(remote.CallbackServer)
-			if !ok || srv == nil {
-				return nil, unknown("no value that the proxy injects has a wire form of a callback of " + cb.Definition)
+			srv, err := r.server(s, cb.Definition)
+			if err != nil {
+				return nil, err
 			}
-			out, err := srv.ServeCallback(ctx, cb.Method, cb.Payload, cb.Handle)
+			out, err := srv.ServeCallback(tenants.With(ctx, r.tenant), cb.Method, cb.Payload, cb.Handle)
 			if errors.Is(err, errors.ErrUnsupported) {
 				return nil, unknown(cb.Definition + " has no callback " + strconv.Quote(cb.Method))
 			}
 			return out, err
 		},
 	}
+}
+
+// boundView is the value of a key that uses lists as want, on a When child of the proxy.
+type boundView struct{ v any }
+
+// want holds the value of each key that uses lists as want while a provider is ACTIVE.
+// It waits for those that are ACTIVE now, so that the first callback finds them.
+func (r *row) want() {
+	r.wants = map[string]*atomic.Pointer[boundView]{}
+	for _, u := range r.m.Uses {
+		k, ok := r.callback(u.Key)
+		if !ok || u.As != "want" || k.Of == nil {
+			continue
+		}
+		at := new(atomic.Pointer[boundView])
+		r.wants[k.Definition] = at
+		r.when(r.c.Std(), k.Want.Key(), func(w *kernel.Context) error {
+			w.Defer("callbacks of "+k.Definition, func(context.Context) error { at.Store(nil); return nil })
+			at.Store(&boundView{of(w, k)})
+			return nil
+		})
+	}
+}
+
+// when mounts a child of the proxy that runs body while key has an ACTIVE provider, waits
+// within ctx while body runs the first time, and returns the child, or nil where the
+// activation of the proxy has ended.
+func (r *row) when(ctx context.Context, key kernel.AnyKey, body func(*kernel.Context) error) (f *kernel.Fiber) {
+	defer func() {
+		if recover() != nil {
+			f = nil
+		}
+	}()
+	f = r.c.When([]kernel.Dep{kernel.NeedKey(key)}, body)
+	f.Await(ctx)
+	return f
+}
+
+// server is the wire form of the callbacks of definition for the activation of s: of
+// metrics and tracer the one of the proxy, and of another the value of its key.
+func (r *row) server(s *session, definition string) (remote.CallbackServer, error) {
+	k, ok := r.callback(definition)
+	none := fmt.Errorf("no provider of %s is ACTIVE: %w", k.Definition, kernel.ErrInactive)
+	var srv remote.CallbackServer
+	switch at := r.wants[k.Definition]; {
+	case !ok:
+	case k.Of == nil:
+		if srv = s.sent.server(k.Definition); srv == nil {
+			return nil, none
+		}
+	case at == nil:
+		srv, _ = of(r.c, k).(remote.CallbackServer)
+	default:
+		view := at.Load()
+		if view == nil {
+			return nil, none
+		}
+		srv, _ = view.v.(remote.CallbackServer)
+	}
+	if srv == nil {
+		return nil, unknown("no value that the proxy injects has a wire form of a callback of " + definition)
+	}
+	return srv, nil
 }
 
 // callback is the Callback of the definition that a frame names as name@major.minor.
@@ -716,6 +811,7 @@ func (r *row) run(std context.Context) error {
 			}
 			continue
 		case <-s.conn.Done():
+			s.sent.end()
 		}
 		// The unload closes the session of a step in flight, so a session that ends once the
 		// activation has ended is no loss (decision 17).

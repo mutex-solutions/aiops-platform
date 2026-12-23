@@ -2,14 +2,15 @@
 """The generated module of the definition metrics at major 0 (ADR-048 decision 31).
 
 The definition is marked callback: a plugin calls the calls of its service through the call
-context, on the key that this module declares, and listens on the hooks that it declares,
-each at a stage of its own.
+context, which holds a Client under each key that this module declares, and listens on the
+hooks that it declares, each at a stage of its own.
 """
 from __future__ import annotations
 
 import grpc
 
 from aiops_sdk._defs import Definition, Key, Method
+from aiops_sdk.context import CallbackEnvelope
 from ._metrics_v0_pb2 import ExportReply, ExportRequest
 
 
@@ -18,6 +19,20 @@ DEFINITION = Definition(name="metrics", major=0, minor=1, mark="callback")
 
 #: The keys that a plugin calls through the call context.
 METRICS = Key(name="metrics", major=0, attribute="metrics")
+
+
+class Client(CallbackEnvelope):
+    """The client of metrics, which the call context holds under its key (ADR-041 decision 32).
+
+    A method makes one callback and waits for its answer. It takes the fields of the
+    request in field-number order and returns the one field of the reply, a tuple of
+    several, or nothing. Of a reply of a value and found it returns the value, or None
+    where it is not found.
+    """
+
+    def export(self, data):
+        """The callback Export of the service Metrics."""
+        return self._unary(METHODS[0], data)
 
 
 #: The table of the calls of the service Metrics, in the order of its methods.

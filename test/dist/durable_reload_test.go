@@ -52,6 +52,20 @@ func durableSite(t *testing.T) (*sqlfake.Bundle, map[string]string) {
 	return db, env
 }
 
+// durableDist is the distribution under the limits of the release. The first start of durable
+// waits up to bootWait, 5 s by default, for what the rows declare. On a busy machine that
+// takes longer than the load deadline of the test distribution, 1 s, which would end that
+// start, and a required row that failed stops the boot.
+func durableDist(t *testing.T) serve.Distribution {
+	t.Helper()
+	d, err := Distribution()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Limits = boot.DefaultLimits()
+	return d
+}
+
 // submit has the running process apply its layer files as the operation n, and waits for
 // the end of it.
 func (p *proc) submit(n int) teststate.State {
@@ -87,7 +101,7 @@ func TestDurableReloadOnDSN(t *testing.T) {
 		}
 	}
 	write(false, false)
-	p := startEnv(t, env, "smoke", live)
+	p := startDist(t, durableDist(t), env, "smoke", live)
 	p.ready()
 	defer func() {
 		if code := p.stop(); code != boot.ExitOK {
@@ -182,7 +196,7 @@ func (s *ledgerSite) replace(old, with string) {
 
 func (s *ledgerSite) boot() *proc {
 	s.t.Helper()
-	p := startEnv(s.t, s.env, "smoke", s.live)
+	p := startDist(s.t, durableDist(s.t), s.env, "smoke", s.live)
 	p.ready()
 	return p
 }
@@ -297,12 +311,7 @@ func TestSlowMigrationDoesNotStopBootOnDSN(t *testing.T) {
 		return smokeboot.Exec(t.Context(), s.db, `DO $$ BEGIN ASSERT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep'); END $$`) == nil
 	})
 	s.write(fmt.Sprintf(ledgerRow, true) + kvRow + probeRow + "- {id: kvp, required: true}\n- {id: postgres, required: true}\n")
-	d, err := Distribution()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d.Limits = boot.DefaultLimits()
-	p := startDist(t, d, s.env, "smoke", s.live)
+	p := startDist(t, durableDist(t), s.env, "smoke", s.live)
 	p.ready()
 	defer s.stop(p)
 	for _, id := range []string{"durable", "kvp", "probe"} {
@@ -329,11 +338,9 @@ func TestSecretRefBehindTheLeaderNamesTheCycleOnDSN(t *testing.T) {
 				return s.env["AIOPS_REF_PLATFORM"], nil
 			})
 		}})
-	d, err := Distribution()
-	if err != nil {
-		t.Fatal(err)
-	}
+	d := durableDist(t)
 	keys, man := d.Registry.Keys, manifestOf(t, toy, "configrefs", "kv")
+	var err error
 	if d.Signed, err = trusted.With(d.Signed, dist.ModulePath+"/test/dist", man, `{"configrefs": {"version": "0.2"}, "kv": {"version": "0.1"}}`); err != nil {
 		t.Fatal(err)
 	}

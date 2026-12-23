@@ -102,7 +102,8 @@ func TestReadManifestInstantiableAllowsOnlyScopedEntries(t *testing.T) {
 			t.Errorf("%s: %v", e, err)
 		}
 	}
-	for _, e := range []string{`{kind: jobKind, name: work, class: reconcile}`, `{kind: sidecar, name: engine}`} {
+	for _, e := range []string{`{kind: schema, version: 1, migrator: false, migrations: [{kind: expand, version: 1}], catalog: "` + strings.Repeat("a", 64) + `", platformTables: []}`,
+		`{kind: jobKind, name: work, class: reconcile}`, `{kind: sidecar, name: engine}`} {
 		src := strings.Replace(manifestText("aiops/inst", "instantiable: true", "registers: [{key: echoers, major: 0}]"), "durable: []\n", "durable:\n  - "+e+"\n", 1)
 		if _, err := ReadManifest("plugin.yaml", []byte(src), ManifestStrict); err == nil || !strings.Contains(err.Error(), "instantiable") {
 			t.Errorf("%s: %v", e, err)

@@ -44,10 +44,6 @@ func ApplyNamespace(ctx context.Context, m MigrationSQL, prefix string, ns durab
 	spec := SchemaSpec{Name: ns.Name, Role: w.role, PlatformTables: ns.PlatformTables}
 	entered := false
 	err = m.MigrationTx(ctx, ns.Name, func(tx pgx.Tx) (err error) {
-		if tx == nil { // the in-memory SQL fake
-			version = ns.Version
-			return nil
-		}
 		if entered, err = w.entered(ctx, tx); err != nil {
 			return err
 		}
@@ -302,9 +298,6 @@ const deadlocks = 5
 func (w writer) change(ctx context.Context, m MigrationSQL, fn func(pgx.Tx, Session) error) (err error) {
 	for range deadlocks {
 		err = m.MigrationTx(ctx, w.schema, func(tx pgx.Tx) error {
-			if tx == nil { // the in-memory SQL fake
-				return nil
-			}
 			return fn(tx, PGXSession(tx))
 		})
 		if pg := (*pgconn.PgError)(nil); !errors.As(err, &pg) || pg.Code != "40P01" { // deadlock_detected

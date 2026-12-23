@@ -19,6 +19,7 @@ import (
 
 	kek "github.com/mutex-solutions/aiops-platform/sdk/def/kek/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
@@ -37,7 +38,7 @@ type Config struct {
 // Plugin is the row.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID:       ID,
-	Inject:   []kernel.Dep{kernel.Need(launch.DrainedKey)},
+	Inject:   []kernel.Dep{kernel.Need(launch.DrainedKey), kernel.Want(metrics.Key)},
 	Provides: []kernel.AnyKey{kek.Key},
 	Validate: func(cfg *Config) error {
 		if len(cfg.Key) != keySize {
@@ -70,6 +71,7 @@ type view struct {
 	act  *kernel.Context
 	head []byte // the format and the id of the key
 	aead cipher.AEAD
+	ops  metrics.Instrument
 }
 
 func newView(c *kernel.Context, key []byte) (view, error) {
@@ -85,7 +87,8 @@ func newView(c *kernel.Context, key []byte) (view, error) {
 	}
 	id := hmac.New(sha256.New, key)
 	id.Write([]byte("aiops kek id"))
-	return view{act: c, head: append([]byte{format}, id.Sum(nil)[:idSize]...), aead: aead}, nil
+	return view{act: c, head: append([]byte{format}, id.Sum(nil)[:idSize]...), aead: aead,
+		ops: metrics.For(c).Counter("aiops_kek_operation_total", "The operations of kek.", "operation", "outcome")}, nil
 }
 
 // additional is the data that the seal covers beside the data key: the format, the id of the
@@ -96,6 +99,15 @@ func (v view) additional(tenant string) []byte {
 		out = append(binary.BigEndian.AppendUint64(out, uint64(len(part))), part...)
 	}
 	return out
+}
+
+// count records an operation that ended with *err.
+func (v view) count(ctx context.Context, operation string, err *error) {
+	outcome := "ok"
+	if *err != nil {
+		outcome = "error"
+	}
+	v.ops.Record(ctx, 1, operation, outcome)
 }
 
 func (v view) enter() (func(), error) {
@@ -114,7 +126,8 @@ func tenantOf(ctx context.Context) (string, error) {
 	return h.Tenant(), ctx.Err()
 }
 
-func (v view) Wrap(ctx context.Context, dek []byte) ([]byte, error) {
+func (v view) Wrap(ctx context.Context, dek []byte) (wrapped []byte, err error) {
+	defer v.count(ctx, "wrap", &err)
 	leave, err := v.enter()
 	if err != nil {
 		return nil, err
@@ -132,7 +145,8 @@ func (v view) Wrap(ctx context.Context, dek []byte) ([]byte, error) {
 	return v.aead.Seal(append(bytes.Clone(v.head), nonce...), nonce, dek, v.additional(tenant)), nil
 }
 
-func (v view) Unwrap(ctx context.Context, wrapped []byte) ([]byte, error) {
+func (v view) Unwrap(ctx context.Context, wrapped []byte) (dek []byte, err error) {
+	defer v.count(ctx, "unwrap", &err)
 	leave, err := v.enter()
 	if err != nil {
 		return nil, err
@@ -146,14 +160,15 @@ func (v view) Unwrap(ctx context.Context, wrapped []byte) ([]byte, error) {
 	if len(wrapped) < n || !bytes.Equal(wrapped[:head], v.head) {
 		return nil, kek.ErrWrapped
 	}
-	dek, err := v.aead.Open(nil, wrapped[head:n], wrapped[n:], v.additional(tenant))
+	dek, err = v.aead.Open(nil, wrapped[head:n], wrapped[n:], v.additional(tenant))
 	if err != nil {
 		return nil, kek.ErrWrapped
 	}
 	return dek, nil
 }
 
-func (v view) KeyID(wrapped []byte) (string, error) {
+func (v view) KeyID(wrapped []byte) (id string, err error) {
+	defer v.count(context.Background(), "key_id", &err)
 	leave, err := v.enter()
 	if err != nil {
 		return "", err

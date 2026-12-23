@@ -50,8 +50,8 @@ func load(cfg Config, n int, change func(*Ledger, map[string]Row)) (Cycle, []Op,
 	at := func(ms int) time.Time { return requested.Add(time.Duration(ms) * time.Millisecond) }
 	c := Cycle{Provider: cfg.Provider, N: n, PID: 4711, Requested: requested, Held: Held{Tx: true, Job: true, Lease: true, Route: true, Leases: 3},
 		Fibers: []Fiber{
-			{ID: 7, Plugin: "aiops-test/load", Unloading: at(1), Drained: at(200), Unloaded: at(210), Active: at(1400)},
-			{ID: 5, Plugin: "aiops/" + cfg.Provider, Unloading: at(1), Drained: at(211), Unloaded: at(230), Active: at(900)},
+			{ID: 7, Plugin: "aiops-test/load", Unloading: at(1), Drained: at(200), Unloaded: at(210), Active: at(1400), Held: 2, Released: at(199)},
+			{ID: 5, Plugin: "aiops/" + cfg.Provider, Unloading: at(1), Drained: at(211), Unloaded: at(230), Active: at(900), Held: 1, Released: at(210)},
 		},
 		Settled: 1400 * time.Millisecond, Dropped: true, Ready: 1500 * time.Millisecond,
 		Orphans: map[string]int{"transaction": 0, "lease": 0, "worker": 0, "handler": 0, "route": 0, "listener": 0}, Use: owned(n + 1)}
@@ -159,7 +159,8 @@ func TestARunWithNoCyclePassesNoBound(t *testing.T) {
 
 func TestBound0CatchesACycleWithNothingInFlight(t *testing.T) {
 	catches(t, 0, map[string]fault{
-		"no lease in the closure": {want: "no lease was open in the restart closure", change: func(c *Cycle) { c.Held.Leases = 0 }},
+		"no lease in the closure": {want: "no lease was open in the restart closure", change: func(c *Cycle) { c.Held.Leases, c.Fibers[0].Held, c.Fibers[1].Held = 0, 0, 0 }},
+		"leases of no fiber":      {want: "the fibers of the closure held 1 leases at the request, and the cycle names 3", change: func(c *Cycle) { c.Fibers[0].Held = 0 }},
 		"no transaction":          {want: "no transaction was open", change: func(c *Cycle) { c.Held.Tx = false }},
 		"no job handler":          {want: "no job handler was open", change: func(c *Cycle) { c.Held.Job = false }},
 		"no lease":                {want: "no lease was open at", change: func(c *Cycle) { c.Held.Lease = false }},
@@ -193,7 +194,7 @@ func TestBound2CatchesALateRecovery(t *testing.T) {
 	catches(t, 2, map[string]fault{
 		"a fiber that is not ACTIVE again": {want: "aiops-test/load (fiber 7) was not ACTIVE again", change: func(c *Cycle) { c.Fibers[0].Active = time.Time{} }},
 		"a fiber that is late":             {want: "aiops/kv-postgres (fiber 5) was ACTIVE after 5.000000001s", change: func(c *Cycle) { c.Fibers[1].Active = c.Requested.Add(late) }},
-		"no unload of the provider":        {want: `no unload of the provider "kv-postgres"`, change: func(c *Cycle) { c.Fibers = c.Fibers[:1] }},
+		"no unload of the provider":        {want: `no unload of the provider "kv-postgres"`, change: func(c *Cycle) { c.Fibers, c.Held.Leases = c.Fibers[:1], 2 }},
 		"a restart that does not settle":   {want: "the restart did not settle", change: func(c *Cycle) { c.Settled = 0 }},
 		"a restart that settles late":      {want: "the restart settled after 5.000000001s", change: func(c *Cycle) { c.Settled = late }},
 		"readiness that stays down":        {want: "readiness did not come back", change: func(c *Cycle) { c.Ready = 0 }},
@@ -298,9 +299,14 @@ func TestBound4CatchesNewWorkThatIsNotServed(t *testing.T) {
 
 func TestBound5CatchesAnUncleanUnload(t *testing.T) {
 	faults := map[string]fault{
-		"a leaked fiber":             {want: "aiops/kv-postgres (fiber 5) leaked", change: func(c *Cycle) { c.Fibers[1].Leaked = true }},
-		"a lease that is left":       {want: "aiops-test/load (fiber 7) was unloaded with 2 leases open", change: func(c *Cycle) { c.Fibers[0].Leases = 2 }},
-		"an unload past the drain":   {want: "aiops-test/load (fiber 7) was unloaded after 10.000000001s", change: func(c *Cycle) { c.Fibers[0].Unloaded = c.Requested.Add(10*time.Second + 1) }},
+		"a leaked fiber":           {want: "aiops/kv-postgres (fiber 5) leaked", change: func(c *Cycle) { c.Fibers[1].Leaked = true }},
+		"a lease that is left":     {want: "aiops-test/load (fiber 7) was unloaded with 2 leases open", change: func(c *Cycle) { c.Fibers[0].Leases = 2 }},
+		"an unload past the drain": {want: "aiops-test/load (fiber 7) was unloaded after 10.000000001s", change: func(c *Cycle) { c.Fibers[0].Unloaded = c.Requested.Add(10*time.Second + 1) }},
+		"an unload that did not wait": {want: "aiops-test/load (fiber 7) disposed its first effect 198ms before the last lease was given back", change: func(c *Cycle) {
+			c.Fibers[0].Drained, c.Fibers[1].Drained = c.Requested.Add(time.Millisecond), c.Requested.Add(time.Millisecond)
+		}},
+		"no drain in the record":     {want: "does not hold when aiops-test/load (fiber 7) was drained of the 2 leases", change: func(c *Cycle) { c.Fibers[0].Drained = time.Time{} }},
+		"no release in the record":   {want: "does not hold when aiops/kv-postgres (fiber 5) was drained of the 1 leases", change: func(c *Cycle) { c.Fibers[1].Released = time.Time{} }},
 		"an unload that is not over": {want: "no whole unload of aiops-test/load (fiber 7)", change: func(c *Cycle) { c.Fibers[0].Unloaded = time.Time{} }},
 	}
 	for _, kind := range Orphans {
@@ -309,7 +315,7 @@ func TestBound5CatchesAnUncleanUnload(t *testing.T) {
 	}
 	catches(t, 5, faults)
 	t.Run("a record with no fiber", func(t *testing.T) {
-		failsAlone(t, shortConfig("kv-postgres"), 5, fault{want: "the record holds no unload", change: func(c *Cycle) { c.Fibers = nil }}, 2)
+		failsAlone(t, shortConfig("kv-postgres"), 5, fault{want: "the record holds no unload", change: func(c *Cycle) { c.Fibers = nil }}, 0, 2)
 	})
 	t.Run("a run with no drain deadline", func(t *testing.T) {
 		cfg := shortConfig("kv-postgres")
@@ -328,7 +334,19 @@ func TestBound6CatchesALeak(t *testing.T) {
 		faults[name] = fault{want: l.want, change: func(c *Cycle) { l.plant(&c.Use) }}
 	}
 	for kind, drop := range map[string]func(*Resources){"goroutines": func(r *Resources) { r.Goroutines = nil }, "descriptors": func(r *Resources) { r.FDs = nil },
-		"sessions": func(r *Resources) { r.Sessions = nil }, "entries": func(r *Resources) { r.Entries = nil }, "heap": func(r *Resources) { r.Heap = 0 }} {
+		"sessions": func(r *Resources) { r.Sessions = nil }, "entries": func(r *Resources) { r.Entries = nil }, "heap": func(r *Resources) { r.Heap = 0 },
+		"generation of an owner": func(r *Resources) { // each count is of nobody in particular
+			r.Live = nil
+			for _, counts := range [][]Count{r.Goroutines, r.Sessions, r.Entries} {
+				for i := range counts {
+					counts[i].Generation = 0
+				}
+			}
+		},
+		// A new pool that is smaller leaves room under the baseline for two sessions of the old one.
+		"generation of the sessions of sql-postgres": func(r *Resources) {
+			r.Sessions, r.FDs[2].Count = []Count{{"sql-postgres", 0, "idle", 3}, {"driver", 0, "active", 1}}, 4
+		}} {
 		faults["a reading with no "+kind] = fault{want: "it holds no " + kind, change: func(c *Cycle) { drop(&c.Use) }}
 	}
 	catches(t, 6, faults)

@@ -159,7 +159,8 @@ func TestPythonEmittedImportsAreRefused(t *testing.T) {
 // The base class of a contrib definition carries the attribute key that names its
 // registry key, so a call whose proto name maps to the method key, Key among them,
 // shadows that attribute and the generator refuses the definition. A callback definition
-// emits no base class and accepts it (ADR-048 decision 31).
+// emits a client, whose methods stand beside the envelope and may have that name (ADR-048
+// decision 31).
 func TestPythonContribMethodKeyIsRefused(t *testing.T) {
 	root := t.TempDir()
 	writeYAML := func(yaml string) {
@@ -191,10 +192,7 @@ func TestPythonContribMethodKeyIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pythonDefinition of a callback definition with a call Key: %v", err)
 	}
-	pyHolds(t, "x_v0.py", string(src), `Method(name="Key"`, `method="key"`)
-	if strings.Contains(string(src), "def key(") {
-		t.Errorf("a callback definition module declares a base class method key:\n%s", src)
-	}
+	pyHolds(t, "x_v0.py", string(src), `Method(name="Key"`, `method="key"`, "class Client(CallbackEnvelope):", "def key(self, msg):")
 }
 
 // grpcCalls returns the names of the grpcio functions that src names, by the public API
@@ -576,5 +574,46 @@ func TestGeneratePythonModuleOfNonContribDefinition(t *testing.T) {
 	}
 	if _, err := generateFixture(base+"remote: contrib\nsuite: 1\n", "package x\n"); err == nil || !strings.Contains(err.Error(), "declares no interface Echoer") {
 		t.Errorf("generate of a contrib definition with no Echoer interface: %v; want the refusal of its adapter", err)
+	}
+}
+
+// The module of a definition marked callback holds the class Client over the callback
+// envelope, with one method per call, whose parameters are the fields of the request in the
+// order of their numbers (ADR-041, the addition of 2026-12-23 under decision 35); no other
+// module holds one.
+func TestPythonClientOfACallbackDefinition(t *testing.T) {
+	str := func(name string, number int32) *descriptorpb.FieldDescriptorProto {
+		return &descriptorpb.FieldDescriptorProto{Name: proto.String(name), Number: proto.Int32(number),
+			Label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()}
+	}
+	f := &descriptorpb.FileDescriptorProto{
+		Name: proto.String("sdk/def/x/v0/x.proto"), Package: proto.String("aiops.def.x.v0"), Syntax: proto.String("proto3"),
+		MessageType: []*descriptorpb.DescriptorProto{
+			{Name: proto.String("PutRequest"), Field: []*descriptorpb.FieldDescriptorProto{str("value", 2), str("key", 1)}},
+			{Name: proto.String("Empty")},
+		},
+		Service: []*descriptorpb.ServiceDescriptorProto{{Name: proto.String("Xer"), Method: []*descriptorpb.MethodDescriptorProto{
+			{Name: proto.String("PutOnce"), InputType: proto.String(".aiops.def.x.v0.PutRequest"), OutputType: proto.String(".aiops.def.x.v0.Empty")},
+			{Name: proto.String("Ping"), InputType: proto.String(".aiops.def.x.v0.Empty"), OutputType: proto.String(".aiops.def.x.v0.Empty")},
+		}}},
+	}
+	root := t.TempDir()
+	module := func(mark string) string {
+		writeFile(t, root, "sdk/def/x/v0/definition.yaml", "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: "+mark+"\nsuite: 1\n")
+		src, err := pythonDefinition(root, f, "x_v0")
+		if err != nil {
+			t.Fatalf("pythonDefinition of a definition marked %s: %v", mark, err)
+		}
+		return string(src)
+	}
+	pyHolds(t, "x_v0.py", module("callback"), "from aiops_sdk.context import CallbackEnvelope", "class Client(CallbackEnvelope):",
+		"    def put_once(self, key, value):", "        return self._unary(METHODS[0], key, value)", "    def ping(self):", "        return self._unary(METHODS[1])")
+	if src := module("contrib"); strings.Contains(src, "Client") || strings.Contains(src, "CallbackEnvelope") {
+		t.Errorf("the module of a contrib definition holds a client:\n%s", src)
+	}
+	f.Service[0].Method[0].Name = proto.String("Call")
+	writeFile(t, root, "sdk/def/x/v0/definition.yaml", "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: callback\nsuite: 1\n")
+	if _, err := pythonDefinition(root, f, "x_v0"); err == nil || !strings.Contains(err.Error(), "the callback envelope") {
+		t.Errorf("a callback definition with a call Call: %v; want a refusal of the name of the envelope", err)
 	}
 }

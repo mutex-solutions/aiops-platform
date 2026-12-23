@@ -23,9 +23,8 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 )
 
-// Mount makes a site of the suite: a throwaway database of the server that
-// AIOPS_TEST_DSN names, without which it fails, and one kernel with the launcher fake and
-// the two rows, each on its own logins. sqlfake stands in for the durable leader alone.
+// Mount makes a site of the suite: a throwaway database of sqlfake, without which it fails,
+// and one kernel with the launcher fake and the two rows, each on its own logins. sqlfake stands in for the durable leader alone.
 func Mount(t *testing.T) conformance.Site {
 	t.Helper()
 	db := sqlfake.New(t)

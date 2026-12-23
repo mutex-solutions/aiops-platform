@@ -366,8 +366,9 @@ func TestNewlyEnabledRowThatNeverActivates(t *testing.T) {
 	w.stop()
 }
 
-// A live generation gives a running row its first reference, one that does not resolve
-// (secret: with no resolver in the composition). Admission asks config-refs whether every
+// A live generation gives a running row its first reference, one that does not resolve: a
+// secret, while no row of the composition needs configRefsResolvers (ADR-064 decision 38; the
+// cases with secrets composed are in test/dist). Admission asks config-refs whether every
 // reference of the changed config resolves, so the generation is rejected at admit with
 // nothing applied and the row keeps its instance (ADR-059 decision 16;
 // 08-profiles-roadmap-adrs.md §1.6, "a reference does not resolve", live).
@@ -388,8 +389,9 @@ func TestFirstReferenceThatDoesNotResolveIsRejected(t *testing.T) {
 	id := w.submitBody("- {id: consumer, config: {note: \"${secret:x}\"}}\n", "")
 	s := w.verdictOf(id)
 	op := s.State.Reload
-	if op.Status != "rejected" || op.Stage != "admit" || len(op.Applied) != 0 || !strings.Contains(op.Error, "secret") {
-		t.Fatalf("the generation should be rejected at admit with nothing applied: %+v", op)
+	if op.Status != "rejected" || op.Stage != "admit" || len(op.Applied) != 0 ||
+		!strings.Contains(op.Error, "${secret:x}") || !strings.Contains(op.Error, "no resolver of `secret` is composed") {
+		t.Fatalf("the generation should be rejected at admit with nothing applied, the reference and the reason: %+v", op)
 	}
 	s, ok = w.p.Until(budget, func(s harness.Snapshot) bool { return s.RowState("consumer") == "ACTIVE" && fiber(s) != 0 })
 	if !ok || fiber(s) != fiber(s0) {

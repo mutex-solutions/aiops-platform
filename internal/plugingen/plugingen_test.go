@@ -3,6 +3,7 @@
 package plugingen
 
 import (
+	"errors"
 	goparser "go/parser"
 	"go/token"
 	"math"
@@ -189,6 +190,36 @@ func TestTheCycleTestGivesTheLauncherAHome(t *testing.T) {
 		if strings.Contains(string(src), line) != home {
 			t.Errorf("with home %v the cycle test reads:\n%s", home, src)
 		}
+	}
+}
+
+// The fake of sql is PostgreSQL, so the cycle test of a plugin that injects one of its keys
+// takes it from sqlfake, which finds an engine also with no DSN and makes on it what durable
+// makes on a site for that plugin (ADR-064 decisions 8, 37 and 55). A config that names the
+// role prefix of the site reads the one of that database.
+func TestTheCycleTestOfAStatefulPluginRunsOnSqlfake(t *testing.T) {
+	dir := t.TempDir()
+	if err := errors.Join(os.Mkdir(filepath.Join(dir, "testdata"), 0o755),
+		os.WriteFile(filepath.Join(dir, "testdata", "cycle.yaml"), []byte("rolePrefix: ${env:AIOPS_TEST_ROLE_PREFIX}\n"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	config, err := cycleConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := cycleTest(target{ID: "test/x", Name: "x", ImportPath: mod + "/x", Accessor: "Plugin"},
+		[]Definition{{Name: "sql", Path: mod + "/sdk/def/sql/v0"}}, nil, config, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{`"` + mod + `/sdk/testkit/sqlfake"`, "sqlFake := sqlfake.For(t, zzplugin.Plugin)",
+		`map[string]any{"rolePrefix": sqlFake.RolePrefix}`, "cycle.Fake{Plugin: sqlFake.Plugin, Inventory: sqlFake.Fake.Inventory}"} {
+		if !strings.Contains(string(src), s) {
+			t.Errorf("%s lacks %q:\n%s", CycleFile, s, src)
+		}
+	}
+	if _, err := cycleTest(target{ID: "test/x", Name: "x", ImportPath: mod + "/x", Accessor: "Plugin"}, nil, nil, config, false); err == nil {
+		t.Error("a cycle test with no fake of sql has a role prefix")
 	}
 }
 

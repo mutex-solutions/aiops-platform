@@ -20,6 +20,7 @@ import (
 	httpserver "github.com/mutex-solutions/aiops-platform/plugins/http-server"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -320,6 +321,42 @@ func TestDisabledOwnerDeclaresNothing(t *testing.T) {
 	s.status(httpdef.Public, "/x", nethttp.StatusNotFound)
 	s.keep(httpserver.ID, "", true)
 	s.status(httpdef.Public, "/x", nethttp.StatusNotFound) // removed, and its next row is another one
+}
+
+// The owner of a route is the row that the view was made for, whatever context Handle gets:
+// the route is an effect of that context, and says nothing of who asked (ADR-064 decision 3).
+func TestOwnerIsTheRowOfTheView(t *testing.T) {
+	s := newSite(t, "")
+	ids := map[kernel.Entry]string{}
+	own := s.launcher.TableFn
+	s.launcher.TableFn = func(e kernel.Entry, origin string) (launch.ModuleInfo, bool) {
+		if id := ids[e]; id != "" {
+			return launch.ModuleInfo{ID: id, Scope: id}, true
+		}
+		return own(e, origin)
+	}
+	s.active(httpserver.New())
+	var view httpdef.Routes
+	row := func(id string, apply func(*kernel.Context) error) *kernel.Fiber {
+		f := s.root.Plugin(kernel.Define(kernel.Plugin{ID: id, Inject: []kernel.Dep{kernel.Need(httpdef.Key)},
+			Apply: func(c *kernel.Context, _ any) error {
+				e, _ := kernel.EntryOf(c)
+				ids[e] = id
+				return apply(c)
+			}}), nil)
+		if err := f.Await(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	row("aiops-test/asks", func(c *kernel.Context) error { view = httpdef.Key.Of(c); return nil })
+	holds := row("aiops-test/holds", func(c *kernel.Context) error { return view.Handle(c, on(httpdef.Public, "GET /x")) })
+	s.keep("aiops-test/asks", "", true)
+	s.status(httpdef.Public, "/x", nethttp.StatusUnauthorized)
+	s.dispose(holds)
+	s.status(httpdef.Public, "/x", nethttp.StatusServiceUnavailable)
+	s.keep("aiops-test/asks", "", false)
+	s.status(httpdef.Public, "/x", nethttp.StatusNotFound)
 }
 
 // Requests never see a table in the middle of a change: the route that stays always answers

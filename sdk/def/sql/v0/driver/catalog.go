@@ -116,7 +116,7 @@ func columnsOf(d sql.Descriptor, platform bool) []string {
 func Checked(ctx context.Context, begin func(func(pgx.Tx) error) error, spec SchemaSpec, src Source, catalog sql.Catalog) func(func(pgx.Tx) error) error {
 	return func(fn func(pgx.Tx) error) error {
 		return begin(func(tx pgx.Tx) error {
-			if err := fn(tx); err != nil || tx == nil { // nil: the in-memory SQL fake
+			if err := fn(tx); err != nil {
 				return err
 			}
 			if at, _, _, err := PGXSession(tx).AppliedVersion(ctx, spec.Name); err != nil || at < src.Version {

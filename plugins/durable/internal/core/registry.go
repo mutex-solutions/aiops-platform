@@ -6,8 +6,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
-
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	driver "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
@@ -121,21 +119,16 @@ func (a *activation) openRegistry(ctx context.Context) error {
 	for _, m := range own.Migrations {
 		src.Files = append(src.Files, driver.Migration{Version: m.Version, Mark: driver.Mark(m.Kind), SQL: m.SQL})
 	}
-	stored := false // not on the in-memory SQL fake, which has no transaction
-	begin := func(fn func(pgx.Tx) error) error {
-		return a.begin(ctx, name)(func(tx pgx.Tx) error { stored = tx != nil; return fn(tx) })
-	}
 	spec := driver.SchemaSpec{Name: name, Role: role, PlatformTables: own.PlatformTables}
-	version, digest, err := driver.ApplySchema(ctx, driver.Checked(ctx, begin, spec, src, own.Catalog), spec, src)
+	version, digest, err := driver.ApplySchema(ctx, driver.Checked(ctx, a.begin(ctx, name), spec, src, own.Catalog), spec, src)
+	a.migrated(ctx, err)
 	if err != nil {
 		return fmt.Errorf("durable: own schema: %w", err)
 	}
-	if stored {
-		if err := a.loadRegistry(ctx); err != nil {
-			return fmt.Errorf("durable: load registry: %w", err)
-		}
-		a.memory.SetWriter(writer{a.platform, ctx})
+	if err := a.loadRegistry(ctx); err != nil {
+		return fmt.Errorf("durable: load registry: %w", err)
 	}
+	a.memory.SetWriter(writer{a.platform, ctx})
 	return a.memory.RecordSchema(ID, version, digest)
 }
 

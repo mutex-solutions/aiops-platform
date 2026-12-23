@@ -43,10 +43,11 @@ func TestSuiteWithDisabledRows(t *testing.T) {
 // site is a root with what the row needs: the launcher, a composition that a test commits,
 // and a log handler that learns the address of each listener.
 type site struct {
-	t    *testing.T
-	root *kernel.Root
-	rows *conformance.Site
-	comp *compositionfake.Reader
+	t        *testing.T
+	root     *kernel.Root
+	rows     *conformance.Site
+	comp     *compositionfake.Reader
+	launcher *launchfake.Launcher
 
 	mu    sync.Mutex
 	addrs map[string]string // by listener, the last one opened
@@ -61,6 +62,7 @@ func newSite(t *testing.T, role string) *site {
 	s.root = kerneltest.New(t, kerneltest.WithConfig(func(c *kernel.Config) { c.LogHandler = records{s} }))
 	s.rows = conformance.NewSite(t, s.root)
 	launcher, lp := launchfake.New()
+	s.launcher = launcher
 	launcher.TableFn, launcher.Flags = s.rows.Table(httpserver.ID), map[string]string{"role": role}
 	comp, cp := compositionfake.New()
 	s.comp = comp

@@ -575,7 +575,9 @@ func TestPythonExceptions(t *testing.T) {
 				conn := over(tb, socket)
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				defer cancel()
-				if err := conn.Handshake(ctx, peer(tb, i.dir, activation(11, 1), nil)); err != nil {
+				p := peer(tb, i.dir, activation(11, 1), nil)
+				p.Logs = func(_ context.Context, data []byte) { _, _ = i.logs.Write(data) } // the lines that crossed
+				if err := conn.Handshake(ctx, p); err != nil {
 					tb.Fatalf("the handshake: %v", err)
 				}
 				if err := conn.Activate(ctx, "g", []byte(`{"name": "echo"}`)); err != nil {

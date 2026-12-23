@@ -108,13 +108,13 @@ type Registry struct {
 	// Remote turns the manifest that install kept of a locked remote plugin, the bytes
 	// of its plugin.yaml, into its plugin value: plugin.FromManifest on the defined value
 	// of the proxy plugin RemoteID, with that plugin's code (ADR-063 decisions 10, 12
-	// and 41). It takes beside the manifest the load deadline of the effective limits,
-	// which --limits may have replaced, and the report function of its caller. boot
+	// and 41). It takes beside the manifest what the effective limits, which --limits may
+	// have replaced, give a remote plugin, and the report function of its caller. boot
 	// imports neither sdk/plugin nor a plugin, so the module table carries the function.
 	// The launcher reads plugins.lock and the kept files around it and hands the result
 	// to the loader alone, as it hands the values of the module table. It is nil in a
 	// distribution that runs no remote code.
-	Remote func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error)
+	Remote func(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error)
 }
 
 // kernelHooks are the hooks that boot knows to be sealed by their definition: the
@@ -413,7 +413,7 @@ func (r *run) run(ctx context.Context) int {
 	committed.Rows = committed.Rows[1:]
 	pc := &profileContext{profile: o.Profile, role: role, src: src, opt: opt, mods: mods, dist: dist, roles: roles,
 		signed: signed, release: o.Release, tie: tie, cat: cat, known: map[Digest]Composition{}, commits: make(chan struct{}, 1),
-		build: o.Registry.Remote, load: o.Limits.LoadDeadline, given: map[string]remoteModule{}}
+		build: o.Registry.Remote, limits: o.Limits.Remote(), given: map[string]remoteModule{}}
 	cat.remote, cat.module = pc.entry, pc.module
 	pc.box = &toolbox{Tools: cmp.Or[launch.Tools](o.Tools, launch.NoTools{}), p: pc, files: orNone(o.Files), shipped: orNone(o.Shipped), signed: o.Signed, lint: o.Lint}
 	r.ready = &latch{changed: func(v bool) { r.pub.update(func(s *ProcessStatus) { s.Ready = v }) }, booted: make(chan struct{})}

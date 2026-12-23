@@ -361,14 +361,28 @@ func (r *Retrier) clearPending(id uint64, rec *record) bool {
 // giveUp leaves the fiber FAILED, says so with the diagnostic of the failure matrix
 // ("fiber.gave-up", 08-profiles-roadmap-adrs.md:485) and, for an infrastructure
 // provider, asks the launcher to replace the process (03-c3-kernel.md:372). The exit
-// request comes first, so that whoever saw the diagnostic can rely on it.
+// request comes first, so that whoever saw the diagnostic can rely on it. The diagnostic
+// has the error with which the fiber failed, since the event of a failure has none. The
+// exit request does not: its detail is also in the status that the process serves.
 func (r *Retrier) giveUp(id uint64, plugin string, failures int) {
 	infra := r.infrastructure(plugin)
 	if infra {
 		r.Exit.RequestExit(launch.ExitRequest{Reason: launch.ExitGaveUp, Detail: plugin})
 	}
 	r.Log.Error("fiber.gave-up", "fiber", id, "plugin", plugin, "failures", failures,
-		"window", r.Window, "infrastructure", infra)
+		"window", r.Window, "infrastructure", infra, "error", r.failure(id))
+}
+
+// failure is the error with which fiber id failed. It is there at once while the fiber is
+// FAILED; the bound is for one that somebody restarts at this moment.
+func (r *Retrier) failure(id uint64) error {
+	f, ok := r.Fibers.Fiber(id)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(r.Context.Std(), time.Second)
+	defer cancel()
+	return f.Await(ctx)
 }
 
 func (r *Retrier) infrastructure(plugin string) bool {

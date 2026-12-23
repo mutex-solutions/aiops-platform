@@ -209,7 +209,7 @@ var caps = []string{
 	"sdk/testkit/expectfail 200", "sdk/def/launch/v0/conformance 900", "sdk/testkit/sqlfake 300 embedded", "sdk/testkit/sqlfake/embedded 500",
 	// The packages that S2b adds, each under its exit cap from its first commit.
 	"internal/remotesuite 500", "internal/sqlsite 200", "internal/container 2600",
-	"plugins/operations/internal/unit 300", "sdk/remotehost 2900",
+	"plugins/operations/internal/unit 300", "sdk/remotehost:sdk/remotehost/telemetry 2900 telemetry",
 	"sdk/def/sidecars/v0 100 fake conformance", "sdk/def/sidecars/v0/fake 200",
 	"sdk/def/sidecars/v0/conformance 300", "plugins/sidecars-static 700",
 	// The packages that S3 group 1 adds for the tenant handle, each under its

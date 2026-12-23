@@ -21,7 +21,8 @@ import (
 
 func quote(s string) string { return pgx.Identifier{s}.Sanitize() }
 
-// PrepareSchema installs the disposable instance's principals once. Never run
+// PrepareSchema runs the bootstrap on a new database, and makes roles as durable makes them
+// on a site: as the role-admin login, which then may grant and drop them. Never run
 // migration files in the setup session, even after switching its current role.
 func PrepareSchema(ctx context.Context, dsn, prefix string, spec driver.SchemaSpec, roles []string) error {
 	conn, err := pgx.Connect(ctx, dsn)
@@ -47,6 +48,10 @@ func prepareRoles(ctx context.Context, tx pgx.Tx, prefix string, spec driver.Sch
 		if err := driver.Bootstrap(ctx, tx, prefix); err != nil {
 			return err
 		}
+	}
+	admin, _ := driver.BootstrapRole(prefix, driver.PrincipalRoleAdmin)
+	if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+quote(admin)); err != nil {
+		return err
 	}
 	runtime, _ := driver.BootstrapRole(prefix, driver.PrincipalRuntimeLogin)
 	platform, _ := driver.BootstrapRole(prefix, driver.PrincipalPlatformLogin)
@@ -131,7 +136,8 @@ type engine struct {
 }
 
 // NewPostgres binds a fake to one provisioned schema. The setup DSN is never
-// exposed through the driver pool. Each activation owns its own login pools.
+// exposed through the driver pool. Each activation owns its own login pools. With the zero
+// spec the database has the logins of the bootstrap alone.
 func NewPostgres(dsn, prefix string, spec driver.SchemaSpec, plan *driver.Plan) (*Fake, kernel.Plugin) {
 	spec.PlatformTables = slices.Clone(spec.PlatformTables)
 	return provider(&Fake{engine: &engine{dsn: dsn, prefix: prefix, spec: spec, plan: plan}})
@@ -145,6 +151,11 @@ func (e engine) open(c *kernel.Context) (*engine, error) {
 	platform, err := driver.BootstrapRole(e.prefix, driver.PrincipalPlatformRole)
 	if err != nil {
 		return nil, err
+	}
+	if e.spec.Name == "" { // nobody provisioned the database, so it may be new
+		if err := PrepareSchema(c.Std(), e.dsn, e.prefix, e.spec, nil); err != nil {
+			return nil, err
+		}
 	}
 	e.last = &atomic.Int64{}
 	for _, target := range []struct {
@@ -203,6 +214,9 @@ func (e *engine) migrate(ctx context.Context, schema string, fn func(pgx.Tx) err
 }
 
 func (e *engine) version(ctx context.Context) (version int, err error) {
+	if e.spec.Name == "" {
+		return 0, nil
+	}
 	q, err := driver.ReadVersionSQL(e.spec.Name)
 	if err != nil {
 		return 0, err
@@ -226,7 +240,7 @@ func (e *engine) reached(ctx context.Context, declared int) bool {
 	return e.last.Load() >= int64(declared)
 }
 
-func (e *engine) run(ctx context.Context, f *Fake, pool *pgxpool.Pool, h tenants.Handle, fn func(sql.Tx) error, owners ...*kernel.Context) error {
+func (e *engine) run(ctx context.Context, pool *pgxpool.Pool, h tenants.Handle, fn func(sql.Tx) error, owners ...*kernel.Context) error {
 	leave, err := enter(owners)
 	if err != nil {
 		return err
@@ -239,7 +253,7 @@ func (e *engine) run(ctx context.Context, f *Fake, pool *pgxpool.Pool, h tenants
 	if err != nil {
 		return err
 	}
-	t := &tx{f: f, raw: raw, ctx: ctx, schema: e.spec.Name, tenant: h}
+	t := &tx{e: e, raw: raw, ctx: ctx, schema: e.spec.Name, tenant: h}
 	committed := false
 	defer func() {
 		if !committed {

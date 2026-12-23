@@ -138,8 +138,9 @@ func TestPluginCheckRunsOnThrowawayStores(t *testing.T) {
 }
 
 // With no store given and no container runtime, the run fails and names the variable of
-// each store that it lacks. That is no missing runtime, which a step may report as not
-// run (ADR-064 decision 55). A second store that does not start takes the first with it.
+// each store that it lacks: the object store, and on the image path the database too, for
+// which a run on the host has the embedded engine. That is no missing runtime, which a step
+// may report as not run (ADR-064 decision 55). A second store that does not start takes the first with it.
 func TestStoresThatCannotStartFailTheRun(t *testing.T) {
 	noStores(t)
 	t.Setenv("HOME", t.TempDir())
@@ -165,13 +166,65 @@ func TestStoresThatCannotStartFailTheRun(t *testing.T) {
 	} {
 		e := &storeEngine{down: true}
 		err := run(Tools{Runtime: container.Runtime{Exec: e.exec}})
-		if err == nil || errors.Is(err, launch.ErrNoRuntime) || !strings.Contains(err.Error(), "AIOPS_TEST_DSN") || !strings.Contains(err.Error(), "AIOPS_TEST_S3") ||
-			!strings.Contains(err.Error(), "docker: not found") {
-			t.Errorf("%s with no runtime: %v; want both variables and the cause", name, err)
+		if err == nil || errors.Is(err, launch.ErrNoRuntime) || strings.Contains(err.Error(), "AIOPS_TEST_DSN") != (name == "plugin smoke, image") ||
+			!strings.Contains(err.Error(), "AIOPS_TEST_S3") || !strings.Contains(err.Error(), "docker: not found") {
+			t.Errorf("%s with no runtime: %v; want the variable of each missing store and the cause", name, err)
 		}
 		e = &storeEngine{fail: "object-store"}
 		if err := run(Tools{Runtime: container.Runtime{Exec: e.exec}}); err == nil || !strings.Contains(err.Error(), "no space left") || e.ran("docker rm -f -v ") == 0 {
 			t.Errorf("%s with one store that does not start: %v, ran %q", name, err, e.calls)
+		}
+	}
+}
+
+// With no container runtime a run on the host hands on no DSN, and the suites and the boot
+// take the embedded engine of sqlfake (ADR-064 decisions 37 and 55). The object store has
+// none, so the error names its variable alone. A runtime that is present and does not start
+// the database fails the run.
+func TestLocalPathWithNoRuntimeTakesTheEngine(t *testing.T) {
+	noStores(t)
+	none := Tools{Runtime: container.Runtime{Exec: (&storeEngine{down: true}).exec}}
+	needs := builder.Needs{DSN: "a suite", S3: "a suite"}
+	in, stop, err := none.testStores(t.Context(), needs, stores{s3: "http://given.example.test/x"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	if in != (stores{s3: "http://given.example.test/x"}) {
+		t.Errorf("the stores of the run = %+v, want no DSN", in)
+	}
+	if _, _, err = none.testStores(t.Context(), needs, stores{}, false); err == nil || !strings.Contains(err.Error(), "AIOPS_TEST_S3") || strings.Contains(err.Error(), "AIOPS_TEST_DSN") {
+		t.Errorf("with no store at all: %v; want the object store alone named", err)
+	}
+	broken := Tools{Runtime: container.Runtime{Exec: (&storeEngine{fail: "postgres"}).exec}}
+	if _, _, err = broken.testStores(t.Context(), needs, stores{}, false); err == nil || !strings.Contains(err.Error(), "AIOPS_TEST_DSN") || !strings.Contains(err.Error(), "no space left") {
+		t.Errorf("a runtime that does not start the database: %v", err)
+	}
+}
+
+// The image path has no way to the embedded engine: its container reaches nothing to fetch
+// it from, and holds no file that it could run on. So smoke, verify and a build whose suites
+// need PostgreSQL are refused with no DSN, naming the input (ADR-064 decision 37).
+func TestImagePathStillRefuses(t *testing.T) {
+	noStores(t)
+	dir := notes(t, statefulManifest, "AIOPS_TEST_DSN")
+	against := "oci://registry.test/aiops/release@sha256:" + strings.Repeat("ab", 32)
+	for name, q := range map[string]launch.BuildRequest{
+		"plugin smoke":            {Plugin: dir, Against: against},
+		"plugin verify":           {Module: "example.test/echo", Version: "v0.1.0", Sum: "h1:" + strings.Repeat("A", 43) + "=", Against: against},
+		"dist build --allow-bump": {DistYAML: filepath.Join(dir, "dist.yaml"), AllowBump: []string{"example.test/x"}},
+	} {
+		q.ModCache, q.Builder = dir, "image"
+		e := &storeEngine{down: true}
+		if _, err := (Tools{Runtime: container.Runtime{Exec: e.exec}}).Build(t.Context(), q); err == nil || !strings.Contains(err.Error(), "AIOPS_TEST_DSN") {
+			t.Errorf("%s with no DSN and no runtime: %v; want AIOPS_TEST_DSN named", name, err)
+		}
+		// What reaches the runner of the image is held to the same rule.
+		if q.Module == "" {
+			_, err := builder.RunImage(t.Context(), builder.ImageRequest{Smoke: q.Plugin, Against: q.Against, DistYAML: q.DistYAML, AllowBump: q.AllowBump, ModCache: dir, S3: "http://given.example.test/x", Network: "given"})
+			if err == nil || q.Plugin != "" && !strings.Contains(err.Error(), "--dsn (or AIOPS_TEST_DSN)") {
+				t.Errorf("the image of %s with no DSN: %v", name, err)
+			}
 		}
 	}
 }

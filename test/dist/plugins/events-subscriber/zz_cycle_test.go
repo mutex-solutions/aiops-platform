@@ -7,16 +7,16 @@ import (
 	"testing"
 
 	eventsfake "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0/fake"
-	sqlfake "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 	zzplugin "github.com/mutex-solutions/aiops-platform/test/dist/plugins/events-subscriber"
 )
 
 func TestCycle(t *testing.T) {
-	sqlFake, sqlPlugin := sqlfake.New()
+	sqlFake := sqlfake.For(t, zzplugin.Plugin)
 	eventsFake, eventsPlugin := eventsfake.New()
 	cycle.Run(t, zzplugin.Plugin, nil, nil,
-		cycle.Fake{Plugin: sqlPlugin, Inventory: sqlFake.Inventory},
+		cycle.Fake{Plugin: sqlFake.Plugin, Inventory: sqlFake.Fake.Inventory},
 		cycle.Fake{Plugin: eventsPlugin, Inventory: eventsFake.Inventory},
 	)
 }

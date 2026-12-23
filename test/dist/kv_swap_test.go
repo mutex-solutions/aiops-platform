@@ -41,7 +41,7 @@ func TestKVSwapThatRestartsItsDatabaseOnDSN(t *testing.T) {
 		}
 	}
 	write("aiops/kv-postgres", "RUNTIME")
-	p := startEnv(t, env, "smoke", live)
+	p := startDist(t, durableDist(t), env, "smoke", live)
 	p.ready()
 	defer func() {
 		if code := p.stop(); code != boot.ExitOK {

@@ -296,6 +296,8 @@ func (b *build) env(goroot string) []string {
 		"GOCACHE=" + filepath.Join(s, "cache"), "GOMODCACHE=" + filepath.Join(s, "mod"), "TMPDIR=" + filepath.Join(s, "tmp")}
 	if b.q.DSN != "" {
 		env = append(env, "AIOPS_TEST_DSN="+b.q.DSN)
+	} else if dir, err := os.UserCacheDir(); err == nil {
+		env = append(env, "XDG_CACHE_HOME="+dir) // where sqlfake keeps its embedded engine from one run to the next
 	}
 	if b.q.S3 != "" {
 		env = append(env, S3Var+"="+b.q.S3)

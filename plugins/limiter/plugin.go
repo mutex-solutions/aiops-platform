@@ -20,6 +20,7 @@ import (
 	clock "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0"
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	limiter "github.com/mutex-solutions/aiops-platform/sdk/def/limiter/v0"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -116,7 +117,7 @@ var (
 // Plugin is the row.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID:       ID,
-	Inject:   []kernel.Dep{kernel.Need(sql.Key), kernel.Need(clock.Key), kernel.Need(kernel.LoggerKey)},
+	Inject:   []kernel.Dep{kernel.Need(sql.Key), kernel.Need(clock.Key), kernel.Need(kernel.LoggerKey), kernel.Want(metrics.Key)},
 	Provides: []kernel.AnyKey{limiter.Key},
 	Durable: sd.Spec{Schema: &sd.Schema{
 		Version:    1,
@@ -134,7 +135,8 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 	},
 	Apply: func(c *kernel.Context, cfg *Config) error {
 		r := &row{act: c, db: sql.Key.Of(c), clk: clock.Key.Of(c), log: kernel.LoggerKey.Of(c).For(c), term: cfg.Term,
-			buckets: &bucket.Set{Replicas: cfg.Replicas}, wake: make(chan struct{}, 1), live: map[string]*lease{}}
+			buckets: &bucket.Set{Replicas: cfg.Replicas}, wake: make(chan struct{}, 1), live: map[string]*lease{},
+			leases: metrics.For(c).Counter("aiops_limiter_lease_total", "The leases that were asked for.", "outcome")}
 		c.Go("limiter leases", r.run)
 		return limiter.Key.Provide(c, view{r})
 	},
@@ -148,6 +150,7 @@ type row struct {
 	term    time.Duration
 	buckets *bucket.Set
 	wake    chan struct{} // one slot: the end of a lease was asked for
+	leases  metrics.Instrument
 
 	mu   sync.Mutex
 	live map[string]*lease // granted by this activation and not over, by id
@@ -184,8 +187,17 @@ func (v view) Allow(ctx context.Context, name string, rate limiter.Rate, n int64
 // came before the commit would find nothing to give back. The kernel may refuse the effect of
 // a fiber that quiesces meanwhile, and then nobody had the lease. When the process dies in
 // between, the term ends the lease.
-func (v view) Acquire(c *kernel.Context, ctx context.Context, req limiter.Request) (limiter.Lease, error) {
+func (v view) Acquire(c *kernel.Context, ctx context.Context, req limiter.Request) (granted limiter.Lease, err error) {
 	r := v.r
+	defer func() {
+		outcome := "granted"
+		if errors.Is(err, limiter.ErrLimit) {
+			outcome = "refused"
+		} else if err != nil {
+			outcome = "error"
+		}
+		r.leases.Record(ctx, 1, outcome)
+	}()
 	leave, err := r.enter(ctx)
 	if err != nil {
 		return nil, err

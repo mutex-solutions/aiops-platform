@@ -22,13 +22,13 @@ import (
 // ADR-064 decisions 34 and 35), so the home holds no copy of them, and the plugin's
 // bundle, its rows enabled and reload-socket disabled by a --patch file, and Boot answers
 // each row that the server mounted, from run/status.json, once it runs. The
-// required keys are served by the real aiops-base rows on a throwaway database made on
-// AIOPS_TEST_DSN, and blob-s3 names the store of AIOPS_TEST_S3. A plugin row that does not mount, as one of a plugin the distribution
-// does not link, fails it by its id. Without AIOPS_TEST_DSN or AIOPS_TEST_S3 the case skips,
-// as the PostgreSQL integration cases of sqlfake do until the embedded engine of group 5.
+// required keys are served by the real aiops-base rows on a throwaway database that sqlfake
+// makes, and blob-s3 names the store of AIOPS_TEST_S3, without which the case skips. A
+// plugin row that does not mount, as one of a plugin the distribution does not link, fails
+// it by its id.
 func TestBoot(t *testing.T) {
-	if os.Getenv("AIOPS_TEST_DSN") == "" || os.Getenv("AIOPS_TEST_S3") == "" {
-		t.Skip("AIOPS_TEST_DSN or AIOPS_TEST_S3 is unset; set both to boot aiops-base on the test stores (an embedded engine of PostgreSQL is S3 group 5)")
+	if os.Getenv("AIOPS_TEST_S3") == "" {
+		t.Skip("AIOPS_TEST_S3 is unset; it names the object test store of the row blob-s3 of aiops-base")
 	}
 	aiops := filepath.Join(t.TempDir(), "aiops")
 	if out, err := exec.Command("go", "build", "-o", aiops, "../../cmd/aiops").CombinedOutput(); err != nil {

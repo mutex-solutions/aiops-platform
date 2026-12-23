@@ -10,6 +10,7 @@ import (
 	sqlplatform "github.com/mutex-solutions/aiops-platform/plugins/sql-platform"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -17,9 +18,9 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
-func TestRowProvidesPlatformAndMigrationKeysAndInjectsModuleTable(t *testing.T) {
-	if len(sqlplatform.Plugin.Inject) != 1 || sqlplatform.Plugin.Inject[0].Key().Name() != launch.ModuleTableKey.Name() {
-		t.Errorf("Inject = %v, want moduleTable", sqlplatform.Plugin.Inject)
+func TestRowProvidesPlatformAndMigrationKeysAndInjectsTheAllowedKeys(t *testing.T) {
+	if in := sqlplatform.Plugin.Inject; len(in) != 2 || in[0].Key().Name() != launch.ModuleTableKey.Name() || in[1].Key().Name() != metrics.Key.Name() {
+		t.Errorf("Inject = %v, want moduleTable and metrics", in)
 	}
 	if len(sqlplatform.Plugin.Provides) != 2 ||
 		sqlplatform.Plugin.Provides[0] != kernel.AnyKey(sql.PlatformKey) ||

@@ -4,7 +4,6 @@ package sqlfake
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5"
@@ -13,11 +12,11 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	fake "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake/embedded"
 	"io"
-	"net/url"
 	"os"
-	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,10 +27,8 @@ type Engine string
 
 const EngineDSN, EngineContainer, EngineEmbedded Engine = "dsn", "container", "embedded"
 
-var (
-	ErrNoEngine = errors.New("sqlfake: no PostgreSQL engine; set AIOPS_TEST_DSN")
-	dbnameRE    = regexp.MustCompile(`(^|\s)dbname=[^\s]*`)
-)
+// ErrNoEngine is every failure to find or to start a server.
+var ErrNoEngine = errors.New("sqlfake: no PostgreSQL engine; set AIOPS_TEST_DSN")
 
 type Container struct {
 	DSN  string
@@ -55,6 +52,8 @@ func WithEmbedded(fn func(context.Context) (Container, error)) Option {
 	return func(c *config) { c.embedded = fn }
 }
 
+// Bundle is a throwaway database, and the fake of sql on it: before the first schema with the
+// logins of the bootstrap alone, and then bound to the plugin that was provisioned last.
 type Bundle struct {
 	Fake       *fake.Fake
 	Plugin     kernel.Plugin
@@ -90,20 +89,13 @@ func Open(ctx context.Context, opts ...Option) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	fail := func(ferr error) (*Bundle, error) { return nil, errors.Join(ferr, stopSource(ctx, src)) }
-	database, prefix, err := drawNames(c.random)
+	d, err := fake.NewDatabase(ctx, src.dsn, c.random)
 	if err != nil {
-		return fail(err)
+		return nil, errors.Join(err, stopSource(ctx, src))
 	}
-	dsn, err := createDatabase(ctx, src.dsn, database)
-	if err != nil {
-		return fail(err)
-	}
-	f, p := fake.New()
-	b := &Bundle{Fake: f, Plugin: p, Engine: src.engine, DSN: dsn, ServerDSN: src.dsn, Database: database, RolePrefix: prefix}
-	b.cleanup = func(cctx context.Context) error {
-		return errors.Join(dropDatabase(cctx, src.dsn, database), dropRoles(cctx, src.dsn, prefix), stopSource(cctx, src))
-	}
+	b := &Bundle{Engine: src.engine, DSN: d.DSN, ServerDSN: d.ServerDSN, Database: d.Name, RolePrefix: d.RolePrefix}
+	b.Fake, b.Plugin = fake.NewPostgres(b.DSN, b.RolePrefix, driver.SchemaSpec{}, nil)
+	b.cleanup = func(cctx context.Context) error { return errors.Join(d.Drop(cctx), stopSource(cctx, src)) }
 	return b, nil
 }
 func New(tb testing.TB, opts ...Option) *Bundle {
@@ -133,6 +125,48 @@ func (b *Bundle) ParticipantRoles(name string) (plugin, maint string, err error)
 	}
 	maint, err = b.Role(driver.RoleKindMaintenance, name)
 	return plugin, maint, err
+}
+
+// For returns a bundle that holds what durable makes on a site for the plugin p, read from
+// its Spec.Durable, with Fake and Plugin bound to p. The generated cycle test calls it.
+func For(tb testing.TB, p kernel.Plugin, opts ...Option) *Bundle {
+	tb.Helper()
+	b := New(tb, opts...)
+	q, err := requestOf(p)
+	var version int
+	if err == nil {
+		_, version, err = b.ProvisionSchema(tb.Context(), q)
+	}
+	if err != nil {
+		tb.Fatalf("sqlfake.For %s: %v", p.ID, err)
+	}
+	b.Fake.Version = version // that p declares
+	return b
+}
+
+// requestOf derives the names, the roles and the sources of p as durable does (ADR-064
+// decisions 8, 23 and 26).
+func requestOf(p kernel.Plugin) (q SchemaRequest, err error) {
+	if q.Name, err = driver.DerivedName(p.ID); err != nil {
+		return q, err
+	}
+	d := plugin.DurableOf(p)
+	for _, o := range d.DefinitionOwned {
+		q.Owned = append(q.Owned, o.Namespace)
+	}
+	s := d.Schema
+	if s == nil {
+		return q, nil
+	}
+	q.Version, q.PlatformTables, q.Migrator, q.Catalog = s.Version, s.PlatformTables, s.Migrator, s.Catalog
+	if s.Migrator == nil {
+		q.Maintenance = slices.ContainsFunc(p.Inject, func(i kernel.Dep) bool { return i.Key().Name() == driver.DriverKey.Name() })
+		for _, m := range s.Migrations {
+			q.Migrations = append(q.Migrations, driver.Migration{Version: m.Version, Mark: driver.Mark(m.Kind), SQL: m.SQL})
+		}
+	}
+	q.CatalogDigest, err = s.Catalog.Digest()
+	return q, err
 }
 
 type SchemaRequest struct {
@@ -177,7 +211,7 @@ func (b *Bundle) ProvisionSchema(ctx context.Context, q SchemaRequest) (spec dri
 	}
 	src := driver.Source{Version: max(len(q.Migrations), q.Version), Digest: q.CatalogDigest, Files: q.Migrations, Migrator: q.Migrator}
 	logins := fake.Logins{DSN: b.DSN, Prefix: b.RolePrefix}
-	if src.Version == 0 && len(q.Owned) != 0 {
+	if src.Version == 0 {
 		spec.Name = "pg_catalog" // the search path of a plugin that has no schema of its own
 	} else {
 		begin := func(fn func(pgx.Tx) error) error { return logins.MigrationTx(ctx, spec.Name, fn) }
@@ -229,71 +263,4 @@ func selectSource(ctx context.Context, c *config) (source, error) {
 		return source{}, fmt.Errorf("%w: the %s engine: %w", ErrNoEngine, engine, err)
 	}
 	return source{engine: engine, dsn: st.DSN, stop: st.Stop}, nil
-}
-func drawNames(r io.Reader) (string, string, error) {
-	var b [14]byte
-	if _, err := io.ReadFull(r, b[:]); err != nil {
-		return "", "", fmt.Errorf("sqlfake: draw names: %w", err)
-	}
-	database, prefix := "aiops_sqlfake_"+hex.EncodeToString(b[:8]), "sf"+hex.EncodeToString(b[8:])+"_"
-	return database, prefix, nil
-}
-func databaseDSN(dsn, database string) (string, error) {
-	if u, err := url.Parse(dsn); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
-		u.Path = "/" + database
-		return u.String(), nil
-	}
-	if !strings.Contains(dsn, "=") {
-		return "", fmt.Errorf("sqlfake: %q is neither a postgres URL nor a keyword/value DSN", dsn)
-	}
-	if dbnameRE.MatchString(dsn) {
-		return dbnameRE.ReplaceAllString(dsn, "${1}dbname="+database), nil
-	}
-	return dsn + " dbname=" + database, nil
-}
-func createDatabase(ctx context.Context, serverDSN, database string) (string, error) {
-	conn, err := pgx.Connect(ctx, serverDSN)
-	if err != nil {
-		return "", fmt.Errorf("sqlfake: connect to the PostgreSQL server: %w", err)
-	}
-	defer conn.Close(ctx)
-	if _, err := conn.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{database}.Sanitize()); err != nil {
-		return "", fmt.Errorf("sqlfake: create database %s: %w", database, err)
-	}
-	dsn, err := databaseDSN(serverDSN, database)
-	if err != nil {
-		return "", errors.Join(err, dropDatabase(ctx, serverDSN, database))
-	}
-	return dsn, nil
-}
-func dropDatabase(ctx context.Context, serverDSN, database string) error {
-	conn, err := pgx.Connect(ctx, serverDSN)
-	if err != nil {
-		return fmt.Errorf("sqlfake: connect for cleanup: %w", err)
-	}
-	defer conn.Close(ctx)
-	_, _ = conn.Exec(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, database)
-	if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{database}.Sanitize()); err != nil {
-		return fmt.Errorf("sqlfake: drop database %s: %w", database, err)
-	}
-	return nil
-}
-func dropRoles(ctx context.Context, serverDSN, prefix string) error {
-	conn, err := pgx.Connect(ctx, serverDSN)
-	if err != nil {
-		return fmt.Errorf("sqlfake: connect for role cleanup: %w", err)
-	}
-	defer conn.Close(ctx)
-	rows, _ := conn.Query(ctx, `SELECT rolname FROM pg_roles WHERE starts_with(rolname, $1) ORDER BY rolname`, prefix)
-	roles, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return fmt.Errorf("sqlfake: list roles of %s: %w", prefix, err)
-	}
-	var errs []error
-	for _, role := range roles {
-		if _, err := conn.Exec(ctx, "DROP ROLE IF EXISTS "+pgx.Identifier{role}.Sanitize()); err != nil {
-			errs = append(errs, fmt.Errorf("sqlfake: drop role %s: %w", role, err))
-		}
-	}
-	return errors.Join(errs...)
 }

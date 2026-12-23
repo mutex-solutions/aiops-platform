@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
@@ -18,8 +19,10 @@ import (
 // decision 28); a failed verdict alone is no restoration. The scopes that a restored
 // candidate brought are detached, though their rows may still be composed, disabled. What it
 // brought is known in whichever term or activation the verdict falls, and with none for the
-// next one. An operation that begins or ends ends the try of the loop, and in between the loop
-// leaves alone the rows that were slow before it, so it waits for none of those tries.
+// next one. An operation that begins or ends ends the try of the loop, or the first pass of a
+// term, and in between the loop leaves alone the rows that were slow before it, so it waits
+// for none of those tries. The rows that no pass has come to the end of, one mounted beside a
+// pass among them, get bootWait together when it begins: the verdict may come before a try.
 func (a *activation) operation(ctx context.Context, op reload.Result) {
 	a.op.mu.Lock()
 	a.op.operating = op.Status == reload.Running
@@ -29,7 +32,8 @@ func (a *activation) operation(ctx context.Context, op reload.Result) {
 	if !begins && !op.Status.Done() {
 		return
 	}
-	defer a.interrupt()()
+	resume := sync.OnceFunc(a.interrupt())
+	defer resume()
 	if !begins {
 		defer func() {
 			a.op.mu.Lock()
@@ -45,6 +49,8 @@ func (a *activation) operation(ctx context.Context, op reload.Result) {
 		a.log.Error("durable: an operation ended before the leader could follow it", "error", err)
 		return
 	}
+	unlock := sync.OnceFunc(a.unlock)
+	defer unlock() // a migrator may panic
 	a.op.mu.Lock()
 	if op.Status == reload.RolledBack {
 		maps.Copy(a.op.undone, a.op.candidate)
@@ -52,21 +58,25 @@ func (a *activation) operation(ctx context.Context, op reload.Result) {
 	clear(a.op.candidate)
 	a.op.mu.Unlock()
 	if begins {
-		slow := maps.Clone(a.cut)
-		if slow == nil {
-			slow = map[string]bool{}
-		}
+		a.slowBy = time.Time{}
+		_, _ = a.led(ctx, func(ctx context.Context) error {
+			by := time.Now().Add(a.wait)
+			ctx, cancel := context.WithDeadlineCause(ctx, by, errLater)
+			defer cancel()
+			return a.expand(ctx, by, true)
+		})
+		slow := map[string]bool{}
 		for id, f := range a.faults {
-			if f.Took != 0 {
+			if f.Took != 0 || f.Cut { // the others left no time for it
 				slow[id] = true
 			}
 		}
-		a.slowBy = time.Time{}
 		a.op.mu.Lock()
 		a.op.slow = slow
 		a.op.mu.Unlock()
+		resume()
 	}
-	a.unlock()
+	unlock()
 	if op.Status == reload.RolledBack || op.Status == reload.Passed {
 		a.heard(ctx, a.settle)
 	}
@@ -77,6 +87,17 @@ func (f *flight) inFlight() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.operating
+}
+
+// slows adds a row to the slow ones of an operation that has begun: one that it did not
+// bring, by a leader that did not know it.
+func (f *flight) slows(row string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.slow != nil && !f.slow[row] {
+		f.slow = maps.Clone(f.slow)
+		f.slow[row] = true
+	}
 }
 
 // settle has the registry follow the committed generation: what a row that is mounted uses
@@ -153,6 +174,7 @@ func (a *activation) detach(ctx context.Context, scope string) error {
 
 // forget has the next expansion of a scope make everything again.
 func (a *activation) forget(scope string) {
+	clear(a.made)
 	delete(a.schemata, scope)
 	maps.DeleteFunc(a.expanded, func(u unit, _ bool) bool { return u.plugin == scope || u.scope == scope })
 	a.createMu.Lock() // a create that runs now ends first

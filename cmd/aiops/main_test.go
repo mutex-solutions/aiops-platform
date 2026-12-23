@@ -3,7 +3,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,22 +57,11 @@ func TestBootsTheShippedDevProfile(t *testing.T) {
 		return h
 	}
 
-	dsn, s3 := os.Getenv("AIOPS_TEST_DSN"), os.Getenv("AIOPS_TEST_S3")
-	if strings.TrimSpace(dsn) == "" || strings.TrimSpace(s3) == "" {
-		t.Skip("TestBootsTheShippedDevProfile needs AIOPS_TEST_DSN and AIOPS_TEST_S3, the PostgreSQL and the object test store, because the shipped dev includes aiops-base (an embedded engine of PostgreSQL arrives in group 5)")
+	s3 := os.Getenv("AIOPS_TEST_S3")
+	if strings.TrimSpace(s3) == "" {
+		t.Fatal("AIOPS_TEST_S3 is unset; it names the object test store of the row blob-s3 of the shipped dev, and no embedded engine of one exists (ADR-064 decision 55)")
 	}
-	ctx := t.Context()
-	db, err := sqlfake.Open(ctx, sqlfake.WithEnv(func(string) string { return dsn }))
-	if err != nil {
-		t.Fatalf("open the throwaway PostgreSQL database: %v", err)
-	}
-	defer func() {
-		cctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		if err := db.Close(cctx); err != nil {
-			t.Errorf("drop the throwaway PostgreSQL database: %v", err)
-		}
-	}()
+	ctx, db := t.Context(), sqlfake.New(t)
 	if err := smokeboot.ApplyBootstrap(ctx, db.DSN, db.RolePrefix); err != nil {
 		t.Fatalf("bootstrap the throwaway database roles: %v", err)
 	}

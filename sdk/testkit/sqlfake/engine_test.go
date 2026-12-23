@@ -23,22 +23,20 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 )
 
-// anEngine reports whether a case may open a bundle: the DSN names its server, or
-// AIOPS_TEST_EMBEDDED allows the embedded engine to fetch its archive and to run.
-func anEngine() bool {
-	return os.Getenv("AIOPS_TEST_DSN") != "" || os.Getenv("AIOPS_TEST_EMBEDDED") == "1"
-}
-
+// The cases run on the server of AIOPS_TEST_DSN, and on the embedded engine where it names
+// none: they do not skip (ADR-064 decision 55). The ones that end in OnEmbedded run on that
+// engine alone, beside a DSN only with AIOPS_TEST_EMBEDDED=1, so that the others fetch
+// nothing.
 func TestConformanceOnDSN(t *testing.T) {
 	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("set AIOPS_TEST_DSN to exercise SQL conformance on PostgreSQL")
+		t.Skip("AIOPS_TEST_DSN is unset: TestConformanceOnEmbedded runs the suite")
 	}
 	conformance.Run(t, func(t *testing.T) conformance.Site { return mountSuite(t) })
 }
 
 // The same suite on the embedded engine, a server of its own for each case.
 func TestConformanceOnEmbedded(t *testing.T) {
-	if os.Getenv("AIOPS_TEST_EMBEDDED") != "1" {
+	if os.Getenv("AIOPS_TEST_DSN") != "" && os.Getenv("AIOPS_TEST_EMBEDDED") != "1" {
 		t.Skip("set AIOPS_TEST_EMBEDDED=1 to run the SQL conformance on the embedded engine")
 	}
 	conformance.Run(t, func(t *testing.T) conformance.Site {
@@ -75,9 +73,6 @@ func mountSuite(t *testing.T, opts ...sqlfake.Option) conformance.Site {
 }
 
 func TestTypedOperationsOnDSN(t *testing.T) {
-	if !anEngine() {
-		t.Skip("set AIOPS_TEST_DSN, or AIOPS_TEST_EMBEDDED=1, to exercise typed operations on PostgreSQL")
-	}
 	type row struct {
 		ID string `sql:"id"`
 	}
@@ -144,9 +139,6 @@ func TestTypedOperationsOnDSN(t *testing.T) {
 // The four public views must agree on the database and exercise the grants
 // and forced policies installed by ProvisionSchema (ADR-064 decision 8).
 func TestFourKeysOnDSN(t *testing.T) {
-	if !anEngine() {
-		t.Skip("set AIOPS_TEST_DSN, or AIOPS_TEST_EMBEDDED=1, to exercise the PostgreSQL fake")
-	}
 	ctx := t.Context()
 	b := sqlfake.New(t)
 	spec, _, err := b.ProvisionSchema(ctx, sqlfake.SchemaRequest{Name: "ledger", Maintenance: true, Migrations: []driver.Migration{
@@ -281,9 +273,6 @@ func TestFourKeysOnDSN(t *testing.T) {
 }
 
 func TestBadMigrationRollsBackOnDSN(t *testing.T) {
-	if !anEngine() {
-		t.Skip("set AIOPS_TEST_DSN, or AIOPS_TEST_EMBEDDED=1, to exercise refused migrations on PostgreSQL")
-	}
 	ctx := t.Context()
 	b := sqlfake.New(t)
 	admin, err := pgx.Connect(ctx, b.DSN)
@@ -313,9 +302,6 @@ func TestBadMigrationRollsBackOnDSN(t *testing.T) {
 // gives and no policy (ADR-064 decisions 8 and 27). A file cannot end its transaction, and
 // an older declaration finds the newer schema as it is.
 func TestProvisionThroughAMigratorOnDSN(t *testing.T) {
-	if !anEngine() {
-		t.Skip("set AIOPS_TEST_DSN, or AIOPS_TEST_EMBEDDED=1, to exercise a migrator on PostgreSQL")
-	}
 	ctx := t.Context()
 	b := sqlfake.New(t)
 	admin, err := pgx.Connect(ctx, b.DSN)
@@ -368,9 +354,6 @@ func TestProvisionThroughAMigratorOnDSN(t *testing.T) {
 // A file reads and writes the rows of every tenant whatever its words are, and row-level
 // security is forced on the same tables after it (ADR-064 decision 27).
 func TestAFileReachesTheRowsOfEveryTenantOnDSN(t *testing.T) {
-	if !anEngine() {
-		t.Skip("set AIOPS_TEST_DSN, or AIOPS_TEST_EMBEDDED=1, to exercise backfills on PostgreSQL")
-	}
 	const tables = `CREATE TABLE owners (tenant_id text, id text, PRIMARY KEY (tenant_id, id)); CREATE TABLE part (tenant_id text NOT NULL, id text NOT NULL);
 		INSERT INTO owners VALUES ('a', '1'), ('b', '1'); INSERT INTO part SELECT * FROM owners`
 	for _, c := range []struct {

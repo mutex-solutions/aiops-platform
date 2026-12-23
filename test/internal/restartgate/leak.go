@@ -33,9 +33,14 @@ type Resources struct {
 
 	Goroutines []Count `json:"goroutines"` // by owner and entry function (ParseGoroutines)
 	FDs        []Count `json:"fds"`        // by class (ClassifyFDs)
-	Sessions   []Count `json:"sessions"`   // of PostgreSQL, every one of the process, by role, generation and state
-	Entries    []Count `json:"entries"`    // what is registered: fibers, provisions, routes, listeners, job handlers
-	Heap       uint64  `json:"heap"`       // bytes in use after two collections
+	// Sessions are those of PostgreSQL, every one of the process, by role, generation and
+	// state. pg_stat_activity names no generation: a reader takes it from the backend start
+	// against the moments at which the owner was ACTIVE again, from an application_name, or
+	// from a reading before the restart, which found the ones of the generation that ends. A
+	// session of an owner in Live without one fails the reading.
+	Sessions []Count `json:"sessions"`
+	Entries  []Count `json:"entries"` // what is registered: fibers, provisions, routes, listeners, job handlers
+	Heap     uint64  `json:"heap"`    // bytes in use after two collections
 
 	// Live is the generation of each owner that runs. What another generation of it still
 	// holds is a leak, whatever the counts are.
@@ -67,8 +72,8 @@ const (
 	otherSocket  = "socket-other"
 )
 
-// unmeasured names the kinds that a reading does not hold. Section 10 asks for each, and no
-// process of the case is without one: the reading of the sessions is a session itself.
+// unmeasured names what a reading does not hold. Section 10 asks for each kind, and no process
+// of the case is without one: the reading of the sessions is a session itself.
 func (r Resources) unmeasured() (kinds []string) {
 	for _, k := range []struct {
 		name   string
@@ -80,6 +85,17 @@ func (r Resources) unmeasured() (kinds []string) {
 	}
 	if r.Heap == 0 {
 		kinds = append(kinds, "heap")
+	}
+	// A pool opens fewer sessions after a restart than it had when it was warm. One that the
+	// pool before it left would fit under the baseline, and only its generation tells it.
+	if len(r.Live) == 0 {
+		kinds = append(kinds, "generation of an owner")
+	}
+	for _, s := range r.Sessions {
+		kind := "generation of the sessions of " + s.Owner
+		if _, live := r.Live[s.Owner]; live && s.Generation == 0 && s.Count > 0 && !slices.Contains(kinds, kind) {
+			kinds = append(kinds, kind)
+		}
 	}
 	return kinds
 }

@@ -9,7 +9,9 @@ decorators name, and reads `kernel.pem` once at start. It is synchronous and run
 a pool of threads: it serves `calls` calls at once, and its pool and the transport's limit
 hold two threads more, for the sessions of a connection and of a reconnect. On the first
 SIGTERM or SIGINT it stops accepting, waits at most 5 s, logs the calls still running and
-leaves through `os._exit(0)` (decision 31; the addition of 2026-12-11).
+leaves through `os._exit(0)` (decision 31; the addition of 2026-12-11). The process logs to
+the kernel while it holds an activation, and to stderr while it holds none (the addition of
+2026-12-23 under decision 35).
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ import grpc
 from google.protobuf import empty_pb2
 from google.protobuf.message import DecodeError
 
-from . import _calls, _decl, _defs, _listen, _schema, _session, _text, errors
+from . import _calls, _decl, _defs, _listen, _schema, _session, _text, errors, telemetry
 from ._wire import handshake_pb2, remote_v0_pb2, zz_glue
 
 #: The name of the distribution, which `Hello.diagnostics` carries as `sdk` (G4-D34).
@@ -374,8 +376,10 @@ def serve(calls: int = 32) -> None:
     """
     if calls < 1:
         raise ValueError(f"serve() needs at least one call, not {calls}")
-    logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    handler = telemetry.LogHandler()
+    handler.install()
     host = Host.start(calls)
+    handler.activations = host.activations
     transport = server(host, calls)
     transport.add_generic_rpc_handlers(tuple(host.handlers()))
     started = False

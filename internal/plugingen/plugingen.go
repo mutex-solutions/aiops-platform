@@ -278,7 +278,7 @@ func Accessor(have string, file *ast.File) string {
 
 // Factory reports whether a file of a plugin package declares the factory of the module
 // table, a package-level func Proxy with three parameters and two results, func(manifest
-// []byte, load time.Duration, report func(string)) (kernel.Plugin, error); the
+// []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error); the
 // generators of a table read it only from the package that declares aiops/remote in a
 // release module (ADR-044 decision 39; its note of 2026-12-14, ADR-041 decision 16).
 func Factory(file *ast.File) bool {
@@ -519,8 +519,8 @@ func fakesProvide(fakes []Definition, provides []plugin.KeyRef) error {
 
 // cycleConfig returns the Go literal of testdata/cycle.yaml in dir, or "nil". The
 // file is read as a layer reads a row config (boot.ParseConfig), so the cycle test
-// mounts only a config that the launcher would hand the row. A reference is refused:
-// nothing resolves it in the cycle test.
+// mounts only a config that the launcher would hand the row. A reference is refused, but
+// for rolePrefixRef: nothing resolves it in the cycle test.
 func cycleConfig(dir string) (string, error) {
 	file := filepath.Join(dir, "testdata", "cycle.yaml")
 	src, err := os.ReadFile(file)

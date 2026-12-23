@@ -128,7 +128,7 @@ func TestTheMarksOfTheRemoteBinaryFailClosed(t *testing.T) {
 	links := func(drop string, more ...Package) []Package {
 		out := []Package{{ImportPath: "testing", Standard: true}}
 		for _, p := range []string{"/internal/remotesuite", "/sdk/def/echoers/v0/conformance", "/sdk/remote/def/echoers/v0", "/sdk/def/stampers/v0/conformance",
-			"/sdk/remote/def/stampers/v0", "/sdk/def/blob/v0/fake", "/sdk/def/kv/v0/fake", "/sdk/def/metrics/v0/fake", "/sdk/def/secrets/v0/fake", "/sdk/def/tracer/v0/fake", "/test/dist/def/probe/v0/fake", "/sdk/def/launch/v0/fake", "/sdk/def/sidecars/v0/fake", "/sdk/testkit/kerneltest"} {
+			"/sdk/remote/def/stampers/v0", "/sdk/def/blob/v0/fake", "/sdk/def/kv/v0/fake", "/sdk/def/metrics/v0/fake", "/sdk/def/secrets/v0/fake", "/sdk/def/tenants/v0/fake", "/sdk/def/tracer/v0/fake", "/test/dist/def/probe/v0/fake", "/sdk/def/launch/v0/fake", "/sdk/def/sidecars/v0/fake", "/sdk/testkit/kerneltest"} {
 			if p != drop {
 				out = append(out, pkg(rootModule+p))
 			}

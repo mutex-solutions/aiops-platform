@@ -286,10 +286,6 @@ func ApplySchema(ctx context.Context, begin func(func(pgx.Tx) error) error, spec
 		var recorded string
 		static := &staticTx{}
 		err := begin(func(tx pgx.Tx) (err error) {
-			if tx == nil { // the in-memory SQL fake
-				at, recorded = src.Version, src.Digest
-				return nil
-			}
 			s := PGXSession(tx)
 			static.tx = tx
 			if src.Migrator == nil {

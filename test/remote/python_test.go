@@ -17,7 +17,7 @@ import (
 )
 
 // Only the SDK built for this release lacks a hash in the template. Each
-// venv installs the eight dependency pins under their hashes first.
+// venv installs the nine dependency pins under their hashes first.
 func pip(m *exitenv.Machine, dir, action string, args ...string) {
 	m.T.Helper()
 	cmd := []string{"pip", action, "--no-index", "--find-links", "http://packages", "--trusted-host", "packages", "--only-binary=:all:", "--no-deps"}

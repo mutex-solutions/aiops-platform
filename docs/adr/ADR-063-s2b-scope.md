@@ -3390,4 +3390,7 @@ either list, and no version of the build list moves.
   that first imports the module (decision 35).
 - **`aiops-sdk`** gains the messages of the same protocol from the package
   `opentelemetry-proto`, with its register entry and row. Its files are not read yet, and
-  it does not merge before they are (decisions 35 and 52).
+  it does not merge before they are (decisions 35 and 52). Later on 2026-12-23 they were
+  read, at 1.46.2 (licence record 10.3): the package joins the set as
+  `opentelemetry-proto-python`, a run-time dependency of `aiops-sdk` that every plugin
+  image installs, so the set has nine packages.

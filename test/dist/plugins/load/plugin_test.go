@@ -16,7 +16,9 @@ func TestConfig(t *testing.T) {
 		{nil, true},
 		{map[string]any{"pause": []any{"events", "jobs", "kv"}}, true},
 		{map[string]any{"pause": []any{"event"}}, false}, // a switch that would stop nothing
-		{map[string]any{"rate": int64(0)}, false},
+		{map[string]any{"pause": []any{"consume"}}, true},
+		{map[string]any{"rate": int64(0)}, true}, // the driver has the schedule
+		{map[string]any{"rate": int64(-1)}, false},
 		{map[string]any{"rate": int64(1001)}, false},
 		{map[string]any{"ttl": "0s"}, false},
 	} {

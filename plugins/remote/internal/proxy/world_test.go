@@ -44,6 +44,7 @@ import (
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	sidecarsfake "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0/fake"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
@@ -232,7 +233,7 @@ func buildWith(t testing.TB, lines *lines, echo kernel.Plugin, opts []kerneltest
 	if echo.Apply == nil {
 		w.echo, echo = echoersfake.New()
 	}
-	kerneltest.Mount(w.root, sp, lp, echo)
+	kerneltest.Mount(w.root, sp, lp, echo, tenantsfake.Plugin)
 	key, err := x509.MarshalECPrivateKey(w.kernel.key)
 	if err != nil {
 		t.Fatal(err)
@@ -288,7 +289,7 @@ func manifest() plugin.Manifest {
 func (w *world) value() kernel.Plugin {
 	w.t.Helper()
 	tm := w.timings
-	opts := proxy.Options{Adapters: adapters, Release: "v0.9.0", Timings: tm, LoadDeadline: w.load, Callbacks: w.callbacks,
+	opts := proxy.Options{Adapters: adapters, Release: "v0.9.0", Timings: tm, Limits: w.limits(), Callbacks: w.callbacks,
 		Report: func(text string) { w.reason.Store(&text) },
 		Dial: func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error) {
 			if w.dialing != nil {
@@ -308,6 +309,12 @@ func (w *world) value() kernel.Plugin {
 		w.t.Fatal(err)
 	}
 	return v
+}
+
+// limits is what the process gives the proxy: its load deadline and the defaults of the
+// bounds of telemetry.
+func (w *world) limits() launch.RemoteLimits {
+	return launch.RemoteLimits{Load: w.load, Series: 200, AttributeKeys: 8, ValueBytes: 128, ExportsPerSecond: 5, RecordsPerExport: 1000}
 }
 
 // mount mounts the proxy value with the config cfg.

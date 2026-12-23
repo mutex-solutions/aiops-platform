@@ -17,10 +17,10 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
-	sqlfake "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/fake"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 )
 
 // ADR-042 decision 3: a scope is in use while any row of the composition has it as its
@@ -51,13 +51,13 @@ func TestPurgeRefusesAComposedRow(t *testing.T) {
 		"another artifact":          {process([]composition.Row{in}, nil), []composition.Row{in, other}, "acme/two", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, sqlP := sqlfake.New()
+			db := sqlfake.For(t, Plugin)
 			_, launchP := launchfake.New()
 			comp, compP := compositionfake.New()
 			_, tenantsP := tenantsfake.New()
 			root := kerneltest.New(t)
-			kerneltest.Mount(root, sqlP, launchP, compP, tenantsP)
-			active(t, root.Plugin(NewWithMemory(NewMemory()), nil))
+			kerneltest.Mount(root, db.Plugin, launchP, compP, tenantsP)
+			active(t, root.Plugin(NewWithMemory(NewMemory()), onSite(db)))
 			if c.g != nil {
 				comp.Commit(*c.g)
 			}

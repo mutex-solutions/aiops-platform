@@ -97,7 +97,7 @@ type Callback struct {
 }
 
 // Binary is what the test file hands in: the root of sdk/testkit with its load
-// deadline; the fakes of sidecars and launch for the proxy fiber's fixed needs;
+// deadline; the fakes of sidecars, launch and tenants for the proxy fiber's fixed needs;
 // and the served definitions marked contrib and callback. The sidecars line names
 // the run's plugin id, and the binary fills the launch fake's handshake entry with
 // boot's entry on the signed manifest of the run (ADR-044 decisions 32 and 42).
@@ -105,6 +105,7 @@ type Binary struct {
 	Root      func(t testing.TB) (*kernel.Root, time.Duration)
 	Sidecars  func(id, address, attempt string) kernel.Plugin
 	Launch    func(home string, entry func(kept []byte) (launch.HandshakeEntry, error)) kernel.Plugin
+	Tenants   func() kernel.Plugin
 	Contribs  []Contrib
 	Callbacks []Callback
 }
@@ -170,7 +171,7 @@ func (r run) dial(ctx context.Context, _ string, _ kernelside.Files) (*kernelsid
 func (b Binary) mount(t *testing.T, r run, more ...kernel.Plugin) (*kernel.Root, *kernel.Fiber, map[string]Dispatch) {
 	t.Helper()
 	root, load := b.Root(t)
-	ps := []kernel.Plugin{b.Sidecars(r.man.ID, cmp.Or(r.addr, r.sock), r.attempt), b.Launch(r.dir, func(kept []byte) (launch.HandshakeEntry, error) {
+	ps := []kernel.Plugin{b.Tenants(), b.Sidecars(r.man.ID, cmp.Or(r.addr, r.sock), r.attempt), b.Launch(r.dir, func(kept []byte) (launch.HandshakeEntry, error) {
 		h, err := boot.NewHandshake(r.signed, kept)
 		if err != nil {
 			return nil, err
@@ -194,7 +195,9 @@ func (b Binary) mount(t *testing.T, r run, more ...kernel.Plugin) (*kernel.Root,
 			t.FailNow()
 		}
 	}
-	v, err := aiopsremote.Over(r.kept, load, r.dial, served)
+	limits := boot.DefaultLimits().Remote()
+	limits.Load = load
+	v, err := aiopsremote.Over(r.kept, limits, r.dial, served)
 	if err != nil {
 		fail(t, "the proxy value of %s: %v", r.man.ID, err)
 		t.FailNow()

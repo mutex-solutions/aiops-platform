@@ -28,7 +28,7 @@ import (
 )
 
 // The suite runs on the row itself, over the outbox of the definition on PostgreSQL, with
-// the fakes of the other definitions around it. With no AIOPS_TEST_DSN it fails, naming the
+// the fakes of the other definitions around it. With no PostgreSQL it fails, naming the
 // variable: a pass on anything else would attest a provider that never ran.
 // TestEventsOutboxSuiteOnDSN of cmd/aiopsctl/smokeboot runs the same suite beside the real
 // rows of sql, jobs, kv and durable.

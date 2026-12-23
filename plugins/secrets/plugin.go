@@ -18,6 +18,7 @@ import (
 	kek "github.com/mutex-solutions/aiops-platform/sdk/def/kek/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	secrets "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
@@ -97,7 +98,7 @@ type Config struct{}
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID: ID,
 	Inject: []kernel.Dep{kernel.Need(sql.Key), kernel.Need(kek.Key), kernel.Need(launch.ModuleTableKey), kernel.Need(tenants.Key),
-		kernel.Need(configrefs.ResolversKey)},
+		kernel.Need(configrefs.ResolversKey), kernel.Want(metrics.Key)},
 	Provides: []kernel.AnyKey{secrets.Key},
 	Durable: sd.Spec{Schema: &sd.Schema{
 		Version:    1,
@@ -115,10 +116,12 @@ type row struct {
 	modules launch.ModuleTable
 	mint    tenants.Mint
 	keys    envelope.Keys // opened by this activation
+	reads   metrics.Instrument
 }
 
 func apply(c *kernel.Context, _ *Config) error {
-	r := &row{act: c, db: sql.Key.Of(c), kek: kek.Key.Of(c), modules: launch.ModuleTableKey.Of(c), mint: tenants.Key.Of(c)}
+	r := &row{act: c, db: sql.Key.Of(c), kek: kek.Key.Of(c), modules: launch.ModuleTableKey.Of(c), mint: tenants.Key.Of(c),
+		reads: metrics.For(c).Counter("aiops_secrets_read_total", "The reads of a secret, those of the references in row configs among them.", "outcome")}
 	c.Go("secrets open keys", r.clearKeys)
 	// The scope of a view is read here, from the row it is resolved for, and never from the
 	// context of a call (ADR-064 decision 3).
@@ -233,7 +236,16 @@ func (v view) enter(ctx context.Context, name string) (envelope.Row, func(), err
 }
 
 // Get reads the secret and the data key in one transaction, and kek unwraps the key.
-func (v view) Get(ctx context.Context, name string) ([]byte, error) {
+func (v view) Get(ctx context.Context, name string) (value []byte, err error) {
+	defer func() {
+		outcome := "ok"
+		if errors.Is(err, secrets.ErrNotFound) {
+			outcome = "not_found"
+		} else if err != nil {
+			outcome = "error"
+		}
+		v.r.reads.Record(ctx, 1, outcome)
+	}()
 	to, leave, err := v.enter(ctx, name)
 	if err != nil {
 		return nil, err
@@ -261,7 +273,7 @@ func (v view) Get(ctx context.Context, name string) ([]byte, error) {
 	}
 	defer clear(key)
 	to.KeyID = held.DEK
-	value, err := envelope.Open(key, to, held.Ciphertext)
+	value, err = envelope.Open(key, to, held.Ciphertext)
 	if err != nil {
 		return nil, secrets.ErrDamaged
 	}

@@ -45,23 +45,6 @@ func Run(t *testing.T, mount Mount) {
 	})
 }
 
-// RunInMemory runs the cases that need no database on the in-memory mode of the fake, and
-// records no suite: it attests nothing. It goes with that mode in group 5 of S3. mount
-// returns the root and the fiber of a provider that reports the version Version.
-func RunInMemory(t *testing.T, mount func(t *testing.T) (*kernel.Root, *kernel.Fiber)) {
-	open := func(t *testing.T) *user {
-		u := newUser(t, "aiops/"+ledger.Name)
-		root, provider := mount(t)
-		u.root, u.providers = root, []*kernel.Fiber{provider}
-		u.fiber = root.Plugin(u.plugin, nil)
-		deftest.Active(t, u.fiber)
-		return u
-	}
-	rec := &deftest.Record{}
-	t.Run("obligations", func(t *testing.T) { obligations(t, rec, open) })
-	t.Run("guard", func(t *testing.T) { guards(t, rec, open) })
-}
-
 func obligations(t *testing.T, rec *deftest.Record, open func(*testing.T) *user) {
 	rec.Run(t, "sql.O1 a commit runs AfterCommit callbacks in order", func(t *testing.T) {
 		u := open(t)

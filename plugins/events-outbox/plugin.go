@@ -12,6 +12,7 @@ import (
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -28,7 +29,7 @@ type Config = core.Config
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID: ID,
 	Inject: []kernel.Dep{kernel.Need(driver.DriverKey), kernel.Need(tenants.Key), kernel.Need(jobs.Key),
-		kernel.Need(launch.ModuleTableKey), kernel.Need(launch.DrainedKey), kernel.Need(kernel.LoggerKey)},
+		kernel.Need(launch.ModuleTableKey), kernel.Need(launch.DrainedKey), kernel.Need(kernel.LoggerKey), kernel.Want(metrics.Key)},
 	Provides: []kernel.AnyKey{events.Key},
 	Validate: core.Validate,
 	Durable:  core.Durable(),

@@ -4,7 +4,9 @@
 // shell assignments (ADR-064 decisions 36 and 55). It writes the loopback DSN and the
 // store network's name and DSN for a container on it, and the same for the URL of the
 // object store; -clean removes what an interrupted run left. Each store whose variable is
-// unset is started through internal/container.
+// unset is started through internal/container. Where no container runtime is present it
+// starts no PostgreSQL and reports no DSN, since the steps then run on the embedded engine
+// of sqlfake; the object store has no such engine, and the program fails.
 package main
 
 import (
@@ -115,6 +117,10 @@ func run(ctx context.Context, r container.Runtime, getenv func(string) string, s
 		}
 		st, err := r.StartStore(ctx, q)
 		if errors.Is(err, launch.ErrNoRuntime) {
+			if s.engine == launch.StoreDatabase && st.Owner == "" {
+				fmt.Fprintln(errOut, "teststores: no container runtime and no AIOPS_TEST_DSN: PostgreSQL is the embedded engine of sqlfake")
+				continue
+			}
 			fmt.Fprintf(errOut, "teststores: no container runtime; set %s for %s\n", s.host, s.name)
 		}
 		if err != nil {
@@ -124,6 +130,10 @@ func run(ctx context.Context, r container.Runtime, getenv func(string) string, s
 			return discard(r, owner, state, err)
 		}
 		started, env[s.host] = append(started, st), st.DSN
+	}
+	if len(started) == 0 { // nothing to clean
+		delete(env, "AIOPS_TEST_STORE_OWNER")
+		return errors.Join(os.Remove(state), report(out, env))
 	}
 	// A given store is not on a network of ours, so a run with one has the network that
 	// its operator gives, or none, and the image path then names what it lacks.

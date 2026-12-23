@@ -36,6 +36,7 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
@@ -298,7 +299,7 @@ func signed(t testing.TB) boot.Distribution {
 const load = 10 * time.Second
 
 // Kernel makes a kernel of t on the home with more mounted: sidecars-static, the fake of
-// clock and the fake of launch, whose home is h, whose handshake entry is boot's on the
+// clock, that of tenants and the fake of launch, whose home is h, whose handshake entry is boot's on the
 // signed manifest of the test distribution and whose sidecarsRecheck notifies sidecars.
 func (h *Home) Kernel(t testing.TB, more ...kernel.Plugin) *Kernel {
 	t.Helper()
@@ -315,7 +316,7 @@ func (h *Home) Kernel(t testing.TB, more ...kernel.Plugin) *Kernel {
 	l.RecheckFn = func() error { return k.Root.Notify(context.Background(), sidecars.Key) }
 	var cp kernel.Plugin
 	k.Clock, cp = clockfake.New()
-	kerneltest.Mount(k.Root, append([]kernel.Plugin{lp, cp, sidecarsstatic.Plugin}, more...)...)
+	kerneltest.Mount(k.Root, append([]kernel.Plugin{lp, cp, sidecarsstatic.Plugin, tenantsfake.Plugin}, more...)...)
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("the log of the kernel:\n%s", k.logs)
@@ -331,7 +332,9 @@ func (k *Kernel) Logs() string { return k.logs.String() }
 // served.
 func Value(t testing.TB, kept []byte, tm kernelside.Timings, served ...aiopsremote.Callback) kernel.Plugin {
 	t.Helper()
-	v, err := aiopsremote.Factory(tm, served)(kept, load, nil)
+	limits := boot.DefaultLimits().Remote()
+	limits.Load = load
+	v, err := aiopsremote.Factory(tm, served)(kept, limits, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -25,7 +25,7 @@ const RemoteBinary = "runtime-remote"
 // that Toolbox.Release gives, the embedded one or the one that --against names (ADR-044
 // decisions 42 and 44; G3-D41). The file runs TestActivation and TestSuites through
 // internal/remotesuite, on the root of sdk/testkit with the fakes of the fixed needs of the
-// proxy fiber, sidecars and launch (decision 32). It passes, of each served major marked
+// proxy fiber, sidecars, launch and tenants (decision 32). It passes, of each served major marked
 // contrib, the fake of its registry and the obligations half of its suite, and of each
 // marked callback the key, the hooks marked remote at each of their stages, the fake, whose
 // value answers the callbacks through the wire forms of sdk/remote, and the dispatch of
@@ -107,6 +107,7 @@ import (
 	launch "%[1]s/sdk/def/launch/v0"
 	launchfake "%[1]s/sdk/def/launch/v0/fake"
 	sidecarsfake "%[1]s/sdk/def/sidecars/v0/fake"
+	tenantsfake "%[1]s/sdk/def/tenants/v0/fake"
 	"%[1]s/sdk/kernel"
 	"%[1]s/sdk/testkit/kerneltest"
 %[2]s)
@@ -127,6 +128,7 @@ var binary = remotesuite.Binary{
 		l.Flags, l.HandshakeFn = map[string]string{"home": home}, entry
 		return p
 	},
+	Tenants: func() kernel.Plugin { _, p := tenantsfake.New(); return p },
 	Contribs: []remotesuite.Contrib{
 %[3]s	},
 	Callbacks: []remotesuite.Callback{

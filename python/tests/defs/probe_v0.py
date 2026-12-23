@@ -2,14 +2,15 @@
 """The generated module of the definition probe at major 0 (ADR-048 decision 31).
 
 The definition is marked callback: a plugin calls the calls of its service through the call
-context, on the key that this module declares, and listens on the hooks that it declares,
-each at a stage of its own.
+context, which holds a Client under each key that this module declares, and listens on the
+hooks that it declares, each at a stage of its own.
 """
 from __future__ import annotations
 
 import grpc
 
 from aiops_sdk._defs import Definition, Hook, Key, Method
+from aiops_sdk.context import CallbackEnvelope
 from ._probe_v0_pb2 import EchoReply, EchoRequest
 
 
@@ -22,6 +23,20 @@ PROBE = Key(name="probe", major=0, attribute="probe")
 #: The hooks that a plugin listens on, with the stages of each in chain order.
 PROBE_SEEN = Hook(name="probe/seen", stages=("early", "late"))
 PROBE_SIGNED = Hook(name="probe/signed", stages=("default",))
+
+
+class Client(CallbackEnvelope):
+    """The client of probe, which the call context holds under its key (ADR-041 decision 32).
+
+    A method makes one callback and waits for its answer. It takes the fields of the
+    request in field-number order and returns the one field of the reply, a tuple of
+    several, or nothing. Of a reply of a value and found it returns the value, or None
+    where it is not found.
+    """
+
+    def echo(self, msg):
+        """The callback Echo of the service Probe."""
+        return self._unary(METHODS[0], msg)
 
 
 #: The table of the calls of the service Probe, in the order of its methods.

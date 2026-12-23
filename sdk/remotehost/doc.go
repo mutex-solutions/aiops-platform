@@ -114,4 +114,15 @@
 // Activated or the ConfigUpdated of its step carries INTERNAL with no reason. The goroutine
 // of the session's changes disposes of the activation from a deferred call, so the
 // activation ends with its session whatever ends that goroutine.
+//
+// The addition of 2026-12-23 under ADR-041 decision 35 gives the telemetry of the process
+// its way. While the process holds an activation, the lines of its log, those of the host and
+// of its kernel, the logger of the plugin among them, go to the newest activation as Logs, at
+// the level Info and above, as the kernel process logs. A logging call never waits: the lines
+// wait in a buffer of 1,000, which drops the oldest and says how many, and cross once a
+// second, before the answer of a step and before Deactivated. With no activation they go to
+// the standard error stream, and so do the lines that a lost session left. The kernel drops a
+// line with an attribute past its bounds, as a stack is, so an attribute that the defaults of
+// those bounds refuse stands in the text of the line. The metrics and the spans cross through
+// the adapters of the package telemetry, which a main passes to Serve.
 package remotehost

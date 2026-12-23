@@ -20,6 +20,7 @@ import (
 	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	driver "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
@@ -51,7 +52,7 @@ CREATE INDEX entries_expiry ON entries (expires_at) WHERE expires_at IS NOT NULL
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID: ID,
 	Inject: []kernel.Dep{kernel.Need(driver.DriverKey), kernel.Need(launch.ModuleTableKey), kernel.Need(launch.DrainedKey),
-		kernel.Need(kernel.LoggerKey)},
+		kernel.Need(kernel.LoggerKey), kernel.Want(metrics.Key)},
 	Provides: []kernel.AnyKey{kv.Key},
 	Durable: sd.Spec{
 		Schema: &sd.Schema{
@@ -75,6 +76,16 @@ type row struct {
 	drv     driver.Driver
 	modules launch.ModuleTable
 	log     *slog.Logger
+	took    metrics.Instrument
+}
+
+// observe records an operation that began at that time and ended with *err.
+func (r *row) observe(ctx context.Context, operation string, began time.Time, err *error) {
+	outcome := "ok"
+	if *err != nil {
+		outcome = "error"
+	}
+	r.took.Record(ctx, time.Since(began).Seconds(), operation, outcome)
 }
 
 type view struct {
@@ -85,7 +96,8 @@ type view struct {
 var _ kv.KV = (*view)(nil)
 
 func apply(c *kernel.Context, cfg *Config) error {
-	r := &row{act: c, drv: driver.DriverKey.Of(c), modules: launch.ModuleTableKey.Of(c), log: kernel.LoggerKey.Of(c).For(c)}
+	r := &row{act: c, drv: driver.DriverKey.Of(c), modules: launch.ModuleTableKey.Of(c), log: kernel.LoggerKey.Of(c).For(c),
+		took: metrics.For(c).Histogram("aiops_kv_operation_seconds", "The time of an operation of kv.", nil, "operation", "outcome")}
 	if err := kv.Key.ProvideFor(c, func(caller *kernel.Context) kv.KV {
 		return &view{r: r, caller: caller}
 	}); err != nil {
@@ -132,8 +144,9 @@ const sweepBatch = 10000
 // sweep removes the expired entries of every tenant, a batch in each transaction. It passes
 // over a row that a writer or the sweep of another replica holds, which a later sweep finds
 // again if it is still expired.
-func (r *row) sweep(ctx context.Context) (int, error) {
-	for n := 0; ; {
+func (r *row) sweep(ctx context.Context) (n int, err error) {
+	defer r.observe(ctx, "sweep", time.Now(), &err)
+	for {
 		batch := 0
 		err := r.drv.Maintain(ctx, func(tx sql.Tx) error {
 			tag, err := r.drv.Pgx(tx).Exec(ctx, `DELETE FROM entries WHERE expires_at <= now() AND (tenant_id, scope, key) IN (
@@ -214,7 +227,8 @@ func stored(value []byte) []byte {
 	return value
 }
 
-func (v *view) Get(ctx context.Context, key string) ([]byte, bool, error) {
+func (v *view) Get(ctx context.Context, key string) (value []byte, found bool, err error) {
+	defer v.r.observe(ctx, "get", time.Now(), &err)
 	leave, err := v.r.live()
 	if err != nil {
 		return nil, false, err
@@ -230,8 +244,6 @@ func (v *view) Get(ctx context.Context, key string) ([]byte, bool, error) {
 	if _, err := tenantOf(ctx); err != nil {
 		return nil, false, err
 	}
-	var value []byte
-	found := false
 	err = v.r.drv.InTx(ctx, func(tx sql.Tx) error {
 		err := v.r.drv.Pgx(tx).QueryRow(ctx, `SELECT value FROM entries WHERE scope = $1 AND key = $2 AND (expires_at IS NULL OR expires_at > now())`, scope, key).Scan(&value)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -246,7 +258,8 @@ func (v *view) Get(ctx context.Context, key string) ([]byte, bool, error) {
 	return value, found, nil
 }
 
-func (v *view) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+func (v *view) Set(ctx context.Context, key string, value []byte, ttl time.Duration) (err error) {
+	defer v.r.observe(ctx, "set", time.Now(), &err)
 	leave, err := v.r.live()
 	if err != nil {
 		return err
@@ -269,7 +282,8 @@ func (v *view) Set(ctx context.Context, key string, value []byte, ttl time.Durat
 	})
 }
 
-func (v *view) Delete(ctx context.Context, key string) error {
+func (v *view) Delete(ctx context.Context, key string) (err error) {
+	defer v.r.observe(ctx, "delete", time.Now(), &err)
 	leave, err := v.r.live()
 	if err != nil {
 		return err
@@ -297,7 +311,16 @@ const setSQL = `INSERT INTO entries (tenant_id, scope, key, value, expires_at)
 	VALUES ($1, $2, $3, $4, CASE WHEN $5::bigint = 0 THEN NULL ELSE clock_timestamp() + make_interval(secs => $5::double precision / 1e9) END)
 	ON CONFLICT (tenant_id, scope, key) DO UPDATE SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at`
 
-func (v *view) SetTx(tx sql.Tx, key string, value []byte, ttl time.Duration) error {
+// of is a context with the tenant of tx, whose own context the caller keeps.
+func of(tx sql.Tx) context.Context {
+	if tx == nil {
+		return context.Background()
+	}
+	return tenants.With(context.Background(), tx.Tenant())
+}
+
+func (v *view) SetTx(tx sql.Tx, key string, value []byte, ttl time.Duration) (err error) {
+	defer v.r.observe(of(tx), "set_tx", time.Now(), &err)
 	leave, err := v.r.live()
 	if err != nil {
 		return err
@@ -323,7 +346,8 @@ func (v *view) SetTx(tx sql.Tx, key string, value []byte, ttl time.Duration) err
 	})
 }
 
-func (v *view) DeleteTx(tx sql.Tx, key string) error {
+func (v *view) DeleteTx(tx sql.Tx, key string) (err error) {
+	defer v.r.observe(of(tx), "delete_tx", time.Now(), &err)
 	leave, err := v.r.live()
 	if err != nil {
 		return err

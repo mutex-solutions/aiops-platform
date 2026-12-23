@@ -150,17 +150,19 @@ func TestDistributionHoldsTheReleaseTablePlusTheTestPlugins(t *testing.T) {
 	}
 	// The release table (16, with the proxy plugin and sidecars-static of S2b), the S1
 	// test plugins (15), the provider of the test definition probe of S2b (ADR-063
-	// decision 51), the four toy plugins of the S2a test release (ADR-060 decision 38),
+	// decision 51), the four toy plugins of the S2a test release (ADR-060 decision 38) and
+	// the scoped one of S3 (ADR-064 decision 26),
 	// and tenant-handle with its toy consumer tenant-probe and toy provider tenant-rogue of S3
 	// group 1 (ADR-064 decision 7), sql-postgres, sql-platform and their toy consumer sql-probe
 	// (ADR-064 decision 8), plus the durable provider and its toy stateful consumer durable-toy
 	// (ADR-064 decision 9), plus the kv test provider and its probe consumer of group 2
 	// (ADR-064 decision 10), events-poll, the load row and the events subscriber of group 3
-	// (ADR-064 decision 12), kek-local-file, secrets and blob-s3 of group 4 with the consumers
+	// (ADR-064 decision 12), the driver of that load (decision 40), kek-local-file, secrets
+	// and blob-s3 of group 4 with the consumers
 	// secrets-probe and blob-probe (ADR-064 decisions 13, 14 and 16), and
 	// telemetry and http-server of group 5 with their consumers telemetry-probe and http-probe
-	// (ADR-064 decisions 17 and 18).
-	if len(d.Registry.Modules) != 67 {
+	// (ADR-064 decisions 17 and 18), and the two ledgers of group 7 (ADR-064 decision 33).
+	if len(d.Registry.Modules) != 71 {
 		t.Fatalf("%d modules", len(d.Registry.Modules))
 	}
 	// The test table is the release table plus the test plugins, never the other way.
@@ -181,7 +183,7 @@ func TestDistributionHoldsTheReleaseTablePlusTheTestPlugins(t *testing.T) {
 // Timings, which may serve the test definition probe through its provider (the owner
 // answers of 2026-12-05 on group 2, answers G2-Q12 and G2-QA): a remote manifest that
 // uses the key probe and listens on its hooks builds a value there, and none with the
-// factory of the release, which serves no callback.
+// factory of the release, which serves the callbacks of sdk/def alone.
 func TestTheProxyOfTheTestDistributionServesProbe(t *testing.T) {
 	d, err := Distribution()
 	if err != nil || d.Registry.Remote == nil {
@@ -189,10 +191,10 @@ func TestTheProxyOfTheTestDistributionServesProbe(t *testing.T) {
 	}
 	kept := []byte("manifestVersion: \"1.0\"\nid: acme/probe\nversion: 0.1.0\nruntimes: [remote]\nentrypoint: ./probe\n" +
 		"uses:\n  - {key: probe, major: 0, as: need}\nhooks:\n  - {hook: probe/seen, stage: late}\n  - {hook: probe/signed, stage: default}\n")
-	if v, err := d.Registry.Remote(kept, d.Limits.LoadDeadline, nil); err != nil || v.ID != "acme/probe" {
+	if v, err := d.Registry.Remote(kept, d.Limits.Remote(), nil); err != nil || v.ID != "acme/probe" {
 		t.Errorf("the value of a manifest that uses probe: %s, %v", v.ID, err)
 	}
-	if _, err := dist.Remote()(kept, d.Limits.LoadDeadline, nil); err == nil {
+	if _, err := dist.Remote()(kept, d.Limits.Remote(), nil); err == nil {
 		t.Error("the factory of the release built a value of a manifest that uses probe")
 	}
 }

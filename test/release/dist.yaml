@@ -10,7 +10,12 @@
 # the test definition probe, so its serves mark probe callback and the binary that drives
 # a remote process, which its aiopsctl embeds, links the fake of probe (ADR-044 decisions
 # 32 and 37). Since group 3 of S3 it holds the second allowed provider of events, events-poll,
-# with the load row and the subscriber that prove a swap (ADR-064 decisions 12 and 42).
+# with the load row and the subscriber that prove a swap (ADR-064 decisions 12 and 42). Since
+# group 4 it holds a second instantiable echoer, scoped, which keeps an entry, an object and a
+# secret in the scope of its row (decision 26), and every other row of the test bundle
+# infra-load, which the profile self-host-full-shape of the exit lists (decision 34): the
+# driver of the load, test-submit, the second provider of kv, and the two ledgers, which own a
+# namespace of every kind for the residue and the purge case (decision 33).
 modules:
   - github.com/mutex-solutions/aiops-platform/loader
   - github.com/mutex-solutions/aiops-platform/plugins/cli
@@ -46,11 +51,17 @@ modules:
   - github.com/mutex-solutions/aiops-platform/examples/caller
   - github.com/mutex-solutions/aiops-platform/examples/dispatch
   - github.com/mutex-solutions/aiops-platform/examples/echoer
+  - github.com/mutex-solutions/aiops-platform/examples/scoped
   - github.com/mutex-solutions/aiops-platform/test/dist/plugins/events-poll
   - github.com/mutex-solutions/aiops-platform/test/dist/plugins/events-subscriber
+  - github.com/mutex-solutions/aiops-platform/test/dist/plugins/kv-test
+  - github.com/mutex-solutions/aiops-platform/test/dist/plugins/ledger
+  - github.com/mutex-solutions/aiops-platform/test/dist/plugins/ledger-two
   - github.com/mutex-solutions/aiops-platform/test/dist/plugins/load
+  - github.com/mutex-solutions/aiops-platform/test/dist/plugins/load-driver
   - github.com/mutex-solutions/aiops-platform/test/dist/plugins/probe-provider
   - github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate
+  - github.com/mutex-solutions/aiops-platform/test/dist/plugins/testsubmit
 providers:
   configRefsDryRun: [aiops/config-refs]
   configRefsReady: [aiops/config-refs]
@@ -69,26 +80,27 @@ consumers:
   appExit: [aiops/restart-policy, aiops/cli]
   registry: [aiops/restart-policy]
   # test-state reads the loader, composes a candidate through profileContext and reads
-  # the results of the reload queue.
-  loader: [aiops/reload, aiops-test/test-state]
+  # the results of the reload queue, and test-submit submits to it. load-driver restarts each
+  # infrastructure provider through the loader (ADR-064 decision 40).
+  loader: [aiops/reload, aiops-test/test-state, aiops-test/load-driver]
   profileContext: [aiops/loader, aiops/reload, aiops/readiness, aiops/operations, aiops-test/test-state]
-  reload: [aiops/reload-socket, aiops-test/test-state]
+  reload: [aiops/reload-socket, aiops-test/test-submit, aiops-test/test-state]
   durablePurge: [aiops/reload-socket]
   operations: [aiops/command-profile, aiops/command-plugin, aiops/command-dist, aiops/command-trust, aiops/command-key]
   remoteHandshake: [aiops/remote]
   sidecarsRecheck: [aiops/sidecars-static]
-  moduleTable: [aiops/sql-postgres, aiops/sql-platform, aiops/durable, aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops/telemetry, aiops/http-server, aiops-test/events-poll, aiops/secrets, aiops/blob-s3]
+  moduleTable: [aiops/sql-postgres, aiops/sql-platform, aiops/durable, aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops/telemetry, aiops/http-server, aiops-test/events-poll, aiops-test/kv-test, aiops/secrets, aiops/blob-s3]
   moduleSchemas: [aiops/durable]
   configRefsResolvers: [aiops/secrets]
   kek: [aiops/secrets]
   availabilityRecheck: [aiops/sql-postgres, aiops/durable, aiops/config-refs]
-  sqlDriver: [aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops-test/events-poll]
-  drained: [aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops-test/events-poll, aiops/kek-local-file, aiops/blob-s3]
+  sqlDriver: [aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops-test/events-poll, aiops-test/load]
+  drained: [aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops-test/events-poll, aiops-test/kv-test, aiops/kek-local-file, aiops/blob-s3]
   migrationSql: [aiops/durable]
   platformSql: [aiops/durable]
-  tenantMint: [aiops/durable, aiops/jobs-queue, aiops/events-outbox, aiops-test/events-poll, aiops-test/load, aiops/secrets]
+  tenantMint: [aiops/durable, aiops/jobs-queue, aiops/events-outbox, aiops-test/events-poll, aiops-test/ledger, aiops-test/ledger-two, aiops-test/load, aiops/secrets, aiops/remote, aiops/example-scoped]
 sealedHooks:
-  internal/status: [aiops/restart-policy, aiops/readiness]
+  internal/status: [aiops/restart-policy, aiops/readiness, aiops-test/load-driver]
   internal/config: [aiops/config-refs]
   loader/entry-init: [aiops/durable]
 requiredKeys: [clock, configRefsResolvers, durable, events, http, jobs, kek, kv, migrationSql, platformSql, secrets, sql, tenantMint]

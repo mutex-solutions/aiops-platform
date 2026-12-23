@@ -1,9 +1,11 @@
-# Layer 4 patch: the three rows every S2b cell boots with, as test/recomposition's
-# remoteRows does: sidecars-static, which reads the endpoint table of the home; the
+# Layer 4 patch: the four rows every S2b cell boots with, as test/recomposition's
+# remoteRows does: sidecars-static, which reads the endpoint table of the home;
+# tenant-handle, which mints the tenant of the callbacks of a remote instance; the
 # dispatcher of the toy registries with a tight guard, so a hung call opens its breaker
 # after two failures and one call passes each rest; and the caller that calls each
 # echoer through the dispatcher when the harness changes <home>/run/call.json.
 - insert:
     - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [api]}
+    - {id: tenant-handle, plugin: aiops/tenant-handle, roles: [api]}
     - {id: dispatch, plugin: aiops/example-dispatch, roles: [api], config: {breakAfter: 2, rest: 1m, deadline: 200ms}}
     - {id: caller, plugin: aiops/example-caller, roles: [api]}

@@ -2289,7 +2289,7 @@ addition above keep until group 6.
 
 Note of 2026-12-23 on the callbacks of S3 (group 6; ADR-064 decision 39; decided under the
 owner's delegation of 2026-12-05). The items that decision 42 leaves to S3 are closed: the
-messages by the addition of 2026-12-23 to ADR-041, and `durable` by the note above. Two
+messages by the addition of 2026-12-23 to ADR-041, and `durable` by the note above. Three
 points of the generated half are added.
 
 - **The form of a `uses` entry.** `metrics` and `tracer` are declared `as: want` alone,
@@ -2307,3 +2307,9 @@ points of the generated half are added.
   state it cannot reach, is then impossible to write. A Go plugin states the same in
   `Spec.Durable`. Not chosen: a key of `plugin.toml`, a second place that can differ from
   `uses`.
+- **The names of the client** (decision 31). The module of a definition marked `callback`
+  holds the class `Client` over `CallbackEnvelope`, which it imports, and one method per
+  call, named by the rule of a base class. So a message of either name is refused, and so is
+  a call whose method is a keyword, a name of the module, the name of another call, `call`,
+  the method of the envelope, or a name with a leading underscore, which the envelope keeps
+  for itself. `registration_name`, `config_updated` and `key` stay free there.

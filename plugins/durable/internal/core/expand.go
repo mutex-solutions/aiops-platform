@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -31,7 +32,8 @@ type fault struct {
 	Row, Plugin string
 	Err         error
 	Retry       bool
-	Took        time.Duration // the longest try that was cut short, 0 for a row that none was
+	Took        time.Duration // the longest try that reached its limit, 0 for a row that none did
+	Cut         bool          // the pass ended before a try of the row reached one or ended, which says nothing of the row
 }
 
 // expandMounted makes what the rows mounted now add, a candidate's included, before their
@@ -45,7 +47,8 @@ func (a *activation) expandMounted(ctx context.Context, by time.Time) error {
 // never detaches. Each row is on its own: one that cannot be expanded is a fault of that
 // row, which stays PENDING, and the others go on. Only what ends the leader's work ends the
 // pass, as the loss of its session does. No row spends the time of the others: a slow one
-// comes last and has a limit, after which it is a fault for the loop.
+// comes last and has a limit, after which it is a fault for the loop. With by as well as loop
+// it is one for the rows that no pass has come to the end of.
 func (a *activation) expand(ctx context.Context, by time.Time, loop bool) error {
 	rows := a.comp.Mounted(composition.ScopeProcess)
 	refs := a.schemas.Mounted()
@@ -53,20 +56,33 @@ func (a *activation) expand(ctx context.Context, by time.Time, loop bool) error 
 		return errors.New("mounted module identities unavailable")
 	}
 	a.op.mu.Lock()
-	slow := a.op.slow // since before the operation in flight, never written again
+	slow := a.op.slow // since before the operation in flight; this map is never written again
 	a.op.mu.Unlock()
+	// The rows that an operation did not bring get no more time than all of those together, also
+	// from a leader that is new in it and does not know them as slow. Its own have no limit.
+	kept := map[string]bool{}
+	maps.Copy(kept, slow)
+	if g, ok := a.comp.Committed(composition.ScopeProcess); ok && by.IsZero() {
+		for _, row := range rows {
+			kept[row.ID] = kept[row.ID] || holds(g.Rows, row)
+		}
+	}
+	brought := func(row composition.Row) bool { return slow != nil && !kept[row.ID] }
 	faults := map[string]fault{}
 	rows = slices.DeleteFunc(rows, func(row composition.Row) bool {
 		old, had := a.faults[row.ID]
-		skip := loop && (had && !old.Retry || slow[row.ID])
+		skip := loop && (had && !old.Retry || slow[row.ID] || !by.IsZero() && (had && !old.Cut || !had && a.made[refs[row.ID]]))
 		if skip && had {
 			faults[row.ID] = old
 		}
 		_, ok := refs[row.ID] // not of groups and rows outside the local module table
 		return !ok || skip
 	})
-	first := func(row composition.Row) int { // boot fails without them
-		if !by.IsZero() && refs[row.ID].Required {
+	if loop && !by.IsZero() && len(rows) != 0 {
+		a.slowBy = by // of the operation that begins
+	}
+	first := func(row composition.Row) int { // boot fails without the required ones, and an operation without its own
+		if !by.IsZero() && refs[row.ID].Required || brought(row) {
 			return 0
 		}
 		return 1
@@ -77,7 +93,7 @@ func (a *activation) expand(ctx context.Context, by time.Time, loop bool) error 
 	for len(rows) != 0 {
 		var again []composition.Row
 		for i, row := range rows {
-			took := a.faults[row.ID].Took
+			took, until := a.faults[row.ID].Took, by
 			limit := time.Duration(math.MaxInt64)
 			switch {
 			case !by.IsZero() && first(row) == 0:
@@ -86,37 +102,49 @@ func (a *activation) expand(ctx context.Context, by time.Time, loop bool) error 
 				limit = time.Until(by) / time.Duration(len(rows)-i)
 			case loop: // longer each time, so that it ends some day
 				limit = max(a.wait, 2*took)
-			case slow[row.ID]: // the operation waits for its own rows, and once for all of these
+			case brought(row):
+			case kept[row.ID]:
 				if a.slowBy.IsZero() {
 					a.slowBy = time.Now().Add(a.wait)
 				}
-				limit = time.Until(a.slowBy) / time.Duration(len(rows)-i)
+				until = a.slowBy
+				limit = time.Until(until) / time.Duration(len(rows)-i)
 			case took != 0:
 				limit = a.wait
+			}
+			a.mu.Lock()
+			a.at = row // before the tree is read: adopted reads them the other way round
+			a.mu.Unlock()
+			if !holds(a.comp.Mounted(composition.ScopeProcess), row) {
+				delete(faults, row.ID)
+				continue
 			}
 			own, cancel := context.WithTimeoutCause(ctx, limit, errLater)
 			err := a.expandRow(own, row, refs[row.ID])
 			late := errors.Is(context.Cause(own), errLater)
 			cancel()
-			delete(faults, row.ID)
 			if err == nil {
+				a.made[refs[row.ID]] = true
+				delete(faults, row.ID)
 				continue
 			}
-			if late {
-				err, took = errLater, max(took, limit)
-				if !by.IsZero() && time.Now().Before(by) {
+			if late { // with no time left for a first try, took stays 0
+				err, took = errLater, max(took, faults[row.ID].Took, limit)
+				if kept[row.ID] {
+					a.op.slows(row.ID)
+				}
+				if time.Now().Before(until) {
 					again = append(again, row)
 				}
+			} else if errors.Is(context.Cause(ctx), errYield) && !refused(err) {
+				// The rows left are asked too, since only those that miss something wait.
+				old := cmp.Or(faults[row.ID], a.faults[row.ID])
+				faults[row.ID] = fault{Row: row.ID, Plugin: row.Plugin, Err: cmp.Or(old.Err, errYield), Retry: true, Took: old.Took, Cut: old.Took == 0}
+				continue
 			} else if ctx.Err() != nil || errors.Is(err, kernel.ErrInactive) {
-				if loop && errors.Is(context.Cause(ctx), errYield) {
-					a.cut = map[string]bool{}
-					for _, left := range rows[i:] {
-						a.cut[left.ID] = true
-					}
-				}
 				return fmt.Errorf("row %q: %s: %w", row.ID, row.Plugin, err)
 			}
-			faults[row.ID] = fault{Row: row.ID, Plugin: row.Plugin, Err: err, Retry: !refused(err), Took: took}
+			faults[row.ID] = fault{Row: row.ID, Plugin: row.Plugin, Err: err, Retry: !refused(err), Took: took, Cut: late && took == 0}
 		}
 		rows = again
 	}
@@ -125,8 +153,15 @@ func (a *activation) expand(ctx context.Context, by time.Time, loop bool) error 
 			a.log.Warn("durable: a row waits, since what it declares is not made", "row", f.Row, "plugin", f.Plugin, "retry", f.Retry, "error", f.Err)
 		}
 	}
-	a.faults, a.cut = faults, nil
+	a.faults = faults
 	return nil
+}
+
+// holds says whether row is one of rows, whatever its state.
+func holds(rows []composition.Row, row composition.Row) bool {
+	return slices.ContainsFunc(rows, func(r composition.Row) bool {
+		return r.ID == row.ID && r.Plugin == row.Plugin && r.Origin == row.Origin
+	})
 }
 
 // refused tells a declaration, a migration or a name that the leader or PostgreSQL turned
@@ -243,9 +278,6 @@ type grant struct {
 // every role transaction of the leader does (decision 8).
 func (a *activation) ensureRoles(ctx context.Context, name string, grants ...grant) error {
 	return a.migration.RoleTx(ctx, func(tx pgx.Tx) error {
-		if tx == nil { // the in-memory SQL fake
-			return nil
-		}
 		for _, g := range grants {
 			var exists bool
 			if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)", g.role).Scan(&exists); err != nil {
@@ -317,10 +349,24 @@ func (a *activation) expandSchema(ctx context.Context, d *Declaration, info laun
 	}
 	begin := driver.Checked(ctx, a.begin(ctx, spec.Name), spec, src, info.Durable.Catalog.(sql.Catalog)) // source checked its type
 	version, digest, err := driver.ApplySchema(ctx, begin, spec, src)
+	a.migrated(ctx, err)
 	if version == 0 {
 		return err
 	}
 	return errors.Join(err, a.recordSchema(d.PluginID, version, digest))
+}
+
+// migrated counts one run of the migrations of a schema, or of a namespace that a definition
+// owns, by how it ended: ok, also where nothing was left to apply, refused for good, or
+// failed for a reason that another try may not meet.
+func (a *activation) migrated(ctx context.Context, err error) {
+	outcome := "ok"
+	if err != nil {
+		if outcome = "failed"; refused(err) {
+			outcome = "refused"
+		}
+	}
+	a.runs.Record(ctx, 1, outcome)
 }
 
 // source reads what makes a schema and holds it to the manifest entry.

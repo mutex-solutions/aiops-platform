@@ -412,6 +412,17 @@ var Limits = func() string {
 	return string(b)
 }()
 
+// ReleaseLimits is dist/limits.yaml, for a process whose required set holds durable: its
+// first start waits up to bootWait, 5 s by default, for what the rows declare, and on a busy
+// machine the load deadline of Limits, 1 s, ends that start and with it the boot.
+var ReleaseLimits = func() string {
+	b, err := os.ReadFile(filepath.Join(distDir(), "..", "..", "dist", "limits.yaml"))
+	if err != nil {
+		panic(err) // as for Limits
+	}
+	return string(b)
+}()
+
 // Signed is the signed distribution manifest that the binary embeds,
 // test/dist/distribution.yaml, read from disk as Limits is. Start writes the records
 // by which a fresh home trusts it (test/trusted).

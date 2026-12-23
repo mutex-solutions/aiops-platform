@@ -19,7 +19,7 @@ import (
 // term is the default of the row.
 const term = time.Minute
 
-// The suite runs on the row itself, over its schema on PostgreSQL. With no AIOPS_TEST_DSN it
+// The suite runs on the row itself, over its schema on PostgreSQL. With no PostgreSQL it
 // fails, naming the variable: a pass on anything else would attest a provider that never ran.
 // TestLimiterSuiteOnDSN of cmd/aiopsctl/smokeboot runs the same suite beside the real rows of
 // sql and durable.

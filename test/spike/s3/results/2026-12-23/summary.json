@@ -1,0 +1,91 @@
+{
+  "verdict": "pass",
+  "failures": [],
+  "misses": [],
+  "protected": {
+    "runs": 10,
+    "scheduled": 600000,
+    "committed": 600000,
+    "transaction": {
+      "n": 600000,
+      "p50_ms": 1.638797,
+      "p95_ms": 2.379489,
+      "p99_ms": 2.885628,
+      "max_ms": 144.677934
+    },
+    "jobs_role_round_trip": {
+      "n": 600000,
+      "p50_ms": 0.08454,
+      "p95_ms": 0.147805,
+      "p99_ms": 0.207496,
+      "max_ms": 1.813927
+    },
+    "committed_per_second": 499.99666666666667,
+    "throughput_variation": 0.000011653509336386662
+  },
+  "cost_control": {
+    "runs": 10,
+    "scheduled": 600000,
+    "committed": 600000,
+    "transaction": {
+      "n": 600000,
+      "p50_ms": 1.225592,
+      "p95_ms": 1.727614,
+      "p99_ms": 1.883987,
+      "max_ms": 79.777547
+    },
+    "jobs_role_round_trip": {
+      "n": 0,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "p99_ms": 0,
+      "max_ms": 0
+    },
+    "committed_per_second": 500,
+    "throughput_variation": 0
+  },
+  "overhead_of_the_role_switches": {
+    "max": {
+      "ms": 64.900387,
+      "share": 0.8135169535859507
+    },
+    "p50": {
+      "ms": 0.41320500000000004,
+      "share": 0.3371472725017788
+    },
+    "p95": {
+      "ms": 0.651875,
+      "share": 0.3773267639646356
+    },
+    "p99": {
+      "ms": 1.001641,
+      "share": 0.5316602503095827
+    }
+  },
+  "ledger": {
+    "cost-control": {
+      "whole": 750020,
+      "partial_commits": 0,
+      "cross_scope_writes": 0,
+      "committed_ids_missing": 0,
+      "whole_unacknowledged": 0,
+      "jobs_not_completed": 0
+    },
+    "protected": {
+      "whole": 750020,
+      "partial_commits": 0,
+      "cross_scope_writes": 0,
+      "committed_ids_missing": 0,
+      "whole_unacknowledged": 0,
+      "jobs_not_completed": 0
+    }
+  },
+  "probes_held": {
+    "cross_scope_read": 3760,
+    "cross_scope_write": 3759,
+    "leaked_setting": 3750,
+    "unauthorised_schema_write": 3750
+  },
+  "role_round_trips_of_a_protected_transaction": 8,
+  "note": "every bound of ADR-064 decision 25 was kept"
+}

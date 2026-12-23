@@ -36,13 +36,16 @@ type Fiber struct {
 	Unloaded  time.Time `json:"unloaded,omitzero"`  // the first moment out of UNLOADING
 	Active    time.Time `json:"active,omitzero"`    // it was ACTIVE again
 	Leases    int       `json:"leases"`             // still open on it at Unloaded, by the count of who holds them
+	Held      int       `json:"held"`               // open on it at the request, by the record of the kernel
+	Released  time.Time `json:"released,omitzero"`  // the last of those was given back: read by the holder just before it did
 	Leaked    bool      `json:"leaked"`             // a drain or a disposer passed its deadline
 }
 
 // Fibers reads the fibers that a restart unloaded from the events of the kernel, from the
 // request to the next one, in the order in which they began. The kernel has no event for a
-// lease, so Leases is for the caller to fill. A child of a restarted fiber is disposed and
-// mounted anew with another id: it is one entry, ACTIVE again when its successor is.
+// lease, so Leases, Held and Released are for the caller to fill. A child of a restarted
+// fiber is disposed and mounted anew with another id: it is one entry, ACTIVE again when its
+// successor is.
 func Fibers(events []Event, requested time.Time) []Fiber {
 	var out []*Fiber
 	at := map[uint64]*Fiber{}

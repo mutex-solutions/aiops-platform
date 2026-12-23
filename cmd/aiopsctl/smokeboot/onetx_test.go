@@ -197,6 +197,36 @@ func TestOneTransactionOnDSN(t *testing.T) {
 		t.Fatalf("the backend killed inside COMMIT: rows %v, want none", got)
 	}
 
+	// A Tx that its caller kept reaches nothing of the transaction that has its connection next.
+	var kept sql.Tx
+	pid := func(tx sql.Tx) uint32 { return o.audit.drv.Pgx(tx).Conn().PgConn().PID() }
+	var first, second uint32
+	if err := o.view.InTx(as(), func(tx sql.Tx) error { kept, first = tx, pid(tx); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); second != first; {
+		if time.Now().After(deadline) {
+			t.Fatal("no transaction got the connection of the one before it")
+		}
+		if err := o.view.InTx(tenantsfake.As(t.Context(), "globex"), func(tx sql.Tx) error {
+			if second = pid(tx); second != first {
+				return nil
+			}
+			names, steps := o.steps(as())
+			for i, step := range steps {
+				if err := step(kept); err == nil {
+					t.Errorf("%s ran on a Tx whose transaction is over", names[i])
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("the transaction beside a kept Tx: %v", err)
+		}
+	}
+	if got := o.counts(); !maps.Equal(got, none) {
+		t.Fatalf("a kept Tx: rows %v, want none", got)
+	}
+
 	// The same connections then commit all of it, for the tenant of each transaction alone.
 	for i, tenant := range []string{"acme", "globex"} {
 		if err, committed, rolledBack := run(tenantsfake.As(t.Context(), tenant), -1, nil); err != nil || !committed || rolledBack {

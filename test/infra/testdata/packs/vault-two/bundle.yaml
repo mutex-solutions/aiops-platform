@@ -1,0 +1,2 @@
+- insert:
+    - {id: keeps, plugin: aiops/example-scoped, roles: [api], enabled: false, config: {name: vault-two}}

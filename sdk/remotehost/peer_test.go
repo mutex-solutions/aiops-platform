@@ -171,11 +171,15 @@ type started struct {
 }
 
 // start opens the listener of h with getenv and runs h on it until the test ends. A host
-// given no manifest runs with the manifest of the tests.
+// given no manifest runs with the manifest of the tests. A host logs to the log of the test
+// alone, so that a scripted kernel gets no Logs, unless its logs name a handler.
 func start(t testing.TB, h *host, getenv func(string) string) *started {
 	t.Helper()
 	s := &started{h: h, log: &logs{}, done: make(chan error, 1)}
 	h.log = s.log.logger()
+	if h.logs.out != nil {
+		h.log = slog.New(h.logs.to(h.log.Handler())) // as Serve has it
+	}
 	if h.manifest == nil {
 		h.manifest = manifest
 	}

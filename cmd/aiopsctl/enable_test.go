@@ -22,7 +22,7 @@ import (
 // patches, and waits until it runs.
 func running(t *testing.T, files map[string]string, patches ...string) *harness.Proc {
 	t.Helper()
-	p, err := harness.Start(t, harness.Binary(t), harness.Options{Profile: "dev", Context: t.Context(), Patches: patches,
+	p, err := harness.Start(t, harness.Binary(t), harness.Options{Profile: "dev", Context: t.Context(), Limits: harness.ReleaseLimits, Patches: patches,
 		Install: func(home string) error { return writeFiles(home, files) }})
 	if err != nil {
 		t.Fatal(err)

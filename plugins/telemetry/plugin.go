@@ -106,7 +106,8 @@ func (v metricsView) Register(c *kernel.Context, d metrics.Desc) (metrics.Instru
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, m := range r.metrics {
-		if m.fiber == fiber && m.plugin == v.plugin && m.d.Name == d.Name {
+		if m.fiber == fiber && fiber.Err() == nil && // one that left is refused below
+			m.plugin == v.plugin && m.d.Name == d.Name {
 			if !m.d.Equal(d) {
 				return nil, fmt.Errorf("%w: %q is registered, and differs", metrics.ErrDesc, d.Name)
 			}

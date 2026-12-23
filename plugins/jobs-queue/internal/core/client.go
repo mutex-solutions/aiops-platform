@@ -192,8 +192,11 @@ func (w *worker) Work(ctx context.Context, job *river.Job[envelope]) error {
 	if job.Args.Key != nil {
 		j.Unique = string(job.Args.Key.Unique)
 	}
+	began, outcome := time.Now(), "error" // also when the handler panics
+	defer func() { r.took.Record(run, time.Since(began).Seconds(), job.Kind, outcome) }()
 	counted, err, until := r.attempt(run, job.ID, h, j)
 	after, snoozed := jobs.Snoozed(err)
+	outcome = "snoozed"
 	switch {
 	case until != nil:
 		return river.JobSnooze(max(0, time.Until(*until)))
@@ -203,6 +206,9 @@ func (w *worker) Work(ctx context.Context, job *river.Job[envelope]) error {
 		return lacking()
 	case err != nil && r.act.Std().Err() != nil: // the row unloads, so the failure may be its own
 		return river.JobSnooze(0)
+	}
+	if outcome = "ok"; err != nil {
+		outcome = "error"
 	}
 	return err // River retries it, discards it after the last attempt, and recovers a panic
 }

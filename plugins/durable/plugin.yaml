@@ -16,6 +16,7 @@ uses:
   - {key: availabilityRecheck, major: 0, as: need}
   - {key: composition, major: 0, as: need}
   - {key: logger, major: 0, as: need}
+  - {key: metrics, major: 0, as: want}
   - {key: migrationSql, major: 0, as: need}
   - {key: moduleSchemas, major: 0, as: need}
   - {key: moduleTable, major: 0, as: need}
@@ -48,8 +49,9 @@ requires:
   definitions:
     composition: ["0.2"]
     durable: ["0.1"]
-    launch: ["0.7"]
+    launch: ["0.8"]
     loader: ["0.4"]
+    metrics: ["0.1"]
     reload: ["0.3"]
     sql: ["0.1"]
     tenants: ["0.1"]

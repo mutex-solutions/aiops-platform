@@ -14,7 +14,7 @@ import (
 )
 
 // Packages builds the wheel for this exit's release, not the development
-// wheel that python-env installed, and adds the eight checked wheels from
+// wheel that python-env installed, and adds the nine checked wheels from
 // its cache. Only this new directory is served to the authors (G5-D6 and G5-D7).
 func (x *Exit) Packages(t *testing.T, python, pyDir, version string) string {
 	t.Helper()
@@ -107,8 +107,8 @@ func copyWheels(cache, dir, pins string) error {
 		}
 		seen[name] = true
 	}
-	if len(seen) != 8 {
-		return fmt.Errorf("constraints.txt has %d pins, want eight", len(seen))
+	if len(seen) != 9 {
+		return fmt.Errorf("constraints.txt has %d pins, want nine", len(seen))
 	}
 	return nil
 }

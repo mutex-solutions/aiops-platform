@@ -57,12 +57,12 @@ func Boot(ctx context.Context, aiops string, manifest []byte, dir, home string, 
 // home: the aiops-core and aiops-base bundles that the server ships (ADR-060 decision 27;
 // ADR-064 decisions 34 and 35), the release's, and the bundle of the plugin in dir, each
 // of whose rows a --patch file enables and which disables reload-socket, as nothing
-// submits in smoke (ADR-060 decision 58, reading 1; ADR-062 decision 27). The DSN of the
-// PostgreSQL test store gets a throwaway database and role prefix through sqlfake, with
-// the bootstrap roles applied, and the aiops-base rows read the files of Refs, which name
-// that database and the bucket of s3, from the home's refs directory through --refs-dir, so
-// the required keys are provided by their real rows without weakening the server rule
-// (ADR-064 decision 35).
+// submits in smoke (ADR-060 decision 58, reading 1; ADR-062 decision 27). sqlfake makes a
+// throwaway database and role prefix on the server of dsn, or with none on its embedded
+// engine (ADR-064 decision 37), with the bootstrap roles applied, and the aiops-base rows
+// read the files of Refs, which name that database and the bucket of s3, from the home's
+// refs directory through --refs-dir, so the required keys are provided by their real rows
+// without weakening the server rule (ADR-064 decision 35).
 // It returns each row's state and what it waits for once the boot settled, from
 // run/status.json, and stops the server; a row of the plugin that did not mount, as one
 // the gate denied, fails it. The home trusts the distribution whose signed manifest
@@ -70,9 +70,6 @@ func Boot(ctx context.Context, aiops string, manifest []byte, dir, home string, 
 // among distributions, and the record of the manifest names it, as dist use writes it
 // once a signature verifies; boot verifies no signature (ADR-020 decisions 10 and 12).
 func BootWithDSN(ctx context.Context, aiops string, manifest []byte, dir, home, dsn, s3 string, progress io.Writer) ([]launch.RowWait, error) {
-	if strings.TrimSpace(dsn) == "" {
-		return nil, fmt.Errorf("plugin smoke boot needs --dsn (or AIOPS_TEST_DSN), the DSN of the PostgreSQL test store: the test-only profile carries aiops-base and its required keys (ADR-064 decisions 35 and 37)")
-	}
 	if strings.TrimSpace(s3) == "" {
 		return nil, fmt.Errorf("plugin smoke boot needs --s3 (or AIOPS_TEST_S3), the URL of the object test store: the row blob-s3 of aiops-base names it (ADR-064 decisions 34 and 37)")
 	}
@@ -285,10 +282,11 @@ func HoldKVEntry(ctx context.Context, db *sqlfake.Bundle, held bool) error {
 
 // BootstrapDSN returns the DSN of one bootstrap principal for the throwaway database:
 // the same host, port and database as dsn, with the login user replaced by the
-// prefixed principal name (the test store accepts logins by trust authentication).
+// prefixed principal name (the test store accepts logins by trust authentication). The
+// host may be in the query alone, as the directory of a socket is.
 func BootstrapDSN(dsn, prefix, principal string) (string, error) {
 	u, err := url.Parse(dsn)
-	if err != nil || u.Host == "" || u.Path == "" {
+	if err != nil || u.Host == "" && u.Query().Get("host") == "" || u.Path == "" {
 		return "", fmt.Errorf("plugin smoke: invalid PostgreSQL DSN for a bootstrap login")
 	}
 	role, err := driver.BootstrapRole(prefix, principal)

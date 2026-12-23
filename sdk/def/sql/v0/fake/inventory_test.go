@@ -16,10 +16,12 @@ var (
 	_ interface{ Inventory() []string }  = (*fake.Fake)(nil)
 )
 
-// Inventory is empty: the fake leaves no registration behind.
-func TestInventoryIsEmpty(t *testing.T) {
-	f, _ := fake.New()
-	if got := f.Inventory(); len(got) != 0 {
-		t.Fatalf("Inventory = %v", got)
+// The fake serves the four keys of the definition and leaves no registration behind.
+// TestConformanceOnDSN and TestConformanceOnEmbedded of sdk/testkit/sqlfake, which finds the
+// engine, run the suite of the definition on it.
+func TestTheFakeServesFourKeysAndKeepsNothing(t *testing.T) {
+	f, p := fake.New()
+	if got := f.Inventory(); len(got) != 0 || len(p.Provides) != 4 {
+		t.Fatalf("Inventory = %v, Provides = %v", got, p.Provides)
 	}
 }

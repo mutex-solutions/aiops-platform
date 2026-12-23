@@ -20,6 +20,7 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	sidecarsfake "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0/fake"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
@@ -88,15 +89,66 @@ func TestTheAdapterTableHoldsEachGeneratedAdapter(t *testing.T) {
 	}
 }
 
+// The table of the callbacks holds one entry for each definition marked callback whose
+// wire form the module sdk/remote has (ADR-064 decision 39), in the forms that its class
+// allows. It reads the tree as the case above does.
+func TestEveryCallbackHasAnEntry(t *testing.T) {
+	root := filepath.Join("..", "..", "sdk", "remote")
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); errors.Is(err, fs.ErrNotExist) {
+		t.Skip("no tree of the module sdk/remote beside the plugin: the tests run in the served root module")
+	}
+	found, err := filepath.Glob(filepath.Join(root, "def", "*", "v*", "zz_callback.go"))
+	if err != nil || len(found) == 0 {
+		t.Fatalf("no generated callback under sdk/remote/def: %v", err)
+	}
+	table := callbacks()
+	for _, file := range found {
+		dir := filepath.Dir(file)
+		name, major := filepath.Base(filepath.Dir(dir)), strings.TrimPrefix(filepath.Base(dir), "v")
+		if !slices.ContainsFunc(table, func(k Callback) bool {
+			d := k.Need
+			if d.Key() == nil {
+				d = k.Want
+			}
+			return k.Definition == name && d.Key() != nil && d.Key().Name() == name && fmt.Sprint(d.Key().Major()) == major
+		}) {
+			t.Errorf("sdk/remote/def/%s/v%s has no entry in the table of plugins/remote", name, major)
+		}
+	}
+	if len(table) != len(found) {
+		t.Errorf("the table holds %d entries for %d generated callbacks", len(table), len(found))
+	}
+	for _, k := range table {
+		if key := k.Need.Key(); key != nil && k.Want.Key() != nil {
+			if bound, _, _ := kernel.KeyClasses(key); bound {
+				t.Errorf("%s is provider-bound and has a want", k.Definition)
+			}
+		}
+	}
+}
+
+// metrics and tracer are never a need, so that no instance waits for its telemetry, and
+// secrets, which is provider-bound, is never a want: a manifest that says so builds no
+// value, and one with the other form does (ADR-064 decisions 13 and 18).
+func TestMetricsAsNeedIsRefused(t *testing.T) {
+	for uses, ok := range map[string]bool{"metrics, major: 0, as: need": false, "tracer, major: 0, as: need": false, "secrets, major: 0, as: want": false,
+		"metrics, major: 0, as: want": true, "tracer, major: 0, as: want": true, "secrets, major: 0, as: need": true} {
+		_, err := Proxy([]byte(strings.Replace(kept, "uses: []", "uses:\n  - {key: "+uses+"}", 1)), noRun, nil)
+		if ok && err != nil || !ok && (err == nil || !strings.Contains(err.Error(), "no key of a definition marked callback")) {
+			t.Errorf("uses %s: %v, want a value: %v", uses, err, ok)
+		}
+	}
+}
+
 // These cases inspect the value without mounting it.
-const noRun = 0
+var noRun launch.RemoteLimits
 
 // Proxy decodes the kept plugin.yaml with go-yaml into the manifest of FromManifest
 // (answer G2-Q15), which reads no entrypoint and builds the value of a manifest that
 // carries one: the value of the plugin under its own id, which needs the registry of
 // echoers and the fixed needs of the proxy plugin, sidecars with the id as its instance
 // (ADR-047 decision 64). Bytes that do not decode build no value, and neither does a
-// manifest that uses a key that Proxy does not serve, since a release serves no callback.
+// manifest that uses a key of no definition that a release serves the callbacks of.
 func TestProxyBuildsTheValueOfAKeptManifest(t *testing.T) {
 	v, err := Proxy([]byte(kept), noRun, nil)
 	if err != nil {
@@ -165,13 +217,13 @@ func TestOverDialsThroughItsCaller(t *testing.T) {
 	l.Flags = map[string]string{"home": home}
 	l.HandshakeFn = func([]byte) (launch.HandshakeEntry, error) { return nil, nil }
 	_, ep := echoersfake.New()
-	kerneltest.Mount(root, sp, lp, ep)
+	kerneltest.Mount(root, sp, lp, ep, tenantsfake.Plugin)
 	type dialled struct {
 		endpoint string
 		files    kernelside.Files
 	}
 	got := make(chan dialled, 8)
-	v, err := Over([]byte(kept), load, func(_ context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error) {
+	v, err := Over([]byte(kept), launch.RemoteLimits{Load: load, Series: 1, AttributeKeys: 1, ValueBytes: 1, ExportsPerSecond: 1, RecordsPerExport: 1}, func(_ context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error) {
 		got <- dialled{endpoint, files}
 		return nil, errors.New("the dial of the test")
 	}, nil)

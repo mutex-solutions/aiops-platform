@@ -17,26 +17,25 @@ import (
 	loaderfake "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0/fake"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	reloadfake "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
-	sqlfake "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/fake"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 )
 
 func TestConformance(t *testing.T) { conformance.Run(t, MountDurable) }
 
 // MountDurable mounts the durable leader with its fakes for the plugin's suite (plugin
-// check step 5). The ledger stands for the registry, which the in-memory SQL fake does not
-// keep, so the next leader gets it as well.
+// check step 5), on PostgreSQL: each leader of a site reads the registry of the one before.
 func MountDurable(t *testing.T) *conformance.Site {
-	_, sqlP := sqlfake.New()
+	db := sqlfake.For(t, durable.Plugin)
 	lf, launchP := launchfake.New()
 	comp, compP := compositionfake.New()
 	_, tenantsP := tenantsfake.New()
 	op, reloadP := reloadfake.New()
 	tree, loaderP := loaderfake.New()
 	root := kerneltest.New(t)
-	kerneltest.Mount(root, sqlP, launchP, compP, tenantsP, reloadP, loaderP)
+	kerneltest.Mount(root, db.Plugin, launchP, compP, tenantsP, reloadP, loaderP)
 
 	entries, infos := map[string]kernel.Entry{}, map[kernel.Entry]launch.ModuleInfo{}
 	mounted := map[string]launch.MountedModule{}
@@ -81,9 +80,8 @@ func MountDurable(t *testing.T) *conformance.Site {
 	}
 	comp.Commit(composition.Generation{Scope: composition.ScopeProcess})
 
-	mem := durable.NewMemory()
 	lead := func() *kernel.Fiber {
-		fib := root.Plugin(durable.NewWithMemory(mem), nil)
+		fib := root.Plugin(durable.Plugin, map[string]any{"rolePrefix": db.RolePrefix})
 		if err := fib.Await(t.Context()); err != nil {
 			t.Fatalf("durable provider: %v", err)
 		}

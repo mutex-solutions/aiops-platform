@@ -640,6 +640,10 @@ for a in "$@"; do case "$a" in *:/work/build) printf 'manifest\n' > "${a%:/work/
 func TestBuildHandsItsStoresToTheSuites(t *testing.T) {
 	t.Setenv("AIOPS_TEST_DSN", "postgres://caller/db")
 	t.Setenv("AIOPS_TEST_S3", "http://caller/bucket")
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, q := range []Request{{DSN: "postgres://db/x", S3: "http://id:secret@s3/b"}, {}} {
 		var got []string
 		for _, kv := range (&build{q: q}).env("goroot") {
@@ -653,6 +657,12 @@ func TestBuildHandsItsStoresToTheSuites(t *testing.T) {
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("the environment of the suites holds %q, want %q", got, want)
+		}
+		// With no DSN they run on the embedded engine of sqlfake, whose archive is fetched
+		// once for a user and not once for a build (ADR-064 decision 37).
+		cached := slices.Contains((&build{q: q}).env("goroot"), "XDG_CACHE_HOME="+cache)
+		if cached != (q.DSN == "") {
+			t.Errorf("with the DSN %q the suites reach the cache of the user: %t", q.DSN, cached)
 		}
 	}
 }

@@ -15,6 +15,7 @@ runtimes: [inproc]
 uses:
   - {key: availabilityRecheck, major: 0, as: need}
   - {key: logger, major: 0, as: need}
+  - {key: metrics, major: 0, as: want}
   - {key: moduleTable, major: 0, as: need}
 provides:
   - {key: sql, major: 0}
@@ -34,5 +35,6 @@ durable: []
 requires:
   pluginApi: "0.6"
   definitions:
-    launch: ["0.7"]
+    launch: ["0.8"]
+    metrics: ["0.1"]
     sql: ["0.1"]

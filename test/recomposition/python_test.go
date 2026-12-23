@@ -35,6 +35,7 @@ func bootPythonStamper(t *testing.T) *world {
 		"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n" +
 		"    - {id: caller, plugin: aiops/example-caller, roles: [api]}\n" +
 		"    - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [api]}\n" +
+		"    - {id: tenant-handle, plugin: aiops/tenant-handle, roles: [api]}\n" +
 		"- {id: stamper-volatile:s1, enabled: true, config: {name: s1, note: a, suffix: t}}\n"
 	if err := os.WriteFile(rows, []byte(body), 0o644); err != nil {
 		t.Fatal(err)

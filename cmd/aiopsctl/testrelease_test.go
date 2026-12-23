@@ -102,7 +102,7 @@ func TestTestRelease(t *testing.T) {
 	if slices.Sort(pkgs); !slices.Equal(pkgs, in.Modules) {
 		t.Errorf("the module table holds %v, the input lists %v", pkgs, in.Modules)
 	}
-	for _, id := range []string{"aiops/example-dispatch", "aiops/example-echoer", "aiops/example-caller", "aiops-test/test-state", "aiops/clock", "aiops/cli"} {
+	for _, id := range []string{"aiops/example-dispatch", "aiops/example-echoer", "aiops/example-caller", "aiops/example-scoped", "aiops-test/test-state", "aiops/clock", "aiops/cli"} {
 		if _, ok := d.Plugins[id]; !ok {
 			t.Errorf("the module table lacks %s: %v", id, slices.Sorted(maps.Keys(d.Plugins)))
 		}
@@ -190,7 +190,7 @@ func TestTestRelease(t *testing.T) {
 		}
 		return cmd.ProcessState.ExitCode(), string(b)
 	}
-	if code, out := ctl(work, "plugin", "new", "connector", "acme/job-connector"); code != 0 {
+	if code, out := ctl(work, "plugin", "new", "connector", "acme/job-connector", "--plugin", "aiops/example-echoer"); code != 0 {
 		t.Fatalf("plugin new connector of the test release: exit %d\n%s", code, out)
 	}
 	code, out := ctl(filepath.Join(work, "job-connector"), "plugin", "check")

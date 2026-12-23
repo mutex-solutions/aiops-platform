@@ -3,7 +3,6 @@
 package sqlfake
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"go/parser"
@@ -11,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -71,41 +69,6 @@ func TestSourceOrder(t *testing.T) {
 	}
 }
 
-func TestDrawNamesAreUniqueAndValid(t *testing.T) {
-	a, pa, err := drawNames(bytes.NewReader(bytes.Repeat([]byte{0}, 14)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, pb, err := drawNames(bytes.NewReader(bytes.Repeat([]byte{0xff}, 14)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if a == b || pa == pb {
-		t.Fatalf("names repeat: %q/%q and %q/%q", a, pa, b, pb)
-	}
-	databasePrefixRE, rolePrefixRE := regexp.MustCompile(`^aiops_sqlfake_[0-9a-f]{16}$`), regexp.MustCompile(`^[a-z][a-z0-9]{13}_$`)
-	if !databasePrefixRE.MatchString(a) || !databasePrefixRE.MatchString(b) || len(pa) != 15 || !rolePrefixRE.MatchString(pa) {
-		t.Fatalf("invalid names: %q/%q %q/%q", a, pa, b, pb)
-	}
-	if _, _, err := drawNames(bytes.NewReader(make([]byte, 3))); err == nil {
-		t.Fatal("short random source accepted")
-	}
-}
-
-func TestDatabaseDSNReplacesDatabase(t *testing.T) {
-	got, err := databaseDSN("postgres://u:p@127.0.0.1:5432/postgres?sslmode=disable", "aiops_sqlfake_1")
-	if err != nil || got != "postgres://u:p@127.0.0.1:5432/aiops_sqlfake_1?sslmode=disable" {
-		t.Fatalf("databaseDSN URL = %q, %v", got, err)
-	}
-	got, err = databaseDSN("host=127.0.0.1 user=postgres dbname=old", "aiops_sqlfake_2")
-	if err != nil || !strings.Contains(got, "dbname=aiops_sqlfake_2") || strings.Contains(got, "old") {
-		t.Fatalf("databaseDSN keyword = %q, %v", got, err)
-	}
-	if _, err := databaseDSN("not a dsn", "x"); err == nil {
-		t.Fatal("nonsense DSN accepted")
-	}
-}
-
 // TestStructuralImports holds sqlfake to the standard library, sdk, pgx and no
 // test-container library or other embedded engine than its own, which is held to the
 // standard library and pgx (ADR-064 decisions 22 and 37).
@@ -121,6 +84,7 @@ func TestStructuralImports(t *testing.T) {
 		"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver": true,
 		"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/fake":   true,
 		"github.com/mutex-solutions/aiops-platform/sdk/kernel":            true,
+		"github.com/mutex-solutions/aiops-platform/sdk/plugin":            true, // what a plugin declares
 
 		"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake/embedded": true,
 	}
@@ -156,10 +120,10 @@ func TestStructuralImports(t *testing.T) {
 	}
 }
 
-// onEmbedded are the options of a case on the embedded engine, which runs, and fetches
-// its archive, only where AIOPS_TEST_EMBEDDED is 1, whatever AIOPS_TEST_DSN names.
+// onEmbedded are the options of a case on the embedded engine, which it fetches:
+// where AIOPS_TEST_DSN names a server, only with AIOPS_TEST_EMBEDDED=1.
 func onEmbedded(t *testing.T) Option {
-	if os.Getenv("AIOPS_TEST_EMBEDDED") != "1" {
+	if os.Getenv("AIOPS_TEST_DSN") != "" && os.Getenv("AIOPS_TEST_EMBEDDED") != "1" {
 		t.Skip("set AIOPS_TEST_EMBEDDED=1 to run the case on the embedded engine")
 	}
 	return WithEnv(func(string) string { return "" })
@@ -167,8 +131,8 @@ func onEmbedded(t *testing.T) Option {
 
 func TestOpenOnEmbedded(t *testing.T) { openTwice(t, EngineEmbedded, onEmbedded(t)) }
 
-// TestOpenOnDSN exercises a real server only when AIOPS_TEST_DSN is set; without it,
-// the skip names the variable.
+// TestOpenOnDSN is of the server that AIOPS_TEST_DSN names; without one TestOpenOnEmbedded
+// is the same case.
 func TestOpenOnDSN(t *testing.T) {
 	if os.Getenv("AIOPS_TEST_DSN") == "" {
 		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL integration case")
@@ -266,9 +230,6 @@ func TestStructuralUsesSharedDriverApplier(t *testing.T) {
 }
 
 func TestProvisionSchemaOnDSN(t *testing.T) {
-	if os.Getenv("AIOPS_TEST_DSN") == "" && os.Getenv("AIOPS_TEST_EMBEDDED") != "1" {
-		t.Skip("set AIOPS_TEST_DSN, or AIOPS_TEST_EMBEDDED=1, to run the PostgreSQL schema/RLS integration case")
-	}
 	ctx := t.Context()
 	b, err := Open(ctx)
 	if err != nil {

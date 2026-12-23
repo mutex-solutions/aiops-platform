@@ -398,7 +398,7 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 	server := map[string]string{"plugins/clock": "clock", "plugins/config-refs": "refs", "plugins/readiness": "readiness",
 		"plugins/reload": "reload", "plugins/reload-socket": "reload-socket", "plugins/restart-policy": "restart-policy",
 		"plugins/sidecars-static": "sidecars-static", "plugins/remote": "echo:e1", "examples/dispatch": "dispatch", "examples/echoer": "echoer",
-		"examples/stamper": "stamper", "examples/caller": "caller", "examples/echoer-remote": "echoer-remote:echoer-remote",
+		"examples/stamper": "stamper", "examples/caller": "caller", "examples/scoped": "scoped", "examples/echoer-remote": "echoer-remote:echoer-remote",
 		"examples/stamper-remote": "stamper-remote:stamper-remote",
 		"plugins/sql-postgres":    "sql-postgres", "plugins/sql-platform": "sql-platform",
 		"plugins/durable": "durable", "plugins/kv-postgres": "kv-postgres", "plugins/limiter": "limiter", "plugins/telemetry": "telemetry", "plugins/kek-local-file": "kek-local-file", "plugins/secrets": "secrets", "plugins/blob-s3": "blob-s3", "plugins/jobs-queue": "jobs-queue", "plugins/http-server": "http-server", "plugins/events-outbox": "events-outbox", "plugins/tenant-handle": "tenant-handle"}
@@ -414,11 +414,8 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 		"- {id: stamper-remote:stamper-remote, enabled: true}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if os.Getenv("AIOPS_TEST_DSN") == "" || os.Getenv("AIOPS_TEST_S3") == "" {
-		t.Skip("TestBootOfEachPluginsRow needs AIOPS_TEST_DSN and AIOPS_TEST_S3, the PostgreSQL and the object test store, for the rows of aiops-base (an embedded engine of PostgreSQL arrives in group 5)")
-	}
 	db, refs := storeRefs(t)
-	p, err := harness.Start(t, harness.Binary(t), harness.Options{Profile: "t3", Context: t.Context(), Patches: []string{enable}, RefsDir: refs, Install: func(home string) error {
+	p, err := harness.Start(t, harness.Binary(t), harness.Options{Profile: "t3", Context: t.Context(), Limits: harness.ReleaseLimits, Patches: []string{enable}, RefsDir: refs, Install: func(home string) error {
 		bundle := []byte("- insert:\n    - {id: e1, plugin: aiops-test/echo, roles: [api], enabled: false, config: {note: t3}}\n")
 		defs := `{"echoers": {"version": "0.2", "suite": 5}}`
 		if _, err := harness.Remote(t, home, "t3", "echo", bundle, defs); err != nil {
@@ -442,6 +439,7 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 			"bundles/t3/bundle.yaml": "- insert:\n    - {id: reload-socket, plugin: aiops/reload-socket, roles: [api]}\n" +
 				"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n    - {id: echoer, plugin: aiops/example-echoer, roles: [api]}\n" +
 				"    - {id: stamper, plugin: aiops/example-stamper, roles: [api]}\n    - {id: caller, plugin: aiops/example-caller, roles: [api]}\n" +
+				"    - {id: scoped, plugin: aiops/example-scoped, roles: [api]}\n" +
 				"    - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [api]}\n" +
 				"    - {id: tenant-handle, plugin: aiops/tenant-handle, roles: [api, worker]}\n" +
 				fmt.Sprintf("    - {id: sql-postgres, plugin: aiops/sql-postgres, roles: [api, worker], config: {dsn: \"${file:sql-runtime-dsn}\", rolePrefix: %q}}\n", db.RolePrefix) +

@@ -6,3 +6,11 @@ loadDeadline: 10s
 drainDeadline: 10s
 disposeDeadline: 10s
 shutdownBound: 30s
+# The bounds of the telemetry of one instance of a remote plugin (ADR-041 decision 35, its
+# addition of 2026-12-23), chosen and not measured. An operator changes one for a row with
+# intercept: {metrics: {...}}, whose fields are those of metrics.Bounds.
+remoteSeries: 200
+remoteAttributeKeys: 8
+remoteValueBytes: 128
+remoteExportsPerSecond: 5
+remoteRecordsPerExport: 1000

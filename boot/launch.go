@@ -96,10 +96,10 @@ type profileContext struct {
 	box           *toolbox
 	drained       *drainedSet // the registrations of Drained(), which a durable swap asks (swap.go)
 	waits         *waits      // what durable said last (launch_minor.go)
-	// build is Registry.Remote; load is the effective load deadline, which --limits may
-	// have replaced.
-	build func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error)
-	load  time.Duration
+	// build is Registry.Remote; limits is what the effective limits, which --limits may
+	// have replaced, give a remote plugin.
+	build  func(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error)
+	limits launch.RemoteLimits
 
 	mu        sync.Mutex
 	committed Composition
@@ -208,7 +208,7 @@ func (p *profileContext) input(c Composition) GateInput {
 // remote is the function that the launcher hands the loader, and no one else: it turns
 // the manifest that install kept of the remote plugin that plugins.lock holds under id
 // into a plugin value, with the function of the module table (Registry.Remote; ADR-063
-// decision 12), which it gives the effective load deadline of the limits beside the
+// decision 12), which it gives the effective limits of a remote plugin beside the
 // manifest, and the report function that the loader gave it. It reads the home at every
 // call, so it builds the value of a plugin that was locked after boot. The loader calls
 // it at every mount of a row of the plugin: a create, a replacement of the
@@ -236,7 +236,7 @@ func (p *profileContext) remote(id string, report func(string)) (kernel.Plugin, 
 	if !p.pinned(id, a.Digest) {
 		return kernel.Plugin{}, fmt.Errorf("remote code of %s: plugins.lock names %s, and no generation that the gate admitted holds an enabled row of the plugin at that digest: the home changed after the gate read it", id, a.Digest)
 	}
-	pl, err := p.build(a.Kept.Manifest, p.load, report)
+	pl, err := p.build(a.Kept.Manifest, p.limits, report)
 	if err == nil {
 		p.mu.Lock()
 		p.given[id] = newRemoteModule(a.Digest, man)
@@ -434,7 +434,7 @@ func (p *profileContext) configErrors(ctx context.Context, c Composition, in Gat
 			err := errNoBuild
 			if p.build != nil {
 				// The value is built for its Decode alone, so the build reports nothing.
-				pl, err = p.build(in.Artifacts[r.Plugin].Kept.Manifest, p.load, nil)
+				pl, err = p.build(in.Artifacts[r.Plugin].Kept.Manifest, p.limits, nil)
 			}
 			if err != nil {
 				out = append(out, fmt.Errorf("row %q: plugin %s: %w", r.ID, r.Plugin, err))

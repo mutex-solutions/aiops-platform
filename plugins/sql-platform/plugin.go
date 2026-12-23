@@ -15,11 +15,13 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
@@ -44,7 +46,7 @@ type Config struct {
 // provides platformSql and migrationSql.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID:       ID,
-	Inject:   []kernel.Dep{kernel.Need(launch.ModuleTableKey)},
+	Inject:   []kernel.Dep{kernel.Need(launch.ModuleTableKey), kernel.Want(metrics.Key)},
 	Provides: []kernel.AnyKey{sql.PlatformKey, driver.MigrationKey},
 	Validate: validate,
 	Apply:    apply,
@@ -72,6 +74,7 @@ type row struct {
 	cfg     Config
 	modules launch.ModuleTable
 	plans   driver.Plans
+	took    metrics.Instrument
 
 	mu     sync.Mutex
 	pools  map[string]*pgxpool.Pool
@@ -79,7 +82,8 @@ type row struct {
 }
 
 func apply(c *kernel.Context, cfg *Config) error {
-	r := &row{act: c, cfg: *cfg, modules: launch.ModuleTableKey.Of(c), pools: map[string]*pgxpool.Pool{}}
+	r := &row{act: c, cfg: *cfg, modules: launch.ModuleTableKey.Of(c), pools: map[string]*pgxpool.Pool{},
+		took: metrics.For(c).Histogram("aiops_sql_platform_seconds", "The time of a transaction of platformSql or migrationSql, with the work of its caller.", nil, "outcome")}
 	if err := c.Effect("sql-platform pools", func() (kernel.Disposer, error) {
 		return func(context.Context) error { r.close(); return nil }, nil
 	}); err != nil {
@@ -205,6 +209,8 @@ func (r *row) hold(ctx context.Context, caller *kernel.Context) (leave func(), e
 // later returns only after the commit has ended (ADR-064 decision 25). The lease that ctx
 // carries, if any, guards the whole of it (decision 9).
 func (r *row) run(ctx context.Context, caller *kernel.Context, login string, fn func(pgx.Tx) error) (err error) {
+	began, outcome := time.Now(), "error" // also when fn panics or ends its goroutine
+	defer func() { r.took.Record(ctx, time.Since(began).Seconds(), outcome) }()
 	p, err := r.pool(ctx, login)
 	if err != nil {
 		return err
@@ -238,7 +244,7 @@ func (r *row) run(ctx context.Context, caller *kernel.Context, login string, fn 
 	if err := driver.Finish(ctx, start.Commit); err != nil {
 		return err
 	}
-	committed = true
+	committed, outcome = true, "ok"
 	return nil
 }
 

@@ -265,6 +265,42 @@ func TestMissingStoreFailsWithoutARecoveryFile(t *testing.T) {
 	}
 }
 
+// Where no container runtime is present PostgreSQL needs no store: the steps run with no
+// DSN on the embedded engine of sqlfake (ADR-064 decision 55). The program says so in one
+// line, reports what it was given, here the object store alone, and leaves nothing to
+// clean. A runtime that is present and does not start the store is a failure, and so is
+// the object store, which has no embedded engine.
+func TestTestStoresWithNoRuntime(t *testing.T) {
+	none := container.Runtime{Exec: func(context.Context, container.Cmd) ([]byte, error) { return nil, fmt.Errorf("docker: not found") }}
+	const s3 = "http://id:secret@s3.example.test/disposable"
+	state := filepath.Join(t.TempDir(), "stores.owner")
+	var out, errOut bytes.Buffer
+	for _, clean := range []bool{false, true} {
+		if err := run(t.Context(), none, environ(map[string]string{"AIOPS_TEST_S3": s3}), state, clean, &out, &errOut); err != nil {
+			t.Fatalf("clean %t: %v", clean, err)
+		}
+	}
+	if out.String() != "AIOPS_TEST_S3="+s3+"\n" {
+		t.Errorf("stores env = %q", &out)
+	}
+	if got := errOut.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "PostgreSQL") || !strings.Contains(got, "embedded engine") {
+		t.Errorf("it said %q, want one line on PostgreSQL", got)
+	}
+	if _, err := os.Stat(state); !os.IsNotExist(err) {
+		t.Errorf("a run that started nothing left a recovery file: %v", err)
+	}
+	out.Reset()
+	errOut.Reset()
+	err := run(t.Context(), none, environ(nil), state, false, &out, &errOut)
+	if err == nil || !strings.Contains(errOut.String(), "set AIOPS_TEST_S3") || strings.Contains(errOut.String(), "set AIOPS_TEST_DSN") || out.Len() != 0 {
+		t.Errorf("with no store at all: %v, %q, %q; want the object store alone named", err, &out, &errOut)
+	}
+	var calls []string
+	if err := run(t.Context(), engine(&calls, "postgres"), environ(map[string]string{"AIOPS_TEST_S3": s3}), state, false, &out, &errOut); err == nil {
+		t.Error("a runtime that does not start PostgreSQL passed")
+	}
+}
+
 // Docker 29 leaves the port unbound on an internal-only network. Only the
 // forwarding process may join the publishing bridge, never a store.
 func TestDockerInternalPortFallback(t *testing.T) {

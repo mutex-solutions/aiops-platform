@@ -76,7 +76,8 @@ func (t Tools) verify(ctx context.Context, q launch.BuildRequest) (launch.Built,
 // 1): the throwaway distribution of the release that q.Against names and the module of
 // the plugin directory, then the boot of its test-only profile. On the image path the
 // image's aiopsctl runs both, the boot inside its container, and prints the rows. The
-// profile holds aiops-base, so each path has both test stores (testStores).
+// profile holds aiops-base, so each path has both test stores (testStores); the local one
+// boots on the embedded engine of sqlfake where it has no DSN.
 func (t Tools) smoke(ctx context.Context, q launch.BuildRequest) (launch.Built, error) {
 	if q.Builder != "image" && q.Builder != "local" {
 		return launch.Built{}, fmt.Errorf("the builder is image or local, not %q", q.Builder)
@@ -106,7 +107,7 @@ func (t Tools) smoke(ctx context.Context, q launch.BuildRequest) (launch.Built, 
 	if err != nil {
 		return launch.Built{}, err
 	}
-	rows, err := BootWithDSN(ctx, r.Aiops, r.Manifest, q.Plugin, filepath.Join(tmp, "home"), in.dsn, in.s3, t.Progress)
+	rows, err := smokeboot.BootWithDSN(ctx, r.Aiops, r.Manifest, q.Plugin, filepath.Join(tmp, "home"), in.dsn, in.s3, t.Progress)
 	return launch.Built{Manifest: r.Manifest, Rows: rows}, err
 }
 
@@ -133,10 +134,4 @@ func ParseRows(out string) []launch.RowWait {
 // AIOPS_TEST_S3; see BootWithDSN.
 func Boot(ctx context.Context, aiops string, manifest []byte, dir, home string, progress io.Writer) ([]launch.RowWait, error) {
 	return smokeboot.Boot(ctx, aiops, manifest, dir, home, progress)
-}
-
-// BootWithDSN boots the test-only profile of plugin smoke with a throwaway database on
-// dsn and the object store s3; see smokeboot.BootWithDSN.
-func BootWithDSN(ctx context.Context, aiops string, manifest []byte, dir, home, dsn, s3 string, progress io.Writer) ([]launch.RowWait, error) {
-	return smokeboot.BootWithDSN(ctx, aiops, manifest, dir, home, dsn, s3, progress)
 }

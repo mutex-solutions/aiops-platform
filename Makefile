@@ -444,7 +444,9 @@ peer-check:
 # embeds through a key made in the test, and runs plugin check on every plugin under
 # plugins/ and examples/; a T3 boot runs a row of each, in the test binary or in the cli
 # profile of that aiopsctl; a third case has plugin check lint the migrations of a plugin
-# that leaves its schema (ADR-064 decision 27). -short skips the cases, so this target
+# that leaves its schema (ADR-064 decision 27). Where AIOPS_TEST_DSN names no server the
+# plugins that need PostgreSQL run on the embedded engine of sqlfake (decision 55); the
+# object store of AIOPS_TEST_S3 has to be there. -short skips the cases, so this target
 # fails, and does not skip, when they do not run. make check needs no container runtime: on a host with
 # none, step 7 of plugin check of remote code is not run, which the case prints and
 # passes, unless AIOPS_PLUGIN_CHECK_RUNTIME is "required", the switch of ADR-061
@@ -459,7 +461,8 @@ peer-check:
 plugin-check: python-env
 	set -a; . $(PYENV); set +a; \
 	rm -rf examples/stamper-remote/wheels; mkdir -p examples/stamper-remote/wheels; \
-	cp $(WHEELHOUSE)/grpcio-*.whl $(WHEELHOUSE)/protobuf-*.whl $(WHEELHOUSE)/typing_extensions-*.whl \
+	cp $(WHEELHOUSE)/grpcio-*.whl $(WHEELHOUSE)/protobuf-*.whl \
+		$(WHEELHOUSE)/opentelemetry_proto-*.whl $(WHEELHOUSE)/typing_extensions-*.whl \
 		$(PYLOCAL)/wheelhouse/aiops_sdk-*.whl examples/stamper-remote/wheels/; \
 	out=$$(go test -count=1 -v -timeout 20m -run '^(TestPluginCheckOnEveryPlugin|TestPluginCheckFlagsForeignSchemaAndPolicy|TestBootOfEachPluginsRow)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && ! echo "$$out" | grep -q -- '--- SKIP' && \
@@ -637,7 +640,8 @@ TEST_STORES_ENV := $(RUNTIME_DIR)/stores.env
 # tools/teststores and writes $(RUNTIME_DIR)/stores.env (ADR-064 decisions 36 and 55). It does not call the local
 # container-runtime target, which stops the host daemon with sudo; where a runtime is
 # present it uses it, and an existing AIOPS_TEST_DSN or AIOPS_TEST_S3 is passed through.
-# With no runtime it fails and names the variable of the store that is missing.
+# With no runtime it reports no DSN, and the steps that need PostgreSQL run on the embedded
+# engine of sqlfake; for the object store, which has none, it fails and names the variable.
 .PHONY: test-stores test-stores-clean
 test-stores:
 	@mkdir -p $(RUNTIME_DIR)
@@ -711,8 +715,8 @@ check-steps:
 	$(KC) modfile sdk/testkit $(MOD)/sdk $(MOD)/sdk/kernel go.uber.org/goleak github.com/jackc/pgx/v5 github.com/jackc/pgpassfile github.com/jackc/pgservicefile github.com/jackc/puddle/v2 golang.org/x/sync golang.org/x/text
 	@# ADR-063 decisions 7 and 43: the closed require list of each remote module, which
 	@# gains a line only with the code that needs it.
-	$(KC) modfile sdk/remote $(MOD)/sdk $(MOD)/sdk/kernel $(MOD)/sdk/remotehost $(MOD)/sdk/testkit google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
-	$(KC) modfile sdk/remotehost $(MOD)/sdk $(MOD)/sdk/kernel $(MOD)/sdk/remote google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
+	$(KC) modfile sdk/remote $(MOD)/sdk $(MOD)/sdk/kernel $(MOD)/sdk/remotehost $(MOD)/sdk/testkit google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc go.opentelemetry.io/proto/otlp
+	$(KC) modfile sdk/remotehost $(MOD)/sdk $(MOD)/sdk/kernel $(MOD)/sdk/remote google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc go.opentelemetry.io/proto/otlp
 	@# ADR-063 decision 36: the caps that S2b grows or adds were settled at the S2b exit
 	@# on 2026-12-15, each the measured count plus ten per cent, rounded up to the next
 	@# hundred (at least 100), here, in ci.yml and in the ADR together; every other package
@@ -774,7 +778,7 @@ check-steps:
 	$(KC) lines internal/sqlsite 200
 	$(KC) lines internal/container 2600
 	$(KC) lines plugins/operations/internal/unit 300
-	$(KC) lines sdk/remotehost 2900
+	$(KC) lines sdk/remotehost:sdk/remotehost/telemetry 2900 telemetry
 	$(KC) lines sdk/remote 500 handshake v0 kernelside 'def/*/v*'
 	$(KC) lines sdk/remote/handshake 100 generated=*.pb.go generated=zz_*.go
 	$(KC) lines sdk/remote/v0 100 generated=*.pb.go generated=zz_*.go

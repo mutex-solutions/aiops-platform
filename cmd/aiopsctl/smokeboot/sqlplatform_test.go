@@ -32,7 +32,7 @@ import (
 func TestSQLPlatformOnDSN(t *testing.T) {
 	dsn := os.Getenv("AIOPS_TEST_DSN")
 	if strings.TrimSpace(dsn) == "" {
-		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL sql-platform integration case (embedded engine is S3 group 5)")
+		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL sql-platform integration case")
 	}
 	ctx := t.Context()
 	db, err := sqlfake.Open(ctx, sqlfake.WithEnv(func(string) string { return dsn }))

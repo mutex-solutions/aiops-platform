@@ -126,7 +126,7 @@ func TestInstallAndEnableReachARunningProcess(t *testing.T) {
 - {id: sql-platform, config: {platformDsn: "${file:sql-platform-dsn}", migrationDsn: "${file:sql-migration-dsn}", roleAdminDsn: "${file:sql-role-admin-dsn}", rolePrefix: %[1]q}}
 - {id: durable, config: {rolePrefix: %[1]q}}
 `, db.RolePrefix)
-	p, err := harness.Start(t, bin, harness.Options{Profile: "dev", Context: t.Context(), RefsDir: refs, Install: func(home string) error {
+	p, err := harness.Start(t, bin, harness.Options{Profile: "dev", Context: t.Context(), Limits: harness.ReleaseLimits, RefsDir: refs, Install: func(home string) error {
 		return writeFiles(home, map[string]string{
 			"profiles/dev/aiops.patch.yml": patch + smokeboot.AnyPorts + "- insert:\n    - {id: state, plugin: aiops-test/test-state, roles: [api]}\n" +
 				"    - {id: spine, plugin: aiops-test/toy-spine, roles: [api], config: {workers: 2}}\n" +

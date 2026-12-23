@@ -212,7 +212,9 @@ gaps:
     `kerneltest` imports no definition (`07:1430-1434`). Every fake exposes
     `Inventory()`; a fake of a definition that takes no registration reports what its
     callers left behind, timers for `clock`, or nothing. `sdk/testkit` gains goleak for
-    it (`07:33`; licence:54). `zz_tenants_test.go` is question Q7.
+    it (`07:33`; licence:54). `zz_tenants_test.go` is question Q7. Note of 2026-12-23
+    (ADR-064, the note of that date on the steps with no DSN): the fake of `sql` comes from
+    `sdk/testkit/sqlfake`, which makes a database for the plugin and drops it.
 13. **The S1 code meets the standing rules** as question Q8 decides. Whatever the answer,
     every plugin of a module table gets a manifest with a generated `requires`, because
     check 1 denies a manifest without one (`08:497`), and nothing in a generated half is

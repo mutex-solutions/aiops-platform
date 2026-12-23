@@ -9,7 +9,8 @@ with at most one `Pong` and one `Result` of an unknown kind pending, so reading 
 while a send waits for a kernel that does not read. The frames that change the session or
 its activation run in order on a third thread, so that a `Ping` is answered while the
 plugin's `Apply` runs, and the activation is disposed of from a `finally` whatever ends
-that thread. Every step of the plugin's code runs inside a guard: its exception crosses as
+that thread. The lines that the activation still holds are sent before `Deactivated` (the
+addition of 2026-12-23 under decision 35). Every step of the plugin's code runs inside a guard: its exception crosses as
 UNKNOWN with its text, and a `BaseException` outside that contract as INTERNAL with no
 reason, logged with its traceback (G4-D17).
 """
@@ -22,7 +23,7 @@ import queue
 import threading
 import time
 
-from . import _schema, _text, errors
+from . import _schema, _text, errors, telemetry
 from ._calls import CODES
 from ._wire import remote_v0_pb2
 
@@ -69,6 +70,7 @@ class Activation:
         self.next_effect = 0
         self.instances: list = []
         self.lock = threading.Lock()
+        self.telemetry = telemetry.Telemetry(self)
 
     def callback(self, end: float, ended, definition: str, method: str, payload: bytes, handle: bytes | None) -> bytes:
         """callback sends a Callback and returns the payload of its Result (ADR-041 decision 13).
@@ -274,6 +276,7 @@ class Session:
             self._activated(frame.id, message.activation, errors.protocol(f"an Activate of the activation {ident}, which another session holds"))
             return
         self.activation, self.activated = activation, True
+        activation.telemetry.start()
         status = self._mount(activation, tree)
         if not status.ok():
             self._dispose()
@@ -396,6 +399,7 @@ class Session:
         if activation is None:
             return
         activation.active = False
+        activation.telemetry.end()  # before it leaves the host, so that an exit of the process finds its lines
         with self.host.lock:
             self.host.activations.pop(activation.name, None)
         self.activation = None
@@ -448,26 +452,44 @@ class Session:
             waiter = self.put(frame)
         return self.wait(frame.id, waiter)
 
-    def emit(self, frame, fit: bool = False, reply: str | None = None) -> None:
-        """emit gives frame the next id and queues it, unless the session has ended."""
+    def logs(self, activation: str, data: bytes, now: bool) -> bool:
+        """logs queues the log records data of activation and reports whether it did: not after the
+        end of the session, and unless now not while the transport holds an earlier frame of them, so
+        that a kernel that does not read costs one frame."""
+        with self.reply_lock:
+            if "logs" in self.waiting and not now:
+                return False
+            self.waiting.add("logs")
+        return self.emit(remote_v0_pb2.PluginFrame(logs=remote_v0_pb2.Logs(activation=wire_id(activation), data=data)), reply="logs")
+
+    def emit(self, frame, fit: bool = False, reply: str | None = None) -> bool:
+        """emit gives frame the next id and queues it, and reports whether it did: not after the end of the session."""
         with self.sending:
             if self.done.is_set():
-                return
+                return False
             self.next_id += 1
             frame.id = self.next_id
             if fit:
                 fit_status(frame)
             self.out.put(frame.SerializeToString())
             self.marks.put(reply)
+            return True
 
     def _result(self, re: int, status: errors.Status) -> None:
         self.emit(answer(re, status))
 
     def _activated(self, re: int, activation, status: errors.Status) -> None:
+        self._flush()
         self.emit(remote_v0_pb2.PluginFrame(re=re, activated=remote_v0_pb2.Activated(activation=activation, status=wire(status))), fit=True)
 
     def _config_updated(self, re: int, activation, status: errors.Status) -> None:
+        self._flush()
         self.emit(remote_v0_pb2.PluginFrame(re=re, config_updated=remote_v0_pb2.ConfigUpdated(activation=activation, status=wire(status))), fit=True)
+
+    def _flush(self) -> None:
+        """_flush sends the lines of a step before its answer: one with an error ends the session."""
+        if self.activation is not None:
+            self.activation.telemetry.flush()
 
     def _end(self, status: errors.Status | None) -> None:
         if self.done.is_set():

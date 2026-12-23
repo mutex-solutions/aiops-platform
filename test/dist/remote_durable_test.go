@@ -54,11 +54,7 @@ durable:
 // declaration with no restart.
 func TestRemoteDurableOnDSN(t *testing.T) {
 	s := newLedgerSite(t)
-	home := t.TempDir()
-	d, err := Distribution()
-	if err != nil {
-		t.Fatal(err)
-	}
+	home, d := t.TempDir(), durableDist(t)
 	trusted.Write(t, home, d.Signed)
 	if err := os.MkdirAll(filepath.Join(home, "profiles", "smoke"), 0o700); err != nil {
 		t.Fatal(err)

@@ -37,7 +37,9 @@ func Call(ctx context.Context, s Session, definition, method string, in, out pro
 // Answer decodes payload into in, runs call and encodes its reply, which ValidUTF8 checks.
 // A payload that does not decode is refused protocol. An error of call is returned as it
 // is, except that none matches errors.ErrUnsupported, which would name an unknown method
-// (CallbackServer) and which an error of the operating system may match.
+// (CallbackServer) and which an error of the operating system may match, and that none is
+// CANCELLED or DEADLINE_EXCEEDED while ctx runs: a timeout of the provider's own is an error
+// of the definition, UNKNOWN with its text (ADR-041 decision 10).
 func Answer[Q, R proto.Message](ctx context.Context, payload []byte, in Q, call func(context.Context, Q) (R, error)) ([]byte, error) {
 	if err := proto.Unmarshal(payload, in); err != nil {
 		return nil, Status{codes.InvalidArgument, ReasonProtocol, "the payload of a callback is no " + string(in.ProtoReflect().Descriptor().FullName())}.Err()
@@ -46,7 +48,8 @@ func Answer[Q, R proto.Message](ctx context.Context, payload []byte, in Q, call 
 	if err == nil {
 		err = ValidUTF8(reply)
 	}
-	if errors.Is(err, errors.ErrUnsupported) {
+	code := StatusOf(err).Code
+	if errors.Is(err, errors.ErrUnsupported) || ctx.Err() == nil && (code == codes.Canceled || code == codes.DeadlineExceeded) {
 		err = errors.New(err.Error())
 	}
 	if err != nil {

@@ -42,8 +42,11 @@ import (
 	kvprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/kv-probe"
 	kvtest "github.com/mutex-solutions/aiops-platform/test/dist/plugins/kv-test"
 	leakygoroutine "github.com/mutex-solutions/aiops-platform/test/dist/plugins/leaky-goroutine"
+	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/ledger"
+	ledgertwo "github.com/mutex-solutions/aiops-platform/test/dist/plugins/ledger-two"
 	limiterprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/limiter-probe"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/load"
+	loaddriver "github.com/mutex-solutions/aiops-platform/test/dist/plugins/load-driver"
 	panicapply "github.com/mutex-solutions/aiops-platform/test/dist/plugins/panic-apply"
 	probeprovider "github.com/mutex-solutions/aiops-platform/test/dist/plugins/probe-provider"
 	rogueprovider "github.com/mutex-solutions/aiops-platform/test/dist/plugins/rogue-provider"
@@ -111,6 +114,9 @@ func Modules() []dist.Module {
 		m(eventspoll.Plugin, "events-poll"),
 		m(eventssubscriber.Plugin, "events-subscriber"),
 		m(load.Plugin, "load"),
+		m(loaddriver.Plugin, "load-driver"),
+		m(ledger.Plugin, "ledger"),
+		m(ledgertwo.Plugin, "ledger-two"),
 		m(sqlprobe.Plugin, "sql-probe"),
 		m(httpprobe.Plugin, "http-probe"),
 		m(toyprovider.New(), "toy-provider"),

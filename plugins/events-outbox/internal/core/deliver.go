@@ -119,6 +119,13 @@ func (r *row) deliver(ctx context.Context, j jobs.Job) error {
 		if err == nil {
 			behind, next, err = r.acknowledge(ctx, w.Subscription, i.event.Seq, on, j.ID)
 		}
+		outcome := "ok"
+		if err != nil && s.c.Std().Err() != nil {
+			outcome = "snoozed" // the subscriber unloads
+		} else if err != nil {
+			outcome = "error"
+		}
+		r.done.Record(ctx, 1, outcome)
 		switch {
 		case err != nil && id != "":
 			r.log.Warn("an event was not delivered and is tried again", "event", i.event.ID, "topic", i.topic, "scope", i.scope, "error", err)

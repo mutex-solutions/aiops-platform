@@ -16,6 +16,7 @@ uses:
   - {key: cmdline, major: 0, as: need}
   - {key: composition, major: 0, as: need}
   - {key: logger, major: 0, as: need}
+  - {key: metrics, major: 0, as: want}
   - {key: moduleTable, major: 0, as: need}
 provides:
   - {key: http, major: 0}
@@ -42,4 +43,5 @@ requires:
   definitions:
     composition: ["0.2"]
     http: ["0.1"]
-    launch: ["0.7"]
+    launch: ["0.8"]
+    metrics: ["0.1"]

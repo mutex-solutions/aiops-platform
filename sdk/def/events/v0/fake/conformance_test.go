@@ -15,21 +15,22 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
-	sqlfake "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/fake"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 )
 
 func TestConformance(t *testing.T) { conformance.Run(t, mount) }
 
 // mount runs the fake with the fakes of launch and sql around it. The state of a test
-// plugin is a set of names per tenant that joins the transaction.
+// plugin is a table of names per tenant, in the database of sqlfake, that joins the
+// transaction.
 func mount(t *testing.T) conformance.Env {
 	var (
 		mu       sync.Mutex
 		rows     = map[kernel.Entry]launch.ModuleInfo{}
-		state    = map[string]bool{}
 		platform sql.Platform
 		db       sql.DB
 		contexts = map[bool]*kernel.Context{} // of the provider, and of a plugin that is none
@@ -53,17 +54,11 @@ func mount(t *testing.T) conformance.Env {
 		m, ok := rows[e]
 		return m, ok
 	}
-	sf, sp := sqlfake.New()
-	sf.SetExec(func(_ context.Context, tx sql.Tx, desc sql.Descriptor, in any) (any, error) {
-		name := tx.Tenant().Tenant() + "/" + in.(conformance.StateRow).Name
-		if desc.Kind == sql.KindInsert {
-			tx.AfterCommit(func() { mu.Lock(); defer mu.Unlock(); state[name] = true })
-			return in, nil
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		return map[bool]int64{true: 1}[state[name]], nil
-	})
+	store := sqlfake.New(t)
+	if _, _, err := store.ProvisionSchema(t.Context(), sqlfake.SchemaRequest{Name: "conformance", Catalog: conformance.State,
+		Migrations: []driver.Migration{{Version: 1, Mark: driver.Expand, SQL: conformance.StateSQL}}}); err != nil {
+		t.Fatal(err)
+	}
 	f, p := fake.NewWithModules()
 	apply := p.Apply
 	p.Apply = func(c *kernel.Context, cfg any) error { contexts[true] = c; return apply(c, cfg) }
@@ -73,7 +68,7 @@ func mount(t *testing.T) conformance.Env {
 			return nil
 		}})
 	root := kerneltest.New(t)
-	kerneltest.Mount(root, lp, sp, row(views))
+	kerneltest.Mount(root, lp, store.Plugin, row(views))
 	drained := lf.Registration()
 	p = launchfake.Registers(p, events.Key, f.Drained)
 	remount := func(t *testing.T) *kernel.Fiber {

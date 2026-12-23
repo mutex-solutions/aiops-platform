@@ -45,7 +45,7 @@ func New() (*Fake, kernel.Plugin) {
 	return f, kernel.Define(kernel.Plugin{
 		ID:       "aiops/http-fake",
 		Provides: []kernel.AnyKey{httpdef.Key},
-		Apply:    func(c *kernel.Context, _ any) error { return httpdef.Key.Provide(c, view{f, c}) },
+		Apply:    func(c *kernel.Context, _ any) error { return httpdef.Key.ProvideFor(c, f.view(c)) },
 	})
 }
 
@@ -158,9 +158,21 @@ func (f *Fake) mux(l httpdef.Listener, gone ...owner) *nethttp.ServeMux {
 	return mux
 }
 
+// view is what one row resolves: it owns the routes that it hands to Handle, whatever
+// context that gets (ADR-064 decision 3).
 type view struct {
-	f   *Fake
-	act *kernel.Context
+	f      *Fake
+	act    *kernel.Context
+	entry  kernel.Entry
+	origin string
+}
+
+func (f *Fake) view(act *kernel.Context) func(*kernel.Context) httpdef.Routes {
+	return func(caller *kernel.Context) httpdef.Routes {
+		entry, _ := kernel.EntryOf(caller)
+		origin, _ := loader.OriginScope.From(caller)
+		return view{f, act, entry, origin}
+	}
 }
 
 func (v view) Handle(c *kernel.Context, r httpdef.Route) error {
@@ -177,10 +189,8 @@ func (v view) Handle(c *kernel.Context, r httpdef.Route) error {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if f.lookup != nil {
-			entry, _ := kernel.EntryOf(c)
-			origin, _ := loader.OriginScope.From(c)
-			info, _ := f.lookup(entry, origin)
-			rt.owner = owner{info.ID, origin}
+			info, _ := f.lookup(v.entry, v.origin)
+			rt.owner = owner{info.ID, v.origin}
 		}
 		if err := r.AddTo(f.mux(r.Listener)); err != nil {
 			return nil, err

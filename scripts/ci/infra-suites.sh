@@ -41,7 +41,7 @@ suite() {
 smokeboot=./cmd/aiopsctl/smokeboot
 
 # The stores themselves, the suites of the providers in their own packages, the boot of
-# the shipped profiles and the matrix cells of S3.
+# the shipped profiles, the matrix cells of S3, and the residue and purge cases.
 part1() {
 	needs '' go test -count=1 ./internal/container ./tools/teststores
 	needs TestObjectStoreAnswersOnS3 go test -count=1 -v -run '^TestObjectStoreAnswersOnS3$' ./tools/teststores
@@ -49,7 +49,8 @@ part1() {
 		TestConformanceOnDSN TestTypedOperationsOnDSN TestProvisionThroughAMigratorOnDSN
 		TestAFileReachesTheRowsOfEveryTenantOnDSN TestApplyNamespaceAfterAnEndBetweenStepsOnDSN
 		TestNamespaceVersionsAndRightsOnDSN TestGrantNamespaceRunsAgainAfterADeadlockOnDSN
-		TestTwoInstancesOfAnEventsProviderOnDSN TestBadMigrationRollsBackOnDSN' \
+		TestTwoInstancesOfAnEventsProviderOnDSN TestBadMigrationRollsBackOnDSN
+		TestForMakesWhatThePluginDeclaresOnDSN' \
 		go -C sdk/testkit test -race -count=1 -v -run 'OnDSN$' ./sqlfake
 	# The same cases on the embedded engine, with no DSN.
 	AIOPS_TEST_DSN='' AIOPS_TEST_EMBEDDED=1 module=sdk/testkit suite ./sqlfake/... \
@@ -66,6 +67,7 @@ part1() {
 		TestNamespaceVersionsAndRightsOnDSN \
 		TestGrantNamespaceRunsAgainAfterADeadlockOnDSN \
 		TestTwoInstancesOfAnEventsProviderOnDSN \
+		TestForMakesWhatThePluginDeclaresOnDSN \
 		TestStopLeavesNoProcess \
 		TestServerEndsWithItsProcess
 	# The suites of sql, kv, limiter, jobs, events and secrets on their real providers.
@@ -83,10 +85,25 @@ part1() {
 	suite ./internal/authoring TestBoot
 	suite ./cmd/aiops TestBootsTheShippedDevProfile
 	MATRIX_STEP=S3 suite ./test/failure-matrix TestFailureMatrix TestKernelDBOutage TestGiveUpOnARealProvider
+	# What a purge leaves of its scope, and of the others, in every store.
+	suite ./test/dist \
+		TestResidueOnDSN \
+		TestPurgeIsolationOnDSN \
+		TestPurgeRefusedWhileComposed \
+		TestPurgeBlocksOnAKind \
+		TestPurgeAfterKVSwapOnDSN
 }
 
-# sql and jobs, booted.
+# The steps with no DSN; sql and jobs, booted; and what a row reads in its own scope: secret:
+# references and packs.
 part2() {
+	# A step that needs PostgreSQL runs with no DSN on the embedded engine (ADR-064 decision
+	# 55): plugin smoke, the shipped dev, and plugin check with the tests and the suite of a
+	# stateful plugin.
+	AIOPS_TEST_DSN='' AIOPS_TEST_EMBEDDED=1 suite $smokeboot TestSmokeWithNoDSNUsesTheEngine
+	AIOPS_TEST_DSN='' AIOPS_TEST_EMBEDDED=1 suite ./cmd/aiops TestBootsTheShippedDevProfile
+	AIOPS_TEST_DSN='' AIOPS_TEST_EMBEDDED=1 needs TestPluginCheckOnEveryPlugin/plugins/durable \
+		go test -race -count=1 -v -run '^TestPluginCheckOnEveryPlugin$/^plugins$/^durable$' ./cmd/aiopsctl
 	suite $smokeboot \
 		TestBootstrapOnDSN \
 		TestBootstrapFileOnDSN \
@@ -112,6 +129,7 @@ part2() {
 		TestJobsQueueRescueOnDSN \
 		TestJobsQueueGivesBackTheJobsOfAGoneClientOnDSN \
 		TestStatefulTxOnDSN
+	suite ./plugins/jobs-queue/internal/core TestARunIsUniqueInItsMinuteOnDSN
 	suite $smokeboot TestSQLPostgresOnDSN
 	# The command that measures ADR-045, in a rehearsal.
 	suite ./test/spike/s3/onetx TestMeasureCommandOnDSN TestProbesSeeAWayOutOnDSN
@@ -134,6 +152,16 @@ part2() {
 		TestFullPoolHoldsUpNoCheckOnDSN \
 		TestNoTenantReachesNoRowOnDSN \
 		TestMigrationEndsWithItsConsumerOnDSN
+	suite ./test/dist \
+		TestSecretRefResolvesInItsOwnScope \
+		TestSecretRefOfAnotherScopeIsRejected \
+		TestSecretRefWaitsAtBootAndNeedsNoOtherEvent \
+		TestMissingSecretFailsAnOptionalRow \
+		TestMissingSecretStopsBootForARequiredRow \
+		TestSecretRefWithNoResolverComposed \
+		TestSecretRefOfSqlPostgresNamesTheCycle
+	suite ./cmd/aiopsctl TestSecretRefInTheCliProfile
+	suite $smokeboot TestTwoPacksReadOnlyTheirOwnOnDSN
 }
 
 # The durable leader, its migrations and purges, kv, limiter, secrets and events, booted.
@@ -222,7 +250,11 @@ part4() {
 	suite ./test/dist TestKVSwapOnDSN
 	suite ./test/dist TestEventsSwapOnDSN
 	suite ./test/dist TestEnableEventsPollLiveOnDSN
+	# The profile and the two load rows of the restart suite.
+	suite ./test/dist TestSelfHostFullShapeBoots TestLoadDriverRestartsOnDSN
+	suite ./test/dist/plugins/load/internal/core TestDoIsIdempotentByID TestDoneLeavesNoResultOut TestHoldNeedsEveryPart
 	suite ./cmd/aiopsctl TestBootOfEachPluginsRow
+	suite $smokeboot TestProvidersRecordTheirSeriesOnDSN TestSeriesHoldNoIdentifier
 	needs 'TestPluginCheckOnEveryPlugin/plugins/durable TestPluginCheckOnEveryPlugin/plugins/sql-postgres
 		TestPluginCheckOnEveryPlugin/plugins/sql-platform TestPluginCheckOnEveryPlugin/plugins/tenant-handle
 		TestPluginCheckOnEveryPlugin/plugins/kek-local-file TestPluginCheckOnEveryPlugin/plugins/secrets

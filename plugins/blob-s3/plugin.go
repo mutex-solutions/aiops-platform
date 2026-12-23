@@ -21,6 +21,7 @@ import (
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
@@ -64,7 +65,7 @@ const (
 // Plugin is the row.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID:       ID,
-	Inject:   []kernel.Dep{kernel.Need(launch.ModuleTableKey), kernel.Need(launch.DrainedKey)},
+	Inject:   []kernel.Dep{kernel.Need(launch.ModuleTableKey), kernel.Need(launch.DrainedKey), kernel.Want(metrics.Key)},
 	Provides: []kernel.AnyKey{blob.Key},
 	Validate: func(cfg *Config) error { _, err := clientConfig(cfg); return err },
 	Apply:    apply,
@@ -99,6 +100,7 @@ type row struct {
 	act     *kernel.Context
 	client  *s3.Client
 	modules launch.ModuleTable
+	took    metrics.Instrument
 
 	mu    sync.Mutex
 	calls map[*context.CancelCauseFunc]struct{} // those that run
@@ -116,7 +118,8 @@ func apply(c *kernel.Context, cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	r := &row{act: c, client: s3.New(cc), modules: launch.ModuleTableKey.Of(c), calls: map[*context.CancelCauseFunc]struct{}{}, idle: make(chan struct{}, 1)}
+	r := &row{act: c, client: s3.New(cc), modules: launch.ModuleTableKey.Of(c), calls: map[*context.CancelCauseFunc]struct{}{}, idle: make(chan struct{}, 1),
+		took: metrics.For(c).Histogram("aiops_blob_operation_seconds", "The time of an operation of blob.", nil, "operation", "outcome")}
 	c.Go("blob-s3 unload", r.unload)
 	// Before the registration of Drained(), whose disposer asks the store (ADR-064 decision 30).
 	c.Defer("blob-s3 connections", func(context.Context) error { r.client.Close(); return nil })
@@ -256,9 +259,11 @@ func (r *row) unload(ctx context.Context) error {
 	}
 }
 
-// object runs fn with the name of the object key of the caller's row and of the tenant of ctx.
-func (v *view) object(ctx context.Context, key string, fn func(context.Context, string) error) error {
-	return v.r.call(ctx, func(ctx context.Context) error {
+// object runs an operation, fn, with the name of the object key of the caller's row and of the
+// tenant of ctx.
+func (v *view) object(ctx context.Context, operation, key string, fn func(context.Context, string) error) error {
+	began, outcome := time.Now(), "ok"
+	err := v.r.call(ctx, func(ctx context.Context) error {
 		if err := blob.CheckKey(key); err != nil {
 			return err
 		}
@@ -278,14 +283,19 @@ func (v *view) object(ctx context.Context, key string, fn func(context.Context, 
 			return err
 		}
 	})
+	if err != nil {
+		outcome = "error"
+	}
+	v.r.took.Record(ctx, time.Since(began).Seconds(), operation, outcome)
+	return err
 }
 
 func (v *view) Put(ctx context.Context, key string, value []byte) error {
-	return v.object(ctx, key, func(ctx context.Context, name string) error { return v.r.client.Put(ctx, name, value) })
+	return v.object(ctx, "put", key, func(ctx context.Context, name string) error { return v.r.client.Put(ctx, name, value) })
 }
 
 func (v *view) Get(ctx context.Context, key string) (value []byte, found bool, err error) {
-	err = v.object(ctx, key, func(ctx context.Context, name string) (err error) {
+	err = v.object(ctx, "get", key, func(ctx context.Context, name string) (err error) {
 		value, err = v.r.client.Get(ctx, name)
 		found = err == nil
 		if errors.Is(err, s3.ErrNotFound) {
@@ -297,7 +307,7 @@ func (v *view) Get(ctx context.Context, key string) (value []byte, found bool, e
 }
 
 func (v *view) Delete(ctx context.Context, key string) error {
-	return v.object(ctx, key, v.r.client.Delete)
+	return v.object(ctx, "delete", key, v.r.client.Delete)
 }
 
 func (v *view) Drained(ctx context.Context) (bool, error) { return v.r.drained(ctx) }

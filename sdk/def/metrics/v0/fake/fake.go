@@ -113,7 +113,7 @@ func (v view) Register(c *kernel.Context, d metrics.Desc) (metrics.Instrument, e
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, m := range f.live {
-		if m.fiber == c.Std() && m.plugin == v.plugin && m.d.Name == d.Name {
+		if m.fiber == c.Std() && m.fiber.Err() == nil && m.plugin == v.plugin && m.d.Name == d.Name {
 			if !m.d.Equal(d) {
 				return nil, fmt.Errorf("%w: %q is registered, and differs", metrics.ErrDesc, d.Name)
 			}

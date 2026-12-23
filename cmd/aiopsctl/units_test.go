@@ -217,7 +217,7 @@ type unitWorld struct {
 }
 
 // newUnitWorld makes the site: a home that trusts the test distribution, with the
-// profile u of the smoke bundle and the rows reload-socket, dispatch and sidecars-static;
+// profile u of the smoke bundle and the rows reload-socket, dispatch, sidecars-static and tenant-handle;
 // the kernel container of the home, booted before any line of the endpoint table exists:
 // on Docker and, where podman is true, on the rootless Podman of the site user with the
 // user of the home kept, on its store network, an internal network that the operator
@@ -306,7 +306,7 @@ func newUnitWorld(t *testing.T, podman bool) *unitWorld {
 const packedVar = "AIOPS_CASE_PACKED"
 
 // siteHome makes a home that trusts the test distribution, with the profile u of the
-// smoke bundle and the rows reload-socket, dispatch and sidecars-static, and the cli
+// smoke bundle and the rows reload-socket, dispatch, sidecars-static and tenant-handle, and the cli
 // profile of aiopsctl.
 func siteHome(t testing.TB) string {
 	t.Helper()
@@ -322,7 +322,7 @@ func siteHome(t testing.TB) string {
 		"profiles/cli/profile.yaml": "bundles: [aiops-core, aiops-cli, toys]\n",
 		"bundles/toys/bundle.yaml":  "- insert:\n    - {id: spine, plugin: aiops-test/toy-spine, config: {workers: 2}}\n    - {id: store, plugin: aiops-test/toy-provider}\n",
 		"bundles/u/bundle.yaml": "- insert:\n    - {id: reload-socket, plugin: aiops/reload-socket, roles: [api]}\n" +
-			"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n    - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [api]}\n"}); err != nil {
+			"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n    - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [api]}\n    - {id: tenant-handle, plugin: aiops/tenant-handle, roles: [api]}\n"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := errors.Join(os.MkdirAll(filepath.Join(home, "run"), 0o700), os.Chmod(filepath.Join(home, "run"), 0o700)); err != nil {

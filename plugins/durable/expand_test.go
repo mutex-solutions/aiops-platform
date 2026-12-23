@@ -16,27 +16,29 @@ import (
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	loaderfake "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0/fake"
+	metricsfake "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0/fake"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	reloadfake "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
-	sqlfake "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/fake"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 )
 
-// lead is a leader on the fakes of its needs, with what a test drives and reads.
+// lead is a leader on PostgreSQL and the fakes of its other needs, with what a test drives and reads.
 type lead struct {
-	t      testing.TB
-	mem    *Memory
-	d      sd.Durable
-	caller *kernel.Context // of a row that provides every kind
-	comp   *compositionfake.Reader
-	reload *reloadfake.Reload
-	loader *loaderfake.Loader
-	info   launch.ModuleInfo
-	entry  kernel.Entry
-	rows   map[string]launch.MountedModule
+	t       testing.TB
+	mem     *Memory
+	d       sd.Durable
+	caller  *kernel.Context // of a row that provides every kind
+	comp    *compositionfake.Reader
+	reload  *reloadfake.Reload
+	loader  *loaderfake.Loader
+	metrics *metricsfake.Fake
+	info    launch.ModuleInfo
+	entry   kernel.Entry
+	rows    map[string]launch.MountedModule
 }
 
 // leadRows mounts a leader that finds a row of info mounted for each origin, "" for none.
@@ -60,24 +62,21 @@ func leadRows(t testing.TB, info launch.ModuleInfo, origins ...string) *lead {
 		}
 		return row, true
 	}
-	var compP, reloadP, loaderP kernel.Plugin
+	lf.SchemasFn = func(kernel.Entry, string) (launch.Schema, bool) {
+		return launch.Schema{Migrations: info.Durable.Migrations, Migrator: info.Durable.Migrator}, true
+	}
+	var compP, reloadP, loaderP, metricsP kernel.Plugin
 	l.comp, compP = compositionfake.New()
 	l.reload, reloadP = reloadfake.New()
 	l.loader, loaderP = loaderfake.New()
+	l.metrics, metricsP = metricsfake.New()
 	l.comp.Mount(composition.ScopeProcess, l.mount(origins...))
-	_, sqlP := sqlfake.New()
+	db := sqlfake.For(t, Plugin)
 	_, tenantsP := tenantsfake.New()
-	kerneltest.Mount(root, sqlP, launchP, compP, tenantsP, reloadP, loaderP)
-	for _, p := range []kernel.Plugin{NewWithMemory(l.mem), kernel.Define(kernel.Plugin{ID: "test/provider", Inject: []kernel.Dep{kernel.Need(sd.Key)},
-		Apply: func(c *kernel.Context, _ any) error { l.d, l.caller = sd.Key.Of(c), c; return nil }})} {
-		f := root.Plugin(p, nil)
-		if err := f.Await(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		if st, err := f.State(t.Context()); err != nil || st != kernel.Active {
-			t.Fatalf("%s is %s, %v; want ACTIVE", p.ID, st, err)
-		}
-	}
+	kerneltest.Mount(root, db.Plugin, launchP, compP, tenantsP, reloadP, loaderP, metricsP)
+	active(t, root.Plugin(NewWithMemory(l.mem), onSite(db)))
+	active(t, root.Plugin(kernel.Define(kernel.Plugin{ID: "test/provider", Inject: []kernel.Dep{kernel.Need(sd.Key)},
+		Apply: func(c *kernel.Context, _ any) error { l.d, l.caller = sd.Key.Of(c), c; return nil }}), nil))
 	return l
 }
 

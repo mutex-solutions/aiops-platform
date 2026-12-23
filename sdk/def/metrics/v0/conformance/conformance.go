@@ -241,8 +241,10 @@ func fiberLeaves(t *testing.T, env *Env) {
 	}
 	b.refused(t, a.c, counter(), kernel.ErrInactiveEffect)
 	// An Apply that fails ends its fiber before the kernel recorded the effect.
+	var gone caller
 	failed := env.Root.Plugin(deftest.Plugin("conformance/failed", []kernel.Dep{kernel.Need(metrics.Key)}, nil, nil, func(c *kernel.Context) error {
-		n, err := metrics.Key.Of(c).Register(c, counter())
+		gone.c, gone.m = c, metrics.Key.Of(c)
+		n, err := gone.m.Register(c, counter())
 		if err == nil {
 			n.Record(t.Context(), 4)
 			err = errors.New("the apply fails")
@@ -250,6 +252,7 @@ func fiberLeaves(t *testing.T, env *Env) {
 		return err
 	}), nil)
 	_ = deftest.Failure(t, failed)
+	gone.refused(t, gone.c, counter(), kernel.ErrInactiveEffect) // and before anybody read what is left of it
 	b.wants(t, series(2, "plugin", b.label))
 	if got := b.m.Inventory(); !slices.Equal(got, []string{calls}) {
 		t.Errorf("Inventory after an Apply that failed = %q", got)

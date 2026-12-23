@@ -1431,7 +1431,7 @@ No fake host exists. The kernel module ships in the SDK, so a Go plugin is teste
 | T3 Real composition | `loader-smoke` on a test-only profile of the built artifact; only the model (replay), outbound HTTP (strict fixtures) and the clock are mocked. In this repository also the leave-one-out render of every shipped profile (U4) and evaluation tier V0, the first-party loop on recorded transcripts | Every pull request |
 | T4 Record and replay; T5 Live | Cassettes with `AIOPS_SNAPSHOT=replay` enforced, each upstream's cassettes kept in the plugin that wraps it, and for a connector pack the connector scenario (section 8.4); real backends and model, with the evaluation case set (tier V1) | Every pull request; release |
 
-From S3 a suite attests the plugin it ran on, never a stand-in: the `TestConformance` of a provider that keeps its state in PostgreSQL or in an object store mounts the row itself on a store of the run, which `AIOPS_TEST_DSN` and `AIOPS_TEST_S3` name, and fails by name without one. So `plugin check`, `dist build` and `plugingen` need both stores for a tree that holds such plugins (ADR-064 decisions 8, 10 to 16, 37 and 55).
+From S3 a suite attests the plugin it ran on, never a stand-in: the `TestConformance` of a provider that keeps its state in PostgreSQL or in an object store mounts the row itself on a store of the run. `AIOPS_TEST_S3` names the object store, and the test fails by name without one. `AIOPS_TEST_DSN` names the PostgreSQL server, and without it `sqlfake` starts its embedded engine. So `plugin check`, `dist build` on the local path and `plugingen` need the object store alone for a tree that holds such plugins; the image path, which cannot fetch the engine, needs both (ADR-064 decisions 8, 10 to 16, 37 and 55).
 
 **The worked example, continued.** The test of the webhook notifier of section 3.2:
 
@@ -1463,7 +1463,7 @@ func TestWebhookUsesTheTenantsURL(t *testing.T) { // accessor names of a fake ar
 
 | Generated test | Asserts |
 |---|---|
-| `zz_cycle_test.go` | Mount, dispose and remount three times. Every fake's `Inventory()` is back to its baseline, the effect ledger is empty, `goleak` finds no goroutine, and a late registration returns `ErrInactiveEffect`. No fake's `Inventory()` holds a registration of the plugin's fiber in a registry that `Spec.Registers` does not list |
+| `zz_cycle_test.go` | Mount, dispose and remount three times, with the fake of each definition that the plugin injects; that of `sql` is a throwaway database which holds what `durable` makes on a site for the plugin (ADR-064 decision 8). Every fake's `Inventory()` is back to its baseline, the effect ledger is empty, `goleak` finds no goroutine, and a late registration returns `ErrInactiveEffect`. No fake's `Inventory()` holds a registration of the plugin's fiber in a registry that `Spec.Registers` does not list |
 | `zz_tenants_test.go`, for every process-scope plugin | Act as tenant A, then assert that tenant B sees nothing and that no fake was called under B. The case skips until S4a and counts as no pass: it needs each fake to record the tenant of each call, and `tenant-trees` (ADR-060 decision 43; ADR-064 decision 7) |
 
 Every fake is `sdk/def/<name>/v<N>/fake` unless stated, passes the suite of its definition and records its calls (plugin record §5).

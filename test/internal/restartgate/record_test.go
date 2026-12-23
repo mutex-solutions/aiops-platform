@@ -42,6 +42,7 @@ func restart(t *testing.T, held time.Duration) Cycle {
 	// The load needs the store, and its child is mounted anew each time.
 	load := root.Plugin(kernel.Define(kernel.Plugin{ID: "aiops-test/load", Inject: []kernel.Dep{kernel.Need(store)}, Apply: func(c *kernel.Context, _ any) error {
 		consumer = c
+		c.Defer("work", func(context.Context) error { return nil })
 		c.When([]kernel.Dep{kernel.Need(store)}, func(w *kernel.Context) error {
 			w.Defer("child", func(context.Context) error { return nil })
 			return nil
@@ -63,7 +64,13 @@ func restart(t *testing.T, held time.Duration) Cycle {
 	if !ok {
 		t.Fatal("the load takes no lease")
 	}
-	released := time.AfterFunc(held, leave)
+	var gave time.Time
+	released := time.AfterFunc(held, func() {
+		mu.Lock()
+		gave = time.Now()
+		mu.Unlock()
+		leave()
+	})
 	defer released.Stop()
 	c := Cycle{N: 1, PID: 1, Requested: time.Now(), Held: Held{Tx: true, Job: true, Lease: true, Route: true, Leases: 1}, Orphans: map[string]int{}}
 	for _, kind := range Orphans {
@@ -86,6 +93,13 @@ func restart(t *testing.T, held time.Duration) Cycle {
 	c.Fibers = Fibers(events, c.Requested)
 	mu.Unlock()
 	time.Sleep(held) // the lease that passed its deadline is given back before the kernel closes
+	mu.Lock()
+	defer mu.Unlock()
+	for i := range c.Fibers {
+		if c.Fibers[i].Plugin == "aiops-test/load" {
+			c.Fibers[i].Held, c.Fibers[i].Released = 1, gave
+		}
+	}
 	return c
 }
 
@@ -115,6 +129,12 @@ func TestFibersReadsARestartOfTheKernel(t *testing.T) {
 			}
 		}
 		judge(t, c, map[int]bool{0: true, 1: true, 2: true, 5: true})
+		for i := range c.Fibers { // the same record, had the load gone on with its lease
+			if c.Fibers[i].Held != 0 {
+				c.Fibers[i].Released = c.Fibers[i].Drained.Add(1)
+			}
+		}
+		judge(t, c, map[int]bool{0: true, 2: true, 5: false})
 	})
 }
 

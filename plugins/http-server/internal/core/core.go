@@ -11,12 +11,14 @@ import (
 	"net"
 	nethttp "net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -62,22 +64,29 @@ func New() *Server {
 	return s
 }
 
-// active is one activation. It is the value of the http key.
+// active is one activation.
 type active struct {
-	act     *kernel.Context
-	rows    composition.Reader
-	modules launch.ModuleTable
-	open    map[httpdef.Listener]*routes
+	act  *kernel.Context
+	rows composition.Reader
+	open map[httpdef.Listener]*routes
+	took metrics.Instrument
 }
 
-// view is what the key serves: no method beside those of the definition.
-type view struct{ httpdef.Routes }
+// view is what one row resolves. The row that owns its routes is read when the view is made,
+// and never from the context that Handle gets (ADR-064 decision 3).
+type view struct {
+	a     *active
+	owner owner
+	known bool // the module table holds the row
+}
 
 // Apply opens the listeners of the role at the addresses of listen and provides http.
 func (s *Server) Apply(c *kernel.Context, listen map[httpdef.Listener]string) error {
 	role, _ := launch.CmdlineKey.Of(c).Flag("role")
 	log := kernel.LoggerKey.Of(c).For(c)
-	a := &active{act: c, rows: composition.Key.Of(c), modules: launch.ModuleTableKey.Of(c), open: map[httpdef.Listener]*routes{}}
+	a := &active{act: c, rows: composition.Key.Of(c), open: map[httpdef.Listener]*routes{},
+		took: metrics.For(c).Histogram("aiops_http_request_seconds", "The time of a request, by the class of its status code.", nil, "listener", "code")}
+	modules := launch.ModuleTableKey.Of(c)
 	sockets := map[httpdef.Listener]net.Listener{}
 	for _, l := range opens(role) {
 		if err := c.Effect("http listener "+string(l), func() (kernel.Disposer, error) {
@@ -96,7 +105,12 @@ func (s *Server) Apply(c *kernel.Context, listen map[httpdef.Listener]string) er
 			return err
 		}
 	}
-	if err := httpdef.Key.Provide(c, view{a}); err != nil {
+	if err := httpdef.Key.ProvideFor(c, func(caller *kernel.Context) httpdef.Routes {
+		entry, _ := kernel.EntryOf(caller)
+		origin, _ := loader.OriginScope.From(caller)
+		info, ok := modules.Lookup(entry, origin)
+		return view{a, owner{info.ID, origin}, ok}
+	}); err != nil {
 		return err
 	}
 	for l, ln := range sockets {
@@ -121,7 +135,11 @@ func server(h nethttp.HandlerFunc, log *slog.Logger) *nethttp.Server {
 
 // serve answers on ln until the row unloads.
 func (a *active) serve(l httpdef.Listener, ln net.Listener, log *slog.Logger) {
-	srv := server(func(w nethttp.ResponseWriter, r *nethttp.Request) { a.answer(a.open[l], w, r) }, log)
+	srv := server(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		began := time.Now()
+		code := a.answer(a.open[l], w, r)
+		a.took.Record(r.Context(), time.Since(began).Seconds(), string(l), strconv.Itoa(code/100)+"xx")
+	}, log)
 	a.act.Go("http serve "+string(l), func(context.Context) error {
 		if err := srv.Serve(ln); !errors.Is(err, nethttp.ErrServerClosed) {
 			return fmt.Errorf("http-server: the %s listener: %w", l, err)
@@ -141,8 +159,8 @@ func (a *active) serve(l httpdef.Listener, ln net.Listener, log *slog.Logger) {
 
 // answer refuses every request, for nothing identifies one before S5: 401 for a route whose
 // owner is active, 503 for one that the committed generation declares, and else 404
-// (00-decisions.md:264).
-func (a *active) answer(rs *routes, w nethttp.ResponseWriter, r *nethttp.Request) {
+// (00-decisions.md:264). It returns the code.
+func (a *active) answer(rs *routes, w nethttp.ResponseWriter, r *nethttp.Request) int {
 	// The server reads the rest of the body before the answer goes out. A client that does not
 	// read the answer holds the connection no longer than one that does not send.
 	rc := nethttp.NewResponseController(w)
@@ -151,12 +169,15 @@ func (a *active) answer(rs *routes, w nethttp.ResponseWriter, r *nethttp.Request
 	switch rt := a.route(rs, r); {
 	case rt == nil:
 		nethttp.NotFound(w, r)
+		return nethttp.StatusNotFound
 	case rt.active():
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		nethttp.Error(w, "the request is not identified", nethttp.StatusUnauthorized)
+		return nethttp.StatusUnauthorized
 	default:
 		w.Header().Set("Retry-After", retryAfter)
 		nethttp.Error(w, "the owner of the route is not active", nethttp.StatusServiceUnavailable)
+		return nethttp.StatusServiceUnavailable
 	}
 }
 
@@ -203,8 +224,8 @@ func (a *active) declared(o owner) (declared, up, known bool) {
 }
 
 // Handle is httpdef.Routes.Handle.
-func (a *active) Handle(c *kernel.Context, r httpdef.Route) error {
-	leave, ok := a.act.Enter()
+func (v view) Handle(c *kernel.Context, r httpdef.Route) error {
+	leave, ok := v.a.act.Enter()
 	if !ok {
 		return kernel.ErrInactive
 	}
@@ -212,18 +233,15 @@ func (a *active) Handle(c *kernel.Context, r httpdef.Route) error {
 	if err := r.AddTo(nethttp.NewServeMux()); err != nil {
 		return err
 	}
-	rs := a.open[r.Listener]
+	rs := v.a.open[r.Listener]
 	if rs == nil {
 		return fmt.Errorf("%w: %q is not a listener of this role", httpdef.ErrListener, r.Listener)
 	}
-	entry, _ := kernel.EntryOf(c)
-	origin, _ := loader.OriginScope.From(c)
-	info, ok := a.modules.Lookup(entry, origin)
-	if !ok {
+	if !v.known {
 		return errors.New("http-server: the caller has no module-table entry")
 	}
 	r.Handler = nethttp.NotFoundHandler()
-	rt := &route{Route: r, owner: owner{info.ID, origin}, c: c}
+	rt := &route{Route: r, owner: v.owner, c: c}
 	return c.Effect(httpdef.Label(r), func() (kernel.Disposer, error) {
 		if err := rs.add(rt); err != nil {
 			return nil, err

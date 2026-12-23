@@ -24,7 +24,7 @@ import (
 func TestBootstrapOnDSN(t *testing.T) {
 	dsn := os.Getenv("AIOPS_TEST_DSN")
 	if strings.TrimSpace(dsn) == "" {
-		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL bootstrap integration case (embedded engine is S3 group 5)")
+		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL bootstrap integration case")
 	}
 	ctx := t.Context()
 	db, err := sqlfake.Open(ctx, sqlfake.WithEnv(func(string) string { return dsn }))
@@ -160,7 +160,7 @@ func TestBootstrapOnDSN(t *testing.T) {
 func TestBootstrapTwoDBConnectIsolationOnDSN(t *testing.T) {
 	dsn := os.Getenv("AIOPS_TEST_DSN")
 	if strings.TrimSpace(dsn) == "" {
-		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL two-database CONNECT isolation case (embedded engine is S3 group 5)")
+		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL two-database CONNECT isolation case")
 	}
 	ctx := t.Context()
 	a, err := sqlfake.Open(ctx, sqlfake.WithEnv(func(string) string { return dsn }))
@@ -249,7 +249,7 @@ func TestBootstrapDSNSwitchesUserAndKeepsTarget(t *testing.T) {
 func TestBootstrapRoleSwitchingOnDSN(t *testing.T) {
 	dsn := os.Getenv("AIOPS_TEST_DSN")
 	if strings.TrimSpace(dsn) == "" {
-		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL role switching case (embedded engine is S3 group 5)")
+		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL role switching case")
 	}
 	ctx := t.Context()
 	db, err := sqlfake.Open(ctx, sqlfake.WithEnv(func(string) string { return dsn }))

@@ -48,6 +48,9 @@ func TestLintMigration(t *testing.T) {
 		{"ALTER TABLE t SET SCHEMA other", "names the schema other,", 1},
 		{"GRANT USAGE ON SCHEMA other TO r", "names the schema other,", 1},
 		{"ALTER DEFAULT PRIVILEGES IN SCHEMA other REVOKE ALL ON TABLES FROM r", "names the schema other,", 1},
+		{"CREATE EXTENSION x SCHEMA other", "names the schema other,", 1},
+		{"DO $$ BEGIN CREATE EXTENSION IF NOT EXISTS x WITH SCHEMA other CASCADE; END $$", "names the schema other,", 1},
+		{"ALTER EXTENSION x ADD SCHEMA other", "names the schema other,", 1},
 		{"SET search_path = other, pg_catalog", "puts in the search path the schema other,", 1},
 		{"SET LOCAL search_path TO 'other'", "puts in the search path the schema other,", 1},
 		{"CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $x$\nBEGIN\n\tINSERT INTO other.t VALUES (new.id);\n\tRETURN new;\nEND $x$", "names other.t,", 3},
@@ -79,6 +82,7 @@ func TestLintMigration(t *testing.T) {
 		"COMMENT ON COLUMN t.id IS 'x'; ALTER SEQUENCE s OWNED BY t.id",
 		"CREATE TABLE t (id text) WITH (toast.autovacuum_enabled = false)",
 		"CREATE TABLE p (schema text, policy text); UPDATE p SET schema = 'x', policy = 'y'",
+		"DO $$ BEGIN CREATE EXTENSION x SCHEMA acme__ledger VERSION '1'; UPDATE p SET id = 1 WHERE p.schema = other; END $$",
 		"SET LOCAL aiops.batch = '1'; SET search_path TO acme__ledger, pg_catalog, pg_temp; CREATE SCHEMA IF NOT EXISTS acme__ledger",
 		`CREATE FUNCTION acme__ledger.f(a t.id%TYPE) RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $f$
 <<body>>

@@ -15,7 +15,7 @@ type Held struct {
 	Job    bool `json:"job"`    // a job handler ran
 	Lease  bool `json:"lease"`  // a lease of the kernel was held for it
 	Route  bool `json:"route"`  // a call of the route was open
-	Leases int  `json:"leases"` // leases open on fibers of the restart closure, in the record of the kernel
+	Leases int  `json:"leases"` // leases open on fibers of the restart closure, in the record of the kernel: the sum of Fiber.Held
 }
 
 // Orphans are the kinds that an unloaded fiber may leave behind (decision 40, bound 5). A
@@ -83,7 +83,7 @@ func Evaluate(cfg Config, cycles []Cycle, baseline Resources) []Bound {
 		{Name: "active again", Limit: fmt.Sprintf("the provider and what it unloaded are ACTIVE and readiness is back within %s", cfg.Recovery)},
 		{Name: "no work lost", Limit: work},
 		{Name: "new work", Limit: fmt.Sprintf(news, cfg.RecoveryIDs, cfg.Rate)},
-		{Name: "clean unload", Limit: fmt.Sprintf("it settles within the drain deadline of %s, no fiber leaks and nothing is orphaned", cfg.Drain)},
+		{Name: "clean unload", Limit: fmt.Sprintf("it waits for the open leases and settles within the drain deadline of %s, no fiber leaks and nothing is orphaned", cfg.Drain)},
 		{Name: "no leak", Limit: "after the last cycle, goroutines, descriptors, connections, entries and heap are back at the baseline"},
 	}
 	fails := make([][]string, len(out))
@@ -146,6 +146,13 @@ func inFlight(c Cycle) (fails []string) {
 	}
 	if h.Leases < 1 {
 		fails = append(fails, "no lease was open in the restart closure at the request")
+	}
+	held := 0
+	for _, f := range c.Fibers {
+		held += f.Held
+	}
+	if held != h.Leases {
+		fails = append(fails, fmt.Sprintf("the fibers of the closure held %d leases at the request, and the cycle names %d", held, h.Leases))
 	}
 	return fails
 }
@@ -257,6 +264,14 @@ func (cfg Config) cleanUnload(c Cycle) (fails []string) {
 		}
 		if f.Leases != 0 {
 			fails = append(fails, fmt.Sprintf("%s was unloaded with %d leases open", f, f.Leases))
+		}
+		// A disposer that takes long hides an unload that did not wait: no lease is open at its end.
+		switch {
+		case f.Held == 0:
+		case f.Released.IsZero() || f.Drained.IsZero():
+			fails = append(fails, fmt.Sprintf("the record does not hold when %s was drained of the %d leases that were open on it", f, f.Held))
+		case f.Drained.Before(f.Released):
+			fails = append(fails, fmt.Sprintf("%s disposed its first effect %s before the last lease was given back", f, f.Released.Sub(f.Drained)))
 		}
 	}
 	for _, kind := range Orphans {

@@ -25,11 +25,12 @@ consumers:
   # The toy consumer of tenantMint of the test distribution.
   migrationSql: [aiops/durable]
   platformSql: [aiops/durable]
-  tenantMint: [aiops-test/tenant-probe, aiops-test/durable-toy, aiops-test/jobs-probe, aiops-test/events-poll, aiops-test/load, aiops/durable, aiops/jobs-queue, aiops/events-outbox, aiops/secrets]
+  tenantMint: [aiops-test/tenant-probe, aiops-test/durable-toy, aiops-test/jobs-probe, aiops-test/events-poll, aiops-test/load, aiops/durable, aiops/jobs-queue, aiops/events-outbox, aiops/secrets, aiops/remote, aiops/example-scoped, aiops-test/ledger, aiops-test/ledger-two]
   appExit: [aiops/restart-policy, aiops/cli]
   registry: [aiops/restart-policy]
-  # telemetry-probe restarts the provider of metrics and tracer in place.
-  loader: [aiops/reload, aiops-test/test-state, aiops-test/telemetry-probe]
+  # telemetry-probe restarts the provider of metrics and tracer in place, and load-driver
+  # each infrastructure provider (ADR-064 decision 40).
+  loader: [aiops/reload, aiops-test/test-state, aiops-test/telemetry-probe, aiops-test/load-driver]
   # test-state composes a candidate through profileContext.
   profileContext: [aiops/loader, aiops/reload, aiops/readiness, aiops/operations, aiops-test/test-state]
   # reload-socket submits as in the release; test-submit submits; test-state reads the
@@ -48,10 +49,10 @@ consumers:
   configRefsResolvers: [aiops/secrets]
   kek: [aiops/secrets]
   availabilityRecheck: [aiops/sql-postgres, aiops/durable, aiops/config-refs]
-  sqlDriver: [aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops-test/events-poll]
+  sqlDriver: [aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops-test/events-poll, aiops-test/load]
   drained: [aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops/kek-local-file, aiops/blob-s3, aiops-test/kv-test, aiops-test/jobs-test, aiops-test/events-poll]
 sealedHooks:
-  internal/status: [aiops/restart-policy, aiops/readiness]
+  internal/status: [aiops/restart-policy, aiops/readiness, aiops-test/load-driver]
   internal/config: [aiops/config-refs]
   loader/entry-init: [aiops/durable]
 # toy.spine is required because toy.store is: the provider of a required key must not

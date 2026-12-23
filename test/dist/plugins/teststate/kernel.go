@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -38,8 +39,14 @@ type Fiber struct {
 // live fibers to KernelFile and the archive's deadline verdicts to DisposedFile
 // when they change, until the kernel refuses the read or stop is called.
 // stop returns once the goroutine has ended, so no write follows it;
-// serve.Run calls it once boot has returned.
+// serve.Run calls it once boot has returned. It writes the ledger of the kernel too, where
+// the environment asks for it (LedgerFile).
 func RecordKernel(root *kernel.Root, runDir string) (stop func()) {
+	endLedger, err := recordLedger(root, runDir)
+	if err != nil { // the reader of the file finds none
+		fmt.Fprintln(os.Stderr, "test-state: the ledger of the kernel:", err)
+		endLedger = func() {}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -82,7 +89,7 @@ func RecordKernel(root *kernel.Root, runDir string) (stop func()) {
 			}
 		}
 	}()
-	return func() { cancel(); <-done }
+	return func() { cancel(); <-done; endLedger() }
 }
 
 // TreeProblems compares the rows the loader says are mounted with the kernel's fibers:

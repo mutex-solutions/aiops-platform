@@ -30,6 +30,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
@@ -51,8 +52,9 @@ type Config struct {
 
 // Plugin is the row.
 var Plugin = plugin.Define(plugin.Spec[Config]{
-	ID:       ID,
-	Inject:   []kernel.Dep{kernel.Need(launch.ModuleTableKey), kernel.Need(launch.AvailabilityRecheckKey), kernel.Need(kernel.LoggerKey)},
+	ID: ID,
+	Inject: []kernel.Dep{kernel.Need(launch.ModuleTableKey), kernel.Need(launch.AvailabilityRecheckKey), kernel.Need(kernel.LoggerKey),
+		kernel.Want(metrics.Key)},
 	Provides: []kernel.AnyKey{sql.Key, driver.DriverKey},
 	Validate: validate,
 	Apply: func(c *kernel.Context, cfg *Config) error {
@@ -243,6 +245,7 @@ type row struct {
 	read    func(context.Context, need) (facts, error)
 	plans   driver.Plans
 	retry   chan struct{} // unanswered holds a question
+	took    metrics.Instrument
 
 	mu         sync.Mutex
 	pools      map[string]*pgxpool.Pool
@@ -304,7 +307,8 @@ type question struct {
 func newRow(c *kernel.Context, cfg Config) *row {
 	return &row{act: c, cfg: cfg, modules: launch.ModuleTableKey.Of(c), recheck: launch.AvailabilityRecheckKey.Of(c),
 		log: kernel.LoggerKey.Of(c).For(c), retry: make(chan struct{}, 1), pools: map[string]*pgxpool.Pool{}, open: map[*running]struct{}{},
-		known: map[string]facts{}, unanswered: map[string]question{}}
+		known: map[string]facts{}, unanswered: map[string]question{},
+		took: metrics.For(c).Histogram("aiops_sql_transaction_seconds", "The time of a transaction of sql or sqlDriver, with the work of its caller.", nil, "outcome")}
 }
 
 func (r *row) apply() error {
@@ -769,6 +773,8 @@ type pgxCallbacks struct {
 // that begins later returns only after the commit has ended. What fn still waits for a grace
 // after an owner began to unload is ended.
 func (r *row) inTx(ctx context.Context, n need, role string, h tenants.Handle, fn func(sql.Tx) error, owners ...*kernel.Context) (err error) {
+	began, outcome := time.Now(), "error" // also when fn panics or ends its goroutine
+	defer func() { r.took.Record(ctx, time.Since(began).Seconds(), outcome) }()
 	for _, o := range owners {
 		leave, ok := o.Enter()
 		if !ok {
@@ -852,7 +858,7 @@ func (r *row) inTx(ctx context.Context, n need, role string, h tenants.Handle, f
 	if err := driver.Finish(ctx, raw.Commit); err != nil {
 		return err
 	}
-	committed = true
+	committed, outcome = true, "ok"
 	runCommit(t)
 	return nil
 }

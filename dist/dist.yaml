@@ -93,7 +93,7 @@ consumers:
   drained: [aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops/kek-local-file, aiops/blob-s3]
   migrationSql: [aiops/durable]
   platformSql: [aiops/durable]
-  tenantMint: [aiops/durable, aiops/jobs-queue, aiops/events-outbox, aiops/secrets]
+  tenantMint: [aiops/durable, aiops/jobs-queue, aiops/events-outbox, aiops/secrets, aiops/remote]
 # Sealed hooks (07-c4-plugin-sdk.md:463): internal/status for the two rows that follow
 # the state of every fiber, internal/config for the references.
 sealedHooks:

@@ -249,6 +249,9 @@ func TestGivesUpOnAnInfrastructureProviderAndAsksForExit(t *testing.T) {
 	if e.attrs["fiber"] != f.ID() || e.attrs["plugin"] != "aiops/sql" || e.attrs["failures"] != int64(3) || e.attrs["infrastructure"] != true {
 		t.Errorf("gave-up = %v", e.attrs)
 	}
+	if err, _ := e.attrs["error"].(error); err == nil || !strings.Contains(err.Error(), "apply failed") {
+		t.Errorf("gave up with the error %v, want the one of the last Apply", e.attrs["error"])
+	}
 	want := []launch.ExitRequest{{Reason: launch.ExitGaveUp, Detail: "aiops/sql"}}
 	if got := w.exits(); !slices.Equal(got, want) {
 		t.Errorf("exits = %v, want %v", got, want)

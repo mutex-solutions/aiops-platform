@@ -24,6 +24,7 @@ import (
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
@@ -89,6 +90,7 @@ type row struct {
 	mint    tenants.Mint
 	clk     clock.Clock
 	kv      kv.KV
+	took    metrics.Instrument
 
 	// inserts writes jobs, and cancels them, in transactions that it is given. It has no
 	// pool and works nothing.
@@ -108,7 +110,10 @@ type row struct {
 // roles it only inserts (03-c3-kernel.md section 9 and A19).
 func Apply(c *kernel.Context, cfg *Config) error {
 	r := &row{act: c, cfg: *cfg, log: kernel.LoggerKey.Of(c).For(c), drv: driver.DriverKey.Of(c), modules: launch.ModuleTableKey.Of(c),
-		mint: tenants.Key.Of(c), clk: clock.Key.Of(c), kv: kv.Key.Of(c), schedules: map[scheduleID]*schedule{}, waits: map[string]time.Time{}, since: time.Now()}
+		mint: tenants.Key.Of(c), clk: clock.Key.Of(c), kv: kv.Key.Of(c), schedules: map[scheduleID]*schedule{}, waits: map[string]time.Time{}, since: time.Now(),
+		took: metrics.For(c).Histogram("aiops_jobs_run_seconds", "The time of an attempt of a job.",
+			[]float64{.01, .05, .25, 1, 5, 15, 60, 180, 600, 900}, // seconds: a handler may write one row or wait minutes for a model, up to jobTimeout
+			"kind", "outcome")}
 	var err error
 	if r.inserts, err = river.NewClient(riverpgxv5.New(nil), &river.Config{Schema: schema, Logger: r.log, Hooks: []rivertype.Hook{&due{}}}); err != nil {
 		return err

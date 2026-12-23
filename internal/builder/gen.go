@@ -40,10 +40,10 @@ package site
 
 import (
 	_ "embed"
-	"time"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/dist"
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 %s)
 
@@ -73,7 +73,7 @@ func Modules() []dist.Module {
 
 // Remote is the factory of the module table: Proxy of the release's aiops/remote, or nil
 // for a table that holds none.
-func Remote() func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) {
+func Remote() func(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error) {
 	return %s
 }
 

@@ -1,0 +1,6 @@
+# The profile self-host-full-shape on the test binary: its signed manifest requires the toy
+# keys, which that profile has no provider of. A binary whose required set is that of the
+# release, as the one of the test release, takes no such patch.
+- insert:
+    - {id: spine, plugin: aiops-test/toy-spine, roles: [worker], config: {workers: 2}}
+    - {id: store, plugin: aiops-test/toy-provider, roles: [worker]}

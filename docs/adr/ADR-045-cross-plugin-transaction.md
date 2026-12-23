@@ -782,3 +782,76 @@ One consequence to read the numbers with: `emit` holds the counter of its tenant
 transaction ends (`03` §10, A10), so whatever a caller does after `EmitTx`, its commit
 included, is waited for by the next transaction of that tenant that emits. The measured order,
 state, job, event, `kv`, audit, has two participants after it.
+
+## Result of the measurement, 2026-12-23 (S3, group 3): pass, on a shared host
+
+Evidence: [`test/spike/s3/results/2026-12-23/`](../../test/spike/s3/results/2026-12-23/summary.json)
+(commit `13792ef6`, 3,027 s, begun 2026-12-22T23:52Z). One run with the frozen parameters:
+ten repetitions of two arms, 30 s of warm-up and 120 s of window, 500 transactions a second,
+`GOMAXPROCS=8`. **The verdict is `pass`: every bound was kept.** The run was not repeated.
+
+| All ten repetitions | Bound | Protected | Cost-control |
+|---|---|---|---|
+| Entry of the jobs role and its restoration, p50 / p95 / p99 / maximum | p99 at or below 2 ms | 0.08 / 0.15 / **0.21** / 1.81 ms | no switch |
+| Complete caller transaction, p50 / p95 / p99 / maximum | p99 at or below 25 ms | 1.64 / 2.38 / **2.89** / 144.68 ms | 1.23 / 1.73 / 1.88 / 79.78 ms |
+| p99 of the transaction, lowest and highest repetition | | 2.74 and 6.91 ms | 1.87 and 1.90 ms |
+| Committed in time, of those scheduled in the windows | 99.9 per cent | 600,000 of 600,000 | 600,000 of 600,000 |
+| Ids whole in the ledger, warm-up and the two first ids of each repetition included | every one | 750,020 | 750,020 |
+| Partial commits, rows of another tenant, lost ids, jobs not completed | none | 0 | 0 |
+
+The probes tried a way out of the caller's scope 15,019 times in the protected arm, at least
+3,750 times for each of the four, and got the expected refusal each time. The slowest repetition
+accounted for its last id 1.01 s after its window, against 30 s. The eight round trips of the
+role switches cost 0.41 ms at p50 and 1.00 ms at p99, which is 34 and 53 per cent of the
+transaction without them.
+
+### The host
+
+**The host was not dedicated.** A model server of others ran on it during the whole run. The
+database was dedicated: PostgreSQL 16.15 with no other client, in the container of the
+measurement, with its data on the host's disk (ext4, `fsync`, `synchronous_commit` and
+`full_page_writes` on, its other settings the defaults). The container had no network and no
+CPU quota, a memory limit of 256 GiB, a low CPU weight against the others, and 24 cores with
+their 48 threads on the socket away from the GPUs in use. The other processes were not kept
+off those cores.
+
+Every 30 s the load of the whole host was read inside the container, this run included: a
+one-minute load average between 0.03 and 1.23 with a median of 0.43, on 224 logical CPUs, of
+which 0.3 per cent were busy over the run. No period was throttled, no page was swapped, and the
+throughput of the repetitions varied by less than 0.01 per cent, so the noise rule of the
+criteria asks for no repeat.
+
+The command ran as the test binary, built from the commit without the race detector and
+started with the flags of `record.json`, since the container has no copy of the repository;
+`revision` and `modified` there were read from the worktree that it was built from, and a
+stand-in for `git` in the container handed them to the command.
+
+ADR-064 decision 25 asks for a dedicated measurement host, and that requirement stands: **a
+run on a dedicated host is owed before the release 0.1.0.** Until then this run is the
+evidence on which the S3 legs are ratified and later steps build (decided under the owner's
+delegation of 2026-12-05). Options: (a) take it, with the host stated and the other run owed;
+(b) hold group 3 until a dedicated host is there. Taken: (a). What the criteria freeze is one
+local dedicated database, a record of affinity and limits, and the noise rule, and these were
+kept; work of others on the host can add to a latency and takes nothing from it, and both
+bounds were kept by a factor of more than eight. The owed run adds a directory beside this one;
+if it misses a bound, that is a design change by ADR, as decision 25 says.
+
+### What this ratifies
+
+**The S3 legs of this ADR are ratified**, with the run on a dedicated host owed as above: a state change, its job, its event and its `kv` entry
+commit together or not at all in one pgx transaction under forced row-level security and
+per-plugin roles, with River's `InsertTx` unmodified and the role switch measured, and with the
+arbitration of revocation against commit of the section before. The `audit` leg stays open to
+S5 and the replica leg to S4b. The raw-SQL gate stays failed.
+
+What the numbers do not say:
+
+- The server was reached over a Unix socket on the same host. Over a network, each of the eight
+  round trips of the role switches, two of them for the jobs role, costs a network round trip
+  more.
+- The rate was spread over two tenants, 250 transactions a second each. One tenant alone at 500
+  was not measured, and since `emit` holds the counter of its tenant until the transaction ends,
+  the transactions of one tenant queue there. `03` §8 says when to shard that counter.
+- The maximum of 144.68 ms is one of 600,000. Its cause was not looked for: the harness keeps no
+  trace of a single transaction, and the control arm, which switches no role, has a maximum of
+  the same order.

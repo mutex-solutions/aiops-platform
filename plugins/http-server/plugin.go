@@ -14,6 +14,7 @@ import (
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 
@@ -41,7 +42,7 @@ func New() kernel.Plugin {
 	return plugin.Define(plugin.Spec[Config]{
 		ID: ID,
 		Inject: []kernel.Dep{kernel.Need(composition.Key), kernel.Need(launch.CmdlineKey), kernel.Need(launch.ModuleTableKey),
-			kernel.Need(kernel.LoggerKey)},
+			kernel.Need(kernel.LoggerKey), kernel.Want(metrics.Key)},
 		Provides: []kernel.AnyKey{httpdef.Key},
 		Validate: func(cfg *Config) error {
 			for l, addr := range cfg.Listen.addresses() {

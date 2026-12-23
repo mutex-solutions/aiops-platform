@@ -10,12 +10,14 @@ toolchain go1.26.8
 // which the cross tests of the kernel side alone require, a module cycle for tests only
 // (ADR-063 decision 43, its note of 2026-11-30). sdk/testkit is for tests alone too: the
 // kernel in which the fakes of the bound keys stand (ADR-063 decision 43, its note of
-// 2026-12-23), and the mark of a test that is expected to fail (decision 29).
+// 2026-12-23), and the mark of a test that is expected to fail (decision 29). So are
+// the OTLP messages, which the cross tests read of what sdk/remotehost sends.
 require (
 	github.com/mutex-solutions/aiops-platform/sdk v0.0.0
 	github.com/mutex-solutions/aiops-platform/sdk/kernel v0.0.0
 	github.com/mutex-solutions/aiops-platform/sdk/remotehost v0.0.0
 	github.com/mutex-solutions/aiops-platform/sdk/testkit v0.0.0
+	go.opentelemetry.io/proto/otlp v1.10.0
 	google.golang.org/grpc v1.82.1
 	google.golang.org/protobuf v1.36.11
 )

@@ -28,7 +28,7 @@ import (
 )
 
 // The suite runs on the row itself, whose client works jobs on PostgreSQL, with the fakes of
-// the other definitions around it. With no AIOPS_TEST_DSN it fails, naming the variable: a
+// the other definitions around it. With no PostgreSQL it fails, naming the variable: a
 // pass on anything else would attest a provider that never ran. TestJobsQueueSuiteOnDSN of
 // cmd/aiopsctl/smokeboot runs the same suite beside the real rows of sql, kv and durable.
 func TestConformance(t *testing.T) { conformance.Run(t, MountJobs) }

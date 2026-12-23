@@ -692,6 +692,9 @@ func (g *gate) durableClauses(r ComposedRow, s *subject, what string) []RowResul
 		}
 	}
 	if s.man.Instantiable {
+		if schema != nil {
+			f(RuleDurable, "instantiable: true admits only kv, blob and secretScope durable entries, not a schema")
+		}
 		for _, e := range entries {
 			if !scopedKind(e.kind) {
 				f(RuleDurable, "instantiable: true admits only kv, blob and secretScope durable entries, not %s", e.kind)

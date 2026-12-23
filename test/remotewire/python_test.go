@@ -326,10 +326,13 @@ func (r *raw) send(kind func(*remotev0.KernelFrame)) uint64 {
 	return r.next
 }
 
-// recv reads one frame.
+// recv reads one frame that is no Logs, which answers nothing and may come at any time.
 func (r *raw) recv() *remotev0.PluginFrame {
 	r.t.Helper()
 	f, err := r.stream.Recv()
+	for err == nil && f.GetLogs() != nil {
+		f, err = r.stream.Recv()
+	}
 	if err != nil {
 		r.t.Fatalf("the frame of the plugin: %v", err)
 	}

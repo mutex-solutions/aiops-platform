@@ -15,6 +15,7 @@ runtimes: [inproc]
 uses:
   - {key: clock, major: 0, as: need}
   - {key: logger, major: 0, as: need}
+  - {key: metrics, major: 0, as: want}
   - {key: sql, major: 0, as: need}
 provides:
   - {key: limiter, major: 0}
@@ -39,4 +40,5 @@ requires:
   definitions:
     clock: ["0.1"]
     limiter: ["0.1"]
+    metrics: ["0.1"]
     sql: ["0.1"]

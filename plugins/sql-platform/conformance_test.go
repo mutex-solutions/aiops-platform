@@ -10,7 +10,7 @@ import (
 )
 
 // The suite of the sql definition runs on this row and sql-postgres together, on
-// PostgreSQL. It fails, and does not skip, when AIOPS_TEST_DSN is unset.
+// PostgreSQL. It fails, and does not skip, when sqlfake finds no engine.
 func TestConformance(t *testing.T) { conformance.Run(t, MountSql) }
 
 // MountSql is the mount that step 5 of plugin check runs the suite on.

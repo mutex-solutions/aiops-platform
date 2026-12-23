@@ -54,8 +54,13 @@
 # Drained() (ADR-064 decision 30).
 # compatibleFrom stays 0.1. Suite revision 7: the cases of the four keys and the store
 # part.
+# 0.8 adds RemoteLimits, plain data beside no key: what the limits of the process give the
+# function that builds the value of a remote plugin, the deadline of a load and the bounds
+# of the telemetry of one instance (ADR-064 decision 39; the addition of 2026-12-23 under
+# ADR-041 decision 35). No service changes and no suite case is added; suite stays 7.
+# compatibleFrom stays 0.1.
 key: launch
-version: "0.7"
+version: "0.8"
 stability: preview
 class:
   profileContext: {provider: bound, consumer: bound}

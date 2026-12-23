@@ -78,16 +78,16 @@ func (h *hand) purge(ctx context.Context, scope string) ([]durable.Dropped, erro
 // distribution is the test distribution with the plugin, bound to durablePurge.
 func (h *hand) distribution(t *testing.T) serve.Distribution {
 	t.Helper()
-	d, err := Distribution()
-	if err != nil {
-		t.Fatal(err)
-	}
+	d := durableDist(t)
+	var err error
 	keys, p := d.Registry.Keys, h.plugin()
 	man := manifestOf(t, p, "durable", "reload")
 	if d.Signed, err = trusted.With(d.Signed, dist.ModulePath+"/test/dist", man, `{"durable": {"version": "0.1"}, "reload": {"version": "0.3"}}`); err != nil {
 		t.Fatal(err)
 	}
-	if d.Registry, err = dist.Table(dist.Remote(), append(Modules(), dist.Module{Plugin: p, Manifest: man})...); err != nil {
+	var blobs dist.Module
+	blobs, d.Signed = memoryBlob(t, d.Signed)
+	if d.Registry, err = dist.Table(dist.Remote(), append(Modules(), dist.Module{Plugin: p, Manifest: man}, blobs)...); err != nil {
 		t.Fatal(err)
 	}
 	d.Registry.Keys = keys
@@ -130,7 +130,7 @@ func bind(t *testing.T, signed []byte, key, plugin string) []byte {
 }
 
 // swapSite is one running process on a database of its own. rows gives its live layer
-// beside durableRows, the socket and the hand.
+// beside durableRows, the socket, the hand and what the load needs that no case swaps.
 type swapSite struct {
 	*proc
 	hand
@@ -148,6 +148,7 @@ func newSwapSite(t *testing.T, rows string) *swapSite {
 	s := &swapSite{live: filepath.Join(t.TempDir(), "live.yml")}
 	var env map[string]string
 	s.db, env = durableSite(t)
+	env["AIOPS_REF_KEK"] = strings.Repeat("k", 32)
 	s.d = s.distribution(t)
 	s.proc = &proc{t: t}
 	s.write(s.live, rows)
@@ -168,6 +169,11 @@ func (s *swapSite) write(file, rows string) {
 	s.t.Helper()
 	body := fmt.Sprintf(durableRows, s.db.RolePrefix, "RUNTIME") + `    - {id: socket, plugin: aiops/reload-socket, roles: [api]}
     - {id: hand, plugin: aiops-test/hand, roles: [api]}
+    - {id: kek, plugin: aiops/kek-local-file, roles: [api], config: {key: "${env:AIOPS_REF_KEK}"}}
+    - {id: secrets, plugin: aiops/secrets, roles: [api]}
+    - {id: limiter, plugin: aiops/limiter, roles: [api]}
+    - {id: http-server, plugin: aiops/http-server, roles: [api], config: {listen: {public: "127.0.0.1:0", internal: "127.0.0.1:0", edge: "127.0.0.1:0"}}}
+    - {id: blobs, plugin: ` + memoryBlobID + `, roles: [api]}
 ` + rows
 	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
 		s.t.Fatal(err)
@@ -303,7 +309,7 @@ func TestEventsSwapOnDSN(t *testing.T) {
 
 	inPlace(s.apply("stop the intake", eventsRows(false, "events", false), "passed", ""), "load", "subscriber")
 	s.until("true Drained()", "SELECT events_outbox.drained()")
-	s.until("a job after the emits paused", "SELECT count(*) > 5 FROM "+operations+" o JOIN aiops_test__load.runs r ON r.id = o.id WHERE o.wrote = 'jobs,kv'")
+	s.until("a job after the emits paused", "SELECT count(*) > 5 FROM "+operations+" o JOIN aiops_test__load.results r ON r.id = o.id AND r.via = 'job' WHERE o.wrote = 'jobs,kv'")
 	drained := eventsRows(true, "events", false)
 	s.renders("drained", drained, 0, "warning: "+swap+"true in the running process")
 

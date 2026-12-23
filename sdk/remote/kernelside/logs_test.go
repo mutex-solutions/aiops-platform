@@ -182,6 +182,28 @@ func TestLogsNeverAnswer(t *testing.T) {
 	}
 }
 
+// Logs stop as the kernel ends the session for a rule that the plugin broke, though the
+// reader reads on until the plugin has ended its side (decision 9, its note of 2026-12-23).
+func TestLogsStopWithTheSession(t *testing.T) {
+	p, got := taking()
+	pl, _ := statuses(func(s session, id *remotev0.ActivationId) ([]*remotev0.Status, error) {
+		return nil, sends(s, logFrame(t, 1, id, "runs"),
+			&remotev0.PluginFrame{Id: 8000, Re: 999, Message: &remotev0.PluginFrame_Activated{Activated: &remotev0.Activated{Activation: id, Status: ok0}}}, // no request waits for it
+			logFrame(t, 2, id, "late"))
+	})
+	c := over(t, pl, Timings{})
+	if err := c.Handshake(timeout(t, 5*time.Second), p); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Activate(timeout(t, 5*time.Second), "g", nil) // the session may end first
+	if !ended(c, 5*time.Second) || !isStatus(c.Err(), codes.InvalidArgument, remote.ReasonProtocol) {
+		t.Fatalf("an answer that no request waits for: %v, want protocol", c.Err())
+	}
+	if l := came(got); !slices.Equal(l, []string{"runs"}) {
+		t.Errorf("Peer.Logs got %q, want the one before the end of the session", l)
+	}
+}
+
 // Logs are taken from Activate on, so those of the plugin's Apply, before Activated,
 // reach the row; the ones before Activate are of no activation and are dropped.
 func TestLogsBeforeActivated(t *testing.T) {

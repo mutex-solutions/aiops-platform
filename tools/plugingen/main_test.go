@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -80,6 +79,9 @@ var dirs = map[string]string{
 	"aiops-test/events-poll":         "test/dist/plugins/events-poll",
 	"aiops-test/events-subscriber":   "test/dist/plugins/events-subscriber",
 	"aiops-test/load":                "test/dist/plugins/load",
+	"aiops-test/load-driver":         "test/dist/plugins/load-driver",
+	"aiops-test/ledger":              "test/dist/plugins/ledger",
+	"aiops-test/ledger-two":          "test/dist/plugins/ledger-two",
 	"aiops-test/events-probe":        "test/dist/plugins/events-probe",
 	"aiops-test/http-probe":          "test/dist/plugins/http-probe",
 	"aiops-test/toy-provider":        "test/dist/plugins/toy-provider",
@@ -100,6 +102,7 @@ var dirs = map[string]string{
 	"aiops-test/probe-provider":      "test/dist/plugins/probe-provider",
 	"aiops/example-dispatch":         "examples/dispatch",
 	"aiops/example-echoer":           "examples/echoer",
+	"aiops/example-scoped":           "examples/scoped",
 	"aiops/example-stamper":          "examples/stamper",
 	"aiops/example-caller":           "examples/caller",
 }
@@ -187,10 +190,11 @@ func TestAReleaseServesOnlyTheDefinitionsOfTheSDK(t *testing.T) {
 // fails when it differs (ADR-060 decision 20). The release lists no package under
 // examples/ or test/, so the shipped table gains nothing (ADR-060 decision 38). The input
 // of the test release, test/release/dist.yaml, has the same form: the release table plus
-// the dispatcher, the instantiable echoer, the caller, teststate, the provider of the
-// test definition probe, events-poll, the load row and the events subscriber, with every binding
-// and the required set of the release; its table generates too, and a module that
-// declares no plugin is refused.
+// the dispatcher, the two instantiable echoers, the caller, teststate, the provider of the
+// test definition probe, events-poll, the events subscriber and the rows of the test bundle
+// infra-load, the two ledgers among them, with every binding, every listener of a sealed hook
+// and the required set of the release; its table generates too, and a module that declares no
+// plugin is refused.
 func TestReleaseTableIsGenerated(t *testing.T) {
 	root := filepath.Join("..", "..")
 	read := func(p string) []byte {
@@ -213,16 +217,24 @@ func TestReleaseTableIsGenerated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	toys := []string{modPath + "/examples/caller", modPath + "/examples/dispatch", modPath + "/examples/echoer", modPath + "/test/dist/plugins/events-poll",
-		modPath + "/test/dist/plugins/events-subscriber", modPath + "/test/dist/plugins/load", modPath + "/test/dist/plugins/probe-provider",
-		modPath + "/test/dist/plugins/teststate"}
+	toys := []string{modPath + "/examples/caller", modPath + "/examples/dispatch", modPath + "/examples/echoer", modPath + "/examples/scoped", modPath + "/test/dist/plugins/events-poll",
+		modPath + "/test/dist/plugins/events-subscriber", modPath + "/test/dist/plugins/kv-test", modPath + "/test/dist/plugins/ledger",
+		modPath + "/test/dist/plugins/ledger-two", modPath + "/test/dist/plugins/load",
+		modPath + "/test/dist/plugins/load-driver", modPath + "/test/dist/plugins/probe-provider", modPath + "/test/dist/plugins/teststate",
+		modPath + "/test/dist/plugins/testsubmit"}
 	if want := slices.Sorted(slices.Values(slices.Concat(rel.Modules, toys))); !slices.Equal(tst.Modules, want) {
 		t.Errorf("the test release lists %v, want %v", tst.Modules, want)
+	}
+	listeners := func(d boot.DistManifest) (out []boot.Binding) {
+		for _, h := range d.SealedHooks {
+			out = append(out, boot.Binding{Key: h.Hook, Plugins: h.Plugins})
+		}
+		return out
 	}
 	for _, side := range []struct {
 		name     string
 		rel, tst []boot.Binding
-	}{{"providers", rel.Providers, tst.Providers}, {"consumers", rel.Consumers, tst.Consumers}} {
+	}{{"providers", rel.Providers, tst.Providers}, {"consumers", rel.Consumers, tst.Consumers}, {"listeners", listeners(rel), listeners(tst)}} {
 		for _, b := range side.rel {
 			i := slices.IndexFunc(side.tst, func(x boot.Binding) bool { return x.Key == b.Key })
 			if i < 0 || slices.ContainsFunc(b.Plugins, func(id string) bool { return !slices.Contains(side.tst[i].Plugins, id) }) {
@@ -230,7 +242,7 @@ func TestReleaseTableIsGenerated(t *testing.T) {
 			}
 		}
 	}
-	if !reflect.DeepEqual(tst.SealedHooks, rel.SealedHooks) || !slices.Equal(tst.RequiredKeys, rel.RequiredKeys) || !slices.Equal(tst.RequiredRows, rel.RequiredRows) {
+	if len(tst.SealedHooks) != len(rel.SealedHooks) || !slices.Equal(tst.RequiredKeys, rel.RequiredKeys) || !slices.Equal(tst.RequiredRows, rel.RequiredRows) {
 		t.Errorf("the test release has other sealed hooks or another required set: %+v", tst)
 	}
 	if src, err := table(root, data); err != nil || !bytes.Contains(src, []byte(`"`+modPath+`/test/dist/plugins/teststate"`)) {
@@ -253,11 +265,11 @@ func TestTheTableHandsOnItsFactory(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	const proxy = "\nfunc Proxy(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) { return kernel.Plugin{}, nil }\n"
+	const proxy = "\nfunc Proxy(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error) { return kernel.Plugin{}, nil }\n"
 	for dir, p := range map[string][2]string{"remote": {"aiops/remote", proxy}, "other": {"aiops/other", proxy}, "bare": {"aiops/remote", strings.Replace(proxy, "Proxy", "Build", 1)}} {
 		d := filepath.Join(root, "plugins", dir)
 		man := strings.Replace(string(clock), "id: aiops/clock", "id: "+p[0], 1)
-		code := "package " + dir + "\n\nimport (\n\t\"time\"\n\n\t\"" + modPath + "/sdk/kernel\"\n)\n\nvar Plugin kernel.Plugin\n" + p[1]
+		code := "package " + dir + "\n\nimport (\n\tlaunch \"" + modPath + "/sdk/def/launch/v0\"\n\t\"" + modPath + "/sdk/kernel\"\n)\n\nvar Plugin kernel.Plugin\n" + p[1]
 		if err := errors.Join(os.MkdirAll(d, 0o755), os.WriteFile(filepath.Join(d, "plugin.yaml"), []byte(man), 0o644),
 			os.WriteFile(filepath.Join(d, "plugin.go"), []byte(code), 0o644)); err != nil {
 			t.Fatal(err)
@@ -269,7 +281,7 @@ func TestTheTableHandsOnItsFactory(t *testing.T) {
 		}
 		return []byte("modules: [" + strings.Join(dirs, ", ") + "]\n")
 	}
-	const fn = "func Remote() func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) {\n\treturn "
+	const fn = "func Remote() func(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error) {\n\treturn "
 	if got, err := table(root, input("other", "remote")); err != nil || !bytes.Contains(got, []byte(fn+"p1.Proxy\n}")) {
 		t.Errorf("the table of aiops/remote and of another plugin that declares Proxy: %v\n%s", err, got)
 	}

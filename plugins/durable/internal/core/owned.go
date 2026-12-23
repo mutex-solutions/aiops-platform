@@ -142,7 +142,9 @@ func (a *activation) expandOwned(ctx context.Context, pluginID string, keys []st
 		if err := a.memory.RecordOwned(Owned{key, pluginID, StateActive}); err != nil {
 			return err
 		}
-		if _, err := driver.ApplyNamespace(ctx, a.migration, a.prefix, ns); err != nil {
+		_, err = driver.ApplyNamespace(ctx, a.migration, a.prefix, ns)
+		a.migrated(ctx, err)
+		if err != nil {
 			return err
 		}
 		if err := driver.GrantNamespace(ctx, a.migration, a.prefix, ns, p); err != nil {

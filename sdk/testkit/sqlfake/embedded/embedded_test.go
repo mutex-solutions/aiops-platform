@@ -286,7 +286,7 @@ func serverOf(t *testing.T, dsn string) (dir, pid string) {
 }
 
 func needEmbedded(t *testing.T) {
-	if os.Getenv("AIOPS_TEST_EMBEDDED") != "1" {
+	if os.Getenv("AIOPS_TEST_DSN") != "" && os.Getenv("AIOPS_TEST_EMBEDDED") != "1" {
 		t.Skip("set AIOPS_TEST_EMBEDDED=1 to run the archive, which this fetches")
 	}
 }

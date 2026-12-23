@@ -6,17 +6,17 @@ package durabletoy_test
 import (
 	"testing"
 
-	sqlfake "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/fake"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 	zzplugin "github.com/mutex-solutions/aiops-platform/test/dist/plugins/durable-toy"
 )
 
 func TestCycle(t *testing.T) {
 	tenantsFake, tenantsPlugin := tenantsfake.New()
-	sqlFake, sqlPlugin := sqlfake.New()
+	sqlFake := sqlfake.For(t, zzplugin.Plugin)
 	cycle.Run(t, zzplugin.Plugin, nil, nil,
 		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
-		cycle.Fake{Plugin: sqlPlugin, Inventory: sqlFake.Inventory},
+		cycle.Fake{Plugin: sqlFake.Plugin, Inventory: sqlFake.Fake.Inventory},
 	)
 }

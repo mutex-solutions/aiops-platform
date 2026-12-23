@@ -8,12 +8,15 @@ import (
 
 	zzplugin "github.com/mutex-solutions/aiops-platform/plugins/sql-postgres"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
+	metricsfake "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
 )
 
 func TestCycle(t *testing.T) {
 	launchFake, launchPlugin := launchfake.New()
+	metricsFake, metricsPlugin := metricsfake.New()
 	cycle.Run(t, zzplugin.Plugin, map[string]any{"dsn": "postgres://aiops_runtime:pw@localhost:5432/aiops", "rolePrefix": "sitea_"}, nil,
 		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
+		cycle.Fake{Plugin: metricsPlugin, Inventory: metricsFake.Inventory},
 	)
 }

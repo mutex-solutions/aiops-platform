@@ -130,11 +130,13 @@ func (a *activation) Purge(ctx context.Context, scope, tenant string) ([]sd.Drop
 	}
 	// No candidate expands beside it, and the loop yields to it. The wait ends with the row that
 	// asked (ADR-062 decision 29).
-	defer a.interrupt()()
+	resume := a.interrupt()
 	if err := a.lock(ctx); err != nil {
+		resume()
 		return nil, err
 	}
 	defer a.unlock()
+	defer resume()
 	t := a.leads()
 	if t == nil {
 		return nil, kernel.ErrInactive
@@ -237,9 +239,6 @@ func (a *activation) dropSchema(ctx context.Context, schema string) error {
 		return fmt.Errorf("%w: it is the namespace of a definition", ErrDeclaration)
 	}
 	return a.migration.MigrationTx(ctx, schema, func(tx pgx.Tx) error {
-		if tx == nil { // the in-memory SQL fake
-			return nil
-		}
 		if _, err := tx.Exec(ctx, "DROP SCHEMA "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
 			return err
 		}
@@ -288,9 +287,6 @@ func (a *activation) eachRole(ctx context.Context, pluginID, schema string, fn f
 		return err
 	}
 	return a.migration.RoleTx(ctx, func(tx pgx.Tx) error {
-		if tx == nil { // the in-memory SQL fake
-			return nil
-		}
 		for _, role := range []string{plugin, maintenance} {
 			var exists bool
 			if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)", role).Scan(&exists); err != nil {

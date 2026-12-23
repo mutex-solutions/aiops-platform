@@ -15,8 +15,10 @@ runtimes: [inproc]
 uses:
   - {key: cmdline, major: 0, as: need}
   - {key: logger, major: 0, as: need}
+  - {key: metrics, major: 0, as: want}
   - {key: remoteHandshake, major: 0, as: need}
   - {key: sidecars, major: 0, as: need}
+  - {key: tenantMint, major: 0, as: need}
 provides: []
 registers: []
 hooks: []
@@ -29,5 +31,7 @@ durable: []
 requires:
   pluginApi: "0.6"
   definitions:
-    launch: ["0.7"]
+    launch: ["0.8"]
+    metrics: ["0.1"]
     sidecars: ["0.1"]
+    tenants: ["0.1"]

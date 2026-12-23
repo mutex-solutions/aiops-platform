@@ -97,9 +97,10 @@ func TestGiveUpOnARealProvider(t *testing.T) {
 			}
 			// The fourth failure in the window, past the three that are retried.
 			if !slices.ContainsFunc(strings.Split(s.Output, "\n"), func(line string) bool {
-				return strings.Contains(line, "msg=fiber.gave-up ") && logField(line, "plugin=aiops/"+tc.plugin) && logField(line, "failures=4") && logField(line, "infrastructure=true")
+				return strings.Contains(line, "msg=fiber.gave-up ") && logField(line, "plugin=aiops/"+tc.plugin) && logField(line, "failures=4") && logField(line, "infrastructure=true") &&
+					strings.Contains(line, " error=") && !strings.Contains(line, " error=<nil>")
 			}) {
-				t.Errorf("no give-up on aiops/%s, an infrastructure provider, at its fourth failure:\n%s", tc.plugin, s.Output)
+				t.Errorf("no give-up on aiops/%s, an infrastructure provider, at its fourth failure, with its error:\n%s", tc.plugin, s.Output)
 			}
 		})
 	}

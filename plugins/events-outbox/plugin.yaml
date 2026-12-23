@@ -16,6 +16,7 @@ uses:
   - {key: drained, major: 0, as: need}
   - {key: jobs, major: 0, as: need}
   - {key: logger, major: 0, as: need}
+  - {key: metrics, major: 0, as: want}
   - {key: moduleTable, major: 0, as: need}
   - {key: sqlDriver, major: 0, as: need}
   - {key: tenantMint, major: 0, as: need}
@@ -40,6 +41,7 @@ requires:
   definitions:
     events: ["0.1"]
     jobs: ["0.1"]
-    launch: ["0.7"]
+    launch: ["0.8"]
+    metrics: ["0.1"]
     sql: ["0.1"]
     tenants: ["0.1"]

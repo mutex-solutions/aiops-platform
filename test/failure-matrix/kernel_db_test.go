@@ -36,7 +36,7 @@ type kernelDB struct {
 	relay *relay
 }
 
-// newKernelDB fails, and does not skip, without AIOPS_TEST_DSN: a cell is never skipped.
+// newKernelDB fails, and does not skip, with no PostgreSQL: a cell is never skipped.
 func newKernelDB(t testing.TB) *kernelDB {
 	t.Helper()
 	db := sqlfake.New(t)

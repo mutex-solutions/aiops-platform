@@ -576,6 +576,49 @@ entries:
       - {dir: tools/adaptergen, decision: "ADR-063 decisions 42 and 45: the adapter generator reads the descriptor set of the compiler and runs protoc-gen-go at this pin (ADR-054 decision 33)"}
     default: false
 
+  # The Go messages of OTLP, the wire of the logs, the metrics and the spans of a remote
+  # plugin (ADR-063, addition of 2026-12-23; ADR-064 decision 39). sdk/remotehost encodes
+  # them and plugins/remote decodes them, each as the bytes of a frame of the remote
+  # protocol. Of its packages common/v1, resource/v1, logs/v1, metrics/v1 and trace/v1 are
+  # linked, which reach protobuf-go alone. At v1.11.0 the module raises genproto, so the
+  # pin is v1.10.0; the LICENSE of the two is one file.
+  - id: opentelemetry-proto-go
+    names: [opentelemetry-proto-go]
+    form: library
+    behind: none
+    modules: [go.opentelemetry.io/proto/otlp]
+    pin: v1.10.0
+    licence: Apache-2.0
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: "go.opentelemetry.io/proto/otlp@v1.10.0 LICENSE, SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4, the Apache License 2.0 with its appendix left as the template; the module has no NOTICE; each of its five data packages is one generated file with the Apache-2.0 notice and \"Copyright 2019, OpenTelemetry Authors\" or 2020, and imports protobuf-go and another of the five", read: "2026-12-23", version: v1.10.0}
+    mark: needs-approval
+    importers:
+      - {dir: plugins/remote, decision: "ADR-063, addition of 2026-12-23 on the require lists: the proxy, which decodes"}
+      - {dir: sdk/remote, decision: "ADR-063, addition of 2026-12-23 on the require lists: the cross tests of the kernel side, which read what the host sends", tests: true}
+      - {dir: sdk/remotehost, decision: "ADR-063, addition of 2026-12-23 on the require lists: the plugin-side host, which encodes"}
+      - {dir: test/remotewire, decision: "ADR-063, addition of 2026-12-23 on the require lists: the cross tests of the Python SDK, which read what serve() sends", tests: true}
+    default: false
+
+  # Refused by name (ADR-063, addition of 2026-12-23): the service packages of the module
+  # above. They alone need grpc-gateway and genproto/googleapis/api, and their request
+  # messages have the bytes of the data messages. The entry has no importer, and U2 judges an
+  # import by the longest module path, so it refuses each of these packages everywhere.
+  - id: opentelemetry-proto-collector
+    names: [opentelemetry-proto-collector]
+    form: library
+    behind: none
+    modules: [go.opentelemetry.io/proto/otlp/collector]
+    pin: v1.10.0
+    licence: Apache-2.0
+    verdict: replace-or-rebuild
+    modes: [none]
+    evidence:
+      - {source: "go.opentelemetry.io/proto/otlp@v1.10.0 collector/logs/v1, collector/metrics/v1 and collector/trace/v1, whose files *.pb.gw.go import grpc-gateway/v2", read: "2026-12-23", version: v1.10.0}
+    mark: needs-approval
+    default: false
+
   # The proto compiler release of protocolbuffers/protobuf, the one compiler of ADR-063
   # decision 45, in the form of ADR-054 decision 33. The adapter generator fetches it by
   # version and by the SHA-256 of its archive and of its binary into a temporary
@@ -1166,6 +1209,29 @@ entries:
       - {package: upb, version: v36.2, licence: BSD-3-Clause}
       - {package: utf8_range, version: v36.2, licence: MIT}
       - {package: libgcc, version: GCC 10.2.1, licence: GPL-3.0-or-later WITH GCC-exception-3.1}
+    default: false
+
+  # The Python messages of OTLP, the wire of the logs, the metrics and the spans of a Python
+  # plugin (ADR-063, addition of 2026-12-23; ADR-064 decision 39). aiops_sdk/telemetry.py
+  # encodes them, each as the bytes of a frame of the remote protocol; it imports the
+  # modules common/v1, logs/v1, metrics/v1 and trace/v1, which reach resource/v1 and the
+  # message runtime alone. The package's collector modules are imported by nothing here.
+  - id: opentelemetry-proto-python
+    names: [opentelemetry-proto-python]
+    form: library
+    behind: none
+    packages: [opentelemetry-proto]
+    imports:
+      python: [opentelemetry.proto.common.v1, opentelemetry.proto.logs.v1, opentelemetry.proto.metrics.v1, opentelemetry.proto.trace.v1]
+    pin: 1.46.2
+    licence: Apache-2.0
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: "opentelemetry_proto-1.46.2-py3-none-any.whl, 72,492 bytes, SHA-256 541730434c7e286b36add8f6cb9ec999e5ba9d005486e2542d5abe6cab540872, whose licenses/LICENSE is the text of the entry (SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4), with no NOTICE and no native code, and whose METADATA declares Apache-2.0 and requires protobuf<8.0,>=5.0 alone; opentelemetry_proto-1.46.2.tar.gz, SHA-256 2e9a64b5c4ede462fd40fb652df83056ed2dd5b1f0635bc9558bb7363a39a3e9, whose import package is the same, evidence only (licence record 10.3)", read: "2026-12-23", version: 1.46.2}
+    mark: needs-approval
+    importers:
+      - {dir: python, decision: "ADR-063, addition of 2026-12-23 on the require lists: the telemetry clients of the Python SDK, the pin file and the build file"}
     default: false
 
   - id: typing-extensions

@@ -10,22 +10,25 @@ import (
 	configrefsfake "github.com/mutex-solutions/aiops-platform/sdk/def/configrefs/v0/fake"
 	kekfake "github.com/mutex-solutions/aiops-platform/sdk/def/kek/v0/fake"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
-	sqlfake "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/fake"
+	metricsfake "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0/fake"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 )
 
 func TestCycle(t *testing.T) {
 	launchFake, launchPlugin := launchfake.New()
 	configrefsFake, configrefsPlugin := configrefsfake.New()
 	tenantsFake, tenantsPlugin := tenantsfake.New()
-	sqlFake, sqlPlugin := sqlfake.New()
+	sqlFake := sqlfake.For(t, zzplugin.Plugin)
 	kekFake, kekPlugin := kekfake.New()
+	metricsFake, metricsPlugin := metricsfake.New()
 	cycle.Run(t, zzplugin.Plugin, nil, nil,
 		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
 		cycle.Fake{Plugin: configrefsPlugin, Inventory: configrefsFake.Inventory},
 		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
-		cycle.Fake{Plugin: sqlPlugin, Inventory: sqlFake.Inventory},
+		cycle.Fake{Plugin: sqlFake.Plugin, Inventory: sqlFake.Fake.Inventory},
 		cycle.Fake{Plugin: kekPlugin, Inventory: kekFake.Inventory},
+		cycle.Fake{Plugin: metricsPlugin, Inventory: metricsFake.Inventory},
 	)
 }

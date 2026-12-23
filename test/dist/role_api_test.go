@@ -34,10 +34,7 @@ func TestRoleAPIOnAppliedDatabaseOnDSN(t *testing.T) {
 	if os.Getenv("AIOPS_TEST_DSN") == "" {
 		t.Skip("requires the PostgreSQL test store")
 	}
-	d, err := Distribution()
-	if err != nil {
-		t.Fatal(err)
-	}
+	d := durableDist(t)
 	db, env := durableSite(t)
 	patch := filepath.Join(t.TempDir(), "roles.yml")
 	if err := os.WriteFile(patch, fmt.Appendf(nil, roleRows, db.RolePrefix), 0o600); err != nil {

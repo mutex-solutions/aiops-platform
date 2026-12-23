@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"time"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -126,4 +127,18 @@ type Drained interface {
 // any other, naming it.
 type AvailabilityRecheck interface {
 	Recheck(key kernel.AnyKey) error
+}
+
+// RemoteLimits is what the limits of the process give each remote plugin, which the
+// launcher hands the function that builds the plugin's value: the deadline of a load, and
+// the bounds of what one instance sends as telemetry (ADR-064 decision 39; the addition of
+// 2026-12-23 under ADR-041 decision 35). It is data beside no key, and each number is
+// positive.
+type RemoteLimits struct {
+	Load             time.Duration // Apply of the row
+	Series           int           // the series of all metrics of an activation
+	AttributeKeys    int           // the attributes of a point, a span or a log record
+	ValueBytes       int           // the value of an attribute, and the name of a span
+	ExportsPerSecond int           // metrics, spans and logs together, with a burst of twice this
+	RecordsPerExport int           // the points, spans or log records of one export
 }

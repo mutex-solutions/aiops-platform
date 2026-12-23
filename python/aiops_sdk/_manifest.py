@@ -46,6 +46,10 @@ LISTS = {"capabilities": ("network", "secrets")}
 #: INTEGRATION are the keys of one entry of [[integrates]] (ADR-048 decision 5).
 INTEGRATION = ("system", "versions", "tested", "credential", "license")
 
+#: DURABLE is the kind of durable state that a plugin keeps through a callback, by the
+#: definition of the callback (ADR-048, its note of 2026-12-23 on the callbacks of S3).
+DURABLE = {"blob": "blob", "kv": "kv", "secrets": "secretScope"}
+
 #: PYTHON are the keys of the [python] table: the module, since the decorators carry the
 #: rest (ADR-048 decisions 25 and 47).
 PYTHON = ("module",)
@@ -327,7 +331,8 @@ def _fields(values: dict, declared: _decl.Declarations, schema: dict) -> list[tu
     hooks = {(listener.hook.name, listener.stage) for listener in declared.listeners}
     fields.append(("hooks", [{"hook": hook, "stage": stage} for hook, stage in sorted(hooks)]))
     fields.append(("configSchema", schema))
-    fields.append(("durable", []))
+    kinds = {DURABLE[use.definition.name] for use in declared.uses if use.definition.name in DURABLE}
+    fields.append(("durable", [{"kind": kind} for kind in sorted(kinds)]))
     versions: dict[str, dict[int, int]] = {}
     for definition in declared.definitions:
         versions.setdefault(definition.name, {})[definition.major] = definition.minor

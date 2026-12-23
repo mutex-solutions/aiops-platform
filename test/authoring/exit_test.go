@@ -451,7 +451,7 @@ func (x *exit) pack(m *exitenv.Machine) {
 	})
 	t.Run("P1", func(t *testing.T) {
 		m.T = t
-		m.Must("", "aiopsctl", "plugin", "new", "connector", packID)
+		m.Must("", "aiopsctl", "plugin", "new", "connector", packID, "--plugin", "aiops/example-echoer")
 		dir := filepath.Join(m.Work, "connector-echo")
 		if b := exitenv.Read(t, filepath.Join(dir, "bundle.yaml")); !strings.Contains(b, `{id: example-echoer, plugin: aiops/example-echoer, roles: [api, worker], enabled: false, config: {"name":"loud","prefix":"LOUD "}}`) {
 			t.Errorf("plugin new connector wrote no disabled row of the instantiable echoer with its first example:\n%s", b)

@@ -114,7 +114,7 @@ func swapDistribution(t *testing.T, one, two *holder) serve.Distribution {
 	}
 	keys, mods := d.Registry.Keys, Modules()
 	for _, p := range []kernel.Plugin{one.plugin("aiops-test/swap-one"), two.plugin("aiops-test/swap-two"), users} {
-		defs, ran := []string{"kv", "launch"}, `{"kv": {"version": "0.1", "suite": 1}, "launch": {"version": "0.7"}}`
+		defs, ran := []string{"kv", "launch"}, `{"kv": {"version": "0.1", "suite": 1}, "launch": {"version": "0.8"}}`
 		if p.ID == users.ID {
 			defs, ran = defs[:1], `{"kv": {"version": "0.1"}}`
 		}

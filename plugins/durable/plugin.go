@@ -18,6 +18,7 @@ import (
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	driver "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
@@ -75,6 +76,7 @@ func pluginSpec(m *Memory) plugin.Spec[Config] {
 			kernel.Need(tenants.Key),
 			kernel.Need(composition.Key),
 			kernel.Need(kernel.LoggerKey),
+			kernel.Want(metrics.Key), // its series (decision 18)
 		},
 		Provides: []kernel.AnyKey{sd.Key, sd.PurgeKey},
 		Hooks:    []kernel.HookUse{loader.EntryInit.Use(kernel.DefaultStage), reload.Operation.Use(kernel.DefaultStage)},

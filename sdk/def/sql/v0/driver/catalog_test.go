@@ -4,7 +4,6 @@ package driver_test
 
 import (
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
@@ -57,19 +56,11 @@ func refuseCatalog(t testing.TB, b *sqlfake.Bundle, name, ddl string, platform [
 	}
 }
 
-func needDSN(t testing.TB) {
-	t.Helper()
-	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("set AIOPS_TEST_DSN to check a catalog against PostgreSQL")
-	}
-}
-
 const accounts = "CREATE TABLE accounts (tenant_id text NOT NULL, id text NOT NULL, name text NOT NULL, used bigint NOT NULL DEFAULT 0, PRIMARY KEY (tenant_id, id))"
 
 // A catalog that names what the applied schema lacks is refused with the version
 // (ADR-064 decisions 20 and 43): every place where an operation names a column counts.
 func TestCheckCatalogRefusesMissingTableAndColumnOnDSN(t *testing.T) {
-	needDSN(t)
 	b := sqlfake.New(t)
 	none := sql.Count[struct{}]
 	filter := func(c string) []sql.Filter { return []sql.Filter{{Column: c, Op: sql.FilterEqual}} }
@@ -105,7 +96,6 @@ func TestCheckCatalogRefusesMissingTableAndColumnOnDSN(t *testing.T) {
 // An upsert needs a unique index on exactly its key, within the tenant on a tenant table:
 // PostgreSQL finds no other for its conflict target (ADR-064 decision 20).
 func TestUpsertWithoutTenantIndexRefusedOnDSN(t *testing.T) {
-	needDSN(t)
 	b := sqlfake.New(t)
 	upsert := sql.Upsert[account, account]("op", "accounts", []string{"id"})
 	const columns = "CREATE TABLE accounts (tenant_id text NOT NULL, id text NOT NULL, name text NOT NULL"

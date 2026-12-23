@@ -8,12 +8,15 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
+	"github.com/mutex-solutions/aiops-platform/internal/serve"
+	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
 
 // killedWorker holds the live layer and the environment of the process that
@@ -33,7 +36,11 @@ func TestKilledWorkerProcess(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &with); err != nil {
 		t.Fatal(err)
 	}
-	startEnv(t, with.Env, "smoke", with.Live).wait()
+	d, home := durableDist(t), t.TempDir()
+	trusted.Write(t, home, d.Signed)
+	code := serve.Run(context.Background(), "aiops-test", serve.Env{Args: []string{"--profile", "smoke", "--home", home, "--patch", with.Live},
+		Getenv: func(n string) string { return with.Env[n] }, Stdout: os.Stdout, Stderr: os.Stderr, Signals: make(chan os.Signal)}, d)
+	t.Fatalf("exited with %d before it was killed", code)
 }
 
 // TestKilledWorkerOnDSN kills a process with SIGKILL while a subscriber is at work on an
@@ -51,9 +58,20 @@ func TestKilledWorkerOnDSN(t *testing.T) {
 		t.Fatal(err)
 	}
 	temp := t.TempDir() // a killed process removes nothing
+	output, err := os.Create(filepath.Join(temp, "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { // after the last process has been killed
+		_ = output.Close()
+		if out, err := os.ReadFile(output.Name()); t.Failed() {
+			t.Logf("the processes wrote (%v):\n%s", err, out)
+		}
+	}()
 	start := func() (kill func()) {
 		c := exec.Command(os.Args[0], "-test.run=^TestKilledWorkerProcess$")
 		c.Env = append(os.Environ(), killedWorker+"="+string(with), "TMPDIR="+temp)
+		c.Stdout, c.Stderr = output, output
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -80,7 +98,12 @@ func TestKilledWorkerOnDSN(t *testing.T) {
 
 	kill := start()
 	defer func() { kill() }()
-	poll(t, "a subscriber", func() bool { return ask("SELECT topic FROM events_outbox.subscriber") == "news" })
+	// The boot of a process of its own takes most of poll's 30 s on a busy machine.
+	for begun := time.Now(); ask("SELECT topic FROM events_outbox.subscriber") != "news"; time.Sleep(100 * time.Millisecond) {
+		if time.Since(begun) > 2*time.Minute {
+			t.Fatal("timed out waiting for a subscriber")
+		}
+	}
 	emit("one")
 	poll(t, "the first event", func() bool { return slices.Equal(taken(), []string{"one"}) })
 	locks := func(granted string) bool {

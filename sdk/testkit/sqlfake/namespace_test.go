@@ -84,9 +84,6 @@ type namespaces struct {
 
 func newNamespaces(t *testing.T) *namespaces {
 	t.Helper()
-	if !anEngine() {
-		t.Skip("set AIOPS_TEST_DSN, or AIOPS_TEST_EMBEDDED=1, to exercise a definition-owned namespace on PostgreSQL")
-	}
 	n := &namespaces{T: t, b: sqlfake.New(t)}
 	n.m = fake.Logins{DSN: n.b.DSN, Prefix: n.b.RolePrefix}
 	for name, p := range map[string]*driver.Provider{"first": &n.first, "second": &n.second} {
@@ -272,9 +269,6 @@ func TestGrantNamespaceRunsAgainAfterADeadlockOnDSN(t *testing.T) {
 // ADR-064 decisions 8 and 43: two instances of one provider of events work at once on one
 // server, each on the outbox, the writer role and the rights that durable makes on a site.
 func TestTwoInstancesOfAnEventsProviderOnDSN(t *testing.T) {
-	if !anEngine() {
-		t.Skip("set AIOPS_TEST_DSN, or AIOPS_TEST_EMBEDDED=1, to run two instances on PostgreSQL")
-	}
 	ctx := t.Context()
 	run := func(b *sqlfake.Bundle, emits int) error {
 		if _, _, err := b.ProvisionSchema(ctx, sqlfake.SchemaRequest{Name: events.OutboxName, Owned: []durable.Namespace{events.Outbox}}); err != nil {

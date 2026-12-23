@@ -17,6 +17,7 @@ import (
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
@@ -65,6 +66,7 @@ type row struct {
 	jobs    jobs.Jobs
 	wake    chan struct{} // holds at most one request for a pass of the relay
 	since   time.Time     // when the row started, from which it counts the rounds of offers
+	done    metrics.Instrument
 
 	mu   sync.Mutex
 	live map[topicKey]*subscriber // and what they hold
@@ -77,7 +79,8 @@ type topicKey struct{ scope, topic string }
 // provider of jobs works them, on the worker role (03-c3-kernel.md section 9).
 func Apply(c *kernel.Context, cfg *Config) error {
 	r := &row{act: c, cfg: *cfg, log: kernel.LoggerKey.Of(c).For(c), drv: driver.DriverKey.Of(c), modules: launch.ModuleTableKey.Of(c),
-		mint: tenants.Key.Of(c), jobs: jobs.Key.Of(c), wake: make(chan struct{}, 1), since: time.Now(), live: map[topicKey]*subscriber{}}
+		mint: tenants.Key.Of(c), jobs: jobs.Key.Of(c), wake: make(chan struct{}, 1), since: time.Now(), live: map[topicKey]*subscriber{},
+		done: metrics.For(c).Counter("aiops_events_deliver_total", "The deliveries of an event to a subscriber.", "outcome")}
 	if err := events.Key.ProvideFor(c, func(caller *kernel.Context) events.Events { return &view{r, caller} }); err != nil {
 		return err
 	}

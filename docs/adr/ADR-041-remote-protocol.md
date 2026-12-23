@@ -3344,6 +3344,19 @@ list against the code and the texts at `bbfd839` shows these facts:
       log line says how many spans were left. Not chosen: a callback that is
       accepted while the plugin unloads, which lets a disposer write to `kv` after the
       kernel has ended the activation.
+      Later on 2026-12-23, with the code of `aiops-sdk` and under the same delegation, as
+      ADR-064 records it for the Go host: an export that the kernel refuses unread, `inactive`
+      or `bound`, goes back to its buffer, before what came since, and after any other failure
+      it does not, since a counter that is read twice counts twice; what the process drops is
+      counted in a line of log, one a minute at most; and the lines of a step go before its
+      `Activated` or `ConfigUpdated`. Of `aiops-sdk` alone: one `Logs` frame at a time waits
+      for a transport that takes none, except before such an answer and at the unload, so a
+      kernel that does not read costs one frame of memory. Lines that a lost session leaves go
+      to standard error, as those that no activation takes do. A text over
+      4,096 bytes loses its middle, with a mark that names its size: the kernel drops a longer
+      log line whole at the default bound, and the two ends of a traceback say what failed and
+      where. A known ceiling: an operator who raises `remoteValueBytes` does not get the middle
+      back. A histogram has the default buckets of `metrics`, since the method names none.
     - **What the kernel reads of OTLP.** Of metrics: a `Sum` that is monotonic with delta
       temporality is a counter; a `Gauge` is a gauge; a `Histogram` with delta temporality,
       explicit bounds and `count` 1 is one observation of `sum`. Of traces: a finished

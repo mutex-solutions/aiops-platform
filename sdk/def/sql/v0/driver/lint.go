@@ -98,13 +98,15 @@ func (l *linter) statement(ts []lexeme, outer map[string]int) {
 			l.report(ts[n.start].line, "the migration names %s, an object outside the schema %s of the plugin", strings.TrimSuffix(strings.Join(n.parts, "."), "."), l.own)
 		}
 	}
+	extension := false // whose schema is an option after its name
 	for i, t := range ts {
+		extension = !t.is(";") && (extension || t.word("extension") && at(i-1).word("create", "alter"))
 		switch {
 		case t.word("policy") && at(i-1).word("create", "alter", "drop"):
 			l.report(at(i-1).line, "the migration writes a policy; the applier writes those of the schema")
 		case t.word("row") && at(i+1).word("level") && at(i+2).word("security"):
 			l.report(t.line, "the migration alters row-level security, which the applier writes")
-		case t.word("schema") && at(i-1).word("create", "drop", "alter", "set", "in", "on"):
+		case t.word("schema") && at(i-1).word("create", "drop", "alter", "set", "in", "on") || extension && t.word("schema"):
 			l.schemas(at, i+1, "names")
 		case t.word("search_path") && at(i-1).word("set", "local", "session") && (at(i+1).is("=") || at(i+1).word("to")):
 			l.schemas(at, i+2, "puts in the search path")

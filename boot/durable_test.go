@@ -152,6 +152,11 @@ func TestDurableClausesRefuse(t *testing.T) {
 			m.Instantiable = true
 			return m
 		}(), nil, "instantiable"},
+		{"instantiable with a schema", func() Manifest {
+			m := durablePlug(schema(false, `{kind: expand, version: 1}`, base))
+			m.Instantiable = true
+			return m
+		}(), nil, "not a schema"},
 		{"migration gap", func() Manifest {
 			m := durablePlug(schema(false, `{kind: expand, version: 1}`, base))
 			m.Durable = []any{map[string]any{"kind": "schema", "version": int64(2), "migrator": false,

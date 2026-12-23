@@ -6,26 +6,41 @@ package load_test
 import (
 	"testing"
 
+	blobfake "github.com/mutex-solutions/aiops-platform/sdk/def/blob/v0/fake"
 	eventsfake "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0/fake"
+	httpfake "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0/fake"
 	jobsfake "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0/fake"
 	kvfake "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0/fake"
-	sqlfake "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/fake"
+	limiterfake "github.com/mutex-solutions/aiops-platform/sdk/def/limiter/v0/fake"
+	metricsfake "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0/fake"
+	secretsfake "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/fake"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 	zzplugin "github.com/mutex-solutions/aiops-platform/test/dist/plugins/load"
 )
 
 func TestCycle(t *testing.T) {
 	tenantsFake, tenantsPlugin := tenantsfake.New()
-	sqlFake, sqlPlugin := sqlfake.New()
+	sqlFake := sqlfake.For(t, zzplugin.Plugin)
+	blobFake, blobPlugin := blobfake.New()
 	eventsFake, eventsPlugin := eventsfake.New()
+	httpFake, httpPlugin := httpfake.New()
 	jobsFake, jobsPlugin := jobsfake.New()
 	kvFake, kvPlugin := kvfake.New()
+	limiterFake, limiterPlugin := limiterfake.New()
+	metricsFake, metricsPlugin := metricsfake.New()
+	secretsFake, secretsPlugin := secretsfake.New()
 	cycle.Run(t, zzplugin.Plugin, nil, nil,
 		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
-		cycle.Fake{Plugin: sqlPlugin, Inventory: sqlFake.Inventory},
+		cycle.Fake{Plugin: sqlFake.Plugin, Inventory: sqlFake.Fake.Inventory},
+		cycle.Fake{Plugin: blobPlugin, Inventory: blobFake.Inventory},
 		cycle.Fake{Plugin: eventsPlugin, Inventory: eventsFake.Inventory},
+		cycle.Fake{Plugin: httpPlugin, Inventory: httpFake.Inventory},
 		cycle.Fake{Plugin: jobsPlugin, Inventory: jobsFake.Inventory},
 		cycle.Fake{Plugin: kvPlugin, Inventory: kvFake.Inventory},
+		cycle.Fake{Plugin: limiterPlugin, Inventory: limiterFake.Inventory},
+		cycle.Fake{Plugin: metricsPlugin, Inventory: metricsFake.Inventory},
+		cycle.Fake{Plugin: secretsPlugin, Inventory: secretsFake.Inventory},
 	)
 }

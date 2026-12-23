@@ -8,15 +8,18 @@ import (
 
 	zzplugin "github.com/mutex-solutions/aiops-platform/plugins/kv-postgres"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
-	sqlfake "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/fake"
+	metricsfake "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 )
 
 func TestCycle(t *testing.T) {
-	sqlFake, sqlPlugin := sqlfake.New()
+	sqlFake := sqlfake.For(t, zzplugin.Plugin)
 	launchFake, launchPlugin := launchfake.New()
+	metricsFake, metricsPlugin := metricsfake.New()
 	cycle.Run(t, zzplugin.Plugin, nil, nil,
-		cycle.Fake{Plugin: sqlPlugin, Inventory: sqlFake.Inventory},
+		cycle.Fake{Plugin: sqlFake.Plugin, Inventory: sqlFake.Fake.Inventory},
 		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
+		cycle.Fake{Plugin: metricsPlugin, Inventory: metricsFake.Inventory},
 	)
 }

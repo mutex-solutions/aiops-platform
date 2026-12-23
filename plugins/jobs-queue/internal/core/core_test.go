@@ -163,7 +163,7 @@ func TestWaitsAreSpread(t *testing.T) {
 }
 
 // Two leaders that both make the run of one minute make one job (ADR-064 decision 11).
-func TestARunIsUniqueInItsMinute(t *testing.T) {
+func TestARunIsUniqueInItsMinuteOnDSN(t *testing.T) {
 	if os.Getenv("AIOPS_TEST_DSN") == "" {
 		t.Skip("AIOPS_TEST_DSN is unset")
 	}

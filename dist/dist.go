@@ -23,7 +23,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"time"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/loader"
@@ -93,7 +92,7 @@ const ModulePath = "github.com/mutex-solutions/aiops-platform"
 // each entry under the id of its manifest, with remote, the factory of the table, as
 // Registry.Remote (ADR-044 decision 39). The test distribution calls it with this list
 // plus its own.
-func Table(remote func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error), mods ...Module) (boot.Registry, error) {
+func Table(remote func(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error), mods ...Module) (boot.Registry, error) {
 	t := boot.ModuleTable{}
 	var errs []error
 	for _, m := range mods {

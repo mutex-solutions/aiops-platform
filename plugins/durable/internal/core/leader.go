@@ -21,6 +21,7 @@ import (
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	driver "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
@@ -46,8 +47,9 @@ const (
 // errLater ends the part of the work that somebody waits for: the loop goes on with it.
 var errLater = errors.New("it takes longer than bootWait of the durable row, and the leader goes on with it")
 
-// errYield ends a try of the loop when an operation or a purge begins, which would wait for it.
-var errYield = errors.New("an operation or a purge begins")
+// errYield ends a try of the loop or the first pass of a term that an operation, a purge or a
+// row would wait for.
+var errYield = errors.New("an operation or a purge came before it was made, and the leader goes on with it")
 
 type activation struct {
 	act       *kernel.Context
@@ -60,6 +62,7 @@ type activation struct {
 	recheck   launch.AvailabilityRecheck
 	mint      tenants.Mint
 	comp      composition.Reader
+	runs      metrics.Instrument // of migrations, by outcome (ADR-064 decision 18)
 	memory    *Memory
 	wait      time.Duration // how long the start of a row waits for a pass
 	until     time.Time     // when that ends for the rows of this start
@@ -74,19 +77,20 @@ type activation struct {
 	created  map[sd.Kind]map[string]bool
 	createMu sync.Mutex
 	trying   context.CancelCauseFunc // ends the try of the loop, or the first pass of a term, that runs; nil without one
-	yields   int                     // operations that begin or end and purges, for which the loop starts no try
+	at       composition.Row         // the row that the pass which runs is at
+	yields   int                     // operations that begin or end and purges that wait for reconcile or have it: no try starts
 
 	// reconcile holds one token, which serialises the expansion, the end of an operation and
 	// a purge, and guards the rest. Unlike a mutex, a wait for it can end with a context.
 	reconcile chan struct{}
-	slowBy    time.Time        // when that operation has no more time for the rows of slow
-	idle      string           // why no term runs, for the rows that wait for one
-	stuck     bool             // and it is no other leader: the row of this one says so too
-	unsettled bool             // what is attached does not follow the committed generation yet
-	expanded  map[unit]bool    // what is made for the rows, by plugin and scope
-	schemata  map[string]bool  // the plugins whose roles and schema are made
-	faults    map[string]fault // by row, why it waits
-	cut       map[string]bool  // the rows that the last pass of the loop did not get to the end of, for an operation or a purge
+	slowBy    time.Time                     // when that operation has no more time for the rows that it did not bring
+	idle      string                        // why no term runs, for the rows that wait for one
+	stuck     bool                          // and it is no other leader: the row of this one says so too
+	unsettled bool                          // what is attached does not follow the committed generation yet
+	expanded  map[unit]bool                 // what is made for the rows, by plugin and scope
+	made      map[launch.MountedModule]bool // the modules of the rows that a pass came to the end of
+	schemata  map[string]bool               // the plugins whose roles and schema are made
+	faults    map[string]fault              // by row, why it waits
 	op        *flight
 }
 
@@ -96,7 +100,7 @@ type flight struct {
 	mu        sync.Mutex
 	operating bool            // a reload is in flight, whose verdict waits for its rows
 	open      bool            // the same, or one ended with its candidate neither committed nor restored
-	slow      map[string]bool // the rows that were slow when it began
+	slow      map[string]bool // the rows that were slow when it began, or for a leader that came later; nil when none runs
 	candidate map[string]bool // the scopes that became active since it began, over its terms
 	undone    map[string]bool // those of candidates that were restored, until they are detached
 }
@@ -184,7 +188,9 @@ func Apply(c *kernel.Context, rolePrefix string, wait time.Duration, mem *Memory
 	a := &activation{act: c, prefix: rolePrefix, log: kernel.LoggerKey.Of(c).For(c),
 		platform: sql.PlatformKey.Of(c), migration: driver.MigrationKey.Of(c),
 		modules: launch.ModuleTableKey.Of(c), schemas: launch.ModuleSchemasKey.Of(c), recheck: launch.AvailabilityRecheckKey.Of(c),
-		mint: tenants.Key.Of(c), comp: composition.Key.Of(c), memory: mem, wait: wait, until: time.Now().Add(wait),
+		mint: tenants.Key.Of(c), comp: composition.Key.Of(c), memory: mem,
+		runs: metrics.For(c).Counter("aiops_durable_migration_total", "The runs of the migrations of a schema or of the namespace of a definition, by how they ended.", "outcome"),
+		wait: wait, until: time.Now().Add(wait),
 		wake: make(chan struct{}, 1), terms: make(chan *term), reconcile: make(chan struct{}, 1),
 		kinds: map[sd.Kind]sd.Reconciler{}, idle: "durable: this process does not lead yet", stuck: true}
 	booted := launch.ReadyKey.Of(c).Booted()
@@ -321,8 +327,8 @@ func (a *activation) lead(ctx context.Context) (err error) {
 	}()
 	a.must()
 	defer a.unlock()
-	a.unsettled = true
-	a.expanded, a.schemata, a.faults, a.cut = map[unit]bool{}, map[string]bool{}, map[string]fault{}, nil
+	a.unsettled, a.slowBy = true, time.Time{}
+	a.expanded, a.schemata, a.faults, a.made = map[unit]bool{}, map[string]bool{}, map[string]fault{}, map[launch.MountedModule]bool{}
 	a.mu.Lock()
 	a.needed, a.created = map[sd.Kind]map[string]bool{}, map[sd.Kind]map[string]bool{}
 	a.mu.Unlock()
@@ -337,16 +343,21 @@ func (a *activation) lead(ctx context.Context) (err error) {
 	if least := time.Now().Add(a.wait / 2); by.Before(least) {
 		by = least
 	}
-	pass, cancel := context.WithDeadlineCause(t.ctx, by, errLater)
-	defer cancel()
-	// In an operation, whose verdict waits for the rows that it brings, the pass has no limit
-	// but the end of that operation, which interrupt tells.
-	whole, end := context.WithCancelCause(t.ctx)
+	// interrupt ends the pass for whoever waits for the token now or later.
+	pass, end := context.WithCancelCause(t.ctx)
 	defer end(nil)
-	a.setTrying(end)
+	a.mu.Lock()
+	if a.trying = end; a.yields != 0 {
+		end(errYield)
+	}
+	a.mu.Unlock()
 	defer a.setTrying(nil)
 	if a.op.inFlight() {
-		pass, by = whole, time.Time{}
+		by = time.Time{} // its verdict waits for the rows that it brings, to its end
+	} else {
+		var cancel context.CancelFunc
+		pass, cancel = context.WithDeadlineCause(pass, by, errLater)
+		defer cancel()
 	}
 	if err := errors.Join(a.settle(pass), a.expandMounted(pass, by)); t.ctx.Err() != nil || errors.Is(err, kernel.ErrInactive) {
 		return fmt.Errorf("mounted rows: %w", errors.Join(err, t.ctx.Err()))
@@ -466,8 +477,16 @@ func (a *activation) notify() {
 
 // adopted expands the rows for a listener of the loader. A reload waits for all of it, since
 // its verdict does. Any other mount belongs to the start of a group, which has a deadline of
-// its own: it waits as long as the start of this row may, and the loop does the rest.
+// its own: it waits as long as the start of this row may, and the loop does the rest. It
+// waits for no row that has left the tree, as those of a candidate have when a rollback
+// mounts a row.
 func (a *activation) adopted(ctx context.Context) {
+	a.mu.Lock()
+	at, end := a.at, a.trying
+	a.mu.Unlock()
+	if end != nil && at.ID != "" && !holds(a.comp.Mounted(composition.ScopeProcess), at) {
+		end(errYield)
+	}
 	var by time.Time
 	if !a.op.inFlight() {
 		by = a.until
@@ -504,6 +523,11 @@ func (a *activation) follow(ctx context.Context, work func(context.Context) erro
 		return true, err
 	}
 	defer a.unlock()
+	return a.led(ctx, work)
+}
+
+// led is follow for who has the token.
+func (a *activation) led(ctx context.Context, work func(context.Context) error) (left bool, err error) {
 	t := a.leads()
 	if t == nil {
 		a.tell()
@@ -535,8 +559,10 @@ func (a *activation) left() bool {
 	return a.unsettled
 }
 
-// interrupt ends the try of the loop that runs, and has the loop start none until the function
-// that it returns is called. The loop goes on then with what it left.
+// interrupt ends the try of the loop or the first pass of a term that runs, and has the loop
+// start none until the function that it returns is called, once. The loop goes on then with
+// what was left. An operation that has begun and a purge call it before they give back the
+// token, since it ends the first pass of a term that begins before that call.
 func (a *activation) interrupt() (resume func()) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

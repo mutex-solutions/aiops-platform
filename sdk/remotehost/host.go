@@ -39,16 +39,18 @@ import (
 // addition of 2026-11-30, answer 4, and that of 2026-12-01, Q28 (a)). plugin is the
 // value that plugin.Define returns; version is the version of the plugin.yaml whose
 // bytes are manifest, which Identify carries with the digest of those bytes; adapters
-// are the generated adapter of each registry that the plugin contributes to. Serve
-// listens in the form that AIOPS_REMOTE_LISTEN and AIOPS_REMOTE_CREDENTIALS give (decision
-// 23), logs to the standard error stream and serves the protocol until ctx ends, and then
-// returns nil; with a ctx that ends during its start it serves nothing. Manifest
+// are the generated adapter of each registry that the plugin contributes to and the client
+// of each definition that it calls back. Serve listens in the form that AIOPS_REMOTE_LISTEN
+// and AIOPS_REMOTE_CREDENTIALS give (decision 23) and serves the protocol until ctx ends.
+// It logs to the kernel while the process holds an activation, and to the standard error
+// stream otherwise (logBuffer). Once ctx has ended it returns nil; with a ctx that ends during its start it serves nothing. Manifest
 // bytes that it cannot read, an adapter with no key or with the key of another, and a
 // version, a plugin id or a definition of an adapter that is not valid UTF-8, a field of
 // Identify, refuse the start, the last with an error that names the field, and so do a
 // nil adapter and two adapters of one definition, at one minor or at two.
 func Serve(ctx context.Context, plugin kernel.Plugin, version string, manifest []byte, adapters ...remote.Adapter) error {
-	h := &host{plugin: plugin, version: version, manifest: manifest, adapters: adapters, log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
+	h := &host{plugin: plugin, version: version, manifest: manifest, adapters: adapters}
+	h.log = slog.New(h.logs.to(slog.NewTextHandler(os.Stderr, nil)))
 	lis, creds, err := h.listen(os.Getenv)
 	if err != nil {
 		return err
@@ -65,6 +67,7 @@ type host struct {
 	manifest []byte
 	adapters []remote.Adapter
 	log      *slog.Logger
+	logs     logBuffer // the lines of log that wait for the kernel, where log is made by it
 
 	digest    string          // the manifest digest of decision 11
 	volatile  bool            // the manifest marks a path volatile: the plugin has a hand-off
@@ -231,7 +234,8 @@ func (h *host) start() error {
 	h.volatile = v
 	h.acts = map[remote.ID]*activation{}
 	for _, a := range h.adapters {
-		h.providers = append(h.providers, kernel.Define(kernel.Plugin{ID: "remotehost/" + a.Definition(), Provides: []kernel.AnyKey{a.Key()}}))
+		h.providers = append(h.providers, kernel.Define(kernel.Plugin{ID: "remotehost/" + a.Definition(), Provides: []kernel.AnyKey{a.Key()},
+			Inject: []kernel.Dep{kernel.Need(kernel.LoggerKey)}}))
 	}
 	if h.root, err = kernel.New(h.kernelConfig()); err != nil {
 		return fmt.Errorf("the kernel of the plugin process: %w", err)
@@ -247,6 +251,7 @@ func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.Tran
 		lis.Close()
 		return err
 	}
+	defer h.logs.every(flushEvery)()
 	defer func() {
 		closing, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()

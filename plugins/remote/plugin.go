@@ -11,9 +11,9 @@
 // own. Proxy, the factory of the module table, and Factory, which the test distribution
 // calls with shorter Timings, build the same value with kernelside.Dial and take no
 // connection (the owner answers of 2026-12-05 on group 2, answers G2-Q4, G2-Q12 and
-// G2-QA, under ADR-041 decision 35). Each takes the load deadline of the run beside the
-// manifest, which its caller reads after --limits takes effect (ADR-041 decision 16, its
-// addition of 2026-12-14). The logic is in plugins/remote/internal/proxy, which the three
+// G2-QA, under ADR-041 decision 35). Each takes the limits of the run beside the manifest,
+// the load deadline and the bounds of telemetry, which its caller reads after --limits takes
+// effect (ADR-041 decision 16, its addition of 2026-12-14). The logic is in plugins/remote/internal/proxy, which the three
 // reach through one builder: Over with the Timings of a release, and Factory with those it
 // is given, which Over does not take.
 package remote
@@ -22,19 +22,28 @@ import (
 	"context"
 	"fmt"
 	"runtime/debug"
-	"time"
+	"slices"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/remote/internal/proxy"
+	blob "github.com/mutex-solutions/aiops-platform/sdk/def/blob/v0"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0"
+	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
+	secrets "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0"
 	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	tracer "github.com/mutex-solutions/aiops-platform/sdk/def/tracer/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
+	remoteblob "github.com/mutex-solutions/aiops-platform/sdk/remote/def/blob/v0"
 	remoteechoers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/echoers/v0"
+	remotekv "github.com/mutex-solutions/aiops-platform/sdk/remote/def/kv/v0"
+	remotesecrets "github.com/mutex-solutions/aiops-platform/sdk/remote/def/secrets/v0"
 	remotestampers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/stampers/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 )
@@ -49,18 +58,19 @@ type Config struct{}
 // Plugin is the defined value of the proxy plugin, with its fixed needs: sidecars,
 // which tells it the endpoint of the instance; cmdline, from which it reads the home
 // (ADR-041 decision 35, the addition of 2026-12-05 on group 2); remoteHandshake, the
-// handshake entry of the gate, whose one consumer it is (ADR-063 decision 57); and the
-// kernel's logger. Its entry is the one that the binding lists name.
+// handshake entry of the gate, whose one consumer it is (ADR-063 decision 57); tenantMint,
+// for the tenant of each callback (ADR-063 decision 40, its addition of 2026-12-23); and the
+// kernel's logger. It wants metrics, for the series of what it drops. Its entry is the one that the binding lists name.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID: ID,
 	Inject: []kernel.Dep{kernel.Need(sidecars.Key), kernel.Need(launch.CmdlineKey), kernel.Need(launch.RemoteHandshakeKey),
-		kernel.Need(kernel.LoggerKey)},
+		kernel.Need(tenants.Key), kernel.Need(kernel.LoggerKey), kernel.Want(metrics.Key)},
 })
 
-// Callback is a definition marked callback that the values of the proxy may serve, with
-// the hooks marked remote that it owns (answers G2-QA and G2-Q7): the caller of Over or
-// Factory passes the key of each, which no release module holds at S2b. Of reads the
-// value of the key, which may implement remote.CallbackServer and remote.ListenServer.
+// Callback is a definition marked callback that the values of the proxy may serve beside
+// those of the release (callbacks), with the hooks marked remote that it owns (answers
+// G2-QA and G2-Q7). Of reads the value of the key, which may implement
+// remote.CallbackServer and remote.ListenServer.
 type Callback = proxy.Callback
 
 // Timings is the construction data of the proxy and of the kernel side (ADR-041 decision
@@ -75,23 +85,24 @@ type Dial = func(ctx context.Context, endpoint string, files kernelside.Files) (
 // Over is the seam of the proxy (ADR-044 decision 32; answers G2-Q4 and G2-QA): the
 // value of the remote plugin whose plugin.yaml install kept is manifest, which reaches
 // its instance through dial and may serve the callbacks and the hooks of served besides
-// the registries of the table of the generated adapters. It takes the load deadline of
-// the run beside the manifest (ADR-041 decision 16, its addition of 2026-12-14), and its
-// proxy runs with the Timings of a release.
-func Over(manifest []byte, load time.Duration, dial Dial, served []Callback) (kernel.Plugin, error) {
-	return build(manifest, load, nil, dial, served, kernelside.Timings{})
+// the registries of the table of the generated adapters and the callbacks of the release.
+// It takes the limits of the run beside the manifest (ADR-041 decision 16, its addition of
+// 2026-12-14), and its proxy runs with the Timings of a release.
+func Over(manifest []byte, limits launch.RemoteLimits, dial Dial, served []Callback) (kernel.Plugin, error) {
+	return build(manifest, limits, nil, dial, served, kernelside.Timings{})
 }
 
 // Factory returns a factory of the form that Registry.Remote takes, whose values dial
 // with kernelside.Dial and run with the Timings t, and may serve the callbacks and the
-// hooks of served (answers G2-Q12 and G2-QA). The function takes the load deadline of the
-// run beside the manifest (ADR-041 decision 16, its addition of 2026-12-14). Factory takes
+// hooks of served beside the callbacks of the release (answers G2-Q12 and G2-QA). The
+// function takes the limits of the run beside the manifest (ADR-041 decision 16, its
+// addition of 2026-12-14; ADR-064 decision 39). Factory takes
 // no connection, so it is no seam: the test distribution sets Registry.Remote to it with
 // shorter Timings. The optional report function belongs to one mount: it
 // takes the proxy's reason, or the empty string to clear it (ADR-061 decision 61).
-func Factory(t kernelside.Timings, served []Callback) func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) {
-	return func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) {
-		return build(manifest, load, report, func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error) {
+func Factory(t kernelside.Timings, served []Callback) func(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error) {
+	return func(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error) {
+		return build(manifest, limits, report, func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error) {
 			return kernelside.Dial(ctx, endpoint, files, t)
 		}, served, t)
 	}
@@ -99,17 +110,18 @@ func Factory(t kernelside.Timings, served []Callback) func(manifest []byte, load
 
 // Proxy is the factory of the module table: it turns the plugin.yaml that install kept
 // of a locked remote plugin into that plugin's value (ADR-044 decision 39). It takes the
-// load deadline of the run beside the manifest, as the module table's consumer gives it
-// (ADR-041 decision 16, its addition of 2026-12-14). It is Factory with the zero Timings,
-// those of a release, and no callback.
-func Proxy(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) {
-	return Factory(kernelside.Timings{}, nil)(manifest, load, report)
+// limits of the run beside the manifest, as the module table's consumer gives them (ADR-041
+// decision 16, its addition of 2026-12-14). It is Factory with the zero Timings, those of a
+// release, and no callback beside the release's.
+func Proxy(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error) {
+	return Factory(kernelside.Timings{}, nil)(manifest, limits, report)
 }
 
 // build decodes manifest into the plugin.Manifest of FromManifest with go-yaml, as boot's
 // strict reader admitted it before the factory runs (answer G2-Q15), and makes the value
-// on the contribution set of the adapter table and of served.
-func build(manifest []byte, load time.Duration, report func(string), dial Dial, served []Callback, t kernelside.Timings) (kernel.Plugin, error) {
+// on the contribution set of the adapter table, of the callbacks of the release and of
+// served, whose entry of a definition that the release has is left out.
+func build(manifest []byte, limits launch.RemoteLimits, report func(string), dial Dial, served []Callback, t kernelside.Timings) (kernel.Plugin, error) {
 	var m plugin.Manifest
 	if err := yaml.Unmarshal(manifest, &m); err != nil {
 		return kernel.Plugin{}, fmt.Errorf("%s: the kept plugin.yaml: %w", ID, err)
@@ -119,12 +131,18 @@ func build(manifest []byte, load time.Duration, report func(string), dial Dial, 
 	for _, a := range table {
 		set.Registries = append(set.Registries, a.Key)
 	}
+	calls := callbacks()
 	for _, k := range served {
+		if !slices.ContainsFunc(calls, func(c Callback) bool { return c.Definition == k.Definition }) {
+			calls = append(calls, k)
+		}
+	}
+	for _, k := range calls {
 		set.Callbacks = append(set.Callbacks, k.Need, k.Want)
 		set.Hooks = append(set.Hooks, k.Hooks...)
 	}
-	return proxy.New(Plugin, manifest, m, set, proxy.Options{Dial: dial, Timings: t, LoadDeadline: load, Report: report,
-		Adapters: table, Callbacks: served, Release: release()})
+	return proxy.New(Plugin, manifest, m, set, proxy.Options{Dial: dial, Timings: t, Limits: limits, Report: report,
+		Adapters: table, Callbacks: calls, Release: release()})
 }
 
 // release is the release of the kernel, which the kernel's Hello carries in its
@@ -159,5 +177,22 @@ func adapters() []proxy.Adapter {
 			Register: func(c *kernel.Context, name string, call remote.Invoker, effect uint64) error {
 				return stampers.Key.Of(c).Register(c, name, remotestampers.NewStamper(call, effect))
 			}},
+	}
+}
+
+// callbacks is the table of the callbacks that the release serves, written by hand: one
+// entry for each definition of sdk/def marked callback (ADR-064 decision 39). kv and blob
+// may be a need or a want; secrets is provider-bound, so never a want; and metrics and
+// tracer are never a need, so an instance never waits for its telemetry.
+func callbacks() []Callback {
+	return []Callback{
+		{Definition: "kv", Need: kernel.Need(kv.Key), Want: kernel.Want(kv.Key),
+			Of: func(c *kernel.Context) any { return remotekv.Serve(kv.Key.Of(c)) }},
+		{Definition: "blob", Need: kernel.Need(blob.Key), Want: kernel.Want(blob.Key),
+			Of: func(c *kernel.Context) any { return remoteblob.Serve(blob.Key.Of(c)) }},
+		{Definition: "secrets", Need: kernel.Need(secrets.Key),
+			Of: func(c *kernel.Context) any { return remotesecrets.Serve(secrets.Key.Of(c)) }},
+		{Definition: "metrics", Want: kernel.Want(metrics.Key)},
+		{Definition: "tracer", Want: kernel.Want(tracer.Key)},
 	}
 }

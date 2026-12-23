@@ -52,11 +52,7 @@ func spec(open func() *queue.Store) plugin.Spec[Config] {
 		Apply: func(c *kernel.Context, _ *Config) error {
 			db := driver.DriverKey.Of(c)
 			err := db.InTx(c.Std(), func(tx sql.Tx) error {
-				raw := db.Pgx(tx)
-				if raw == nil { // the in-memory fake of sql, in the cycle test
-					return nil
-				}
-				return line.Register(c.Std(), raw)
+				return line.Register(c.Std(), db.Pgx(tx))
 			})
 			if err != nil {
 				return err

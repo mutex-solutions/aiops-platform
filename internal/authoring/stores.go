@@ -58,7 +58,9 @@ func containerTestInputs(q stores) stores {
 // published on the loopback interface. For a container, onNetwork, both are on an internal
 // network of the run; there a run that is given one store starts none, since the operator's
 // network is no place for a throwaway store, and the image path names what is missing.
-// Without a container runtime the error names the variable of each store that is missing.
+// Without a container runtime a run on the host gets no DSN, and its suites and its boot take
+// the embedded engine of sqlfake; the error names the variable of each other store that is
+// missing.
 func (t Tools) testStores(ctx context.Context, need builder.Needs, q stores, onNetwork bool) (_ stores, stop func(), err error) {
 	stop = func() {}
 	if onNetwork {
@@ -78,7 +80,7 @@ func (t Tools) testStores(ctx context.Context, need builder.Needs, q stores, onN
 	} else {
 		q.dsn, q.s3 = cmp.Or(q.dsn, os.Getenv("AIOPS_TEST_DSN")), cmp.Or(q.s3, os.Getenv(builder.S3Var))
 	}
-	var missing error
+	var missing, noObjects error
 	var engines []string
 	if need.DSN != "" && q.dsn == "" {
 		engines = append(engines, launch.StoreDatabase)
@@ -86,7 +88,8 @@ func (t Tools) testStores(ctx context.Context, need builder.Needs, q stores, onN
 	}
 	if need.S3 != "" && q.s3 == "" {
 		engines = append(engines, launch.StoreObject)
-		missing = errors.Join(missing, fmt.Errorf("%s: no object test store: set %s, or --s3 where the command takes it", need.S3, builder.S3Var))
+		noObjects = fmt.Errorf("%s: no object test store: set %s, or --s3 where the command takes it", need.S3, builder.S3Var)
+		missing = errors.Join(missing, noObjects)
 	}
 	if len(engines) == 0 || onNetwork && q != (stores{}) {
 		return q, stop, nil
@@ -107,6 +110,11 @@ func (t Tools) testStores(ctx context.Context, need builder.Needs, q stores, onN
 			network = started[0].Network
 		}
 		st, err := t.Runtime.StartStore(ctx, container.StoreRequest{Engine: engine, Owner: owner, Network: network, NetworkOnly: onNetwork, RelayBinary: relayBinary})
+		if engine == launch.StoreDatabase && !onNetwork && errors.Is(err, launch.ErrNoRuntime) {
+			t.say("test stores: no container runtime, so PostgreSQL is the embedded engine of sqlfake")
+			missing, stop = noObjects, func() {} // there is nothing to clean
+			continue
+		}
 		if err != nil {
 			if len(started) > 0 {
 				stop()

@@ -24,11 +24,11 @@ import (
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	driver "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
-	sqlfake "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/fake"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 )
 
 type fakeMigration struct {
@@ -141,9 +141,12 @@ func logTo(b *lockedBuffer) kerneltest.Option {
 	return kerneltest.WithConfig(func(c *kernel.Config) { c.LogHandler = slog.NewTextHandler(b, nil) })
 }
 
+// onSite is the row config of a leader on the database of db.
+func onSite(db *sqlfake.Bundle) map[string]any { return map[string]any{"rolePrefix": db.RolePrefix} }
+
 func mountProvider(t *testing.T) (*kernel.Root, *kernel.Fiber, *launchfake.Launcher, *Memory) {
 	t.Helper()
-	_, sqlP := sqlfake.New()
+	db := sqlfake.For(t, Plugin)
 	lf, launchP := launchfake.New()
 	lf.TableFn = func(kernel.Entry, string) (launch.ModuleInfo, bool) {
 		return launch.ModuleInfo{ID: "conformance/registrant", Provides: []string{"kv", "blob", "jobs", "events", "secrets", "sidecars", "external"}}, true
@@ -152,9 +155,9 @@ func mountProvider(t *testing.T) (*kernel.Root, *kernel.Fiber, *launchfake.Launc
 	comp.Commit(composition.Generation{Scope: composition.ScopeProcess})
 	_, tenantsP := tenantsfake.New()
 	root := kerneltest.New(t)
-	kerneltest.Mount(root, sqlP, launchP, compP, tenantsP)
+	kerneltest.Mount(root, db.Plugin, launchP, compP, tenantsP)
 	mem := NewMemory()
-	fib := root.Plugin(NewWithMemory(mem), nil)
+	fib := root.Plugin(NewWithMemory(mem), onSite(db))
 	active(t, fib)
 	return root, fib, lf, mem
 }
@@ -233,7 +236,7 @@ func TestWhenReconcilerLivesWithItsRegistrant(t *testing.T) {
 }
 
 func TestMountedPrefixOnlyRowMustNotReuseHeldName(t *testing.T) {
-	_, sqlP := sqlfake.New()
+	db := sqlfake.For(t, Plugin)
 	lf, launchP := launchfake.New()
 	comp, compP := compositionfake.New()
 	_, tenantsP := tenantsfake.New()
@@ -244,12 +247,17 @@ func TestMountedPrefixOnlyRowMustNotReuseHeldName(t *testing.T) {
 	}})
 	var log lockedBuffer
 	root := kerneltest.New(t, logTo(&log))
-	kerneltest.Mount(root, sqlP, launchP, compP, tenantsP)
+	kerneltest.Mount(root, db.Plugin, launchP, compP, tenantsP)
 	if err := root.Plugin(module, nil).Await(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	mem := NewMemory()
-	if err := mem.LoadSchema(core.Schema{PluginID: "acme/other", Name: "kvonly", Version: 1, State: core.StateDetached}); err != nil {
+	conn, err := pgx.Connect(t.Context(), db.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(t.Context())
+	if _, err := conn.Exec(t.Context(), `INSERT INTO durable.durable_schema VALUES ('acme/other', 'kvonly', 1, '', 'detached')`); err != nil {
 		t.Fatal(err)
 	}
 	lf.MountedFn = func() map[string]launch.MountedModule {
@@ -267,7 +275,7 @@ func TestMountedPrefixOnlyRowMustNotReuseHeldName(t *testing.T) {
 			Durable: launch.Durable{Entries: []any{map[string]any{"kind": "kv"}}}}, true
 	}
 	comp.Mount(composition.ScopeProcess, []composition.Row{{ID: "row", Plugin: module.ID, State: kernel.Pending}})
-	active(t, root.Plugin(NewWithMemory(mem), nil))
+	active(t, root.Plugin(NewWithMemory(mem), onSite(db)))
 	if got := mem.Namespaces(module.ID, "default"); len(got) != 0 {
 		t.Fatalf("a row whose derived name another plugin holds has the namespaces %v", got)
 	}
@@ -277,7 +285,7 @@ func TestMountedPrefixOnlyRowMustNotReuseHeldName(t *testing.T) {
 }
 
 func TestDeclareCreatesNamespaceForMountedScope(t *testing.T) {
-	_, sqlP := sqlfake.New()
+	db := sqlfake.For(t, Plugin)
 	lf, launchP := launchfake.New()
 	comp, compP := compositionfake.New()
 	_, tenantsP := tenantsfake.New()
@@ -288,7 +296,7 @@ func TestDeclareCreatesNamespaceForMountedScope(t *testing.T) {
 		return nil
 	}})
 	root := kerneltest.New(t)
-	kerneltest.Mount(root, sqlP, launchP, compP, tenantsP)
+	kerneltest.Mount(root, db.Plugin, launchP, compP, tenantsP)
 	if err := root.Plugin(rowPlugin, nil).Await(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +315,7 @@ func TestDeclareCreatesNamespaceForMountedScope(t *testing.T) {
 	}
 	comp.Mount(composition.ScopeProcess, []composition.Row{{ID: "row", Plugin: rowPlugin.ID, Origin: "acme/pack", State: kernel.Pending}})
 	mem := NewMemory()
-	if err := root.Plugin(NewWithMemory(mem), nil).Await(t.Context()); err != nil {
+	if err := root.Plugin(NewWithMemory(mem), onSite(db)).Await(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	var d sd.Durable
@@ -392,7 +400,7 @@ func TestDeclareCreatesNamespaceForMountedScope(t *testing.T) {
 }
 
 func TestDefinitionOwnedNamespaceNeedsProvidedKey(t *testing.T) {
-	_, sqlP := sqlfake.New()
+	db := sqlfake.For(t, Plugin)
 	lf, launchP := launchfake.New()
 	comp, compP := compositionfake.New()
 	_, tenantsP := tenantsfake.New()
@@ -403,7 +411,7 @@ func TestDefinitionOwnedNamespaceNeedsProvidedKey(t *testing.T) {
 	}})
 	var log lockedBuffer
 	root := kerneltest.New(t, logTo(&log))
-	kerneltest.Mount(root, sqlP, launchP, compP, tenantsP)
+	kerneltest.Mount(root, db.Plugin, launchP, compP, tenantsP)
 	if err := root.Plugin(module, nil).Await(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +427,7 @@ func TestDefinitionOwnedNamespaceNeedsProvidedKey(t *testing.T) {
 	}
 	comp.Mount(composition.ScopeProcess, []composition.Row{{ID: "row", Plugin: module.ID, State: kernel.Pending}})
 	mem := NewMemory()
-	active(t, root.Plugin(NewWithMemory(mem), nil))
+	active(t, root.Plugin(NewWithMemory(mem), onSite(db)))
 	if text := log.String(); !strings.Contains(text, "needs the plugin to provide") || mem.Known(module.ID) {
 		t.Fatalf("definitionOwned without provides is on record or not in the log: %s", text)
 	}
@@ -543,7 +551,7 @@ func TestParseDeclarations(t *testing.T) {
 }
 
 func TestDeclareChecksProvidedKeyAndPurgeMintsHandle(t *testing.T) {
-	_, sqlP := sqlfake.New()
+	db := sqlfake.For(t, Plugin)
 	lf, launchP := launchfake.New()
 	lf.TableFn = func(kernel.Entry, string) (launch.ModuleInfo, bool) {
 		return launch.ModuleInfo{ID: "aiops/registrant", Provides: []string{"blob"}}, true
@@ -552,8 +560,8 @@ func TestDeclareChecksProvidedKeyAndPurgeMintsHandle(t *testing.T) {
 	comp.Commit(composition.Generation{Scope: composition.ScopeProcess})
 	_, tenantsP := tenantsfake.New()
 	root := kerneltest.New(t)
-	kerneltest.Mount(root, sqlP, launchP, compP, tenantsP)
-	fib := root.Plugin(NewWithMemory(NewMemory()), nil)
+	kerneltest.Mount(root, db.Plugin, launchP, compP, tenantsP)
+	fib := root.Plugin(NewWithMemory(NewMemory()), onSite(db))
 	active(t, fib)
 	var d sd.Durable
 	var p sd.Purge
@@ -600,7 +608,7 @@ func purgeOn(t *testing.T, root *kernel.Root) (p sd.Purge) {
 	return p
 }
 
-func active(t *testing.T, f *kernel.Fiber) {
+func active(t testing.TB, f *kernel.Fiber) {
 	t.Helper()
 	if err := f.Await(t.Context()); err != nil {
 		t.Fatalf("Await: %v", err)

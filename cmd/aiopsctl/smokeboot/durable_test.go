@@ -63,7 +63,7 @@ func durableTableFn(t testing.TB) func(kernel.Entry, string) (launch.ModuleInfo,
 func TestDurableOnDSN(t *testing.T) {
 	dsn := os.Getenv("AIOPS_TEST_DSN")
 	if strings.TrimSpace(dsn) == "" {
-		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL durable integration case (embedded engine is S3 group 5)")
+		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL durable integration case")
 	}
 	ctx := t.Context()
 	db, err := sqlfake.Open(ctx, sqlfake.WithEnv(func(string) string { return dsn }))
@@ -519,8 +519,9 @@ func TestRestoredCandidateLosesItsRolesOnDSN(t *testing.T) {
 func TestRowMountedDuringTheFirstTermOnDSN(t *testing.T) {
 	s := newSite(t)
 	in, out := make(chan struct{}), make(chan struct{})
+	reached := sync.OnceFunc(func() { close(in) }) // the operation ends the pass and has the row tried again
 	slow := module{id: "aiops/slow", version: 1, migrator: func(context.Context, sql.Tx, sd.MigrationStep) error {
-		close(in)
+		reached()
 		<-out
 		return nil
 	}}
@@ -673,6 +674,15 @@ func TestOperationKeepsTheRolesOfItsCandidateOnDSN(t *testing.T) {
 	t.Run("of a leader that it restarts beside a long migration", operationWaitsForItsOwnRow)
 	t.Run("of a leader that lost its term", operationEndsTheFirstPass)
 	t.Run("of a leader that it brings", func(t *testing.T) { operationBringsTheLeader(t) })
+	t.Run("of a leader whose term begins with it", func(t *testing.T) { operationMeetsANewTerm(t) })
+	t.Run("of a leader whose first pass runs", func(t *testing.T) { operationMeetsTheFirstPass(t) })
+	t.Run("of a leader that comes beside an old slow row", func(t *testing.T) { operationMeetsAnOldRow(t) })
+	t.Run("that goes while the loop tries its row", func(t *testing.T) { rollbackMeetsTheLoop(t) })
+	t.Run("that goes while the first pass makes its row", func(t *testing.T) { rollbackMeetsTheFirstPass(t) })
+	t.Run("that brings nothing beside a first pass", func(t *testing.T) { operationMeetsHealthyRows(t) })
+	t.Run("that brings nothing beside a try of the loop", func(t *testing.T) { operationMeetsAHealthyTry(t) })
+	t.Run("that brings a row beside several slow ones", func(t *testing.T) { operationMeetsSlowRows(t) })
+	t.Run("that brings nothing beside a late row", func(t *testing.T) { operationMeetsALateRow(t) })
 }
 
 // keepsRole returns a check that the grant of role is the one of now: one that is taken and
@@ -814,6 +824,134 @@ func operationEndsTheFirstPass(t *testing.T) {
 	s.until("a leader", func() bool { _, purge := k.held(); return purge != nil })
 }
 
+// An operation that begins while a new term reads the registry waits for no row of its first
+// pass, which would wait for the end of that operation. The row that it brings has no limit.
+func operationMeetsANewTerm(t testing.TB) {
+	s := newSite(t)
+	blocked, long := slowly("aiops/blocked", time.Hour), slowly("aiops/long", 2*time.Second)
+	l := s.process(blocked)
+	l.startWith(map[string]any{"bootWait": "1s"})
+	s.active(l.f)
+	other, err := pgx.Connect(t.Context(), s.db.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Close(context.Background()) }()
+	tx, err := other.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), "LOCK TABLE durable.durable_schema IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	s.endSession()
+	s.until("the loss of the term", func() bool { return strings.Contains(fmt.Sprint(l.launch.Waits()), "session") })
+	s.until("the next term at the registry", func() bool { return s.waiting() != 0 })
+	begun := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	go func() {
+		begun <- errors.Join(l.reload.Progress(ctx, reload.Result{Status: reload.Running, Stage: reload.StageApply}), ctx.Err())
+	}()
+	time.Sleep(300 * time.Millisecond) // the operation waits by now
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-begun; err != nil {
+		t.Fatalf("the operation has not begun: %v", err)
+	}
+	g := composition.Generation{Scope: composition.ScopeProcess, Rows: l.rows([]module{blocked, long})}
+	l.comp.Mount(composition.ScopeProcess, g.Rows)
+	if err := l.loader.Create(t.Context(), loader.EntrySpec{ID: "new", Plugin: "test/row", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if v := l.mem.SchemaVersion(long.id); v != 1 {
+		t.Errorf("the verdict finds the new row at version %d and rows that wait for %q", v, l.launch.Waits())
+	}
+	if err := l.commit(g); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waiting counts the statements that wait for a table.
+func (s *site) waiting() (n int) {
+	s.t.Helper()
+	if err := s.admin.QueryRow(s.t.Context(), "SELECT count(*) FROM pg_locks WHERE locktype = 'relation' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())").Scan(&n); err != nil {
+		s.t.Fatal(err)
+	}
+	return n
+}
+
+// An operation that begins ends the first pass of a term as it ends a try of the loop. A row
+// that the pass did not get to the end of has bootWait then, and is slow for the operation
+// when that is over.
+func operationMeetsTheFirstPass(t testing.TB) {
+	s := newSite(t)
+	const bootWait = 4 * time.Second
+	blocked, tries := counted("aiops/blocked")
+	l := s.process()
+	l.startWith(map[string]any{"bootWait": bootWait.String()})
+	s.active(l.f)
+	rows := l.rows([]module{blocked})
+	l.comp.Mount(composition.ScopeProcess, rows)
+	l.comp.Commit(composition.Generation{Scope: composition.ScopeProcess, Rows: rows})
+	s.endSession()
+	s.until("the first pass of the next term", func() bool { return tries.Load() == 1 })
+	begun := time.Now()
+	if err := l.reload.Progress(t.Context(), reload.Result{Status: reload.Running, Stage: reload.StageApply}); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(begun); took > bootWait*3/2 {
+		t.Errorf("the operation began after %s", took)
+	}
+	time.Sleep(2 * time.Second)
+	if n := tries.Load(); n != 2 {
+		t.Errorf("the slow row had %d tries more in the operation, want the one of its begin", n-1)
+	}
+	if err := l.reload.Progress(t.Context(), reload.Result{Status: reload.RolledBack}); err != nil {
+		t.Fatal(err)
+	}
+	s.until("the next try of the loop", func() bool { return tries.Load() == 3 })
+}
+
+// A leader that is new in an operation does not know which rows were slow before it. Those
+// that the operation did not bring get bootWait once together, and do not hold its own.
+func operationMeetsAnOldRow(t testing.TB) {
+	s := newSite(t)
+	first := s.process()
+	first.start()
+	s.active(first.f)
+	blocked, tries := counted("aiops/blocked")
+	long := slowly("aiops/long", 2*time.Second)
+	l := s.process(blocked, ledger)
+	l.launch.Boot()
+	l.startWith(map[string]any{"bootWait": "1s"})
+	s.active(l.f)
+	g, err := l.candidate([]module{blocked, ledger, long})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.leave(first.f)
+	s.until("the first pass of the next leader", func() bool { return tries.Load() != 0 })
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := errors.Join(l.loader.Create(ctx, loader.EntrySpec{ID: "new", Plugin: "test/row", Enabled: true}), ctx.Err()); err != nil {
+		t.Errorf("the operation waits for a row that it did not bring: %v", err)
+	}
+	if old, own := l.mem.SchemaVersion(ledger.id), l.mem.SchemaVersion(long.id); old != 1 || own != 1 || len(l.launch.Waits()) != 1 {
+		t.Errorf("the verdict finds the old row at version %d, the new one at %d and rows that wait for %q; want 1, 1 and row-0", old, own, l.launch.Waits())
+	}
+	during := tries.Load()
+	time.Sleep(3 * time.Second)
+	if n := tries.Load() - during; n != 0 {
+		t.Errorf("the loop tried the slow row %d times during the operation", n)
+	}
+	if err := l.commit(g); err != nil {
+		t.Fatal(err)
+	}
+	s.until("the next try of the loop", func() bool { return tries.Load() > during })
+}
+
 // A leader that comes with the operation heard nothing of it, and leaves what else it brought
 // as it is. The end of the operation waits for no try of a slow row.
 func operationBringsTheLeader(t testing.TB) {
@@ -837,6 +975,207 @@ func operationBringsTheLeader(t testing.TB) {
 		t.Errorf("the end of the operation took %s", took)
 	}
 	keeps("after the commit")
+}
+
+// restores mounts mods again, as the rollback of an operation does, and fails when the row
+// that this creates waits for the leader for longer than limit.
+func (l *leader) restores(limit time.Duration, mods ...module) {
+	l.t.Helper()
+	l.comp.Mount(composition.ScopeProcess, l.rows(mods))
+	ctx, cancel := context.WithTimeout(l.t.Context(), limit)
+	defer cancel()
+	if err := errors.Join(l.loader.Create(ctx, loader.EntrySpec{ID: "back", Plugin: "test/row", Enabled: true}), ctx.Err()); err != nil {
+		l.t.Errorf("the rollback waits for a row that has left the tree: %v", err)
+	}
+	if err := l.reload.Progress(l.t.Context(), reload.Result{Status: reload.RolledBack}); err != nil {
+		l.t.Fatal(err)
+	}
+}
+
+// A row that the operation brought fails at once, so the verdict does not wait for it, and
+// the tries of the loop that follow never end by themselves. Each has a limit, and the one
+// that runs when the row leaves the tree ends then.
+func rollbackMeetsTheLoop(t testing.TB) {
+	s := newSite(t)
+	l := s.process(ledger)
+	l.launch.Boot()
+	l.startWith(map[string]any{"bootWait": "4s"})
+	s.active(l.f)
+	blocked, tries := counted("aiops/blocked")
+	block := blocked.migrator
+	blocked.migrator = func(ctx context.Context, tx sql.Tx, step sd.MigrationStep) error {
+		if tries.Load() == 0 {
+			tries.Add(1)
+			return errors.New("the connection was reset")
+		}
+		return block(ctx, tx, step)
+	}
+	if _, err := l.candidate([]module{ledger, blocked}); err != nil {
+		t.Fatal(err)
+	}
+	s.until("the second try of the loop", func() bool { return tries.Load() == 3 })
+	l.restores(2*time.Second, ledger)
+}
+
+// A term that begins in the operation makes the row that this one brought with no limit, and
+// goes on without it once the row has left the tree.
+func rollbackMeetsTheFirstPass(t testing.TB) {
+	s := newSite(t)
+	l := s.process(ledger)
+	l.startWith(map[string]any{"bootWait": "1s"})
+	s.active(l.f)
+	if err := l.reload.Progress(t.Context(), reload.Result{Status: reload.Running, Stage: reload.StageApply}); err != nil {
+		t.Fatal(err)
+	}
+	blocked, tries := counted("aiops/blocked")
+	l.comp.Mount(composition.ScopeProcess, l.rows([]module{ledger, blocked}))
+	s.endSession()
+	s.until("the first pass of the next term", func() bool { return tries.Load() == 1 })
+	l.restores(5*time.Second, ledger)
+}
+
+// A first pass that an operation ends says nothing of the rows that it did not get to the end
+// of. The verdict of the operation finds each one made that needs no longer than bootWait,
+// though the operation mounts nothing, and the reason of the one that does.
+func operationMeetsHealthyRows(t testing.TB) {
+	s := newSite(t)
+	first := s.process()
+	first.start()
+	s.active(first.f)
+	quick, blocked := slowly("aiops/quick", time.Second), slowly("aiops/blocked", time.Hour)
+	var begun atomic.Bool
+	made := quick.migrator
+	quick.migrator = func(ctx context.Context, tx sql.Tx, step sd.MigrationStep) error {
+		begun.Store(true)
+		return made(ctx, tx, step)
+	}
+	l := s.process(quick, blocked, ledger)
+	l.launch.Boot()
+	l.startWith(map[string]any{"bootWait": "5s"})
+	s.active(l.f)
+	s.leave(first.f)
+	s.until("the first pass", begun.Load)
+	at := time.Now()
+	if err := l.reload.Progress(t.Context(), reload.Result{Status: reload.Running, Stage: reload.StageApply}); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(at); took > 7*time.Second {
+		t.Errorf("the operation began after %s", took)
+	}
+	if q, v, waits := l.mem.SchemaVersion(quick.id), l.mem.SchemaVersion(ledger.id), l.launch.Waits(); q != 1 || v != 1 || len(waits) != 1 || waits["row-1"] == "" {
+		t.Errorf("the verdict finds the healthy rows at version %d and %d and rows that wait for %q; want 1, 1 and row-1", q, v, waits)
+	}
+}
+
+// A try of the loop that is ended says as little of a row that failed for an outage before,
+// and is well by now. Of the rows left only those that miss something wait.
+func operationMeetsAHealthyTry(t testing.TB) {
+	s := newSite(t)
+	var tries atomic.Int32
+	quick := slowly("aiops/quick", time.Second)
+	made := quick.migrator
+	quick.migrator = func(ctx context.Context, tx sql.Tx, step sd.MigrationStep) error {
+		if tries.Add(1) == 1 {
+			return errors.New("the connection was reset")
+		}
+		return made(ctx, tx, step)
+	}
+	l := s.process(quick, ledger)
+	k := l.consume()
+	l.start()
+	s.active(l.f)
+	s.until("the try of the loop", func() bool { return tries.Load() == 2 })
+	if _, purge := k.held(); purge == nil {
+		t.Fatal("no leader")
+	} else if _, err := purge.Purge(t.Context(), "aiops/none", "default"); err != nil {
+		t.Fatal(err)
+	}
+	if waits := l.launch.Waits(); len(waits) != 1 || waits["row-0"] == "" {
+		t.Errorf("after a purge the rows wait for %q, want row-0 alone", waits)
+	}
+	s.until("the try after the purge", func() bool { return tries.Load() == 3 })
+	if err := l.reload.Progress(t.Context(), reload.Result{Status: reload.Running, Stage: reload.StageApply}); err != nil {
+		t.Fatal(err)
+	}
+	if v, waits := l.mem.SchemaVersion(quick.id), l.launch.Waits(); v != 1 || len(waits) != 0 {
+		t.Errorf("the verdict finds the row at version %d and rows that wait for %q, want 1 and none", v, waits)
+	}
+}
+
+// The rows that a pass was cut for have one bootWait between them at the begin of an
+// operation, however many they are, and hold no mount of it after that.
+func operationMeetsSlowRows(t testing.TB) {
+	s := newSite(t)
+	first := s.process()
+	first.start()
+	s.active(first.f)
+	const bootWait = 3 * time.Second
+	var mods []module
+	var tries []*atomic.Int32
+	for _, id := range []string{"aiops/blocked-a", "aiops/blocked-b", "aiops/blocked-c"} {
+		m, n := counted(id)
+		mods, tries = append(mods, m), append(tries, n)
+	}
+	l := s.process(mods...)
+	l.launch.Boot()
+	l.startWith(map[string]any{"bootWait": bootWait.String()})
+	s.active(l.f)
+	s.leave(first.f)
+	s.until("the first pass", func() bool { return tries[0].Load() != 0 })
+	begun := time.Now()
+	if err := l.reload.Progress(t.Context(), reload.Result{Status: reload.Running, Stage: reload.StageApply}); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(begun); took > bootWait*3/2 {
+		t.Errorf("the operation began after %s", took)
+	}
+	count := func() (n int32) {
+		for _, c := range tries {
+			n += c.Load()
+		}
+		return n
+	}
+	before := count()
+	time.Sleep(100 * time.Millisecond) // what the loader disposes of before it mounts
+	l.comp.Mount(composition.ScopeProcess, l.rows(append(slices.Clone(mods), ledger)))
+	mount := time.Now()
+	if err := l.loader.Create(t.Context(), loader.EntrySpec{ID: "new", Plugin: "test/row", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(mount); took > bootWait/2 {
+		t.Errorf("the mount of a healthy row waited %s for the slow ones", took)
+	}
+	if n := count() - before; n != 0 {
+		t.Errorf("the slow rows had %d tries more after the begin of the operation", n)
+	}
+	if v, waits := l.mem.SchemaVersion(ledger.id), l.launch.Waits(); v != 1 || len(waits) != len(mods) {
+		t.Errorf("the verdict finds the new row at version %d and rows that wait for %q, want 1 and the slow ones", v, waits)
+	}
+}
+
+// A row that is mounted while the loop is at a slow one was in no pass, so nothing says why it
+// waits. An operation that begins then tries it as it does a row that a pass was cut for.
+func operationMeetsALateRow(t testing.TB) {
+	s := newSite(t)
+	blocked, tries := counted("aiops/blocked")
+	quick := slowly("aiops/quick", time.Second)
+	l := s.process(blocked)
+	l.launch.Boot()
+	l.startWith(map[string]any{"bootWait": "3s"})
+	s.active(l.f)
+	s.until("a longer try of the loop", func() bool { return tries.Load() == 3 })
+	rows := l.rows([]module{blocked, quick})
+	l.comp.Mount(composition.ScopeProcess, rows)
+	l.comp.Commit(composition.Generation{Scope: composition.ScopeProcess, Rows: rows})
+	if err := l.loader.Create(t.Context(), loader.EntrySpec{ID: "late", Plugin: "test/row", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.reload.Progress(t.Context(), reload.Result{Status: reload.Running, Stage: reload.StageApply}); err != nil {
+		t.Fatal(err)
+	}
+	if v, waits := l.mem.SchemaVersion(quick.id), l.launch.Waits(); v != 1 || len(waits) != 1 || waits["row-0"] == "" {
+		t.Errorf("the verdict finds the late row at version %d and rows that wait for %q, want 1 and row-0", v, waits)
+	}
 }
 
 // A row whose first try of the loop runs when an operation begins, as one of a group that
