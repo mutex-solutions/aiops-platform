@@ -274,7 +274,7 @@ func (r Runtime) StartStore(ctx context.Context, q StoreRequest) (_ Store, err e
 			}
 		}
 		if !held {
-			if _, err := r.run(ctx, Cmd{Name: prog, Args: []string{"pull", ref}}); err != nil {
+			if err := r.pullImage(ctx, prog, ref, Transient); err != nil {
 				return undo(fmt.Errorf("%s pull %s: %w", prog, ref, err))
 			}
 		}

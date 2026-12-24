@@ -288,6 +288,39 @@ func TestAnAttemptThatEndedHoldsUpNoneOnDSN(t *testing.T) {
 	}
 }
 
+// heldBriefly is a provider of jobs in which a process holds the job held for a moment without
+// running it, as one does that has no handler for it: the next calls say that it runs.
+type heldBriefly struct {
+	jobs.Jobs
+	held  string
+	calls int
+}
+
+func (h *heldBriefly) Snooze(ctx context.Context, id string, until time.Time) error {
+	if id == h.held && h.calls > 0 {
+		h.calls--
+		return jobs.ErrRunning
+	}
+	return h.Jobs.Snooze(ctx, id, until)
+}
+
+// The job that takes over from an attempt which has ended on another process goes on at once,
+// though some process holds the job of that attempt for a moment: given back, it would have to
+// be found again, and each such meeting holds the subscription up for seconds.
+func TestAJobThatIsHeldBrieflyHoldsUpNoneOnDSN(t *testing.T) {
+	var calls []int64
+	r, _, _, _, _ := onDSN(t, func(_ context.Context, e events.Event) error {
+		calls = append(calls, e.Seq)
+		return nil
+	})
+	ctx := emitted(t, r, 3)
+	r.jobs = &heldBriefly{r.jobs, "1000", 2}
+	w := work{Event: "1", Seq: 1, Subscription: subscription(t, r), After: []string{"1000"}}
+	if err := r.deliver(ctx, w.job(time.Time{})); err != nil || !slices.Equal(calls, []int64{1, 2, 3}) {
+		t.Errorf("the attempt after one that ended elsewhere = %v, and the events came as %v", err, calls)
+	}
+}
+
 // An unload of the row can write nothing more, whether it begins in the handler or in the
 // acknowledgement: the events of the batch come again, which is no warning. Nor is it one that
 // a handler returns with its context as its own plugin unloads.

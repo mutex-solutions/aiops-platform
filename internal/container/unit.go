@@ -612,7 +612,7 @@ func (r Runtime) pull(ctx context.Context, s spec, f facts) (launch.UnitReport, 
 	}
 	f.report.Held = held
 	if !held {
-		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"pull", s.image}}); err != nil {
+		if err := r.pullImage(ctx, "docker", s.image, Stale); err != nil {
 			return f.report, fmt.Errorf("docker pull %s: %w", s.image, err)
 		}
 	}

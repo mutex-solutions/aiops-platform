@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/internal/container"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
 )
 
@@ -90,7 +91,14 @@ func (s *Site) Start(t *testing.T, ref string) {
 			t.Fatal(err)
 		}
 	}
-	m.Must("", "docker", "pull", ref)
+	if err := container.Pull(t.Context(), container.Transient, func() error {
+		if r := m.Run("", "docker", "pull", ref); r.Code != 0 {
+			return fmt.Errorf("%s: docker pull %s: exit %d\n%s%s", m.Name, ref, r.Code, r.Out, r.ErrOut)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	id := strings.TrimSpace(m.Must("", append([]string{"docker", "run", "-d", "--name", SiteContainer},
 		KernelArgsFor(s.Profile, s.Home, s.Stores.RefsDir, s.Stores.Store.Network, ref)...)...).Out)
 	s.Stores.CheckStoreNetwork(t, id)

@@ -67,3 +67,29 @@ esac
 		t.Errorf("each exit must label, check and remove its own image and verify the result:\n%s", trace)
 	}
 }
+
+// The limit of a public registry does not end an exit before its first test: the pull of
+// a pinned image is tried again.
+func TestThePullOfAnExitOutlivesALimit(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	t.Setenv("TRACE", filepath.Join(dir, "trace"))
+	const script = `#!/bin/sh
+set -eu
+case "$1 $2" in
+  'image inspect')
+    if [ -f "$TRACE.held" ]; then printf 'sha256:%064d\n' 1; else echo "Error: No such image: $5" >&2; exit 1; fi ;;
+  'pull '*)
+    if [ -f "$TRACE.limited" ]; then : > "$TRACE.held"; else : > "$TRACE.limited"; echo '429 Too Many Requests' >&2; exit 1; fi ;;
+  *) exit 2 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	o := &objects{t: t, pulls: map[string]string{}}
+	ref := "registry.example/tool@sha256:" + strings.Repeat("a", 64)
+	if got := o.pull(ref); got != ref || o.pulls[ref] == "" {
+		t.Errorf("pulled %q, holds %q", got, o.pulls)
+	}
+}

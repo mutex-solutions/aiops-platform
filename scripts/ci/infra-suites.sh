@@ -86,7 +86,7 @@ part1() {
 	suite $smokeboot TestShippedRefsReachTheStoreOnS3
 	# How the exit reads the bucket of a site under load.
 	suite ./test/internal/exitenv TestObjectsOfABusyBucketOnS3
-	suite ./plugins/events-outbox/internal/core TestPassOnDSN TestAttemptGoesOnOnDSN TestAnAttemptThatEndedHoldsUpNoneOnDSN TestAnUnloadWarnsOfNothingOnDSN TestCallsReadNoBacklogOnDSN
+	suite ./plugins/events-outbox/internal/core TestPassOnDSN TestAttemptGoesOnOnDSN TestAnAttemptThatEndedHoldsUpNoneOnDSN TestAJobThatIsHeldBrieflyHoldsUpNoneOnDSN TestAnUnloadWarnsOfNothingOnDSN TestCallsReadNoBacklogOnDSN
 	suite ./test/dist/plugins/events-poll TestRelayOnDSN TestSubscriberLeavesInAnOutageOnDSN
 	module=sdk suite ./def/sql/v0/driver \
 		TestCheckCatalogRefusesMissingTableAndColumnOnDSN TestUpsertWithoutTenantIndexRefusedOnDSN

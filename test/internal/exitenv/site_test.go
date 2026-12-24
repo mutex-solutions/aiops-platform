@@ -30,7 +30,7 @@ if [ "$1 $2" = 'run --rm' ]; then
   case "$*" in
     'aiopsctl dist use '*) printf 'image: %s\n' "$last" > "$SITE/image.yaml"; mkdir -p "$SITE/verified" "$SITE/run"; echo "$CURRENT" > "$SITE/verified/current"
       echo 'restart-required: image' >&2 ;;
-    'docker pull '*) : ;;
+    'docker pull '*) [ -e "$TRACE.limited" ] || { : > "$TRACE.limited"; echo '429 Too Many Requests' >&2; exit 1; } ;;
     'docker logs '*) echo "$last says" ;;
     'docker run -d '*)
       [ ! -e "$TRACE.running" ] || { echo 'the name is taken' >&2; exit 125; }

@@ -43,6 +43,10 @@ const (
 	// again is the wait of an event that failed behind another, before its own first attempt,
 	// and of one whose subscription is still at work, here or on another process.
 	again = time.Second
+	// moment is how long a job has to run on another process to be taken for an attempt: a
+	// process without the handler holds a job too, until the provider of jobs has written that
+	// it gives it back, a quarter of a second or more on a slow disk.
+	moment = 500 * time.Millisecond
 	// A process with no live subscriber gives a job back at once for longer than the interval
 	// at which another process looks for jobs, and then keeps it back, at first for twice as
 	// long. A wait of any other length would leave the job to whichever process looks first
@@ -206,6 +210,8 @@ func (r *row) move(ctx context.Context, s *subscriber, subscription, id string, 
 // runs says whether another process runs an attempt of the job id: a job that waits is moved
 // to now, which does no harm to one whose event is settled, and one that is final is not
 // found. The job of a process that was killed runs until the provider of jobs gives it back.
+// A job that a process holds for a moment is asked for again: to take it for an attempt would
+// give the job of the caller back, which has to be found again, seconds later.
 // The caller holds the subscription here, so no attempt of this process has the job: one that
 // was done here has ended, though the provider of jobs may take a moment to write that.
 func (r *row) runs(ctx context.Context, subscription, id string) (bool, error) {
@@ -215,14 +221,17 @@ func (r *row) runs(ctx context.Context, subscription, id string) (bool, error) {
 	if ended {
 		return false, nil
 	}
-	err := r.jobs.Snooze(ctx, id, time.Now())
-	switch {
-	case errors.Is(err, jobs.ErrRunning):
-		return true, nil
-	case errors.Is(err, jobs.ErrNotFound):
-		return false, nil
+	for until := time.Now().Add(moment); ; {
+		err := r.jobs.Snooze(ctx, id, time.Now())
+		switch {
+		case err == nil, errors.Is(err, jobs.ErrNotFound):
+			return false, nil
+		case !errors.Is(err, jobs.ErrRunning):
+			return false, err
+		case time.Now().After(until) || !pause(ctx, moment/10):
+			return true, nil
+		}
 	}
-	return false, err
 }
 
 // begin finds the live subscriber of k and holds it until end, with the context of the

@@ -5,6 +5,7 @@ package sqlpostgres
 import (
 	"context"
 	"errors"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -148,7 +149,16 @@ func TestSchemaOfReadsModuleDeclaration(t *testing.T) {
 	}
 }
 
+// TestAvailableWithholdsUntilVersionNotified: a notification alone has the version read
+// again. The database of the row takes the connection of its listener and says nothing. One
+// that refused it would begin an outage at a moment of its own, in which a check gives the
+// last answer and leaves the read to the row (ADR-064 decision 8).
 func TestAvailableWithholdsUntilVersionNotified(t *testing.T) {
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = silent.Close() })
 	var version atomic.Int64
 	version.Store(1)
 	tableFake, tablePlugin := launchfake.New()
@@ -162,7 +172,7 @@ func TestAvailableWithholdsUntilVersionNotified(t *testing.T) {
 	provider := answering(func(context.Context) (int, error) {
 		return int(version.Load()), nil
 	})
-	if err := root.Plugin(provider, map[string]any{"dsn": "postgres://u:p@localhost:5432/db", "rolePrefix": "sitea_"}).Await(t.Context()); err != nil {
+	if err := root.Plugin(provider, map[string]any{"dsn": "postgres://u:p@" + silent.Addr().String() + "/db", "rolePrefix": "sitea_"}).Await(t.Context()); err != nil {
 		t.Fatalf("provider: %v", err)
 	}
 	applied := false
@@ -172,6 +182,9 @@ func TestAvailableWithholdsUntilVersionNotified(t *testing.T) {
 		Apply:  func(*kernel.Context, any) error { applied = true; return nil },
 	})
 	cf := root.Plugin(consumer, nil)
+	if err := root.Settle(t.Context()); err != nil { // the check has ended
+		t.Fatal(err)
+	}
 	if st, err := cf.State(t.Context()); err != nil || st != kernel.Pending {
 		t.Fatalf("consumer before version applied = %v, %v; want PENDING", st, err)
 	}
@@ -179,19 +192,11 @@ func TestAvailableWithholdsUntilVersionNotified(t *testing.T) {
 	if err := root.Notify(t.Context(), sql.Key, driver.DriverKey); err != nil {
 		t.Fatalf("Notify: %v", err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		st, err := cf.State(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if st == kernel.Active && applied {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("consumer after version applied = %v, applied=%v; want ACTIVE", st, applied)
-		}
-		time.Sleep(10 * time.Millisecond)
+	if err := root.Settle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := cf.State(t.Context()); err != nil || st != kernel.Active || !applied {
+		t.Fatalf("consumer after version applied = %v, %v, applied=%v; want ACTIVE", st, err, applied)
 	}
 }
 

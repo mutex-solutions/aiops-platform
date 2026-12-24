@@ -305,7 +305,7 @@ var infraSuites = []infraCase{
 		"TestEventsOutboxGoesOnAfterACleanStopOnDSN",
 		"TestEventsOutboxLetsASubscriberGoOnDSN",
 		"TestEventsOutboxLongHandlerOnTwoProcessesOnDSN"),
-	infraSuite("./plugins/events-outbox/internal/core", "TestPassOnDSN", "TestAttemptGoesOnOnDSN", "TestAnAttemptThatEndedHoldsUpNoneOnDSN", "TestAnUnloadWarnsOfNothingOnDSN", "TestCallsReadNoBacklogOnDSN"),
+	infraSuite("./plugins/events-outbox/internal/core", "TestPassOnDSN", "TestAttemptGoesOnOnDSN", "TestAnAttemptThatEndedHoldsUpNoneOnDSN", "TestAJobThatIsHeldBrieflyHoldsUpNoneOnDSN", "TestAnUnloadWarnsOfNothingOnDSN", "TestCallsReadNoBacklogOnDSN"),
 	infraSuite(smokeboot,
 		"TestMigratorSchemaKeepsItsOwnRightsOnDSN",
 		"TestOldBinaryRunsOnNewerSchemaOnDSN",

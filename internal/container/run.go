@@ -251,7 +251,7 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 		return launch.BootState{}, err
 	}
 	if !had {
-		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"pull", ref}}); err != nil {
+		if err := r.pullImage(ctx, "docker", ref, Stale); err != nil {
 			return launch.BootState{}, fmt.Errorf("docker pull %s: %w", ref, err)
 		}
 	}
