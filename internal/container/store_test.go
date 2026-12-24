@@ -136,6 +136,21 @@ func TestStartStoreDocker(t *testing.T) {
 	}
 }
 
+// A test store may keep its data in memory, the database alone.
+func TestStartStoreInMemory(t *testing.T) {
+	for engine, want := range map[string]bool{launch.StoreDatabase: true, launch.StoreObject: false} {
+		f := &storeFake{}
+		if _, err := (Runtime{Exec: f.exec}).StartStore(t.Context(), StoreRequest{Engine: engine, Memory: true}); err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.ContainsFunc(f.calls, func(c string) bool {
+			return strings.HasPrefix(c, "docker run --mount type=tmpfs,destination=/var/lib/postgresql/data,tmpfs-size=4294967296 -d ")
+		}); got != want {
+			t.Errorf("%s in memory: %t, want %t: %q", engine, got, want, f.calls)
+		}
+	}
+}
+
 // The race line of the test job runs four packages at once on the one server, whose cases
 // open over 70 connections in cmd/aiopsctl/smokeboot alone. PostgreSQL takes 100 by default,
 // and refuses what comes on top in whichever case is the last to ask.

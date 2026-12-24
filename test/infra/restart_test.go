@@ -124,6 +124,19 @@ func startBinary(t *testing.T) *host {
 		name, value, _ := strings.Cut(s, "=")
 		h.database[name] = value
 	}
+	// The mount that holds the data, as the server sees it.
+	files, err := smokeboot.Column(t.Context(), db, `SELECT split_part(m, ' ', 3) FROM string_to_table(pg_read_file('/proc/self/mounts', true), E'\n') m
+		WHERE starts_with(current_setting('data_directory') || '/', rtrim(split_part(m, ' ', 2), '/') || '/') AND m <> ''
+		ORDER BY length(split_part(m, ' ', 2)) DESC LIMIT 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) == 1 { // none where the server has no such file
+		h.database[fileSystem] = files[0]
+	}
+	if os.Getenv(testDatabaseVar) == inMemory && h.database[fileSystem] != tmpfs {
+		t.Fatalf("the database is on %q, with %s=%s", files, testDatabaseVar, inMemory)
+	}
 	refs, err := smokeboot.Refs(db.DSN, db.RolePrefix, os.Getenv("AIOPS_TEST_S3"))
 	if err != nil {
 		t.Fatal(err)
@@ -576,11 +589,13 @@ type invocation struct {
 	Limits         []string          `json:"limits"` // why the results are no more than they are
 }
 
-// fileSystem is the entry of host.database that says what its data are on, of a site alone, and
-// tmpfs what it says of one that keeps them in memory.
+// fileSystem is the entry of host.database that says what its data are on, and tmpfs what it
+// says of one that keeps them in memory. testDatabaseVar asks tools/teststores for such a one.
 const (
 	fileSystem = "file system of the data"
 	tmpfs      = "tmpfs"
+
+	testDatabaseVar = "AIOPS_TEST_DATABASE"
 )
 
 func newInvocation(h *host) (inv invocation, err error) {
@@ -873,7 +888,8 @@ func busy(t *testing.T) *host {
 
 // TestRestartShort runs the command of the restart case for one cycle at the rate of decision
 // 40, on the provider that every other one needs and on the one whose operations are its
-// requests. Its report says that it is no acceptance.
+// requests. Its report says that it is no acceptance. Each operation waits for a flush of the log
+// of the database, so infra-suites keeps that in memory in CI (testDatabaseVar), as X5 does.
 func TestRestartShort(t *testing.T) {
 	needStores(t)
 	for _, provider := range []string{"sql-postgres", restartgate.HTTPServer} {

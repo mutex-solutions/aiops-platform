@@ -686,6 +686,8 @@ jobs:
           cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
       - name: X1, every suite of the definitions
         id: suites
+        env:
+          AIOPS_TEST_DATABASE: memory # no case of it measures the disk of the runner
         run: make infra-suites
       - name: X2 to X4, X6 and X7
         # Also where X1 fails, so that one run says as much as it can.
@@ -862,6 +864,8 @@ jobs:
       fail-fast: false
       matrix:
         part: [1, 2, 3, 4]
+    env:
+      AIOPS_TEST_DATABASE: memory # no case of it measures the disk of the runner
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5

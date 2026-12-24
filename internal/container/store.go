@@ -124,7 +124,16 @@ type StoreRequest struct {
 	Loaded               string                 // ID exported by the job for its private exit daemon, or empty.
 	RelayBinary          func() (string, error) // Optional static Linux executable that calls Relay, for Docker's internal-only networks.
 	Bound                time.Duration
+	Memory               bool // The database, and no other engine, keeps its data in memory.
 }
+
+// DatabaseData is where the image of the database keeps its data, a volume of it, and
+// databaseMemory the bound of data in memory: the log has 1 GiB before a checkpoint, and the
+// databases of a run less than the rest.
+const (
+	DatabaseData   = "/var/lib/postgresql/data"
+	databaseMemory = 4 << 30
+)
 
 // Store is the running test store of Engine: the container and network names, whether the
 // network was created by this start, the loopback address and port, the DSN for a caller on
@@ -279,8 +288,12 @@ func (r Runtime) StartStore(ctx context.Context, q StoreRequest) (_ Store, err e
 			}
 		}
 	}
-	args := []string{"run", "-d", "--name", name, "--pull=never", "--network", network,
-		"--label", StoreLabel + "=" + e.label, "--label", ownerLabel + owner}
+	args := []string{"run"}
+	if q.Memory && e.name == launch.StoreDatabase {
+		args = append(args, "--mount", fmt.Sprintf("type=tmpfs,destination=%s,tmpfs-size=%d", DatabaseData, int64(databaseMemory)))
+	}
+	args = append(args, "-d", "--name", name, "--pull=never", "--network", network,
+		"--label", StoreLabel+"="+e.label, "--label", ownerLabel+owner)
 	if !q.NetworkOnly {
 		args = append(args, "-p", "127.0.0.1::"+e.port)
 	}

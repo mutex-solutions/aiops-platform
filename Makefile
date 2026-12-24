@@ -700,7 +700,8 @@ test-stores-clean:
 # of scripts/ci/infra-suites.sh, and `make infra-suites-1` to `-4` a part of them each: the
 # job infra-suites runs the parts, one in each job of its matrix, since the whole takes
 # over ten minutes. Each target starts the stores for itself, sources stores.env, and
-# removes what it started on exit, so none needs another. It fails, and does not skip,
+# removes what it started on exit, so none needs another. AIOPS_TEST_DATABASE=memory keeps the
+# database that test-stores starts in memory, as in CI (tools/teststores). It fails, and does not skip,
 # when the DSN or the S3 endpoint is unset or a required case does not pass. One checkout
 # has one set of stores: parts that run in it at the same time take a RUNTIME_DIR each, or
 # both stores as given. The T3 boot includes the remote Python example, even on a fresh CI

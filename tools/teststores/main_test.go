@@ -145,6 +145,21 @@ func TestRunStartsOnlyTheMissingStore(t *testing.T) {
 	}
 }
 
+// The database is in memory where the variable says so, and on the disk where it says nothing.
+func TestRunKeepsTheDatabaseWhereItIsAsked(t *testing.T) {
+	for value, want := range map[string]int{"": 0, "memory": 1, "disk": 0} {
+		var calls []string
+		var out, errOut bytes.Buffer
+		err := run(t.Context(), engine(&calls, ""), environ(map[string]string{databaseVar: value}), filepath.Join(t.TempDir(), "stores.owner"), false, &out, &errOut)
+		if refused := value == "disk"; (err != nil) != refused || refused && len(calls) > 0 {
+			t.Errorf("%s=%q: %v, and it ran %q", databaseVar, value, err, calls)
+		}
+		if got := strings.Count(strings.Join(calls, "\n"), "type=tmpfs"); got != want {
+			t.Errorf("%s=%q: %d stores in memory, want %d: %q", databaseVar, value, got, want, calls)
+		}
+	}
+}
+
 // One clean removes what both stores made: they start with one owner on one network. A
 // second store that does not start takes the first with it.
 func TestCleanRemovesBothStores(t *testing.T) {
