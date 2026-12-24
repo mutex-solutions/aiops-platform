@@ -253,6 +253,13 @@ type RunOptions struct {
 	// only aiopsctl hands in (ADR-061 decision 21).
 	Lint ManifestLint
 
+	// Stores are the plugins that kept the data of each durable-class key when a process
+	// last ran the profile on the home, and KeepStores receives them at every change, one
+	// call at a time: a boot refuses a provider that would leave the data of another behind
+	// (ADR-064 decision 30). Both may be nil.
+	Stores     map[string][]string
+	KeepStores func(map[string][]string)
+
 	// Publish receives the status at every change, one call at a time. Optional.
 	Publish func(ProcessStatus)
 	// Kernel is called once with the kernel of the run, after kernel.New and before
@@ -413,7 +420,7 @@ func (r *run) run(ctx context.Context) int {
 	committed.Rows = committed.Rows[1:]
 	pc := &profileContext{profile: o.Profile, role: role, src: src, opt: opt, mods: mods, dist: dist, roles: roles,
 		signed: signed, release: o.Release, tie: tie, cat: cat, known: map[Digest]Composition{}, commits: make(chan struct{}, 1),
-		build: o.Registry.Remote, limits: o.Limits.Remote(), given: map[string]remoteModule{}}
+		build: o.Registry.Remote, limits: o.Limits.Remote(), given: map[string]remoteModule{}, stores: o.Stores, keepStores: o.KeepStores}
 	cat.remote, cat.module = pc.entry, pc.module
 	pc.box = &toolbox{Tools: cmp.Or[launch.Tools](o.Tools, launch.NoTools{}), p: pc, files: orNone(o.Files), shipped: orNone(o.Shipped), signed: o.Signed, lint: o.Lint}
 	r.ready = &latch{changed: func(v bool) { r.pub.update(func(s *ProcessStatus) { s.Ready = v }) }, booted: make(chan struct{})}
@@ -429,13 +436,17 @@ func (r *run) run(ctx context.Context) int {
 	if err != nil {
 		return r.fail(ExitInternal, "kernel: %v", err)
 	}
-	r.root, pc.root = root, root
+	r.root, r.pc, pc.root = root, pc, root
 	if r.o.Kernel != nil {
 		r.o.Kernel(root)
 	}
 	if err := errors.Join(r.prepare(pc, cat), r.watch()); err != nil {
 		_ = root.Close(context.WithoutCancel(ctx))
 		return r.fail(ExitInternal, "prepare: %v", err)
+	}
+	if err := pc.stranded(nil, pc.committed); err != nil {
+		_ = root.Close(context.WithoutCancel(ctx))
+		return r.fail(ExitRefused, "%v", err)
 	}
 	// A stop request during boot ends the boot waits at once: a signal or the end of ctx
 	// is not held up by the settle bound, the unload wait or the audit, and no audit
@@ -455,7 +466,7 @@ func (r *run) run(ctx context.Context) int {
 	}()
 	loader := root.Plugin(loaderPlugin, o.Registry.LoaderConfig(entrySpecs(pc.committed), root.Batch, cat.plugins, pc.remote))
 	root.Plugin(r.auditPlugin(), nil)
-	r.pc, r.loader = pc, loader
+	r.loader = loader
 
 	// 5. Settle under a bound, then the required audit over the live tree
 	// (03-c3-kernel.md:361).
@@ -618,7 +629,7 @@ func (r *run) kernelConfig(cat *catalog, dist DistManifest) (kernel.Config, erro
 func (r *run) prepare(pc *profileContext, cat *catalog) error {
 	o := r.o
 	c := r.root.Context()
-	pc.waits = &waits{shown: map[string]bool{}, changed: make(chan struct{}, 1)}
+	pc.waits = &waits{withheld: map[string]map[string]string{}, shown: map[string]bool{}, changed: make(chan struct{}, 1)}
 	pc.drained = &drainedSet{cat: cat, durable: durableKeys(pc.signed.Serves), reg: map[drainedID]launch.DrainedFunc{}, armed: map[drainedKey]armed{}}
 	return errors.Join(
 		launch.ProfileContextKey.Provide(c, pc),
@@ -633,7 +644,7 @@ func (r *run) prepare(pc *profileContext, cat *catalog) error {
 		launch.ModuleSchemasKey.Provide(c, moduleSchemas{cat: cat, root: r.root, pc: pc, waits: pc.waits}),
 		launch.DrainedKey.Provide(c, drainedService{set: pc.drained}),
 		launch.AvailabilityRecheckKey.ProvideFor(c, func(caller *kernel.Context) launch.AvailabilityRecheck {
-			return availabilityView{root: r.root, cat: cat, caller: caller}
+			return availabilityView{root: r.root, cat: cat, waits: pc.waits, caller: caller}
 		}),
 	)
 }
@@ -668,6 +679,9 @@ func (r *run) watch() error {
 			case m != nil && e.State == kernel.Active:
 				m.CompareAndSwap(e.Fiber, false, true) // a failure that an ACTIVE followed is not the row's state (view)
 			}
+			if e.State == kernel.Active {
+				r.pc.started(e.Plugin)
+			}
 			ping(r.moved)
 		case e.Kind == "deadline" && (e.Label == "dispose" || e.Label == "drain"):
 			r.leak(fmt.Sprintf("fiber %d %s passed its %s deadline", e.Fiber, e.Plugin, e.Label))
@@ -678,7 +692,8 @@ func (r *run) watch() error {
 }
 
 // resync subscribes boot's observer again after an overflow, then reads the tree: a
-// fiber marked Leaked may be a leak whose event was lost. Root.Observe registers no
+// fiber marked Leaked may be a leak whose event was lost, and one that is ACTIVE a
+// provider that keeps data from then on. Root.Observe registers no
 // effect on the root (ADR-059 decision 21), so a resync leaves nothing behind.
 func (r *run) resync(ctx context.Context) error {
 	werr := r.watch() // first, so that no event falls between the two
@@ -686,6 +701,9 @@ func (r *run) resync(ctx context.Context) error {
 	for _, f := range ins.Fibers {
 		if f.Leaked {
 			r.leak(fmt.Sprintf("fiber %d %s passed its drain or dispose deadline", f.ID, f.Plugin))
+		}
+		if f.State == kernel.Active {
+			r.pc.started(f.Plugin)
 		}
 	}
 	ping(r.moved)

@@ -661,6 +661,10 @@ func Run(t *testing.T, mount Mount) {
 			if _, ok := u.homeOf("dev").Enabled[Row]; !errors.Is(err, operations.ErrSubmission) || ch.Result == nil || ok {
 				t.Errorf("disable with the row still ACTIVE: %+v, %v; want ErrSubmission with the departure dropped", ch, err)
 			}
+			// A second one has nothing to write, and the process is given the layers all the same.
+			if ch, err = u.ops.Disable(t.Context(), u.row(Row)); !errors.Is(err, operations.ErrSubmission) || ch.Result == nil || len(ch.Written) != 0 {
+				t.Errorf("a disable with nothing to write: %+v, %v; want the result of a submission", ch, err)
+			}
 		})
 
 		rec.Run(t, "operations.O19 a result that does not pass restores the files, and plugin remove detaches", func(t *testing.T) {

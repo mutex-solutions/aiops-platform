@@ -8,7 +8,8 @@
 # request drained of the wire that carries it and the role in the status type (ADR-064
 # decision 30; ADR-062 decision 28; note of 2026-12-22); and the request purge of the wire
 # with its answer and its three causes, which changes nothing that the key serves (ADR-042;
-# ADR-062 decision 29). Suite revision 2: the case of Drained.
+# ADR-062 decision 29); and StoresFile, the record of which plugins keep the data of a
+# profile (ADR-064 decision 30). Suite revision 2: the case of Drained.
 key: reload
 version: "0.3"
 stability: preview

@@ -177,10 +177,11 @@ func TestStatusNamesWhyARowWaitsForTheLeader(t *testing.T) {
 	key := kernel.NewKey[string]("leaderView", 0)
 	var schemas launch.ModuleSchemas
 	var profile launch.ProfileContext
+	var recheck launch.AvailabilityRecheck
 	var open atomic.Bool
-	leader := toy(toySpec{id: "t/leader", needs: []kernel.AnyKey{launch.ModuleSchemasKey, launch.ProfileContextKey}, provides: []kernel.AnyKey{key},
+	leader := toy(toySpec{id: "t/leader", needs: []kernel.AnyKey{launch.ModuleSchemasKey, launch.ProfileContextKey, launch.AvailabilityRecheckKey}, provides: []kernel.AnyKey{key},
 		apply: func(c *kernel.Context, _ any) error {
-			schemas, profile = launch.ModuleSchemasKey.Of(c), launch.ProfileContextKey.Of(c)
+			schemas, profile, recheck = launch.ModuleSchemasKey.Of(c), launch.ProfileContextKey.Of(c), launch.AvailabilityRecheckKey.Of(c)
 			if err := schemas.Waits(map[string]string{"waiting": "no schema", "store": "no schema", "gone": "no row"}); err != nil {
 				return err
 			}
@@ -189,7 +190,8 @@ func TestStatusNamesWhyARowWaitsForTheLeader(t *testing.T) {
 	consumer := toy(toySpec{id: "t/consumer", needs: []kernel.AnyKey{key}})
 	f := newFixture(t, rows("id: leader, plugin: t/leader, roles: [api]", "id: waiting, plugin: t/consumer, roles: [api]", "id: store, plugin: t/store, roles: [api]"), leader, consumer)
 	bindLaunch(f, leader.ID)
-	f.dist.Consumers = append(f.dist.Consumers, Binding{Key: launch.ModuleSchemasKey.Name(), Plugins: []string{leader.ID}})
+	f.dist.Consumers = append(f.dist.Consumers, Binding{Key: launch.ModuleSchemasKey.Name(), Plugins: []string{leader.ID}},
+		Binding{Key: launch.AvailabilityRecheckKey.Name(), Plugins: []string{leader.ID}})
 	var root *kernel.Root
 	f.opt.Kernel = func(k *kernel.Root) { root = k }
 	done := f.start(t.Context())
@@ -205,8 +207,13 @@ func TestStatusNamesWhyARowWaitsForTheLeader(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.waitFor(t, done, func(s ProcessStatus) bool { return slices.Equal(row(s).WaitsFor, []string{"another reason"}) })
-	if err := schemas.Waits(nil); err != nil || len(profile.Waits()) != 0 {
-		t.Fatalf("Waits = %v and leaves %v", err, profile.Waits())
+	// The reason of a provider that withholds its key stands where the leader has none.
+	if err := errors.Join(recheck.Withheld(map[string]string{"t/consumer": "no role", "t/store": "no role"}), schemas.Waits(nil)); err != nil || len(profile.Waits()) != 0 {
+		t.Fatalf("Withheld and Waits = %v and leave %v", err, profile.Waits())
+	}
+	f.waitFor(t, done, func(s ProcessStatus) bool { return slices.Equal(row(s).WaitsFor, []string{"no role"}) })
+	if err := recheck.Withheld(nil); err != nil {
+		t.Fatal(err)
 	}
 	f.waitFor(t, done, func(s ProcessStatus) bool { return row(s).State == StatePending && len(row(s).WaitsFor) == 0 })
 	// A state that changes while the row waits publishes the status again. Three statuses at

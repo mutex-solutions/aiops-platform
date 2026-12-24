@@ -40,11 +40,11 @@ func TestPurgeRefusesAComposedRow(t *testing.T) {
 		rows    string // "" for a purge that runs
 	}{
 		"mounted":                   {process([]composition.Row{row}, nil), []composition.Row{row, other}, id, "[one]"},
-		"disabled or of a role":     {process(nil, []composition.Row{row}), []composition.Row{other}, id, "[one]"},
+		"disabled or of a role":     {process(nil, []composition.Row{row}), []composition.Row{other}, id, "[one], of which [one] are disabled"},
 		"of a candidate":            {process(nil, nil), []composition.Row{other, row}, id, "[one]"},
 		"by its artifact":           {process([]composition.Row{in}, nil), []composition.Row{in, other}, pack, "[two]"},
 		"a plugin under a pack":     {process([]composition.Row{in}, nil), []composition.Row{in, other}, id, "[two]"},
-		"two rows":                  {process([]composition.Row{row}, []composition.Row{in}), []composition.Row{row, other}, id, "[one two]"},
+		"two rows":                  {process([]composition.Row{row}, []composition.Row{in}), []composition.Row{row, other}, id, "[one two], of which [two] are disabled"},
 		"of durable":                {process(nil, nil), []composition.Row{other}, ID, "[" + ID + "]"},
 		"no composition to compare": {nil, nil, id, "no committed composition"},
 		"in no row":                 {process(nil, nil), []composition.Row{other}, id, ""},

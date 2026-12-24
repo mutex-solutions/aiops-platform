@@ -458,6 +458,124 @@ func TestJobsQueueStopKeepsWorkOnDSN(t *testing.T) {
 	}
 }
 
+// TestJobsQueueCancelsWithTheCommitOnDSN: a process that works no jobs cancels one that a
+// worker runs, in a transaction, and the job starts no other attempt after the commit: neither
+// where the worker stops inside the transaction and comes back, nor where the attempt ends just
+// after the commit. No worker has to run for the first, whose key is free at once.
+func TestJobsQueueCancelsWithTheCommitOnDSN(t *testing.T) {
+	t.Parallel()
+	s := newJobsSite(t, nil)
+	_, edge := s.replica(t, map[string]any{"role": "edge"})
+	from := edge.Consumer(t, jobsCaller, jobKinds("work")...)
+	var got jobInbox
+	started := make(chan string, 8)
+	register := func() {
+		c := s.env.Consumer(t, jobsCaller, jobKinds("work")...)
+		if err := c.Jobs.Handle(c.Context, "work", func(ctx context.Context, j jobs.Job) error {
+			got.add(j.ID)
+			if started <- j.ID; string(j.Payload) != "old" {
+				return nil
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register()
+	ctx, state := tenantsfake.As(t.Context(), "acme"), "SELECT state || ' ' || (metadata ? 'cancel_attempted_at') FROM "+jobsTable+" WHERE id = $1::text::bigint"
+	cancel := func(id string, inside func()) {
+		t.Helper()
+		if err := from.InTx(ctx, func(tx sql.Tx) error {
+			err := from.Jobs.CancelTx(tx, id)
+			inside()
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := enqueueJobs(t, from.Jobs, "acme", 1, jobs.Job{Kind: "work", Unique: "k", Payload: []byte("old")})[0]
+	<-started
+	cancel(old, func() { s.unload(s.env.Provider) })
+	s.same("the job that waited again at the commit", s.column(state, old), "cancelled true")
+	next := enqueueJobs(t, from.Jobs, "acme", 1, jobs.Job{Kind: "work", Unique: "k", Payload: []byte("new")})[0]
+	s.env.Mounts(t, s.launcher, jobsqueue.Plugin, nil)
+	register()
+	eventually(t, 15*time.Second, "the job enqueued under the key after the commit", func() bool { return s.count(jobsTable+" WHERE state = 'completed' AND id = "+next) == 1 })
+
+	old = enqueueJobs(t, from.Jobs, "acme", 1, jobs.Job{Kind: "work", Payload: []byte("old")})[0]
+	for id := ""; id != old; {
+		id = <-started
+	}
+	cancel(old, func() {})
+	if now := s.column(state, old); !slices.Equal(now, []string{"running true"}) && !slices.Equal(now, []string{"cancelled true"}) {
+		t.Errorf("the job that ran at the commit is %q, want one that starts no other attempt", now)
+	}
+	eventually(t, 15*time.Second, "its end", func() bool { return slices.Equal(s.column(state, old), []string{"cancelled true"}) })
+	time.Sleep(2 * time.Second)
+	got.mu.Lock()
+	defer got.mu.Unlock()
+	if len(got.runs) != 3 || slices.ContainsFunc(slices.Collect(maps.Values(got.runs)), func(n int) bool { return n != 1 }) {
+		t.Errorf("the attempts by job are %v, want one of each of three", got.runs)
+	}
+}
+
+// TestJobsQueueCancelsInOneOrderOnDSN: two transactions that cancel the same running jobs, each
+// in the reverse order of the other, both commit. Another session holds the job in the middle
+// until both commits wait, so each would have a job that the other needs next.
+func TestJobsQueueCancelsInOneOrderOnDSN(t *testing.T) {
+	t.Parallel()
+	s := newJobsSite(t, nil)
+	c := s.env.Consumer(t, jobsCaller, jobKinds("work")...)
+	started, release := make(chan struct{}, 3), make(chan struct{})
+	defer close(release)
+	if err := c.Jobs.Handle(c.Context, "work", func(context.Context, jobs.Job) error { started <- struct{}{}; <-release; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	ids := enqueueJobs(t, c.Jobs, "acme", 3, jobs.Job{Kind: "work"})
+	for range ids {
+		<-started
+	}
+	called, locked, ends := make(chan struct{}, 2), make(chan struct{}), make(chan error, 2)
+	back := slices.Clone(ids)
+	slices.Reverse(back)
+	for _, order := range [][]string{ids, back} {
+		go func() {
+			ends <- c.InTx(tenantsfake.As(t.Context(), "acme"), func(tx sql.Tx) (err error) {
+				for _, id := range order {
+					err = errors.Join(err, c.Jobs.CancelTx(tx, id))
+				}
+				called <- struct{}{}
+				<-locked
+				return err
+			})
+		}()
+	}
+	<-called
+	<-called
+	if err := pgx.BeginFunc(t.Context(), s.admin, func(tx pgx.Tx) error {
+		_, err := tx.Exec(t.Context(), "SELECT FROM "+jobsTable+" WHERE id = $1::text::bigint FOR UPDATE", ids[1])
+		close(locked)
+		if err == nil {
+			s.until("two commits that wait", func() bool {
+				return s.count(`pg_locks w WHERE NOT granted AND EXISTS (SELECT FROM pg_locks r JOIN pg_database d ON d.oid = r.database
+					WHERE r.pid = w.pid AND d.datname = current_database() AND r.relation = 'jobs_queue.river_job'::regclass)`) == 2
+			})
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for range ids[1:] {
+		if err := <-ends; err != nil {
+			t.Errorf("a transaction that cancels three jobs = %v", err)
+		}
+	}
+	if n := s.count(jobsTable + " WHERE kind LIKE '%work' AND metadata ? 'cancel_attempted_at'"); n != 3 {
+		t.Errorf("%d of 3 jobs are cancelled", n)
+	}
+}
+
 // TestJobsQueueUniqueUnderLoadOnDSN: transactions that enqueue one key and overlap all the
 // time neither hold the job back nor wait for each other.
 func TestJobsQueueUniqueUnderLoadOnDSN(t *testing.T) {

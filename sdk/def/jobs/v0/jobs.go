@@ -162,9 +162,15 @@ type Jobs interface {
 	// frees the unique key of a job that waits for a later EnqueueTx of tx. ErrNotFound
 	// leaves tx as it was. A tx with no tenant is refused with ErrRule4.
 	//
-	// A job that runs goes on until the commit, and its context ends soon after. One that
-	// waits is held by tx and starts for nobody before tx ends, so a tx that cancels one has
-	// to end soon: a provider may hold back every job that has become due behind it.
+	// A job that runs goes on until the commit, and its context ends soon after. One whose
+	// attempt ends before the commit, and that waits again, is final with the commit, which
+	// frees its unique key. One that waits is held by tx and starts for nobody before tx
+	// ends, so a tx that cancels one has to end soon: a provider may hold back every job that
+	// has become due behind it.
+	//
+	// A tx that cancels several jobs may meet, in CancelTx or at its commit, another tx or the
+	// provider at the same jobs, and the store then ends one of them with a deadlock or a
+	// serialization error. It has rolled back as a whole, and its caller may run it again.
 	CancelTx(tx sql.Tx, id string) error
 	// Snooze lets a job, chosen as in Cancel, wait until the given time. A handler that
 	// snoozes the job it is running ends that attempt as a snooze, whatever it returns. A

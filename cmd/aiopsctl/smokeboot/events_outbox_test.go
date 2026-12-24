@@ -730,6 +730,43 @@ func TestEventsOutboxLetsASubscriberGoOnDSN(t *testing.T) {
 	}
 }
 
+// TestEventsOutboxGoesOnAfterACleanStopOnDSN: both of two processes have the subscriber, and
+// the one that works off a backlog stops cleanly, as in a rolling update: its row unloads, or
+// its provider of jobs too. The other goes on within seconds.
+func TestEventsOutboxGoesOnAfterACleanStopOnDSN(t *testing.T) {
+	t.Parallel()
+	const n = 6000
+	for _, whole := range []bool{false, true} {
+		t.Run(fmt.Sprintf("with the jobs %t", whole), func(t *testing.T) {
+			t.Parallel()
+			s := newOutboxSite(t, 10)
+			p, jobsOther := s.replica(t, nil)
+			other := s.on(t, p, s.linked[0])
+			slow := func(string, events.Event) error { time.Sleep(2 * time.Millisecond); return nil }
+			a, b := subscriber(t, s.env, "reader", slow, "work"), subscriber(t, other, "reader", slow, "work")
+			a.emitAll(t, "tenant-a", "work", numbered("e", n)...)
+			eventually(t, 30*time.Second, "a backlog in work", func() bool { return a.called()+b.called() > 500 })
+			// The attempt stays with one process for its slice.
+			goes, provider, ofJobs := b, s.env.Provider, s.jobsSite.env.Provider
+			if b.called() > 0 {
+				goes, provider, ofJobs = a, other.Provider, jobsOther.Provider
+			}
+			if whole { // whose unload takes the row with it
+				provider = ofJobs
+			}
+			s.unload(provider)
+			begun, had := time.Now(), goes.called()
+			eventually(t, 90*time.Second, "the other process at work", func() bool { return goes.called() > had })
+			took := time.Since(begun)
+			t.Logf("the other process went on after %s", took)
+			if took > 10*time.Second {
+				t.Errorf("a clean stop held the subscription up for %s", took)
+			}
+			eventually(t, time.Minute, "every event", func() bool { return a.called()+b.called() >= n })
+		})
+	}
+}
+
 // TestEventsOutboxLongHandlerOnTwoProcessesOnDSN: the subscriber lives on two processes, and
 // an event that an attempt goes on to takes longer than the claim on its job. Neither the
 // relay of the other process nor the end of the claim has it delivered a second time.

@@ -999,6 +999,11 @@ addition of the same date).
       Alternatives: to name the known swaps alone, which says nothing of the commonest one,
       an edited layer of the home on a stopped site; or to have the process write what it
       composed to a file of the home, a new file format for a warning.
+      Note of 2026-12-24: that file exists now, for a refusal. The process records which
+      plugin keeps the data of each durable-class key (`run/stores.json`; ADR-064, its note
+      of that date), and boot refuses a composition that leaves one behind. With no process
+      the render names such a swap as an error, and the warnings above stay for a key that
+      the record does not have.
     - The client gives the whole request 10 s, the read bound and the bound of the answers
       together. `profile verify` prints departures alone and does not ask. A request
       `drained` with a `command` or an `id` is refused with `request`.
@@ -1017,11 +1022,13 @@ addition of the same date).
     - Three causes join the closed list of decision 7: `in-use`, when the scope has a row
       in the composition (ADR-042 decision 3), whose text names the rows; `no-reconciler`,
       whose text names the kind (ADR-042 decision 4); and `unavailable`, when no `durable`
-      row serves this process. Any other failure is an error line with no cause, and the
+      row serves this process, or (note of 2026-12-24) when the one that does has no
+      leadership now, as in an outage of the database, where the text has its reason. Any other failure is an error line with no cause, and the
       purge can be run again.
     - The row takes `durablePurge` in a `When` sub-fiber, as a bound consumer listed in the
       distribution manifest. It therefore mounts and serves the other requests in a
-      composition without `durable`, and answers `unavailable` to this one. The causes are
+      composition without `durable`, and answers `unavailable` to this one. A `durable` that
+      does not lead provides the key and refuses (note of 2026-12-24). The causes are
       those of the `durable` definition's errors, which the row maps itself, since the
       `reload` definition does not import `durable`.
     - The row sets no bound on a purge. It ends when it is done or when the row or

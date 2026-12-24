@@ -14,4 +14,5 @@ the files and the limits of what they say are those of the [full runs](../restar
 home, the database and the objects were in memory, so nothing here tells of a disk, and of the
 longer batches least of all. A full gate of this repository ran beside it for ten minutes.
 `invocation.json` cannot say whether the sources are those of the commit; the tree was a fresh
-clone of it.
+clone of it. The row changed once more in the strict round, and
+[`../restart-strict/`](../restart-strict/) has its run on that.

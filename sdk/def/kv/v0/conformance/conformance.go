@@ -125,6 +125,7 @@ func handles(t *testing.T, env *Env) {
 	wantErr(t, "Set of no key", v.Set(a, "", nil, 0), kv.ErrKeyRequired)
 	wantErr(t, "Delete of no key", v.Delete(a, ""), kv.ErrKeyRequired)
 	wantErr(t, "Set with a negative TTL", v.Set(a, "k", nil, -time.Second), kv.ErrInvalidTTL)
+	wantErr(t, "Set of no key with a negative TTL", v.Set(a, "", nil, -time.Second), kv.ErrKeyRequired)
 }
 
 // badKeys are keys that a store of text with an index cannot take, and a file system neither.
@@ -214,6 +215,7 @@ func joins(t *testing.T, env *Env) {
 		wantErr(t, "SetTx of no key", c.KV.SetTx(tx, "", nil, 0), kv.ErrKeyRequired)
 		wantErr(t, "DeleteTx of no key", c.KV.DeleteTx(tx, ""), kv.ErrKeyRequired)
 		wantErr(t, "SetTx with a negative TTL", c.KV.SetTx(tx, "k", nil, -time.Second), kv.ErrInvalidTTL)
+		wantErr(t, "SetTx of no key with a negative TTL", c.KV.SetTx(tx, "", nil, -time.Second), kv.ErrKeyRequired)
 		return nil
 	}))
 	if c.KV.SetTx(nil, "k", nil, 0) == nil || c.KV.DeleteTx(nil, "k") == nil {

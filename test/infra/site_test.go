@@ -31,7 +31,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/ledger"
 	ledgertwo "github.com/mutex-solutions/aiops-platform/test/dist/plugins/ledger-two"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
-	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/testsubmit"
 	"github.com/mutex-solutions/aiops-platform/test/internal/exitenv"
 	"github.com/mutex-solutions/aiops-platform/test/internal/proc"
 	"github.com/mutex-solutions/aiops-platform/test/internal/residue"
@@ -94,8 +93,7 @@ type site struct {
 	// log is what the kernel that runs has printed.
 	log func(t *testing.T) string
 
-	asked     int // requests of the ledgers
-	submitted int // generations that a step submitted
+	asked int // requests of the ledgers
 }
 
 // siteFiles writes into a home, before the kernel starts, the profile of the site and the
@@ -275,14 +273,12 @@ func guests(ctx context.Context, socket, network string) (end func() ([]string, 
 	}, nil
 }
 
-// forgets removes the control files by which a step asked the rows of the kernel, before
-// another one starts: a row takes the file that it finds there for a new request.
+// forgets removes the control file by which a step asked the caller of the kernel, before
+// another one starts: the row takes the file that it finds there for a new request.
 func (s *site) forgets(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{testsubmit.Control, caller.Control} {
-		if err := os.Remove(filepath.Join(runfile.Dir(s.home), name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			t.Fatal(err)
-		}
+	if err := os.Remove(filepath.Join(runfile.Dir(s.home), caller.Control)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
 	}
 }
 
@@ -355,26 +351,20 @@ func (s *site) file(name string, v any) bool {
 	return err == nil && json.Unmarshal(b, v) == nil
 }
 
-// layer replaces a line of the profile layer and submits the profile, as an operator who edits
-// it does, and requires that the generation passes.
+// layer replaces a line of the profile layer and submits the profile with aiopsctl, as an
+// operator who edits it does: plugin enable of a row that is enabled, here the load, writes
+// nothing and submits the layers as they stand. The generation has to pass.
 func (s *site) layer(t *testing.T, old, with string) {
 	t.Helper()
-	p := filepath.Join(s.home, "profiles", siteProfile, "aiops.patch.yml")
-	text := exitenv.Read(t, p)
+	text := exitenv.Read(t, s.layerFile())
 	if strings.Count(text, old) != 1 {
 		t.Fatalf("the profile layer has not one line %q:\n%s", old, text)
 	}
-	exitenv.Write(t, p, strings.Replace(text, old, with, 1))
-	before := exitenv.WaitState(t, s.home, func(st teststate.State) bool { return st.Ready })
-	s.submitted++
-	if err := runfile.Write(runfile.Dir(s.home), testsubmit.Control, fmt.Appendf(nil, "%d", s.submitted)); err != nil {
-		t.Fatal(err)
-	}
-	after := exitenv.WaitState(t, s.home, func(st teststate.State) bool {
-		return st.Reload != nil && (before.Reload == nil || st.Reload.ID > before.Reload.ID) && !slices.Contains([]string{"queued", "running"}, st.Reload.Status)
-	})
-	if after.Reload.Status != "passed" {
-		t.Fatalf("the layer with %q: %+v", with, after.Reload)
+	text = strings.Replace(text, old, with, 1)
+	exitenv.Write(t, s.layerFile(), text)
+	s.commits(t, "enable", "load")
+	if now := exitenv.Read(t, s.layerFile()); now != text {
+		t.Fatalf("the submission of the layer\n%s\nleft\n%s", text, now)
 	}
 }
 

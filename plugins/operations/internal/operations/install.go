@@ -661,7 +661,10 @@ func (l Library) Disable(ctx context.Context, r def.RowRequest) (def.Change, err
 // when boot would admit it writes the departure into the profile layer, copying the
 // shipped profile first where the home holds none; then it submits. A value that the
 // bundle layers alone give the row is no departure: its item goes, and nothing is
-// written where there is none. It names a change that a later layer overrides.
+// written where there is none. A process that runs the profile is then given the layers as
+// they stand, which an operator may have edited, but for a disable of a remote row, whose
+// unit the operator may only want to see left. It names a change that a later layer
+// overrides, and refuses one with which a stopped site would not start (stranded).
 func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def.Change, error) {
 	h, err := l.home(r.Home)
 	if err == nil {
@@ -680,6 +683,7 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 			overridden = fmt.Sprintf("%s renders %s with enabled %v: a later layer, the site layer %s, overrides the change", r.Profile, r.Row, x.Enabled, h.path("aiops.patch.yml"))
 		}
 	}
+	submit := submitted(h, r.Profile, command, r.Row, [2]time.Duration{r.ConnectWait, r.Wait}, &ch, &res, &overridden)
 	done, err := h.Write(ctx, Write{Command: command + " " + r.Row,
 		Plan: func() ([]Change, error) {
 			profile, note, err := l.profile(ctx, h, r.Profile)
@@ -729,11 +733,22 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 				patch, err = withEnabled(h.path(layer), r.Row, on)
 			}
 			if err == nil && patch == nil {
+				err = stranded(h, r.Profile, rd)
+			}
+			if err == nil && patch == nil {
 				shows(rd)
-				if overridden != "" && running(h.Dir, r.Profile) { // as after a write that the process then shows overridden
+				runs, says := running(h.Dir, r.Profile), fmt.Sprintf("the bundle layers of %s give %s enabled %v, and the profile layer changes nothing of that: nothing to write", r.Profile, r.Row, on)
+				switch {
+				case overridden != "" && runs: // as after a write that the process then shows overridden
 					res = fmt.Errorf("%w: %s, and the process runs %s so", def.ErrSubmission, overridden, r.Profile)
-				} else {
-					ch.Notes = append(ch.Notes, cmp.Or(overridden, fmt.Sprintf("the bundle layers of %s give %s enabled %v, and the profile layer departs from none: nothing to write", r.Profile, r.Row, on)))
+				case runs && (on || remote == ""):
+					ch.Notes = append(ch.Notes, says+"; submitted the layers as they stand")
+					return nil, submit(ctx)
+				case runs:
+					says += ", and nothing is submitted: \"aiopsctl plugin enable\" of an enabled row submits an edited layer"
+					fallthrough
+				default:
+					ch.Notes = append(ch.Notes, cmp.Or(overridden, says))
 				}
 				// A disable that writes nothing still leaves the unit while an enabled row of
 				// another profile or a later layer names the plugin (ADR-061 decision 49).
@@ -756,6 +771,9 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 				rd, err = l.composes(ctx, Home{Dir: dir}, r.Profile)
 				shows(rd)
 			}
+			if err == nil {
+				err = stranded(h, r.Profile, rd)
+			}
 			if err = errors.Join(err, os.RemoveAll(dir)); err != nil {
 				return nil, err
 			}
@@ -772,7 +790,7 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 			}
 			return changes, nil
 		},
-		Submit: submitted(h, r.Profile, command, r.Row, [2]time.Duration{r.ConnectWait, r.Wait}, &ch, &res, &overridden),
+		Submit: submit,
 		After: func(d *Done) {
 			d.Notes = append(d.Notes, slices.DeleteFunc([]string{copied}, func(n string) bool { return n == "" })...)
 		},
@@ -1098,7 +1116,11 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 			return changes, nil
 		},
 		Submit: func(ctx context.Context) error {
-			if _, err := l.composes(ctx, h, r.Profile); err != nil {
+			rd, err := l.composes(ctx, h, r.Profile)
+			if err == nil {
+				err = stranded(h, r.Profile, rd)
+			}
+			if err != nil {
 				return err
 			}
 			return submit(ctx)

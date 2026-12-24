@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -80,14 +81,15 @@ func TestNeedOfADeclaration(t *testing.T) {
 		missing            facts // one of what it needs is not there
 		sql, sqlAtMissing  bool
 		driver, driverLess bool
+		says               string // of what is missing
 	}{
-		"no namespace":        {nil, "", facts{version: 3, owned: true}, false, false, true, false},
-		"a schema":            {[]any{schema}, "sitea_m_acme__part", facts{plugin: true, version: 3, owned: true}, true, true, true, false},
-		"an older schema":     {[]any{schema}, "sitea_m_acme__part", facts{plugin: true, maintenance: true, version: 2, owned: true}, true, false, true, false},
-		"a refused catalog":   {[]any{schema}, "sitea_m_acme__part", facts{plugin: true, maintenance: true, version: 3, owned: true, refused: "why"}, true, false, true, false},
-		"a migrator":          {[]any{map[string]any{"kind": "schema", "version": int64(3), "migrator": true}}, "", facts{version: 3, owned: true}, true, true, true, false},
-		"an outbox":           {[]any{outbox}, "sitea_m_acme__part", facts{plugin: true, maintenance: true}, false, false, true, false},
-		"an outbox, one role": {[]any{outbox}, "sitea_m_acme__part", facts{plugin: true, owned: true}, false, false, true, false},
+		"no namespace":        {nil, "", facts{version: 3, owned: true}, false, false, true, false, `no role "sitea_p_acme__part"`},
+		"a schema":            {[]any{schema}, "sitea_m_acme__part", facts{plugin: true, version: 3, owned: true}, true, true, true, false, `no role "sitea_m_acme__part"`},
+		"an older schema":     {[]any{schema}, "sitea_m_acme__part", facts{plugin: true, maintenance: true, version: 2, owned: true}, true, false, true, false, `"acme__part" is at version 2, and the plugin needs 3`},
+		"a refused catalog":   {[]any{schema}, "sitea_m_acme__part", facts{plugin: true, maintenance: true, version: 3, owned: true, refused: "why"}, true, false, true, false, "why"},
+		"a migrator":          {[]any{map[string]any{"kind": "schema", "version": int64(3), "migrator": true}}, "", facts{version: 3, owned: true}, true, true, true, false, "no role"},
+		"an outbox":           {[]any{outbox}, "sitea_m_acme__part", facts{plugin: true, maintenance: true}, false, false, true, false, "events_outbox"},
+		"an outbox, one role": {[]any{outbox}, "sitea_m_acme__part", facts{plugin: true, owned: true}, false, false, true, false, `no role "sitea_m_acme__part"`},
 	} {
 		n, err := needOf("sitea_", launch.ModuleInfo{ID: "acme/part", Durable: launch.Durable{Entries: c.entries}})
 		if err != nil || n.role != "sitea_p_acme__part" || n.maintenance != c.maintenance {
@@ -95,6 +97,9 @@ func TestNeedOfADeclaration(t *testing.T) {
 		}
 		if got := []bool{servesSQL(n, all), servesSQL(n, c.missing), servesDriver(n, all), servesDriver(n, c.missing)}; !slices.Equal(got, []bool{c.sql, c.sqlAtMissing, c.driver, c.driverLess}) {
 			t.Errorf("%s: sql and sqlDriver, each with all and without one thing, are served %v", name, got)
+		}
+		if why := lacks(n, c.missing); !strings.Contains(why, c.says) {
+			t.Errorf("%s: the reason is %q, want %q in it", name, why, c.says)
 		}
 	}
 	for name, info := range map[string]launch.ModuleInfo{

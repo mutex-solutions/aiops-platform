@@ -60,6 +60,8 @@
 # ADR-041 decision 35). No service changes and no suite case is added; suite stays 7.
 # 0.8 also carries SuiteRequest.Seed and SuiteReport.Calls, the seed of plugin check --seed
 # and the callbacks that a run of remote code answered (the same addition).
+# 0.8 also carries AvailabilityRecheck.Withheld, why a provider withholds its keys from a
+# plugin (ADR-064 decision 28; note of 2026-12-24), which O19 calls.
 # compatibleFrom stays 0.1.
 key: launch
 version: "0.8"

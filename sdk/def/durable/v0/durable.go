@@ -32,6 +32,10 @@ var (
 	// ErrInUse refuses a purge of a scope that has a row in the running composition, and
 	// names the rows (ADR-042 decision 3).
 	ErrInUse = errors.New("durable: the scope has a row in the running composition")
+	// ErrNotLeading refuses a purge while the provider of the key does not lead, as in an
+	// outage of its database; its error says why. Nothing was deleted, and the same call can be
+	// made again.
+	ErrNotLeading = errors.New("durable: this process does not lead now, so it reaches no store; try again once it leads")
 	// ErrSpec reports a malformed durable declaration.
 	ErrSpec = errors.New("durable: invalid declaration")
 )
@@ -98,7 +102,8 @@ type Purge interface {
 	// artifact, for tenant, and returns what the registry held of them, nothing for a
 	// scope that it does not know or has purged. It refuses a scope with a row in the
 	// composition (ErrInUse) and a recorded kind with no reconciler, which it names
-	// (ErrNoReconciler), and changes nothing then. After any other error the records
+	// (ErrNoReconciler), and one while it does not lead (ErrNotLeading), and changes nothing
+	// then. After any other error the records
 	// stay, and the same call finishes the purge. It ends with ctx (ADR-042 decisions 2 to 6).
 	Purge(ctx context.Context, scope, tenant string) ([]Dropped, error)
 }

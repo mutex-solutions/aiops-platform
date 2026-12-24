@@ -149,10 +149,20 @@ func (m moduleSchemas) Waits(why map[string]string) error {
 // status names the reason beside the keys of the row, as it does the report of a sidecar,
 // and follows such a row until it is ACTIVE, since the leader serves it with no commit.
 type waits struct {
-	mu      sync.Mutex
-	why     map[string]string
-	shown   map[string]bool // the rows that the last status did not show ACTIVE
-	changed chan struct{}
+	mu       sync.Mutex
+	why      map[string]string
+	withheld map[string]map[string]string // what each provider said last (Withheld), by its plugin id
+	shown    map[string]bool              // the rows that the last status did not show ACTIVE
+	changed  chan struct{}
+}
+
+// of is why a row waits: the reason of the leader, or that of a provider.
+func (w *waits) of(row composition.Row) string {
+	why := w.why[row.ID]
+	for _, id := range sortedKeys2(w.withheld) {
+		why = cmp.Or(why, w.withheld[id][row.Plugin])
+	}
+	return why
 }
 
 func (p *profileContext) Waits() map[string]string {
@@ -167,7 +177,7 @@ func (w *waits) into(v StateView, rows []composition.Row, cat *catalog) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, row := range rows {
-		why := w.why[row.ID]
+		why := w.of(row)
 		switch {
 		case why == "":
 		case v.Rows[row.ID] == StatePending:
@@ -339,10 +349,26 @@ func (d drainedService) Inventory() []string {
 type availabilityView struct {
 	root   *kernel.Root
 	cat    *catalog
+	waits  *waits
 	caller *kernel.Context
 }
 
 var _ launch.AvailabilityRecheck = availabilityView{}
+
+func (v availabilityView) Withheld(why map[string]string) error {
+	if v.root.Context().Std().Err() != nil {
+		return kernel.ErrInactive
+	}
+	entry, _ := kernel.EntryOf(v.caller)
+	id := v.cat.byEntry[entry]
+	v.waits.mu.Lock()
+	defer v.waits.mu.Unlock()
+	if !maps.Equal(v.waits.withheld[id], why) {
+		v.waits.withheld[id] = maps.Clone(why)
+		ping(v.waits.changed)
+	}
+	return nil
+}
 
 func (v availabilityView) Recheck(key kernel.AnyKey) error {
 	if v.root.Context().Std().Err() != nil {

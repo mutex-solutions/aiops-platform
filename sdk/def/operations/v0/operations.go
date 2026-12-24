@@ -669,7 +669,9 @@ type Operations interface {
 	// bundle list, and submits. A denial writes nothing; so does rebuild-required.
 	Install(ctx context.Context, r InstallRequest) (Change, error)
 	// Enable and Disable write the row's enabled departure into the profile layer,
-	// keep it only when the changed profile renders, and submit. Disable refuses what
+	// keep it only when the changed profile renders, and submit. With nothing to write
+	// they submit the layers as they stand to a process that runs the profile, but for a
+	// Disable of a remote row. Disable refuses what
 	// CannotDisable refuses. From 0.5, Enable of a remote row refuses where the home
 	// lacks its endpoint or its pin, and Disable and Remove of the last enabled row of a
 	// remote plugin delete its pin before the submission and stop its unit once the

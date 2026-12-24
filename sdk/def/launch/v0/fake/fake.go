@@ -63,7 +63,9 @@ type Launcher struct {
 	ReportedFn  func(held map[string]time.Time)
 	// Added at 0.7 (ADR-064 decisions 3 and 30). TableFn and SchemasFn script
 	// ModuleTable and ModuleSchemas; DrainFn scripts Drained.Register; and
-	// AvailabilityRecheckFn scripts AvailabilityRecheck.Recheck.
+	// AvailabilityRecheckFn scripts AvailabilityRecheck.Recheck, and WithheldFn takes each call
+	// of Withheld; a nil one does nothing.
+	WithheldFn            func(why map[string]string)
 	TableFn               func(kernel.Entry, string) (launch.ModuleInfo, bool)
 	SchemasFn             func(kernel.Entry, string) (launch.Schema, bool)
 	MountedFn             func() map[string]launch.MountedModule
@@ -327,6 +329,16 @@ func (a availabilityRecheck) Recheck(key kernel.AnyKey) error {
 	}
 	if a.f.AvailabilityRecheckFn != nil {
 		return a.f.AvailabilityRecheckFn(key)
+	}
+	return nil
+}
+
+func (a availabilityRecheck) Withheld(why map[string]string) error {
+	if a.std.Err() != nil {
+		return kernel.ErrInactive
+	}
+	if a.f.WithheldFn != nil {
+		a.f.WithheldFn(why)
 	}
 	return nil
 }

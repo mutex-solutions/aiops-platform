@@ -468,6 +468,42 @@ func TestLeaderReturnsBetweenOperationsOnDSN(t *testing.T) {
 	})
 }
 
+// A purge that meets an outage of the leader is refused with the reason, which is not that the
+// process has no durable row, and the same call works once the process leads again.
+func TestPurgeWhileNobodyLeadsOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
+	s := newSite(t)
+	l := s.process()
+	l.start()
+	s.active(l.f)
+	var purge sd.Purge
+	kerneltest.Mount(l.root, kernel.Define(kernel.Plugin{ID: "test/purge", Apply: func(c *kernel.Context, _ any) error {
+		c.When([]kernel.Dep{kernel.Need(sd.PurgeKey)}, func(w *kernel.Context) error { purge = sd.PurgeKey.Of(w); return nil })
+		return nil
+	}}))
+	if err := l.root.Settle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	call := func() error { _, err := purge.Purge(t.Context(), "acme/gone", "default"); return err }
+	if err := call(); err != nil {
+		t.Fatal(err)
+	}
+	login, _ := s.db.BootstrapRole(driver.PrincipalPlatformLogin)
+	s.exec("ALTER ROLE " + login + " NOLOGIN")
+	s.endSession()
+	s.until("a refusal with its reason", func() bool {
+		err := call()
+		if err != nil && !errors.Is(err, sd.ErrNotLeading) {
+			t.Fatalf("a purge in the outage = %v, want ErrNotLeading", err)
+		}
+		return err != nil && strings.Contains(err.Error(), "permitted to log in")
+	})
+	s.exec("ALTER ROLE " + login + " LOGIN")
+	s.until("a purge after the outage", func() bool { return call() == nil })
+}
+
 // A row that an outage kept from its schema gets it once the database answers again, with
 // no change of the composition. The launcher names why it waits.
 func TestExpansionRetriesAfterAnOutageOnDSN(t *testing.T) {

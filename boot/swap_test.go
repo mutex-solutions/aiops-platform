@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -70,27 +72,12 @@ func yes(context.Context) (bool, error) { return true, nil }
 func no(context.Context) (bool, error)  { return false, nil }
 
 // newSwapWorld boots the rows with --role all.
-func newSwapWorld(t *testing.T, rows string) *swapWorld {
+func newSwapWorld(t *testing.T, rows string, edit ...func(*RunOptions)) *swapWorld {
 	t.Helper()
-	w := &swapWorld{t: t, answer: yes}
-	register := func(c *kernel.Context, _ any) error {
-		dr := launch.DrainedKey.Of(c)
-		err := dr.Register(c, plainKey, w.drained)
-		w.mu.Lock()
-		w.plain, w.dr = err, dr
-		w.mu.Unlock()
-		return dr.Register(c, ledgerKey, w.drained)
+	w, l := swapFixture(t, rows)
+	for _, fn := range edit {
+		fn(&w.f.opt)
 	}
-	provides := []kernel.AnyKey{ledgerKey, plainKey}
-	var l launched
-	w.f = newFixture(t, swapRows+rows, probe(&l),
-		toy(toySpec{id: "t/one", provides: provides, needs: []kernel.AnyKey{launch.DrainedKey}, apply: register}),
-		toy(toySpec{id: "t/two", provides: provides, needs: []kernel.AnyKey{launch.DrainedKey}, apply: register}),
-		toy(toySpec{id: "t/mute", provides: provides}))
-	w.f.durable = map[string]string{"ledger-store": ledgerKey.Name()}
-	w.f.dist.Consumers = append(w.f.dist.Consumers, Binding{Key: launch.DrainedKey.Name(), Plugins: []string{"t/one", "t/two"}})
-	bindLaunch(w.f, "t/probe")
-	w.f.opt.Kernel = func(r *kernel.Root) { w.root = r }
 	done := w.f.start(t.Context())
 	w.f.waitReady(t, done)
 	t.Cleanup(func() {
@@ -102,6 +89,31 @@ func newSwapWorld(t *testing.T, rows string) *swapWorld {
 	defer l.mu.Unlock()
 	w.pc = l.profile
 	return w
+}
+
+// swapFixture is the process of newSwapWorld, not yet booted, and what its probe holds then.
+func swapFixture(t *testing.T, rows string) (*swapWorld, *launched) {
+	t.Helper()
+	w := &swapWorld{t: t, answer: yes}
+	register := func(c *kernel.Context, _ any) error {
+		dr := launch.DrainedKey.Of(c)
+		err := dr.Register(c, plainKey, w.drained)
+		w.mu.Lock()
+		w.plain, w.dr = err, dr
+		w.mu.Unlock()
+		return dr.Register(c, ledgerKey, w.drained)
+	}
+	provides := []kernel.AnyKey{ledgerKey, plainKey}
+	l := &launched{}
+	w.f = newFixture(t, swapRows+rows, probe(l),
+		toy(toySpec{id: "t/one", provides: provides, needs: []kernel.AnyKey{launch.DrainedKey}, apply: register}),
+		toy(toySpec{id: "t/two", provides: provides, needs: []kernel.AnyKey{launch.DrainedKey}, apply: register}),
+		toy(toySpec{id: "t/mute", provides: provides}))
+	w.f.durable = map[string]string{"ledger-store": ledgerKey.Name()}
+	w.f.dist.Consumers = append(w.f.dist.Consumers, Binding{Key: launch.DrainedKey.Name(), Plugins: []string{"t/one", "t/two"}})
+	bindLaunch(w.f, "t/probe")
+	w.f.opt.Kernel = func(r *kernel.Root) { w.root = r }
+	return w, l
 }
 
 // compose returns the candidate of the rows.
@@ -190,6 +202,119 @@ func TestDurableSwapRefusedAtAdmit(t *testing.T) {
 	w.says(yes)
 	if _, err := w.pc.Admit(t.Context(), w.compose(ledgerRow("ledger", "t/two", ""))); err != nil {
 		t.Errorf("a drained swap = %v", err)
+	}
+}
+
+// A swap made while no process ran is refused at boot, before any row mounts, and one that a
+// process would finish whose composition had no provider at admit: nobody can ask the Drained()
+// of the plugin that kept the data. The record follows the providers that ran.
+func TestDurableSwapOfAStoppedProcess(t *testing.T) {
+	const says = "durable swap of ledger: t/one -> t/two: Drained() of \"ledger\" is not evaluated"
+	one, two := ledgerRow("ledger", "t/one", ""), ledgerRow("ledger", "t/two", "")
+	w, _ := swapFixture(t, two)
+	w.f.opt.Stores = map[string][]string{"ledger": {"t/one"}}
+	w.f.opt.KeepStores = func(m map[string][]string) { t.Errorf("a boot that is refused keeps %v", m) }
+	if code := w.f.run(t.Context()); code != ExitRefused || !strings.Contains(w.f.errb.String(), says) {
+		t.Errorf("the boot with another provider: exit %d, stderr:\n%s", code, w.f.errb.String())
+	}
+
+	var mu sync.Mutex
+	var kept []string
+	keep := func(o *RunOptions) {
+		o.KeepStores = func(m map[string][]string) { mu.Lock(); defer mu.Unlock(); kept = append(kept, fmt.Sprint(m)) }
+	}
+	last := func() string { mu.Lock(); defer mu.Unlock(); return strings.Join(kept, " ") }
+	w = newSwapWorld(t, one, keep)
+	next := w.compose(two)
+	if _, err := w.pc.Admit(t.Context(), next); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(w.pc.Commit(next), w.pc.Commit(next)); err != nil {
+		t.Fatal(err)
+	}
+	if got := last(); got != "map[ledger:[t/one]] map[ledger:[t/two]]" {
+		t.Errorf("a boot, a swap and the same generation again keep %s", got)
+	}
+
+	// The key had no provider at boot: its record stays, and another provider is refused.
+	kept = nil
+	w = newSwapWorld(t, "", keep, func(o *RunOptions) { o.Stores = map[string][]string{"ledger": {"t/one"}} })
+	if _, err := w.pc.Admit(t.Context(), w.compose(two)); !errors.Is(err, launch.ErrNotDrained) || !strings.Contains(err.Error(), says) {
+		t.Errorf("the second half of a swap = %v", err)
+	}
+	next = w.compose(one)
+	if _, err := w.pc.Admit(t.Context(), next); err != nil {
+		t.Errorf("the provider that kept the data = %v", err)
+	}
+	if err := w.pc.Commit(next); err != nil || last() != "" {
+		t.Errorf("its commit = %v, and keeps %s, want the record as it was", err, last())
+	}
+}
+
+// A provider keeps its data from when it starts, whenever that is: one that waits at the verdict
+// of the boot is in the record once it is ACTIVE, with no commit, and one of a process that stops
+// before its verdict is there too.
+func TestDurableSwapOfAProviderThatStartsLate(t *testing.T) {
+	gate := kernel.NewKey[string]("ledgerGate", 0)
+	var open atomic.Bool
+	w, _ := swapFixture(t, ledgerRow("gate", "t/gate", "")+ledgerRow("ledger", "t/late", ""))
+	for _, e := range []ModuleEntry{
+		toy(toySpec{id: "t/gate", provides: []kernel.AnyKey{gate}, apply: func(c *kernel.Context, _ any) error {
+			return gate.Provide(c, "open", kernel.Available(func(*kernel.Context) bool { return open.Load() }))
+		}}),
+		toy(toySpec{id: "t/late", provides: []kernel.AnyKey{ledgerKey}, needs: []kernel.AnyKey{gate}}),
+	} {
+		w.f.reg.Modules[e.ID] = e
+	}
+	kept := make(chan map[string][]string, 8)
+	w.f.opt.KeepStores = func(m map[string][]string) { kept <- m }
+	done := w.f.start(t.Context())
+	w.f.waitReady(t, done)
+	if got := rowsByID(w.f.lastStatus().Rows)["ledger"].State; got != StatePending || len(kept) != 0 {
+		t.Errorf("at the verdict the provider is %s, with %d records; want PENDING and none", got, len(kept))
+	}
+	open.Store(true)
+	if err := w.root.Notify(t.Context(), gate); err != nil {
+		t.Fatal(err)
+	}
+	var stores map[string][]string
+	select {
+	case stores = <-kept:
+	case <-time.After(10 * time.Second):
+		t.Error("a provider that became ACTIVE is in no record")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second) // a boot that is not refused runs on
+	defer cancel()
+	if code := stopAndWait(t, w.f, done); code != ExitOK {
+		t.Errorf("exit %d; stderr:\n%s", code, w.f.errb.String())
+	}
+	w, _ = swapFixture(t, ledgerRow("ledger", "t/two", ""))
+	w.f.opt.Stores = stores
+	if code := w.f.run(ctx); code != ExitRefused || !strings.Contains(w.f.errb.String(), "durable swap of ledger: t/late -> t/two") {
+		t.Errorf("the boot with another provider: exit %d, stderr:\n%s", code, w.f.errb.String())
+	}
+
+	w, _ = swapFixture(t, ledgerRow("ledger", "t/one", "")+ledgerRow("stuck", "t/stuck", ""))
+	stuck := toy(toySpec{id: "t/stuck", apply: func(c *kernel.Context, _ any) error { <-c.Std().Done(); return c.Std().Err() }})
+	w.f.reg.Modules[stuck.ID] = stuck
+	w.f.opt.KeepStores = func(m map[string][]string) { stores = m; w.f.signal <- syscall.SIGTERM }
+	if code := w.f.run(t.Context()); code != ExitOK || fmt.Sprint(stores) != "map[ledger:[t/one]]" || slices.Contains(w.f.phases(), PhaseRunning) {
+		t.Errorf("a process that stops before its verdict: exit %d, phases %v, and keeps %v", code, w.f.phases(), stores)
+	}
+
+	// Boot's observer lost the event that a provider is ACTIVE, and finds it in the tree.
+	w = newSwapWorld(t, ledgerRow("ledger", "t/one", ""))
+	pc := w.pc.(*profileContext)
+	pc.mu.Lock()
+	pc.stores = nil
+	pc.mu.Unlock()
+	if err := (&run{root: w.root, pc: pc}).resync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	pc.mu.Lock()
+	defer pc.mu.Unlock()
+	if fmt.Sprint(pc.stores) != "map[ledger:[t/one]]" {
+		t.Errorf("after an overflow of the observer the record is %v", pc.stores)
 	}
 }
 

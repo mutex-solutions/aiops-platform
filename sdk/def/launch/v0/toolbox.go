@@ -285,12 +285,12 @@ type ReleasePlugin struct {
 // "image" or "local"; for smoke and verify the plugin directory, or the module path, version
 // and sum, with the release it runs against.
 //
-// DSN is the test-store DSN that a stateful suite runs against, passed to
-// the builder container as AIOPS_TEST_DSN and to the builder command as --dsn; Network
-// is the run network that the builder container joins instead of --network none when
-// DSN or S3 is set, never the kernel's store network (ADR-064 decision 37). S3 is the URL
-// of the object store beside DSN, http://<key id>:<secret>@<host>:<port>/<bucket>, passed
-// as AIOPS_TEST_S3 and --s3.
+// DSN is the test-store DSN that a stateful suite runs against, and S3 the URL of the
+// object store beside it, http://<key id>:<secret>@<host>:<port>/<bucket>. The builder
+// container has them as AIOPS_TEST_DSN and AIOPS_TEST_S3, each passed by the name of its
+// variable, so that no command line holds a credential. Network is the run network that the
+// builder container joins instead of --network none when DSN or S3 is set, never the
+// kernel's store network (ADR-064 decision 37).
 type BuildRequest struct {
 	DistYAML, ModCache            string
 	Mirrors                       map[string]string

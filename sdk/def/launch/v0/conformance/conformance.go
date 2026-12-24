@@ -475,6 +475,9 @@ func Run(t *testing.T, mount Mount) {
 			if err := u.ar.Recheck(launch.CatalogKey); err == nil {
 				t.Error("Recheck of a key the consumer does not provide = nil")
 			}
+			if err := errors.Join(u.ar.Withheld(map[string]string{"acme/one": "no role"}), u.ar.Withheld(nil)); err != nil {
+				t.Errorf("Withheld = %v", err)
+			}
 		})
 
 		rec.Run(t, "launch.O20 a generation that replaces no durable provider is no swap", func(t *testing.T) {

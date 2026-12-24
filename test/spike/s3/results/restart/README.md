@@ -46,13 +46,26 @@ exit commit. Since then:
   `dist/limits.yaml` changed in its comments alone.
 - **The review of the ninth wave changed providers**: how `jobs-queue` cancels a job that runs,
   with a queue of its own for it, how a delivery of `events-outbox` takes over from the one
-  before it, and the check of a key in `kv-postgres` and of a name in `limiter`. The other nine
-  have the code that ran here, but each run has all 13 rows in it.
+  before it, and the check of a key in `kv-postgres` and of a name in `limiter`.
+- **The strict round changed five**: when a job that `jobs-queue` cancels ends, how
+  `events-outbox` goes on after a clean stop of another process, what `sql-postgres` says of a
+  row that waits, how `durable` answers a purge without a leadership, and the order of two
+  checks in `kv-postgres`.
+- **The closing round changed `jobs-queue` once more**: the order in which a commit locks the
+  jobs that it cancels.
+- **Code that the rows share** changed too. The catalog of `sql` refuses an operation with two
+  filters on one column, which no provider has, or it would not start; the driver of `sql` has
+  another text for a refused password; and `boot` records which plugins keep the data of the
+  home, since the closing round from when each starts. Each later set has all 13 rows on the
+  code of its commit.
 
-So the verdicts hold for the nine by their own code. For the four, and for the site as a whole,
-[`../restart-w9/`](../restart-w9/) has a run of each on the changed code. `events-outbox`
-changed once more after it, in how long a batch of events goes on, and
-[`../restart-w10/`](../restart-w10/) has its run on that. The run on a dedicated host, which is
+So the verdicts hold by their own code for the packages of seven providers: `sql-platform`,
+`secrets`, `kek-local-file`, `blob-s3`, `http-server`, `telemetry` and `tenant-handle`. For the
+others, and for the site as a whole, [`../restart-w9/`](../restart-w9/) has a run of `limiter`
+and of three that changed again, [`../restart-w10/`](../restart-w10/) one of `events-outbox` on a
+change of its batches, and [`../restart-strict/`](../restart-strict/) one of each of the five on
+the code of the strict round, and [`../restart-close/`](../restart-close/) one of `jobs-queue` and
+`events-outbox` on that of the closing round. The run on a dedicated host, which is
 owed before 0.1.0, is one of all 13 on the commit of the release.
 
 ## The host

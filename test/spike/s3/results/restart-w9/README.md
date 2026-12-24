@@ -4,8 +4,9 @@ ADR-064 decision 40. The review of the ninth wave changed `jobs-queue`, `events-
 `kv-postgres` and `limiter` after the [full runs](../restart/README.md). Each of the four
 restarted in place 30 times under 100 operations a second once more, on commit `72689864`.
 **All four passed all seven bounds**, on a host that others share. `events-outbox` changed once
-more after it, and [`../restart-w10/`](../restart-w10/) has its run on that code; the other three
-have the code that ran here.
+more after it, and [`../restart-w10/`](../restart-w10/) has its run on that code. The strict round
+changed three of the four again, and [`../restart-strict/`](../restart-strict/) has their runs;
+`limiter` has the code that ran here.
 
 | Provider | Verdict | Operations | Recovery, longest, ms | Last result, longest, s |
 |---|---|---|---|---|

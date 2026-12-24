@@ -525,6 +525,17 @@
       layers gave. With no process on the profile, a changed profile that still renders
       the row otherwise is named as overridden by the site layer, not as a change that
       applies at the start. Suite revision 6 of `operations` holds the drop.
+      Note of 2026-12-24 (decided under the owner's delegation of 2026-12-05): where nothing
+      is written and a process runs the profile, both commands submit the layers as they
+      stand, and answer with the outcome. An operator edits a layer to change a config, or
+      to go back to the provider that a bundle enables, and the command of the row answered
+      "nothing to write" with exit 0, while the process kept what it ran. A disable of a
+      remote row stays out, since a disable that writes nothing also says what becomes of
+      its unit, and a refusal of the socket would hide that. On a stopped site both, and
+      `Remove`, refuse a change with which the site would not start (ADR-064, its note of
+      that date). Options: (a) as above; (b) a command that submits a profile, a fifth on
+      the wire of version 1; (c) a note that names what was not submitted. Taken: (a). O18
+      of `operations` holds it.
     - **What the manager cannot disable.** `Disable` and `Remove` refuse, and write
       nothing for, a change that disables or removes: a row of `aiops-cli` in the profile
       `cli`, or that bundle itself, since that is the manager, and without the rule one

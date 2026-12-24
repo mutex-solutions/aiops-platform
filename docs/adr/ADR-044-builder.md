@@ -2357,7 +2357,8 @@ records the builder decisions of ADR-064 decision 37 and their relation to decis
   `aiops-kernel-*` prefixes). It refuses `--network none` with a DSN, a network
   without a DSN, `plugin smoke` without a DSN, and a build of a stateful plugin
   without a DSN, naming `--dsn` and `AIOPS_TEST_DSN`; it forwards the DSN to the
-  container as `AIOPS_TEST_DSN` and to the inner command as `--dsn`, with `--network`
+  container as `AIOPS_TEST_DSN` and, until 2026-12-24, to the inner command as `--dsn`
+  (its note under "The second input"), with `--network`
   when the operator named one. Fake-runtime tests cover network selection, refusal and
   DSN forwarding; real-runtime validation of the image path is not claimed. The
   PostgreSQL test-store action of `internal/container` (`StartStore`),

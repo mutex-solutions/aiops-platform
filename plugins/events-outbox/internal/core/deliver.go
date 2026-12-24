@@ -154,7 +154,7 @@ func (r *row) deliver(ctx context.Context, j jobs.Job) (failed error) {
 		}
 		if gone != nil { // the row unloads, and what it still writes is refused
 			r.done.Record(ctx, float64(max(n, 1)), "snoozed")
-			if due[0].job != "" {
+			if due[0].job != "" { // which waits out its claim, or until another process brings it forward
 				return nil
 			}
 			return gone
@@ -177,10 +177,12 @@ func (r *row) deliver(ctx context.Context, j jobs.Job) (failed error) {
 			return nil
 		case due[0].job != "":
 			i := due[0]
-			r.log.Warn("an event was not delivered and is tried again", "event", i.event.ID, "topic", i.topic, "scope", i.scope, "error", err)
+			if !leaves() { // which is no failure of the subscriber
+				r.log.Warn("an event was not delivered and is tried again", "event", i.event.ID, "topic", i.topic, "scope", i.scope, "error", err)
+			}
 			r.move(own, s, w.Subscription, i.job, again)
 			return nil
-		case leaves(): // which is no failure of the subscriber
+		case leaves():
 			return jobs.SnoozeFor(again)
 		default:
 			return err

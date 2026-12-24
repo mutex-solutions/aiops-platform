@@ -195,7 +195,11 @@ func TestLaunchMinorRefusalEdges(t *testing.T) {
 	if err := root2.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := (availabilityView{root: root2, cat: cat}).Recheck(key); !errors.Is(err, kernel.ErrInactive) {
+	gone := availabilityView{root: root2, cat: cat}
+	if err := gone.Withheld(nil); !errors.Is(err, kernel.ErrInactive) {
+		t.Errorf("Withheld after the release = %v, want ErrInactive", err)
+	}
+	if err := gone.Recheck(key); !errors.Is(err, kernel.ErrInactive) {
 		t.Errorf("Recheck on closed root = %v", err)
 	}
 	// A provider context exercises a missing module after a recorded entry token, the

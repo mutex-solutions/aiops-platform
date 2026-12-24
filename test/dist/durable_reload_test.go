@@ -146,6 +146,59 @@ func TestDurableReloadOnDSN(t *testing.T) {
 	}
 }
 
+// A boot that stops since sql-postgres withholds its keys names what the database lacks for
+// each row that waits: with another rolePrefix than that of the rows that make the roles, and
+// in a process without the durable leader on a database where none has led.
+func TestBootNamesWhatTheDatabaseLacksOnDSN(t *testing.T) {
+	if os.Getenv("AIOPS_TEST_DSN") == "" {
+		t.Skip("requires the PostgreSQL test store")
+	}
+	for name, c := range map[string]struct {
+		old, with func(prefix string) string
+		role      func(prefix string) string
+	}{
+		"a wrong prefix": {
+			func(p string) string { return "sql-postgres, roles: [api], config: {rolePrefix: " + p },
+			func(string) string { return "sql-postgres, roles: [api], config: {rolePrefix: other_" },
+			func(string) string { return "other_p_aiops_test__durable_toy" }},
+		"no leader": {
+			func(p string) string {
+				return "    - {id: durable, plugin: aiops/durable, roles: [api], config: {rolePrefix: " + p + "}}\n"
+			},
+			func(string) string { return "" },
+			func(p string) string { return p + "p_aiops_test__durable_toy" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, env := durableSite(t)
+			rows := fmt.Sprintf(durableRows, db.RolePrefix, "RUNTIME")
+			if !strings.Contains(rows, c.old(db.RolePrefix)) {
+				t.Fatalf("the rows hold no %q:\n%s", c.old(db.RolePrefix), rows)
+			}
+			rows = strings.Replace(rows, c.old(db.RolePrefix), c.with(db.RolePrefix), 1) + fmt.Sprintf(ledgerRow, true) +
+				"- {id: tenants, required: true}\n- {id: postgres, required: true}\n- {id: ledger, required: true}\n"
+			live := filepath.Join(t.TempDir(), "live.yml")
+			if err := os.WriteFile(live, []byte(rows), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			p := startDist(t, durableDist(t), env, "smoke", live)
+			select {
+			case code := <-p.done:
+				if code != boot.ExitRequired {
+					t.Errorf("exit %d, want %d", code, boot.ExitRequired)
+				}
+			case <-p.out.ready:
+				t.Error("the site is ready")
+				p.stop()
+			}
+			says := fmt.Sprintf("sql-postgres: the database has no role %q", c.role(db.RolePrefix))
+			i := slices.IndexFunc(p.readStatus().Rows, func(r serve.StatusRow) bool { return r.ID == "ledger" })
+			if i < 0 || !strings.Contains(strings.Join(p.readStatus().Rows[i].WaitsFor, " "), says) || !strings.Contains(p.errb.String(), says) {
+				t.Errorf("the status holds %+v, want the ledger to wait for %q; stderr:\n%s", p.readStatus().Rows, says, p.errb.String())
+			}
+		})
+	}
+}
+
 // ledgerSite is a site whose live layer holds the ledger row as a test sets it.
 type ledgerSite struct {
 	t    *testing.T

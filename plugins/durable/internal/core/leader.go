@@ -225,7 +225,8 @@ func Apply(c *kernel.Context, rolePrefix string, wait time.Duration, mem *Memory
 	}, available); err != nil {
 		return err
 	}
-	if err := sd.PurgeKey.Provide(c, purgeView{a}, available); err != nil {
+	// Not withheld without a term: a purge is refused then with the reason.
+	if err := sd.PurgeKey.Provide(c, purgeView{a}); err != nil {
 		return err
 	}
 	var late <-chan time.Time
@@ -469,12 +470,10 @@ func (a *activation) run(ctx context.Context, first chan<- error) {
 	}
 }
 
-// notify has the kernel ask again whether durable and durablePurge are available.
+// notify has the kernel ask again whether durable is available.
 func (a *activation) notify() {
-	for _, k := range []kernel.AnyKey{sd.Key, sd.PurgeKey} {
-		if err := a.recheck.Recheck(k); err != nil && !errors.Is(err, kernel.ErrInactive) {
-			a.log.Error("durable: the consumers are not told of the leadership", "key", k.Name(), "error", err)
-		}
+	if err := a.recheck.Recheck(sd.Key); err != nil && !errors.Is(err, kernel.ErrInactive) {
+		a.log.Error("durable: the consumers are not told of the leadership", "error", err)
 	}
 }
 

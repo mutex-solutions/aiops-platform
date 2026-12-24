@@ -266,7 +266,8 @@ var errRuns = errors.New("the job runs")
 // CancelTx locks a job that waits until tx ends, so no process fetches it. A lock on one that
 // runs would hold back the end of its attempt, and with it the results of every other job of
 // its client, which River writes together. So the savepoint gives that lock back, and tx
-// enqueues a job of this row that cancels the other one after the commit.
+// enqueues a job of this row, whose trigger cancels the other one as tx commits, whatever has
+// become of its attempt by then.
 func (v *view) CancelTx(tx sql.Tx, id string) error {
 	leave, err := v.r.enter()
 	if err != nil {

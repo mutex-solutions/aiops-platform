@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
@@ -57,6 +59,74 @@ func (p *profileContext) durables(c Composition) []provision {
 func (p *profileContext) swapped(from, to Composition) []provision {
 	kept := p.durables(to)
 	return slices.DeleteFunc(p.durables(from), func(v provision) bool { return slices.Contains(kept, v) })
+}
+
+// stranded refuses to where it gives a durable-class key a provider beside which the data of
+// the key would stay behind in another store: the plugin that kept it last, by the record of
+// the home, is not in to and does not run, so nobody can ask its Drained(). A key without a
+// provider is left as it is, and its record stays.
+func (p *profileContext) stranded(running []provision, to Composition) error {
+	p.mu.Lock()
+	stores := p.stores
+	p.mu.Unlock()
+	next := map[string][]string{}
+	for _, v := range p.durables(to) {
+		next[v.key] = append(next[v.key], v.plugin)
+	}
+	var errs []error
+	for _, key := range sortedKeys2(stores) {
+		for _, id := range stores[key] {
+			runs := slices.ContainsFunc(running, func(v provision) bool { return v.key == key && v.plugin == id })
+			if len(next[key]) == 0 || slices.Contains(next[key], id) || runs {
+				continue
+			}
+			errs = append(errs, fmt.Errorf("%w: durable swap of %s: %s -> %s: Drained() of %q is not evaluated, since %s kept its data on this home and does not run: "+
+				"start with %s and swap the provider in the running process", launch.ErrNotDrained, key, id, strings.Join(next[key], ", "), key, id, id))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// keep records which plugins hold the data of each durable-class key now that is replaces
+// was. What the record names beside was stays: nobody has seen its store empty.
+func (p *profileContext) keep(was, is []provision) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.keepLocked(was, is)
+}
+
+// started records the plugin, which is ACTIVE from now on, for each durable-class key that it
+// provides in the committed composition: at boot, or whenever what it waited for came. One that
+// never started has kept nothing. A candidate that reload mounts is recorded by its commit.
+func (p *profileContext) started(plugin string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.keepLocked(nil, slices.DeleteFunc(p.durables(p.committed), func(v provision) bool { return v.plugin != plugin }))
+}
+
+func (p *profileContext) keepLocked(was, is []provision) {
+	next := map[string][]string{}
+	add := func(key, id string) {
+		if !slices.Contains(next[key], id) {
+			next[key] = sorted(append(next[key], id))
+		}
+	}
+	for key, ids := range p.stores {
+		for _, id := range ids {
+			if !slices.ContainsFunc(was, func(v provision) bool { return v.key == key && v.plugin == id }) {
+				add(key, id)
+			}
+		}
+	}
+	for _, v := range is {
+		add(v.key, v.plugin)
+	}
+	if maps.EqualFunc(p.stores, next, slices.Equal) {
+		return
+	}
+	if p.stores = next; p.keepStores != nil {
+		p.keepStores(next)
+	}
 }
 
 // undrained asks the provider of each of vs, and says which did not answer true.

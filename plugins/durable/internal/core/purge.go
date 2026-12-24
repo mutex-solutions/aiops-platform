@@ -140,7 +140,7 @@ func (a *activation) Purge(ctx context.Context, scope, tenant string) ([]sd.Drop
 	defer resume()
 	t := a.leads()
 	if t == nil {
-		return nil, kernel.ErrInactive
+		return nil, fmt.Errorf("%w: %s", sd.ErrNotLeading, strings.TrimPrefix(a.idle, "durable: "))
 	}
 	ctx, stop := t.within(tenants.With(ctx, h))
 	defer stop()
@@ -223,19 +223,29 @@ func (a *activation) unused(scope string) error {
 	if !ok {
 		return fmt.Errorf("%w: %s: no committed composition to compare with", sd.ErrInUse, scope)
 	}
-	rows := map[string]bool{}
+	rows, off := map[string]bool{}, []string(nil)
 	if scope == ID {
 		rows[ID] = true // it runs this
 	}
-	for _, row := range slices.Concat(g.Rows, g.Unmounted, a.comp.Mounted(composition.ScopeProcess)) {
+	for _, row := range slices.Concat(g.Rows, a.comp.Mounted(composition.ScopeProcess)) {
 		if row.Plugin == scope || row.Origin == scope {
 			rows[row.ID] = true
 		}
 	}
-	if len(rows) != 0 {
-		return fmt.Errorf("%w: %s: rows %v", sd.ErrInUse, scope, slices.Sorted(maps.Keys(rows)))
+	for _, row := range g.Unmounted {
+		if (row.Plugin == scope || row.Origin == scope) && !rows[row.ID] {
+			rows[row.ID], off = true, append(off, row.ID)
+		}
 	}
-	return nil
+	if len(rows) == 0 {
+		return nil
+	}
+	err := fmt.Errorf("%w: %s: rows %v", sd.ErrInUse, scope, slices.Sorted(maps.Keys(rows)))
+	if slices.Sort(off); len(off) != 0 {
+		err = fmt.Errorf("%w, of which %v are disabled or of another role: they count, since their data is kept for them. "+
+			"Remove the artifact that brought them, or see ADR-042 decision 3 for a row of a shipped bundle", err, off)
+	}
+	return err
 }
 
 // dependents names what would go with the schema $1 and is not part of it. A constraint, a

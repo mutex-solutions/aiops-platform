@@ -79,6 +79,24 @@ Three facts of the code shaped the decisions:
    that `reload/operation` carries, which a leader that starts later never saw. Taken:
    (a).
 
+   Note of 2026-12-24 (decided under the owner's delegation of 2026-12-05): **a row of a
+   shipped bundle**, as each first-party provider is, cannot be removed with `plugin
+   remove`, and a disabled one counts, so the purge of a provider that was swapped away is
+   refused, and says so. The way out is a bundle without the row. A file
+   `bundles/<bundle>/bundle.yaml` of the home stands before the shipped one:
+   1. The operator writes the shipped file there without the row and submits it with
+      `plugin enable` of any enabled row. The item of the profile layer that disables the
+      row stays, and is passed over with a warning.
+   2. `plugin purge <plugin id> --confirm` drops what the provider still holds.
+   3. The operator deletes the file, which would hide the bundle of a later release, and
+      submits again. The row is back and disabled, and its schema is not made while it is.
+
+   Options: (a) as above; (b) a flag with which a purge takes a disabled row, which gives
+   up the promise of "disable keeps" for whoever types it, and leaves a row whose next
+   enable starts on nothing; (c) a removal of a bundle's row in a layer, a new operation of
+   the layer format. Taken: (a), since a swap leaves nothing in the old store but its empty
+   tables (ADR-064 decision 29).
+
 4. **The order** (decided under the owner's delegation of 2026-12-05).
    1. Read from the registry every kind recorded for the scope and tenant, and check that
       a reconciler is declared for each. A kind with none ends the purge with

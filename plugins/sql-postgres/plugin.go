@@ -235,6 +235,25 @@ func servesDriver(n need, f facts) bool {
 	return f.plugin && (n.maintenance == "" || f.maintenance) && f.owned && (n.schema == nil || servesSQL(n, f))
 }
 
+// lacks says what of n the database does not have, for the operator: the names are those that
+// the leader makes under the rolePrefix of its own row.
+func lacks(n need, f facts) string {
+	const makes = "; the durable leader, a process of the role worker, makes it under the rolePrefix of the row durable"
+	switch {
+	case f.refused != "":
+		return f.refused
+	case !f.plugin:
+		return fmt.Sprintf("the database has no role %q that the runtime login may set", n.role) + makes
+	case n.maintenance != "" && !f.maintenance:
+		return fmt.Sprintf("the database has no role %q that the runtime login may set", n.maintenance) + makes
+	case !f.owned:
+		return fmt.Sprintf("the role %q lacks a namespace of %v, or the grants on it", n.role, n.owned) + makes
+	case n.schema == nil:
+		return "the plugin declares no schema, which sql needs"
+	}
+	return fmt.Sprintf("the schema %q is at version %d, and the plugin needs %d", n.name, f.version, n.schema.Version) + makes
+}
+
 // row is one activation of the row, shared by its sql and sqlDriver views.
 type row struct {
 	act     *kernel.Context
@@ -252,7 +271,8 @@ type row struct {
 	closed     bool
 	known      map[string]facts // the last answer of the database, by plugin id
 	unanswered map[string]question
-	down       bool // the log says that the database gives no answer
+	withheld   map[[2]string]string // why a key is withheld from a plugin, by the id and the key
+	down       bool                 // the log says that the database gives no answer
 	open       map[*running]struct{}
 }
 
@@ -307,21 +327,22 @@ type question struct {
 func newRow(c *kernel.Context, cfg Config) *row {
 	return &row{act: c, cfg: cfg, modules: launch.ModuleTableKey.Of(c), recheck: launch.AvailabilityRecheckKey.Of(c),
 		log: kernel.LoggerKey.Of(c).For(c), retry: make(chan struct{}, 1), pools: map[string]*pgxpool.Pool{}, open: map[*running]struct{}{},
-		known: map[string]facts{}, unanswered: map[string]question{},
+		known: map[string]facts{}, unanswered: map[string]question{}, withheld: map[[2]string]string{},
 		took: metrics.For(c).Histogram("aiops_sql_transaction_seconds", "The time of a transaction of sql or sqlDriver, with the work of its caller.", nil, "outcome")}
 }
 
 func (r *row) apply() error {
 	c := r.act
 	c.Defer("sql-postgres pools", func(context.Context) error { r.close(); return nil })
+	c.Defer("sql-postgres reasons", func(context.Context) error { _ = r.recheck.Withheld(nil); return nil }) // refused by a launcher that is gone
 	if err := sql.Key.ProvideFor(c, func(caller *kernel.Context) sql.DB {
 		return &dbView{r: r, caller: caller}
-	}, kernel.Available(r.available(servesSQL))); err != nil {
+	}, kernel.Available(r.available("sql", servesSQL))); err != nil {
 		return err
 	}
 	if err := driver.DriverKey.ProvideFor(c, func(caller *kernel.Context) driver.Driver {
 		return &driverView{r: r, caller: caller}
-	}, kernel.Available(r.available(servesDriver))); err != nil {
+	}, kernel.Available(r.available("sqlDriver", servesDriver))); err != nil {
 		return err
 	}
 	c.Go("sql-postgres version listener", r.watchVersions)
@@ -343,14 +364,22 @@ const (
 
 // available is the availability check of a key, which serves says how to answer. A read
 // without an answer leaves the last one in place, so an outage unloads no consumer, and is
-// left to askAgain (ADR-064 decision 8).
-func (r *row) available(serves func(need, facts) bool) func(*kernel.Context) bool {
+// left to askAgain (ADR-064 decision 8). The operator reads why a consumer waits.
+func (r *row) available(key string, answers func(need, facts) bool) func(*kernel.Context) bool {
 	return func(caller *kernel.Context) bool {
 		info, ok := r.scopeOf(caller)
 		if !ok {
 			return false
 		}
 		n, err := needOf(r.cfg.RolePrefix, info)
+		serves := func(n need, f facts) bool {
+			why := ""
+			if !answers(n, f) {
+				why = lacks(n, f)
+			}
+			r.withhold(n.id, key, why)
+			return why == ""
+		}
 		if err != nil {
 			return false // check 1 of the gate refuses such a module
 		}
@@ -377,14 +406,42 @@ func (r *row) available(serves func(need, facts) bool) func(*kernel.Context) boo
 		if caller.Std().Err() == nil { // else the kernel gave this check up, which says nothing
 			r.setDown(err)
 		}
+		if !asked {
+			r.withhold(n.id, key, err.Error())
+			return false
+		}
 		return serves(n, last)
+	}
+}
+
+// withhold keeps why key is withheld from the plugin id, "" once it is not, for the log and for
+// the status of the launcher.
+func (r *row) withhold(id, key, why string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	at := [2]string{id, key}
+	if r.withheld[at] == why {
+		return
+	}
+	if r.withheld[at] = why; why == "" {
+		delete(r.withheld, at)
+	} else {
+		r.log.Info("sql-postgres: a plugin waits", "plugin", id, "key", key, "reason", why)
+	}
+	all := map[string]string{}
+	for at, why := range r.withheld {
+		all[at[0]] = "sql-postgres: " + why
+	}
+	if err := r.recheck.Withheld(all); err != nil && !errors.Is(err, kernel.ErrInactive) {
+		r.log.Error("sql-postgres: the launcher does not know why plugins wait", "error", err)
 	}
 }
 
 // record keeps an answer of the database and reports whether it is a new one.
 func (r *row) record(n need, f facts) bool {
 	r.mu.Lock()
-	changed := r.known[n.id] != f
+	last, asked := r.known[n.id]
+	changed := !asked || last != f // the first answer too, which ends the wait for one
 	r.known[n.id] = f
 	r.mu.Unlock()
 	r.setDown(nil)

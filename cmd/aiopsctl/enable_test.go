@@ -67,7 +67,8 @@ func restarted(t *testing.T, p *harness.Proc, r result, row string) {
 // answers passed. With a site layer that disables extra, enabling extra answers passed
 // without the row, exits 1 and keeps the files. A generation that changes the history
 // of reload, which restarts reload and then its dependant reload-socket, answers
-// passed. Disabling reload-socket or reload writes nothing and exits 1. On a process
+// passed. Enabling a row that the bundle enables submits an edit of its config and
+// writes nothing. Disabling reload-socket or reload writes nothing and exits 1. On a process
 // that runs dev with reload-socket disabled, enable answers restart-required and exits
 // 1; with no status.json it exits 0 and changes the files only. s1-suites runs it.
 func TestEnableOutcomesOnARunningProcess(t *testing.T) {
@@ -120,6 +121,15 @@ func TestEnableOutcomesOnARunningProcess(t *testing.T) {
 		t.Errorf("disable extra in a generation that restarts reload-socket: %s", say(r))
 	}
 	restarted(t, p, r, "reload-socket")
+
+	// An edit of a row that the bundle enables reaches the process with the enable of that row,
+	// though the command has nothing to write.
+	edit(patch, "- {id: spine, config: {workers: 3}}\n")
+	before = read(patch)
+	if r = ctlRun(t, env, "plugin", "enable", "spine", "--profile", "dev"); r.code != 0 || !strings.Contains(r.errOut, "result passed, generation ") || read(patch) != before {
+		t.Errorf("enable spine after an edit of its config: %s; want passed and the layer as it was edited", say(r))
+	}
+	restarted(t, p, r, "spine")
 
 	edit(site, "- {id: extra, enabled: false}\n")
 	before = read(patch)

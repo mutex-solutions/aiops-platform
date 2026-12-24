@@ -14,6 +14,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
+	"github.com/mutex-solutions/aiops-platform/internal/serve"
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
 )
@@ -75,6 +76,88 @@ func TestKVSwapThatRestartsItsDatabaseOnDSN(t *testing.T) {
 		}
 		waitState(t, p, func(s teststate.State) bool { return runs(s, step.runs) })
 	}
+}
+
+// A swap that the layers make while no process runs is refused at the next start, before a row
+// mounts, and profile render says so before it: the entries that the consumers wrote would be
+// out of their reach, and out of that of a purge, with nobody to ask Drained(). The site starts
+// with the provider that kept them, and swaps in the running process. A provider that waits for
+// its database at the verdict of the boot is in the record from when it starts (ADR-064 decision
+// 30).
+func TestKVSwapOfAStoppedSiteOnDSN(t *testing.T) {
+	if os.Getenv("AIOPS_TEST_DSN") == "" {
+		t.Skip("requires the PostgreSQL test store")
+	}
+	const old, next = "aiops/kv-postgres", "aiops-test/kv-test"
+	db, env := durableSite(t)
+	live, d := filepath.Join(t.TempDir(), "live.yml"), durableDist(t)
+	write := func(provider string) {
+		body := fmt.Sprintf(durableRows, db.RolePrefix, "RUNTIME") + fmt.Sprintf(`    - {id: swapped-kv, plugin: %s, roles: [api]}
+    - {id: swapped-kv-probe, plugin: aiops-test/kv-probe, roles: [api]}
+`, provider)
+		if err := os.WriteFile(live, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hold := func(held bool) {
+		if err := smokeboot.HoldKVEntry(t.Context(), db, held); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stop := func(p *proc) {
+		if code := p.stop(); code != boot.ExitOK {
+			t.Errorf("exit %d; stderr:\n%s", code, p.errb.String())
+		}
+	}
+	login := func(may string) {
+		if err := smokeboot.Exec(t.Context(), db, "ALTER ROLE "+db.RolePrefix+"s_runtime_login "+may); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(old)
+	login("NOLOGIN")
+	p := startDist(t, d, env, "smoke", live)
+	p.ready()
+	stores := filepath.Join(p.home, "run", serve.StoresFile)
+	if data, err := os.ReadFile(stores); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("with no provider ACTIVE the record is %s, %v; want none", data, err)
+	}
+	login("LOGIN")
+	poll(t, "the record of a provider that starts after the boot", func() bool {
+		data, _ := os.ReadFile(stores)
+		return strings.Contains(string(data), old)
+	})
+	hold(true)
+	stop(p)
+
+	write(next)
+	const says = "durable swap of kv: " + old + " -> " + next + ": Drained() of \"kv\" is not evaluated"
+	if code, stderr := p.render(d, live); code != 1 || !strings.Contains(stderr, "error: "+says) {
+		t.Errorf("render of the stopped site exits with %d; want 1 and %q in:\n%s", code, says, stderr)
+	}
+	p = startHome(t, d, p.home, env, "smoke", live)
+	select {
+	case code := <-p.done:
+		if code != boot.ExitRefused || !strings.Contains(p.errb.String(), says) {
+			t.Errorf("the start exits with %d; want %d and %q in:\n%s", code, boot.ExitRefused, says, p.errb.String())
+		}
+	case <-p.out.ready:
+		t.Error("the site starts on another store than the one that holds its entries")
+		stop(p)
+	}
+
+	write(old)
+	p = startHome(t, d, p.home, env, "smoke", live)
+	p.ready()
+	hold(false)
+	write(next)
+	if s := p.submit(1); s.Reload.Status != "passed" {
+		t.Errorf("the swap in the running process: %+v", s.Reload)
+	}
+	stop(p)
+	p = startHome(t, d, p.home, env, "smoke", live)
+	p.ready()
+	stop(p)
 }
 
 // kvRows are the rows of the swap of kv: provider is the plugin of the row kv and its

@@ -5,17 +5,21 @@ package operations
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 )
 
 // The profile commands (ADR-061 decisions 16, 20, 27 and 41): profile render and profile
@@ -57,19 +61,29 @@ func (l Library) compose(ctx context.Context, r def.RenderRequest) (launch.Rende
 // durableSwaps names each durable swap of the candidate rd of q with its precondition,
 // Drained() of the provider that goes (ADR-064 decision 30; ADR-062 decision 28). A
 // process that runs the profile on the home is asked what provides each durable-class key
-// and what that says: a true answer is a warning, and any other an error. Where no answer
-// comes, the swap is not evaluated: a warning with the reason.
+// and what that says: a true answer is a warning, and any other an error. With no process, a
+// swap away from a plugin that the last one left as the keeper of the data is an error, since
+// boot refuses it. Where no answer comes otherwise, the swap is not evaluated: a warning with
+// the reason.
 func (l Library) durableSwaps(ctx context.Context, q launch.RenderRequest, rd launch.Rendered) ([]launch.Diagnostic, error) {
 	st, runs := processOf(q.Home, q.Profile)
 	if !runs {
-		return l.unevaluatedSwaps(ctx, q, rd, "no running process")
+		had, err := storesOf(q.Home, q.Profile)
+		if err != nil {
+			return nil, err
+		}
+		ds, err := l.unevaluatedSwaps(ctx, q, rd, "no running process", had)
+		for _, text := range strandedBy(had, rd) {
+			ds = append(ds, launch.Diagnostic{Check: "drained", Text: text})
+		}
+		return ds, err
 	}
 	as, why, err := askDrained(ctx, q.Home, drainedWait)
 	if err != nil {
 		return nil, err
 	}
 	if why != "" {
-		return l.unevaluatedSwaps(ctx, q, rd, why)
+		return l.unevaluatedSwaps(ctx, q, rd, why, nil)
 	}
 	// The process answers for the rows of its role, so the candidate is that of its role.
 	var roles []string
@@ -108,9 +122,9 @@ func (l Library) durableSwaps(ctx context.Context, q launch.RenderRequest, rd la
 
 // unevaluatedSwaps names the durable swaps that the patches, the bundles or the
 // distribution of q bring to what the home composes without them. Which providers ran
-// before no file of the home says, so for every other durable-class key of the candidate
-// one line says that a swap would not show.
-func (l Library) unevaluatedSwaps(ctx context.Context, q launch.RenderRequest, rd launch.Rendered, why string) ([]launch.Diagnostic, error) {
+// before had says of its keys, and no file of the home of any other durable-class key of the
+// candidate, for which one line says that a swap would not show.
+func (l Library) unevaluatedSwaps(ctx context.Context, q launch.RenderRequest, rd launch.Rendered, why string, had map[string][]string) ([]launch.Diagnostic, error) {
 	base := rd
 	if len(q.Patches) > 0 || q.Bundles != "" || q.Against != "" {
 		q.Patches, q.Bundles, q.Against, q.Dumps = nil, "", "", nil
@@ -126,8 +140,11 @@ func (l Library) unevaluatedSwaps(ctx context.Context, q launch.RenderRequest, r
 	why = "Drained() is not evaluated: " + why
 	var out []launch.Diagnostic
 	named := map[string]bool{}
+	for key := range had {
+		named[key] = true
+	}
 	for _, k := range base.Keys {
-		if !k.Durable {
+		if !k.Durable || had[k.Name] != nil {
 			continue
 		}
 		now, next := providersOf(base, k.Name), providersOf(rd, k.Name)
@@ -148,6 +165,51 @@ func (l Library) unevaluatedSwaps(ctx context.Context, q launch.RenderRequest, r
 			Text: fmt.Sprintf("a durable swap of %s would not show here; %s", strings.Join(rest, ", "), why)})
 	}
 	return out, nil
+}
+
+// storesOf reads the record that the last process of the profile left on the home: the plugins
+// that keep the data of each durable-class key, nil where there is none.
+func storesOf(home, profile string) (map[string][]string, error) {
+	var all map[string]map[string][]string
+	b, err := os.ReadFile(filepath.Join(home, reload.RunDir, reload.StoresFile))
+	if err == nil {
+		err = json.Unmarshal(b, &all)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("the record of the plugins that keep the data of %s: %w", profile, err)
+	}
+	return all[profile], nil
+}
+
+// strandedBy names each durable-class key that rd gives a provider without one that had says
+// keeps its data. No process runs, so nobody can ask its Drained(), and boot refuses to start
+// (ADR-064 decision 30).
+func strandedBy(had map[string][]string, rd launch.Rendered) (out []string) {
+	for _, key := range slices.Sorted(maps.Keys(had)) {
+		var next []string
+		for _, p := range providersOf(rd, key) {
+			next = append(next, p.plugin)
+		}
+		for _, id := range had[key] {
+			if len(next) != 0 && !slices.Contains(next, id) {
+				out = append(out, fmt.Sprintf("durable swap of %s: %s -> %s: Drained() of %q is not evaluated, since %s keeps its data and no process runs; the site would not start: "+
+					"start it with %s and swap the provider in the running process", key, id, strings.Join(next, ", "), key, id, id))
+			}
+		}
+	}
+	return out
+}
+
+// stranded refuses what a stopped site would not start with (strandedBy).
+func stranded(h Home, profile string, rd launch.Rendered) error {
+	if running(h.Dir, profile) {
+		return nil
+	}
+	had, err := storesOf(h.Dir, profile)
+	if texts := strandedBy(had, rd); err == nil && len(texts) != 0 {
+		err = refused("%s", strings.Join(texts, "; "))
+	}
+	return err
 }
 
 // provider is a row that provides a key and its plugin: a row that runs another plugin is

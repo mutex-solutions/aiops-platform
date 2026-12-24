@@ -101,7 +101,10 @@ type profileContext struct {
 	build  func(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error)
 	limits launch.RemoteLimits
 
+	keepStores func(map[string][]string) // RunOptions.KeepStores; stores, guarded by mu, is what it was given last
+
 	mu        sync.Mutex
+	stores    map[string][]string
 	committed Composition
 	// replaced is the generation that committed took the place of, which a rollback
 	// mounts again, and admittedLast the admitted copy of the generation that Admit
@@ -299,12 +302,14 @@ func (p *profileContext) Commit(lc launch.Composition) error {
 	}
 	c = p.admitted(c)
 	p.mu.Lock()
-	if p.committed.Digest != c.Digest {
-		p.rememberLocked(p.committed)
-		p.replaced = p.committed
+	was := p.committed
+	if was.Digest != c.Digest {
+		p.rememberLocked(was)
+		p.replaced = was
 	}
 	p.committed = c
 	p.mu.Unlock()
+	p.keep(p.durables(was), p.durables(c)) // each provider that left was drained
 	ping(p.commits)
 	return nil
 }
@@ -385,7 +390,7 @@ func (p *profileContext) Admit(ctx context.Context, lc launch.Composition) (laun
 	p.mu.Lock()
 	committed := p.committed
 	p.mu.Unlock()
-	if err := p.drained.undrained(ctx, p.swapped(committed, c)); err != nil {
+	if err := errors.Join(p.drained.undrained(ctx, p.swapped(committed, c)), p.stranded(p.durables(committed), c)); err != nil {
 		errs = append(errs, err)
 	}
 	if len(errs) == 0 {

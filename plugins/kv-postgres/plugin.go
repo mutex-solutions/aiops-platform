@@ -210,10 +210,10 @@ func tenantOf(ctx context.Context) (string, error) {
 }
 
 func checkKey(key string, ttl time.Duration) error {
-	if ttl < 0 {
-		return kv.ErrInvalidTTL
+	if err := kv.CheckKey(key); err != nil || ttl >= 0 {
+		return err
 	}
-	return kv.CheckKey(key)
+	return kv.ErrInvalidTTL
 }
 
 // stored is what the column takes for value: a nil one is an empty value, not NULL.

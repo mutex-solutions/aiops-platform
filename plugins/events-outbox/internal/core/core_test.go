@@ -85,7 +85,11 @@ func onDSN(t *testing.T, h events.Handler) (*row, *partMint, *jobsfake.Fake, *sq
 		Apply: func(c *kernel.Context, _ any) error {
 			r.act, r.drv, r.jobs, mint.site = c, driver.DriverKey.Of(c), jobs.Key.Of(c), tenants.Key.Of(c)
 			r.done = metrics.For(c).Counter("aiops_events_deliver_total", "The deliveries of an event to a subscriber.", "outcome")
-			return errors.Join(r.jobs.Handle(c, deliverKind, r.deliver), r.add(c, topicKey{"reader", "work"}, h))
+			err := r.jobs.Handle(c, deliverKind, r.deliver)
+			if h != nil {
+				err = errors.Join(err, r.add(c, topicKey{"reader", "work"}, h))
+			}
+			return err
 		}}), nil)
 	if err := f.Await(t.Context()); err != nil {
 		t.Fatal(err)
@@ -285,26 +289,50 @@ func TestAnAttemptThatEndedHoldsUpNoneOnDSN(t *testing.T) {
 }
 
 // An unload of the row can write nothing more, whether it begins in the handler or in the
-// acknowledgement: the events of the batch come again, which is no warning.
+// acknowledgement: the events of the batch come again, which is no warning. Nor is it one that
+// a handler returns with its context as its own plugin unloads.
 func TestAnUnloadWarnsOfNothingOnDSN(t *testing.T) {
-	for _, in := range []string{"the handler", "the acknowledgement"} {
+	for _, in := range []string{"the handler", "the acknowledgement", "the handler of a subscriber that leaves alone"} {
 		t.Run(in, func(t *testing.T) {
 			var log strings.Builder
-			var f *kernel.Fiber
-			var r *row
+			var leaves *kernel.Fiber
+			var act *kernel.Context
 			unload := sync.OnceValue(func() error {
-				if err := f.Dispose(context.Background()); err != nil {
+				if err := leaves.Dispose(context.Background()); err != nil {
 					return err
 				}
-				<-r.act.Std().Done()
+				<-act.Std().Done()
 				return nil
 			})
-			r, _, _, _, f = onDSN(t, func(_ context.Context, e events.Event) error {
-				if in == "the handler" && e.Seq == 3 { // of the second batch, the events of which have jobs
-					return unload()
+			handler := func(ctx context.Context, e events.Event) error {
+				if in != "the acknowledgement" && e.Seq == 3 { // of the second batch, the events of which have jobs
+					if err := unload(); err != nil || act.Std().Err() == nil {
+						return errors.New("no unload began")
+					}
+					if in != "the handler" {
+						<-ctx.Done()
+						return ctx.Err()
+					}
 				}
 				return nil
-			})
+			}
+			alone := in == "the handler of a subscriber that leaves alone"
+			mounted := handler
+			if alone {
+				mounted = nil
+			}
+			r, _, _, _, f := onDSN(t, mounted)
+			leaves, act = f, r.act
+			if alone {
+				root := kerneltest.New(t)
+				leaves = root.Plugin(kernel.Define(kernel.Plugin{ID: "reader", Apply: func(c *kernel.Context, _ any) error {
+					act = c
+					return r.add(c, topicKey{"reader", "work"}, handler)
+				}}), nil)
+				if err := leaves.Await(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if in == "the acknowledgement" {
 				r.jobs = cancelling{r.jobs, unload}
 			}
@@ -316,14 +344,14 @@ func TestAnUnloadWarnsOfNothingOnDSN(t *testing.T) {
 			}
 			err := r.deliver(ctx, work{Event: "1", Seq: 1, Subscription: subscription(t, r)}.job(time.Time{}))
 			leave()
-			if err := errors.Join(err, f.Await(t.Context())); err != nil {
+			if err := errors.Join(err, leaves.Await(t.Context())); err != nil {
 				t.Error(err)
 			}
-			if r.act.Std().Err() == nil {
+			if act.Std().Err() == nil {
 				t.Error("no unload began")
 			}
 			if log.Len() > 0 {
-				t.Errorf("an unload of the row logged\n%s", log.String())
+				t.Errorf("an unload logged\n%s", log.String())
 			}
 		})
 	}

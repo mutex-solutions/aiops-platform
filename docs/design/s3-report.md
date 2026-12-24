@@ -3,7 +3,7 @@
 - Date: 2026-12-24.
 - For: the project owner.
 - Status: **S3 is built, and what its exit asks for has been seen to pass, with the exceptions that this report names.** It closes on the exit commit below, once the strict round on it has no open finding and its hosted run passes (ADR-064 decision 45). The approval is given under the owner's delegation of 2026-12-05 (decision 47).
-- Exit commit: **[LEAD: the exit commit and its public commit]**. The report was first checked against public commit `a3cb89bd`, whose tree is that of the local commit `8f2ef3a8`. Production code changed after it in two places: the repair of the ninth wave (`df611c57` and `dc9ce1f3`) and the batches of `events-outbox` (`c0f2e602`). Section 6 lists what they changed, and sections 2 and 5 which runs were made again. The line caps, tests, probes and records changed too.
+- Exit commit: **[LEAD: the exit commit and its public commit]**. The report was first checked against public commit `a3cb89bd`, whose tree is that of the local commit `8f2ef3a8`. Production code changed after it in four places: the repair of the ninth wave (`df611c57` and `dc9ce1f3`), the batches of `events-outbox` (`c0f2e602`), the repair of the strict round (`6fc29012` to `cd64276f`), and that of the closing round (`84a301ed` to `4a777bad`). Section 6 lists what they changed, and sections 2 and 5 which runs were made again. The line caps, tests, probes and records changed too.
 - Hosted run on `a3cb89bd`: [51390045780](https://github.com/mutex-solutions/aiops-platform/actions/runs/51390045780), 31 of 32 jobs. The job of the exit stopped in X1 at one timing case, which section 5.1 explains, so `TestS3Exit` did not run there. Hosted run on the exit commit: **[LEAD: number and result]**.
 - Sources: [`ADR-064`](../adr/ADR-064-s3-scope.md), decisions 1 to 55 with its dated notes; the S3 parts of the ADRs that section 4.1 lists; the code and the tests; the committed results under [`test/spike/s3/results/`](../../test/spike/s3/results/restart/README.md); the logs of the hosted runs of section 5.
 - Status vocabulary: **met**; **met with a recorded exception**, where the row says what is owed, missing or different; **superseded**.
@@ -17,7 +17,7 @@ S3 has the eleven infrastructure definitions of the roadmap with their fakes, su
 
 ### 1.1 The exit steps
 
-The evidence is of two hosted runs on one implementation, repaired in between in the harness alone: [run 51338962207](https://github.com/mutex-solutions/aiops-platform/actions/runs/51338962207) on public commit `c5daba85`, and [run 51355345389](https://github.com/mutex-solutions/aiops-platform/actions/runs/51355345389) on public commit `794041fa`. The third, [run 51390045780](https://github.com/mutex-solutions/aiops-platform/actions/runs/51390045780) on `a3cb89bd`, is the first of X5 with its database in memory. No single run has had every job green so far, and the run on the exit commit has to be the first.
+The evidence is of two hosted runs on one implementation, repaired in between in the harness alone: [run 51338962207](https://github.com/mutex-solutions/aiops-platform/actions/runs/51338962207) on public commit `c5daba85`, and [run 51355345389](https://github.com/mutex-solutions/aiops-platform/actions/runs/51355345389) on public commit `794041fa`. The third, [run 51390045780](https://github.com/mutex-solutions/aiops-platform/actions/runs/51390045780) on `a3cb89bd`, is the first of X5 with its database in memory. No run that has the jobs of the exit has had every job green so far, and the run on the exit commit has to be the first.
 
 | Step | What it holds | Status | Evidence |
 |---|---|---|---|
@@ -64,7 +64,7 @@ The evidence is of two hosted runs on one implementation, repaired in between in
 | 27 | **met with a recorded exception** | Marked files, one transaction for each version, the row-level security that the applier writes and checks, and River's own migrator. The exception is of form: the first-party plugins hold their migrations as text in Go and not as embedded files, because plugin vet takes a package-level variable for an exemption that needs a marker and a reason. An author who embeds files uses that marker. A migrator runs once for each version, not once for all (note of 2026-12-22) |
 | 28 | **met** | `durable` creates before the verdict and drops after the commit: `TestEnableEventsPollLiveOnDSN`, `TestDurableReloadOnDSN`, `TestRemoveDetachesDisableKeepsOnDSN`, `durable.O6`, `durable.O7` |
 | 29 | **met** | A method with its own meaning on each of the five definitions: `kv.O7`, `jobs.O13`, `events.O9`, `blob.O5`, `kek.O6` |
-| 30 | **met** | Render asks the running process (`TestRenderAsksTheRunningProcess`), admit and the point before the batch refuse, and the disposer answers last (`TestDurableSwapInARunningProcess`, `TestEventsSwapOnDSN`, `TestKVSwapOnDSN`) |
+| 30 | **met** | Render asks the running process (`TestRenderAsksTheRunningProcess`), admit and the point before the batch refuse, and the disposer answers last (`TestDurableSwapInARunningProcess`, `TestEventsSwapOnDSN`, `TestKVSwapOnDSN`). A swap made while no process runs is refused at the start, by `aiopsctl` and by render (`TestKVSwapOfAStoppedSiteOnDSN`, `TestDurableSwapOfAProviderThatStartsLate`); until the strict round it went through. Another profile of the same home is warned of and not refused (section 3.3) |
 | 31 | **met** | The refusal names `--accept-loss` and says that it is not there until S5 (`TestDurableSwapRefusedAtAdmit`, `TestKVSwapOnDSN`); no command parses the flag |
 | 32 | **met** | `aiopsctl plugin purge` over `reload-socket` (`TestPurgeOverTheSocket`, `TestPurgePrintsWhatWasDropped`), refused while the plugin is composed (`TestPurgeRefusedWhileComposed`) |
 | 33 | **met with a recorded exception** | `TestResidueOnDSN`, `TestResidueRemoteOnDSN`, `TestPurgeIsolationOnDSN`, and X6 and X7 on the site. The exceptions: the load row is left out of the isolation case and not paused, a digest leaves out `client_beat` too, and the state `pending` of a job is never there, since nothing leads to it |
@@ -75,14 +75,14 @@ The evidence is of two hosted runs on one implementation, repaired in between in
 | 38 | **met** | Every cell on the built binary: section 4.2, "`secret:` references". The launcher writes the row into the reference, in place of a view of `configRefsReady` (note of 2026-12-22) |
 | 39 | **met with a recorded exception** | The five callbacks in Go and Python (`TestRemoteCallbacksOnDSN`, `TestPythonCallbackClients`), and a release build that lacks the fake of one fails (`TestReleaseWithACallbackAndNoFakeFails`). The exceptions: OTLP is pinned at v1.10.0 and not v1.11.0, which would have moved a pin; the bounds are the intercept of `metrics` and not the config of the row; metrics and spans that wait at the unload are lost and counted, since the kernel takes no callback after `Deactivate`; and lines below INFO cross from Python and stay in the process in Go |
 | 40 | **met with a recorded exception** | All 13 providers passed 30 cycles, 180,000 of 180,000 operations each, on a shared host with everything in memory. The five runs of providers whose code changed later passed too (section 5.3). **The runs on a dedicated host with the data on a disk are owed before 0.1.0** (section 5.3). ADR-064 says how each bound is read and what no operation reaches |
-| 41 | **met** | Nothing of the table is built; section 7 hands it on |
+| 41 | **met** | Nothing of the table is built. The table is the full list of what waits, with the step of each part; section 7 names its parts by step |
 | 42 | **met with a recorded exception** | Section 1.1. The exceptions: X5 has its database in memory in CI; a third-party row needs its signed artifact, so the author checks and packs against the build of the site and the job pushes; the server and `aiopsctl` of the exit are the release's own binaries and not race-built, the test binary, the suites and the author's tests are |
-| 43 | **met** | Section 4.2 has the test of each case. Two cases had none until this report: `TestNoSwapTakesTheLocalKeyAway` and `TestThePrivilegedKeysHaveOneConsumer` |
-| 44 | **met with a recorded exception** | Marked failing tests precede the code across the line, and none is left marked. The exceptions: the case of `metrics` on a fiber whose `Apply` failed came in one commit with its fix; the load driver came with its tests, and the change of `restart-policy` that names the error of a give-up with its own; and `TestOneTransactionOnDSN` never failed, since the providers had the behaviour, and was shown to catch two planted defects; nor did the last part of `jobs.O14`, which fails for each of the two fakes once its check is taken out |
+| 43 | **met** | Section 4.2 has the test of each case. Three cases had none until the end of the step. The clauses of check 1 were tested at boot alone and not at `plugin check` and install, until the repair of the ninth wave added `TestDurableClausesAtEveryEntryPoint`; this report added `TestNoSwapTakesTheLocalKeyAway` and `TestThePrivilegedKeysHaveOneConsumer` |
+| 44 | **met with a recorded exception** | Marked failing tests precede the code across the line, and none is left marked. The exceptions: the case of `metrics` on a fiber whose `Apply` failed came in one commit with its fix; the load driver came with its tests, and the change of `restart-policy` that names the error of a give-up with its own; and `TestOneTransactionOnDSN` never failed, since the providers had the behaviour, and was shown to catch two planted defects; nor did the last part of `jobs.O14`, which fails for each of the two fakes once its check is taken out. These hold behaviour that was there, so they never failed on their base either: `TestNoSwapTakesTheLocalKeyAway`, `TestThePrivilegedKeysHaveOneConsumer`, `TestTheKeysOfTheDatabaseHaveTheirConsumersAlone`, `TestADirectoryOfAnotherUserIsRefused` and `TestACallerOutsideTheTableHasNoRoute`; each was shown to catch a planted defect. Of the repair of the strict round, the cases that need a type of their fix came with it: `TestPurgeWhileNobodyLeadsOnDSN`, `TestDurableSwapOfAStoppedProcess`, `TestRunKeepsTheRecordOfTheStores`, and those of the refusal of a purge over the socket; and so did the additions to `jobs.O14`, `kv.O1`, `kv.O3`, `operations.O18` and `TestEnableOutcomesOnARunningProcess`, of which those of `jobs` and `kv` were seen to fail on the code before |
 | 45 | **met with a recorded exception** | The groups were built in the order that their needs allow, in waves of several at once, and reviewed wave by wave and not group by group; section 6. Every finding is repaired or stated here |
 | 46 | **met** | `TestPluginCheckOnEveryPlugin` and `TestBootOfEachPluginsRow` run on every plugin and example; `kernelcheck` holds the vocabularies of the kernel, `boot` and `loader` |
 | 47 | **met** | This report. The owner confirmed on 2026-12-22 the right to publish S3 to S8b in this repository; no index, image or package was published |
-| 48 | **met** | Each line that could not be built as written has a dated note with the options; section 4.3 lists them |
+| 48 | **met** | Each line that could not be built as written has a dated note with the options, or a line in the note on the close of S3; section 4.3 and the exceptions of this table list them |
 | 49 | **met** | The four probes are gone with their exemptions, CI steps and register lines; `TestEachCaseOfADeletedProbeIsCovered` holds the table of their cases in `test/spike/s0/README.md`. The raw-SQL gate stays failed in ADR-045 |
 | 50 | **met** | pgx v5.11.0, River v0.51.2 and PostgreSQL 16.15 by digest, unchanged |
 | 51 | **met** | Section 4.1 has the part of each ADR and what S3 added to it |
@@ -109,7 +109,7 @@ The three checks that decision 3 asks for:
 |---|---|
 | The differential corpus | Runs on every push, in the job of the reference oracle; it passed in the three runs of section 1.1 |
 | The property workload at full scale | Passed on 2026-12-24 on `8f2ef3a8`: 1,000 seeds of 1,000 operations on each of the three backends, race-built, in 4,590 s, with the criteria of the runs before it ([record](../../test/spike/s0/results/property-full-s3-entry-read/invocation.json)). No later commit changes `sdk/kernel` or the workload |
-| The call-path gate | **Owed on the measurement host, before 0.1.0.** It has not run with the entry read. The gate last passed on the merge of S2a, `d124a40`; since then the production code of `sdk/kernel` has gained these 13 lines and nothing else, and no call that the gate times goes through them |
+| The call-path gate | **Owed on the measurement host, before 0.1.0.** No run of it was completed with the entry read. One was started on the shared lab host and stopped in its fifth of ten repetitions, since a host that others load does not settle a bound of microseconds; it gives no result. The gate last passed on the merge of S2a, `d124a40`; since then the production code of `sdk/kernel` has gained these 13 lines and nothing else, and no call that the gate times goes through them |
 
 **The lease cost.** The runs of decision 40 timed 47,190 leases. In the median cycle the p99 was 1.5 µs. In 49 of the 390 cycles it was above 2 µs, the bound of the call-path gate, which measures another thing: millions of leases in a loop, where these are single cold calls. The review in [`ADR-034`](../adr/ADR-034-kernel-concurrency.md) keeps the choice of the shard.
 
@@ -128,13 +128,17 @@ The definitions that existed before rose as follows: `launch` 0.8 with suite 7, 
 
 ### 3.2 The caps
 
-ADR-064 decision 54 has the table: 89 caps, each the measured count plus ten per cent, rounded up to the next hundred. `sdk/kernel` keeps 8,200 and `loader` 1,300. For 16 packages the rule gives more than the provisional cap did, among them `boot`, which measures 12,306 lines and goes from 12,900 to 13,600. For 54 it gives less: `sql-postgres` goes from 2,500 to 1,200.
+ADR-064 decision 54 has the table: 89 caps, each the measured count plus ten per cent, rounded up to the next hundred. `sdk/kernel` keeps 8,200 and `loader` 1,300. For 16 packages the rule gives more than the provisional cap did, among them `boot`, which measured 12,306 lines then and goes from 12,900 to 13,600. For 54 it gives less: `sql-postgres` goes from 2,500 to 1,200.
 
 ### 3.3 Limits that stay
 
 Each is stated in ADR-064 or in the code.
 
 - **One subscription and a slow disk.** A subscription waits for the commit of its handler for every event. From about 7 ms for a flush on, or 6 ms beside the whole load of decision 40, it falls behind 100 events a second, and what waits grows. Batches of acknowledgements moved this from about 2 ms, and a batch grows with the time of a commit, so a slower disk does not take their gain away. A subscriber that expects more on such a disk takes several topics.
+- **A process that stops cleanly** under a backlog of events holds its subscription up for two or three seconds, until the relay of another process brings the next job forward.
+- **A durable swap on a stopped site** is refused by a record in the home, `stores.json` under `run/`. A home that is made anew on an old database has none, and a process that is killed in the moment between the start of a provider and the write leaves none. The record is by profile: a second profile on the same home and database that gives a key another provider starts, with one warning that names both, since two profiles may well have a database each; `profile render` does not say it (notes of 2026-12-24 in ADR-064 on the strict round and on the closing one).
+- **A transaction that cancels several jobs can end with a deadlock.** Two that cancel the same running jobs wait for each other. Against the statement with which River stores the results of a batch, and between two that cancel the same waiting jobs in different orders, PostgreSQL may still end one. It rolls back as a whole, the caller gets the error, and the contract of `CancelTx` says that it may run the transaction again. River is used unmodified, so its order of locks is not ours to change.
+- **A password of the database** is read as a process starts. After a rotation the process has to be restarted; until then it keeps the connections that it has, and then every call fails while it stays ready. The error and `00` section 5.4 say so.
 - **A killed process** hands its jobs over after about a minute and a half, and up to ten events of a subscription are delivered a second time.
 - **A plugin that subscribes on the edge or the api role alone** gets no event, since the deliver jobs run on the worker role. Nothing refuses it: a row may run on several roles, and only the operator knows which processes there are.
 - **`TestExitStepsOnTheHost`**, the exit without containers, is in no CI job. The exit itself proves the same with less left out.
@@ -182,7 +186,7 @@ Each row has the cases of one bullet of the decision and the tests that hold the
 | Roles | `--role api` on a database whose schemas are applied, and the dump of that process | `TestRoleAPIOnAppliedDatabaseOnDSN` |
 | Roles | Two site databases on one cluster | `TestBootstrapTwoDBConnectIsolationOnDSN` |
 | Migrations and checks 1, 7 and 9 | The clauses of check 1: the name, a gap, an unmarked file, the digest, a contract migration, a name of a definition's namespace, platform tables without `platformSql`, a sidecar or `external` entry | `TestDurableClausesRefuse`, `TestDurableClausesPass`, `TestReadManifestRefusesDurableRules`, `TestReadManifestRefusesMigrationGapAndUnmarked` |
-| Migrations and checks 1, 7 and 9 | The same checks at `plugin check`, install and boot | `TestGateEntryPoints`, `TestDurableClausesAtTheGate` |
+| Migrations and checks 1, 7 and 9 | The same checks at `plugin check`, install and boot | `TestDurableClausesAtEveryEntryPoint` |
 | Migrations and checks 1, 7 and 9 | Two modules of one name, and a migrator outside the allowed set of `jobs`: refused, and not evaluated where the manifest does not decide | `TestDurableCheck7DistributionClauses`, `TestGateMigratorNotEvaluatedAtPluginCheck`, `TestMigratorOfAnArtifactIsCheck7` |
 | Migrations and checks 1, 7 and 9 | A long id, and `aiops-test/ev` beside `aiops-test/ev-m` | `TestDerivedName`, `TestDerivedRolesDoNotCollide` |
 | Migrations and checks 1, 7 and 9 | A name that the registry holds for another plugin | `TestLedgerHoldsNames`, `TestMountedPrefixOnlyRowMustNotReuseHeldName` |
@@ -202,6 +206,7 @@ Each row has the cases of one bullet of the decision and the tests that hold the
 | The swap | The answer from the disposer after the quiesce | `kv.O8`, `jobs.O13`, `events.O10`, `blob.G3`, `kek.G3`, `TestDrainedAnswersAfterUnloadOnDSN` |
 | The swap | A false answer before the batch; a write that lands after it | `TestUndrainedSwapStopsBeforeTheBatch`, `TestWriteAfterTheCheckRestores`, `TestEventsSwapOnDSN` |
 | The swap | A `kv` swap with an expired entry left, and a purge after it | `TestKVSwapOnDSN`, `TestPurgeAfterKVSwapOnDSN` |
+| The swap | A swap made while no process runs (the strict round and the closing one) | `TestKVSwapOfAStoppedSiteOnDSN`, `TestDurableSwapOfAStoppedProcess`, `TestDurableSwapOfAProviderThatStartsLate`, `TestRunNamesTheStoresOfAnotherProfile` |
 | The swap | `kek-local-file` restarted after a `Wrap`, then swapped away | `TestNoSwapTakesTheLocalKeyAway`, `TestDrainedStaysFalseAcrossARestart` |
 | Scope | Two packs on one plugin | `TestTwoPacksReadOnlyTheirOwnOnDSN`, `kv.O5`, `secrets.O3`, `blob.O3` |
 | Scope | What an instantiable plugin may declare | `TestReadManifestInstantiableAllowsOnlyScopedEntries`, `TestDurableClausesRefuse` |
@@ -229,7 +234,7 @@ The cells of the failure matrix that S3 adds are the four process cells of "`ker
 
 ### 4.3 Decided under the delegation, for the owner's review at the release
 
-ADR-064 ends with the index of its delegated decisions, and each dated note after 2026-12-19 says that it was decided so, with its options. Those in which the code differs from the text of a decision:
+ADR-064 has an index of its delegated decisions, "Index of the decisions taken under the delegation", and after it the dated notes, to its end. The notes "Later on 2026-12-20" record progress and evidence, and decide nothing by themselves. Of the 54 notes of 2026-12-22 and later all but one carry the mark of the delegation; the one, on the caps of `jobs` and `events`, applies a table and decides nothing. Ten of the marked ones name no option beside what they say was done: on where the suites ask `Drained()`, the object store of the test jobs, the third wave, the records of group 6, the rows of `aiops-base`, the closing text of groups 1 to 4, the two packs on one plugin, the residue and purge cases, the time of the race line, and the full restart runs. These are the places in which the code has another form than the text of a decision. With the exceptions that the rows of section 1.2 record, some of them smaller differences, the list is whole:
 
 | Decision | What the text says | What is built |
 |---:|---|---|
@@ -239,11 +244,14 @@ ADR-064 ends with the index of its delegated decisions, and each dated note afte
 | 12 | A `deliver` job for each event | Kept, and an attempt goes on to up to ten events at a time |
 | 25, 40 | The runs on a dedicated host are the evidence | Runs on a shared host stand in, and those are owed |
 | 27 | A migrator runs in the transaction it is given | Once for each version, each in its own transaction; PostgreSQL refuses River's line in one |
+| 33 | The load row pauses during the isolation case; the digest leaves out what the providers write by themselves, as listed; a job in every state | The load row is not composed there; the digest leaves out `client_beat` of `jobs-queue` too; no job is `pending`, a state that nothing here leads to |
+| 30 | `Drained()` is asked by render, at admit and at apply | And a start refuses a swap that no process saw |
 | 37 | An embedded engine for a machine with no runtime | Linux on amd64 with glibc alone |
 | 38 | `config-refs` reads the row in a view of `configRefsReady` | The launcher writes the row into the reference |
 | 39 | OTLP v1.11.0; bounds in the config of the proxy row | v1.10.0; bounds in the intercept of `metrics` |
 | 42 | The author's artifact is checked against the release | Against the build of the site, since gate check 10 asks for an attestation |
 | 42 | X5 on the site | On the site, with its database in memory in CI |
+| 55 | A decompressor joins the require lists; `infra-suites` is a job | None is linked, so none joins; `infra-suites` runs as four jobs |
 
 ### 4.4 Legal and licence points for the owner (decision 53)
 
@@ -273,7 +281,7 @@ The register keeps the mark of River, pgx, OTLP and the PostgreSQL archive at `n
 
 **The failure of run 51390045780.** `TestEventsOutboxKeepsUpOnASlowDiskOnDSN` allows an event the time of 2.25 commits and counted 3.2: 42 ms for an event, where a commit had taken 13 ms before. The same test passed in the same run in part 3 of `infra-suites`. Two things were wrong. The case timed the commit before the deliveries, and the disk of a runner changes from one second to the next; an event takes 42 ms where a commit takes about 26 ms, by the times on the lab host. That the disk slowed down in between is concluded and not measured, since the run did not record it. And a batch of `events-outbox` ended after 50 ms, so on a disk that slow it had two events, and one where a commit takes 50 ms. The case times the handler's own commits now, and the batch follows the time of its acknowledgement (note of 2026-12-24 in ADR-064). With 60 ms added to a flush, 59 events take 10 or 11 acknowledgements in place of 58.
 
-Outside CI the steps of `make check` and `infra-suites` run in 28 parts, on a host with no container runtime. They passed, 28 of 28, on `8f2ef3a8`, on `8f07b625` and on `03aa0430`, after which the records alone changed.
+Outside CI the steps of `make check` and `infra-suites` run in 28 parts, on a host with no container runtime. They passed, 28 of 28, on `8f2ef3a8`, on `8f07b625`, on `03aa0430`, on `73f7c812` and on `4a777bad`, after which the records alone changed.
 
 ### 5.2 The measurement of ADR-045
 
@@ -321,17 +329,28 @@ The host was shared, seven and then six providers ran at once, and the home, the
 | `limiter` | `72689864` | 310 | 1.5 | the same |
 | `events-outbox` | `72689864` | 308 | 1.9 | the same |
 | `events-outbox` | `c0f2e602` | 318 | 1.7 | [`restart-w10`](../../test/spike/s3/results/restart-w10/README.md) |
+| `sql-postgres` | `73f7c812` | 455 | 1.4 | [`restart-strict`](../../test/spike/s3/results/restart-strict/README.md) |
+| `durable` | `73f7c812` | 361 | 1.3 | the same |
+| `kv-postgres` | `73f7c812` | 311 | 1.5 | the same |
+| `jobs-queue` | `73f7c812` | 311 | 1.1 | the same |
+| `events-outbox` | `73f7c812` | 308 | 2.0 | the same |
+| `jobs-queue` | `4a777bad` | 296 | 1.3 | [`restart-close`](../../test/spike/s3/results/restart-close/README.md) |
+| `events-outbox` | `4a777bad` | 317 | 2.0 | the same |
 
-The other nine providers have the code that ran first. The repair of the ninth wave also changed `boot`, `internal/builder`, `internal/container`, the proxy of remote plugins and `reload-socket`, which no restart case is about.
+The packages of the other seven providers, `sql-platform`, `secrets`, `kek-local-file`, `blob-s3`, `http-server`, `telemetry` and `tenant-handle`, are those that ran first. Code that they share with the rest did change: the catalog of `sql` refuses an operation with two filters on one column, and the driver has another text for a refused password. No restart case depends on either, since a provider with such an operation would not start and no run changes a password; and the runs on `73f7c812` have all 13 rows on that code. The three repairs also changed `boot`, `internal/serve`, `internal/builder`, `internal/container`, `aiopsctl` with its operations, `reload-socket`, and for remote plugins the proxy, `sdk/remote/callback.go` and the adapters of the callbacks. The site of a restart case composes no remote plugin and builds nothing; it runs on `boot`, which the last two runs have as it is now. The other three of the strict round ran before `boot` recorded a provider as it starts: that is one write of a small file at the first start, and a restart changes nothing in it.
 
 **Owed before 0.1.0: the 13 runs on a dedicated host with the data on a disk**, in a directory of their own.
 
 ## 6. The review
 
-S3 was built in ten waves of parallel work. The integrated head of a wave was reviewed, repaired and reviewed again beside the next wave; the merges "the review of the second wave" to "the repaired wave seven" in the history hold the repairs, and the notes of ADR-064 what they changed. These are the findings that the last round of a wave left open. All are repaired:
+S3 was built in ten waves of parallel work. The integrated head of a wave was reviewed, repaired and reviewed again beside the next wave; the merges "the review of the second wave" to "the repaired wave seven" in the history hold the repairs, and the notes of ADR-064 what they changed. These are the findings that the last round of a wave left open, by the lists that were kept, of waves 1, 3, 4, 5 and 7; what wave 9 left is further down. All are repaired:
 
 | Left by | Severity | Finding | Held now by |
 |---|---|---|---|
+| Wave 1 | low | No test held a provider to registering its live subscribers again after a purge by another process | `TestEventsOutboxRegistersAgainOnDSN`, `TestOutboxSQLRelayRegistersAgainOnDSN` |
+| Wave 1 | low | The purge test with a NULL list passed where NULL was not handled | `TestOutboxSQLOnDSN`, which counts the registrations that are left |
+| Wave 1 | low | `FORCE` was not lifted from a table that was attached as a partition | `TestAFileReachesTheRowsOfEveryTenantOnDSN` |
+| Wave 1 | low | A column default whose function catches the refusal wrote wrong values in silence | `TestAFileReachesTheRowsOfEveryTenantOnDSN` |
 | Wave 3 | medium | A slow row held up operations for longer than the record said | `TestOperationWaitsOnceForSlowRowsOnDSN` |
 | Wave 4 | medium | Operations less than a second apart kept the leader away for good | `TestLeaderReturnsBetweenOperationsOnDSN` |
 | Wave 4 | medium | An operation that restarts the leader rolled back a good generation | `TestOperationKeepsTheRolesOfItsCandidateOnDSN` |
@@ -367,15 +386,44 @@ Writing this report found two cases of decision 43 without a test and one packag
 | The second round | No case held that a waiting job which an open transaction cancels starts for nobody | `jobs.O14`, which fails for the fake and for `jobs-test` without their check |
 | The second round | The records still had the property workload and the container paths as open, and did not name the repeated restart runs | ADR-034, ADR-064 and the roadmap as they stand |
 
-**The strict round** on the exit commit: **[LEAD: the findings and how each was closed]**.
+**The strict round** ran on `c87717e2` and found one point of high severity, six medium and fifteen low, nine of them in this report and ADR-064. Each was reproduced by the reviewer and none was refuted. ADR-064 has the reasons in its last note, and these are the repairs:
+
+| Severity | Finding | Closed by |
+|---|---|---|
+| high | A durable swap in the layers of a stopped site went through at the next start: the data stayed in the old store, and a purge said that it was done | `TestKVSwapOfAStoppedSiteOnDSN`, `TestDurableSwapOfAStoppedProcess`, `TestAStoppedSiteKeepsTheKeeperOfItsData` |
+| medium | A job that `CancelTx` cancelled could start again after the commit, where its attempt had ended inside the transaction | `jobs.O14`, `TestJobsQueueCancelsWithTheCommitOnDSN` |
+| medium | Work enqueued under the unique key of such a job after the commit was lost | the same |
+| medium | A clean stop under a backlog held a subscription up for a minute | `TestEventsOutboxGoesOnAfterACleanStopOnDSN` |
+| medium | `plugin enable` of a row that the bundle enables submitted no edited layer, and the exit did not see it | `TestEnableSubmitsTheLayersAsTheyStand`, `TestEnableOutcomesOnARunningProcess`, `operations.O18`; the exit submits every edit with `aiopsctl` |
+| medium | A rotated password never reaches a running process | Stated in `00` section 5.4 and in the error (`TestARefusedPasswordNamesTheRestart`); that a row takes a new password without a restart is not built, and no requirement asks for it |
+| medium | A wrong `rolePrefix`, or a process with no leader on an empty database, stopped a boot that named no reason | `TestBootNamesWhatTheDatabaseLacksOnDSN`, `launch.O19` |
+| low | The unload of a subscriber warned of an event that was not delivered | `TestAnUnloadWarnsOfNothingOnDSN` |
+| low | `kv-postgres` checked the ttl before the key, and the fake the key first | `kv.O1`, `kv.O3` |
+| low | `plugin purge` in an outage said that the process has no durable row | `TestPurgeWhileNobodyLeadsOnDSN`, `TestPurgeCauses` |
+| low | No command takes a row of a shipped bundle out of the composition, so its provider could not be purged | ADR-042 decision 3 has the way, and the refusal says that a disabled row counts (`TestPurgeRefusesAComposedRow`) |
+| low | The contract of a build request named two arguments that are gone | `sdk/def/launch/v0/toolbox.go` |
+| low | The test commands of the README failed on every machine | The section "Run the tests" |
+| low | Nine points of this report and of ADR-064 were not exact: the tests of the durable clauses, the stopped run of the call-path gate, the runs with every job green, the four findings of wave 1, the notes under the delegation, sections 4.3 and 7, the exceptions of decision 44, and what changed since the restart runs | The text as it stands |
+
+The steps X2, X3, X4, X6 and X7 passed on the code of `73f7c812` as processes, in 648 s (`TestExitStepsOnTheHost`), with every layer submitted by `aiopsctl`, and again on that of `4a777bad`, in 623 s. In containers they have not run on either repair, and the hosted run on the exit commit has to show them.
+
+**The closing round** ran on `63e2eb47` and found one point of medium severity and two low ones, each of them a rest or an effect of the repair above. Each was reproduced and none was refuted. The last note of ADR-064 has the reasons:
+
+| Severity | Finding | Closed by |
+|---|---|---|
+| medium | A provider that became ACTIVE only after the verdict of a boot was in no record, so a swap on the stopped site still went through in silence | `TestDurableSwapOfAProviderThatStartsLate`, `TestKVSwapOfAStoppedSiteOnDSN` |
+| low | Two transactions that cancelled the same running jobs could end with a deadlock at the commit | `TestJobsQueueCancelsInOneOrderOnDSN`. Against River's own statement it stays possible, which the contract and section 3.3 say |
+| low | Another profile on the same home and database escaped the refusal of a swap, and no list said so | A warning that names both profiles (`TestRunNamesTheStoresOfAnotherProfile`), and section 3.3 |
+
+**The round on that repair:** **[LEAD: the findings and how each was closed]**.
 
 ## 7. Obligations handed on
 
 - **Before 0.1.0, on a dedicated host:** the measurement of ADR-045, the 13 restart runs with the data on a disk, and the call-path gate on the entry read. A miss of the first is a change of design by ADR (decision 25); a drain above 3.3 s raises a limit (ADR-059); a miss of the last is a kernel fix.
-- **S4a:** the `tenants` key, `ConfigFor`, the bound views, `authz` and the platform form of rule 4; the operator's write of a secret and the read and purge of a remote plugin's own secret; the assertions of the generated two-tenant test; the identity step of `http-server` in part.
+- **S4a:** the `tenants` key, `ConfigFor`, the `tenants` callback with the remote tenant and replica handling, the bound views, `authz`, and the platform form of rule 4 with the `SET` membership of the platform login in the participants' roles; the operator's write of a secret and the read and purge of a remote plugin's own secret; the assertions of the generated two-tenant test; the identity step of `http-server` in part, and the HTTP probe, which S4a or S5 brings with it.
 - **S4b and S6b:** `plugin purge --tenant`, the replica leg of ADR-045, contract migrations, a login for each role, sidecar namespaces; two workers with different compositions, which would revoke what the other uses; and the delete of a tenant, which has to take its events before it purges its scopes.
-- **S5:** the `audit` leg, `--accept-loss`, `dialer`, `identities`, the tier of `plugin purge`, and the handler form of the restart case of `http`.
-- **S6a and S7:** `health` and `plugin-inventory`, `plugin-manager` for the purge; the exporter, `log-export`, the compose files with their stores, and `external` namespaces.
+- **S5:** the `audit` leg, `--accept-loss`, `dialer` and `dialer-guarded` with the vet dial clause, `identities`, the tier of `plugin purge`, and the handler form of the restart case of `http`.
+- **S6a and S7:** `health` and `plugin-inventory`, `plugin-manager` for the purge; the exporter, `log-export`, connect-go, the compose files with their stores, and `external` namespaces.
 - **S8a and S8b:** the consumers of `limiter`.
 - **P2 or a trigger:** `kek-kms` and the rewrap; `events-nats`; `blob-postgres`.
 - **With no step yet:** the yearly rotation of a tenant's data key that `00` section 5.4 asks for. No decision of S3 builds it, and `tenant_dek` holds one key for each tenant, so the step that takes it extends that schema.

@@ -282,7 +282,8 @@ func TestNoSwapTakesTheLocalKeyAway(t *testing.T) {
 // aiopsctl profile render asks the running process, over the socket of reload-socket, for
 // the Drained() of the provider that its candidate takes away: a render of the swap is
 // refused while rows are held and passes once they are gone, a render of what runs asks for
-// nothing, and once the process stopped the swap is not evaluated (ADR-064 decision 30).
+// nothing, and once the process stopped the swap is refused, since nobody evaluates it
+// (ADR-064 decision 30).
 func TestRenderAsksTheRunningProcess(t *testing.T) {
 	one, two := &holder{}, &holder{}
 	d := swapDistribution(t, one, two)
@@ -316,5 +317,6 @@ func TestRenderAsksTheRunningProcess(t *testing.T) {
 	if code := p.stop(); code != boot.ExitOK {
 		t.Fatalf("exit %d; stderr:\n%s", code, p.errb.String())
 	}
-	check("no process", patch("swap-two"), 0, "warning: a durable swap of kv would not show here; Drained() is not evaluated: no running process")
+	check("no process", patch("swap-two"), 1, `error: durable swap of kv: aiops-test/swap-one -> aiops-test/swap-two: Drained() of "kv" is not evaluated`)
+	check("no process, and no swap", patch("swap-one"), 0, "")
 }

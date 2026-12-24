@@ -17,12 +17,12 @@ import (
 )
 
 // Enable and Disable write only a departure from the bundle layers (ADR-061 decision
-// 17), so a row that the layers already give the requested value writes nothing and
-// submits nothing, and a refusal of the socket cannot affect it. A genuine departure
-// still submits, a remote enable still checks its endpoint and pin before any write,
-// and a remote disable that writes nothing still answers the shared unit left
-// (ADR-061 decision 49; ADR-063 decision 68; §4 (cd)).
-func TestRowWithoutDepartureSkipsSubmissionLikeLibrary(t *testing.T) {
+// 17), so a row that the layers already give the requested value writes nothing. The process
+// is given the layers as they stand all the same, whose refusal is the answer, as it is after
+// a write. A remote enable checks its endpoint and pin before any of it, and a remote disable
+// that writes nothing submits nothing and still answers the shared unit left (ADR-061
+// decision 49; ADR-063 decision 68; §4 (cd)).
+func TestRowWithoutDepartureSubmitsLikeLibrary(t *testing.T) {
 	id := conformance.EchoRemote.ID
 	clock := launch.Row{ID: "clock", Plugin: "aiops/clock", Enabled: true}
 	clockOff := launch.Row{ID: "clock", Plugin: "aiops/clock"}
@@ -38,15 +38,17 @@ func TestRowWithoutDepartureSkipsSubmissionLikeLibrary(t *testing.T) {
 		wantUnit operations.UnitDone
 	}{
 		{
-			name:   "already enabled",
-			rows:   map[string][]launch.Row{"dev": {clock}},
-			row:    "clock",
-			enable: true,
+			name:    "already enabled",
+			rows:    map[string][]launch.Row{"dev": {clock}},
+			row:     "clock",
+			enable:  true,
+			wantErr: operations.ErrSubmission,
 		},
 		{
-			name: "already disabled",
-			rows: map[string][]launch.Row{"dev": {clockOff}},
-			row:  "clock",
+			name:    "already disabled",
+			rows:    map[string][]launch.Row{"dev": {clockOff}},
+			row:     "clock",
+			wantErr: operations.ErrSubmission,
 		},
 		{
 			name:    "genuine enable departure",

@@ -5,6 +5,7 @@ package reloadsocket
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -131,7 +132,8 @@ func TestPurgeWithoutDurable(t *testing.T) {
 	w.dial().send(askPurge(ledger)).refused("unavailable", "no durable row serves this process")
 }
 
-// A refusal of durable has its cause and names the rows or the kind, and any other failure
+// A refusal of durable has its cause and names the rows or the kind, or says why it does not
+// lead, which is not the answer of a process without a durable row; and any other failure
 // has none, after which the same request finishes the purge.
 func TestPurgeCauses(t *testing.T) {
 	w := newWorld(t)
@@ -157,6 +159,8 @@ func TestPurgeCauses(t *testing.T) {
 		t.Errorf("a purge that failed answers %+v, want its text and no cause", r)
 	}
 	c.closed()
+	fail = fmt.Errorf("%w: the database is away", durable.ErrNotLeading)
+	w.dial().send(askPurge(ledger)).refused("unavailable", "the database is away")
 	fail = nil
 	w.answers(askPurge(ledger), purged(ledger, both))
 }

@@ -103,7 +103,7 @@ func apply(c *kernel.Context, cfg Config, b bounds) error {
 	if err != nil {
 		return err
 	}
-	// A composition without durable, or a process that does not lead it, serves the rest.
+	// A composition without durable serves the rest. A row of it that does not lead refuses.
 	c.When([]kernel.Dep{kernel.Need(durable.PurgeKey)}, func(w *kernel.Context) error {
 		s.serves(durable.PurgeKey.Of(w))
 		w.Defer("reload-socket-purge", func(context.Context) error { s.serves(nil); return nil })
@@ -284,12 +284,12 @@ func (s *server) purged(ctx context.Context, scope string) reload.Reply {
 		return failed("reload-socket: no durable row serves this process, so it reaches no store", reload.CauseUnavailable)
 	}
 	dropped, err := p.Purge(ctx, scope, "default")
-	switch {
-	case errors.Is(err, durable.ErrInUse):
-		return failed(err.Error(), reload.CauseInUse)
-	case errors.Is(err, durable.ErrNoReconciler):
-		return failed(err.Error(), reload.CauseNoReconciler)
-	case err != nil:
+	for cause, is := range map[string]error{reload.CauseUnavailable: durable.ErrNotLeading, reload.CauseInUse: durable.ErrInUse, reload.CauseNoReconciler: durable.ErrNoReconciler} {
+		if errors.Is(err, is) {
+			return failed(err.Error(), cause)
+		}
+	}
+	if err != nil {
 		return failed(err.Error())
 	}
 	ns := make([]reload.WireNamespace, len(dropped)) // an empty list goes as []

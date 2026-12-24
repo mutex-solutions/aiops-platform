@@ -297,6 +297,60 @@ func TestRunLimitsFile(t *testing.T) {
 	}
 }
 
+// The record of the plugins that keep the data outlives the process, by profile, and one that
+// does not read stops the start.
+func TestRunKeepsTheRecordOfTheStores(t *testing.T) {
+	h := home(t, "[]")
+	defer func(run func(context.Context, boot.RunOptions) int) { bootRun = run }(bootRun)
+	var had []map[string][]string
+	next := map[string][]string{"kv": {"acme/one"}}
+	bootRun = func(_ context.Context, o boot.RunOptions) int {
+		had = append(had, o.Stores)
+		o.KeepStores(next)
+		return boot.ExitOK
+	}
+	for _, profile := range []string{"p", "p", "q", "p"} {
+		e, _, _ := env("--profile", profile, "--home", h)
+		if code := Run(context.Background(), "aiops", e, distribution(t)); code != boot.ExitOK {
+			t.Fatalf("exit %d", code)
+		}
+	}
+	if want := []map[string][]string{nil, next, nil, next}; !reflect.DeepEqual(had, want) {
+		t.Errorf("four starts read %v, want %v", had, want)
+	}
+	if err := os.WriteFile(filepath.Join(h, "run", StoresFile), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e, stderr, _ := env("--profile", "p", "--home", h)
+	if code := Run(context.Background(), "aiops", e, distribution(t)); code != boot.ExitRefused || !strings.Contains(stderr.String(), StoresFile) {
+		t.Errorf("a record that does not read: exit %d: %s", code, stderr.String())
+	}
+}
+
+// A profile that starts to keep a key with another plugin than another profile of the home says
+// so: the record is by profile, and both may be on one database.
+func TestRunNamesTheStoresOfAnotherProfile(t *testing.T) {
+	h := home(t, "[]")
+	defer func(run func(context.Context, boot.RunOptions) int) { bootRun = run }(bootRun)
+	const says = "warning: profile q keeps kv with acme/two, and profile p of this home keeps it with acme/one"
+	for i, c := range []struct {
+		profile, kv string
+		warns       bool
+	}{{"p", "acme/one", false}, {"q", "acme/two", true}, {"q", "acme/two", false}, {"r", "acme/one", true}, {"p", "acme/three", false}} {
+		bootRun = func(_ context.Context, o boot.RunOptions) int {
+			o.KeepStores(map[string][]string{"kv": {c.kv}})
+			return boot.ExitOK
+		}
+		e, stderr, _ := env("--profile", c.profile, "--home", h)
+		if code := Run(context.Background(), "aiops", e, distribution(t)); code != boot.ExitOK {
+			t.Fatalf("exit %d", code)
+		}
+		if got := stderr.String(); strings.Contains(got, "of this home keeps it with") != c.warns || i == 1 && !strings.Contains(got, says) {
+			t.Errorf("start %d, %s with %s, warns %t:\n%s", i, c.profile, c.kv, c.warns, got)
+		}
+	}
+}
+
 func TestRunRuntimeDirectoryFails(t *testing.T) {
 	h := home(t, "[]")
 	// aiopsctl creates run/ with the home (ADR-047 decision 15); a file stands there here.

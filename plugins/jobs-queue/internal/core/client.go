@@ -24,8 +24,9 @@ import (
 // schema is the derived name of ID.
 const schema = "jobs_queue"
 
-// cancelKind is a kind that no plugin can declare: its jobs cancel the one that they name, for
-// CancelTx. River starts no client without a worker, so a site whose plugins declare no kind
+// cancelKind is a kind that no plugin can declare. The insert of one of its jobs cancels the job
+// that it names as the transaction commits (migrate.go), and its attempt tells the process that
+// runs that one to end the context, for CancelTx. River starts no client without a worker, so a site whose plugins declare no kind
 // still has a leader and a cleaner. The queue is one of its own, since the job to cancel may
 // hold the last worker of its class.
 const (

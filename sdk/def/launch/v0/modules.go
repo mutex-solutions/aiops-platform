@@ -127,6 +127,11 @@ type Drained interface {
 // any other, naming it.
 type AvailabilityRecheck interface {
 	Recheck(key kernel.AnyKey) error
+	// Withheld says why the caller withholds its keys, by the id of the plugin that does not
+	// get them, whole at each call. The launcher names the reason among what a PENDING row of
+	// that plugin waits for, where the durable leader gives none (added at 0.8). It returns an
+	// error that matches kernel.ErrInactive once the launcher is released.
+	Withheld(why map[string]string) error
 }
 
 // RemoteLimits is what the limits of the process give each remote plugin, which the

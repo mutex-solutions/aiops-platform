@@ -46,17 +46,28 @@ Details are in the [roadmap](docs/architecture/08-profiles-roadmap-adrs.md).
 
 ## Run the tests
 
-Requires Go 1.26.
+Requires Go 1.26 and Docker or Podman, in which the tests start PostgreSQL 16 and an
+object store. Without a container runtime, name running ones in `AIOPS_TEST_DSN` and
+`AIOPS_TEST_S3`, as `http://<key id>:<secret>@<host>:<port>/<bucket>`.
 
 ```sh
 go build ./...
-go test -race ./...
+make check
 ```
 
-`make check` runs what the test job of CI runs. It starts PostgreSQL 16 and an object
-store in containers, or takes the ones that `AIOPS_TEST_DSN` and
-`AIOPS_TEST_S3` name. `make infra-suites` runs the suites that need both. The
-[CI workflow](.github/workflows/ci.yml) shows the rest.
+`make check` runs what the test job of CI runs, and stops the stores that it started. To
+run the Go tests, or those of one package, by themselves:
+
+```sh
+make test-stores
+set -a; . .runtime/stores.env; set +a
+go test -race -short -timeout 30m ./...
+make test-stores-clean
+```
+
+Without `-short`, `go test` also runs the exits of the steps, which need what their make
+targets prepare. `make infra-suites` runs the suites that need both stores, and `make
+s3-exit` the exit of S3. The [CI workflow](.github/workflows/ci.yml) shows the rest.
 
 ## Repository layout
 

@@ -97,7 +97,8 @@
 # callbacks that a check of remote code answered, in the same unreleased minor, and suite
 # revision 25 its case, O57 (ADR-041, the addition of 2026-12-23 under decision 35). The
 # requests of plugin pack, plugin verify and plugin smoke carry the same Seed, since each
-# runs the suites again.
+# runs the suites again. Suite revision 25 also holds Enable and Disable to a submission
+# where they have nothing to write, in O18 (ADR-061 decision 17, its note of 2026-12-24).
 key: operations
 version: "0.7"
 stability: preview

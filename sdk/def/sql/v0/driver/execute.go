@@ -172,13 +172,17 @@ func missing(desc sql.Descriptor) error {
 
 // KernelDB names the database in the error of a call that got no connection to it, or that
 // lost conn, the one it had, so that an outage reads as one wherever the error is printed
-// (ADR-064 decision 8). It leaves an answer of the database and an end of the call's own
-// context as they are.
+// (ADR-064 decision 8). For a password that is refused it says what a rotation takes. It
+// leaves an answer of the database and an end of the call's own context as they are.
 func KernelDB(err error, conn *pgx.Conn) error {
 	var refused *pgconn.ConnectError
 	lost := conn != nil && conn.IsClosed() && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
 	if err == nil || errors.Is(err, context.Canceled) || !errors.As(err, &refused) && !lost {
 		return err
+	}
+	var answer *pgconn.PgError
+	if errors.As(err, &answer) && answer.Code == "28P01" {
+		return fmt.Errorf("kernel-db: the password of a login is refused: a process reads it as it starts, so one that was rotated since takes a restart of the process: %w", err)
 	}
 	return fmt.Errorf("kernel-db: %w", err)
 }

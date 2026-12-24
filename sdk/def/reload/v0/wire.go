@@ -34,6 +34,10 @@ const (
 	SocketFile = "reload.sock"
 	LockFile   = "reload.lock"
 	StatusFile = "status.json"
+	// StoresFile holds by profile the plugins that keep the data of each durable-class key,
+	// {"<profile>": {"<key>": ["<plugin id>"]}}, as the last process left them (ADR-064
+	// decision 30).
+	StoresFile = "stores.json"
 	// MaxSocketPath is the longest socket path that Linux holds: 108 bytes with the
 	// terminating NUL.
 	MaxSocketPath = 107

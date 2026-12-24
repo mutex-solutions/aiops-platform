@@ -22,7 +22,12 @@ const (
 	sweepEvery = time.Minute
 	// resend is how long the relay takes a job that it enqueued to be there still. One that
 	// was discarded after its last attempt is made again then, so no event is lost.
-	resend     = time.Minute
+	resend = time.Minute
+	// stalled is how long an event is the head before its job is brought forward, once: the
+	// attempt that went on to it on another process may have ended with that process and left
+	// the job on its claim. One that still runs keeps the event (work.After), and the first
+	// retry of an event that failed is due by then.
+	stalled    = time.Second
 	maxBackoff = 10 * time.Second
 )
 
@@ -113,8 +118,9 @@ type pass struct {
 
 // sent is the last job that the relay enqueued for a subscription.
 type sent struct {
-	seq int64
-	at  time.Time
+	seq       int64
+	since, at time.Time // when the event was first seen as the head, and the job last enqueued
+	moved     bool      // the job was brought forward since
 }
 
 // head is the lowest event that a subscription has not acknowledged.
@@ -238,14 +244,16 @@ func (p *pass) subscribe(ctx context.Context, of []head) error {
 }
 
 // enqueue makes the jobs of the heads of one tenant, in one transaction. The job of a head
-// may be there already, waiting out a backoff or a snooze from before the subscriber came:
-// the first time that a subscriber has an event due, its job is brought forward.
+// may be there already, waiting out a backoff or a snooze from before the subscriber came, or
+// the claim of a process that has stopped: the first time that a subscriber has an event due,
+// and once for an event that stays the head, the job is brought forward.
 func (p *pass) enqueue(ctx context.Context, of []head) error {
 	type job struct {
 		head
-		id    string
-		to    *subscriber
-		first bool
+		id          string
+		to          *subscriber
+		sent        sent // to be recorded
+		first, move bool
 	}
 	var made []job
 	p.mu.Lock()
@@ -255,9 +263,16 @@ func (p *pass) enqueue(ctx context.Context, of []head) error {
 			continue // the delivery that runs rings when it ends
 		}
 		last, known := s.sent[h.Subscription]
-		if last.seq != h.Seq || time.Since(last.at) >= resend {
-			made = append(made, job{head: h, to: s, first: !known})
+		same := known && last.seq == h.Seq
+		stays := same && !last.moved && time.Since(last.since) >= stalled
+		if same && !stays && time.Since(last.at) < resend {
+			continue
 		}
+		next := sent{seq: h.Seq, since: time.Now(), at: time.Now()}
+		if same {
+			next.since, next.moved = last.since, last.moved
+		}
+		made = append(made, job{head: h, to: s, sent: next, first: !known, move: !known || stays})
 	}
 	p.mu.Unlock()
 	if len(made) == 0 {
@@ -275,17 +290,20 @@ func (p *pass) enqueue(ctx context.Context, of []head) error {
 	}
 	var errs []error
 	for _, j := range made {
-		if j.first {
-			switch err := p.jobs.Snooze(ctx, j.id, time.Now()); {
-			case errors.Is(err, jobs.ErrRunning), errors.Is(err, jobs.ErrNotFound):
+		if j.move {
+			err := p.jobs.Snooze(ctx, j.id, time.Now())
+			runs := errors.Is(err, jobs.ErrRunning)
+			switch {
+			case errors.Is(err, jobs.ErrNotFound), runs && j.first:
 				continue // it ends now, or has ended, and the next pass looks again
-			case err != nil:
+			case err != nil && !runs:
 				errs = append(errs, fmt.Errorf("bring the job %s forward: %w", j.id, err))
 				continue
 			}
+			j.sent.moved = true
 		}
 		p.mu.Lock()
-		j.to.sent[j.Subscription] = sent{j.Seq, time.Now()}
+		j.to.sent[j.Subscription] = j.sent
 		p.mu.Unlock()
 	}
 	return errors.Join(errs...)

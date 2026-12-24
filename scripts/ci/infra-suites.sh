@@ -137,6 +137,8 @@ part2() {
 		TestJobsQueueRunsAConsumerOnDSN \
 		TestJobsQueueUniqueUnderLoadOnDSN \
 		TestJobsQueueUnloadsInAnOutageOnDSN \
+		TestJobsQueueCancelsWithTheCommitOnDSN \
+		TestJobsQueueCancelsInOneOrderOnDSN \
 		TestJobsQueueIdleKindOnDSN \
 		TestJobsQueueOldJobIsNotHeldBackOnDSN \
 		TestJobsQueueRescueOnDSN \
@@ -205,6 +207,7 @@ part3() {
 		TestEventsOutboxKeepsUpOnASlowDiskOnDSN \
 		TestEventsOutboxRestartsOnDSN \
 		TestEventsOutboxTwoProcessesOnDSN \
+		TestEventsOutboxGoesOnAfterACleanStopOnDSN \
 		TestEventsOutboxLetsASubscriberGoOnDSN \
 		TestEventsOutboxLongHandlerOnTwoProcessesOnDSN
 	# It ends its server, so it has one of its own.
@@ -222,6 +225,7 @@ part3() {
 		TestStandbyTakesOverOnDSN \
 		TestLeaderRecoversAfterSessionLossOnDSN \
 		TestLeaderReturnsBetweenOperationsOnDSN \
+		TestPurgeWhileNobodyLeadsOnDSN \
 		TestExpansionRetriesAfterAnOutageOnDSN \
 		TestRefusedRowIsNotTriedAgainOnDSN \
 		TestDetachIsTriedAgainAfterAnOutageOnDSN \
@@ -277,11 +281,13 @@ part4() {
 		TestReloadWithAWrongDSNIsRolledBackOnDSN \
 		TestSecretRefBehindTheLeaderNamesTheCycleOnDSN \
 		TestKilledWorkerOnDSN \
-		TestRoleAPIOnAppliedDatabaseOnDSN
+		TestRoleAPIOnAppliedDatabaseOnDSN \
+		TestBootNamesWhatTheDatabaseLacksOnDSN
 	suite ./test/dist TestDurableReloadOnDSN
 	suite ./test/dist TestRemoteDurableOnDSN
 	suite ./test/dist TestKVSwapThatRestartsItsDatabaseOnDSN
 	suite ./test/dist TestKVSwapOnDSN
+	suite ./test/dist TestKVSwapOfAStoppedSiteOnDSN
 	suite ./test/dist TestEventsSwapOnDSN
 	suite ./test/dist TestEnableEventsPollLiveOnDSN
 	# The profile and the two load rows of the restart suite.
