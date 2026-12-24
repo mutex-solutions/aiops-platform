@@ -20,7 +20,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 )
@@ -48,10 +47,6 @@ func TestConformanceOnEmbedded(t *testing.T) {
 
 // A case may end while a pool of it still connects: Close waits for none of its sessions.
 func TestCloseEndsWhoStillConnectsOnDSN(t *testing.T) {
-	expectfail.Run(t, "a session that begins after the others were ended holds the drop", closeEndsWhoStillConnects)
-}
-
-func closeEndsWhoStillConnects(t testing.TB) {
 	b, err := sqlfake.Open(t.Context())
 	if err != nil {
 		t.Fatal(err)

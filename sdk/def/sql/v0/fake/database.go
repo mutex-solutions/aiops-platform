@@ -40,12 +40,12 @@ func NewDatabase(ctx context.Context, dsn string, random io.Reader) (*Database, 
 	return d, nil
 }
 
-// Drop ends the sessions of the database and drops it with every role of its prefix.
+// Drop drops the database with every role of its prefix. PostgreSQL ends its sessions, and
+// lets none begin meanwhile, as a pool of the case may that still connects.
 func (d *Database) Drop(ctx context.Context) error {
 	return d.onServer(ctx, func(conn *pgx.Conn) error {
-		_, _ = conn.Exec(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, d.Name)
 		var errs []error
-		if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+quote(d.Name)); err != nil {
+		if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+quote(d.Name)+" WITH (FORCE)"); err != nil {
 			errs = append(errs, fmt.Errorf("sql fake: drop database %s: %w", d.Name, err))
 		}
 		rows, _ := conn.Query(ctx, `SELECT rolname FROM pg_roles WHERE starts_with(rolname, $1) ORDER BY rolname`, d.RolePrefix)
