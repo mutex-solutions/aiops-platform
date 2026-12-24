@@ -92,7 +92,7 @@ func targetBody(t testing.TB, mk, target string) string {
 	return strings.Join(b, "\n")
 }
 
-// ADR-064 decision 55: the CI jobs test, builder, builder-image, s1-suites, infra-suites,
+// ADR-064 decision 55: the CI jobs test, plugin-check, builder, builder-image, s1-suites, infra-suites,
 // remote-runtime and systemd-units start the test stores through make test-stores after make
 // container-runtime where the job runs it, append stores.env to $GITHUB_ENV, and end with an
 // always-run make test-stores-clean step. The exits of S2a and S2b start none: their harness
@@ -103,7 +103,7 @@ func TestCITestStoresWiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	ci := string(b)
-	for _, name := range []string{"test", "builder", "builder-image", "s1-suites", "remote-runtime", "systemd-units", "infra-suites"} {
+	for _, name := range []string{"test", "plugin-check", "builder", "builder-image", "s1-suites", "remote-runtime", "systemd-units", "infra-suites"} {
 		job := jobBlock(t, ci, name)
 		steps := stepBlocks(job)
 		if len(steps) == 0 {

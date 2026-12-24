@@ -317,7 +317,7 @@ func stepOf(job []string, name string) (int, string) {
 	return -1, ""
 }
 
-// The switch of ADR-061 decision 62 in CI: the test job holds the pinned container
+// The switch of ADR-061 decision 62 in CI: the job plugin-check holds the pinned container
 // runtime, the step "Pinned container runtime", which runs make container-runtime and
 // appends the environment that it writes to $GITHUB_ENV, before the step that runs make
 // plugin-check, whose environment sets the switch to "required", so that step 7 of
@@ -330,7 +330,7 @@ func TestTheTestJobRequiresStep7(t *testing.T) {
 	if err != nil || merr != nil {
 		t.Fatal(err, merr)
 	}
-	_, rest, _ := strings.Cut(string(ci), "\n  test:\n")
+	_, rest, _ := strings.Cut(string(ci), "\n  plugin-check:\n")
 	var job []string
 	for _, l := range strings.Split(rest, "\n") {
 		if len(l) > 2 && l[2] != ' ' && strings.HasPrefix(l, "  ") {
@@ -341,7 +341,7 @@ func TestTheTestJobRequiresStep7(t *testing.T) {
 	i, pinned := stepOf(job, "Pinned container runtime")
 	j, check := stepOf(job, "plugin check and T3 boot of every plugin")
 	if i < 0 || j < 0 || i > j || !strings.Contains(pinned, "make container-runtime") || !strings.Contains(pinned, `>> "$GITHUB_ENV"`) {
-		t.Errorf("the test job runs the pinned runtime at step %d and plugin check at step %d; want the runtime first, its environment in $GITHUB_ENV:\n%s", i, j, pinned)
+		t.Errorf("the job plugin-check runs the pinned runtime at step %d and plugin check at step %d; want the runtime first, its environment in $GITHUB_ENV:\n%s", i, j, pinned)
 	}
 	if !strings.Contains(check, runtimeSwitch+": required") || !strings.Contains(check, "run: make plugin-check") {
 		t.Errorf("the step of plugin check sets no %s: required:\n%s", runtimeSwitch, check)

@@ -56,7 +56,7 @@ jobs:
       - name: Pinned container runtime
         # ADR-061 decision 62: the test job holds the pinned runtime of the remote-runtime
         # job (ADR-063 decision 37; G3-D7) and hands its client's environment to the later
-        # steps, including plugin check and the test stores.
+        # steps, the test stores among them.
         run: |
           make container-runtime
           cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
@@ -441,23 +441,6 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/operations/v0 1100 fake conformance
           go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 2100
           go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 2400
-      - name: plugin check and T3 boot of every plugin
-        # ADR-060 decision 32, standing rule 2, and decision 36; ADR-020 decision 13;
-        # ADR-061 decision 23: a Go test builds aiopsctl, makes a throwaway home trust the
-        # manifest it embeds through a key made in the test, and runs plugin check on every
-        # plugin under plugins/ and examples/, the five core plugins of S1 included; a T3
-        # boot runs a row of each, in the test binary or in the cli profile of that
-        # aiopsctl. The race tests skip both cases (-short); the step fails, and does not
-        # skip, when they do not run (see the plugin-check target of the Makefile). The
-        # switch of ADR-061 decision 62 makes a step that plugin check reports not run
-        # fail the case, so step 7 of the remote Go echoer runs on the pinned runtime. From
-        # T4 the plugins include the remote Python stamper, examples/stamper-remote, which
-        # the pinned interpreter of CPython 3.12.16 runs and whose image is built from the
-        # base image by digest, so the step needs python-env, and the timeout rises by five
-        # minutes (G4-D3, G4-D23 to G4-D25).
-        env:
-          AIOPS_PLUGIN_CHECK_RUNTIME: required
-        run: make plugin-check
       - name: Failure matrix, the cells of S2b
         # ADR-063 decision 37: the S2b cells of the failure matrix, in the test job. The
         # race tests above are short and skip the harness, so this step runs it, held to
@@ -470,6 +453,47 @@ jobs:
         # mark. The step lists the marks with their reasons and counts them; a marked
         # test that passes fails the race tests above.
         run: go run ./tools/kernelcheck expectfail .
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
+
+  plugin-check:
+    name: plugin check and boot of every plugin
+    # A job of its own since 2026-12-24: the step took ten minutes of the test job, which
+    # passed its 50 minutes (the note of that date in ADR-064).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - name: Pinned container runtime
+        # ADR-061 decision 62: step 7 of plugin check of remote code runs on it.
+        run: |
+          make container-runtime
+          cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
+      - name: Start test stores
+        # ADR-064 decision 55, as in the test job.
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
+      - name: plugin check and T3 boot of every plugin
+        # ADR-060 decision 32, standing rule 2, and decision 36; ADR-020 decision 13;
+        # ADR-061 decision 23: a Go test builds aiopsctl, makes a throwaway home trust the
+        # manifest it embeds through a key made in the test, and runs plugin check on every
+        # plugin under plugins/ and examples/, the five core plugins of S1 included; a T3
+        # boot runs a row of each, in the test binary or in the cli profile of that
+        # aiopsctl. The race tests skip both cases (-short); the step fails, and does not
+        # skip, when they do not run (see the plugin-check target of the Makefile). The
+        # switch of ADR-061 decision 62 makes a step that plugin check reports not run
+        # fail the case, so step 7 of the remote Go echoer runs on the pinned runtime. From
+        # T4 the plugins include the remote Python stamper, examples/stamper-remote, which
+        # the pinned interpreter of CPython 3.12.16 runs and whose image is built from the
+        # base image by digest, so the step needs python-env (G4-D3, G4-D23 to G4-D25).
+        env:
+          AIOPS_PLUGIN_CHECK_RUNTIME: required
+        run: make plugin-check
       - name: Stop test stores
         if: always()
         run: make test-stores-clean

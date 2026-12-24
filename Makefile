@@ -478,8 +478,8 @@ peer-check:
 	echo "$$out"; [ $$s -eq 0 ] && echo "$$out" | grep -q -- '--- PASS: TestPeerCredentialsAcrossUsers'
 
 # `make plugin-check` is standing rule 2 (ADR-060 decisions 32 and 36; ADR-020 decision
-# 13; ADR-061 decision 23), which `make check` runs last and the `test` job runs as a
-# step: a Go test builds aiopsctl, makes a throwaway $AIOPS_HOME trust the manifest it
+# 13; ADR-061 decision 23), which `make check` runs last and the job `plugin-check` of CI
+# runs: a Go test builds aiopsctl, makes a throwaway $AIOPS_HOME trust the manifest it
 # embeds through a key made in the test, and runs plugin check on every plugin under
 # plugins/ and examples/; a T3 boot runs a row of each, in the test binary or in the cli
 # profile of that aiopsctl; a third case has plugin check lint the migrations of a plugin
@@ -489,7 +489,7 @@ peer-check:
 # fails, and does not skip, when they do not run. make check needs no container runtime: on a host with
 # none, step 7 of plugin check of remote code is not run, which the case prints and
 # passes, unless AIOPS_PLUGIN_CHECK_RUNTIME is "required", the switch of ADR-061
-# decision 62 that the test job of CI sets, with the pinned runtime, so that a step
+# decision 62 that the job plugin-check of CI sets, with the pinned runtime, so that a step
 # that did not run fails it. From T4 the plugins it checks include the remote Python
 # stamper, examples/stamper-remote, which step 4 starts on the pinned interpreter and
 # whose step 7 packs its image from the base image by digest and the wheels that this
