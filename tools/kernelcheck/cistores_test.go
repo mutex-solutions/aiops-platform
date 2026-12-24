@@ -224,6 +224,7 @@ var infraSuites = []infraCase{
 		"TestTwoInstancesOfAnEventsProviderOnDSN",
 		"TestBadMigrationRollsBackOnDSN",
 		"TestForMakesWhatThePluginDeclaresOnDSN",
+		"TestCloseEndsWhoStillConnectsOnDSN",
 	}},
 	{cmd: "AIOPS_TEST_DSN= AIOPS_TEST_EMBEDDED=1 go -C sdk/testkit test -race -count=1 -v -run ^(TestOpenOnEmbedded|TestConformanceOnEmbedded|TestTwoInstancesOnEmbedded|TestProvisionSchemaOnDSN|TestFourKeysOnDSN|TestTypedOperationsOnDSN|TestBadMigrationRollsBackOnDSN|TestProvisionThroughAMigratorOnDSN|TestAFileReachesTheRowsOfEveryTenantOnDSN|TestApplyNamespaceAfterAnEndBetweenStepsOnDSN|TestNamespaceVersionsAndRightsOnDSN|TestGrantNamespaceRunsAgainAfterADeadlockOnDSN|TestTwoInstancesOfAnEventsProviderOnDSN|TestForMakesWhatThePluginDeclaresOnDSN|TestStopLeavesNoProcess|TestServerEndsWithItsProcess)$ ./sqlfake/...", names: []string{
 		"TestOpenOnEmbedded",
