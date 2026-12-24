@@ -101,6 +101,7 @@ type ServedDefinition struct {
 	Version, CompatibleFrom string
 	Deprecated              map[string]string
 	Suite                   int
+	Durable                 bool
 	Remote                  string
 	Classes                 map[string]KeyClass
 	Hooks                   map[string]ServedHook
@@ -271,13 +272,14 @@ func (r *mreader) serves(n *yaml.Node) Serves {
 // served reads one served major of a definition: compatibleFrom only at major 0, a
 // minor up to the version's, and deprecated naming a later major as its successor.
 func (r *mreader) served(n *yaml.Node, what string) ServedDefinition {
-	e := r.fields(n, "a served major of "+what, []string{"version", "compatibleFrom", "deprecated", "suite", "remote", "classes", "hooks"},
+	e := r.fields(n, "a served major of "+what, []string{"version", "compatibleFrom", "deprecated", "suite", "durable", "remote", "classes", "hooks"},
 		"version", "suite", "remote", "classes")
 	sd := ServedDefinition{Version: r.word(e["version"], what+" version", okMajorMinor),
 		CompatibleFrom: r.word(e["compatibleFrom"], what+" compatibleFrom", okMajorMinor), Suite: r.num(e["suite"], what+" suite"),
 		Remote:  r.word(e["remote"], what+" remote", oneOf("contrib", "callback", "no")),
 		Classes: r.classes(e["classes"], what+" classes"), Hooks: r.servedHooks(e["hooks"], what+" hooks")}
 	major, minor, _ := majorMinor(sd.Version)
+	sd.Durable = r.flag(e["durable"], what+" durable")
 	if cMajor, cMinor, ok := majorMinor(sd.CompatibleFrom); ok && (major != 0 || cMajor != 0 || cMinor > minor) {
 		r.fail(e["compatibleFrom"], "%s compatibleFrom %s: only at major 0, a minor up to %s", what, sd.CompatibleFrom, sd.Version)
 	}

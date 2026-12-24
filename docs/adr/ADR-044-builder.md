@@ -392,6 +392,20 @@ Registration in `init`, read in the same cache:
     | A default-registry collector | `Register` and `MustRegister` of `github.com/prometheus/client_golang/prometheus`, and the same methods on its `DefaultRegisterer`; the constructors of its `promauto` package that register with `DefaultRegisterer` | The Prometheus client's default registry |
     | A global codec | `RegisterCodec`, `RegisterCodecV2` and `RegisterCompressor` of `google.golang.org/grpc/encoding`; `encoding/gob.Register` and `RegisterName` | gRPC's codec and compressor registries; `gob`'s type registry |
 
+    Note of 2026-12-22 (decided under the owner's delegation of 2026-12-05): the scan
+    counts a load of `net/http.DefaultServeMux`, because a value, a parameter or a
+    variable can carry it to `Handle` or `HandleFunc`. `net/http` and
+    `golang.org/x/net/http2` load it for another end: a server with no handler serves it.
+    The graph reaches that code from an `init` in every binary that links an
+    `http.Server`, as the server does from `http-server` on (ADR-064 decision 17). A load
+    whose every use is a conversion to `http.Handler`, which has no method that
+    registers, is therefore no finding. A call of `net/http.Handle` or `HandleFunc` and
+    every other load stay findings, and plugin vet refuses a server with no handler. A
+    type assertion that turns the handler back into the mux is not followed.
+    Alternative: two exceptions of decision 21, at the toolchain pin and at the version
+    of `golang.org/x/net`; a site could then raise that module no more than it can raise
+    gRPC.
+
 12. **The scan.** It builds the call graph of the whole program with `golang.org/x/tools`
     at v0.51.0, the version of the root module's build list, with `x/mod` and `x/sync`
     (What was read), and follows the calls that question Q11 decides; until the owner
@@ -2297,3 +2311,198 @@ Left to later commits, each named:
 
 The lines of the S2b parts of ADR-020 and ADR-048 that say this ADR holds no S2b part
 at `bbfd839` are not edited: each states what that commit held.
+
+## Addition of 2026-12-19 (S3, group 1; ADR-064 decisions 37 and 51)
+
+Status: dated addition of 2026-12-19 under the owner's delegation of 2026-12-05,
+accepted before the S3 group-1 code merges (ADR-064 decision 2 and decision 51). It
+records the builder decisions of ADR-064 decision 37 and their relation to decisions
+17 and 18; it weakens no accepted requirement.
+
+- **No base layer.** Decision 17 (builder image) and decision 18 (server images) stand:
+  the builder keeps no base layer. A suite that needs PostgreSQL therefore runs in the
+  builder against a DSN that `dist build` takes as an input; from group 4 a suite that
+  needs an S3 endpoint takes that endpoint beside the DSN. Each is a disposable test
+  store of the operator (ADR-064 decision 8) or a container started through the
+  container support of decision 36. An air-gapped site gives both inputs.
+- **The network of a run.** When `dist build` has a DSN (and from group 4 an S3
+  endpoint), the image path joins the builder's container to a network of that run in
+  place of the no-network mode: either an internal network that `dist build` creates
+  for the run, holding only the throwaway stores the run started and removed with the
+  run, or, for the operator's own test stores, an operator-named network that routes
+  to those endpoints only. It never joins the kernel's store network of ADR-064
+  decision 36, which holds the site's database and object store, so code under build,
+  smoke or verify reaches no store of the site and no listener of the kernel; "no
+  credential of a site" stands.
+- **Refusal by name with no DSN.** With no DSN, the image path refuses
+  `plugin smoke`, `plugin verify`, and a build of a plugin whose suites need
+  PostgreSQL (and from group 4 an S3 endpoint), and names the missing input. The
+  embedded engine fetches its binaries and the empty base cannot run them, so it is
+  not a fallback on the image path. The group-4 addition extends the refusal to the
+  S3 endpoint.
+- **State on the group-1 line.** These clauses are decided here as ADR-064 decision 37
+  requires. Later on 2026-12-19 the DSN/network/refusal changes landed in
+  `internal/builder/image.go` and `internal/builder/build.go`, with the launch and
+  command plumbing in `sdk/def/launch/v0/toolbox.go`, `internal/authoring`,
+  `plugins/command-dist` and `plugins/command-plugin`: `launch.BuildRequest`,
+  `builder.ImageRequest` and `builder.Request` take `DSN` (and `Network` where a
+  container runs), `dist build`, `plugin smoke` and `plugin verify` expose `--dsn` and
+  `--network`, and the authoring layer falls back to `AIOPS_TEST_DSN` and
+  `AIOPS_TEST_NETWORK`; `plugin verify` on the image path without a DSN refuses naming
+  `--dsn` and `AIOPS_TEST_DSN`, and with a DSN still directs in-process suite
+  verification to `--builder local` as before (the builder image runs no suite). With
+  a DSN the image path joins the operator-named run network, or creates an internal
+  network `aiops-builder-<hex>` for the run and removes it afterwards, and never joins
+  a kernel store network (`aiops-store`, `aiops-kernel` and the `aiops-store-*` /
+  `aiops-kernel-*` prefixes). It refuses `--network none` with a DSN, a network
+  without a DSN, `plugin smoke` without a DSN, and a build of a stateful plugin
+  without a DSN, naming `--dsn` and `AIOPS_TEST_DSN`; it forwards the DSN to the
+  container as `AIOPS_TEST_DSN` and, until 2026-12-24, to the inner command as `--dsn`
+  (its note under "The second input"), with `--network`
+  when the operator named one. Fake-runtime tests cover network selection, refusal and
+  DSN forwarding; real-runtime validation of the image path is not claimed. The
+  PostgreSQL test-store action of `internal/container` (`StartStore`),
+  `tools/teststores`, and the `test-stores` / `test-stores-clean` wiring of `Makefile`
+  and CI (`infra-suites`) stand as previously recorded. Later on 2026-12-19,
+  `launch.BootRequest` gained `DSN`, `Network` and `RefsDir`. `plugin smoke` of remote
+  code names none of them and boots on stores of its own (replaced on 2026-12-23; ADR-061
+  decision 55).
+- **Later on 2026-12-20: the run network of the test stores.** As recorded at
+  ADR-064 (addition of 2026-12-20), `tools/teststores` exports
+  `AIOPS_TEST_NETWORK` as a separate internal `aiops-run-<hex>` network to which the
+  store container is attached, with `AIOPS_TEST_NETWORK_DSN` naming the DSN that a
+  container on it reaches. The image path of `dist build`, `plugin smoke` and
+  `plugin verify` takes that network and container DSN from
+  `internal/authoring` instead of the host loopback `AIOPS_TEST_DSN`, and still never
+  joins the kernel's store network (`aiops-store*`/`aiops-kernel*` remain refused for
+  operator-named `--network`). Explicit `--dsn`/`DSN` remains unchanged. Fake-runtime
+  and structural tests cover the split.
+
+- **Later on 2026-12-20: the plugin smoke store package and group-1 check
+  fixtures.** `cmd/aiopsctl/smokeboot` now holds the throwaway PostgreSQL store,
+  role bootstrap (`ApplyBootstrap`), throwaway signed home and plugin-smoke boot;
+  `internal/authoring/smoke.go` keeps only the `Boot`, `BootWithDSN` and
+  `ApplyBootstrap` wrappers and the builder/smoke path, so the library stays free
+  of pgx and `sqlfake` (the pgx exception and register places are recorded at
+  ADR-054). The package has its own line cap of 300 (measured 229) in the
+  Makefile, CI and `tools/kernelcheck/caps_test.go`, and is excluded from the
+  `cmd/aiopsctl:internal/aiopsctl` 300 budget. The T3 boot of every plugin's row
+  (`cmd/aiopsctl/check_test.go`) and the shipped-dev boot test
+  (`cmd/aiops/main_test.go`) open a throwaway `sqlfake` database from
+  `AIOPS_TEST_DSN`, apply the bootstrap, write the four `sql-*` credential
+  references, patch the role prefixes and pass `--refs-dir`; both skip explicitly
+  when `AIOPS_TEST_DSN` is unset, while the CI `test` job and `make check` start
+  `test-stores` and export it (`plugin-check` still fails on a skip).
+
+- **Later on 2026-12-20: `pluginApi` 0.6 and durable declarations derived from
+  `Spec.Durable` in the module table.** The builder still writes module rows as
+  `dist.Module{Plugin, Manifest}`; `dist.Module.Entry()` now fills
+  `launch.Durable` from `plugin.DurableModule(m.Plugin)` whenever the row has no
+  explicit `Module.Durable` (all of `Entries`, `Migrations`, `Catalog` and
+  `Migrator` nil), so generated distributions carry each plugin's durable schema
+  entries, `Catalog`, `Migrations` (a read-only `fs.FS` over
+  `Spec.Durable.Schema.Migrations`) and `Migrator` without adding fields to the
+  generated table; an explicit non-zero `Module.Durable` wins, and a derivation
+  error fails `Entry` naming the plugin. `pluginApi` rises from 0.5 to 0.6 for
+  the exported `DurableOf`/`DurableModule`; generated plugin manifests under
+  `plugins/`, `examples/` and `test/dist/`, `dist/distribution.yaml`,
+  `serves.pluginApi` and the test distribution manifests are regenerated at 0.6
+  with refreshed attestation digests, and `tools/pluginapi/api.txt` records the
+  new surface. `dist/dist_test.go` covers the derived `aiops/durable` row
+  (`Entries`, `Catalog`, `Migrations`), the SQL rows and the explicit override.
+
+- **Note of 2026-12-23.** The entries of 2026-12-20 that decided nothing on the builder,
+  runs of the PostgreSQL suites and repairs of the providers, are left out here; ADR-064
+  holds them. What this addition listed as pending is built, but for the runs on a real
+  container runtime: the image path, `Boot` and the attach of `plugin start` run in the
+  jobs `builder-image`, `remote-runtime` and the exits, and no run of them on this line is
+  recorded yet. The addition of 2026-12-22 below completes it for the object store.
+
+## Addition of 2026-12-22 (S3, group 4; ADR-064 decisions 36, 37 and 55)
+
+Status: dated addition under the owner's delegation of 2026-12-05. It completes the
+addition of 2026-12-19 for the object store and corrects its clause on a network that
+`dist build` makes with no store on it. It weakens no accepted requirement.
+
+- **The second input.** `dist build`, `plugin smoke` and `plugin verify` take `--s3 <url>`
+  beside `--dsn`, the object test store as `http://<key id>:<secret>@<host>:<port>/<bucket>`.
+  `launch.BuildRequest`, `launch.BootRequest`, `operations.SpecRequest`, `builder.Request`
+  and `builder.ImageRequest` carry it as `S3`. The suites, the builder's container and the
+  kernel container of `plugin smoke` of remote code read it as `AIOPS_TEST_S3`, and so does
+  the inner command (corrected on 2026-12-24: it was on argv as `--s3`, and the DSN as
+  `--dsn`; the two reach the container by the names of their variables alone, as ADR-047
+  decision 15 has it). With neither the flag nor another network, a container
+  takes `AIOPS_TEST_NETWORK_S3`, as it takes `AIOPS_TEST_NETWORK_DSN`. One URL holds the
+  endpoint, the bucket and the key, so a store is one value everywhere; the alternative,
+  four variables, lets a run mix the key of one store with the endpoint of another.
+- **What needs a store.** A plugin whose manifest declares state needs the database, as
+  before, and so does one whose test files import `sqlfake` or name `AIOPS_TEST_DSN`,
+  since its suites need PostgreSQL whatever its manifest says. A plugin whose test files
+  name `AIOPS_TEST_S3` needs the object store. A manifest that provides `blob` does not
+  decide it: a provider on a directory passes the suite of `blob` with no endpoint, and
+  decision 42 of ADR-064 gives its author a database alone. `plugin smoke` of in-process
+  code needs both, since its profile boots `aiops-base`, and so does a build with
+  `--allow-bump`, which runs the suites of the first-party plugins on a raised build list.
+- **Taken or started.** `plugin check`, `plugin smoke` and `plugin verify` of in-process
+  code and `dist build` run on the stores that the flags or the environment give. For a
+  store that they need and that nothing gives they start the register's container by
+  digest, through the store action of ADR-064 decision 36, and remove it with the run, on
+  success and on failure. After a signal the removal has the drain bound of `aiopsctl`, 10
+  seconds; what does not go in that time keeps the label of its owner, which the run
+  prints before it starts a store. A run on the host reaches it on the loopback
+  interface; where Docker publishes no port of an internal network, a relay does, and it is
+  this `aiopsctl`, a static Linux executable, in a container of its own. A step that needs
+  a store and finds neither a store nor a container runtime fails and names the variable.
+  It is not reported as a step that did not run.
+- **The network of a run holds the stores of that run.** On the image path the started
+  stores join one internal network, `aiops-run-<hex>`, which the builder's container joins
+  and which goes with them. The earlier form made a network `aiops-builder-<hex>` for a
+  given DSN with no `--network`: it held no store, so the DSN was unreachable and the suites
+  failed on it. That form is gone, and a given store with no network is refused, naming
+  `--network` and `AIOPS_TEST_NETWORK`. A store that the environment alone names, and that
+  nothing in the run needs, is left out: a shell that exports `AIOPS_TEST_DSN` for other
+  runs does not stop the build of a site with no state. A run that is given one store on a network of the
+  operator starts none there: the refusal names the other one. The alternative, a
+  throwaway database with no password on a network that the operator routes, puts a store
+  of ours where others reach it.
+- **A cancelled run.** The image path hands the signal to the client of the container
+  runtime and waits up to 5 seconds, so the builder's container ends before its network is
+  removed. A client that is killed leaves the container running.
+- **Open.** The container of the object store and both paths on a real container runtime
+  are proven by CI alone: `infra-suites` requires a signed list on the URL of the host and
+  on that of the run network, and `builder` and `builder-image` run both paths on both
+  stores. Note of 2026-12-24: they passed in the runs
+  [51338962207](https://github.com/mutex-solutions/aiops-platform/actions/runs/51338962207)
+  and [51355345389](https://github.com/mutex-solutions/aiops-platform/actions/runs/51355345389)
+  of the exit of S3 in CI, `infra-suites`, `builder` and `builder-image` among their jobs,
+  which prove the image path, both stores and their network on Docker.
+
+## Addition of 2026-12-23 (S3, group 4; ADR-064 decisions 23, 34 and 36)
+
+Status: dated addition of 2026-12-23 under the owner's delegation of 2026-12-05. It adds a
+file to what a build writes; it changes no decision above.
+
+- **The bootstrap file is beside `aiopsctl`.** ADR-064 decision 23 says that one SQL file,
+  shipped with the release, creates the six principals of the site's database, and leaves
+  open how it is shipped. The build writes it as `aiopsctl/bootstrap.sql`, for a release
+  and for a site alike, so it is `/bootstrap.sql` of the builder image beside `/aiopsctl`.
+  It is the file of the module `sdk` that the build links, read from the module source
+  checked against its sum, so the file and the code that `plugin smoke` runs are one text.
+  Alternatives: a command of `aiopsctl` that prints it, a second thing to run where a
+  database init wants a file; and a file of the site layer, which a site could change.
+- **One text.** The file is `sdk/def/sql/v0/driver/bootstrap.sql`, embedded as
+  `driver.BootstrapSQL`. The fake of `sql`, `sqlfake`, `plugin smoke` and the exits run it,
+  and the copy that was written in Go beside a psql script is gone. It holds SQL alone, one
+  statement with no command and no variable of psql, so it does everything or nothing and
+  any client runs it. The role prefix is the setting `aiops.bootstrap_role_prefix` of the
+  session, which a database init gives as `PGOPTIONS='-c
+  aiops.bootstrap_role_prefix=<prefix>'`; without it, or with a prefix out of the grammar
+  of decision 23, the file fails and names the setting. psql has to be told to stop at an
+  error with `-v ON_ERROR_STOP=1`, as the head of the file says. The alternative, a psql
+  variable, is what made the second text necessary.
+- **A release build takes both stores.** The suites of a release run on its first-party
+  plugins, `blob-s3` among them, so `--s3`, or `AIOPS_TEST_S3`, is needed beside the DSN.
+- **A loaded image is an image.** A start of a test store takes the pinned image where the
+  runtime has it by its ID alone, as `docker load` and `podman load` leave it, and asks no
+  registry. The ID is the digest of the content. A machine with no route to a registry runs
+  the stores of `plugin smoke` so.

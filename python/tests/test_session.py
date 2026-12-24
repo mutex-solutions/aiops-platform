@@ -1251,6 +1251,7 @@ def test_serve_waits_for_the_transport_to_stop_before_it_exits(monkeypatch):
         calls = Calls()
         plugin_id = "acme/echo"
         listener = Listener()
+        activations: dict = {}
 
         def handlers(self):
             return ()
@@ -1280,12 +1281,6 @@ def test_serve_waits_for_the_transport_to_stop_before_it_exits(monkeypatch):
             return Event()
 
     class Logging:
-        INFO = logging.INFO
-
-        @staticmethod
-        def basicConfig(**kwargs):
-            pass
-
         @staticmethod
         def shutdown():
             pass
@@ -1297,6 +1292,7 @@ def test_serve_waits_for_the_transport_to_stop_before_it_exits(monkeypatch):
             raise Stopped
 
     monkeypatch.setattr(serve, "Host", FakeHost)
+    monkeypatch.setattr(serve.telemetry.LogHandler, "install", lambda self: None)
     monkeypatch.setattr(serve, "server", lambda host, calls: transport)
     monkeypatch.setattr(serve, "signal", Signals)
     monkeypatch.setattr(serve, "threading", Threading)

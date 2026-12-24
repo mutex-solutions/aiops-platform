@@ -1,0 +1,2 @@
+# The row config the generated cycle test mounts the row with. The key is no secret.
+key: the-32-bytes-of-a-key-for-a-test

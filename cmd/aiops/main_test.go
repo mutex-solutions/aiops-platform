@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,9 +16,11 @@ import (
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
 	"github.com/mutex-solutions/aiops-platform/dist"
 	"github.com/mutex-solutions/aiops-platform/internal/runfile"
 	"github.com/mutex-solutions/aiops-platform/internal/serve"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
 
@@ -54,13 +57,32 @@ func TestBootsTheShippedDevProfile(t *testing.T) {
 		return h
 	}
 
-	h := home(map[string][]byte{})
+	s3 := os.Getenv("AIOPS_TEST_S3")
+	if strings.TrimSpace(s3) == "" {
+		t.Fatal("AIOPS_TEST_S3 is unset; it names the object test store of the row blob-s3 of the shipped dev, and no embedded engine of one exists (ADR-064 decision 55)")
+	}
+	ctx, db := t.Context(), sqlfake.New(t)
+	if err := smokeboot.ApplyBootstrap(ctx, db.DSN, db.RolePrefix); err != nil {
+		t.Fatalf("bootstrap the throwaway database roles: %v", err)
+	}
+	patch := fmt.Sprintf("- {id: sql-postgres, config: {dsn: \"${file:sql-runtime-dsn}\", rolePrefix: %q}}\n"+
+		"- {id: sql-platform, config: {platformDsn: \"${file:sql-platform-dsn}\", migrationDsn: \"${file:sql-migration-dsn}\", roleAdminDsn: \"${file:sql-role-admin-dsn}\", rolePrefix: %q}}\n"+
+		"- {id: durable, config: {rolePrefix: %q}}\n", db.RolePrefix, db.RolePrefix, db.RolePrefix) + smokeboot.AnyPorts
+	refs, err := smokeboot.Refs(db.DSN, db.RolePrefix, s3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{"test.patch.yml": []byte(patch)}
+	for name, data := range refs {
+		files["refs/"+name] = data
+	}
+	h := home(files)
 	log, err := os.Create(filepath.Join(t.TempDir(), "output"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer log.Close()
-	cmd := exec.Command(bin, "--profile", "dev", "--home", h)
+	cmd := exec.Command(bin, "--profile", "dev", "--home", h, "--patch", filepath.Join(h, "test.patch.yml"), "--refs-dir", filepath.Join(h, "refs"))
 	cmd.Env, cmd.Stdout, cmd.Stderr = []string{"HOME=" + h}, log, log
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -90,7 +112,7 @@ func TestBootsTheShippedDevProfile(t *testing.T) {
 		ids = append(ids, r.ID)
 	}
 	slices.Sort(ids)
-	if want := []string{"clock", "config-refs", "loader", "readiness", "reload", "reload-socket", "restart-policy", "sidecars-static"}; st.Phase != "running" || !active() || !slices.Equal(ids, want) {
+	if want := []string{"blob-s3", "clock", "config-refs", "durable", "events-outbox", "http-server", "jobs-queue", "kek-local-file", "kv-postgres", "limiter", "loader", "readiness", "reload", "reload-socket", "restart-policy", "secrets", "sidecars-static", "sql-platform", "sql-postgres", "telemetry", "tenant-handle"}; st.Phase != "running" || !active() || !slices.Equal(ids, want) {
 		t.Fatalf("dev on a home with no profile: %+v; want each of %v ACTIVE\n%s", st, want, output())
 	}
 	if serr != nil || werr != nil {

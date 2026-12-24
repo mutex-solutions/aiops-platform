@@ -39,7 +39,7 @@
    "id": "durable",
    "type": "frontend",
    "label": "Durable namespace",
-   "sublabel": "durable.Namespace",
+   "sublabel": "durable.Spec",
    "row": 0,
    "col": 1,
    "size": [

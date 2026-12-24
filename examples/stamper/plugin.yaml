@@ -31,6 +31,6 @@ configSchema:
   type: object
 durable: []
 requires:
-  pluginApi: "0.4"
+  pluginApi: "0.6"
   definitions:
     stampers: ["0.2"]

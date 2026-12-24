@@ -25,8 +25,9 @@ import (
 // of the site user, whose runner container gets --userns=keep-id (ADR-061 decision 80),
 // and then the path of plugin smoke after its pack on the same artifact: install into the
 // test-only profile of a throwaway home, enable, start with no kernel container, Boot of
-// the released image on the network aiops-kernel-<hash> (ADR-047 decision 69; G3-D40),
-// start again, which attaches it, and the row ACTIVE. The machine has no C toolchain, so
+// the released image on the network of the stores that Boot starts for aiops-base, from
+// the images that the job loads into this Podman (ADR-047 decision 69; G3-D40; ADR-064
+// decision 36), start again, which attaches it, and the row ACTIVE. The machine has no C toolchain, so
 // the pack of smoke, whose step 4 runs the plugin's tests under -race, runs on the host,
 // as the artifact of the case does (packedVar). The images of the case are built on the
 // machine's Docker and pushed to a registry of the case.
@@ -50,7 +51,7 @@ func TestSystemdUnitsVerifyOnPodman(t *testing.T) {
 		defer os.RemoveAll(home)
 		x := w.with(t)
 		x.env = append(os.Environ(), "AIOPS_HOME="+home, "AIOPS_KEY_PASSWORD=test")
-		if err := writeFiles(home, map[string]string{"profiles/smoke/profile.yaml": "bundles: [aiops-core, aiops-selfhost, providers]\n",
+		if err := writeFiles(home, map[string]string{"profiles/smoke/profile.yaml": "bundles: [aiops-core, aiops-base, aiops-selfhost, providers]\n",
 			"bundles/providers/bundle.yaml": "- insert:\n    - {id: example-dispatch, plugin: aiops/example-dispatch, roles: [edge, api, worker]}\n"}); err != nil {
 			t.Fatal(err)
 		}

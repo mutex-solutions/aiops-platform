@@ -200,10 +200,13 @@ func sameSummary(s launch.ManifestSummary, m plugin.Manifest) bool {
 
 // Every plugin.yaml of the repository reads, in both of boot's modes, as the YAML
 // library reads it into plugin.Manifest with no unknown field, and its summary holds
-// the same six fields.
+// the same six fields. The two modules of the third-party author of the exit have the
+// hand-written half alone, to which plugin check --write adds the other one there (ADR-064
+// decision 42): that half is refused for what it lacks.
 func TestBootReadsEveryManifestOfTheRepositoryAsThePluginType(t *testing.T) {
 	root := filepath.Join("..", "..")
 	n := 0
+	halves := []string{filepath.Join(root, "test", "infra", "testdata", "blobfs", "plugin.yaml"), filepath.Join(root, "test", "infra", "testdata", "eventspull", "plugin.yaml")}
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
@@ -213,11 +216,19 @@ func TestBootReadsEveryManifestOfTheRepositoryAsThePluginType(t *testing.T) {
 		case d.IsDir() || d.Name() != "plugin.yaml":
 			return nil
 		}
-		n++
 		src, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
+		if slices.Contains(halves, p) {
+			for _, mode := range readModes {
+				if _, err := boot.ReadManifest(p, src, mode); err == nil || !strings.Contains(err.Error(), "a manifest states requires") {
+					t.Errorf("mode %d: the hand-written half of %s reads with %v", mode, p, err)
+				}
+			}
+			return nil
+		}
+		n++
 		// The plugin type reads every field but the hand-written entrypoint, which it does
 		// not carry (G3-D5).
 		dec := yaml.NewDecoder(bytes.NewReader(regexp.MustCompile(`(?m)^entrypoint: .*\n`).ReplaceAll(src, nil)))
@@ -266,7 +277,7 @@ func TestBootReadsServesAsServesWritesIt(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	conv := func(sd boot.ServedDefinition) Served {
-		s := Served{Version: sd.Version, CompatibleFrom: sd.CompatibleFrom, Deprecated: sd.Deprecated, Suite: sd.Suite, Remote: sd.Remote, Classes: map[string]Class{}}
+		s := Served{Version: sd.Version, CompatibleFrom: sd.CompatibleFrom, Deprecated: sd.Deprecated, Suite: sd.Suite, Durable: sd.Durable, Remote: sd.Remote, Classes: map[string]Class{}}
 		for k, c := range sd.Classes {
 			s.Classes[k] = Class(c)
 		}

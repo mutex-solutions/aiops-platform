@@ -666,7 +666,7 @@ Key: a solid green arrow is the main path, a dashed red arrow is a step where a 
 | `Inst` | `install.sh` | POSIX sh | §2.2. |
 | `Gw` | `gateway` | Envoy | §4. |
 | `Edge` | `kernel-edge` | `auth-endpoints` and `fleet-agentapi`, with `auth` and `fleet` behind them | §3.1. |
-| `Db` | `kernel-db` | PostgreSQL | Schemas `auth` and `fleet`, `events_outbox`, `jobs_river`. |
+| `Db` | `kernel-db` | PostgreSQL | Schemas `auth` and `fleet`, `events_outbox`, `jobs_queue`. |
 | `Pkg` | Agent package source, `ext-package-source` | The upstream release download by default, or a mirror the customer runs | Pinned Alloy package (00-decisions §3.3). |
 | `Ag` | Agent process | Alloy 1.21.x | §2.2, §2.3. |
 | `Ms` | `metrics-store` | Mimir distributor | Accepts the first push. |
@@ -695,7 +695,7 @@ The figure shows the main path as steps 1 to 10, one lane per place where a step
 | `Op` (not drawn) | Operator | `aiopsctl` or the admin API | Changes a tenant's plan or limits. |
 | `Api` | `kernel-api` | `admin-api`: `/v1/admin`, internal listener | Checks the caller and the request and enqueues the admin job. Holds no cross-tenant database role and writes no limits (00-decisions §3.1). |
 | `Adm` | Admin job | Job in `kernel-worker` under the platform role (`platformSql`), in the plugin that owns `tenant_directory` | Writes `tenant_directory.tenant_limits` version N with its outbox event, in one transaction. |
-| `Db` (not drawn) | `kernel-db` | PostgreSQL | `tenant_directory.tenant_limits`, `limits.limits_render`, `limits.limits_drift`, `events_outbox`, `jobs_river`. |
+| `Db` (not drawn) | `kernel-db` | PostgreSQL | `tenant_directory.tenant_limits`, `limits.limits_render`, `limits.limits_drift`, `events_outbox`, `jobs_queue`. |
 | `Rec` | Limits job | Job of `limits` in `kernel-worker`, unique per backend | Renders every tenant, guards the blast radius, writes, reads back, records drift. |
 | `Ren` | `limits-renderer-<backend>` | Contribution to `limitsRenderers`, one row per backend | One complete file per backend. |
 | `Vol` | Config volume | ConfigMaps (H), files (S, D) | `base.yaml` plus `tenants.yaml` per backend; one file for traces. |

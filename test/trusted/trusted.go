@@ -382,7 +382,7 @@ func remoteLayout(out string, m boot.Manifest, a Artifact) error {
 	return err
 }
 
-// Install writes into home, once per home and after Write, what plugin install keeps
+// Install writes into home, after Write and once for each artifact, what plugin install keeps
 // and records of a (ADR-047 decision 18; ADR-020 decision 10): bundles/<id>/ with the
 // OCI image manifest artifact.json, plugin.yaml and bundle.yaml; verified/sha256-<hex>/
 // of the digest of artifact.json with record.yaml, attestation.json and the placeholders
@@ -418,6 +418,10 @@ func Install(home string, a Artifact) error {
 	if err != nil {
 		return err
 	}
+	header := "signers:\n"
+	if bytes.Contains(trust, []byte("\n"+header)) { // of an artifact before this one, whose list goes on
+		header = ""
+	}
 	dir, kept := "verified/"+strings.Replace(d, ":", "-", 1), "bundles/"+m.ID
 	return write(home, map[string][]byte{
 		kept + "/artifact.json": art, kept + "/plugin.yaml": a.Manifest, kept + "/bundle.yaml": a.Bundle,
@@ -425,6 +429,6 @@ func Install(home string, a Artifact) error {
 			d, signer, m.ID, m.Version),
 		dir + "/attestation.json":        []byte(statement(m, subject, a.Definitions)),
 		dir + "/signature.sigstore.json": placeholder, dir + "/attestation.sigstore.json": placeholder,
-		"trust.yaml": fmt.Appendf(trust, "signers:\n  - key: |\n      %s\n    ids: [%s]\n    runtimes: [inproc]\n", pub, m.ID),
+		"trust.yaml": fmt.Appendf(trust, "%s  - key: |\n      %s\n    ids: [%s]\n    runtimes: [inproc]\n", header, pub, m.ID),
 	})
 }

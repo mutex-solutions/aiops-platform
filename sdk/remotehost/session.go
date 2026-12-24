@@ -31,8 +31,7 @@ import (
 // load, a drain and a dispose deadline of 10 s each (dist/limits.yaml) and the numbers
 // that the file leaves to the launcher's defaults (boot.DefaultLimits), so that the
 // plugin's Apply has in its own process the load deadline it has in the kernel process
-// (ADR-041 decision 16). The log handler writes where the host logs, the standard error
-// stream. Each key that an adapter provides and that is bound on the provider side is
+// (ADR-041 decision 16). The log handler writes where the host logs. Each key that an adapter provides and that is bound on the provider side is
 // bound to the adapter's fiber, and each key that the plugin injects and that is bound
 // on the consumer side to the plugin, the one consumer in its process.
 func (h *host) kernelConfig() kernel.Config {
@@ -150,11 +149,16 @@ func (ss *session) change(f *remotev0.KernelFrame) {
 		ss.open = m.Open.GetActivation()
 		ss.send(&remotev0.PluginFrame{Re: f.GetId(), Message: &remotev0.PluginFrame_Identify{Identify: ss.h.identify()}})
 	case *remotev0.KernelFrame_Activate:
+		st := wireStatus(ss.activate(m.Activate))
+		// A status of error ends the session, so the lines of the step go first.
+		ss.h.logs.flush()
 		ss.send(&remotev0.PluginFrame{Re: f.GetId(), Message: &remotev0.PluginFrame_Activated{Activated: &remotev0.Activated{
-			Activation: m.Activate.GetActivation(), Status: wireStatus(ss.activate(m.Activate))}}})
+			Activation: m.Activate.GetActivation(), Status: st}}})
 	case *remotev0.KernelFrame_UpdateConfig:
+		st := wireStatus(ss.update(m.UpdateConfig))
+		ss.h.logs.flush() // as before an Activated
 		ss.send(&remotev0.PluginFrame{Re: f.GetId(), Message: &remotev0.PluginFrame_ConfigUpdated{ConfigUpdated: &remotev0.ConfigUpdated{
-			Activation: m.UpdateConfig.GetActivation(), Status: wireStatus(ss.update(m.UpdateConfig))}}})
+			Activation: m.UpdateConfig.GetActivation(), Status: st}}})
 	case *remotev0.KernelFrame_Deactivate:
 		if ss.act == nil || !sameID(m.Deactivate.GetActivation(), ss.open) {
 			ss.send(result(f.GetId(), protocol("a Deactivate of an activation that this session does not hold")))
@@ -206,6 +210,7 @@ func (ss *session) activate(m *remotev0.Activate) remote.Status {
 	}
 	h.mu.Unlock()
 	ss.act, ss.activated = a, true
+	h.logs.hold(a)
 	realm := h.root.Context()
 	for i, ad := range h.adapters {
 		realm = realm.Isolate(ad.Key(), a.realms[i])
@@ -482,6 +487,7 @@ func (ss *session) dispose() {
 		st, err := f.State(ctx)
 		ended = ended && (st == kernel.Disposed || errors.Is(err, kernel.ErrExpired))
 	}
+	ss.h.logs.release(a) // the last lines of its fibers, before Deactivated
 	ss.h.mu.Lock()
 	delete(ss.h.acts, a.id)
 	if ended {
@@ -509,15 +515,16 @@ func (ss *session) send(f *remotev0.PluginFrame) { ss.sendBy(context.Background(
 
 // sendBy is send for a frame whose wait for the lock of the stream's sends, and for its
 // Send, ends with ctx, as the Unregister of a disposer at its dispose deadline: a frame
-// handed to the transport stays queued there.
-func (ss *session) sendBy(ctx context.Context, f *remotev0.PluginFrame) {
+// handed to the transport stays queued there. It reports whether the transport has f.
+func (ss *session) sendBy(ctx context.Context, f *remotev0.PluginFrame) bool {
 	if !ss.lock(ctx) {
-		return
+		return false
 	}
 	ss.next++
 	f.Id = ss.next
 	fit(f)
-	_ = ss.write(ctx, f)
+	err := ss.write(ctx, f)
+	return err == nil || err == ctx.Err()
 }
 
 // fit gives f, an Activated or a ConfigUpdated that would pass 4 MiB with the id it is sent

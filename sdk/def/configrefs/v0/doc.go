@@ -8,7 +8,9 @@
 // launcher resolves the key to reject, at admission, a live generation that creates,
 // enables or changes a row whose reference does not resolve or whose resolved config
 // fails Decode (08-profiles-roadmap-adrs.md §1.6, "Rejected; the row keeps its
-// instance"). The fake is in the fake package.
+// instance"). A second key is the registry through which the secrets provider resolves
+// the references of the scheme secret, in the scope of the row that the launcher names in
+// each (ADR-064 decision 38). The fake is in the fake package.
 //
-// The package imports the standard library and sdk/kernel only.
+// The package imports the standard library, sdk/kernel and the launch definition only.
 package configrefs

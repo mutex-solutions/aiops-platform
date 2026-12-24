@@ -4,4 +4,5 @@
 # the audit after the handshake, not admission, stops the boot.
 - {id: dispatch, required: true}
 - {id: sidecars-static, required: true}
+- {id: tenant-handle, required: true}
 - {id: stub-remote-hang:fault, enabled: true, required: true}

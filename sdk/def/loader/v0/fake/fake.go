@@ -191,7 +191,21 @@ func (f *Loader) Apply(ctx context.Context, ops []loader.Op) ([]loader.Result, e
 		if !ok || under && (g.state != kernel.Active || pc == nil) {
 			continue // its group mounts it when it is ACTIVE
 		}
-		mc, err := f.Patch(ctx, e.spec, pc)
+		var mc *kernel.Context
+		var err error
+		if !under {
+			mc, err = f.Patch(ctx, e.spec, pc)
+			if err == nil && e.spec.Origin != "" {
+				scoped, serr := loader.OriginScope.With(mc, e.spec.Origin)
+				if serr != nil {
+					mc, err = pc, serr
+				} else {
+					mc = scoped
+				}
+			}
+		} else {
+			mc, err = f.Patch(ctx, e.spec, pc)
+		}
 		st, reason := kernel.Active, ""
 		if err != nil {
 			mc, st = pc, kernel.Failed

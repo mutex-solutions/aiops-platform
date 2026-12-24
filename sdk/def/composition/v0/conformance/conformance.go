@@ -10,13 +10,17 @@
 // interface. composition.Reader has no error result, so a call on a Reader kept from
 // before the release cannot return kernel.ErrInactive as 07-c4-plugin-sdk.md:518
 // asks, and G1 proves only the read of the key; the rule waits for the definition's
-// next minor. Each obligation has an id, the first word of its case's name. The
-// package imports the standard library, sdk/kernel and definitions only.
+// next minor. O5 checks Mounted beside Committed, and from suite revision 3 O6 checks the
+// rows that are composed and not mounted and O7 the audience of the artifact rows. Each
+// obligation has an id, the first word of its case's name. The package imports the
+// standard library, sdk/kernel and definitions only.
 package conformance
 
 import (
+	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
@@ -27,10 +31,13 @@ import (
 // Setup is the generation a provider is to hold as the committed one of the process
 // scope: Rows in order, parents before children, each row mounted from
 // Plugins[row.Plugin], or a group when its plugin is "core:group". A row carries ID,
-// Plugin and Parent only.
+// Plugin, Parent and the effective Origin of its top-level row. The row ids of Disabled
+// are composed disabled and those of OtherRole for a role that the process does not run,
+// so neither they nor their children are mounted.
 type Setup struct {
-	Rows    []composition.Row
-	Plugins map[string]kernel.Plugin
+	Rows                []composition.Row
+	Disabled, OtherRole []string
+	Plugins             map[string]kernel.Plugin
 }
 
 // Mount mounts a provider of composition.Key that holds s on a root of its own, and
@@ -39,30 +46,63 @@ type Setup struct {
 // disposing the fiber.
 type Mount func(t *testing.T, s Setup) (*kernel.Root, *kernel.Fiber)
 
-// The hooks the rows of the setup declare, owned by a key no row provides. No row
-// listens on them: a declaration is what Declaring reads.
+// The hooks the rows of the setup declare, owned by a key no row provides. A declaration
+// is what Declaring reads; each row also listens on first, which O7 dispatches.
 var (
 	owner  = kernel.NewKey[int]("conformanceHooks", 0)
 	first  = kernel.NewEvent[int]("conformance/first", kernel.OwnedBy(owner))
 	second = kernel.NewEvent[int]("conformance/second", kernel.OwnedBy(owner))
 )
 
-// setup is the generation of every case: a row, a group and a child of the group.
-func setup() Setup {
-	p := plugin("conformance/p", first)
-	q := plugin("conformance/q", first, second)
+// heard records the plugins that heard first.
+type heard struct {
+	mu  sync.Mutex
+	ids []string
+}
+
+// take returns what was recorded since the last take, sorted.
+func (h *heard) take() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ids := h.ids
+	h.ids = nil
+	slices.Sort(ids)
+	return ids
+}
+
+// setup is the generation of every case: a row, a group and a child of the group; and,
+// between and after them, what is composed and not mounted: a disabled row, a row of
+// another role and the child of a disabled group.
+func setup(h *heard) Setup {
+	p := plugin("conformance/p", h, first)
+	q := plugin("conformance/q", h, first, second)
 	return Setup{
 		Rows: []composition.Row{
 			{ID: "a", Plugin: p.ID},
-			{ID: "g", Plugin: "core:group"},
-			{ID: "g:b", Plugin: q.ID, Parent: "g"},
+			{ID: "off", Plugin: p.ID, Origin: "acme/off"},
+			{ID: "g", Plugin: "core:group", Origin: "acme/pack"},
+			{ID: "g:off", Plugin: p.ID, Parent: "g", Origin: "acme/pack"},
+			{ID: "g:b", Plugin: q.ID, Parent: "g", Origin: "acme/pack"},
+			{ID: "w", Plugin: q.ID},
+			{ID: "h", Plugin: "core:group", Origin: "acme/held"},
+			{ID: "h:c", Plugin: q.ID, Parent: "h", Origin: "acme/held"},
 		},
-		Plugins: map[string]kernel.Plugin{p.ID: p, q.ID: q},
+		Disabled:  []string{"off", "g:off", "h"},
+		OtherRole: []string{"w"},
+		Plugins:   map[string]kernel.Plugin{p.ID: p, q.ID: q},
 	}
 }
 
-func plugin(id string, hooks ...*kernel.Event[int]) kernel.Plugin {
-	p := kernel.Plugin{ID: id, Apply: func(*kernel.Context, any) error { return nil }}
+func plugin(id string, heard *heard, hooks ...*kernel.Event[int]) kernel.Plugin {
+	p := kernel.Plugin{ID: id, Apply: func(c *kernel.Context, _ any) error {
+		first.On(c, kernel.DefaultStage, func(context.Context, int) (any, error) {
+			heard.mu.Lock()
+			defer heard.mu.Unlock()
+			heard.ids = append(heard.ids, id)
+			return nil, nil
+		})
+		return nil
+	}}
 	for _, h := range hooks {
 		p.Hooks = append(p.Hooks, h.Use(kernel.DefaultStage))
 	}
@@ -79,6 +119,15 @@ var want = []row{
 	{"a", "conformance/p", "", []string{first.Name()}},
 	{"g", "core:group", "", nil},
 	{"g:b", "conformance/q", "g", []string{first.Name(), second.Name()}},
+}
+
+// wantUnmounted is what Unmounted must say of the other rows of the setup.
+var wantUnmounted = []row{
+	{"off", "conformance/p", "", []string{first.Name()}},
+	{"g:off", "conformance/p", "g", []string{first.Name()}},
+	{"w", "conformance/q", "", []string{first.Name(), second.Name()}},
+	{"h", "core:group", "", nil},
+	{"h:c", "conformance/q", "h", []string{first.Name(), second.Name()}},
 }
 
 // Run runs the suite, each case on a provider of its own.
@@ -118,7 +167,8 @@ func Run(t *testing.T, mount Mount) {
 			rd := use(t, mount).rd
 			g, _ := rd.Committed(composition.ScopeProcess)
 			d := rd.Declaring(composition.ScopeProcess, second.Name())
-			for _, rows := range [][]composition.Row{g.Rows, d} {
+			m := rd.Mounted(composition.ScopeProcess)
+			for _, rows := range [][]composition.Row{g.Rows, g.Unmounted, d, m} {
 				for i := range rows {
 					rows[i].ID, rows[i].Plugin = "changed", "changed"
 					for j := range rows[i].Hooks {
@@ -128,7 +178,54 @@ func Run(t *testing.T, mount Mount) {
 			}
 			again, _ := rd.Committed(composition.ScopeProcess)
 			same(t, "Committed after the caller changed what it got", again.Rows, want)
+			same(t, "Unmounted after the caller changed what it got", again.Unmounted, wantUnmounted)
 			same(t, "Declaring after the caller changed what it got", rd.Declaring(composition.ScopeProcess, second.Name()), want[2:])
+			same(t, "Mounted after the caller changed what it got", rd.Mounted(composition.ScopeProcess), want)
+		})
+
+		rec.Run(t, "composition.O5 mounted lists the rows mounted now in order", func(t *testing.T) {
+			rd := use(t, mount).rd
+			mounted := rd.Mounted(composition.ScopeProcess)
+			same(t, "Mounted(process)", mounted, want)
+			committed, _ := rd.Committed(composition.ScopeProcess)
+			for _, rows := range [][]composition.Row{mounted, committed.Rows} {
+				if len(rows) != 3 || rows[0].Origin != "" || rows[1].Origin != "acme/pack" || rows[2].Origin != "acme/pack" {
+					t.Errorf("expected only the group and child to carry the artifact origin: %+v", rows)
+				}
+			}
+			if rows := rd.Mounted(composition.ScopeTenant); len(rows) != 0 {
+				t.Errorf("Mounted(tenant) = %+v", rows)
+			}
+		})
+
+		rec.Run(t, "composition.O6 unmounted lists the composed rows with no fiber, with their origin", func(t *testing.T) {
+			g, _ := use(t, mount).rd.Committed(composition.ScopeProcess)
+			same(t, "Unmounted", g.Unmounted, wantUnmounted)
+			origins := map[string]string{"off": "acme/off", "g:off": "acme/pack", "h": "acme/held", "h:c": "acme/held"}
+			for _, r := range g.Unmounted {
+				if r.Origin != origins[r.ID] || r.Fiber != 0 || r.State != kernel.Pending {
+					t.Errorf("row %s: origin %q, fiber %d, state %s; want origin %q, no fiber, PENDING", r.ID, r.Origin, r.Fiber, r.State, origins[r.ID])
+				}
+			}
+		})
+
+		rec.Run(t, "composition.O7 artifacts reaches the rows with an origin and no other", func(t *testing.T) {
+			u := use(t, mount)
+			var d kernel.EventDispatcher[int]
+			deftest.Active(t, u.root.Plugin(kernel.Define(kernel.Plugin{ID: "conformance/owner", Provides: []kernel.AnyKey{owner},
+				Apply: func(c *kernel.Context, _ any) error { d = first.Bind(c); return owner.Provide(c, 1) }}), nil))
+			for _, c := range []struct {
+				name string
+				aud  kernel.Audience
+				want string
+			}{{"Unscoped", kernel.Unscoped, "conformance/p"}, {"Artifacts", u.rd.Artifacts(), "conformance/q"}} {
+				if err := d.Emit(t.Context(), c.aud, 1); err != nil {
+					t.Fatal(err)
+				}
+				if got := u.heard.take(); !slices.Equal(got, []string{c.want}) {
+					t.Errorf("a dispatch with %s reached %v, want %s alone", c.name, got, c.want)
+				}
+			}
 		})
 	})
 
@@ -169,12 +266,13 @@ type user struct {
 	provider *kernel.Fiber
 	c        *kernel.Context
 	rd       composition.Reader
+	heard    *heard
 }
 
 func use(t *testing.T, mount Mount) *user {
 	t.Helper()
-	u := &user{}
-	u.root, u.provider = mount(t, setup())
+	u := &user{heard: &heard{}}
+	u.root, u.provider = mount(t, setup(u.heard))
 	_, u.c, u.rd = deftest.Consume(t, u.root, composition.Key)
 	return u
 }

@@ -82,7 +82,7 @@ func TestFiles(t *testing.T) {
 func TestStrays(t *testing.T) {
 	root := t.TempDir()
 	for _, rel := range []string{"sdk/def/x/v0/x.go", "sdk/def/x/v0/fake/fake.go", "sdk/def/x/v0/conformance/c.go",
-		"sdk/def/internal/deftest/d.go", "sdk/def/x/v0/testdata/t.go", "sdk/def/x/v0/fake/notes.txt",
+		"sdk/def/internal/deftest/d.go", "sdk/def/tenants/v0/internal/i.go", "sdk/def/x/v0/testdata/t.go", "sdk/def/x/v0/fake/notes.txt", "sdk/def/x/v0/internal/i.go",
 		"sdk/def/widgets/widgets.go", "sdk/def/widgets/V1/widgets.go", "sdk/def/x/v0/fake/sub/sub.go", "sdk/def/x/v01/x.go"} {
 		write := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(write), 0o755); err != nil {
@@ -97,13 +97,14 @@ func TestStrays(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(t, got, "sdk/def/widgets: a Go package under sdk/def", "sdk/def/widgets/V1: a Go package under sdk/def",
-		"sdk/def/x/v0/fake/sub: a Go package under sdk/def", "sdk/def/x/v01: a Go package under sdk/def")
+		"sdk/def/x/v0/fake/sub: a Go package under sdk/def", "sdk/def/x/v01: a Go package under sdk/def",
+		"sdk/def/x/v0/internal: a Go package under sdk/def")
 }
 
 func TestLayout(t *testing.T) {
 	const head = "key: x\nversion: \"0.2\"\nstability: preview\nclass: {provider: open, consumer: bound}\nremote: \"no\"\n"
 	good := fixture(t, "x", map[string]string{"definition.yaml": head + "compatibleFrom: \"0.1\"\n" +
-		"deprecated: {since: \"0.3.0\", removeNotBefore: 2027-11-01, successor: v1}\nsuite: 1\n" +
+		"deprecated: {since: \"0.3.0\", removeNotBefore: 2027-11-01, successor: v1}\nsuite: 1\ndurable: true\n" +
 		"hooks:\n  x/y: {stages: [a, b], access: sealed, remote: \"no\"}\n"})
 	want(t, layout(good))
 	if !slices.Equal(good.keys, []string{"x"}) {
@@ -122,6 +123,7 @@ func TestLayout(t *testing.T) {
 		{strings.Replace(head, "0.2", "1.2", 1) + "suite: 1\n", `is not "0.<minor>"`},
 		{strings.Replace(head, "preview", "beta", 1) + "suite: 1\n", "stability"},
 		{strings.Replace(head, `"no"`, "maybe", 1) + "suite: 1\n", "remote"},
+		{head + "suite: 1\ndurable: false\n", "durable, when present, must be true"},
 		{strings.Replace(head, "provider: open", "provider: signed", 1) + "suite: 1\n", "class of x"},
 		{strings.Replace(head, "key: x\n", "key: \"\"\n", 1) + "suite: 1\n", "no key"},
 		{"key: y\nversion: \"0.1\"\nstability: ga\nclass:\n  a: {provider: open, consumer: open}\nremote: contrib\nsuite: 1\n", "it names the definition"},

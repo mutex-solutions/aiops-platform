@@ -108,13 +108,13 @@ type Registry struct {
 	// Remote turns the manifest that install kept of a locked remote plugin, the bytes
 	// of its plugin.yaml, into its plugin value: plugin.FromManifest on the defined value
 	// of the proxy plugin RemoteID, with that plugin's code (ADR-063 decisions 10, 12
-	// and 41). It takes beside the manifest the load deadline of the effective limits,
-	// which --limits may have replaced, and the report function of its caller. boot
+	// and 41). It takes beside the manifest what the effective limits, which --limits may
+	// have replaced, give a remote plugin, and the report function of its caller. boot
 	// imports neither sdk/plugin nor a plugin, so the module table carries the function.
 	// The launcher reads plugins.lock and the kept files around it and hands the result
 	// to the loader alone, as it hands the values of the module table. It is nil in a
 	// distribution that runs no remote code.
-	Remote func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error)
+	Remote func(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error)
 }
 
 // kernelHooks are the hooks that boot knows to be sealed by their definition: the
@@ -131,6 +131,7 @@ func kernelHooks() []kernel.AnyHook {
 func knownKeys() []kernel.AnyKey {
 	return []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey, launch.ReadyKey,
 		launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey,
+		launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey,
 		loaderdef.Key, composition.Key, kernel.ReflectKey, kernel.RegistryKey, kernel.HooksKey, kernel.LoggerKey}
 }
 
@@ -251,6 +252,13 @@ type RunOptions struct {
 	// Lint is the data of the lints of step 1 that the toolbox's ReadManifest runs, which
 	// only aiopsctl hands in (ADR-061 decision 21).
 	Lint ManifestLint
+
+	// Stores are the plugins that kept the data of each durable-class key when a process
+	// last ran the profile on the home, and KeepStores receives them at every change, one
+	// call at a time: a boot refuses a provider that would leave the data of another behind
+	// (ADR-064 decision 30). Both may be nil.
+	Stores     map[string][]string
+	KeepStores func(map[string][]string)
 
 	// Publish receives the status at every change, one call at a time. Optional.
 	Publish func(ProcessStatus)
@@ -406,30 +414,39 @@ func (r *run) run(ctx context.Context) int {
 
 	// 4. Build the kernel and prepare (03-c3-kernel.md:360).
 	// The committed composition is what the loader mounts: the admitted copy, without
-	// the loader's own row.
+	// the loader's own row, and it names the row in each secret reference once the entries
+	// are known (stampRefs).
 	committed := a.Admitted
 	committed.Rows = committed.Rows[1:]
 	pc := &profileContext{profile: o.Profile, role: role, src: src, opt: opt, mods: mods, dist: dist, roles: roles,
-		signed: signed, release: o.Release, tie: tie, committed: committed, known: map[Digest]Composition{}, commits: make(chan struct{}, 1),
-		build: o.Registry.Remote, load: o.Limits.LoadDeadline}
-	cat.remote = pc.entry
+		signed: signed, release: o.Release, tie: tie, cat: cat, known: map[Digest]Composition{}, commits: make(chan struct{}, 1),
+		build: o.Registry.Remote, limits: o.Limits.Remote(), given: map[string]remoteModule{}, stores: o.Stores, keepStores: o.KeepStores}
+	cat.remote, cat.module = pc.entry, pc.module
 	pc.box = &toolbox{Tools: cmp.Or[launch.Tools](o.Tools, launch.NoTools{}), p: pc, files: orNone(o.Files), shipped: orNone(o.Shipped), signed: o.Signed, lint: o.Lint}
 	r.ready = &latch{changed: func(v bool) { r.pub.update(func(s *ProcessStatus) { s.Ready = v }) }, booted: make(chan struct{})}
 	cfg, err := r.kernelConfig(cat, dist)
 	if err != nil {
 		return r.fail(ExitRefused, "distribution: %v", err)
 	}
+	if err := cat.indexEntries(ctx, cfg); err != nil {
+		return r.fail(ExitInternal, "kernel: %v", err)
+	}
+	pc.committed = pc.stampRefs(committed, in.Mods, a.Graph)
 	root, err := kernel.New(cfg)
 	if err != nil {
 		return r.fail(ExitInternal, "kernel: %v", err)
 	}
-	r.root, pc.root = root, root
+	r.root, r.pc, pc.root = root, pc, root
 	if r.o.Kernel != nil {
 		r.o.Kernel(root)
 	}
 	if err := errors.Join(r.prepare(pc, cat), r.watch()); err != nil {
 		_ = root.Close(context.WithoutCancel(ctx))
 		return r.fail(ExitInternal, "prepare: %v", err)
+	}
+	if err := pc.stranded(nil, pc.committed); err != nil {
+		_ = root.Close(context.WithoutCancel(ctx))
+		return r.fail(ExitRefused, "%v", err)
 	}
 	// A stop request during boot ends the boot waits at once: a signal or the end of ctx
 	// is not held up by the settle bound, the unload wait or the audit, and no audit
@@ -447,9 +464,9 @@ func (r *run) run(ctx context.Context) int {
 			signalled <- false
 		}
 	}()
-	loader := root.Plugin(loaderPlugin, o.Registry.LoaderConfig(entrySpecs(a.Admitted), root.Batch, cat.plugins, pc.remote))
+	loader := root.Plugin(loaderPlugin, o.Registry.LoaderConfig(entrySpecs(pc.committed), root.Batch, cat.plugins, pc.remote))
 	root.Plugin(r.auditPlugin(), nil)
-	r.pc, r.loader = pc, loader
+	r.loader = loader
 
 	// 5. Settle under a bound, then the required audit over the live tree
 	// (03-c3-kernel.md:361).
@@ -612,6 +629,8 @@ func (r *run) kernelConfig(cat *catalog, dist DistManifest) (kernel.Config, erro
 func (r *run) prepare(pc *profileContext, cat *catalog) error {
 	o := r.o
 	c := r.root.Context()
+	pc.waits = &waits{withheld: map[string]map[string]string{}, shown: map[string]bool{}, changed: make(chan struct{}, 1)}
+	pc.drained = &drainedSet{cat: cat, durable: durableKeys(pc.signed.Serves), reg: map[drainedID]launch.DrainedFunc{}, armed: map[drainedKey]armed{}}
 	return errors.Join(
 		launch.ProfileContextKey.Provide(c, pc),
 		launch.CatalogKey.Provide(c, cat),
@@ -621,6 +640,12 @@ func (r *run) prepare(pc *profileContext, cat *catalog) error {
 		launch.AppExitKey.Provide(c, appExit{reqs: r.exits}),
 		launch.RemoteHandshakeKey.Provide(c, handshakes{signed: pc.signed}),
 		launch.SidecarsRecheckKey.Provide(c, recheck{root: r.root, keys: cat.keys, held: &r.held}),
+		launch.ModuleTableKey.Provide(c, moduleTable{cat: cat}),
+		launch.ModuleSchemasKey.Provide(c, moduleSchemas{cat: cat, root: r.root, pc: pc, waits: pc.waits}),
+		launch.DrainedKey.Provide(c, drainedService{set: pc.drained}),
+		launch.AvailabilityRecheckKey.ProvideFor(c, func(caller *kernel.Context) launch.AvailabilityRecheck {
+			return availabilityView{root: r.root, cat: cat, waits: pc.waits, caller: caller}
+		}),
 	)
 }
 
@@ -654,6 +679,9 @@ func (r *run) watch() error {
 			case m != nil && e.State == kernel.Active:
 				m.CompareAndSwap(e.Fiber, false, true) // a failure that an ACTIVE followed is not the row's state (view)
 			}
+			if e.State == kernel.Active {
+				r.pc.started(e.Plugin)
+			}
 			ping(r.moved)
 		case e.Kind == "deadline" && (e.Label == "dispose" || e.Label == "drain"):
 			r.leak(fmt.Sprintf("fiber %d %s passed its %s deadline", e.Fiber, e.Plugin, e.Label))
@@ -664,7 +692,8 @@ func (r *run) watch() error {
 }
 
 // resync subscribes boot's observer again after an overflow, then reads the tree: a
-// fiber marked Leaked may be a leak whose event was lost. Root.Observe registers no
+// fiber marked Leaked may be a leak whose event was lost, and one that is ACTIVE a
+// provider that keeps data from then on. Root.Observe registers no
 // effect on the root (ADR-059 decision 21), so a resync leaves nothing behind.
 func (r *run) resync(ctx context.Context) error {
 	werr := r.watch() // first, so that no event falls between the two
@@ -672,6 +701,9 @@ func (r *run) resync(ctx context.Context) error {
 	for _, f := range ins.Fibers {
 		if f.Leaked {
 			r.leak(fmt.Sprintf("fiber %d %s passed its drain or dispose deadline", f.ID, f.Plugin))
+		}
+		if f.State == kernel.Active {
+			r.pc.started(f.Plugin)
 		}
 	}
 	ping(r.moved)
@@ -716,7 +748,7 @@ func (r *run) waitUnloads(ctx context.Context) {
 // are always provided: the launcher provided them before any row mounted.
 func (r *run) view(ctx context.Context, loader *kernel.Fiber) StateView {
 	ins, _ := r.root.Inspect(ctx) // an error leaves the view empty, which the audit reports as unmet
-	v := StateView{Rows: map[string]State{}, Providers: map[string]bool{}}
+	v := StateView{Rows: map[string]State{}, Providers: map[string]bool{}, Idle: map[string]string{}}
 	for _, k := range rootKeyNames() {
 		v.Providers[k] = true
 	}
@@ -747,6 +779,7 @@ func (r *run) view(ctx context.Context, loader *kernel.Fiber) StateView {
 			cancel()
 		}
 		v.Held = r.held.reported(g.Rows)
+		maps.Copy(v.Held, r.pc.waitsForSecrets(g.Rows))
 		var again composition.Generation
 		for _, row := range g.Rows {
 			v.Rows[row.ID] = State(row.State)
@@ -765,6 +798,7 @@ func (r *run) view(ctx context.Context, loader *kernel.Fiber) StateView {
 				}
 			}
 		}
+		r.pc.waits.into(v, g.Rows, r.pc.cat)
 	}
 	return v
 }
@@ -797,14 +831,25 @@ func (r *run) loop(ctx context.Context) int {
 		case <-graceUp:
 			return r.stop(ctx, ExitLeak, "process replaced: dispose-leak: a fiber leaked past its drain or dispose deadline", false)
 		case <-r.pc.commits:
-			r.pc.mu.Lock()
-			c := r.pc.committed
-			r.pc.mu.Unlock()
-			w := WithLoader(c)
-			g, _, _ := BuildGraph(w, r.pc.input(w).Mods, r.pc.dist, r.pc.roles)
-			r.publishRows(ctx, g)
+			r.republish(ctx)
+		case <-r.pc.waits.changed:
+			r.republish(ctx)
+		case <-r.moved:
+			if r.pc.waits.following() {
+				r.republish(ctx)
+			}
 		}
 	}
+}
+
+// republish publishes the rows of the committed composition.
+func (r *run) republish(ctx context.Context) {
+	r.pc.mu.Lock()
+	c := r.pc.committed
+	r.pc.mu.Unlock()
+	w := WithLoader(c)
+	g, _, _ := BuildGraph(w, r.pc.input(w).Mods, r.pc.dist, r.pc.roles)
+	r.publishRows(ctx, g)
 }
 
 // publishRows reads the tree and publishes the rows that g mounts with their states,

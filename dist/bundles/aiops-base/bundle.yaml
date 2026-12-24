@@ -1,0 +1,62 @@
+# aiops-base: the infrastructure definitions on one process (00-decisions.md:277;
+# ADR-064 decision 34). It lands in group 1 with its first rows and grows with each
+# group: sql-postgres runs in every role, sql-platform and durable on the worker role
+# alone, and tenant-handle is stateless in every role (03-c3-kernel.md:102, :103, :142,
+# :552-563). Group 2 adds kv-postgres, and jobs-queue, which works jobs on the worker role
+# and only inserts them on the others (03-c3-kernel.md:553). Group 3 adds events-outbox,
+# whose consumers emit in every role and whose deliver jobs run on the worker role
+# (03-c3-kernel.md:552). Group 4 adds kek-local-file, whose key is the 32 bytes of the file
+# kek-key, secrets, and limiter, which serves the whole of a rate until its replicas say how
+# many processes there are, all three in every role (:552), and blob-s3, whose four files
+# name one bucket of an S3-compatible endpoint and a key for it; the row dials nothing
+# before a call. The connection strings are file references named through config-refs
+# (ADR-064 decision 23). Group 5 adds http-server, whose role says which of the three
+# listeners it opens (03-c3-kernel.md:554); they are on the loopback address until a site
+# opens them. No later-group row is listed here.
+- insert:
+    - id: sql-postgres
+      plugin: aiops/sql-postgres
+      roles: [edge, api, worker]
+      config: {dsn: "${file:sql-runtime-dsn}", rolePrefix: aiops_}
+    - id: sql-platform
+      plugin: aiops/sql-platform
+      roles: [worker]
+      config:
+        platformDsn: "${file:sql-platform-dsn}"
+        migrationDsn: "${file:sql-migration-dsn}"
+        roleAdminDsn: "${file:sql-role-admin-dsn}"
+        rolePrefix: aiops_
+    - id: durable
+      plugin: aiops/durable
+      roles: [worker]
+      config: {rolePrefix: aiops_}
+    - id: tenant-handle
+      plugin: aiops/tenant-handle
+      roles: [edge, api, worker]
+    - id: kek-local-file
+      plugin: aiops/kek-local-file
+      roles: [edge, api, worker]
+      config: {key: "${file:kek-key}"}
+    - id: secrets
+      plugin: aiops/secrets
+      roles: [edge, api, worker]
+    - id: kv-postgres
+      plugin: aiops/kv-postgres
+      roles: [edge, api, worker]
+    - id: jobs-queue
+      plugin: aiops/jobs-queue
+      roles: [edge, api, worker]
+    - id: http-server
+      plugin: aiops/http-server
+      roles: [edge, api, worker]
+      config: {listen: {public: "127.0.0.1:8080", internal: "127.0.0.1:8081", edge: "127.0.0.1:8082"}}
+    - id: events-outbox
+      plugin: aiops/events-outbox
+      roles: [edge, api, worker]
+    - id: limiter
+      plugin: aiops/limiter
+      roles: [edge, api, worker]
+    - id: blob-s3
+      plugin: aiops/blob-s3
+      roles: [edge, api, worker]
+      config: {endpoint: "${file:s3-endpoint}", bucket: "${file:s3-bucket}", accessKey: "${file:s3-access-key}", secretKey: "${file:s3-secret-key}"}

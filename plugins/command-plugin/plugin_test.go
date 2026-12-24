@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -35,7 +36,7 @@ var update = flag.Bool("update", false, "rewrite the help goldens")
 // answer the values of the stub, or err; New and Check record each request and answer
 // w, rep and err, so the tests read what the row asks of the library. Start writes prog
 // through the progress writer of its request, as the library writes the line of its
-// wait, and answers st; RenewKernel writes it too and answers rk.
+// wait, and answers st; RenewKernel writes it too and answers rk, and Purge answers pg.
 type stub struct {
 	operations.Operations
 	in   operations.Inspected
@@ -47,6 +48,7 @@ type stub struct {
 	b    launch.Built
 	st   operations.Started
 	rk   operations.Renewed
+	pg   operations.Purged
 	prog string
 	err  error
 
@@ -164,16 +166,17 @@ func (w withFake) RenewKernel(ctx context.Context, r operations.RenewKernelReque
 // MountCommands mounts the row on a root of its own for the obligations of commands,
 // as step 5 of plugin check does: plugin start and plugin renew-kernel on the operations
 // fake, whose home holds the remote plugin acme/echo, with a kernel container and a
-// restart that fails, and every other command on a stub whose verify passes.
+// restart that fails, and every other command on a stub whose verify passes and whose purge
+// drops one namespace.
 func MountCommands(t *testing.T) (conformance.Subject, *kernel.Root) {
 	remote := opsfake.Config{Remote: map[string]opsfake.Remote{"acme/echo": {}}, Runtime: opsfake.Runtime{Kernel: "aiops-kernel", RestartFails: true}}
-	root, f := mountRow(t, withFake{&stub{v: operations.Verified{Passed: true}}, fakeOps(t, remote)})
+	root, f := mountRow(t, withFake{&stub{v: operations.Verified{Passed: true}, pg: operations.Purged{Namespaces: []reload.WireNamespace{{Kind: "kv", Name: "acme/echo"}}}}, fakeOps(t, remote)})
 	return conformance.Contribution(f, "fixtures"), root
 }
 
 // The row keeps the obligations of a command on the cases of its fixtures: the paths
 // that fixtures/commands/paths.json lists, which the name lint reads, a case of outcome
-// ok for each of its fifteen commands and the cancel cases (ADR-061 decision 5).
+// ok for each of its sixteen commands and the cancel cases (ADR-061 decision 5).
 func TestObligations(t *testing.T) { conformance.Run(t, MountCommands) }
 
 // The help of each command is the CLI spec (ADR-061 decision 30).
@@ -200,12 +203,12 @@ func dispatch(t testing.TB, rec *fake.Registry, argv ...string) (code int, out, 
 
 // Every command of the row runs through the operations library (ADR-061 decision 16;
 // ADR-047 decision 1; ADR-060 decisions 23, 24 and 58): none answers that it is not
-// built. The row registers fifteen commands, plugin start and plugin renew-kernel among
-// them (ADR-061 decisions 45 and 72).
+// built. The row registers sixteen commands, plugin start, plugin renew-kernel and plugin
+// purge among them (ADR-061 decisions 45, 72 and 86).
 func TestEveryCommandIsBuilt(t *testing.T) {
 	rec := world(t, &stub{})
 	want := []string{"plugin check", "plugin disable", "plugin enable", "plugin gate", "plugin inspect", "plugin install", "plugin new",
-		"plugin pack", "plugin push", "plugin remove", "plugin renew-kernel", "plugin sign", "plugin smoke", "plugin start", "plugin verify"}
+		"plugin pack", "plugin purge", "plugin push", "plugin remove", "plugin renew-kernel", "plugin sign", "plugin smoke", "plugin start", "plugin verify"}
 	if got := rec.Inventory(); !slices.Equal(got, want) {
 		t.Errorf("the commands %v, want %v", got, want)
 	}
@@ -437,6 +440,22 @@ var report = operations.CheckReport{Steps: []operations.Step{
 		{Check: "echoers/reply", Text: "echoers/reply: the obligation failed"}, {Check: "echoers/stable", Text: "echoers/stable: the obligation failed"}}},
 	{N: 6, Name: "effects", Outcome: operations.StepSkipped},
 }}
+
+// plugin check --seed names the file of the seed to Check, by its absolute path, and with
+// --json the report lists the callbacks that the runs answered (ADR-041, the addition of
+// 2026-12-23 under decision 35).
+func TestCheckNamesTheSeed(t *testing.T) {
+	calls := []launch.Call{{Definition: "secrets", Tenant: "acme", Method: "Get", Args: []string{"api-token"}}}
+	s := &stub{rep: operations.CheckReport{Steps: []operations.Step{{N: 1, Name: "manifest", Outcome: operations.StepPass}}, Calls: calls}}
+	code, out, errOut := dispatch(t, world(t, s), "plugin", "check", "echo", "--json", "--seed", "seed.json")
+	var got operations.CheckReport
+	if err := json.Unmarshal([]byte(out), &got); code != 0 || err != nil || !reflect.DeepEqual(got.Calls, calls) {
+		t.Errorf("--seed: exit %d, stdout %q (%v), stderr %q", code, out, err, errOut)
+	}
+	if len(s.checks) != 1 || s.checks[0].Seed != "/work/seed.json" {
+		t.Errorf("requests %+v; want the seed /work/seed.json", s.checks)
+	}
+}
 
 // plugin check calls Check on the directory, the working directory by default, prints
 // each step on stderr with one line per failed obligation, and exits 1 on a failed
@@ -964,6 +983,48 @@ func TestRenewKernelHoldsProgressUntilAfterTheWritePhase(t *testing.T) {
 		}
 		if got, out, stderr := dispatch(t, world(t, s), "plugin", "renew-kernel"); got != code || out != "" || stderr != want {
 			t.Errorf("exit %d, stdout %q, stderr %q; want exit %d and stderr %q", got, out, stderr, code, want)
+		}
+	}
+}
+
+// The test stores of plugin smoke and plugin verify reach the library as they are written
+// (ADR-064 decision 37).
+func TestSmokeAndVerifyTakeTheTestStores(t *testing.T) {
+	const dsn, s3 = "postgres://db/x", "http://id:secret@s3/bucket"
+	s := &stub{v: operations.Verified{Passed: true}}
+	rec := world(t, s)
+	flags := []string{"--against", "oci://r.example/release@sha256:ab", "--modcache", "mod", "--dsn", dsn, "--s3", s3, "--network", "stores"}
+	for _, name := range []string{"smoke", "verify"} {
+		if code, _, errOut := dispatch(t, rec, append([]string{"plugin", name, "x"}, flags...)...); code != 0 {
+			t.Fatalf("plugin %s: exit %d, stderr %q", name, code, errOut)
+		}
+		switch q := s.last().(type) {
+		case operations.BuildRequest:
+			if name != "smoke" || q.DSN != dsn || q.S3 != s3 || q.Network != "stores" {
+				t.Errorf("plugin %s: request %+v", name, q)
+			}
+		case operations.SpecRequest:
+			if name != "verify" || q.DSN != dsn || q.S3 != s3 || q.Network != "stores" {
+				t.Errorf("plugin %s: request %+v", name, q)
+			}
+		default:
+			t.Errorf("plugin %s: request %T", name, q)
+		}
+	}
+}
+
+// plugin pack, plugin verify and plugin smoke take the seed of plugin check, by its absolute
+// path: each runs the suites again (ADR-041, the addition of 2026-12-23 under decision 35).
+func TestPackVerifyAndSmokeNameTheSeed(t *testing.T) {
+	s := &stub{v: operations.Verified{Passed: true}}
+	rec := world(t, s)
+	for _, argv := range [][]string{{"pack", "x"}, {"verify", "x"}, {"smoke", "x", "--against", "oci://r.example/release@sha256:ab"}} {
+		if code, _, errOut := dispatch(t, rec, append([]string{"plugin"}, append(argv, "--seed", "seed.json")...)...); code != 0 {
+			t.Errorf("plugin %s: exit %d, stderr %q", argv[0], code, errOut)
+			continue
+		}
+		if got := fmt.Sprintf("%+v", s.last()); !strings.Contains(got, "Seed:/work/seed.json") {
+			t.Errorf("plugin %s: request %s", argv[0], got)
 		}
 	}
 }

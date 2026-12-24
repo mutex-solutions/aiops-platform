@@ -36,7 +36,9 @@ const ConfigRefsID = "aiops/config-refs"
 // launcher adds config-refs and the key to the required set (RequiredFor; ADR-059
 // decision 18), and so it does where an active provider of a required key in the root
 // realm holds one (decision 24). With no config-refs in the module table the catalog
-// still has the key, which nothing provides, so such a row stays PENDING.
+// still has the key, which nothing provides, so such a row stays PENDING. A row with a
+// reference of the scheme secret also waits there for the resolver, by the intercept that
+// the launcher gives it (rowIntercept; ADR-064 decision 38).
 const configRefsReady = "configRefsReady"
 
 // configRefsDryRun names the key of the dry run of references that config-refs
@@ -57,7 +59,8 @@ func rootKeyNames() []string {
 func launchKeyNames() []string {
 	return []string{launch.ProfileContextKey.Name(), launch.CatalogKey.Name(), launch.CmdlineKey.Name(),
 		launch.ReadyKey.Name(), launch.KillSwitchesKey.Name(), launch.AppExitKey.Name(),
-		launch.RemoteHandshakeKey.Name(), launch.SidecarsRecheckKey.Name()}
+		launch.RemoteHandshakeKey.Name(), launch.SidecarsRecheckKey.Name(),
+		launch.ModuleTableKey.Name(), launch.ModuleSchemasKey.Name(), launch.DrainedKey.Name(), launch.AvailabilityRecheckKey.Name()}
 }
 
 func isRootKey(name string) bool { return slices.Contains(rootKeyNames(), name) }
@@ -85,17 +88,23 @@ type profileContext struct {
 	dist          DistManifest
 	roles         []Role
 	root          *kernel.Root // read for config-refs's dry run; set before the services are provided
+	cat           *catalog     // the entries that stampRefs reads
 	signed        Distribution
 	release       *Release
 	tie           map[string]Tie
 	commits       chan struct{} // pinged at each commit: the run loop publishes the rows
 	box           *toolbox
-	// build is Registry.Remote; load is the effective load deadline, which --limits may
-	// have replaced.
-	build func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error)
-	load  time.Duration
+	drained       *drainedSet // the registrations of Drained(), which a durable swap asks (swap.go)
+	waits         *waits      // what durable said last (launch_minor.go)
+	// build is Registry.Remote; limits is what the effective limits, which --limits may
+	// have replaced, give a remote plugin.
+	build  func(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error)
+	limits launch.RemoteLimits
+
+	keepStores func(map[string][]string) // RunOptions.KeepStores; stores, guarded by mu, is what it was given last
 
 	mu        sync.Mutex
+	stores    map[string][]string
 	committed Composition
 	// replaced is the generation that committed took the place of, which a rollback
 	// mounts again, and admittedLast the admitted copy of the generation that Admit
@@ -104,6 +113,7 @@ type profileContext struct {
 	replaced, admittedLast Composition
 	known                  map[Digest]Composition
 	order                  []Digest
+	given                  map[string]remoteModule // by artifact id, what the loader was last given (remote)
 }
 
 // maxKnown bounds the compositions remembered besides the committed one.
@@ -201,7 +211,7 @@ func (p *profileContext) input(c Composition) GateInput {
 // remote is the function that the launcher hands the loader, and no one else: it turns
 // the manifest that install kept of the remote plugin that plugins.lock holds under id
 // into a plugin value, with the function of the module table (Registry.Remote; ADR-063
-// decision 12), which it gives the effective load deadline of the limits beside the
+// decision 12), which it gives the effective limits of a remote plugin beside the
 // manifest, and the report function that the loader gave it. It reads the home at every
 // call, so it builds the value of a plugin that was locked after boot. The loader calls
 // it at every mount of a row of the plugin: a create, a replacement of the
@@ -219,7 +229,7 @@ func (p *profileContext) input(c Composition) GateInput {
 func (p *profileContext) remote(id string, report func(string)) (kernel.Plugin, error) {
 	lock, lerr := ReadLock(p.src.Home, p.profile)
 	a := installedArtifact(p.src.Home, p.profile, id, lock, lerr)
-	_, err := remoteCode(id, a)
+	man, err := remoteCode(id, a)
 	if p.build == nil {
 		err = errNoBuild
 	}
@@ -229,7 +239,13 @@ func (p *profileContext) remote(id string, report func(string)) (kernel.Plugin, 
 	if !p.pinned(id, a.Digest) {
 		return kernel.Plugin{}, fmt.Errorf("remote code of %s: plugins.lock names %s, and no generation that the gate admitted holds an enabled row of the plugin at that digest: the home changed after the gate read it", id, a.Digest)
 	}
-	return p.build(a.Kept.Manifest, p.load, report)
+	pl, err := p.build(a.Kept.Manifest, p.limits, report)
+	if err == nil {
+		p.mu.Lock()
+		p.given[id] = newRemoteModule(a.Digest, man)
+		p.mu.Unlock()
+	}
+	return pl, err
 }
 
 // errNoBuild is why a module table with no Registry.Remote builds no value of remote code.
@@ -286,12 +302,14 @@ func (p *profileContext) Commit(lc launch.Composition) error {
 	}
 	c = p.admitted(c)
 	p.mu.Lock()
-	if p.committed.Digest != c.Digest {
-		p.rememberLocked(p.committed)
-		p.replaced = p.committed
+	was := p.committed
+	if was.Digest != c.Digest {
+		p.rememberLocked(was)
+		p.replaced = was
 	}
 	p.committed = c
 	p.mu.Unlock()
+	p.keep(p.durables(was), p.durables(c)) // each provider that left was drained
 	ping(p.commits)
 	return nil
 }
@@ -337,6 +355,15 @@ func (p *profileContext) Compose(ctx context.Context) (launch.Composition, error
 	if err != nil {
 		return launch.Composition{}, err
 	}
+	// Admit, Plan and Commit take the composition from here, so the tree that is checked is
+	// the tree that is mounted. A live generation with a denied row is rejected whole, so
+	// the graph of every row is that of what the process would run.
+	if slices.ContainsFunc(c.Rows, holdsSecret) {
+		w := WithLoader(c)
+		mods := p.input(w).Mods
+		g, _, _ := BuildGraph(w, mods, p.dist, p.roles)
+		c = p.stampRefs(c, mods, g)
+	}
 	p.remember(c)
 	return launchComposition(c), nil
 }
@@ -359,6 +386,12 @@ func (p *profileContext) Admit(ctx context.Context, lc launch.Composition) (laun
 	errs := p.configErrors(ctx, c, in)
 	if lines := errorLines(a); len(lines) > 0 {
 		errs = append([]error{errors.New(strings.Join(lines, "; "))}, errs...)
+	}
+	p.mu.Lock()
+	committed := p.committed
+	p.mu.Unlock()
+	if err := errors.Join(p.drained.undrained(ctx, p.swapped(committed, c)), p.stranded(p.durables(committed), c)); err != nil {
+		errs = append(errs, err)
 	}
 	if len(errs) == 0 {
 		p.mu.Lock()
@@ -406,7 +439,7 @@ func (p *profileContext) configErrors(ctx context.Context, c Composition, in Gat
 			err := errNoBuild
 			if p.build != nil {
 				// The value is built for its Decode alone, so the build reports nothing.
-				pl, err = p.build(in.Artifacts[r.Plugin].Kept.Manifest, p.load, nil)
+				pl, err = p.build(in.Artifacts[r.Plugin].Kept.Manifest, p.limits, nil)
 			}
 			if err != nil {
 				out = append(out, fmt.Errorf("row %q: plugin %s: %w", r.ID, r.Plugin, err))
@@ -472,12 +505,14 @@ func (p *profileContext) configRefs(ctx context.Context) dryRun {
 // or changes in any field (changed), and of those the ones it mounts with a row other
 // than the one that runs (remounted): created, enabled, changed in a field other than
 // required and roles, or held by a group that is, which the loader replaces with its
-// rows. A row held by a remounted group is changed too.
+// rows. A row held by a remounted group is changed too. A row whose secret reference the
+// generation refuses, and the one that runs did not, is changed; one whose refusal it
+// lifts is not (lifted).
 func changedRows(old, nw Composition, roles []Role) (changed, remounted map[string]bool) {
 	was, act, before := ActiveRows(old, roles), ActiveRows(nw, roles), indexRows(old)
 	changed, remounted = map[string]bool{}, map[string]bool{}
 	for _, r := range nw.Rows {
-		fields := changedFields(before[r.ID].Row, r.Row)
+		fields := changedFields(lifted(before[r.ID].Row, r.Row), r.Row)
 		mounts := slices.ContainsFunc(fields, func(f FieldName) bool { return f != FieldRequired && f != FieldRoles })
 		remounted[r.ID] = act[r.ID] && (!was[r.ID] || mounts || remounted[r.Parent])
 		changed[r.ID] = remounted[r.ID] || act[r.ID] && len(fields) > 0
@@ -541,13 +576,19 @@ func (p *profileContext) Plan(ctx context.Context, from, to launch.Composition) 
 // catalog is the catalog service: the module table and the key table. It keeps the
 // Go values of the module table for boot, which builds the binding maps and the
 // loader's config from them; no method returns one. All of it is read-only after
-// construction but remote, which boot sets before it provides the services.
+// construction but remote and module, which boot sets before it provides the services.
 type catalog struct {
 	entries []launch.CatalogEntry
 	byID    map[string]launch.CatalogEntry
 	plugins map[string]kernel.Plugin
 	keys    map[string]kernel.AnyKey
 	remote  func(id string) (launch.CatalogEntry, bool) // profileContext.entry
+	module  func(id string) (launch.ModuleInfo, bool)   // profileContext.module
+	// The launcher indexes the registered values before providing the catalog.
+	// Availability checks may run before any row of a module reaches Apply.
+	modules   map[string]launch.ModuleInfo
+	byEntry   map[kernel.Entry]string
+	entryByID map[string]kernel.Entry
 }
 
 var _ launch.Catalog = (*catalog)(nil)
@@ -577,7 +618,8 @@ func (c *catalog) Key(name string) (kernel.AnyKey, bool) {
 // from the keys the plugins declare, the launch keys, the keys of the loader and
 // composition definitions, the built-in keys of the kernel and Registry.Keys.
 func newCatalog(reg Registry) (*catalog, error) {
-	c := &catalog{byID: map[string]launch.CatalogEntry{}, plugins: map[string]kernel.Plugin{}, keys: map[string]kernel.AnyKey{}}
+	c := &catalog{byID: map[string]launch.CatalogEntry{}, plugins: map[string]kernel.Plugin{}, keys: map[string]kernel.AnyKey{},
+		modules: map[string]launch.ModuleInfo{}, byEntry: map[kernel.Entry]string{}}
 	var errs []error
 	add := func(k kernel.AnyKey) {
 		// A Dep holds the key's data and a Key[T] holds a wrapper of it: the two are told
@@ -642,6 +684,8 @@ func newCatalog(reg Registry) (*catalog, error) {
 			Needs: slices.Clone(e.Needs), Volatile: volatilePaths(e.Volatile)}
 		c.entries = append(c.entries, ce)
 		c.byID[id] = ce
+		c.modules[id] = launch.ModuleInfo{ID: id, Provides: slices.Clone(e.Provides),
+			Inject: slices.Clone(e.Needs), Durable: e.Durable}
 	}
 	if _, ok := c.keys[configRefsReady]; !ok { // no config-refs: a key nothing may provide
 		c.keys[configRefsReady] = kernel.NewKey[struct{}](configRefsReady, 0, kernel.ProviderBound())

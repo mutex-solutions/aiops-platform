@@ -205,9 +205,10 @@ The first final-port run, on `dcc5f10`, failed on the `kernel` backend only: arm
 ### 4.7 Transaction authority (ADR-045)
 
 - The raw-SQL authority gate fails and stays failed. The recorded escapes are `SET LOCAL ROLE` to the jobs role, `RESET ROLE`, and `set_config` on the scope setting. Forced RLS did not prevent them.
-- Typed operations were adopted on 2026-11-19. The probe (`plugins/jobs-river/internal/s0typedops`) commits and rolls back all participants atomically and refuses cross-scope access. Its result file calls it a "closed-surface fixture diagnostic", not an original gate pass.
+- Typed operations were adopted on 2026-11-19. The probe ([`s0typedops`](https://github.com/mutex-solutions/aiops-platform/tree/66c0131e35144b12139bb684f1867550f51582e6/plugins/jobs-river/internal/s0typedops)) commits and rolls back all participants atomically and refuses cross-scope access. Its result file calls it a "closed-surface fixture diagnostic", not an original gate pass.
 - Criteria §5 thresholds (jobs-role round trip p99 at or below 2 ms; full caller transaction p99 at or below 25 ms; cost-control arm) are **not recorded**.
 - The SQL boundary probe `TestSQLViewBoundary` still fails for its recorded reason.
+- Note of 2026-12-23: the four probes on PostgreSQL, those of §4.6 among them, are deleted at S3 (ADR-064 decision 49). Commit [`66c0131e`](https://github.com/mutex-solutions/aiops-platform/tree/66c0131e35144b12139bb684f1867550f51582e6/plugins/jobs-river/internal) holds their last form, and [`test/spike/s0/README.md`](../../test/spike/s0/README.md) the test that covers each of their cases. The gate above stays failed.
 
 ## 5. Defects the harnesses found in the port
 

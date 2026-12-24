@@ -4,15 +4,12 @@ package remote
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	specs "github.com/opencontainers/image-spec/specs-go"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -139,98 +136,35 @@ func requestFailures(log, after string, unchanged, required []string) []string {
 	return out
 }
 
-// The released image is the subject of the distribution artifact. Only
-// dist use writes image.yaml and the record of the signed manifest.
+// startServer starts the site of the clean machine on the profile dev, with the control row
+// and the callers of the toys in its layer.
 func startServer(t *testing.T, x *exitenv.Exit, clean *exitenv.Machine, home string) process {
 	t.Helper()
-	if r := clean.Must("", "aiopsctl", "dist", "use", x.ServerImage); !strings.Contains(r.ErrOut, "restart-required: image") {
-		t.Fatalf("dist use did not require a restart for the image: %s", r.ErrOut)
-	}
-	ref, ok := strings.CutPrefix(strings.TrimSpace(exitenv.Read(t, filepath.Join(home, "image.yaml"))), "image: ")
-	if !ok || ref != x.ServerImage {
-		t.Fatalf("dist use selected %q, want %s", ref, x.ServerImage)
-	}
-	want := fmt.Sprintf("sha256:%x", sha256.Sum256(x.Manifest))
-	if cur, err := boot.ReadCurrent(os.DirFS(home)); err != nil || cur != want {
-		t.Fatalf("verified/current: %q, %v; want %s", cur, err, want)
-	}
-	exitenv.Write(t, filepath.Join(home, "profiles", "dev", "aiops.patch.yml"), "- insert:\n"+
+	return process{x.StartSite(t, clean, home, "dev", "- insert:\n"+
 		"    - {id: state, plugin: aiops-test/test-state, roles: [api]}\n"+
 		"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api, worker]}\n"+
-		"    - {id: caller, plugin: aiops/example-caller, roles: [api, worker]}\n")
-	clean.Must("", "docker", "pull", ref)
-	run := filepath.Join(home, "run")
-	id := strings.TrimSpace(clean.Must("", "docker", "run", "-d", "--name", "exit-kernel", "--pull=never", "--network", "none",
-		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "-v", home+":"+home+":ro", "-v", run+":"+run,
-		"-e", "AIOPS_HOME="+home, ref, "--profile", "dev").Out)
-	s := inspectProcess(t, clean, id)
-	if s.ID != id || s.Image != ref {
-		t.Fatalf("the clean machine started %+v, want %s from %s", s, id, ref)
-	}
-	waitState(t, home, func(s teststate.State) bool { return s.Ready && active(s, "reload-socket") })
-	return s
+		"    - {id: caller, plugin: aiops/example-caller, roles: [api, worker]}\n").Process}
 }
 
-type process struct {
-	ID, Image, Started string
-	PID                int
-}
+// process, inspectProcess, active and waitState are the site helpers of exitenv, by the names
+// that the steps of this exit use.
+type process struct{ exitenv.Process }
 
 func inspectProcess(t *testing.T, m *exitenv.Machine, name string) process {
 	t.Helper()
-	// Read only the facts needed here. In particular do not dump the
-	// environment. Config.Image is the requested reference, not proof of
-	// the image that the runtime actually used.
-	const fields = `{{.Id}} {{.Config.Image}} {{.State.StartedAt}} {{.State.Pid}} {{.State.Running}} {{.RestartCount}} {{.Image}}`
-	out := m.Must("", "docker", "container", "inspect", "-f", fields, name).Out
-	var p process
-	var imageID string
-	var running bool
-	var restarts int
-	if _, err := fmt.Sscan(out, &p.ID, &p.Image, &p.Started, &p.PID, &running, &restarts, &imageID); err != nil ||
-		len(p.ID) != 64 || !running || p.PID <= 0 || restarts != 0 || !strings.HasPrefix(imageID, "sha256:") {
-		t.Fatalf("%s: expected one running process without a restart: %q, %v", name, out, err)
-	}
-	// The classic store returns the config id instead of the manifest digest.
-	if _, digest, ok := strings.Cut(p.Image, "@"); ok && imageID == digest {
-		return p
-	}
-	refs := m.Must("", "docker", "image", "inspect", "-f", "{{json .RepoDigests}}", imageID).Out
-	var digests []string
-	if err := json.Unmarshal([]byte(refs), &digests); err != nil || !slices.Contains(digests, p.Image) {
-		t.Fatalf("%s: image %s does not hold %s: %q, %v", name, imageID, p.Image, refs, err)
-	}
-	return p
+	return process{m.InspectProcess(t, name)}
 }
 
 func (p process) unchanged(t *testing.T, clean *exitenv.Machine) {
 	t.Helper()
-	m := clean.With()
-	m.T = t
-	if got := inspectProcess(t, m, p.ID); got != p {
-		t.Fatalf("the process changed from %+v to %+v", p, got)
-	}
+	p.Unchanged(t, clean)
 }
 
-func active(s teststate.State, id string) bool {
-	return slices.ContainsFunc(s.Rows, func(r teststate.Row) bool { return r.ID == id && r.State == "ACTIVE" })
-}
+func active(s teststate.State, id string) bool { return exitenv.Active(s, id) }
 
 func waitState(t *testing.T, home string, ready func(teststate.State) bool) teststate.State {
 	t.Helper()
-	var s teststate.State
-	for end := time.Now().Add(2 * time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		b, err := os.ReadFile(filepath.Join(home, "run", teststate.File))
-		var next teststate.State
-		if err == nil && json.Unmarshal(b, &next) == nil {
-			s = next
-			if ready(s) {
-				return s
-			}
-		}
-	}
-	t.Fatalf("the kernel never reached the expected state: %+v", s)
-	return s
+	return exitenv.WaitState(t, home, ready)
 }
 
 func installArtifacts(t *testing.T, clean *exitenv.Machine, home, registry string, arts []artifact) {
@@ -263,7 +197,7 @@ func installArtifacts(t *testing.T, clean *exitenv.Machine, home, registry strin
 		t.Fatalf("plugins.lock: %v, %v; want %v", lock, err, want)
 	}
 	profile := exitenv.Read(t, filepath.Join(home, "profiles", "dev", "profile.yaml"))
-	if !strings.Contains(profile, "bundles: [aiops-core, aiops-selfhost, acme/echo, acme/stamper-remote]\n") {
+	if !strings.Contains(profile, "bundles: [aiops-core, aiops-base, aiops-selfhost, acme/echo, acme/stamper-remote]\n") {
 		t.Fatalf("unexpected dev profile: %s", profile)
 	}
 	for _, a := range arts {

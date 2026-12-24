@@ -155,7 +155,7 @@ func TestDecodeRules(t *testing.T) {
 		{"map value of the wrong type", m("labels", m("a", int64(1))), nil, "config.labels.a: want a string, got 1"},
 		{"map from a list", m("labels", l()), nil, "config.labels: want a map, got a list"},
 		{"duration in a list element", m("windows", l(m("until", "soon"))), nil, `config.windows.0.until: want a duration such as 50ms or 1h30m, got a string`},
-		{"an unresolved reference is not a string", m("url", launch.Ref{Scheme: "secret", Name: "u"}), nil, "config.url: want a string, got {secret u} of type launch.Ref"},
+		{"an unresolved reference is not a string", m("url", launch.Ref{Scheme: "secret", Name: "u"}), nil, "config.url: want a string, got ${secret:u} of type launch.Ref"},
 		{"a Go int is not a tree integer", m("count", 5), nil, "config.count: want an integer, got 5 of type int"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

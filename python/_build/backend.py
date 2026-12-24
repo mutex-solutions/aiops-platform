@@ -35,7 +35,7 @@ TAG = "py3-none-any"
 # carries the same time, so two builds of one tree are byte-equal.
 EPOCH = 1_704_067_200  # 2024-01-01T00:00:00Z
 
-REQUIRES = ("grpcio==1.85.4", "protobuf==7.36.2", "typing-extensions==4.16.0")
+REQUIRES = ("grpcio==1.85.4", "protobuf==7.36.2", "opentelemetry-proto==1.46.2", "typing-extensions==4.16.0")
 TESTING = "pytest==9.2.0"
 
 _RELEASE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$")

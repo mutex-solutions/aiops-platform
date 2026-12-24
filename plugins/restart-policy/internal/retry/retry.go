@@ -161,8 +161,7 @@ func (r *Retrier) end(ctx context.Context, renewed map[string]bool) {
 	}
 	r.mu.Unlock()
 	if len(renewed) > 0 {
-		g, _ := r.Rows.Committed(composition.ScopeProcess)
-		for _, row := range g.Rows {
+		for _, row := range r.Rows.Mounted(composition.ScopeProcess) {
 			if renewed[row.ID] && row.Fiber != 0 {
 				r.forget(row.Fiber)
 				delete(held, row.Fiber)
@@ -241,9 +240,9 @@ func (r *Retrier) ofOperation(id uint64) bool {
 	if len(rows) == 0 {
 		return false
 	}
-	g, _ := r.Rows.Committed(composition.ScopeProcess)
-	i := slices.IndexFunc(g.Rows, func(row composition.Row) bool { return row.Fiber == id })
-	return i >= 0 && rows[g.Rows[i].ID]
+	mounted := r.Rows.Mounted(composition.ScopeProcess)
+	i := slices.IndexFunc(mounted, func(row composition.Row) bool { return row.Fiber == id })
+	return i >= 0 && rows[mounted[i].ID]
 }
 
 // isFailed reports whether fiber id is FAILED, and forgets one that is gone.
@@ -362,14 +361,28 @@ func (r *Retrier) clearPending(id uint64, rec *record) bool {
 // giveUp leaves the fiber FAILED, says so with the diagnostic of the failure matrix
 // ("fiber.gave-up", 08-profiles-roadmap-adrs.md:485) and, for an infrastructure
 // provider, asks the launcher to replace the process (03-c3-kernel.md:372). The exit
-// request comes first, so that whoever saw the diagnostic can rely on it.
+// request comes first, so that whoever saw the diagnostic can rely on it. The diagnostic
+// has the error with which the fiber failed, since the event of a failure has none. The
+// exit request does not: its detail is also in the status that the process serves.
 func (r *Retrier) giveUp(id uint64, plugin string, failures int) {
 	infra := r.infrastructure(plugin)
 	if infra {
 		r.Exit.RequestExit(launch.ExitRequest{Reason: launch.ExitGaveUp, Detail: plugin})
 	}
 	r.Log.Error("fiber.gave-up", "fiber", id, "plugin", plugin, "failures", failures,
-		"window", r.Window, "infrastructure", infra)
+		"window", r.Window, "infrastructure", infra, "error", r.failure(id))
+}
+
+// failure is the error with which fiber id failed. It is there at once while the fiber is
+// FAILED; the bound is for one that somebody restarts at this moment.
+func (r *Retrier) failure(id uint64) error {
+	f, ok := r.Fibers.Fiber(id)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(r.Context.Std(), time.Second)
+	defer cancel()
+	return f.Await(ctx)
 }
 
 func (r *Retrier) infrastructure(plugin string) bool {
@@ -449,7 +462,7 @@ func (r *Retrier) drop(id uint64, rec *record) {
 
 // resync answers the notice that events were lost. It drops the fibers it tracks that
 // are gone, notes where the others are (moved), counts a lost failure of the ones that
-// are FAILED, and counts the FAILED fibers of the committed tree that it has not heard
+// are FAILED, and counts the FAILED fibers of the mounted tree that it has not heard
 // of.
 // The plugin has no Root, so the tree is read through the composition key, whose rows
 // carry the fiber id. Events that follow the notice are all newer than it, and an
@@ -476,8 +489,7 @@ func (r *Retrier) resync(ctx context.Context) {
 			r.moved(id, st)
 		}
 	}
-	g, _ := r.Rows.Committed(composition.ScopeProcess)
-	for _, row := range g.Rows {
+	for _, row := range r.Rows.Mounted(composition.ScopeProcess) {
 		if row.State == kernel.Failed && row.Fiber != 0 {
 			r.failed(ctx, row.Fiber, row.Plugin)
 		}

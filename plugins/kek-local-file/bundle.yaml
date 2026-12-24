@@ -1,0 +1,6 @@
+# The row of aiops/kek-local-file as an artifact carries it: one row, disabled. An
+# installed artifact holds no ${file:} reference (ADR-060 decision 57), so it names no key,
+# and the row refuses its load until a layer of the site sets one:
+# {key: "${file:kek-key}"}, a file of 32 random bytes in the directory of --refs-dir.
+- insert:
+    - {id: kek-local-file, plugin: aiops/kek-local-file, roles: [edge, api, worker], enabled: false, config: {}}

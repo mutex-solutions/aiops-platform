@@ -1,0 +1,15 @@
+# The hand-written half of the manifest. aiopsctl plugin check --write writes the generated
+# half below it, the generated tests and, with go mod tidy, go.sum: the author of the exit
+# runs them, so the repository keeps none of the three.
+manifestVersion: "1.0"
+id: acme/blob-fs
+version: 0.1.0
+title: Blob FS
+description: Objects as files under one directory of the host.
+license: Apache-2.0
+publisher: {id: acme}
+source: https://example.com/acme/blobfs
+support: {url: https://example.com/acme/blobfs/issues}
+stability: experimental
+scope: [process]
+runtimes: [inproc]

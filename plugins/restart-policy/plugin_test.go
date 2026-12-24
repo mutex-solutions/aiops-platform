@@ -249,6 +249,9 @@ func TestGivesUpOnAnInfrastructureProviderAndAsksForExit(t *testing.T) {
 	if e.attrs["fiber"] != f.ID() || e.attrs["plugin"] != "aiops/sql" || e.attrs["failures"] != int64(3) || e.attrs["infrastructure"] != true {
 		t.Errorf("gave-up = %v", e.attrs)
 	}
+	if err, _ := e.attrs["error"].(error); err == nil || !strings.Contains(err.Error(), "apply failed") {
+		t.Errorf("gave up with the error %v, want the one of the last Apply", e.attrs["error"])
+	}
 	want := []launch.ExitRequest{{Reason: launch.ExitGaveUp, Detail: "aiops/sql"}}
 	if got := w.exits(); !slices.Equal(got, want) {
 		t.Errorf("exits = %v, want %v", got, want)
@@ -744,6 +747,25 @@ func applying(rows ...string) reload.Result {
 	return r
 }
 
+// A newly mounted candidate is not in the committed generation yet. Its first
+// failure must remain visible to the judge (ADR-059 decision 19; ADR-064 decision 28).
+func TestCandidateRetryWaitsForTheVerdict(t *testing.T) {
+	w := newWorld(t, conf(3, time.Hour, time.Second, time.Minute, 2, 0))
+	w.tree()
+	plan := applying("candidate")
+	plan.Plan.Entries[0].Action = launch.ActionCreate
+	w.progress(t.Context(), plan)
+	x := newFlaky("aiops/other", false)
+	f := w.up(x, "good")
+	w.comp.Mount(composition.ScopeProcess, []composition.Row{{ID: "candidate", Plugin: x.id, Fiber: f.ID(), State: kernel.Active}})
+	x.die <- struct{}{}
+	if e := w.next(); e.msg != "fiber.retry-held" || e.attrs["fiber"] != f.ID() || w.clk.Pending() != 0 {
+		t.Fatalf("candidate was retried before the verdict: %s %v, timers=%d", e.msg, e.attrs, w.clk.Pending())
+	}
+	w.progress(t.Context(), reload.Result{ID: 1, Status: reload.RollbackFailed, Stage: reload.StageRollback})
+	w.retryLogged(1, time.Second)
+}
+
 // A row that the generation in flight changes is not retried until the operation is
 // final, so the verdict sees its failure whatever another row takes to load (D19); a
 // row that the plan does not list is retried as ever. Once the operation is final,
@@ -1086,6 +1108,7 @@ func bound(t *testing.T, launcher kernel.Plugin, consumers, listeners []kernel.P
 			launch.ProfileContextKey: {launcher}, launch.CatalogKey: {launcher}, launch.CmdlineKey: {launcher},
 			launch.ReadyKey: {launcher}, launch.KillSwitchesKey: {launcher}, launch.AppExitKey: {launcher},
 			launch.RemoteHandshakeKey: {launcher}, launch.SidecarsRecheckKey: {launcher},
+			launch.ModuleTableKey: {launcher}, launch.ModuleSchemasKey: {launcher}, launch.DrainedKey: {launcher}, launch.AvailabilityRecheckKey: {launcher},
 		},
 		Consumers: kernel.Bindings{launch.AppExitKey: consumers, kernel.RegistryKey: consumers},
 		Listeners: map[kernel.AnyHook][]kernel.Plugin{kernel.InternalStatus: listeners},

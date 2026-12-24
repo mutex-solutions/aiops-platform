@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump
-digest sha256:10d21a8c447596b3cd390cd7ee7b0b5ab1ff0017033efe565a9c2061831cd9e6
+digest sha256:1b2e93e257a00dda604c51bbb980ef8affbb86a5679592a1487f9c2d6a9653df
 roles all
 
 ##  (layer 0)
@@ -16,7 +16,7 @@ row config-refs plugin=aiops/config-refs enabled=true required=false group=false
   config {maxFileBytes: int(65536)}
 
 row restart-policy plugin=aiops/restart-policy enabled=true required=false group=false roles=api,edge,worker
-  config {backoffMax: "10s", backoffMin: "100ms", factor: int(2), infrastructure: ["clock"], maxFailures: int(5), window: "1m"}
+  config {backoffMax: "10s", backoffMin: "100ms", factor: int(2), infrastructure: ["clock", "sql", "jobs", "events", "http"], maxFailures: int(5), window: "1m"}
 
 row reload plugin=aiops/reload enabled=true required=false group=false roles=api,edge,worker
   config {history: int(32), queue: int(8)}
@@ -26,6 +26,9 @@ row reload-socket plugin=aiops/reload-socket enabled=false required=false group=
   # enabled set by layer 1 (bundle:aiops-cli) bundles/aiops-cli/bundle.yaml:16
 
 row readiness plugin=aiops/readiness enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row telemetry plugin=aiops/telemetry enabled=true required=false group=false roles=api,edge,worker
   config {}
 
 ## bundle:aiops-cli (layer 1)
@@ -53,7 +56,7 @@ row command-key plugin=aiops/command-key enabled=true required=false group=false
 
 ## required set
 rows cli, loader, readiness, reload, restart-policy
-keys clock
+keys none
 closure cli, clock, loader, readiness, reload, restart-policy
 
 ## providers
@@ -62,12 +65,15 @@ key commands: cli
 key composition: loader
 key configRefsDryRun: config-refs
 key configRefsReady: config-refs
+key configRefsResolvers: config-refs
 key loader: loader
+key metrics: telemetry
 key operations: operations
 key reload: reload
+key tracer: telemetry
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:f9a3c7d53f8fcea8379d068fd5c89e1312f4fc15d81eb7b10d95f0fbf676f1e9 is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:9ff20b02b52c3f3e21222802f421be672dde6d2ef59d1926017c3f119cd9608e is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)

@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -126,8 +127,8 @@ func remoteBinary(tb testing.TB, dir string) (string, error) {
 // the loopback. The process ends with tb, which logs its output when it fails. Call it
 // from Options.Install.
 //
-// It returns the started instance, whose Stop and Continue signal that one process, and
-// the error of an install, a build of the plugin's main or a start that never listened.
+// It returns the started instance, whose Stop, Continue and Restart act on that one process,
+// and the error of an install, a build of the plugin's main or a start that never listened.
 func Remote(tb testing.TB, home, profile, name string, bundle []byte, definitions string) (*Instance, error) {
 	tb.Helper()
 	bin, err := remoteBinary(tb, filepath.Join(filepath.Dir(distDir()), "remotewire", "cmd", name))
@@ -142,13 +143,27 @@ func Remote(tb testing.TB, home, profile, name string, bundle []byte, definition
 }
 
 // Instance is the process of one remote test plugin started by Remote.
-type Instance struct{ process *os.Process }
+type Instance struct {
+	process *os.Process
+	again   func() *Instance // ends the process at once and starts it at the same address
+}
 
 // Stop suspends the instance without closing its sockets.
 func (i *Instance) Stop() error { return i.process.Signal(syscall.SIGSTOP) }
 
 // Continue resumes a suspended instance.
 func (i *Instance) Continue() error { return i.process.Signal(syscall.SIGCONT) }
+
+// Restart kills the instance, which says nothing more to the kernel, and starts it again at
+// its address, as what supervises a unit does.
+func (i *Instance) Restart() error {
+	next := i.again()
+	if next == nil {
+		return errors.New("the instance does not listen again")
+	}
+	*i = *next
+	return nil
+}
 
 // PythonRemote installs a Python plugin of the directory dir, whose plugin.yaml is
 // committed, and starts its instance as the pinned interpreter runs it: the module of the
@@ -367,7 +382,7 @@ func startRemote(tb testing.TB, bin, creds, addr string) *Instance {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	listened := false
+	listened, killed := false, false
 	tb.Cleanup(func() {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		// A suspended instance cannot act on SIGTERM until it resumes.
@@ -376,7 +391,7 @@ func startRemote(tb testing.TB, bin, creds, addr string) *Instance {
 		case <-child.Done():
 			// One that listened ends with no error on SIGTERM: exit status 66 of the race
 			// detector, or 1 of an error of Serve, fails the test.
-			if err := child.Err(); listened && err != nil {
+			if err := child.Err(); listened && !killed && err != nil {
 				tb.Errorf("the remote instance at %s ended with %v", addr, err)
 			}
 		case <-time.After(10 * time.Second):
@@ -390,7 +405,12 @@ func startRemote(tb testing.TB, bin, creds, addr string) *Instance {
 		child.Kill()
 		return nil
 	}
-	return &Instance{process: cmd.Process}
+	return &Instance{process: cmd.Process, again: func() *Instance {
+		killed = true
+		child.Kill()
+		<-child.Done()
+		return startRemote(tb, bin, creds, addr)
+	}}
 }
 
 // Cleanup removes the built binary.
@@ -408,6 +428,17 @@ var Limits = func() string {
 	b, err := os.ReadFile(filepath.Join(distDir(), "limits.yaml"))
 	if err != nil {
 		panic(err) // the suites run from a checkout, where the file is beside this one
+	}
+	return string(b)
+}()
+
+// ReleaseLimits is dist/limits.yaml, for a process whose required set holds durable: its
+// first start waits up to bootWait, 5 s by default, for what the rows declare, and on a busy
+// machine the load deadline of Limits, 1 s, ends that start and with it the boot.
+var ReleaseLimits = func() string {
+	b, err := os.ReadFile(filepath.Join(distDir(), "..", "..", "dist", "limits.yaml"))
+	if err != nil {
+		panic(err) // as for Limits
 	}
 	return string(b)
 }()

@@ -1,0 +1,52 @@
+# aiops-sdk manifest wrote this file from plugin.toml: do not edit it by hand.
+manifestVersion: "1.0"
+id: "aiops-test/secrets-user"
+version: "0.1.0"
+title: "The secrets user"
+description: "Reads a secret and writes to kv from a listener of the test hook."
+license: "Apache-2.0"
+publisher:
+  id: "aiops-test"
+stability: "experimental"
+scope:
+  - "process"
+runtimes:
+  - "remote"
+entrypoint: "python -m secrets_user"
+uses:
+  - key: "kv"
+    major: 0
+    as: "need"
+  - key: "probe"
+    major: 0
+    as: "want"
+  - key: "secrets"
+    major: 0
+    as: "need"
+provides: []
+registers:
+  - key: "echoers"
+    major: 0
+hooks:
+  - hook: "probe/seen"
+    stage: "early"
+configSchema:
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+  "additionalProperties": false
+  "properties": {}
+  "type": "object"
+durable:
+  - kind: "kv"
+  - kind: "secretScope"
+requires:
+  remoteProtocol:
+    - 0
+  definitions:
+    "echoers":
+      - "0.2"
+    "kv":
+      - "0.1"
+    "probe":
+      - "0.1"
+    "secrets":
+      - "0.1"

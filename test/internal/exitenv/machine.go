@@ -247,6 +247,9 @@ func (m *Machine) StartRuntime(engine Engine) {
 // RunID distinguishes resources of this exit from every other run.
 func (m *Machine) RunID() string { return m.owned.token }
 
+// RuntimeSocket is the socket of the machine's own container runtime.
+func (m *Machine) RuntimeSocket() string { return filepath.Join(m.Root, "runtime", "docker.sock") }
+
 // RuntimePIDs lists only the processes of this machine's own outer
 // container. The inner runtime has no ps (ADR-047 decision 39, row 8).
 func (m *Machine) RuntimePIDs() []string {

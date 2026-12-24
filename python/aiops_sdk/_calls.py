@@ -16,12 +16,13 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import sys
 import threading
 import time
 
 import grpc
 
-from . import _listen, _text, errors
+from . import _listen, _text, errors, telemetry
 from . import context as callctx
 
 #: The status code of the transport of each number of decision 10.
@@ -45,6 +46,8 @@ class Calls:
         self.slots = threading.BoundedSemaphore(calls)
         self._lock = threading.Lock()
         self.in_flight = 0
+        # The client of each callback key that the plugin declares, with its attribute.
+        self.clients = [(callctx.attribute(use.key), str(use.definition), client(use.definition)) for use in host.decls.uses]
 
     def unary(self, method):
         """unary is the behavior of one call of a generated module's table."""
@@ -101,10 +104,7 @@ class Calls:
             left = grpc_ctx.time_remaining()
             return not grpc_ctx.is_active() or (left is not None and left <= 0)
 
-        callbacks = {
-            callctx.attribute(use.key): callctx.CallbackEnvelope(activation, str(use.definition), end, ended)
-            for use in self.host.decls.uses
-        }
+        callbacks = {name: kind(activation, definition, end, ended) for name, definition, kind in self.clients}
         call = callctx.Context(activation.config, activation.name, self.host.log, end, ended, callbacks)
         args = [getattr(request, f) for f in method.fields]
         what = f"{method.name} of the registration {target.label}"
@@ -123,6 +123,13 @@ class Calls:
         if size > errors.MESSAGE_BYTES:
             abort(grpc_ctx, errors.bound(f"a reply of {size} bytes, over the bound of {errors.MESSAGE_BYTES}"))
         return reply
+
+
+def client(definition) -> type:
+    """client is the class of the client of a callback definition: that of its generated module,
+    which the declaration of its key imported, or the form that metrics and tracer have."""
+    generated = (m.Client for m in list(sys.modules.values()) if getattr(m, "DEFINITION", None) == definition and hasattr(m, "Client"))
+    return telemetry.CLIENTS.get(definition) or next(generated, callctx.CallbackEnvelope)
 
 
 def abort(grpc_ctx, status) -> None:

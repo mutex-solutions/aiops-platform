@@ -178,7 +178,7 @@ func equalValue(a, b Value) bool {
 	case KindString:
 		return a.Str == b.Str
 	case KindRef:
-		return a.Ref == b.Ref
+		return a.Ref == b.Ref && a.stamp == b.stamp
 	case KindList:
 		if len(a.List) != len(b.List) {
 			return false

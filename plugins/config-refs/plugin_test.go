@@ -274,7 +274,8 @@ func TestUnresolvedReferencesFailTheRow(t *testing.T) {
 		{"env outside the prefix", root, ref("env", "HOME_SECRET"), "prefix AIOPS_REF_"},
 		{"env not set", root, ref("env", "AIOPS_REF_NONE"), "not set"},
 		{"flag not set", root, ref("flag", "nope"), "flag is not set"},
-		{"secret until S3", root, ref("secret", "db-password"), "before S3"},
+		{"secret of no row", root, ref("secret", "db-password"), "the reference names no row"},
+		{"secret with no resolver", root, launch.Ref{Scheme: "secret", Name: "db-password", Entry: entryOf(t, root)}, "no resolver of `secret` is ACTIVE"},
 		{"unknown scheme", root, ref("shell", "ls"), "unknown scheme"},
 		{"file missing", root, ref("file", "missing"), "does not exist"},
 		{"file too large", root, ref("file", "big"), "larger than the limit of 32 bytes"},
@@ -392,9 +393,10 @@ func boundKernel(t *testing.T, launcher kernel.Plugin, listeners ...kernel.Plugi
 			launch.ProfileContextKey: {launcher}, launch.CatalogKey: {launcher}, launch.CmdlineKey: {launcher},
 			launch.ReadyKey: {launcher}, launch.KillSwitchesKey: {launcher}, launch.AppExitKey: {launcher},
 			launch.RemoteHandshakeKey: {launcher}, launch.SidecarsRecheckKey: {launcher},
-			configrefs.ReadyKey: {configrefs.Plugin}, refsdef.Key: {configrefs.Plugin},
+			launch.ModuleTableKey: {launcher}, launch.ModuleSchemasKey: {launcher}, launch.DrainedKey: {launcher}, launch.AvailabilityRecheckKey: {launcher},
+			configrefs.ReadyKey: {configrefs.Plugin}, refsdef.Key: {configrefs.Plugin}, refsdef.ResolversKey: {configrefs.Plugin},
 		},
-		Consumers: kernel.Bindings{launch.AppExitKey: nil},
+		Consumers: kernel.Bindings{launch.AppExitKey: nil, launch.AvailabilityRecheckKey: {configrefs.Plugin}},
 		Listeners: map[kernel.AnyHook][]kernel.Plugin{kernel.InternalConfig: listeners},
 	}
 	r, err := kernel.New(cfg)

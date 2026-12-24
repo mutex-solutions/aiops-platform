@@ -35,7 +35,7 @@ func TestTheGateKeyCarriesTheHandshakeEntryToTheProxyAlone(t *testing.T) {
 			r.reg.Modules[RemoteID] = proxy
 			r.dist.Consumers = append(r.dist.Consumers, Binding{Key: launch.RemoteHandshakeKey.Name(), Plugins: []string{RemoteID}})
 			verdicts := make(chan [2]error, 1)
-			r.reg.Remote = func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) {
+			r.reg.Remote = func(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error) {
 				m, err := ReadManifest("plugin.yaml", manifest, ManifestLenient)
 				if err != nil {
 					return kernel.Plugin{}, err

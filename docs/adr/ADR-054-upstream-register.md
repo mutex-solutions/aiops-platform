@@ -332,14 +332,28 @@ entry, and cosign is pinned as a CI tool with its entry (ADR-060 decisions 23 an
    `00:267` already names SPDX identifiers and is not edited. The database entry keeps its
    names, and its other token, `postgres`, stays refused in `boot/`.
 
-   Note of 2026-11-27, with the acceptance of the S2b part: the table gains the two rows
-   marked "From 2026-11-27". The first is the row of decision 26, whose text there says
-   what the item excludes; the register gains it under `exceptions` in the commit that
-   first imports grpc-go or protobuf-go. The second is the item of question Q10 (b)
-   (decision 45), which `00` §4.3 states; the register gains it in the commit that adds
-   the first entry which carries either token, since until then the lint has nothing to
-   ask, as decision 26 says of its item. A later place of either item is added by a note
-   here.
+    Note of 2026-11-27, with the acceptance of the S2b part: the table gains the two rows
+    marked "From 2026-11-27". The first is the row of decision 26, whose text there says
+    what the item excludes; the register gains it under `exceptions` in the commit that
+    first imports grpc-go or protobuf-go. The second is the item of question Q10 (b)
+    (decision 45), which `00` §4.3 states; the register gains it in the commit that adds
+    the first entry which carries either token, since until then the lint has nothing to
+    ask, as decision 26 says of its item. A later place of either item is added by a note
+    here.
+
+    Note of 2026-12-19, group 1, decided under the owner's delegation of 2026-12-05: the
+    first `aiops-base` rows land in a shipped profile (`dev`), so the places of the
+    PostgreSQL item are read as the paths they name: `sdk/def/sql/`, `sdk/testkit/sqlfake/`,
+    `sdk/go.mod`, `sdk/go.sum`, `plugins/sql-postgres/`, `plugins/sql-platform/` and
+    `plugins/durable/`, beside `00 §2.1 row 9` and the suffix of a row on the allow-list
+    that wraps it (`sql-postgres` and its plugin id `aiops/sql-postgres`). The suffix
+    place is read by U1 against the rows of `baseProviders`, so the token appears only as
+    the suffix of an allow-list row. The River name in the prose of `sdk/def/sql/v0/driver`
+    and `sdk/def/durable` gains the item of its own with those two directories as its
+    places, since it names the transaction and tables that the definitions describe and
+    not a River import. U1's clause of decision 14 on the suffix of an entry marked
+    `suffix-ok` now has its first case; U7's clause on a row of the allow-list lands
+    with the register's first entry whose `plugins` name a base provider row.
 
     Note of 2026-12-11, group 4, decided under the owner's delegation of
     2026-12-05 (G4-D23, G4-D40, G4-D54). Group 4 adds no item to this list and
@@ -372,7 +386,7 @@ entry, and cosign is pinned as a CI tool with its entry (ADR-060 decisions 23 an
     | `llm-provider-openai-compatible` | The OpenAI-compatible API |
     | `identity-oidc` | OIDC |
     | `notifier-email` | SMTP |
-    | `jobs-river` | River, a library behind `jobs` |
+    | `jobs-queue` (`jobs-river` until 2026-12-22) | River, a library behind `jobs` |
 
     `baseProviders` lists the row ids. A row joins the list only while the entry whose
     `plugins` hold its plugin has the verdict `ok` or `ok-with-conditions` (harness:217);
@@ -390,6 +404,11 @@ entry, and cosign is pinned as a CI tool with its entry (ADR-060 decisions 23 an
     module table with no row in `aiops-base` (`00:277`) and is not on the list. The list
     is data in the register from S2a; the clauses of U1, U2 and U7 that read it have no
     case before the first row of `aiops-base` merges (S3) and land with it (`08:678`).
+    Amended 2026-12-19 (S3, group 1; ADR-064 decisions 22 and 51, and the addition of
+    that date below): the first `aiops-base` rows are `sql-postgres` and `sql-platform`
+    on this allow-list. The U1, U2 and U7 clauses over this list land with them; the
+    addition records the pgx importers, graph lines, closed require lists and the
+    register clauses for the SQL providers and `durable`.
 
 ### The checks
 
@@ -897,6 +916,9 @@ to a question, the decision here settles it.
     a row of the `aiops-cli` bundle of the `cli` profile at S2a, not of `aiops-core`, so
     this decision holds unchanged; where `plugin-manager` sits from S6a is decided by the
     ADR of S6a (owner, 2026-11-23).
+    Note of 2026-12-22: `telemetry` is the first row of S3 under this decision. It imports
+    the standard library and `sdk/` alone, and hands out the series and the finished spans
+    as neutral types of `sdk/def/metrics/v0` and `sdk/def/tracer/v0` (ADR-064 decision 18).
 
 24. **A row on the allow-list carries its suffix only when its entry is `suffix-ok`**
     (Q8 (a)), as `00:267` and the third sentence of `00:651` say; the allow-list exception
@@ -2374,3 +2396,204 @@ Left to later commits, each named:
 - the rows `plugins/<id>/`, `contrib/<name>/`, `templates/` and `examples/` of the
   table of `07` §1.1, which say "The SDK", gain that in-process code imports neither
   remote module, with the commit that lands the rows of U2.
+
+## Addition of 2026-12-19 (S3, group 1; ADR-064 decisions 22, 26, 51)
+
+Status: dated addition of 2026-12-19 under the owner's delegation of 2026-12-05,
+accepted before the S3 group-1 code merges (ADR-064 decision 2 and decision 51). It
+records the register clauses that the group-1 SQL and durable slices activate under
+decisions 10, 11, 13 and 14. The upstream register file
+`tools/upstream-components.yaml` and its checks are updated by the register lane; this
+addition records the rules and the current state and edits no register file.
+
+### pgx: entry, importers and graph lines
+
+`pgx` is already an entry of decision 8 (`github.com/jackc/pgx/v5`, pin v5.11.0, MIT,
+verdict `ok`, mode `link`; `pgpassfile`, `pgservicefile`, `puddle/v2` and
+`golang.org/x/text` in its `contains`). Group 1 adds no new upstream entry: the SQL
+providers and `durable` link the already-read PostgreSQL dialect exception of decision
+9. The entry's importers under U2 and the exception's places are:
+
+- the existing `plugins/jobs-river` S0 probes;
+- `plugins/sql-postgres` and `plugins/sql-platform` for the PostgreSQL dialect
+  providers (ADR-064 decisions 8 and 22);
+- `plugins/durable`, not tests-only: it takes `pgx.Tx` in its `MigrationSQL` callback
+  while the leader's `platformSql` uses the consumer-bound view (ADR-064 decisions 9
+  and 26);
+- `sdk/def/sql/v0/driver` for the statement generator, `sqlDriver`, `migrationSql`
+  and the migration applier (the one definition package admitted by ADR-064 decision
+  22);
+- `sdk/def/sql/v0/fake` for the fake of the four SQL keys;
+- `sdk/testkit/sqlfake` (now present with its first slice; ADR-064 decision 37) for
+  the throwaway database harness, whose pgx connection uses the supplied DSN or an
+  injected container starter.
+
+No other package imports pgx: `boot/`, `loader/`, `sdk/remote/`, `sdk/remotehost/`,
+and the root `sdk/def/sql/v0` package that declares `Tx` (which imports no driver) are
+refused. The exception item of decision 9 names the same definitions and suites, the
+sql fake, `sdk/testkit/sqlfake`, the pgx import in `sdk/def/sql` and the participants
+of `sqlDriver`.
+
+### Graph lines and closed require lists
+
+The module graph of `sdk` gains pgx v5.11.0 and the five graph lines `go.mod` records:
+`github.com/jackc/pgpassfile` v1.0.0, `github.com/jackc/pgservicefile`
+v0.0.0-20240606120523-5a60cdf6a761, `github.com/jackc/puddle/v2` v2.2.3,
+`golang.org/x/sync` v0.24.0 and `golang.org/x/text` v0.43.0. The closed require lists
+of `Makefile` and `.github/workflows/ci.yml` (`kernelcheck modfile sdk ...`) carry
+exactly those lines, and U7 reads the module graph of each of the six modules of the
+repository. `sdk/testkit` gains `sdk`, pgx v5 and those lines only in the commit that
+lands `sqlfake` (with the embedded decompressor of decision 37 added in group 5, if any);
+no other module of the repository gains pgx. The state at this docs commit: the `sdk`
+require list and the Makefile/CI closed `modfile sdk` line are in place;
+`tools/upstream-components.yaml` carries the `plugins/sql-postgres`,
+`plugins/sql-platform` and `plugins/durable` pgx importer entries from the register
+lane's commit, while the `sdk/def/sql/v0/driver` and `sdk/def/sql/v0/fake` importers,
+the `durable` non-test wording where needed, and `sdk/testkit`'s closed list and
+`sqlfake` remain with the register lane and later group-1 commits; they are required
+here and not claimed as wired in this commit. Later on 2026-12-19 (docs-only
+update), these register items landed: `tools/upstream-components.yaml` carries the
+`sdk/def/sql` and `sdk/testkit/sqlfake` pgx importer entries and adds
+`sdk/testkit/go.mod` and `sdk/testkit/go.sum` to the PostgreSQL item's places;
+`sdk/testkit`'s closed require list (`sdk`, `sdk/kernel`, `goleak`, pgx v5 and the
+five graph lines) is in `Makefile`, CI and the `kernelcheck modfile` test; and
+`sdk/go.sum` records the pgx test-dependency sums reached through testkit without
+changing `sdk`'s closed require list. The first slice of `sdk/testkit/sqlfake`
+exists; the embedded engine of group 5, the engine-backed fake and RLS, and real
+PostgreSQL execution remain pending. Note of 2026-12-24: all of them are built, and the
+last addition of this record has the entry of the engine.
+
+### Register clauses for sql, sql-postgres, sql-platform and durable
+
+The first `aiops-base` rows activate the allow-list clauses of decisions 10 to 14:
+
+- **U7.** `sql-postgres` and `sql-platform` are on the base provider allow-list of
+  decision 10 (their plugin entries have verdict `ok`/`ok-with-conditions` for pgx).
+  A row on the allow-list in no entry whose verdict is `ok` or `ok-with-conditions`
+  fails U7 from this group; the clause now has its first cases. `durable` is not on
+  the allow-list and imports no upstream beyond pgx in its generated code and tests.
+- **U1.** The names of the PostgreSQL dialect exception are admitted in
+  `sdk/def/sql/v0` and its `driver/`, fake and suite, in `sdk/testkit/sqlfake`, in the
+  `sql-postgres` and `sql-platform` plugins (including their ids, the allow-list
+  suffix rule), in the `durable` plugin, and in the `aiops-base` row ids and config of
+  those rows; elsewhere in `sdk/`, `boot/`, `loader/` and the shipped dumps the names
+  stay refused.
+- **U2.** The import boundary admits pgx in the importers listed above and nowhere
+  else, keeps `sdk/kernel` free of requires, keeps `sdk` to its closed require list,
+  keeps `boot/` and `loader/` free of pgx and of the SQL definitions, and keeps the
+  SQL definition root free of a driver.
+- **U1/U2/U7 over `durable`.** The leader imports no River package; its only upstream
+  is pgx, through the `MigrationSQL` callback signature and tests, and its schema
+  declarations name no upstream. The first row and module of `plugins/durable` in
+  `dist/dist.yaml` are read by U7's allow-list and module-graph clauses like the SQL
+  provider rows.
+
+The register lane owns the YAML edits and their tests; this addition is the ADR text
+for those clauses and does not claim that every clause has a case in this commit.
+
+Later on 2026-12-20 (docs-only update), the pgx importer split landed in
+`tools/upstream-components.yaml`: the places under `sdk/def` are now
+`sdk/def/sql/v0/driver`, `sdk/def/sql/v0/fake` and `sdk/def/sql/v0/conformance`,
+never the root `sdk/def/sql/v0` that declares `Tx`. The other places are
+`plugins/sql-postgres`, `plugins/sql-platform`, `plugins/durable`,
+`plugins/jobs-river`, `sdk/testkit/sqlfake`, and the new
+`cmd/aiopsctl/smokeboot`, which holds the plugin-smoke store and bootstrap moved
+out of `internal/authoring` so that library stays free of pgx. `internal/vet/imports.go`
+enforces the same exception through `pgxDef`: under `sdk/def`, pgx v5 is admitted
+only in the SQL driver, its fake and its conformance suite, while
+`sdk/def/sql/v0` and every other `sdk/def` package still refuse it. The tests of
+`internal/vet/checks_test.go` cover the admitted driver/fake/suite places and the
+refused root, other-definition and third-party imports.
+
+Note of 2026-12-23: the entries of 2026-12-20 that followed here each said that a change
+added no upstream and no importer; they are left out, and ADR-064 holds what they reported.
+The importers of pgx that groups 2 and 3 add are `plugins/kv-postgres`,
+`plugins/jobs-queue`, `plugins/events-outbox` and, in the test release alone,
+`test/dist/plugins/events-poll`, each with its decision in the entry.
+
+2026-12-22: the jobs provider merges under the role id `jobs-queue`, by decision 24, since
+River's mark is not cleared (ADR-064 decisions 11 and 53). The entry of River lists
+`jobs-queue` as its plugin and `aiops-jobs-queue` as its bundle; `baseProviders` and the table of decision 10
+name `jobs-queue`; and `plugins/jobs-queue` is an importer of River and of pgx, beside
+`plugins/jobs-river`, which keeps only the S0 probes. River is linked into a release binary
+for the first time: the `NOTICE` that the builder writes names each of its five modules with
+its version and its source, which a test reads on the two binaries of the release.
+
+## Addition of 2026-12-22 (S3, group 4; ADR-064 decision 16): the S3 client
+
+Status: dated addition under the owner's delegation of 2026-12-05. `blob-s3` speaks to its
+store with a client on the standard library, and no upstream enters the register for it.
+
+ADR-064 decision 16 has the choice made by measurement at the pin, by the rule of the
+oras-go entry: what a library adds, against the lines of a client of our own inside the cap
+of `blob-s3`. It places the measurement in the register entry. A client of our own has none,
+so it stands here and in the comment of `plugins/blob-s3/internal/s3`.
+
+Measured on 2026-12-22 with go1.26.8 for linux/amd64, `CGO_ENABLED=0` and `-trimpath`: a
+program that puts, gets, deletes and lists objects through the library, against one that
+imports `net/http` and `encoding/xml`.
+
+| | `aws-sdk-go-v2` v1.49.0 with `service/s3` v1.117.1 | The client of `blob-s3` |
+|---|---|---|
+| Modules added | 11: ten of the SDK and `smithy-go` v1.28.11 | none |
+| Packages added, outside the standard library | 67 | 1 |
+| Lines of Go added | 138,391 | 253, tests apart |
+| Bytes added to the binary | 3,077,532 on 8,637,473; stripped, 2,252,800 on 5,972,130 | not measured: no module is linked |
+| Tests of the upstream | its own | none: the three signature examples that the S3 API Reference publishes, and the suite of `blob` on the store |
+
+- **Taken: the standard library.** The calls are four, an object is one request, and the row
+  config holds the one key. Uploads in parts, retries, credential chains, checksums of several
+  kinds and addresses by bucket name are most of the library, and `blob` uses none of them.
+  oras-go was linked for more than a thousand lines of protocol that a client of our own would
+  have had to write; here it is a quarter of that, and the plugin with it uses 531 of the 1,500
+  lines of its cap.
+- **What weighed on the other side** is interoperability with a customer's endpoint. The client
+  sends the subset that implementations share: path-style addresses, a signed payload with a
+  length, list version 2 with a prefix and a token. It follows no redirect, so an endpoint of
+  another region is an error that names the code of the server.
+- **When to open it again:** an endpoint that takes no path-style address, credentials that
+  expire, or objects past one request of 5 GiB. Each of the 11 modules holds the text of the
+  Apache License 2.0 at these versions, and the root of the SDK and `smithy-go` a notice.
+
+## Addition of 2026-12-23 (S3, group 4; ADR-064 decisions 36, 52 and 53): the object store
+
+Status: dated addition under the owner's delegation of 2026-12-05. It records the one entry
+that group 4 adds to the register.
+
+- **`seaweedfs`** is an entry of mode `tool`: the object store of the test jobs and of the
+  exits, `chrislusf/seaweedfs:4.57` pinned by the digest of its `linux/amd64` manifest. Its
+  licence is read at the tag, Apache-2.0. The licence of each package of its image layers
+  and a mark policy are not read, so nothing of ours ships, mirrors or bakes in the image,
+  and no id names it (L5, L9). The `dev` compose of S7 pulls the same pin in mode `pull`,
+  after that reading.
+- **Nothing else of group 4 wraps an upstream.** `kek-local-file`, `secrets` and `limiter`
+  are on the standard library, and `blob-s3` is too (the addition above), so group 4 brings
+  no linked module and no importer. `blob-s3` stays on the base provider allow-list as the
+  provider of the S3 API, one of the protocols of decision 9; whether "S3" may stand in an
+  id is question Q14 of the licence record (ADR-064 decision 53).
+
+Note of 2026-12-23 (S3, group 8): the S0 probes are deleted (ADR-064 decision 49), so
+`plugins/jobs-river` leaves the importers of River and of pgx, and `jobs-queue` is the one
+importer of River.
+
+## Addition of 2026-12-24 (S3, groups 5 and 6; ADR-064 decisions 37, 39 and 51): the engine and OTLP
+
+Status: dated addition under the owner's delegation of 2026-12-05. It names the four entries
+that groups 5 and 6 brought into the register, which ADR-064 decision 51 asks of this record.
+The entries hold the pins, the digests and the evidence.
+
+- **`postgresql-binaries`** (group 5) is an entry of mode `tool`, `ok-with-conditions`: the
+  archive of PostgreSQL 16.15 that `sdk/testkit/sqlfake/embedded` fetches by SHA-256 on the
+  machine that runs a test. It holds GPL, LGPL and Sleepycat libraries, so nothing of ours
+  links, ships, mirrors or bakes it in (L5).
+- **`opentelemetry-proto-go`** (group 6) is `go.opentelemetry.io/proto/otlp`, linked under
+  Apache-2.0: `sdk/remotehost` encodes telemetry with its data packages and `plugins/remote`
+  decodes it.
+- **`opentelemetry-proto-collector`** (group 6) is refused by name: the service packages of the
+  same module, which alone need `grpc-gateway`. No import of them passes U2.
+- **`opentelemetry-proto-python`** (group 6) is the wheel `opentelemetry-proto`, linked under
+  Apache-2.0 by the telemetry clients of `aiops-sdk`.
+
+ADR-063 has the choice of the three OTLP entries in its addition of 2026-12-23 on the require
+lists, and the licence record a row for each of the four. All of them wait for the approval of
+the owner, as their mark `needs-approval` says.

@@ -89,6 +89,7 @@ import (
 	"slices"
 	"sync/atomic"
 
+	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -97,10 +98,9 @@ import (
 // While it is 0.y a minor may break, and gate check 1 needs the exact minor.
 // tools/pluginapi fails when the exported API of either package changed and this
 // constant did not.
-const APIVersion = "0.4"
+const APIVersion = "0.6"
 
-// Spec is what an author writes (07-c4-plugin-sdk.md:215-223). Durable joins at
-// S3 with the durable definition (ADR-060 decision 29).
+// Spec is what an author writes (07-c4-plugin-sdk.md:215-223).
 type Spec[C any] struct {
 	ID       string          // "<owner>/<name>", equal to the manifest id.
 	Inject   []kernel.Dep    // Data: profile render and the gate read it without running code.
@@ -112,6 +112,11 @@ type Spec[C any] struct {
 	// an unlisted Register at run time.
 	Registers []kernel.AnyKey
 	Hooks     []kernel.HookUse // Every hook Apply may listen on, with its stage; an undeclared On fails.
+	// Durable lists the namespaces the plugin owns (ADR-064 decision 26): its schema
+	// with migrations, catalog and platform tables, key prefixes, job kinds, secret
+	// scope, sidecar and external entries and definition-owned namespaces. Its zero
+	// value declares nothing.
+	Durable durable.Spec
 	// Validate checks the decoded config. Optional; it must be pure, since it
 	// runs at every activation, on every candidate update and at every commit.
 	Validate func(cfg *C) error
@@ -136,7 +141,7 @@ func Define[C any](s Spec[C]) kernel.Plugin {
 	p := kernel.Plugin{ID: s.ID, Inject: s.Inject, Provides: s.Provides, Hooks: s.Hooks,
 		Decode: func(raw any) (any, error) {
 			if probe, ok := raw.(*declared); ok { // Generate, never the kernel
-				*probe = declared{registers: slices.Clone(s.Registers), schema: d.schema}
+				*probe = declared{registers: slices.Clone(s.Registers), schema: d.schema, durable: s.Durable}
 				return nil, nil
 			}
 			if raw == nil {

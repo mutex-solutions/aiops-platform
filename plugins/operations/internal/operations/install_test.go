@@ -20,6 +20,7 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 )
 
 // installBox is packBox with the shipped profile dev, bundles [aiops-core], and a
@@ -523,6 +524,74 @@ func TestEnableWritesOnlyADeparture(t *testing.T) {
 	}
 	if got := tree(t, h)["profiles/dev/aiops.patch.yml"]; strings.Contains(got, "clock") || !strings.Contains(got, "other") {
 		t.Errorf("the profile layer after an enable back to the bundle's value: %q; want the item of clock dropped and other kept", got)
+	}
+}
+
+// An enable or a disable that has nothing to write still hands a running process the layers as
+// they stand, which the operator may have edited, and answers what became of them: a config, or
+// a swap back to the provider that the bundle enables, reaches the process with the command of
+// the row (ADR-061 decision 17; ADR-064 decision 30).
+func TestEnableSubmitsTheLayersAsTheyStand(t *testing.T) {
+	rows := []launch.Row{{ID: "clock", Plugin: "aiops/clock", Enabled: true}, {ID: "off", Plugin: "acme/off"}}
+	l := Library{Box: rowsBox{installBox{&packBox{}}, launch.Rendered{Composition: launch.Composition{Rows: rows}}}, LockWait: time.Second}
+	for status, want := range map[reload.Status]error{reload.Passed: nil, reload.Rejected: def.ErrSubmission} {
+		h := Home{Dir: filepath.Join(t.TempDir(), "home")}
+		put(t, h, "profiles/dev/profile.yaml", "bundles: [aiops-core]\n")
+		put(t, h, "run/status.json", `{"phase": "running", "profile": "dev"}`)
+		w := reload.WireResult{ID: 4, Status: status, Generation: 9}
+		w.Report.Rows = []reload.WireRow{{ID: "clock", State: "ACTIVE"}}
+		asked := answering(t, h, string(reload.Line(reload.Reply{V: reload.WireVersion, Result: &w})))
+		for row, call := range map[string]func(context.Context, def.RowRequest) (def.Change, error){"clock": l.Enable, "off": l.Disable} {
+			ch, err := call(t.Context(), def.RowRequest{Home: h.Dir, Profile: "dev", Row: row, ConnectWait: time.Second})
+			if !errors.Is(err, want) || ch.Result == nil || ch.Result.Generation != 9 || len(ch.Written) != 0 {
+				t.Errorf("%s: a change of %s that writes nothing: %+v, %v; want the result of a submission and %v", status, row, ch, err, want)
+			}
+			select {
+			case line := <-asked:
+				if !strings.Contains(line, `"op":"submit"`) {
+					t.Errorf("%s: the process was asked %q", status, line)
+				}
+			default:
+				t.Errorf("%s: a change of %s submitted nothing", status, row)
+			}
+		}
+	}
+}
+
+// Without a process no one can ask the Drained() of the plugin that keeps the data, and the
+// site would not start with another in its place: enable writes nothing, whether the layers
+// hold the swap already or the command brings it, and render says so (ADR-064 decision 30).
+func TestAStoppedSiteKeepsTheKeeperOfItsData(t *testing.T) {
+	const says = "durable swap of kv: aiops/kv-postgres -> aiops-test/kv-test: Drained()"
+	for name, base := range map[string]launch.Rendered{"the layers hold it": rows(newKV), "the command brings it": rows()} {
+		b := &swapBox{of: func(q launch.RenderRequest) launch.Rendered {
+			if len(q.Aside) != 0 {
+				return base
+			}
+			return rows(newKV)
+		}}
+		h := newHome(t)
+		put(t, h, "profiles/dev/profile.yaml", "bundles: [aiops-core]\n")
+		put(t, h, "run/stores.json", `{"dev": {"kv": ["aiops/kv-postgres"]}, "other": {"kv": ["aiops-test/kv-test"]}}`)
+		before := tree(t, h)
+		l := Library{Box: b, LockWait: time.Second}
+		q := def.RowRequest{Home: h.Dir, Profile: "dev", Row: "kv-test"}
+		if _, err := l.Enable(t.Context(), q); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), says) || !equal(tree(t, h), before) {
+			t.Errorf("%s: enable = %v; want ErrRefused with %q and nothing written", name, err, says)
+		}
+		r, err := l.Render(t.Context(), def.RenderRequest{RenderRequest: launch.RenderRequest{Home: h.Dir, Profile: "dev"}})
+		if err != nil || len(r.Diagnostics) != 1 || r.Diagnostics[0].Warning || !strings.Contains(r.Diagnostics[0].Text, says) {
+			t.Errorf("%s: render = %+v, %v", name, r.Diagnostics, err)
+		}
+		put(t, h, "run/stores.json", `{"dev": {"kv": ["aiops-test/kv-test"]}}`)
+		if _, err := l.Enable(t.Context(), q); err != nil {
+			t.Errorf("%s: enable of the plugin that keeps the data = %v", name, err)
+		}
+		put(t, h, "run/stores.json", "{")
+		_, enable := l.Enable(t.Context(), q)
+		if _, render := l.Render(t.Context(), def.RenderRequest{RenderRequest: launch.RenderRequest{Home: h.Dir, Profile: "dev"}}); enable == nil || render == nil {
+			t.Errorf("%s: with a record that does not read, enable = %v and render = %v", name, enable, render)
+		}
 	}
 }
 

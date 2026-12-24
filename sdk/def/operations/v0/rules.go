@@ -151,6 +151,48 @@ func Shows(r *reload.WireResult, command, target string) bool {
 	return command != reload.CommandEnable
 }
 
+// PurgeForm refuses a purge with no confirmation, naming what it would drop, and one whose
+// scope no process reads (added at 0.7; ADR-042 decision 8; ADR-062 decision 29).
+func PurgeForm(r PurgeRequest) error {
+	if r.Scope == "" || len(r.Scope) > reload.MaxScope {
+		return usage("plugin purge takes the id of a plugin or of an installed artifact, of at most %d bytes", reload.MaxScope)
+	}
+	if !r.Confirm {
+		return usage("plugin purge drops the durable data of %s, which cannot be recovered: confirm it with --confirm", r.Scope)
+	}
+	return nil
+}
+
+// PurgeAnswer is what the answer of the process to the purge of scope comes to (added at
+// 0.7; ADR-061 decision 86): what was dropped; ErrRefused where a cause says that nothing
+// was; and ErrNotPurged for any other error, which may follow a purge of a part, and for a
+// line of another form. A scope with nothing on record is refused, as a mistyped id is one;
+// the process asked each store for it all the same (ADR-042 decision 4).
+func PurgeAnswer(scope string, r reload.Reply) (Purged, error) {
+	switch e := r.Error; {
+	case r.V != reload.WireVersion:
+		return Purged{}, NotPurged(scope, VerdictUnknown+": the process answered in another version")
+	case e != nil:
+		for _, c := range []string{reload.CauseInUse, reload.CauseNoReconciler, reload.CauseUnavailable,
+			reload.CausePeer, reload.CauseBusy, reload.CauseRequest, reload.CauseVersion} {
+			if e.Has(c) {
+				return Purged{}, refused("nothing was purged of %s: %s", scope, e.Text)
+			}
+		}
+		return Purged{}, NotPurged(scope, e.Text)
+	case r.Purged == nil || r.Purged.Scope != scope:
+		return Purged{}, NotPurged(scope, VerdictUnknown+": the process answered in another form")
+	case len(r.Purged.Namespaces) == 0:
+		return Purged{}, refused("nothing is recorded for %s: no plugin or artifact of that id declared durable data, or it is purged already; what a store still held under that id without a record is deleted", scope)
+	}
+	return Purged{Scope: scope, Namespaces: r.Purged.Namespaces}, nil
+}
+
+// NotPurged is the error of a purge of scope with no confirmed end (added at 0.7).
+func NotPurged(scope, why string) error {
+	return fmt.Errorf("%w: %s: %s; run the purge again, which finishes one that ended early", ErrNotPurged, scope, why)
+}
+
 // Group is the group under which the rows of the artifact id mount: its name
 // (08:395, "a row id is <pack name>:<row>").
 func Group(id string) string {

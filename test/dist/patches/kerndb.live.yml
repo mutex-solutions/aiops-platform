@@ -1,0 +1,6 @@
+# The generation that a process applies while its database is closed: it adds a second row of
+# the plugin whose schema the database said is applied, and enables one that needs no
+# database (ADR-064 decision 8, "no consumer unloads").
+- insert:
+    - {id: late, plugin: aiops-test/sql-probe, roles: [api], config: {report: late.json}}
+- {id: extra, enabled: true}

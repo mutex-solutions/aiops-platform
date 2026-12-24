@@ -1,0 +1,4 @@
+# The row of aiops/http-server as an artifact carries it: one row, disabled, on ports that
+# the system picks, so that it opens beside the row of aiops-base.
+- insert:
+    - {id: http-server, plugin: aiops/http-server, roles: [edge, api, worker], enabled: false, config: {listen: {public: "127.0.0.1:0", internal: "127.0.0.1:0", edge: "127.0.0.1:0"}}}

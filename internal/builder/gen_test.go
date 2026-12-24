@@ -41,14 +41,14 @@ func TestTheTableHandsOnTheFactoryOfTheRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := t.TempDir()
-	const proxy = "\nfunc Proxy(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) { return kernel.Plugin{}, nil }\n"
+	const proxy = "\nfunc Proxy(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error) { return kernel.Plugin{}, nil }\n"
 	// serve writes the zip of m into the module source, with a plugin package in each
 	// directory of pkgs: its id, and the code that follows its var Plugin.
 	serve := func(m module.Version, pkgs map[string][2]string) string {
 		files := map[string]string{"go.mod": "module " + m.Path + "\n\ngo 1.26.0\n"}
 		for dir, p := range pkgs {
 			files[dir+"/plugin.yaml"] = strings.Replace(string(clock), "id: aiops/clock", "id: "+p[0], 1)
-			files[dir+"/plugin.go"] = "package " + dir + "\n\nimport (\n\t\"time\"\n\n\t\"" + rootModule + "/sdk/kernel\"\n)\n\nvar Plugin kernel.Plugin\n" + p[1]
+			files[dir+"/plugin.go"] = "package " + dir + "\n\nimport (\n\tlaunch \"" + rootModule + "/sdk/def/launch/v0\"\n\t\"" + rootModule + "/sdk/kernel\"\n)\n\nvar Plugin kernel.Plugin\n" + p[1]
 		}
 		if err := serveModule(m, moduleDir(t, files), source); err != nil {
 			t.Fatal(err)
@@ -67,7 +67,7 @@ func TestTheTableHandsOnTheFactoryOfTheRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const fn = "func Remote() func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) {\n\treturn "
+	const fn = "func Remote() func(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error) {\n\treturn "
 	for _, c := range []struct {
 		name  string
 		table []tablePlugin

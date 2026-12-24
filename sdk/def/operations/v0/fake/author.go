@@ -58,7 +58,8 @@ func (s served) New(_ context.Context, r operations.NewRequest) (operations.Writ
 
 // Check is plugin check on the plugin of the config: steps 1 to 4 and 7 pass, 6 and 8
 // do not apply to code, and step 5 fails each obligation of Failed; the attestation of
-// a pass names each registry the plugin registers with at suite revision 1.
+// a pass names each registry the plugin registers with at suite revision 1. It makes no
+// callback, so it reads no seed and reports no call.
 func (s served) Check(_ context.Context, r operations.CheckRequest) (operations.CheckReport, error) {
 	return do(s, "Check", func() (operations.CheckReport, error) {
 		if !filepath.IsAbs(r.Dir) {
@@ -68,6 +69,9 @@ func (s served) Check(_ context.Context, r operations.CheckRequest) (operations.
 			if err := absolute("the release of --against", r.Against); err != nil {
 				return operations.CheckReport{}, err
 			}
+		}
+		if err := seedOf(r.Seed, s.f.remote()); err != nil {
+			return operations.CheckReport{}, err
 		}
 		c := s.f.cfg
 		outcome := []string{operations.StepPass, operations.StepPass, operations.StepPass, operations.StepPass,
@@ -152,6 +156,20 @@ func (s served) Smoke(_ context.Context, r operations.BuildRequest) (launch.Buil
 		if err := operations.SmokeForm(form); err != nil {
 			return launch.Built{}, err
 		}
+		if err := seedOf(r.Seed, s.f.remote()); err != nil {
+			return launch.Built{}, err
+		}
 		return s.f.cfg.Built, operations.Smoked(s.f.cfg.Built.Rows)
 	})
+}
+
+// seedOf refuses the path of a seed that is not absolute, and one for code that is not remote.
+func seedOf(p string, remote bool) error {
+	if p != "" && !remote {
+		return usage("--seed is for a plugin of the runtime remote alone")
+	}
+	if p != "" {
+		return absolute("the seed", p)
+	}
+	return nil
 }

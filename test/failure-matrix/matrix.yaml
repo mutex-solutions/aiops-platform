@@ -741,3 +741,38 @@
   fault: [fail-apply]
   expect: {exit: running, ready: true, states: {fault: FAILED}, diagnostic: "fiber.gave-up"}
   since: S4b
+
+- failure: "`kernel-db` unreachable"
+  column: "Optional row at boot"
+  outcome: "PENDING; schema not applied"
+  fault: [none]
+  expect: {exit: running, ready: true, states: {probe: PENDING}, diagnostic: "kernel-db"}
+  since: S3
+
+- failure: "`kernel-db` unreachable"
+  column: "Required at boot"
+  outcome: "Stop; names the database"
+  fault: [none]
+  expect: {exit: nonzero, ready: false, states: {probe: PENDING}, diagnostic: "kernel-db"}
+  since: S3
+
+- failure: "`kernel-db` unreachable"
+  column: "Live recomposition"
+  outcome: "Pool fiber stays ACTIVE; calls error; no consumer unloads"
+  fault: [none]
+  expect: {exit: running, ready: true, states: {probe: ACTIVE}, diagnostic: "kernel-db"}
+  since: S3
+
+- failure: "`kernel-db` unreachable"
+  column: "While running"
+  outcome: "Per-call error; pool fiber stays ACTIVE; no consumer unloads; readiness keeps its rule"
+  fault: [none]
+  expect: {exit: running, ready: true, states: {probe: ACTIVE}, diagnostic: "kernel-db"}
+  since: S3
+
+- failure: "`kernel-db` unreachable"
+  column: "Tenant tree"
+  outcome: "One tenant"
+  fault: [none]
+  expect: {exit: running, ready: true, states: {}, diagnostic: "error"}
+  since: S4b

@@ -4,6 +4,7 @@ package reloadsocket
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/reload-socket/internal/socket"
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	reloadfake "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
@@ -26,7 +28,7 @@ import (
 
 // short are the bounds of most tests: the fixed ones but a quick notice, so that a
 // client that closed its end frees its place at once.
-var short = bounds{conns: maxConns, read: readWait, write: writeWait, notice: 20 * time.Millisecond}
+var short = bounds{conns: maxConns, read: readWait, write: writeWait, ask: askWait, notice: 20 * time.Millisecond}
 
 // world is a kernel root with the launch and reload fakes and a directory of mode
 // 0700 for the socket.
@@ -241,7 +243,7 @@ func TestEachMalformedRequestGetsItsRefusal(t *testing.T) {
 	long := `{"v":1,"op":"submit","command":"plugin enable","pad":"` + strings.Repeat("x", reload.MaxRequest) + `"}` + "\n"
 	for _, c := range []struct{ name, line, cause, text string }{
 		{"over 4,096 bytes", long, reload.CauseRequest, "at most 4096 bytes"},
-		{"an unknown op", `{"v":1,"op":"purge"}` + "\n", reload.CauseRequest, `unknown op "purge"; version 1 serves submit and await`},
+		{"an unknown op", `{"v":1,"op":"restart"}` + "\n", reload.CauseRequest, `unknown op "restart"; version 1 serves submit, await, drained, purge`},
 		{"an unknown command", `{"v":1,"op":"submit","command":"plugin purge"}` + "\n", reload.CauseRequest, `unknown command "plugin purge"; version 1 serves plugin enable, plugin disable, plugin remove, plugin install`},
 		{"an await with no id", `{"v":1,"op":"await"}` + "\n", reload.CauseRequest, "await names the id"},
 		{"not JSON", "enable extra\n", reload.CauseRequest, "one JSON object"},
@@ -472,7 +474,7 @@ func TestTheSocketIsMode0600AndDisposeLeavesNothingHeld(t *testing.T) {
 // of a connection ends with the activation's context.
 func TestAnUnloadWaitsForNoClient(t *testing.T) {
 	w := newWorld(t, kerneltest.WithDeadlines(10*time.Second, time.Second, 10*time.Second))
-	f := w.serve(bounds{conns: maxConns, read: readWait, write: writeWait, notice: notice})
+	f := w.serve(bounds{conns: maxConns, read: readWait, write: writeWait, ask: askWait, notice: notice})
 	awaiting := w.dial().send(await(w.held()))
 	awaiting.result(reload.Queued)
 	silent := w.dial()
@@ -530,5 +532,88 @@ func TestThePeerUIDIsTheTestsOwnUser(t *testing.T) {
 	defer conn.Close()
 	if uid, err := socket.PeerUID(conn); err != nil || uid != os.Geteuid() {
 		t.Fatalf("PeerUID = %d, %v; want %d", uid, err, os.Geteuid())
+	}
+}
+
+const askDrained = `{"v":1,"op":"drained"}` + "\n"
+
+// drained answers in one line what the running providers of the durable-class keys say, by
+// key and then by row, submits nothing and closes: a true answer, a false one, a provider
+// that registered no Drained() and one whose Drained() failed, and an empty list for a tree
+// with none. Only a true answer is a yes, whatever else a member says (ADR-062 decision
+// 28).
+func TestDrainedRequest(t *testing.T) {
+	w := newWorld(t)
+	w.serve(short)
+	answers := func(want string) {
+		t.Helper()
+		c := w.dial().send(askDrained)
+		if line, err := c.r.ReadString('\n'); err != nil || line != want+"\n" {
+			t.Errorf("drained answers %q, %v; want %s", line, err, want)
+		}
+		c.closed()
+	}
+	answers(`{"v":1,"drained":[]}`)
+	w.rl.Answers = []launch.DrainedAnswer{
+		{Key: "kv", Row: "kv-b", Plugin: "acme/kv"},
+		{Key: "kv", Row: "kv-a", Plugin: "aiops/kv-postgres", Registered: true, Drained: true},
+		{Key: "jobs", Row: "queue", Plugin: "aiops/jobs-queue", Registered: true, Drained: true, Err: "the store is down"},
+		{Key: "blob", Row: "blob-s3", Plugin: "aiops/blob-s3", Registered: true},
+	}
+	answers(`{"v":1,"drained":[` +
+		`{"key":"blob","row":"blob-s3","plugin":"aiops/blob-s3","registered":true,"drained":false,"error":""},` +
+		`{"key":"jobs","row":"queue","plugin":"aiops/jobs-queue","registered":true,"drained":false,"error":"the store is down"},` +
+		`{"key":"kv","row":"kv-a","plugin":"aiops/kv-postgres","registered":true,"drained":true,"error":""},` +
+		`{"key":"kv","row":"kv-b","plugin":"acme/kv","registered":false,"drained":false,"error":""}]}`)
+	for _, bad := range []string{`{"v":1,"op":"drained","command":"plugin enable"}`, `{"v":1,"op":"drained","id":7}`} {
+		w.dial().send(bad+"\n").refused(reload.CauseRequest, "drained takes no command and no id")
+	}
+	if subs := w.rl.Submissions(); len(subs) != 0 {
+		t.Errorf("drained submitted %v", subs)
+	}
+}
+
+// stuck is a reload whose providers answer only once the context of the ask has ended, as
+// one whose store does not answer.
+type stuck struct {
+	reload.Reload
+	asked chan struct{}
+}
+
+func (s stuck) Drained(ctx context.Context) ([]launch.DrainedAnswer, error) {
+	close(s.asked)
+	<-ctx.Done()
+	return []launch.DrainedAnswer{{Key: "kv", Row: "kv", Plugin: "acme/kv", Registered: true, Err: ctx.Err().Error()}}, nil
+}
+
+// A provider whose store does not answer is bounded: the client gets an answer that is not
+// true once the bound of the asks has passed, and an unload of the row ends the ask.
+func TestDrainedIsBounded(t *testing.T) {
+	serve := func(ctx context.Context, ask time.Duration) (*client, stuck) {
+		b := short
+		b.ask = ask
+		rl := stuck{asked: make(chan struct{})}
+		here, there := net.Pipe()
+		t.Cleanup(func() { _ = here.Close(); _ = there.Close() })
+		go func() {
+			defer there.Close()
+			(&server{rl: rl, b: b}).serve(ctx, there)
+		}()
+		_ = here.SetDeadline(time.Now().Add(10 * time.Second))
+		if _, err := here.Write([]byte(askDrained)); err != nil {
+			t.Fatal(err)
+		}
+		return &client{t: t, r: bufio.NewReader(here)}, rl
+	}
+	c, _ := serve(t.Context(), 50*time.Millisecond)
+	if r := c.reply(); len(r.Drained) != 1 || r.Drained[0].Drained || r.Drained[0].Error != context.DeadlineExceeded.Error() {
+		t.Errorf("a store that does not answer: %+v", r)
+	}
+	ctx, unload := context.WithCancel(t.Context())
+	c, rl := serve(ctx, time.Hour)
+	<-rl.asked
+	unload()
+	if r := c.reply(); len(r.Drained) != 1 || r.Drained[0].Drained || r.Drained[0].Error != context.Canceled.Error() {
+		t.Errorf("an ask that the unload ended: %+v", r)
 	}
 }

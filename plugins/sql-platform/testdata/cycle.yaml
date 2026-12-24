@@ -1,0 +1,5 @@
+# The row config the generated cycle test mounts the row with.
+platformDsn: postgres://aiops_platform:pw@localhost:5432/aiops
+migrationDsn: postgres://aiops_migration:pw@localhost:5432/aiops
+roleAdminDsn: postgres://aiops_roleadmin:pw@localhost:5432/aiops
+rolePrefix: sitea_

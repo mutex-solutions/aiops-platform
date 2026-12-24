@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -114,6 +116,9 @@ func builtAiopsctl(t *testing.T, repo string) (bin, home string) {
 // step 4 starts `python -m example_stamper_remote` on the pinned interpreter, and step 7
 // packs its image from the base image by digest and the wheels that the Makefile filled
 // (G4-D24, G4-D25).
+//
+// The two ledgers of test/dist/plugins are checked too: the exit of S3 packs them as an
+// author does, and pack refuses what check refuses (ADR-064 decisions 33 and 42).
 func TestPluginCheckOnEveryPlugin(t *testing.T) {
 	if testing.Short() {
 		t.Skip(standingRule)
@@ -121,14 +126,14 @@ func TestPluginCheckOnEveryPlugin(t *testing.T) {
 	repo := abs(t, filepath.Join("..", ".."))
 	bin, home := builtAiopsctl(t, repo)
 	against := filepath.Join(repo, "test", "dist", "distribution.yaml")
-	checkEach(t, plugins(t, repo), func(t *testing.T, dir string) {
+	checkEach(t, append(plugins(t, repo), "test/dist/plugins/ledger", "test/dist/plugins/ledger-two"), func(t *testing.T, dir string) {
 		checkOne(t, bin, home, repo, against, dir)
 	})
 }
 
 func pluginCheckCommand(t testing.TB, bin, home, repo, against, dir string) *exec.Cmd {
 	args := []string{"plugin", "check", "--json"}
-	if strings.HasPrefix(dir, "examples/") {
+	if !strings.HasPrefix(dir, "plugins/") {
 		args = append(args, "--against", against)
 	}
 	cmd := exec.CommandContext(t.Context(), bin, args...)
@@ -312,7 +317,7 @@ func stepOf(job []string, name string) (int, string) {
 	return -1, ""
 }
 
-// The switch of ADR-061 decision 62 in CI: the test job holds the pinned container
+// The switch of ADR-061 decision 62 in CI: the job plugin-check holds the pinned container
 // runtime, the step "Pinned container runtime", which runs make container-runtime and
 // appends the environment that it writes to $GITHUB_ENV, before the step that runs make
 // plugin-check, whose environment sets the switch to "required", so that step 7 of
@@ -325,7 +330,7 @@ func TestTheTestJobRequiresStep7(t *testing.T) {
 	if err != nil || merr != nil {
 		t.Fatal(err, merr)
 	}
-	_, rest, _ := strings.Cut(string(ci), "\n  test:\n")
+	_, rest, _ := strings.Cut(string(ci), "\n  plugin-check:\n")
 	var job []string
 	for _, l := range strings.Split(rest, "\n") {
 		if len(l) > 2 && l[2] != ' ' && strings.HasPrefix(l, "  ") {
@@ -336,7 +341,7 @@ func TestTheTestJobRequiresStep7(t *testing.T) {
 	i, pinned := stepOf(job, "Pinned container runtime")
 	j, check := stepOf(job, "plugin check and T3 boot of every plugin")
 	if i < 0 || j < 0 || i > j || !strings.Contains(pinned, "make container-runtime") || !strings.Contains(pinned, `>> "$GITHUB_ENV"`) {
-		t.Errorf("the test job runs the pinned runtime at step %d and plugin check at step %d; want the runtime first, its environment in $GITHUB_ENV:\n%s", i, j, pinned)
+		t.Errorf("the job plugin-check runs the pinned runtime at step %d and plugin check at step %d; want the runtime first, its environment in $GITHUB_ENV:\n%s", i, j, pinned)
 	}
 	if !strings.Contains(check, runtimeSwitch+": required") || !strings.Contains(check, "run: make plugin-check") {
 		t.Errorf("the step of plugin check sets no %s: required:\n%s", runtimeSwitch, check)
@@ -396,8 +401,10 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 	server := map[string]string{"plugins/clock": "clock", "plugins/config-refs": "refs", "plugins/readiness": "readiness",
 		"plugins/reload": "reload", "plugins/reload-socket": "reload-socket", "plugins/restart-policy": "restart-policy",
 		"plugins/sidecars-static": "sidecars-static", "plugins/remote": "echo:e1", "examples/dispatch": "dispatch", "examples/echoer": "echoer",
-		"examples/stamper": "stamper", "examples/caller": "caller", "examples/echoer-remote": "echoer-remote:echoer-remote",
-		"examples/stamper-remote": "stamper-remote:stamper-remote"}
+		"examples/stamper": "stamper", "examples/caller": "caller", "examples/scoped": "scoped", "examples/echoer-remote": "echoer-remote:echoer-remote",
+		"examples/stamper-remote": "stamper-remote:stamper-remote",
+		"plugins/sql-postgres":    "sql-postgres", "plugins/sql-platform": "sql-platform",
+		"plugins/durable": "durable", "plugins/kv-postgres": "kv-postgres", "plugins/limiter": "limiter", "plugins/telemetry": "telemetry", "plugins/kek-local-file": "kek-local-file", "plugins/secrets": "secrets", "plugins/blob-s3": "blob-s3", "plugins/jobs-queue": "jobs-queue", "plugins/http-server": "http-server", "plugins/events-outbox": "events-outbox", "plugins/tenant-handle": "tenant-handle"}
 	cli := []string{"plugins/cli", "plugins/operations", "plugins/command-dist", "plugins/command-key", "plugins/command-plugin",
 		"plugins/command-profile", "plugins/command-trust"}
 	for _, dir := range plugins(t, repo) {
@@ -410,7 +417,8 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 		"- {id: stamper-remote:stamper-remote, enabled: true}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	p, err := harness.Start(t, harness.Binary(t), harness.Options{Profile: "t3", Context: t.Context(), Patches: []string{enable}, Install: func(home string) error {
+	db, refs := storeRefs(t)
+	p, err := harness.Start(t, harness.Binary(t), harness.Options{Profile: "t3", Context: t.Context(), Limits: harness.ReleaseLimits, Patches: []string{enable}, RefsDir: refs, Install: func(home string) error {
 		bundle := []byte("- insert:\n    - {id: e1, plugin: aiops-test/echo, roles: [api], enabled: false, config: {note: t3}}\n")
 		defs := `{"echoers": {"version": "0.2", "suite": 5}}`
 		if _, err := harness.Remote(t, home, "t3", "echo", bundle, defs); err != nil {
@@ -434,7 +442,21 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 			"bundles/t3/bundle.yaml": "- insert:\n    - {id: reload-socket, plugin: aiops/reload-socket, roles: [api]}\n" +
 				"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n    - {id: echoer, plugin: aiops/example-echoer, roles: [api]}\n" +
 				"    - {id: stamper, plugin: aiops/example-stamper, roles: [api]}\n    - {id: caller, plugin: aiops/example-caller, roles: [api]}\n" +
-				"    - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [api]}\n",
+				"    - {id: scoped, plugin: aiops/example-scoped, roles: [api]}\n" +
+				"    - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [api]}\n" +
+				"    - {id: tenant-handle, plugin: aiops/tenant-handle, roles: [api, worker]}\n" +
+				fmt.Sprintf("    - {id: sql-postgres, plugin: aiops/sql-postgres, roles: [api, worker], config: {dsn: \"${file:sql-runtime-dsn}\", rolePrefix: %q}}\n", db.RolePrefix) +
+				fmt.Sprintf("    - {id: sql-platform, plugin: aiops/sql-platform, roles: [worker], config: {platformDsn: \"${file:sql-platform-dsn}\", migrationDsn: \"${file:sql-migration-dsn}\", roleAdminDsn: \"${file:sql-role-admin-dsn}\", rolePrefix: %q}}\n", db.RolePrefix) +
+				fmt.Sprintf("    - {id: durable, plugin: aiops/durable, roles: [worker], config: {rolePrefix: %q}}\n", db.RolePrefix) +
+				"    - {id: kv-postgres, plugin: aiops/kv-postgres, roles: [worker]}\n" +
+				"    - {id: limiter, plugin: aiops/limiter, roles: [worker]}\n" +
+				"    - {id: telemetry, plugin: aiops/telemetry, roles: [api]}\n" +
+				"    - {id: kek-local-file, plugin: aiops/kek-local-file, roles: [worker], config: {key: \"${file:kek-key}\"}}\n" +
+				"    - {id: secrets, plugin: aiops/secrets, roles: [worker]}\n" +
+				"    - {id: blob-s3, plugin: aiops/blob-s3, roles: [worker], config: {endpoint: \"${file:s3-endpoint}\", bucket: \"${file:s3-bucket}\", accessKey: \"${file:s3-access-key}\", secretKey: \"${file:s3-secret-key}\"}}\n" +
+				"    - {id: jobs-queue, plugin: aiops/jobs-queue, roles: [worker]}\n" +
+				"    - {id: http-server, plugin: aiops/http-server, roles: [api], config: {listen: {public: \"127.0.0.1:0\", internal: \"127.0.0.1:0\", edge: \"127.0.0.1:0\"}}}\n" +
+				"    - {id: events-outbox, plugin: aiops/events-outbox, roles: [worker]}\n",
 		})
 	}})
 	if err != nil {
@@ -500,4 +522,29 @@ func TestPythonHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	trusted.Write(t, target, signed)
+}
+
+// storeRefs provisions one database per process and writes the files of a deployment, those
+// of smokeboot.Refs. config-refs passes file bytes through unchanged.
+func storeRefs(t *testing.T) (*sqlfake.Bundle, string) {
+	t.Helper()
+	db := sqlfake.New(t)
+	if err := smokeboot.ApplyBootstrap(t.Context(), db.DSN, db.RolePrefix); err != nil {
+		t.Fatalf("bootstrap the throwaway database roles: %v", err)
+	}
+	s3 := os.Getenv("AIOPS_TEST_S3")
+	if s3 == "" {
+		t.Fatal("AIOPS_TEST_S3 is unset: the row blob-s3 names the object test store; make test-stores starts one and names it")
+	}
+	files, err := smokeboot.Refs(db.DSN, db.RolePrefix, s3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := t.TempDir()
+	for name, data := range files {
+		if err := os.WriteFile(filepath.Join(refs, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return db, refs
 }

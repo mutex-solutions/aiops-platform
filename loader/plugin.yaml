@@ -25,8 +25,8 @@ hooks: []
 configSchema: {}
 durable: []
 requires:
-  pluginApi: "0.4"
+  pluginApi: "0.6"
   definitions:
-    composition: ["0.1"]
-    launch: ["0.6"]
-    loader: ["0.3"]
+    composition: ["0.2"]
+    launch: ["0.8"]
+    loader: ["0.4"]

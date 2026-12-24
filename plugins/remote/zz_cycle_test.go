@@ -8,16 +8,22 @@ import (
 
 	zzplugin "github.com/mutex-solutions/aiops-platform/plugins/remote"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
+	metricsfake "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0/fake"
 	sidecarsfake "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0/fake"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
 )
 
 func TestCycle(t *testing.T) {
 	launchFake, launchPlugin := launchfake.New()
 	launchFake.Flags = map[string]string{"home": t.TempDir()}
+	metricsFake, metricsPlugin := metricsfake.New()
 	sidecarsFake, sidecarsPlugin := sidecarsfake.New()
+	tenantsFake, tenantsPlugin := tenantsfake.New()
 	cycle.Run(t, zzplugin.Plugin, nil, nil,
 		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
+		cycle.Fake{Plugin: metricsPlugin, Inventory: metricsFake.Inventory},
 		cycle.Fake{Plugin: sidecarsPlugin, Inventory: sidecarsFake.Inventory},
+		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
 	)
 }

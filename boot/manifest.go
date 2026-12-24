@@ -72,7 +72,7 @@ type Manifest struct {
 	Registers    []ManifestKey
 	Hooks        []ManifestHook
 	ConfigSchema map[string]any
-	Durable      []any // empty until S3 fixes the shape of an entry
+	Durable      []any // each entry a map[string]any of the shape that ADR-048 fixes at S3
 	Requires     ManifestRequires
 }
 
@@ -239,10 +239,7 @@ func ReadManifest(file string, data []byte, mode ManifestMode) (Manifest, error)
 		m.ConfigSchema = r.schema(n)
 	}
 	if n := f["durable"]; n != nil {
-		m.Durable = []any{}
-		if len(r.list(n, "durable")) > 0 {
-			r.fail(n, "durable holds no entry until S3 fixes its shape (ADR-048 decision 11)")
-		}
+		m.Durable = r.durable(n, m.Instantiable)
 	}
 	m.Requires = r.requires(f["requires"], m.Runtimes)
 	switch n, rt := f["entrypoint"], f["runtimes"]; {
@@ -255,7 +252,7 @@ func ReadManifest(file string, data []byte, mode ManifestMode) (Manifest, error)
 	if m.Instantiable && !slices.Contains(m.Runtimes, "inproc") {
 		r.fail(f["instantiable"], "instantiable: true is valid only on a manifest whose runtimes holds inproc (ADR-048 decision 39)")
 	}
-	if m.Instantiable && (owner != "aiops" || len(m.Registers) == 0 || len(m.Provides)+len(m.Hooks)+len(m.Durable) > 0) {
+	if m.Instantiable && (owner != "aiops" || len(m.Registers) == 0 || len(m.Provides)+len(m.Hooks) > 0) {
 		r.fail(f["instantiable"], "instantiable: true marks a plugin of the owner aiops that registers contributions and nothing else")
 	}
 	if m.Capabilities != nil && !pack {
@@ -533,6 +530,178 @@ func (r *mreader) requires(n *yaml.Node, runtimes []string) ManifestRequires {
 		r.fail(n, "requires states remoteProtocol exactly when runtimes holds remote, with at least one major")
 	}
 	return q
+}
+
+// durable reads the generated durable list (ADR-064 decision 26; ADR-048
+// decision 11, fixed at S3). It holds the shape of each entry and the instantiable rule.
+// The gate judges what a well-formed entry says: checks 1 and 7 that of in-process code
+// (durableClauses), and check 9 the kinds that remote code may hold (remoteClauses).
+func (r *mreader) durable(n *yaml.Node, instantiable bool) []any {
+	out := []any{}
+	for _, c := range r.list(n, "durable") {
+		v, err := r.value(c, "", 1)
+		if !r.keep(err) {
+			return out
+		}
+		e, ok := plain(v).(map[string]any)
+		if !ok {
+			r.fail(c, "an entry of durable must be a mapping")
+			return out
+		}
+		kind, _ := e["kind"].(string)
+		if !r.durableEntry(c, e, kind) {
+			return out
+		}
+		if instantiable && !scopedKind(kind) {
+			r.fail(c, "instantiable: true admits only kv, blob and secretScope durable entries, not %s (ADR-064 decision 26)", kind)
+			return out
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func durableIdentRE() *regexp.Regexp { return regexp.MustCompile(`^[a-z_][a-z0-9_]*$`) }
+func durableNameRE() *regexp.Regexp  { return regexp.MustCompile(`^[a-z][a-z0-9_-]*$`) }
+func hexRE() *regexp.Regexp          { return regexp.MustCompile(`^[0-9a-f]{64}$`) }
+
+func durableIdent(s string) bool {
+	return len(s) > 0 && len(s) <= 63 && durableIdentRE().MatchString(s)
+}
+func durableName(s string) bool { return len(s) > 0 && len(s) <= 63 && durableNameRE().MatchString(s) }
+
+// durableKeys fails unless e holds exactly the keys allowed, each kind's fields
+// required.
+func (r *mreader) durableKeys(c *yaml.Node, e map[string]any, allowed ...string) bool {
+	for k := range e {
+		if !slices.Contains(allowed, k) {
+			r.fail(c, "durable entry holds unknown field %q", k)
+			return false
+		}
+	}
+	for _, k := range allowed {
+		if _, ok := e[k]; !ok {
+			r.fail(c, "durable entry states %s", k)
+			return false
+		}
+	}
+	return true
+}
+
+func (r *mreader) durableEntry(c *yaml.Node, e map[string]any, kind string) bool {
+	switch kind {
+	case "schema":
+		fields := []string{"kind", "version", "migrator", "migrations", "catalog", "platformTables"}
+		if e["migrator"] == true {
+			fields = append(fields, "line")
+		}
+		if !r.durableKeys(c, e, fields...) {
+			return false
+		}
+		version, ok := e["version"].(int64)
+		if !ok || version < 1 || version > math.MaxInt32 {
+			r.fail(c, "durable schema version must be a positive integer")
+			return false
+		}
+		if _, ok := e["migrator"].(bool); !ok {
+			r.fail(c, "durable schema migrator must be true or false")
+			return false
+		}
+		if line, ok := e["line"].(string); e["migrator"] == true && (!ok || !durableName(line)) {
+			r.fail(c, "durable schema line is not a lowercase identifier")
+			return false
+		}
+		if catalog, ok := e["catalog"].(string); !ok || !hexRE().MatchString(catalog) {
+			r.fail(c, "durable schema catalog must be a 64-digit lowercase hex digest")
+			return false
+		}
+		ms, ok := e["migrations"].([]any)
+		if !ok || int64(len(ms)) != version {
+			r.fail(c, "durable schema migrations must hold one entry per version")
+			return false
+		}
+		for i, raw := range ms {
+			m, ok := raw.(map[string]any)
+			if !ok || !r.durableKeys(c, m, "kind", "version") {
+				r.fail(c, "durable schema migration must be a mapping of kind and version")
+				return false
+			}
+			if m["kind"] != "expand" && m["kind"] != "contract" {
+				r.fail(c, "durable schema migration kind must be expand or contract")
+				return false
+			}
+			if v, ok := m["version"].(int64); !ok || v != int64(i+1) {
+				r.fail(c, "durable schema migration versions are contiguous from 1")
+				return false
+			}
+		}
+		tables, ok := e["platformTables"].([]any)
+		if !ok {
+			r.fail(c, "durable schema platformTables must be a list")
+			return false
+		}
+		last := ""
+		for _, raw := range tables {
+			t, ok := raw.(string)
+			if !ok || !durableIdent(t) {
+				r.fail(c, "durable schema platformTables entry is not a lowercase SQL identifier")
+				return false
+			}
+			if t <= last {
+				r.fail(c, "durable schema platformTables is a set: each entry once, sorted")
+				return false
+			}
+			last = t
+		}
+	case "kv", "blob", "secretScope":
+		return r.durableKeys(c, e, "kind")
+	case "jobKind":
+		if !r.durableKeys(c, e, "kind", "name", "class") {
+			return false
+		}
+		if name, _ := e["name"].(string); !durableName(name) {
+			r.fail(c, "durable jobKind name is not a lowercase identifier")
+			return false
+		}
+		switch e["class"] {
+		case "ingest", "notify", "investigate", "remediate", "reconcile", "compliance", "deliver", "report":
+		default:
+			r.fail(c, "durable jobKind class is not one of the eight queue classes")
+			return false
+		}
+	case "sidecar", "external":
+		if !r.durableKeys(c, e, "kind", "name") {
+			return false
+		}
+		if name, _ := e["name"].(string); !durableName(name) {
+			r.fail(c, "durable %s name is not a lowercase identifier", kind)
+			return false
+		}
+	case "definitionOwned":
+		if !r.durableKeys(c, e, "kind", "key", "name", "version", "digest") {
+			return false
+		}
+		if key, _ := e["key"].(string); key == "" {
+			r.fail(c, "durable definitionOwned key is empty")
+			return false
+		}
+		if name, _ := e["name"].(string); !durableIdent(name) {
+			r.fail(c, "durable definitionOwned name is not a lowercase SQL identifier")
+			return false
+		}
+		if version, ok := e["version"].(int64); !ok || version < 1 || version > math.MaxInt32 {
+			r.fail(c, "durable definitionOwned version must be a positive integer")
+			return false
+		}
+		if digest, _ := e["digest"].(string); !hexRE().MatchString(digest) {
+			r.fail(c, "durable definitionOwned digest must be 64 lowercase hex digits")
+			return false
+		}
+	default:
+		r.fail(c, "durable entry kind %q is unknown", kind)
+		return false
+	}
+	return true
 }
 
 // majors reads a list of protocol majors, requires.remoteProtocol or

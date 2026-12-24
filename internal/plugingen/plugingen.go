@@ -278,7 +278,7 @@ func Accessor(have string, file *ast.File) string {
 
 // Factory reports whether a file of a plugin package declares the factory of the module
 // table, a package-level func Proxy with three parameters and two results, func(manifest
-// []byte, load time.Duration, report func(string)) (kernel.Plugin, error); the
+// []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error); the
 // generators of a table read it only from the package that declares aiops/remote in a
 // release module (ADR-044 decision 39; its note of 2026-12-14, ADR-041 decision 16).
 func Factory(file *ast.File) bool {
@@ -347,22 +347,7 @@ func main() {
 // plugin.Generate reads from the plugin's value, with requires.remoteProtocol, sorted,
 // when remote. It sets t.ID.
 func runDriver(t *target, remote bool) (plugin.Generated, error) {
-	tmp, err := os.MkdirTemp("", "plugingen-")
-	if err != nil {
-		return plugin.Generated{}, err
-	}
-	defer os.RemoveAll(tmp)
-	main := driver(t.ImportPath, t.Accessor, remote)
-	mainFile := filepath.Join(tmp, "main.go")
-	virtual := filepath.Join(t.Dir, "zz_plugingen", "main.go")
-	overlay, err := json.Marshal(map[string]map[string]string{"Replace": {virtual: mainFile}})
-	if err == nil {
-		err = errors.Join(os.WriteFile(mainFile, []byte(main), 0o644), os.WriteFile(filepath.Join(tmp, "overlay.json"), overlay, 0o644))
-	}
-	if err != nil {
-		return plugin.Generated{}, err
-	}
-	out, err := goCmd(t.Dir, "run", "-overlay", filepath.Join(tmp, "overlay.json"), "./zz_plugingen")
+	out, err := runMain(t.Dir, driver(t.ImportPath, t.Accessor, remote))
 	if err != nil {
 		return plugin.Generated{}, err
 	}
@@ -377,11 +362,82 @@ func runDriver(t *target, remote bool) (plugin.Generated, error) {
 		return plugin.Generated{}, fmt.Errorf("%s: the driver printed %q: %w", t.ImportPath, out, err)
 	}
 	exact(res.Generated.ConfigSchema)
+	// durable entries carry integer versions and flags as JSON numbers; turn them
+	// back into int64/bool-like data so the manifest writer emits integers, not quoted
+	// json.Number strings (ADR-064 decisions 3 and 26).
+	exact(res.Generated.Durable)
 	t.ID = res.ID
 	if remote {
 		res.Generated.Requires.RemoteProtocol = slices.Sorted(slices.Values(res.Majors))
 	}
 	return res.Generated, nil
+}
+
+// runMain builds and runs the program main as a package of the module of dir, in an
+// overlay and never on disk, and returns what it prints.
+func runMain(dir, main string) ([]byte, error) {
+	tmp, err := os.MkdirTemp("", "plugingen-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	mainFile := filepath.Join(tmp, "main.go")
+	virtual := filepath.Join(dir, "zz_plugingen", "main.go")
+	overlay, err := json.Marshal(map[string]map[string]string{"Replace": {virtual: mainFile}})
+	if err == nil {
+		err = errors.Join(os.WriteFile(mainFile, []byte(main), 0o644), os.WriteFile(filepath.Join(tmp, "overlay.json"), overlay, 0o644))
+	}
+	if err != nil {
+		return nil, err
+	}
+	return goCmd(dir, "run", "-overlay", filepath.Join(tmp, "overlay.json"), "./zz_plugingen")
+}
+
+// Migrations returns the SQL files of the schema that the plugin in dir declares, by the
+// names that the durable leader reads them under, for the lint of plugin check (ADR-064
+// decision 27). As the Spec of a plugin is read, a program of the plugin's module prints
+// them. A schema that a migrator makes has files with no SQL.
+func Migrations(dir string) (map[string]string, error) {
+	t, err := readTarget(dir)
+	if err != nil {
+		return nil, err
+	}
+	out, err := runMain(t.Dir, fmt.Sprintf(`package main
+
+import (
+	"encoding/json"
+	"io/fs"
+	"os"
+
+	target %q
+	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
+)
+
+func main() {
+	files := map[string]string{}
+	d, err := plugin.DurableModule(target.%s)
+	if err == nil && d.Migrations != nil {
+		var names []string
+		names, err = fs.Glob(d.Migrations, "*.sql")
+		for _, name := range names {
+			b, rerr := fs.ReadFile(d.Migrations, name)
+			if files[name] = string(b); rerr != nil {
+				err = rerr
+			}
+		}
+	}
+	if err != nil {
+		os.Stderr.WriteString(err.Error() + "\n")
+		os.Exit(1)
+	}
+	_ = json.NewEncoder(os.Stdout).Encode(files)
+}
+`, t.ImportPath, t.Accessor))
+	if err != nil {
+		return nil, err
+	}
+	var files map[string]string
+	return files, json.Unmarshal(out, &files)
 }
 
 // exact turns each json.Number in v into an int64 when it is one and a float64
@@ -463,8 +519,8 @@ func fakesProvide(fakes []Definition, provides []plugin.KeyRef) error {
 
 // cycleConfig returns the Go literal of testdata/cycle.yaml in dir, or "nil". The
 // file is read as a layer reads a row config (boot.ParseConfig), so the cycle test
-// mounts only a config that the launcher would hand the row. A reference is refused:
-// nothing resolves it in the cycle test.
+// mounts only a config that the launcher would hand the row. A reference is refused, but
+// for rolePrefixRef: nothing resolves it in the cycle test.
 func cycleConfig(dir string) (string, error) {
 	file := filepath.Join(dir, "testdata", "cycle.yaml")
 	src, err := os.ReadFile(file)

@@ -136,6 +136,8 @@ entries:
 
   - id: river
     names: [river, riverqueue]
+    plugins: [jobs-queue]
+    bundle: aiops-jobs-queue
     form: library
     behind: jobs
     modules:
@@ -155,7 +157,7 @@ entries:
       - {source: "github.com/riverqueue/river{,/riverdriver,/riverdriver/riverpgxv5,/rivershared,/rivertype}@v0.51.2 LICENSE and rivershared@v0.51.2/levenshtein/License.txt", read: "2026-11-23", version: v0.51.2}
     mark: needs-approval
     importers:
-      - {dir: plugins/jobs-river, decision: "07-c4-plugin-sdk.md:70, the S0 probes"}
+      - {dir: plugins/jobs-queue, decision: "ADR-064 decision 11: the jobs provider, under a role id until the mark is cleared (decision 53)"}
     contains:
       - {module: github.com/tidwall/gjson, version: v1.20.0, licence: MIT}
       - {module: github.com/tidwall/match, version: v1.2.0, licence: MIT}
@@ -177,7 +179,18 @@ entries:
       - {source: github.com/jackc/pgx/v5@v5.11.0 LICENSE, read: "2026-11-23", version: v5.11.0}
     mark: needs-approval
     importers:
-      - {dir: plugins/jobs-river, decision: "07-c4-plugin-sdk.md:70, the S0 probes"}
+      - {dir: plugins/jobs-queue, decision: "ADR-064 decision 11: the jobs provider hands the transaction and the pool of sqlDriver to its library"}
+      - {dir: plugins/sql-postgres, decision: "ADR-064 decisions 8 and 22: the PostgreSQL dialect provider"}
+      - {dir: plugins/sql-platform, decision: "ADR-064 decisions 8 and 22: the platform and migration provider"}
+      - {dir: plugins/durable, decision: "ADR-064 decisions 9 and 26: the durable leader's platform transactions and its test doubles"}
+      - {dir: plugins/kv-postgres, decision: "ADR-064 decision 10: the PostgreSQL key-value provider"}
+      - {dir: plugins/events-outbox, decision: "ADR-064 decision 12: the PostgreSQL outbox provider"}
+      - {dir: test/dist/plugins/events-poll, decision: "ADR-064 decision 12: the second allowed provider of events, in the test release alone"}
+      - {dir: sdk/def/sql/v0/driver, decision: "ADR-064 decisions 8 and 22: the PostgreSQL dialect driver, never the root sql definition package"}
+      - {dir: sdk/def/sql/v0/fake, decision: "ADR-064 decisions 8 and 22: the sql fake"}
+      - {dir: sdk/def/sql/v0/conformance, decision: "ADR-064 decisions 8 and 22: the sql conformance suite"}
+      - {dir: sdk/testkit/sqlfake, decision: "ADR-064 decisions 8, 22 and 37: the throwaway PostgreSQL test database"}
+      - {dir: cmd/aiopsctl/smokeboot, decision: "ADR-064 decisions 8, 22, 35 and 37: the throwaway PostgreSQL store and role bootstrap of plugin smoke, kept out of internal/authoring"}
     contains:
       - {module: github.com/jackc/pgpassfile, version: v1.0.0, licence: MIT}
       - {module: github.com/jackc/pgservicefile, version: v0.0.0-20240606120523-5a60cdf6a761, licence: MIT}
@@ -561,6 +574,49 @@ entries:
       - {dir: tools/adaptergen, decision: "ADR-063 decisions 42 and 45: the adapter generator reads the descriptor set of the compiler and runs protoc-gen-go at this pin (ADR-054 decision 33)"}
     default: false
 
+  # The Go messages of OTLP, the wire of the logs, the metrics and the spans of a remote
+  # plugin (ADR-063, addition of 2026-12-23; ADR-064 decision 39). sdk/remotehost encodes
+  # them and plugins/remote decodes them, each as the bytes of a frame of the remote
+  # protocol. Of its packages common/v1, resource/v1, logs/v1, metrics/v1 and trace/v1 are
+  # linked, which reach protobuf-go alone. At v1.11.0 the module raises genproto, so the
+  # pin is v1.10.0; the LICENSE of the two is one file.
+  - id: opentelemetry-proto-go
+    names: [opentelemetry-proto-go]
+    form: library
+    behind: none
+    modules: [go.opentelemetry.io/proto/otlp]
+    pin: v1.10.0
+    licence: Apache-2.0
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: "go.opentelemetry.io/proto/otlp@v1.10.0 LICENSE, SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4, the Apache License 2.0 with its appendix left as the template; the module has no NOTICE; each of its five data packages is one generated file with the Apache-2.0 notice and \"Copyright 2019, OpenTelemetry Authors\" or 2020, and imports protobuf-go and another of the five", read: "2026-12-23", version: v1.10.0}
+    mark: needs-approval
+    importers:
+      - {dir: plugins/remote, decision: "ADR-063, addition of 2026-12-23 on the require lists: the proxy, which decodes"}
+      - {dir: sdk/remote, decision: "ADR-063, addition of 2026-12-23 on the require lists: the cross tests of the kernel side, which read what the host sends", tests: true}
+      - {dir: sdk/remotehost, decision: "ADR-063, addition of 2026-12-23 on the require lists: the plugin-side host, which encodes"}
+      - {dir: test/remotewire, decision: "ADR-063, addition of 2026-12-23 on the require lists: the cross tests of the Python SDK, which read what serve() sends", tests: true}
+    default: false
+
+  # Refused by name (ADR-063, addition of 2026-12-23): the service packages of the module
+  # above. They alone need grpc-gateway and genproto/googleapis/api, and their request
+  # messages have the bytes of the data messages. The entry has no importer, and U2 judges an
+  # import by the longest module path, so it refuses each of these packages everywhere.
+  - id: opentelemetry-proto-collector
+    names: [opentelemetry-proto-collector]
+    form: library
+    behind: none
+    modules: [go.opentelemetry.io/proto/otlp/collector]
+    pin: v1.10.0
+    licence: Apache-2.0
+    verdict: replace-or-rebuild
+    modes: [none]
+    evidence:
+      - {source: "go.opentelemetry.io/proto/otlp@v1.10.0 collector/logs/v1, collector/metrics/v1 and collector/trace/v1, whose files *.pb.gw.go import grpc-gateway/v2", read: "2026-12-23", version: v1.10.0}
+    mark: needs-approval
+    default: false
+
   # The proto compiler release of protocolbuffers/protobuf, the one compiler of ADR-063
   # decision 45, in the form of ADR-054 decision 33. The adapter generator fetches it by
   # version and by the SHA-256 of its archive and of its binary into a temporary
@@ -695,6 +751,54 @@ entries:
     evidence:
       - {source: "s0-reference-pins.md:92-97, the core COPYRIGHT and the packaging LICENSE, each recorded by its hash", read: "2026-11-23", version: 16.15-trixie}
     mark: needs-approval
+    default: false
+
+  # The engine of sqlfake on a machine with no container runtime and no DSN (ADR-064
+  # decisions 37 and 52): the binaries of PostgreSQL 16.15 for linux/amd64, with the 30
+  # Debian 12 libraries that they load, each under its own notice in the archive. Go's
+  # compress/gzip and archive/tar unpack it, so it brings no decompressor in. initdb and
+  # postgres alone are run; psql, the one program that loads readline, is not.
+  - id: postgresql-binaries
+    names: [postgresql-binaries, theseus-rs]
+    form: process
+    behind: none
+    pin: "16.15.1"
+    licence: PostgreSQL AND LicenseRef-debian-12-bundled-libraries
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "Fetched from its publisher by SHA-256, by the machine that runs a test and into the cache of its user; never linked, shipped, mirrored or baked into an image or a bundle of ours, since it holds GPL, LGPL and Sleepycat libraries", row: L5}
+    evidence:
+      - {source: "github.com/theseus-rs/postgresql-binaries, release 16.15.1, postgresql-16.15.1-x86_64-unknown-linux-gnu.tar.gz, 39375696 bytes, SHA-256 0c42e7c05f0cb596b82ac07990c96fc261ec2e8106055d557c76442d712dbf74: LICENSE of the packaging, SHA-256 4566087334ddb7b09c646223790543cf64c4a9aa1b2a2f934b842bef070e6068, and COPYRIGHT of the core, SHA-256 3d6af92ff8a4c2cdf69afb1cf44edea727922f5cd0cf8b5f72b11cdecac8fdfd, both the PostgreSQL licence; source-input.json, the tag REL_16_15, commit 7d3e000c5961a544302072058a1184e9a588837b, with one packaging patch, to plpython; runtime-dependencies.json; the 30 notices of dependency-notices/", read: "2026-12-23", version: "16.15.1"}
+    mark: needs-approval
+    importers:
+      - {dir: sdk/testkit/sqlfake/embedded, decision: "ADR-064 decision 37: the embedded engine names the archive that it fetches"}
+    contains:
+      - {package: "bzip2", version: "1.0.8-5+b1", licence: bzip2-1.0.6}
+      - {package: "libcom-err", version: "1.47.0-2+b2", licence: GPL-2.0-only}
+      - {package: "libxcrypt", version: "1:4.4.33-2", licence: LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND 0BSD}
+      - {package: "Berkeley DB", version: "5.3.28+dfsg2-1", licence: Sleepycat AND BSD-3-Clause}
+      - {package: "expat", version: "2.5.0-1+deb12u4", licence: MIT}
+      - {package: "libffi", version: "3.4.4-1", licence: MIT}
+      - {package: "libgcc and libstdc++", version: "12.2.0-14+deb12u1", licence: GPL-3.0-or-later WITH GCC-exception-3.1}
+      - {package: "MIT Kerberos (libgssapi-krb5, libk5crypto, libkrb5, libkrb5support)", version: "1.20.1-2+deb12u5", licence: LicenseRef-krb5-notice}
+      - {package: "ICU", version: "72.1-3+deb12u1", licence: MIT}
+      - {package: "keyutils", version: "1.6.3-2", licence: LGPL-2.0-or-later}
+      - {package: "lz4", version: "1.9.4-1", licence: BSD-2-Clause}
+      - {package: "liblzma", version: "5.4.1-1+deb12u2", licence: LicenseRef-public-domain}
+      - {package: "ncurses (libncursesw, libtinfo)", version: "6.4-4", licence: MIT AND X11 AND BSD-3-Clause}
+      - {package: "libnsl", version: "1.3.0-2", licence: LGPL-2.1-only AND LGPL-2.1-or-later AND BSD-3-Clause}
+      - {package: "OSSP uuid", version: "1.6.2-1.5+b11", licence: ISC}
+      - {package: "CPython", version: "3.11.2-6+deb12u9", licence: Python-2.0}
+      - {package: "readline", version: "8.2-1.3", licence: GPL-3.0-or-later}
+      - {package: "SQLite", version: "3.40.1-2+deb12u2", licence: LicenseRef-public-domain}
+      - {package: "OpenSSL", version: "3.0.22-1~deb12u1", licence: Apache-2.0}
+      - {package: "libtirpc", version: "1.3.3+ds-1", licence: BSD-3-Clause AND BSD-2-Clause AND BSD-4-Clause AND LGPL-2.1-or-later}
+      - {package: "libuuid", version: "2.38.1-5+b1", licence: BSD-3-Clause}
+      - {package: "libxml2", version: "2.9.14+dfsg-1.3~deb12u6", licence: MIT AND ISC}
+      - {package: "libxslt", version: "1.1.35-1+deb12u4", licence: MIT}
+      - {package: "zstd", version: "1.5.4+dfsg2-5", licence: BSD-3-Clause OR GPL-2.0-only}
+      - {package: "zlib", version: "1:1.2.13.dfsg-1", licence: Zlib}
     default: false
 
   # The registry of the S2a and S2b exit jobs (ADR-060 decisions 30 and 34;
@@ -956,6 +1060,30 @@ entries:
     mark: needs-approval
     default: false
 
+  # The object store of the test jobs and the exits (ADR-064 decisions 36, 52 and 55): the
+  # open-source image alone, its linux/amd64 manifest pinned by digest. The program is
+  # Apache-2.0. The image is Alpine with fuse, curl, su-exec, libgcc and OpenSSL
+  # (docker/Dockerfile.go_build at the tag), so it holds GPL-2.0 packages, busybox among
+  # them; the licence of each package of the image is not read.
+  - id: seaweedfs
+    names: [seaweedfs]
+    form: process
+    behind: none
+    images:
+      - {ref: "chrislusf/seaweedfs:4.57@sha256:565d076faa982b4bf170651ca9431c9d5a55340b557a195c36bb8f0540027580", key: the object store of the test stores}
+    pin: "4.57"
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "Pulled by digest in CI and by a developer's run alone, never shipped, mirrored or baked into an image of ours, since its layers hold GPL-2.0 packages and their licences are not read one by one", row: L5}
+      - {condition: "The open-source image chrislusf/seaweedfs alone, run with no -license flag, no SEAWEED_LICENSE and no artifact of the Enterprise Edition", row: L9}
+    evidence:
+      - {source: "github.com/seaweedfs/seaweedfs at the tag 4.57, commit 7ccf7edddc94ae5a5a86ba8fa34acefbb8a706e1: LICENSE, the Apache License 2.0, SHA-256 d789d433cc11da163273d1e39be2e8fa67642f9a58ef220d3f258fa9c14ef613; docker/Dockerfile.go_build and docker/entrypoint.sh, the packages and the command of the image; weed/command/mini.go and weed/s3api/auth_credentials.go, the options and the identity it starts with", read: "2026-12-22", version: "4.57"}
+      - {source: "the registry's index sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f of the tag 4.57, its linux/amd64 manifest, the ref above, and the config sha256:b972322f37c67f1b3824d17a9e06057dbf14e047d39f6b2e90b495857b2dd3b4 of that manifest", read: "2026-12-22", version: "4.57"}
+    mark: needs-approval
+    default: false
+
   - id: seaweedfs-enterprise
     names: [seaweedfs-enterprise]
     form: process
@@ -1079,6 +1207,29 @@ entries:
       - {package: upb, version: v36.2, licence: BSD-3-Clause}
       - {package: utf8_range, version: v36.2, licence: MIT}
       - {package: libgcc, version: GCC 10.2.1, licence: GPL-3.0-or-later WITH GCC-exception-3.1}
+    default: false
+
+  # The Python messages of OTLP, the wire of the logs, the metrics and the spans of a Python
+  # plugin (ADR-063, addition of 2026-12-23; ADR-064 decision 39). aiops_sdk/telemetry.py
+  # encodes them, each as the bytes of a frame of the remote protocol; it imports the
+  # modules common/v1, logs/v1, metrics/v1 and trace/v1, which reach resource/v1 and the
+  # message runtime alone. The package's collector modules are imported by nothing here.
+  - id: opentelemetry-proto-python
+    names: [opentelemetry-proto-python]
+    form: library
+    behind: none
+    packages: [opentelemetry-proto]
+    imports:
+      python: [opentelemetry.proto.common.v1, opentelemetry.proto.logs.v1, opentelemetry.proto.metrics.v1, opentelemetry.proto.trace.v1]
+    pin: 1.46.2
+    licence: Apache-2.0
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: "opentelemetry_proto-1.46.2-py3-none-any.whl, 72,492 bytes, SHA-256 541730434c7e286b36add8f6cb9ec999e5ba9d005486e2542d5abe6cab540872, whose licenses/LICENSE is the text of the entry (SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4), with no NOTICE and no native code, and whose METADATA declares Apache-2.0 and requires protobuf<8.0,>=5.0 alone; opentelemetry_proto-1.46.2.tar.gz, SHA-256 2e9a64b5c4ede462fd40fb652df83056ed2dd5b1f0635bc9558bb7363a39a3e9, whose import package is the same, evidence only (licence record 10.3)", read: "2026-12-23", version: 1.46.2}
+    mark: needs-approval
+    importers:
+      - {dir: python, decision: "ADR-063, addition of 2026-12-23 on the require lists: the telemetry clients of the Python SDK, the pin file and the build file"}
     default: false
 
   - id: typing-extensions
@@ -1305,8 +1456,12 @@ exceptions:
     source: 00-decisions.md:268; ADR-054 decision 45
   - item: The PostgreSQL dialect behind sql, sql.Bound, platformSql and sqlDriver
     tokens: [postgres, postgresql, pgx]
-    places: [those definitions and their suites, the sql fake and sdk/testkit/sqlfake, an import of pgx v5 in sdk/def/sql, the participants of sqlDriver, the suffix of a row on the allow-list that wraps it, 00 §2.1 row 9]
-    source: 00-decisions.md:267; ADR-054 decision 23
+    places: [sdk/def/sql/, sdk/testkit/sqlfake/, sdk/go.mod, sdk/go.sum, sdk/testkit/go.mod, sdk/testkit/go.sum, plugins/sql-postgres/, plugins/sql-platform/, plugins/durable/, the suffix of a row on the allow-list that wraps it, 00 §2.1 row 9]
+    source: 00-decisions.md:267, :268; ADR-054 decision 23, note of 2026-12-19 on group 1
+  - item: The River transaction and tables behind the sqlDriver and durable definitions
+    tokens: [river]
+    places: [sdk/def/sql/v0/driver/, sdk/def/durable/, the suffix of a row on the allow-list that wraps it]
+    source: ADR-064 decisions 8, 9, 22 and 27; ADR-054 note of 2026-12-19 on group 1
   - item: The two query dialect keys, metricsQuery and logsQuery
     tokens: [promql, prometheus, logql, loki]
     places: [the definition of its key, its fake and its suite, in prose, doc comments and query text; logql and loki in prose only]
@@ -1337,4 +1492,4 @@ exceptions:
     source: 00-decisions.md:267, SPDX identifiers; ADR-054 decision 21, owner answer of 2026-11-26
 
 # The base provider allow-list (ADR-054 decision 10).
-baseProviders: [sql-postgres, sql-platform, kv-postgres, blob-s3, llm-provider-openai-compatible, identity-oidc, notifier-email, jobs-river]
+baseProviders: [sql-postgres, sql-platform, kv-postgres, blob-s3, llm-provider-openai-compatible, identity-oidc, notifier-email, jobs-queue]

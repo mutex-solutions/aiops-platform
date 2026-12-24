@@ -4,10 +4,12 @@ package reload
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
@@ -18,8 +20,8 @@ import (
 // JSON lines on a stream socket, version 1. The client sends one request; the row
 // reload-socket answers with one or more reply lines and closes. Each line is one
 // JSON object in UTF-8 ended by a newline. After a submit or an await the row writes
-// the result as it stands and, when that is not final, the final result; an error
-// line is always the last line.
+// the result as it stands and, when that is not final, the final result; to drained and
+// to purge it answers one line (decisions 28 and 29); an error line is always the last line.
 //
 // Within version 1 a field, an op value or a command value is added and never changed
 // or removed, and a reader ignores a field it does not know; testdata/wire-v1.golden
@@ -32,23 +34,34 @@ const (
 	SocketFile = "reload.sock"
 	LockFile   = "reload.lock"
 	StatusFile = "status.json"
+	// StoresFile holds by profile the plugins that keep the data of each durable-class key,
+	// {"<profile>": {"<key>": ["<plugin id>"]}}, as the last process left them (ADR-064
+	// decision 30).
+	StoresFile = "stores.json"
 	// MaxSocketPath is the longest socket path that Linux holds: 108 bytes with the
 	// terminating NUL.
 	MaxSocketPath = 107
 )
 
 // WireVersion is the version of the wire format; MaxRequest bounds a request line,
-// its newline included.
+// its newline included; MaxScope bounds the scope of a purge, as a plugin id is bounded:
+// an owner and a name of at most 128 bytes each (ADR-048 decision 29).
 const (
 	WireVersion = 1
 	MaxRequest  = 4096
+	MaxScope    = 128 + 1 + 128
 )
 
 // The op values of a request.
 const (
-	OpSubmit = "submit"
-	OpAwait  = "await"
+	OpSubmit  = "submit"
+	OpAwait   = "await"
+	OpDrained = "drained" // added at 0.3: read-only, with no command and no id
+	OpPurge   = "purge"   // added at 0.3: with a scope, and no command and no id
 )
+
+// Ops returns the op values of version 1.
+func Ops() []string { return []string{OpSubmit, OpAwait, OpDrained, OpPurge} }
 
 // The commands a submit carries. The row submits Op{Source: SourcePrefix + command}.
 const (
@@ -64,8 +77,9 @@ func Commands() []string {
 	return []string{CommandEnable, CommandDisable, CommandRemove, CommandInstall}
 }
 
-// The causes of an error, a closed list. The first nine are the errors of this
-// definition, one for each that the error matches; the last four are the transport's.
+// The causes of an error, a closed list. The first ten are the errors of this
+// definition, one for each that the error matches; the next four are the transport's, and
+// the last three those of a purge (ADR-062 decision 29). An error may have none.
 const (
 	CauseQueueFull    = "queue-full"
 	CauseClosed       = "closed"
@@ -76,6 +90,7 @@ const (
 	CauseDenied       = "denied"
 	CauseRollback     = "rollback"
 	CauseStateUnknown = "state-unknown"
+	CauseNotDrained   = "not-drained" // added at 0.3
 	// CausePeer: the peer's uid is not the process's effective uid.
 	CausePeer = "peer"
 	// CauseBusy: the row serves its most connections already.
@@ -85,6 +100,13 @@ const (
 	CauseRequest = "request"
 	// CauseVersion: a version the row does not serve.
 	CauseVersion = "version"
+	// CauseInUse: a row of the composition has the scope, and the text names the rows;
+	// CauseNoReconciler: no provider of a kind that the scope has on record is composed, and
+	// the text names the kind; CauseUnavailable: no durable row serves this process. Nothing
+	// was purged after any of the three. They were added at 0.3.
+	CauseInUse        = "in-use"
+	CauseNoReconciler = "no-reconciler"
+	CauseUnavailable  = "unavailable"
 )
 
 // causes maps each error of this definition to its cause, in the order of the list.
@@ -95,6 +117,7 @@ var causes = []struct {
 	{ErrQueueFull, CauseQueueFull}, {ErrClosed, CauseClosed}, {ErrNested, CauseNested},
 	{ErrUnknown, CauseUnknown}, {ErrAbandoned, CauseAbandoned}, {ErrVerdict, CauseVerdict},
 	{ErrDenied, CauseDenied}, {ErrRollback, CauseRollback}, {ErrStateUnknown, CauseStateUnknown},
+	{ErrNotDrained, CauseNotDrained},
 }
 
 // Request is the one request of a connection.
@@ -103,13 +126,41 @@ type Request struct {
 	Op      string `json:"op"`
 	Command string `json:"command,omitempty"` // submit only
 	ID      ID     `json:"id,omitempty"`      // await only
+	Scope   string `json:"scope,omitempty"`   // purge only: a plugin id, or that of an installed artifact
 }
 
-// Reply is one reply line: a result or an error.
+// Reply is one reply line: a result, the answer to drained, the answer to purge or an
+// error. Drained is nil in the other three, and an empty list is written, not left out.
 type Reply struct {
-	V      int         `json:"v"`
-	Result *WireResult `json:"result,omitempty"`
-	Error  *WireError  `json:"error,omitempty"`
+	V       int           `json:"v"`
+	Result  *WireResult   `json:"result,omitempty"`
+	Drained []WireDrained `json:"drained,omitzero"`
+	Purged  *WirePurged   `json:"purged,omitempty"`
+	Error   *WireError    `json:"error,omitempty"`
+}
+
+// WirePurged is what a purge dropped of Scope (ADR-062 decision 29). An empty list says that
+// the registry held nothing of it; a line with no list is refused.
+type WirePurged struct {
+	Scope      string          `json:"scope"`
+	Namespaces []WireNamespace `json:"namespaces"`
+}
+
+// WireNamespace is durable.Dropped: a namespace by its kind and by the name on record.
+type WireNamespace struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+// WireDrained is launch.DrainedAnswer: what the running provider of one durable-class key
+// said (ADR-062 decision 28). Only Drained is a yes.
+type WireDrained struct {
+	Key        string `json:"key"`
+	Row        string `json:"row"`
+	Plugin     string `json:"plugin"`
+	Registered bool   `json:"registered"`
+	Drained    bool   `json:"drained"`
+	Error      string `json:"error"`
 }
 
 // WireError is an error with its causes. A client decides on the causes and prints
@@ -210,10 +261,12 @@ type WireRollback struct {
 
 // ProcessStatus is what a client reads of <home>/run/status.json, which
 // internal/serve writes: the launcher's phase ("starting", "running", "stopping" or
-// "stopped") and the profile it runs.
+// "stopped"), the profile it runs and its role, "all" for every one (from 0.3; ADR-062
+// decision 28).
 type ProcessStatus struct {
 	Phase   string `json:"phase"`
 	Profile string `json:"profile"`
+	Role    string `json:"role"`
 }
 
 // PhaseStopped is the phase of a process that ended.
@@ -253,6 +306,17 @@ func EncodeResult(r Result) WireResult {
 			Generation: b.Generation, Error: EncodeError(b.Err)}
 	}
 	return w
+}
+
+// EncodeDrained returns as as the wire carries them, by key and then by row. An answer of a
+// provider that registered no Drained(), or whose Drained() failed, is not true.
+func EncodeDrained(as []launch.DrainedAnswer) []WireDrained {
+	out := each(as, func(a launch.DrainedAnswer) WireDrained {
+		return WireDrained{Key: a.Key, Row: a.Row, Plugin: a.Plugin, Registered: a.Registered,
+			Drained: a.Drained && a.Registered && a.Err == "", Error: a.Err}
+	})
+	slices.SortFunc(out, func(a, b WireDrained) int { return cmp.Or(cmp.Compare(a.Key, b.Key), cmp.Compare(a.Row, b.Row)) })
+	return out
 }
 
 func digest(d launch.Digest) string { return hex.EncodeToString(d[:]) }
@@ -295,20 +359,27 @@ func Line(v any) []byte {
 }
 
 // DecodeRequest reads one request line. It ignores a field it does not know and
-// leaves the checks of V, Op, Command and ID to the row.
+// leaves the checks of V, Op, Command, ID and Scope to the row.
 func DecodeRequest(line []byte) (Request, error) {
 	var r Request
 	return r, unmarshal(line, &r)
 }
 
-// DecodeReply reads one reply line, which holds a result or an error.
+// DecodeReply reads one reply line, which holds a result, the answer to drained, the answer
+// to purge or an error, and one of them only.
 func DecodeReply(line []byte) (Reply, error) {
 	var r Reply
 	if err := unmarshal(line, &r); err != nil {
 		return Reply{}, err
 	}
-	if (r.Result == nil) == (r.Error == nil) {
-		return Reply{}, errors.New("reload: a reply line holds a result or an error")
+	held := 0
+	for _, has := range []bool{r.Result != nil, r.Drained != nil, r.Purged != nil && r.Purged.Namespaces != nil, r.Error != nil} {
+		if has {
+			held++
+		}
+	}
+	if held != 1 {
+		return Reply{}, errors.New("reload: a reply line holds a result, the answer to drained, the answer to purge or an error")
 	}
 	return r, nil
 }

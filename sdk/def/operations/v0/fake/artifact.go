@@ -48,6 +48,9 @@ func (s served) Pack(_ context.Context, r operations.PackRequest) (operations.Wr
 		if err := errors.Join(absolute("the plugin directory", r.Dir), absolute("the layout", r.Out)); err != nil {
 			return operations.Written{}, err
 		}
+		if err := seedOf(r.Seed, s.f.remote()); err != nil {
+			return operations.Written{}, err
+		}
 		entries, _ := os.ReadDir(r.Out)
 		if _, err := s.f.artifactAt(r.Out); err == nil || len(entries) > 0 {
 			return operations.Written{}, refused("%s is not empty: a layout holds one artifact", r.Out)
@@ -164,7 +167,13 @@ func (s served) Inspect(_ context.Context, r operations.SpecRequest) (operations
 // signers of the home that cover its id and runtimes; the fake runs no suite.
 func (s served) Verify(_ context.Context, r operations.SpecRequest) (operations.Verified, error) {
 	return do(s, "Verify", func() (operations.Verified, error) {
+		if err := seedOf(r.Seed, true); err != nil {
+			return operations.Verified{}, err
+		}
 		a, signer, err := s.f.signer(r.Home, r.Spec)
+		if err == nil {
+			err = seedOf(r.Seed, a.image != "")
+		}
 		if err != nil {
 			return operations.Verified{}, err
 		}

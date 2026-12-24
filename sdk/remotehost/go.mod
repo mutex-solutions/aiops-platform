@@ -6,13 +6,16 @@ toolchain go1.26.8
 
 // sdk/remote, the protocol that the host serves; sdk/kernel, the kernel module that it
 // runs inside the plugin process (ADR-063 decision 8); sdk, whose contrib definitions
-// the adapters of sdk/remote stand for (ADR-063 decision 44); and gRPC and the message
-// library of the remote protocol (ADR-063 decision 42). Only commits with a test
-// marked as expected to fail add sdk/testkit (ADR-063 decision 29).
+// the adapters of sdk/remote stand for (ADR-063 decision 44); gRPC and the message
+// library of the remote protocol (ADR-063 decision 42); and the OTLP messages in which the
+// logs, the metrics and the spans of the process cross (ADR-063, addition of 2026-12-23).
+// Only commits with a test marked as expected to fail add sdk/testkit (ADR-063 decision
+// 29).
 require (
 	github.com/mutex-solutions/aiops-platform/sdk v0.0.0
 	github.com/mutex-solutions/aiops-platform/sdk/kernel v0.0.0
 	github.com/mutex-solutions/aiops-platform/sdk/remote v0.0.0
+	go.opentelemetry.io/proto/otlp v1.10.0
 	google.golang.org/grpc v1.82.1
 	google.golang.org/protobuf v1.36.11
 )

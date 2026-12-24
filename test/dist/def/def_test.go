@@ -14,6 +14,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
+	load "github.com/mutex-solutions/aiops-platform/test/dist/def/load/v0"
 	probe "github.com/mutex-solutions/aiops-platform/test/dist/def/probe/v0"
 	"github.com/mutex-solutions/aiops-platform/test/dist/def/probe/v0/fake"
 	spine "github.com/mutex-solutions/aiops-platform/test/dist/def/spine/v0"
@@ -27,6 +28,7 @@ const mod = "github.com/mutex-solutions/aiops-platform/test/dist/def/"
 // declares suite revision 0, no suite (ADR-060 decision 55).
 func TestTestDefinitionsAgreeWithTheirKeys(t *testing.T) {
 	for dir, keys := range map[string][]kernel.AnyKey{
+		"load/v0":  {load.Key},
 		"probe/v0": {probe.Key},
 		"spine/v0": {spine.Key},
 		"toy/v0":   {toy.StoreKey, toy.PolicyKey, toy.FaultKey},

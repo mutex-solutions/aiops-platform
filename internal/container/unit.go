@@ -612,7 +612,7 @@ func (r Runtime) pull(ctx context.Context, s spec, f facts) (launch.UnitReport, 
 	}
 	f.report.Held = held
 	if !held {
-		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"pull", s.image}}); err != nil {
+		if err := r.pullImage(ctx, "docker", s.image, Stale); err != nil {
 			return f.report, fmt.Errorf("docker pull %s: %w", s.image, err)
 		}
 	}
@@ -740,9 +740,10 @@ func (r Runtime) judgeContainer(f facts, s spec) *launch.UnitRefusal {
 // container that its docker run --name holds is removed (decision 52); then the
 // network and the container are checked, and a refusal stops the instance that this run
 // started and leaves the kernel container unattached; only then is the kernel container
-// attached: on Docker by a detach from the no-network mode, once, and a connect
-// (decision 45), on Podman by a connect alone (decision 69), and the members are read
-// again. Any error once the fragment ran stops the instance that this run started.
+// attached by a connect on both Docker and rootless Podman, with no detach: the kernel
+// starts on the store network (ADR-047 decision 45 and decision 69, as amended by the
+// ADR-064 decision 36 addition of 2026-12-19), and the members are read again. Any error
+// once the fragment ran stops the instance that this run started.
 func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f facts) (_ launch.UnitReport, err error) {
 	started := false
 	defer func() {
@@ -818,12 +819,6 @@ func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f fact
 		if f.report.Attached {
 			st.Kernel = "already-attached"
 		} else {
-			if _, none := k.NetworkSettings.Networks["none"]; none && !f.podman {
-				if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"network", "disconnect", "none", kname}}); err != nil {
-					return f.report, fmt.Errorf("docker network disconnect none %s: %w", kname, err)
-				}
-				st.FromNone = true
-			}
 			prog := "docker"
 			if f.podman {
 				prog = "podman"

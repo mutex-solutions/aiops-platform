@@ -83,7 +83,7 @@ func noUnit(st launch.UnitReport, id, command string) string {
 // the suites through Suite in a runner container of that image, holds what ran to the
 // attestation and stops the unit, removing the image where the runtime did not hold it
 // before. A step that cannot run is not-run, with the text of the error of the part.
-func (l Library) verifyRemote(ctx context.Context, r def.SpecRequest, h Home, src source, a trusted, v *def.Verified) error {
+func (l Library) verifyRemote(ctx context.Context, r def.SpecRequest, h Home, src source, a trusted, seed launch.Seed, v *def.Verified) error {
 	image, suites := def.VerifyStep{Name: "image", Outcome: "not-run"}, def.VerifyStep{Name: "suites", Outcome: "not-run"}
 	defer func() {
 		v.Steps = append(v.Steps, image, suites)
@@ -152,7 +152,7 @@ func (l Library) verifyRemote(ctx context.Context, r def.SpecRequest, h Home, sr
 		defer cancel()
 		_, _ = l.Box.Unit(cctx, launch.UnitRequest{Home: th.Dir, ID: a.ID, Action: "stop", RemoveImage: !pulled.Held})
 	}()
-	suites.Outcome, suites.Reason, err = l.remoteSuites(ctx, h, src, a, th, ref)
+	suites.Outcome, suites.Reason, err = l.remoteSuites(ctx, h, src, a, th, ref, seed)
 	return err
 }
 
@@ -163,7 +163,7 @@ func (l Library) verifyRemote(ctx context.Context, r def.SpecRequest, h Home, sr
 // runs them against a local process, or where it feeds none the binary run once with no
 // definition; what ran held to the attestation. The checks of the runner come before the
 // unit starts.
-func (l Library) remoteSuites(ctx context.Context, h Home, src source, a trusted, th Home, ref string) (string, string, error) {
+func (l Library) remoteSuites(ctx context.Context, h Home, src source, a trusted, th Home, ref string, seed launch.Seed) (string, string, error) {
 	var img struct{ Image string }
 	raw, err := os.ReadFile(h.path("image.yaml"))
 	if err == nil {
@@ -190,7 +190,7 @@ func (l Library) remoteSuites(ctx context.Context, h Home, src source, a trusted
 	case hasError(ds):
 		return "fail", texts(ds), nil
 	}
-	c := &checkRun{l: l, ctx: ctx, r: def.CheckRequest{Dir: dir}, sum: sum, code: true,
+	c := &checkRun{l: l, ctx: ctx, r: def.CheckRequest{Dir: dir}, sum: sum, code: true, seed: seed,
 		unit: &launch.SuiteRequest{Image: ref, RunnerImage: img.Image, Home: th.Dir, ID: a.ID}}
 	// The checks that come before the runner container starts, so that no unit starts for
 	// a run that cannot happen (ADR-061 decision 81).
@@ -351,8 +351,11 @@ func (l Library) smokeRemote(ctx context.Context, r def.BuildRequest, sum launch
 		}
 		return r.Caller.Env(n)
 	}}
+	if r.DSN != "" || r.S3 != "" || r.Network != "" {
+		say(c, "remote code: the released image boots on test stores that this run starts, not on those of --dsn, --s3 and --network")
+	}
 	out, key, home := filepath.Join(tmp, "artifact"), filepath.Join(tmp, "smoke"), filepath.Join(tmp, "home")
-	if _, err := l.Pack(ctx, def.PackRequest{Caller: c, Dir: r.Plugin, Out: out}); err != nil {
+	if _, err := l.Pack(ctx, def.PackRequest{Caller: c, Dir: r.Plugin, Out: out, Seed: r.Seed}); err != nil {
 		return launch.Built{}, err
 	}
 	if _, err := l.GenerateKey(ctx, def.KeyRequest{Caller: c, Prefix: key}); err != nil {
@@ -406,7 +409,8 @@ func (l Library) smokeRemote(ctx context.Context, r def.BuildRequest, sum launch
 		return launch.Built{}, err
 	}
 	boot := func(action string) (launch.BootState, error) {
-		return l.Box.Boot(ctx, launch.BootRequest{Action: action, Image: image, Home: home, Profile: "smoke", Bound: cmp.Or(l.smoke, smokeBound)})
+		return l.Box.Boot(ctx, launch.BootRequest{Action: action, Image: image, Home: home, Profile: "smoke",
+			Bound: cmp.Or(l.smoke, smokeBound)})
 	}
 	defer func() {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
@@ -438,7 +442,11 @@ func (l Library) smokeRemote(ctx context.Context, r def.BuildRequest, sum launch
 		case i >= 0 && st.Rows[i].State == kernel.Active:
 			return launch.Built{Rows: st.Rows}, def.Smoked(st.Rows)
 		case time.Now().After(end):
-			return launch.Built{Rows: st.Rows}, refused("plugin smoke: the row %s of remote code is not ACTIVE within %s of the attach of the kernel container (ADR-061 decision 55, step 6)", row, bound)
+			why := ""
+			if r.Seed != "" {
+				why = "; --seed serves the suites of the pack alone, and the site of this run holds none of its secrets"
+			}
+			return launch.Built{Rows: st.Rows}, refused("plugin smoke: the row %s of remote code is not ACTIVE within %s of the attach of the kernel container (ADR-061 decision 55, step 6)%s", row, bound, why)
 		}
 		select {
 		case <-ctx.Done():
@@ -461,13 +469,13 @@ func bundleRow(dir, id string) (string, error) {
 }
 
 // smokeHome trusts the throwaway key for this remote plugin only. The
-// test profile lists any missing providers after the two shipped bundles
+// test profile lists any missing providers after the shipped bundles of a server
 // and before Install appends the contribution (ADR-061 decision 55).
 func (l Library) smokeHome(ctx context.Context, c def.Caller, home, pub string, sum launch.ManifestSummary) error {
 	if _, err := l.AddTrust(ctx, def.TrustRequest{Caller: c, Home: home, KeyFile: pub, IDs: []string{sum.ID}, Runtimes: []string{"remote"}}); err != nil {
 		return err
 	}
-	bundles := []string{"aiops-core", "aiops-selfhost"}
+	bundles := []string{"aiops-core", "aiops-base", "aiops-selfhost"} // aiops-base has the keys that the signed manifest requires (ADR-064 decision 35)
 	rows, err := l.providers(ctx, sum.Manifest, bundles)
 	if err != nil {
 		return err

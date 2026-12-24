@@ -100,7 +100,7 @@ func (b *runBox) Release(ctx context.Context, against string) (launch.Release, e
 func (b *runBox) Boot(_ context.Context, q launch.BootRequest) (launch.BootState, error) {
 	b.log = append(b.log, "Boot "+q.Action)
 	if q.Action == "start" {
-		b.homes["boot"] = q.Image + " " + q.Profile
+		b.homes["boot"] = q.Image + " " + q.Profile + q.DSN + q.S3 + q.Network
 		return launch.BootState{Container: "aiops-kernel"}, b.bootErr
 	}
 	return launch.BootState{Container: "aiops-kernel", Rows: b.rows}, nil
@@ -109,7 +109,7 @@ func (b *runBox) Boot(_ context.Context, q launch.BootRequest) (launch.BootState
 // verifySite is a home whose trust.yaml lists the author of p for acme/* and the runtime
 // remote, and whose image.yaml names the kernel image by digest, on a library of b; and
 // the spec of remotePlugin that p signed and pushed.
-func verifySite(t *testing.T, b *runBox) (Library, *publisher, string, string) {
+func verifySite(t testing.TB, b *runBox) (Library, *publisher, string, string) {
 	t.Helper()
 	l := Library{Box: b, LockWait: time.Second}
 	p := newPublisher(t, l, "remote")
@@ -329,7 +329,7 @@ func smokeOf(t *testing.T, l Library, dir, repo, against string) (launch.Built, 
 	c := caller()
 	c.Progress = &progress
 	r := def.BuildRequest{Caller: c, BuildRequest: launch.BuildRequest{Plugin: dir, Against: against,
-		ModCache: "not/read", Builder: "not-read"}, Repository: repo}
+		ModCache: "not/read", Builder: "not-read", DSN: "postgres://not-read"}, Repository: repo}
 	b, err := l.Smoke(t.Context(), r)
 	return b, progress.String(), err
 }
@@ -337,7 +337,7 @@ func smokeOf(t *testing.T, l Library, dir, repo, against string) (launch.Built, 
 // smokeRelease pushes a release artifact to reg, an image and the distribution manifest
 // as its referrer, and returns the repository of plugin smoke beside it and the released
 // image by digest.
-func smokeRelease(t *testing.T, reg *ocitest.Registry) (repo, image, against string) {
+func smokeRelease(t testing.TB, reg *ocitest.Registry) (repo, image, against string) {
 	t.Helper()
 	img := reg.Artifact("smoke-release", "", "application/vnd.example.image.v1", nil, ocitest.Layer{MediaType: "application/vnd.example.layer.v1", Data: []byte("server")})
 	rel := reg.Artifact("smoke-release", "", def.DistributionType, &img, ocitest.Layer{MediaType: def.DistributionLayer, Data: []byte("distVersion: 1\n")})
@@ -359,8 +359,8 @@ func TestSmokeSuppliesTheRegistryOfARemoteContribution(t *testing.T) {
 	if _, _, err := smokeOf(t, Library{Box: b, LockWait: time.Second}, dir, repo, against); err != nil {
 		t.Fatal(err)
 	}
-	if got := b.homes["profiles/smoke/profile.yaml"]; got != "bundles: [aiops-core, aiops-selfhost, smoke-providers, acme/echo-remote]\n" {
-		t.Errorf("smoke profile %q, want the provider bundle before the contribution", got)
+	if got := b.homes["profiles/smoke/profile.yaml"]; got != "bundles: [aiops-core, aiops-base, aiops-selfhost, smoke-providers, acme/echo-remote]\n" {
+		t.Errorf("smoke profile %q, want the bundles of a server and the provider bundle before the contribution", got)
 	}
 	if got := b.homes["bundles/smoke-providers/bundle.yaml"]; got != "- insert:\n    - {id: example-dispatch, plugin: aiops/example-dispatch, roles: [edge, api, worker]}\n" {
 		t.Errorf("smoke providers %q, want one dispatcher for the registered key", got)
@@ -491,6 +491,9 @@ func TestSmokeOfRemoteCode(t *testing.T) {
 		b.packBox.sum.Manifest = []byte(`{"uses":[{"key":"echoers","major":0,"as":"need"}],"registers":[]}`)
 		built, progress, err := smokeOf(t, l, dir, repo, against)
 		m := regexp.MustCompile(`the artifact of this run stays in ` + regexp.QuoteMeta(repo) + `: oci://` + regexp.QuoteMeta(repo) + `@(sha256:\w+)\n`).FindStringSubmatch(progress)
+		if !strings.Contains(progress, "test stores that this run starts, not on those of --dsn") {
+			t.Errorf("smoke does not say that it reads no --dsn: %q", progress)
+		}
 		if err != nil || m == nil || len(built.Rows) != 2 {
 			t.Fatalf("Smoke = %+v, %v, progress %q; want the rows and the line of the repository", built, err, progress)
 		}
@@ -499,7 +502,7 @@ func TestSmokeOfRemoteCode(t *testing.T) {
 			t.Errorf("the calls %q, stops %v; want %q and the image removed", b.log, b.stops, want)
 		}
 		if !strings.Contains(b.homes["remote/units/acme/echo-remote/compose.yaml"], "image: "+repo+"@") || b.homes["boot"] != image+" smoke" ||
-			b.homes["profiles/smoke/profile.yaml"] != "bundles: [aiops-core, aiops-selfhost, smoke-providers, acme/echo-remote]\n" ||
+			b.homes["profiles/smoke/profile.yaml"] != "bundles: [aiops-core, aiops-base, aiops-selfhost, smoke-providers, acme/echo-remote]\n" ||
 			b.homes["bundles/smoke-providers/bundle.yaml"] != "- insert:\n    - {id: example-dispatch, plugin: aiops/example-dispatch, roles: [edge, api, worker]}\n" {
 			t.Errorf("the throwaway home held %q", b.homes)
 		}

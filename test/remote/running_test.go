@@ -29,11 +29,11 @@ func startInstances(t *testing.T, clean *exitenv.Machine, home string, server pr
 	m.T = t
 	before := waitState(t, home, func(s teststate.State) bool { return s.Ready })
 	instances := make(map[string]process)
-	for i, a := range arts {
+	for _, a := range arts {
 		unit := checkUnit(t, home, a)
 		r := m.Must("", "aiopsctl", "plugin", "start", a.id)
 		if !strings.Contains(r.ErrOut, "started "+a.id+": "+a.image+"\n") || !strings.Contains(r.ErrOut, "kernel container exit-kernel: attached\n") ||
-			strings.Contains(r.ErrOut, "waiting 5 s after the first attach") != (i == 0) {
+			strings.Contains(r.ErrOut, "waiting 5 s after the first attach") {
 			t.Fatalf("start %s: %s", a.id, r.ErrOut)
 		}
 		instance := inspectProcess(t, m, unit)
@@ -184,8 +184,10 @@ func checkComposition(t *testing.T, x *exitenv.Exit, home string) {
 		}
 	}
 	slices.Sort(plugins)
-	want := []string{"acme/echo", "acme/stamper-remote", "aiops-test/test-state", "aiops/clock", "aiops/config-refs", "aiops/example-caller",
-		"aiops/example-dispatch", "aiops/readiness", "aiops/reload", "aiops/reload-socket", "aiops/restart-policy", "aiops/sidecars-static"}
+	want := []string{"acme/echo", "acme/stamper-remote", "aiops-test/test-state", "aiops/blob-s3", "aiops/clock", "aiops/config-refs", "aiops/durable",
+		"aiops/events-outbox", "aiops/example-caller", "aiops/example-dispatch", "aiops/http-server", "aiops/jobs-queue", "aiops/kek-local-file",
+		"aiops/kv-postgres", "aiops/limiter", "aiops/readiness", "aiops/reload", "aiops/reload-socket", "aiops/restart-policy", "aiops/secrets",
+		"aiops/sidecars-static", "aiops/sql-platform", "aiops/sql-postgres", "aiops/telemetry", "aiops/tenant-handle"}
 	if !slices.Equal(plugins, want) {
 		t.Errorf("composition: %v, want %v", plugins, want)
 	}

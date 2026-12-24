@@ -3,4 +3,4 @@
 # built row, at S2a aiops-core, whose reload-socket serves plugin enable (ADR-060
 # decision 27; ADR-062 decision 2); each later step adds its bundle with its first row:
 # from S2b aiops-selfhost, with the row sidecars-static (ADR-063 decisions 22 and 39).
-bundles: [aiops-core, aiops-selfhost]
+bundles: [aiops-core, aiops-base, aiops-selfhost]

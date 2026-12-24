@@ -63,6 +63,7 @@ type gateFix struct {
 	// unbuilt is an installed in-process plugin that the module table does not hold yet;
 	// the signed manifest does not list it either.
 	unbuilt string
+	code    map[string]launch.Durable // what the code of a plugin of the module table declares
 }
 
 // newGateFix is a clean case: the rows plain, user and prov of in-process plugins of the
@@ -162,6 +163,9 @@ func (fx *gateFix) run(t testing.TB) GateResult {
 		if m, err := ReadManifest(id, d.Plugins[id].Manifest, ManifestLenient); err == nil {
 			in.Mods[id] = m.Entry()
 		}
+	}
+	for id, d := range fx.code {
+		in.Mods[id] = ModuleEntry{ID: id, Durable: d}
 	}
 	return GateWith(c, in)
 }
@@ -867,5 +871,174 @@ func TestDistributionBindingsMergeTheSite(t *testing.T) {
 		RequiredKeys: []string{"a", "b"}, RequiredRows: []string{"r"}}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+}
+
+// Check 1 holds a definition-owned entry to the name that the definition fixes and to the
+// namespace that the code of the plugin refers to (ADR-064 decision 26).
+func TestDefinitionOwnedEntryIsHeldToTheDefinition(t *testing.T) {
+	entry := func(change ...string) string { return strings.NewReplacer(change...).Replace(ownedEntry("events")) }
+	code := func(entries ...any) ModuleTable {
+		return ModuleTable{"acme/stateful": {ID: "acme/stateful", Durable: launch.Durable{Entries: entries}}}
+	}
+	same := map[string]any{"kind": "definitionOwned", "key": "events", "name": "events_outbox", "version": int64(1), "digest": strings.Repeat("a", 64)}
+	other := maps.Clone(same)
+	other["digest"] = strings.Repeat("b", 64)
+	later := maps.Clone(same)
+	later["version"] = int64(2)
+	for _, c := range []struct {
+		name  string
+		entry string
+		mods  ModuleTable
+		want  string // none when empty
+	}{
+		{"as the code declares it", entry(), code(same), ""},
+		{"with no code to read", entry(), nil, ""},
+		{"another name", entry("events_outbox", "events_other"), nil, `fixes "events_outbox"`},
+		{"a key that owns no namespace", ownedEntry("other"), nil, `"other" owns no namespace`},
+		{"another digest", entry(), code(other), "differs from the one that the code declares"},
+		{"another version", entry(), code(later), "differs from the one that the code declares"},
+		{"code that declares none", entry(), code([]any{}...), "differs from the one that the code declares"},
+	} {
+		m := durablePlug(c.entry)
+		m.Provides = append(m.Provides, ManifestKey{Key: "events", Major: 0}, ManifestKey{Key: "other", Major: 0})
+		res := runDurableClause(t, m, c.mods)
+		if c.want == "" && len(res) != 0 || c.want != "" && !containsReason(res, c.want) {
+			t.Errorf("%s: %+v, want %q", c.name, res, c.want)
+		}
+	}
+}
+
+// remoteDurable returns the manifest of the remote plugin acme/echo with the durable
+// entries, once the reader takes it.
+func remoteDurable(t testing.TB, entries ...string) string {
+	t.Helper()
+	m := remoteText("acme/echo", "durable: ["+strings.Join(entries, ", ")+"]")
+	if _, err := ReadManifest("plugin.yaml", []byte(m), ManifestStrict); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// remoteDurableDenials returns, by entry point, what the gate denies of the remote plugin
+// acme/echo with the durable entries: plugin check, plugin gate --against and install
+// through the toolbox, as their commands ask it, and boot and profile render on a home that
+// holds the artifact. Each denial is "<check> <reason>".
+func remoteDurableDenials(t *testing.T, entries ...string) map[Entry][]string {
+	t.Helper()
+	remoteDurable(t, entries...)
+	return remoteDenials(t, "durable: ["+strings.Join(entries, ", ")+"]")
+}
+
+// remoteDenials is remoteDurableDenials for the lines set of the manifest.
+func remoteDenials(t *testing.T, set ...string) map[Entry][]string {
+	t.Helper()
+	b := newBox(t)
+	b.extra["clean/profiles/p/profile.yaml"] = &fstest.MapFile{Data: []byte("bundles: [b]")}
+	b.extra["clean/bundles/b/bundle.yaml"] = &fstest.MapFile{Data: []byte(boxBundle)}
+	tb := b.start(t, nil)
+	man, _, att, digest := artifact("acme/echo", append([]string{"runtimes: [remote]", "requires: {remoteProtocol: [0], definitions: {}}"}, set...)...)
+	own := []byte("- insert:\n    - {id: e1, plugin: acme/echo, roles: [api], enabled: false}\n")
+	out := map[Entry][]string{}
+	for _, q := range []launch.GateRequest{
+		{Entry: string(EntryCheck), Manifest: man, Bundle: own, Attestation: att, Digest: digest, Signer: "throwaway"},
+		{Entry: string(EntryOffline), Manifest: man, Bundle: own, Attestation: att, Digest: digest, Against: b.opt.Signed},
+		{Entry: string(EntryInstall), Manifest: man, Bundle: own, Attestation: att, Digest: digest, Signer: Unsigned, Home: "/x/clean", Profile: "p"},
+	} {
+		v, err := tb.Gate(t.Context(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[Entry(q.Entry)] = []string{}
+		for _, c := range v.Clauses {
+			if c.Outcome == launch.OutcomeDeny && c.Check != CheckTrust { // the home of the install trusts no signer
+				out[Entry(q.Entry)] = append(out[Entry(q.Entry)], fmt.Sprint(c.Check, " ", c.Reason))
+			}
+		}
+	}
+	for _, entry := range []Entry{EntryBoot, EntryRender} {
+		out[entry] = []string{}
+		for _, s := range newRemoteFix(remoteText("acme/echo", set...)).gateAt(t, entry).Slots {
+			for _, f := range s.Fails {
+				out[entry] = append(out[entry], fmt.Sprint(f.Check, " ", f.Reason))
+			}
+		}
+	}
+	return out
+}
+
+// The durable list of remote code holds a kv prefix, a blob prefix and a secret scope
+// (ADR-064 decision 26), and every entry point of the gate that reads one admits it.
+func TestRemoteDurableAdmitsThreeKinds(t *testing.T) {
+	for entry, got := range remoteDurableDenials(t, "{kind: kv}", "{kind: blob}", "{kind: secretScope}") {
+		if len(got) != 0 {
+			t.Errorf("at %s: %q", entry, got)
+		}
+	}
+}
+
+// Check 9 refuses any other kind in the durable list of remote code and names it, at every
+// entry point that reads one. The clauses of checks 1 and 7 on a schema, a sidecar and a
+// definition-owned namespace are those of in-process code (ADR-064 decision 26).
+func TestCheck9RefusesRemoteSchemaAndJobKinds(t *testing.T) {
+	for _, c := range []struct{ entry, kind string }{
+		{`{kind: schema, version: 1, migrator: false, migrations: [{kind: expand, version: 1}], catalog: "` + strings.Repeat("a", 64) + `", platformTables: []}`, "schema"},
+		{`{kind: schema, version: 1, migrator: true, line: main, migrations: [{kind: contract, version: 1}], catalog: "` + strings.Repeat("a", 64) + `", platformTables: [t]}`, "schema"},
+		{"{kind: jobKind, name: work, class: reconcile}", "jobKind work"},
+		{ownedEntry("events"), "definitionOwned events_outbox"},
+		{"{kind: sidecar, name: engine}", "sidecar engine"},
+		{"{kind: external, name: backend}", "external backend"},
+	} {
+		for entry, got := range remoteDurableDenials(t, "{kind: kv}", c.entry) {
+			if len(got) != 1 || !strings.HasPrefix(got[0], "9 ") || !strings.Contains(got[0], "durable holds "+c.kind+":") {
+				t.Errorf("%s at %s: %q, want one denial of check 9 that names it", c.kind, entry, got)
+			}
+		}
+	}
+}
+
+// Remote code that uses a store declares the kind of state that it keeps there, or no
+// registry names the state and a purge finds none on record (ADR-048, its note of 2026-12-23
+// on the callbacks of S3).
+func TestCheck9RefusesStateThatRemoteCodeDoesNotDeclare(t *testing.T) {
+	for key, kind := range map[string]string{"kv": "kv", "blob": "blob", "secrets": "secretScope"} {
+		uses, want := "uses: [{key: "+key+", major: 0, as: need}]", "uses "+key+", and durable holds no "+kind
+		has := func(denials []string) bool {
+			return slices.ContainsFunc(denials, func(d string) bool { return strings.HasPrefix(d, "9 ") && strings.Contains(d, want) })
+		}
+		without, with := remoteDenials(t, uses, "durable: []"), remoteDenials(t, uses, "durable: [{kind: "+kind+"}]")
+		for entry, got := range without {
+			if !has(got) {
+				t.Errorf("%s at %s: %q, want check 9 to say %q", key, entry, got, want)
+			}
+		}
+		for entry, got := range with {
+			if has(got) {
+				t.Errorf("%s at %s is refused with its kind declared: %q", key, entry, got)
+			}
+		}
+	}
+}
+
+// A row of a locked remote plugin that is not under the group of its artifact has no
+// origin, by which moduleTable tells one remote plugin from another, so admission refuses
+// it and names it (ADR-064 decision 3). A required one stops the boot. The row that the
+// bundle of the artifact inserted is admitted beside it, and a row of an installed
+// in-process plugin that no bundle inserted stays admitted.
+func TestRemoteRowOutsideItsGroupIsRefused(t *testing.T) {
+	for _, required := range []bool{false, true} {
+		for _, entry := range []Entry{EntryBoot, EntryRender} {
+			fx := newRemoteFix(remoteText("acme/echo"))
+			fx.home["bundles/b/bundle.yaml"].Data = []byte(rows("id: plain, plugin: o/plain", "id: prov, plugin: o/prov",
+				fmt.Sprintf("id: stray, plugin: acme/echo, required: %v", required)))
+			g := fx.gateAt(t, entry)
+			if lines := gateLines(g); !slices.Equal(lines, []string{fmt.Sprintf("8 stray installed-artifact stop=%v", required)}) || g.Refused != required {
+				t.Errorf("at %s, required %v: %q, refused %v", entry, required, lines, g.Refused)
+				continue
+			}
+			if f, _ := g.Denial("stray"); !strings.Contains(f.Reason, `row "stray"`) || !strings.Contains(f.Reason, "acme/echo") || !strings.Contains(f.Reason, `group "echo"`) {
+				t.Errorf("at %s: the denial %q does not name the row, the plugin and the group", entry, f.Reason)
+			}
+		}
 	}
 }

@@ -119,6 +119,15 @@ const (
 	// RuleContribution: gate check 9, a remote manifest declares something outside the
 	// contribution set (ADR-048 decisions 39 and 46).
 	RuleContribution Rule = "contribution-set"
+	// RuleDurable: gate check 1, a durable entry breaks a clause of check 1 (ADR-064
+	// decisions 26 and 27; ADR-048 addition of 2026-12-19).
+	RuleDurable Rule = "durable"
+	// RuleDurableName: gate check 7, two modules of a distribution derive one durable
+	// name (ADR-064 decision 26).
+	RuleDurableName Rule = "durable-name"
+	// RuleMigrator: gate check 7, a schema entry with a migrator is not admitted by the
+	// allowed set of jobs (ADR-064 decision 27).
+	RuleMigrator Rule = "migrator"
 )
 
 // Error is a composition error. It names the file, the line when the YAML

@@ -19,11 +19,13 @@
 // For the proto of a definition marked contrib, sdk/def/<name>/v<N>/<name>.proto, it
 // also writes the adapter of the definition, zz_adapter.go, from the proto, the
 // definition.yaml beside it and the Go interfaces of the definition package, into the
-// package of its Go, sdk/remote/def/<name>/v<N> (ADR-063 decisions 13 and 44). The proto of
+// package of its Go, sdk/remote/def/<name>/v<N> (ADR-063 decisions 13 and 44). For one
+// marked callback it writes zz_callback.go there, the wire form of its callbacks, over which
+// a file written by hand maps the Go interface (ADR-064 decision 39). The proto of
 // a test definition, test/dist/def/<name>/v<N>/<name>.proto, marked callback, has its wire
-// types and glue in the wire directory of the tests, test/remotewire/<name>/v<N>, and no
-// adapter: the client and the kernel side of a callback are test code at S2b (ADR-041
-// decision 13; ADR-054 decision 56; ADR-063 decision 51). Only the release archive for linux/amd64 was
+// types and glue in the wire directory of the tests, test/remotewire/<name>/v<N>, and
+// neither: probe listens too, and its client and its kernel side are written by hand
+// (ADR-041 decision 13; ADR-054 decision 56; ADR-063 decision 51). Only the release archive for linux/amd64 was
 // read, so it refuses every other platform (ADR-063 decision 37, note of 2026-11-30).
 //
 // It writes the Python output too (ADR-048 decision 31; ADR-063 decision 30, its note of
@@ -211,18 +213,25 @@ func generate(ctx context.Context, root, tmp string) (map[string][]byte, error) 
 		if err != nil {
 			return nil, err
 		}
-		// ADR-048 decision 31: a definition marked callback, or owning a hook marked
-		// remote, has its Python module, which pythonFiles writes. The remote adapter
-		// stays that of a definition marked contrib (ADR-063 decision 13).
-		if d.Remote != "contrib" {
+		// A definition marked neither, whose hook is marked remote, has a Python module
+		// alone, which pythonFiles writes (ADR-048 decision 31).
+		var b []byte
+		var name string
+		switch d.Remote {
+		case "contrib":
+			name = "/zz_adapter.go"
+			b, err = adapter(f, d, files)
+		case "callback":
+			name = "/zz_callback.go"
+			b, err = callback(f, d)
+		default:
 			continue
 		}
-		b, err := adapter(f, d, files)
 		if err != nil {
 			return nil, err
 		}
 		imp, _, _ := goPackage(f.GetName())
-		gen[strings.TrimPrefix(imp, mp+"/")+"/zz_adapter.go"] = b
+		gen[strings.TrimPrefix(imp, mp+"/")+name] = b
 	}
 	if err := once(gen); err != nil {
 		return nil, err
@@ -356,7 +365,7 @@ func goPackage(f string) (string, string, error) {
 // everywhere reports whether go/build builds a Go file of the name on every platform: on
 // two that differ in their GOOS and their GOARCH, so that a name that reads either as a
 // constraint fails on one of them. Neither name that the generator writes for a .proto
-// file ends in _test.go, nor does zz_adapter.go.
+// file ends in _test.go, nor does zz_adapter.go or zz_callback.go.
 func everywhere(name string) bool {
 	for _, p := range [][2]string{{"linux", "amd64"}, {"windows", "arm64"}} {
 		ctx := build.Context{GOOS: p[0], GOARCH: p[1], Compiler: "gc",

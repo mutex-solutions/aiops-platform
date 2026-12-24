@@ -9,8 +9,8 @@
 // use on the images of a registry, the profile commands on the launcher's toolbox, the
 // outcomes they answer, plugin pack, sign, push, inspect and verify of the pack of the
 // suite and their refusals, and plugin install, enable, disable and remove with the
-// outcome of their submission and what they refuse, and dist build through the
-// toolbox. The guard half holds it to the write lock and the
+// outcome of their submission and what they refuse, plugin purge, and dist build through
+// the toolbox. The guard half holds it to the write lock and the
 // snapshot: a write after an interrupted one restores first, a second writer fails
 // after its bound naming the holder, concurrent writers lose nothing; and to what it
 // refuses once released, with no side door; at suite revision 8, Start and RenewKernel
@@ -91,6 +91,11 @@ type Setup struct {
 	// connection, with an await of it answered unknown; VerdictUnknown, the id and then
 	// nothing within Wait; ReasonNoAnswer, no connection within ConnectWait.
 	Socket string
+	// Purge, when set, is how a process that runs dev answers a plugin purge of a scope
+	// (ADR-062 decision 29). With Result or Socket alone a process runs too: to a purge,
+	// ReasonNoAnswer is no connection within ConnectWait, VerdictUnknown nothing within Wait,
+	// and any other is unavailable.
+	Purge func(scope string) reload.Reply
 	// Built is what the toolbox's builder answers for dist build. use sets the suite's.
 	Built launch.Built
 	// Remote are the remote artifacts that the home holds, by plugin id, with the pair of
@@ -655,6 +660,10 @@ func Run(t *testing.T, mount Mount) {
 			ch, err = u.ops.Disable(t.Context(), u.row(Row))
 			if _, ok := u.homeOf("dev").Enabled[Row]; !errors.Is(err, operations.ErrSubmission) || ch.Result == nil || ok {
 				t.Errorf("disable with the row still ACTIVE: %+v, %v; want ErrSubmission with the departure dropped", ch, err)
+			}
+			// A second one has nothing to write, and the process is given the layers all the same.
+			if ch, err = u.ops.Disable(t.Context(), u.row(Row)); !errors.Is(err, operations.ErrSubmission) || ch.Result == nil || len(ch.Written) != 0 {
+				t.Errorf("a disable with nothing to write: %+v, %v; want the result of a submission", ch, err)
 			}
 		})
 
@@ -1371,6 +1380,18 @@ func Run(t *testing.T, mount Mount) {
 					_, err := u.ops.Check(t.Context(), operations.CheckRequest{Caller: u.caller(), Dir: u.s.Dir, Against: "relative"})
 					return err
 				}},
+				{"check seed", func() error {
+					_, err := u.ops.Check(t.Context(), operations.CheckRequest{Caller: u.caller(), Dir: u.s.Dir, Seed: "relative"})
+					return err
+				}},
+				{"pack seed", func() error {
+					_, err := u.ops.Pack(t.Context(), operations.PackRequest{Caller: u.caller(), Dir: u.s.Dir, Out: abs, Seed: "relative"})
+					return err
+				}},
+				{"verify seed", func() error {
+					_, err := u.ops.Verify(t.Context(), operations.SpecRequest{Caller: u.caller(), Spec: "oci://" + u.s.Registry + "/x@sha256:" + strings.Repeat("ab", 32), Home: u.s.Home, Seed: "relative"})
+					return err
+				}},
 				{"build module cache", func() error {
 					_, err := u.ops.Build(t.Context(), operations.BuildRequest{Caller: u.caller(), BuildRequest: launch.BuildRequest{DistYAML: filepath.Join(u.s.Dir, "dist.yaml"), ModCache: "relative"}})
 					return err
@@ -1388,6 +1409,31 @@ func Run(t *testing.T, mount Mount) {
 		rec.Run(t, caseNewRefusals, func(t *testing.T) { newRefusals(t, mount) })
 
 		rec.Run(t, caseReportManifest, func(t *testing.T) { manifestInReport(t, mount) })
+
+		rec.Run(t, casePurgeConfirm, func(t *testing.T) { purgeConfirm(t, mount) })
+		rec.Run(t, casePurgeAnswer, func(t *testing.T) { purgeAnswer(t, mount) })
+		rec.Run(t, casePurgeProcess, func(t *testing.T) { purgeProcess(t, mount) })
+		rec.Run(t, casePurgeRefused, func(t *testing.T) { purgeRefused(t, mount) })
+
+		rec.Run(t, "operations.O57 plugin check, pack and smoke refuse a seed for code that is not remote", func(t *testing.T) {
+			u := use(t, mount, Setup{Plugin: Plugin{Summary: Echo}})
+			dir, seed := u.plugin(), filepath.Join(u.s.Dir, "seed.json")
+			if err := os.WriteFile(seed, []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if r, err := u.ops.Check(t.Context(), operations.CheckRequest{Caller: u.caller(), Dir: dir, Seed: seed}); !errors.Is(err, operations.ErrUsage) {
+				t.Errorf("Check of in-process code with a seed: %+v, %v; want ErrUsage", r, err)
+			}
+			if w, err := u.ops.Pack(t.Context(), operations.PackRequest{Caller: u.caller(), Dir: dir, Out: filepath.Join(u.s.Dir, "artifact"), Seed: seed}); !errors.Is(err, operations.ErrUsage) {
+				t.Errorf("Pack of in-process code with a seed: %+v, %v; want ErrUsage", w, err)
+			}
+			q := operations.BuildRequest{Caller: u.caller(), Seed: seed, BuildRequest: launch.BuildRequest{Plugin: dir, ModCache: u.s.Dir,
+				Against: "oci://registry.test/aiops/release@sha256:" + strings.Repeat("ab", 32), Builder: "local"}}
+			if b, err := u.ops.Smoke(t.Context(), q); !errors.Is(err, operations.ErrUsage) {
+				t.Errorf("Smoke of in-process code with a seed: %+v, %v; want ErrUsage", b, err)
+			}
+		})
+
 	})
 
 	rec.Run(t, "guard", func(t *testing.T) {
@@ -1477,6 +1523,7 @@ func Run(t *testing.T, mount Mount) {
 			_, calls["Enable"] = u.ops.Enable(ctx, u.row(Row))
 			_, calls["Disable"] = u.ops.Disable(ctx, u.row(Row))
 			_, calls["Remove"] = u.ops.Remove(ctx, operations.RemoveRequest{Caller: c, Home: u.s.Home, Profile: "dev", ID: "acme/x"})
+			_, calls["Purge"] = u.ops.Purge(ctx, operations.PurgeRequest{Caller: c, Home: u.s.Home, Profile: "dev", Scope: "acme/x", Confirm: true})
 			_, calls["Build"] = u.ops.Build(ctx, operations.BuildRequest{Caller: c, BuildRequest: launch.BuildRequest{DistYAML: filepath.Join(u.s.Dir, "dist.yaml"), Builder: "local"}})
 			_, calls["Smoke"] = u.ops.Smoke(ctx, operations.BuildRequest{Caller: c, BuildRequest: launch.BuildRequest{Plugin: u.s.Dir,
 				Against: "oci://registry.test/aiops/release@sha256:" + strings.Repeat("ab", 32), ModCache: u.s.Dir, Builder: "local"}})

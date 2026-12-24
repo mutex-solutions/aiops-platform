@@ -32,6 +32,7 @@ type Row struct {
 	Fiber         uint64       // the id of the row's fiber, as kernel.Fiber.ID gives it; 0 when it has none
 	Plugin        string       // "<owner>/<name>", "core:group" or "core:include"
 	Parent        string       // composed id of the enclosing group, or ""
+	Origin        string       // top-level artifact inherited by this row, even while PENDING; empty for none (0.2)
 	State         kernel.State // the row's fiber state now; PENDING when Fiber is 0
 	Hooks         []string     // hook names the row declares in Plugin.Hooks
 	Registrations []string     // what the row registered, by label, as effects
@@ -46,6 +47,12 @@ type Row struct {
 type Generation struct {
 	Scope Scope
 	Rows  []Row
+	// Unmounted lists, in their order, the rows of the committed composition that this
+	// process mounts no fiber for: disabled, of another role, or under such a row. Their
+	// Fiber is 0 and their State PENDING, whatever a candidate mounts under their id. A
+	// row in neither list is not in the composition, which is how a reader tells a
+	// disabled row from a removed one (added at 0.2; ADR-042 decision 3).
+	Unmounted []Row
 }
 
 // Reader is what the composition key serves. It has no mutating method and every
@@ -60,6 +67,16 @@ type Reader interface {
 	// hook, which is how the owner of a gate knows its expected listeners
 	// (07-c4-plugin-sdk.md:440).
 	Declaring(scope Scope, hook string) []Row
+	// Mounted returns the rows that the loader holds mounted now in scope, a
+	// candidate's included, beside the committed generation; nil when the scope has
+	// none (added at 0.2; ADR-064 decision 28).
+	Mounted(scope Scope) []Row
+	// Artifacts returns the audience of the listeners under a row with an Origin. The
+	// loader writes a scope on the context of such a row and kernel.Unscoped reaches no
+	// listener with one, so the owner of an open hook that carries no tenant data
+	// dispatches it twice: with Unscoped, then with this audience. Each row hears one of
+	// the two (added at 0.2; ADR-064 decision 3).
+	Artifacts() kernel.Audience
 }
 
 // RowReport is the judged result of one row in a Report.

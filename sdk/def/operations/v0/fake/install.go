@@ -166,6 +166,12 @@ func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (opera
 	})
 	if err == noWrite {
 		res.kept, err = true, nil
+		// A process that runs the profile is given the layers as they stand, but for a disable of
+		// a remote row (ADR-061 decision 17).
+		if _, remote := f.cfg.Remote[id]; (on || !remote) && (f.cfg.Result != nil || f.cfg.Socket != "") {
+			keeps, restores := f.submission(&ch)
+			err = shown(&ch, cmp.Or(restores, keeps), command, r.Row)
+		}
 	}
 	if res.kept {
 		ch.Notes = append(ch.Notes, renderNotes...)
@@ -271,6 +277,33 @@ func (s served) Remove(ctx context.Context, r operations.RemoveRequest) (operati
 	})
 }
 
+// Purge asks the running process of the config under the lock of the home, and leaves the
+// home as it is.
+func (s served) Purge(ctx context.Context, r operations.PurgeRequest) (operations.Purged, error) {
+	return do(s, "Purge", func() (operations.Purged, error) {
+		if err := cmp.Or(operations.PurgeForm(r), homeOf(r.Home), operations.ProfileName(r.Profile)); err != nil {
+			return operations.Purged{}, err
+		}
+		_, unlock, err := s.f.lock(ctx, r.Home)
+		if err != nil {
+			return operations.Purged{}, err
+		}
+		defer unlock()
+		answer := reload.Reply{V: reload.WireVersion, Error: reload.NewError("no durable row serves this process", reload.CauseUnavailable)}
+		switch cfg := &s.f.cfg; {
+		case cfg.Purge != nil:
+			answer = cfg.Purge(r.Scope)
+		case cfg.Socket == operations.ReasonNoAnswer:
+			return operations.Purged{}, refused("the socket did not answer: nothing was purged of %s", r.Scope)
+		case cfg.Socket == operations.VerdictUnknown:
+			return operations.Purged{}, operations.NotPurged(r.Scope, cfg.Socket)
+		case !cfg.Running && cfg.Socket == "" && cfg.Result == nil:
+			return operations.Purged{}, refused("no process runs %s on %s: nothing was purged of %s", r.Profile, r.Home, r.Scope)
+		}
+		return operations.PurgeAnswer(r.Scope, answer)
+	})
+}
+
 // composes refuses a change of profile whose Rendered in the config holds an error, as
 // the row keeps a change only when the changed profile renders.
 func (f *Fake) composes(profile string) error {
@@ -343,24 +376,10 @@ func (f *Fake) change(ctx context.Context, home, profile, command, target string
 			return err
 		}
 		st.layers[profile] = l
-		ch.Result = f.cfg.Result
-		switch s := f.cfg.Socket; {
-		case s == operations.SubmitRefused:
-			ch.Error = reload.NewError("the queue is full", reload.CauseQueueFull)
-			return fmt.Errorf("%w: %s: %s", operations.ErrSubmission, s, ch.Error.Text)
-		case s == operations.ReasonNoAnswer:
-			ch.Outcome, ch.Reason = operations.RestartRequired, s
-			submit = fmt.Errorf("%w: restart-required: the socket did not answer; the change applies at the next start", operations.ErrSubmission)
-		case s != "": // NoFinalResult, an id of each submission, or VerdictUnknown, of the one
-			ch.IDs, ch.Last = []reload.ID{1}, reload.Queued
-			if s == operations.NoFinalResult {
-				ch.IDs = append(ch.IDs, 2)
-			}
-			submit = fmt.Errorf("%w: %s: operation %v, last status %q", operations.ErrSubmission, s, ch.IDs, ch.Last)
-		case ch.Result == nil:
-			ch.Outcome = operations.NotRunning
-		case ch.Result.Status != reload.Passed:
-			return fmt.Errorf("%w: %s", operations.ErrSubmission, ch.Result.Status)
+		var err error
+		submit, err = f.submission(ch)
+		if err != nil {
+			return err
 		}
 		return nil
 	})
@@ -371,10 +390,41 @@ func (f *Fake) change(ctx context.Context, home, profile, command, target string
 		ch.Notes = written
 	}
 	if err == nil {
-		err = submit
+		err = shown(ch, submit, command, target)
 	}
+	return *ch, kept, err
+}
+
+// submission is the outcome that the config gives a submission: keeps is the error of one
+// after which the files stay, and restores that of one after which they do not.
+func (f *Fake) submission(ch *operations.Change) (keeps, restores error) {
+	ch.Result = f.cfg.Result
+	switch s := f.cfg.Socket; {
+	case s == operations.SubmitRefused:
+		ch.Error = reload.NewError("the queue is full", reload.CauseQueueFull)
+		return nil, fmt.Errorf("%w: %s: %s", operations.ErrSubmission, s, ch.Error.Text)
+	case s == operations.ReasonNoAnswer:
+		ch.Outcome, ch.Reason = operations.RestartRequired, s
+		return fmt.Errorf("%w: restart-required: the socket did not answer; the change applies at the next start", operations.ErrSubmission), nil
+	case s != "": // NoFinalResult, an id of each submission, or VerdictUnknown, of the one
+		ch.IDs, ch.Last = []reload.ID{1}, reload.Queued
+		if s == operations.NoFinalResult {
+			ch.IDs = append(ch.IDs, 2)
+		}
+		return fmt.Errorf("%w: %s: operation %v, last status %q", operations.ErrSubmission, s, ch.IDs, ch.Last), nil
+	case ch.Result == nil:
+		ch.Outcome = operations.NotRunning
+	case ch.Result.Status != reload.Passed:
+		return nil, fmt.Errorf("%w: %s", operations.ErrSubmission, ch.Result.Status)
+	}
+	return nil, nil
+}
+
+// shown is the error of a submission that kept the files: err, or that of a result which
+// passed and does not show the change.
+func shown(ch *operations.Change, err error, command, target string) error {
 	if err == nil && ch.Result != nil && !operations.Shows(ch.Result, command, target) {
 		err = fmt.Errorf("%w: passed, and a later layer overrides %s %s", operations.ErrSubmission, command, target)
 	}
-	return *ch, kept, err
+	return err
 }

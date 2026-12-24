@@ -31,9 +31,9 @@ func field(fd protoreflect.FieldDescriptor) string {
 }
 
 // The messages of aiops.remote.v0 are those of ADR-041 decision 8, as decisions 59 and 63
-// revise UpdateConfig, in the file sdk/remote/v0/remote.proto of the Go package remotev0
+// revise UpdateConfig and its note of 2026-12-23 adds Logs, in the file sdk/remote/v0/remote.proto of the Go package remotev0
 // (ADR-041 decision 35, addition of 2026-11-30): each message with its fields, numbers,
-// types and labels; the frames with the kinds of their oneof at 10 to 16 and 10 to 18;
+// types and labels; the frames with the kinds of their oneof at 10 to 16 and 10 to 19;
 // the two kinds of a Register as the nested messages Contribution and Listener; and the
 // service Remote with the one bidirectional stream Session. The file imports nothing, and
 // no field names a row or a tenant (ADR-041 decision 6).
@@ -54,7 +54,8 @@ func TestMessages(t *testing.T) {
 			"result 15 Result in message", "bye 16 Bye in message"},
 		"PluginFrame": {"id 1 uint64", "re 2 uint64", "identify 10 Identify in message", "register 11 Register in message",
 			"unregister 12 Unregister in message", "activated 13 Activated in message", "config_updated 14 ConfigUpdated in message",
-			"callback 15 Callback in message", "deactivated 16 Deactivated in message", "pong 17 Pong in message", "result 18 Result in message"},
+			"callback 15 Callback in message", "deactivated 16 Deactivated in message", "pong 17 Pong in message", "result 18 Result in message",
+			"logs 19 Logs in message"},
 		"Open":                  {activation, "features 2 repeated string", "record 3 optional bytes"},
 		"Identify":              {"plugin 1 string", "version 2 string", "manifest_digest 3 string", "definitions 4 repeated string", "features 5 repeated string"},
 		"Activate":              {activation, "generation 2 string", "config 3 bytes"},
@@ -73,6 +74,7 @@ func TestMessages(t *testing.T) {
 		"Pong":        nil,
 		"Result":      {"status 1 Status", "payload 2 bytes"},
 		"Bye":         {"status 1 Status"},
+		"Logs":        {activation, "data 2 bytes"},
 	}
 	got := map[string][]string{}
 	var walk func(prefix string, ms protoreflect.MessageDescriptors)

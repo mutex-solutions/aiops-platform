@@ -8,6 +8,7 @@
 package refs
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -29,9 +30,14 @@ import (
 // check here names the rule in the error.
 const EnvPrefix = launch.EnvPrefix
 
-// Error says which reference failed and why. The reason is fixed text: it never holds
-// a value that was read, so an error can be logged whatever the reference names.
-type Error struct{ Scheme, Name, Reason string }
+// Error says which reference failed and why. The reason is fixed text, or that of the
+// launcher or of the resolver of secrets: it never holds a value that was read, so an
+// error can be logged whatever the reference names. Cause, when set, is the error behind
+// the reason.
+type Error struct {
+	Scheme, Name, Reason string
+	Cause                error
+}
 
 func (e *Error) Error() string {
 	return fmt.Sprintf("invalid config: reference ${%s:%s} does not resolve: %s", e.Scheme, e.Name, e.Reason)
@@ -43,27 +49,32 @@ func (e *Error) Error() string {
 // listener and the dry run alike.
 func (e *Error) Is(target error) bool { return target == refsdef.ErrUnresolved }
 
+func (e *Error) Unwrap() error { return e.Cause }
+
 // Resolver turns references into values through what the launcher serves.
 type Resolver struct {
 	Env      func(name string) (string, bool) // launch.Cmdline.Env
 	Flag     func(name string) (string, bool) // launch.Cmdline.Flag
 	RootFlag string                           // the flag that names the one directory ${file:} may read
 	MaxBytes int64                            // the largest file that is read
+	// Secret resolves a reference of the scheme secret in the scope of the row that the
+	// launcher named in it: refsdef.Registry.Resolve.
+	Secret func(ctx context.Context, ref launch.Ref) (string, error)
 }
 
 // Resolve returns v with every reference replaced by its value, and whether any was.
 // It never changes v: a map or a list that holds a reference is copied. A value that
 // is not a map, a list or a reference is returned as it is, which is how a config of
 // another type (a struct of the loader's) passes through untouched.
-func (r *Resolver) Resolve(v any) (any, bool, error) {
+func (r *Resolver) Resolve(ctx context.Context, v any) (any, bool, error) {
 	switch t := v.(type) {
 	case launch.Ref:
-		s, err := r.one(t)
+		s, err := r.one(ctx, t)
 		return s, true, err
 	case map[string]any:
 		var out map[string]any
 		for k, e := range t {
-			ne, changed, err := r.Resolve(e)
+			ne, changed, err := r.Resolve(ctx, e)
 			if err != nil {
 				return nil, false, err
 			}
@@ -84,7 +95,7 @@ func (r *Resolver) Resolve(v any) (any, bool, error) {
 	case []any:
 		var out []any
 		for i, e := range t {
-			ne, changed, err := r.Resolve(e)
+			ne, changed, err := r.Resolve(ctx, e)
 			if err != nil {
 				return nil, false, err
 			}
@@ -103,7 +114,7 @@ func (r *Resolver) Resolve(v any) (any, bool, error) {
 	return v, false, nil
 }
 
-func (r *Resolver) one(ref launch.Ref) (string, error) {
+func (r *Resolver) one(ctx context.Context, ref launch.Ref) (string, error) {
 	fail := func(reason string) (string, error) {
 		return "", &Error{Scheme: ref.Scheme, Name: ref.Name, Reason: reason}
 	}
@@ -128,9 +139,11 @@ func (r *Resolver) one(ref launch.Ref) (string, error) {
 		}
 		return v, nil
 	case "secret":
-		// ADR-059 decision 10: "A `secret:` reference fails with 'does not resolve'
-		// until S3", which builds the secrets definition.
-		return fail("secrets are not available before S3")
+		v, err := r.Secret(ctx, ref)
+		if err != nil {
+			return "", &Error{Scheme: ref.Scheme, Name: ref.Name, Reason: err.Error(), Cause: err}
+		}
+		return v, nil
 	}
 	return fail("unknown scheme")
 }

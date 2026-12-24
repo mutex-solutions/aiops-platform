@@ -19,6 +19,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/authoring"
+	"github.com/mutex-solutions/aiops-platform/internal/container"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 )
 
@@ -68,8 +69,14 @@ type Distribution struct {
 	Suites   fs.FS
 }
 
-// Run boots the cli profile in Command mode and returns the exit code of aiopsctl.
+// Run boots the cli profile in Command mode and returns the exit code of aiopsctl. In the
+// container that publishes a test store, this executable is its relay instead (ADR-064
+// decision 36).
 func Run(ctx context.Context, args []string, p Process, d Distribution) int {
+	if served, err := container.Relay(os.Args); served {
+		fmt.Fprintln(p.Err, "store relay:", err)
+		return 1
+	}
 	env := map[string]string{}
 	for _, kv := range p.Environ {
 		if k, v, ok := strings.Cut(kv, "="); ok {

@@ -1,0 +1,19 @@
+// The wire form of the tracer key for remote plugins (ADR-064 decision 39; ADR-048
+// decision 31). The data is OTLP, carried as bytes, so this proto imports none of its files.
+syntax = "proto3";
+
+package aiops.def.tracer.v0;
+
+service Tracer {
+  rpc Export(ExportRequest) returns (ExportReply);
+}
+
+message ExportRequest {
+  // One OTLP TracesData, whose bytes are those of an OTLP export request.
+  bytes data = 1;
+}
+
+message ExportReply {
+  // How many spans passed a bound of the instance and were dropped.
+  uint64 dropped = 1;
+}

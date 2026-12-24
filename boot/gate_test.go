@@ -22,6 +22,7 @@ o/entryinit: {hooks: [{hook: loader/entry-init, stage: 0}]}
 o/needloader: {needs: [loader]}
 o/wantregistry: {wants: [registry]}
 o/wantready: {wants: [ready]}
+o/migrates: {needs: [migrationSql]}
 `
 
 const gateDist = `
@@ -90,6 +91,10 @@ func TestGateChecksTable(t *testing.T) {
 		{name: "one provider left", bundle: rows("id: a, plugin: o/prov", "id: b, plugin: o/prov"),
 			patches: []string{"- {id: a, enabled: false}"}, pass: true},
 		{name: "key not composed", bundle: rows("id: b, plugin: o/open"), pass: true},
+		// migrationSql makes roles and owns every schema, so no row but durable has it (ADR-064
+		// decisions 8 and 43). TestThePrivilegedKeysHaveOneConsumer of dist holds the list.
+		{name: "consumer of migrationSql that is not durable", bundle: rows("id: a, plugin: o/migrates"), dist: "consumers: {migrationSql: [aiops/durable]}",
+			want: []string{"7 a consumer-binding stop=false"}, detach: []string{"a"}},
 		// A Want resolves through the consumer binding as a Need does.
 		{name: "consumer outside binding by want", bundle: rows("id: a, plugin: o/wantck"),
 			want: []string{"7 a consumer-binding stop=false"}, detach: []string{"a"}},

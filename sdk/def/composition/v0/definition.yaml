@@ -1,9 +1,15 @@
 # Layout: 07-c4-plugin-sdk.md:525-534 (R13), fixed by ADR-060 decision 7.
 # Contract: 03-c3-kernel.md:64 (`composition` is class `-`, provided by loader). The
-# definition owns no hook: composition/applied is owned by the reload key.
+# definition owns no hook: composition/applied is owned by the reload key. 0.2 adds
+# Mounted(scope), the rows the loader holds mounted now, a candidate's included,
+# beside the committed generation, and Row.Origin inherited from the top-level
+# artifact (ADR-064 decisions 3 and 28). 0.2 also carries Generation.Unmounted, the rows
+# that are composed and not mounted (ADR-042 decision 3), and Artifacts, the audience of
+# the rows under an installed artifact, in the same unreleased minor. Suite revision 3
+# checks them: O5 to O7.
 key: composition
-version: "0.1"
+version: "0.2"
 stability: preview
 class: {provider: open, consumer: open}
 remote: "no"
-suite: 1
+suite: 3

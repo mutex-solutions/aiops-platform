@@ -35,13 +35,13 @@ func write(t testing.TB, dir, name, content string) {
 }
 
 // testRegister holds what U2 reads of the upstream register (ADR-054 decision 13): the
-// YAML library with its importers, pgx and River for the S0 probes, an upstream that a
+// YAML library with its importers, pgx and River for the jobs provider, an upstream that a
 // plugin wraps, two entries where one module path holds the other, and the wire of the
 // two remote modules.
 var testRegister = []Upstream{
 	{ID: "go-yaml", Modules: []string{"go.yaml.in/yaml/v3"}, Importers: append(dirs("boot", "tools", "internal/plugingen"), ImportDir{Dir: "cmd/aiopsctl", Tests: true})},
-	{ID: "river", Modules: []string{"github.com/riverqueue/river", "github.com/riverqueue/river/rivertype"}, Importers: dirs("plugins/jobs-river")},
-	{ID: "pgx", Modules: []string{"github.com/jackc/pgx/v5"}, Importers: dirs("plugins/jobs-river")},
+	{ID: "river", Modules: []string{"github.com/riverqueue/river", "github.com/riverqueue/river/rivertype"}, Importers: dirs("plugins/jobs-queue")},
+	{ID: "pgx", Modules: []string{"github.com/jackc/pgx/v5"}, Importers: dirs("plugins/jobs-queue", "sdk/def/sql/v0/driver", "sdk/def/sql/v0/fake", "sdk/def/sql/v0/conformance")},
 	{ID: "wrapped", Modules: []string{"example.org/wrapped"}, Plugins: []string{"aiops/wrapper"}},
 	{ID: "a", Modules: []string{"example.org/a"}, Importers: dirs("internal/serve")},
 	{ID: "b", Modules: []string{"example.org/a/b"}, Importers: dirs("tools")},
@@ -66,6 +66,12 @@ func TestImports(t *testing.T) {
 		{"kernel test third party", "sdk/kernel/a_test.go", imp(mp + "/sdk/testkit/kerneltest"), "sdk/kernel imports the standard library only"},
 		{"def kernel", "sdk/def/clock/v0/a.go", imp(mp+"/sdk/kernel", mp+"/sdk/def/clock/v0"), ""},
 		{"def third party", "sdk/def/clock/v0/a.go", imp("github.com/jackc/pgx/v5"), "sdk/def imports"},
+		{"def sql driver pgx", "sdk/def/sql/v0/driver/keys.go", imp("github.com/jackc/pgx/v5", "github.com/jackc/pgx/v5/pgconn", "github.com/jackc/pgx/v5/pgxpool"), ""},
+		{"def sql fake pgx", "sdk/def/sql/v0/fake/fake.go", imp("github.com/jackc/pgx/v5"), ""},
+		{"def sql conformance pgx", "sdk/def/sql/v0/conformance/conformance.go", imp("github.com/jackc/pgx/v5"), ""},
+		{"def sql root pgx", "sdk/def/sql/v0/sql.go", imp("github.com/jackc/pgx/v5"), "sdk/def imports"},
+		{"def sql driver other upstream", "sdk/def/sql/v0/driver/a.go", imp("example.com/x"), "sdk/def imports"},
+		{"def other fake pgx", "sdk/def/clock/v0/fake/a.go", imp("github.com/jackc/pgx/v5"), "sdk/def imports"},
 		{"def test testkit", "sdk/def/clock/v0/a_test.go", imp(mp + "/sdk/testkit/kerneltest"), ""},
 		{"def non-test testkit", "sdk/def/clock/v0/a.go", imp(mp + "/sdk/testkit/kerneltest"), "sdk/def imports"},
 		{"boot allowed", "boot/a.go", imp("os", "go.yaml.in/yaml/v3", mp+"/sdk/kernel", mp+"/sdk/def/launch/v0", mp+"/sdk/def/loader/v0", mp+"/sdk/def/composition/v0"), ""},
@@ -96,7 +102,7 @@ func TestImports(t *testing.T) {
 		{"boot imports sdk/plugin", "boot/a.go", imp(mp + "/sdk/plugin"), "boot imports"},
 		{"loader imports sdk/plugin", "loader/a.go", imp(mp + "/sdk/plugin"), "loader imports"},
 		{"plugin third party", "plugins/a/internal/x/x.go", imp("github.com/jackc/pgx/v5"), "U2: imported outside the plugins and importers of its register entry pgx"},
-		{"importer of pgx and River", "plugins/jobs-river/internal/s0/x.go", imp("github.com/jackc/pgx/v5", "github.com/riverqueue/river/rivertype"), ""},
+		{"importer of pgx and River", "plugins/jobs-queue/internal/core/x.go", imp("github.com/jackc/pgx/v5", "github.com/riverqueue/river/rivertype"), ""},
 		{"an importer is a directory", "plugins/a/internal/x/x.go", imp("github.com/riverqueue/river"), "U2: imported outside the plugins and importers of its register entry river"},
 		{"the plugin of an entry", "plugins/wrapper/internal/x/x.go", imp("example.org/wrapped/client"), ""},
 		{"another plugin of no entry", "plugins/other/internal/x/x.go", imp("example.org/wrapped/client"), "U2: imported outside the plugins and importers of its register entry wrapped"},
@@ -107,6 +113,11 @@ func TestImports(t *testing.T) {
 		{"plugin yaml", "plugins/a/plugin.go", imp("go.yaml.in/yaml/v3"), "U2: imported outside the plugins and importers of its register entry go-yaml"},
 		{"plugin test testkit", "plugins/a/plugin_test.go", imp(mp + "/sdk/testkit/kerneltest"), ""},
 		{"plugin non-test testkit", "plugins/a/plugin.go", imp(mp + "/sdk/testkit/kerneltest"), "no fake or sdk/testkit"},
+		{"the mount of the sql suite", "internal/sqlsite/sqlsite.go", imp(mp+"/plugins/sql-postgres", mp+"/plugins/sql-platform", mp+"/sdk/testkit/sqlfake"), ""},
+		{"a sql provider's test on that mount", "plugins/sql-postgres/conformance_test.go", imp(mp + "/internal/sqlsite"), ""},
+		{"a sql provider on that mount", "plugins/sql-platform/plugin.go", imp(mp + "/internal/sqlsite"), "a plugin imports"},
+		{"another plugin's test on that mount", "plugins/a/plugin_test.go", imp(mp + "/internal/sqlsite"), "a plugin imports"},
+		{"a command on that mount", "cmd/aiopsctl/x.go", imp(mp + "/internal/sqlsite"), "only a test imports internal/sqlsite"},
 		{"plugin exported package", "plugins/a/api/api.go", imp("fmt"), "under internal/"},
 		{"plugin extra root file", "plugins/a/other.go", imp("fmt"), "under internal/"},
 		{"plugin test at root", "plugins/a/zz_cycle_test.go", imp("fmt"), ""},
@@ -546,8 +557,6 @@ func TestPluginVet(t *testing.T) {
 		{"promauto default", "plugins/a/plugin.go", pk("import \"github.com/prometheus/client_golang/prometheus/promauto\"\n", "func f() { promauto.NewCounter(nil) }\n"), "promauto.NewCounter"},
 		{"promauto with", "plugins/a/plugin.go", pk("import \"github.com/prometheus/client_golang/prometheus/promauto\"\n", "func f() { promauto.With(nil) }\n"), ""},
 		{"test file ignored", "plugins/a/plugin_test.go", pk("", "func init() { go func() {}() }\n"), ""},
-		{"spike probe grandfathered", "plugins/jobs-river/internal/s0workers/w.go", pk("", "var n int\nfunc init() {}\n"), ""},
-		{"jobs-river elsewhere not grandfathered", "plugins/jobs-river/internal/other/w.go", pk("", "var n int\n"), "mutable state"},
 		{"boot bare go", "boot/a.go", pk("", "func f() { go f() }\n"), "boot needs a //kernelcheck:allow-go"},
 		{"boot allow-go above", "boot/a.go", pk("", "func f() {\n\t//kernelcheck:allow-go signal goroutine, ends with the context\n\tgo f()\n}\n"), ""},
 		{"boot allow-go same line", "boot/a.go", pk("", "func f() {\n\tgo f() //kernelcheck:allow-go signal goroutine\n}\n"), ""},
@@ -601,6 +610,17 @@ func TestPluginVet(t *testing.T) {
 				t.Fatalf("want %q, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+// The S0 probes were the one code of a plugin that plugin vet did not read.
+func TestPluginVetSkipsNoDirectory(t *testing.T) {
+	for _, dir := range []string{"s0probe", "s0workers"} {
+		d := t.TempDir()
+		write(t, d, "plugins/jobs-river/internal/"+dir+"/w.go", "package p\nvar n int\n")
+		if err := PluginVet(io.Discard, []string{filepath.Join(d, "plugins")}); err == nil || !strings.Contains(err.Error(), "mutable state") {
+			t.Errorf("%s: %v, want its mutable state refused", dir, err)
+		}
 	}
 }
 
@@ -712,11 +732,12 @@ func TestPluginVetReadsTheIDAtThePluginRoot(t *testing.T) {
 	}
 }
 
-// The list holds one entry per plugin id, each under the reserved owner aiops: at S2a
-// net.ListenUnix for reload-socket and the named exception of the dial rule for the
-// operations plugin (ADR-062 decisions 13 and 14).
+// The list holds one entry per plugin id, each under the reserved owner aiops:
+// net.ListenUnix for reload-socket, net.Listen for http-server (ADR-064 decision 17) and
+// the named exception of the dial rule for the operations plugin (ADR-062 decisions 13 and
+// 14).
 func TestPluginVetListenList(t *testing.T) {
-	want := map[string][]string{"aiops/reload-socket": {"net.ListenUnix"}, "aiops/operations": {"net.DialUnix"}}
+	want := map[string][]string{"aiops/reload-socket": {"net.ListenUnix"}, "aiops/http-server": {"net.Listen"}, "aiops/operations": {"net.DialUnix"}}
 	if !reflect.DeepEqual(listenAllow, want) {
 		t.Fatalf("list = %v, want %v", listenAllow, want)
 	}
@@ -782,5 +803,41 @@ func TestPluginVetErrors(t *testing.T) {
 	}
 	if PluginVet(io.Discard, []string{filepath.Join(d, "missing")}) == nil {
 		t.Error("missing dir ignored")
+	}
+}
+
+// The provider of http opens its listeners with net.Listen, in the plugin as it stands, and
+// builds its server in a literal with a Handler (ADR-064 decision 17; ADR-059 decision 52).
+func TestHTTPServerListenerAdmitted(t *testing.T) {
+	d := t.TempDir()
+	write(t, d, "plugins/a/plugin.yaml", "manifestVersion: \"1.0\"\nid: aiops/http-server\nversion: 0.1.0\n")
+	write(t, d, "plugins/a/internal/core/a.go", "package core\nimport \"net\"\nfunc f() { net.Listen(\"tcp\", \":0\") }\n")
+	for _, dir := range []string{filepath.Join(d, "plugins"), filepath.Join("..", "..", "plugins", "http-server")} {
+		if err := PluginVet(io.Discard, []string{dir}); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// The entry of http-server admits net.Listen for it alone, and nothing else for it.
+func TestOtherListenerRefused(t *testing.T) {
+	const listen = "net.Listen(\"tcp\", \":0\")"
+	for _, tc := range []struct{ name, id, call, want string }{
+		{"another plugin of the owner", "aiops/chat", listen, "net.Listen opens a listener"},
+		{"the name under another owner", "acme/http-server", listen, "net.Listen opens a listener"},
+		{"no manifest", "", listen, "net.Listen opens a listener"},
+		{"a packet socket", "aiops/http-server", "net.ListenPacket(\"udp\", \":0\")", "net.ListenPacket opens a listener"},
+		{"a Unix socket", "aiops/http-server", "net.ListenUnix(\"unix\", nil)", "net.ListenUnix opens a listener"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := t.TempDir()
+			if tc.id != "" {
+				write(t, d, "plugins/a/plugin.yaml", "manifestVersion: \"1.0\"\nid: "+tc.id+"\nversion: 0.1.0\n")
+			}
+			write(t, d, "plugins/a/internal/core/a.go", "package core\nimport \"net\"\nfunc f() { "+tc.call+" }\n")
+			if err := PluginVet(io.Discard, []string{filepath.Join(d, "plugins")}); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("want %q, got %v", tc.want, err)
+			}
+		})
 	}
 }

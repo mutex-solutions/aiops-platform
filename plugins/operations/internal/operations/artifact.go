@@ -67,11 +67,17 @@ func say(c def.Caller, format string, a ...any) {
 // of plugin check that the attestation records, then step 7 of plugin check into the
 // layout, with the artifact tagged by its version and the statement, unsigned, as its
 // referrer, and the gate at its entry. A denial refuses, naming the suite binaries
-// where they did not run (ADR-060 decisions 23 and 46), and a refusal leaves no layout.
-func (l Library) Pack(ctx context.Context, r def.PackRequest) (def.Written, error) {
+// where they did not run (ADR-060 decisions 23 and 46), and a refusal leaves no layout. The
+// suites of remote code get the seed of r.Seed, and no refusal holds a value of its secrets.
+func (l Library) Pack(ctx context.Context, r def.PackRequest) (_ def.Written, err error) {
 	if err := errors.Join(absolute("the plugin directory", r.Dir), absolute("the layout", r.Out)); err != nil {
 		return def.Written{}, err
 	}
+	seed, err := readSeed(r.Seed)
+	if err != nil {
+		return def.Written{}, err
+	}
+	defer func() { err = hideInError(err, seed) }()
 	entries, err := os.ReadDir(r.Out)
 	switch {
 	case err == nil && len(entries) > 0:
@@ -95,7 +101,10 @@ func (l Library) Pack(ctx context.Context, r def.PackRequest) (def.Written, erro
 	if err := buildFile(r.Dir); err != nil && slices.Contains(sum.Runtimes, "remote") {
 		return def.Written{}, err
 	}
-	c := &checkRun{l: l, ctx: ctx, r: def.CheckRequest{Caller: r.Caller, Dir: r.Dir}, sum: sum, code: len(sum.Runtimes) > 0}
+	c := &checkRun{l: l, ctx: ctx, r: def.CheckRequest{Caller: r.Caller, Dir: r.Dir}, sum: sum, code: len(sum.Runtimes) > 0, seed: seed}
+	if r.Seed != "" && !c.remote() {
+		return def.Written{}, remoteSeed()
+	}
 	ran, ds, err := c.attested()
 	switch {
 	case err != nil:
@@ -724,11 +733,16 @@ func covers(s def.Signer, id string, runtimes []string) bool {
 // id; an id that allowUnsigned lists may carry neither and is read with the statement
 // that pack recorded. The suites then run as plugin check runs them, and the verdict
 // passes when they pass.
-func (l Library) Verify(ctx context.Context, r def.SpecRequest) (def.Verified, error) {
+func (l Library) Verify(ctx context.Context, r def.SpecRequest) (_ def.Verified, err error) {
 	h, err := l.home(r.Home)
 	if err != nil {
 		return def.Verified{}, err
 	}
+	seed, err := readSeed(r.Seed)
+	if err != nil {
+		return def.Verified{}, err
+	}
+	defer func() { err = hideInError(err, seed) }()
 	src, d, err := open(ctx, r.Caller, r.Spec)
 	if err != nil {
 		return def.Verified{}, err
@@ -746,7 +760,14 @@ func (l Library) Verify(ctx context.Context, r def.SpecRequest) (def.Verified, e
 	v.Steps = []def.VerifyStep{{Name: "signature", Outcome: "pass", Reason: "signer " + v.Signer},
 		{Name: "attestation", Outcome: "pass", Reason: "names " + id + " at " + d.Digest.String()}}
 	if remote {
-		return v, l.verifyRemote(ctx, r, h, src, a, &v)
+		err := l.verifyRemote(ctx, r, h, src, a, seed, &v)
+		for i := range v.Steps {
+			v.Steps[i].Reason = hide(v.Steps[i].Reason, secretValues(seed))
+		}
+		return v, err
+	}
+	if r.Seed != "" {
+		return def.Verified{}, remoteSeed()
 	}
 	st, err := l.verifySuites(ctx, r, src, a)
 	v.Steps = append(v.Steps, st)
@@ -878,7 +899,7 @@ func (l Library) verifySuites(ctx context.Context, r def.SpecRequest, src source
 			return st, nil
 		}
 		built, err := l.Box.Build(ctx, launch.BuildRequest{Module: mod.Path, Version: mod.Version, Sum: mod.Sum, Against: r.Against, ModCache: r.ModCache,
-			Mirrors: r.Mirrors, Builder: cmp.Or(r.Builder, "image")})
+			Mirrors: r.Mirrors, Builder: cmp.Or(r.Builder, "image"), DSN: r.DSN, S3: r.S3, Network: r.Network})
 		switch {
 		case errors.Is(err, launch.ErrNotCarried):
 			st.Reason = err.Error()

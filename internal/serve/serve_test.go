@@ -59,9 +59,9 @@ func distribution(t *testing.T) Distribution {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg.Modules = boot.ModuleTable{boot.LoaderID: reg.Modules[boot.LoaderID]}
+	reg.Modules = boot.ModuleTable{boot.LoaderID: reg.Modules[boot.LoaderID], "aiops/jobs-queue": reg.Modules["aiops/jobs-queue"]}
 	// The loader reads the role from profileContext, which is consumer-bound.
-	signed = trusted.Rebind(signed, "{consumers: {profileContext: [aiops/loader]}}")
+	signed = trusted.Rebind(signed, "{providers: {jobs: [aiops/jobs-queue]}, consumers: {profileContext: [aiops/loader]}}")
 	return Distribution{Registry: reg, Signed: signed, Limits: lim}
 }
 
@@ -103,14 +103,14 @@ func readStatus(t *testing.T, h string) Status {
 func TestRunBootsAndStops(t *testing.T) {
 	h := home(t, "[]")
 	out := &readyWriter{ready: make(chan struct{})}
-	e, _, sig := env("--profile", "p", "--home", h)
+	e, errOut, sig := env("--profile", "p", "--home", h)
 	e.Stdout = out
 	done := make(chan int, 1)
 	go func() { done <- Run(context.Background(), "aiops", e, distribution(t)) }()
 	select {
 	case <-out.ready:
 	case code := <-done:
-		t.Fatalf("exited with %d", code)
+		t.Fatalf("exited with %d: %s", code, errOut.String())
 	}
 	if s := readStatus(t, h); s.Phase != "running" || s.Ready || s.Profile != "p" || s.Role != "all" {
 		t.Fatalf("status %+v", s)
@@ -294,6 +294,60 @@ func TestRunLimitsFile(t *testing.T) {
 	sig <- syscall.SIGTERM
 	if code := <-done; code != boot.ExitOK {
 		t.Fatalf("exit %d", code)
+	}
+}
+
+// The record of the plugins that keep the data outlives the process, by profile, and one that
+// does not read stops the start.
+func TestRunKeepsTheRecordOfTheStores(t *testing.T) {
+	h := home(t, "[]")
+	defer func(run func(context.Context, boot.RunOptions) int) { bootRun = run }(bootRun)
+	var had []map[string][]string
+	next := map[string][]string{"kv": {"acme/one"}}
+	bootRun = func(_ context.Context, o boot.RunOptions) int {
+		had = append(had, o.Stores)
+		o.KeepStores(next)
+		return boot.ExitOK
+	}
+	for _, profile := range []string{"p", "p", "q", "p"} {
+		e, _, _ := env("--profile", profile, "--home", h)
+		if code := Run(context.Background(), "aiops", e, distribution(t)); code != boot.ExitOK {
+			t.Fatalf("exit %d", code)
+		}
+	}
+	if want := []map[string][]string{nil, next, nil, next}; !reflect.DeepEqual(had, want) {
+		t.Errorf("four starts read %v, want %v", had, want)
+	}
+	if err := os.WriteFile(filepath.Join(h, "run", StoresFile), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e, stderr, _ := env("--profile", "p", "--home", h)
+	if code := Run(context.Background(), "aiops", e, distribution(t)); code != boot.ExitRefused || !strings.Contains(stderr.String(), StoresFile) {
+		t.Errorf("a record that does not read: exit %d: %s", code, stderr.String())
+	}
+}
+
+// A profile that starts to keep a key with another plugin than another profile of the home says
+// so: the record is by profile, and both may be on one database.
+func TestRunNamesTheStoresOfAnotherProfile(t *testing.T) {
+	h := home(t, "[]")
+	defer func(run func(context.Context, boot.RunOptions) int) { bootRun = run }(bootRun)
+	const says = "warning: profile q keeps kv with acme/two, and profile p of this home keeps it with acme/one"
+	for i, c := range []struct {
+		profile, kv string
+		warns       bool
+	}{{"p", "acme/one", false}, {"q", "acme/two", true}, {"q", "acme/two", false}, {"r", "acme/one", true}, {"p", "acme/three", false}} {
+		bootRun = func(_ context.Context, o boot.RunOptions) int {
+			o.KeepStores(map[string][]string{"kv": {c.kv}})
+			return boot.ExitOK
+		}
+		e, stderr, _ := env("--profile", c.profile, "--home", h)
+		if code := Run(context.Background(), "aiops", e, distribution(t)); code != boot.ExitOK {
+			t.Fatalf("exit %d", code)
+		}
+		if got := stderr.String(); strings.Contains(got, "of this home keeps it with") != c.warns || i == 1 && !strings.Contains(got, says) {
+			t.Errorf("start %d, %s with %s, warns %t:\n%s", i, c.profile, c.kv, c.warns, got)
+		}
 	}
 }
 
@@ -526,9 +580,9 @@ func TestRunNamesAProcessLockItCannotOpen(t *testing.T) {
 	}
 }
 
-// The client of reload-socket reads phase and profile of the status file through
+// The client of reload-socket reads phase, profile and role of the status file through
 // reload.ProcessStatus and imports no package of boot or internal/ (ADR-062 decision
-// 8): every status this package writes carries both, with the values boot gave.
+// 8): every status this package writes carries them, with the values boot gave.
 func TestEachStatusDecodesIntoTheWireType(t *testing.T) {
 	for _, p := range []boot.Phase{boot.PhaseStarting, boot.PhaseRunning, boot.PhaseStopping, boot.PhaseStopped} {
 		b := statusJSON(boot.ProcessStatus{Phase: p, Profile: "dev", Role: "api", Ready: true, Exit: 3, Detail: "d"})
@@ -539,7 +593,8 @@ func TestEachStatusDecodesIntoTheWireType(t *testing.T) {
 		}
 		_, hasPhase := fields["phase"]
 		_, hasProfile := fields["profile"]
-		if err := json.Unmarshal(b, &s); err != nil || !hasPhase || !hasProfile || s != (reload.ProcessStatus{Phase: string(p), Profile: "dev"}) {
+		_, hasRole := fields["role"]
+		if err := json.Unmarshal(b, &s); err != nil || !hasPhase || !hasProfile || !hasRole || s != (reload.ProcessStatus{Phase: string(p), Profile: "dev", Role: "api"}) {
 			t.Errorf("%s: %s reads as %+v, %v", p, b, s, err)
 		}
 	}

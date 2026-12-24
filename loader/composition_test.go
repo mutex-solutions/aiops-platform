@@ -8,9 +8,127 @@ import (
 	"testing"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
+
+// Applying the loader batch precedes the verdict. Neither mounting a new
+// listener nor replacing the old one changes the committed generation.
+func TestCompositionFollowsCommitNotTheCandidateBatch(t *testing.T) {
+	old := newProbe().plugin("t/old", nil)
+	old.Hooks = []kernel.HookUse{def.EntryInit.Use(kernel.DefaultStage)}
+	next := newProbe().plugin("t/next", nil)
+	next.Hooks = []kernel.HookUse{def.PatchContext.Use(kernel.DefaultStage)}
+	initial := row("slot", old.ID)
+	initial.Origin = "acme/old"
+	x := newFx(t, fxOpt{plugins: plugins(old, next), rows: []def.EntrySpec{initial}})
+	commit := func(d byte, rows ...def.EntrySpec) {
+		t.Helper()
+		c := launch.Composition{Digest: launch.Digest{d}}
+		for _, s := range rows {
+			c.Rows = append(c.Rows, launch.Row{ID: s.ID, Plugin: s.Plugin, Parent: s.Parent, Origin: s.Origin, Enabled: s.Enabled, Roles: s.Roles})
+		}
+		x.cat.ComposeFn = func(context.Context) (launch.Composition, error) { return c, nil }
+		if _, err := x.cat.Compose(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := x.cat.Commit(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit(1, initial)
+	replacement := row("slot", next.ID)
+	added := row("added", next.ID)
+	x.apply(update(replacement), create(added))
+	const scope = composition.ScopeProcess
+	if m := x.rd.Mounted(scope); len(m) != 2 || m[0].Plugin != next.ID || m[0].State != kernel.Active {
+		t.Fatalf("mounted candidate: %+v", m)
+	}
+	g, ok := x.rd.Committed(scope)
+	if !ok || len(g.Rows) != 1 || g.Rows[0].Plugin != old.ID || g.Rows[0].Origin != initial.Origin || g.Rows[0].Fiber != 0 || g.Rows[0].State != kernel.Pending {
+		t.Fatalf("committed slot must not borrow the candidate's identity or fiber: %+v", g.Rows)
+	}
+	if len(x.rd.Declaring(scope, def.EntryInit.Name())) != 1 || len(x.rd.Declaring(scope, def.PatchContext.Name())) != 0 {
+		t.Fatal("candidate changed the committed listeners")
+	}
+	x.apply(remove("added"), update(initial))
+	commit(1, initial)
+	if g, _ := x.rd.Committed(scope); len(g.Rows) != 1 || g.Rows[0].State != kernel.Active || g.Rows[0].Plugin != old.ID {
+		t.Fatalf("restored generation: %+v", g.Rows)
+	}
+	x.apply(update(replacement), create(added))
+	commit(2, added, replacement)
+	if g, _ := x.rd.Committed(scope); len(g.Rows) != 2 || g.Rows[0].ID != "added" || g.Rows[1].State != kernel.Active || len(x.rd.Declaring(scope, def.PatchContext.Name())) != 2 {
+		t.Fatalf("committed candidate: %+v", g.Rows)
+	}
+	x.apply(remove("slot"), remove("added"))
+	if g, _ := x.rd.Committed(scope); len(g.Rows) != 2 || len(x.rd.Mounted(scope)) != 0 {
+		t.Fatal("early deletion before commit")
+	}
+	commit(3)
+	if g, ok := x.rd.Committed(scope); !ok || len(g.Rows) != 0 {
+		t.Fatalf("empty commit: %+v, %v", g, ok)
+	}
+}
+
+// A row that is composed and not mounted is listed apart, with its origin, so a reader
+// tells it from a removed row, which is in neither list (ADR-042 decision 3). A candidate
+// that mounts a fiber under the id of one changes nothing before its commit.
+func TestCommittedListsUnmounted(t *testing.T) {
+	off, w := row("off", "t/a"), row("w", "t/a")
+	off.Enabled, off.Origin, w.Roles = false, "acme/off", []string{"worker"}
+	g := group("g")
+	g.Enabled, g.Origin = false, "acme/pack"
+	inner := group("g:in")
+	inner.Parent = "g"
+	x := newFx(t, fxOpt{plugins: plugins(newProbe().plugin("t/a", nil)),
+		rows: []def.EntrySpec{row("on", "t/a"), off, g, inner, child("g:in", "c", "t/a"), w, row("gone", "t/a")}})
+	x.cat.Current.Rows = slices.DeleteFunc(x.cat.Current.Rows, func(r launch.Row) bool { return r.ID == "gone" })
+	check := func(when string) {
+		t.Helper()
+		gen, _ := x.rd.Committed(composition.ScopeProcess)
+		if len(gen.Rows) != 1 || gen.Rows[0].ID != "on" {
+			t.Errorf("%s: rows %+v, want on alone", when, gen.Rows)
+		}
+		want := []composition.Row{
+			{ID: "off", Plugin: "t/a", Origin: "acme/off", State: kernel.Pending},
+			{ID: "g", Plugin: def.GroupPlugin, Origin: "acme/pack", State: kernel.Pending},
+			{ID: "g:in", Plugin: def.GroupPlugin, Parent: "g", Origin: "acme/pack", State: kernel.Pending},
+			{ID: "g:in:c", Plugin: "t/a", Parent: "g:in", Origin: "acme/pack", State: kernel.Pending},
+			{ID: "w", Plugin: "t/a", State: kernel.Pending},
+		}
+		if !deepEqual(gen.Unmounted, want) {
+			t.Errorf("%s: unmounted %+v\nwant %+v", when, gen.Unmounted, want)
+		}
+	}
+	check("at boot")
+	off.Enabled = true
+	x.apply(update(off))
+	if m := x.rd.Mounted(composition.ScopeProcess); !slices.ContainsFunc(m, func(r composition.Row) bool { return r.ID == "off" && r.Fiber != 0 }) {
+		t.Fatalf("the candidate did not mount off: %+v", m)
+	}
+	check("under a candidate that enables off")
+}
+
+func TestMountedPendingRowInheritsTheArtifactOfItsGroup(t *testing.T) {
+	g := group("g")
+	g.Origin, g.Inject = "acme/pack", []string{"gate"}
+	inner := group("g:inner")
+	inner.Parent = "g"
+	r := child("g:inner", "consumer", "t/user")
+	r.Origin = "other/ignored"
+	x := newFx(t, fxOpt{plugins: plugins(newProbe().plugin(r.Plugin, nil)), keys: map[string]kernel.AnyKey{"gate": kernel.NewKey[int]("gate", 0)}, rows: []def.EntrySpec{g, inner, r}})
+	rows := x.rd.Mounted(composition.ScopeProcess)
+	if len(rows) != 3 || rows[2].State != kernel.Pending || rows[2].Fiber != 0 {
+		t.Fatalf("expected pending child with no fiber: %+v", rows)
+	}
+	for _, got := range rows {
+		if got.Origin != "acme/pack" {
+			t.Fatalf("row %s: no inherited origin acme/pack", got.ID)
+		}
+	}
+}
 
 func TestCompositionServesTheMountedRows(t *testing.T) {
 	gate := kernel.NewKey[int]("gate", 0)

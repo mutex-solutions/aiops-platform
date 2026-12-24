@@ -56,7 +56,7 @@ func TestTieModules(t *testing.T) {
 // homeFor returns a home that trusts the signed manifest of a toy table, and the manifest.
 func homeFor(t *testing.T) (fstest.MapFS, Distribution) {
 	t.Helper()
-	signed := signedFor(ModuleTable{"o/p": {ID: "o/p"}}, DistManifest{})
+	signed := signedFor(ModuleTable{"o/p": {ID: "o/p"}}, DistManifest{}, nil)
 	d, err := ReadDistribution("distribution.yaml", signed)
 	if err != nil {
 		t.Fatal(err)

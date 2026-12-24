@@ -164,9 +164,8 @@ func table(root string, input []byte) ([]byte, error) {
 package dist
 
 import (
-	"time"
-
 	aiops %q
+	launch "%s/sdk/def/launch/v0"
 	"%s/sdk/kernel"
 %s)
 
@@ -181,10 +180,10 @@ func Modules() []Module {
 // Remote is the factory of the module table, which turns the kept plugin.yaml of a locked
 // remote plugin into its plugin value: Proxy of the package that declares aiops/remote, or
 // nil for a table that holds none (ADR-044 decision 39).
-func Remote() func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) {
+func Remote() func(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error) {
 	return %s
 }
-`, modPath, modPath, imports.String(), entries.String(), factory))
+`, modPath, modPath, modPath, imports.String(), entries.String(), factory))
 }
 
 // servesOnlySDK fails when the signed manifest of a release links a package of the

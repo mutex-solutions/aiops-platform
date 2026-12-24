@@ -313,3 +313,36 @@ func TestContribMethodKeyShadowsBaseKey(t *testing.T) {
 		}
 	}
 }
+
+// The client of a callback definition is the class Client over the callback envelope, so
+// the module holds both names, and a method of the client takes no name of the envelope and
+// no name of the module (ADR-041, the addition of 2026-12-23 under decision 35).
+func TestTheNamesOfAClient(t *testing.T) {
+	def := func(messages []string, calls ...string) pynames.Definition {
+		d := pynames.Definition{Module: "x_v0", Mark: "callback", Service: "X", Keys: []string{"x"}, Messages: messages}
+		for _, c := range calls {
+			d.Calls = append(d.Calls, pynames.Call{Name: c})
+		}
+		return d
+	}
+	for want, d := range map[string]pynames.Definition{
+		"a name of the callback envelope": def(nil, "Call"),
+		"_run is a name of the callback":  def(nil, "_run"),
+		"the message Client too":          def([]string{"Client"}, "Get"),
+		"the message CallbackEnvelope":    def([]string{"CallbackEnvelope"}, "Get"),
+		"is the name of the method":       def(nil, "RunOnce", "Run_once"),
+		"is a keyword":                    def(nil, "Del"),
+	} {
+		err := pynames.Check(d)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: %v; want a refusal that says %q", d, err, want)
+		}
+	}
+	if err := pynames.Check(def([]string{"GetRequest"}, "Get", "Set", "Key", "ConfigUpdated")); err != nil {
+		t.Errorf("a client whose methods are free: %v", err)
+	}
+	hook := pynames.Definition{Module: "x_v0", Mark: "no", Service: "X", Messages: []string{"Client"}, Calls: []pynames.Call{{Name: "Call"}}, Hooks: []string{"x/seen"}}
+	if err := pynames.Check(hook); err != nil {
+		t.Errorf("a definition with no client: %v", err)
+	}
+}

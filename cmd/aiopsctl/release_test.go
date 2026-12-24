@@ -80,7 +80,7 @@ func TestReleaseAndBuilderImage(t *testing.T) {
 	}
 
 	var progress bytes.Buffer
-	q := builder.Request{Input: input, Root: testVersion, ModCache: src, Cache: filepath.Join(cache, "aiopsctl"), Progress: &progress}
+	q := builder.Request{Input: input, Root: testVersion, ModCache: src, Cache: filepath.Join(cache, "aiopsctl"), DSN: os.Getenv("AIOPS_TEST_DSN"), S3: os.Getenv(builder.S3Var), Progress: &progress}
 	q.Out = filepath.Join(t.TempDir(), "first")
 	first, err := builder.Build(ctx, q)
 	if err != nil {
@@ -111,7 +111,7 @@ func TestReleaseAndBuilderImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range []string{"aiops/aiops", "aiops/NOTICE", "aiops/aiops.spdx.json", "aiops/THIRD_PARTY_LICENSES/golang.org/toolchain/LICENSE",
-		"aiopsctl/aiopsctl", "aiopsctl/NOTICE", "aiopsctl/aiopsctl.spdx.json", "aiopsctl/THIRD_PARTY_LICENSES/golang.org/x/mod/PATENTS", "image/index.json"} {
+		"aiopsctl/aiopsctl", "aiopsctl/bootstrap.sql", "aiopsctl/NOTICE", "aiopsctl/aiopsctl.spdx.json", "aiopsctl/THIRD_PARTY_LICENSES/golang.org/x/mod/PATENTS", "image/index.json"} {
 		if _, err := os.Stat(filepath.Join(q.Out, filepath.FromSlash(f))); err != nil {
 			t.Errorf("the second phase wrote no %s: %v", f, err)
 		}

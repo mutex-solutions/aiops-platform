@@ -142,10 +142,19 @@ func upstreamReason(reg []Upstream, rel, imp string) string {
 }
 
 // fakeHomes may import a fake or testkit package from non-test files: the fakes
-// and suites themselves, the testkit, test trees, and the aiopsctl check runner,
-// which carries the fakes by design (07-c4-plugin-sdk.md:33,
+// and suites themselves, the testkit, test trees, the mount of the sql suite, and the
+// aiopsctl check runner, which carries the fakes by design (07-c4-plugin-sdk.md:33,
 // 01-c1-system-context.md:279).
-var fakeHomes = []string{"sdk/def/", "sdk/testkit/", "test/", "cmd/aiopsctl/"}
+var fakeHomes = []string{"sdk/def/", "sdk/testkit/", "test/", "cmd/aiopsctl/", sqlSite + "/"}
+
+// sqlSite mounts the provider pair of the sql keys for their suite, which the tests of
+// those two plugins alone import (ADR-064 decision 8, its note of 2026-12-22).
+const sqlSite = "internal/sqlsite"
+
+// sqlPair reports whether imp is that package in a test of a plugin directory of the pair.
+func sqlPair(name string, test bool, imp string) bool {
+	return test && (name == "sql-postgres" || name == "sql-platform") && imp == modPath+"/"+sqlSite
+}
 
 func isStd(p string) bool { return !strings.Contains(strings.SplitN(p, "/", 2)[0], ".") }
 
@@ -172,6 +181,17 @@ func isFakePath(p string) bool {
 		}
 	}
 	return false
+}
+
+// pgxDef reports whether imp is pgx v5 and rel is a file of the SQL driver, its fake or
+// its conformance suite, the only places of sdk/def that may import pgx (ADR-064
+// decisions 8 and 22). The root sdk/def/sql/v0 package declares Tx and imports no
+// driver.
+func pgxDef(rel, imp string) bool {
+	if !hasPath(imp, "github.com/jackc/pgx/v5") {
+		return false
+	}
+	return hasPath(rel, "sdk/def/sql/v0/driver") || hasPath(rel, "sdk/def/sql/v0/fake") || hasPath(rel, "sdk/def/sql/v0/conformance")
 }
 
 // isDef reports whether p is under sdk/def, or under one of the named definitions.
@@ -213,8 +233,8 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 			add("sdk/kernel imports the standard library only, tests included", docKernel)
 		}
 	case hasPath(rel, "sdk/def"):
-		if !(std || isKernel(imp) || isDef(imp) || tk) {
-			add("sdk/def imports the standard library and sdk/kernel only (sdk/testkit too in tests)", docDef)
+		if !(std || isKernel(imp) || isDef(imp) || tk || pgxDef(rel, imp)) {
+			add("sdk/def imports the standard library and sdk/kernel only (sdk/testkit too in tests, and pgx v5 in the SQL driver, its fake and its conformance suite)", docDef)
 		}
 	case hasPath(rel, "sdk/plugin"):
 		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || tk) {
@@ -243,8 +263,8 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 		// tests included, and never sdk/remotehost (ADR-054 decision 57; ADR-063 decisions 9
 		// and 11).
 		proxy := seg[1] == "remote" && (remoteLib(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
-		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || hasPath(imp, modPath+"/plugins/"+seg[1]) || proxy || third || tk) {
-			add("a plugin imports the SDK, its own packages and the upstream modules the register lists it for only, and the proxy plugin plugins/remote also the module sdk/remote but not sdk/remotehost; never another plugin, boot, loader, cmd, test, dist", docPlugin)
+		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || hasPath(imp, modPath+"/plugins/"+seg[1]) || proxy || sqlPair(seg[1], test, imp) || third || tk) {
+			add("a plugin imports the SDK, its own packages and the upstream modules the register lists it for only, the proxy plugin plugins/remote also the module sdk/remote but not sdk/remotehost, and the tests of sql-postgres and sql-platform also internal/sqlsite; never another plugin, boot, loader, cmd, test, dist", docPlugin)
 		}
 	case hasPath(rel, "examples"):
 		// The tests, and the list examples/examples.go that the definition lint reads,
@@ -272,6 +292,9 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 			add("in-process code imports neither sdk/remote nor sdk/remotehost, tests included; test/remotewire imports the root package of sdk/remote, v0, handshake and kernelside, and a main package there also sdk/remotehost and sdk/remote/def/<name>/v<N>; internal/remotesuite those four and sdk/remote/def/<name>/v<N>", docInProc)
 		}
 	}
+	if !test && imp == modPath+"/"+sqlSite {
+		add("only a test imports internal/sqlsite", docFake)
+	}
 	if hasPath(rel, "cmd") && isDef(imp, "commands", "operations") {
 		add("no command code in a main: a package under cmd/ imports neither sdk/def/commands nor sdk/def/operations, tests included; every command is a row", docMain)
 	}
@@ -286,7 +309,7 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 			ok = ok || strings.HasPrefix(rel, h)
 		}
 		if !ok {
-			add("no fake or sdk/testkit package in a non-test file outside sdk/def, sdk/testkit, test/ and cmd/aiopsctl", docFake)
+			add("no fake or sdk/testkit package in a non-test file outside sdk/def, sdk/testkit, test/, cmd/aiopsctl and internal/sqlsite", docFake)
 		}
 	}
 	return out

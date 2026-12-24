@@ -1,8 +1,14 @@
 # Layout: 07-c4-plugin-sdk.md:525-534 (R13), fixed by ADR-060 decision 7.
 # Contract: ADR-059 decision 16 (`configRefsDryRun` is `P`, bound to config-refs).
-key: configRefsDryRun
-version: "0.1"
+# Version 0.2 adds configRefsResolvers, `PC`: the registry of the resolver of `secret`
+# references, which the secrets provider alone registers (ADR-064 decision 38). Suite
+# revision 2 holds a provider to it, and to the row that a `secret` reference carries.
+key: configrefs
+version: "0.2"
 stability: preview
-class: {provider: bound, consumer: open}
+class:
+  configRefsDryRun: {provider: bound, consumer: open}
+  configRefsResolvers: {provider: bound, consumer: bound}
 remote: "no"
-suite: 1
+compatibleFrom: "0.1"
+suite: 2

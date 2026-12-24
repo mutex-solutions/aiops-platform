@@ -154,6 +154,18 @@ func (e *Engine) Await(ctx context.Context, id def.ID) (def.Result, error) {
 	}
 }
 
+// Drained returns what the running provider of each durable-class key says. It runs beside
+// the queue and changes nothing.
+func (e *Engine) Drained(ctx context.Context) ([]launch.DrainedAnswer, error) {
+	e.mu.Lock()
+	closed := e.closed
+	e.mu.Unlock()
+	if closed {
+		return nil, def.ErrClosed
+	}
+	return e.Profile.Drained(ctx), nil
+}
+
 // Run is the one goroutine. It returns when ctx ends, which is when the reload fiber
 // unloads. A queued operation is then abandoned, not applied: applying a generation
 // while the process is disposing the plugin that applies it would leave the tree
@@ -286,7 +298,13 @@ func (e *Engine) process(ctx context.Context, r def.Result) (final def.Result) {
 	if err != nil {
 		return stop(def.StagePlan, err)
 	}
-	before := e.activeBefore(prev)
+	// Drained() of each provider that the generation takes away, with that provider
+	// ACTIVE: a refusal here has changed nothing (ADR-064 decision 30).
+	endSwap, err := e.Profile.BeginSwap(ctx, prev, cand)
+	if err != nil {
+		return stop(def.StageApply, err)
+	}
+	before, led := e.activeBefore(prev), e.leading(r.Plan, cand)
 	ops, last := e.split(operations(r.Plan, prev, cand), prev)
 	last = e.unapplied(last, cand)
 	r.Stage, applying = def.StageApply, true
@@ -297,13 +315,25 @@ func (e *Engine) process(ctx context.Context, r def.Result) (final def.Result) {
 		// results is one after its first batch committed (loader.Loader.Apply): the tree
 		// is the candidate's entries, and the judge sees the rows left with no fiber.
 		if r.Applied, partial = e.Loader.Apply(ctx, ops); len(r.Applied) == 0 && partial != nil {
+			_ = endSwap(false)
 			return stop(def.StageApply, partial)
 		}
 		tree = &cand
 	}
+	undrained := endSwap(tree != nil)
 	e.generation++
 	r.Generation, r.Stage, r.Err = e.generation, def.StageSettle, partial
-	r.Report, err = e.judge(ctx, cand, r.Applied, before, false)
+	if undrained != nil {
+		// A write landed after the check and is still in the store of the provider that
+		// is gone: the running generation is restored at once. The candidate is neither
+		// settled nor judged, as its consumers write to the new store meanwhile.
+		r.Err = errors.Join(undrained, partial)
+		r.Report = composition.Report{Rows: []composition.RowReport{{ID: "durable swap", Outcome: "fail",
+			Detail: "a provider that the generation takes away was not drained when it was disposed"}}}
+		e.publish(ctx, &r, cand.Digest, r.Generation, r.Report)
+		return e.rollback(ctx, r, cand, prev, before, false)
+	}
+	r.Report, err = e.judge(ctx, cand, r.Applied, before, false, led)
 	if err != nil {
 		return stop(def.StageSettle, errors.Join(partial, err))
 	}
@@ -314,7 +344,7 @@ func (e *Engine) process(ctx context.Context, r def.Result) (final def.Result) {
 		// one until the rollback says what the tree runs.
 		r.Err = errors.Join(def.ErrVerdict, r.Err)
 		e.publish(ctx, &r, cand.Digest, r.Generation, r.Report)
-		return e.rollback(ctx, r, cand, prev, before)
+		return e.rollback(ctx, r, cand, prev, before, true)
 	}
 	// Committed before it is published: a listener of composition/applied, readiness
 	// among them, reads the required set of this generation.
@@ -460,7 +490,14 @@ func (e *Engine) unapplied(last []loader.Op, cand launch.Composition) []loader.O
 // warning, whatever the inverse plan did to it. It is tried once: a failure is reported with both verdicts and is not retried, the committed
 // composition is the one the loader's entries hold afterwards, and the state of the
 // tree is unknown (lose). (There is no committer, no lock and no audit: those are S4a.)
-func (e *Engine) rollback(ctx context.Context, r def.Result, cand, prev launch.Composition, before map[string]bool) def.Result {
+//
+// settled says that the rows of cand settled. When they did not, a row of the restart
+// closure may still fail against a provider of cand after its state is read, so each one
+// that was ACTIVE before is restarted. The rollback takes away the providers that cand
+// brought: what their Drained() says stops nothing, and an answer that is not true is
+// named in the result, since rows that consumers wrote meanwhile stay in a store that no
+// row reaches (ADR-064, note of 2026-12-22).
+func (e *Engine) rollback(ctx context.Context, r def.Result, cand, prev launch.Composition, before map[string]bool, settled bool) def.Result {
 	rb := &def.Rollback{}
 	r.Rollback, r.Stage = rb, def.StageRollback
 	tree := cand // what the loader's entries hold
@@ -479,16 +516,29 @@ func (e *Engine) rollback(ctx context.Context, r def.Result, cand, prev launch.C
 	if rb.Plan, err = e.Profile.Plan(ctx, cand, prev); err != nil {
 		return fail(err)
 	}
-	if ops, _ := e.split(e.restartFailed(operations(rb.Plan, cand, prev), prev, before), prev); len(ops) > 0 {
-		if rb.Applied, err = e.Loader.Apply(ctx, ops); err != nil {
-			if len(rb.Applied) > 0 { // applied half way: the entries are the previous ones
-				tree = prev
-			}
-			return fail(err)
+	unsettled := rb.Plan.Closure
+	if settled {
+		unsettled = nil
+	}
+	ops, _ := e.split(e.restartFailed(operations(rb.Plan, cand, prev), prev, before, unsettled), prev)
+	endSwap, left := e.Profile.BeginSwap(ctx, cand, prev)
+	if len(ops) > 0 {
+		rb.Applied, err = e.Loader.Apply(ctx, ops)
+	}
+	if left == nil {
+		left = endSwap(len(rb.Applied) > 0)
+	}
+	if left != nil { // its text alone: it is no cause of the result
+		r.Err = errors.Join(r.Err, fmt.Errorf("the rollback may leave rows behind in the store of a provider that it takes away: %v", left))
+	}
+	if err != nil {
+		if len(rb.Applied) > 0 { // applied half way: the entries are the previous ones
+			tree = prev
 		}
+		return fail(err)
 	}
 	tree = prev
-	if rb.Report, err = e.judge(ctx, prev, rb.Applied, before, true); err != nil {
+	if rb.Report, err = e.judge(ctx, prev, rb.Applied, before, true, nil); err != nil {
 		return fail(err)
 	}
 	if !rb.Report.Pass {
@@ -508,11 +558,12 @@ func (e *Engine) rollback(ctx context.Context, r def.Result, cand, prev launch.C
 // provider restarted (a row of the closure), or a row whose change restarts nothing. The
 // kernel keeps it FAILED until something updates it, an update that changes nothing the
 // loader sees leaves it so, and restart-policy holds its retry until the operation is
-// final, so without the restart the rollback could never pass.
-func (e *Engine) restartFailed(ops []loader.Op, prev launch.Composition, before map[string]bool) []loader.Op {
+// final, so without the restart the rollback could never pass. A row of unsettled may fail
+// yet, so it is restarted in whatever state it is.
+func (e *Engine) restartFailed(ops []loader.Op, prev launch.Composition, before map[string]bool, unsettled []string) []loader.Op {
 	for _, row := range prev.Rows {
 		en, ok := e.Loader.Locate(row.ID)
-		if before[row.ID] && ok && en.State == kernel.Failed &&
+		if before[row.ID] && ok && (en.State == kernel.Failed || slices.Contains(unsettled, row.ID)) &&
 			!slices.ContainsFunc(ops, func(op loader.Op) bool { return op.Entry.ID == row.ID && restarts(op, en.Spec) }) {
 			ops = append(ops, loader.Op{Kind: loader.OpRestart, Entry: loader.EntrySpec{ID: row.ID}})
 		}
@@ -622,6 +673,24 @@ func (e *Engine) activeBefore(c launch.Composition) map[string]bool {
 	return out
 }
 
+// leading lists the rows of the durable leader, the plugin that needs moduleSchemas, that p
+// starts, but for one that says already that it cannot lead: an outage from before the
+// generation is no fault of it.
+func (e *Engine) leading(p launch.Plan, cand launch.Composition) map[string]bool {
+	starts := slices.Clone(p.Closure)
+	for _, pe := range p.Entries {
+		if pe.Action == launch.ActionCreate || pe.Action == launch.ActionUpdate {
+			starts = append(starts, pe.ID)
+		}
+	}
+	out, waits := map[string]bool{}, e.Profile.Waits()
+	for _, row := range cand.Rows {
+		en, _ := e.Catalog.Lookup(row.Plugin)
+		out[row.ID] = slices.Contains(starts, row.ID) && waits[row.ID] == "" && slices.Contains(en.Needs, launch.ModuleSchemasKey.Name())
+	}
+	return out
+}
+
 // judge settles and judges the generation by the rule of 03-c3-kernel.md:380 and
 // plugin-system-2026-11.md §9, step 5: every row this generation created, changed or enabled
 // (by the loader's outcomes; a row of the restart closure is none of these) must be
@@ -634,7 +703,11 @@ func (e *Engine) activeBefore(c launch.Composition) map[string]bool {
 // a row it puts back that was not ACTIVE before (FAILED, given up on; PENDING, its
 // provider absent) is a warning, as it was before the generation; every row that was
 // ACTIVE before and every required row must be ACTIVE.
-func (e *Engine) judge(ctx context.Context, cand launch.Composition, applied []loader.Result, before map[string]bool, restore bool) (composition.Report, error) {
+//
+// led holds the rows of leading. Such a row is ACTIVE without a leadership, so it fails when
+// the leader says why it has none: nothing else shows a generation that took it away. A
+// rollback has none of them, since what it restores may wait for a database that is away.
+func (e *Engine) judge(ctx context.Context, cand launch.Composition, applied []loader.Result, before map[string]bool, restore bool, led map[string]bool) (composition.Report, error) {
 	need, needErr := e.Profile.RequiredOf(cand)
 	required := map[string]bool{}
 	for _, id := range need.Rows {
@@ -653,6 +726,7 @@ func (e *Engine) judge(ctx context.Context, cand launch.Composition, applied []l
 	if err != nil {
 		return composition.Report{}, err
 	}
+	waits := e.Profile.Waits()
 	var states []launch.RowState
 	var rep composition.Report
 	if needErr != nil { // with no required set, the generation cannot pass
@@ -669,12 +743,18 @@ func (e *Engine) judge(ctx context.Context, cand launch.Composition, applied []l
 		}
 		states = append(states, launch.RowState{ID: row.ID, Plugin: row.Plugin, State: st})
 		switch {
+		case st == kernel.Active && led[row.ID] && waits[row.ID] != "":
+			rep.Rows = append(rep.Rows, composition.RowReport{ID: row.ID, Outcome: "fail", State: st, Detail: waits[row.ID]})
 		case st == kernel.Active && (touched[row.ID] || required[row.ID] || before[row.ID]):
 			rep.Rows = append(rep.Rows, composition.RowReport{ID: row.ID, Outcome: "pass", State: st})
 		case touched[row.ID] || required[row.ID] || before[row.ID]:
-			// Use the proxy's words whole, never infer a reason from a state
-			// or a plugin id (ADR-061 decisions 52 and 61).
-			detail := cmp.Or(reads[i].reason, why(row.ID, touched, required))
+			// Use the words of the proxy, or of the durable leader for a row that is
+			// PENDING, whole, never infer a reason from a state or a plugin id (ADR-061
+			// decisions 52 and 61).
+			if st != kernel.Pending {
+				delete(waits, row.ID)
+			}
+			detail := cmp.Or(reads[i].reason, waits[row.ID], why(row.ID, touched, required))
 			rep.Rows = append(rep.Rows, composition.RowReport{ID: row.ID, Outcome: "fail", State: st, Detail: detail})
 		case st != kernel.Active:
 			rep.Rows = append(rep.Rows, composition.RowReport{ID: row.ID, Outcome: "warning", State: st, Detail: untouched})

@@ -325,7 +325,7 @@
    "level": "c3",
    "type": "architecture",
    "title": "Kernel C3-a: infrastructure providers and the transaction contract",
-   "caption": "Main path: a stateful plugin opens one transaction on sql-postgres, which is the only row that talks to kernel-db for it. jobs-river, events-outbox, audit-chain and kv-postgres take the caller's Tx and join it through sqlDriver. http-server, limiter, dialer-guarded and the sidecars providers are in the table only.",
+   "caption": "Main path: a stateful plugin opens one transaction on sql-postgres, which is the only row that talks to kernel-db for it. jobs-queue, events-outbox, audit-chain and kv-postgres take the caller's Tx and join it through sqlDriver. http-server, limiter, dialer-guarded and the sidecars providers are in the table only.",
    "reviewed": true,
    "redrawn": false
   },

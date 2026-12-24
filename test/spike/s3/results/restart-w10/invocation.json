@@ -1,0 +1,94 @@
+{
+ "classification": "restart of the infrastructure providers in place under load, host binary",
+ "status": "1 of 1 providers passed, of 13",
+ "commit": "c0f2e6029752c881ad7c877aa5d18904cede4ebc",
+ "environment": {
+  "AIOPS_RESTART_CYCLES": "30",
+  "AIOPS_RESTART_HOST": "binary",
+  "GOFLAGS": "-mod=readonly -tags=grpcnotrace",
+  "GOMAXPROCS": "8",
+  "GOTOOLCHAIN": "local"
+ },
+ "database": {
+  "connections of each pool": "8",
+  "fsync": "on",
+  "full_page_writes": "on",
+  "max_connections": "400",
+  "server_version": "16.15 (Debian 16.15-1.pgdg13+2)",
+  "shared_buffers": "16384",
+  "synchronous_commit": "on"
+ },
+ "executableSHA256": "f7f8503bf70b89b15478117d1c5ecedb139749ca31a5d4000571bbb0a0921985",
+ "host": {
+  "cgroupCPUMax": "12800000 100000",
+  "cgroupMemoryMax": "483183820800",
+  "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+  "cpuAffinity": "48-111,160-223",
+  "go": "go1.26.8",
+  "gomaxprocs": 8,
+  "kernel": "6.8.0-163-generic",
+  "loadAverage1m": "33.04",
+  "logicalCPUs": 128,
+  "memoryAvailable": "709557404 kB",
+  "memoryTotal": "1056421152 kB",
+  "note": "No dedicated host: a server that others share, in a container with 128 of its 224 logical CPUs, beside the builds and tests of this repository. The home, the database and the objects are in memory, so a flush of the log waits for no disk.",
+  "platform": "linux/amd64",
+  "swapFree": "8342268 kB",
+  "swapTotal": "8388604 kB"
+ },
+ "arms": {
+  "events-outbox": {
+   "verdict": "passed",
+   "cycles": 30,
+   "scheduled": 180000,
+   "acknowledged": 180000,
+   "completed": 180000,
+   "startedLate": 0,
+   "retries": 1420,
+   "redelivered": 48,
+   "recoveryMaxMs": 318.113,
+   "completionMaxMs": 1653.699,
+   "unloadMaxMs": 314.349,
+   "startedUTC": "2026-12-23T19:47:17.022280474Z",
+   "endedUTC": "2026-12-23T20:17:49.844527126Z",
+   "argv": [
+    "go",
+    "test",
+    "-count=1",
+    "-timeout",
+    "1h0m0s",
+    "-v",
+    "-run",
+    "^TestRestart$",
+    "./test/infra"
+   ],
+   "host": {
+    "cgroupCPUMax": "12800000 100000",
+    "cgroupMemoryMax": "483183820800",
+    "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+    "cpuAffinity": "48-111,160-223",
+    "go": "go1.26.8",
+    "gomaxprocs": 8,
+    "kernel": "6.8.0-163-generic",
+    "loadAverage1m": "33.04",
+    "logicalCPUs": 128,
+    "memoryAvailable": "709557404 kB",
+    "memoryTotal": "1056421152 kB",
+    "note": "No dedicated host: a server that others share, in a container with 128 of its 224 logical CPUs, beside the builds and tests of this repository. The home, the database and the objects are in memory, so a flush of the log waits for no disk.",
+    "platform": "linux/amd64",
+    "swapFree": "8342268 kB",
+    "swapTotal": "8388604 kB"
+   },
+   "hostNoise": {
+    "nr_throttled": 0,
+    "pswpin": 0,
+    "pswpout": 0
+   },
+   "reportSHA256": "2ac071339af8b24d417175e15a7abf1b7e41e6f978af953ecc3b6cd8d2cfffd8"
+  }
+ },
+ "limits": [
+  "Candidate evidence only; acceptance is the decision of a reviewer.",
+  "The sources are not those of the commit, or git cannot tell."
+ ]
+}

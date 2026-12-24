@@ -6,9 +6,11 @@
 An open-source AIOps platform for on-prem estates, built on the Grafana®
 observability stack, where every feature is a plugin.
 
-> **Status: early development (phase S0).** There is nothing to install yet.
-> The repository holds the architecture and the kernel experiments that decide
-> how the plugin runtime is built. See [progress](docs/design/s0-progress.md).
+> **Status: early development (phase P0).** There is nothing to install yet.
+> The repository holds the architecture, the kernel, the plugin SDK for Go and
+> Python, the builder, and the infrastructure plugins on PostgreSQL and an
+> S3-compatible store. No product feature is built. See the
+> [S3 exit report](docs/design/s3-report.md) for what works and what is owed.
 
 ![System context, self-hosted profile](docs/architecture/diagrams/png/01-c1-context-self-host-full.png)
 
@@ -33,24 +35,39 @@ observability stack, where every feature is a plugin.
 
 | Phase | Goal | State |
 |---|---|---|
-| S0 | Choose the kernel concurrency core and prove it against the reference model | In progress |
-| S1 to S8 | Kernel, SDK, plugin runtime, first plugins | Planned |
+| S0 | Choose the kernel concurrency core and prove it against the reference model | [Done](docs/design/s0-report.md) |
+| S1 | Loader and launcher | [Done](docs/design/s1-report.md) |
+| S2 | The authoring path, and remote plugins in Go and Python | [Done](docs/design/s2b-exit-report.md) |
+| S3 | Infrastructure on one process: SQL, jobs, events, secrets, storage | Built; [exit report](docs/design/s3-report.md) |
+| S4 to S8 | Tenancy, policy, telemetry base, agent runtime, incidents | Planned |
 | 0.1.0 | First community release: something you can run | Planned |
 
 Details are in the [roadmap](docs/architecture/08-profiles-roadmap-adrs.md).
 
 ## Run the tests
 
-Requires Go 1.26.
+Requires Go 1.26 and Docker or Podman, in which the tests start PostgreSQL 16 and an
+object store. Without a container runtime, name running ones in `AIOPS_TEST_DSN` and
+`AIOPS_TEST_S3`, as `http://<key id>:<secret>@<host>:<port>/<bucket>`.
 
 ```sh
 go build ./...
-go test -race ./...
+make check
 ```
 
-Database probes and the reference comparison are opt-in and skip by default.
-The [CI workflow](.github/workflows/ci.yml) shows how to run them with
-PostgreSQL 16 and the pinned Node.js runtime.
+`make check` runs what the test job of CI runs, and stops the stores that it started. To
+run the Go tests, or those of one package, by themselves:
+
+```sh
+make test-stores
+set -a; . .runtime/stores.env; set +a
+go test -race -short -timeout 30m ./...
+make test-stores-clean
+```
+
+Without `-short`, `go test` also runs the exits of the steps, which need what their make
+targets prepare. `make infra-suites` runs the suites that need both stores, and `make
+s3-exit` the exit of S3. The [CI workflow](.github/workflows/ci.yml) shows the rest.
 
 ## Repository layout
 
@@ -62,7 +79,10 @@ PostgreSQL 16 and the pinned Node.js runtime.
 | [`docs/research/`](docs/research/) | Research on upstream projects and licences |
 | [`test/spike/s0/`](test/spike/s0/) | Kernel experiments: two candidate cores, property tests, replay |
 | [`test/differential/`](test/differential/README.md) | Scenario corpus and the reference oracle |
-| [`plugins/jobs-river/`](plugins/jobs-river/) | Job queue and transaction probes on PostgreSQL |
+| [`sdk/`](sdk/) | The kernel, the service definitions with their fakes and suites, and the Go SDK |
+| [`python/`](python/) | The Python SDK for remote plugins |
+| [`plugins/`](plugins/) | The first-party plugins |
+| [`test/infra/`](test/infra/) | The exit test of S3 |
 
 ## Contributing
 

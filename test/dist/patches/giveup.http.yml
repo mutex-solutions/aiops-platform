@@ -1,0 +1,8 @@
+# http-server with the address of its public listener in a file of --refs-dir. Before it
+# restarts the row, the test writes an address there that another listener has taken, so its
+# Apply fails on every retry. restart-policy as in giveup.sql.yml (ADR-064 decisions 35 and
+# 40).
+- {id: restart-policy, config: {maxFailures: 3, window: 1m, backoffMin: 20ms, backoffMax: 100ms, factor: 2, infrastructure: [clock, sql, jobs, events, http]}}
+- insert:
+    - {id: provider, plugin: aiops/http-server, roles: [api], config: {listen: {public: "${file:provider}", internal: "127.0.0.1:0", edge: "127.0.0.1:0"}}}
+    - {id: restarter, plugin: aiops-test/telemetry-probe, roles: [api]}

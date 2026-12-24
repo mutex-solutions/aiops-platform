@@ -5,8 +5,8 @@
 // adapter generator writes from test/dist/def/probe/v0/probe.proto, and in this file,
 // written by hand, the plugin half of the definition, the callback client and the plugin
 // half of the listen method (ADR-063 decision 8, its note of 2026-12-01; ADR-041
-// decisions 13 and 14). The generator writes no adapter for a definition marked callback
-// before S3 (ADR-041 decision 13).
+// decisions 13 and 14). The generator writes no callbacks for a test definition, and this one
+// also listens.
 package probe
 
 import (

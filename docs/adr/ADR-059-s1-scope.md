@@ -52,7 +52,11 @@ binary. S0 was not yet closed when S1 work began.
    distribution: one submits a generation named by a control file, one writes
    the committed state as JSON. Neither row exists in a shipped distribution.
 10. **Volatile fields are listed in the module table entry** until S2a derives
-    them. A `secret:` reference fails with "does not resolve" until S3.
+    them. A `secret:` reference fails with "does not resolve" until S3. Note of
+    2026-12-22: from S3 it resolves through the resolver that `secrets` registers. It
+    waits for that resolver where the composition holds a row that registers one, and
+    fails at once with the reason where it holds none or where the resolver needs the row
+    (ADR-064 decision 38).
 11. **Line budgets of `boot/` and `loader/`** are fixed at the S1 exit as the
     measured count plus ten per cent, each one package, enforced like the
     kernel's.
@@ -161,7 +165,11 @@ win.
     replaces; a reference that does not resolve, or any reference in those rows while
     `config-refs` is not ACTIVE, rejects the whole generation before anything is touched.
     The live cell "Rejected; the row keeps its instance" of `08` §1.6 therefore holds for
-    created, enabled and changed rows, with no kernel API added.
+    created, enabled and changed rows, with no kernel API added. Note of 2026-12-22: a
+    `secret:` reference in that tree carries the entry and the origin of its row, which the
+    launcher puts there, and is checked in that row's scope; with no resolver registered it
+    does not resolve. A row whose reference a generation refuses though it did not before,
+    as when the generation takes the resolver away, counts as changed (ADR-064 decision 38).
 
 17. **A volatile-only change that holds a reference restarts the row.** When the old or
     the new value of a volatile field holds a reference, the loader does not commit the
@@ -586,9 +594,60 @@ decisions win.
       `http-server` provider must assemble its server in steps or another row needs a
       listener. Note of 2026-11-23: ADR-062 decision 13 answers the "another row needs
       a listener" part of this revisit; the `http-server` part stays at S3.
+      Note of 2026-12-22: `http-server` builds its server in one `http.Server` literal
+      with a non-nil `Handler`, once for each listener that its role opens, so the rule
+      stands as written (ADR-064 decision 17). What confines serving to that row is the
+      list of ADR-062 decision 21, which admits a TCP listener for it alone.
 
 53. **The suites use the kernel seam only to observe** (item 17), beside decision 9. The
     kernel-side oracle reaches the root through the `Kernel` field of `boot.RunOptions`
     and `serve.Distribution`. That field is the one test hook outside the two test-only
     rows; the suites use it only to observe, through `Root.Inspect`, and it is nil in
     every shipped binary.
+
+## Addition of 2026-12-23 (S3, group 8; ADR-064 decision 40): the limits against the restarts under load
+
+Status: dated addition under the owner's delegation of 2026-12-05. Decision 30 revisits the
+three deadlines with the restart-under-load measurements of S3.
+
+### The rule, written before the runs
+
+- A deadline of 10 s stays unless a maximum over the 30 cycles of a provider is above a third
+  of it, 3.3 s. Then it is raised to three times that maximum.
+- No deadline is lowered on the numbers of one host.
+- The drain and the disposal of a fiber are judged apart, by the ledger of the kernel. The
+  drain of a fiber ends with its first disposed effect, so it has the wait for its own leases
+  and for the fibers that need it.
+
+### What the runs say: the three deadlines stay at 10 s
+
+The runs are in `test/spike/s3/results/restart/`: 30 cycles for each of the 13 providers, all
+passed, on a shared host. The times are those of the restarted provider, in milliseconds. With
+30 values the nearest-rank p99 is the maximum.
+
+| Provider | Drain p50 | p99 | max | Dispose p50 | p99 | max |
+|---|---|---|---|---|---|--- |
+| `sql-postgres` | 356.7 | 383.0 | 383.0 | 0.6 | 1.5 | 1.5 |
+| `sql-platform` | 233.0 | 303.5 | 303.5 | 0.1 | 0.4 | 0.4 |
+| `durable` | 233.6 | 312.8 | 312.8 | 0.1 | 0.2 | 0.2 |
+| `kv-postgres` | 244.3 | 294.9 | 294.9 | 0.1 | 0.3 | 0.3 |
+| `jobs-queue` | 234.6 | 303.7 | 303.7 | 0.1 | 0.3 | 0.3 |
+| `events-outbox` | 252.4 | 313.1 | 313.1 | 0.1 | 0.3 | 0.3 |
+| `secrets` | 235.0 | 285.5 | 285.5 | 0.1 | 0.3 | 0.3 |
+| `kek-local-file` | 253.3 | 314.0 | 314.0 | 0.1 | 0.3 | 0.3 |
+| `limiter` | 244.6 | 293.4 | 293.4 | 0.1 | 0.6 | 0.6 |
+| `blob-s3` | 234.7 | 294.0 | 294.0 | 0.2 | 0.4 | 0.4 |
+| `http-server` | 272.2 | 303.8 | 303.8 | 0.1 | 0.2 | 0.2 |
+| `telemetry` | 232.1 | 303.4 | 303.4 | 0.0 | 0.1 | 0.1 |
+| `tenant-handle` | 235.8 | 306.6 | 306.6 | 0.0 | 0.0 | 0.0 |
+
+- **The longest drain of any fiber was 383.0 ms and the longest disposal 1.5 ms**, both of
+  `sql-postgres`. That is a twenty-sixth of the deadline for the drain, so by the rule both stay
+  at 10 s, and neither is lowered. The load holds its work for 200 ms before each request, and
+  the drains follow from that: they say how long a provider waits for work of that length, and
+  nothing of a handler that runs longer.
+- **The load deadline** is no part of the unload. What bounds it is the recovery, unload and
+  start together, which took at most 969 ms, so it stays too.
+- `dist/limits.yaml` keeps its values, and its comment points here.
+- **Owed before 0.1.0**: the same runs on a dedicated host with its data on a disk. If they
+  pass a third of a deadline, the rule applies to them.

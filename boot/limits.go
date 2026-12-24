@@ -3,6 +3,8 @@ package boot
 import (
 	"fmt"
 	"time"
+
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 )
 
 // Limits are the numbers the launcher hands the kernel and the bounds it puts
@@ -42,6 +44,15 @@ type Limits struct {
 	// replaced" (08-profiles-roadmap-adrs.md:476). A zero value means the drain
 	// deadline.
 	LeakGrace time.Duration
+
+	// The bounds of what one instance of a remote plugin sends as telemetry, which the
+	// proxy of its row applies and the operator changes for one row with the intercept of
+	// metrics (the addition of 2026-12-23 under ADR-041 decision 35; ADR-064 decision 39).
+	RemoteSeries           int // the series of all metrics of an activation
+	RemoteAttributeKeys    int // the attributes of a point, a span or a log record
+	RemoteValueBytes       int // the value of an attribute, and the name of a span
+	RemoteExportsPerSecond int // metrics, spans and logs together, with a burst of twice this
+	RemoteRecordsPerExport int // the points, spans or log records of one export
 }
 
 // DefaultLimits returns the launcher's defaults: 10s for each of the three
@@ -53,7 +64,14 @@ func DefaultLimits() Limits {
 		LoadDeadline: 10 * time.Second, DrainDeadline: 10 * time.Second, DisposeDeadline: 10 * time.Second,
 		ArchiveLimit: 256, EventWindow: 1024, ObserverQueue: 65536, OwnerInbox: 256, TerminalLimit: 256,
 		ShutdownBound: 30 * time.Second,
+		RemoteSeries:  200, RemoteAttributeKeys: 8, RemoteValueBytes: 128, RemoteExportsPerSecond: 5, RemoteRecordsPerExport: 1000,
 	}
+}
+
+// Remote is what Registry.Remote takes of l beside the manifest of a remote plugin.
+func (l Limits) Remote() launch.RemoteLimits {
+	return launch.RemoteLimits{Load: l.LoadDeadline, Series: l.RemoteSeries, AttributeKeys: l.RemoteAttributeKeys,
+		ValueBytes: l.RemoteValueBytes, ExportsPerSecond: l.RemoteExportsPerSecond, RecordsPerExport: l.RemoteRecordsPerExport}
 }
 
 func (l Limits) settleBound() time.Duration {
@@ -76,6 +94,8 @@ func (l Limits) leakGrace() time.Duration {
 //	settleBound: 30s       shutdownBound: 30s     leakGrace: 10s
 //	archiveLimit: 256      eventWindow: 1024      observerQueue: 65536
 //	ownerInbox: 256        terminalLimit: 256
+//	remoteSeries: 200      remoteAttributeKeys: 8        remoteValueBytes: 128
+//	remoteExportsPerSecond: 5                            remoteRecordsPerExport: 1000
 //
 // Durations are strings in the form of time.ParseDuration.
 func ParseLimits(file string, data []byte) (Limits, error) {
@@ -93,7 +113,9 @@ func ParseLimits(file string, data []byte) (Limits, error) {
 		"disposeDeadline": &l.DisposeDeadline, "settleBound": &l.SettleBound, "shutdownBound": &l.ShutdownBound,
 		"leakGrace": &l.LeakGrace}
 	num := map[string]*int{"archiveLimit": &l.ArchiveLimit, "eventWindow": &l.EventWindow, "observerQueue": &l.ObserverQueue,
-		"ownerInbox": &l.OwnerInbox, "terminalLimit": &l.TerminalLimit}
+		"ownerInbox": &l.OwnerInbox, "terminalLimit": &l.TerminalLimit, "remoteSeries": &l.RemoteSeries,
+		"remoteAttributeKeys": &l.RemoteAttributeKeys, "remoteValueBytes": &l.RemoteValueBytes,
+		"remoteExportsPerSecond": &l.RemoteExportsPerSecond, "remoteRecordsPerExport": &l.RemoteRecordsPerExport}
 	for _, pr := range prs {
 		switch {
 		case dur[pr.key] != nil:
@@ -131,6 +153,8 @@ func (l Limits) check() error {
 		{"LoadDeadline", l.LoadDeadline > 0}, {"DrainDeadline", l.DrainDeadline > 0}, {"DisposeDeadline", l.DisposeDeadline > 0},
 		{"ArchiveLimit", l.ArchiveLimit > 0}, {"EventWindow", l.EventWindow > 0}, {"ObserverQueue", l.ObserverQueue > 0},
 		{"OwnerInbox", l.OwnerInbox > 0}, {"TerminalLimit", l.TerminalLimit > 0}, {"ShutdownBound", l.ShutdownBound > 0},
+		{"RemoteSeries", l.RemoteSeries > 0}, {"RemoteAttributeKeys", l.RemoteAttributeKeys > 0}, {"RemoteValueBytes", l.RemoteValueBytes > 0},
+		{"RemoteExportsPerSecond", l.RemoteExportsPerSecond > 0}, {"RemoteRecordsPerExport", l.RemoteRecordsPerExport > 0},
 	} {
 		if !f.ok {
 			return fmt.Errorf("limits: %s must be positive", f.name)

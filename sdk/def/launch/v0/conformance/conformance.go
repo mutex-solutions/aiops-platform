@@ -21,13 +21,17 @@ package conformance
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"errors"
 	"io"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
@@ -55,6 +59,11 @@ type Setup struct {
 	// catalog and admits it as a consumer of profileContext, appExit, remoteHandshake and
 	// sidecarsRecheck, which are consumer-bound.
 	Consumer kernel.Plugin
+	// Module and Schema are what moduleTable and moduleSchemas answer for the
+	// consumer's entry with no origin, and DurableKey is the key it provides for
+	// drained and availabilityRecheck (added at 0.7).
+	Module launch.ModuleInfo
+	Schema launch.Schema
 	// Sidecars is the key that the recheck notifies, sidecars.Key, which the launcher's
 	// key table holds as a module table that holds a provider of sidecars has it.
 	Sidecars kernel.AnyKey
@@ -72,6 +81,9 @@ const (
 )
 
 func setup(consumer kernel.Plugin) Setup {
+	module := launch.ModuleInfo{ID: consumer.ID, Scope: consumer.ID, Provides: []string{DurableKey.Name(), PlainKey.Name()},
+		Durable: launch.Durable{Entries: []any{map[string]any{"kind": "kv"}}, Catalog: "catalog"}}
+	endpoint := fstest.MapFS{"0001_expand.sql": &fstest.MapFile{Data: []byte("SELECT 1")}}
 	return Setup{
 		Profile: "conformance", Role: "api",
 		Args:     []string{"--profile", "conformance", "--role", "api"},
@@ -79,6 +91,8 @@ func setup(consumer kernel.Plugin) Setup {
 		Env:      map[string]string{refName: "ref-value", otherName: "other-value"},
 		Switches: []string{launch.AgentsPaused},
 		Consumer: consumer,
+		Module:   module,
+		Schema:   launch.Schema{Migrations: endpoint, Migrator: "migrator"},
 		Stdin:    strings.NewReader("conformance input"),
 		Stdout:   &bytes.Buffer{}, Stderr: &bytes.Buffer{},
 		Dir:      "/conformance/dir",
@@ -86,8 +100,17 @@ func setup(consumer kernel.Plugin) Setup {
 	}
 }
 
+// DurableKey is the durable-class key that the suite's consumer provides, and PlainKey one
+// of no durable-class definition that it provides too: a launcher under the suite serves
+// a definition with DurableKey as durable, and none with PlainKey.
+var (
+	DurableKey = kernel.NewKey[struct{}]("conformanceDurable", 0)
+	PlainKey   = kernel.NewKey[struct{}]("conformancePlain", 0)
+)
+
 var keys = []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey, launch.ReadyKey,
-	launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey}
+	launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey,
+	launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey}
 
 // ManifestDir is the directory where the suite keeps plugin.yaml, ManifestText;
 // ManifestJSON is the form of its reading that the toolbox's ReadManifest answers
@@ -335,7 +358,9 @@ func Run(t *testing.T, mount Mount) {
 			_, errImage := tb.Image(ctx, launch.ImageRequest{Dir: "/conformance/plugin", Out: "/conformance/out"})
 			_, errBoot := tb.Boot(ctx, launch.BootRequest{Action: "state", Home: "/conformance/home"})
 			_, errSuite := tb.Suite(ctx, launch.SuiteRequest{Dir: "/conformance/plugin", Runtime: "remote"})
-			for name, err := range map[string]error{"Unit": errUnit, "Image": errImage, "Boot": errBoot, "Suite of the runtime remote": errSuite} {
+			_, errStore := tb.Store(ctx, launch.StoreRequest{Action: "clean"})
+			_, errObjects := tb.Store(ctx, launch.StoreRequest{Action: "clean", Engine: launch.StoreObject})
+			for name, err := range map[string]error{"Unit": errUnit, "Image": errImage, "Boot": errBoot, "Store": errStore, "Store of the object store": errObjects, "Suite of the runtime remote": errSuite} {
 				if !errors.Is(err, launch.ErrNotCarried) {
 					t.Errorf("%s = %v, want ErrNotCarried", name, err)
 				}
@@ -349,6 +374,120 @@ func Run(t *testing.T, mount Mount) {
 				!slices.Equal(sum.Registers, ManifestRead.Registers) || !maps.EqualFunc(sum.Definitions, ManifestRead.Definitions, slices.Equal) ||
 				sum.Entrypoint != ManifestRead.Entrypoint || string(sum.Manifest) != string(ManifestJSON) {
 				t.Errorf("ReadManifest = %+v, %+v, %v; want the manifest as read, %s", sum, ds, err, ManifestJSON)
+			}
+		})
+
+		rec.Run(t, "launch.O16 moduleTable maps an entry and an origin to the row's module", func(t *testing.T) {
+			u := use(t, mount)
+			entry, ok := kernel.EntryOf(u.c)
+			if !ok {
+				t.Fatal("EntryOf = no entry")
+			}
+			m, ok := u.mt.Lookup(entry, "")
+			if !ok || m.ID != u.s.Module.ID || m.Scope != u.s.Module.Scope || !slices.Equal(m.Provides, u.s.Module.Provides) ||
+				!reflect.DeepEqual(m.Durable.Entries, u.s.Module.Durable.Entries) || m.Durable.Catalog != u.s.Module.Durable.Catalog ||
+				m.Durable.Migrations != nil || m.Durable.Migrator != nil {
+				t.Errorf("Lookup(entry, \"\") = %+v, %v; want %+v", m, ok, u.s.Module)
+			}
+			if _, ok := u.mt.Lookup(kernel.Entry{}, ""); ok {
+				t.Error("Lookup of the zero entry found a module")
+			}
+			if m, ok := u.mt.Lookup(entry, "acme/pack"); !ok || m.Scope != "acme/pack" {
+				t.Errorf("Lookup(entry, origin) = %+v, %v; want the artifact scope", m, ok)
+			}
+			ms := u.mt.Modules()
+			if !slices.IsSortedFunc(ms, func(a, b launch.ModuleInfo) int { return cmp.Compare(a.ID, b.ID) }) {
+				t.Errorf("Modules is not sorted by id: %+v", ms)
+			}
+			i := slices.IndexFunc(ms, func(m launch.ModuleInfo) bool { return m.ID == u.s.Module.ID })
+			if i < 0 || ms[i].Scope != "" || !slices.Equal(ms[i].Provides, u.s.Module.Provides) ||
+				!reflect.DeepEqual(ms[i].Durable.Entries, u.s.Module.Durable.Entries) || ms[i].Durable.Migrations != nil || ms[i].Durable.Migrator != nil {
+				t.Errorf("Modules = %+v; want it to hold %+v with no scope, migrations or migrator", ms, u.s.Module)
+			}
+		})
+
+		rec.Run(t, "launch.O17 moduleSchemas serves the migrations and migrator of a module", func(t *testing.T) {
+			u := use(t, mount)
+			entry, _ := kernel.EntryOf(u.c)
+			s, ok := u.ms.Lookup(entry, "")
+			if !ok || !reflect.DeepEqual(s.Migrations, u.s.Schema.Migrations) || !reflect.DeepEqual(s.Migrator, u.s.Schema.Migrator) {
+				t.Errorf("Lookup = %+v, %v; want %+v", s, ok, u.s.Schema)
+			}
+			if _, ok := u.ms.Lookup(kernel.Entry{}, ""); ok {
+				t.Error("Lookup of the zero entry found a schema")
+			}
+			mounted := u.ms.Mounted()
+			if ref, ok := mounted["consumer"]; !ok || ref.Entry != entry || ref.Origin != "" {
+				t.Error("mounted consumer must carry its registered entry and no artifact origin")
+			}
+			delete(mounted, "consumer")
+			if _, ok := u.ms.Mounted()["consumer"]; !ok {
+				t.Error("caller changed the mounted module index")
+			}
+			why := map[string]string{"consumer": "no schema"}
+			if err := u.ms.Waits(why); err != nil {
+				t.Errorf("Waits = %v", err)
+			}
+			why["other"] = "changed after the call"
+			if got := u.pc.Waits(); !maps.Equal(got, map[string]string{"consumer": "no schema"}) {
+				t.Errorf("profileContext.Waits = %v after moduleSchemas.Waits", got)
+			}
+			if err := u.ms.Waits(nil); err != nil || len(u.pc.Waits()) != 0 {
+				t.Errorf("Waits of nothing = %v and leaves %v", err, u.pc.Waits())
+			}
+		})
+
+		rec.Run(t, "launch.O18 drained registers Drained for a key the provider holds", func(t *testing.T) {
+			u := use(t, mount)
+			fn := func(context.Context) (bool, error) { return true, nil }
+			if got := u.dr.Inventory(); len(got) != 0 {
+				t.Errorf("Inventory before Register = %v", got)
+			}
+			if err := u.dr.Register(u.c, DurableKey, fn); err != nil {
+				t.Fatalf("Register(DurableKey) = %v", err)
+			}
+			if got := u.dr.Inventory(); !slices.Equal(got, []string{DurableKey.Name()}) {
+				t.Errorf("Inventory after Register = %v, want %q", got, DurableKey.Name())
+			}
+			if err := u.dr.Register(u.c.Extend(), DurableKey, fn); err == nil {
+				t.Error("a second Register of one key by one provider = nil")
+			}
+			if err := u.dr.Register(u.c, launch.CatalogKey, fn); err == nil {
+				t.Error("Register of a key the consumer does not provide = nil")
+			}
+			if err := u.dr.Register(u.c, PlainKey, fn); err == nil || !strings.Contains(err.Error(), PlainKey.Name()) {
+				t.Errorf("Register of a key of no durable class = %v, want a refusal that names it", err)
+			}
+		})
+
+		rec.Run(t, "launch.O19 availabilityRecheck runs the check of a key the provider holds", func(t *testing.T) {
+			u := use(t, mount)
+			before := u.checks.Load()
+			if err := u.ar.Recheck(DurableKey); err != nil {
+				t.Fatalf("Recheck(DurableKey) = %v", err)
+			}
+			if err := u.root.Settle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if after := u.checks.Load(); after <= before {
+				t.Errorf("the availability check ran %d times before Recheck and %d after; want more", before, after)
+			}
+			if err := u.ar.Recheck(launch.CatalogKey); err == nil {
+				t.Error("Recheck of a key the consumer does not provide = nil")
+			}
+			if err := errors.Join(u.ar.Withheld(map[string]string{"acme/one": "no role"}), u.ar.Withheld(nil)); err != nil {
+				t.Errorf("Withheld = %v", err)
+			}
+		})
+
+		rec.Run(t, "launch.O20 a generation that replaces no durable provider is no swap", func(t *testing.T) {
+			pc := use(t, mount).pc
+			end, err := pc.BeginSwap(t.Context(), pc.Committed(), pc.Committed())
+			if err != nil {
+				t.Fatalf("BeginSwap = %v", err)
+			}
+			if err := end(true); err != nil {
+				t.Errorf("end = %v", err)
 			}
 		})
 
@@ -387,13 +526,20 @@ func Run(t *testing.T, mount Mount) {
 			}
 			u.release()
 			// The values kept from before the release refuse every call that can.
+			if u.ms.Mounted() != nil {
+				t.Error("moduleSchemas returned identities after release")
+			}
+			if err := u.ms.Waits(nil); !errors.Is(err, kernel.ErrInactive) {
+				t.Errorf("Waits after release = %v, want ErrInactive", err)
+			}
 			_, errCompose := u.pc.Compose(ctx)
 			_, errAdmit := u.pc.Admit(ctx, c)
 			_, errPlan := u.pc.Plan(ctx, c, c)
+			_, errSwap := u.pc.BeginSwap(ctx, c, c)
 			errCommit := u.pc.Commit(c)
 			_, errRequired := u.pc.RequiredOf(c)
 			for name, err := range map[string]error{"Compose": errCompose, "Admit": errAdmit, "Plan": errPlan,
-				"Commit": errCommit, "RequiredOf": errRequired} {
+				"BeginSwap": errSwap, "Commit": errCommit, "RequiredOf": errRequired} {
 				if !errors.Is(err, kernel.ErrInactive) {
 					t.Errorf("%s after release = %v, want ErrInactive", name, err)
 				}
@@ -410,6 +556,8 @@ func Run(t *testing.T, mount Mount) {
 				func() { launch.CmdlineKey.Of(u.c) }, func() { launch.ReadyKey.Of(u.c) },
 				func() { launch.KillSwitchesKey.Of(u.c) }, func() { launch.AppExitKey.Of(u.c) },
 				func() { launch.RemoteHandshakeKey.Of(u.c) }, func() { launch.SidecarsRecheckKey.Of(u.c) },
+				func() { launch.ModuleTableKey.Of(u.c) }, func() { launch.ModuleSchemasKey.Of(u.c) },
+				func() { launch.DrainedKey.Of(u.c) }, func() { launch.AvailabilityRecheckKey.Of(u.c) },
 			} {
 				if err := deftest.ReadError(read); !errors.Is(err, kernel.ErrInactive) {
 					t.Errorf("a read of a launch key after release = %v, want ErrInactive", err)
@@ -420,14 +568,18 @@ func Run(t *testing.T, mount Mount) {
 		rec.Run(t, "launch.G3 no side door", func(t *testing.T) {
 			u := use(t, mount)
 			for name, doors := range map[string][]string{
-				"profileContext":  deftest.SideDoors[launch.ProfileContext](u.pc),
-				"catalog":         deftest.SideDoors[launch.Catalog](u.cat),
-				"cmdline":         deftest.SideDoors[launch.Cmdline](u.cl),
-				"ready":           deftest.SideDoors[launch.Ready](u.rd),
-				"killSwitches":    deftest.SideDoors[launch.KillSwitches](u.ks),
-				"appExit":         deftest.SideDoors[launch.AppExit](u.ex),
-				"remoteHandshake": deftest.SideDoors[launch.RemoteHandshake](u.hs),
-				"sidecarsRecheck": deftest.SideDoors[launch.SidecarsRecheck](u.rc),
+				"profileContext":      deftest.SideDoors[launch.ProfileContext](u.pc),
+				"catalog":             deftest.SideDoors[launch.Catalog](u.cat),
+				"cmdline":             deftest.SideDoors[launch.Cmdline](u.cl),
+				"ready":               deftest.SideDoors[launch.Ready](u.rd),
+				"killSwitches":        deftest.SideDoors[launch.KillSwitches](u.ks),
+				"appExit":             deftest.SideDoors[launch.AppExit](u.ex),
+				"remoteHandshake":     deftest.SideDoors[launch.RemoteHandshake](u.hs),
+				"sidecarsRecheck":     deftest.SideDoors[launch.SidecarsRecheck](u.rc),
+				"moduleTable":         deftest.SideDoors[launch.ModuleTable](u.mt),
+				"moduleSchemas":       deftest.SideDoors[launch.ModuleSchemas](u.ms),
+				"drained":             deftest.SideDoors[launch.Drained](u.dr),
+				"availabilityRecheck": deftest.SideDoors[launch.AvailabilityRecheck](u.ar),
 			} {
 				if len(doors) > 0 {
 					t.Errorf("the value provided under %s has methods outside its interface: %v", name, doors)
@@ -472,17 +624,24 @@ type user struct {
 	ex      launch.AppExit
 	hs      launch.RemoteHandshake
 	rc      launch.SidecarsRecheck
+	mt      launch.ModuleTable
+	ms      launch.ModuleSchemas
+	dr      launch.Drained
+	ar      launch.AvailabilityRecheck
+	checks  atomic.Int32
 }
 
 func use(t *testing.T, mount Mount) *user {
 	t.Helper()
 	u := &user{}
-	p := kernel.Plugin{ID: "conformance/launch-consumer", Apply: func(c *kernel.Context, _ any) error {
+	p := kernel.Plugin{ID: "conformance/launch-consumer", Provides: []kernel.AnyKey{DurableKey, PlainKey}, Apply: func(c *kernel.Context, _ any) error {
 		u.c = c
 		u.pc, u.cat, u.cl = launch.ProfileContextKey.Of(c), launch.CatalogKey.Of(c), launch.CmdlineKey.Of(c)
 		u.rd, u.ks, u.ex = launch.ReadyKey.Of(c), launch.KillSwitchesKey.Of(c), launch.AppExitKey.Of(c)
 		u.hs, u.rc = launch.RemoteHandshakeKey.Of(c), launch.SidecarsRecheckKey.Of(c)
-		return nil
+		u.mt, u.ms = launch.ModuleTableKey.Of(c), launch.ModuleSchemasKey.Of(c)
+		u.dr, u.ar = launch.DrainedKey.Of(c), launch.AvailabilityRecheckKey.Of(c)
+		return DurableKey.Provide(c, struct{}{}, kernel.Available(func(*kernel.Context) bool { u.checks.Add(1); return true }))
 	}}
 	for _, k := range keys {
 		p.Inject = append(p.Inject, kernel.NeedKey(k))
@@ -490,6 +649,10 @@ func use(t *testing.T, mount Mount) *user {
 	u.s = setup(kernel.Define(p))
 	root, release := mount(t, u.s)
 	u.root, u.release = root, release
-	deftest.Active(t, root.Plugin(u.s.Consumer, nil))
+	if u.c == nil {
+		deftest.Active(t, root.Plugin(u.s.Consumer, nil))
+	}
+	deftest.Active(t, root.Plugin(deftest.Plugin("conformance/durable-user", []kernel.Dep{kernel.NeedKey(DurableKey)}, nil, nil,
+		func(*kernel.Context) error { return nil }), nil))
 	return u
 }

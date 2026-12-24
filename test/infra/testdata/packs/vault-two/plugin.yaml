@@ -1,0 +1,13 @@
+# A pack with no code: its one row instantiates aiops/example-scoped, which keeps an entry,
+# an object and a secret in the scope of the pack. The residue case purges one of the two
+# packs by its id and finds the other's data as it was (ADR-064 decision 33).
+manifestVersion: "1.0"
+id: acme/vault-two
+version: 0.1.0
+title: Acme vault two
+license: Apache-2.0
+publisher: {id: acme}
+stability: experimental
+scope: [process]
+runtimes: []
+requires: {definitions: {echoers: ["0.2"]}}

@@ -1,7 +1,7 @@
 # The dependency set of aiops-sdk (ADR-054 decisions 30, 41 and 42; G4-D6): every package
 # that an install of it resolves on CPython 3.12.16, Linux x86-64 with glibc, with its
-# testing part, and the SHA-256 of the one file of each that the reading of 2026-11-27 and
-# 2026-12-11 read (licence record 10.3 and 12). Every install is made from these lines
+# testing part, and the SHA-256 of the one file of each that the reading of 2026-11-27,
+# 2026-12-11 and 2026-12-23 read (licence record 10.3 and 12). Every install is made from these lines
 # alone: `pip download --require-hashes --only-binary=:all:` fills the shared wheelhouse,
 # and every install after it runs `--no-index --require-hashes --only-binary=:all:
 # --no-deps` and then `pip check`, which is the check of the installed set.
@@ -15,6 +15,8 @@ grpcio==1.85.4 \
     --hash=sha256:f279c333de857630e12ce2751672cb0825d1df2f6f2ec209d0d40f86a26e4ac3
 protobuf==7.36.2 \
     --hash=sha256:89f23aa53c24553a2416fd4fd1ec06f74fa42b14b546d8883128813f775bbfd2
+opentelemetry-proto==1.46.2 \
+    --hash=sha256:541730434c7e286b36add8f6cb9ec999e5ba9d005486e2542d5abe6cab540872
 typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
 pytest==9.2.0 \

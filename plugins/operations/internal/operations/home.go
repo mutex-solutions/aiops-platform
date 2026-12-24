@@ -186,19 +186,8 @@ func (h Home) prepare() (string, error) {
 	if err := os.Mkdir(h.Dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
 	}
-	st, err := os.Stat(h.Dir)
-	if err != nil {
+	if err := h.owned(); err != nil {
 		return "", err
-	}
-	euid := os.Geteuid()
-	if h.euid != nil {
-		euid = h.euid()
-	}
-	if s, ok := st.Sys().(*syscall.Stat_t); ok && int(s.Uid) != euid {
-		return "", fmt.Errorf("%w: %s belongs to uid %d, and this process runs as uid %d (ADR-047 decision 14)", ErrOwner, h.Dir, s.Uid, euid)
-	}
-	if !st.IsDir() {
-		return "", fmt.Errorf("the home %s is not a directory", h.Dir)
 	}
 	if err := os.Mkdir(h.path("run"), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
@@ -210,6 +199,26 @@ func (h Home) prepare() (string, error) {
 		return "", err
 	}
 	return "set " + h.path("run") + " to mode 0700, since only the site user enters it (ADR-047 decision 14)", nil
+}
+
+// owned refuses a home whose owner is not the effective user (ADR-047 decision 14), and one
+// that is no directory.
+func (h Home) owned() error {
+	st, err := os.Stat(h.Dir)
+	if err != nil {
+		return err
+	}
+	euid := os.Geteuid()
+	if h.euid != nil {
+		euid = h.euid()
+	}
+	if s, ok := st.Sys().(*syscall.Stat_t); ok && int(s.Uid) != euid {
+		return fmt.Errorf("%w: %s belongs to uid %d, and this process runs as uid %d (ADR-047 decision 14)", ErrOwner, h.Dir, s.Uid, euid)
+	}
+	if !st.IsDir() {
+		return fmt.Errorf("the home %s is not a directory", h.Dir)
+	}
+	return nil
 }
 
 // lock takes the exclusive flock(2) of write.lock, the one file of the home that is

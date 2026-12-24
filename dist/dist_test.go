@@ -40,6 +40,45 @@ func bindings(t *testing.T, signed []byte) boot.DistManifest {
 	return d.Bindings()
 }
 
+// A raw transaction and the mint of tenant handles have exactly these consumers in the release,
+// and migrationSql has durable alone in the test release too, whose rows are more. An addition
+// is a decision of its own, and no golden file says that one happened (ADR-064 decisions 7, 8
+// and 43). TestThePrivilegedKeysHaveOneConsumer holds the keys with one consumer.
+func TestTheKeysOfTheDatabaseHaveTheirConsumersAlone(t *testing.T) {
+	_, signed, _, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	of := func(man boot.DistManifest, key string) []string {
+		i := slices.IndexFunc(man.Consumers, func(b boot.Binding) bool { return b.Key == key })
+		if i < 0 {
+			return nil
+		}
+		return slices.Sorted(slices.Values(man.Consumers[i].Plugins))
+	}
+	for key, want := range map[string][]string{
+		"sqlDriver":  {"aiops/events-outbox", "aiops/jobs-queue", "aiops/kv-postgres"},
+		"tenantMint": {"aiops/durable", "aiops/events-outbox", "aiops/jobs-queue", "aiops/remote", "aiops/secrets"},
+	} {
+		if got := of(bindings(t, signed), key); !slices.Equal(got, want) {
+			t.Errorf("the consumers of %s are %v, want %v", key, got, want)
+		}
+	}
+	for _, file := range []string{"../test/release/dist.yaml", "../test/dist/dist.yaml"} {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		man, err := boot.ParseDist("dist.yaml", data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := of(man, "migrationSql"); !slices.Equal(got, []string{"aiops/durable"}) {
+			t.Errorf("%s: the consumers of migrationSql are %v, want aiops/durable alone", file, got)
+		}
+	}
+}
+
 func TestLoadHoldsTheCoreRowsAndTheirBindings(t *testing.T) {
 	reg, signed, lim, err := Load()
 	if err != nil {
@@ -48,15 +87,17 @@ func TestLoadHoldsTheCoreRowsAndTheirBindings(t *testing.T) {
 	man := bindings(t, signed)
 	for _, id := range []string{"aiops/loader", "aiops/clock", "aiops/config-refs", "aiops/readiness", "aiops/reload", "aiops/reload-socket", "aiops/restart-policy",
 		"aiops/cli", "aiops/command-profile", "aiops/command-plugin", "aiops/command-trust", "aiops/command-dist", "aiops/command-key",
-		"aiops/operations", "aiops/remote", "aiops/sidecars-static"} {
+		"aiops/operations", "aiops/remote", "aiops/sidecars-static",
+		"aiops/sql-postgres", "aiops/sql-platform", "aiops/durable", "aiops/tenant-handle", "aiops/kek-local-file", "aiops/secrets", "aiops/kv-postgres", "aiops/jobs-queue", "aiops/http-server", "aiops/events-outbox"} {
 		if _, ok := reg.Modules[id]; !ok {
 			t.Errorf("%s is missing from the module table", id)
 		}
 	}
-	if len(reg.Modules) != 16 || reg.LoaderConfig == nil || len(reg.Hooks) != 3 {
+	if len(reg.Modules) != 29 || reg.LoaderConfig == nil || len(reg.Hooks) != 3 {
 		t.Fatalf("%d modules, %d hooks", len(reg.Modules), len(reg.Hooks))
 	}
-	if !slices.Equal(man.RequiredRows, []string{"loader", "readiness", "reload", "restart-policy"}) || !slices.Equal(man.RequiredKeys, []string{"clock"}) {
+	if !slices.Equal(man.RequiredRows, []string{"loader", "readiness", "reload", "restart-policy"}) ||
+		!slices.Equal(man.RequiredKeys, []string{"clock", "configRefsResolvers", "durable", "events", "http", "jobs", "kek", "kv", "migrationSql", "platformSql", "secrets", "sql", "tenantMint"}) {
 		t.Fatalf("required set %+v", man)
 	}
 	if lim.LoadDeadline == 0 || lim.ShutdownBound == 0 {
@@ -115,7 +156,7 @@ func TestShipsTheCLIProfile(t *testing.T) {
 			t.Errorf("row %s: plugin %s in the table %v, required %v", r.ID, r.Plugin, ok, r.Required)
 		}
 	}
-	want := []string{"clock", "config-refs", "restart-policy", "reload", "reload-socket", "readiness",
+	want := []string{"clock", "config-refs", "restart-policy", "reload", "reload-socket", "readiness", "telemetry",
 		"cli", "operations", "command-profile", "command-plugin", "command-trust", "command-dist", "command-key"}
 	if !slices.Equal(ids, want) {
 		t.Fatalf("rows %v, want %v", ids, want)
@@ -158,7 +199,7 @@ func TestAiopsCoreServesTheSocketAndAiopsCLIDisablesIt(t *testing.T) {
 			t.Errorf("row %s of dev is disabled", r.ID)
 		}
 	}
-	if want := []string{"clock", "config-refs", "restart-policy", "reload", "reload-socket", "readiness"}; len(ids) < len(want) || !slices.Equal(ids[:len(want)], want) {
+	if want := []string{"clock", "config-refs", "restart-policy", "reload", "reload-socket", "readiness", "telemetry"}; len(ids) < len(want) || !slices.Equal(ids[:len(want)], want) {
 		t.Fatalf("dev composes %v, want %v first", ids, want)
 	}
 	sock, rl := row(core, "reload-socket"), row(core, "reload")
@@ -207,12 +248,38 @@ func TestDevListsAiopsSelfhost(t *testing.T) {
 	if got := ids("selfhost", alone); !slices.Equal(got, []string{"sidecars-static"}) {
 		t.Errorf("aiops-selfhost holds the rows %v, want sidecars-static alone", got)
 	}
-	want := []string{"clock", "config-refs", "restart-policy", "reload", "reload-socket", "readiness", "sidecars-static"}
+	want := []string{"clock", "config-refs", "restart-policy", "reload", "reload-socket", "readiness", "telemetry",
+		"sql-postgres", "sql-platform", "durable", "tenant-handle", "kek-local-file", "secrets", "kv-postgres", "jobs-queue", "http-server", "events-outbox", "limiter", "blob-s3", "sidecars-static"}
 	if got := ids("dev", s); !slices.Equal(got, want) {
 		t.Errorf("dev composes %v, want %v", got, want)
 	}
 	if got := ids("cli", s); slices.Contains(got, "sidecars-static") {
 		t.Errorf("the cli profile composes %v, with the row of aiops-selfhost", got)
+	}
+}
+
+// The shipped dev profile carries aiops-base after aiops-core and admits under the server
+// rule: each required key of the release has its provider among the rows, and the need
+// closure of the set holds no provider outside it, which would be a required-closure error
+// (ADR-064 decision 35). limiter and blob are in no required set.
+func TestDevPassesTheRequiredSetUnderTheServerRule(t *testing.T) {
+	reg, signed, _, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	man := bindings(t, signed)
+	s := Shipped()
+	c, _, err := boot.Compose(boot.Sources{Profile: "dev", Home: s, Bundles: s}, boot.Options{Server: true, Modules: reg.Modules})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := boot.AdmitWith(boot.WithLoader(c), boot.GateInput{Entry: boot.EntryBoot, Mods: reg.Modules, Bindings: man}, nil)
+	if a.Refused() {
+		t.Fatalf("dev refused:\n%s", strings.Join(a.Diagnostics(), "\n"))
+	}
+	keys := slices.Sorted(slices.Values(a.Required.Keys))
+	if want := []string{"clock", "configRefsReady", "configRefsResolvers", "durable", "events", "http", "jobs", "kek", "kv", "migrationSql", "platformSql", "secrets", "sql", "tenantMint"}; !slices.Equal(keys, want) {
+		t.Errorf("required keys %v, want %v", keys, want)
 	}
 }
 
@@ -255,12 +322,26 @@ func releaseHome(refs, window string) fstest.MapFS {
 	}
 }
 
-func admitRelease(t *testing.T, home fstest.MapFS) boot.Admission {
+func coreReleaseSigned(t *testing.T) []byte {
 	t.Helper()
-	reg, signed, _, err := Load()
+	_, signed, _, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
+	s := strings.Replace(string(signed), "    keys: [clock, configRefsResolvers, durable, events, http, jobs, kek, kv, migrationSql, platformSql, secrets, sql, tenantMint]\n", "    keys: [clock]\n", 1)
+	if s == string(signed) {
+		t.Fatal("the signed manifest has no required keys of groups 1 to 3 and 5")
+	}
+	return []byte(s)
+}
+
+func admitRelease(t *testing.T, home fstest.MapFS) boot.Admission {
+	t.Helper()
+	reg, _, _, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := coreReleaseSigned(t)
 	man := bindings(t, signed)
 	c, _, err := boot.Compose(boot.Sources{Profile: "p", Home: home, Bundles: home}, boot.Options{Server: true, Modules: reg.Modules})
 	if err != nil {
@@ -280,10 +361,11 @@ func TestReleaseProfileWithAReferenceInARequiredRowBoots(t *testing.T) {
 	if !slices.Contains(a.Required.Keys, "configRefsReady") || !slices.Contains(a.Required.Rows, "refs") {
 		t.Fatalf("required set %+v", a.Required)
 	}
-	reg, signed, lim, err := Load()
+	reg, _, lim, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
+	signed := coreReleaseSigned(t)
 	home := releaseHome("", "${env:AIOPS_REF_WINDOW}")
 	files := trusted.Files(t, signed)
 	for name, data := range files {
@@ -362,8 +444,11 @@ func TestTestManifestHoldsTheReleaseManifest(t *testing.T) {
 			}
 		}
 	}
-	if !includes(tst.RequiredKeys, rel.RequiredKeys) || !slices.Equal(tst.RequiredRows, rel.RequiredRows) {
-		t.Errorf("required set: release %v %v, test %v %v", rel.RequiredKeys, rel.RequiredRows, tst.RequiredKeys, tst.RequiredRows)
+	if !slices.Equal(tst.RequiredRows, rel.RequiredRows) {
+		t.Errorf("required rows: release %v, test %v", rel.RequiredRows, tst.RequiredRows)
+	}
+	if slices.Contains(tst.RequiredKeys, "configRefsReady") {
+		t.Error("the test manifest requires configRefsReady, which hides what the release requires")
 	}
 	if slices.Contains(tst.RequiredKeys, "configRefsReady") {
 		t.Error("the test manifest requires configRefsReady, which hides what the release requires")
@@ -487,20 +572,97 @@ func TestReadinessRowKeepsAnUnknownStateAcrossARestart(t *testing.T) {
 // the release's table, Remote, and no other function (ADR-044 decision 39).
 func TestTableHandsOnTheFactoryOfTheTable(t *testing.T) {
 	errFactory := errors.New("the factory of this test")
-	reg, err := Table(func(_ []byte, load time.Duration, _ func(string)) (kernel.Plugin, error) {
-		if load != time.Second {
-			t.Errorf("the factory got a load deadline of %v, want 1 s", load)
+	reg, err := Table(func(_ []byte, limits launch.RemoteLimits, _ func(string)) (kernel.Plugin, error) {
+		if limits.Load != time.Second {
+			t.Errorf("the factory got a load deadline of %v, want 1 s", limits.Load)
 		}
 		return kernel.Plugin{}, errFactory
 	}, Modules()...)
 	if err != nil || reg.Remote == nil {
 		t.Fatalf("Table gives a registry with no factory (%v)", err)
 	}
-	if _, err := reg.Remote(nil, time.Second, nil); !errors.Is(err, errFactory) {
+	if _, err := reg.Remote(nil, launch.RemoteLimits{Load: time.Second}, nil); !errors.Is(err, errFactory) {
 		t.Errorf("Registry.Remote is not the factory that Table was given: %v", err)
 	}
 	reg, _, _, err = Load()
 	if err != nil || reg.Remote == nil || Remote() == nil || reflect.ValueOf(reg.Remote).Pointer() != reflect.ValueOf(Remote()).Pointer() {
 		t.Errorf("Load hands on another factory than the table's Remote (%v)", err)
+	}
+}
+
+// The generated module table sets only Plugin and Manifest; Module.Entry derives
+// Durable from the plugin's Spec so moduleTable and moduleSchemas see the
+// declarations, Catalog and Migrations of the built-in durable row.
+func TestEntryDerivesDurableFromThePlugin(t *testing.T) {
+	var durableMod *Module
+	for i := range Modules() {
+		if Modules()[i].Plugin.ID == "aiops/durable" {
+			durableMod = &Modules()[i]
+		}
+	}
+	if durableMod == nil {
+		t.Fatal("aiops/durable is missing from Modules")
+	}
+	e, err := durableMod.Entry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Durable.Entries) != 1 || e.Durable.Catalog == nil || e.Durable.Migrations == nil {
+		t.Fatalf("aiops/durable Durable = %#v", e.Durable)
+	}
+	schema, ok := e.Durable.Entries[0].(map[string]any)
+	if !ok || schema["kind"] != "schema" || schema["version"] != int64(1) {
+		t.Fatalf("durable entry = %#v", e.Durable.Entries)
+	}
+	for _, id := range []string{"aiops/sql-postgres", "aiops/sql-platform"} {
+		var m *Module
+		for i := range Modules() {
+			if Modules()[i].Plugin.ID == id {
+				m = &Modules()[i]
+			}
+		}
+		if m == nil {
+			t.Fatalf("%s is missing from Modules", id)
+		}
+		if _, err := m.Entry(); err != nil {
+			t.Fatalf("%s Entry: %v", id, err)
+		}
+	}
+}
+
+// An explicit non-zero Module.Durable wins over the plugin's Spec, so tests and
+// callers can still override the derived value.
+func TestEntryKeepsExplicitDurable(t *testing.T) {
+	m := Modules()[0]
+	m.Durable = launch.Durable{Entries: []any{map[string]any{"kind": "kv"}}, Catalog: "explicit"}
+	e, err := m.Entry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Durable.Entries) != 1 || e.Durable.Catalog != "explicit" {
+		t.Fatalf("explicit Durable = %#v", e.Durable)
+	}
+}
+
+// The keys that carry a privilege reach one row each, whose binding check 7 of the gate and
+// the kernel hold every other row to: the statements on roles and schemas, the migrations of
+// every module, the purge, the keys of the tenants' data and the registry of secret
+// references (ADR-064 decisions 3, 8, 9, 14, 32, 38 and 43).
+func TestThePrivilegedKeysHaveOneConsumer(t *testing.T) {
+	_, signed, _, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound := map[string][]string{}
+	for _, b := range bindings(t, signed).Consumers {
+		bound[b.Key] = b.Plugins
+	}
+	for key, want := range map[string]string{
+		"migrationSql": "aiops/durable", "platformSql": "aiops/durable", "moduleSchemas": "aiops/durable",
+		"durablePurge": "aiops/reload-socket", "kek": "aiops/secrets", "configRefsResolvers": "aiops/secrets",
+	} {
+		if !slices.Equal(bound[key], []string{want}) {
+			t.Errorf("%s has the consumers %q, want %s alone", key, bound[key], want)
+		}
 	}
 }

@@ -9,6 +9,11 @@ reads the report. ``run_conformance()`` passes when steps 4 and 5 of the report 
 and otherwise fails the test with the report's one line per obligation
 (07-c4-plugin-sdk.md:1236-1243, :1577-1578; ADR-063 decision 17).
 
+``tenant`` and ``secrets`` seed the fakes that answer the callbacks of the run: the tenant
+that it serves them under, ``default`` when absent, and the values by name that ``secrets``
+holds in the scope of the plugin. ``calls(definition)`` lists the callbacks of a definition
+that the run answered (ADR-041, the addition of 2026-12-23 under decision 35).
+
 The module imports no pytest: ``_plugin.py`` is the one module of the package that does,
 and it registers the fixture, so that no plugin image needs pytest (ADR-063 decision 33).
 ``plugin check`` runs no Python test, so the fixture cannot call itself (ADR-063 decision
@@ -21,6 +26,8 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 __all__ = ["Host", "host"]
@@ -42,6 +49,13 @@ class Host:
     def step(self, n: int) -> dict:
         """step returns step n of the report, 1 to 8."""
         return self.report["Steps"][n - 1]
+
+    def calls(self, definition: str) -> list[tuple[str, ...]]:
+        """calls returns the callbacks of definition that the run answered, in their order,
+        each as the tenant and the string fields of its request. The report names the method
+        of each, and shows a value of ``secrets`` as ``[secret]``."""
+        calls = self.report.get("Calls") or []
+        return [(c["Tenant"], *(c["Args"] or [])) for c in calls if c["Definition"] == definition]
 
     def run_conformance(self) -> None:
         """run_conformance fails the test unless steps 4 and 5 passed.
@@ -84,9 +98,18 @@ def binary() -> str:
 class host:
     """host is the fixture: one run of plugin check of plugin, as a context manager."""
 
-    def __init__(self, plugin: str | os.PathLike[str], *, against: str | os.PathLike[str] | None = None) -> None:
+    def __init__(
+        self,
+        plugin: str | os.PathLike[str],
+        *,
+        against: str | os.PathLike[str] | None = None,
+        tenant: str | None = None,
+        secrets: Mapping[str, str] | None = None,
+    ) -> None:
         self.plugin = Path(plugin)
         self.against = None if against is None else Path(against)
+        seed = {"tenant": tenant, "secrets": None if secrets is None else dict(secrets)}
+        self._seed = {k: v for k, v in seed.items() if v is not None}
         self._host: Host | None = None
 
     def __enter__(self) -> Host:
@@ -105,6 +128,16 @@ class host:
 
     def _run(self) -> Host:
         command = self._command()
+        if not self._seed:
+            return self._check(command)
+        # A file of mode 0600, which the block removes: a secret on the command line is in the
+        # list of processes, and one in the environment reaches the process of the plugin.
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as seed:
+            json.dump(self._seed, seed)
+            seed.flush()
+            return self._check([*command, "--seed", seed.name])
+
+    def _check(self, command: list[str]) -> Host:
         done = subprocess.run(command, capture_output=True, text=True)
         try:
             report = json.loads(done.stdout)

@@ -31,7 +31,7 @@ func Listen(dir, where string) (*net.UnixListener, kernel.Disposer, error) {
 	if len(sock) > reload.MaxSocketPath {
 		return nil, nil, fmt.Errorf("reload-socket: the socket path %s is %d bytes; Linux holds at most %d", sock, len(sock), reload.MaxSocketPath)
 	}
-	if err := checkDir(dir); err != nil {
+	if err := checkDir(dir, os.Geteuid()); err != nil {
 		return nil, nil, err
 	}
 	lock, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o600)
@@ -67,14 +67,13 @@ func Listen(dir, where string) (*net.UnixListener, kernel.Disposer, error) {
 	return ln, dispose, nil
 }
 
-// checkDir holds dir to a directory, not a symlink, owned by the process's effective
-// uid, with no group or other permission bit (ADR-047 decision 14).
-func checkDir(dir string) error {
+// checkDir holds dir to a directory, not a symlink, owned by euid, the effective uid of the
+// process, with no group or other permission bit (ADR-047 decision 14).
+func checkDir(dir string, euid int) error {
 	fi, err := os.Lstat(dir)
 	if err != nil {
 		return fmt.Errorf("reload-socket: %w", err)
 	}
-	euid := os.Geteuid()
 	switch st, _ := fi.Sys().(*syscall.Stat_t); {
 	case fi.Mode()&fs.ModeSymlink != 0:
 		return fmt.Errorf("reload-socket: %s is a symlink; it must be a directory of mode 0700 owned by uid %d", dir, euid)

@@ -4,12 +4,12 @@
 // reload.Key and the fake must do (07-c4-plugin-sdk.md §8.2, T2 "every provider and
 // the fake behave the same"). The obligations half holds a provider to Submit, Result
 // and Await on a tree whose composition does not change, and, from 0.2, to results
-// that the wire format of reload-socket carries unchanged (ADR-062 decision 7). The
-// guard half holds it to
+// that the wire format of reload-socket carries unchanged (ADR-062 decision 7), and,
+// from 0.3, to Drained, which is no operation. The guard half holds it to
 // its release and its method set: after the provider's release the consumer it
-// served is released, a read of the key fails with kernel.ErrInactive, Submit on the
-// value it was given fails with ErrClosed, which matches kernel.ErrInactive, and the
-// results of final operations stay readable; the provided value has no method
+// served is released, a read of the key fails with kernel.ErrInactive, Submit and Drained
+// on the value it was given fail with ErrClosed, which matches kernel.ErrInactive, and
+// the results of final operations stay readable; the provided value has no method
 // outside the interface. Each obligation has an id, the first word of its case's
 // name. The package imports the standard library, sdk/kernel and definitions only.
 package conformance
@@ -85,6 +85,16 @@ func Run(t *testing.T, mount Mount) {
 				t.Errorf("encoded %+v from %+v", want, r)
 			}
 		})
+
+		rec.Run(t, "reload.O5 drained answers beside the queue", func(t *testing.T) {
+			u := use(t, mount)
+			if got, err := u.rl.Drained(t.Context()); err != nil || len(got) != 0 {
+				t.Errorf("Drained of a tree with no durable-class provider = %+v, %v", got, err)
+			}
+			if id := u.submit(); id != 1 {
+				t.Errorf("the operation after Drained has the id %d, want 1: Drained is no submission", id)
+			}
+		})
 	})
 
 	rec.Run(t, "guard", func(t *testing.T) {
@@ -100,6 +110,9 @@ func Run(t *testing.T, mount Mount) {
 			}
 			if _, err := u.rl.Submit(t.Context(), op); !errors.Is(err, reload.ErrClosed) || !errors.Is(err, kernel.ErrInactive) {
 				t.Errorf("Submit after release = %v, want ErrClosed and ErrInactive", err)
+			}
+			if got, err := u.rl.Drained(t.Context()); got != nil || !errors.Is(err, reload.ErrClosed) {
+				t.Errorf("Drained after release = %+v, %v, want ErrClosed", got, err)
 			}
 			if r, ok := u.rl.Result(id); !ok || r.Status != reload.Passed {
 				t.Errorf("Result(%d) after release = %+v, %v; want it passed", id, r, ok)

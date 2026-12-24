@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump
-digest sha256:bebdc706af3c1c0a09d6d52015cb2c6b3373d83b45cdd1e7233e504f26a70c7a
+digest sha256:becd3594601c71d6de4fa8018285b78b0168c4e68a1fcad193123b6ab7171da6
 roles api
 
 ##  (layer 0)
@@ -55,6 +55,7 @@ key clock: clock
 key composition: loader
 key configRefsDryRun: refs
 key configRefsReady: refs
+key configRefsResolvers: refs
 key loader: loader
 key reload: reload
 key toy.policy: store

@@ -121,6 +121,10 @@ var reserved = map[string]string{
 	"key":               "the attribute of the base class that names its registry key, which a method of that name shadows (ADR-048 decision 31)",
 }
 
+// envelope is the public method of the callback envelope that the client of a callback
+// definition derives from, whose other names begin with an underscore (ADR-041 decision 13).
+const envelope = "call"
+
 // attributes are the names that the call context holds, which a callback key's attribute
 // may not take (G4-D12).
 var attributes = []string{"config", "time_remaining", "cancelled", "activation", "log"}
@@ -148,16 +152,17 @@ type Definition struct {
 
 // Check returns the refusals that the rule makes of the names of the module that d
 // declares, joined: a keyword of Python, two names of one module that are equal, a name
-// that the module's fixed names or imports already hold, a method named key,
-// registration_name or config_updated, a request field named self or ctx, and a key whose context attribute
+// that the module's fixed names or imports already hold, a method of a base class named key,
+// registration_name or config_updated, a method of a client named call or with a leading
+// underscore, a request field named self or ctx, and a key whose context attribute
 // the call context holds, for every definition whose module declares keys (ADR-048
 // decision 31; G4-D8, G4-D10 to G4-D12).
 func Check(d Definition) error {
 	m := New(d.Module)
 	// The generated module imports these names into its own namespace: grpc, Definition
 	// and Method always, Key when it declares keys, Hook when it declares remote hooks,
-	// and Contribution for a contrib definition. A message class or a base class of one
-	// of those names shadows the import (ADR-048 decision 31; ADR-063 decision 13).
+	// Contribution for a contrib definition and CallbackEnvelope for a callback one. A
+	// message class or a base class of one of those names shadows the import (ADR-048 decision 31; ADR-063 decision 13).
 	imported := []string{"Definition", "Method", "grpc"}
 	if len(d.Keys) > 0 {
 		imported = append(imported, "Key")
@@ -165,8 +170,11 @@ func Check(d Definition) error {
 	if len(d.Hooks) > 0 {
 		imported = append(imported, "Hook")
 	}
-	if d.Mark == "contrib" {
+	switch d.Mark {
+	case "contrib":
 		imported = append(imported, "Contribution")
+	case "callback":
+		imported = append(imported, "CallbackEnvelope")
 	}
 	for _, name := range imported {
 		_ = m.add("the import "+name, name)
@@ -183,6 +191,17 @@ func Check(d Definition) error {
 		}
 		for _, c := range d.Calls {
 			_ = m.Call("the method "+c.Name, c.Name)
+		}
+	}
+	if d.Mark == "callback" {
+		_ = m.Add("the client of the definition", "Client")
+		for _, c := range d.Calls {
+			switch name := Method(c.Name); {
+			case name == envelope || strings.HasPrefix(name, "_"):
+				_ = m.refuse(fmt.Errorf("the method %s: %s is a name of the callback envelope, which a method of the client shadows (ADR-041 decision 13)", c.Name, name))
+			default:
+				_ = m.Add("the method "+c.Name, name)
+			}
 		}
 	}
 	for _, k := range d.Keys {

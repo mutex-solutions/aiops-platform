@@ -17,6 +17,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
 	"github.com/mutex-solutions/aiops-platform/dist"
 	"github.com/mutex-solutions/aiops-platform/internal/authoring"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
@@ -120,9 +121,14 @@ func standIn(report string) *fstest.MapFile {
 // those the release build embeds do (ADR-060 decision 46).
 func TestInstallAndEnableReachARunningProcess(t *testing.T) {
 	bin := harness.Binary(t)
-	p, err := harness.Start(t, bin, harness.Options{Profile: "dev", Context: t.Context(), Install: func(home string) error {
+	db, refs := storeRefs(t)
+	patch := fmt.Sprintf(`- {id: sql-postgres, config: {dsn: "${file:sql-runtime-dsn}", rolePrefix: %[1]q}}
+- {id: sql-platform, config: {platformDsn: "${file:sql-platform-dsn}", migrationDsn: "${file:sql-migration-dsn}", roleAdminDsn: "${file:sql-role-admin-dsn}", rolePrefix: %[1]q}}
+- {id: durable, config: {rolePrefix: %[1]q}}
+`, db.RolePrefix)
+	p, err := harness.Start(t, bin, harness.Options{Profile: "dev", Context: t.Context(), Limits: harness.ReleaseLimits, RefsDir: refs, Install: func(home string) error {
 		return writeFiles(home, map[string]string{
-			"profiles/dev/aiops.patch.yml": "- insert:\n    - {id: state, plugin: aiops-test/test-state, roles: [api]}\n" +
+			"profiles/dev/aiops.patch.yml": patch + smokeboot.AnyPorts + "- insert:\n    - {id: state, plugin: aiops-test/test-state, roles: [api]}\n" +
 				"    - {id: spine, plugin: aiops-test/toy-spine, roles: [api], config: {workers: 2}}\n" +
 				"    - {id: store, plugin: aiops-test/toy-provider, roles: [api]}\n" +
 				"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n",
@@ -139,9 +145,12 @@ func TestInstallAndEnableReachARunningProcess(t *testing.T) {
 	t.Cleanup(func() { p.Stop(10 * time.Second); _ = os.RemoveAll(p.Home) })
 	// The phase running can come before a row that the first load leaves LOADING is
 	// ACTIVE, so the wait is for the row that install and enable submit through.
-	running := func(s harness.Snapshot) bool { return s.Running() && s.RowState("reload-socket") == "ACTIVE" }
+	running := func(s harness.Snapshot) bool {
+		return s.Running() && s.RowState("reload-socket") == "ACTIVE" && s.RowState("sql-postgres") == "ACTIVE" &&
+			s.RowState("sql-platform") == "ACTIVE" && s.RowState("durable") == "ACTIVE"
+	}
 	if s, ok := p.Until(time.Minute, running); !ok {
-		t.Fatalf("aiops-test did not run the shipped dev with reload-socket ACTIVE: %+v\n%s", s.State.Rows, p.Output())
+		t.Fatalf("aiops-test did not run the shipped dev with reload-socket and store rows ACTIVE: %+v\n%s", s.State.Rows, p.Output())
 	}
 	work := t.TempDir()
 	if err := writeFiles(work, echoPack); err != nil {
@@ -183,7 +192,7 @@ func TestInstallAndEnableReachARunningProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"profiles/dev/profile.yaml": strings.Replace(string(dev), "bundles: [aiops-core, aiops-selfhost]\n", "bundles: [aiops-core, aiops-selfhost, acme/echo-pack]\n", 1),
+	for name, want := range map[string]string{"profiles/dev/profile.yaml": strings.Replace(string(dev), "bundles: [aiops-core, aiops-base, aiops-selfhost]\n", "bundles: [aiops-core, aiops-base, aiops-selfhost, acme/echo-pack]\n", 1),
 		"content/acme/echo-pack/README.md": echoPack["content/README.md"]} {
 		if b, err := os.ReadFile(filepath.Join(p.Home, filepath.FromSlash(name))); err != nil || string(b) != want {
 			t.Errorf("%s of the home: %q, %v; want %q", name, b, err, want)

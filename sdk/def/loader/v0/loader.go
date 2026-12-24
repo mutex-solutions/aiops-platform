@@ -13,6 +13,12 @@ import (
 // (03-c3-kernel.md:64; 07-c4-plugin-sdk.md:557).
 var Key = kernel.NewKey[Loader]("loader", 0, kernel.ConsumerBound())
 
+// OriginScope is the scope of the origin artifact of a row: the plugin id of the
+// installed artifact whose bundle inserted the row, "" for none. The loader writes
+// it into the context of each row it mounts, and From reads it down the context
+// tree, nested children included (added at 0.4; ADR-064 decision 3).
+var OriginScope = kernel.NewScope[string](Key)
+
 // The two plugin names that make an entry a group: its fiber mounts the entries
 // whose Parent is its id (00-decisions.md:475; 07-c4-plugin-sdk.md:1252). An include row arrives
 // from the launcher already resolved, as rows under the include row's id, so it is a
@@ -64,8 +70,9 @@ var (
 // (07-c4-plugin-sdk.md:1347, :1375). Only an entry that is Enabled and whose Roles
 // include the process role is mounted (03-c3-kernel.md:64; 07-c4-plugin-sdk.md:1360).
 // Origin is the plugin id of the installed artifact whose bundle inserted the row, ""
-// for none: the loader records it with the entry, so the row's secret scope and purge
-// key are the artifact's (03-c3-kernel.md:64; ADR-060 decision 19); added at 0.2.
+// for none: the loader records it with the entry and writes it into OriginScope on the
+// row's context, so the row's secret scope and purge key are the artifact's
+// (03-c3-kernel.md:64; ADR-060 decision 19; ADR-064 decision 3); added at 0.2.
 type EntrySpec struct {
 	ID        string // the composed id, "<group>:<id>" for a child
 	Parent    string // composed id of the enclosing group, or ""

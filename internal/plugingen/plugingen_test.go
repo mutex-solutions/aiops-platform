@@ -3,6 +3,7 @@
 package plugingen
 
 import (
+	"errors"
 	goparser "go/parser"
 	"go/token"
 	"math"
@@ -36,7 +37,7 @@ func defs(t *testing.T) []Definition {
 	return []Definition{
 		mustDef(t, mod+"/sdk/def/echoers/v0", "key: echoers\nversion: \"0.2\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: \"no\"\nsuite: 1\n"),
 		mustDef(t, mod+"/sdk/def/launch/v0", "key: launch\nversion: \"0.3\"\nstability: preview\nclass:\n  catalog: {provider: bound, consumer: open}\n  appExit: {provider: bound, consumer: bound}\nremote: \"no\"\ncompatibleFrom: \"0.2\"\nsuite: 2\n"),
-		mustDef(t, mod+"/sdk/def/reload/v0", "key: reload\nversion: \"0.1\"\nstability: preview\nclass: {provider: open, consumer: bound}\nremote: \"no\"\nsuite: 1\nhooks:\n  reload/operation: {stages: [default], access: open, remote: \"no\"}\n"),
+		mustDef(t, mod+"/sdk/def/reload/v0", "key: reload\nversion: \"0.1\"\nstability: preview\nclass: {provider: open, consumer: bound}\nremote: \"no\"\nsuite: 1\ndurable: true\nhooks:\n  reload/operation: {stages: [default], access: open, remote: \"no\"}\n"),
 	}
 }
 
@@ -47,7 +48,7 @@ func TestParseDefinition(t *testing.T) {
 		t.Errorf("launch = %+v", d)
 	}
 	if d := ds[2]; !reflect.DeepEqual(d.Classes, map[string]Class{"reload": {"open", "bound"}}) ||
-		!reflect.DeepEqual(d.Hooks, map[string]Hook{"reload/operation": {Stages: []string{"default"}, Access: "open", Remote: "no"}}) {
+		!reflect.DeepEqual(d.Hooks, map[string]Hook{"reload/operation": {Stages: []string{"default"}, Access: "open", Remote: "no"}}) || !d.Durable {
 		t.Errorf("reload = %+v", d)
 	}
 	for name, src := range map[string]string{
@@ -189,6 +190,36 @@ func TestTheCycleTestGivesTheLauncherAHome(t *testing.T) {
 		if strings.Contains(string(src), line) != home {
 			t.Errorf("with home %v the cycle test reads:\n%s", home, src)
 		}
+	}
+}
+
+// The fake of sql is PostgreSQL, so the cycle test of a plugin that injects one of its keys
+// takes it from sqlfake, which finds an engine also with no DSN and makes on it what durable
+// makes on a site for that plugin (ADR-064 decisions 8, 37 and 55). A config that names the
+// role prefix of the site reads the one of that database.
+func TestTheCycleTestOfAStatefulPluginRunsOnSqlfake(t *testing.T) {
+	dir := t.TempDir()
+	if err := errors.Join(os.Mkdir(filepath.Join(dir, "testdata"), 0o755),
+		os.WriteFile(filepath.Join(dir, "testdata", "cycle.yaml"), []byte("rolePrefix: ${env:AIOPS_TEST_ROLE_PREFIX}\n"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	config, err := cycleConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := cycleTest(target{ID: "test/x", Name: "x", ImportPath: mod + "/x", Accessor: "Plugin"},
+		[]Definition{{Name: "sql", Path: mod + "/sdk/def/sql/v0"}}, nil, config, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{`"` + mod + `/sdk/testkit/sqlfake"`, "sqlFake := sqlfake.For(t, zzplugin.Plugin)",
+		`map[string]any{"rolePrefix": sqlFake.RolePrefix}`, "cycle.Fake{Plugin: sqlFake.Plugin, Inventory: sqlFake.Fake.Inventory}"} {
+		if !strings.Contains(string(src), s) {
+			t.Errorf("%s lacks %q:\n%s", CycleFile, s, src)
+		}
+	}
+	if _, err := cycleTest(target{ID: "test/x", Name: "x", ImportPath: mod + "/x", Accessor: "Plugin"}, nil, nil, config, false); err == nil {
+		t.Error("a cycle test with no fake of sql has a role prefix")
 	}
 }
 
@@ -461,6 +492,8 @@ func TestServes(t *testing.T) {
 	}
 	if r := s.Definitions["reload"]; len(r) != 1 || r[0].Hooks["reload/operation"].Access != "open" {
 		t.Errorf("reload = %+v", r)
+	} else if !r[0].Durable {
+		t.Errorf("reload durable is false in serves: %+v", r[0])
 	}
 }
 
@@ -508,6 +541,25 @@ func TestGenerate(t *testing.T) {
 	if len(l.Generated.ConfigSchema) != 0 || len(l.Generated.Registers) != 0 || l.Files[TenantsFile] != nil ||
 		!strings.Contains(string(l.Files[CycleFile]), "zzplugin.New()") {
 		t.Errorf("legacy = %+v\n%s", l.Generated, l.Files[CycleFile])
+	}
+}
+
+// The generated two-tenant case skips and names what it waits for, in its comment and in
+// its reason: the tenant of each call in the record of each fake, and tenant-trees (ADR-064
+// decision 7). The tenant handle exists since S3.
+func TestTheTenantsCaseNamesWhatItWaitsFor(t *testing.T) {
+	r, err := Generate(filepath.Join("testdata", "echo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	comment, reason, ok := strings.Cut(strings.ReplaceAll(string(r.Files[TenantsFile]), "\n// ", " "), "t.Skip(")
+	for _, need := range []string{"S4a", "record the tenant of each call", "tenant-trees"} {
+		if !ok || !strings.Contains(comment, need) || !strings.Contains(reason, need) {
+			t.Errorf("the comment and the reason do not both name %q:\n%s", need, r.Files[TenantsFile])
+		}
+	}
+	if strings.Contains(comment+reason, "tenants definition") {
+		t.Errorf("it still waits for the tenants definition:\n%s", r.Files[TenantsFile])
 	}
 }
 

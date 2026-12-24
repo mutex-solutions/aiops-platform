@@ -3,6 +3,7 @@ package boot
 import (
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 const reqMods = `
@@ -191,5 +192,28 @@ func TestAuditRequired(t *testing.T) {
 				t.Errorf("warnings %v\nwant %s", warns, tc.warn)
 			}
 		})
+	}
+}
+
+// Under the server rule the manifest's required keys apply; with the rule off, as in
+// aiopsctl, only the required rows are checked (ADR-064 decision 35).
+func TestRequiredKeysApplyOnlyUnderTheServerRule(t *testing.T) {
+	bundle := rows("id: loader, plugin: o/loader, roles: [api]", "id: sql, plugin: o/sql, roles: [api]", "id: auth, plugin: o/auth, roles: [api]")
+	mods, dist := mustMods(t, reqMods), mustDist(t, "requiredRows: [loader]\nrequiredKeys: [sql, auth]")
+	home := fstest.MapFS{"profiles/p/profile.yaml": {Data: []byte("bundles: [b]")}, "bundles/b/bundle.yaml": {Data: []byte(bundle)}}
+	compose := func(server bool) Composition {
+		c, _, err := Compose(Sources{Profile: "p", Home: home, Bundles: home}, Options{Server: server})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	on := RequiredFor(compose(true), mods, dist, nil)
+	if strings.Join(on.Keys, ",") != "auth,sql" || strings.Join(on.Rows, ",") != "loader" {
+		t.Fatalf("server rule on: rows %v keys %v", on.Rows, on.Keys)
+	}
+	off := RequiredFor(compose(false), mods, dist, nil)
+	if len(off.Keys) != 0 || strings.Join(off.Rows, ",") != "loader" {
+		t.Fatalf("server rule off: rows %v keys %v", off.Rows, off.Keys)
 	}
 }

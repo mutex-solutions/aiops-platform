@@ -33,6 +33,7 @@ const (
 	runSigned   = "distribution.yaml"
 	runSocket   = "socket/plugin.sock"
 	runReport   = "report.json"
+	runSeed     = "seed.json"
 )
 
 // listenBound is the bound within which the entrypoint opens its socket, fixed with the
@@ -54,13 +55,12 @@ func (f fault) Error() string { return string(f) }
 // remote is Suite in the runtime remote on a local process, plugin check (ADR-044
 // decision 33; ADR-061 decisions 47, 50 and 51): step 4 with no definition and step 5 on
 // the definitions of q, each one run of the binary that drives a remote process, against
-// the entrypoint of the manifest in q.Dir started anew for that run. The binary is the
-// embedded one, or inside the root module of the repository the overlay compile of its
-// test, judged against the signed manifest at q.Against, the embedded one where empty;
-// elsewhere the answer is launch.ErrNotCarried. A fault of the author's process is the one
-// failure of the report, with its output. For a Go plugin step 4 also runs the
-// plugin's own tests under -race, and passes when both pass. A run with q.Image set is
-// plugin verify's, in a runner container (verifyRemote).
+// the entrypoint of the manifest in q.Dir started anew for that run, with q.Seed in the
+// fakes. The binary is the embedded one, or inside the root module of the repository the
+// overlay compile of its test, judged against the signed manifest at q.Against, the embedded
+// one where empty; elsewhere the answer is launch.ErrNotCarried. A fault of the author's
+// process is the one failure of the report, with its output. For a Go plugin step 4 also
+// runs its own tests under -race. A run with q.Image set is plugin verify's (verifyRemote).
 func (t Tools) remote(ctx context.Context, q launch.SuiteRequest) (launch.SuiteReport, error) {
 	if q.Image != "" {
 		return t.verifyRemote(ctx, q)
@@ -86,7 +86,8 @@ func (t Tools) remote(ctx context.Context, q launch.SuiteRequest) (launch.SuiteR
 	if err := t.remoteBinary(ctx, q.Dir, signed, bin); err != nil {
 		return launch.SuiteReport{}, err
 	}
-	err = errors.Join(os.WriteFile(filepath.Join(run, runManifest), kept, 0o600), os.WriteFile(filepath.Join(run, runSigned), signed, 0o600),
+	seed, _ := json.Marshal(q.Seed) // of strings alone
+	err = errors.Join(os.WriteFile(filepath.Join(run, runManifest), kept, 0o600), os.WriteFile(filepath.Join(run, runSigned), signed, 0o600), os.WriteFile(filepath.Join(run, runSeed), seed, 0o600),
 		os.Mkdir(filepath.Dir(filepath.Join(run, runSocket)), 0o700))
 	args := strings.Split(m.Entrypoint, " ")
 	if err == nil {
@@ -115,7 +116,12 @@ func (t Tools) remote(ctx context.Context, q launch.SuiteRequest) (launch.SuiteR
 	if err != nil || len(q.Definitions) > 0 || isPython(q.Dir) || !hasGo(q.Dir) {
 		return rep, err
 	}
-	own, err := own(ctx, q.Dir)
+	in, stopStores, err := t.testStores(ctx, builder.DirNeeds(q.Dir), stores{}, false)
+	if err != nil {
+		return launch.SuiteReport{}, err
+	}
+	defer stopStores()
+	own, err := own(ctx, q.Dir, in.env()...)
 	if err != nil || len(own.Definitions) == 0 {
 		return launch.SuiteReport{}, err
 	}

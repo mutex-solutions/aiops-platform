@@ -16,9 +16,17 @@ import (
 
 // Reader is an in-memory composition.Reader.
 type Reader struct {
-	mu   sync.Mutex
-	gens map[composition.Scope]composition.Generation
+	mu      sync.Mutex
+	gens    map[composition.Scope]composition.Generation
+	mounted map[composition.Scope][]composition.Row
+
+	provider  *kernel.Context // the last activation, whose scope Under writes
+	artifacts kernel.Audience
 }
+
+// origin is the fake's own origin scope: loader.OriginScope is written by the provider
+// of the loader key alone, which this fake is not.
+var origin = kernel.NewScope[string](composition.Key)
 
 var _ composition.Reader = (*Reader)(nil)
 
@@ -27,12 +35,20 @@ var _ composition.Reader = (*Reader)(nil)
 // methods of composition.Reader only: Commit is the test's (no side door,
 // 07-c4-plugin-sdk.md §4.3).
 func New() (*Reader, kernel.Plugin) {
-	f := &Reader{gens: map[composition.Scope]composition.Generation{}}
+	f := &Reader{gens: map[composition.Scope]composition.Generation{}, mounted: map[composition.Scope][]composition.Row{}}
 	return f, kernel.Define(kernel.Plugin{
 		ID:       "aiops/composition-fake",
 		Provides: []kernel.AnyKey{composition.Key},
 		Apply: func(c *kernel.Context, _ any) error {
-			return composition.Key.Provide(c, struct{ composition.Reader }{f})
+			err := composition.Key.Provide(c, struct{ composition.Reader }{f})
+			if err != nil {
+				return err
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.provider = c
+			f.artifacts, err = origin.Audience(c, func(string) bool { return true })
+			return err
 		},
 	})
 }
@@ -45,8 +61,17 @@ func (*Reader) Inventory() []string { return nil }
 func (f *Reader) Commit(g composition.Generation) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	g.Rows = clone(g.Rows)
+	g.Rows, g.Unmounted = clone(g.Rows), clone(g.Unmounted)
 	f.gens[g.Scope] = g
+	f.mounted[g.Scope] = clone(g.Rows)
+}
+
+// Mount sets the rows that the loader holds mounted now in scope, a candidate's
+// included, beside the committed generation.
+func (f *Reader) Mount(scope composition.Scope, rows []composition.Row) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mounted[scope] = clone(rows)
 }
 
 // Committed returns a copy of the committed generation of scope.
@@ -54,7 +79,7 @@ func (f *Reader) Committed(scope composition.Scope) (composition.Generation, boo
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	g, ok := f.gens[scope]
-	g.Rows = clone(g.Rows)
+	g.Rows, g.Unmounted = clone(g.Rows), clone(g.Unmounted)
 	return g, ok
 }
 
@@ -70,6 +95,29 @@ func (f *Reader) Declaring(scope composition.Scope, hook string) []composition.R
 		}
 	}
 	return clone(out)
+}
+
+// Mounted returns a copy of the rows mounted now in scope.
+func (f *Reader) Mounted(scope composition.Scope) []composition.Row {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return clone(f.mounted[scope])
+}
+
+// Under returns a context of the mounted fake that stands for the context of a row under
+// the artifact id: a listener mounted from it is one that Artifacts reaches.
+func (f *Reader) Under(id string) (*kernel.Context, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return origin.With(f.provider, id)
+}
+
+// Artifacts returns the audience of the listeners mounted from a context of Under. It is
+// the zero audience, kernel.Unscoped, until the plugin is mounted.
+func (f *Reader) Artifacts() kernel.Audience {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.artifacts
 }
 
 // clone copies rows and the lists each row holds.

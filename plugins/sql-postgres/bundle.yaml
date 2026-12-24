@@ -1,0 +1,5 @@
+# The row of aiops/sql-postgres as an artifact carries it: one row, disabled
+# (ADR-060 decision 19). Step 7 of plugin check packs it, and a distribution
+# composes the row from bundles of its own.
+- insert:
+    - {id: sql-postgres, plugin: aiops/sql-postgres, roles: [edge, api, worker], enabled: false, config: {dsn: "postgres://aiops@localhost:5432/aiops?sslmode=disable", rolePrefix: aiops_}}

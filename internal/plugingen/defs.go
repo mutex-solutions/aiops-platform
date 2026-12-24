@@ -37,6 +37,7 @@ type Definition struct {
 	CompatibleFrom string
 	Deprecated     map[string]string
 	Suite          int
+	Durable        bool
 	Classes        map[string]Class // by key name
 	Hooks          map[string]Hook  // by hook name
 }
@@ -77,6 +78,7 @@ func ParseDefinition(importPath string, src []byte) (Definition, error) {
 		CompatibleFrom string            `yaml:"compatibleFrom"`
 		Deprecated     map[string]string `yaml:"deprecated"`
 		Suite          int               `yaml:"suite"`
+		Durable        bool              `yaml:"durable"`
 		Hooks          map[string]Hook   `yaml:"hooks"`
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(src))
@@ -89,7 +91,7 @@ func ParseDefinition(importPath string, src []byte) (Definition, error) {
 		return Definition{}, fmt.Errorf("%s/definition.yaml: version %q is not <major>.<minor> with the major of v%s", importPath, f.Version, m[2])
 	}
 	d := Definition{Name: m[1], Path: importPath, Version: f.Version, Stability: f.Stability, Remote: f.Remote,
-		CompatibleFrom: f.CompatibleFrom, Deprecated: f.Deprecated, Suite: f.Suite, Hooks: f.Hooks, Classes: map[string]Class{}}
+		CompatibleFrom: f.CompatibleFrom, Deprecated: f.Deprecated, Suite: f.Suite, Durable: f.Durable, Hooks: f.Hooks, Classes: map[string]Class{}}
 	d.Major, _ = strconv.Atoi(m[2])
 	var one Class
 	if err := f.Class.Decode(&one); err == nil && one.Provider != "" {
@@ -146,6 +148,7 @@ type Served struct {
 	CompatibleFrom string            `yaml:"compatibleFrom,omitempty"`
 	Deprecated     map[string]string `yaml:"deprecated,omitempty"`
 	Suite          int               `yaml:"suite"`
+	Durable        bool              `yaml:"durable,omitempty"`
 	Remote         string            `yaml:"remote"`
 	Classes        map[string]Class  `yaml:"classes"`
 	Hooks          map[string]Hook   `yaml:"hooks,omitempty"`
@@ -168,7 +171,7 @@ func Serves(defs []Definition, majors ...int) ServesData {
 	s := ServesData{PluginAPI: plugin.APIVersion, RemoteProtocol: append([]int{}, majors...), Kernel: Kernel(), Definitions: map[string][]Served{}}
 	for _, d := range defs {
 		s.Definitions[d.Name] = append(s.Definitions[d.Name], Served{Version: d.Version, CompatibleFrom: d.CompatibleFrom,
-			Deprecated: d.Deprecated, Suite: d.Suite, Remote: d.Remote, Classes: d.Classes, Hooks: d.Hooks})
+			Deprecated: d.Deprecated, Suite: d.Suite, Durable: d.Durable, Remote: d.Remote, Classes: d.Classes, Hooks: d.Hooks})
 	}
 	for _, list := range s.Definitions {
 		slices.SortFunc(list, func(a, b Served) int { return cmp.Compare(majorOf(a.Version), majorOf(b.Version)) })

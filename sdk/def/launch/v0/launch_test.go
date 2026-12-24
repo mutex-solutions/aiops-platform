@@ -3,6 +3,7 @@
 package launch_test
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -38,5 +39,12 @@ func TestRequiredSetUnmet(t *testing.T) {
 	}
 	if got := (launch.RequiredSet{}).Unmet(nil, provides); len(got) != 0 {
 		t.Errorf("empty set: Unmet = %v", got)
+	}
+}
+
+func TestRefPrintsTheReferenceAlone(t *testing.T) {
+	r := launch.Ref{Scheme: "secret", Name: "u", Origin: "acme/pack", Refused: "no"}
+	if got := fmt.Sprint(r); got != "${secret:u}" {
+		t.Errorf("Ref prints %q", got)
 	}
 }

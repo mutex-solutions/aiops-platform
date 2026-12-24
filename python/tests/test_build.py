@@ -74,6 +74,7 @@ def test_the_installed_metadata():
     for want in (
         "grpcio==1.85.4",
         "protobuf==7.36.2",
+        "opentelemetry-proto==1.46.2",
         "typing-extensions==4.16.0",
         'pytest==9.2.0; extra == "testing"',
     ):

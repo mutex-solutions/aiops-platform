@@ -1,0 +1,15 @@
+# Layout: 07-c4-plugin-sdk.md:525-534 (R13), fixed by ADR-060 decision 7.
+# Contract: ADR-064 decisions 8 and 22 (00-decisions.md:214). The definition keeps
+# the keys sql, platformSql, sqlDriver and migrationSql; sql is class P and the three
+# others are class PC (ADR-064 decision 8). sqlDriver and migrationSql are declared by
+# sdk/def/sql/v0/driver.
+key: sql
+version: "0.1"
+stability: preview
+class:
+  sql: {provider: bound, consumer: open}
+  platformSql: {provider: bound, consumer: bound}
+  sqlDriver: {provider: bound, consumer: bound}
+  migrationSql: {provider: bound, consumer: bound}
+remote: "no"
+suite: 1

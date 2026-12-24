@@ -185,3 +185,15 @@ func TestBuildCallsTheLibrary(t *testing.T) {
 		t.Errorf("a refusal: exit %d, stderr %q", code, errOut)
 	}
 }
+
+// The test stores of dist build reach the library as they are written (ADR-064 decision 37).
+func TestBuildTakesTheTestStores(t *testing.T) {
+	s := &stub{built: launch.Built{Manifest: []byte("distVersion: 1\n")}}
+	const dsn, s3 = "postgres://db/x", "http://id:secret@s3/bucket"
+	if code, _, errOut := dispatch(t, world(t, s), "dist", "build", "dist.yaml", "--modcache", "/cache", "--dsn", dsn, "--s3", s3, "--network", "stores"); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+	if r := s.builds[len(s.builds)-1]; r.DSN != dsn || r.S3 != s3 || r.Network != "stores" {
+		t.Errorf("request %+v", r)
+	}
+}

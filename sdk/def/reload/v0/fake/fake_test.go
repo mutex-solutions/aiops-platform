@@ -5,10 +5,12 @@ package fake_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -46,6 +48,10 @@ func TestSubmitAwaitResult(t *testing.T) {
 	cancel()
 	if _, err := f.Await(cctx, id); !errors.Is(err, context.Canceled) {
 		t.Errorf("Await cancelled = %v", err)
+	}
+	f.Answers = []launch.DrainedAnswer{{Key: "kv", Row: "kv", Plugin: "aiops/kv", Registered: true}}
+	if got, err := f.Drained(ctx); err != nil || !slices.Equal(got, f.Answers) {
+		t.Errorf("Drained = %+v, %v", got, err)
 	}
 	f.SubmitErr = reload.ErrQueueFull
 	if _, err := f.Submit(ctx, reload.Op{}); !errors.Is(err, reload.ErrQueueFull) {

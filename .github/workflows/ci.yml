@@ -53,6 +53,19 @@ jobs:
           go-version: "1.26.8" # toolchain directive in go.mod
       - name: gofmt
         run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: Pinned container runtime
+        # ADR-061 decision 62: the test job holds the pinned runtime of the remote-runtime
+        # job (ADR-063 decision 37; G3-D7) and hands its client's environment to the later
+        # steps, the test stores among them.
+        run: |
+          make container-runtime
+          cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
+      - name: Start test stores
+        # ADR-064 decision 55: PostgreSQL 16.15 by digest on the pinned runtime, never a
+        # service container; the stores environment reaches every later step.
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       - run: go build ./...
       - run: go vet ./...
       # -short: the three suites that build and run the test binary (test/failure-matrix,
@@ -149,13 +162,15 @@ jobs:
       - name: SDK module require list
         # 00-decisions.md §4.3: sdk requires sdk/kernel, and sdk/testkit for its tests only;
         # pgx v5 joins at S3 (ADR-060 decision 4).
-        run: go run ./tools/kernelcheck modfile sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/testkit
+        run: |
+          go run ./tools/kernelcheck modfile sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/testkit github.com/jackc/pgx/v5 github.com/jackc/pgpassfile github.com/jackc/pgservicefile github.com/jackc/puddle/v2 golang.org/x/sync golang.org/x/text
+          go run ./tools/kernelcheck modfile sdk/testkit github.com/mutex-solutions/aiops-platform/sdk github.com/mutex-solutions/aiops-platform/sdk/kernel go.uber.org/goleak github.com/jackc/pgx/v5 github.com/jackc/pgpassfile github.com/jackc/pgservicefile github.com/jackc/puddle/v2 golang.org/x/sync golang.org/x/text
       - name: Remote module require lists
         # ADR-063 decisions 7 and 43: each remote module has a closed require list of its
         # own, which gains a line only with the code that needs it.
         run: |
-          go run ./tools/kernelcheck modfile sdk/remote github.com/mutex-solutions/aiops-platform/sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/remotehost google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
-          go run ./tools/kernelcheck modfile sdk/remotehost github.com/mutex-solutions/aiops-platform/sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/remote google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
+          go run ./tools/kernelcheck modfile sdk/remote github.com/mutex-solutions/aiops-platform/sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/remotehost github.com/mutex-solutions/aiops-platform/sdk/testkit google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc go.opentelemetry.io/proto/otlp
+          go run ./tools/kernelcheck modfile sdk/remotehost github.com/mutex-solutions/aiops-platform/sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/remote google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc go.opentelemetry.io/proto/otlp
       - name: Line caps of the production packages that S2a and S2b add
         # ADR-060 decision 35: the caps fixed at the S2a exit, each the count measured on
         # the commit that closes S2a plus ten per cent, rounded up to the next hundred
@@ -171,8 +186,9 @@ jobs:
         # ADR-063 decision 36: the caps that S2b grows or adds were settled at the S2b
         # exit on 2026-12-15, each the measured count plus ten per cent, rounded up to
         # the next hundred (at least 100), here, in the Makefile and in the ADR
-        # together; every other package keeps the cap fixed at the S2a exit. No
-        # provisional cap remains. A package that S2b adds is under its cap from its
+        # together; every other package keeps the cap fixed at the S2a exit. What S3 adds
+        # or grows was settled by the same rule at its exit on 2026-12-24 (ADR-064 decision
+        # 54). No provisional cap remains. A package that S2b adds is under its cap from its
         # first commit: a directory that is not in the tree yet holds no line. The
         # kernel side of the protocol and the adapter
         # generator, whose directories the addition of 2026-11-30 under ADR-041
@@ -180,7 +196,7 @@ jobs:
         # and 1,600 while provisional (1,500 each until 2026-12-05, the kernel side 1,900
         # until 2026-12-07, and the adapter generator 2,100 from the group 4 note of
         # 2026-12-11). The proxy plugin with its internal package, which the note of
-        # 2026-12-05 and ADR-044 decision 39 name, has 1,400 lines at the S2b exit, its
+        # 2026-12-05 and ADR-044 decision 39 name, has 2,200 lines at the S3 exit (1,400 at the S2b exit), its
         # internal package counted with it (1,500 while provisional, from its first
         # commit). The note of
         # 2026-11-30 at decision 36 gives the module sdk/remote its
@@ -203,36 +219,103 @@ jobs:
         # hand-written Python of the SDK is counted from the commit that creates python/,
         # every .py under it except tests/ and the generated files (G4-D1).
         run: |
-          go run ./tools/kernelcheck lines sdk/plugin 1600
-          go run ./tools/kernelcheck lines internal/plugingen 1300
-          go run ./tools/kernelcheck lines cmd/aiopsctl:internal/aiopsctl 300
-          go run ./tools/kernelcheck lines internal/builder 4600
+          go run ./tools/kernelcheck lines sdk/plugin 1800
+          go run ./tools/kernelcheck lines internal/plugingen 1400
+          go run ./tools/kernelcheck lines cmd/aiopsctl/smokeboot 400
+          go run ./tools/kernelcheck lines cmd/aiopsctl:internal/aiopsctl 300 smokeboot
+          go run ./tools/kernelcheck lines internal/builder 4900
           go run ./tools/kernelcheck lines plugins/operations 200 internal
-          go run ./tools/kernelcheck lines plugins/operations/internal/operations 7900
-          go run ./tools/kernelcheck lines internal/vet 1300
+          go run ./tools/kernelcheck lines plugins/operations/internal/operations 8400
+          go run ./tools/kernelcheck lines internal/vet 1500
           go run ./tools/kernelcheck lines internal/packsuite 400
-          go run ./tools/kernelcheck lines internal/authoring 1800
+          go run ./tools/kernelcheck lines internal/authoring 2100
           go run ./tools/kernelcheck lines plugins/reload-socket 400 internal
           go run ./tools/kernelcheck lines plugins/reload-socket/internal/socket 200
           go run ./tools/kernelcheck lines templates 300
           go run ./tools/kernelcheck lines sdk/testkit/cycle 200
           go run ./tools/kernelcheck lines sdk/testkit/ocitest 400
           go run ./tools/kernelcheck lines sdk/testkit/expectfail 200
+          go run ./tools/kernelcheck lines sdk/testkit/sqlfake 300 embedded
+          go run ./tools/kernelcheck lines sdk/testkit/sqlfake/embedded 400
           go run ./tools/kernelcheck lines internal/remotesuite 500
-          go run ./tools/kernelcheck lines internal/container 2100
+          go run ./tools/kernelcheck lines internal/sqlsite 200
+          go run ./tools/kernelcheck lines internal/container 2800
           go run ./tools/kernelcheck lines plugins/operations/internal/unit 300
-          go run ./tools/kernelcheck lines sdk/remotehost 2000
+          go run ./tools/kernelcheck lines sdk/remotehost:sdk/remotehost/telemetry 2700 telemetry
           go run ./tools/kernelcheck lines sdk/remote 500 handshake v0 kernelside 'def/*/v*'
           go run ./tools/kernelcheck lines sdk/remote/handshake 100 generated=*.pb.go generated=zz_*.go
           go run ./tools/kernelcheck lines sdk/remote/v0 100 generated=*.pb.go generated=zz_*.go
           go run ./tools/kernelcheck lines sdk/remote/kernelside 2200
-          go run ./tools/kernelcheck lines python 3700 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
-          go run ./tools/kernelcheck lines tools/adaptergen 2400
+          go run ./tools/kernelcheck lines python 4200 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+          go run ./tools/kernelcheck lines tools/adaptergen 2500
+          go run ./tools/kernelcheck lines tools/teststores 200
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0 100 fake conformance
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0/fake 200
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0/conformance 300
+          go run ./tools/kernelcheck lines sdk/def/internal/scopetest 200
+          go run ./tools/kernelcheck lines sdk/def/sql/v0 800 fake conformance driver
+          go run ./tools/kernelcheck lines sdk/def/sql/v0/driver 3000
+          go run ./tools/kernelcheck lines sdk/def/sql/v0/fake 900
+          go run ./tools/kernelcheck lines sdk/def/sql/v0/conformance 1800
+          go run ./tools/kernelcheck lines plugins/sql-postgres 1200
+          go run ./tools/kernelcheck lines plugins/sql-platform 600
+          go run ./tools/kernelcheck lines sdk/def/durable/v0 600 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/durable/v0/fake 300
+          go run ./tools/kernelcheck lines sdk/def/durable/v0/conformance 400
+          go run ./tools/kernelcheck lines plugins/durable:plugins/durable/internal/core 3100 internal
+          go run ./tools/kernelcheck lines sdk/def/kv/v0 100 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/kv/v0/fake 400
+          go run ./tools/kernelcheck lines sdk/def/kv/v0/conformance 800
+          go run ./tools/kernelcheck lines plugins/kv-postgres 500
+          go run ./tools/kernelcheck lines sdk/def/kek/v0 100 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/kek/v0/fake 200
+          go run ./tools/kernelcheck lines sdk/def/kek/v0/conformance 300
+          go run ./tools/kernelcheck lines plugins/kek-local-file 300
+          go run ./tools/kernelcheck lines sdk/def/secrets/v0 100 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/secrets/v0/fake 300
+          go run ./tools/kernelcheck lines sdk/def/secrets/v0/conformance 400
+          go run ./tools/kernelcheck lines plugins/secrets:plugins/secrets/internal/envelope 600 internal
+          go run ./tools/kernelcheck lines sdk/def/limiter/v0 200 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/limiter/v0/fake 300
+          go run ./tools/kernelcheck lines sdk/def/limiter/v0/conformance 400
+          go run ./tools/kernelcheck lines plugins/limiter:plugins/limiter/internal/bucket 700 internal
+          go run ./tools/kernelcheck lines sdk/def/metrics/v0 400 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/metrics/v0/fake 300
+          go run ./tools/kernelcheck lines sdk/def/metrics/v0/conformance 500
+          go run ./tools/kernelcheck lines sdk/def/tracer/v0 200 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/tracer/v0/fake 200
+          go run ./tools/kernelcheck lines sdk/def/tracer/v0/conformance 400
+          go run ./tools/kernelcheck lines plugins/telemetry 400
+          go run ./tools/kernelcheck lines sdk/def/blob/v0 100 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/blob/v0/fake 200
+          go run ./tools/kernelcheck lines sdk/def/blob/v0/conformance 500
+          go run ./tools/kernelcheck lines plugins/blob-s3:plugins/blob-s3/internal/s3 700 internal
+          go run ./tools/kernelcheck lines plugins/jobs-queue:plugins/jobs-queue/internal/core 1700 internal
+          go run ./tools/kernelcheck lines sdk/def/http/v0 200 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/http/v0/fake 300
+          go run ./tools/kernelcheck lines sdk/def/http/v0/conformance 500
+          go run ./tools/kernelcheck lines plugins/http-server:plugins/http-server/internal/core 500 internal
+          go run ./tools/kernelcheck lines plugins/events-outbox:plugins/events-outbox/internal/core 1200 internal
+          go run ./tools/kernelcheck lines sdk/def/jobs/v0 400 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/jobs/v0/fake 900
+          go run ./tools/kernelcheck lines sdk/def/jobs/v0/conformance 1400
+          go run ./tools/kernelcheck lines sdk/def/events/v0 200 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/events/v0/fake 500
+          go run ./tools/kernelcheck lines sdk/def/events/v0/conformance 900
+          go run ./tools/kernelcheck lines plugins/config-refs 200 internal
+          go run ./tools/kernelcheck lines plugins/config-refs/internal/refs 300
+          go run ./tools/kernelcheck lines sdk/def/configrefs/v0 300 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/launch/v0 1400 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/loader/v0 600 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/composition/v0 200 fake conformance
+          go run ./tools/kernelcheck lines plugins/reload:plugins/reload/internal/engine 1100 internal
+          go run ./tools/kernelcheck lines sdk/def/reload/v0 700 fake conformance
           go run ./tools/kernelcheck lines plugins/sidecars-static 700
-          go run ./tools/kernelcheck lines plugins/remote:plugins/remote/internal/proxy 1400 internal
+          go run ./tools/kernelcheck lines sdk/def/tenants/v0:sdk/def/tenants/v0/internal 200 fake conformance internal
+          go run ./tools/kernelcheck lines sdk/def/tenants/v0/fake 100
+          go run ./tools/kernelcheck lines sdk/def/tenants/v0/conformance 200
+          go run ./tools/kernelcheck lines plugins/tenant-handle 100
+          go run ./tools/kernelcheck lines plugins/remote:plugins/remote/internal/proxy 2200 internal
           go run ./tools/kernelcheck lines . 100 $(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')
       - name: pluginApi check
         # ADR-060 decision 8: fails when the exported API of sdk/kernel or sdk/plugin
@@ -302,7 +385,7 @@ jobs:
         # vocabulary). An upstream name leaves it in the commit that adds the register entry
         # carrying it, from which the name lint U1 reads it (ADR-054 decisions 14 and 20).
         run: |
-          go run ./tools/kernelcheck lines boot 11900
+          go run ./tools/kernelcheck lines boot 13600
           go run ./tools/kernelcheck vocab boot tools/kernelcheck/vocabulary-boot.txt
           go run ./tools/kernelcheck coverage cover-boot.out github.com/mutex-solutions/aiops-platform/boot
       - name: Loader structural checks
@@ -328,18 +411,18 @@ jobs:
           done
       - name: Definition suite line caps
         # ADR-060 decision 35: a definition's suite is a package of its own, with the cap
-        # fixed at the S2a exit; the suite of launch has its exit cap of 600, by the
-        # note of 2026-12-07 at ADR-063 decision 36 (500, fixed, until then).
+        # fixed at the S2a exit; those that S3 grows were settled at its
+        # exit (ADR-064 decision 54).
         run: |
           go run ./tools/kernelcheck lines sdk/def/clock/v0/conformance 200
-          go run ./tools/kernelcheck lines sdk/def/composition/v0/conformance 200
-          go run ./tools/kernelcheck lines sdk/def/configrefs/v0/conformance 300
+          go run ./tools/kernelcheck lines sdk/def/composition/v0/conformance 400
+          go run ./tools/kernelcheck lines sdk/def/configrefs/v0/conformance 400
           go run ./tools/kernelcheck lines sdk/def/reload/v0/conformance 200
-          go run ./tools/kernelcheck lines sdk/def/launch/v0/conformance 600
+          go run ./tools/kernelcheck lines sdk/def/launch/v0/conformance 800
       - name: Command line caps
         # ADR-060 decision 35 and ADR-061, Consequences: the commands definition, its fake
         # and its suite, the cli row and each command row, with the caps fixed at the S2a
-        # exit; command-plugin has its exit cap of S2b (ADR-063 decision 36).
+        # exit; command-plugin has its cap of the S3 exit (ADR-064 decision 54).
         run: |
           go run ./tools/kernelcheck lines sdk/def/commands/v0 700 fake conformance
           go run ./tools/kernelcheck lines sdk/def/commands/v0/fake 200
@@ -352,38 +435,12 @@ jobs:
           go run ./tools/kernelcheck lines plugins/command-key 100
       - name: Operations definition line caps
         # ADR-060 decision 35 and ADR-061: the operations definition, its fake and its
-        # suite are packages of their own, with their exit caps of S2b (ADR-063 decision
-        # 36): the suite 2,200 and the fake 2,000 by the rule (their notes of 2026-12-07
-        # and 2026-12-11 raised them while provisional).
+        # suite are packages of their own, with their caps of the S3 exit (ADR-064 decision
+        # 54).
         run: |
-          go run ./tools/kernelcheck lines sdk/def/operations/v0 1000 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 2000
-          go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 2200
-      - name: Pinned container runtime
-        # ADR-061 decision 62: the step below runs plugin check on remote code, whose step
-        # 7 packs its image on a container runtime, so the job holds the pinned one of the
-        # remote-runtime job (ADR-063 decision 37; G3-D7) and hands its client's
-        # environment to the later steps.
-        run: |
-          make container-runtime
-          cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
-      - name: plugin check and T3 boot of every plugin
-        # ADR-060 decision 32, standing rule 2, and decision 36; ADR-020 decision 13;
-        # ADR-061 decision 23: a Go test builds aiopsctl, makes a throwaway home trust the
-        # manifest it embeds through a key made in the test, and runs plugin check on every
-        # plugin under plugins/ and examples/, the five core plugins of S1 included; a T3
-        # boot runs a row of each, in the test binary or in the cli profile of that
-        # aiopsctl. The race tests skip both cases (-short); the step fails, and does not
-        # skip, when they do not run (see the plugin-check target of the Makefile). The
-        # switch of ADR-061 decision 62 makes a step that plugin check reports not run
-        # fail the case, so step 7 of the remote Go echoer runs on the pinned runtime. From
-        # T4 the plugins include the remote Python stamper, examples/stamper-remote, which
-        # the pinned interpreter of CPython 3.12.16 runs and whose image is built from the
-        # base image by digest, so the step needs python-env, and the timeout rises by five
-        # minutes (G4-D3, G4-D23 to G4-D25).
-        env:
-          AIOPS_PLUGIN_CHECK_RUNTIME: required
-        run: make plugin-check
+          go run ./tools/kernelcheck lines sdk/def/operations/v0 1100 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 2100
+          go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 2400
       - name: Failure matrix, the cells of S2b
         # ADR-063 decision 37: the S2b cells of the failure matrix, in the test job. The
         # race tests above are short and skip the harness, so this step runs it, held to
@@ -396,6 +453,50 @@ jobs:
         # mark. The step lists the marks with their reasons and counts them; a marked
         # test that passes fails the race tests above.
         run: go run ./tools/kernelcheck expectfail .
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
+
+  plugin-check:
+    name: plugin check and boot of every plugin
+    # A job of its own since 2026-12-24: the step took ten minutes of the test job, which
+    # passed its 50 minutes (the note of that date in ADR-064).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - name: Pinned container runtime
+        # ADR-061 decision 62: step 7 of plugin check of remote code runs on it.
+        run: |
+          make container-runtime
+          cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
+      - name: Start test stores
+        # ADR-064 decision 55, as in the test job.
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
+      - name: plugin check and T3 boot of every plugin
+        # ADR-060 decision 32, standing rule 2, and decision 36; ADR-020 decision 13;
+        # ADR-061 decision 23: a Go test builds aiopsctl, makes a throwaway home trust the
+        # manifest it embeds through a key made in the test, and runs plugin check on every
+        # plugin under plugins/ and examples/, the five core plugins of S1 included; a T3
+        # boot runs a row of each, in the test binary or in the cli profile of that
+        # aiopsctl. The race tests skip both cases (-short); the step fails, and does not
+        # skip, when they do not run (see the plugin-check target of the Makefile). The
+        # switch of ADR-061 decision 62 makes a step that plugin check reports not run
+        # fail the case, so step 7 of the remote Go echoer runs on the pinned runtime. From
+        # T4 the plugins include the remote Python stamper, examples/stamper-remote, which
+        # the pinned interpreter of CPython 3.12.16 runs and whose image is built from the
+        # base image by digest, so the step needs python-env (G4-D3, G4-D23 to G4-D25).
+        env:
+          AIOPS_PLUGIN_CHECK_RUNTIME: required
+        run: make plugin-check
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
 
   s1-suites:
     name: S1 exit suites on the built binary
@@ -412,9 +513,18 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
+      - name: Start test stores
+        # ADR-064 decision 55: the shipped dev boot through the test distribution needs
+        # the PostgreSQL store; never a service container.
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       # Race-built, binary included; any race report of any process fails the job (see the
       # s1-suites target of the Makefile).
       - run: make s1-suites
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
 
   python:
     name: "Python SDK on CPython 3.12: tests, fixture, manifest parity, line count"
@@ -451,7 +561,16 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
+      - name: Start test stores
+        # ADR-064 decision 55: the builder runs the suites on the test store, never as a
+        # service container and with no container-runtime step in this job.
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       - run: make builder
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
 
   builder-image:
     name: Builder image, release build and dist build on the image path
@@ -470,7 +589,16 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
+      - name: Start test stores
+        # ADR-064 decision 55: the image path smoke and verify take the DSN and run
+        # network from the stores; never a service container.
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       - run: make builder-image
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
 
   s2a-exit:
     name: S2a exit, the clean machine on the builder image
@@ -482,7 +610,9 @@ jobs:
     # registry and, from the author's repository, the module proxy, which a container
     # serves, with a container runtime of its own on that network where it has one; the
     # clean machine's builds run on the builder image and its kernel runs as a container
-    # on the home it bound read-only (see the s2a-exit target of the Makefile).
+    # on the home it bound read-only (see the s2a-exit target of the Makefile). The harness
+    # starts the stores of each environment, those of the pipeline's suites too, so the job
+    # starts none (ADR-064 decision 55).
     # Race-built; a race report or a skip fails the job. Nothing is pushed or published
     # outside the job, and no key outlives it.
     runs-on: ubuntu-24.04
@@ -511,7 +641,8 @@ jobs:
   s2b-exit:
     name: S2b exit, Go and Python remote plugins
     # ADR-063 decisions 27 and 37: a separate runner and a job-local
-    # registry. The test builds a release, not a checkout in a container.
+    # registry. The test builds a release, not a checkout in a container. Its harness starts
+    # the stores, as that of the s2a-exit job.
     runs-on: ubuntu-24.04
     timeout-minutes: 170
     steps:
@@ -523,6 +654,80 @@ jobs:
           make container-runtime
           cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
       - run: make s2b-exit
+
+  s3-exit:
+    name: S3 exit, the infrastructure definitions on one process
+    # ADR-064 decisions 42 and 55: X1, make infra-suites, whose target starts and removes its
+    # own stores, and then X2 to X4, X6 and X7 on the pinned runtime. The test builds the test
+    # release once and drives the pipeline, the third-party author and the site, each a set of
+    # containers on an internal network of its own. The harness starts every store of them, so
+    # this job starts none and has no service container. Race-built; a race report or a skip
+    # fails the job. The output stays as an artifact, with that of every container of a run
+    # that failed. Nothing is pushed or published outside the job, and no key outlives it. X5
+    # is the job s3-exit-restart.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - name: The pinned container runtime
+        run: |
+          make container-runtime
+          cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
+      - name: X1, every suite of the definitions
+        id: suites
+        run: make infra-suites
+      - name: X2 to X4, X6 and X7
+        # Also where X1 fails, so that one run says as much as it can.
+        if: success() || steps.suites.outcome == 'failure'
+        run: make s3-exit-steps
+      - name: Keep the logs of the exit
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: s3-exit-logs
+          path: ${{ runner.temp }}/aiops-runtime/s3-exit-logs
+
+  s3-exit-restart:
+    name: S3 exit, X5, ${{ matrix.provider }} restarts under load
+    # ADR-064 decisions 40, 42 and 55: X5, one infrastructure provider to a job. The test builds
+    # the test release, starts a site on the pinned runtime, with both its stores, and restarts
+    # the provider in place for ten cycles of a minute under the load, within every bound of
+    # decision 40. The harness starts every store, so this job starts none and has no service
+    # container. Race-built; a race report or a skip fails the job. The report of the provider
+    # stays as an artifact, with the output of every container of a run that failed. Nothing is
+    # pushed or published outside the job, and no key outlives it. TestCIMatrixIsTheProviderList
+    # holds the matrix to the providers.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [sql-postgres, sql-platform, durable, kv-postgres, jobs-queue, events-outbox, secrets, kek-local-file, limiter, blob-s3, http-server, telemetry, tenant-handle]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - name: The pinned container runtime
+        run: |
+          make container-runtime
+          cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
+      - name: X5, ten restarts under load
+        # In memory, with fsync on: a flush on the disk of a hosted runner takes from 1 ms to more
+        # than ten from one minute to the next, and X5 would measure that (ADR-064, the last note of
+        # 2026-12-23). The run with the database on a disk is that of a dedicated host.
+        env:
+          AIOPS_EXIT_DATABASE: memory
+        run: make s3-exit-restart PROVIDER=${{ matrix.provider }}
+      - name: Keep the report and the logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: s3-exit-restart-${{ matrix.provider }}
+          path: ${{ runner.temp }}/aiops-runtime/s3-exit-logs
 
   cosign:
     name: cosign and aiopsctl, both ways in key mode
@@ -582,7 +787,16 @@ jobs:
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
       - run: make container-runtime
+      - name: Start test stores
+        # ADR-064 decision 55: the test release built by remote-runtime runs the suites
+        # of every first-party plugin, which take the store DSN; after the pinned runtime.
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       - run: make remote-runtime
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
 
   systemd-units:
     name: Both systemd units on a pinned Fedora machine
@@ -616,99 +830,44 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86="$v" qemu-system-common="$v" qemu-system-data="$v" qemu-utils="$v"
       - run: make container-runtime
+      - name: Start test stores
+        # ADR-064 decision 55: systemd-units builds the test release on the host; the
+        # stores come after the pinned runtime, never as service containers.
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       - run: make systemd-units
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
 
-  postgres:
-    name: PostgreSQL probes
+  infra-suites:
+    name: S3 infrastructure suites on PostgreSQL 16.15, part ${{ matrix.part }}
+    # ADR-064 decisions 36 and 55: the PostgreSQL 16.15 image is pinned by digest here
+    # (the register's entry) and started by tools/teststores on the runner's container
+    # runtime, never as a service container; no local container-runtime or sudo step.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    services:
-      postgres:
-        # Pin from docs/design/s0-reference-pins.md. Trust auth on a throwaway
-        # service container: no credential exists to leak.
-        image: postgres:16.15-trixie@sha256:43f9275df91e012c3da3d86bea5d7bb5e67a473296cc906c5f9e80b8176b1a37
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-    env:
-      DSN_BASE: postgres://postgres@127.0.0.1:5432
+    timeout-minutes: 30
+    # One part of make infra-suites in each job; TestInfraSuitesPartsAreTheFullList holds
+    # the parts to the full list. A part that fails stops no other.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
-      - name: Create one dedicated database per probe
+      - name: Start test stores
         run: |
-          for db in s0tx s0workers s0restart s0restartfull s0typed s0probe; do
-            psql "$DSN_BASE/postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db"
-          done
-      - name: Transaction atomicity probe
-        env:
-          S0_ADMIN_DSN: ${{ env.DSN_BASE }}/s0tx?sslmode=disable
-          S0_EXPECT_DATABASE: s0tx
-        run: go test -race -count=1 -v ./plugins/jobs-river/internal/s0txprobe
-      - name: Worker probe
-        env:
-          S0_ADMIN_DSN: ${{ env.DSN_BASE }}/s0workers?sslmode=disable
-          S0_EXPECT_DATABASE: s0workers
-        run: go test -race -count=1 -v ./plugins/jobs-river/internal/s0workers
-      - name: Worker client restart, 30 cycles (smoke, not the full restart gate)
-        env:
-          S0_ADMIN_DSN: ${{ env.DSN_BASE }}/s0restart?sslmode=disable
-          S0_EXPECT_DATABASE: s0restart
-          S0_WORKER_RESTART_RUN: "1"
-          S0_WORKER_RESTART_CLIENT_CYCLES: "30"
-        run: go test -race -count=1 -v -timeout 25m -run '^TestWorkerRestartDiagnostic$' ./plugins/jobs-river/internal/s0workers
-      - name: Full restart gate at reduced scale (informational, not acceptance)
-        # Timing bounds on a shared runner are noisy; this only shows the
-        # harness still runs end to end. The frozen-scale run is restart-full.yml.
-        continue-on-error: true
-        env:
-          S0_ADMIN_DSN: ${{ env.DSN_BASE }}/s0restartfull?sslmode=disable
-          S0_EXPECT_DATABASE: s0restartfull
-          S0_WORKER_RESTART_FULL: "1"
-          S0_WORKER_RESTART_FULL_CYCLES: "1"
-          S0_WORKER_RESTART_FULL_COMBINED_CYCLES: "1"
-          S0_WORKER_RESTART_FULL_WARMUP_SECONDS: "5"
-          S0_WORKER_RESTART_FULL_WINDOW_SECONDS: "20"
-          S0_WORKER_RESTART_FULL_RECOVERY_IDS: "100"
-          GOMAXPROCS: "8"
-        run: go test -count=1 -v -timeout 15m -run '^TestWorkerRestartFullGate$' ./plugins/jobs-river/internal/s0workers
-      - name: Full restart gate at reduced scale, kernel-owned resources (informational, not acceptance)
-        # Same as the step above with the pool, River clients and listener owned by
-        # kernel fibers (S0WORKERS_RESTART_OWNER=kernel). The frozen-scale run is restart-full.yml.
-        continue-on-error: true
-        env:
-          S0_ADMIN_DSN: ${{ env.DSN_BASE }}/s0restartfull?sslmode=disable
-          S0_EXPECT_DATABASE: s0restartfull
-          S0_WORKER_RESTART_FULL: "1"
-          S0_WORKER_RESTART_FULL_CYCLES: "1"
-          S0_WORKER_RESTART_FULL_COMBINED_CYCLES: "1"
-          S0_WORKER_RESTART_FULL_WARMUP_SECONDS: "5"
-          S0_WORKER_RESTART_FULL_WINDOW_SECONDS: "20"
-          S0_WORKER_RESTART_FULL_RECOVERY_IDS: "100"
-          S0WORKERS_RESTART_OWNER: kernel
-          GOMAXPROCS: "8"
-        run: go test -count=1 -v -timeout 15m -run '^TestWorkerRestartFullGate$' ./plugins/jobs-river/internal/s0workers
-      - name: Typed operations probe
-        env:
-          S0_TYPED_DSN: ${{ env.DSN_BASE }}/s0typed?sslmode=disable
-          S0_TYPED_EXPECT_DATABASE: s0typed
-        run: go test -race -count=1 -v ./plugins/jobs-river/internal/s0typedops
-      - name: SQL authority boundary (known open S0 gate, expected to fail)
-        # Recorded as failed in docs/design/s0-progress.md. Kept visible here
-        # and not allowed to hide a regression in the steps above.
-        continue-on-error: true
-        env:
-          S0_ADMIN_DSN: ${{ env.DSN_BASE }}/s0probe?sslmode=disable
-          S0_EXPECT_DATABASE: s0probe
-        run: go test -race -count=1 -v ./plugins/jobs-river/internal/s0probe
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
+      - name: Infrastructure suites
+        run: make infra-suites-${{ matrix.part }}
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
 
   oracle:
     name: Reference oracle comparison

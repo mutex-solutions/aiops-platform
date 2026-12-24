@@ -4,18 +4,39 @@
 providers:
   configRefsDryRun: [aiops/config-refs]
   configRefsReady: [aiops/config-refs]
+  configRefsResolvers: [aiops/config-refs]
+  # The sql and sqlDriver keys are provider-bound to sql-postgres, platformSql and
+  # migrationSql to sql-platform (ADR-064 decision 8).
+  sql: [aiops/sql-postgres]
+  sqlDriver: [aiops/sql-postgres]
+  platformSql: [aiops/sql-platform]
+  migrationSql: [aiops/sql-platform]
+  # tenantMint is provider-bound to the stateless row tenant-handle (ADR-064 decision 7).
+  tenantMint: [aiops/tenant-handle]
   # toy.policy is provider-bound: only toy-provider may provide it. The rogue-provider
   # fault provides it too, and the gate denies that row (check 7).
   toy.policy: [aiops-test/toy-provider]
+  kek: [aiops/kek-local-file]
+  secrets: [aiops/secrets]
+  jobs: [aiops/jobs-queue, aiops-test/jobs-test]
+  events: [aiops/events-outbox, aiops-test/events-test, aiops-test/events-poll]
+  http: [aiops/http-server]
 consumers:
+  # The toy consumer of tenantMint of the test distribution.
+  migrationSql: [aiops/durable]
+  platformSql: [aiops/durable]
+  tenantMint: [aiops-test/tenant-probe, aiops-test/durable-toy, aiops-test/jobs-probe, aiops-test/events-poll, aiops-test/load, aiops/durable, aiops/jobs-queue, aiops/events-outbox, aiops/secrets, aiops/remote, aiops/example-scoped, aiops-test/ledger, aiops-test/ledger-two]
   appExit: [aiops/restart-policy, aiops/cli]
   registry: [aiops/restart-policy]
-  loader: [aiops/reload, aiops-test/test-state]
+  # telemetry-probe restarts the provider of metrics and tracer in place, and load-driver
+  # each infrastructure provider (ADR-064 decision 40).
+  loader: [aiops/reload, aiops-test/test-state, aiops-test/telemetry-probe, aiops-test/load-driver]
   # test-state composes a candidate through profileContext.
   profileContext: [aiops/loader, aiops/reload, aiops/readiness, aiops/operations, aiops-test/test-state]
   # reload-socket submits as in the release; test-submit submits; test-state reads the
   # results.
   reload: [aiops/reload-socket, aiops-test/test-submit, aiops-test/test-state]
+  durablePurge: [aiops/reload-socket]
   # The command rows that call the operations library, as in the release (ADR-061
   # decision 20).
   operations: [aiops/command-profile, aiops/command-plugin, aiops/command-dist, aiops/command-trust, aiops/command-key]
@@ -23,9 +44,17 @@ consumers:
   # decision 49): no fake of sidecars is on the list of sidecarsRecheck (answer G2-Q2).
   remoteHandshake: [aiops/remote]
   sidecarsRecheck: [aiops/sidecars-static]
+  moduleTable: [aiops/sql-postgres, aiops/sql-platform, aiops/durable, aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops/telemetry, aiops/http-server, aiops/secrets, aiops/blob-s3, aiops-test/kv-test, aiops-test/jobs-test, aiops-test/events-poll]
+  moduleSchemas: [aiops/durable]
+  configRefsResolvers: [aiops/secrets]
+  kek: [aiops/secrets, aiops-test/load]
+  availabilityRecheck: [aiops/sql-postgres, aiops/durable, aiops/config-refs]
+  sqlDriver: [aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops-test/events-poll, aiops-test/load]
+  drained: [aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops/kek-local-file, aiops/blob-s3, aiops-test/kv-test, aiops-test/jobs-test, aiops-test/events-poll]
 sealedHooks:
-  internal/status: [aiops/restart-policy, aiops/readiness]
+  internal/status: [aiops/restart-policy, aiops/readiness, aiops-test/load-driver]
   internal/config: [aiops/config-refs]
+  loader/entry-init: [aiops/durable]
 # toy.spine is required because toy.store is: the provider of a required key must not
 # need a provider outside the required set (08-profiles-roadmap-adrs.md:503).
 # configRefsReady is not listed, as in the release manifest: the launcher adds it where a

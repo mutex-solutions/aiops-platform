@@ -25,7 +25,9 @@ func TestToolsAnswerFromTheirFields(t *testing.T) {
 		Refusals: map[string]launch.UnitRefusal{"acme/c": {Point: launch.PointInternal, Object: "remote-plugin-c"}},
 		Fails:    map[string]error{"stop acme/b": errors.New("the stop fails")},
 		Layout:   launch.ImageLayout{Layout: "/out", Digest: "sha256:ab", Platform: "linux/amd64"},
-		Rows:     []launch.RowWait{{ID: "echo", State: kernel.Active}}}
+		Rows:     []launch.RowWait{{ID: "echo", State: kernel.Active}},
+		StoreState: launch.StoreState{Container: "pg", Network: "net", NetworkCreated: true,
+			Host: "127.0.0.1", Port: "5432", DSN: "dsn://127.0.0.1:5432", NetworkDSN: "dsn://pg:5432"}}
 	unit := func(id, action string) (launch.UnitReport, error) {
 		return tl.Unit(ctx, launch.UnitRequest{Home: "/home", ID: id, Action: action})
 	}
@@ -71,9 +73,20 @@ func TestToolsAnswerFromTheirFields(t *testing.T) {
 			t.Errorf("Boot %s = %+v, %v", action, s, err)
 		}
 	}
+	if s, err := tl.Store(ctx, launch.StoreRequest{Action: "start"}); err != nil || s != tl.StoreState {
+		t.Errorf("Store start = %+v, %v; want %+v", s, err, tl.StoreState)
+	}
+	for _, action := range []string{"stop", "clean"} {
+		if s, err := tl.Store(ctx, launch.StoreRequest{Action: action}); err != nil || s != (launch.StoreState{}) {
+			t.Errorf("Store %s = %+v, %v; want the zero state", action, s, err)
+		}
+	}
+	if _, err := tl.Store(ctx, launch.StoreRequest{Action: "nope"}); err == nil {
+		t.Error("Store of an unknown action = nil")
+	}
 	want := []string{"Unit state acme/a", "Unit start acme/a", "Unit state acme/a", "Unit start acme/a", "Unit start acme/b",
 		"Unit state acme/b", "Unit start acme/c", "Unit stop acme/b", "Unit stop acme/a", "Unit state acme/a",
-		"Image /plugin", "Boot start", "Boot state", "Boot stop"}
+		"Image /plugin", "Boot start", "Boot state", "Boot stop", "Store start", "Store stop", "Store clean", "Store nope"}
 	if got := tl.Calls(); !slices.Equal(got, want) {
 		t.Errorf("Calls = %q\nwant %q", got, want)
 	}
@@ -81,7 +94,8 @@ func TestToolsAnswerFromTheirFields(t *testing.T) {
 	_, errUnit := none.Unit(ctx, launch.UnitRequest{Home: "/home", ID: "acme/a", Action: "state"})
 	_, errImage := none.Image(ctx, launch.ImageRequest{Dir: "/plugin", Out: "/out"})
 	_, errBoot := none.Boot(ctx, launch.BootRequest{Action: "start"})
-	for name, err := range map[string]error{"Unit": errUnit, "Image": errImage, "Boot": errBoot} {
+	_, errStore := none.Store(ctx, launch.StoreRequest{Action: "start"})
+	for name, err := range map[string]error{"Unit": errUnit, "Image": errImage, "Boot": errBoot, "Store": errStore} {
 		if !errors.Is(err, launch.ErrNoRuntime) {
 			t.Errorf("%s with no runtime = %v, want ErrNoRuntime", name, err)
 		}

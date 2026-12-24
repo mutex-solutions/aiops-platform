@@ -421,6 +421,19 @@ type entryToken struct{ _ byte }
 // about itself" (07-c4-plugin-sdk.md:563). nil is no entry of one's own.
 type entryID = *entryToken
 
+// Entry identifies the registered Plugin value whose fiber a Context belongs to.
+// It is opaque and comparable; the zero Entry names no entry.
+type Entry struct{ token entryID }
+
+// EntryOf returns the entry of c (ADR-064 decision 3). It returns false for a nil
+// context and for a context with no entry.
+func EntryOf(c *Context) (Entry, bool) {
+	if c == nil || c.entry == nil {
+		return Entry{}, false
+	}
+	return Entry{token: c.entry}, true
+}
+
 // Define returns a copy of p stamped with a fresh entry token: the Plugin value the
 // module table holds (ADR-034 owner decision 7; 07-c4-plugin-sdk.md:236, :563). A
 // binding map names the entry by this token, so a copy of the result is the same

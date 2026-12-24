@@ -29,6 +29,9 @@ func smoke(t *testing.T, x *exitenv.Exit, author *exitenv.Machine, registry, dir
 	m.T = t
 	repo := x.Reg + "/smoke/" + operations.Group(a.id)
 	before := registryLog(t, registry)
+	// The released image boots with aiops-base, on stores that smoke starts on the author's
+	// runtime (ADR-064 decision 35).
+	x.LoadStores(t, author)
 	r := m.Must(dir, "aiopsctl", "plugin", "smoke", ".", "--against", x.Release, "--repository", repo)
 	digest := smokeResult(t, r, repo, a.row())
 	// Check the install's GET before the test itself fetches anything.

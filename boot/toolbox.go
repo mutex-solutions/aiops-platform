@@ -218,7 +218,7 @@ func (t *toolbox) Render(ctx context.Context, q launch.RenderRequest) (launch.Re
 	in.Entry = EntryRender
 	a := AdmitWith(w, in, roles)
 	a.Prints = prints // the dump holds what boot prints at every boot, as Render's does
-	out := launch.Rendered{Composition: launchComposition(c), Admission: launchAdmission(a), Dumps: map[string]string{},
+	out := launch.Rendered{Composition: launchComposition(t.p.stampRefs(c, in.Mods, a.Graph)), Admission: launchAdmission(a), Dumps: map[string]string{},
 		Required: launch.RequiredSet{Rows: slices.DeleteFunc(slices.Clone(a.Required.Rows), func(id string) bool { return id == LoaderRowID }),
 			Keys: a.Required.Keys},
 		Distribution: d.Digest}
@@ -251,9 +251,9 @@ func (t *toolbox) Render(ctx context.Context, q launch.RenderRequest) (launch.Re
 	for _, p := range a.Graph.Providers {
 		rows[p.Key] = union(rows[p.Key], p.Rows)
 	}
-	class := map[bool]string{false: "open", true: "bound"}
+	class, durable := map[bool]string{false: "open", true: "bound"}, durableKeys(d.Serves)
 	for _, k := range slices.Sorted(maps.Keys(rows)) {
-		out.Keys = append(out.Keys, launch.KeyProviders{Name: k, Provider: class[pb[k]], Consumer: class[cb[k]], Rows: rows[k]})
+		out.Keys = append(out.Keys, launch.KeyProviders{Name: k, Provider: class[pb[k]], Consumer: class[cb[k]], Rows: rows[k], Durable: durable[k] != ""})
 	}
 	return out, nil
 }

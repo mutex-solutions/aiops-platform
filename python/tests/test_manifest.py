@@ -568,6 +568,29 @@ def test_the_generated_fields_of_a_declaration(tmp_path):
     assert written.index('    "echoers":\n') < written.index('    "probe":\n')
 
 
+def test_manifest_durable_from_uses(tmp_path):
+    """durable holds the kind of state behind each callback that uses names, once and sorted, and nothing else (ADR-048, note of 2026-12-23)."""
+    source = """
+from aiops_sdk import contributes
+from aiops_sdk.defs import blob_v0, echoers_v0, kv_v0, metrics_v0, secrets_v0, stampers_v0, tracer_v0
+
+
+@contributes(echoers_v0.DEFINITION, needs=(secrets_v0.SECRETS, kv_v0.KV), wants=(blob_v0.BLOB, metrics_v0.METRICS, tracer_v0.TRACER))
+class Echoer(echoers_v0.Echoer):
+    pass
+
+
+@contributes(stampers_v0.DEFINITION, wants=(kv_v0.KV,))
+class Stamper(stampers_v0.Stamper):
+    pass
+"""
+    directory = plugin(tmp_path, text=TOML.format(name="keeps"), source=source, name="keeps")
+    assert dict(manifest().build(directory).fields)["durable"] == [{"kind": "blob"}, {"kind": "kv"}, {"kind": "secretScope"}]
+    assert 'durable:\n  - kind: "blob"\n  - kind: "kv"\n  - kind: "secretScope"\nrequires:\n' in document(directory)
+    telemetry = plugin(tmp_path, text=TOML.format(name="tells"), source=source.replace("needs=(secrets_v0.SECRETS, kv_v0.KV), wants=(blob_v0.BLOB, ", "wants=(").replace("(kv_v0.KV,)", "()"), name="tells")
+    assert dict(manifest().build(telemetry).fields)["durable"] == []
+
+
 def test_a_stage_that_the_hook_does_not_carry_is_refused(tmp_path):
     """A listener at a stage that the hook does not declare is refused where the module imports."""
     source = DECLARED_MODULE.replace('@listens(probe_v0.PROBE_SEEN, "early", wants=(probe_v0.PROBE,))', '@listens(probe_v0.PROBE_SEEN, "middle")')

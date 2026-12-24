@@ -174,6 +174,10 @@ func (s served) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, er
 	return call(s, ctx, r, ops.Library.Remove)
 }
 
+func (s served) Purge(ctx context.Context, r def.PurgeRequest) (def.Purged, error) {
+	return call(s, ctx, r, ops.Library.Purge)
+}
+
 func (s served) Start(ctx context.Context, r def.StartRequest) (def.Started, error) {
 	return call(s, ctx, r, ops.Library.Start)
 }

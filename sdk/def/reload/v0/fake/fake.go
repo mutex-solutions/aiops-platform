@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -26,6 +27,8 @@ type Reload struct {
 	// Op are overwritten. SubmitErr, when set, is what Submit returns.
 	Next      *reload.Result
 	SubmitErr error
+	// Answers is what Drained returns, nil for a tree with no durable-class provider.
+	Answers []launch.DrainedAnswer
 
 	mu        sync.Mutex
 	results   map[reload.ID]reload.Result
@@ -58,8 +61,8 @@ func New() (*Reload, kernel.Plugin) {
 // leaves nothing behind (ADR-060 decision 12).
 func (*Reload) Inventory() []string { return nil }
 
-// served is what an activation provides: the reload, whose Submit is refused with
-// reload.ErrClosed once that activation unloads, as the reload row refuses it.
+// served is what an activation provides: the reload, whose Submit and Drained are refused
+// with reload.ErrClosed once that activation unloads, as the reload row refuses it.
 type served struct {
 	reload.Reload
 	std context.Context
@@ -70,6 +73,13 @@ func (s served) Submit(ctx context.Context, op reload.Op) (reload.ID, error) {
 		return 0, reload.ErrClosed
 	}
 	return s.Reload.Submit(ctx, op)
+}
+
+func (s served) Drained(ctx context.Context) ([]launch.DrainedAnswer, error) {
+	if s.std.Err() != nil {
+		return nil, reload.ErrClosed
+	}
+	return s.Reload.Drained(ctx)
 }
 
 // Submit records op and gives it the next result.
@@ -127,6 +137,11 @@ func (f *Reload) Await(ctx context.Context, id reload.ID) (reload.Result, error)
 		case <-ctx.Done():
 		}
 	}
+}
+
+// Drained returns Answers.
+func (f *Reload) Drained(context.Context) ([]launch.DrainedAnswer, error) {
+	return slices.Clone(f.Answers), nil
 }
 
 // Finish replaces the result of a submitted id with r, keeping its ID and Op, and

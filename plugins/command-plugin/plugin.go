@@ -2,8 +2,8 @@
 
 // Package commandplugin is the row command-plugin of aiops-cli: the commands of the
 // authoring path and of the plugins of a profile, plugin new, check, smoke, pack,
-// sign, push, inspect, verify, gate, install, enable, disable and remove (ADR-061
-// decision 30; 07-c4-plugin-sdk.md:1565, :1578; 08-profiles-roadmap-adrs.md:373-375).
+// sign, push, inspect, verify, gate, install, enable, disable, remove and purge (ADR-061
+// decisions 30 and 86; 07-c4-plugin-sdk.md:1565, :1578; 08-profiles-roadmap-adrs.md:373-375).
 // pack, sign, push, inspect and verify call the methods of the operations library of
 // the same names on the OCI artifact of ADR-047; plugin new and plugin check call New
 // and Check and print what was written or the steps of the check (ADR-061 decisions 16
@@ -12,7 +12,8 @@
 // within --connect-wait and --wait, and print the outcome (ADR-061 decisions 17 and
 // 44). plugin smoke calls Smoke, which builds a throwaway distribution with the builder
 // of ADR-044 and boots its test-only profile, and prints each row (ADR-060 decision 58,
-// reading 1). plugin purge joins at S3 (ADR-060 decision 47). plugin start and plugin
+// reading 1). plugin purge calls Purge, which asks the running process over the same socket
+// to drop the durable data of a removed plugin (ADR-042). plugin start and plugin
 // renew-kernel call Start and RenewKernel, which start the unit of a remote plugin and
 // renew the kernel's key pair through the container runtime of the host, and print
 // what each did (ADR-061 decisions 45, 70 and 72).
@@ -54,7 +55,7 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 		r, ops := commands.Key.Of(c), operations.Key.Of(c)
 		runs := map[string]func(context.Context, operations.Operations, commands.Invocation) error{
 			"new": newPlugin, "check": check, "smoke": smoke, "pack": pack, "sign": sign, "push": push, "inspect": inspect, "verify": verify,
-			"gate": gate, "install": install, "enable": enable, "disable": disable, "remove": remove, "start": start, "renew-kernel": renewKernel}
+			"gate": gate, "install": install, "enable": enable, "disable": disable, "remove": remove, "purge": purge, "start": start, "renew-kernel": renewKernel}
 		for _, s := range specs() {
 			if err := r.Register(c, s, library(ops, runs[s.Path[1]])); err != nil {
 				return err
@@ -83,11 +84,17 @@ func specs() []commands.Spec {
 	// decisions 1, 7 and 9).
 	release := commands.Flag{Name: "against", Kind: commands.String, Value: "<release>", Usage: "the release artifact, by digest, to build against"}
 	modcache := commands.Flag{Name: "modcache", Kind: commands.String, Value: "<dir>", Usage: "the module cache the build reads"}
+	dsn := commands.Flag{Name: "dsn", Kind: commands.String, Value: "<dsn>", Usage: "the PostgreSQL test-store DSN the suites run against"}
+	s3 := commands.Flag{Name: "s3", Kind: commands.String, Value: "<url>", Usage: "the object test store the suites run against, as http://<key id>:<secret>@<host>:<port>/<bucket>"}
+	network := commands.Flag{Name: "network", Kind: commands.String, Value: "<network>", Usage: "the run network the builder image joins with --dsn or --s3"}
 	mirror := commands.Flag{Name: "mirror", Kind: commands.List, Value: "<prefix>=<site prefix>", Usage: "read the modules under a prefix from the site's mirror"}
 	// The bounds of a submission over the socket of reload-socket (ADR-062 decisions 9
 	// and 10).
 	connect := commands.Flag{Name: "connect-wait", Kind: commands.String, Value: "<duration>", Usage: "how long to try the socket of a running process (default: 60s)"}
 	wait := commands.Flag{Name: "wait", Kind: commands.String, Value: "<duration>", Usage: "how long to wait for the final result (default: 10m)"}
+	seed := commands.Flag{Name: "seed", Kind: commands.String, Value: "<file>", Usage: "for remote code, the tenant and the secrets of its callbacks, as JSON in a file of mode 0600"}
+	packSeed := seed
+	packSeed.Usage = "for remote code, the tenant and the secrets that the suites of the pack get, as JSON in a file of mode 0600; the site that boots holds none"
 	return []commands.Spec{
 		// --runtime is read by the library, whose default is the language's: inproc for go
 		// and remote for python (ADR-061 decision 50; G4-D49).
@@ -98,24 +105,30 @@ func specs() []commands.Spec {
 			against, commands.Flag{Name: "plugin", Kind: commands.List, Value: "<id>", Usage: "an instantiable plugin of the release that a connector pack rows"}),
 		spec("check", "Run the eight steps of the plugin check on a plugin directory.", []string{"[<dir>]"}, 0, 1,
 			commands.Flag{Name: "write", Kind: commands.Bool, Usage: "write the generated half of plugin.yaml and the generated tests"},
-			commands.Flag{Name: "json", Kind: commands.Bool, Usage: "print the report as JSON"}, against),
+			commands.Flag{Name: "json", Kind: commands.Bool, Usage: "print the report as JSON"}, against, seed),
 		// The library requires --modcache for in-process code and --repository for remote
 		// code, and reads neither for the other (ADR-061 decisions 55, 71 and 74).
 		spec("smoke", "Build a throwaway distribution with the plugin and boot its test-only profile.", []string{"<dir>"}, 1, 1,
 			required(release), commands.Flag{Name: "repository", Kind: commands.String, Value: "<repository>",
 				Usage: "where smoke of remote code pushes its artifact: a registry and a repository, with no tag and no digest"},
-			modcache, mirror, builder),
-		spec("pack", "Pack a plugin directory into the layout of an artifact.", []string{"[<dir>]"}, 0, 1, out),
+			modcache, mirror, dsn, s3, network, builder, packSeed),
+		spec("pack", "Pack a plugin directory into the layout of an artifact.", []string{"[<dir>]"}, 0, 1, out, seed),
 		spec("sign", "Sign the packed artifact and its attestation.", nil, 0, 0,
 			required(commands.Flag{Name: "key", Kind: commands.String, Value: "<file>", Usage: "the private key file"}), out),
 		spec("push", "Push the signed artifact to a registry.", []string{"<registry>"}, 1, 1, out),
 		spec("inspect", "Show what a spec names, fetching only its manifest and its bundle.", []string{"<spec>"}, 1, 1),
-		spec("verify", "Verify the signer of an artifact and run its suites.", []string{"<spec>"}, 1, 1, builder, release, modcache, mirror),
+		spec("verify", "Verify the signer of an artifact and run its suites.", []string{"<spec>"}, 1, 1, builder, release, modcache, mirror, dsn, s3, network, seed),
 		spec("gate", "Run the clauses of the gate on an artifact against a published release.", []string{"<spec>"}, 1, 1, required(against)),
 		spec("install", "Install an artifact into a profile of the home.", []string{"<spec>"}, 1, 1, profile, connect, wait),
 		spec("enable", "Enable a row in a profile of the home.", []string{"<row>"}, 1, 1, profile, connect, wait),
 		spec("disable", "Disable a row in a profile of the home.", []string{"<row>"}, 1, 1, profile, connect, wait),
 		spec("remove", "Remove an installed plugin from a profile of the home.", []string{"<id>"}, 1, 1, profile, connect, wait),
+		// The library refuses a purge with no --confirm, since its text names the id (ADR-042
+		// decision 8), so the flag is not marked required here.
+		spec("purge", "Drop the durable data of a removed plugin or artifact, which cannot be recovered.", []string{"<id>"}, 1, 1,
+			commands.Flag{Name: "confirm", Kind: commands.Bool, Usage: "confirm the purge; without it nothing is sent"},
+			commands.Flag{Name: "profile", Kind: commands.String, Value: "<p>", Usage: "the profile whose process holds the stores (default: the one that run/status.json of the home names)"},
+			connect, commands.Flag{Name: "wait", Kind: commands.String, Value: "<duration>", Usage: "how long to wait for the answer (default: 10m)"}),
 		// A unit and the kernel's pair are of the site, not of a profile, and neither
 		// command takes a flag (ADR-061 decisions 45 and 70).
 		spec("start", "Start the unit of an installed remote plugin and attach the kernel container to its network.", []string{"<id>"}, 1, 1),
@@ -184,7 +197,7 @@ func check(ctx context.Context, ops operations.Operations, inv commands.Invocati
 		dir = inv.Args[0]
 	}
 	r, err := ops.Check(ctx, operations.CheckRequest{Caller: caller(inv), Dir: abs(inv, dir), Write: inv.Bool("write"),
-		Against: abs(inv, inv.Value("against"))})
+		Against: abs(inv, inv.Value("against")), Seed: abs(inv, inv.Value("seed"))})
 	if err != nil {
 		return err
 	}
@@ -253,7 +266,7 @@ func pack(ctx context.Context, ops operations.Operations, inv commands.Invocatio
 	if o := inv.Value("out"); o != "" {
 		out = abs(inv, o)
 	}
-	w, err := ops.Pack(ctx, operations.PackRequest{Caller: caller(inv), Dir: dir, Out: out})
+	w, err := ops.Pack(ctx, operations.PackRequest{Caller: caller(inv), Dir: dir, Out: out, Seed: abs(inv, inv.Value("seed"))})
 	for _, p := range w.Paths {
 		fmt.Fprintln(inv.Err, "wrote "+p)
 	}
@@ -347,8 +360,9 @@ func smoke(ctx context.Context, ops operations.Operations, inv commands.Invocati
 		return err
 	}
 	b, err := ops.Smoke(ctx, operations.BuildRequest{Caller: caller(inv), BuildRequest: launch.BuildRequest{Plugin: abs(inv, inv.Args[0]),
-		Against: inv.Value("against"), ModCache: abs(inv, inv.Value("modcache")), Mirrors: m, Builder: inv.Value("builder")},
-		Repository: inv.Value("repository")})
+		Against: inv.Value("against"), ModCache: abs(inv, inv.Value("modcache")), Mirrors: m, Builder: inv.Value("builder"),
+		DSN: inv.Value("dsn"), S3: inv.Value("s3"), Network: inv.Value("network")},
+		Repository: inv.Value("repository"), Seed: abs(inv, inv.Value("seed"))})
 	for _, r := range b.Rows {
 		line := fmt.Sprintf("row %s: %s", shown(r.ID), cmp.Or(string(r.State), "-"))
 		if len(r.WaitsFor) > 0 {
@@ -367,7 +381,8 @@ func verify(ctx context.Context, ops operations.Operations, inv commands.Invocat
 		return err
 	}
 	v, err := ops.Verify(ctx, operations.SpecRequest{Caller: caller(inv), Spec: specOf(inv, inv.Args[0]), Home: inv.Home, Builder: inv.Value("builder"),
-		Against: inv.Value("against"), ModCache: abs(inv, inv.Value("modcache")), Mirrors: m})
+		Against: inv.Value("against"), ModCache: abs(inv, inv.Value("modcache")), Mirrors: m,
+		DSN: inv.Value("dsn"), S3: inv.Value("s3"), Network: inv.Value("network"), Seed: abs(inv, inv.Value("seed"))})
 	if err != nil {
 		return err
 	}
@@ -469,6 +484,20 @@ func remove(ctx context.Context, ops operations.Operations, inv commands.Invocat
 	}
 	return changed(inv)(ops.Remove(ctx, operations.RemoveRequest{Caller: caller(inv), Home: inv.Home, Profile: inv.Value("profile"), ID: inv.Args[0],
 		ConnectWait: c, Wait: w}))
+}
+
+// purge is plugin purge <id>: one line on stderr for each namespace that was dropped.
+func purge(ctx context.Context, ops operations.Operations, inv commands.Invocation) error {
+	c, w, err := waits(inv)
+	if err != nil {
+		return err
+	}
+	p, err := ops.Purge(ctx, operations.PurgeRequest{Caller: caller(inv), Home: inv.Home, Profile: inv.Value("profile"), Scope: inv.Args[0],
+		Confirm: inv.Bool("confirm"), ConnectWait: c, Wait: w})
+	for _, n := range p.Namespaces {
+		fmt.Fprintf(inv.Err, "purged %s %s\n", shown(n.Kind), shown(n.Name))
+	}
+	return err
 }
 
 // changed prints a change of the home: the paths written, the notes, each clause of the

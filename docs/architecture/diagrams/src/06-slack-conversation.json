@@ -103,7 +103,7 @@
    "id": "jobs",
    "type": "messagebus",
    "label": "jobs and events",
-   "sublabel": "jobs-river, events-outbox",
+   "sublabel": "jobs-queue, events-outbox",
    "row": 1,
    "col": 3,
    "size": [

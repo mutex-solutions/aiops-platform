@@ -17,11 +17,12 @@ import (
 
 // The rows that the remote cases add to smoke: the dispatcher of the toy registries, the
 // caller that calls each echoer through it, sidecars-static, which reads the endpoint
-// table of the home, and the row of the remote Go echoer, enabled, with the fields that
+// table of the home, tenant-handle, which mints the tenant of the callbacks, and the row of the remote Go echoer, enabled, with the fields that
 // follow it.
 const remoteRows = "- insert:\n    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n" +
 	"    - {id: caller, plugin: aiops/example-caller, roles: [api]}\n" +
 	"    - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [api]}\n" +
+	"    - {id: tenant-handle, plugin: aiops/tenant-handle, roles: [api]}\n" +
 	"- {id: echo:e1, enabled: true"
 
 // bootRemote boots smoke with the remote Go echoer aiops-test/echo installed as a locked

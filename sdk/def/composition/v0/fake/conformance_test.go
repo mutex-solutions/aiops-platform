@@ -3,6 +3,7 @@
 package fake_test
 
 import (
+	"slices"
 	"testing"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
@@ -14,22 +15,41 @@ import (
 )
 
 // The fake passes the suite that the loader passes. It holds what the test commits:
-// the rows of the setup, ACTIVE, with the hooks their plugins declare.
+// the rows of the setup, ACTIVE or unmounted, with the hooks their plugins declare. Each
+// mounted row runs its plugin, from a context of Under when it has an origin.
 func TestConformance(t *testing.T) {
 	conformance.Run(t, func(t *testing.T, s conformance.Setup) (*kernel.Root, *kernel.Fiber) {
 		f, p := fake.New()
 		g := composition.Generation{Scope: composition.ScopeProcess}
+		off := map[string]bool{}
 		for _, r := range s.Rows {
-			r.State = kernel.Active
 			for _, u := range s.Plugins[r.Plugin].Hooks {
 				r.Hooks = append(r.Hooks, u.Hook())
 			}
+			if off[r.ID] = off[r.Parent] || slices.Contains(s.Disabled, r.ID) || slices.Contains(s.OtherRole, r.ID); off[r.ID] {
+				r.State = kernel.Pending
+				g.Unmounted = append(g.Unmounted, r)
+				continue
+			}
+			r.State = kernel.Active
 			g.Rows = append(g.Rows, r)
 		}
 		f.Commit(g)
 		root := kerneltest.New(t)
 		fb := root.Plugin(p, nil)
 		deftest.Active(t, fb)
+		for _, r := range g.Rows {
+			c := root.Context()
+			if r.Origin != "" {
+				var err error
+				if c, err = f.Under(r.Origin); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if p, ok := s.Plugins[r.Plugin]; ok {
+				deftest.Active(t, c.Plugin(p, nil))
+			}
+		}
 		return root, fb
 	})
 }

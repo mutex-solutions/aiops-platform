@@ -1,0 +1,16 @@
+# The remote Python test consumer of the callbacks of S3 on the built binary (ADR-064
+# decision 39): test/remotewire/internal/callbacks in Python, which test/dist drives.
+manifestVersion = "1.0"
+id = "aiops-test/callbacks-user"
+version = "0.1.0"
+title = "The user of every callback"
+description = "An echoer that makes one operation on kv, blob, secrets or telemetry in each call."
+license = "Apache-2.0"
+publisher = {id = "aiops-test"}
+stability = "experimental"
+scope = ["process"]
+runtimes = ["remote"]
+entrypoint = "python -m callbacks_user"
+
+[python]
+module = "callbacks_user"

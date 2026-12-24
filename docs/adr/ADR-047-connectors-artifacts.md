@@ -565,7 +565,7 @@ gaps:
     | `image.yaml`: one field, `image`, the reference by digest of the image that `dist use` verified | `aiopsctl` `dist use` | Read-only, and the kernel does not read it: the host starts the container from it (decision 15) | ADR-060 decision 22 |
     | `write.lock`, the one write lock of the home | `aiopsctl`: every method of the operations library that writes the home holds it | Read-only; the kernel takes no lock and does not read it at S2a | ADR-061 decision 19 |
     | `snapshot/`: a copy of every file a write replaces or deletes and the list of the paths it creates | `aiopsctl`: every method of the operations library that writes the home, which removes it after the submission or restores it | Read-only; the kernel does not read it at S2a | ADR-061 decisions 17 and 19 |
-    | `run/` | The kernel: `status.json`, the files of the test control rows, and `reload.sock` and `reload.lock` of `reload-socket` (ADR-062) | Read-write | ADR-059 decision 31; `internal/runfile/runfile.go` |
+    | `run/` | The kernel: `status.json`, `stores.json` with the plugins that keep the data of each profile (ADR-064 decision 30, its note of 2026-12-24), the files of the test control rows, and `reload.sock` and `reload.lock` of `reload-socket` (ADR-062) | Read-write | ADR-059 decision 31; `internal/runfile/runfile.go` |
 
     At S2a the kernel writes nothing outside `run/`. Later paths join the table with their
     step: `tenants/` at S4b and `profiles/<p>/compatibility.yaml` at S6b (`08:508`). From
@@ -668,6 +668,18 @@ gaps:
       which `/proc` makes readable to every user of the host (decision 14). `AIOPS_HOME`
       keeps its value, the path of the home and no secret. Not chosen: the values on
       argv, which the form names but which expose them.
+
+    Note of 2026-12-19 (S3, group 1; ADR-064 decision 36, recorded in the addition of
+    that date below): the kernel container gains two networks for S3. The store network
+    holds the kernel container and the bundled database and object store and has no
+    route out, or, with the operator's own database or S3-compatible endpoint, is an
+    operator-named network that routes to those endpoints; the routed network carries
+    the kernel's listeners and outbound dials from S7. The kernel container starts on
+    the store network in place of the no-network mode of Docker decision 45 and the
+    internal network that held it alone on Podman decision 69, and `plugin start`
+    connects it to an instance's network with no detach on both runtimes. The networks
+    of remote instances stay as S2b made them. The state of the implementation is
+    recorded in the addition below.
 
 ## Consequences
 
@@ -2637,6 +2649,11 @@ here settles it.
     Q11 is taken. The kernel container starts on an internal network that holds it
     alone, and `plugin start` connects it to the network of each instance with no
     restart (row P2-ATTACH (a)). On Docker this decision stands.
+    Amended 2026-12-19 (S3, group 1; ADR-064 decision 36): on both runtimes the
+    kernel container starts on the store network of decision 15's note of that date,
+    and `plugin start` connects it to an instance's network with no detach. The
+    one-detach step on Docker is superseded; the addition of that date records the
+    state.
 
 46. **The name of a unit is one derived form for every id** (Q12 (b)): `remote-plugin-`,
     then `<owner>--<name>` cut to its first 32 bytes with any hyphen at its end removed,
@@ -4999,6 +5016,10 @@ part" that no chosen option names. The run that decision 69 asks for is due befo
       of this date), so step 5 of ADR-061 decision 55 can connect it. Not chosen: a name
       that the operator chooses, kept in a file of the home, which adds a file; and one
       name for every home, which two homes on one host would share.
+    Amended 2026-12-19 (S3, group 1; ADR-064 decision 36): the store network takes
+    the place of the internal network that held the kernel alone, and `plugin start`
+    connects the kernel container to an instance's network with no detach on Podman
+    as on Docker. The addition of that date records the state.
 
 70. **Install renders two systemd units for every id** (Q31 (b)).
     - Install renders into `remote/units/<plugin id>/` the compose fragment
@@ -5735,3 +5756,142 @@ plugin record §5 is marked as amended, and the sentence on this acceptance in t
 of amendments at the head of the plugin record names it. No other line of `00` beyond
 its row in §9 is edited. Of the item of the list "Left" above on these rows, `08:506` is
 still left.
+
+## Addition of 2026-12-19 (S3, group 1; ADR-064 decision 36)
+
+Status: dated addition of 2026-12-19 under the owner's delegation of 2026-12-05,
+accepted before the S3 group-1 code merges (ADR-064 decision 2 and decision 51). It
+amends decision 15 and supersedes the Docker one-detach of decision 45 and the Podman
+kernel-only internal network of decision 69 for the kernel container. It names the
+state of the implementation and weakens no written requirement.
+
+- **Two networks.** The kernel container's network form gains two operator-nameable
+  networks. The *store network* holds the kernel container and the bundled database and
+  object store and has no route out. With the operator's own database or S3-compatible
+  endpoint (the equal path of licence:53 and DR-15), it is an operator-named network
+  that routes to those endpoints. The *routed network* carries the kernel's listeners
+  and outbound dials: `dialer` for tenant-supplied URLs (S5), `identity-oidc`,
+  `notifier-email` and the model endpoint (S5, S8a), and the public listener of
+  `http-server` (S7 compose and Helm chart). The CI jobs and the S3 exit run with the
+  store network alone, since no S3 row serves or dials outside the process.
+- **Kernel start and `plugin start`.** The kernel container starts on the store
+  network instead of the no-network mode of decision 45 on Docker and the internal
+  network that held it alone of decision 69 on Podman. `plugin start` connects the
+  kernel container to an instance's network with no detach on both runtimes. The
+  networks of remote instances stay as S2b made them. Decision 51's wait after an
+  attach that left the no-network mode has no case on either runtime; the other rules
+  of decision 51 stand.
+- **Test containers and exits.** `kernel-db` (PostgreSQL 16.15 by the register's
+  digest) and `object-store` (SeaweedFS, pinned by digest from group 4) run as test
+  containers, not service containers. The container support starts the stores on an
+  internal network of the run (or a given network), publishes ports on the host
+  loopback, and removes the container and any network it created at the end. The S2a
+  and S2b exits' clean machines install into `dev`, so they gain the database and
+  object-store containers, the bootstrap file of ADR-064 decision 23 and the key file
+  of decision 14, and their kernel containers start on the store network instead of
+  `--network none` with the credential and key files mounted and `--refs-dir` naming
+  their directory (ADR-064 decision 36).
+- **State on the group-1 line.** Decided here; the implementation is partial and no
+  full implementation is claimed. Landed: `internal/container` has the store action
+  `StartStore`/`StopStore`/`CleanStores` for PostgreSQL by digest on an internal
+  network with loopback publish, readiness wait and cleanup, with its fake-runtime
+  tests; `tools/teststores` is the entry point of `test-stores` and reports the
+  loopback DSN and the container-network name and DSN, and `Makefile`/CI wire
+  `test-stores`, `test-stores-clean` and the store environment. `launch` 0.7/suite 7
+  adds the `Store(ctx, StoreRequest) (StoreState, error)` action to `Tools`
+  (`NoTools` returns `ErrNotCarried`; fake and conformance cover it), and
+  `internal/authoring.Tools.Store` wires start/stop/clean to
+  `internal/container`. The S2a and S2b exit kernels now start on the store network:
+  `test/internal/exitenv/stores.go` starts the store through that action, writes the
+  bootstrap, key and credential files into the references directory, applies the
+  bootstrap through `docker exec -i ... psql` in the harness, and `KernelArgs` mounts
+  the references directory and passes `--refs-dir`; `test/internal/exitenv/kernel.go`
+  and `test/remote/clean_test.go` use it, covered by structural tests with a fake
+  runtime.
+
+  Later on 2026-12-19, `plugin start` attaches the kernel container by `network
+  connect` alone on Docker and rootless Podman, with no detach from `none`, and reads
+  the network and container members again; a post-attach read or network-check error
+  disconnects the kernel from the instance's network under a detached context as
+  cleanup, and a refused connect runs no disconnect. The wait after an attach that
+  left `none` has no case (no `FromNone` is reported). Fake-runtime tests cover this
+  in `internal/container/unit_test.go`, `cmd/aiopsctl/units_test.go`,
+  `cmd/aiopsctl/systemd_test.go` and `test/remote/running_test.go` structure.
+
+  Later on 2026-12-19, `Boot` of `internal/container/run.go` starts the kernel
+  container on the store network on both Docker and rootless Podman. `launch.BootRequest`
+  gains `Network`, `DSN` and `RefsDir`. Where `Network` is non-empty it is joined and
+  neither created nor removed; where it is empty `Boot` creates the internal network
+  `aiops-kernel-<hash>` (the per-home kernel name) and records it in the container label
+  `org.aiops.boot.network`, so `stop` and the undo of a failed start remove only a
+  network that start created. `--network none` is refused before anything is pulled,
+  created or run. A non-empty `RefsDir` must be an absolute path to an existing
+  directory (refused before any pull, network creation or container run), is bound read-only at its own path and is
+  passed to the kernel as `--refs-dir`; a non-empty `DSN` is forwarded to the container
+  as `-e AIOPS_TEST_DSN`, by its name, with the value in the environment of the client
+  (corrected on 2026-12-24, by decision 15). Neither appears when the field is empty.
+  `internal/authoring.Tools.Boot` reads neither from the environment: a start that names no
+  network and no references directory gets stores of its own, as `plugin smoke` of remote
+  code does (replaced on 2026-12-23; ADR-061 decision 55). Fake-runtime tests in
+  `internal/container/run_test.go` cover network selection and the `--network none`
+  refusal, DSN environment forwarding and the read-only refs mount with `--refs-dir`.
+  Note of 2026-12-23: what this list still held open is built, with the object store beside
+  the database from group 4, but for two things (2026-12-24: the third was a run on a real
+  container runtime; `s2a-exit`, `s2b-exit` and `s3-exit`, which run `Boot`, the attach with
+  no detach and the exits, are jobs of the CI runs 51338962207 and 51355345389 of S3). The
+  exit harness still applies the bootstrap file with `docker exec`, not as an init file of
+  the store. The network wiring of compose and Helm is S7's. The path of the builder to the
+  stores is recorded in ADR-044, in its additions of 2026-12-19 and 2026-12-22.
+
+## Addition of 2026-12-20 (S3, group 1; ADR-064 decisions 26, 36 and 51)
+
+Status: dated addition of 2026-12-20 under the owner's delegation of 2026-12-05,
+accepted before the S3 group-1 code merges (ADR-064 decision 2 and decision 51). It
+records the group-1 artifact bundles and the disabled-row reading of check 8; it
+weakens no accepted requirement.
+
+- **Disabled artifact bundle rows and check 8.** An artifact's bundle carries its
+  rows disabled by design (ADR-060 decision 19). `plugins/sql-postgres`,
+  `plugins/sql-platform` and `plugins/durable` now carry their one-row `bundle.yaml`,
+  all disabled with their roles and placeholder config; step 7 of `plugin check`
+  packs it and a distribution composes its own row. In check 8's last-provider
+  clause, `boot/gate.go` treats a disabled row whose origin is an installed
+  artifact bundle (`installedBundle(r) != "" && !r.Enabled`) as a bundle
+  placeholder, not as a profile disabling the provider of a bound key. A row that
+  a layer enabled, and any disabled row of the profile itself, still counts and
+  denies when every provider is disabled. `TestLastProviderIgnoresDisabledArtifactRows`
+  in `boot/coverage_g1_test.go` covers the admitted artifact row and the denied
+  profile row.
+- **State and pending.** `boot/gate.go` and `boot/coverage_g1_test.go` carry the
+  clause and its tests; the SQL providers and `durable` carry their disabled
+  bundles.
+
+## Addition of 2026-12-23 (S3, group 4; ADR-064 decisions 3, 26, 33 and 51): the scope of an artifact's rows
+
+Status: dated addition under the owner's delegation of 2026-12-05. It says how the two parts
+that the scope of this ADR leaves to S3, the secret scope and the purge key, read the origin
+record of decision 5. It weakens no accepted requirement.
+
+- **One scope.** The scope of a row is the id of the artifact whose group it mounts under,
+  and the plugin id for every other row. It keys the row's secrets, its `kv` entries, its
+  objects under `aiops/<tenant>/<scope>/` and the namespaces that the registry of `durable`
+  records. So two packs that instantiate one first-party plugin share none of these, and
+  the rows of several plugins under one artifact share the scope of that artifact.
+- **Where it is read.** The loader writes the origin of a row into `loader.OriginScope`, and
+  nested children inherit it. A provider reads the entry and the origin of its consumer
+  once, when it resolves the consumer's view, and `moduleTable` answers with the scope. No
+  method takes it as an argument. For a `secret:` reference the launcher writes both values
+  into the reference, and the resolver of `secrets` maps them the same way (ADR-064
+  decision 38).
+- **What stays the plugin's.** A schema, its roles and its job kinds are the plugin's, since
+  the rows of several artifacts would share them. An `instantiable` plugin therefore
+  declares none of them: only a `kv` prefix, a `blob` prefix and a secret scope (ADR-048,
+  addition of 2026-12-19). A manifest of remote code is held to the same three, by gate
+  check 9, and the proxy row of a remote plugin has the scope of its artifact.
+- **The purge key.** `aiopsctl plugin purge <artifact id>` drops the namespaces of that scope
+  and no other, and is refused while a row under the artifact, a disabled one included, is
+  in the composition (ADR-042 decisions 2 and 3).
+- **Tests.** The suites of `kv` and `secrets` mount one instantiable plugin under two
+  artifacts, on the real rows, and hold each to its own data and a purge to one of them. The
+  cases that run two packs of the test release on the built binary are those of ADR-064
+  decisions 33 and 43, and land with the artifact-scope part of group 4.

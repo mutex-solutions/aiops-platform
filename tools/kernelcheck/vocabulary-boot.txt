@@ -18,7 +18,6 @@ estate
 # sdk/, boot/ and loader/ (ADR-054 decisions 14 and 20; TestVocabularyLists). Words split
 # at case changes, so PostgreSQL reads as Postgre and SQL.
 envoy
-seaweedfs
 mimir
 alertmanager
 loki

@@ -1,4 +1,4 @@
-usage: aiopsctl plugin check [<dir>] [--write] [--json] [--against <dist.yaml>]
+usage: aiopsctl plugin check [<dir>] [--write] [--json] [--against <dist.yaml>] [--seed <file>]
 
 Run the eight steps of the plugin check on a plugin directory.
 
@@ -6,6 +6,7 @@ Flags:
   --write                write the generated half of plugin.yaml and the generated tests
   --json                 print the report as JSON
   --against <dist.yaml>  the published signed manifest of the release to check against
+  --seed <file>          for remote code, the tenant and the secrets of its callbacks, as JSON in a file of mode 0600
 
 Exit codes:
   0  success, or help that was asked for

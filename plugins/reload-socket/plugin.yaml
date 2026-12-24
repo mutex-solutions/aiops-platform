@@ -5,7 +5,7 @@ manifestVersion: "1.0"
 id: aiops/reload-socket
 version: 0.1.0
 title: Reload socket
-description: Carries the submissions of aiopsctl plugin enable, disable, remove and install to the reload queue over a Unix socket in run/, from S2a to S6a.
+description: Carries the submissions of aiopsctl plugin enable, disable, remove and install to the reload queue over a Unix socket in run/, from S2a to S6a. From S3 it also answers drained, what the providers of durable state say of their Drained(), for profile render, and runs purge, which drops the durable data of a removed plugin, for aiopsctl plugin purge.
 license: Apache-2.0
 publisher: {id: aiops}
 stability: experimental
@@ -27,7 +27,7 @@ configSchema:
   type: object
 durable: []
 requires:
-  pluginApi: "0.4"
+  pluginApi: "0.6"
   definitions:
-    launch: ["0.6"]
-    reload: ["0.2"]
+    launch: ["0.8"]
+    reload: ["0.3"]

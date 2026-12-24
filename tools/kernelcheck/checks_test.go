@@ -160,8 +160,13 @@ func TestGeneratedFilesAreHeldByAParityCheck(t *testing.T) {
 	held := []string{
 		"dist/modules.go", // go run ./tools/plugingen . (ADR-060 decision 20)
 		// go run ./tools/adaptergen . (ADR-063 decision 13)
+		"sdk/remote/def/blob/v0/blob.pb.go", "sdk/remote/def/blob/v0/zz_blob_glue.go", "sdk/remote/def/blob/v0/zz_callback.go",
 		"sdk/remote/def/echoers/v0/echoers.pb.go", "sdk/remote/def/echoers/v0/zz_adapter.go", "sdk/remote/def/echoers/v0/zz_echoers_glue.go",
+		"sdk/remote/def/kv/v0/kv.pb.go", "sdk/remote/def/kv/v0/zz_callback.go", "sdk/remote/def/kv/v0/zz_kv_glue.go",
+		"sdk/remote/def/metrics/v0/metrics.pb.go", "sdk/remote/def/metrics/v0/zz_callback.go", "sdk/remote/def/metrics/v0/zz_metrics_glue.go",
+		"sdk/remote/def/secrets/v0/secrets.pb.go", "sdk/remote/def/secrets/v0/zz_callback.go", "sdk/remote/def/secrets/v0/zz_secrets_glue.go",
 		"sdk/remote/def/stampers/v0/stampers.pb.go", "sdk/remote/def/stampers/v0/zz_adapter.go", "sdk/remote/def/stampers/v0/zz_stampers_glue.go",
+		"sdk/remote/def/tracer/v0/tracer.pb.go", "sdk/remote/def/tracer/v0/zz_callback.go", "sdk/remote/def/tracer/v0/zz_tracer_glue.go",
 		"sdk/remote/handshake/call.pb.go", "sdk/remote/handshake/handshake.pb.go", "sdk/remote/handshake/zz_call_glue.go",
 		"sdk/remote/v0/remote.pb.go", "sdk/remote/v0/zz_remote_glue.go",
 		"test/remotewire/probe/v0/probe.pb.go", "test/remotewire/probe/v0/zz_probe_glue.go",
@@ -242,7 +247,9 @@ func TestRunNewCommands(t *testing.T) {
 // U2 over the real register for the wire of the remote protocol (ADR-054 decisions 27
 // and 44): the two remote modules and the adapter generator import gRPC and Protocol
 // Buffers, which the entries grpc-go and protobuf-go list them for, and a plugin that
-// imports gRPC is refused with the entry named.
+// imports gRPC is refused with the entry named. So are the OTLP messages of the telemetry
+// (ADR-063, addition of 2026-12-23 on the require lists): the host and the proxy import the
+// data packages, and nothing the packages collector/**.
 func TestRemoteWireImports(t *testing.T) {
 	reg := filepath.Join("..", "upstream-components.yaml")
 	for _, tc := range []struct {
@@ -253,6 +260,12 @@ func TestRemoteWireImports(t *testing.T) {
 		{"the remote modules and the generator import both", "tools/adaptergen/main.go", imp("google.golang.org/protobuf/types/descriptorpb"), ""},
 		{"a plugin that imports gRPC", "plugins/x/plugin.go", imp("google.golang.org/grpc"),
 			"plugins/x/plugin.go:4: imports google.golang.org/grpc: U2: imported outside the plugins and importers of its register entry grpc-go"},
+		{"the two ends of the telemetry import the OTLP messages", "plugins/remote/internal/proxy/x.go", imp("go.opentelemetry.io/proto/otlp/metrics/v1"), ""},
+		{"the two ends of the telemetry import the OTLP messages", "sdk/remotehost/telemetry/x.go", imp("go.opentelemetry.io/proto/otlp/trace/v1"), ""},
+		{"the kernel side decodes no OTLP", "sdk/remote/kernelside/x.go", imp("go.opentelemetry.io/proto/otlp/logs/v1"),
+			"imports go.opentelemetry.io/proto/otlp/logs/v1: U2: imported outside the plugins and importers of its register entry opentelemetry-proto-go"},
+		{"the services of OTLP, which need grpc-gateway", "sdk/remotehost/x_test.go", imp("go.opentelemetry.io/proto/otlp/collector/trace/v1"),
+			"imports go.opentelemetry.io/proto/otlp/collector/trace/v1: U2: imported outside the plugins and importers of its register entry opentelemetry-proto-collector"},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			d := t.TempDir()

@@ -525,6 +525,17 @@
       layers gave. With no process on the profile, a changed profile that still renders
       the row otherwise is named as overridden by the site layer, not as a change that
       applies at the start. Suite revision 6 of `operations` holds the drop.
+      Note of 2026-12-24 (decided under the owner's delegation of 2026-12-05): where nothing
+      is written and a process runs the profile, both commands submit the layers as they
+      stand, and answer with the outcome. An operator edits a layer to change a config, or
+      to go back to the provider that a bundle enables, and the command of the row answered
+      "nothing to write" with exit 0, while the process kept what it ran. A disable of a
+      remote row stays out, since a disable that writes nothing also says what becomes of
+      its unit, and a refusal of the socket would hide that. On a stopped site both, and
+      `Remove`, refuse a change with which the site would not start (ADR-064, its note of
+      that date). Options: (a) as above; (b) a command that submits a profile, a fifth on
+      the wire of version 1; (c) a note that names what was not submitted. Taken: (a). O18
+      of `operations` holds it.
     - **What the manager cannot disable.** `Disable` and `Remove` refuse, and write
       nothing for, a change that disables or removes: a row of `aiops-cli` in the profile
       `cli`, or that bundle itself, since that is the manager, and without the rule one
@@ -1001,6 +1012,7 @@
     `plugin purge` joins `command-plugin` at S3 (ADR-060 decision 47). A later command
     joins the row of its group, or a row of the plugin that owns it, as `slack manifest`
     is a contribution of the Slack plugin (`06:312`), placed as question Q8 decides.
+    Note of 2026-12-22: `plugin purge` has its form in the addition of that date.
 
     **The CLI spec.** `00:137` leaves exact names to "the CLI spec", as do ADR-020
     decision 21 and `09:840` (A4). The CLI spec is the help of `aiopsctl`: `aiopsctl help
@@ -1017,7 +1029,7 @@
     | `profile init` | `profile init <p>` | `08:72` row 30; ADR-060 decision 27 |
     | `profile sanitize` | `profile sanitize [<p>]` | `08:72` row 30; dsh §3.4; question Q9 |
     | `plugin new` | `plugin new <registry> <id> --lang go [--contrib]`, and from S2b `plugin new <registry> <id> [--lang go\|python] [--runtime inproc\|remote] [--contrib]`; `plugin new connector <id> [--contrib] [--against <dist.yaml>] [--plugin <id>]...` | `07:1528`, `:1551`; ADR-047 decision 12; ADR-060 decision 24. `--lang python` arrives at S2b (`07:1551`). Note of 2026-11-27: from S2b the Go form also takes `--runtime remote`, with `inproc` the default (ADR-063 decision 60). Note of 2026-11-27, on the acceptance of the S2b part: `--lang` defaults to `go`, and `--runtime` to `inproc` for Go and to `remote` for Python (decision 50) |
-    | `plugin check` | `plugin check [<dir>] [--write] [--json] [--against <dist.yaml>]` | `07:1531`, `:1543`, `:1565`; ADR-060 decision 23 |
+    | `plugin check` | `plugin check [<dir>] [--write] [--json] [--against <dist.yaml>]`, and from S3 `[--seed <file>]` | `07:1531`, `:1543`, `:1565`; ADR-060 decision 23 |
     | `plugin smoke` | `plugin smoke <dir> --against <release> [--builder image\|local]`; from S2b `plugin smoke <dir> --against <release> [--modcache <dir>] [--mirror <prefix>=<site prefix>]... [--builder image\|local]` | `07:1578`; ADR-044 decision 1; decision 55: `--modcache` is required where the manifest lists `inproc`, and none of the three flags is read for a manifest that lists `remote` alone |
     | `plugin pack` | `plugin pack [<dir>] [--out <dir>]` | `07:1533`; ADR-047 decision 1 |
     | `plugin sign` | `plugin sign --key <file> [--out <dir>]` | `07:1859`; ADR-020 decision 4; ADR-047 decision 1 |
@@ -1089,6 +1101,30 @@
     0.6, and `operations` is 0.6 with it. No decision moves, and the earlier text is
     read with this note.
 
+    Note of 2026-12-23, decided under the owner's delegation of 2026-12-05. `plugin check`
+    gains `--seed <file>`, which the fixture of the Python SDK writes (ADR-041, the addition
+    of this date under decision 35): one JSON object with the keys `tenant` and `secrets`,
+    each optional and no other admitted. It is a usage error, before a suite runs, for a
+    manifest that does not list the runtime `remote`, for a file that is not regular and for
+    one that others than its owner may read, since it holds secrets. `operations` 0.7 carries
+    it as `CheckRequest.Seed`, and `CheckReport.Calls` lists the callbacks that steps 4 and 5
+    answered. The library, which alone writes the report, takes the values of the secrets out
+    of it. Not chosen: a warning for a file that others read, which leaves the secret there.
+    `plugin pack`, `plugin verify` and `plugin smoke` take the same `--seed <file>` under the
+    same rules, as `Seed` of their requests in the same minor: each runs the suites of steps
+    4 and 5 again, so a remote plugin that reads a secret passed `plugin check` and could not
+    be packed. No refusal and no reason of a step holds a value of the secrets. The
+    attestation does not name the seed: it says which suites passed, and `plugin verify`,
+    whose operator has the artifact alone, takes the seed that its author states. Not chosen:
+    the seed inside the artifact, which would publish it, and an attestation taken over from
+    `plugin check`, which `plugin pack` could not hold to the directory that it packs. The
+    seed of `plugin smoke` serves the suites of its pack alone. The released image that it
+    boots answers the callbacks from the stores of a new site, which holds no secret, so
+    remote code that reads one in `Apply` does not become ACTIVE there, and the refusal of
+    step 6 says so; code that reads it in a call passes. Not chosen: writing the secrets of
+    the seed into that site, for which no command exists and the kernel that boots would need
+    a way in that a site does not have.
+
 ### Tests
 
 31. Beside the suites of decisions 5 and 18, and under the standing rules of ADR-060
@@ -1156,6 +1192,10 @@
       `aiops-core`, so the `cli` profile meets it. The step that adds a required key that
       no row of `aiops-core` provides, `sql` at S3 (`08:696`), says how the set applies
       to a profile that is not a server profile.
+      Settled 2026-12-19 (S3, group 1; ADR-064 decisions 34 and 35, and the addition of
+      that date below): the required keys of the signed manifest apply only when the
+      server rule is on, that is in server profiles such as `aiops` and `dev`;
+      `aiopsctl` turns the server rule off and checks the required rows only.
     - How the operations plugin dials once plugin vet refuses a dial outside `dialer`:
       question Q6.
     - What `admin-api` may dispatch (S4a); `--tenant` on `enable` and `disable` (S4b,
@@ -3389,6 +3429,20 @@ such runs can be made; none was made for this text.
       container it made nothing new and stops the restarted container. Not chosen: leaving
       the restarted container running, and the full stop that removes that container, its
       network and its image.
+    - Note of 2026-12-23, decided under the owner's delegation of 2026-12-05. The released
+      image runs with the server rule, and from S3 its signed manifest requires `sql`,
+      `durable`, `jobs`, `events`, `secrets`, `kek`, `http` and what they need (ADR-064
+      decision 35), so a test-only profile of `aiops-core` and `aiops-selfhost` ends at boot
+      with exit 3. Under "The test-only profile", the throwaway home lists `aiops-base` too,
+      between those two, as `dev` does. Under step 4, `Boot` start makes the site that
+      `aiops-base` needs: the register's database and object store on one internal network,
+      which the kernel container joins, the bootstrap file run on the database, and the files
+      that the rows name, mounted read-only and named by `--refs-dir`. `Boot` stop removes
+      them all. `--dsn`, `--s3` and `--network` name the stores of the suites of in-process
+      code; smoke of remote code reads none of them and says so. Not chosen: the stores that
+      the flags or the environment name, where the kernel would leave its schemas and roles
+      and which `aiopsctl` cannot reach on the network of a run; and a required set that
+      smoke switches off, which would boot another server than the one that is released.
 
 56. **`plugin inspect <spec>` of remote code prints the image reference.** Step C1 of
     the exit reads it there (`ADR-063:667-669`). `Inspected` gains the field `Image`
@@ -6508,3 +6562,111 @@ for `ErrNoImage`.
 Left to later commits, each named: the error `ErrNoRun`, the check of the binary against
 the image and the words of both reasons, with the minor of `launch` that carries
 `RunnerImage` and the code of group 3 of ADR-063 decision 30.
+
+## Addition of 2026-12-19 (S3, group 1; ADR-064 decisions 34, 35 and 51)
+
+Status: dated addition of 2026-12-19 under the owner's delegation of 2026-12-05,
+accepted before the S3 group-1 code merges (ADR-064 decision 2 and decision 51). It
+settles the required set of decision 7 and the bullet "The required set of the `cli`
+profile" above, and records the group-1 implementation. It weakens no requirement.
+
+- **The required set applies only to server profiles.** The required keys of the signed
+  distribution manifest apply when the launcher runs with the server rule on, that is in
+  `aiops` and the server profiles it runs; `aiopsctl` turns the server rule off and
+  checks the required rows only. `boot/required.go` implements this in `RequiredFor`
+  and `AuditStatic`: with the server rule off (`Composition.Server` false) no required
+  key is added to the set, and the closure clause that depends on the required keys is
+  not evaluated. With the server rule on, a required key must have an ACTIVE provider
+  and the static need closure of the required set must hold no provider outside it.
+- **The required set and its closure keys.** The release's `requiredRows` stay
+  `loader`, `restart-policy`, `reload` and `readiness`; the required keys are, in the
+  form of the `clock` precedent and not `required: true` on first-party provider rows,
+  `clock`, `sql`, `durable`, `platformSql`, `migrationSql` and `tenantMint`
+  (`dist/dist.yaml`). `sql` and `durable` are the keys of `08:457` whose first-party
+  providers join `aiops-base` in group 1; `platformSql`, `migrationSql` and `tenantMint`
+  are closure keys that `durable` needs from `sql-platform` and `tenant-handle`, added
+  so that gate check 7's closure clause holds. `restart-policy`'s `infrastructure`
+  config gains `sql` in the same change. Later groups add their required and closure
+  keys as ADR-064 decision 35 states.
+- **`aiops-base` in `dev`.** `dist/bundles/aiops-base` lands in group 1 with its first
+  rows: `sql-postgres` (edge, api, worker; provides `sql`, `sqlDriver`), `sql-platform`
+  (worker; provides `platformSql`, `migrationSql`), `durable` (worker; provides
+  `durable`, `durablePurge`) and `tenant-handle` (edge, api, worker; provides
+  `tenantMint`). `dist/profiles/dev/profile.yaml` lists `aiops-core`, then
+  `aiops-base`, then `aiops-selfhost`; the providers and consumers of the new keys are
+  in `dist/dist.yaml` and the regenerated `dist/distribution.yaml`; the bindings of
+  `platformSql`, `sqlDriver`, `migrationSql`, `tenantMint`, `moduleTable`,
+  `moduleSchemas` and `availabilityRecheck` are those of ADR-064 decision 8 and
+  decision 35.
+- **State and tests.** The server rule and closure keys are implemented in
+  `boot/required.go` and `dist/dist.yaml`; `TestRequiredKeysApplyOnlyUnderTheServerRule`
+  in `boot/required_test.go` holds the server rule on and off, and
+  `TestDevPassesTheRequiredSetUnderTheServerRule` in `dist/dist_test.go` composes
+  the shipped `dev` with the server rule on and finds no `required-closure` error and
+  all six group-1 required keys. The `cli` profile is not a server profile and its rows
+  state no roles; with the server rule off it keeps only its required rows. Real
+  PostgreSQL execution, registry persistence, `sqlfake`, the remaining jobs and
+  test-store wiring, and the later-group rows are not claimed as built here.
+
+## Addition of 2026-12-22 (S3, group 7; ADR-042; ADR-064 decisions 32 and 51)
+
+Status: dated addition of 2026-12-22 under the owner's delegation of 2026-12-05, accepted
+before the code of `plugin purge` merges (ADR-064 decisions 2 and 51). It gives the command
+that decision 30 names its form and weakens no requirement. The command is not built at
+this date.
+
+86. **`plugin purge`** (ADR-042; decided under the owner's delegation of 2026-12-05, for
+    the points that ADR-042 leaves to the CLI). It joins the row `command-plugin` of the
+    table of decision 30, and the CLI spec there gains the line:
+
+    | Command | Synopsis | Source |
+    |---|---|---|
+    | `plugin purge` | `plugin purge <id> --confirm [--profile <p>] [--connect-wait <duration>] [--wait <duration>]` | ADR-042; ADR-062, addition of 2026-12-22 |
+
+    - `<id>` is the id of a plugin or of an installed artifact that has no row left in the
+      profile. `--profile`, `--connect-wait` and `--wait` mean what they mean for `plugin
+      remove`. `--tenant` arrives at S4b and `--external-cleared` at S7 (ADR-042 decisions
+      6 and 11); until then neither is a flag.
+    - `Operations.Purge(ctx, PurgeRequest) (Purged, error)` carries it, in a minor of the
+      `operations` definition. `PurgeRequest` holds the caller, the home, the profile, the
+      scope, `Confirm` and the two waits; `Purged` holds the scope and the namespaces
+      dropped, each a kind and a name.
+    - It holds the write lock of the home (decision 19) from before it looks for the
+      process to the answer, so no other command changes the profile meanwhile. It writes
+      no file of the home and makes no snapshot: there is nothing to restore.
+    - It is no submission, so the outcomes of ADR-062 decision 11 do not apply to it:
+
+      | Outcome | Exit |
+      |---|---|
+      | The process answers with what it dropped: one line `purged <kind> <name>` for each | 0 |
+      | The process answers with an empty list: `nothing is recorded for <id>`, which is also what a mistyped id gets | 1 |
+      | No `--confirm`: nothing is sent; the text names the id and says that the data cannot be recovered | 2 |
+      | An error line: `in-use` with its rows, `no-reconciler` with its kind, `unavailable`, or any other | 1 |
+      | No process runs the profile: a purge needs the process that holds the stores | 1 |
+      | A process runs the profile and nothing answers within `--connect-wait` | 1 |
+      | An end of file before the answer, or `--wait` elapsed: the outcome is unknown, and the purge can be run again | 1 |
+
+    - Options for no running process: (a) refuse; (b) record the purge in the home for the
+      next start, as the four commands leave their change in the files. Taken: (a). (b)
+      deletes data at a moment that nobody chose, perhaps after the plugin was installed
+      again.
+    - The audit waits for S5, as for every operation (decision 17; ADR-042 decision 10).
+
+    Note of 2026-12-22: the command is built, in minor 0.7 of `operations` (suite 25, cases
+    O53 to O56, since O46 to O52 were taken). What the text above leaves open is decided
+    under the owner's delegation of 2026-12-05:
+    - **`--confirm` is not marked required in the spec of the command**, so the usage line
+      reads `[--confirm]`. The dispatcher answers a missing required flag with a text of its
+      own, which names neither the id nor what is lost, and ADR-042 decision 8 asks for both.
+      The library refuses with that text, and every caller of `Purge` inherits the refusal.
+      The alternative, a usage line without the brackets and the text of the dispatcher, was
+      not taken.
+    - **Three errors.** `ErrUsage` for a purge that nothing was sent for, exit 2.
+      `ErrRefused` where nothing was purged: no process, no answer to a connection, a cause of
+      the wire, or nothing on record. `ErrNotPurged`, new, where the outcome is not known: the
+      answer was lost or of another form, `--wait` elapsed, or an error line has no cause,
+      which may follow a purge of a part. Its text says to run the purge again. The
+      alternative, `ErrSubmission`, says that the submission does not show the change, and a
+      purge is no submission.
+    - The lines `purged <kind> <name>` go to stderr, as those of `plugin remove`. A home that
+      an interrupted write left is not restored, and one that does not exist is not made.

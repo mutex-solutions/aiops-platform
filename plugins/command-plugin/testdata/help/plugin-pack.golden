@@ -1,9 +1,10 @@
-usage: aiopsctl plugin pack [<dir>] [--out <dir>]
+usage: aiopsctl plugin pack [<dir>] [--out <dir>] [--seed <file>]
 
 Pack a plugin directory into the layout of an artifact.
 
 Flags:
-  --out <dir>  the directory of the artifact's layout
+  --out <dir>    the directory of the artifact's layout
+  --seed <file>  for remote code, the tenant and the secrets of its callbacks, as JSON in a file of mode 0600
 
 Exit codes:
   0  success, or help that was asked for

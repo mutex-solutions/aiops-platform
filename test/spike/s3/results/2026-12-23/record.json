@@ -1,0 +1,63 @@
+{
+  "command": "GOMAXPROCS=8 go test -count=1 -timeout 82m -run '^TestMeasureS3$' ./test/spike/s3/onetx -args -repetitions 10 -warmup 30s -window 2m0s -rate 500 -out \u003cdir\u003e",
+  "settings": {
+    "repetitions": 10,
+    "warmup_ns": 30000000000,
+    "window_ns": 120000000000,
+    "rate_per_second": 500,
+    "rehearsal": false
+  },
+  "started": "2026-12-22T23:52:13.436308706Z",
+  "revision": "13792ef603620c3858729ecc8a78b8f16bd4b007",
+  "modified": false,
+  "executable_sha256": "0accfeb3e29c7ac8a726cd41a509f0fc5c95a396aca0f62817aba7b5a95d97ab",
+  "race_detector": false,
+  "host": {
+    "platform": "linux/amd64",
+    "kernel": "6.8.0-163-generic",
+    "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+    "logical_cpus": 48,
+    "cpu_affinity": "56-79,168-191",
+    "memory_total_kib": 1056421152,
+    "memory_available_kib": 925579848,
+    "swap_total_kib": 8388604,
+    "swap_free_kib": 8388604,
+    "cgroup_cpu_max": "max 100000",
+    "cgroup_memory_max": "274877906944",
+    "load_average_1m": 0.58,
+    "go": "go1.26.8",
+    "gomaxprocs": 8
+  },
+  "workload": {
+    "caller_pool_connections": 8,
+    "concurrent_transactions": 32,
+    "tenants": 2,
+    "job_workers": 200,
+    "timeout_from_the_schedule": "5s",
+    "writes": "state, job (InsertTx), event, kv, audit stand-in"
+  },
+  "database": {
+    "autovacuum": "on",
+    "commit_delay": "0",
+    "data_filesystem": "ext4",
+    "effective_cache_size": "4GB",
+    "fsync": "on",
+    "full_page_writes": "on",
+    "max_connections": "100",
+    "max_wal_size": "1GB",
+    "server_version": "16.15 (Debian 16.15-1.pgdg13+2)",
+    "sessions_of_other_clients": "0",
+    "shared_buffers": "128MB",
+    "synchronous_commit": "on",
+    "wal_level": "replica",
+    "wal_sync_method": "fdatasync"
+  },
+  "bounds": {
+    "accounted_within": "30s",
+    "committed_share": 0.999,
+    "jobs_role_round_trip_p99_ms": 2,
+    "partial_or_crossed_or_leaked": 0,
+    "throughput_variation": 0.1,
+    "transaction_p99_ms": 25
+  }
+}

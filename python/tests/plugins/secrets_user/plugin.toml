@@ -1,0 +1,16 @@
+# The test plugin whose listener reads a secret, which the case of the fixture's seeds and
+# calls drives (ADR-041, the addition of 2026-12-23 under decision 35).
+manifestVersion = "1.0"
+id = "aiops-test/secrets-user"
+version = "0.1.0"
+title = "The secrets user"
+description = "Reads a secret and writes to kv from a listener of the test hook."
+license = "Apache-2.0"
+publisher = {id = "aiops-test"}
+stability = "experimental"
+scope = ["process"]
+runtimes = ["remote"]
+entrypoint = "python -m secrets_user"
+
+[python]
+module = "secrets_user"

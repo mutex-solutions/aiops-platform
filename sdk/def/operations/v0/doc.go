@@ -21,5 +21,6 @@
 // with which Verify builds in-process code since 0.4. Start and RenewKernel, added at
 // 0.5, are plugin start and plugin renew-kernel, through Unit of the toolbox (ADR-061
 // decisions 45, 46, 70 and 73); since 0.5 New, Check, Verify, Smoke and Inspect serve
-// remote code too (ADR-061 decisions 50, 51 and 53 to 56).
+// remote code too (ADR-061 decisions 50, 51 and 53 to 56). Purge, added at 0.7, is plugin
+// purge, which the running process answers over the same socket (ADR-061 decision 86).
 package operations

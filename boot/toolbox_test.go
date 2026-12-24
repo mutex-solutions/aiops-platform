@@ -709,3 +709,25 @@ func TestToolboxHandsOnTheTools(t *testing.T) {
 		t.Errorf("Vet = %v", err)
 	}
 }
+
+// A render names the keys that its signed manifest serves in a definition of the durable
+// class, and no other: profile render reports the swaps of their providers (ADR-064
+// decision 30).
+func TestToolboxRenderNamesTheDurableKeys(t *testing.T) {
+	b := newBox(t)
+	b.durable = map[string]string{"stores": "store"}
+	tb := b.start(t, nil)
+	r, err := tb.Render(t.Context(), launch.RenderRequest{Home: "/h", Profile: "p", Server: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var durable []string
+	for _, k := range r.Keys {
+		if k.Durable {
+			durable = append(durable, k.Name)
+		}
+	}
+	if len(r.Keys) < 2 || !slices.Equal(durable, []string{"store"}) {
+		t.Errorf("the durable keys of the render are %v among %+v; want store alone", durable, r.Keys)
+	}
+}

@@ -3,6 +3,7 @@
 package loader
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"reflect"
@@ -78,7 +79,7 @@ func (p *probe) order() []string {
 
 // fx is a kernel with the launch fake, a loader and a consumer of its keys.
 type fx struct {
-	t     *testing.T
+	t     testing.TB
 	root  *kernel.Root
 	cat   *launchfake.Launcher
 	tree  *tree
@@ -110,7 +111,7 @@ type fxOpt struct {
 
 // newFx mounts the launch fake, the plugins of o.pre and the loader with o.rows,
 // then waits for the kernel to settle.
-func newFx(t *testing.T, o fxOpt) *fx {
+func newFx(t testing.TB, o fxOpt) *fx {
 	t.Helper()
 	l, lp := launchfake.New()
 	loaderPlugin := New()
@@ -135,7 +136,7 @@ func newFx(t *testing.T, o fxOpt) *fx {
 			Providers: kernel.Bindings{}, Consumers: kernel.Bindings{def.Key: append([]kernel.Plugin{consumer}, o.consumers...)},
 			Listeners: map[kernel.AnyHook][]kernel.Plugin{def.PatchContext: o.listeners, def.EntryInit: o.listeners, def.VolatileUpdate: o.listeners}}
 		for _, k := range []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey, launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey,
-			launch.RemoteHandshakeKey, launch.SidecarsRecheckKey} {
+			launch.RemoteHandshakeKey, launch.SidecarsRecheckKey, launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey} {
 			cfg.Providers[k] = []kernel.Plugin{lp}
 		}
 		cfg.Consumers[launch.AppExitKey] = []kernel.Plugin{lp}
@@ -153,7 +154,10 @@ func newFx(t *testing.T, o fxOpt) *fx {
 		mount = func(ps ...kernel.Plugin) { kerneltest.Mount(root, ps...) }
 		mount(lp)
 	}
-	l.RoleName, l.Keys, l.Modules = cmp(o.role, "api"), o.keys, o.modules
+	l.RoleName, l.Keys, l.Modules = cmp.Or(o.role, "api"), o.keys, o.modules
+	for _, s := range o.rows {
+		l.Current.Rows = append(l.Current.Rows, launch.Row{ID: s.ID, Plugin: s.Plugin, Parent: s.Parent, Origin: s.Origin, Enabled: s.Enabled, Roles: s.Roles})
+	}
 	mount(o.pre...)
 	cfg := o.cfg
 	if cfg == nil {
@@ -182,13 +186,6 @@ func bareKernel(t *testing.T) (*kernel.Root, *launchfake.Launcher) {
 	l.RoleName = "api"
 	kerneltest.Mount(root, lp)
 	return root, l
-}
-
-func cmp(a, b string) string {
-	if a == "" {
-		return b
-	}
-	return a
 }
 
 func (x *fx) settle() {
@@ -249,7 +246,7 @@ func (x *fx) failure(plugin string) string {
 // tree and the kernel agree. Each row of a test that calls it has its own plugin.
 func (x *fx) consistent() {
 	x.t.Helper()
-	g, _ := x.rd.Committed(composition.ScopeProcess)
+	rows := x.rd.Mounted(composition.ScopeProcess)
 	in, err := x.root.Inspect(x.t.Context())
 	if err != nil {
 		x.t.Fatal(err)
@@ -260,7 +257,7 @@ func (x *fx) consistent() {
 			live[f.Plugin] = append(live[f.Plugin], f.ID)
 		}
 	}
-	for _, r := range g.Rows {
+	for _, r := range rows {
 		var want []uint64
 		if r.Fiber != 0 {
 			want = []uint64{r.Fiber}

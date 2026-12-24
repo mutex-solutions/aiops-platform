@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The call context and the callback envelope (ADR-041 decisions 13, 16 and 32; G4-D12).
+"""The call context and the callback envelope (ADR-041 decisions 13, 16 and 32, and the
+addition of 2026-12-23 under decision 35; G4-D12).
 
 The first argument of every contribution method and of every listener is the call
 context. It carries the config as it stood when the call began, the time left before the
 deadline and whether the call was cancelled, the activation id for logs, a logger, and one
 attribute per callback key that the plugin declares, named as the key's object in lower
-case, which holds the envelope of a callback of that key. The config of a call does not
+case, which holds the client of that key: the envelope of a callback, with one method per
+call of the definition. The config of a call does not
 change while the call runs: a call that begins after `ConfigUpdated` was sent gets the
 committed config, and one in flight keeps the config it began with (G4-D50).
 """
@@ -14,6 +16,8 @@ from __future__ import annotations
 
 import math
 import time
+
+from google.protobuf.message import DecodeError
 
 from . import _text, errors
 
@@ -52,7 +56,10 @@ class Context:
 
 
 class CallbackEnvelope:
-    """The envelope of one callback key, bound to the activation and to the call in flight."""
+    """The envelope of one callback key, bound to the activation and to the call in flight.
+
+    The generated `Client` of each definition marked callback derives from it.
+    """
 
     def __init__(self, activation, definition: str, deadline: float | None, cancelled):
         self._activation = activation
@@ -72,6 +79,29 @@ class CallbackEnvelope:
         if self._deadline is None:
             raise errors.NoDeadline("a callback needs a deadline: its timeout is what is left of the deadline of the plugin's call")
         return self._activation.callback(self._deadline, self._cancelled, self._definition, method, payload, handle)
+
+    def _unary(self, method, *args):
+        """_unary makes the call method of the generated table with args, the fields of its
+        request in the order of their numbers, and returns what the reply holds."""
+        fields = dict(zip(method.fields, args, strict=True))
+        for name, value in fields.items():
+            if isinstance(value, str):
+                _text.check(f"{method.request.DESCRIPTOR.full_name}.{name}", value)
+        raw = self.call(method.name, method.request(**fields).SerializeToString())
+        try:
+            return unpack(method.reply.FromString(raw))
+        except DecodeError as exc:
+            raise errors.RemoteError(errors.INTERNAL, f"the answer of the callback {method.name} of {self._definition}: {exc}") from None
+
+
+def unpack(reply):
+    """unpack is the one field of reply, a tuple of several in the order of their numbers, or
+    None for none; where they are a value and found, the value, or None where it is not found."""
+    fields = sorted(reply.DESCRIPTOR.fields, key=lambda f: f.number)
+    values = tuple(getattr(reply, f.name) for f in fields)
+    if len(fields) == 2 and fields[1].name == "found":
+        return values[0] if values[1] else None
+    return values if len(values) > 1 else next(iter(values), None)
 
 
 def milliseconds(deadline: float) -> int:

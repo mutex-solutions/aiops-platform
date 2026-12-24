@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump-hooks
-digest sha256:bebdc706af3c1c0a09d6d52015cb2c6b3373d83b45cdd1e7233e504f26a70c7a
+digest sha256:becd3594601c71d6de4fa8018285b78b0168c4e68a1fcad193123b6ab7171da6
 roles all
 
 hook composition/applied
@@ -8,7 +8,7 @@ hook composition/applied
 hook internal/config sealed to aiops/config-refs
   1. stage 0 (default) plugin aiops/config-refs row refs
 
-hook internal/status sealed to aiops/readiness, aiops/restart-policy
+hook internal/status sealed to aiops-test/load-driver, aiops/readiness, aiops/restart-policy
   1. stage 0 (default) plugin aiops/readiness row readiness
   2. stage 0 (default) plugin aiops/restart-policy row restart-policy
 

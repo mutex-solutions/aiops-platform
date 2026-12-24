@@ -13,8 +13,12 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/examples"
 	echoerremote "github.com/mutex-solutions/aiops-platform/examples/echoer-remote"
+	blobfake "github.com/mutex-solutions/aiops-platform/sdk/def/blob/v0/fake"
 	clockfake "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0/fake"
+	kvfake "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0/fake"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
+	secretsfake "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/fake"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
@@ -26,13 +30,16 @@ func TestPluginsMountTogether(t *testing.T) {
 	l, lp := launchfake.New()
 	l.Flags = map[string]string{"home": t.TempDir()}
 	_, cp := clockfake.NewAt(time.Unix(0, 0))
-	kerneltest.Mount(root, append([]kernel.Plugin{lp, cp}, examples.Plugins()...)...)
+	_, kp := kvfake.New()
+	_, bp := blobfake.New()
+	_, sp := secretsfake.New()
+	kerneltest.Mount(root, append([]kernel.Plugin{lp, cp, kp, bp, sp, tenantsfake.Plugin}, examples.Plugins()...)...)
 	var ids []string
 	for _, p := range examples.Plugins() {
 		ids = append(ids, p.ID)
 	}
 	slices.Sort(ids)
-	if want := []string{"aiops/example-caller", "aiops/example-dispatch", "aiops/example-echoer", "aiops/example-stamper"}; !slices.Equal(ids, want) {
+	if want := []string{"aiops/example-caller", "aiops/example-dispatch", "aiops/example-echoer", "aiops/example-scoped", "aiops/example-stamper"}; !slices.Equal(ids, want) {
 		t.Errorf("ids = %v, want %v", ids, want)
 	}
 }

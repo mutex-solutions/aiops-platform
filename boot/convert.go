@@ -7,13 +7,14 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
 // The run path hands the kernel plain Go values, not Value trees
 // (launch.Row: "nil, bool, int64, float64, string, Ref, []any and map[string]any;
 // nothing else survives parsing", ADR-059 decision 6). A reference node becomes
 // launch.Ref, the wire type that config-refs resolves on internal/config
-// (03-c3-kernel.md:68).
+// (03-c3-kernel.md:68), with the row that the launcher put in one of the scheme secret.
 
 // plain converts a Value to plain Go values. The result shares nothing with v.
 func plain(v Value) any {
@@ -27,7 +28,8 @@ func plain(v Value) any {
 	case KindString:
 		return v.Str
 	case KindRef:
-		return launch.Ref{Scheme: string(v.Ref.Scheme), Name: v.Ref.Name}
+		entry, _ := v.stamp.entry.(kernel.Entry)
+		return launch.Ref{Scheme: string(v.Ref.Scheme), Name: v.Ref.Name, Entry: entry, Origin: v.stamp.origin, Refused: v.stamp.refused}
 	case KindList:
 		out := make([]any, len(v.List))
 		for i, x := range v.List {
@@ -68,7 +70,7 @@ func launchRow(r ComposedRow) launch.Row {
 	return launch.Row{
 		ID: r.ID, Plugin: r.Plugin, Parent: r.Parent, Config: plain(r.Config), Enabled: r.Enabled,
 		Required: r.Required, Group: r.Group, Roles: roleNames(r.Roles), Inject: refsInject(r),
-		Isolate: slices.Clone(r.Isolate), Intercept: plainFields(r.Intercept), Origin: installedBundle(r),
+		Isolate: slices.Clone(r.Isolate), Intercept: rowIntercept(r), Origin: installedBundle(r),
 	}
 }
 
@@ -96,7 +98,7 @@ func entrySpecs(c Composition) []loaderdef.EntrySpec {
 		out = append(out, loaderdef.EntrySpec{
 			ID: r.ID, Parent: r.Parent, Plugin: r.Plugin, Config: cfg, Enabled: r.Enabled,
 			Roles: roleNames(r.Roles), Inject: refsInject(r), Isolate: slices.Clone(r.Isolate),
-			Intercept: plainFields(r.Intercept), Origin: installedBundle(r),
+			Intercept: rowIntercept(r), Origin: installedBundle(r),
 		})
 	}
 	return out

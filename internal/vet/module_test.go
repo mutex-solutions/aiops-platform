@@ -208,6 +208,30 @@ func Run(wg *sync.WaitGroup, f func()) { wg.Go(f) }
 	}
 }
 
+// The tests of sql-postgres and sql-platform of this repository import internal/sqlsite,
+// which mounts the two; no other plugin does, nor a plugin of that name elsewhere.
+func TestModuleAdmitsTheMountOfTheSQLPair(t *testing.T) {
+	imports := func(pkg string) string { return "package " + pkg + "\n\nimport _ \"" + sdk + "/internal/sqlsite\"\n" }
+	for mod, dirs := range map[string]map[string]int{
+		sdk:                {"sql-postgres": 0, "sql-platform": 0, "sql-other": 1},
+		"example.com/acme": {"sql-postgres": 1},
+	} {
+		root := t.TempDir()
+		put(t, root, map[string]string{"go.mod": "module " + mod + "\n\ngo 1.26.0\n"})
+		for name, want := range dirs {
+			dir := filepath.Join(root, "plugins", name)
+			put(t, dir, map[string]string{"plugin.yaml": "id: acme/x\n", "plugin.go": "package x\n", "plugin_test.go": imports("x_test")})
+			if got, err := Module(dir, Std{}); err != nil || len(got) != want {
+				t.Errorf("%s in %s: %v, %v; want %d findings", name, mod, got, err, want)
+			}
+			put(t, dir, map[string]string{"plugin.go": imports("x")})
+			if got, err := Module(dir, Std{}); err != nil || len(got) != want+1 {
+				t.Errorf("%s in %s, outside a test: %v, %v; want %d findings", name, mod, got, err, want+1)
+			}
+		}
+	}
+}
+
 // The go command builds and tests a package under a directory named node_modules as any
 // other, so step 3 reads it as any other: a plugin that links one is judged on its code.
 func TestModuleReadsNodeModules(t *testing.T) {

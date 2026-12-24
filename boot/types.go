@@ -5,7 +5,7 @@
 // required.go, plan.go and the dumps), and reads plugin manifests (manifest.go). It
 // reads no environment, no clock and no process, and does not import the kernel.
 //
-// The run half (run.go, launch.go, convert.go, limits.go) runs a composition on
+// The run half (run.go, launch.go, refs.go, convert.go, limits.go) runs a composition on
 // the kernel: the five boot steps, the eight launch services, signals, bounded
 // shutdown and exit codes. It takes every input as a value (RunOptions) and is the
 // only part that imports sdk/kernel and the launch, loader and composition
@@ -20,6 +20,8 @@
 // Every value type in this file is immutable by convention: a producer builds
 // it once and nobody mutates it, so slices and maps are shared, never copied.
 package boot
+
+import launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 
 // Role is one value of the closed role vocabulary of a row
 // (08-profiles-roadmap-adrs.md:156; 07-c4-plugin-sdk.md:1307).
@@ -78,6 +80,15 @@ type Value struct {
 	List  []Value
 	Map   []Field
 	Ref   Ref
+	stamp refStamp // of a secret Ref
+}
+
+// refStamp is what the launcher adds to each secret reference of a row (stampRefs):
+// launch.Ref says what each field is. It is no part of a composition's digest, and
+// equalValue compares it, so a generation that changes it for a row changes that row.
+type refStamp struct {
+	entry           any // the kernel.Entry, which this half of the package does not import
+	origin, refused string
 }
 
 // Field is one key and value of a map Value.
@@ -243,6 +254,10 @@ type Composition struct {
 	MinStability string
 	Clashes      []string
 	Unread       map[string]string
+	// Server records the server rule the composition was made under (Options.Server):
+	// the required keys of the distribution manifest apply only when it is set
+	// (ADR-064 decision 35).
+	Server bool
 }
 
 // ModuleEntry is what the launcher knows of one plugin of the module table: what its
@@ -280,6 +295,10 @@ type ModuleEntry struct {
 	// table whose code runs it, RemoteID. The needs of that code are the row's too, and
 	// the gate judges them under that id (ADR-063 decisions 12 and 41).
 	Runs string
+	// Durable is the module's Spec.Durable value, carried by the generated module
+	// table for moduleTable and moduleSchemas (added for launch 0.7; ADR-064
+	// decision 3).
+	Durable launch.Durable
 }
 
 // HookDecl is one hook a plugin listens on, at the stage StageName. Stage is the

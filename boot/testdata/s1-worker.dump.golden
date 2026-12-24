@@ -18,9 +18,6 @@ row kek plugin=aiops/kek-local enabled=true required=false group=false roles=api
 row secrets plugin=aiops/secrets enabled=true required=false group=false roles=api,worker
   config {}
 
-row approval plugin=aiops/approval enabled=true required=false group=false roles=api
-  config {}
-
 row tools plugin=aiops/tool-search enabled=true required=false group=false roles=api,worker
   config {auth: {token: ${secret:search-token}, url: "http://search.example.test"}, timeout: int(5)}
   ref config.auth.token = secret:search-token
@@ -29,10 +26,6 @@ row runbook plugin=aiops/tool-runbook enabled=true required=false group=false ro
   config {}
   # enabled set by layer 2 (profile:demo) profiles/demo/aiops.patch.yml:2
   # gate: detached as disabled: gate check 7 (Key and hook classes), rule sealed-hook: row "runbook" listens on sealed hook "approval/gates" and plugin "aiops/tool-runbook" is not in its listener list ["aiops/approval", "aiops/tool-search"]
-
-row metrics plugin=aiops/metrics-query-http enabled=true required=false group=false roles=api,edge
-  config {endpoint: "http://prom2.example.test"}
-  # config set by layer 2 (profile:demo) profiles/demo/aiops.patch.yml:1
 
 ## required set
 rows loader

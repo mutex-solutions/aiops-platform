@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -23,6 +24,8 @@ func commands(t testing.TB, file string) []string {
 	start := "check:"
 	if strings.HasSuffix(file, ".yml") {
 		start = "  test:"
+	} else if b, err := os.ReadFile(file); err == nil && !strings.Contains(string(b), "\ncheck:\n") && strings.Contains(string(b), "\ncheck-steps:\n") {
+		start = "check-steps:"
 	}
 	return commandsOf(t, file, start)
 }
@@ -160,7 +163,7 @@ func capsOf(cmds []string, call string) []string {
 // 2,000 and 1,600 while provisional (1,500 each until 2026-12-05, the kernel side 1,900
 // until 2026-12-07, and the adapter generator 2,100 from the group 4 note of
 // 2026-12-11). The proxy plugin with its internal package, which the note of 2026-12-05
-// and ADR-044 decision 39 name, has 1,400 lines at the S2b exit (1,500 while
+// and ADR-044 decision 39 name, has 2,200 lines at the S3 exit (1,400 at the S2b exit, 1,500 while
 // provisional, from its first commit). The module sdk/remote has the four rows of the note of
 // 2026-11-30: the root package, with every package of its own skipped and any other
 // refused; the handshake; the messages of aiops.remote.v0; and each
@@ -180,42 +183,79 @@ func capsOf(cmds []string, call string) []string {
 // 2026-12-11). The same note gives the hand-written Python of the SDK its count, every
 // .py under python/ except tests/ and the generated files; it was 2,500 while
 // provisional (G4-D1).
-// The cap of the hand-written Python now stands at 3,700 at the S2b exit
+// The cap of the hand-written Python now stands at 4,200 at the S3 exit (3,700 at the S2b exit)
 // (3,500 at the first settlement, 3,600 after the third whole-step round)
 // (2,900 for serve() and 3,000 for the fixture of the tests on the way from 2,500).
 // The fake of the operations definition has 2,000 lines at the S2b exit (1,800 at the
 // first settlement and 1,900 after round four), by the note
 // of 2026-12-11 of lane D4 (was 1,600 while provisional, 1,500 until then).
+// What S3 adds or grows was settled at its exit on 2026-12-24 by the same rule, in the table
+// of ADR-064 decision 54 (TestS3CapsAreSettled), those of the earlier exits among it.
 var caps = []string{
 	// ADR-060 decision 35, fixed at the S2a exit.
-	"cmd/aiopsctl:internal/aiopsctl 300", "plugins/operations 200 internal", "internal/vet 1300",
+	"cmd/aiopsctl/smokeboot 400", "cmd/aiopsctl:internal/aiopsctl 300 smokeboot", "plugins/operations 200 internal", "internal/vet 1500",
 	"plugins/reload-socket 400 internal", "plugins/reload-socket/internal/socket 200", "sdk/testkit/cycle 200",
 	"sdk/testkit/ocitest 400", `. 100 $(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')`, "sdk/kernel 8200",
 	"loader 1300", "sdk/def/echoers/v0 100 fake conformance", "sdk/def/stampers/v0 100 fake conformance",
-	"sdk/def/clock/v0/conformance 200", "sdk/def/composition/v0/conformance 200", "sdk/def/configrefs/v0/conformance 300",
+	"sdk/def/clock/v0/conformance 200", "sdk/def/composition/v0/conformance 400", "sdk/def/configrefs/v0/conformance 400",
 	"sdk/def/reload/v0/conformance 200", "sdk/def/commands/v0 700 fake conformance",
 	"sdk/def/commands/v0/fake 200", "sdk/def/commands/v0/conformance 800", "plugins/cli 200", "plugins/command-profile 300",
 	"plugins/command-trust 100", "plugins/command-dist 200", "plugins/command-key 100",
 	// ADR-063 decision 36, settled at the S2b exit on 2026-12-15.
-	"boot 11900", "sdk/plugin 1600", "internal/plugingen 1300",
-	"internal/builder 4600", "plugins/operations/internal/operations 7900",
-	"sdk/def/operations/v0 1000 fake conformance", "sdk/def/operations/v0/fake 2000",
-	"sdk/def/operations/v0/conformance 2200", "plugins/command-plugin 700",
-	"internal/authoring 1800", "internal/packsuite 400", "templates 300",
+	"boot 13600", "sdk/plugin 1800", "internal/plugingen 1400",
+	"internal/builder 4900", "plugins/operations/internal/operations 8400",
+	"sdk/def/operations/v0 1100 fake conformance", "sdk/def/operations/v0/fake 2100",
+	"sdk/def/operations/v0/conformance 2400", "plugins/command-plugin 700",
+	"internal/authoring 2100", "internal/packsuite 400", "templates 300",
 	"sdk/def/echoers/v0/fake 300", "sdk/def/echoers/v0/conformance 800",
 	"sdk/def/stampers/v0/fake 300", "sdk/def/stampers/v0/conformance 800",
-	"sdk/testkit/expectfail 200", "sdk/def/launch/v0/conformance 600",
+	"sdk/testkit/expectfail 200", "sdk/def/launch/v0/conformance 800", "sdk/testkit/sqlfake 300 embedded", "sdk/testkit/sqlfake/embedded 400",
 	// The packages that S2b adds, each under its exit cap from its first commit.
-	"internal/remotesuite 500", "internal/container 2100",
-	"plugins/operations/internal/unit 300", "sdk/remotehost 2000",
+	"internal/remotesuite 500", "internal/sqlsite 200", "internal/container 2800",
+	"plugins/operations/internal/unit 300", "sdk/remotehost:sdk/remotehost/telemetry 2700 telemetry",
 	"sdk/def/sidecars/v0 100 fake conformance", "sdk/def/sidecars/v0/fake 200",
 	"sdk/def/sidecars/v0/conformance 300", "plugins/sidecars-static 700",
-	"plugins/remote:plugins/remote/internal/proxy 1400 internal",
+	// The packages that S3 adds or grows, settled at its exit (ADR-064 decision 54), with those
+	// of the two exits before it.
+	"sdk/def/tenants/v0:sdk/def/tenants/v0/internal 200 fake conformance internal",
+	"sdk/def/tenants/v0/fake 100", "sdk/def/tenants/v0/conformance 200",
+	"plugins/tenant-handle 100",
+	"plugins/remote:plugins/remote/internal/proxy 2200 internal",
 	"sdk/remote 500 handshake v0 kernelside 'def/*/v*'",
 	"sdk/remote/handshake 100 generated=*.pb.go generated=zz_*.go",
 	"sdk/remote/v0 100 generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 2200",
-	"sdk/remote/def/*/v* 100 generated=*.pb.go generated=zz_*.go", "tools/adaptergen 2400",
-	"python 3700 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests",
+	"sdk/remote/def/*/v* 100 generated=*.pb.go generated=zz_*.go", "tools/adaptergen 2500",
+	"python 4200 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests",
+	"sdk/def/sql/v0 800 fake conformance driver", "sdk/def/sql/v0/driver 3000",
+	"sdk/def/sql/v0/fake 900", "sdk/def/sql/v0/conformance 1800",
+	"plugins/sql-postgres 1200", "plugins/sql-platform 600",
+	"sdk/def/durable/v0 600 fake conformance", "sdk/def/durable/v0/fake 300",
+	"sdk/def/durable/v0/conformance 400", "plugins/durable:plugins/durable/internal/core 3100 internal",
+	"sdk/def/kv/v0 100 fake conformance", "sdk/def/kv/v0/fake 400", "sdk/def/kv/v0/conformance 800",
+	"plugins/kv-postgres 500",
+	"sdk/def/kek/v0 100 fake conformance", "sdk/def/kek/v0/fake 200",
+	"sdk/def/kek/v0/conformance 300", "plugins/kek-local-file 300",
+	"sdk/def/secrets/v0 100 fake conformance", "sdk/def/secrets/v0/fake 300",
+	"sdk/def/secrets/v0/conformance 400", "plugins/secrets:plugins/secrets/internal/envelope 600 internal",
+	"sdk/def/limiter/v0 200 fake conformance", "sdk/def/limiter/v0/fake 300",
+	"sdk/def/limiter/v0/conformance 400", "plugins/limiter:plugins/limiter/internal/bucket 700 internal",
+	"sdk/def/metrics/v0 400 fake conformance", "sdk/def/metrics/v0/fake 300", "sdk/def/metrics/v0/conformance 500",
+	"sdk/def/tracer/v0 200 fake conformance", "sdk/def/tracer/v0/fake 200", "sdk/def/tracer/v0/conformance 400",
+	"plugins/telemetry 400",
+	"sdk/def/blob/v0 100 fake conformance", "sdk/def/blob/v0/fake 200",
+	"sdk/def/blob/v0/conformance 500", "plugins/blob-s3:plugins/blob-s3/internal/s3 700 internal",
+	"plugins/jobs-queue:plugins/jobs-queue/internal/core 1700 internal",
+	"sdk/def/http/v0 200 fake conformance", "sdk/def/http/v0/fake 300",
+	"sdk/def/http/v0/conformance 500",
+	"plugins/http-server:plugins/http-server/internal/core 500 internal",
+	"plugins/events-outbox:plugins/events-outbox/internal/core 1200 internal",
+	"sdk/def/jobs/v0 400 fake conformance", "sdk/def/jobs/v0/fake 900", "sdk/def/jobs/v0/conformance 1400",
+	"sdk/def/events/v0 200 fake conformance", "sdk/def/events/v0/fake 500", "sdk/def/events/v0/conformance 900",
+	"plugins/config-refs 200 internal", "plugins/config-refs/internal/refs 300",
+	"sdk/def/configrefs/v0 300 fake conformance", "sdk/def/launch/v0 1400 fake conformance",
+	"sdk/def/loader/v0 600 fake conformance", "sdk/def/composition/v0 200 fake conformance",
+	"plugins/reload:plugins/reload/internal/engine 1100 internal", "sdk/def/reload/v0 700 fake conformance",
+	"tools/teststores 200", "sdk/def/internal/scopetest 200",
 }
 
 // added are the packages that S2b adds and that are not in the tree yet. A cap whose
@@ -240,7 +280,7 @@ func TestLineCapsInStep(t *testing.T) {
 	// make python runs the same line of the hand-written Python as the check target, and
 	// the python job of CI runs make python (ADR-063 decisions 36 and 37; G4-D1).
 	py := capsOf(commandsOf(t, "../../Makefile", "python:"), "$(KC)")
-	if pad := []string{"python 3700 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests"}; !slices.Equal(py, pad) {
+	if pad := []string{"python 4200 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests"}; !slices.Equal(py, pad) {
 		t.Errorf("the line caps of the python target are %q, want %q", py, pad)
 	}
 	for _, c := range mk {
@@ -260,6 +300,51 @@ func TestLineCapsInStep(t *testing.T) {
 				t.Errorf("the cap %q names a package of added that is in the tree: it leaves the list", c)
 			}
 		}
+	}
+}
+
+// The caps of S3 are settled at its exit (ADR-064 decision 54): the record has a row for each
+// provisional one, whose cap is the measured count plus ten per cent, rounded up to the next
+// hundred, and names each that S3 leaves alone, and together they are the table above.
+func TestS3CapsAreSettled(t *testing.T) {
+	b, err := os.ReadFile("../../docs/adr/ADR-064-s3-scope.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, text, ok := strings.Cut(string(b), "\n#### The caps at the S3 exit\n")
+	if !ok {
+		t.Fatal("ADR-064 has no section on the caps at the S3 exit")
+	}
+	text, _, _ = strings.Cut(text, "\n#")
+	number := func(s string) int {
+		n, err := strconv.Atoi(strings.ReplaceAll(s, ",", ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	record := map[string]int{}
+	for _, m := range regexp.MustCompile("(?m)^\\| `([^`]+)` \\| ([\\d,]+) \\| ([\\d,]+) \\|$").FindAllStringSubmatch(text, -1) {
+		record[m[1]] = number(m[3])
+		if want := (number(m[2])*11 + 999) / 1000 * 100; record[m[1]] != want {
+			t.Errorf("%s has %s lines, so its cap is %d and not %s", m[1], m[2], want, m[3])
+		}
+	}
+	if len(record) < 80 {
+		t.Fatalf("the record settles %d caps: it is not read", len(record))
+	}
+	for _, m := range regexp.MustCompile("`([^`]+)`\\s+at\\s+([\\d,]*\\d)").FindAllStringSubmatch(text, -1) {
+		record[m[1]] = number(m[2])
+	}
+	for _, c := range caps {
+		f := strings.Fields(c)
+		if record[f[0]] != number(f[1]) {
+			t.Errorf("the cap of %s is %s, and the record has %d", f[0], f[1], record[f[0]])
+		}
+		delete(record, f[0])
+	}
+	for dir := range record {
+		t.Errorf("the record has a cap for %s, and make check none", dir)
 	}
 }
 
@@ -336,7 +421,7 @@ func TestProxyCapCommentsMatchTheTable(t *testing.T) {
 	if want == "" {
 		t.Fatal("no combined proxy cap")
 	}
-	current := regexp.MustCompile(`ADR-044 decision 39 name, has ([\d,]+) lines at the S2b exit`)
+	current := regexp.MustCompile(`ADR-044 decision 39 name, has ([\d,]+) lines at the S3 exit`)
 	for _, path := range []string{"../../Makefile", "../../.github/workflows/ci.yml", "caps_test.go"} {
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -357,11 +442,11 @@ func TestProxyCapCommentsMatchTheTable(t *testing.T) {
 // continue-on-error, unless it is false, or an if, which may skip it.
 func TestInStepReadsCommandsAlone(t *testing.T) {
 	d := t.TempDir()
-	write(t, d, "Makefile", "other:\n\t$(KC) seam .\n\ncheck:\n\t@# $(KC) lines sdk/remotehost 2000 provisional\n\t# $(KC) seam .\n\t$(KC) lines loader 1300 # the cap of loader\n"+
+	write(t, d, "Makefile", "other:\n\t$(KC) seam .\n\ncheck:\n\t@# $(KC) lines sdk/remotehost 2900 provisional\n\t# $(KC) seam .\n\t$(KC) lines loader 1300 # the cap of loader\n"+
 		"\t-$(KC) seam .\n\t@-$(KC) lines boot 11800 provisional\n\t-for d in echoers; do \\\n\t\t$(KC) lines sdk/def/$$d/v0 100 || exit 1; \\\n\tdone\n"+
-		"\t@ - $(KC) seam .\n\t+\t-$(KC) lines internal/vet 1300\n")
+		"\t@ - $(KC) seam .\n\t+\t-$(KC) lines internal/vet 1500\n")
 	write(t, d, "ci.yml", "jobs:\n  test:\n    steps:\n      - run: true # go run ./tools/kernelcheck seam .\n      - run: |\n"+
-		"          # go run ./tools/kernelcheck lines sdk/remotehost 2000 provisional\n          go run ./tools/kernelcheck lines loader 1300\n"+
+		"          # go run ./tools/kernelcheck lines sdk/remotehost 2900 provisional\n          go run ./tools/kernelcheck lines loader 1300\n"+
 		"      - name: Seam fence\n        continue-on-error: true\n        run: go run ./tools/kernelcheck seam .\n"+
 		"      - run: |\n          go run ./tools/kernelcheck lines boot 11800 provisional\n        continue-on-error: ${{ true }}\n"+
 		"      - if: false\n        run: go run ./tools/kernelcheck seam .\n"+

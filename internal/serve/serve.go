@@ -26,10 +26,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -71,10 +73,12 @@ type Env struct {
 }
 
 // StatusFile is the name, in the runtime directory of the home, of the file that
-// holds the launcher's last status as JSON; ProcessLock that of the file whose flock(2)
-// the server process holds while it runs.
+// holds the launcher's last status as JSON; StoresFile that of the file with
+// boot.RunOptions.Stores by profile, which outlives the process; ProcessLock that of the
+// file whose flock(2) the server process holds while it runs.
 const (
 	StatusFile  = "status.json"
+	StoresFile  = "stores.json"
 	ProcessLock = "process.lock"
 )
 
@@ -171,16 +175,17 @@ func Run(ctx context.Context, name string, e Env, d Distribution) int {
 	// The status of a process that was killed, maybe "ready", must not outlive this start.
 	publish(boot.ProcessStatus{Phase: boot.PhaseStarting, Profile: *profile})
 	lim := d.Limits
-	if *limits != "" {
-		data, err := os.ReadFile(*limits)
-		if err == nil {
+	stores, err := readStores(filepath.Join(runDir, StoresFile))
+	if err == nil && *limits != "" {
+		var data []byte
+		if data, err = os.ReadFile(*limits); err == nil {
 			lim, err = boot.ParseLimits(*limits, data)
 		}
-		if err != nil {
-			fmt.Fprintf(e.Stderr, "error: %v\n", err)
-			publish(boot.ProcessStatus{Phase: boot.PhaseStopped, Profile: *profile, Exit: boot.ExitRefused, Detail: err.Error()})
-			return boot.ExitRefused
-		}
+	}
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "error: %v\n", err)
+		publish(boot.ProcessStatus{Phase: boot.PhaseStopped, Profile: *profile, Exit: boot.ExitRefused, Detail: err.Error()})
+		return boot.ExitRefused
 	}
 	opts := boot.RunOptions{
 		Profile: *profile, Role: *role,
@@ -198,6 +203,15 @@ func Run(ctx context.Context, name string, e Env, d Distribution) int {
 		Shipped: d.Shipped, Files: os.DirFS("/"),
 	}
 	opts.BuildInfo, _ = debug.ReadBuildInfo()
+	opts.Stores = stores[*profile]
+	opts.KeepStores = func(m map[string][]string) {
+		nameOthers(e.Stderr, stores, *profile, m)
+		stores[*profile] = m
+		data, _ := json.MarshalIndent(stores, "", "  ") // strings always marshal
+		if err := runfile.Write(runDir, StoresFile, append(data, '\n')); err != nil {
+			fmt.Fprintf(e.Stderr, "warning: a later boot does not know which plugins keep the data of the profile: %v\n", err)
+		}
+	}
 	if w, err := os.Open(filepath.Join(*home, "write.lock")); err == nil { // a writer holds it exclusively
 		opts.WriteHeld = errors.Is(syscall.Flock(int(w.Fd()), syscall.LOCK_SH|syscall.LOCK_NB), syscall.EWOULDBLOCK)
 		_ = w.Close()
@@ -215,6 +229,37 @@ func Run(ctx context.Context, name string, e Env, d Distribution) int {
 		opts.Patches = append(opts.Patches, patchFile(p))
 	}
 	return bootRun(ctx, opts)
+}
+
+// nameOthers says for each key that profile starts to keep, by next, which profile of the home
+// keeps it with a plugin that is not in next. The two may have a database each, so this is no
+// refusal; where they share one, the data of the other is out of reach (ADR-064 decision 30).
+func nameOthers(w io.Writer, stores map[string]map[string][]string, profile string, next map[string][]string) {
+	for _, key := range slices.Sorted(maps.Keys(next)) {
+		if len(stores[profile][key]) != 0 {
+			continue
+		}
+		for _, other := range slices.Sorted(maps.Keys(stores)) {
+			if ids := stores[other][key]; slices.ContainsFunc(ids, func(id string) bool { return !slices.Contains(next[key], id) }) {
+				fmt.Fprintf(w, "warning: profile %s keeps %s with %s, and profile %s of this home keeps it with %s: where both use one database, %s does not reach what %s wrote\n",
+					profile, key, strings.Join(next[key], ", "), other, strings.Join(ids, ", "), profile, other)
+			}
+		}
+	}
+}
+
+// readStores reads StoresFile, by profile and key. One that is there and does not read stops
+// the start, since a store that it names could be left behind.
+func readStores(p string) (map[string]map[string][]string, error) {
+	out := map[string]map[string][]string{}
+	data, err := os.ReadFile(p)
+	if err == nil {
+		err = json.Unmarshal(data, &out)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%s, the record of the plugins that keep the data of each profile: %w", p, err)
+	}
+	return out, nil
 }
 
 // ownRun refuses a home or a run/ that the effective user does not own, so that a run

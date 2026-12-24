@@ -2,12 +2,15 @@
 
 // Package reloadsocket is the row reload-socket of aiops-core (ADR-062): it carries
 // the submissions of aiopsctl plugin enable, disable, remove and install to the reload
-// queue of the running process, from S2a until plugin-manager takes them at S6a. It
-// serves wire format version 1 of sdk/def/reload/v0 on the stream socket
-// <home>/run/reload.sock and provides nothing; it is a bound consumer of reload, in
-// no required set, and the aiops-cli bundle disables it, so aiopsctl never listens; in
-// a process of aiopsctl, whose launcher alone fills the working directory of cmdline,
-// a row that a layer enables applies with no effect.
+// queue of the running process, from S2a until plugin-manager takes them at S6a, and
+// from S3 it answers drained, what the providers of the durable-class keys say of their
+// Drained(), for profile render (decision 28), and runs purge through durablePurge for
+// aiopsctl plugin purge (decision 29; ADR-042). It serves wire format version 1 of
+// sdk/def/reload/v0 on the stream socket <home>/run/reload.sock and provides nothing; it
+// is a bound consumer of reload and, in a When, of durablePurge, in no required set, and the
+// aiops-cli bundle disables it, so aiopsctl never listens; in a process of aiopsctl, whose
+// launcher alone fills the working directory of cmdline, a row that a layer enables applies
+// with no effect.
 //
 // At apply, in one effect, the row checks that its directory is mode 0700 and owned
 // by the process's effective uid, takes an exclusive flock of reload.lock, removes a
@@ -33,6 +36,7 @@ import (
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/reload-socket/internal/socket"
+	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -50,22 +54,23 @@ type Config struct {
 	Dir string
 }
 
-// The fixed bounds of ADR-062 decisions 4 and 10.
+// The fixed bounds of ADR-062 decisions 4, 10 and 28.
 const (
 	maxConns  = 8               // open connections; the next one gets busy
 	readWait  = 5 * time.Second // the request, from the accept
 	writeWait = 5 * time.Second // each reply line
+	askWait   = 5 * time.Second // the answers to drained, together
 	notice    = time.Second     // a client that closed its end is noticed within this
 )
 
 // bounds are the bounds a row runs with: those above, shorter in a test.
 type bounds struct {
-	conns               int
-	read, write, notice time.Duration
+	conns                    int
+	read, write, ask, notice time.Duration
 }
 
 // New returns the row.
-func New() kernel.Plugin { return newPlugin(bounds{maxConns, readWait, writeWait, notice}) }
+func New() kernel.Plugin { return newPlugin(bounds{maxConns, readWait, writeWait, askWait, notice}) }
 
 func newPlugin(b bounds) kernel.Plugin {
 	return plugin.Define(plugin.Spec[Config]{
@@ -98,6 +103,12 @@ func apply(c *kernel.Context, cfg Config, b bounds) error {
 	if err != nil {
 		return err
 	}
+	// A composition without durable serves the rest. A row of it that does not lead refuses.
+	c.When([]kernel.Dep{kernel.Need(durable.PurgeKey)}, func(w *kernel.Context) error {
+		s.serves(durable.PurgeKey.Of(w))
+		w.Defer("reload-socket-purge", func(context.Context) error { s.serves(nil); return nil })
+		return nil
+	})
 	c.Go("reload-socket-close", func(ctx context.Context) error {
 		<-ctx.Done()
 		s.shut(ln)
@@ -117,6 +128,13 @@ type server struct {
 	mu     sync.Mutex
 	open   map[net.Conn]bool
 	closed bool
+	purge  durable.Purge // nil while no durable row serves this process
+}
+
+func (s *server) serves(p durable.Purge) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.purge = p
 }
 
 // accept serves each connection on a tracked goroutine of its own until the listener
@@ -221,7 +239,14 @@ func (s *server) serve(ctx context.Context, conn net.Conn) {
 		return
 	}
 	id := req.ID
-	if req.Op == reload.OpSubmit {
+	switch req.Op {
+	case reload.OpDrained:
+		s.drained(ctx, conn)
+		return
+	case reload.OpPurge:
+		s.write(conn, s.purged(ctx, req.Scope))
+		return
+	case reload.OpSubmit:
 		var err error
 		if id, err = s.rl.Submit(ctx, reload.Op{Source: reload.SourcePrefix + req.Command}); err != nil {
 			s.write(conn, reload.Reply{V: reload.WireVersion, Error: reload.EncodeError(err)})
@@ -229,6 +254,49 @@ func (s *server) serve(ctx context.Context, conn net.Conn) {
 		}
 	}
 	s.follow(ctx, conn, id)
+}
+
+// drained answers what the running providers of the durable-class keys say. It submits
+// nothing. A provider that has not answered within the bound has not said yes.
+func (s *server) drained(ctx context.Context, conn net.Conn) {
+	ctx, cancel := context.WithTimeout(ctx, s.b.ask)
+	defer cancel()
+	as, err := s.rl.Drained(ctx)
+	if err != nil {
+		s.write(conn, reload.Reply{V: reload.WireVersion, Error: reload.EncodeError(err)})
+		return
+	}
+	s.write(conn, reload.Reply{V: reload.WireVersion, Drained: reload.EncodeDrained(as)})
+}
+
+// purged runs the purge of scope for default, the one tenant until S4b, and answers what it
+// dropped (ADR-062 decision 29). Its only bound is ctx, the context of the row: a client that
+// goes away does not stop it, and its connection keeps its place till the end. An error with
+// no cause may follow a purge of a part, which the same request finishes.
+func (s *server) purged(ctx context.Context, scope string) reload.Reply {
+	s.mu.Lock()
+	p := s.purge
+	s.mu.Unlock()
+	failed := func(text string, causes ...string) reload.Reply {
+		return reload.Reply{V: reload.WireVersion, Error: reload.NewError(text, causes...)}
+	}
+	if p == nil {
+		return failed("reload-socket: no durable row serves this process, so it reaches no store", reload.CauseUnavailable)
+	}
+	dropped, err := p.Purge(ctx, scope, "default")
+	for cause, is := range map[string]error{reload.CauseUnavailable: durable.ErrNotLeading, reload.CauseInUse: durable.ErrInUse, reload.CauseNoReconciler: durable.ErrNoReconciler} {
+		if errors.Is(err, is) {
+			return failed(err.Error(), cause)
+		}
+	}
+	if err != nil {
+		return failed(err.Error())
+	}
+	ns := make([]reload.WireNamespace, len(dropped)) // an empty list goes as []
+	for i, d := range dropped {
+		ns[i] = reload.WireNamespace{Kind: string(d.Kind), Name: d.Name}
+	}
+	return reload.Reply{V: reload.WireVersion, Purged: &reload.WirePurged{Scope: scope, Namespaces: ns}}
 }
 
 // read reads and checks the request, within the read bound of the accept.
@@ -263,8 +331,16 @@ func (s *server) read(conn net.Conn) (reload.Request, *reload.WireError) {
 		if req.ID == 0 {
 			return refused("await names the id that a submit answered")
 		}
+	case reload.OpDrained:
+		if req.Command != "" || req.ID != 0 {
+			return refused("drained takes no command and no id")
+		}
+	case reload.OpPurge:
+		if req.Scope == "" || len(req.Scope) > reload.MaxScope || req.Command != "" || req.ID != 0 {
+			return refused("purge takes a scope of at most %d bytes, the id of a plugin or of an installed artifact, no command and no id", reload.MaxScope)
+		}
 	default:
-		return refused("unknown op %q; version 1 serves %s and %s", req.Op, reload.OpSubmit, reload.OpAwait)
+		return refused("unknown op %q; version 1 serves %s", req.Op, strings.Join(reload.Ops(), ", "))
 	}
 	return req, nil
 }

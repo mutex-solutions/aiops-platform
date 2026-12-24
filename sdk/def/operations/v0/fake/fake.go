@@ -86,6 +86,9 @@ type Config struct {
 	// SubmitRefused, NoFinalResult, VerdictUnknown or ReasonNoAnswer, as the suite's
 	// Setup.Socket names them.
 	Socket string
+	// Purge, when set, is how the running process of every home answers a purge, as the
+	// suite's Setup.Purge says (added at 0.7).
+	Purge func(scope string) reload.Reply
 	// Built is what dist build answers.
 	Built launch.Built
 	// Remote are the remote artifacts that every home holds, by plugin id, and Runtime
@@ -271,9 +274,8 @@ func (f *Fake) home(dir string) *home {
 	return h
 }
 
-// write runs change on the state of the home at dir under its lock, after it restores
-// an interrupted write; a change that fails leaves the state as it was.
-func (f *Fake) write(ctx context.Context, dir string, change func(*state) error) ([]string, error) {
+// lock takes the lock of the home at dir within LockWait.
+func (f *Fake) lock(ctx context.Context, dir string) (*home, func(), error) {
 	f.mu.Lock()
 	h := f.home(dir)
 	f.mu.Unlock()
@@ -281,12 +283,22 @@ func (f *Fake) write(ctx context.Context, dir string, change func(*state) error)
 	defer t.Stop()
 	select {
 	case h.lock <- struct{}{}:
+		return h, func() { <-h.lock }, nil
 	case <-t.C:
-		return nil, fmt.Errorf("%w, after %v, by %s", operations.ErrLocked, f.cfg.LockWait, f.cfg.Held)
+		return nil, nil, fmt.Errorf("%w, after %v, by %s", operations.ErrLocked, f.cfg.LockWait, f.cfg.Held)
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
-	defer func() { <-h.lock }()
+}
+
+// write runs change on the state of the home at dir under its lock, after it restores
+// an interrupted write; a change that fails leaves the state as it was.
+func (f *Fake) write(ctx context.Context, dir string, change func(*state) error) ([]string, error) {
+	h, unlock, err := f.lock(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var notes []string

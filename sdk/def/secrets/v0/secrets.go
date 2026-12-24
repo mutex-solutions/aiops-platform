@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package secrets is the definition of the secrets that a row keeps for itself, each under
+// one tenant and one name (00-decisions.md:218; ADR-064 decision 13).
+package secrets
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+)
+
+// Key is the secrets key, class P: provider-bound and with an open consumer side
+// (00-decisions.md:218).
+var Key = kernel.NewKey[Secrets]("secrets", 0, kernel.ProviderBound())
+
+// Errors of the secrets definition. No error holds a value or a key.
+var (
+	// ErrNotFound reports that the scope of the row holds no secret of that name for the
+	// tenant. A secret of another scope reads the same.
+	ErrNotFound = errors.New("secrets: no secret of that name")
+	// ErrNameRequired refuses a name that CheckName refuses.
+	ErrNameRequired = errors.New("secrets: a name is required, 1 to 512 bytes of UTF-8 with no control character")
+	// ErrTenantRequired refuses a call under a context that carries no tenant handle.
+	ErrTenantRequired = errors.New("secrets: a tenant handle is required")
+	// ErrDamaged refuses a stored secret that does not open: it was changed, it was written
+	// for another tenant, scope or name, or the key that it is under does not open.
+	ErrDamaged = errors.New("secrets: the stored secret does not open")
+)
+
+// Secrets is the secrets view of one row. Its secrets belong to the scope of that row, the
+// installed artifact it mounts under or else its plugin, and to one tenant, that of the
+// handle in ctx (ADR-064 decisions 7 and 26). The scope is that of the row the view was
+// resolved for, whatever ctx derives from, and no call takes one. Every method returns
+// kernel.ErrInactive once the provider is released. A method commits on its own, and may be
+// called in a transaction of sql.
+type Secrets interface {
+	// Get returns a copy of the secret, or ErrNotFound.
+	Get(ctx context.Context, name string) ([]byte, error)
+	// Put stores a copy of value under name in place of what is there. An empty value is a
+	// secret as any other.
+	Put(ctx context.Context, name string, value []byte) error
+	// Delete removes the secret. One that is not there is no error.
+	Delete(ctx context.Context, name string) error
+}
+
+const maxName = 512 // bytes
+
+// CheckName is the rule of a name, which every provider applies: ErrNameRequired or nil.
+func CheckName(name string) error {
+	if name == "" || len(name) > maxName || !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
+		return ErrNameRequired
+	}
+	return nil
+}

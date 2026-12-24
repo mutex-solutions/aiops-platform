@@ -106,6 +106,20 @@ func TestInitDenyList(t *testing.T) {
 	}
 }
 
+// A server reaches the code of net/http that serves the default mux where it has no handler,
+// and registers nothing, so that load is no finding, at any version of net/http and of
+// golang.org/x/net. A load that init can register on is one (TestInitDenyList), and the
+// whole program of cmd/aiops, which links http-server, holds none (TestGRPCNeedsTheTag).
+func TestAServerIsNoDefaultMuxHandler(t *testing.T) {
+	for _, fs := range scan(t) {
+		for _, f := range fs {
+			if f.Call == "net/http.DefaultServeMux" && !strings.Contains(f.In, "example.test/inits/") {
+				t.Errorf("the default mux in the server's own code: %v", f)
+			}
+		}
+	}
+}
+
 // A registration that an exception names at another version than the build links is
 // reported with the version the exception was read at and the one the build links, since
 // a site cannot raise gRPC, which carries the first-party wire (ADR-044 decisions 21, 36

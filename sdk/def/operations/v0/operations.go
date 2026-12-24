@@ -33,7 +33,7 @@ var (
 	// exists, a signature that no trusted key verifies, a profile that the binary does
 	// not ship. A refused method writes nothing, but Start: a refusal of its run phase
 	// keeps the pair, the pin, the line of the endpoint table and the label that its write
-	// phase wrote (ADR-061 decision 45).
+	// phase wrote (ADR-061 decision 45). A Purge writes no file of the home either way.
 	ErrRefused = errors.New("operations: refused")
 	// ErrLocked is a write that did not get the write lock of the home within its
 	// bound; its text names the holder from the record in write.lock (ADR-061
@@ -56,6 +56,10 @@ var (
 	// restart a unit that ran: Renewed.Units says which, why, and the command that
 	// restarts it (added at 0.5; ADR-061 decisions 70 and 73).
 	ErrNotRestarted = errors.New("operations: a unit is not restarted")
+	// ErrNotPurged is a Purge with no confirmed end: it was sent, and the answer was lost,
+	// did not come within Wait or is an error that is no refusal. A part may be purged, and
+	// the same Purge finishes it (added at 0.7; ADR-061 decision 86).
+	ErrNotPurged = errors.New("operations: the purge is not confirmed")
 )
 
 // The names of the environment that the library reads through Caller.Env only.
@@ -200,6 +204,10 @@ type BuildRequest struct {
 	// <registry>/<repository> with no tag and no digest; it is not read for in-process
 	// code (added at 0.5; ADR-061 decision 71).
 	Repository string
+	// Seed is that of CheckRequest, for the suites of the pack that plugin smoke of remote code
+	// makes alone: the site that it boots holds no secret. For other code it is ErrUsage
+	// (added at 0.7).
+	Seed string
 }
 
 // SignDistRequest is dist sign: the distribution manifest of Image signed with the
@@ -223,10 +231,13 @@ type UseRequest struct {
 // bundle.yaml, go.mod for in-process code and content/ and fixtures/ for a pack,
 // written as one artifact into the OCI image layout Out, a directory that does not
 // exist or is empty, with its attestation as a referrer, unsigned (ADR-047 decisions 1
-// to 3; ADR-020 decisions 9 and 24).
+// to 3; ADR-020 decisions 9 and 24). Seed is that of CheckRequest: the suites that the
+// attestation names run again, and those of remote code need what plugin check gave them
+// (added at 0.7).
 type PackRequest struct {
 	Caller
 	Dir, Out string
+	Seed     string
 }
 
 // SignRequest is plugin sign: the artifact of the layout Out and its attestation
@@ -252,12 +263,17 @@ type Pushed struct{ Spec string }
 // path of an OCI image layout. Home is the home whose trust.yaml plugin verify reads,
 // and Builder the builder of its suites, image or local. For in-process code plugin
 // verify builds the artifact's module on the release artifact Against, by digest, from
-// the module source ModCache, through Mirrors (added at 0.4; ADR-044 decision 1).
+// the module source ModCache, through Mirrors (added at 0.4; ADR-044 decision 1). DSN, S3
+// and Network are the test stores of its suites, as in launch.BuildRequest. Seed is that of
+// CheckRequest, for the suites of remote code; for an artifact of other code it is ErrUsage
+// (added at 0.7).
 type SpecRequest struct {
 	Caller
 	Spec, Home, Builder string
 	Against, ModCache   string
 	Mirrors             map[string]string
+	DSN, S3, Network    string
+	Seed                string
 }
 
 // Inspected is what plugin inspect read of an artifact, its manifest and its bundle
@@ -319,12 +335,16 @@ const Connector = "connector"
 // CheckRequest is plugin check on the plugin in Dir (07-c4-plugin-sdk.md:1565-1574).
 // Write writes the generated half of plugin.yaml and the generated tests first, as
 // plugingen does; Against is the signed manifest of the release that step 7 gates
-// against, "" for the one this binary embeds.
+// against, "" for the one this binary embeds. Seed is the file, readable by its owner
+// alone, that holds a launch.Seed for a plugin of the runtime remote, "" for none; for
+// another plugin it is ErrUsage (added at 0.7; ADR-041, the addition of 2026-12-23 under
+// decision 35).
 type CheckRequest struct {
 	Caller
 	Dir     string
 	Write   bool
 	Against string
+	Seed    string
 }
 
 // The outcomes of a step of plugin check.
@@ -367,6 +387,9 @@ type CheckReport struct {
 	// nil when step 1 did not read the manifest (added at 0.6; ADR-048 decision 41;
 	// ADR-061 decision 30, its note of 2026-12-11).
 	Manifest json.RawMessage
+	// Calls are the callbacks of remote code that the runs of steps 4 and 5 answered, in
+	// their order. No text of the report holds a value of the secrets of Seed (added at 0.7).
+	Calls []launch.Call
 }
 
 // AttestationType is the predicate type of the conformance attestation (ADR-020
@@ -445,6 +468,23 @@ type RemoveRequest struct {
 	Caller
 	Home, Profile, ID string
 	ConnectWait, Wait time.Duration
+}
+
+// PurgeRequest is plugin purge: Scope, the id of a plugin or of an installed artifact that
+// has no row left in the composition, whose durable data the process that runs Profile
+// drops. Without Confirm nothing is sent (added at 0.7; ADR-042; ADR-061 decision 86).
+type PurgeRequest struct {
+	Caller
+	Home, Profile, Scope string
+	Confirm              bool
+	ConnectWait, Wait    time.Duration
+}
+
+// Purged is what a purge dropped of Scope: each namespace by its kind and its name, at
+// least one.
+type Purged struct {
+	Scope      string
+	Namespaces []reload.WireNamespace
 }
 
 // GateRequest is plugin gate <spec> --against <dist.yaml>: the artifact of Spec gated
@@ -566,7 +606,9 @@ type Operations interface {
 	// Home reads what a home holds; it takes no lock.
 	Home(ctx context.Context, r HomeRequest) (Home, error)
 	// Render is profile render: it composes and admits a profile as the server would,
-	// with the toolbox of the launcher, and writes nothing.
+	// with the toolbox of the launcher, and writes nothing. With a home, its diagnostics
+	// name each durable swap of the profile with what the running process says of the
+	// provider that goes, or that no process answered (ADR-064 decision 30).
 	Render(ctx context.Context, r RenderRequest) (launch.Rendered, error)
 	// VerifyProfile is profile verify: it renders a profile, cli when none is named,
 	// for its departures from the release bindings, with no dump, and writes nothing.
@@ -627,7 +669,9 @@ type Operations interface {
 	// bundle list, and submits. A denial writes nothing; so does rebuild-required.
 	Install(ctx context.Context, r InstallRequest) (Change, error)
 	// Enable and Disable write the row's enabled departure into the profile layer,
-	// keep it only when the changed profile renders, and submit. Disable refuses what
+	// keep it only when the changed profile renders, and submit. With nothing to write
+	// they submit the layers as they stand to a process that runs the profile, but for a
+	// Disable of a remote row. Disable refuses what
 	// CannotDisable refuses. From 0.5, Enable of a remote row refuses where the home
 	// lacks its endpoint or its pin, and Disable and Remove of the last enabled row of a
 	// remote plugin delete its pin before the submission and stop its unit once the
@@ -638,6 +682,13 @@ type Operations interface {
 	// its rows in the profile layer and names them, submits, and deletes bundles/<id>/
 	// and content/<id>/ when the change was kept and no other profile names the id.
 	Remove(ctx context.Context, r RemoveRequest) (Change, error)
+	// Purge is plugin purge (added at 0.7). It sends the request purge once over the socket
+	// of ADR-062, under the write lock, and writes no file of the home: it takes no snapshot
+	// and leaves one that it finds. It is no submission. It refuses, with nothing purged,
+	// where no process runs the profile or none answers within ConnectWait, where the
+	// process refuses; and where nothing is recorded for the scope, when what a store still
+	// held under it without a record is deleted, as the text says (ADR-042 decision 4).
+	Purge(ctx context.Context, r PurgeRequest) (Purged, error)
 	// New is plugin new (added at 0.2). It writes the files of the template into Dir
 	// and returns their paths, sorted; it refuses a Dir that holds anything, a template
 	// that the toolbox has not and a language other than go, and writes nothing then.

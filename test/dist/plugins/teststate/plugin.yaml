@@ -28,10 +28,10 @@ hooks: []
 configSchema: {}
 durable: []
 requires:
-  pluginApi: "0.4"
+  pluginApi: "0.6"
   definitions:
     clock: ["0.1"]
-    composition: ["0.1"]
-    launch: ["0.6"]
-    loader: ["0.3"]
-    reload: ["0.2"]
+    composition: ["0.2"]
+    launch: ["0.8"]
+    loader: ["0.4"]
+    reload: ["0.3"]

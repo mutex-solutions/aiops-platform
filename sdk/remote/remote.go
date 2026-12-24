@@ -365,12 +365,13 @@ type Registration struct {
 }
 
 // CallbackServer and ListenServer are the wire forms through which the proxy serves a
-// callback, and a listener on a hook marked remote, of a definition whose kernel side no
-// release module holds (the owner answers of 2026-12-05 on group 2, answer G2-Q7, under
-// ADR-041 decision 35). Their types are those of the standard library and sdk/kernel, so a
-// provider implements them with no import of this module. The proxy asserts them on the
-// value of the key that it injects, after the checks of decision 13, and answers unknown
-// where that value has none. At S2b only test code implements them.
+// callback, and a listener on a hook marked remote (the owner answers of 2026-12-05 on group
+// 2, answer G2-Q7, under ADR-041 decision 35). Their types are those of the standard library
+// and sdk/kernel, so a provider implements them with no import of this module. The proxy
+// asserts them after the checks of decision 13, on what its table answers for the key, and
+// answers unknown where that has none. The generated Callbacks of a definition of sdk/def is
+// a CallbackServer over the value of its key, since no provider of such a key has a method
+// beside its interface (ADR-064 decision 39); the test definition probe has both by hand.
 
 // CallbackServer is the value of a key marked callback that answers a Callback: the
 // payload of its Result for its method, payload and handle. An error that matches

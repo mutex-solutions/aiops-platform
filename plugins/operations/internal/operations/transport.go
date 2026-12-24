@@ -6,7 +6,9 @@ package operations
 // operations plugin (ADR-062 decision 16): from the read of <home>/run/status.json to
 // the second submission. The library's Install, Enable, Disable and Remove call Submit
 // while they hold the write lock and the snapshot of 08:374, and do with the files
-// what Outcome.Restore says (ADR-062 decision 11). It speaks wire format version 1 of
+// what Outcome.Restore says (ADR-062 decision 11). Render asks there what the providers of
+// the durable-class keys hold (decision 28), and Purge, in purge.go, sends its one request
+// with what is here (decision 29). It speaks wire format version 1 of
 // sdk/def/reload/v0 and dials with net.DialUnix and the network unix only, the named
 // exception of the dial rule (decision 14).
 
@@ -36,6 +38,10 @@ const (
 	DefaultWait        = 10 * time.Minute
 	retryEvery         = 100 * time.Millisecond
 )
+
+// drainedWait bounds the whole request drained: the row reads it within 5 s and gives the
+// providers 5 s together, so a process that answers does so within it.
+const drainedWait = 10 * time.Second
 
 // Request is one submission of a command.
 type Request struct {
@@ -116,40 +122,98 @@ func Submit(ctx context.Context, r Request) (Outcome, error) {
 	if !running(r.Home, r.Profile) {
 		return Outcome{Kind: NotRunning, Socket: sock}, nil
 	}
-	if len(sock) > reload.MaxSocketPath {
-		return Outcome{}, fmt.Errorf("transport: the socket path %s is %d bytes; Linux holds at most %d", sock, len(sock), reload.MaxSocketPath)
+	if _, err := socketOf(r.Home); err != nil {
+		return Outcome{}, err
 	}
+	r = r.bounded()
+	s := &session{r: r, o: Outcome{Socket: sock, untouched: true}, until: time.Now().Add(r.Wait)}
+	return s.run(ctx)
+}
+
+// socketOf returns the path of the socket of home, and refuses one that Linux cannot hold.
+func socketOf(home string) (string, error) {
+	sock := filepath.Join(home, reload.RunDir, reload.SocketFile)
+	if len(sock) > reload.MaxSocketPath {
+		return sock, fmt.Errorf("transport: the socket path %s is %d bytes; Linux holds at most %d", sock, len(sock), reload.MaxSocketPath)
+	}
+	return sock, nil
+}
+
+// bounded returns r with the defaults of the waits that it leaves out.
+func (r Request) bounded() Request {
 	if r.ConnectWait <= 0 {
 		r.ConnectWait = DefaultConnectWait
 	}
 	if r.Wait <= 0 {
 		r.Wait = DefaultWait
 	}
-	s := &session{r: r, o: Outcome{Socket: sock, untouched: true}, until: time.Now().Add(r.Wait)}
-	return s.run(ctx)
+	return r
 }
 
-// running reports whether status.json says that a process runs profile on home. A
-// file that does not read as JSON names no phase, so it counts as running. A
-// process.lock whose flock is free says that no server runs, whatever the status of a
-// killed one says (ADR-062 decision 2); the shared lock is held for an instant only.
+// running reports whether a process runs profile on home, as processOf reads it.
 func running(home, profile string) bool {
+	_, ok := processOf(home, profile)
+	return ok
+}
+
+// processOf reports whether status.json says that a process runs profile on home, and
+// what it says of that process. A file that does not read as JSON names no phase, so it
+// counts as running. A process.lock whose flock is free says that no server runs, whatever
+// the status of a killed one says (ADR-062 decision 2); the shared lock is held for an
+// instant only.
+func processOf(home, profile string) (st reload.ProcessStatus, runs bool) {
 	if f, err := os.Open(filepath.Join(home, reload.RunDir, "process.lock")); err == nil {
 		free := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) == nil
 		_ = f.Close()
 		if free {
-			return false
+			return st, false
 		}
 	}
 	b, err := os.ReadFile(filepath.Join(home, reload.RunDir, reload.StatusFile))
 	if errors.Is(err, fs.ErrNotExist) {
-		return false
+		return st, false
 	}
-	var st reload.ProcessStatus
 	if err != nil || json.Unmarshal(b, &st) != nil {
-		return true
+		return reload.ProcessStatus{}, true
 	}
-	return st.Phase != reload.PhaseStopped && st.Profile == profile
+	return st, st.Phase != reload.PhaseStopped && st.Profile == profile
+}
+
+// askDrained asks the process on home what the providers of its durable-class keys say
+// (ADR-062 decision 28). It tries once, within wait. why says why there is no answer, ""
+// where there is one; the error is that of ctx.
+func askDrained(ctx context.Context, home string, wait time.Duration) (as []reload.WireDrained, why string, err error) {
+	sock, err := socketOf(home)
+	if err != nil {
+		return nil, "the running process did not answer: " + err.Error(), ctx.Err()
+	}
+	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: sock, Net: "unix"})
+	if err != nil {
+		return nil, "the running process did not answer: " + err.Error(), ctx.Err()
+	}
+	defer conn.Close()
+	s := session{until: time.Now().Add(wait)}
+	_ = conn.SetWriteDeadline(s.until)
+	// A refusal may close the connection before the request is written; its line is still
+	// read below.
+	_, _ = conn.Write(reload.Line(reload.Request{V: reload.WireVersion, Op: reload.OpDrained}))
+	line, err := s.line(ctx, conn, bufio.NewReader(conn))
+	switch {
+	case ctx.Err() != nil:
+		return nil, "", ctx.Err()
+	case err != nil:
+		return nil, "the running process did not answer: " + err.Error(), nil
+	}
+	switch r, err := reload.DecodeReply(line); {
+	case err != nil || r.V != reload.WireVersion || r.Result != nil:
+		return nil, fmt.Sprintf("the running process answered in another form: %q", line), nil
+	case r.Error.Has(reload.CauseRequest): // as one of an earlier release does
+		return nil, "the running process does not serve the request: " + r.Error.Text, nil
+	case r.Error != nil:
+		return nil, "the running process refused the request: " + r.Error.Text, nil
+	default:
+		return r.Drained, "", nil
+	}
 }
 
 // session is one submission and its second, if any.
@@ -259,7 +323,7 @@ func (s *session) exchange(ctx context.Context, conn *net.UnixConn) (k Kind, aga
 	}
 }
 
-// line reads one line within Wait, waking every 100 ms to see whether ctx ended.
+// line reads one line until s.until, waking every 100 ms to see whether ctx ended.
 func (s *session) line(ctx context.Context, conn net.Conn, rd *bufio.Reader) ([]byte, error) {
 	var line []byte
 	for {
