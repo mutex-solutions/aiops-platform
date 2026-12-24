@@ -265,7 +265,7 @@ container-runtime:
 	@[ "$$CI" = true ] || { echo 'container-runtime: it stops the docker service of the machine, so it runs where CI is "true" alone'; exit 1; }
 	$(MAKE) --no-print-directory runtime-files
 	sudo systemctl stop docker.socket docker.service
-	echo '{}' > $(RUNTIME_DIR)/daemon.json
+	echo '$(or $(AIOPS_DAEMON_JSON),{})' > $(RUNTIME_DIR)/daemon.json
 	sudo systemd-run --unit=aiops-dockerd --setenv=PATH=$(RUNTIME_DIR)/bin:/usr/sbin:/usr/bin:/sbin:/bin \
 		$(RUNTIME_DIR)/bin/dockerd --config-file=$(RUNTIME_DIR)/daemon.json --host=unix://$(RUNTIME_DIR)/docker.sock \
 		--data-root=$(RUNTIME_DIR)/data --exec-root=$(RUNTIME_DIR)/exec --pidfile=$(RUNTIME_DIR)/docker.pid --group=$$(id -gn)
