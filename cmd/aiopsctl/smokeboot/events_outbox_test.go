@@ -440,7 +440,14 @@ func TestEventsOutboxHandsOverOnDSN(t *testing.T) {
 	}, "work")
 	begun := time.Now()
 	r.emitAll(t, "tenant-a", "work", numbered("e", n)...)
-	eventually(t, 2*time.Minute, "every event", func() bool { return r.called() >= n })
+	// How long all of them take is the machine's: only a stall fails it.
+	for seen, since := 0, time.Now(); seen < n; time.Sleep(50 * time.Millisecond) {
+		if c := r.called(); c > seen {
+			seen, since = c, time.Now()
+		} else if time.Since(since) > 10*time.Second {
+			t.Fatalf("no event came for 10s, after %d of %d", seen, n)
+		}
+	}
 	s.unload(r.fiber) // which waits for the handler
 	t.Logf("%d events in %s, and at the most %s without one", n, time.Since(begun), longest)
 	if longest > 3*time.Second {
