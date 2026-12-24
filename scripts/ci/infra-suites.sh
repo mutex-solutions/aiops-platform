@@ -58,7 +58,7 @@ part1() {
 		TestAFileReachesTheRowsOfEveryTenantOnDSN TestApplyNamespaceAfterAnEndBetweenStepsOnDSN
 		TestNamespaceVersionsAndRightsOnDSN TestGrantNamespaceRunsAgainAfterADeadlockOnDSN
 		TestTwoInstancesOfAnEventsProviderOnDSN TestBadMigrationRollsBackOnDSN
-		TestForMakesWhatThePluginDeclaresOnDSN' \
+		TestForMakesWhatThePluginDeclaresOnDSN TestCloseEndsWhoStillConnectsOnDSN' \
 		go -C sdk/testkit test -race -count=1 -v -run 'OnDSN$' ./sqlfake
 	# The same cases on the embedded engine, with no DSN.
 	AIOPS_TEST_DSN='' AIOPS_TEST_EMBEDDED=1 module=sdk/testkit suite ./sqlfake/... \

@@ -1,7 +1,15 @@
 name: CI
 
+# A pull request runs once, for its own event. A push runs on main, and on a branch below ci/,
+# which is a run without a pull request.
+#
+# The variable CI_RUNNER of the repository, where it is set, is the label of the runners of the
+# longer jobs: one virtual machine for each job, thrown away after it. The job systemd-units stays
+# on ubuntu-24.04, since it runs a machine of its own. A pull request of a fork never gets one,
+# and every job runs on ubuntu-24.04 where the variable is not set.
 on:
   push:
+    branches: [main, "ci/**"]
   pull_request:
     branches: [main]
 
@@ -44,7 +52,7 @@ jobs:
 
   test:
     name: Build, vet, race tests
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -461,7 +469,7 @@ jobs:
     name: plugin check and boot of every plugin
     # A job of its own since 2026-12-24: the step took ten minutes of the test job, which
     # passed its 50 minutes (the note of that date in ADR-064).
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -554,7 +562,7 @@ jobs:
     # with a throwaway release key, with the aiopsctl of that distribution (ADR-060
     # decision 38; see the builder target of the Makefile). Nothing is pushed or published.
     # The Python template runs in the templates job, not on this test release.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -582,7 +590,7 @@ jobs:
     # runner's container runtime and compared with the local path (see the builder-image
     # target of the Makefile). The registry is the case's own, on the loopback interface;
     # nothing is pushed or published, and the pulled image is removed.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -615,7 +623,7 @@ jobs:
     # starts none (ADR-064 decision 55).
     # Race-built; a race report or a skip fails the job. Nothing is pushed or published
     # outside the job, and no key outlives it.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -629,7 +637,7 @@ jobs:
     # ADR-060 decision 30: the second job runs the clean machine's steps with a local
     # toolchain, the pinned toolchain module that the module proxy serves; the rest is the
     # s2a-exit job's.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -643,7 +651,7 @@ jobs:
     # ADR-063 decisions 27 and 37: a separate runner and a job-local
     # registry. The test builds a release, not a checkout in a container. Its harness starts
     # the stores, as that of the s2a-exit job.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 170
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -665,7 +673,7 @@ jobs:
     # fails the job. The output stays as an artifact, with that of every container of a run
     # that failed. Nothing is pushed or published outside the job, and no key outlives it. X5
     # is the job s3-exit-restart.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -678,6 +686,8 @@ jobs:
           cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
       - name: X1, every suite of the definitions
         id: suites
+        env:
+          AIOPS_TEST_DATABASE: memory # no case of it measures the disk of the runner
         run: make infra-suites
       - name: X2 to X4, X6 and X7
         # Also where X1 fails, so that one run says as much as it can.
@@ -700,7 +710,7 @@ jobs:
     # stays as an artifact, with the output of every container of a run that failed. Nothing is
     # pushed or published outside the job, and no key outlives it. TestCIMatrixIsTheProviderList
     # holds the matrix to the providers.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -779,7 +789,7 @@ jobs:
     # Makefile). The registry is the cases' own, on the loopback interface; nothing is
     # pushed or published outside the job. The test job builds the remote Python
     # example's image in plugin check; this job does not run that example.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -846,7 +856,7 @@ jobs:
     # ADR-064 decisions 36 and 55: the PostgreSQL 16.15 image is pinned by digest here
     # (the register's entry) and started by tools/teststores on the runner's container
     # runtime, never as a service container; no local container-runtime or sudo step.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     # One part of make infra-suites in each job; TestInfraSuitesPartsAreTheFullList holds
     # the parts to the full list. A part that fails stops no other.
@@ -854,6 +864,8 @@ jobs:
       fail-fast: false
       matrix:
         part: [1, 2, 3, 4]
+    env:
+      AIOPS_TEST_DATABASE: memory # no case of it measures the disk of the runner
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -885,7 +897,7 @@ jobs:
           go-version: "1.26.8" # toolchain directive in go.mod
       - name: Install the pinned Node.js runtime
         run: |
-          curl -fsSLO https://nodejs.org/dist/v24.22.1/node-v24.22.1-linux-x64.tar.xz
+          curl -fsSLO --retry 5 --retry-all-errors https://nodejs.org/dist/v24.22.1/node-v24.22.1-linux-x64.tar.xz
           echo "$NODE_SHA256  node-v24.22.1-linux-x64.tar.xz" | sha256sum -c -
           mkdir -p "$NODE_HOME"
           tar -xJf node-v24.22.1-linux-x64.tar.xz -C "$NODE_HOME" --strip-components=1

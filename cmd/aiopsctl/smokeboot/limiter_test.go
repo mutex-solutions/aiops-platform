@@ -215,10 +215,19 @@ func TestLimiterOnDSN(t *testing.T) {
 		}
 		time.Sleep(term / 30)
 	}
-	refused("after the term of a kept lease", def.Request{Name: "money", Amount: 1, Limit: 5})
-	if n := s.count("limiter.lease_holder"); n != 0 {
-		t.Errorf("%d holders are left; want none", n)
+	if n := s.count("limiter.lease_holder WHERE name = 'slots'"); n != 0 {
+		t.Errorf("%d holders are left of a released lease; want none", n)
 	}
+	// The process renewed each of its leases by itself, so the term of the kept one ends up to
+	// a third of a term after that of the other, and more on a slow disk.
+	money := def.Request{Name: "money", Amount: 1, Limit: 5}
+	for refused("once its holder is killed", money); s.count("limiter.lease_holder") != 0; refused("once its holder is killed", money) {
+		if time.Since(at) > term+5*time.Second {
+			t.Fatalf("a kept lease has its holder %s after it was killed; want none after a term of %s", time.Since(at), term)
+		}
+		time.Sleep(term / 30)
+	}
+	refused("after the term of a kept lease", money)
 }
 
 // holdUntilKilled is the process that TestLimiterOnDSN kills.

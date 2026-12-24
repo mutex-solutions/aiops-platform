@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -42,6 +43,35 @@ func TestConformanceOnEmbedded(t *testing.T) {
 	conformance.Run(t, func(t *testing.T) conformance.Site {
 		return mountSuite(t, sqlfake.WithEnv(func(string) string { return "" }))
 	})
+}
+
+// A case may end while a pool of it still connects: Close waits for none of its sessions.
+func TestCloseEndsWhoStillConnectsOnDSN(t *testing.T) {
+	b, err := sqlfake.Open(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var begun, wg sync.WaitGroup
+	for range 4 {
+		begun.Add(1)
+		wg.Go(func() {
+			for n := range 25 { // each stays open
+				conn, err := pgx.Connect(t.Context(), b.DSN)
+				if n == 0 {
+					begun.Done()
+				}
+				if err != nil {
+					return // the database is gone
+				}
+				defer conn.Close(context.Background())
+			}
+		})
+	}
+	begun.Wait()
+	if err := b.Close(t.Context()); err != nil {
+		t.Error(err)
+	}
+	wg.Wait()
 }
 
 // mountSuite mounts each module of a case on a kernel of its own, with the fake bound to

@@ -167,15 +167,8 @@ func (x *Exit) jobImages(t *testing.T) map[string]string {
 type StoreSet struct {
 	Objects bool   // the object store beside the database
 	Network string // the network that they join, of MachineNetwork; a network of their own where empty
-	Memory  bool   // the database keeps its data in memory (databaseMemory), and not on the disk of rt
+	Memory  bool   // the database keeps its data in memory, and not on the disk of rt
 }
-
-const (
-	databaseData = "/var/lib/postgresql/data" // of the image of the database, and a volume of it
-	// databaseMemory is the bound of a database in memory: its log has 1 GiB before a checkpoint,
-	// and the data of ten restarts under the load less than that.
-	databaseMemory = 4 << 30
-)
 
 // StartStoreSet starts the stores of q on rt and removes them when t ends. With a
 // references directory they are those of a site, as StartStores leaves them, with the
@@ -283,7 +276,7 @@ func startSet(ctx context.Context, t testing.TB, rt StoreRuntime, q StoreSet, re
 		if e[0] == launch.StoreObject && !q.Objects {
 			continue
 		}
-		request := container.StoreRequest{Engine: e[0], Owner: owner, Network: network, RelayBinary: relay}
+		request := container.StoreRequest{Engine: e[0], Owner: owner, Network: network, RelayBinary: relay, Memory: q.Memory}
 		if relay == nil {
 			request.NetworkOnly, request.Loaded = true, rt.jobImages[e[0]]
 		}
@@ -292,9 +285,6 @@ func startSet(ctx context.Context, t testing.TB, rt StoreRuntime, q StoreSet, re
 			runtime.Exec = func(ctx context.Context, c container.Cmd) ([]byte, error) {
 				if c.Args[0] == "run" { // whose arguments end with those of the server
 					c.Args = append(slices.Clone(c.Args), "-c", "track_commit_timestamp=on", "-c", "track_wal_io_timing=on")
-					if q.Memory {
-						c.Args = slices.Insert(c.Args, 1, "--mount", fmt.Sprintf("type=tmpfs,destination=%s,tmpfs-size=%d", databaseData, int64(databaseMemory)))
-					}
 				}
 				return rt.Exec(ctx, c)
 			}
@@ -407,7 +397,7 @@ func (s Stores) checkNetwork(data []byte, kernelID string) error {
 // DatabaseFiles is the type of the file system that holds the data of the database, as its
 // container sees it: tmpfs where they are in memory.
 func (s Stores) DatabaseFiles(ctx context.Context) (string, error) {
-	out, err := s.rt.RunInput(ctx, "docker", []string{"exec", s.Store.Container, "stat", "-f", "-c", "%T", databaseData}, nil)
+	out, err := s.rt.RunInput(ctx, "docker", []string{"exec", s.Store.Container, "stat", "-f", "-c", "%T", container.DatabaseData}, nil)
 	if err != nil {
 		return "", fmt.Errorf("the file system of the database of the exit: %w", err)
 	}

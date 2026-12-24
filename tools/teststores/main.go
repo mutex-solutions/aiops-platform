@@ -54,6 +54,10 @@ var stores = []store{
 	{launch.StoreObject, "the object store", "AIOPS_TEST_S3"},
 }
 
+// databaseVar says where the database that this program starts keeps its data: "memory", or on
+// the disk of the container runtime where it is not set.
+const databaseVar = "AIOPS_TEST_DATABASE"
+
 func run(ctx context.Context, r container.Runtime, getenv func(string) string, state string, clean bool, out, errOut io.Writer) error {
 	external := !slices.ContainsFunc(stores, func(s store) bool { return getenv(s.host) == "" })
 	inherited := getenv("AIOPS_TEST_STORE_OWNER")
@@ -73,6 +77,10 @@ func run(ctx context.Context, r container.Runtime, getenv func(string) string, s
 			return err
 		}
 		return os.Remove(state)
+	}
+	where := getenv(databaseVar)
+	if where != "" && where != "memory" {
+		return fmt.Errorf("%s is memory or not set, got %q", databaseVar, where)
 	}
 	// env is what this program reports: a given value is reported as it was given.
 	env := map[string]string{}
@@ -111,7 +119,7 @@ func run(ctx context.Context, r container.Runtime, getenv func(string) string, s
 		if getenv(s.host) != "" {
 			continue
 		}
-		q := container.StoreRequest{Engine: s.engine, Owner: owner, RelayBinary: os.Executable}
+		q := container.StoreRequest{Engine: s.engine, Owner: owner, RelayBinary: os.Executable, Memory: where != ""}
 		if len(started) > 0 { // both on one network
 			q.Network = started[0].Network
 		}

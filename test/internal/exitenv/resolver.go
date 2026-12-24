@@ -124,18 +124,17 @@ func resolverPackage(t *testing.T, cache, file, sum string) []byte {
 	if b, err := os.ReadFile(path); err == nil && fmt.Sprintf("%x", sha256.Sum256(b)) == sum {
 		return b
 	}
-	b, err := exec.CommandContext(t.Context(), "curl", "-fsSL", "--max-time", "120", "https://archive.ubuntu.com/ubuntu/pool/main/"+file).Output()
-	if err != nil || fmt.Sprintf("%x", sha256.Sum256(b)) != sum {
-		t.Fatalf("resolver: could not fetch %s at SHA-256 %s: %v", file, sum, err)
-	}
 	f, err := os.CreateTemp(cache, ".deb-*")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.Remove(f.Name())
-	_, err = f.Write(b)
-	if err := errors.Join(err, f.Close()); err != nil {
-		t.Fatal(err)
+	// Into the file, where curl begins again after a transfer that was cut off.
+	err = errors.Join(f.Close(), exec.CommandContext(t.Context(), "curl", "-fsSL", "--max-time", "120", "--retry", "5", "--retry-all-errors",
+		"-o", f.Name(), "https://archive.ubuntu.com/ubuntu/pool/main/"+file).Run())
+	b, read := os.ReadFile(f.Name())
+	if err := errors.Join(err, read); err != nil || fmt.Sprintf("%x", sha256.Sum256(b)) != sum {
+		t.Fatalf("resolver: could not fetch %s at SHA-256 %s: %v", file, sum, err)
 	}
 	if err := os.Rename(f.Name(), path); err != nil {
 		t.Fatal(err)
