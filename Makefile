@@ -200,6 +200,10 @@ cosign:
 	out=$$(AIOPS_COSIGN=$$b/cosign go test -count=1 -v -run '^TestCosignInterop$$' ./cmd/aiopsctl 2>&1) || s=$$?; \
 	echo "$$out"; rm -rf $$b; [ $$s -eq 0 ] && echo "$$out" | grep -q -- '--- PASS: TestCosignInterop'
 
+# How each recipe downloads a file, with its name and its address after it. A transfer that
+# is cut off begins again; the SHA-256 that follows it judges what came.
+DOWNLOAD := curl -fsSL --retry 5 --retry-all-errors -o
+
 # The pinned container runtime of the jobs that pack, start and verify remote code
 # (ADR-054 decision 34, its note of 2026-12-07; ADR-063 decision 37; G3-D7): the Docker
 # static release with its engine, client, containerd, runc and docker-init, its build
@@ -232,7 +236,7 @@ runtime-files:
 	trap 'rm -rf "$$stage"' EXIT; \
 	fetch() { \
 		if [ -f "$$1" ] && [ ! -L "$$1" ] && printf '%s  %s\n' "$$2" "$$1" | sha256sum --check --status; then return; fi; \
-		curl -fsSLo "$$stage/download" "$$3"; \
+		$(DOWNLOAD) "$$stage/download" "$$3"; \
 		printf '%s  %s\n' "$$2" "$$stage/download" | sha256sum --check; \
 		mv -fT "$$stage/download" "$$1"; \
 	}; \
@@ -429,11 +433,11 @@ systemd-units:
 	@# Each download lands under a temporary name, and only one whose SHA-256 is the pinned
 	@# one is renamed into place, so that a download cut off leaves no file that a later
 	@# run takes as fetched.
-	[ -f $(FEDORA_DIR)/$(FEDORA_IMAGE) ] || { curl -fsSLo $(FEDORA_DIR)/$(FEDORA_IMAGE).part $(FEDORA_URL)/Cloud/x86_64/images/$(FEDORA_IMAGE) && \
+	[ -f $(FEDORA_DIR)/$(FEDORA_IMAGE) ] || { $(DOWNLOAD) $(FEDORA_DIR)/$(FEDORA_IMAGE).part $(FEDORA_URL)/Cloud/x86_64/images/$(FEDORA_IMAGE) && \
 		echo '$(FEDORA_SHA256)  $(FEDORA_DIR)/$(FEDORA_IMAGE).part' | sha256sum -c - && mv $(FEDORA_DIR)/$(FEDORA_IMAGE).part $(FEDORA_DIR)/$(FEDORA_IMAGE); }
 	echo '$(FEDORA_SHA256)  $(FEDORA_DIR)/$(FEDORA_IMAGE)' | sha256sum -c -
 	for p in $(POLKIT_RPMS); do f=$(RUNTIME_DIR)/$${p%%:*}; \
-		[ -f $$f ] || { curl -fsSLo $$f.part $(FEDORA_URL)/Everything/x86_64/os/Packages/p/$${p%%:*} && echo "$${p##*:}  $$f.part" | sha256sum -c - && mv $$f.part $$f; } || exit 1; \
+		[ -f $$f ] || { $(DOWNLOAD) $$f.part $(FEDORA_URL)/Everything/x86_64/os/Packages/p/$${p%%:*} && echo "$${p##*:}  $$f.part" | sha256sum -c - && mv $$f.part $$f; } || exit 1; \
 		echo "$${p##*:}  $$f" | sha256sum -c - || exit 1; done
 	if [ -f $(RUNTIME_DIR)/env ]; then set -a; . $(RUNTIME_DIR)/env; set +a; fi; \
 	if [ -f $(TEST_STORES_ENV) ]; then set -a; . $(TEST_STORES_ENV); set +a; fi; \
@@ -549,7 +553,7 @@ GRPCIO_SDIST_SHA256 := 45c4efd77dbfbb92cfebe493518c7e2a97ef3f4da2673508f81214b74
 
 $(PYFETCHED):
 	mkdir -p $(PYDIR)
-	curl -fsSLo $(PYDIR)/$(PY_ARCHIVE) '$(PY_URL)'
+	$(DOWNLOAD) $(PYDIR)/$(PY_ARCHIVE) '$(PY_URL)'
 	printf '%s  %s\n' $(PY_SHA256) $(PYDIR)/$(PY_ARCHIVE) | sha256sum -c -
 	tar -xzf $(PYDIR)/$(PY_ARCHIVE) -C $(PYDIR)
 	touch $@
@@ -586,7 +590,7 @@ python-env: $(PYFETCHED)
 			-d $(WHEELHOUSE) -r python/constraints.txt || exit 1; fi; \
 	mkdir -p $(PYDIR)/sdist; \
 	if [ ! -f $(PYDIR)/sdist/$(GRPCIO_SDIST) ]; then \
-		curl -fsSLo $(PYDIR)/sdist/$(GRPCIO_SDIST) '$(GRPCIO_SDIST_URL)' || exit 1; fi; \
+		$(DOWNLOAD) $(PYDIR)/sdist/$(GRPCIO_SDIST) '$(GRPCIO_SDIST_URL)' || exit 1; fi; \
 	printf '%s  %s\n' $(GRPCIO_SDIST_SHA256) $(PYDIR)/sdist/$(GRPCIO_SDIST) | sha256sum -c - || exit 1; \
 	PIP_CONFIG_FILE=/dev/null $(PY) -I -m pip --isolated install --require-hashes --no-index --only-binary=:all: --no-deps \
 		--find-links $(WHEELHOUSE) -r python/constraints.txt || exit 1; \

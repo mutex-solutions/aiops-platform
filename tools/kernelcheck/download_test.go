@@ -11,16 +11,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // A download that is cut off begins again: a job of an hour is not lost with a connection.
 func TestDownloadsBeginAgainAfterACut(t *testing.T) {
-	expectfail.Run(t, "curl has no retry", downloadsBeginAgain)
-}
-
-func downloadsBeginAgain(t testing.TB) {
 	const body = "the whole file"
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
