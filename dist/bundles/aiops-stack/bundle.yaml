@@ -1,0 +1,27 @@
+# aiops-stack: the control plane of the default telemetry stack (00-decisions.md section 4.4;
+# 04-c3-agent-fleet-gateway.md section 3), which a server profile lists after aiops-datasources
+# and together with agent-base, whose row fleet-composer serves fleet (08-profiles-roadmap-adrs.md
+# section 1.4). auth is the token service of the site and fleet its agents and their
+# configuration, both in every role. fleet-agentapi is the API that an agent calls, on the
+# edge. On the worker role gateway-renderer writes the files of the gateway, fleet-sweeper finds
+# the agents that fell silent, and stack-provisioning proves the four stores for each new tenant,
+# so no tenant is made while the gateway is away (ADR-068 decision 30). The two that read the
+# gateway do so at gateway:8444, the internal listener of the service of that name. A site
+# with another address, or whose gateway has a certificate of an authority of its own, patches
+# the two rows (deploy/compose/config/kernel.patch.yml). They wait for dialer-guarded, and
+# stack-provisioning for tenant-lifecycle, both of aiops-base. No row is required: a site without
+# one of them runs, and says what waits (04 section 3, "Required set").
+#
+# auth-keys makes the signing keys and turns them each month, on the worker role, and
+# auth-endpoints lets a host or a cluster enrol, on the edge. It tells an agent where the gateway
+# is, here on the same machine, and any other site patches that. aiops-only lists no such bundle, and no
+# row outside this one and agent-base needs a key of it.
+- insert:
+    - {id: auth, plugin: aiops/auth, roles: [edge, api, worker]}
+    - {id: auth-endpoints, plugin: aiops/auth-endpoints, roles: [edge], config: {edgeUrl: "https://localhost:8443"}}
+    - {id: auth-keys, plugin: aiops/auth-keys, roles: [worker]}
+    - {id: gateway-renderer, plugin: aiops/gateway-renderer, roles: [worker]}
+    - {id: fleet, plugin: aiops/fleet, roles: [edge, api, worker]}
+    - {id: fleet-agentapi, plugin: aiops/fleet-agentapi, roles: [edge]}
+    - {id: fleet-sweeper, plugin: aiops/fleet-sweeper, roles: [worker]}
+    - {id: stack-provisioning, plugin: aiops/stack-provisioning, roles: [worker], config: {gateway: "https://gateway:8444"}}

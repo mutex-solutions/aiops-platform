@@ -3,6 +3,7 @@
 package loadersmoke
 
 import (
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -28,7 +29,7 @@ func TestHTTPFailsClosed(t *testing.T) {
 	}
 	dir := t.TempDir()
 	ran, live := filepath.Join(dir, "ran"), filepath.Join(dir, "live.yml")
-	const server = "- insert:\n    - {id: http-server, plugin: aiops/http-server, roles: [api], config: {listen: {public: \"127.0.0.1:0\", internal: \"127.0.0.1:0\", edge: \"127.0.0.1:0\"}}}\n"
+	const server = "- insert:\n    - {id: tenant-handle, plugin: aiops/tenant-handle, roles: [api]}\n    - {id: identity, plugin: aiops/identity, roles: [api]}\n    - {id: http-server, plugin: aiops/http-server, roles: [api], config: {listen: {public: \"127.0.0.1:0\", internal: \"127.0.0.1:0\", edge: \"127.0.0.1:0\"}}}\n"
 	probe := server + fmt.Sprintf("    - {id: http-probe, plugin: aiops-test/http-probe, roles: [api], inject: [toy.fault], config: {file: %q}}\n", ran) +
 		"    - {id: fault, plugin: aiops-test/fail-apply, roles: [api], config: {trigger: fault.go}}\n"
 	if err := os.WriteFile(live, []byte(probe), 0o644); err != nil {
@@ -37,7 +38,8 @@ func TestHTTPFailsClosed(t *testing.T) {
 	p := start(t, build(t), nil, patch("restart-policy.patient"), live)
 	p.waitState(func(s teststate.State) bool { return s.Ready && rowState(s, "http-probe") == "ACTIVE" })
 
-	client := &nethttp.Client{Timeout: 10 * time.Second}
+	// The internal listener speaks TLS, with a certificate that the row makes (ADR-067 decision 10).
+	client := &nethttp.Client{Timeout: 10 * time.Second, Transport: &nethttp.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
 	base := map[string]string{}
 	for _, l := range []string{"public", "internal", "edge"} {
 		p.waitLog(`msg="http listener open"`, "listener="+l+" ")
@@ -46,6 +48,9 @@ func TestHTTPFailsClosed(t *testing.T) {
 			t.Fatalf("no address of the %s listener; stderr:\n%s", l, p.stderr.String())
 		}
 		base[l] = "http://" + m[1]
+		if l == "internal" {
+			base[l] = "https://" + m[1]
+		}
 	}
 	answers := func(when string, want int) {
 		t.Helper()

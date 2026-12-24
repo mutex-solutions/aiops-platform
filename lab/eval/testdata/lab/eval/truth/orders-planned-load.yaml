@@ -1,0 +1,5 @@
+version: 1
+case: orders-planned-load
+rootCause: none
+rule: node-memory
+firstAlert: {from: 1m, to: 8m}

@@ -3,6 +3,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"sync"
@@ -16,8 +17,12 @@ import (
 // asks the table who handles it at each attempt.
 type table struct {
 	mu sync.Mutex
-	m  map[string]*handler // by the kind's name in River
+	m  map[owned]*handler
 }
+
+// owned is a kind, by its name in River, in the tree of a tenant, "" for the rows of the process: a
+// plugin of tenant scope has a copy in each tree, whose handler works the jobs of its tenant alone.
+type owned struct{ tree, kind string }
 
 // handler is one registration, with what ends the context of each attempt that it runs.
 type handler struct {
@@ -30,22 +35,22 @@ type handler struct {
 
 // add registers fn as an effect of c, beside a goroutine of c that ends the attempts that
 // fn runs once c unloads.
-func (t *table) add(c *kernel.Context, river, name string, fn jobs.Handler) error {
+func (t *table) add(c *kernel.Context, of owned, name string, fn jobs.Handler) error {
 	h := &handler{c: c, fn: fn, ends: map[string]context.CancelFunc{}}
 	if err := c.Effect("jobs:"+name, func() (kernel.Disposer, error) {
 		t.mu.Lock()
 		defer t.mu.Unlock()
-		if t.m[river] != nil {
+		if t.m[of] != nil {
 			return nil, fmt.Errorf("%w: %s", jobs.ErrKindTaken, name)
 		}
 		if t.m == nil {
-			t.m = map[string]*handler{}
+			t.m = map[owned]*handler{}
 		}
-		t.m[river] = h
+		t.m[of] = h
 		return func(context.Context) error {
 			t.mu.Lock()
 			defer t.mu.Unlock()
-			delete(t.m, river)
+			delete(t.m, of)
 			return nil
 		}, nil
 	}); err != nil {
@@ -63,11 +68,12 @@ func (t *table) add(c *kernel.Context, river, name string, fn jobs.Handler) erro
 	return nil
 }
 
-// get returns the handler of a kind, or nil.
-func (t *table) get(river string) *handler {
+// get returns the handler of a kind for the jobs of the tenant, "" for the platform, or nil: that in
+// the tree of the tenant, or that of the process, and never one of another tree.
+func (t *table) get(tenant, river string) *handler {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.m[river]
+	return cmp.Or(t.m[owned{tenant, river}], t.m[owned{"", river}])
 }
 
 // call runs h under a lease on its registrant, whose unload ends ctx and then waits for h.

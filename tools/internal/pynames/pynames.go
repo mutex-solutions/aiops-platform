@@ -118,12 +118,13 @@ var fixed = []string{"DEFINITION", "METHODS", "handler"}
 var reserved = map[string]string{
 	"registration_name": "reserved, and the base class gives it a default (G4-D11)",
 	"config_updated":    "reserved, and the base class gives it a default (G4-D11)",
+	"registration_spec": "reserved for the spec of a registration (ADR-066, the addition on P17)",
 	"key":               "the attribute of the base class that names its registry key, which a method of that name shadows (ADR-048 decision 31)",
 }
 
-// envelope is the public method of the callback envelope that the client of a callback
+// envelope are the public methods of the callback envelope that the client of a callback
 // definition derives from, whose other names begin with an underscore (ADR-041 decision 13).
-const envelope = "call"
+var envelope = []string{"call", "with_handle"}
 
 // attributes are the names that the call context holds, which a callback key's attribute
 // may not take (G4-D12).
@@ -153,8 +154,8 @@ type Definition struct {
 // Check returns the refusals that the rule makes of the names of the module that d
 // declares, joined: a keyword of Python, two names of one module that are equal, a name
 // that the module's fixed names or imports already hold, a method of a base class named key,
-// registration_name or config_updated, a method of a client named call or with a leading
-// underscore, a request field named self or ctx, and a key whose context attribute
+// registration_name, registration_spec or config_updated, a method of a client named call or
+// with_handle or with a leading underscore, a request field named self or ctx, and a key whose context attribute
 // the call context holds, for every definition whose module declares keys (ADR-048
 // decision 31; G4-D8, G4-D10 to G4-D12).
 func Check(d Definition) error {
@@ -197,7 +198,7 @@ func Check(d Definition) error {
 		_ = m.Add("the client of the definition", "Client")
 		for _, c := range d.Calls {
 			switch name := Method(c.Name); {
-			case name == envelope || strings.HasPrefix(name, "_"):
+			case slices.Contains(envelope, name) || strings.HasPrefix(name, "_"):
 				_ = m.refuse(fmt.Errorf("the method %s: %s is a name of the callback envelope, which a method of the client shadows (ADR-041 decision 13)", c.Name, name))
 			default:
 				_ = m.Add("the method "+c.Name, name)

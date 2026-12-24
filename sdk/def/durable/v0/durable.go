@@ -32,6 +32,8 @@ var (
 	// ErrInUse refuses a purge of a scope that has a row in the running composition, and
 	// names the rows (ADR-042 decision 3).
 	ErrInUse = errors.New("durable: the scope has a row in the running composition")
+	// ErrNotRecorded refuses to clear a namespace that is not on record (added at 0.2).
+	ErrNotRecorded = errors.New("durable: the registry holds no such namespace")
 	// ErrNotLeading refuses a purge while the provider of the key does not lead, as in an
 	// outage of its database; its error says why. Nothing was deleted, and the same call can be
 	// made again.
@@ -40,9 +42,9 @@ var (
 	ErrSpec = errors.New("durable: invalid declaration")
 )
 
-// Kind is the kind of durable namespace a reconciler owns. It is the name of the
-// definition key whose provider declares it (ADR-064 decision 9): kv, blob, jobs,
-// events, secrets, sidecars or external.
+// Kind is the kind of a durable namespace, and the name of the definition key whose
+// provider declares its reconciler (ADR-064 decision 9). External has neither: a plugin
+// performs its own external steps and says so with Durable.Performed (ADR-042 decision 11).
 type Kind string
 
 const (
@@ -86,6 +88,12 @@ type Durable interface {
 	// reconciler of one kind while the first is registered (ErrKindTaken), and a kind
 	// whose key the consumer that resolved this value does not provide.
 	Declare(c *kernel.Context, kind Kind, r Reconciler) error
+	// Performed records that the consumer that resolved this value performed op on its
+	// external namespaces names, for the tenant whose handle ctx carries: after OpCreate a
+	// purge waits for them, and after OpPurge it does no more. The namespaces of a mounted
+	// row are on record for the tenant of the site before any step. A name that its plugin
+	// does not declare and a context with no tenant are ErrSpec (ADR-042 decision 11; 0.2).
+	Performed(ctx context.Context, op Operation, names ...string) error
 }
 
 // Dropped is one namespace that a purge dropped: its kind and the name that the registry
@@ -101,11 +109,16 @@ type Purge interface {
 	// Purge drops every namespace of scope, a plugin id or the id of an installed
 	// artifact, for tenant, and returns what the registry held of them, nothing for a
 	// scope that it does not know or has purged. It refuses a scope with a row in the
-	// composition (ErrInUse) and a recorded kind with no reconciler, which it names
-	// (ErrNoReconciler), and one while it does not lead (ErrNotLeading), and changes nothing
-	// then. After any other error the records
+	// composition (ErrInUse), and a recorded kind with no reconciler or an external
+	// namespace that is neither purged nor cleared, which it names (ErrNoReconciler), and one
+	// while it does not lead (ErrNotLeading), and changes nothing then. After any other error the records
 	// stay, and the same call finishes the purge. It ends with ctx (ADR-042 decisions 2 to 6).
 	Purge(ctx context.Context, scope, tenant string) ([]Dropped, error)
+	// Cleared records that an operator cleared the external namespaces names of scope and
+	// tenant by hand, by whom and when, so that no purge waits for them. It refuses a scope
+	// with a row in the composition (ErrInUse) and a name that is not on record
+	// (ErrNotRecorded), and records nothing then (ADR-042 decision 11; added at 0.2).
+	Cleared(ctx context.Context, scope, tenant, by string, names ...string) error
 }
 
 // MigrationKind marks one SQL migration file expand or contract (ADR-064
@@ -174,8 +187,7 @@ const (
 )
 
 func (q QueueClass) valid() bool {
-	return slices.Contains([]QueueClass{QueueIngest, QueueNotify, QueueInvestigate, QueueRemediate,
-		QueueReconcile, QueueCompliance, QueueDeliver, QueueReport}, q)
+	return slices.Contains([]QueueClass{QueueIngest, QueueNotify, QueueInvestigate, QueueRemediate, QueueReconcile, QueueCompliance, QueueDeliver, QueueReport}, q)
 }
 
 // JobKind is one job kind of the plugin's derived job-kind prefix, with its queue
@@ -185,14 +197,12 @@ type JobKind struct {
 	Class QueueClass
 }
 
-// Sidecar is one sidecar instance the plugin owns. Reconciling sidecar entries
-// waits for the host sidecars provider (S4b/S9b); check 1 refuses the entry until
-// then (ADR-064 decision 26).
+// Sidecar is one sidecar instance the plugin owns. Check 1 refuses the entry until the
+// host sidecars provider reconciles it (S4b/S9b; ADR-064 decision 26).
 type Sidecar struct{ Name string }
 
-// External is one external step the plugin owns. Reconciling external entries
-// waits for stack-provisioning at S7; check 1 refuses the entry until then
-// (ADR-064 decision 26).
+// External is one external step of the plugin: it creates and purges, outside the
+// platform, what the name stands for (ADR-064 decision 26; ADR-042 decision 11).
 type External struct{ Name string }
 
 // DefinitionOwned declares a namespace owned by a definition, by reference to the
@@ -320,14 +330,6 @@ func names[T ~struct{ Name string }](xs []T) []string {
 	return out
 }
 
-func migrationEntries(ms []Migration) []any {
-	out := make([]any, len(ms))
-	for i, m := range ms {
-		out[i] = map[string]any{"kind": string(m.Kind), "version": int64(m.Version)}
-	}
-	return out
-}
-
 // Entries returns the manifest's durable entries as plain data, sorted and
 // validated (ADR-064 decisions 26 and 27). The manifest shape is finalized by the
 // ADR-048 addition in group 1; this is the in-process shape boot's reader accepts.
@@ -339,7 +341,10 @@ func (s Spec) Entries() ([]any, error) {
 	out := []any{}
 	if s.Schema != nil {
 		sc := s.Schema
-		tables := make([]any, len(sc.PlatformTables))
+		tables, migrations := make([]any, len(sc.PlatformTables)), make([]any, len(sc.Migrations))
+		for i, m := range sc.Migrations {
+			migrations[i] = map[string]any{"kind": string(m.Kind), "version": int64(m.Version)}
+		}
 		ts := slices.Clone(sc.PlatformTables)
 		sort.Strings(ts)
 		for i, t := range ts {
@@ -347,7 +352,7 @@ func (s Spec) Entries() ([]any, error) {
 		}
 		e := map[string]any{
 			"kind": "schema", "version": int64(sc.Version), "migrator": sc.Migrator != nil,
-			"migrations": migrationEntries(sc.Migrations), "catalog": digest, "platformTables": tables,
+			"migrations": migrations, "catalog": digest, "platformTables": tables,
 		}
 		if sc.Migrator != nil {
 			e["line"] = sc.Line

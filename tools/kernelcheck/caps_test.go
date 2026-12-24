@@ -193,68 +193,125 @@ func capsOf(cmds []string, call string) []string {
 // of ADR-064 decision 54 (TestS3CapsAreSettled), those of the earlier exits among it.
 var caps = []string{
 	// ADR-060 decision 35, fixed at the S2a exit.
-	"cmd/aiopsctl/smokeboot 400", "cmd/aiopsctl:internal/aiopsctl 300 smokeboot", "plugins/operations 200 internal", "internal/vet 1500",
-	"plugins/reload-socket 400 internal", "plugins/reload-socket/internal/socket 200", "sdk/testkit/cycle 200",
+	"cmd/aiopsctl/smokeboot 400 intrees", "cmd/aiopsctl:internal/aiopsctl 300 smokeboot", "plugins/operations 200 internal", "internal/vet 1900",
+	"sdk/testkit/cycle 200",
 	"sdk/testkit/ocitest 400", `. 100 $(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')`, "sdk/kernel 8200",
 	"loader 1300", "sdk/def/echoers/v0 100 fake conformance", "sdk/def/stampers/v0 100 fake conformance",
 	"sdk/def/clock/v0/conformance 200", "sdk/def/composition/v0/conformance 400", "sdk/def/configrefs/v0/conformance 400",
-	"sdk/def/reload/v0/conformance 200", "sdk/def/commands/v0 700 fake conformance",
+	"sdk/def/reload/v0/conformance 300", "sdk/def/commands/v0 700 fake conformance",
 	"sdk/def/commands/v0/fake 200", "sdk/def/commands/v0/conformance 800", "plugins/cli 200", "plugins/command-profile 300",
-	"plugins/command-trust 100", "plugins/command-dist 200", "plugins/command-key 100",
+	"plugins/command-trust 100", "plugins/command-dist 200", "plugins/command-key 100", "plugins/command-agent 200 internal", "plugins/command-agent/internal/cluster 450", "plugins/command-cluster:plugins/command-cluster/internal/enrol 500 internal", "plugins/command-index 300", "plugins/command-audit 260 internal", "plugins/command-audit/internal/site 240", "plugins/command-fleet:plugins/command-fleet/internal/site 550 internal",
 	// ADR-063 decision 36, settled at the S2b exit on 2026-12-15.
 	"boot 13600", "sdk/plugin 1800", "internal/plugingen 1400",
-	"internal/builder 4900", "plugins/operations/internal/operations 8400",
-	"sdk/def/operations/v0 1100 fake conformance", "sdk/def/operations/v0/fake 2100",
-	"sdk/def/operations/v0/conformance 2400", "plugins/command-plugin 700",
+	"internal/builder 4900", "plugins/operations/internal/operations 9500", "plugins/operations/internal/index 900", "plugins/operations/internal/layers 250", "plugins/operations/internal/seed 200", "plugins/operations/internal/signing 300", "plugins/operations/internal/submit 600", "plugins/operations/internal/served 200",
+	"sdk/def/operations/v0 1600 fake conformance", "sdk/def/operations/v0/fake 2700",
+	"sdk/def/operations/v0/conformance 3100", "plugins/command-plugin 700",
 	"internal/authoring 2100", "internal/packsuite 400", "templates 300",
 	"sdk/def/echoers/v0/fake 300", "sdk/def/echoers/v0/conformance 800",
 	"sdk/def/stampers/v0/fake 300", "sdk/def/stampers/v0/conformance 800",
-	"sdk/testkit/expectfail 200", "sdk/def/launch/v0/conformance 800", "sdk/testkit/sqlfake 300 embedded", "sdk/testkit/sqlfake/embedded 400",
+	"sdk/testkit/expectfail 200", "sdk/testkit/managertest 200", "sdk/def/launch/v0/conformance 800", "sdk/testkit/sqlfake 300 embedded", "sdk/testkit/sqlfake/embedded 400",
 	// The packages that S2b adds, each under its exit cap from its first commit.
-	"internal/remotesuite 500", "internal/sqlsite 200", "internal/container 2800",
-	"plugins/operations/internal/unit 300", "sdk/remotehost:sdk/remotehost/telemetry 2700 telemetry",
+	"internal/remotesuite 500", "internal/sqlsite 200", "internal/container 2800", "internal/egress 200",
+	"plugins/operations/internal/unit 300", "plugins/operations/internal/unitfile 100",
+	"sdk/remotehost:sdk/remotehost/telemetry 2700 telemetry",
 	"sdk/def/sidecars/v0 100 fake conformance", "sdk/def/sidecars/v0/fake 200",
 	"sdk/def/sidecars/v0/conformance 300", "plugins/sidecars-static 700",
 	// The packages that S3 adds or grows, settled at its exit (ADR-064 decision 54), with those
-	// of the two exits before it.
-	"sdk/def/tenants/v0:sdk/def/tenants/v0/internal 200 fake conformance internal",
-	"sdk/def/tenants/v0/fake 100", "sdk/def/tenants/v0/conformance 200",
-	"plugins/tenant-handle 100",
+	// of the two exits before it, and those that a later step adds or grows.
+	"sdk/def/tenants/v0:sdk/def/tenants/v0/internal 900 fake conformance internal",
+	"sdk/def/tenants/v0/fake 600", "sdk/def/tenants/v0/conformance 900",
+	"plugins/tenant-handle 100", "sdk/gate 500", "sdk/guard 200",
+	"sdk/def/tenantlifecycle/v0 250 fake conformance", "sdk/def/tenantlifecycle/v0/fake 200",
+	"sdk/def/tenantlifecycle/v0/conformance 300", "plugins/tenant-lifecycle 500", "plugins/stack-provisioning:plugins/stack-provisioning/internal/stores 500 internal", "plugins/tenant-directory:plugins/tenant-directory/internal/directory 1100 internal", "plugins/admin-api 400 internal",
+	"sdk/def/tenanttrees/v0 100 fake conformance", "sdk/def/tenanttrees/v0/fake 250", "sdk/def/tenanttrees/v0/conformance 300",
+	"plugins/tenant-trees:plugins/tenant-trees/internal/trees 1100 internal", "cmd/aiopsctl/smokeboot/intrees 100",
+	// The packages that S7 adds for the tokens.
+	"sdk/def/tokens/v0 900 fake conformance", "sdk/def/tokens/v0/fake 750", "sdk/def/tokens/v0/conformance 1200",
+	"plugins/auth:plugins/auth/internal/issuer 1800 internal", "plugins/auth-endpoints 450", "plugins/auth-keys 250",
+	// The generated two-tenant case (ADR-065 decision 16).
+	"sdk/testkit/twotenants 200", "sdk/def/internal/calllog 200",
+	// The packages that S5 adds.
+	"sdk/def/identities/v0:sdk/def/identities/v0/internal 500 fake conformance internal",
+	"sdk/def/identities/v0/fake 300", "sdk/def/identities/v0/conformance 1000",
+	"plugins/identity 100", "plugins/identity-service-token 150", "plugins/identity-site-operator 150", "plugins/identity-oidc:plugins/identity-oidc/internal/keys 500 internal",
+	"sdk/def/pii/v0 100 fake conformance", "sdk/def/pii/v0/fake 200", "sdk/def/pii/v0/conformance 400",
+	"plugins/notifications:plugins/notifications/internal/core 1000 internal", "plugins/notifier-webhook 400", "plugins/notifier-email:plugins/notifier-email/internal/relay 650 internal",
+	"plugins/pii-pseudonym:plugins/pii-pseudonym/internal/scrub 700 internal",
+	"sdk/def/signals/v0 1000 fake conformance", "sdk/def/signals/v0/fake 700", "sdk/def/signals/v0/conformance 1150",
+	"sdk/def/correlator/v0 100 fake conformance", "sdk/def/correlator/v0/fake 200", "sdk/def/correlator/v0/conformance 200", "sdk/def/incidents/v0 200 fake conformance", "sdk/def/incidents/v0/fake 300", "sdk/def/incidents/v0/conformance 300",
+	"plugins/signal-core:plugins/signal-core/internal/core 1550 internal", "plugins/signal-ingest-alert-webhook 200",
+	"plugins/signal-ingest-generic-json 200", "plugins/signal-ingest-gitops-webhook 270", "plugins/signal-ingest-policyreport 280", "plugins/correlate 300", "plugins/storm-mode 300",
+	"sdk/def/compliance/v0 360 fake conformance", "sdk/def/compliance/v0/fake 360", "sdk/def/compliance/v0/conformance 360",
+	"plugins/compliance:plugins/compliance/internal/core:plugins/compliance/internal/catalogue 1850 internal",
+	"sdk/def/notifiers/v0 350 fake conformance", "sdk/def/notifiers/v0/fake 600", "sdk/def/notifiers/v0/conformance 1300",
+	"sdk/def/internal/callguard 100",
+	"sdk/def/approval/v0 550 fake conformance", "sdk/def/approval/v0/fake 600", "sdk/def/approval/v0/conformance 1000",
+	"plugins/approval:plugins/approval/internal/floor 900 internal", "plugins/approval-surface-api 300",
+	"plugins/change-hub:plugins/change-hub/internal/hub 1800 internal",
+	"plugins/credential-lease:plugins/credential-lease/internal/vault 550 internal",
+	"plugins/remediation:plugins/remediation/internal/dispatch 700 internal", "plugins/verify-readback 100",
+	"sdk/def/changes/v0 650 fake conformance", "sdk/def/changes/v0/fake 600", "sdk/def/changes/v0/conformance 800",
+	"sdk/def/verifiers/v0 200 fake conformance", "sdk/def/verifiers/v0/fake 300", "sdk/def/verifiers/v0/conformance 550",
+	"sdk/def/credentials/v0 200 fake conformance", "sdk/def/credentials/v0/fake 450", "sdk/def/credentials/v0/conformance 800",
+	"sdk/def/executors/v0 350 fake conformance", "sdk/def/executors/v0/fake 550", "sdk/def/executors/v0/conformance 1350",
 	"plugins/remote:plugins/remote/internal/proxy 2200 internal",
-	"sdk/remote 500 handshake v0 kernelside 'def/*/v*'",
+	"sdk/remote 500 handshake v0 kernelside 'def/*/v*' 'api/*/v*'",
 	"sdk/remote/handshake 100 generated=*.pb.go generated=zz_*.go",
 	"sdk/remote/v0 100 generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 2200",
-	"sdk/remote/def/*/v* 100 generated=*.pb.go generated=zz_*.go", "tools/adaptergen 2500",
+	"sdk/remote/def/*/v* 100 generated=*.pb.go generated=zz_*.go", "sdk/remote/api/*/v* 100 generated=*.pb.go generated=zz_*.go", "tools/adaptergen 2900",
 	"python 4200 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests",
 	"sdk/def/sql/v0 800 fake conformance driver", "sdk/def/sql/v0/driver 3000",
 	"sdk/def/sql/v0/fake 900", "sdk/def/sql/v0/conformance 1800",
 	"plugins/sql-postgres 1200", "plugins/sql-platform 600",
-	"sdk/def/durable/v0 600 fake conformance", "sdk/def/durable/v0/fake 300",
-	"sdk/def/durable/v0/conformance 400", "plugins/durable:plugins/durable/internal/core 3100 internal",
-	"sdk/def/kv/v0 100 fake conformance", "sdk/def/kv/v0/fake 400", "sdk/def/kv/v0/conformance 800",
+	"sdk/def/durable/v0 600 fake conformance", "sdk/def/durable/v0/fake 500",
+	"sdk/def/durable/v0/conformance 600", "plugins/durable:plugins/durable/internal/core 3100 internal", "plugins/durable/internal/ledger 600",
+	"sdk/def/kv/v0 200 fake conformance", "sdk/def/kv/v0/fake 400", "sdk/def/kv/v0/conformance 800",
 	"plugins/kv-postgres 500",
 	"sdk/def/kek/v0 100 fake conformance", "sdk/def/kek/v0/fake 200",
 	"sdk/def/kek/v0/conformance 300", "plugins/kek-local-file 300",
-	"sdk/def/secrets/v0 100 fake conformance", "sdk/def/secrets/v0/fake 300",
-	"sdk/def/secrets/v0/conformance 400", "plugins/secrets:plugins/secrets/internal/envelope 600 internal",
+	"sdk/def/secrets/v0 200 fake conformance", "sdk/def/secrets/v0/fake 300",
+	"sdk/def/secrets/v0/conformance 600", "plugins/secrets:plugins/secrets/internal/envelope 700 internal",
 	"sdk/def/limiter/v0 200 fake conformance", "sdk/def/limiter/v0/fake 300",
 	"sdk/def/limiter/v0/conformance 400", "plugins/limiter:plugins/limiter/internal/bucket 700 internal",
 	"sdk/def/metrics/v0 400 fake conformance", "sdk/def/metrics/v0/fake 300", "sdk/def/metrics/v0/conformance 500",
 	"sdk/def/tracer/v0 200 fake conformance", "sdk/def/tracer/v0/fake 200", "sdk/def/tracer/v0/conformance 400",
 	"plugins/telemetry 400",
-	"sdk/def/blob/v0 100 fake conformance", "sdk/def/blob/v0/fake 200",
+	"sdk/def/health/v0 350 fake conformance", "sdk/def/health/v0/fake 50", "sdk/def/health/v0/conformance 300",
+	"sdk/def/plugininventory/v0 150 fake conformance", "sdk/def/plugininventory/v0/fake 150",
+	"sdk/def/plugininventory/v0/conformance 300", "plugins/plugin-inventory 300",
+	"sdk/def/pluginindex/v0 100 fake conformance", "sdk/def/pluginindex/v0/fake 150",
+	"sdk/def/pluginindex/v0/conformance 250", "plugins/plugin-index 150",
+	"sdk/def/pluginmanager/v0 250 fake conformance wire", "sdk/def/pluginmanager/v0/wire 500", "sdk/def/pluginmanager/v0/fake 400", "sdk/def/pluginmanager/v0/conformance 350", "plugins/plugin-manager:plugins/plugin-manager/internal/core 900 internal", "plugins/admin-api/internal/plugins 250",
+	"sdk/def/logs/v0 150 fake conformance", "sdk/def/logs/v0/fake 150", "sdk/def/logs/v0/conformance 300",
+	"plugins/log-export 300", "plugins/telemetry-otlp:plugins/telemetry-otlp/internal/otlp 800 internal",
+	"sdk/def/blob/v0 200 fake conformance", "sdk/def/blob/v0/fake 200",
 	"sdk/def/blob/v0/conformance 500", "plugins/blob-s3:plugins/blob-s3/internal/s3 700 internal",
 	"plugins/jobs-queue:plugins/jobs-queue/internal/core 1700 internal",
 	"sdk/def/http/v0 200 fake conformance", "sdk/def/http/v0/fake 300",
-	"sdk/def/http/v0/conformance 500",
-	"plugins/http-server:plugins/http-server/internal/core 500 internal",
+	"sdk/def/gateway/v0 100 fake conformance", "sdk/def/gateway/v0/fake 200",
+	"sdk/def/gateway/v0/conformance 1100", "plugins/gateway-renderer/internal/render 900", "plugins/gateway-renderer:plugins/gateway-renderer/internal/readback 700 internal", "plugins/gateway-renderer/internal/files 200",
+	"sdk/def/http/v0/conformance 700",
+	"plugins/http-server:plugins/http-server/internal/core 1100 internal",
+	"sdk/def/dialer/v0 200 fake conformance", "sdk/def/dialer/v0/fake 300", "sdk/def/dialer/v0/conformance 400",
+	"plugins/dialer-guarded 300", "sdk/entity 200", "lab/eval:lab/eval/cmd/grade 1100 cmd",
+	"sdk/def/internal/queryapi 350", "sdk/def/internal/queryreplay 250", "sdk/def/metricsquery/v0 500 fake conformance", "sdk/def/metricsquery/v0/fake 100",
+	"sdk/def/metricsquery/v0/conformance 450", "plugins/metrics-query-http 150", "sdk/def/logsquery/v0 500 fake conformance", "sdk/def/logsquery/v0/fake 100",
+	"sdk/def/logsquery/v0/conformance 450", "plugins/logs-query-http 150",
 	"plugins/events-outbox:plugins/events-outbox/internal/core 1200 internal",
-	"sdk/def/jobs/v0 400 fake conformance", "sdk/def/jobs/v0/fake 900", "sdk/def/jobs/v0/conformance 1400",
+	"sdk/def/jobs/v0 400 fake conformance", "sdk/def/jobs/v0/fake 1100", "sdk/def/jobs/v0/conformance 1400",
 	"sdk/def/events/v0 200 fake conformance", "sdk/def/events/v0/fake 500", "sdk/def/events/v0/conformance 900",
+	"sdk/def/audit/v0 500 fake conformance", "sdk/def/audit/v0/fake 300", "sdk/def/audit/v0/conformance 800", "plugins/audit-chain:plugins/audit-chain/internal/core 600 internal",
+	"sdk/def/fleettemplates/v0 500 fake conformance", "sdk/def/fleettemplates/v0/fake 500", "sdk/def/fleettemplates/v0/conformance 750",
+	"plugins/fleet-composer:plugins/fleet-composer/internal/composer 900 internal",
+	"sdk/def/fleet/v0 450 fake conformance", "sdk/def/fleet/v0/fake 550", "sdk/def/fleet/v0/conformance 950", "plugins/fleet:plugins/fleet/internal/core 1700 internal", "plugins/fleet-agentapi 250", "plugins/fleet/internal/mgmt 300", "plugins/fleet-sweeper 300",
+	"plugins/fleet-template-ebpf-profiles 70", "plugins/fleet-template-ebpf-traces 70", "plugins/fleet-template-host-logs 100", "plugins/fleet-template-host-metrics 70", "plugins/fleet-template-otlp-receiver 70", "plugins/fleet-template-self-monitoring 70",
+	"sdk/def/llm/v0 600 fake conformance", "sdk/def/llm/v0/fake 500", "sdk/def/llm/v0/conformance 800", "plugins/llm-gateway:plugins/llm-gateway/internal/core 2300 internal",
+	"sdk/def/llmproviders/v0 950 fake conformance", "sdk/def/llmproviders/v0/fake 400", "sdk/def/llmproviders/v0/conformance 900",
+	"plugins/llm-provider-openai-compatible:plugins/llm-provider-openai-compatible/internal/wire 700 internal", "plugins/llm-provider-replay 100",
 	"plugins/config-refs 200 internal", "plugins/config-refs/internal/refs 300",
-	"sdk/def/configrefs/v0 300 fake conformance", "sdk/def/launch/v0 1400 fake conformance",
+	"sdk/def/configrefs/v0 300 fake conformance", "sdk/def/launch/v0 1600 fake conformance",
 	"sdk/def/loader/v0 600 fake conformance", "sdk/def/composition/v0 200 fake conformance",
-	"plugins/reload:plugins/reload/internal/engine 1100 internal", "sdk/def/reload/v0 700 fake conformance",
+	"plugins/reload:plugins/reload/internal/engine 1300 internal", "plugins/reload/internal/committer 400", "plugins/reload/internal/records 200", "sdk/def/reload/v0 700 fake conformance",
 	"tools/teststores 200", "sdk/def/internal/scopetest 200",
 }
 
@@ -305,17 +362,10 @@ func TestLineCapsInStep(t *testing.T) {
 
 // The caps of S3 are settled at its exit (ADR-064 decision 54): the record has a row for each
 // provisional one, whose cap is the measured count plus ten per cent, rounded up to the next
-// hundred, and names each that S3 leaves alone, and together they are the table above.
+// hundred, and names each that S3 leaves alone. A package that a later step grows past its cap has
+// a row by the same rule in ADR-065, and a higher cap by it until the exit of that step. One that
+// a later step adds is in neither: its cap is that of the note that adds it.
 func TestS3CapsAreSettled(t *testing.T) {
-	b, err := os.ReadFile("../../docs/adr/ADR-064-s3-scope.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, text, ok := strings.Cut(string(b), "\n#### The caps at the S3 exit\n")
-	if !ok {
-		t.Fatal("ADR-064 has no section on the caps at the S3 exit")
-	}
-	text, _, _ = strings.Cut(text, "\n#")
 	number := func(s string) int {
 		n, err := strconv.Atoi(strings.ReplaceAll(s, ",", ""))
 		if err != nil {
@@ -323,25 +373,54 @@ func TestS3CapsAreSettled(t *testing.T) {
 		}
 		return n
 	}
-	record := map[string]int{}
-	for _, m := range regexp.MustCompile("(?m)^\\| `([^`]+)` \\| ([\\d,]+) \\| ([\\d,]+) \\|$").FindAllStringSubmatch(text, -1) {
-		record[m[1]] = number(m[3])
-		if want := (number(m[2])*11 + 999) / 1000 * 100; record[m[1]] != want {
-			t.Errorf("%s has %s lines, so its cap is %d and not %s", m[1], m[2], want, m[3])
+	read := func(file, title string, atLeast int) (map[string]int, string) {
+		b, err := os.ReadFile("../../docs/adr/" + file)
+		if err != nil {
+			t.Fatal(err)
 		}
+		_, text, ok := strings.Cut(string(b), "\n#### "+title+"\n")
+		if !ok {
+			t.Fatalf("%s has no section %q", file, title)
+		}
+		text, _, _ = strings.Cut(text, "\n#")
+		record := map[string]int{}
+		for _, m := range regexp.MustCompile("(?m)^\\| `([^`]+)` \\| ([\\d,]+) \\| ([\\d,]+) \\|$").FindAllStringSubmatch(text, -1) {
+			record[m[1]] = number(m[3])
+			if want := (number(m[2])*11 + 999) / 1000 * 100; record[m[1]] != want {
+				t.Errorf("%s has %s lines, so its cap is %d and not %s", m[1], m[2], want, m[3])
+			}
+		}
+		if len(record) < atLeast {
+			t.Fatalf("the record of %s has %d caps: it is not read", file, len(record))
+		}
+		return record, text
 	}
-	if len(record) < 80 {
-		t.Fatalf("the record settles %d caps: it is not read", len(record))
-	}
+	record, text := read("ADR-064-s3-scope.md", "The caps at the S3 exit", 80)
 	for _, m := range regexp.MustCompile("`([^`]+)`\\s+at\\s+([\\d,]*\\d)").FindAllStringSubmatch(text, -1) {
 		record[m[1]] = number(m[2])
 	}
+	grown, _ := read("ADR-065-s4a-scope.md", "The caps of S3 that a later step grows", 1)
+	for dir, n := range grown {
+		if n <= record[dir] || record[dir] == 0 {
+			t.Errorf("%s has the cap %d after S3, and %d at its exit: it grows none", dir, n, record[dir])
+		}
+	}
 	for _, c := range caps {
 		f := strings.Fields(c)
-		if record[f[0]] != number(f[1]) {
-			t.Errorf("the cap of %s is %s, and the record has %d", f[0], f[1], record[f[0]])
+		want, ofS3 := record[f[0]]
+		if n, ok := grown[f[0]]; ok {
+			want = n
+		}
+		if ofS3 && want != number(f[1]) {
+			t.Errorf("the cap of %s is %s, and the record has %d", f[0], f[1], want)
 		}
 		delete(record, f[0])
+	}
+	for _, dir := range []string{"plugins/reload-socket", "plugins/reload-socket/internal/socket"} { // left at S6a (ADR-067 decision 11)
+		if _, err := os.Stat(filepath.Join("../..", dir)); err == nil {
+			t.Errorf("%s is in the tree, and make check has no cap for it", dir)
+		}
+		delete(record, dir)
 	}
 	for dir := range record {
 		t.Errorf("the record has a cap for %s, and make check none", dir)
@@ -351,16 +430,16 @@ func TestS3CapsAreSettled(t *testing.T) {
 // The race-built tests of plugins/operations/internal/operations take 465 to 590 s
 // beside two other copies (report §4 (as), its closing paragraph), and nine runs of
 // the line passed go test's default bound of ten minutes under load. make check and the
-// test job of CI each run the package with an explicit bound of its own, and the rest
+// job race of CI each run the package with an explicit bound of its own, and the rest
 // of the root module still runs under the same short race sweep.
 func TestOperationsRaceTestsHaveABound(t *testing.T) {
 	const (
 		pkg  = "./plugins/operations/internal/operations"
 		want = "go test -race -short -count=1 -timeout 30m " + pkg
 	)
-	for _, file := range []string{"../../Makefile", "../../.github/workflows/ci.yml"} {
+	for file, all := range map[string][]string{"make check": commands(t, "../../Makefile"), "the job race": commandsOf(t, "../../.github/workflows/ci.yml", "  race:")} {
 		var found bool
-		for _, c := range commands(t, file) {
+		for _, c := range all {
 			if !strings.Contains(c, pkg) {
 				continue
 			}

@@ -23,6 +23,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
+	"testing/fstest"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/loader"
@@ -39,8 +41,10 @@ var signed []byte
 var limitsYAML []byte
 
 // shipped holds the bundles and the profiles of the release: aiops-core, aiops-cli, from
-// S2b aiops-selfhost, and the profiles dev and cli (ADR-060 decision 27; ADR-061 decision
-// 29; ADR-063 decision 39).
+// S2b aiops-selfhost, from S3 aiops-base, and the profiles dev and cli (ADR-060 decision 27;
+// ADR-061 decision 29; ADR-063 decision 39); from S6a self-host-full (ADR-067); from S7 aiops-stack
+// (ADR-068 decision 39), and agent-base and agent-host with the agent profile agent-host (ADR-061
+// decision 89); and from S8b agent-k8s (ADR-005 decision 5).
 //
 //go:embed all:bundles all:profiles
 var shipped embed.FS
@@ -50,6 +54,9 @@ var shipped embed.FS
 type Module struct {
 	Plugin   kernel.Plugin
 	Manifest []byte
+	// Bundle is the bundle.yaml of a plugin under contrib/, whose rows Shipped adds, each
+	// disabled; nil for every other plugin, whose rows are in a bundle of dist/bundles.
+	Bundle []byte
 	// Durable is the module's Spec.Durable value (added for launch 0.7; ADR-064
 	// decision 3). Its zero value declares nothing.
 	Durable launch.Durable
@@ -118,8 +125,41 @@ func Table(remote func(manifest []byte, limits launch.RemoteLimits, report func(
 
 // Shipped returns the bundles and profiles of the release, by their paths under the
 // home: bundles/<name>/bundle.yaml and profiles/<name>/profile.yaml. Both binaries embed
-// them, and a file of the home wins over a shipped one.
-func Shipped() fs.FS { return shipped }
+// them, and a file of the home wins over a shipped one. Given the module table of
+// aiops-contrib, it puts the rows of the plugins under contrib/ behind those of two
+// bundles, aiops-selfhost and aiops-cli, so that every server profile of a self-host and
+// the profile cli hold them, also one that the home has a copy of, and no profile names a
+// bundle that aiops lacks (ADR-044, addition of 2026-12-24).
+func Shipped(mods ...Module) fs.FS {
+	var rows []byte
+	for _, m := range mods {
+		if len(m.Bundle) > 0 {
+			rows = append(append(rows, '\n'), m.Bundle...)
+		}
+	}
+	if rows == nil {
+		return shipped
+	}
+	return withRows{shipped, rows}
+}
+
+// withRows is the shipped files with rows, the text of layer items, at the end of the two
+// bundles that take those of contrib/.
+type withRows struct {
+	fs.FS
+	rows []byte
+}
+
+func (w withRows) Open(name string) (fs.File, error) {
+	if name != "bundles/aiops-selfhost/bundle.yaml" && name != "bundles/aiops-cli/bundle.yaml" {
+		return w.FS.Open(name)
+	}
+	own, err := fs.ReadFile(w.FS, name)
+	if err != nil {
+		return nil, err
+	}
+	return fstest.MapFS{name: {Data: slices.Concat(own, w.rows)}}.Open(name)
+}
 
 // Load returns the registry, with the factory of the release's table, the signed
 // distribution manifest and the limits of the release distribution.

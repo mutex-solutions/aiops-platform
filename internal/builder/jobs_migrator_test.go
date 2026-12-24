@@ -276,7 +276,6 @@ func jobsLine(t *testing.T, repo, dir string) {
 			t.Fatal(err)
 		}
 		s := strings.Replace(string(b), "\npackage jobstest\n", "\npackage queue\n", 1)
-		s = regexp.MustCompile(`(?m)^var Plugin = .*$`).ReplaceAllString(s, "")
 		if err := os.WriteFile(filepath.Join(dir, "internal", "queue", name), []byte(s), 0o644); err != nil {
 			t.Fatal(err)
 		}

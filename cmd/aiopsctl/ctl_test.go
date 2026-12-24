@@ -3,42 +3,38 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"io/fs"
 	"maps"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	pluginmanager "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
+	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/managertest"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
 
 // installable returns the environment of a home that trusts the test distribution, whose
 // dev and cli profiles compose with the test distribution's required set, and the
-// layout of the echo pack signed by an author whom the home trusts for acme/*. The home
-// is under the system's temporary directory, so its socket path stays under the 107
-// bytes of Linux.
+// layout of the echo pack signed by an author whom the home trusts for acme/*.
 func installable(t *testing.T) (env map[string]string, layout string) {
 	t.Helper()
-	home, err := os.MkdirTemp("", "ctl-")
-	if err != nil {
+	home, work := filepath.Join(t.TempDir(), "home"), t.TempDir()
+	if err := os.Mkdir(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(home) })
 	trusted.Write(t, home, testdist.Signed)
-	work := t.TempDir()
-	err = writeFiles(home, map[string]string{
+	err := writeFiles(home, map[string]string{
 		"profiles/dev/aiops.patch.yml": "- insert:\n    - {id: spine, plugin: aiops-test/toy-spine, roles: [api], config: {workers: 2}}\n" +
 			"    - {id: store, plugin: aiops-test/toy-provider, roles: [api]}\n    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n",
 		"profiles/cli/profile.yaml": "bundles: [aiops-core, aiops-cli, toys]\n",
@@ -58,53 +54,6 @@ func installable(t *testing.T) (env map[string]string, layout string) {
 		}
 	}
 	return env, filepath.Join(work, "out")
-}
-
-// stalled makes run/status.json of home say that a process runs dev, and serves its
-// socket as a process whose generation never ends: it takes each request and answers
-// nothing. Each request is sent on the channel it returns.
-func stalled(t *testing.T, home string) <-chan struct{} {
-	t.Helper()
-	run := filepath.Join(home, reload.RunDir)
-	if err := os.MkdirAll(run, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(run, reload.StatusFile), reload.Line(reload.ProcessStatus{Phase: "running", Profile: "dev"}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(run, reload.SocketFile), Net: "unix"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var mu sync.Mutex
-	var conns []net.Conn
-	t.Cleanup(func() {
-		_ = ln.Close()
-		mu.Lock()
-		defer mu.Unlock()
-		for _, c := range conns {
-			_ = c.Close()
-		}
-	})
-	sent := make(chan struct{}, 1)
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			mu.Lock()
-			conns = append(conns, c)
-			mu.Unlock()
-			if _, err := bufio.NewReader(c).ReadBytes('\n'); err == nil {
-				select {
-				case sent <- struct{}{}:
-				default:
-				}
-			}
-		}
-	}()
-	return sent
 }
 
 // homeTree returns every regular file of home by slash path with its content, but
@@ -132,58 +81,76 @@ func homeTree(t *testing.T, home string) map[string]string {
 	return out
 }
 
-// An install, as a process of its own, that a kill stops after its renames, while it
-// waits for the final result of the process that runs dev, which took its request,
-// leaves its snapshot, and the next writer of the home keeps the files, drops the
-// snapshot and says that the verdict is unknown; one that an interrupt stops there
-// keeps them itself and exits 1 with verdict-unknown, since the process may apply the
-// change (ADR-061 decisions 17 and 31; ADR-062 decision 11). The install copies the
-// shipped dev into the home, writes the artifact's files, the bundle list and
-// plugins.lock, and unpacks the content first.
-func TestAnInstallKilledOrInterruptedKeepsItsFiles(t *testing.T) {
+// An install, as a process of its own, that a kill or an interrupt stops while it waits for the final
+// result of the process that runs dev, which took its request. aiopsctl has written nothing of the
+// profile then, so the process alone decides on the files (ADR-067 decision 2): the interrupted one
+// exits 1 with verdict-unknown (ADR-062 decision 11), and what the killed one left under incoming/
+// goes with the next install.
+func TestAnInstallKilledOrInterruptedLeavesTheProfileToTheProcess(t *testing.T) {
 	for _, killed := range []bool{true, false} {
 		t.Run(map[bool]string{true: "killed", false: "interrupted"}[killed], func(t *testing.T) {
 			env, layout := installable(t)
-			home := env["AIOPS_HOME"]
-			sent := stalled(t, home)
-			var errOut bytes.Buffer
-			cmd := ctl(t, env, "plugin", "install", layout, "--profile", "dev")
-			cmd.Stderr = &errOut
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-			select {
-			case <-sent:
-			case <-time.After(2 * time.Minute):
-				_ = cmd.Process.Kill()
-				_ = cmd.Wait()
-				t.Fatalf("the install submitted nothing:\n%s", errOut.String())
-			}
-			during := homeTree(t, home)
-			if _, ok := during["profiles/dev/profile.yaml"]; !ok || !slices.ContainsFunc(slices.Collect(maps.Keys(during)), func(p string) bool { return strings.HasPrefix(p, "snapshot/") }) {
-				t.Fatalf("the install submitted before its renames: %v", slices.Sorted(maps.Keys(during)))
-			}
-			if killed {
-				_ = cmd.Process.Kill()
-				_ = cmd.Wait()
-				r := ctlRun(t, env, "profile", "sanitize", "dev")
-				if r.code != 0 || !strings.Contains(r.errOut, "verdict") {
-					t.Errorf("the next writer, profile sanitize: exit %d; stderr:\n%s", r.code, r.errOut)
-				}
-			} else {
-				if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
+			home, sent := env["AIOPS_HOME"], make(chan struct{}, 2)
+			managertest.Serve(t, home, managertest.Holds(func() { sent <- struct{}{} }, pluginmanager.Answer{Result: &wire.Result{ID: 3, Status: reload.Queued}}))
+			before := homeTree(t, home)
+			install := func() (*exec.Cmd, *bytes.Buffer) {
+				t.Helper()
+				var errOut bytes.Buffer
+				cmd := ctl(t, env, "plugin", "install", layout, "--profile", "dev")
+				cmd.Stderr = &errOut
+				if err := cmd.Start(); err != nil {
 					t.Fatal(err)
 				}
-				var ee *exec.ExitError
-				if err := cmd.Wait(); !errors.As(err, &ee) || ee.ExitCode() != 1 || !strings.Contains(errOut.String(), "interrupted") || !strings.Contains(errOut.String(), "verdict-unknown") {
-					t.Errorf("the interrupted install: %v; want exit 1, interrupted, verdict-unknown\n%s", err, errOut.String())
+				select {
+				case <-sent:
+				case <-time.After(2 * time.Minute):
+					_ = cmd.Process.Kill()
+					_ = cmd.Wait()
+					t.Fatalf("the install asked for nothing:\n%s", errOut.String())
+				}
+				return cmd, &errOut
+			}
+			if killed {
+				cmd, _ := install()
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+				if left := artifacts(t, home); len(left) != 1 {
+					t.Errorf("a killed install left %q under incoming/", left)
 				}
 			}
-			maps.DeleteFunc(during, func(p, _ string) bool { return strings.HasPrefix(p, "snapshot/") })
-			if after := homeTree(t, home); !maps.Equal(after, during) {
-				t.Errorf("the home after the %s install holds %v; want the files of the install kept and no snapshot, %v", map[bool]string{true: "killed", false: "interrupted"}[killed],
-					slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(during)))
+			time.Sleep(100 * time.Millisecond) // the line with the id is read
+			cmd, errOut := install()
+			time.Sleep(time.Second)
+			if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
+				t.Fatal(err)
+			}
+			var ee *exec.ExitError
+			if err := cmd.Wait(); !errors.As(err, &ee) || ee.ExitCode() != 1 || !strings.Contains(errOut.String(), "interrupted") || !strings.Contains(errOut.String(), "verdict-unknown") {
+				t.Errorf("the interrupted install: %v; want exit 1, interrupted, verdict-unknown\n%s", err, errOut.String())
+			}
+			if left := artifacts(t, home); len(left) != 0 {
+				t.Errorf("incoming/ holds %q", left)
+			}
+			after := homeTree(t, home)
+			maps.DeleteFunc(after, func(p, _ string) bool { return strings.HasPrefix(p, "operator/") || p == "incoming/.lock" })
+			if !maps.Equal(after, before) {
+				t.Errorf("aiopsctl changed the home from %v to %v", slices.Sorted(maps.Keys(before)), slices.Sorted(maps.Keys(after)))
 			}
 		})
 	}
+}
+
+// artifacts are the directories under incoming/ of home.
+func artifacts(t *testing.T, home string) (out []string) {
+	t.Helper()
+	es, err := os.ReadDir(filepath.Join(home, "incoming"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range es {
+		if e.IsDir() {
+			out = append(out, e.Name())
+		}
+	}
+	return out
 }

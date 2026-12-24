@@ -1,0 +1,11 @@
+# Layout: 07-c4-plugin-sdk.md:525-534 (R13), fixed by ADR-060 decision 7.
+# Contract: 00-decisions.md:239 (`fleetTemplates` is class `-`, no contribution from another
+# process) and 04-c3-agent-fleet-gateway.md section 2.4 with section 8. The document of features,
+# the input of a composition and its key are of this definition; the text of a configuration is
+# the dispatcher's and its templates'.
+key: fleetTemplates
+version: "0.1"
+stability: preview
+class: {provider: open, consumer: open}
+remote: "no"
+suite: 1

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/calllog"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tracer "github.com/mutex-solutions/aiops-platform/sdk/def/tracer/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -18,6 +19,8 @@ import (
 
 // Fake holds the finished spans of the callers.
 type Fake struct {
+	calllog.Log
+
 	mu      sync.Mutex
 	callers []kernel.Entry
 	spans   []tracer.SpanData
@@ -81,6 +84,7 @@ func (v view) enter() (func(), error) {
 }
 
 func (v view) Record(ctx context.Context, s tracer.SpanData) error {
+	v.f.AddTenant(ctx, "Record")
 	leave, err := v.enter()
 	if err != nil {
 		return err

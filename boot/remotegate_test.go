@@ -20,7 +20,8 @@ import (
 const remoteServes = `{toy: [{version: "0.1", suite: 1, remote: contrib, classes: {toy.store: {provider: open, consumer: open}},
     hooks: {toy/told: {stages: [early, late], access: open, remote: "yes"}, toy/quiet: {stages: [default], access: open, remote: "no"}}}],
   probe: [{version: "0.1", suite: 0, remote: callback, classes: {probe: {provider: open, consumer: open},
-    probe.held: {provider: open, consumer: bound}, probe.vouched: {provider: open, consumer: signed}}}],
+    probe.held: {provider: open, consumer: bound}, probe.vouched: {provider: open, consumer: signed}, probe.owned: {provider: bound, consumer: open}}}],
+  metrics: [{version: "0.1", suite: 0, remote: callback, classes: {metrics: {provider: open, consumer: open}}}],
   plain: [{version: "0.1", suite: 0, remote: "no", classes: {plain: {provider: open, consumer: open}}}],
   loader: [{version: "0.1", suite: 0, remote: "no", classes: {loader: {provider: open, consumer: bound}},
     hooks: {loader/volatile-update: {stages: [default], access: sealed, remote: "no"}}}]}`
@@ -60,9 +61,8 @@ func slotFails(g GateResult, n int, row string) []string {
 // connection and are reported not evaluated, with the reason: no connection at plugin
 // check, plugin gate --against and install, none in profile render, which dials no
 // instance (ADR-063 decision 59), and at boot the handshake of the row inside the
-// generation. The profile clause of check 9 is not evaluated: no profile holds tenants
-// before S4a, and plugin check and plugin gate --against hold no profile (ADR-063
-// decision 47). dist build evaluates neither check: a build list holds no remote code.
+// generation. The profile clause of check 9 is evaluated where a profile is composed, and
+// plugin check and plugin gate --against hold none (ADR-065 decision 17). dist build evaluates neither check: a build list holds no remote code.
 func TestChecks3And9AtEveryEntryPoint(t *testing.T) {
 	entries := []Entry{EntryCheck, EntryOffline, EntryInstall, EntryInstallUsed, EntryRender, EntryBoot}
 	for served, shown := range map[string]string{"[0]": "[0]", "[1, 2]": "[1 2]", "[]": "[]"} {
@@ -88,12 +88,12 @@ func TestChecks3And9AtEveryEntryPoint(t *testing.T) {
 			if conn == "" {
 				conn = "no connection"
 			}
-			profile := "no profile holds tenants before S4a (ADR-063 decision 47)"
+			var profile []string
 			if entry == EntryCheck || entry == EntryOffline {
-				profile = "no profile"
+				profile = []string{"profile: no profile"}
 			}
 			if len(s3.Clauses) != 2 || !strings.HasPrefix(s3.Clauses[0], "digest: "+conn) || !strings.HasPrefix(s3.Clauses[1], "registrations: "+conn) ||
-				!slices.Equal(s9.Clauses, []string{"profile: " + profile}) {
+				!slices.Equal(s9.Clauses, profile) {
 				t.Errorf("%s: the clauses of check 3 %q and of check 9 %q", entry, s3.Clauses, s9.Clauses)
 			}
 		}
@@ -120,7 +120,9 @@ func TestChecks3And9AtEveryEntryPoint(t *testing.T) {
 // manifest lists the definition of each of its hooks; and a uses entry that names a bound view, whose key has the consumer class
 // bound or signed, or whose key, at its major, is no key of a definition marked
 // callback, a built-in key of the kernel among them, unless registers lists that key and
-// major (ADR-048 decision 46). as is not read.
+// major (ADR-048 decision 46). The proxy builds no value for a stage that the hook does not have, for
+// a need of metrics or tracer, which it answers itself, or for a want of a provider-bound key, so
+// those are denied too: the row would be FAILED after its admission.
 func TestCheck9JudgesTheContributionSet(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -149,6 +151,11 @@ func TestCheck9JudgesTheContributionSet(t *testing.T) {
 		{"a key of the kernel", []string{"uses: [{key: registry, major: 0, as: need}]"}, "uses registry, of the consumer class bound"},
 		{"an open key of the kernel", []string{"uses: [{key: logger, major: 0, as: need}]"}, "uses logger at major 0"},
 		{"a callback at another major", []string{"uses: [{key: probe, major: 1, as: need}]"}, "uses probe at major 1"},
+		{"a stage that the hook does not have", []string{"hooks: [{hook: toy/told, stage: never}]", remoteToy}, "listens on toy/told at stage never"},
+		{"needs what the proxy answers", []string{"uses: [{key: metrics, major: 0, as: need}]"}, "uses metrics as need"},
+		{"wants what the proxy answers", []string{"uses: [{key: metrics, major: 0, as: want}]"}, ""},
+		{"wants a provider-bound callback", []string{"uses: [{key: probe.owned, major: 0, as: want}]"}, "uses probe.owned as want"},
+		{"needs a provider-bound callback", []string{"uses: [{key: probe.owned, major: 0, as: need}]"}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fx := newRemoteFix(remoteText("acme/echo", c.set...))
@@ -310,7 +317,8 @@ func TestCheck8HoldsARemoteBundleToOneRowOfItsOwn(t *testing.T) {
 // At plugin check, plugin gate --against and install, through the toolbox, the verdict
 // on a remote artifact denies with check 3 a requires.remoteProtocol that shares no major
 // with the signed manifest, and with check 9 a declaration outside the contribution set,
-// and lists the digest, registration and profile clauses as not evaluated.
+// and lists the digest and registration clauses as not evaluated, and the profile clause
+// where no profile is composed.
 func TestToolboxGateJudgesRemoteCode(t *testing.T) {
 	b := newBox(t)
 	b.extra["clean/profiles/p/profile.yaml"] = &fstest.MapFile{Data: []byte("bundles: [b]")}
@@ -334,8 +342,8 @@ func TestToolboxGateJudgesRemoteCode(t *testing.T) {
 			v, err := tb.Gate(t.Context(), q)
 			got := clauseOutcomes(v)
 			if err != nil || got[c.want] != launch.OutcomeDeny || got["3 digest"] != launch.OutcomeNotEvaluated ||
-				got["3 registrations"] != launch.OutcomeNotEvaluated || got["9 profile"] != launch.OutcomeNotEvaluated {
-				t.Errorf("%s at %s: %v, %v; want %s denied and the clauses of a connection and of a profile not evaluated", c.name, q.Entry, got, err, c.want)
+				got["3 registrations"] != launch.OutcomeNotEvaluated || (got["9 profile"] == launch.OutcomeNotEvaluated) != (q.Entry != string(EntryInstall)) {
+				t.Errorf("%s at %s: %v, %v; want %s denied and the clauses of a connection, and of a profile where there is none, not evaluated", c.name, q.Entry, got, err, c.want)
 			}
 		}
 	}

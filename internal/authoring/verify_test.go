@@ -45,7 +45,7 @@ func verifyHome(t *testing.T) (string, string) {
 	home, dir := t.TempDir(), t.TempDir()
 	for name, data := range map[string]string{"remote/kernel/key.pem": "kernel key", "remote/kernel/cert.pem": "kernel cert",
 		"remote/pins/acme/echo-remote/cert.pem": "the pin",
-		"sidecars.json":                         `{"tableVersion":1,"endpoints":[{"name":"acme/echo-remote","address":"` + verifyUnit + `:7443","attempt":"00"}]}`} {
+		"remote/sidecars.json":                  `{"tableVersion":1,"endpoints":[{"name":"acme/echo-remote","address":"` + verifyUnit + `:7443","attempt":"00"}]}`} {
 		p := filepath.Join(home, filepath.FromSlash(name))
 		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, []byte(data), 0o600)); err != nil {
 			t.Fatal(err)

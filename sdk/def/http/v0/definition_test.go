@@ -19,7 +19,7 @@ func TestDefinitionFile(t *testing.T) {
 	deftest.Agree(t, deftest.Decl{
 		Keys:    []kernel.AnyKey{httpdef.Key},
 		Signed:  []string{"http/request"},
-		Hooks:   []deftest.Hook{deftest.Event(httpdef.Request)},
+		Hooks:   []deftest.Hook{deftest.Gate(httpdef.Request)},
 		Provide: func(c *kernel.Context) error { return httpdef.Key.Provide(c, routes{}) },
 	})
 }

@@ -3,12 +3,16 @@
 package deftest
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
 // Ran records a suite that ran into the directory that RecordVar names, the
@@ -70,4 +74,41 @@ func TestRanRecordsNoSuiteThatFailed(t *testing.T) {
 			t.Errorf("%s failed: exit %d, records %v (%v); want exit 1 and none\n%s", failed, code, files, err, out)
 		}
 	}
+}
+
+// The provider of a need may give its key a moment after the mount, and the fiber is PENDING,
+// at rest, until then.
+func TestActiveWaitsForTheProviderOfANeed(t *testing.T) {
+	root, late := Bound(t, Config(nil, nil)), kernel.NewKey[int]("test.late", 0)
+	f := root.Plugin(Plugin("test/needs", []kernel.Dep{kernel.Need(late)}, nil, nil, func(*kernel.Context) error { return nil }), nil)
+	time.AfterFunc(100*time.Millisecond, func() {
+		root.Plugin(Plugin("test/gives", nil, []kernel.AnyKey{late}, nil, func(c *kernel.Context) error { return late.Provide(c, 1) }), nil)
+	})
+	Active(t, f)
+}
+
+// between is a test that runs steps, one before each question that Active asks a fiber.
+type between struct {
+	testing.TB
+	steps []func()
+}
+
+func (b *between) Context() context.Context {
+	if len(b.steps) != 0 {
+		b.steps[0]()
+		b.steps = b.steps[1:]
+	}
+	return b.TB.Context()
+}
+
+// The key may come between the two questions of Active, whether the fiber is at rest and in
+// which state. The fiber is LOADING then.
+func TestActiveWaitsForAFiberThatLoads(t *testing.T) {
+	root, late := Bound(t, Config(nil, nil)), kernel.NewKey[int]("test.late", 0)
+	loads, load := make(chan struct{}), make(chan struct{})
+	f := root.Plugin(Plugin("test/needs", []kernel.Dep{kernel.Need(late)}, nil, nil, func(*kernel.Context) error { close(loads); <-load; return nil }), nil)
+	Active(&between{t, []func(){func() {}, func() {
+		root.Plugin(Plugin("test/gives", nil, []kernel.AnyKey{late}, nil, func(c *kernel.Context) error { return late.Provide(c, 1) }), nil)
+		<-loads
+	}, func() { close(load) }}}, f)
 }

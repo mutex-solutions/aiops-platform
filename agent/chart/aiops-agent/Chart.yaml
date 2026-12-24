@@ -1,0 +1,16 @@
+apiVersion: v2
+name: aiops-agent
+description: The agent of a Kubernetes cluster. It packages the cluster collection chart unmodified, enrols the cluster once and sends metrics, logs, traces and profiles through the gateway of a site.
+type: application
+version: 0.1.0
+appVersion: 0.1.0
+kubeVersion: ">=1.30.0-0"
+home: https://github.com/mutex-solutions/aiops-platform
+sources: [https://github.com/mutex-solutions/aiops-platform]
+annotations:
+  artifacthub.io/license: Apache-2.0
+# Packaged unmodified, by the digest that the upstream register holds; make chart-archives fetches it.
+dependencies:
+  - name: k8s-monitoring
+    version: 4.6.0
+    repository: https://grafana.github.io/helm-charts

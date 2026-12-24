@@ -38,7 +38,7 @@
 // the allow-list. So do the built-binary cases of ADR-061 and ADR-062 that need these
 // environments: the help of the built aiopsctl, the release aiopsctl on a home after
 // dist use, in-process code installed into the profile cli, and the refusals of plugin
-// disable of a row of aiops-cli in cli, of reload-socket and of reload.
+// disable of a row of aiops-cli in cli, of plugin-manager and of reload.
 //
 // It needs the pinned toolchain module in the module cache and a container runtime, so
 // -short skips it, and make s2a-exit fails when it skips.
@@ -304,10 +304,10 @@ func (x *exit) author(m *exitenv.Machine) authored {
 		if !slices.Equal(got, want) || len(rep.Attestation) == 0 {
 			t.Errorf("plugin check of the filled-in echoer: steps %v, want %v, with an attestation", got, want)
 		}
-		if len(rep.Steps) == 8 && !slices.ContainsFunc(rep.Steps[3].Diagnostics, func(d launch.Diagnostic) bool {
-			return d.Warning && strings.Contains(d.Text, "TestTwoTenants skipped and did not run")
+		if len(rep.Steps) == 8 && slices.ContainsFunc(rep.Steps[3].Diagnostics, func(d launch.Diagnostic) bool {
+			return strings.Contains(d.Text, "did not run")
 		}) {
-			t.Errorf("step 4 reports no case of question Q7 that did not run: %+v", rep.Steps[3])
+			t.Errorf("step 4 reports a case that did not run: %+v", rep.Steps[3])
 		}
 	})
 	t.Run("A3", func(t *testing.T) {
@@ -337,9 +337,9 @@ func (x *exit) author(m *exitenv.Machine) authored {
 			t.Errorf("module.json names the sum %s, and the module zip of the author's directory is %s", mod.Sum, a.sum)
 		}
 		st := exitenv.AttestationOf(t, out, art)
-		if want := map[string]any{"version": "0.2", "suite": 5.0, "halves": []any{"obligations"}}; !exitenv.JSONEqual(st.Predicate.Definitions["echoers"], want) ||
-			st.Subject != art.Digest.Encoded() || st.Name != "acme/echo@0.1.0" || !slices.Contains(st.Predicate.NotRun, "TestTwoTenants") {
-			t.Errorf("the attestation %+v; want acme/echo@0.1.0 at %s, echoers at 0.2 with suite revision 5 and the obligations half, and TestTwoTenants not run",
+		if want := map[string]any{"version": "0.2", "suite": 6.0, "halves": []any{"obligations"}}; !exitenv.JSONEqual(st.Predicate.Definitions["echoers"], want) ||
+			st.Subject != art.Digest.Encoded() || st.Name != "acme/echo@0.1.0" || len(st.Predicate.NotRun) != 0 {
+			t.Errorf("the attestation %+v; want acme/echo@0.1.0 at %s, echoers at 0.2 with suite revision 6 and the obligations half, and no generated test that did not run",
 				st, art.Digest.Encoded())
 		}
 		a.spec = strings.TrimSpace(m.Must(a.dir, "aiopsctl", "plugin", "push", x.Reg+"/acme/echo", "--out", out).Out)
@@ -388,7 +388,7 @@ func (x *exit) author(m *exitenv.Machine) authored {
 	})
 	// plugin smoke on the plugin of A2 against the test release (ADR-060 decisions 31 and
 	// 58, reading 1): the test-only profile boots with every row of aiops-core ACTIVE
-	// but reload-socket, which the patch of smoke disables, and the echo row waiting for
+	// and the echo row waiting for
 	// echoers, which no row of the profile provides.
 	// The builder reads the module proxy's directory that --modcache names and refuses a
 	// GOPROXY that names a URL until L14 clears (ADR-044 decision 7; ADR-060 decision 21),
@@ -657,7 +657,7 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 		}
 		// The rows of the toy dispatcher, the toy caller and teststate of the test release
 		// enter dev through the profile layer of the home (ADR-060 decision 38).
-		exitenv.Write(t, filepath.Join(home, "profiles", "dev", "aiops.patch.yml"), "- insert:\n"+
+		exitenv.Write(t, filepath.Join(home, "profiles", "dev", "aiops.patch.yml"), exitenv.AdminLayer+"- insert:\n"+
 			"    - {id: state, plugin: aiops-test/test-state, roles: [api]}\n"+
 			"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api, worker]}\n"+
 			"    - {id: caller, plugin: aiops/example-caller, roles: [api, worker]}\n")
@@ -669,7 +669,7 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, want := exitenv.Read(t, filepath.Join(home, "profiles", "dev", "profile.yaml")), strings.Replace(string(dev), "bundles: [aiops-core, aiops-base, aiops-selfhost]\n", "bundles: [aiops-core, aiops-base, aiops-selfhost, acme/echo]\n", 1); got != want {
+		if got, want := exitenv.Read(t, filepath.Join(home, "profiles", "dev", "profile.yaml")), strings.Replace(string(dev), "bundles: [aiops-core, aiops-base, aiops-stack, agent-base, aiops-selfhost, aiops-dev]\n", "bundles: [aiops-core, aiops-base, aiops-stack, agent-base, aiops-selfhost, aiops-dev, acme/echo]\n", 1); got != want {
 			t.Errorf("profiles/dev/profile.yaml of the home is %q; want %q", got, want)
 		}
 		if b := exitenv.Read(t, filepath.Join(home, "bundles", "acme", "echo", "bundle.yaml")); !strings.Contains(b, "enabled: false") {
@@ -718,7 +718,7 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 	// The kernel in the container form of ADR-047 decision 15: the image that image.yaml
 	// names, run by the host with the home bound read-only at its path, run/ bound
 	// read-write over it, the user of the home and AIOPS_HOME.
-	kernel := x.StartKernel(t, home)
+	kernel := x.StartKernel(t, m, home)
 	state := func(t *testing.T, ok func(teststate.State) bool) teststate.State {
 		t.Helper()
 		var s teststate.State
@@ -731,7 +731,7 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 		t.Fatalf("the state of the kernel never met the step: %+v\n%s", s, kernel.Logs(t))
 		return s
 	}
-	state(t, func(s teststate.State) bool { return s.Ready && rowState(s, "reload-socket") == "ACTIVE" })
+	state(t, func(s teststate.State) bool { return exitenv.Reachable(s) })
 	if st, err := os.Stat(filepath.Join(run, "status.json")); err != nil || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
 		t.Errorf("run/status.json, written by the kernel in its container, is %v, %v; want it owned by the home's owner (ADR-047 decision 15)", st, err)
 	}
@@ -748,7 +748,7 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 		if got := exitenv.Read(t, filepath.Join(home, "content", "globex", "connector-echo", "README.md")); got != exitenv.Read(t, filepath.Join("testdata", "pack", "content", "README.md")) {
 			t.Errorf("the content install unpacked is %q", got)
 		}
-		if got := exitenv.Read(t, filepath.Join(home, "profiles", "dev", "profile.yaml")); !strings.Contains(got, "bundles: [aiops-core, aiops-base, aiops-selfhost, acme/echo, "+packID+"]\n") {
+		if got := exitenv.Read(t, filepath.Join(home, "profiles", "dev", "profile.yaml")); !strings.Contains(got, "bundles: [aiops-core, aiops-base, aiops-stack, agent-base, aiops-selfhost, aiops-dev, acme/echo, "+packID+"]\n") {
 			t.Errorf("profiles/dev/profile.yaml is %q; want the pack's bundle appended", got)
 		}
 		if b := exitenv.Read(t, filepath.Join(home, "bundles", "globex", "connector-echo", "bundle.yaml")); strings.Contains(b, "enabled: true") || !strings.Contains(b, "enabled: false") {
@@ -776,9 +776,10 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 			}
 		}
 		s := state(t, func(s teststate.State) bool { return true })
+		_, disabled := exitenv.Dev(t)
 		for _, r := range s.Rows {
-			if r.State != "ACTIVE" {
-				t.Errorf("the row %s of the composition is %s %s, not ACTIVE", r.ID, r.Mount, r.State)
+			if (r.State == "ACTIVE") == slices.Contains(disabled, r.ID) {
+				t.Errorf("the row %s of the composition is %s %q, and dev ships %v alone disabled", r.ID, r.Mount, r.State, disabled)
 			}
 		}
 	})
@@ -808,9 +809,9 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 			t.Errorf("the caller's round %s answered %v; want %v", o.Request, got, w)
 		}
 	})
-	// C6: the composition holds no policy row and no tenant row: its rows are those of
-	// aiops-core, aiops-base and aiops-selfhost, of the site's profile layer and of the two
-	// artifacts, none of a policy definition, and each plugin's manifest in the signed
+	// C6: the composition holds what the profile says and no more: its rows are those of
+	// the bundles of the shipped dev, of the site's profile layer and of the two
+	// artifacts, and each plugin's manifest in the signed
 	// manifest of the site has the scope process alone.
 	t.Run("C6", func(t *testing.T) {
 		m.T = t
@@ -830,21 +831,17 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 			}
 		}
 		slices.Sort(plugins)
-		want := []string{"acme/echo", "aiops-test/test-state", "aiops/blob-s3", "aiops/clock", "aiops/config-refs", "aiops/durable", "aiops/events-outbox",
-			"aiops/example-caller", "aiops/example-dispatch", "aiops/example-echoer", "aiops/http-server", "aiops/jobs-queue",
-			"aiops/kek-local-file", "aiops/kv-postgres", "aiops/limiter", "aiops/readiness", "aiops/reload", "aiops/reload-socket",
-			"aiops/restart-policy", "aiops/secrets", "aiops/sidecars-static", "aiops/sql-platform", "aiops/sql-postgres", "aiops/telemetry",
-			"aiops/tenant-handle"}
+		want, _ := exitenv.Dev(t, "acme/echo", "aiops-test/test-state", "aiops/example-caller", "aiops/example-dispatch", "aiops/example-echoer")
 		if !slices.Equal(plugins, want) {
 			t.Errorf("the composition's rows are of %v; want %v", plugins, want)
 		}
 	})
 	// What the manager cannot disable (ADR-061 decision 17; ADR-062 decision 12): a row
-	// of aiops-cli in the profile cli, reload-socket and reload; each writes nothing and
+	// of aiops-cli in the profile cli, plugin-manager and reload; each writes nothing and
 	// exits 1.
 	t.Run("cannot-disable", func(t *testing.T) {
 		m.T = t
-		for _, args := range [][]string{{"command-plugin", "--profile", "cli"}, {"reload-socket", "--profile", "dev"}, {"reload", "--profile", "dev"}} {
+		for _, args := range [][]string{{"command-plugin", "--profile", "cli"}, {"plugin-manager", "--profile", "dev"}, {"reload", "--profile", "dev"}} {
 			before := exitenv.HomeAndDirs(t, home)
 			r := m.Run("", append([]string{siteCtl, "plugin", "disable"}, args...)...)
 			if r.Code != 1 {

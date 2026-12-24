@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -383,15 +382,8 @@ func (e *exit) restartHost(t *testing.T) (*host, func(*testing.T)) {
 		t.Fatalf("dist use: exit %d\n%s", r.Code, r.ErrOut)
 	}
 	site := []any{db.RolePrefix}
-	var free [3]net.Listener // three ports, which stay the same over a restart
-	for i := range free {
-		if free[i], err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
-			t.Fatal(err)
-		}
-		site = append(site, free[i].Addr())
-	}
-	for _, l := range free {
-		_ = l.Close()
+	for range 3 { // the listeners, which keep their addresses over a restart
+		site = append(site, proc.Address(t))
 	}
 	exitenv.Write(t, filepath.Join(home, "profiles", siteProfile, "aiops.patch.yml"), fmt.Sprintf(`- {id: sql-postgres, config: {dsn: "${file:sql-runtime-dsn}", rolePrefix: %[1]q}}
 - {id: sql-platform, config: {platformDsn: "${file:sql-platform-dsn}", migrationDsn: "${file:sql-migration-dsn}", roleAdminDsn: "${file:sql-role-admin-dsn}", rolePrefix: %[1]q}}

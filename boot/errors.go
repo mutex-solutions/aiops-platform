@@ -67,8 +67,7 @@ const (
 	RuleManifest Rule = "manifest"
 	// RuleAttestation: an attestation statement breaks its format (ADR-020 decision 9).
 	RuleAttestation Rule = "attestation"
-	// RuleTrust: trust.yaml breaks its format or holds a field that waits for S6a
-	// (ADR-020 decisions 5, 6 and 26).
+	// RuleTrust: trust.yaml breaks its format (ADR-020 decisions 5, 6 and 47).
 	RuleTrust Rule = "trust"
 	// RuleRecord: a record under verified/ breaks its format or vouches for another
 	// digest (ADR-020 decision 10).
@@ -101,6 +100,12 @@ const (
 	// or, for an artifact with no module under a reserved owner, one that is not the
 	// release key the binary carries (ADR-048 decision 14).
 	RuleSigner Rule = "signer"
+	// RuleIndex: gate check 5, an artifact that came through an index which trust.yaml
+	// does not name, or does not let list its id (ADR-067 decision 19).
+	RuleIndex Rule = "index"
+	// RuleRequired: gate check 5, a record without an attestation that the signer's entry
+	// or the index's requires in trust.yaml (ADR-020 decision 47; ADR-067 decision 19).
+	RuleRequired Rule = "required-attestation"
 	// RuleLicence: gate check 6, a module under a licence outside the L7 allow-list and
 	// not accepted, or an acceptance in the release (08-profiles-roadmap-adrs.md:1346).
 	RuleLicence Rule = "licence"
@@ -116,6 +121,21 @@ const (
 	// RuleGroupClash: gate check 8, the group of an installed artifact takes the id of a
 	// row composed before it, so none of its rows is inserted (ADR-047 decision 6).
 	RuleGroupClash Rule = "group-clash"
+	// RuleProcessForm: gate check 8, a plugin of tenant scope injects the process form of
+	// a key that has a bound form (08-profiles-roadmap-adrs.md:511; ADR-065 decision 5).
+	RuleProcessForm Rule = "process-form"
+	// RuleTenantGroup: gate check 8, a group that sets isolate or intercept, which do not
+	// reach a row of tenant scope, holds one (00-decisions.md §5.1).
+	RuleTenantGroup Rule = "tenant-row-group"
+	// RuleTenantProvides: gate check 8, a plugin of tenant scope provides a key, which would leave
+	// its tree: the copies of all tenants would provide one key of the process (ADR-065).
+	RuleTenantProvides Rule = "tenant-provides"
+	// RuleRowID: gate check 8, a row sets an intercept on composition, which names the row
+	// that a context belongs to and which the loader alone writes (ADR-065 decision 8).
+	RuleRowID Rule = "row-id"
+	// RuleRemoteScope: gate check 9, a row of remote code at process scope in a profile of
+	// several tenants (ADR-065 decisions 5 and 17).
+	RuleRemoteScope Rule = "remote-scope"
 	// RuleContribution: gate check 9, a remote manifest declares something outside the
 	// contribution set (ADR-048 decisions 39 and 46).
 	RuleContribution Rule = "contribution-set"
@@ -163,6 +183,10 @@ type WarningKind string
 // WarnUnknownID: a patch targets an id that no row has; it is skipped
 // (08-profiles-roadmap-adrs.md:160).
 const WarnUnknownID WarningKind = "unknown-id"
+
+// WarnLeftOut: the site layer inserts a row into an agent profile; it is left out
+// (ADR-061 decision 89).
+const WarnLeftOut WarningKind = "left-out"
 
 // Warning is a composition warning. Composition goes on after one.
 type Warning struct {

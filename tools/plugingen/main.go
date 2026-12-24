@@ -3,7 +3,8 @@
 // argument is a directory searched for plugin.yaml files, outside testdata and
 // hidden directories; each directory that holds one is a Go plugin. An argument that
 // holds dist/dist.yaml is the repository root: the release module table dist/modules.go,
-// generated from the modules dist.yaml lists, with the factory of the table (table), and
+// generated from the modules dist.yaml lists, with the factory of the table (table), that
+// of aiops-contrib, dist/contrib/modules.go, from dist/contrib.yaml (contribTable), and
 // the signed distribution manifest of each binary built in it (distributions), which the
 // builder writes from its build (builder.Distribution), are checked, or written, too, and
 // the release's serves names no definition outside sdk/def (servesOnlySDK).
@@ -69,9 +70,21 @@ func run(args []string, stdout io.Writer) error {
 				err = parity(filepath.Join(root, "dist", "modules.go"), src, *write)
 			}
 			errs = append(errs, err)
+			contrib, err := os.ReadFile(filepath.Join(root, "dist", "contrib.yaml"))
+			if err == nil {
+				src, err = contribTable(root, contrib)
+			}
+			if err == nil {
+				err = parity(filepath.Join(root, "dist", "contrib", "modules.go"), src, *write)
+			}
+			errs = append(errs, err)
+			var aiops []byte // the manifest of aiops, which that of aiops-contrib extends
 			for _, d := range distributions() {
 				n++
-				errs = append(errs, distribution(root, d[0], d[1], *write))
+				want, err := distribution(root, d[0], d[1], aiops, *write)
+				if errs = append(errs, err); d[1] == "dist" {
+					aiops = want
+				}
 			}
 		}
 	}
@@ -84,27 +97,44 @@ func run(args []string, stdout io.Writer) error {
 
 // distributions are the binaries built inside the repository, each main package with
 // the directory of the builder's input dist.yaml and of the signed distribution
-// manifest it embeds (ADR-060 decisions 20 and 28).
+// manifest it embeds (ADR-060 decisions 20 and 28). aiops-contrib follows aiops, whose
+// input and manifest its own extends.
 func distributions() [][2]string {
-	return [][2]string{{"./cmd/aiops", "dist"}, {"./test/dist/cmd/aiops-test", "test/dist"}}
+	return [][2]string{{"./cmd/aiops", "dist"}, {"./cmd/aiops-contrib", "dist/contrib"}, {"./test/dist/cmd/aiops-test", "test/dist"}}
 }
 
-// distribution checks, or writes, dir/distribution.yaml, the manifest of main.
-func distribution(root, main, dir string, write bool) error {
-	input, err := os.ReadFile(filepath.Join(root, dir, "dist.yaml"))
-	if err != nil {
-		return err
-	}
-	want, err := builder.Distribution(context.Background(), builder.Go{Dir: root}, main, input)
-	if err != nil {
-		return fmt.Errorf("%s: %w", main, err)
-	}
-	if dir == "dist" { // the release
-		if err := servesOnlySDK(root, want); err != nil {
-			return err
+// distribution checks, or writes, dir/distribution.yaml, the manifest of main, and returns
+// what the builder writes. That of aiops-contrib is written on aiops, the manifest of the
+// release.
+func distribution(root, main, dir string, aiops []byte, write bool) ([]byte, error) {
+	var want []byte
+	var err error
+	g := builder.Go{Dir: root}
+	if dir == "dist/contrib" {
+		var input, contrib []byte
+		input, err = os.ReadFile(filepath.Join(root, "dist", "dist.yaml"))
+		if err == nil {
+			contrib, err = os.ReadFile(filepath.Join(root, "dist", "contrib.yaml"))
+		}
+		if err == nil {
+			want, err = builder.ContribDistribution(context.Background(), g, main, input, contrib, aiops)
+		}
+	} else {
+		var input []byte
+		input, err = os.ReadFile(filepath.Join(root, dir, "dist.yaml"))
+		if err == nil {
+			want, err = builder.Distribution(context.Background(), g, main, input)
 		}
 	}
-	return parity(filepath.Join(root, dir, "distribution.yaml"), want, write)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", main, err)
+	}
+	if dir != "test/dist" { // a release
+		if err := servesOnlySDK(root, want); err != nil {
+			return want, err
+		}
+	}
+	return want, parity(filepath.Join(root, dir, "distribution.yaml"), want, write)
 }
 
 // parity writes file with want, or fails when it differs from want.
@@ -133,21 +163,11 @@ func table(root string, input []byte) ([]byte, error) {
 	var imports, entries strings.Builder
 	for i, pkg := range d.Modules {
 		rel, ok := strings.CutPrefix(pkg, modPath+"/")
-		dir := filepath.Join(root, filepath.FromSlash(rel))
-		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
-		accessor, proxy := "", false
-		for _, f := range files {
-			if strings.HasSuffix(f, "_test.go") {
-				continue
-			}
-			file, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.SkipObjectResolution)
-			if err != nil {
-				return nil, err
-			}
-			accessor, proxy = plugingen.Accessor(accessor, file), proxy || plugingen.Factory(file)
+		accessor, proxy, man, err := declared(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			return nil, err
 		}
-		man, err := os.ReadFile(filepath.Join(dir, "plugin.yaml"))
-		if err != nil || accessor == "" || !ok {
+		if man == nil || accessor == "" || !ok {
 			return nil, fmt.Errorf("dist.yaml lists %[1]s, and %[1]s declares no plugin of the root module: a plugin.yaml beside var Plugin or func New()", pkg)
 		}
 		if m, _ := boot.ReadManifest(pkg+"/plugin.yaml", man, boot.ManifestLenient); m.ID == boot.RemoteID {
@@ -184,6 +204,79 @@ func Remote() func(manifest []byte, limits launch.RemoteLimits, report func(stri
 	return %s
 }
 `, modPath, modPath, modPath, imports.String(), entries.String(), factory))
+}
+
+// declared reads the package in dir as an entry of a module table: how it declares its
+// plugin, "" for a package that declares none, whether it declares func Proxy, and its
+// plugin.yaml, nil for none.
+func declared(dir string) (accessor string, proxy bool, manifest []byte, err error) {
+	files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return "", false, nil, err
+		}
+		accessor, proxy = plugingen.Accessor(accessor, file), proxy || plugingen.Factory(file)
+	}
+	manifest, _ = os.ReadFile(filepath.Join(dir, "plugin.yaml"))
+	return accessor, proxy, manifest, nil
+}
+
+// contribTable returns dist/contrib/modules.go, the module table of aiops-contrib
+// generated from the contrib input: the release's table, then the plugin of each Go module
+// of contrib/ that the input lists, in its order. The manifest of each and its rows are text
+// of the table, since go:embed reads no file of another module.
+func contribTable(root string, contrib []byte) ([]byte, error) {
+	mods, err := builder.ReadContrib(contrib)
+	if err != nil {
+		return nil, err
+	}
+	var imports, entries strings.Builder
+	for i, mod := range mods {
+		rel := strings.TrimPrefix(mod, modPath+"/")
+		dir := filepath.Join(root, filepath.FromSlash(rel))
+		accessor, _, man, err := declared(dir)
+		if err != nil {
+			return nil, err
+		}
+		if man == nil || accessor == "" {
+			return nil, fmt.Errorf("contrib.yaml lists %[1]s, and %[1]s declares no plugin: a plugin.yaml beside var Plugin or func New()", mod)
+		}
+		if gomod, _ := os.ReadFile(filepath.Join(dir, "go.mod")); !strings.Contains("\n"+string(gomod), "\nmodule "+mod+"\n") {
+			return nil, fmt.Errorf("contrib.yaml lists %s, and %s/go.mod names no such module", mod, rel)
+		}
+		if m, _ := boot.ReadManifest(mod+"/plugin.yaml", man, boot.ManifestLenient); m.ID != rel {
+			return nil, fmt.Errorf("%s declares the id %s: the id of a contrib module is %s", mod, m.ID, rel)
+		}
+		rows, _ := os.ReadFile(filepath.Join(dir, "bundle.yaml"))
+		if err := builder.ContribRows(rel, rows); err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(&imports, "\tp%d %q\n", i, mod)
+		fmt.Fprintf(&entries, "\t\tdist.Module{Plugin: p%d.%s, Manifest: []byte(%q), Bundle: []byte(%q)},\n", i, accessor, man, rows)
+	}
+	table := "dist.Modules()"
+	if len(mods) > 0 {
+		table = "append(dist.Modules(),\n" + entries.String() + "\t)"
+	}
+	return format.Source(fmt.Appendf(nil, `// Code generated by go run ./tools/plugingen --write . from contrib.yaml. DO NOT EDIT.
+
+package contrib
+
+import (
+	"%s/dist"
+%s)
+
+// Modules is the module table of aiops-contrib, generated from contrib.yaml: the table of
+// the release that it extends, then the plugin of each Go module of contrib/ that it lists,
+// with its plugin.yaml and its bundle.yaml.
+func Modules() []dist.Module {
+	return %s
+}
+`, modPath, imports.String(), table))
 }
 
 // servesOnlySDK fails when the signed manifest of a release links a package of the

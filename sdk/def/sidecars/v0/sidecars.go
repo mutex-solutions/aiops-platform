@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// Package sidecars is the definition of the endpoint of the process of a remote plugin, or of an upstream that an optional plugin
+// drives (03-c3-kernel.md section 3; ADR-041 decision 18; ADR-047 decisions 61 to 67). A provider reads the names that a consumer declares
+// with kernel.Intercepts from the caller of its availability check and of its view, and admits the consumer while each is ready, so it is PENDING
+// and never FAILED; one that names none is admitted and can look nothing up. A provider asks for the check again through sidecarsRecheck
+// of launch, a test through Root.Notify of Key. A consumer whose Apply gets ErrNotReady holds that instance as not ready, calls it not, returns no error
+// for it and waits: the check unloads it, where a returned error would be FAILED. The leader and an instance per tenant stay with their steps.
 package sidecars
 
 import (
@@ -18,9 +24,9 @@ var Key = kernel.NewKey[Sidecars]("sidecars", 0, kernel.InterceptConfig[Instance
 // Instances{name}).
 type Instances []string
 
-// TableFile is the name of the endpoint table of a self-host under the home
-// (ADR-047 decisions 29 and 65).
-const TableFile = "sidecars.json"
+// TableFile is the path under the home of the endpoint table of a self-host (ADR-047 decisions 29 and
+// 65), and TableBefore where a home without it has it (ADR-067 decision 2).
+const TableFile, TableBefore = "remote/sidecars.json", "sidecars.json"
 
 // Sidecars is the endpoint lookup and the report of an instance that does not answer
 // (ADR-041 decision 18; ADR-047 decision 61). A provider dials or probes nothing on

@@ -1,0 +1,4 @@
+[
+  {"path": "audit export", "summary": "Print an audit chain of the site, one page of JSON for each line."},
+  {"path": "audit verify", "summary": "Compute an exported chain again, and find what was changed in it."}
+]

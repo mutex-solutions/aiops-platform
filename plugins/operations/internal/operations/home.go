@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package operations is the operations library of the plugin aiops/operations
-// (ADR-061 decisions 14 to 19; ADR-060 decision 41), with the client of the socket of
-// reload-socket (ADR-062 decision 16).
+// (ADR-061 decisions 14 to 19; ADR-060 decision 41). In aiopsctl it asks the plugin manager of the
+// process that runs the profile, and in that process it works for the manager (ADR-067 decision 2).
 package operations
 
 import (
@@ -20,6 +20,7 @@ import (
 	"time"
 
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 )
 
 // Home is one $AIOPS_HOME as the library writes it.
@@ -45,8 +46,16 @@ type Write struct {
 	Command string                          // the holder's command, recorded in write.lock
 	Plan    func() ([]Change, error)        // reads the home under the lock: the changes, in rename order; none writes and submits nothing
 	Applied func(*Done) error               // runs once the renames are done, before the submission; an error restores
-	Submit  func(ctx context.Context) error // the submission once the renames are done; an error restores
+	Submit  func(ctx context.Context) error // the submission once the renames are done; an error restores, but a pending one
 	After   func(*Done)                     // runs under the lock once a kept write dropped its snapshot, so no restore undoes it
+}
+
+// pending is the error of a submission that the queue of this process took and whose end the write
+// did not hear: the files stay, and so does their snapshot, for Library.Settle.
+type pending reload.ID
+
+func (p pending) Error() string {
+	return fmt.Sprintf("operation %d is not final yet", reload.ID(p))
 }
 
 // Done is what a write did.
@@ -63,10 +72,9 @@ var (
 
 const (
 	lockFile     = "write.lock"
-	snapshotDir  = "snapshot"
-	snapshotNew  = "snapshot.new" // a snapshot being written, renamed to snapshotDir once synced
-	snapshotOld  = "snapshot.old" // a snapshot being removed, renamed from snapshotDir first
-	snapshotSent = "submitted"    // in snapshotDir while the write's submission may reach the row
+	snapshotDir  = "snapshot"                  // which a container mounts, so nothing renames it (ADR-047 decision 13)
+	snapshotList = snapshotDir + "/paths.json" // written last and removed first: a snapshot is one while it has its list
+	snapshotSent = snapshotDir + "/submitted"  // while the write's submission may reach the row
 	// restoreBound is how long a restore runs after its write failed or its context
 	// ended: half the drain deadline of ADR-059 decision 30 (ADR-061 decision 17).
 	restoreBound = 5 * time.Second
@@ -102,11 +110,14 @@ func (h Home) Write(ctx context.Context, w Write) (Done, error) {
 		return done, err
 	}
 	changes, err := w.Plan()
+	if p := pending(0); errors.As(err, &p) { // the plan has nothing to write, and submitted
+		return done, nil
+	}
 	if err != nil || len(changes) == 0 {
 		return done, err
 	}
 	if err := h.snapshot(changes); err != nil {
-		return done, errors.Join(err, os.RemoveAll(h.path(snapshotNew)))
+		return done, errors.Join(err, h.drop())
 	}
 	kept := slices.Clone(done.Notes) // what the write kept, before Applied adds its notes
 	err = h.apply(ctx, changes, &done)
@@ -116,13 +127,16 @@ func (h Home) Write(ctx context.Context, w Write) (Done, error) {
 	if err == nil {
 		err = ctx.Err()
 	}
-	sent := h.path(snapshotDir + "/" + snapshotSent)
+	sent := h.path(snapshotSent)
 	if err == nil && w.Submit != nil {
 		// From here the row may take the change, so a write killed before it decides keeps
 		// its files (ADR-062 decision 11).
 		if err = errors.Join(writeFile(sent, nil), syncDir(h.path(snapshotDir))); err == nil {
 			err = w.Submit(ctx)
 		}
+	}
+	if p := pending(0); errors.As(err, &p) {
+		return done, errors.Join(writeFile(sent, fmt.Appendf(nil, "%d", p)), syncDir(h.path(snapshotDir)))
 	}
 	if err != nil {
 		_, _ = os.Remove(sent), syncDir(h.path(snapshotDir)) // a restore stopped from here on goes on
@@ -142,21 +156,47 @@ func (h Home) Write(ctx context.Context, w Write) (Done, error) {
 	return done, nil
 }
 
-// drop removes the snapshot: it renames it aside first, so a kill while its files are
-// removed leaves no part of a snapshot for the next writer to read.
+// replace puts data at the path rel, one file that one rename replaces, once fresh says so under
+// write.lock. It returns what the operator is told. A snapshot that is there stays as it is: that of an
+// operation whose verdict is out, and one that the next Write restores.
+func (h Home) replace(ctx context.Context, command, rel string, data []byte, fresh func() (bool, error)) (string, error) {
+	note, err := h.prepare()
+	if err != nil {
+		return "", err
+	}
+	unlock, err := h.lock(ctx, command)
+	if err != nil {
+		return note, err
+	}
+	defer unlock()
+	if ok, err := fresh(); err != nil || !ok {
+		return note, err
+	}
+	return note, h.apply(ctx, []Change{{Path: rel, Data: data}}, &Done{})
+}
+
+// drop removes the snapshot: its list first, so a kill while its files are removed leaves nothing
+// that the next writer takes for one. The directory stays, empty, since a container may mount it.
 func (h Home) drop() error {
-	err := os.RemoveAll(h.path(snapshotOld))
-	if err == nil {
-		err = os.Rename(h.path(snapshotDir), h.path(snapshotOld))
+	dir := h.path(snapshotDir)
+	es, err := os.ReadDir(dir)
+	if len(es) == 0 {
+		return err
 	}
 	if err == nil {
-		err = syncDir(h.Dir)
+		err = os.RemoveAll(h.path(snapshotList))
+	}
+	if err == nil {
+		err = syncDir(dir)
 	}
 	if err != nil {
 		return err
 	}
 	h.step("trashed")
-	return os.RemoveAll(h.path(snapshotOld))
+	for _, e := range es {
+		err = errors.Join(err, os.RemoveAll(filepath.Join(dir, e.Name())))
+	}
+	return err
 }
 
 func (h Home) path(rel string) string { return filepath.Join(h.Dir, filepath.FromSlash(rel)) }
@@ -179,7 +219,7 @@ func (h Home) step(stage string) {
 	}
 }
 
-// prepare creates the home and run/ with mode 0700 where they are missing, but not a
+// prepare creates the home, run/ and the directories of def.Mounts with mode 0700 where they are missing, but not a
 // missing parent, and refuses a home whose owner is not the effective user (ADR-047
 // decision 14); it sets a run/ of another mode to 0700, and returns what it says of it.
 func (h Home) prepare() (string, error) {
@@ -189,10 +229,13 @@ func (h Home) prepare() (string, error) {
 	if err := h.owned(); err != nil {
 		return "", err
 	}
-	if err := os.Mkdir(h.path("run"), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return "", err
+	// A container mounts each of these apart, so each is there from the first write and stays.
+	for _, dir := range append([]string{"run"}, def.Mounts...) {
+		if err := os.Mkdir(h.path(dir), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return "", err
+		}
 	}
-	// The S1 server created run/ with mode 0755; reload-socket serves only from 0700.
+	// The S1 server created run/ with mode 0755, and what it holds of the listener is for the site user.
 	if st, err := os.Stat(h.path("run")); err != nil || st.Mode().Perm() == 0o700 {
 		return "", err
 	} else if err := os.Chmod(h.path("run"), 0o700); err != nil {
@@ -282,24 +325,21 @@ func holder(p string) string {
 // files/, and the paths it creates.
 type paths struct{ Replaced, Created []string }
 
-// snapshot writes into snapshot/ a copy of each path that changes replace and the list
-// of the paths they create, the highest missing directory for a path whose parent is
-// missing, and syncs it before it renames it into place.
+// snapshot writes into snapshot/ a copy of each path that changes replace and then the list
+// of them and of the paths they create, the highest missing directory for a path whose parent is
+// missing.
 func (h Home) snapshot(changes []Change) error {
-	tmp := h.path(snapshotNew)
-	if err := os.RemoveAll(tmp); err != nil {
+	if err := h.drop(); err != nil {
 		return err
 	}
-	if err := os.Mkdir(tmp, 0o700); err != nil {
-		return err
-	}
+	dir := h.path(snapshotDir)
 	var l paths
 	for _, c := range changes {
 		_, err := os.Lstat(h.path(c.Path))
 		switch {
 		case err == nil:
 			l.Replaced = append(l.Replaced, c.Path)
-			if err := copyTree(h.path(c.Path), filepath.Join(tmp, "files", filepath.FromSlash(c.Path))); err != nil {
+			if err := copyTree(h.path(c.Path), filepath.Join(dir, "files", filepath.FromSlash(c.Path))); err != nil {
 				return err
 			}
 		case !errors.Is(err, fs.ErrNotExist):
@@ -317,16 +357,7 @@ func (h Home) snapshot(changes []Change) error {
 			}
 		}
 	}
-	b, err := json.Marshal(l)
-	if err == nil {
-		err = writeFile(filepath.Join(tmp, "paths.json"), b)
-	}
-	if err == nil {
-		err = syncDir(tmp)
-	}
-	if err == nil {
-		err = os.Rename(tmp, h.path(snapshotDir))
-	}
+	err := progress(dir, l)
 	if err == nil {
 		err = syncDir(h.Dir)
 	}
@@ -349,6 +380,11 @@ func (h Home) apply(ctx context.Context, changes []Change, done *Done) error {
 		}
 		for d := c.Path; c.Instance && d != "."; {
 			d = path.Dir(d)
+			if st, err := os.Stat(h.path(d)); err != nil {
+				return err
+			} else if st.Mode().Perm() == 0o700 { // a container mounts the home itself read-only
+				continue
+			}
 			if err := os.Chmod(h.path(d), 0o700); err != nil {
 				return err
 			}
@@ -380,27 +416,19 @@ func (h Home) apply(ctx context.Context, changes []Change, done *Done) error {
 	return nil
 }
 
-// recover removes a snapshot that was never renamed into place, since no change was
-// renamed before it was, and one that was being removed, and restores one that was
-// renamed into place. A snapshot/ with no paths.json is part of a snapshot whose
-// removal an earlier version did not rename aside: paths.json is in place before the
-// snapshot is, so it is removed too. A snapshot whose write was killed while its
-// submission might reach the row is dropped, not restored: the process may run the
+// recover empties a snapshot/ with no list, which is part of one that was being written, since no
+// change was renamed before it was whole, or removed, and restores a whole one. One whose write
+// ended while its submission might reach the row is dropped, not restored: the process may run the
 // change (ADR-062 decision 11). It returns what the operator is told. The restore is
 // not bounded: the writer holds the lock and does nothing else until it is done, and
 // ctx stops it with its progress kept.
 func (h Home) recover(ctx context.Context) (string, error) {
-	for _, p := range []string{snapshotNew, snapshotOld} {
-		if err := os.RemoveAll(h.path(p)); err != nil {
-			return "", err
-		}
-	}
-	if _, err := os.Stat(h.path(snapshotDir + "/paths.json")); errors.Is(err, fs.ErrNotExist) {
-		return "", os.RemoveAll(h.path(snapshotDir))
+	if _, err := os.Stat(h.path(snapshotList)); errors.Is(err, fs.ErrNotExist) {
+		return "", h.drop()
 	} else if err != nil {
 		return "", err
 	}
-	if _, err := os.Stat(h.path(snapshotDir + "/" + snapshotSent)); err == nil {
+	if _, err := os.Stat(h.path(snapshotSent)); err == nil {
 		return "kept the files of an interrupted write whose submission may have reached the running process, and dropped its snapshot: the verdict of that submission is unknown (ADR-062 decision 11); profile render shows the files", h.drop()
 	}
 	return "restored the snapshot that an interrupted write left in " + h.path(snapshotDir), h.restore(ctx)

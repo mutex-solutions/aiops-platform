@@ -36,6 +36,9 @@ type Site struct {
 	Provision func(t *testing.T, m Module) error
 	// Mount mounts consumer as the plugin m beside the provider, and does not wait for it.
 	Mount func(t *testing.T, m Module, consumer kernel.Plugin) Mounted
+	// View, when set, is laid over the sql view of each consumer. A test of a bound view runs
+	// the suite through it.
+	View func(sql.DB) sql.DB
 }
 
 // Mounted is a mounted consumer and the fibers that provide the four keys to it.
@@ -178,6 +181,9 @@ func newUser(t *testing.T, id string) *user {
 			u.applied++
 			u.c, u.db, u.platform = c, sql.Key.Of(c), sql.PlatformKey.Of(c)
 			u.drv, u.migration = driver.DriverKey.Of(c), driver.MigrationKey.Of(c)
+			if u.site.View != nil {
+				u.db = u.site.View(u.db)
+			}
 			c.Defer("conformance: the last call", func(ctx context.Context) error {
 				if u.last != nil {
 					u.last(ctx)
@@ -186,9 +192,9 @@ func newUser(t *testing.T, id string) *user {
 			})
 			return nil
 		}})
-	minter := kernel.Define(kernel.Plugin{ID: "conformance/tenant-mint", Provides: []kernel.AnyKey{tenants.Key}, Apply: func(c *kernel.Context, _ any) error { return tenants.ProvideMint(c) }})
-	user := kernel.Define(kernel.Plugin{ID: "conformance/tenant-user", Inject: []kernel.Dep{kernel.Need(tenants.Key)}, Apply: func(c *kernel.Context, _ any) error { u.mint = tenants.Key.Of(c); return nil }})
-	only := func(p kernel.Plugin) kernel.Bindings { return kernel.Bindings{tenants.Key: {p}} }
+	minter := kernel.Define(kernel.Plugin{ID: "conformance/tenant-mint", Provides: []kernel.AnyKey{tenants.MintKey}, Apply: func(c *kernel.Context, _ any) error { return tenants.ProvideMint(c) }})
+	user := kernel.Define(kernel.Plugin{ID: "conformance/tenant-user", Inject: []kernel.Dep{kernel.Need(tenants.MintKey)}, Apply: func(c *kernel.Context, _ any) error { u.mint = tenants.MintKey.Of(c); return nil }})
+	only := func(p kernel.Plugin) kernel.Bindings { return kernel.Bindings{tenants.MintKey: {p}} }
 	root := deftest.Bound(t, deftest.Config(only(minter), only(user)))
 	deftest.Active(t, root.Plugin(minter, nil))
 	deftest.Active(t, root.Plugin(user, nil))
@@ -209,8 +215,9 @@ func (s Site) open(t *testing.T, m Module) *user {
 func (s Site) mount(t *testing.T, m Module) *user {
 	t.Helper()
 	u := newUser(t, "aiops/"+m.Name)
+	u.site, u.schema = s, m.Name
 	on := s.Mount(t, m, u.plugin)
-	u.site, u.schema, u.root, u.providers, u.fiber = s, m.Name, on.Root, on.Providers, on.Consumer
+	u.root, u.providers, u.fiber = on.Root, on.Providers, on.Consumer
 	return u
 }
 

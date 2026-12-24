@@ -1,0 +1,45 @@
+# The checks of a pull request (07-c4-plugin-sdk.md section 9, "Index"): the entries that it
+# changes, the artifacts that they name and the gate of each release under releases/. It writes
+# nothing, reads no secret and runs no code of a plugin.
+name: check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Install the aiopsctl of the newest release under releases/ here, by its version and digest.
+      # No release publishes one to download yet, so the step stops the job when none is on PATH.
+      - name: aiopsctl
+        run: |
+          command -v aiopsctl >/dev/null || {
+            echo "::error::aiopsctl is not on PATH: install that of the newest release under releases/, by version and digest, in a step before this one"
+            exit 1
+          }
+      # What is published is the document before. Where the branch is not there yet, there is none;
+      # a repository that does not answer stops the job.
+      - name: the document before
+        run: |
+          refs=$(git ls-remote --heads origin published)
+          if [ -n "$refs" ]; then
+            git fetch --quiet origin +refs/heads/published:refs/index/published
+            git show refs/index/published:index.json > "$RUNNER_TEMP/index.json"
+            git show refs/index/published:index.json.sigstore.json > "$RUNNER_TEMP/index.json.sigstore.json"
+          fi
+      - name: index compose --check
+        run: |
+          args=(--check)
+          if [ -f "$RUNNER_TEMP/index.json" ]; then args+=(--previous "$RUNNER_TEMP/index.json" --key index.pub); fi
+          for f in releases/*/dist.yaml; do
+            [ -f "$f" ] || continue
+            version=${f#releases/}
+            args+=(--against "${version%/dist.yaml}=$f")
+          done
+          aiopsctl index compose . "${args[@]}"

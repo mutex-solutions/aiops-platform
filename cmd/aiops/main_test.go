@@ -20,6 +20,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/dist"
 	"github.com/mutex-solutions/aiops-platform/internal/runfile"
 	"github.com/mutex-solutions/aiops-platform/internal/serve"
+	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -27,16 +28,21 @@ import (
 // The server binary embeds the release's shipped bundles and profiles as
 // serve.Distribution.Shipped (ADR-060 decision 27). On a home that trusts its signed
 // manifest and holds no profile, --profile dev boots the shipped dev: each row of
-// aiops-core is ACTIVE, reload-socket included, which listens on the socket of the home
-// (ADR-062 decision 2), and so is sidecars-static of aiops-selfhost, on a home with no
+// aiops-core is ACTIVE, and http-server names its internal listener in run/admin.json of the home
+// (ADR-067 decision 10), and so is sidecars-static of aiops-selfhost, on a home with no
 // endpoint table (ADR-063 decision 39; ADR-047 decision 29). A file of the home wins over the shipped one: a dev of the home
 // that lists a bundle nothing ships is refused, naming it.
 func TestBootsTheShippedDevProfile(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "aiops")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build of cmd/aiops: %v\n%s", err, out)
-	}
+	// The S6a exit runs this case on the server of an image that it built, with its manifest.
+	bin, built := os.Getenv("AIOPS_T3_SERVER"), filepath.Join(t.TempDir(), "aiops")
 	_, signed, _, err := dist.Load()
+	if bin != "" {
+		signed, err = os.ReadFile(os.Getenv("AIOPS_T3_MANIFEST"))
+	} else if out, berr := exec.Command("go", "build", "-o", built, ".").CombinedOutput(); berr != nil {
+		t.Fatalf("go build of cmd/aiops: %v\n%s", berr, out)
+	} else {
+		bin = built
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +110,7 @@ func TestBootsTheShippedDevProfile(t *testing.T) {
 			_ = json.Unmarshal(b, &st)
 		}
 	}
-	_, serr := os.Stat(filepath.Join(runfile.Dir(h), "reload.sock"))
+	_, serr := os.Stat(filepath.Join(runfile.Dir(h), httpdef.AdminFile))
 	_ = cmd.Process.Signal(syscall.SIGTERM)
 	werr := cmd.Wait()
 	var ids []string
@@ -112,11 +118,11 @@ func TestBootsTheShippedDevProfile(t *testing.T) {
 		ids = append(ids, r.ID)
 	}
 	slices.Sort(ids)
-	if want := []string{"blob-s3", "clock", "config-refs", "durable", "events-outbox", "http-server", "jobs-queue", "kek-local-file", "kv-postgres", "limiter", "loader", "readiness", "reload", "reload-socket", "restart-policy", "secrets", "sidecars-static", "sql-platform", "sql-postgres", "telemetry", "tenant-handle"}; st.Phase != "running" || !active() || !slices.Equal(ids, want) {
+	if want := []string{"admin-api", "approval", "approval-surface-api", "audit-chain", "auth", "auth-endpoints", "auth-keys", "blob-s3", "change-hub", "clock", "config-refs", "credential-lease", "dialer-guarded", "durable", "events-outbox", "fleet", "fleet-agentapi", "fleet-composer", "fleet-sweeper", "fleet-template-ebpf-profiles", "fleet-template-ebpf-traces", "fleet-template-host-logs", "fleet-template-host-metrics", "fleet-template-otlp-receiver", "fleet-template-self-monitoring", "gateway-renderer", "http-server", "identity", "identity-oidc", "identity-service-token", "identity-site-operator", "jobs-queue", "kek-local-file", "kv-postgres", "limiter", "loader", "log-export", "notifications", "notifier-webhook", "operations", "pii-pseudonym", "plugin-index", "plugin-inventory", "plugin-manager", "readiness", "reload", "remediation", "restart-policy", "secrets", "sidecars-static", "sql-platform", "sql-postgres", "stack-provisioning", "storm-mode", "telemetry", "tenant-directory", "tenant-handle", "tenant-lifecycle", "tenant-trees", "verify-readback"}; st.Phase != "running" || !active() || !slices.Equal(ids, want) {
 		t.Fatalf("dev on a home with no profile: %+v; want each of %v ACTIVE\n%s", st, want, output())
 	}
 	if serr != nil || werr != nil {
-		t.Errorf("the socket of reload-socket: %v; the stop: %v\n%s", serr, werr, output())
+		t.Errorf("run/admin.json: %v; the stop: %v\n%s", serr, werr, output())
 	}
 
 	h = home(map[string][]byte{"profiles/dev/profile.yaml": []byte("bundles: [aiops-core, unshipped]\n")})

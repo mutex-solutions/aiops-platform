@@ -1,0 +1,51 @@
+{{- $digest := "@sha256:[0-9a-f]{64}$" }}
+{{- if not (has .Values.profile (list "self-host-full" "aiops-only")) }}
+{{- fail (printf "\nprofile %q is not self-host-full or aiops-only." .Values.profile) }}
+{{- end }}
+{{- if not (regexMatch $digest .Values.kernel.image) }}
+{{- fail "\nkernel.image is the image of the server, aiops or aiops-contrib of the release or one that the site built, by digest: <registry>/<repository>@sha256:<digest>. The archive of a release has it filled in." }}
+{{- end }}
+{{- /* ADR-021 decisions 7 and 8. */}}
+{{- $r := .Values.platformHealth.receiver }}
+{{- if not $r }}
+{{- fail "\nplatformHealth.receiver says who hears that the kernel is dead: {webhook: {url: https://…}} or {email: {to: …, from: …, smarthost: \"host:587\"}}. The alert router tells it with no help of the kernel. Write none for nobody." }}
+{{- end }}
+{{- if not (kindIs "map" $r) }}
+{{- if ne $r "none" }}{{ fail "\nplatformHealth.receiver is a webhook, an email or none." }}{{ end }}
+{{- else if $r.webhook }}
+{{- $host := (urlParse $r.webhook.url).host | splitList ":" | first }}
+{{- $own := list "kernel" (printf "kernel.%s" .Values.controlNamespace) (printf "kernel.%s.svc" .Values.controlNamespace) (printf "kernel.%s.svc.cluster.local" .Values.controlNamespace) "gateway" (printf "gateway.%s" .Values.controlNamespace) (printf "gateway.%s.svc" .Values.controlNamespace) (printf "gateway.%s.svc.cluster.local" .Values.controlNamespace) }}
+{{- if .Values.kernel.publicUrl }}{{ $own = append $own ((urlParse .Values.kernel.publicUrl).host | splitList ":" | first) }}{{ end }}
+{{- if or (not $host) (has $host $own) }}
+{{- fail (printf "\nplatformHealth.receiver.webhook.url %q is an address of the kernel, or none: it has to work when the kernel is gone." $r.webhook.url) }}
+{{- end }}
+{{- else if not (and $r.email $r.email.to $r.email.from $r.email.smarthost) }}
+{{- fail "\nplatformHealth.receiver has a webhook with a url, or an email with to, from and smarthost." }}
+{{- end }}
+{{- $stack := list .Values.gateway.enabled .Values.metricsStore.enabled .Values.logsStore.enabled .Values.tracesStore.enabled .Values.profilesStore.enabled .Values.dashboardUi.enabled }}
+{{- if and (eq .Values.profile "self-host-full") (has false $stack) }}
+{{- fail "\nthe profile self-host-full needs the gateway, the four stores and the dashboards. For a site that has its own, use -f values-aiops-only.yaml." }}
+{{- end }}
+{{- if and (eq .Values.profile "aiops-only") (has true $stack) }}
+{{- fail "\nthe profile aiops-only has no gateway, no store and no dashboards of ours: use -f values-aiops-only.yaml." }}
+{{- end }}
+{{- if and .Values.metricsStore.enabled (eq .Release.Namespace .Values.controlNamespace) }}
+{{- fail (printf "\nthe release goes into a namespace of its own, which holds the backends alone: helm install … -n %s-backends. controlNamespace is that of the kernel and the gateway." .Values.controlNamespace) }}
+{{- end }}
+{{- if and .Values.metricsStore.enabled .Values.networkPolicy.enabled (not .Values.networkPolicy.clusterRanges) }}
+{{- fail "\nnetworkPolicy.clusterRanges names the ranges of the nodes, the pods and the Services of this cluster, which the dashboards and the alert router may not reach (00-decisions.md section 5.7)." }}
+{{- end }}
+{{- if and .Values.dashboardUi.enabled (ne .Values.dashboardUi.namespaceOverride .Values.controlNamespace) }}
+{{- fail "\ndashboardUi.namespaceOverride is not controlNamespace." }}
+{{- end }}
+{{- if and .Values.objectStore.bundled (ne .Values.global.objectStore.endpoint (printf "object-store.%s.svc:8333" .Values.controlNamespace)) }}
+{{- fail (printf "\nwith objectStore.bundled the endpoint global.objectStore.endpoint is object-store.%s.svc:8333; for a store of the site set objectStore.bundled: false." .Values.controlNamespace) }}
+{{- end }}
+{{- range $role, $p := dict "gateway" .Values.gateway "metricsStore" .Values.metricsStore "profilesStore" .Values.profilesStore "objectStore" .Values.objectStore "harnessSidecar" .Values.harnessSidecar "oncallEngine" .Values.oncallEngine }}
+{{- if and $p.image (not (regexMatch $digest $p.image)) }}{{ fail (printf "\n%s.image is no reference by digest." $role) }}{{ end }}
+{{- end }}
+{{- range .Values.plugins.remote }}
+{{- if or (not (regexMatch $digest (.image | default ""))) (not .name) (not .entrypoint) (not .identitySecret) }}
+{{- fail "\nan entry of plugins.remote has a name, an image by digest, an entrypoint and an identitySecret." }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,4 @@
+[
+  {"argv": ["index", "compose"], "delay": "0s"},
+  {"argv": ["index", "verify", "index.json", "--key", "index.pub"], "delay": "0s"}
+]

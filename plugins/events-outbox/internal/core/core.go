@@ -69,18 +69,25 @@ type row struct {
 	done    metrics.Instrument
 
 	mu   sync.Mutex
-	live map[topicKey]*subscriber // and what they hold
-	last map[string]string        // by subscription, the job of the last attempt that ended here
+	live map[liveKey]*subscriber // and what they hold
+	last map[string]string       // by subscription, the job of the last attempt that ended here
 }
 
 // topicKey is what a subscription is keyed by beside its tenant.
 type topicKey struct{ scope, topic string }
 
+// liveKey is what a live subscriber is keyed by: a plugin of tenant scope has one in the tree of each
+// tenant, which gets the events of that tenant alone. The tree is "" for a row of the process.
+type liveKey struct {
+	tree string
+	topicKey
+}
+
 // Apply provides events. Every role emits and may subscribe; the deliver jobs run where the
 // provider of jobs works them, on the worker role (03-c3-kernel.md section 9).
 func Apply(c *kernel.Context, cfg *Config) error {
 	r := &row{act: c, cfg: *cfg, log: kernel.LoggerKey.Of(c).For(c), drv: driver.DriverKey.Of(c), modules: launch.ModuleTableKey.Of(c),
-		mint: tenants.Key.Of(c), jobs: jobs.Key.Of(c), wake: make(chan struct{}, 1), since: time.Now(), live: map[topicKey]*subscriber{}, last: map[string]string{},
+		mint: tenants.MintKey.Of(c), jobs: jobs.Key.Of(c), wake: make(chan struct{}, 1), since: time.Now(), live: map[liveKey]*subscriber{}, last: map[string]string{},
 		done: metrics.For(c).Counter("aiops_events_deliver_total", "The deliveries of an event to a subscriber.", "outcome")}
 	if err := events.Key.ProvideFor(c, func(caller *kernel.Context) events.Events { return &view{r, caller} }); err != nil {
 		return err

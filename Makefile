@@ -17,7 +17,8 @@ export GOWORK := off
 # the outcomes of enable on a running process (ADR-062 decision 18), on the built test
 # binary. `make check` skips them (-short) and runs the cells of S2b in a step of its own
 # (ADR-063 decision 37). Here the failure matrix runs every cell whose step
-# is S1 or S2b, including all five S2b cells without marks (ADR-063 decisions 20 and 29).
+# is S1, S2b, S3 or S5, including all five S2b cells without marks (ADR-063 decisions 20
+# and 29); those of S3 and S5 need the stores.
 # -race in GOFLAGS reaches the suites' nested go build, so the binary is race-built too.
 # A cell passes whatever the binary prints and the harness kills it, so GORACE writes
 # every race report to a file and any report fails the target.
@@ -62,10 +63,12 @@ templates: python-env
 # wrote, which builds two binaries from nothing; a site that adds a provider of jobs with
 # a migrator of its own, built and run on the test database (ADR-064 decision 43); and the
 # test release of test/release/dist.yaml built in two phases with a throwaway release key
-# (ADR-060 decision 38). Both modules come from the module proxy into the module cache, so `make
-# check` (-short) skips these cases; here they fail, and do not skip, when they do not
-# run. The count of PASS lines is 8: the six cases of the builder and the two of the test
-# release (G3-D33).
+# (ADR-060 decision 38); and from S6a the builds of aiops-contrib from a contrib input, with
+# its manifest beside that of aiops, in the builder and in a copy of the repository (ADR-044,
+# addition of 2026-12-23 on S6a). Both modules come from the module proxy into the module
+# cache, so `make check` (-short) skips these cases; here they fail, and do not skip, when
+# they do not run. The count of PASS lines is 13: the ten cases of the builder, the one of
+# plugingen and the two of the test release (G3-D33).
 TOOLCHAIN := golang.org/toolchain@v0.0.1-go1.26.8.linux-amd64
 SPDXDATA  := github.com/spdx/license-list-data@v3.29.0+incompatible
 .PHONY: builder
@@ -73,10 +76,11 @@ builder:
 	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
 	go mod download $(TOOLCHAIN) $(SPDXDATA); \
 	go run ./tools/spdxcorpus .; \
-	out=$$(go test -count=1 -v -timeout 30m -run '^(TestBoringReading|TestStdNotices|TestLicenceReport|TestGRPCNeedsTheTag|TestToolchainLicenceFiles|TestThirdPartyJobsMigrator)$$' ./internal/builder 2>&1 && \
+	out=$$(go test -count=1 -v -timeout 30m -run '^(TestBoringReading|TestStdNotices|TestLicenceReport|TestGRPCNeedsTheTag|TestToolchainLicenceFiles|TestThirdPartyJobsMigrator|TestReleaseBuildTakesContribModules|TestContribManifestListsEveryReleasePluginUnchanged|TestContribModuleMayNotRaiseAPin|TestSiteBuildStillRefusesTheContribOwner)$$' ./internal/builder 2>&1 && \
+		go test -count=1 -v -timeout 10m -run '^TestTheContribDistributionInTheRepository$$' ./tools/plugingen 2>&1 && \
 		go test -count=1 -v -timeout 40m -run '^(TestDistBuildSignAndUse|TestTestRelease)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && ! echo "$$out" | grep -q -- '--- SKIP' && \
-		[ $$(echo "$$out" | grep -c -- '--- PASS') -eq 8 ]
+		[ $$(echo "$$out" | grep -c -- '--- PASS') -eq 13 ]
 
 # `make builder-image` is the builder-image job (ADR-060 decisions 22 and 36; ADR-044
 # decisions 1, 3 to 6 and 17; ADR-020 decision 13): the release built in two phases from
@@ -94,6 +98,108 @@ builder-image:
 	go mod download $(TOOLCHAIN) && \
 	out=$$(go test -count=1 -v -timeout 40m -run '^TestReleaseAndBuilderImage$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && echo "$$out" | grep -q -- '--- PASS: TestReleaseAndBuilderImage'
+
+# `make contrib` holds the modules under contrib/ on every commit (08-profiles-roadmap-adrs.md
+# section 1.5): the tests of each, its suites among them, in its own module; plugin check on
+# each, by the aiopsctl of the repository; and each of its rows disabled and none needed by a row
+# of the release. `make check` scans the licences of what they link, for the signed manifest of
+# aiops-contrib and in U7, and `make infra-suites` boots aiops-contrib on self-host-full beside
+# aiops. A case that skips fails the target.
+.PHONY: contrib
+contrib:
+	s=0; \
+	for m in contrib/*/go.mod; do d=$${m%/go.mod}; \
+		go -C $$d vet ./... && go -C $$d test -race -count=1 ./... || s=1; done; \
+	out=$$(go test -count=1 -v -timeout 20m -run '^(TestEveryContribRowIsDisabledAndNoneIsNeeded|TestOnlyTheTwoBundlesDiffer|TestPluginCheckOnEveryContribPlugin)$$' ./dist/contrib ./test/contrib 2>&1) || s=1; \
+	echo "$$out"; [ $$s -eq 0 ] && ! echo "$$out" | grep -q -- '--- SKIP' && \
+		[ $$(echo "$$out" | grep -c -- '^--- PASS: Test') -eq 3 ]
+
+# `make s6a-exit` is the exit of S6a (ADR-067, "Exit, made checkable"; test/contrib), three times
+# on one build. s6a-exit-host builds the images aiops and aiops-contrib in one step from the served
+# modules, leaves them in S6A_IMAGES, which has to be empty before, and runs the steps with the
+# server of each as a process of this host, on the stores of AIOPS_TEST_DSN and AIOPS_TEST_S3:
+# self-host-full on both, the T3 of aiops on both, the swap of blob-s3 for contrib/blob-dir and back
+# in the running process, an index composed, signed, published, searched and installed from, with
+# each refusal, and the way of the site operator on a site with no identity issuer. s6a-exit-docker
+# runs the same steps with a kernel in a container of the engine that $(RUNTIME_DIR)/env names, or
+# of the default one, on stores that the test starts, and s6a-exit-podman on the rootless Podman of
+# the site user in the pinned machine of make systemd-units, which builds nothing and takes the
+# images from S6A_IMAGES. Each test binary is race-built; the servers are those of the release and
+# are not. A skip fails each target, and `make check` (-short) skips the tests. The logs stay in
+# S6A_EXIT_LOGS, and so does the directory of the machine.
+S6A_IMAGES    ?= $(RUNTIME_DIR)/s6a-images
+S6A_EXIT_LOGS ?= $(RUNTIME_DIR)/s6a-exit-logs
+S6A_EXIT_JOBS := s6a-exit-host s6a-exit-docker s6a-exit-podman
+# $(call S6A_EXIT,<test>,<file of the environment>,<command before go test>)
+define S6A_EXIT
+	go mod download $(TOOLCHAIN)
+	mkdir -p "$(S6A_EXIT_LOGS)" "$(S6A_IMAGES)"
+	d=$$(mktemp -d "$(abspath $(S6A_EXIT_LOGS))/$@.XXXXXXXX") || exit 1; s=0; \
+	set -a; [ ! -f $(2) ] || . $(2); set +a; \
+	$(3) AIOPS_S6A_IMAGES="$(abspath $(S6A_IMAGES))" GOFLAGS='$(GOFLAGS) -race' GORACE="log_path=$$d/race" \
+		go test -count=1 -v -timeout 90m -run '^$(1)$$' ./test/contrib >"$$d/output" 2>&1 || s=1; \
+	cat "$$d/output"; \
+	if [ $$s -ne 0 ] || grep -q -- '--- SKIP' "$$d/output" || ! grep -q '^--- PASS: $(1) (' "$$d/output"; then \
+		echo '$@: the exit did not pass in full'; s=1; fi; \
+	if ls "$$d"/race.* >/dev/null 2>&1; then cat "$$d"/race.*; echo '$@: a race-built process reported a data race'; s=1; fi; \
+	echo "$@: the logs are in $$d"; exit $$s
+endef
+.PHONY: s6a-exit $(S6A_EXIT_JOBS)
+s6a-exit:
+	for j in $(S6A_EXIT_JOBS); do $(MAKE) --no-print-directory $$j || exit 1; done
+s6a-exit-host:
+	$(call S6A_EXIT,TestS6aExitOnTheHost,$(TEST_STORES_ENV),env)
+s6a-exit-docker:
+	$(call S6A_EXIT,TestS6aExit,$(RUNTIME_DIR)/env,env -u AIOPS_TEST_DSN -u AIOPS_TEST_S3 AIOPS_REMOTE_RUNTIME=docker)
+
+# The job of the machine of s6a-exit-podman, as MACHINE_JOB is that of systemd-units: the site user
+# with lingering and its Podman, to which internal/container speaks through the Docker client at its
+# socket, the registry of the test on the loopback address, and the images of the two stores.
+define S6A_MACHINE_JOB
+s=/mnt/share
+exec > $$s/job.log 2>&1
+set -x
+mkdir -p $(CURDIR)
+mount -t 9p -o trans=virtio,version=9p2000.L,ro repo $(CURDIR)
+install -m 0755 $$s/docker /usr/local/bin/docker
+useradd -m site
+printf '[[registry]]\nlocation = "127.0.0.1"\ninsecure = true\n' > /etc/containers/registries.conf.d/50-loopback.conf
+loginctl enable-linger site
+uid=$$(id -u site); home=$$(getent passwd site | cut -d: -f6)
+for i in $$(seq 60); do [ -S /run/user/$$uid/bus ] && break; sleep 1; done
+as() { runuser -u site -- env -i HOME=$$home USER=site PATH=/usr/local/bin:/usr/bin TMPDIR=$$home/tmp XDG_RUNTIME_DIR=/run/user/$$uid \
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$$uid/bus DOCKER_HOST=unix:///run/user/$$uid/podman/podman.sock GORACE=log_path=$$home/race/report \
+  AIOPS_S6A_IMAGES=$$s/images AIOPS_REMOTE_RUNTIME=podman "$$@"; }
+install -d -o site -m 0700 $$home/race $$home/tmp
+as systemctl --user start podman.socket
+rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE} %{LICENSE}\n' podman netavark aardvark-dns crun conmon passt systemd
+as podman version
+as podman load -i $$s/stores.tar
+cd $(CURDIR)/test/contrib
+as $$s/contrib.test -test.v -test.count=1 -test.timeout=60m -test.run '^TestS6aExit$$' > $$s/test.log 2>&1
+echo $$? > $$s/test.exit
+mkdir -p $$s/race && cp $$home/race/report.* $$s/race/
+journalctl -b --no-pager > $$s/journal.txt
+endef
+export S6A_MACHINE_JOB
+s6a-exit-podman:
+	@[ -d "$(S6A_IMAGES)/aiops-contrib" ] || { echo 's6a-exit-podman: the machine builds nothing: run make s6a-exit-host first, which leaves the images in $(S6A_IMAGES)'; exit 1; }
+	$(MAKE) --no-print-directory runtime-files
+	$(MAKE) --no-print-directory machine-image
+	if [ -f $(RUNTIME_DIR)/env ]; then set -a; . $(RUNTIME_DIR)/env; set +a; fi; \
+	mkdir -p "$(S6A_EXIT_LOGS)" && m=$$(mktemp -d "$(abspath $(S6A_EXIT_LOGS))/$@.XXXXXXXX") || exit 1; s=0; \
+	mkdir -p $$m/seed $$m/share && cp $(RUNTIME_DIR)/bin/docker $$m/share/ && \
+	cp -R "$(S6A_IMAGES)" $$m/share/images && chmod -R a+rX $$m/share/images && \
+	go test -race -c -o $$m/share/contrib.test ./test/contrib && \
+	$(SAVE_STORES) && \
+	printf '%s\n' "$$S6A_MACHINE_JOB" > $$m/share/job.sh && \
+	$(MACHINE) || s=1; \
+	$(call BOOT_MACHINE,70m); \
+	cat $$m/share/job.log $$m/share/test.log 2>/dev/null; \
+	if [ "$$(cat $$m/share/test.exit 2>/dev/null)" != 0 ] || grep -q -- '--- SKIP' $$m/share/test.log || ! grep -q '^--- PASS: TestS6aExit (' $$m/share/test.log; then echo '$@: the exit did not pass in full'; s=1; fi; \
+	if ls $$m/share/race/report.* >/dev/null 2>&1; then cat $$m/share/race/report.*; echo '$@: the race-built test binary reported a data race'; s=1; fi; \
+	if [ $$s -ne 0 ]; then tail -n 200 $$m/share/journal.txt $$m/console.log 2>/dev/null; fi; \
+	echo "$@: the machine is in $$m"; exit $$s
 
 # `make s2a-exit` is the S2a exit (ADR-060 decisions 30, 31 and 36): test/authoring builds
 # the test release of test/release/dist.yaml in two phases with a throwaway release key,
@@ -183,6 +289,93 @@ s3-exit-steps: runtime-files
 s3-exit-restart: runtime-files
 	$(call S3_EXIT,TestS3ExitRestart,$(if $(PROVIDER),105m,300m))
 
+# `make s4a-exit` is the exit of S4a (ADR-065, its section on the exit): N1 to N5, the five tests
+# of test/tenancy, on the release and the test distribution as built binaries with the real
+# providers. The target starts the stores for itself, as infra-suites does. The test binary and
+# the servers are race-built, GORACE writes every race report to a file, and any report fails
+# the target, as does a skip and a test of the five that leaves no PASS line. Each run keeps a
+# directory of its own in S4A_EXIT_LOGS, as those of S3 do.
+S4A_EXIT_LOGS ?= $(RUNTIME_DIR)/s4a-exit-logs
+S4A_EXIT := TestFirstBootCreatesDefaultOnce TestTwoTreesOnBoundViewsOnly TestNoHandleSeesZeroRows TestAFailedGenerationIsRestoredAndAudited TestASecondProcessFailsReadiness
+.PHONY: s4a-exit
+s4a-exit:
+	@make --no-print-directory test-stores || exit 1; \
+	trap 'make --no-print-directory test-stores-clean' EXIT INT TERM; \
+	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
+	mkdir -p "$(S4A_EXIT_LOGS)" && d=$$(mktemp -d "$(abspath $(S4A_EXIT_LOGS))/run.XXXXXXXX") || exit 1; s=0; \
+	GOFLAGS='$(GOFLAGS) -race' GORACE="log_path=$$d/race" go test -count=1 -v -timeout 20m ./test/tenancy >"$$d/output" 2>&1 || s=1; \
+	cat "$$d/output"; \
+	if grep -q -- '--- SKIP' "$$d/output"; then echo 's4a-exit: a case skipped'; s=1; fi; \
+	for t in $(S4A_EXIT); do grep -q "^--- PASS: $$t (" "$$d/output" || { echo "s4a-exit: $$t did not pass"; s=1; }; done; \
+	if ls "$$d"/race.* >/dev/null 2>&1; then cat "$$d"/race.*; echo 's4a-exit: a race-built process reported a data race'; s=1; fi; \
+	echo "s4a-exit: the logs are in $$d"; exit $$s
+
+# `make s5-exit` is the exit of S5 (ADR-066, its section on the exit): the attempts to go around the
+# policy spine, test/policy-bypass, on the test distribution as a built binary with the real
+# providers, two tenants and a webhook; and the cells of S5 of the failure matrix, a policy provider
+# that fails and a gate listener that is away or broken. It is run as s4a-exit is, race-built with the
+# servers, and fails for a skip and for a test that leaves no PASS line. An attempt of S4b is printed
+# as "not yet".
+S5_EXIT_LOGS ?= $(RUNTIME_DIR)/s5-exit-logs
+S5_EXIT := TestTheTableIsWhole TestTheSpineWrites TestBypass TestTheKernelRefusesAlone TestNoBoundKeyResolvesForAStranger TestFailureMatrix
+.PHONY: s5-exit
+s5-exit:
+	@make --no-print-directory test-stores || exit 1; \
+	trap 'make --no-print-directory test-stores-clean' EXIT INT TERM; \
+	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
+	mkdir -p "$(S5_EXIT_LOGS)" && d=$$(mktemp -d "$(abspath $(S5_EXIT_LOGS))/run.XXXXXXXX") || exit 1; s=0; \
+	GOFLAGS='$(GOFLAGS) -race' GORACE="log_path=$$d/race" go test -count=1 -v -timeout 20m ./test/policy-bypass >"$$d/output" 2>&1 || s=1; \
+	MATRIX_STEP=S5 GOFLAGS='$(GOFLAGS) -race' GORACE="log_path=$$d/race" go test -count=1 -v -timeout 20m -run '^TestFailureMatrix$$' ./test/failure-matrix >>"$$d/output" 2>&1 || s=1; \
+	cat "$$d/output"; \
+	if grep -q -- '--- SKIP' "$$d/output"; then echo 's5-exit: a case skipped'; s=1; fi; \
+	for t in $(S5_EXIT); do grep -q "^--- PASS: $$t (" "$$d/output" || { echo "s5-exit: $$t did not pass"; s=1; }; done; \
+	if ls "$$d"/race.* >/dev/null 2>&1; then cat "$$d"/race.*; echo 's5-exit: a race-built process reported a data race'; s=1; fi; \
+	echo "s5-exit: the logs are in $$d"; exit $$s
+
+# `make s7-exit` is the exit of S7 (ADR-068, "Exit, made checkable"), in two parts, and
+# `make token-load` its measurement. All run test/telemetry on the release.
+#
+# s7-exit-host needs no container runtime: the built server on the profile dev, with the state that
+# prepare.sh writes and the patch of the dev compose, behind the pinned gateway proxy, which is
+# supervised as a container is, with the pinned agent that install.sh put on a host, and with four
+# recording servers in place of the stores. It takes some 40 minutes, since the first signing key
+# signs after five and the case of a new secret goes past two lives of a token. It is race-built,
+# servers included, starts the stores of the kernel for itself, as s4a-exit does, and fails on a race
+# report, on a skip and on a test that leaves no PASS line.
+#
+# s7-exit-compose starts deploy/compose/dev.yaml itself, on the container runtime of the job, and a
+# machine of the pinned image under QEMU, which installs the agent from its upstream release and
+# has kernel BTF for the eBPF templates. It reads the four stores through the query routes and
+# opens the pages of the dashboards in the browser of the runner. Its harness starts every store.
+# The machine reaches this host and the network of the runner.
+#
+# token-load asks for 300 tokens a second for five minutes (ADR-002) and writes the figure to
+# token-load.json; it has no threshold, and is built as a release is, with no race detector. Each run
+# keeps a directory of its own in S7_EXIT_LOGS.
+S7_EXIT_LOGS ?= $(RUNTIME_DIR)/s7-exit-logs
+# $(call S7_EXIT,<bound of go test>,<tests>)
+define S7_EXIT
+	mkdir -p "$(S7_EXIT_LOGS)" && d=$$(mktemp -d "$(abspath $(S7_EXIT_LOGS))/$@.XXXXXXXX") || exit 1; s=0; \
+	{ AIOPS_GATEWAY_BIN="$(abspath $(RUNTIME_DIR))/gateway-proxy" AIOPS_AGENT_PACKAGE="$(abspath $(RUNTIME_DIR))/agent.deb" AIOPS_EXIT_LOGS="$$d" GORACE="log_path=$$d/race" \
+		GOFLAGS='$(GOFLAGS)$(if $(filter s7-exit-host,$@), -race)' go test -count=1 -v -timeout $(1) -run "^($$(echo $(2) | tr ' ' '|'))$$" ./test/telemetry 2>&1; echo $$? > "$$d/status"; } | tee "$$d/output"; \
+	[ "$$(cat "$$d/status")" = 0 ] || s=1; \
+	if grep -q -- '--- SKIP' "$$d/output"; then echo '$@: a case skipped'; s=1; fi; \
+	for t in $(2); do grep -q "^--- PASS: $$t (" "$$d/output" || { echo "$@: $$t did not pass"; s=1; }; done; \
+	if ls "$$d"/race.* >/dev/null 2>&1; then cat "$$d"/race.*; echo '$@: a race-built process reported a data race'; s=1; fi; \
+	echo "$@: the logs are in $$d"; exit $$s
+endef
+.PHONY: s7-exit s7-exit-host s7-exit-compose token-load
+s7-exit: s7-exit-host s7-exit-compose
+s7-exit-host token-load: pinned-gateway pinned-agent
+	@make --no-print-directory test-stores || exit 1; \
+	trap 'make --no-print-directory test-stores-clean' EXIT INT TERM; \
+	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
+	$(call S7_EXIT,$(if $(filter token-load,$@),30m,70m),$(if $(filter token-load,$@),TestTokenLoad,TestTheFirstTenantBehindTheGateway TestAHostBehindTheGateway))
+s7-exit-compose: runtime-files machine-image
+	@if [ -f $(RUNTIME_DIR)/env ]; then set -a; . $(RUNTIME_DIR)/env; set +a; fi; \
+	export AIOPS_MACHINE_IMAGE="$(abspath $(FEDORA_DIR))/$(FEDORA_IMAGE)"; \
+	$(call S7_EXIT,80m,TestS7Exit)
+
 # `make cosign` is the cosign job (ADR-060 decision 36; ADR-020 decisions 1, 2 and 4):
 # cosign verifies an artifact and a distribution manifest that aiopsctl signs, and
 # aiopsctl verifies ones that cosign signs, in key mode, on a registry inside the case.
@@ -204,6 +397,198 @@ cosign:
 # is cut off begins again; the SHA-256 that follows it judges what came.
 DOWNLOAD := curl -fsSL --retry 5 --retry-all-errors -o
 
+# The HTTP suite of the gateway definition on the pinned gateway proxy (register entry
+# gateway-proxy): its release binary, fetched by version and by SHA-256 into $(RUNTIME_DIR),
+# and checked again on each run. `make check` skips these cases, which need the binary; here
+# a skip fails, and so does a count of passes other than the list of the cases. The row
+# gateway-renderer then has the proxy start on its files, and reads it back.
+GATEWAY_PROXY_VERSION := 1.40.2
+GATEWAY_PROXY_SHA256  := 1d64506e25c1844f146162ddb2ece7010fa4e784faddb40a079021491f1f03cc
+GATEWAY_PROXY_URL     := https://github.com/envoyproxy/envoy/releases/download/v$(GATEWAY_PROXY_VERSION)/envoy-$(GATEWAY_PROXY_VERSION)-linux-x86_64
+.PHONY: pinned-gateway gateway-suite
+pinned-gateway:
+	@set -eu; p="$(abspath $(RUNTIME_DIR))/gateway-proxy"; mkdir -p "$(RUNTIME_DIR)"; \
+	ok() { echo "$(GATEWAY_PROXY_SHA256)  $$p" | sha256sum --check --status; }; \
+	if ! ok 2>/dev/null; then $(DOWNLOAD) "$$p" $(GATEWAY_PROXY_URL); fi; \
+	ok || { echo "the gateway proxy has another SHA-256" >&2; exit 1; }; chmod 0755 "$$p"
+gateway-suite: pinned-gateway
+	@set -eu; p="$(abspath $(RUNTIME_DIR))/gateway-proxy"; \
+	n=$$(go test -list '^Test' ./plugins/gateway-renderer/internal/render | grep -c '^Test'); s=0; \
+	out=$$(AIOPS_GATEWAY_BIN="$$p" go test -race -count=1 -v ./plugins/gateway-renderer/internal/render 2>&1) || s=$$?; \
+	echo "$$out"; [ $$s -eq 0 ]; \
+	if echo "$$out" | grep -q -- '--- SKIP'; then echo "a case of the gateway suite skipped" >&2; exit 1; fi; \
+	[ "$$(echo "$$out" | grep -c '^--- PASS')" -eq "$$n" ]; \
+	out=$$(AIOPS_GATEWAY_BIN="$$p" go test -race -count=1 -v -run '^TestTheRowReadsThePinnedProxyBack$$' ./plugins/gateway-renderer 2>&1) || s=$$?; \
+	echo "$$out"; [ $$s -eq 0 ]; echo "$$out" | grep -q '^--- PASS: TestTheRowReadsThePinnedProxyBack'
+
+# The senders that the shipped signal-ingest rows read, each as it is, against the busy answer of
+# its family (07-c4-plugin-sdk.md section 8.2, "Sender retry"): the alert router that the pinned
+# metrics store links, the pinned dashboard server, and the posting code of two GitOps controllers,
+# built from its modules in a module of its own that the product links nothing of (register entries
+# alert-router-sender, grafana and gitops-senders). The archives are fetched by version and by
+# SHA-256 into $(RUNTIME_DIR) and copied nowhere else. `make check` skips the cases, which need the
+# programs; here a skip fails.
+SENDER_ROUTER_VERSION    := 0.33.1
+SENDER_ROUTER_SHA256     := 93d802cba6a8d27239d747ce117df7648d326ab67394e32247540b030e9842ba
+SENDER_ROUTER_URL        := https://github.com/prometheus/alertmanager/releases/download/v$(SENDER_ROUTER_VERSION)/alertmanager-$(SENDER_ROUTER_VERSION).linux-amd64.tar.gz
+SENDER_DASHBOARD_VERSION := 13.3.1
+SENDER_DASHBOARD_SHA256  := 6acf8939dd2f73332cbcafc27a33973fb1115b8867e7ffa3223c6e2ecbed8531
+SENDER_DASHBOARD_URL     := https://dl.grafana.com/oss/release/grafana-$(SENDER_DASHBOARD_VERSION).linux-amd64.tar.gz
+.PHONY: sender-suite
+sender-suite:
+	@set -eu; d="$(abspath $(RUNTIME_DIR))/senders"; mkdir -p "$$d"; \
+	fetch() { \
+		ok() { echo "$$2  $$d/$$1.tar.gz" | sha256sum --check --status; }; \
+		if ! ok "$$1" "$$2" 2>/dev/null; then $(DOWNLOAD) "$$d/$$1.tar.gz" "$$3"; fi; \
+		ok "$$1" "$$2" || { echo "the archive of the $$1 has another SHA-256" >&2; exit 1; }; \
+		mkdir -p "$$d/$$1-$$4"; tar xzf "$$d/$$1.tar.gz" -C "$$d/$$1-$$4" --strip-components=1; }; \
+	fetch router $(SENDER_ROUTER_SHA256) $(SENDER_ROUTER_URL) $(SENDER_ROUTER_VERSION); \
+	fetch dashboard $(SENDER_DASHBOARD_SHA256) $(SENDER_DASHBOARD_URL) $(SENDER_DASHBOARD_VERSION); \
+	go -C test/senders/testdata/gitops build -trimpath -o "$$d/gitops" .; \
+	n=$$(go test -list '^Test' ./test/senders | grep -c '^Test'); s=0; \
+	out=$$(AIOPS_SENDER_ROUTER="$$d/router-$(SENDER_ROUTER_VERSION)/alertmanager" AIOPS_SENDER_DASHBOARD="$$d/dashboard-$(SENDER_DASHBOARD_VERSION)" \
+		AIOPS_SENDER_GITOPS="$$d/gitops" go test -race -count=1 -v -timeout 15m ./test/senders 2>&1) || s=$$?; \
+	echo "$$out"; [ $$s -eq 0 ]; \
+	if echo "$$out" | grep -q -- '--- SKIP'; then echo "a case of the senders skipped" >&2; exit 1; fi; \
+	[ "$$(echo "$$out" | grep -c '^--- PASS')" -eq "$$n" ]
+
+# The whole input space of the features document on the pinned agent
+# (04-c3-agent-fleet-gateway.md section 8; ADR-061 decision 90): aiopsctl agent check composes
+# each of its 192 points, no document and each form of the fields, and has the agent validate
+# them; an output of a template that it did not read fails the case. The agent is that of the
+# package that a host installs (register entry agent), fetched by version and by SHA-256 into
+# $(RUNTIME_DIR), checked again on each run and copied nowhere else. `make check` skips the case,
+# which needs the binary; here a skip fails. The case logs its time, and fails past the ten
+# minutes of 04 A7. The same agent then runs, unmodified, and polls fleet-agentapi on the edge
+# listener of http-server and on the fleet over PostgreSQL (the cases TestThePinnedAgent*;
+# ADR-068 decision 34).
+AGENT_VERSION := 1.21.3
+AGENT_SHA256  := dbbd705de8ab37dec0cbd6361a3fc7e754d6b2854b57ce672a83e6366199ba73
+AGENT_URL     := https://github.com/grafana/alloy/releases/download/v$(AGENT_VERSION)/alloy-$(AGENT_VERSION)-1.amd64.deb
+.PHONY: pinned-agent
+pinned-agent:
+	@set -eu; p="$(abspath $(RUNTIME_DIR))/agent.deb"; b="$(abspath $(RUNTIME_DIR))/agent"; mkdir -p "$(RUNTIME_DIR)"; \
+	ok() { echo "$(AGENT_SHA256)  $$p" | sha256sum --check --status; }; \
+	if ! ok 2>/dev/null; then $(DOWNLOAD) "$$p" $(AGENT_URL); fi; \
+	ok || { echo "the package of the agent has another SHA-256" >&2; exit 1; }; \
+	dpkg-deb --fsys-tarfile "$$p" | tar -xO ./usr/bin/alloy > "$$b"; chmod 0755 "$$b"
+
+.PHONY: collector-validate
+collector-validate: pinned-agent
+	@set -eu; b="$(abspath $(RUNTIME_DIR))/agent"; s=0; \
+	t='^(TestWholeInputSpaceValidates$$|TestThePinnedAgent)'; n=$$(go test -list "$$t" ./test/agent | grep -c '^Test'); \
+	out=$$(AIOPS_AGENT_BIN="$$b" go test -count=1 -v -timeout 20m -run "$$t" ./test/agent 2>&1) || s=$$?; \
+	echo "$$out"; [ $$s -eq 0 ]; \
+	if echo "$$out" | grep -q -- '--- SKIP'; then echo "a case of the pinned agent skipped" >&2; exit 1; fi; \
+	[ "$$(echo "$$out" | grep -c '^--- PASS')" -eq "$$n" ] && [ "$$n" -ge 6 ]
+
+# The calls of that agent against the conformance oracle of 00-decisions.md section 2.1 row 6
+# (register entry fleet-oracle; ADR-068 decision 34): the release of a community server of the
+# same protocol, fetched by version and by SHA-256 into $(RUNTIME_DIR), checked again on each run
+# and copied nowhere else. The agent runs against the row and against the oracle, which has a
+# database of its own on the PostgreSQL of the test, and the messages that it sent go to both.
+# `make check` skips the case, which needs the two binaries; here a skip fails.
+ORACLE_VERSION := 0.21.1
+ORACLE_SHA256  := d3ab1d68e74e20e6ff8c57ef84e6c0dbd277dd87ef13e4468439a8788e81e1f9
+ORACLE_URL     := https://github.com/procoduck/shepherd/releases/download/v$(ORACLE_VERSION)/shepherd_$(ORACLE_VERSION)_linux_amd64.tar.gz
+.PHONY: fleet-oracle
+fleet-oracle: pinned-agent
+	@set -eu; d="$(abspath $(RUNTIME_DIR))"; p="$$d/fleet-oracle.tar.gz"; \
+	ok() { echo "$(ORACLE_SHA256)  $$p" | sha256sum --check --status; }; \
+	if ! ok 2>/dev/null; then $(DOWNLOAD) "$$p" $(ORACLE_URL); fi; \
+	ok || { echo "the archive of the oracle has another SHA-256" >&2; exit 1; }; \
+	tar -xzOf "$$p" shepherd > "$$d/fleet-oracle"; chmod 0755 "$$d/fleet-oracle"; s=0; \
+	out=$$(AIOPS_AGENT_BIN="$$d/agent" AIOPS_ORACLE_BIN="$$d/fleet-oracle" go test -count=1 -v -timeout 10m -run '^TestTheOracle$$' ./test/agent 2>&1) || s=$$?; \
+	echo "$$out"; [ $$s -eq 0 ]; echo "$$out" | grep -q '^--- PASS: TestTheOracle'
+
+# The alert rules of aiops-stack against ADR-026 (decision 8): tools/rulelint, with the rule
+# checker of the pinned Prometheus (register entry rule-checker), fetched by version and by
+# SHA-256 into $(RUNTIME_DIR) and checked again on each run, which parses each expression and
+# runs the cases. `make check` runs the lint without the checker; here a skip fails. The ids of
+# the commit before stay in the list: its first parent, which for a pull request is the branch
+# that it merges into. So CI needs a checkout with that commit.
+RULE_CHECKER_VERSION := 3.16.0
+RULE_CHECKER_SHA256  := 68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34
+RULE_CHECKER_URL     := https://github.com/prometheus/prometheus/releases/download/v$(RULE_CHECKER_VERSION)/prometheus-$(RULE_CHECKER_VERSION).linux-amd64.tar.gz
+.PHONY: rule-lint
+rule-lint:
+	@set -eu; p="$(abspath $(RUNTIME_DIR))/prometheus.tar.gz"; b="$(abspath $(RUNTIME_DIR))/promtool"; w="$(abspath $(RUNTIME_DIR))/ids.was"; \
+	mkdir -p "$(RUNTIME_DIR)"; ok() { echo "$(RULE_CHECKER_SHA256)  $$p" | sha256sum --check --status; }; \
+	if ! ok 2>/dev/null; then $(DOWNLOAD) "$$p" $(RULE_CHECKER_URL); fi; \
+	ok || { echo "the archive of the rule checker has another SHA-256" >&2; exit 1; }; \
+	tar -xzOf "$$p" prometheus-$(RULE_CHECKER_VERSION).linux-amd64/promtool > "$$b"; chmod 0755 "$$b"; : > "$$w"; \
+	if git rev-parse -q --verify HEAD^1 >/dev/null 2>&1; then \
+		if git cat-file -e HEAD^1:tools/rulelint/ids.txt 2>/dev/null; then git show HEAD^1:tools/rulelint/ids.txt > "$$w"; fi; \
+	elif [ -n "$${CI:-}" ]; then echo "the checkout lacks the commit before" >&2; exit 1; fi; \
+	go run ./tools/rulelint -promtool "$$b" -was "$$w" .; s=0; \
+	out=$$(AIOPS_PROMTOOL="$$b" go test -count=1 -v ./tools/rulelint 2>&1) || s=$$?; \
+	echo "$$out"; [ $$s -eq 0 ]; \
+	if echo "$$out" | grep -q -- '--- SKIP'; then echo "a case of the rule checker skipped" >&2; exit 1; fi
+
+# The two charts (08-profiles-roadmap-adrs.md sections 4.1 and 5.1 L5, L6 and L15; ADR-005): the
+# pinned Helm (register entry helm) and the archives of the charts that they package (entries
+# cluster-collection-chart and community-charts), each fetched by version and by SHA-256 into
+# $(RUNTIME_DIR), checked again on each run and copied nowhere else. The cases lint and render the
+# charts, hold every image to a digest of the register and every nested chart to a line of source,
+# and have the pinned agent validate the configuration of each collector over the feature space of
+# clusters. `make check` skips these cases, which need the programs; here a skip fails.
+HELM_VERSION := 4.3.3
+HELM_SHA256  := 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+CHART_ARCHIVES := k8s-monitoring-4.6.0 loki-21.2.0 tempo-3.2.1 grafana-14.4.1
+CHART_URL_k8s-monitoring-4.6.0 := https://github.com/grafana/helm-charts/releases/download/k8s-monitoring-4.6.0/k8s-monitoring-4.6.0.tgz
+CHART_SHA_k8s-monitoring-4.6.0 := 082ecdcea60924b879e7ef7cc0f8ef3bc4128954da72688fe72075c7acdde0d2
+CHART_URL_loki-21.2.0          := https://github.com/grafana-community/helm-charts/releases/download/loki-21.2.0/loki-21.2.0.tgz
+CHART_SHA_loki-21.2.0          := d61d6fab49f33e5edad7a04f655649d36b25626e46e1ffc5dc1b385a07f4851f
+CHART_URL_tempo-3.2.1          := https://github.com/grafana-community/helm-charts/releases/download/tempo-3.2.1/tempo-3.2.1.tgz
+CHART_SHA_tempo-3.2.1          := 3389c896bd3c8f2a54f054ac00eb1881c34eff2b8e53053e3ad42c9f394925c3
+CHART_URL_grafana-14.4.1       := https://github.com/grafana-community/helm-charts/releases/download/grafana-14.4.1/grafana-14.4.1.tgz
+CHART_SHA_grafana-14.4.1       := 08fcc1f997fa8545c7e6132242c57fba902d103c9d5ebbe42063beafa00ed3df
+CHARTS_DIR := $(RUNTIME_DIR)/charts
+.PHONY: chart-archives
+chart-archives:
+	@set -eu; mkdir -p "$(CHARTS_DIR)"; \
+	fetch() { \
+		if printf '%s  %s\n' "$$2" "$$1" | sha256sum --check --status 2>/dev/null; then return; fi; \
+		$(DOWNLOAD) "$$1" "$$3"; printf '%s  %s\n' "$$2" "$$1" | sha256sum --check; \
+	}; \
+	fetch "$(CHARTS_DIR)/helm.tar.gz" $(HELM_SHA256) https://get.helm.sh/helm-v$(HELM_VERSION)-linux-amd64.tar.gz; \
+	tar -xzf "$(CHARTS_DIR)/helm.tar.gz" -C "$(CHARTS_DIR)" --strip-components=1 linux-amd64/helm; \
+	$(foreach a,$(CHART_ARCHIVES),fetch "$(CHARTS_DIR)/$(a).tgz" $(CHART_SHA_$(a)) $(CHART_URL_$(a));)
+
+.PHONY: charts
+charts: chart-archives pinned-agent
+	@set -eu; b="$(abspath $(RUNTIME_DIR))/agent"; s=0; \
+	t='Chart|OfACluster|PagePath|OptionalProcesses|RowsTake|TheMirror|SelfHostFull|RulesAreHanded|SecretsOfASite'; \
+	n=$$(go test -list "$$t" ./test/agent ./test/deploy | grep -c '^Test'); \
+	out=$$(AIOPS_HELM_BIN="$(abspath $(CHARTS_DIR))/helm" AIOPS_CHART_ARCHIVES="$(abspath $(CHARTS_DIR))" AIOPS_AGENT_BIN="$$b" \
+		go test -count=1 -v -timeout 30m -run "$$t" ./test/agent ./test/deploy 2>&1) || s=$$?; \
+	echo "$$out"; [ $$s -eq 0 ]; \
+	if echo "$$out" | grep -q -- '--- SKIP'; then echo "a case of the charts skipped" >&2; exit 1; fi; \
+	[ "$$(echo "$$out" | grep -c '^--- PASS')" -eq "$$n" ] && [ "$$n" -ge 20 ]
+
+# `make charts-package` writes the two archives of a release into CHARTS_OUT, with what each
+# packages and with the images of the release, each a reference by digest (ADR-005 decision 5).
+CHARTS_OUT ?= $(CHARTS_DIR)/out
+.PHONY: charts-package
+charts-package: chart-archives
+	@deploy/helm/package.sh "$(CHARTS_DIR)" "$(CHARTS_OUT)" "$(AIOPS_IMAGE)" "$(AIOPSCTL_IMAGE)"
+
+# `make charts-install` installs both charts on a cluster of the pinned kind and node image (register
+# entry kind), with the images of a release that the case of `make builder-image` builds from this
+# tree, and removes the cluster (ADR-005, "What the chart run confirms"). It needs the pinned
+# container runtime; `make check` does not run it.
+KIND_VERSION := v0.33.0
+KIND_SHA256  := aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+.PHONY: charts-install
+charts-install: chart-archives
+	@set -eu; p="$(abspath $(RUNTIME_DIR))/kind"; \
+	ok() { echo "$(KIND_SHA256)  $$p" | sha256sum --check --status; }; \
+	if ! ok 2>/dev/null; then $(DOWNLOAD) "$$p" https://github.com/kubernetes-sigs/kind/releases/download/$(KIND_VERSION)/kind-linux-amd64; fi; \
+	ok || { echo "kind has another SHA-256" >&2; exit 1; }; chmod 0755 "$$p"; \
+	r="$(abspath $(RUNTIME_DIR))/release"; rm -rf "$$r"; \
+	AIOPS_RELEASE_OUT="$$r" $(MAKE) --no-print-directory builder-image; \
+	deploy/helm/install-check.sh "$(abspath $(RUNTIME_DIR))" "$$r/image" "$$r/aiopsctl/bootstrap.sql"
+
 # The pinned container runtime of the jobs that pack, start and verify remote code
 # (ADR-054 decision 34, its note of 2026-12-07; ADR-063 decision 37; G3-D7): the Docker
 # static release with its engine, client, containerd, runc and docker-init, its build
@@ -221,7 +606,7 @@ RUNTIME_DIR     ?= $(if $(RUNNER_TEMP),$(RUNNER_TEMP)/aiops-runtime,$(CURDIR)/.r
 PLUGINS_DIR     := $(RUNTIME_DIR)/config/cli-plugins
 # The packages whose cases TestRemote* make remote-runtime runs; a package joins the
 # list in the commit that creates it (G3-D8).
-REMOTE_PKGS     := ./cmd/aiopsctl ./internal/container
+REMOTE_PKGS     := ./cmd/aiopsctl ./internal/container ./test/remote
 
 # `make runtime-files` fetches the programs alone. It needs no sudo and never
 # starts or stops a daemon (ADR-054 decision 34; ADR-063 decision 27). Check cached
@@ -329,6 +714,30 @@ QEMU_PACKAGE  := 1:8.2.2+ds-0ubuntu1
 FEDORA_DIR    ?= $(RUNTIME_DIR)
 MACHINE_DIR   ?= $(RUNTIME_DIR)/machine
 
+# What the two targets of the machine share, each a fragment of a recipe whose shell has the
+# directory of the machine in m and its status in s, behind the target machine-image: SAVE_STORES
+# writes the images of the two stores into the share, MACHINE writes the seed and the disk, and
+# $(call BOOT_MACHINE,<bound>) boots the machine, which runs job.sh of the share and powers off.
+define SAVE_STORES
+ids=$$(for i in $(STORE_IMAGES); do docker image inspect -f '{{.Id}}' $$i 2>/dev/null || { docker pull -q $$i >/dev/null && docker image inspect -f '{{.Id}}' $$i; } || exit 1; done) && \
+docker save -o $$m/share/stores.tar $$ids && chmod a+r $$m/share/stores.tar
+endef
+define MACHINE
+printf 'instance-id: aiops-systemd-units\nlocal-hostname: aiops-machine\n' > $$m/seed/meta-data && \
+printf '%s\n' '#cloud-config' 'runcmd:' "  - [sh, -c, 'mkdir -p /mnt/share && mount -t 9p -o trans=virtio,version=9p2000.L share /mnt/share; sh /mnt/share/job.sh; sync; poweroff']" > $$m/seed/user-data && \
+qemu-img create -q -f qcow2 -F qcow2 -b $(abspath $(FEDORA_DIR))/$(FEDORA_IMAGE) $$m/disk.qcow2 20G
+endef
+define BOOT_MACHINE
+if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then a='-machine q35,accel=kvm -cpu host'; else a='-machine q35,accel=tcg -cpu max'; fi; \
+echo "$@: $$a; $$(qemu-system-x86_64 --version | head -n 1)"; \
+[ $$s -ne 0 ] || timeout $(1) qemu-system-x86_64 $$a -smp 4 -m 6144 -display none -monitor none -serial file:$$m/console.log \
+	-drive if=virtio,file=$$m/disk.qcow2 \
+	-drive if=virtio,format=raw,readonly=on,file.driver=vvfat,file.dir=$$m/seed,file.label=CIDATA \
+	-virtfs local,path=$$m/share,mount_tag=share,security_model=none \
+	-virtfs local,path=$(CURDIR),mount_tag=repo,security_model=none,readonly=on \
+	-smbios type=1,serial=ds=nocloud -netdev user,id=n0,restrict=on -device virtio-net-pci,netdev=n0,romfile= || s=1
+endef
+
 # The job of the machine, which cloud-init runs as root from the seed: the pinned Docker
 # with its plugins, polkit, the site user with lingering, the rules of G3-D30 (polkit
 # for the start, stop and restart of remote-plugin-*.service; sudo for exactly the
@@ -381,10 +790,14 @@ as() { runuser -u site -- env -i HOME=$$home USER=site PATH=$$s/go/bin:/usr/loca
   DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$$uid/bus GORACE=log_path=$$home/race/report GOFLAGS= GOWORK=off GOTOOLCHAIN=local GOPROXY=off GOMODCACHE=$$s/mod AIOPS_CASE_PACKED=$$s/case AIOPS_CASE_RELEASED=$$s/release AIOPS_REMOTE_RUNTIME=systemd "$$@"; }
 as podman version
 as podman load -i $$s/stores.tar
+docker load -i $$s/stores.tar
 install -d -o site -m 0700 $$home/race
 as $$s/aiopsctl.test -test.list '^TestSystemdUnits' > $$s/list.txt
 as $$s/aiopsctl.test -test.v -test.count=1 -test.timeout=60m -test.run '^TestSystemdUnits' > $$s/test.log 2>&1
 echo $$? > $$s/test.exit
+cd $(CURDIR)/test/remote
+as env AIOPS_REMOTE_RUNTIME=podman $$s/remote.test -test.v -test.count=1 -test.timeout=30m -test.run '^TestRemoteEgress$$' > $$s/egress.log 2>&1
+echo $$? > $$s/egress.exit
 mkdir -p $$s/race && cp $$home/race/report.* $$s/race/
 journalctl -b --no-pager > $$s/journal.txt
 endef
@@ -405,8 +818,8 @@ export MACHINE_JOB
 # release, which the job builds on the host with the pinned toolchain module of its module
 # cache, and whose aiopsctl, which embeds the binary that drives a remote process, runs
 # plugin verify of the example on Podman in the machine (G3-D25); the images of the two
-# stores, which the Podman of the site user loads, since the kernel of the smoke case
-# boots aiops-base on them and the machine reaches no registry (ADR-064 decision 36); and
+# stores, which the Podman of the site user and Docker load, since the kernels of the cases
+# boot aiops-base on them and the machine reaches no registry (ADR-064 decision 36); and
 # carries out the report and the journal;
 # the other is the checkout, read-only, at its own path, in which the cases run as go
 # test runs them. The test binary is race-built on the host, with cgo, and needs only the
@@ -418,7 +831,9 @@ export MACHINE_JOB
 # unit (S2b report §4 (at) 7). Its network
 # is QEMU's user network, restricted, so the machine reaches no other host. The target
 # fails on a skip, on a race report and on a count of top-level passes other than the
-# number of cases that -test.list lists. It needs no sudo on the host: the rule that gives /dev/kvm to
+# number of cases that -test.list lists. After them the machine runs TestRemoteEgress of
+# test/remote on the rootless Podman of the site user, the case that remote-runtime runs on
+# Docker (ADR-047, the addition proposed on 2026-12-23). It needs no sudo on the host: the rule that gives /dev/kvm to
 # the user and the install of QEMU are steps of the job (decided under the owner's
 # delegation of 2026-12-05, S2b report §4). The steps on the host, the pack of the
 # example, whose image buildx builds, and the test release, run on the client and the
@@ -426,16 +841,17 @@ export MACHINE_JOB
 # of CI does before this target, and on the default engine otherwise, as remote-runtime
 # does; the toolchain module that the test release builds with is downloaded first.
 STORE_IMAGES = $(shell sed -n 's/^\t\(Postgres\|ObjectStore\)Image *= "\(.*\)"$$/\2/p' internal/container/store.go)
-.PHONY: systemd-units
-systemd-units:
-	$(MAKE) --no-print-directory runtime-files
-	go mod download $(TOOLCHAIN)
-	@# Each download lands under a temporary name, and only one whose SHA-256 is the pinned
-	@# one is renamed into place, so that a download cut off leaves no file that a later
-	@# run takes as fetched.
+# Each download lands under a temporary name, and only one whose SHA-256 is the pinned one is
+# renamed into place, so that a download cut off leaves no file that a later run takes as fetched.
+.PHONY: machine-image systemd-units
+machine-image:
+	mkdir -p $(FEDORA_DIR)
 	[ -f $(FEDORA_DIR)/$(FEDORA_IMAGE) ] || { $(DOWNLOAD) $(FEDORA_DIR)/$(FEDORA_IMAGE).part $(FEDORA_URL)/Cloud/x86_64/images/$(FEDORA_IMAGE) && \
 		echo '$(FEDORA_SHA256)  $(FEDORA_DIR)/$(FEDORA_IMAGE).part' | sha256sum -c - && mv $(FEDORA_DIR)/$(FEDORA_IMAGE).part $(FEDORA_DIR)/$(FEDORA_IMAGE); }
 	echo '$(FEDORA_SHA256)  $(FEDORA_DIR)/$(FEDORA_IMAGE)' | sha256sum -c -
+systemd-units:
+	$(MAKE) --no-print-directory runtime-files machine-image
+	go mod download $(TOOLCHAIN)
 	for p in $(POLKIT_RPMS); do f=$(RUNTIME_DIR)/$${p%%:*}; \
 		[ -f $$f ] || { $(DOWNLOAD) $$f.part $(FEDORA_URL)/Everything/x86_64/os/Packages/p/$${p%%:*} && echo "$${p##*:}  $$f.part" | sha256sum -c - && mv $$f.part $$f; } || exit 1; \
 		echo "$${p##*:}  $$f" | sha256sum -c - || exit 1; done
@@ -444,26 +860,17 @@ systemd-units:
 	m=$(MACHINE_DIR); s=0; rm -rf $$m; mkdir -p $$m/seed $$m/share/docker $$m/share/rpms && \
 	cp $(RUNTIME_DIR)/bin/* $$m/share/docker/ && cp $(PLUGINS_DIR)/docker-buildx $(PLUGINS_DIR)/docker-compose $$m/share/ && \
 	for p in $(POLKIT_RPMS); do cp $(RUNTIME_DIR)/$${p%%:*} $$m/share/rpms/ || exit 1; done && \
-	go test -race -c -o $$m/share/aiopsctl.test ./cmd/aiopsctl && CGO_ENABLED=0 go build -o $$m/share/aiopsctl ./cmd/aiopsctl && \
+	go test -race -c -o $$m/share/aiopsctl.test ./cmd/aiopsctl && go test -race -c -o $$m/share/remote.test ./test/remote && CGO_ENABLED=0 go build -o $$m/share/aiopsctl ./cmd/aiopsctl && \
 	cp -RL $$(go env GOROOT) $$m/share/go && chmod -R u+w $$m/share/go && \
 	mkdir -p $$m/share/case && AIOPS_CASE_PACK=$$m/share/case go test -count=1 -run '^TestPackTheRemoteExample$$' ./cmd/aiopsctl && \
 	mkdir -p $$m/share/release && AIOPS_CASE_RELEASE=$$m/share/release go test -count=1 -timeout 40m -run '^TestBuildTheTestRelease$$' ./cmd/aiopsctl && chmod -R a+rX $$m/share/release && \
-	ids=$$(for i in $(STORE_IMAGES); do docker image inspect -f '{{.Id}}' $$i 2>/dev/null || { docker pull -q $$i >/dev/null && docker image inspect -f '{{.Id}}' $$i; } || exit 1; done) && \
-	docker save -o $$m/share/stores.tar $$ids && chmod a+r $$m/share/stores.tar && \
+	$(SAVE_STORES) && \
 	src=$$(go env GOMODCACHE) && GOMODCACHE=$$m/share/mod GOPROXY=file://$$src/cache/download GOSUMDB=off GOFLAGS=-modcacherw go mod download && chmod -R a+rX $$m/share/mod && \
 	printf '%s\n' "$$MACHINE_JOB" > $$m/share/job.sh && \
-	printf 'instance-id: aiops-systemd-units\nlocal-hostname: aiops-machine\n' > $$m/seed/meta-data && \
-	printf '%s\n' '#cloud-config' 'runcmd:' "  - [sh, -c, 'mkdir -p /mnt/share && mount -t 9p -o trans=virtio,version=9p2000.L share /mnt/share; sh /mnt/share/job.sh; sync; poweroff']" > $$m/seed/user-data && \
-	qemu-img create -q -f qcow2 -F qcow2 -b $(abspath $(FEDORA_DIR))/$(FEDORA_IMAGE) $$m/disk.qcow2 20G || s=1; \
-	if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then a='-machine q35,accel=kvm -cpu host'; else a='-machine q35,accel=tcg -cpu max'; fi; \
-	echo "systemd-units: $$a; $$(qemu-system-x86_64 --version | head -n 1)"; \
-	[ $$s -ne 0 ] || timeout 80m qemu-system-x86_64 $$a -smp 4 -m 6144 -display none -monitor none -serial file:$$m/console.log \
-		-drive if=virtio,file=$$m/disk.qcow2 \
-		-drive if=virtio,format=raw,readonly=on,file.driver=vvfat,file.dir=$$m/seed,file.label=CIDATA \
-		-virtfs local,path=$$m/share,mount_tag=share,security_model=none \
-		-virtfs local,path=$(CURDIR),mount_tag=repo,security_model=none,readonly=on \
-		-smbios type=1,serial=ds=nocloud -netdev user,id=n0,restrict=on -device virtio-net-pci,netdev=n0,romfile= || s=1; \
-	cat $$m/share/job.log $$m/share/test.log 2>/dev/null; \
+	$(MACHINE) || s=1; \
+	$(call BOOT_MACHINE,80m); \
+	cat $$m/share/job.log $$m/share/test.log $$m/share/egress.log 2>/dev/null; \
+	if [ "$$(cat $$m/share/egress.exit 2>/dev/null)" != 0 ] || ! grep -q -- '^--- PASS: TestRemoteEgress' $$m/share/egress.log; then echo 'systemd-units: the network allow-list did not pass on Podman'; s=1; fi; \
 	want=$$(grep -c '^TestSystemdUnits' $$m/share/list.txt 2>/dev/null); got=$$(grep -c -- '^--- PASS: TestSystemdUnits' $$m/share/test.log 2>/dev/null); \
 	if [ "$$(cat $$m/share/test.exit 2>/dev/null)" != 0 ]; then echo 'systemd-units: the cases did not pass in the machine'; s=1; fi; \
 	if grep -q -- '--- SKIP' $$m/share/test.log 2>/dev/null; then echo 'systemd-units: a case skipped'; s=1; fi; \
@@ -471,15 +878,6 @@ systemd-units:
 	if ls $$m/share/race/report.* >/dev/null 2>&1; then cat $$m/share/race/report.*; echo 'systemd-units: the race-built test binary reported a data race'; s=1; fi; \
 	if [ $$s -ne 0 ]; then tail -n 200 $$m/share/journal.txt $$m/console.log 2>/dev/null; fi; \
 	rm -rf $$m; exit $$s
-
-# `make peer-check` is the peer-credential step of the `test` job (ADR-062 decision 18):
-# a client run as root is refused by reload-socket and one run as another user cannot
-# open its socket. It needs passwordless sudo, so `make check` does not run it. It fails,
-# and does not skip, when it cannot run the cases.
-.PHONY: peer-check
-peer-check:
-	out=$$(AIOPS_PEER_SUDO=1 go test -count=1 -v -run '^TestPeerCredentialsAcrossUsers$$' ./plugins/reload-socket 2>&1); s=$$?; \
-	echo "$$out"; [ $$s -eq 0 ] && echo "$$out" | grep -q -- '--- PASS: TestPeerCredentialsAcrossUsers'
 
 # `make plugin-check` is standing rule 2 (ADR-060 decisions 32 and 36; ADR-020 decision
 # 13; ADR-061 decision 23), which `make check` runs last and the job `plugin-check` of CI
@@ -495,18 +893,19 @@ peer-check:
 # passes, unless AIOPS_PLUGIN_CHECK_RUNTIME is "required", the switch of ADR-061
 # decision 62 that the job plugin-check of CI sets, with the pinned runtime, so that a step
 # that did not run fails it. From T4 the plugins it checks include the remote Python
-# stamper, examples/stamper-remote, which step 4 starts on the pinned interpreter and
-# whose step 7 packs its image from the base image by digest and the wheels that this
-# target fills before the case runs (ADR-063 decisions 19 and 31; ADR-044 decision 37,
+# stamper, examples/stamper-remote, and from S5 the notifier examples/notifier-remote-python,
+# which step 4 starts on the pinned interpreter and whose step 7 packs its image from the base
+# image by digest and the wheels that this target fills before the case runs (ADR-063 decisions 19 and 31; ADR-044 decision 37,
 # Q18: the Python examples need the interpreter on the machine that runs the target). The
 # target therefore needs python-env and runs under its environment (G4-D3, G4-D24, G4-D25).
 .PHONY: plugin-check
 plugin-check: python-env
 	set -a; . $(PYENV); set +a; \
-	rm -rf examples/stamper-remote/wheels; mkdir -p examples/stamper-remote/wheels; \
-	cp $(WHEELHOUSE)/grpcio-*.whl $(WHEELHOUSE)/protobuf-*.whl \
-		$(WHEELHOUSE)/opentelemetry_proto-*.whl $(WHEELHOUSE)/typing_extensions-*.whl \
-		$(PYLOCAL)/wheelhouse/aiops_sdk-*.whl examples/stamper-remote/wheels/; \
+	for d in stamper-remote notifier-remote-python; do \
+		rm -rf examples/$$d/wheels; mkdir -p examples/$$d/wheels; \
+		cp $(WHEELHOUSE)/grpcio-*.whl $(WHEELHOUSE)/protobuf-*.whl \
+			$(WHEELHOUSE)/opentelemetry_proto-*.whl $(WHEELHOUSE)/typing_extensions-*.whl \
+			$(PYLOCAL)/wheelhouse/aiops_sdk-*.whl examples/$$d/wheels/ || exit 1; done; \
 	out=$$(go test -count=1 -v -timeout 20m -run '^(TestPluginCheckOnEveryPlugin|TestPluginCheckFlagsForeignSchemaAndPolicy|TestBootOfEachPluginsRow)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && ! echo "$$out" | grep -q -- '--- SKIP' && \
 		[ $$(echo "$$out" | grep -c -- '^--- PASS: Test') -eq 3 ]
@@ -795,28 +1194,36 @@ check-steps:
 	$(KC) lines internal/plugingen 1400
 	@# cmd/aiopsctl and its launcher, internal/aiopsctl, which the aiopsctl that dist build
 	@# writes runs too, share one budget (ADR-060 decision 35, second note of 2026-11-25).
-	$(KC) lines cmd/aiopsctl/smokeboot 400
+	$(KC) lines cmd/aiopsctl/smokeboot 400 intrees
+	$(KC) lines cmd/aiopsctl/smokeboot/intrees 100
 	$(KC) lines cmd/aiopsctl:internal/aiopsctl 300 smokeboot
 	$(KC) lines internal/builder 4900
 	@# ADR-061: the operations library, plugins/operations: the row package, internal/
-	@# skipped, and its internal package, with the client of reload-socket (ADR-062
-	@# decision 16), each. The exit cap follows ADR-063 decision 36. The internal
+	@# skipped, and its internal package, with the client of the plugin manager
+	@# (ADR-067 decision 10), each. The exit cap follows ADR-063 decision 36. The internal
 	@# package had 7,600 lines while provisional (6,200 until 2026-12-07).
 	$(KC) lines plugins/operations 200 internal
-	$(KC) lines plugins/operations/internal/operations 8400
+	$(KC) lines plugins/operations/internal/operations 9500
+	$(KC) lines plugins/operations/internal/index 900
+	$(KC) lines plugins/operations/internal/layers 250
+	$(KC) lines plugins/operations/internal/seed 200
+	$(KC) lines plugins/operations/internal/signing 300
+	$(KC) lines plugins/operations/internal/submit 600
+	$(KC) lines plugins/operations/internal/served 200
 	@# The other production packages that S2a adds (owner answer (4d) of 2026-11-25), and
 	@# the root package, manifests.go, each directory under the root a tree of its own.
-	$(KC) lines internal/vet 1500
+	$(KC) lines internal/vet 1900
 	$(KC) lines internal/packsuite 400
 	$(KC) lines internal/authoring 2100
-	$(KC) lines plugins/reload-socket 400 internal
-	$(KC) lines plugins/reload-socket/internal/socket 200
 	$(KC) lines templates 300
 	$(KC) lines sdk/testkit/cycle 200
+	$(KC) lines sdk/testkit/twotenants 200
+	$(KC) lines sdk/def/internal/calllog 200
 	$(KC) lines sdk/testkit/ocitest 400
 	@# ADR-063 decision 29: the mark of a test that is expected to fail, a package that S2b
 	@# adds, at its exit cap under decision 36.
 	$(KC) lines sdk/testkit/expectfail 200
+	$(KC) lines sdk/testkit/managertest 200
 	$(KC) lines sdk/testkit/sqlfake 300 embedded
 	$(KC) lines sdk/testkit/sqlfake/embedded 400
 	@# ADR-063 decision 36: the packages that S2b adds, each at its exit cap
@@ -838,13 +1245,15 @@ check-steps:
 	@# that runs the container runtime, and plugins/operations/internal/unit, the renderer
 	@# of the unit files; internal/container has 2,100 lines at the S2b exit (2,000 at the first settlement, 1,600 while
 	@# provisional, 1,700 from the note of 2026-12-10 and 1,800 from the note of
-	@# 2026-12-11), and plugins/operations/internal/unit has 300 (700 while provisional).
+	@# 2026-12-11), and plugins/operations/internal/unit has 300 (700 while provisional), its writer of the syntax, unitfile, apart.
 	$(KC) lines internal/remotesuite 500
 	$(KC) lines internal/sqlsite 200
 	$(KC) lines internal/container 2800
+	$(KC) lines internal/egress 200
 	$(KC) lines plugins/operations/internal/unit 300
+	$(KC) lines plugins/operations/internal/unitfile 100
 	$(KC) lines sdk/remotehost:sdk/remotehost/telemetry 2700 telemetry
-	$(KC) lines sdk/remote 500 handshake v0 kernelside 'def/*/v*'
+	$(KC) lines sdk/remote 500 handshake v0 kernelside 'def/*/v*' 'api/*/v*'
 	$(KC) lines sdk/remote/handshake 100 generated=*.pb.go generated=zz_*.go
 	$(KC) lines sdk/remote/v0 100 generated=*.pb.go generated=zz_*.go
 	$(KC) lines sdk/remote/kernelside 2200
@@ -852,7 +1261,7 @@ check-steps:
 	@# python/ except tests/ and the generated files, _build/ included, counted from the
 	@# commit that creates the directory (G4-D1).
 	$(KC) lines python 4200 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
-	$(KC) lines tools/adaptergen 2500
+	$(KC) lines tools/adaptergen 2900
 	$(KC) lines tools/teststores 200
 	$(KC) lines sdk/def/sidecars/v0 100 fake conformance
 	$(KC) lines sdk/def/sidecars/v0/fake 200
@@ -868,10 +1277,11 @@ check-steps:
 	$(KC) lines plugins/sql-postgres 1200
 	$(KC) lines plugins/sql-platform 600
 	$(KC) lines sdk/def/durable/v0 600 fake conformance
-	$(KC) lines sdk/def/durable/v0/fake 300
-	$(KC) lines sdk/def/durable/v0/conformance 400
+	$(KC) lines sdk/def/durable/v0/fake 500
+	$(KC) lines sdk/def/durable/v0/conformance 600
 	$(KC) lines plugins/durable:plugins/durable/internal/core 3100 internal
-	$(KC) lines sdk/def/kv/v0 100 fake conformance
+	$(KC) lines plugins/durable/internal/ledger 600
+	$(KC) lines sdk/def/kv/v0 200 fake conformance
 	$(KC) lines sdk/def/kv/v0/fake 400
 	$(KC) lines sdk/def/kv/v0/conformance 800
 	$(KC) lines plugins/kv-postgres 500
@@ -879,10 +1289,10 @@ check-steps:
 	$(KC) lines sdk/def/kek/v0/fake 200
 	$(KC) lines sdk/def/kek/v0/conformance 300
 	$(KC) lines plugins/kek-local-file 300
-	$(KC) lines sdk/def/secrets/v0 100 fake conformance
+	$(KC) lines sdk/def/secrets/v0 200 fake conformance
 	$(KC) lines sdk/def/secrets/v0/fake 300
-	$(KC) lines sdk/def/secrets/v0/conformance 400
-	$(KC) lines plugins/secrets:plugins/secrets/internal/envelope 600 internal
+	$(KC) lines sdk/def/secrets/v0/conformance 600
+	$(KC) lines plugins/secrets:plugins/secrets/internal/envelope 700 internal
 	$(KC) lines sdk/def/limiter/v0 200 fake conformance
 	$(KC) lines sdk/def/limiter/v0/fake 300
 	$(KC) lines sdk/def/limiter/v0/conformance 400
@@ -894,35 +1304,193 @@ check-steps:
 	$(KC) lines sdk/def/tracer/v0/fake 200
 	$(KC) lines sdk/def/tracer/v0/conformance 400
 	$(KC) lines plugins/telemetry 400
-	$(KC) lines sdk/def/blob/v0 100 fake conformance
+	$(KC) lines sdk/def/health/v0 350 fake conformance
+	$(KC) lines sdk/def/health/v0/fake 50
+	$(KC) lines sdk/def/health/v0/conformance 300
+	$(KC) lines sdk/def/plugininventory/v0 150 fake conformance
+	$(KC) lines sdk/def/plugininventory/v0/fake 150
+	$(KC) lines sdk/def/plugininventory/v0/conformance 300
+	$(KC) lines plugins/plugin-inventory 300
+	$(KC) lines sdk/def/pluginindex/v0 100 fake conformance
+	$(KC) lines sdk/def/pluginindex/v0/fake 150
+	$(KC) lines sdk/def/pluginindex/v0/conformance 250
+	$(KC) lines plugins/plugin-index 150
+	@# The plugin manager of S6a with its definition, and its routes (ADR-067, the note on S6A-09).
+	$(KC) lines sdk/def/pluginmanager/v0 250 fake conformance wire
+	$(KC) lines sdk/def/pluginmanager/v0/wire 500
+	$(KC) lines sdk/def/pluginmanager/v0/fake 400
+	$(KC) lines sdk/def/pluginmanager/v0/conformance 350
+	$(KC) lines plugins/plugin-manager:plugins/plugin-manager/internal/core 900 internal
+	$(KC) lines plugins/admin-api/internal/plugins 250
+	$(KC) lines sdk/def/logs/v0 150 fake conformance
+	$(KC) lines sdk/def/logs/v0/fake 150
+	$(KC) lines sdk/def/logs/v0/conformance 300
+	$(KC) lines plugins/log-export 300
+	$(KC) lines plugins/telemetry-otlp:plugins/telemetry-otlp/internal/otlp 800 internal
+	$(KC) lines sdk/def/blob/v0 200 fake conformance
 	$(KC) lines sdk/def/blob/v0/fake 200
 	$(KC) lines sdk/def/blob/v0/conformance 500
 	$(KC) lines plugins/blob-s3:plugins/blob-s3/internal/s3 700 internal
 	$(KC) lines plugins/jobs-queue:plugins/jobs-queue/internal/core 1700 internal
 	$(KC) lines sdk/def/http/v0 200 fake conformance
 	$(KC) lines sdk/def/http/v0/fake 300
-	$(KC) lines sdk/def/http/v0/conformance 500
-	$(KC) lines plugins/http-server:plugins/http-server/internal/core 500 internal
+	$(KC) lines sdk/def/http/v0/conformance 700
+	$(KC) lines sdk/def/gateway/v0 100 fake conformance
+	$(KC) lines sdk/def/gateway/v0/fake 200
+	$(KC) lines sdk/def/gateway/v0/conformance 1100
+	$(KC) lines plugins/gateway-renderer/internal/render 900
+	$(KC) lines plugins/gateway-renderer:plugins/gateway-renderer/internal/readback 700 internal
+	$(KC) lines plugins/gateway-renderer/internal/files 200
+	$(KC) lines plugins/http-server:plugins/http-server/internal/core 1100 internal
+	$(KC) lines sdk/def/dialer/v0 200 fake conformance
+	$(KC) lines sdk/def/dialer/v0/fake 300
+	$(KC) lines sdk/def/dialer/v0/conformance 400
+	$(KC) lines plugins/dialer-guarded 300
+	@# The two query definitions of S8a, what they share, and their rows.
+	$(KC) lines sdk/def/internal/queryapi 350
+	$(KC) lines sdk/def/internal/queryreplay 250
+	$(KC) lines sdk/def/metricsquery/v0 500 fake conformance
+	$(KC) lines sdk/def/metricsquery/v0/fake 100
+	$(KC) lines sdk/def/metricsquery/v0/conformance 450
+	$(KC) lines plugins/metrics-query-http 150
+	$(KC) lines sdk/def/logsquery/v0 500 fake conformance
+	$(KC) lines sdk/def/logsquery/v0/fake 100
+	$(KC) lines sdk/def/logsquery/v0/conformance 450
+	$(KC) lines plugins/logs-query-http 150
+	$(KC) lines sdk/entity 200
+	$(KC) lines lab/eval:lab/eval/cmd/grade 1100 cmd
 	$(KC) lines plugins/events-outbox:plugins/events-outbox/internal/core 1200 internal
 	$(KC) lines sdk/def/jobs/v0 400 fake conformance
-	$(KC) lines sdk/def/jobs/v0/fake 900
+	$(KC) lines sdk/def/jobs/v0/fake 1100
 	$(KC) lines sdk/def/jobs/v0/conformance 1400
 	$(KC) lines sdk/def/events/v0 200 fake conformance
 	$(KC) lines sdk/def/events/v0/fake 500
 	$(KC) lines sdk/def/events/v0/conformance 900
+	$(KC) lines sdk/def/audit/v0 500 fake conformance
+	$(KC) lines sdk/def/audit/v0/fake 300
+	$(KC) lines sdk/def/audit/v0/conformance 800
+	$(KC) lines plugins/audit-chain:plugins/audit-chain/internal/core 600 internal
+	@# The first packages of S7: the registry of the fleet templates and its dispatcher.
+	$(KC) lines sdk/def/fleettemplates/v0 500 fake conformance
+	$(KC) lines sdk/def/fleettemplates/v0/fake 500
+	$(KC) lines sdk/def/fleettemplates/v0/conformance 750
+	$(KC) lines plugins/fleet-composer:plugins/fleet-composer/internal/composer 900 internal
+	$(KC) lines sdk/def/fleet/v0 450 fake conformance
+	$(KC) lines sdk/def/fleet/v0/fake 550
+	$(KC) lines sdk/def/fleet/v0/conformance 950
+	$(KC) lines plugins/fleet:plugins/fleet/internal/core 1700 internal
+	$(KC) lines plugins/fleet-agentapi 250
+	$(KC) lines plugins/fleet/internal/mgmt 300
+	$(KC) lines plugins/fleet-sweeper 300
+	$(KC) lines plugins/fleet-template-ebpf-profiles 70
+	$(KC) lines plugins/fleet-template-ebpf-traces 70
+	$(KC) lines plugins/fleet-template-host-logs 100
+	$(KC) lines plugins/fleet-template-host-metrics 70
+	$(KC) lines plugins/fleet-template-otlp-receiver 70
+	$(KC) lines plugins/fleet-template-self-monitoring 70
+	@# The first packages of S8a: the registry of the providers of models and its two rows.
+	$(KC) lines sdk/def/llm/v0 600 fake conformance
+	$(KC) lines sdk/def/llm/v0/fake 500
+	$(KC) lines sdk/def/llm/v0/conformance 800
+	$(KC) lines plugins/llm-gateway:plugins/llm-gateway/internal/core 2300 internal
+	$(KC) lines sdk/def/llmproviders/v0 950 fake conformance
+	$(KC) lines sdk/def/llmproviders/v0/fake 400
+	$(KC) lines sdk/def/llmproviders/v0/conformance 900
+	$(KC) lines plugins/llm-provider-openai-compatible:plugins/llm-provider-openai-compatible/internal/wire 700 internal
+	$(KC) lines plugins/llm-provider-replay 100
 	$(KC) lines plugins/config-refs 200 internal
 	$(KC) lines plugins/config-refs/internal/refs 300
 	$(KC) lines sdk/def/configrefs/v0 300 fake conformance
-	$(KC) lines sdk/def/launch/v0 1400 fake conformance
+	$(KC) lines sdk/def/launch/v0 1600 fake conformance
 	$(KC) lines sdk/def/loader/v0 600 fake conformance
 	$(KC) lines sdk/def/composition/v0 200 fake conformance
-	$(KC) lines plugins/reload:plugins/reload/internal/engine 1100 internal
+	$(KC) lines plugins/reload:plugins/reload/internal/engine 1300 internal
+	$(KC) lines plugins/reload/internal/committer 400
+	$(KC) lines plugins/reload/internal/records 200
 	$(KC) lines sdk/def/reload/v0 700 fake conformance
 	$(KC) lines plugins/sidecars-static 700
-	$(KC) lines sdk/def/tenants/v0:sdk/def/tenants/v0/internal 200 fake conformance internal
-	$(KC) lines sdk/def/tenants/v0/fake 100
-	$(KC) lines sdk/def/tenants/v0/conformance 200
+	$(KC) lines sdk/def/tenants/v0:sdk/def/tenants/v0/internal 900 fake conformance internal
+	$(KC) lines sdk/def/tenants/v0/fake 600
+	$(KC) lines sdk/def/tenants/v0/conformance 900
 	$(KC) lines plugins/tenant-handle 100
+	$(KC) lines sdk/def/tenantlifecycle/v0 250 fake conformance
+	$(KC) lines sdk/def/tenantlifecycle/v0/fake 200
+	$(KC) lines sdk/def/tenantlifecycle/v0/conformance 300
+	$(KC) lines plugins/tenant-lifecycle 500
+	$(KC) lines plugins/stack-provisioning:plugins/stack-provisioning/internal/stores 500 internal
+	$(KC) lines plugins/tenant-directory:plugins/tenant-directory/internal/directory 1100 internal
+	$(KC) lines sdk/def/tenanttrees/v0 100 fake conformance
+	$(KC) lines sdk/def/tenanttrees/v0/fake 250
+	$(KC) lines sdk/def/tenanttrees/v0/conformance 300
+	$(KC) lines plugins/tenant-trees:plugins/tenant-trees/internal/trees 1100 internal
+	$(KC) lines plugins/admin-api 400 internal
+	$(KC) lines sdk/def/tokens/v0 900 fake conformance
+	$(KC) lines sdk/def/tokens/v0/fake 750
+	$(KC) lines sdk/def/tokens/v0/conformance 1200
+	$(KC) lines plugins/auth:plugins/auth/internal/issuer 1800 internal
+	$(KC) lines plugins/auth-endpoints 450
+	$(KC) lines plugins/auth-keys 250
+	$(KC) lines sdk/gate 500
+	$(KC) lines sdk/guard 200
+	$(KC) lines sdk/def/identities/v0:sdk/def/identities/v0/internal 500 fake conformance internal
+	$(KC) lines sdk/def/identities/v0/fake 300
+	$(KC) lines sdk/def/identities/v0/conformance 1000
+	$(KC) lines plugins/identity 100
+	$(KC) lines plugins/identity-service-token 150
+	$(KC) lines plugins/identity-site-operator 150
+	$(KC) lines plugins/identity-oidc:plugins/identity-oidc/internal/keys 500 internal
+	$(KC) lines sdk/def/pii/v0 100 fake conformance
+	$(KC) lines sdk/def/pii/v0/fake 200
+	$(KC) lines sdk/def/pii/v0/conformance 400
+	$(KC) lines plugins/notifications:plugins/notifications/internal/core 1000 internal
+	$(KC) lines sdk/def/signals/v0 1000 fake conformance
+	$(KC) lines sdk/def/signals/v0/fake 700
+	$(KC) lines sdk/def/signals/v0/conformance 1150
+	$(KC) lines sdk/def/correlator/v0 100 fake conformance
+	$(KC) lines sdk/def/correlator/v0/fake 200
+	$(KC) lines sdk/def/correlator/v0/conformance 200
+	$(KC) lines sdk/def/incidents/v0 200 fake conformance
+	$(KC) lines sdk/def/incidents/v0/fake 300
+	$(KC) lines sdk/def/incidents/v0/conformance 300
+	$(KC) lines plugins/signal-core:plugins/signal-core/internal/core 1550 internal
+	$(KC) lines plugins/signal-ingest-alert-webhook 200
+	$(KC) lines plugins/signal-ingest-generic-json 200
+	$(KC) lines plugins/signal-ingest-gitops-webhook 270
+	$(KC) lines plugins/signal-ingest-policyreport 280
+	$(KC) lines plugins/correlate 300
+	$(KC) lines plugins/storm-mode 300
+	$(KC) lines sdk/def/compliance/v0 360 fake conformance
+	$(KC) lines sdk/def/compliance/v0/fake 360
+	$(KC) lines sdk/def/compliance/v0/conformance 360
+	$(KC) lines plugins/compliance:plugins/compliance/internal/core:plugins/compliance/internal/catalogue 1850 internal
+	$(KC) lines plugins/notifier-webhook 400
+	$(KC) lines plugins/notifier-email:plugins/notifier-email/internal/relay 650 internal
+	$(KC) lines plugins/pii-pseudonym:plugins/pii-pseudonym/internal/scrub 700 internal
+	$(KC) lines sdk/def/notifiers/v0 350 fake conformance
+	$(KC) lines sdk/def/notifiers/v0/fake 600
+	$(KC) lines sdk/def/notifiers/v0/conformance 1300
+	$(KC) lines sdk/def/internal/callguard 100
+	$(KC) lines sdk/def/approval/v0 550 fake conformance
+	$(KC) lines sdk/def/approval/v0/fake 600
+	$(KC) lines sdk/def/approval/v0/conformance 1000
+	$(KC) lines plugins/approval:plugins/approval/internal/floor 900 internal
+	$(KC) lines plugins/change-hub:plugins/change-hub/internal/hub 1800 internal
+	$(KC) lines plugins/credential-lease:plugins/credential-lease/internal/vault 550 internal
+	$(KC) lines plugins/approval-surface-api 300
+	$(KC) lines plugins/remediation:plugins/remediation/internal/dispatch 700 internal
+	$(KC) lines plugins/verify-readback 100
+	$(KC) lines sdk/def/changes/v0 650 fake conformance
+	$(KC) lines sdk/def/changes/v0/fake 600
+	$(KC) lines sdk/def/changes/v0/conformance 800
+	$(KC) lines sdk/def/verifiers/v0 200 fake conformance
+	$(KC) lines sdk/def/verifiers/v0/fake 300
+	$(KC) lines sdk/def/verifiers/v0/conformance 550
+	$(KC) lines sdk/def/credentials/v0 200 fake conformance
+	$(KC) lines sdk/def/credentials/v0/fake 450
+	$(KC) lines sdk/def/credentials/v0/conformance 800
+	$(KC) lines sdk/def/executors/v0 350 fake conformance
+	$(KC) lines sdk/def/executors/v0/fake 550
+	$(KC) lines sdk/def/executors/v0/conformance 1350
 	$(KC) lines plugins/remote:plugins/remote/internal/proxy 2200 internal
 	$(KC) lines . 100 $$(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')
 	go run ./tools/pluginapi .
@@ -940,11 +1508,12 @@ check-steps:
 	@# tools/python-stdlib.txt and imports.python (decision 38). ADR-060
 	@# decision 28: no package under test/ or examples/ in cmd/aiops or cmd/aiopsctl. ADR-061
 	@# decision 21: no part of the toolbox (plugingen, the analyzer, the templates, the
-	@# suites) in cmd/aiops. ADR-044, Consequences: no package of golang.org/x/mod in
+	@# suites) in cmd/aiops; cmd/aiops-contrib is held to the rules of cmd/aiops from S6a.
+	@# ADR-044, Consequences: no package of golang.org/x/mod in
 	@# cmd/aiops but semver and sumdb/note, which sigstore-go links; the module zip is the
 	@# toolbox's.
 	$(KC) imports . tools/upstream-components.yaml
-	$(KC) pluginvet plugins loader boot
+	$(KC) pluginvet plugins loader boot $(wildcard contrib)
 	go run ./tools/deflint .
 	@# ADR-060 decisions 11, 20, 28 and 36: manifest parity of every plugin.yaml and its generated tests,
 	@# and of the signed distribution manifest of each binary built in the repository; the
@@ -973,13 +1542,14 @@ check-steps:
 	@# ADR-060 decision 35 and ADR-063 decision 36: each toy definition package, at the cap
 	@# fixed at the S2a exit, and its fake and its suite, at their exit caps of S2b;
 	@# and the generated Go of each contrib definition in the module sdk/remote, every
-	@# sdk/remote/def/<name>/v<N> in the tree, at its exit cap (decision 44).
+	@# sdk/remote/def/<name>/v<N> in the tree, at its exit cap (decision 44), and with the
+	@# same cap that of each API, sdk/remote/api/<name>/v<N> (ADR-068 decision 35).
 	for d in echoers stampers; do \
 		$(KC) lines sdk/def/$$d/v0 100 fake conformance && \
 		$(KC) lines sdk/def/$$d/v0/fake 300 && \
 		$(KC) lines sdk/def/$$d/v0/conformance 800 || exit 1; \
 	done
-	for p in sdk/remote/def/*/v*; do \
+	for p in sdk/remote/def/*/v* sdk/remote/api/*/v*; do \
 		$(KC) lines $$p 100 generated=*.pb.go generated=zz_*.go || exit 1; \
 	done
 	@# ADR-060 decision 35: the suite of each other definition, a package of its own, at
@@ -988,7 +1558,7 @@ check-steps:
 	$(KC) lines sdk/def/clock/v0/conformance 200
 	$(KC) lines sdk/def/composition/v0/conformance 400
 	$(KC) lines sdk/def/configrefs/v0/conformance 400
-	$(KC) lines sdk/def/reload/v0/conformance 200
+	$(KC) lines sdk/def/reload/v0/conformance 300
 	$(KC) lines sdk/def/launch/v0/conformance 800
 	@# ADR-060 decision 35 and ADR-061, Consequences: the commands definition, its fake and its
 	@# suite; the cli row and each command row. command-plugin has its cap of the S3 exit
@@ -1002,11 +1572,18 @@ check-steps:
 	$(KC) lines plugins/command-trust 100
 	$(KC) lines plugins/command-dist 200
 	$(KC) lines plugins/command-key 100
+	$(KC) lines plugins/command-agent 200 internal
+	$(KC) lines plugins/command-agent/internal/cluster 450
+	$(KC) lines plugins/command-cluster:plugins/command-cluster/internal/enrol 500 internal
+	$(KC) lines plugins/command-index 300
+	$(KC) lines plugins/command-audit 260 internal
+	$(KC) lines plugins/command-audit/internal/site 240
+	$(KC) lines plugins/command-fleet:plugins/command-fleet/internal/site 550 internal
 	@# ADR-061 and ADR-063 decision 36: the operations definition, its fake and its suite,
-	@# at their caps of the S3 exit (ADR-064 decision 54).
-	$(KC) lines sdk/def/operations/v0 1100 fake conformance
-	$(KC) lines sdk/def/operations/v0/fake 2100
-	$(KC) lines sdk/def/operations/v0/conformance 2400
+	@# above their caps of the S3 exit (ADR-064 decision 54), by the table of ADR-065.
+	$(KC) lines sdk/def/operations/v0 1600 fake conformance
+	$(KC) lines sdk/def/operations/v0/fake 2700
+	$(KC) lines sdk/def/operations/v0/conformance 3100
 	@# ADR-060 decision 32, standing rule 2: plugin check and a T3 boot of every plugin.
 	$(MAKE) --no-print-directory plugin-check
 	@# ADR-063 decision 37: the S2b cells of the failure matrix, in the test job. The race

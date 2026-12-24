@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -336,6 +337,9 @@ func TestVetExampleReferencesInJSONStrings(t *testing.T) {
 // 00-decisions.md §8.1, each named in that paragraph; and the tier words of T7.
 func TestLint(t *testing.T) {
 	l := Lint()
+	if d, err := (Tools{}).DenyList(t.Context()); err != nil || !slices.Equal(d.Marks, l.Marks) || !slices.Equal(d.Tiers, l.Tiers) {
+		t.Errorf("the lint of an index gets %+v, %v; want the marks and the tiers of plugin check", d, err)
+	}
 	for _, id := range []string{"Apache-2.0", "MIT", "BSD-3-Clause", "GPL-2.0-only", "Classpath-exception-2.0", "LLVM-exception"} {
 		if !l.Licenses[id] {
 			t.Errorf("the SPDX list lacks %s", id)

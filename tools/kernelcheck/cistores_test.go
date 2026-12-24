@@ -92,18 +92,18 @@ func targetBody(t testing.TB, mk, target string) string {
 	return strings.Join(b, "\n")
 }
 
-// ADR-064 decision 55: the CI jobs test, plugin-check, builder, builder-image, s1-suites, infra-suites,
-// remote-runtime and systemd-units start the test stores through make test-stores after make
-// container-runtime where the job runs it, append stores.env to $GITHUB_ENV, and end with an
-// always-run make test-stores-clean step. The exits of S2a and S2b start none: their harness
-// does, for the pipeline too. None of them adds a service container or --skip.
+// ADR-064 decision 55: the CI jobs test, race, race-long, plugin-check, builder, builder-image, s6a-exit,
+// s1-suites, infra-suites, remote-runtime, systemd-units, s4a-exit, s5-exit, s7-exit-host, token-load and
+// charts-install start the test stores through make test-stores after make container-runtime where the job runs it, append stores.env to $GITHUB_ENV, and end with an
+// always-run make test-stores-clean step. The exits of S2a and S2b and the compose part of that of S7
+// start none: their harness does, for the pipeline too. None of them adds a service container or --skip.
 func TestCITestStoresWiring(t *testing.T) {
 	b, err := os.ReadFile("../../.github/workflows/ci.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	ci := string(b)
-	for _, name := range []string{"test", "plugin-check", "builder", "builder-image", "s1-suites", "remote-runtime", "systemd-units", "infra-suites"} {
+	for _, name := range []string{"test", "race", "race-long", "plugin-check", "builder", "builder-image", "s6a-exit", "s1-suites", "remote-runtime", "systemd-units", "infra-suites", "s4a-exit", "s5-exit", "s7-exit-host", "token-load", "charts-install"} {
 		job := jobBlock(t, ci, name)
 		steps := stepBlocks(job)
 		if len(steps) == 0 {
@@ -146,7 +146,7 @@ func TestCITestStoresWiring(t *testing.T) {
 }
 
 // exits are the jobs whose harness starts the stores of each environment.
-var exits = []string{"s2a-exit", "s2a-exit-local", "s2b-exit"}
+var exits = []string{"s2a-exit", "s2a-exit-local", "s2b-exit", "s7-exit"}
 
 // ADR-064 decision 55: the Makefile mirrors the store wiring, and the targets that run
 // the suites source stores.env so the image-path smoke and verify receive the DSN.
@@ -162,19 +162,19 @@ func TestMakefileTestStoresWiring(t *testing.T) {
 			t.Errorf("Makefile target %s does not call tools/teststores:\n%s", target, body)
 		}
 	}
-	for _, target := range []string{"check", "infra-suites $(INFRA_SUITES)"} {
+	for _, target := range []string{"check", "infra-suites $(INFRA_SUITES)", "s4a-exit", "s5-exit", "s7-exit-host token-load"} {
 		body := targetBody(t, mk, target)
 		if !strings.Contains(body, "$(TEST_STORES_ENV)") || !strings.Contains(body, "test-stores-clean") || !strings.Contains(body, "trap") {
 			t.Errorf("Makefile target %s does not source stores.env and trap cleanup:\n%s", target, body)
 		}
 	}
-	for _, target := range []string{"builder", "builder-image", "s1-suites", "remote-runtime", "systemd-units"} {
+	for _, target := range []string{"builder", "builder-image", "s6a-exit-host", "s1-suites", "remote-runtime", "systemd-units"} {
 		body := targetBody(t, mk, target)
 		if !strings.Contains(body, "$(TEST_STORES_ENV)") {
 			t.Errorf("Makefile target %s sources no stores.env for the DSN:\n%s", target, body)
 		}
 	}
-	for _, target := range []string{"s2a-exit", "s2b-exit"} {
+	for _, target := range []string{"s2a-exit", "s2b-exit", "s6a-exit-docker"} {
 		if body := targetBody(t, mk, target); strings.Contains(body, "$(TEST_STORES_ENV)") || !strings.Contains(body, "env -u AIOPS_TEST_DSN -u AIOPS_TEST_S3 ") {
 			t.Errorf("Makefile target %s hands its harness the stores of another run:\n%s", target, body)
 		}
@@ -253,7 +253,7 @@ var infraSuites = []infraCase{
 		"TestSQLPlatformOnDSN",
 		"TestLeaseDoneClosesOnSessionLossOnDSN",
 		"TestReleasedLeaseFreesTheLockOnDSN"),
-	{cmd: "go test -race -count=1 -v -run ^(TestConformance)$ ./plugins/sql-postgres ./plugins/sql-platform ./plugins/kv-postgres ./plugins/limiter ./plugins/jobs-queue ./plugins/events-outbox ./test/dist/plugins/events-poll ./plugins/secrets", names: []string{"TestConformance"}, passes: 8},
+	{cmd: "go test -race -count=1 -v -run ^(TestConformance)$ ./plugins/sql-postgres ./plugins/sql-platform ./plugins/kv-postgres ./plugins/limiter ./plugins/jobs-queue ./plugins/events-outbox ./test/dist/plugins/events-poll ./plugins/secrets ./plugins/llm-gateway ./plugins/notifications ./plugins/signal-core ./plugins/compliance", names: []string{"TestConformance"}, passes: 12},
 	infraSuite("./plugins/blob-s3", "TestConformance"),
 	{cmd: "go test -race -count=1 -v -run ^(TestConformance)$ ./plugins/config-refs ./plugins/durable ./plugins/http-server ./plugins/kek-local-file ./plugins/tenant-handle ./test/dist/plugins/kv-test", names: []string{"TestConformance"}, passes: 6},
 	infraSuite("./plugins/telemetry", "TestMetricsConformance", "TestTracerConformance"),
@@ -272,7 +272,115 @@ var infraSuites = []infraCase{
 		"TestSecretsSuiteOnDSN",
 		"TestSecretsOnDSN",
 		"TestSecretsInATransactionOnDSN",
-		"TestSecretsUnloadsUnderALockOnDSN"),
+		"TestSecretsUnloadsUnderALockOnDSN",
+		"TestPIIPseudonymSuiteOnDSN",
+		"TestPIIPseudonymOnDSN",
+		"TestAuditChainOnDSN",
+		"TestNotifierWebhookSuiteOnDSN",
+		"TestNotifiersOnDSN",
+		"TestNotificationsSuiteOnDSN",
+		"TestNotificationsTwoWorkersOnDSN",
+		"TestNotificationsPeerEndsWindowOnDSN",
+		"TestNotificationsCrashOnDSN",
+		"TestSignalsTwoReplicasOnDSN",
+		"TestSignalsAProcessThatLeavesOnDSN",
+		"TestSignalsAcknowledgementOnDSN",
+		"TestPlacementOnDSN",
+		"TestAStormOnDSN",
+		"TestComplianceTwoReplicasOnDSN",
+		"TestLLMGatewaySuiteOnDSN",
+		"TestLLMGatewayBudgetOnDSN",
+		"TestLLMGatewayOutageOnDSN",
+		"TestLLMGatewayCrashOnDSN"),
+	infraSuite("./plugins/audit-chain", "TestConformance", "TestAppendsOfAnIntervalMakeOneSeal", "TestAnAppendBehindASealThatRunsIsSealed"),
+	infraSuite("./plugins/tenant-lifecycle",
+		"TestConformance",
+		"TestAListenerThatIsNotActiveDelaysTheSaga",
+		"TestLastAttemptUndoes",
+		"TestAnAttemptThatTheProcessDidNotFinishCounts",
+		"TestAStepThatOutlastsItsJobFails",
+		"TestTheRowsOfAnArtifactHearTheSaga",
+		"TestAJobThatNamesNoTenantIsDropped",
+		"TestReservedIds"),
+	infraSuite(smokeboot,
+		"TestFirstBootCreatesDefaultOnce",
+		"TestSecondBootDispatchesNothing",
+		"TestACrashAfterDispatchRunsAgain"),
+	infraSuite("./plugins/tenant-directory",
+		"TestConformance",
+		"TestLimitsAreTheConfigOfTheRow",
+		"TestTheFirstAdministrators",
+		"TestTheStepIsMadeOnceAndUndone"),
+	infraSuite(smokeboot,
+		"TestTenantDirectorySuiteOnDSN",
+		"TestBindingAuditAndEventCommitTogether",
+		"TestListNeedsNoHandle",
+		"TestARoleOfAnotherTenantDoesNotCount",
+		"TestAuthzReadsNoCache",
+		"TestTenantsInATransactionOnDSN",
+		"TestTombstonedAndReservedIdsAreRefused",
+		"TestACallOfATenantOnTheBinary"),
+	infraSuite("./plugins/tenant-trees", "TestConformance", "TestConformanceOfTheBoundViews"),
+	infraSuite("./plugins/approval", "TestConformance"),
+	infraSuite(smokeboot, "TestApprovalSuiteOnDSN", "TestApprovalOnDSN", "TestApprovalExpiresOnDSN", "TestVotesAtOnceOnDSN", "TestApprovalEmitsBeforeItAppendsOnDSN"),
+	infraSuite("./plugins/change-hub", "TestConformance", "TestVerifiersConformance", "TestNothingMovesAChangeOutsideTheTable"),
+	infraSuite("./plugins/credential-lease", "TestConformance", "TestALeaseLeavesNoCredentialBehind", "TestALeaseOutlivesTheProcessInTheTableAlone"),
+	infraSuite(smokeboot, "TestChangeHubSuiteOnDSN", "TestChangeHubOnDSN", "TestDispatchesAtOnceOnDSN", "TestVotesAndReportsAtOnceOnDSN", "TestAnOpenCallShowsSignsOfLifeOnDSN", "TestALeaseForATokenOfTheLedgerOnDSN", "TestPlanAndVerifyGetNoLeaseOnDSN"),
+	infraSuite("./plugins/audit-chain", "TestTheRouteExportsTheChainOfTheCaller", "TestARequestOfNoPageIsRefused", "TestTheRowRunsWithoutHTTP"),
+	infraSuite(smokeboot, "TestTheSurfacesOnTheBinary"),
+	infraSuite(smokeboot, "TestRemediationOnDSN", "TestAFailedWriteIsUndoneOnceApprovedOnDSN", "TestApplyTwiceIsOneWriteOnDSN", "TestAHungExecutorIsLostAndTheNextTenantStillRunsOnDSN", "TestARestartOfTheDispatcherLosesItsCallOnDSN", "TestAVoteThatIsHeardOfLateIsNotWrittenOnDSN"),
+	infraSuite(smokeboot, "TestTenantTreesOnDSN", "TestATreeRowWithTheProcessFormIsRefused", "TestSmokeOfAPluginOfTenantScopeOnDSN"),
+	infraSuite("./plugins/secrets", "TestPutIsAuditedWithoutTheValue", "TestAWriteWithNoRecordIsNone", "TestTheOperatorWritesForATenantOfTheSite"),
+	infraSuite("./plugins/limiter", "TestAKeptAmountThatNobodyReleasedIsAudited", "TestAnExpiredKeptHolderWaitsForItsRecord"),
+	infraSuite(smokeboot, "TestAdminAPIOnTheBinary"),
+	infraSuite("./plugins/auth",
+		"TestConformance",
+		"TestNoSecretIsStored",
+		"TestAUseIsWrittenOnceAMinute",
+		"TestATokenIsCheckedWithoutTheDatabase",
+		"TestATokenIsCheckedWithASilentDatabase",
+		"TestTwoProcesses",
+		"TestADeniedTokenOutlivesItsTenant",
+		"TestNoRowOfATenantIsSeenByAnother",
+		"TestAnEndedCallLeavesNothing",
+		"TestARevocationEndsALineThatOpensMeanwhile"),
+	infraSuite(smokeboot, "TestAuthOnDSN", "TestASecretItsUseAndItsRecordCommitTogether"),
+	infraSuite(smokeboot, "TestIdentityServiceTokenOnDSN", "TestAiopsStackOnTheBinary"),
+	infraSuite("./plugins/fleet",
+		"TestConformance",
+		"TestAPollIsOneReadAndACompare",
+		"TestAComposeFailureKeepsWhatTheAgentRuns",
+		"TestARevisionComposesForEveryAgentInUse",
+		"TestTooManyPipelinesAreRefused",
+		"TestEnrolmentsAtOnceMatch",
+		"TestWhatSomebodyDidIsInTheChain",
+		"TestTheHistoryOfAnAgentIsBounded",
+		"TestWhatIsHeldIsBounded",
+		"TestANewerPollStands",
+		"TestASweepSeesWhatHappensMeanwhile",
+		"TestASweepKeepsTheCompositionsInUse",
+		"TestSweepsAtOnceSayATransitionOnce"),
+	infraSuite(smokeboot,
+		"TestFleetOnDSN",
+		"TestRegisterSucceedsWithTheDatabaseDown",
+		"TestFleetAuditAndEventCommitTogether",
+		"TestNoTableOfTheFleetIsReadWithoutAHandle",
+		"TestFleetWithTheTemplatesOfAgentBase",
+		"TestARevocationOfTheAPIOnDSN",
+		"TestAnAgentRegistersWithASilentDatabaseOnDSN",
+		"TestTheFleetEmitsBeforeItAppendsOnDSN",
+		"TestTheFleetOnTheBinary"),
+	infraSuite("./plugins/gateway-renderer",
+		"TestConformance",
+		"TestTwoRequestsRenderOnce",
+		"TestAnOlderSnapshotNeverLandsLater",
+		"TestPublishedNeedsEveryReplica",
+		"TestARevokedTokenIsRendered",
+		"TestAnEmptyKeySet",
+		"TestTheReadBackFindsWhatDidNotLand"),
+	infraSuite(smokeboot, "TestGatewayRendererOnDSN", "TestTheGatewayFollowsAuthOnDSN"),
+	infraSuite(smokeboot, "TestEnrolmentOnDSN", "TestARotationOnDSN"),
+	infraSuite("./test/agent", "TestTheCallsOfAnAgentOnTheEdge"),
 	infraSuite(smokeboot,
 		"TestJobsQueueSuiteOnDSN",
 		"TestJobsQueueSchemaOnDSN",
@@ -285,6 +393,7 @@ var infraSuites = []infraCase{
 		"TestJobsQueueRunsAConsumerOnDSN",
 		"TestJobsQueueUniqueUnderLoadOnDSN",
 		"TestJobsQueueUnloadsInAnOutageOnDSN",
+		"TestJobsQueueUnloadsAsItsClientStartsOnDSN",
 		"TestJobsQueueCancelsWithTheCommitOnDSN",
 		"TestJobsQueueCancelsInOneOrderOnDSN",
 		"TestJobsQueueIdleKindOnDSN",
@@ -294,6 +403,16 @@ var infraSuites = []infraCase{
 		"TestJobsQueueGivesBackTheJobsOfAGoneClientOnDSN",
 		"TestStatefulTxOnDSN"),
 	infraSuite("./plugins/jobs-queue/internal/core", "TestARunIsUniqueInItsMinuteOnDSN"),
+	infraSuite(smokeboot,
+		"TestPlatformEnqueueRunsWithNoHandle",
+		"TestPlatformEmitDeliversWithNoHandle",
+		"TestSqlTxWithNoHandleIsStillRefused",
+		"TestPlatformLoginCannotEnterAnotherRole",
+		"TestLimitZeroPausesATenant",
+		"TestAPausedBacklogHoldsUpNoOtherTenant",
+		"TestPausedTenantsLeaveABusyOneItsRate",
+		"TestBusyTenantsHoldUpNoOther",
+		"TestPurgeDropsWhatThePlatformHoldsOnDSN"),
 	infraSuite(smokeboot,
 		"TestEventsOutboxSuiteOnDSN",
 		"TestEventsOutboxOnDSN",
@@ -336,6 +455,11 @@ var infraSuites = []infraCase{
 		"TestOperationMeetsTheFirstTryOfARowOnDSN"),
 	infraSuite(smokeboot,
 		"TestDurablePurgeOnDSN",
+		"TestExternalNamespaceIsRecordedOnDSN",
+		"TestPurgeOfADetachedPluginBlocksOnDSN",
+		"TestAnAttachedPluginPurgesItsExternalNamespacesOnDSN",
+		"TestRegistryOfVersionOneIsUpgradedOnDSN",
+		"TestStackProvisioningOnDSN",
 		"TestInterruptedPurgeOnDSN",
 		"TestPurgeRefusesASchemaThatOthersDependOnOnDSN",
 		"TestRegistryFollowsTheVersionTableOnDSN",
@@ -372,11 +496,13 @@ var infraSuites = []infraCase{
 		"TestSecretRefOfSqlPostgresNamesTheCycle"),
 	infraSuite("./cmd/aiopsctl", "TestSecretRefInTheCliProfile"),
 	infraSuite(smokeboot, "TestTwoPacksReadOnlyTheirOwnOnDSN"),
-	infraSuite("./test/dist", "TestRemoteCallbacksOnDSN", "TestResidueRemoteOnDSN"),
+	infraSuite("./test/dist", "TestRemoteCallbacksOnDSN", "TestResidueRemoteOnDSN", "TestARemotePluginReadsItsOwnSecret", "TestPurgeRemovesARemoteScopesSecret"),
 	infraSuite("./test/dist", "TestDurableReloadOnDSN"),
+	infraSuite("./test/recomposition", "TestASecondCommitterIsRefusedAndNamesComposer", "TestALostLeaseDropsReadiness", "TestAHolderWithoutItsSessionCommitsNothing", "TestAGenerationThatRestartsSqlPlatformKeepsTheLock", "TestRestoreIsAudited", "TestJudgeFailureRollsBack", "TestJudgeRunsAgainAfterTheRollback"),
 	infraSuite("./test/dist", "TestRemoteDurableOnDSN"),
 	infraSuite("./test/dist", "TestKVSwapThatRestartsItsDatabaseOnDSN"),
 	infraSuite("./test/dist", "TestKVSwapOnDSN"),
+	infraSuite("./test/dist", "TestAClientCannotNameItsActor", "TestAcceptLossIsRecordedBeforeTheSwap"),
 	infraSuite("./test/dist", "TestKVSwapOfAStoppedSiteOnDSN"),
 	infraSuite("./test/dist", "TestEventsSwapOnDSN"),
 	infraSuite("./test/dist", "TestEnableEventsPollLiveOnDSN"),
@@ -387,6 +513,7 @@ var infraSuites = []infraCase{
 	infraSuite("./test/infra", "TestRestartFaults"),
 	infraSuite("./test/infra", "TestEventsPullSuiteOnDSN", "TestEventFaultsOnDSN"),
 	infraSuite("./test/dist", "TestResidueOnDSN", "TestPurgeIsolationOnDSN", "TestDigestCoversConstraintsDefaultsAndTriggersOnDSN", "TestPurgeRefusedWhileComposed", "TestPurgeBlocksOnAKind", "TestPurgeAfterKVSwapOnDSN"),
+	infraSuite("./test/dist", "TestPluginOperationsOnDSN", "TestAUsedApprovalStaysUsedOnDSN", "TestAFailedGenerationRestoresTheFiles"),
 	infraSuite("./test/dist/plugins/events-poll", "TestRelayOnDSN", "TestSubscriberLeavesInAnOutageOnDSN"),
 	infraSuite(smokeboot, "TestSQLPostgresOnDSN"),
 	infraSuite("./test/spike/s3/onetx", "TestMeasureCommandOnDSN", "TestProbesSeeAWayOutOnDSN"),
@@ -415,6 +542,7 @@ var infraSuites = []infraCase{
 		"TestMigrationEndsWithItsConsumerOnDSN"),
 	infraSuite("./internal/authoring", "TestBoot"),
 	infraSuite("./cmd/aiops", "TestBootsTheShippedDevProfile"),
+	infraSuite("./test/contrib", "TestSelfHostFullBootsAlikeOnBothImagesOnDSN", "TestARowKeepsItsObjectInTheDirectoryOnDSN"),
 	{cmd: noDSN + "go test -race -count=1 -v -run ^(TestSmokeWithNoDSNUsesTheEngine)$ " + smokeboot, names: []string{"TestSmokeWithNoDSNUsesTheEngine"}},
 	{cmd: noDSN + "go test -race -count=1 -v -run ^(TestEventsOutboxDatabaseCrashOnEmbedded)$ " + smokeboot, names: []string{"TestEventsOutboxDatabaseCrashOnEmbedded"}},
 	{cmd: noDSN + "go test -race -count=1 -v -run ^(TestBootsTheShippedDevProfile)$ ./cmd/aiops", names: []string{"TestBootsTheShippedDevProfile"}},

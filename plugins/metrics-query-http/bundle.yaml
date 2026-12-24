@@ -1,0 +1,4 @@
+# The row of aiops/metrics-query-http as an artifact carries it: one row, disabled. A site names its
+# store in endpoint, and in auth.secret the secret that holds the bearer token for it.
+- insert:
+    - {id: metrics-query-http, plugin: aiops/metrics-query-http, roles: [api, worker], enabled: false, config: {endpoint: "http://localhost:9090"}}

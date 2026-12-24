@@ -1,0 +1,3 @@
+# The row of aiops/tenant-lifecycle as an artifact carries it: one row, disabled.
+- insert:
+    - {id: tenant-lifecycle, plugin: aiops/tenant-lifecycle, roles: [worker], enabled: false, config: {tenants: [default]}}

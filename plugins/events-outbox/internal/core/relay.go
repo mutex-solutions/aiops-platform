@@ -258,7 +258,7 @@ func (p *pass) enqueue(ctx context.Context, of []head) error {
 	var made []job
 	p.mu.Lock()
 	for _, h := range of {
-		s := p.live[topicKey{h.Scope, h.Topic}]
+		s := p.subscriber(h.Tenant, topicKey{h.Scope, h.Topic})
 		if s == nil || s.running[h.Subscription] != nil {
 			continue // the delivery that runs rings when it ends
 		}

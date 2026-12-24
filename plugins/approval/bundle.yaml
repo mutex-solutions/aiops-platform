@@ -1,0 +1,7 @@
+# The row of aiops/approval as an artifact carries it: one row, disabled.
+- insert:
+    - id: approval
+      plugin: aiops/approval
+      roles: [api, worker]
+      enabled: false
+      config: {ttl: 1h, tiers: {"0": {approvers: 1}, "1": {approvers: 1}, "2": {approvers: 1}, "3": {approvers: 2}}}

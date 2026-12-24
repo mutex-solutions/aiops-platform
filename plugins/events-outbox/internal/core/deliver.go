@@ -14,6 +14,7 @@ import (
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 )
 
 // deliverKind is the one job kind of the row, in the queue class deliver
@@ -240,9 +241,10 @@ func (r *row) runs(ctx context.Context, subscription, id string) (bool, error) {
 // caller tells end whether the job id is done. Without a subscriber it returns how long that
 // job waits.
 func (r *row) begin(ctx context.Context, w work, id string, k topicKey) (s *subscriber, own, run context.Context, end func(done bool), wait time.Duration) {
+	h, _ := tenants.FromContext(ctx)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s = r.live[k]
+	s = r.subscriber(h.Tenant(), k)
 	if s != nil && s.running[w.Subscription] != nil {
 		// The attempt before it has just enqueued it and is about to end, or its delivery takes
 		// longer than the claim. The unique key keeps this job, so a long wait would hold up
@@ -259,7 +261,7 @@ func (r *row) begin(ctx context.Context, w work, id string, k topicKey) (s *subs
 	}
 	own, stop := context.WithCancelCause(ctx)
 	s.hold(&stop)
-	run, cancel := context.WithCancel(own)
+	run, cancel := context.WithCancel(events.Delivered(own))
 	if s.c.Std().Err() != nil {
 		cancel() // the unload may have passed over this delivery
 	}

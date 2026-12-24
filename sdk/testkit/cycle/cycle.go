@@ -58,6 +58,10 @@ func Run(tb testing.TB, p kernel.Plugin, cfg any, registers []string, fakes ...F
 	if tb.Failed() {
 		tb.Fatalf("cycle: a fake did not activate")
 	}
+	// A fake may use another one through a When, which the kernel starts after it is ACTIVE.
+	if err := root.Settle(ctx); err != nil {
+		tb.Fatalf("cycle: the fakes did not settle: %v", err)
+	}
 	base := make([][]string, len(fakes))
 	for i, f := range fakes {
 		base[i] = f.Inventory()

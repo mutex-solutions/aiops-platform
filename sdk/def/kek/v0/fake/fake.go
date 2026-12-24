@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/calllog"
 	kek "github.com/mutex-solutions/aiops-platform/sdk/def/kek/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -28,6 +29,8 @@ type entry struct {
 
 // Fake remembers what it wrapped, over every activation of its plugin.
 type Fake struct {
+	calllog.Log
+
 	mu      sync.Mutex
 	wrapped map[string]entry
 }
@@ -59,7 +62,8 @@ type view struct {
 }
 
 // tenant checks a call and returns the tenant of its handle and the end of its lease.
-func (v view) tenant(ctx context.Context) (string, func(), error) {
+func (v view) tenant(ctx context.Context, method string) (string, func(), error) {
+	v.f.Add(ctx, method)
 	leave, ok := v.act.Enter()
 	if !ok {
 		return "", nil, fmt.Errorf("kek fake after release: %w", kernel.ErrInactive)
@@ -77,7 +81,7 @@ func (v view) tenant(ctx context.Context) (string, func(), error) {
 }
 
 func (v view) Wrap(ctx context.Context, dek []byte) ([]byte, error) {
-	tenant, leave, err := v.tenant(ctx)
+	tenant, leave, err := v.tenant(ctx, "Wrap")
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +97,7 @@ func (v view) Wrap(ctx context.Context, dek []byte) ([]byte, error) {
 }
 
 func (v view) Unwrap(ctx context.Context, wrapped []byte) ([]byte, error) {
-	tenant, leave, err := v.tenant(ctx)
+	tenant, leave, err := v.tenant(ctx, "Unwrap")
 	if err != nil {
 		return nil, err
 	}

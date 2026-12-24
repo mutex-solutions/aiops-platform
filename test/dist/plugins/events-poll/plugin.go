@@ -61,7 +61,7 @@ const (
 // Plugin is the row.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID: ID,
-	Inject: []kernel.Dep{kernel.Need(driver.DriverKey), kernel.Need(tenants.Key), kernel.Need(launch.ModuleTableKey),
+	Inject: []kernel.Dep{kernel.Need(driver.DriverKey), kernel.Need(tenants.MintKey), kernel.Need(launch.ModuleTableKey),
 		kernel.Need(launch.DrainedKey), kernel.Need(kernel.LoggerKey)},
 	Provides: []kernel.AnyKey{events.Key},
 	Durable:  durable.Spec{DefinitionOwned: []durable.DefinitionOwned{{Key: events.Key, Namespace: events.Outbox}}},
@@ -73,7 +73,7 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 	},
 	Apply: func(c *kernel.Context, cfg *Config) error {
 		r := &row{act: c, cfg: *cfg, log: kernel.LoggerKey.Of(c).For(c), drv: driver.DriverKey.Of(c), modules: launch.ModuleTableKey.Of(c),
-			mint: tenants.Key.Of(c), queue: make(chan task), live: map[topicKey]*subscriber{}}
+			mint: tenants.MintKey.Of(c), queue: make(chan task), live: map[liveKey]*subscriber{}}
 		if err := events.Key.ProvideFor(c, func(caller *kernel.Context) events.Events { return &view{r, caller} }); err != nil {
 			return err
 		}
@@ -101,11 +101,18 @@ type row struct {
 	queue   chan task // from the relay to a worker that is free
 
 	mu   sync.Mutex
-	live map[topicKey]*subscriber
+	live map[liveKey]*subscriber
 }
 
 // topicKey is what a subscription is keyed by beside its tenant.
 type topicKey struct{ scope, topic string }
+
+// liveKey is what a live subscriber is keyed by: the tree of a tenant, whose events alone it gets, ""
+// for a row of the process.
+type liveKey struct {
+	tree string
+	topicKey
+}
 
 // subscriber is one live registration.
 type subscriber struct {
@@ -174,7 +181,7 @@ func (v *view) EmitTx(tx sql.Tx, event events.Event) error {
 		return fmt.Errorf("%w: EmitTx needs a transaction", events.ErrInvalidSpec)
 	case events.CheckTopic(event.Topic) != nil:
 		return events.ErrTopicRequired
-	case tx.Tenant().Tenant() == "":
+	case tx.Tenant().Tenant() == "" && !sql.OfPlatform(tx):
 		return events.ErrRule4
 	}
 	scope, err := v.scope()
@@ -203,8 +210,9 @@ func (v *view) Subscribe(c *kernel.Context, topic string, h events.Handler) erro
 	if err != nil {
 		return err
 	}
-	k := topicKey{scope, topic}
-	if err := v.r.register(c.Std(), []topicKey{k}); err != nil {
+	tree, _ := tenants.Scope.From(v.c)
+	k := liveKey{tree.Tenant(), topicKey{scope, topic}}
+	if err := v.r.register(c.Std(), []topicKey{k.topicKey}); err != nil {
 		return err
 	}
 	s := &subscriber{c: c, h: h, at: map[string]*pause{}, held: map[*context.CancelCauseFunc]struct{}{}}
@@ -328,11 +336,11 @@ func (r *row) holding(ctx context.Context, pick func(topicKey) bool, fn func(con
 	var live []topicKey
 	r.mu.Lock()
 	for k, s := range r.live {
-		if !pick(k) {
+		if !pick(k.topicKey) {
 			continue
 		}
 		if end, ok := s.c.Enter(); ok {
-			live = append(live, k)
+			live = append(live, k.topicKey)
 			defer end()
 			s.hold(&cancel)
 			defer r.drop(s, &cancel)
@@ -341,7 +349,7 @@ func (r *row) holding(ctx context.Context, pick func(topicKey) bool, fn func(con
 	r.mu.Unlock()
 	// Two processes register the same rows, in one order.
 	slices.SortFunc(live, func(a, b topicKey) int { return cmp.Or(cmp.Compare(a.scope, b.scope), cmp.Compare(a.topic, b.topic)) })
-	err := fn(ctx, live)
+	err := fn(ctx, slices.Compact(live))
 	if err != nil && errors.Is(context.Cause(ctx), errLeaves) {
 		return errLeaves
 	}
@@ -479,7 +487,8 @@ func (r *row) as(ctx context.Context, tenant string, fn func(context.Context) er
 func (r *row) claim(h head) (task, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s := r.live[topicKey{h.Scope, h.Topic}]
+	k := topicKey{h.Scope, h.Topic}
+	s := cmp.Or(r.live[liveKey{h.Tenant, k}], r.live[liveKey{"", k}])
 	if s == nil || s.at[h.Subscription].waits() {
 		return task{}, false
 	}
@@ -543,7 +552,7 @@ func (r *row) deliver(ctx context.Context, t task) error {
 		if e == nil {
 			return err
 		}
-		if err := call(tenants.With(unloads, handle), t.s.h, *e); err != nil {
+		if err := call(events.Delivered(tenants.With(unloads, handle)), t.s.h, *e); err != nil {
 			if unloads.Err() != nil {
 				return nil // which is no failure of the subscriber
 			}

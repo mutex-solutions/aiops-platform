@@ -4,10 +4,12 @@ package restartgate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime/pprof"
 	"slices"
 	"strconv"
@@ -143,6 +145,11 @@ var leaks = map[string]struct {
 	"a listener more":                     {"descriptors of listen:http: want 1, got 2", func(r *Resources) { r.FDs[1].Count++ }},
 	"a listener less":                     {"descriptors of listen:http: want 1, got 0", func(r *Resources) { r.FDs = slices.Delete(r.FDs, 1, 2) }},
 	"a listener on another port":          {"descriptors of listen:unnamed: want 0, got 1", func(r *Resources) { r.FDs = append(r.FDs, Count{Name: "listen:unnamed", Count: 1}) }},
+	"a file more": {`descriptors of file: want 2, got 3 ([], now ["/data/lost"])`, func(r *Resources) {
+		r.FDs[4].Count++
+		r.Files = []string{"/data/lost"}
+	}},
+	"a file less": {"descriptors of file: want 2, got 1", func(r *Resources) { r.FDs[4].Count-- }},
 	"a session of an old generation": {"sessions of sql-postgres: 1, of generation 1, which is over", func(r *Resources) {
 		r.Sessions = append(r.Sessions, Count{"sql-postgres", 1, "idle", 1})
 		r.FDs[2].Count++
@@ -207,6 +214,18 @@ func TestLeaksAllowsASmallerPool(t *testing.T) {
 	socket := func(r Resources) Resources { r.FDs[2].Name = otherSocket; return r }
 	if found := Leaks(socket(owned(1)), socket(now)); len(found) != 0 {
 		t.Errorf("over a Unix socket: %q", found)
+	}
+}
+
+// A file that is open for a moment, as one that the process reads, is in one reading of many.
+// That one is no baseline, not even as the last: a clean process never has that file again.
+func TestUsualIsNotTheReadingThatDiffers(t *testing.T) {
+	more := owned(1)
+	more.FDs[4].Count++
+	readings := []Resources{owned(1), owned(1), owned(1), more}
+	usual, times := Usual(readings)
+	if found := Leaks(usual, owned(4)); times != 3 || len(found) != 0 {
+		t.Errorf("a reading that came %d times, with %q; want the one of the first three", times, found)
 	}
 }
 
@@ -318,7 +337,7 @@ func TestTrendsGiveTheSlope(t *testing.T) {
 }
 
 // The reading of this very process: a goroutine, a listener, a connection and a file that are
-// left behind are each found, with who started them.
+// left behind are each found, with who started them or the path, and so is a file that is gone.
 func TestProcessFindsWhatThisProcessLeaks(t *testing.T) {
 	if _, err := os.Stat("/proc/self/fd"); err != nil {
 		t.Skip("this system has no /proc")
@@ -338,6 +357,11 @@ func TestProcessFindsWhatThisProcessLeaks(t *testing.T) {
 		r.Quiet = true
 		return r
 	}
+	kept, err := os.Create(filepath.Join(t.TempDir(), "kept"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kept.Close()
 	read() // what the first reading opens and starts stays
 	base := read()
 	if base.Heap == 0 || total(base.FDs) == 0 {
@@ -368,16 +392,23 @@ func TestProcessFindsWhatThisProcessLeaks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
-
 	now := read()
 	now.Live = map[string]int{"pool": 3}
 	me := "test/internal/restartgate "
 	found := Leaks(base, now)
-	for _, want := range []string{"goroutines of " + me, "goroutines of pool ", "of generation 2, which is over", "descriptors of listen:unnamed: want 1, got 2", "descriptors of peer:store: want 0, got 1", "descriptors of file: want "} {
+	for _, want := range []string{"goroutines of " + me, "goroutines of pool ", "of generation 2, which is over", "descriptors of listen:unnamed: want 1, got 2", "descriptors of peer:store: want 0, got 1", fmt.Sprintf("descriptors of file: want %d, got %d (", len(base.Files), len(base.Files)+1)} {
 		if !slices.ContainsFunc(found, func(f string) bool { return strings.Contains(f, want) }) {
 			t.Errorf("found %q, want %q", found, want)
 		}
+	}
+
+	if err := errors.Join(file.Close(), kept.Close()); err != nil {
+		t.Fatal(err)
+	}
+	found = Leaks(base, read())
+	want := fmt.Sprintf("descriptors of file: want %d, got %d (%q, now ", len(base.Files), len(base.Files)-1, base.Files)
+	if !slices.Contains(base.Files, kept.Name()) || !slices.ContainsFunc(found, func(f string) bool { return strings.HasPrefix(f, want) }) {
+		t.Errorf("found %q, want %q with %s", found, want, kept.Name())
 	}
 }
 

@@ -178,8 +178,7 @@ func TestVerifyOfRemoteCode(t *testing.T) {
 		l, p, home, _ := verifySite(t, b)
 		_, out := p.publish(t, remotePlugin, true)
 		unsigned, _ := p.publish(t, remotePlugin, false)
-		// An aiops/ artifact signed by the release key of the binary (ADR-020 decision 38).
-		b.releaseKey, _ = os.ReadFile(p.key + ".pub")
+		// An aiops/ artifact signed by a key that is not the release key of the binary.
 		reserved, _ := p.publish(t, remoteFiles("aiops/echo-remote", nil), true)
 		b.log = nil
 		if v, err := l.Verify(t.Context(), def.SpecRequest{Caller: caller(), Spec: out, Home: home}); !errors.Is(err, def.ErrRefused) ||
@@ -192,10 +191,14 @@ func TestVerifyOfRemoteCode(t *testing.T) {
 		}
 		if v, err := l.Verify(t.Context(), def.SpecRequest{Caller: caller(), Spec: reserved, Home: home}); !errors.Is(err, def.ErrRefused) ||
 			!strings.Contains(err.Error(), "check 5") || len(v.Steps) != 0 {
-			t.Errorf("Verify of an aiops/ remote artifact signed by the release key = %+v, %v; want check 5 and no step", v, err)
+			t.Errorf("Verify of an aiops/ remote artifact that the release key did not sign = %+v, %v; want check 5 and no step", v, err)
 		}
 		if len(b.log) != 0 {
 			t.Errorf("a refusal before the steps reached the runtime: %q", b.log)
+		}
+		b.releaseKey, _ = os.ReadFile(p.key + ".pub") // now it is (ADR-067 decision 20)
+		if v, err := l.Verify(t.Context(), def.SpecRequest{Caller: caller(), Spec: reserved, Home: home}); err != nil || !v.Passed || v.Signer != p.id(t) {
+			t.Errorf("Verify of an aiops/ remote artifact signed by the release key = %+v, %v; want it passed", v, err)
 		}
 	})
 	t.Run("verify: the steps that do not run", func(t *testing.T) {

@@ -73,8 +73,11 @@ const (
     - {id: secrets, plugin: aiops/secrets, roles: [api]}
     - {id: kvp, plugin: aiops/kv-postgres, roles: [api]}
 `
-	// scopedRows are the seeder, what it needs beside, and the caller that asks it.
+	// scopedRows are the seeder, what it needs beside, and the caller that asks it. The site has
+	// no jobs and no events, so audit-test and tenants-test stand for the chain and the directory.
 	scopedRows = `    - {id: blobs, plugin: aiops/blob-s3, roles: [api], config: {endpoint: "${env:AIOPS_REF_OBJECTS}", bucket: objects, accessKey: id, secretKey: "${env:AIOPS_REF_OBJECTS_KEY}"}}
+    - {id: audit-test, plugin: aiops-test/audit-test, roles: [api]}
+    - {id: tenants-test, plugin: aiops-test/tenants-test, roles: [api], config: {tenants: [default]}}
     - {id: dispatch, plugin: aiops/example-dispatch, roles: [api], config: {deadline: 30s}}
     - {id: caller, plugin: aiops/example-caller, roles: [api]}
     - {id: seeder, plugin: aiops/example-scoped, roles: [api], config: {name: seeder}}
@@ -386,7 +389,7 @@ func TestMissingSecretStopsBootForARequiredRow(t *testing.T) {
 	s := newSecretSite(t)
 	var more strings.Builder
 	more.WriteString(fmt.Sprintf(readerRow, true, "nobody"))
-	for _, id := range []string{"tenants", "postgres", "platform", "durable", "kek", "secrets", "kvp", "blobs", "dispatch"} {
+	for _, id := range []string{"tenants", "postgres", "platform", "durable", "kek", "secrets", "kvp", "blobs", "audit-test", "tenants-test", "dispatch"} {
 		fmt.Fprintf(&more, "- {id: %s, required: true}\n", id) // what a required reader needs
 	}
 	p := s.start(more.String())

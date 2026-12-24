@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
@@ -42,8 +44,26 @@ var Applied = composition.NewApplied(Key)
 // (07-c4-plugin-sdk.md:462).
 var Operation = kernel.NewEvent[Result]("reload/operation", kernel.OwnedBy(Key))
 
+// Committer is the reload/committer event, owned by Key, access open (added at 0.4;
+// ADR-065 decision 9). reload emits it when what it says changes and again every few
+// seconds, so a listener that is mounted later hears it too.
+var Committer = kernel.NewEvent[CommitterState]("reload/committer", kernel.OwnedBy(Key))
+
+// CommitterState says whether this process holds the commit lock, and why it is not ready
+// as the committer: Reason is empty when it may be, names composer while the lock is not
+// held, and else says that the audit chain misses a verdict. It counts for a composition
+// with a provider of platformSql (Composes) alone, as any other needs no lock.
+type CommitterState struct {
+	Held   bool
+	Reason string
+}
+
 // The refusals of Submit and Await.
 var (
+	// ErrNotCommitter refuses a Submit, and is a cause of the result of an operation that
+	// could not commit, while this process does not hold the commit lock of a composition
+	// that needs it (added at 0.4; ADR-065 decision 9).
+	ErrNotCommitter = errors.New("reload: this process does not hold the commit lock, and several processes on one database need composer")
 	// ErrQueueFull refuses a Submit while the queue holds its bound of waiting
 	// operations: backpressure, never a wait.
 	ErrQueueFull = errors.New("reload: queue is full")
@@ -91,8 +111,13 @@ type ID uint64
 // Op is one submission: a request to compose the layers again and apply the result.
 // Source names the submitter ("aiopsctl", "reload-watch-files") on the Result and the
 // reload/operation event. It is a label, not an identity: it is not authenticated, and
-// composition/applied does not carry it (ADR-059 decision 45).
-type Op struct{ Source string }
+// composition/applied does not carry it (ADR-059 decision 45). Actor is who asked, as the row
+// that submits has checked it, for the audit chain, or empty. AcceptLoss names the definitions
+// whose rows Actor accepts to lose with their provider (added at 0.4; ADR-066 decision 17).
+type Op struct {
+	Source, Actor string
+	AcceptLoss    []string
+}
 
 // Stage is a step of the pipeline of 03-c3-kernel.md:376-382.
 type Stage string
@@ -185,6 +210,10 @@ type Rollback struct {
 	Err        error              // nil when the previous composition is running again
 }
 
+// JudgeFunc brings the rows that its caller mounts itself to what plan makes of them, and
+// reports each with an outcome of RowReport.
+type JudgeFunc func(ctx context.Context, plan launch.Plan) ([]composition.RowReport, error)
+
 // Reload is what the reload key serves (03-c3-kernel.md:65, :83).
 type Reload interface {
 	// Submit queues op and returns its id at once. It never waits, so it is safe in a
@@ -206,4 +235,37 @@ type Reload interface {
 	// nothing. The providers read their stores under ctx. It returns ErrClosed once the
 	// reload fiber is unloading or disposed.
 	Drained(ctx context.Context) ([]launch.DrainedAnswer, error)
+	// Judge has fn take part in every verdict for as long as c lives (added at 0.4;
+	// ADR-065 decision 6). It is for a row that mounts rows of its own, such as
+	// tenant-trees. fn is called once the rows of a generation have settled, before the
+	// verdict, and again once those of a rollback have. A row that it reports as "fail",
+	// and an error, reported as a failed row called name, fail that verdict: the generation
+	// is then rolled back, and a rollback leaves the state unknown, so fn reports there a
+	// row that was not ACTIVE before the generation as a warning. ctx ends with the
+	// activation of reload or of c, a Submit under it is refused with ErrNested, and fn
+	// bounds its own waits. A name that is empty or taken is refused.
+	Judge(c *kernel.Context, name string, fn JudgeFunc) error
+	// Audit has r, what a person had done beside the queue, such as a purge, written to the audit
+	// chain of the platform, if there is one, and waits a while, as for a verdict (added at 0.4).
+	Audit(ctx context.Context, r audit.Record) error
+}
+
+// Composes reports whether c has an enabled row, under enabled groups alone, whose plugin
+// provides key, of whatever role: that a process does not run it changes nothing in what
+// the composition asks for (added at 0.4; ADR-065 decision 9).
+func Composes(c launch.Composition, plugins launch.Catalog, key kernel.AnyKey) bool {
+	rows := map[string]launch.Row{}
+	for _, r := range c.Rows {
+		rows[r.ID] = r
+	}
+	return slices.ContainsFunc(c.Rows, func(r launch.Row) bool {
+		if e, _ := plugins.Lookup(r.Plugin); !slices.Contains(e.Provides, key.Name()) {
+			return false
+		}
+		on := r.Enabled
+		for g, ok := rows[r.Parent]; ok && on; g, ok = rows[g.Parent] {
+			on = g.Enabled
+		}
+		return on
+	})
 }

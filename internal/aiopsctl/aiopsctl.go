@@ -112,7 +112,7 @@ func Run(ctx context.Context, args []string, p Process, d Distribution) int {
 	if o.Tools == nil {
 		t := authoring.New()
 		t.Signed, t.Progress, t.Suites = d.Signed, p.Err, d.Suites // the release that dist build builds on, where it prints
-		o.Tools = t
+		o.Tools = tools{t}
 	}
 	o.BuildInfo, _ = debug.ReadBuildInfo()
 	return ExitCode(boot.Run(ctx, o), p.Err)

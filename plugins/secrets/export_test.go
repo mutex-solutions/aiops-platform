@@ -28,6 +28,16 @@ func Rewrite(db sql.DB, from, to context.Context, fromScope, fromName, toScope, 
 	})
 }
 
+// Stored returns the sealed bytes of a secret, or sql.ErrNotFound.
+func Stored(ctx context.Context, db sql.DB, scope, name string) (sealedValue []byte, err error) {
+	err = db.InTx(ctx, func(tx sql.Tx) error {
+		held, err := sql.Exec(ctx, tx, getSecret, place{scope, name})
+		sealedValue = held.Ciphertext
+		return err
+	})
+	return sealedValue, err
+}
+
 // StoredKey returns the id and the wrapped bytes of the data key of the tenant of ctx.
 func StoredKey(ctx context.Context, db sql.DB) (id string, wrapped []byte, err error) {
 	err = db.InTx(ctx, func(tx sql.Tx) error {

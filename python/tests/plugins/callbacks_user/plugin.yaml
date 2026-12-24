@@ -14,6 +14,9 @@ runtimes:
   - "remote"
 entrypoint: "python -m callbacks_user"
 uses:
+  - key: "audit"
+    major: 0
+    as: "need"
   - key: "blob"
     major: 0
     as: "need"
@@ -59,15 +62,17 @@ requires:
   remoteProtocol:
     - 0
   definitions:
-    "blob":
+    "audit":
       - "0.1"
+    "blob":
+      - "0.2"
     "echoers":
       - "0.2"
     "kv":
-      - "0.1"
+      - "0.2"
     "metrics":
       - "0.1"
     "secrets":
-      - "0.1"
+      - "0.2"
     "tracer":
       - "0.1"

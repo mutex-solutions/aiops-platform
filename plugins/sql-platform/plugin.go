@@ -154,25 +154,30 @@ func (r *row) poolConfig(which string) (*pgxpool.Config, error) {
 	return cfg, nil
 }
 
-// tx is the sql.Tx wrapper of platformSql.
+// tx is the sql.Tx wrapper of platformSql. It has no tenant.
 type tx struct {
+	*driver.Identity
 	pgx    pgx.Tx
-	schema string
-	tenant tenants.Handle
 	plan   func(context.Context) (*driver.Plan, error)
 	after  []func()
 	before []func()
 }
 
+var _ driver.Participant = (*tx)(nil)
+
 func (t *tx) ExecOperation(ctx context.Context, desc sql.Descriptor, in any) (any, error) {
+	schema, err := driver.Current(t)
+	if err != nil {
+		return nil, err
+	}
 	plan, err := t.plan(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return plan.Execute(ctx, t.pgx, t.schema, tenants.Handle{}, desc, in)
+	return plan.Execute(ctx, t.pgx, schema, tenants.Handle{}, desc, in)
 }
 
-func (t *tx) Tenant() tenants.Handle { return t.tenant }
+func (t *tx) Tenant() tenants.Handle { return tenants.Handle{} }
 func (t *tx) AfterCommit(fn func()) {
 	if fn != nil {
 		t.after = append(t.after, fn)
@@ -248,12 +253,6 @@ func (r *row) run(ctx context.Context, caller *kernel.Context, login string, fn 
 	return nil
 }
 
-// enter gives tx a role and a schema until its end.
-func enter(ctx context.Context, tx pgx.Tx, role, schema string) error {
-	_, err := tx.Exec(ctx, "SELECT set_config('role', $1, true), set_config('search_path', $2, true)", role, quoteIdent(schema))
-	return err
-}
-
 func rollback(t *tx) {
 	for i := len(t.before) - 1; i >= 0; i-- {
 		t.before[i]()
@@ -277,9 +276,11 @@ func (v *platformView) PlatformTx(ctx context.Context, fn func(sql.Tx) error) er
 // own plugin role in its own schema for InTx, and as the platform role for
 // PlatformTx (ADR-064 decisions 8 and 23). Both set the caller's schema on the
 // transaction's search_path. The platform login is granted SET-only membership
-// in the platform role by the bootstrap, and in each bound consumer's role by
-// the durable leader with that consumer's schema (decision 23); until the
-// leader grants the latter, PostgreSQL refuses the SET and the call fails shut.
+// in the platform role by the bootstrap, and by the durable leader in each bound
+// consumer's role, with that consumer's schema, and in the roles of the participants
+// of jobs, events and audit, which join the transaction through sqlDriver.As (decision
+// 23; ADR-065 decision 10); until the leader grants one, PostgreSQL refuses the SET and
+// the call fails shut.
 func (v *platformView) platformInTx(ctx context.Context, platformRole bool, fn func(sql.Tx) error) error {
 	leave, err := v.r.hold(ctx, v.caller)
 	if err != nil {
@@ -301,7 +302,7 @@ func (v *platformView) platformInTx(ctx context.Context, platformRole bool, fn f
 	if err != nil {
 		return err
 	}
-	t := &tx{schema: schema}
+	t := &tx{}
 	t.plan = func(ctx context.Context) (*driver.Plan, error) { return v.r.planOf(ctx, t.pgx, schema, info) }
 	committed := false
 	defer func() { // also when fn panics or ends its goroutine
@@ -310,11 +311,15 @@ func (v *platformView) platformInTx(ctx context.Context, platformRole bool, fn f
 		}
 	}()
 	if err := v.r.run(ctx, v.caller, "platform", func(raw pgx.Tx) error {
-		t.pgx = raw
-		if err := enter(ctx, raw, role, schema); err != nil {
+		t.pgx, t.Identity = raw, driver.Identify(ctx, raw, true)
+		if err := driver.Enter(t, role, schema, ""); err != nil {
 			return err
 		}
-		return fn(t)
+		if err := driver.Run(t, fn); err != nil {
+			return err
+		}
+		_, err := driver.Current(t) // a participant may have left it under an unknown role
+		return err
 	}); err != nil {
 		return err
 	}
@@ -367,7 +372,7 @@ func (v *migrationView) MigrationTx(ctx context.Context, schema string, fn func(
 		return err
 	}
 	return v.r.run(ctx, v.caller, "migration", func(tx pgx.Tx) error {
-		if err := enter(ctx, tx, owner, schema); err != nil {
+		if _, err := tx.Exec(ctx, "SELECT set_config('role', $1, true), set_config('search_path', $2, true)", owner, quoteIdent(schema)); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+quoteIdent(schema)); err != nil {

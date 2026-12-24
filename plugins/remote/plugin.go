@@ -27,11 +27,16 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/remote/internal/proxy"
+	approval "github.com/mutex-solutions/aiops-platform/sdk/def/approval/v0"
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	blob "github.com/mutex-solutions/aiops-platform/sdk/def/blob/v0"
+	changes "github.com/mutex-solutions/aiops-platform/sdk/def/changes/v0"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0"
 	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
+	notifiers "github.com/mutex-solutions/aiops-platform/sdk/def/notifiers/v0"
+	pii "github.com/mutex-solutions/aiops-platform/sdk/def/pii/v0"
 	secrets "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0"
 	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0"
@@ -40,11 +45,17 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
+	remoteapproval "github.com/mutex-solutions/aiops-platform/sdk/remote/def/approval/v0"
+	remoteaudit "github.com/mutex-solutions/aiops-platform/sdk/remote/def/audit/v0"
 	remoteblob "github.com/mutex-solutions/aiops-platform/sdk/remote/def/blob/v0"
+	remotechanges "github.com/mutex-solutions/aiops-platform/sdk/remote/def/changes/v0"
+	remotecredentials "github.com/mutex-solutions/aiops-platform/sdk/remote/def/credentials/v0"
 	remoteechoers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/echoers/v0"
 	remotekv "github.com/mutex-solutions/aiops-platform/sdk/remote/def/kv/v0"
+	remotenotifiers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/notifiers/v0"
 	remotesecrets "github.com/mutex-solutions/aiops-platform/sdk/remote/def/secrets/v0"
 	remotestampers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/stampers/v0"
+	remotetenants "github.com/mutex-solutions/aiops-platform/sdk/remote/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 )
 
@@ -64,7 +75,7 @@ type Config struct{}
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID: ID,
 	Inject: []kernel.Dep{kernel.Need(sidecars.Key), kernel.Need(launch.CmdlineKey), kernel.Need(launch.RemoteHandshakeKey),
-		kernel.Need(tenants.Key), kernel.Need(kernel.LoggerKey), kernel.Want(metrics.Key)},
+		kernel.Need(tenants.MintKey), kernel.Need(kernel.LoggerKey), kernel.Want(metrics.Key)},
 })
 
 // Callback is a definition marked callback that the values of the proxy may serve beside
@@ -87,9 +98,10 @@ type Dial = func(ctx context.Context, endpoint string, files kernelside.Files) (
 // its instance through dial and may serve the callbacks and the hooks of served besides
 // the registries of the table of the generated adapters and the callbacks of the release.
 // It takes the limits of the run beside the manifest (ADR-041 decision 16, its addition of
-// 2026-12-14), and its proxy runs with the Timings of a release.
+// 2026-12-14), and its proxy runs with the Timings of a release. The one instance gets the calls for
+// every tenant of the suites, where that of Factory gets those of the tenant of its connection alone.
 func Over(manifest []byte, limits launch.RemoteLimits, dial Dial, served []Callback) (kernel.Plugin, error) {
-	return build(manifest, limits, nil, dial, served, kernelside.Timings{})
+	return build(manifest, limits, nil, dial, served, kernelside.Timings{}, true)
 }
 
 // Factory returns a factory of the form that Registry.Remote takes, whose values dial
@@ -104,7 +116,7 @@ func Factory(t kernelside.Timings, served []Callback) func(manifest []byte, limi
 	return func(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error) {
 		return build(manifest, limits, report, func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error) {
 			return kernelside.Dial(ctx, endpoint, files, t)
-		}, served, t)
+		}, served, t, false)
 	}
 }
 
@@ -122,7 +134,7 @@ func Proxy(manifest []byte, limits launch.RemoteLimits, report func(string)) (ke
 // on the contribution set of the adapter table, of the callbacks of the release and of
 // served, whose entry of a definition takes the place of the release's: the check runner
 // serves its fakes through the wire forms of its own file (ADR-064 decision 39).
-func build(manifest []byte, limits launch.RemoteLimits, report func(string), dial Dial, served []Callback, t kernelside.Timings) (kernel.Plugin, error) {
+func build(manifest []byte, limits launch.RemoteLimits, report func(string), dial Dial, served []Callback, t kernelside.Timings, anyTenant bool) (kernel.Plugin, error) {
 	var m plugin.Manifest
 	if err := yaml.Unmarshal(manifest, &m); err != nil {
 		return kernel.Plugin{}, fmt.Errorf("%s: the kept plugin.yaml: %w", ID, err)
@@ -132,7 +144,7 @@ func build(manifest []byte, limits launch.RemoteLimits, report func(string), dia
 	for _, a := range table {
 		set.Registries = append(set.Registries, a.Key)
 	}
-	calls := callbacks()
+	calls := append(callbacks(), listeners()...)
 	for _, k := range served {
 		calls = append(slices.DeleteFunc(calls, func(c Callback) bool { return c.Definition == k.Definition }), k)
 	}
@@ -141,7 +153,7 @@ func build(manifest []byte, limits launch.RemoteLimits, report func(string), dia
 		set.Hooks = append(set.Hooks, k.Hooks...)
 	}
 	return proxy.New(Plugin, manifest, m, set, proxy.Options{Dial: dial, Timings: t, Limits: limits, Report: report,
-		Adapters: table, Callbacks: calls, Release: release()})
+		Adapters: table, Callbacks: calls, Release: release(), AnyTenant: anyTenant})
 }
 
 // release is the release of the kernel, which the kernel's Hello carries in its
@@ -169,21 +181,33 @@ func release() string {
 func adapters() []proxy.Adapter {
 	return []proxy.Adapter{
 		{Definition: remoteechoers.Definition, Key: echoers.Key, Label: echoers.Label,
-			Register: func(c *kernel.Context, name string, call remote.Invoker, effect uint64) error {
+			Register: func(c *kernel.Context, name string, _ []byte, call remote.Invoker, effect uint64) error {
 				return echoers.Key.Of(c).Register(c, name, remoteechoers.NewEchoer(call, effect))
 			}},
 		{Definition: remotestampers.Definition, Key: stampers.Key, Label: stampers.Label,
-			Register: func(c *kernel.Context, name string, call remote.Invoker, effect uint64) error {
+			Register: func(c *kernel.Context, name string, _ []byte, call remote.Invoker, effect uint64) error {
 				return stampers.Key.Of(c).Register(c, name, remotestampers.NewStamper(call, effect))
+			}},
+		{Definition: remotenotifiers.Definition, Key: notifiers.Key, Label: notifiers.Label,
+			Register: func(c *kernel.Context, name string, spec []byte, call remote.Invoker, effect uint64) error {
+				o, n, err := remotenotifiers.NewNotifier(call, effect, spec)
+				if err != nil {
+					return err
+				}
+				return notifiers.Key.Of(c).Register(c, name, o, n)
 			}},
 	}
 }
 
 // callbacks is the table of the callbacks that the release serves, written by hand: one
 // entry for each definition of sdk/def marked callback (ADR-064 decision 39). kv and blob
-// may be a need or a want; secrets is provider-bound, so never a want; and metrics and
-// tracer are never a need, so an instance never waits for its telemetry.
+// may be a need or a want; secrets, tenants and audit are provider-bound, so never a want; and
+// metrics and tracer are never a need, so an instance never waits for its telemetry. credentials
+// is neither, since its key is bound to the dispatcher of executors: its callback gives the lease
+// of a call in flight of the row, which the kernel half of a remote executor opens (P2), so until
+// then it answers each handle as one of a call that ended (ADR-066 decision 11).
 func callbacks() []Callback {
+	lent := new(remotecredentials.Calls)
 	return []Callback{
 		{Definition: "kv", Need: kernel.Need(kv.Key), Want: kernel.Want(kv.Key),
 			Of: func(c *kernel.Context) any { return remotekv.Serve(kv.Key.Of(c)) }},
@@ -191,7 +215,28 @@ func callbacks() []Callback {
 			Of: func(c *kernel.Context) any { return remoteblob.Serve(blob.Key.Of(c)) }},
 		{Definition: "secrets", Need: kernel.Need(secrets.Key),
 			Of: func(c *kernel.Context) any { return remotesecrets.Serve(secrets.Key.Of(c)) }},
+		{Definition: "tenants", Need: kernel.Need(tenants.Key),
+			Of: func(c *kernel.Context) any { return remotetenants.Serve(tenants.Key.Of(c)) }},
+		{Definition: "audit", Need: kernel.Need(audit.Key),
+			Of: func(c *kernel.Context) any { return remoteaudit.Serve(audit.Key.Of(c)) }},
+		{Definition: "credentials", Of: func(*kernel.Context) any { return lent.Serve() }},
 		{Definition: "metrics", Want: kernel.Want(metrics.Key)},
 		{Definition: "tracer", Want: kernel.Want(tracer.Key)},
+	}
+}
+
+// listeners is the table of the hooks of the release on which a remote plugin may listen, written
+// by hand: one entry for each definition of sdk/def that marks a hook remote (ADR-066 decision 7).
+// A listener needs pii, whose Scrub each text passes before it crosses, so where nothing scrubs
+// the row waits and the gate denies.
+func listeners() []Callback {
+	on := func(definition string, serve func(pii.PII) remote.ListenServer, hooks ...kernel.HookUse) Callback {
+		return Callback{Definition: definition, Hooks: hooks, Listens: kernel.Need(pii.Key),
+			Of: func(c *kernel.Context) any { return serve(pii.Key.Of(c)) }}
+	}
+	return []Callback{
+		on("approval", remoteapproval.Listeners, approval.Gates.Use("window"), approval.Gates.Use("policy")),
+		on("changes", remotechanges.Listeners, changes.PreDispatch.Use("window"), changes.PreDispatch.Use("policy")),
+		on("notifiers", remotenotifiers.Listeners, notifiers.PreSend.Use("window"), notifiers.PreSend.Use("policy")),
 	}
 }

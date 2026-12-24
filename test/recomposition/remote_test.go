@@ -17,12 +17,14 @@ import (
 
 // The rows that the remote cases add to smoke: the dispatcher of the toy registries, the
 // caller that calls each echoer through it, sidecars-static, which reads the endpoint
-// table of the home, tenant-handle, which mints the tenant of the callbacks, and the row of the remote Go echoer, enabled, with the fields that
+// table of the home, tenant-handle, which mints the tenant of the callbacks, tenants-test, which
+// the dispatcher needs and a process with no database has in place of tenant-directory, and the row of the remote Go echoer, enabled, with the fields that
 // follow it.
 const remoteRows = "- insert:\n    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n" +
 	"    - {id: caller, plugin: aiops/example-caller, roles: [api]}\n" +
 	"    - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [api]}\n" +
 	"    - {id: tenant-handle, plugin: aiops/tenant-handle, roles: [api]}\n" +
+	"    - {id: tenants-test, plugin: aiops-test/tenants-test, roles: [api], config: {tenants: [default]}}\n" +
 	"- {id: echo:e1, enabled: true"
 
 // bootRemote boots smoke with the remote Go echoer aiops-test/echo installed as a locked
@@ -42,7 +44,7 @@ func bootRemote(t *testing.T, config, refs string) *world {
 	}
 	return bootInstalled(t, harness.Options{RefsDir: refs, Install: func(home string) error {
 		bundle := []byte("- insert:\n    - {id: e1, plugin: aiops-test/echo, roles: [api], enabled: false, config: {note: a, tag: t}}\n")
-		if _, err := harness.Remote(t, home, "smoke", "echo", bundle, `{"echoers": {"version": "0.2", "suite": 5}}`); err != nil {
+		if _, err := harness.Remote(t, home, "smoke", "echo", bundle, `{"echoers": {"version": "0.2", "suite": 6}}`); err != nil {
 			return err
 		}
 		if err := os.MkdirAll(filepath.Join(home, "profiles", "smoke"), 0o755); err != nil {

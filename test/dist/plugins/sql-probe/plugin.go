@@ -4,7 +4,8 @@
 // 8). It owns a schema, so it is PENDING until that is applied, and while it is ACTIVE it
 // counts the rows of its table again and again and writes what came of the calls to
 // <home>/run/<report>, by which a test sees a kernel-db outage from the side of a
-// consumer. No shipped profile mounts it.
+// consumer. The calls are of the tenant default, whose handle it mints. No shipped profile
+// mounts it.
 package sqlprobe
 
 import (
@@ -17,6 +18,7 @@ import (
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 )
@@ -55,7 +57,7 @@ type Config struct {
 // Plugin is the row.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID:      ID,
-	Inject:  []kernel.Dep{kernel.Need(sql.Key), kernel.Need(launch.CmdlineKey)},
+	Inject:  []kernel.Dep{kernel.Need(sql.Key), kernel.Need(launch.CmdlineKey), kernel.Need(tenants.MintKey)},
 	Durable: sd.Spec{Schema: &Schema},
 	Apply: func(c *kernel.Context, cfg *Config) error {
 		db := sql.Key.Of(c)
@@ -63,7 +65,12 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 		if !ok { // the cycle test
 			return nil
 		}
+		h, err := tenants.MintKey.Of(c).Mint("default")
+		if err != nil {
+			return err
+		}
 		c.Go("sql-probe", func(ctx context.Context) error {
+			ctx = tenants.With(ctx, h)
 			tick := time.NewTicker(pause)
 			defer tick.Stop()
 			var r Report
@@ -93,7 +100,7 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 	},
 })
 
-// count makes one call: a transaction with one operation, under no tenant.
+// count makes one call: a transaction with one operation, under the tenant of ctx.
 func count(ctx context.Context, db sql.DB) error {
 	ctx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()

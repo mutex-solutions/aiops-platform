@@ -5,6 +5,7 @@
 package main
 
 import (
+	remoteaudit "github.com/mutex-solutions/aiops-platform/sdk/remote/def/audit/v0"
 	remoteblob "github.com/mutex-solutions/aiops-platform/sdk/remote/def/blob/v0"
 	remoteechoers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/echoers/v0"
 	remotekv "github.com/mutex-solutions/aiops-platform/sdk/remote/def/kv/v0"
@@ -16,5 +17,5 @@ import (
 
 func main() {
 	callbacks.Main("aiops-test/callbacks-b", remotehost.Serve, remotesecrets.Adapter,
-		remoteechoers.Adapter, remotekv.Adapter, remoteblob.Adapter, telemetry.Metrics, telemetry.Tracer)
+		remoteechoers.Adapter, remoteaudit.Adapter, remotekv.Adapter, remoteblob.Adapter, telemetry.Metrics, telemetry.Tracer)
 }

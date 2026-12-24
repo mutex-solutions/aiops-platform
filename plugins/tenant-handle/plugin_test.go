@@ -20,7 +20,7 @@ func TestRowProvidesTenantMintAndInjectsNothing(t *testing.T) {
 	if len(tenanthandle.Plugin.Inject) != 0 {
 		t.Errorf("Inject = %v, want none", tenanthandle.Plugin.Inject)
 	}
-	if len(tenanthandle.Plugin.Provides) != 1 || tenanthandle.Plugin.Provides[0] != kernel.AnyKey(tenants.Key) {
+	if len(tenanthandle.Plugin.Provides) != 1 || tenanthandle.Plugin.Provides[0] != kernel.AnyKey(tenants.MintKey) {
 		t.Errorf("Provides = %v, want tenantMint alone", tenanthandle.Plugin.Provides)
 	}
 }
@@ -30,8 +30,8 @@ func TestMintsHandleAndEndsAtDispose(t *testing.T) {
 	provider := root.Plugin(tenanthandle.Plugin, nil)
 	active(t, provider)
 	var mint tenants.Mint
-	consumer := kernel.Define(kernel.Plugin{ID: "test/consumer", Inject: []kernel.Dep{kernel.Need(tenants.Key)},
-		Apply: func(c *kernel.Context, _ any) error { mint = tenants.Key.Of(c); return nil }})
+	consumer := kernel.Define(kernel.Plugin{ID: "test/consumer", Inject: []kernel.Dep{kernel.Need(tenants.MintKey)},
+		Apply: func(c *kernel.Context, _ any) error { mint = tenants.MintKey.Of(c); return nil }})
 	cf := root.Plugin(consumer, nil)
 	active(t, cf)
 	h, err := mint.Mint("acme")
@@ -51,9 +51,9 @@ func TestMintsHandleAndEndsAtDispose(t *testing.T) {
 // The provider binding admits aiops/tenant-handle alone: another plugin that calls
 // ProvideMint is refused by the kernel (ADR-064 decision 7).
 func TestProviderBindingRefusesAnotherPlugin(t *testing.T) {
-	rogue := kernel.Define(kernel.Plugin{ID: "test/rogue-provider", Provides: []kernel.AnyKey{tenants.Key},
+	rogue := kernel.Define(kernel.Plugin{ID: "test/rogue-provider", Provides: []kernel.AnyKey{tenants.MintKey},
 		Apply: func(c *kernel.Context, _ any) error { return tenants.ProvideMint(c) }})
-	cfg := boundConfig(kernel.Bindings{tenants.Key: {tenanthandle.Plugin}}, nil)
+	cfg := boundConfig(kernel.Bindings{tenants.MintKey: {tenanthandle.Plugin}}, nil)
 	root := bound(t, cfg)
 	active(t, root.Plugin(tenanthandle.Plugin, nil))
 	err := failure(t, root.Plugin(rogue, nil))
@@ -77,13 +77,13 @@ func TestProvideMintNeedsTheKeyInProvides(t *testing.T) {
 // tenantMint is consumer-bound too: a consumer the distribution does not list is
 // refused by the kernel.
 func TestConsumerBindingRefusesAnUnlistedConsumer(t *testing.T) {
-	allowed := kernel.Define(kernel.Plugin{ID: "test/allowed-consumer", Inject: []kernel.Dep{kernel.Need(tenants.Key)},
-		Apply: func(c *kernel.Context, _ any) error { _ = tenants.Key.Of(c); return nil }})
-	other := kernel.Define(kernel.Plugin{ID: "test/other-consumer", Inject: []kernel.Dep{kernel.Need(tenants.Key)},
-		Apply: func(c *kernel.Context, _ any) error { _ = tenants.Key.Of(c); return nil }})
+	allowed := kernel.Define(kernel.Plugin{ID: "test/allowed-consumer", Inject: []kernel.Dep{kernel.Need(tenants.MintKey)},
+		Apply: func(c *kernel.Context, _ any) error { _ = tenants.MintKey.Of(c); return nil }})
+	other := kernel.Define(kernel.Plugin{ID: "test/other-consumer", Inject: []kernel.Dep{kernel.Need(tenants.MintKey)},
+		Apply: func(c *kernel.Context, _ any) error { _ = tenants.MintKey.Of(c); return nil }})
 	cfg := boundConfig(
-		kernel.Bindings{tenants.Key: {tenanthandle.Plugin}},
-		kernel.Bindings{tenants.Key: {allowed}})
+		kernel.Bindings{tenants.MintKey: {tenanthandle.Plugin}},
+		kernel.Bindings{tenants.MintKey: {allowed}})
 	root := bound(t, cfg)
 	active(t, root.Plugin(tenanthandle.Plugin, nil))
 	active(t, root.Plugin(allowed, nil))

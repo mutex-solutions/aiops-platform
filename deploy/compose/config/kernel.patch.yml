@@ -1,0 +1,15 @@
+# The rows of dev in its container: a listener on the loopback address of the container is
+# one that nothing outside it reaches. aiopsctl on the host calls the internal one, which is on the
+# address that the container has on the network routed alone, by its name there: the network of a
+# plugin that runs beside the kernel does not reach it (ADR-047 decision 32; ADR-067 decision 10).
+# The gateway calls the edge one, over TLS (ADR-068 decision 18).
+- id: http-server
+  config:
+    listen: {public: "0.0.0.0:8080", internal: "kernel-admin:8081", edge: "0.0.0.0:8082"}
+    tls: {cert: "${file:edge-cert}", key: "${file:edge-key}"}
+# The two rows of aiops-stack that read the gateway at gateway:8444 check its certificate by the
+# authority that prepare.sh makes.
+- {id: gateway-renderer, config: {ca: "${file:gateway-ca}"}}
+- {id: stack-provisioning, config: {gateway: "https://gateway:8444", ca: "${file:gateway-ca}"}}
+# What an enrolment answers as the address of the gateway, by the first --edge-host of prepare.sh.
+- {id: auth-endpoints, config: {edgeUrl: "${file:edge-url}"}}

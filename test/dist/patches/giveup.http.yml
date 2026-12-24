@@ -4,5 +4,7 @@
 # 40).
 - {id: restart-policy, config: {maxFailures: 3, window: 1m, backoffMin: 20ms, backoffMax: 100ms, factor: 2, infrastructure: [clock, sql, jobs, events, http]}}
 - insert:
+    - {id: tenant-handle, plugin: aiops/tenant-handle, roles: [api]}
+    - {id: identity, plugin: aiops/identity, roles: [api]}
     - {id: provider, plugin: aiops/http-server, roles: [api], config: {listen: {public: "${file:provider}", internal: "127.0.0.1:0", edge: "127.0.0.1:0"}}}
     - {id: restarter, plugin: aiops-test/telemetry-probe, roles: [api]}

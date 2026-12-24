@@ -7,10 +7,13 @@ import (
 	"time"
 
 	limiter "github.com/mutex-solutions/aiops-platform/plugins/limiter"
+	auditfake "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0/fake"
 	clockfake "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/limiter/v0/conformance"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
@@ -56,10 +59,17 @@ func provision(t *testing.T) *sqlfake.Bundle {
 
 // replica mounts the row on a root and a clock of its own over db.
 func replica(t *testing.T, db *sqlfake.Bundle, opts ...kerneltest.Option) *conformance.Env {
+	_, chain := auditfake.New()
+	return replicaWith(t, db, chain, opts...)
+}
+
+// replicaWith is replica with the chain of another replica, or one that a test reads.
+func replicaWith(t *testing.T, db *sqlfake.Bundle, chain kernel.Plugin, opts ...kerneltest.Option) *conformance.Env {
 	t.Helper()
+	_, directory := tenantsfake.New()
 	clk, cp := clockfake.New()
 	root := kerneltest.New(t, opts...)
-	kerneltest.Mount(root, cp, db.Plugin)
+	kerneltest.Mount(root, cp, chain, directory, db.Plugin)
 	f := root.Plugin(limiter.Plugin, nil)
 	if err := f.Await(t.Context()); err != nil {
 		t.Fatal(err)

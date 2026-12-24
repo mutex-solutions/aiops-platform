@@ -18,7 +18,7 @@ import (
 // (ADR-061 decisions 24 and 25).
 
 // spec is every command of the CLI spec (ADR-061 decision 30).
-var spec = []string{"dist build", "dist sign", "dist use", "key generate", "plugin check", "plugin disable", "plugin enable",
+var spec = []string{"agent check", "agent render", "dist build", "dist sign", "dist use", "key generate", "plugin check", "plugin disable", "plugin enable",
 	"plugin gate", "plugin inspect", "plugin install", "plugin new", "plugin pack", "plugin push", "plugin remove", "plugin renew-kernel",
 	"plugin sign", "plugin smoke", "plugin start", "plugin verify", "profile init", "profile render", "profile sanitize", "profile verify", "trust add"}
 
@@ -106,8 +106,9 @@ func TestKeyGenerateWritesThePair(t *testing.T) {
 // directory of the plugin's name; plugin check runs its steps through boot's strict
 // reader, so a fresh plugin, whose generated half plugin check --write has not written
 // yet, fails step 1 and skips the rest, on stderr, with exit 1. plugin new connector
-// against the shipped release, which serves no instantiable plugin at S2a, is refused
-// (ADR-060 decision 24; ADR-047 decision 12).
+// against the shipped release writes a disabled row of the one instantiable plugin that
+// it serves, notifier-webhook, with the example of its manifest as the config (ADR-060
+// decision 24; ADR-047 decision 12).
 func TestPluginNewAndCheck(t *testing.T) {
 	dir := t.TempDir()
 	env := map[string]string{"PWD": dir}
@@ -127,15 +128,25 @@ func TestPluginNewAndCheck(t *testing.T) {
 	if r := do(t, fstest.MapFS{}, env, "plugin", "new", "echoers", "acme/echo-loud"); r.code != 1 || !strings.Contains(r.errOut, "holds files") {
 		t.Errorf("a second plugin new: exit %d; stderr:\n%s", r.code, r.errOut)
 	}
-	if r := do(t, fstest.MapFS{}, env, "plugin", "new", "connector", "acme/connector-x"); r.code != 1 || !strings.Contains(r.errOut, "serves no instantiable plugin") {
+	if r := do(t, fstest.MapFS{}, env, "plugin", "new", "connector", "acme/connector-x"); r.code != 0 {
 		t.Errorf("plugin new connector against the shipped release: exit %d; stderr:\n%s", r.code, r.errOut)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "connector-x", "bundle.yaml"))
+	for _, want := range []string{"    - {id: notifier-webhook, plugin: aiops/notifier-webhook, roles: [api, worker], enabled: false, config: {", `"url":"https://hooks.example.com/aiops"`,
+		"    - {id: signal-ingest-generic-json, plugin: aiops/signal-ingest-generic-json, roles: [api, worker], enabled: false, config: {", `"from":["app"],"to":"service"`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("the bundle of the pack lacks %s", want)
+		}
+	}
+	if err != nil || strings.Count(string(b), "- {id: ") != 2 { // the instantiable plugins of the release
+		t.Errorf("the bundle of the pack: %v\n%s", err, b)
 	}
 }
 
 // trust add, answered by the row command-trust through the operations row, appends the
 // key to trust.yaml of the home in both forms, the default root first, and answers by
 // run/status.json: not-running with no process, and restart-required with the reason
-// not-submitted while one runs, since the socket of ADR-062 carries no trust add
+// not-submitted while one runs, since the plugin manager has no trust add
 // (ADR-061 decisions 17 and 20; ADR-020 decisions 5 and 13).
 func TestTrustAddWritesTheHome(t *testing.T) {
 	dir, home := t.TempDir(), t.TempDir()
@@ -223,7 +234,7 @@ func TestCommandOfADisabledRow(t *testing.T) {
 	m := trustedHome(t)
 	m["home/aiops.patch.yml"] = &fstest.MapFile{Data: []byte("- {id: command-key, enabled: false}\n")}
 	r := do(t, m, map[string]string{"AIOPS_HOME": "/home"}, "key", "generate", "k")
-	if r.code != 1 || !strings.Contains(r.errOut, "aiops/command-key") {
+	if r.code != 1 || !strings.Contains(r.errOut, "\n  command-key  not mounted: ") {
 		t.Fatalf("exit %d; stderr:\n%s", r.code, r.errOut)
 	}
 }

@@ -26,8 +26,8 @@ func Plugins() []kernel.Plugin {
 	return []kernel.Plugin{dispatch.Plugin, echoer.Plugin, stamper.Plugin, caller.Plugin, scoped.Plugin}
 }
 
-// Manifests holds the five in-process toy plugins and the remote Go example.
-// The Python example is a standalone directory, not part of this embed (G4-D23).
+// Manifests holds the five in-process toy plugins and the two remote Go examples.
+// Each Python example is a standalone directory, not part of this embed (G4-D23).
 //
-//go:embed caller/plugin.yaml dispatch/plugin.yaml echoer/plugin.yaml scoped/plugin.yaml stamper/plugin.yaml echoer-remote/plugin.yaml
+//go:embed caller/plugin.yaml dispatch/plugin.yaml echoer/plugin.yaml scoped/plugin.yaml stamper/plugin.yaml echoer-remote/plugin.yaml notifier-remote/plugin.yaml
 var Manifests embed.FS

@@ -1,6 +1,9 @@
-usage: aiopsctl plugin inspect <spec>
+usage: aiopsctl plugin inspect <spec> [--index <name>]
 
 Show what a spec names, fetching only its manifest and its bundle.
+
+Flags:
+  --index <name>  the index of trust.yaml that resolves <id>@<version>, or <id> for its newest version
 
 Exit codes:
   0  success, or help that was asked for

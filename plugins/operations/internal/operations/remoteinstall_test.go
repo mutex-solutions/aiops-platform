@@ -27,11 +27,12 @@ import (
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 )
 
 // Install and remove of remote code (ADR-047 decisions 28 to 31, 35, 42, 43, 46 and 56;
-// ADR-020 decisions 31, 32 and 45; ADR-063 decision 56; G3-D12): what install writes,
+// ADR-020 decisions 31, 32 and 45; G3-D12): what install writes,
 // in one write under the lock, from a registry spec; what it refuses with nothing
 // written; the closed directories and the label; and what remove deletes once no profile
 // names the id.
@@ -61,6 +62,20 @@ type publisher struct {
 func newPublisher(t testing.TB, l Library, runtimes ...string) *publisher {
 	t.Helper()
 	return &publisher{l: l, reg: ocitest.New(t, ocitest.Options{}), key: generate(t, l, t.TempDir(), "author"), runtimes: runtimes}
+}
+
+// id is the id of the key of p.
+func (p *publisher) id(t testing.TB) string {
+	t.Helper()
+	b, err := os.ReadFile(p.key + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, id, err := signing.LoadPublicKey(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
 }
 
 // trusts lists the key of p in trust.yaml of home for acme/* and its runtimes.
@@ -123,14 +138,14 @@ func fingerprint(t testing.TB, p string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// endpointTable reads sidecars.json of the home.
+// endpointTable reads remote/sidecars.json of the home.
 func endpointTable(t *testing.T, home string) (int, []map[string]string) {
 	t.Helper()
 	var table struct {
 		TableVersion int `json:"tableVersion"`
 		Endpoints    []map[string]string
 	}
-	b, err := os.ReadFile(filepath.Join(home, "sidecars.json"))
+	b, err := os.ReadFile(filepath.Join(home, "remote", "sidecars.json"))
 	if err != nil {
 		return 0, nil
 	}
@@ -216,7 +231,7 @@ func TestInstallOfRemoteCode(t *testing.T) {
 			return slices.Index(ch.Written, filepath.Join(home, filepath.FromSlash(rel)))
 		}
 		lock := order("profiles/dev/plugins.lock")
-		for _, rel := range []string{"bundles/acme/echo-remote", "remote/units/acme/echo-remote", "remote/kernel", "remote/instances/acme/echo-remote", "remote/pins/acme/echo-remote/cert.pem", "sidecars.json"} {
+		for _, rel := range []string{"bundles/acme/echo-remote", "remote/units/acme/echo-remote", "remote/kernel", "remote/instances/acme/echo-remote", "remote/pins/acme/echo-remote/cert.pem", "remote/sidecars.json"} {
 			if i := order(rel); i < 0 || i > lock || lock > order("profiles/dev/profile.yaml") {
 				t.Errorf("%s is written at %d, the lock at %d, of %q; want each before the lock entry and the bundle list", rel, i, lock, ch.Written)
 			}
@@ -256,14 +271,6 @@ func TestInstallOfRemoteCode(t *testing.T) {
 		spec, _ := p.publish(t, remotePlugin, true)
 		_, err := p.install(t, home, "cli", spec)
 		refused(t, home, before, err, "cli")
-	})
-	t.Run("a network entry", func(t *testing.T) {
-		p, home, before := setup(t, "remote")
-		spec, _ := p.publish(t, remoteFiles("acme/echo-remote", func(m string) string {
-			return m + "capabilities: {network: [\"config:/endpoint\"]}\n"
-		}), true)
-		_, err := p.install(t, home, "dev", spec)
-		refused(t, home, before, err, "config:/endpoint")
 	})
 	t.Run("a second digest", func(t *testing.T) {
 		p, home, _ := setup(t, "remote")
@@ -305,7 +312,7 @@ func TestInstallOfRemoteCode(t *testing.T) {
 			path := filepath.Join(home, d)
 			// The premise of the case is a directory that is open, whatever the umask of
 			// the host, which decides the mode that os.Mkdir asks for.
-			if err := os.Mkdir(path, 0o755); err != nil {
+			if err := os.MkdirAll(path, 0o755); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Chmod(path, 0o755); err != nil {
@@ -456,7 +463,7 @@ func TestInstallOfRemoteCode(t *testing.T) {
 		}
 		after := tree(t, Home{Dir: home})
 		for f, v := range before {
-			if (strings.HasPrefix(f, "remote/") || f == "sidecars.json") && after[f] != v {
+			if strings.HasPrefix(f, "remote/") && after[f] != v {
 				t.Errorf("the install into ops changed %s", f)
 			}
 		}
@@ -617,7 +624,7 @@ func TestClosedNotesSurviveLaterFailures(t *testing.T) {
 	p.trusts(t, home)
 	instances := filepath.Join(home, "remote", "instances")
 	if err := errors.Join(os.MkdirAll(instances, 0o755), os.Chmod(instances, 0o755), os.Chmod(filepath.Join(home, "remote"), 0o700),
-		os.WriteFile(filepath.Join(home, "sidecars.json"), []byte(`{"tableVersion":1,"endpoints":[]} trailing`), 0o600)); err != nil {
+		os.WriteFile(filepath.Join(home, "remote", "sidecars.json"), []byte(`{"tableVersion":1,"endpoints":[]} trailing`), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	ch, err := p.install(t, home, "dev", spec)
@@ -710,7 +717,7 @@ func handSpec(t *testing.T, p *publisher, subject string) (string, string) {
 	}{{signURI, signatureOf("acme/echo-remote@0.1.0", m.Digest.Encoded())}, {attestationURI, st}} {
 		if err == nil {
 			var signed []byte
-			if signed, err = SignStatement(k, b.statement); err == nil {
+			if signed, err = signing.SignStatement(k, b.statement); err == nil {
 				_, err = pushBundle(t.Context(), s, &m, b.predicateType, signed)
 			}
 		}
@@ -735,9 +742,9 @@ func handSpec(t *testing.T, p *publisher, subject string) (string, string) {
 // Check 5 and check 10 of the shared verification refuse a remote artifact before
 // install reads anything else of it, and write nothing (ADR-020 decisions 31 and 38):
 // a signer that trust.yaml lists for packs alone, or for inproc alone; an id under a
-// reserved owner, signed with a key that trust.yaml lists for acme/* or with the key that
-// the binary carries as its release key; and an attestation of another digest. These
-// passed before install of remote code was built: guards.
+// reserved owner, signed with a key that trust.yaml lists for acme/* and that is not the one that
+// the binary carries as its release key; and an attestation of another digest. The same id signed
+// by the release key installs, with no signer of it in trust.yaml (ADR-067 decision 20).
 func TestInstallOfRemoteCodeRefusesWithCheck5And10(t *testing.T) {
 	for name, c := range map[string]struct {
 		runtimes []string
@@ -748,7 +755,7 @@ func TestInstallOfRemoteCodeRefusesWithCheck5And10(t *testing.T) {
 		"a signer for packs alone":               {nil, "acme/echo-remote", false, "check 5"},
 		"a signer for inproc alone":              {[]string{"inproc"}, "acme/echo-remote", false, "check 5"},
 		"a reserved owner":                       {[]string{"remote"}, "aiops/echo-remote", false, "check 5"},
-		"an aiops/ id signed by the release key": {[]string{"remote"}, "aiops/echo-remote", true, "check 5"},
+		"an aiops/ id signed by the release key": {[]string{"remote"}, "aiops/echo-remote", true, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newRemoteBox()
@@ -766,6 +773,12 @@ func TestInstallOfRemoteCodeRefusesWithCheck5And10(t *testing.T) {
 			before := tree(t, Home{Dir: home})
 			spec, _ := p.publish(t, remoteFiles(c.id, nil), true)
 			_, err := p.install(t, home, "dev", spec)
+			if c.want == "" {
+				if h, herr := l.Home(t.Context(), def.HomeRequest{Home: home, Profile: "dev"}); err != nil || herr != nil || len(h.Locked) != 1 || len(h.Records) != 1 || h.Records[0].Signer != p.id(t) {
+					t.Errorf("%s: %v; want it installed, with the id of the key in its record: %+v, %v", name, err, h, herr)
+				}
+				return
+			}
 			if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), c.want) || !equal(before, tree(t, Home{Dir: home})) {
 				t.Errorf("%s: %v; want a refusal with %s and nothing written", name, err, c.want)
 			}
@@ -837,7 +850,7 @@ func TestRemoveOfRemoteCode(t *testing.T) {
 		gone(t, home, "acme/echo-remote")
 		after := tree(t, Home{Dir: filepath.Join(home, "remote")})
 		for f, v := range other {
-			if !strings.Contains(f, "echo-remote") && after[f] != v {
+			if !strings.Contains(f, "echo-remote") && f != "sidecars.json" && after[f] != v {
 				t.Errorf("remote/%s of the other plugin or of the kernel changed", f)
 			}
 		}

@@ -1,0 +1,23 @@
+// The wire form of the hook of approval (ADR-041 decision 14; ADR-066 decision 7): what a listener
+// of a remote plugin on approval/gates is asked, and its answer. No call of the key crosses. The file
+// imports nothing and carries no option.
+syntax = "proto3";
+
+package aiops.def.approval.v0;
+
+service Approval {
+  rpc Gates(GatesRequest) returns (GatesReply);
+}
+
+// All that a listener learns: no parameter, and no state of the target. The texts are scrubbed.
+message GatesRequest {
+  bytes digest = 1; // of the plan, 32 bytes
+  string action_class = 2;
+  repeated string targets = 3; // entity references: the target, then the blast radius
+  string requester = 4;        // the platform subject, "<issuer>#<subject>"
+  int64 at_unix_nanos = 5;     // now, by the clock of the kernel
+}
+
+message GatesReply {
+  string verdict = 1; // allow, raise or deny
+}

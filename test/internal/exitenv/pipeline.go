@@ -59,6 +59,7 @@ type Exit struct {
 	DatabaseInMemory bool // of the sites that StartSite starts
 	owned            *objects
 	suite            *Stores // the throwaway stores of the pipeline, once started
+	netd             string  // the image of exitnet, of Networks
 }
 
 // NewExit returns the pipeline of an exit of the repository at repo, whose clean machine
@@ -128,6 +129,7 @@ type Access struct {
 func (x *Exit) Networks(registry, netd string, machines ...Access) map[string]string {
 	t := x.t
 	o := x.objects()
+	x.netd = netd
 	netns := map[string]string{}
 	for _, a := range machines {
 		name := a.Name

@@ -51,11 +51,15 @@ const (
 )
 
 // Run runs the suite, each case on a provider and a table of its own.
-func Run(t *testing.T, mount Mount) {
+func Run(t *testing.T, mount Mount) { RunThrough(t, mount, sidecars.Key.Of) }
+
+// RunThrough is Run with the view that of gives a consumer, whose context needs sidecars.Key.
+// A test of a bound view runs the suite through it.
+func RunThrough(t *testing.T, mount Mount, of func(*kernel.Context) sidecars.Sidecars) {
 	rec := deftest.Ran(t, "sidecars", "obligations", "guard")
 	rec.Run(t, "obligations", func(t *testing.T) {
 		rec.Run(t, "sidecars.O1 a consumer whose instance has a line is admitted and looks the line up", func(t *testing.T) {
-			u := use(t, mount)
+			u := use(t, mount, of)
 			u.lines.Set(a, addr1, try1)
 			w := u.waiter(a)
 			u.is(w, kernel.Active)
@@ -65,7 +69,7 @@ func Run(t *testing.T, mount Mount) {
 		})
 
 		rec.Run(t, "sidecars.O2 a consumer whose instance has no line is PENDING until the check after the line", func(t *testing.T) {
-			u := use(t, mount)
+			u := use(t, mount, of)
 			w := u.waiter(a)
 			u.is(w, kernel.Pending)
 			u.lines.Set(a, addr1, try1)
@@ -74,7 +78,7 @@ func Run(t *testing.T, mount Mount) {
 		})
 
 		rec.Run(t, "sidecars.O3 a report on the line's attempt holds the consumer back until another attempt", func(t *testing.T) {
-			u := use(t, mount)
+			u := use(t, mount, of)
 			u.lines.Set(a, addr1, try1)
 			w := u.waiter(a)
 			u.is(w, kernel.Active)
@@ -87,7 +91,7 @@ func Run(t *testing.T, mount Mount) {
 		})
 
 		rec.Run(t, "sidecars.O5 a report on one instance leaves a consumer of another admitted", func(t *testing.T) {
-			u := use(t, mount)
+			u := use(t, mount, of)
 			u.lines.Set(a, addr1, try1)
 			u.lines.Set(b, addr2, try1)
 			wa, wb := u.waiter(a), u.waiter(b)
@@ -100,14 +104,14 @@ func Run(t *testing.T, mount Mount) {
 		})
 
 		rec.Run(t, "sidecars.O8 a line that leaves between the check and Apply leaves the consumer PENDING", func(t *testing.T) {
-			u := use(t, mount)
+			u := use(t, mount, of)
 			u.lines.Set(a, addr1, try1)
 			var got atomic.Value
 			f := u.root.Plugin(kernel.Define(kernel.Plugin{ID: "conformance/loses-its-line",
 				Inject: []kernel.Dep{kernel.NeedWith(sidecars.Key, sidecars.Instances{a})},
 				Apply: func(c *kernel.Context, _ any) error {
 					u.lines.Remove(a)
-					_, err := sidecars.Key.Of(c).Endpoint(a)
+					_, err := of(c).Endpoint(a)
 					got.Store(errBox{err})
 					if errors.Is(err, sidecars.ErrNotReady) { // not ready: no call, no error, and wait
 						<-c.Std().Done()
@@ -126,7 +130,7 @@ func Run(t *testing.T, mount Mount) {
 
 	rec.Run(t, "guard", func(t *testing.T) {
 		rec.Run(t, "sidecars.G4 a report on another attempt withdraws nothing", func(t *testing.T) {
-			u := use(t, mount)
+			u := use(t, mount, of)
 			u.lines.Set(a, addr1, try1)
 			w := u.waiter(a)
 			u.is(w, kernel.Active)
@@ -136,7 +140,7 @@ func Run(t *testing.T, mount Mount) {
 		})
 
 		rec.Run(t, "sidecars.G6 a name that is not ready and a name that was not declared are refused", func(t *testing.T) {
-			u := use(t, mount)
+			u := use(t, mount, of)
 			u.lines.Set(a, addr1, try1)
 			u.lines.Set(b, addr2, try1)
 			w := u.waiter(a)
@@ -155,7 +159,7 @@ func Run(t *testing.T, mount Mount) {
 		})
 
 		rec.Run(t, "sidecars.G7 the value of a first activation answers ErrInactive after a restart of the provider", func(t *testing.T) {
-			u := use(t, mount)
+			u := use(t, mount, of)
 			u.lines.Set(a, addr1, try1)
 			w := u.waiter(a)
 			u.is(w, kernel.Active)
@@ -188,12 +192,13 @@ type user struct {
 	root     *kernel.Root
 	provider *kernel.Fiber
 	lines    Lines
+	of       func(*kernel.Context) sidecars.Sidecars
 	n        int
 }
 
-func use(t *testing.T, mount Mount) *user {
+func use(t *testing.T, mount Mount, of func(*kernel.Context) sidecars.Sidecars) *user {
 	t.Helper()
-	u := &user{t: t}
+	u := &user{t: t, of: of}
 	u.root, u.provider, u.lines = mount(t)
 	return u
 }
@@ -213,7 +218,7 @@ func (u *user) waiter(instance string) *waiter {
 	w.f = u.root.Plugin(kernel.Define(kernel.Plugin{ID: "conformance/waits-" + strconv.Itoa(u.n),
 		Inject: []kernel.Dep{kernel.NeedWith(sidecars.Key, sidecars.Instances{instance})},
 		Apply: func(c *kernel.Context, _ any) error {
-			sc := sidecars.Key.Of(c)
+			sc := u.of(c)
 			w.got.Store(&sc)
 			return nil
 		}}), nil)

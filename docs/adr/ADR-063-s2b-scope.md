@@ -2723,6 +2723,10 @@ Q23 and Q24, are decisions 38, 39, 41, 55, 60 and 61.
     with the tenant directory. The contribution-set clause is built whole at S2b.
     `08:507` is not edited: the clause is in the gate text from S2b and has no input
     before S4a (ADR-060 decision 17).
+    Built 2026-12-23 (ADR-065 decisions 5 and 17): the datum is `multiTenant` of
+    `profile.yaml`, and the clause denies every row of remote code of such a profile until
+    S4b runs one instance per tenant. An entry point with no profile, or a composition with
+    no remote row, reports it as not evaluated.
 
 48. **The toy registries move to `0.2` with no `compatibleFrom`** (Q11 (a)). Every
     manifest of the repository is regenerated at `0.2` in the same pull request, and the
@@ -2879,6 +2883,8 @@ Q23 and Q24, are decisions 38, 39, 41, 55, 60 and 61.
     (decision 26), by the ADR of that step. No instance ever has a wider network than
     its manifest lists. This defers half of a written line: `07:135`, `07:1109`,
     `08:388` and plugin record §11, which the answer amends (decision 4), gain the step.
+    Note of 2026-12-23: the allow-list side is built, and install and `plugin check` no
+    longer refuse or warn of an entry, by the addition to ADR-047 proposed on that date.
 
 57. **The proxy reaches the handshake entry of the gate through a new consumer-bound key
     of the launch definition** (Q20 (a)), which carries that entry and nothing else.

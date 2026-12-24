@@ -57,6 +57,10 @@ type Toolbox interface {
 	// Release returns the signed manifest that the binary embeds, or with against the
 	// one at that path, with its instantiable plugins.
 	Release(ctx context.Context, against string) (Release, error)
+	// Run composes an agent profile, runs its rows in this process beside the rows of its
+	// own, calls Use and stops them (added at 0.9; ADR-061 decision 89). Outside aiopsctl it
+	// answers ErrNotCarried.
+	Run(ctx context.Context, r RunRequest) error
 	Tools
 }
 
@@ -94,6 +98,14 @@ type Tools interface {
 	// ADR-064 decision 36): "start" starts the store container, "stop" removes it, and
 	// "clean" removes every store container and network that an interrupted run left.
 	Store(ctx context.Context, r StoreRequest) (StoreState, error)
+	// Agent has the agent's own binary validate configurations, and returns for each what
+	// the agent said against it, "" for one that it accepts (added at 0.9; ADR-061 decision
+	// 90). An error says that the agent did not judge.
+	Agent(ctx context.Context, r AgentRequest) ([]string, error)
+	// DenyList returns the words that the lint of an index refuses in a name, which this package
+	// and the operations library do not hold, since the marks name upstreams (added at 0.9;
+	// ADR-067 decision 16).
+	DenyList(ctx context.Context) (DenyList, error)
 }
 
 // NoTools is the Tools of a binary that links none of them: every part answers
@@ -130,6 +142,12 @@ func (NoTools) Store(context.Context, StoreRequest) (StoreState, error) {
 	return StoreState{}, ErrNotCarried
 }
 
+func (NoTools) Agent(context.Context, AgentRequest) ([]string, error) { return nil, ErrNotCarried }
+func (NoTools) DenyList(context.Context) (DenyList, error)            { return DenyList{}, ErrNotCarried }
+
+// Run is no part of Tools: with it a toolbox of a test that embeds NoTools runs no profile.
+func (NoTools) Run(context.Context, RunRequest) error { return ErrNotCarried }
+
 // Diagnostic is one finding. Check is a gate check, a step of plugin check or an
 // obligation id; File and Line are where, when known.
 type Diagnostic struct {
@@ -151,18 +169,18 @@ const (
 // module table lookup that runs before them; Clause names the clause within the check,
 // "" for the whole check.
 type Clause struct {
-	Check   int
-	Clause  string
-	Outcome string
-	Reason  string
+	Check   int    `json:"check"`
+	Clause  string `json:"clause"`
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason"`
 }
 
 // Verdict is what one entry point of the gate decided. RebuildRequired is set where
 // install of in-process code passed every clause it evaluates: the code takes a build.
 type Verdict struct {
-	Entry           string
-	Clauses         []Clause
-	RebuildRequired bool
+	Entry           string   `json:"entry"`
+	Clauses         []Clause `json:"clauses"`
+	RebuildRequired bool     `json:"rebuildRequired"`
 }
 
 // Bundle is the bundle of an installed artifact: its plugin id and bundle.yaml.
@@ -194,6 +212,30 @@ type RenderRequest struct {
 	Aside                  []string
 	Dir                    string
 }
+
+// RunRequest is what Run runs (added at 0.9): Profile, a profile of kind agent, from the
+// layers of Home over the shipped files, or the shipped files alone where Home is "". Use is
+// called once, after every enabled row is ACTIVE, with a context of a fiber that needs
+// Needs; it keeps nothing of it. The fiber is no entry of the module table, so a
+// consumer-bound key is not served to it.
+type RunRequest struct {
+	Home, Profile string
+	Needs         []kernel.Dep
+	Use           func(ctx context.Context, c *kernel.Context) error
+}
+
+// AgentRequest is the agent's binary at the absolute path Binary, its version as
+// <major>.<minor>, which the binary must report, and the configurations it validates
+// (added at 0.9).
+type AgentRequest struct {
+	Binary, Version string
+	Configs         []string
+}
+
+// DenyList is what no name holds, each word lowercase: Marks, the marks of the upstreams, and
+// Tiers, the words of a product tier, which only the name of a plugin for another vendor's system
+// must not hold (added at 0.9).
+type DenyList struct{ Marks, Tiers []string }
 
 // KeyProviders is one key of a rendered profile: its classes ("open" or "bound") and
 // the enabled rows that provide it, sorted. Durable says that the signed manifest it was
@@ -227,6 +269,9 @@ type Rendered struct {
 // target profile of install; Against holds the bytes of a published signed manifest.
 // Module is what module.json of in-process code records at install, its path, version
 // and sum, which install writes into the record that boot judges; nil for a pack.
+// Attestations are the predicate types that verified with the signer's key beside the
+// conformance attestation, which install records too (added at 0.9; ADR-067 decision 18), and
+// Index the index that the spec of an install came through (added at 0.9; decision 19).
 type GateRequest struct {
 	Entry                         string
 	Manifest, Bundle, Attestation []byte
@@ -235,6 +280,8 @@ type GateRequest struct {
 	Home, Profile                 string
 	Against                       []byte
 	Module                        *Module
+	Attestations                  []string
+	Index                         string
 }
 
 // ManifestRequest names the directory of a plugin.yaml, and the release it is read

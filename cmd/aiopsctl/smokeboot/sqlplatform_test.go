@@ -136,17 +136,19 @@ func TestSQLPlatformOnDSN(t *testing.T) {
 		t.Fatalf("grant caller plugin role: %v", err)
 	}
 	if err := migration.MigrationTx(ctx, "durable", func(tx pgx.Tx) error {
-		ddl, err := fs.ReadFile(moduleOf(t, durable.Plugin).Durable.Migrations, "0001_expand.sql")
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, string(ddl)); err != nil {
-			return err
+		for _, file := range []string{"0001_expand.sql", "0002_expand.sql"} {
+			ddl, err := fs.ReadFile(moduleOf(t, durable.Plugin).Durable.Migrations, file)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, string(ddl)); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, "GRANT USAGE ON SCHEMA durable TO "+pgx.Identifier{platformRole}.Sanitize()); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, "GRANT SELECT, INSERT, UPDATE, DELETE ON durable.durable_namespace TO "+pgx.Identifier{platformRole}.Sanitize())
+		_, err := tx.Exec(ctx, "GRANT SELECT, INSERT, UPDATE, DELETE ON durable.durable_namespace TO "+pgx.Identifier{platformRole}.Sanitize())
 		return err
 	}); err != nil {
 		t.Fatalf("create durable platform table: %v", err)

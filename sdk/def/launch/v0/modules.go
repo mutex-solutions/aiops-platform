@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -26,6 +27,9 @@ var (
 	// AvailabilityRecheckKey carries one call by which a provider asks the kernel to
 	// run the availability check of a key that it provides again (ADR-064 decision 3).
 	AvailabilityRecheckKey = kernel.NewKey[AvailabilityRecheck]("availabilityRecheck", 0, kernel.ProviderBound(), kernel.ConsumerBound())
+	// LogTapKey carries the registration of a second handler of the built-in logger (added
+	// at 0.9). A record holds the text of any plugin, so its one consumer is aiops/log-export.
+	LogTapKey = kernel.NewKey[LogTap]("logTap", 0, kernel.ProviderBound(), kernel.ConsumerBound())
 )
 
 // Durable is the per-module value of Spec.Durable that the generated dist.Module
@@ -107,6 +111,7 @@ var ErrNotDrained = errors.New("launch: Drained() of the definition is not true"
 // the text of the error that its Drained() returned, "" for none.
 type DrainedAnswer struct {
 	Key, Row, Plugin    string
+	Definition          string // that serves the key, as --accept-loss names it (added at 0.9)
 	Registered, Drained bool
 	Err                 string
 }
@@ -132,6 +137,15 @@ type AvailabilityRecheck interface {
 	// that plugin waits for, where the durable leader gives none (added at 0.8). It returns an
 	// error that matches kernel.ErrInactive once the launcher is released.
 	Withheld(why map[string]string) error
+}
+
+// LogTap is the logTap service (added at 0.9; ADR-064 decision 18, its note on the exporter).
+// Attach passes each record that the handler of the launcher takes to h as well, with the
+// attributes and the groups of its logger, as an effect of the fiber of c. h runs on the
+// goroutine that logs, so it returns at once and logs nothing. There is one h at a time: a
+// second Attach fails. A record from before the effect goes to the launcher's handler alone.
+type LogTap interface {
+	Attach(c *kernel.Context, h slog.Handler) error
 }
 
 // RemoteLimits is what the limits of the process give each remote plugin, which the

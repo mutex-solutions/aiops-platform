@@ -181,6 +181,11 @@ func Lint() boot.ManifestLint {
 	return l
 }
 
+// DenyList returns the marks and the tiers, for the lint of an index (ADR-067 decision 16).
+func (Tools) DenyList(ctx context.Context) (launch.DenyList, error) {
+	return launch.DenyList{Marks: slices.Clone(marks), Tiers: slices.Clone(tiers)}, ctx.Err()
+}
+
 // Template returns the files of the template of a registry, or of the connector pack,
 // for the plugin q.ID (ADR-060 decision 24): for the runtime remote, the remote Go form,
 // which a registry marked contrib has, and for the language python the Python form of such

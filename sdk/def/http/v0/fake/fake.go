@@ -2,21 +2,29 @@
 
 // Package fake is the in-memory provider of the http definition: a router over net/http/
 // httptest with no socket (07-c4-plugin-sdk.md:1476; ADR-064 decision 17). It fails closed
-// as the real provider does until a test names who a request is with Identify. It imports
-// the standard library, sdk/kernel and sdk/def only.
+// as the real provider does until a test names who a request is with Identify, and Permit says
+// what that subject may do; the route of a mint point and that of the public keys run for every request. It checks no gate and
+// knows no tree of a tenant: every route is one of the process. It imports the standard library, sdk/kernel and sdk/def only.
 package fake
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"maps"
 	nethttp "net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
+	"strings"
 	"sync"
 
 	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/calllog"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -27,6 +35,7 @@ type Fake struct {
 	kept     map[owner]bool    // and whether the row is ACTIVE
 	lookup   func(kernel.Entry, string) (launch.ModuleInfo, bool)
 	identify func(*nethttp.Request) (context.Context, bool)
+	permit   func(context.Context, tenants.Permission) bool
 }
 
 // owner is a row as the committed generation names it.
@@ -78,12 +87,21 @@ func (f *Fake) Active(plugin, origin string, active bool) {
 }
 
 // Identify sets the identity step: fn returns the context that the handler runs under, with
-// the handle that a provider mints, or false for a request to refuse with 401. With none
-// every request is refused.
+// the handle that a provider mints and the caller, or false for a request to refuse with 401.
+// With none every request is refused.
 func (f *Fake) Identify(fn func(*nethttp.Request) (context.Context, bool)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.identify = fn
+}
+
+// Permit sets the check of the permission of a route: fn gets the context of Identify, and a
+// request for which it is false is refused with 403. With none an identified subject holds
+// every permission.
+func (f *Fake) Permit(fn func(context.Context, tenants.Permission) bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.permit = fn
 }
 
 // Inventory lists the labels of the live routes, sorted.
@@ -99,11 +117,50 @@ func (f *Fake) Inventory() []string {
 	return out
 }
 
+// wildcard is a segment of a pattern that a request fills in, or the end mark of a path.
+var wildcard = regexp.MustCompile(`\{[^}]*\}`)
+
+// Drive sends one request to each live route, whose handler runs under ctx, and fails when an
+// answer holds what another tenant sent. What else a handler answers is its own matter.
+func (f *Fake) Drive(ctx context.Context) error {
+	f.mu.Lock()
+	routes := map[string]*route{}
+	for l, rt := range f.routes {
+		if rt.c != nil {
+			routes[l] = rt
+		}
+	}
+	f.mu.Unlock()
+	var errs []error
+	for _, label := range slices.Sorted(maps.Keys(routes)) {
+		rt := routes[label]
+		leave, live := rt.c.Enter()
+		if !live {
+			errs = append(errs, fmt.Errorf("the route %q was not called: %w", label, kernel.ErrInactive))
+			continue
+		}
+		mux := nethttp.NewServeMux()
+		_ = rt.AddTo(mux) // as it was admitted
+		method, path := nethttp.MethodPost, rt.Pattern
+		if f := strings.Fields(path); len(f) == 2 {
+			method, path = f[0], f[1]
+		}
+		path = wildcard.ReplaceAllStringFunc(path, func(w string) string { return strings.Trim(w, "{$.}") })
+		within, cancel := calllog.Entry(ctx)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequestWithContext(within, method, path, strings.NewReader(calllog.Text(ctx))))
+		cancel()
+		leave()
+		errs = append(errs, calllog.Check(ctx, label, w.Body.String()))
+	}
+	return errors.Join(errs...)
+}
+
 // Do answers r, a request of httptest.NewRequest, as the listener l does.
 func (f *Fake) Do(l httpdef.Listener, r *nethttp.Request) *nethttp.Response {
 	w := httptest.NewRecorder()
 	f.mu.Lock()
-	serve, identify := f.mux(l), f.identify
+	serve, identify, permit := f.mux(l), f.identify, f.permit
 	match := func(mux *nethttp.ServeMux) *route {
 		_, pattern := mux.Handler(r)
 		return f.routes[httpdef.Label(httpdef.Route{Listener: l, Pattern: pattern})]
@@ -123,10 +180,17 @@ func (f *Fake) Do(l httpdef.Listener, r *nethttp.Request) *nethttp.Response {
 		leave, live = rt.c.Enter()
 	}
 	switch {
+	case live && (rt.Mint != nil || rt.Open()):
+		defer leave()
+		serve.ServeHTTP(w, r)
 	case live:
 		defer leave()
 		if identify != nil {
 			if ctx, ok := identify(r); ok {
+				if permit != nil && !permit(ctx, rt.Permission) {
+					nethttp.Error(w, "forbidden", nethttp.StatusForbidden)
+					break
+				}
 				serve.ServeHTTP(w, r.WithContext(ctx))
 				break
 			}
@@ -181,7 +245,7 @@ func (v view) Handle(c *kernel.Context, r httpdef.Route) error {
 		return kernel.ErrInactive
 	}
 	defer leave()
-	if err := r.AddTo(nethttp.NewServeMux()); err != nil {
+	if err := cmp.Or(r.AddTo(nethttp.NewServeMux()), r.Proven()); err != nil {
 		return err
 	}
 	f, label, rt := v.f, httpdef.Label(r), &route{Route: r, c: c}

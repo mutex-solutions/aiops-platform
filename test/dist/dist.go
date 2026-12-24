@@ -13,9 +13,14 @@
 package testdist
 
 import (
+	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing/fstest"
 	"time"
@@ -27,28 +32,50 @@ import (
 	aiopsremote "github.com/mutex-solutions/aiops-platform/plugins/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/test/dist/def"
+	approvalprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/approval-probe"
+	auditprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/audit-probe"
+	audittest "github.com/mutex-solutions/aiops-platform/test/dist/plugins/audit-test"
 	badconfig "github.com/mutex-solutions/aiops-platform/test/dist/plugins/bad-config"
 	blobprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/blob-probe"
+	changesprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/changes-probe"
+	complianceprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/compliance-probe"
+	createlistener "github.com/mutex-solutions/aiops-platform/test/dist/plugins/create-listener"
+	dialerprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/dialer-probe"
 	durabletoy "github.com/mutex-solutions/aiops-platform/test/dist/plugins/durable-toy"
 	eventspoll "github.com/mutex-solutions/aiops-platform/test/dist/plugins/events-poll"
 	eventsprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/events-probe"
 	eventssubscriber "github.com/mutex-solutions/aiops-platform/test/dist/plugins/events-subscriber"
 	eventstest "github.com/mutex-solutions/aiops-platform/test/dist/plugins/events-test"
+	executornoop "github.com/mutex-solutions/aiops-platform/test/dist/plugins/executor-noop"
 	failapply "github.com/mutex-solutions/aiops-platform/test/dist/plugins/fail-apply"
+	fleetprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/fleet-probe"
 	foreignattestation "github.com/mutex-solutions/aiops-platform/test/dist/plugins/foreign-attestation"
+	freezetoy "github.com/mutex-solutions/aiops-platform/test/dist/plugins/freeze-toy"
+	freezetree "github.com/mutex-solutions/aiops-platform/test/dist/plugins/freeze-tree"
+	gatewayprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/gateway-probe"
 	httpprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/http-probe"
+	incidentstest "github.com/mutex-solutions/aiops-platform/test/dist/plugins/incidents-test"
+	indexprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/index-probe"
+	inventoryprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/inventory-probe"
 	jobsprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/jobs-probe"
 	jobstest "github.com/mutex-solutions/aiops-platform/test/dist/plugins/jobs-test"
 	kvprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/kv-probe"
 	kvtest "github.com/mutex-solutions/aiops-platform/test/dist/plugins/kv-test"
 	leakygoroutine "github.com/mutex-solutions/aiops-platform/test/dist/plugins/leaky-goroutine"
+	leasestatic "github.com/mutex-solutions/aiops-platform/test/dist/plugins/lease-static"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/ledger"
 	ledgertwo "github.com/mutex-solutions/aiops-platform/test/dist/plugins/ledger-two"
 	limiterprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/limiter-probe"
+	llmprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/llm-probe"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/load"
 	loaddriver "github.com/mutex-solutions/aiops-platform/test/dist/plugins/load-driver"
+	managerprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/manager-probe"
+	notifiersprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/notifiers-probe"
 	panicapply "github.com/mutex-solutions/aiops-platform/test/dist/plugins/panic-apply"
 	probeprovider "github.com/mutex-solutions/aiops-platform/test/dist/plugins/probe-provider"
+	queryprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/query-probe"
+	rogueapproval "github.com/mutex-solutions/aiops-platform/test/dist/plugins/rogue-approval"
+	rogueconsumer "github.com/mutex-solutions/aiops-platform/test/dist/plugins/rogue-consumer"
 	rogueprovider "github.com/mutex-solutions/aiops-platform/test/dist/plugins/rogue-provider"
 	secretsprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/secrets-probe"
 	slowapply "github.com/mutex-solutions/aiops-platform/test/dist/plugins/slow-apply"
@@ -57,8 +84,11 @@ import (
 	telemetryprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/telemetry-probe"
 	tenantprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/tenant-probe"
 	tenantrogue "github.com/mutex-solutions/aiops-platform/test/dist/plugins/tenant-rogue"
+	tenanttoy "github.com/mutex-solutions/aiops-platform/test/dist/plugins/tenant-toy"
+	tenantstest "github.com/mutex-solutions/aiops-platform/test/dist/plugins/tenants-test"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/testsubmit"
+	tokensprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/tokens-probe"
 	toyconsumer "github.com/mutex-solutions/aiops-platform/test/dist/plugins/toy-consumer"
 	toyprovider "github.com/mutex-solutions/aiops-platform/test/dist/plugins/toy-provider"
 	toyspine "github.com/mutex-solutions/aiops-platform/test/dist/plugins/toy-spine"
@@ -89,6 +119,22 @@ var Signed []byte
 //go:embed plugins/*/plugin.yaml
 var manifests embed.FS
 
+// FailPolicy is the environment variable that names the directory of the triggers of the policy
+// providers in the test binary, a file for each, by the name of its plugin. While the file exists the
+// row is FAILED, and with FailNext behind the name its next activation alone fails and takes the file
+// away. So the real floor fails in a running process (test/policy-bypass, attempt 7), and each of the
+// five in every column of the failure matrix. Unset, the rows are those of the release.
+const (
+	FailPolicy = "AIOPS_TEST_FAIL_POLICY"
+	FailNext   = ".next"
+)
+
+// PolicyProviders are the plugins that FailPolicy reaches: those of approval, changes, credentials,
+// audit and pii (08-profiles-roadmap-adrs.md section 1.6).
+func PolicyProviders() []string {
+	return []string{"approval", "change-hub", "credential-lease", "audit-chain", "pii-pseudonym"}
+}
+
 // Modules is the test table: the modules of the release distribution, then the test
 // ones, each with the manifest beside its package, then the toy plugins of examples/,
 // whose rows an installed pack instantiates. The count of fail-apply is per plugin
@@ -97,15 +143,29 @@ func Modules() []dist.Module {
 	m := func(p kernel.Plugin, dir string) dist.Module {
 		return dist.Module{Plugin: p, Manifest: dist.Manifest(manifests, "plugins/"+dir)}
 	}
-	mods := append(dist.Modules(),
+	release := dist.Modules()
+	if dir := os.Getenv(FailPolicy); dir != "" {
+		for i, r := range release {
+			if owner, name, _ := strings.Cut(r.Plugin.ID, "/"); owner == "aiops" && slices.Contains(PolicyProviders(), name) {
+				release[i].Plugin = failing(r.Plugin, filepath.Join(dir, name))
+			}
+		}
+	}
+	mods := append(release,
 		m(durabletoy.Plugin, "durable-toy"),
 		m(tenantprobe.Plugin, "tenant-probe"),
 		m(tenantrogue.Plugin, "tenant-rogue"),
 		m(kvtest.Plugin, "kv-test"),
 		m(kvprobe.Plugin, "kv-probe"),
+		m(fleetprobe.Plugin, "fleet-probe"),
 		m(secretsprobe.Plugin, "secrets-probe"),
 		m(limiterprobe.Plugin, "limiter-probe"),
+		m(dialerprobe.Plugin, "dialer-probe"),
+		m(queryprobe.Plugin, "query-probe"),
 		m(telemetryprobe.Plugin, "telemetry-probe"),
+		m(inventoryprobe.Plugin, "inventory-probe"),
+		m(managerprobe.Plugin, "manager-probe"),
+		m(indexprobe.Plugin, "index-probe"),
 		m(blobprobe.Plugin, "blob-probe"),
 		m(jobstest.Plugin, "jobs-test"),
 		m(jobsprobe.Plugin, "jobs-probe"),
@@ -117,8 +177,27 @@ func Modules() []dist.Module {
 		m(loaddriver.Plugin, "load-driver"),
 		m(ledger.Plugin, "ledger"),
 		m(ledgertwo.Plugin, "ledger-two"),
+		m(audittest.Plugin, "audit-test"),
+		m(auditprobe.Plugin, "audit-probe"),
+		m(createlistener.Plugin, "create-listener"),
+		m(tenantstest.Plugin, "tenants-test"),
+		m(tenanttoy.Plugin, "tenant-toy"),
 		m(sqlprobe.Plugin, "sql-probe"),
 		m(httpprobe.Plugin, "http-probe"),
+		m(gatewayprobe.Plugin, "gateway-probe"),
+		m(tokensprobe.Plugin, "tokens-probe"),
+		m(llmprobe.Plugin, "llm-probe"),
+		m(notifiersprobe.Plugin, "notifiers-probe"),
+		m(leasestatic.Plugin, "lease-static"),
+		m(executornoop.Plugin, "executor-noop"),
+		m(complianceprobe.Plugin, "compliance-probe"),
+		m(incidentstest.Plugin, "incidents-test"),
+		m(changesprobe.Plugin, "changes-probe"),
+		m(approvalprobe.Plugin, "approval-probe"),
+		m(freezetoy.Plugin, "freeze-toy"),
+		m(freezetree.Plugin, "freeze-tree"),
+		m(rogueapproval.Plugin, "rogue-approval"),
+		m(rogueconsumer.Plugin, "rogue-consumer"),
 		m(toyprovider.New(), "toy-provider"),
 		m(toyconsumer.New(), "toy-consumer"),
 		m(toyspine.New(), "toy-spine"),
@@ -141,6 +220,25 @@ func Modules() []dist.Module {
 		mods = append(mods, dist.Module{Plugin: p, Manifest: dist.Manifest(examples.Manifests, name)})
 	}
 	return mods
+}
+
+// failing returns p as a provider that fails while it runs, as a row of fail-apply with a trigger does:
+// while the file trigger exists its activation fails, and once it is gone the next retry succeeds.
+func failing(p kernel.Plugin, trigger string) kernel.Plugin {
+	real, broken := p.Apply, errors.New(p.ID+" fails on purpose")
+	p.Apply = func(c *kernel.Context, cfg any) error {
+		if _, err := os.Stat(trigger); err == nil || os.Remove(trigger+FailNext) == nil {
+			return broken
+		}
+		c.Go("the trigger of "+p.ID, func(ctx context.Context) error {
+			if !def.AwaitFile(trigger, ctx.Done()) {
+				return nil
+			}
+			return broken
+		})
+		return real(c, cfg)
+	}
+	return p
 }
 
 // ReconnectBudget is the reconnect budget of the proxy of the test distribution.

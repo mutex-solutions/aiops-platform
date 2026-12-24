@@ -307,22 +307,25 @@ func pythonDefinition(root string, f *descriptorpb.FileDescriptorProto, module s
 			path: "/" + f.GetPackage() + "." + s.GetName() + "/" + m.GetName(), request: in.GetName(), reply: out.GetName(),
 			fields: fieldNames(in)})
 	}
-	var remoteHooks []string
-	for _, h := range sortedKeys(d.Hooks) {
-		if d.Hooks[h].Remote == "yes" {
-			remoteHooks = append(remoteHooks, h)
-		}
+	hooks := remoteHooks(d)
+	// Remote code reaches no bound view, "<key>.Bound" (ADR-048 decision 39), so it has no object.
+	keys := slices.DeleteFunc(sortedKeys(d.Classes), func(k string) bool { return strings.HasSuffix(k, ".Bound") })
+	// A Callback names a definition and no key, so of several one answers, that of the definition's name.
+	if d.Remote == "callback" && len(keys) > 1 {
+		keys = slices.DeleteFunc(keys, func(k string) bool { return k != d.Name })
 	}
-	keys := sortedKeys(d.Classes)
+	if d.Remote == "no" { // a plugin listens on its hooks through no key
+		keys = nil
+	}
 	switch {
 	case d.Remote == "contrib" || d.Remote == "callback":
-	case len(remoteHooks) > 0:
+	case len(hooks) > 0:
 	default:
 		return nil, fmt.Errorf("%s: the definition is marked remote %q and owns no hook marked remote; the generator writes the Python module of a definition marked contrib or callback, or of one that owns a hook marked remote (ADR-048 decision 31)", f.GetName(), d.Remote)
 	}
 	// The names of the module, by the one rule, which the definition lint reads the same
 	// way (ADR-048 decision 31; G4-D10).
-	decl := pynames.Definition{Module: module, Mark: d.Remote, Service: s.GetName(), Keys: keys, Hooks: remoteHooks}
+	decl := pynames.Definition{Module: module, Mark: d.Remote, Service: s.GetName(), Keys: keys, Hooks: hooks}
 	for _, m := range sortedKeys(msgs) {
 		decl.Messages = append(decl.Messages, m)
 	}
@@ -332,7 +335,7 @@ func pythonDefinition(root string, f *descriptorpb.FileDescriptorProto, module s
 	if err := pynames.Check(decl); err != nil {
 		return nil, fmt.Errorf("%s: %w", f.GetName(), err)
 	}
-	return pyModule(d, f, s, msgs, methods, keys, remoteHooks), nil
+	return pyModule(d, f, s, msgs, methods, keys, hooks), nil
 }
 
 // messageOf returns the top-level message that the type name of a call names.
@@ -439,7 +442,16 @@ func pyModule(d plugingen.Definition, f *descriptorpb.FileDescriptorProto, s *de
 		p("")
 		p("    def config_updated(self, config):")
 		p(`        """The hand-off of the committed config to the live contribution (G4-D50)."""`)
+		if msgs["RegisterSpec"] != nil {
+			p("")
+			p("    def registration_spec(self, config):")
+			p(`        """The RegisterSpec that the Register of this class carries, which every class gives."""`)
+			p("        raise NotImplementedError")
+		}
 		for _, m := range methods {
+			if slices.ContainsFunc(hooks, func(h string) bool { return hookCall(h) == m.name }) {
+				continue // a listener serves it, and no contribution
+			}
 			p("")
 			p("    def %s(%s):", m.method, strings.Join(append([]string{"self", "ctx"}, m.fields...), ", "))
 			p(`        """The call %s of the service %s."""`, m.name, s.GetName())
@@ -500,7 +512,7 @@ func pyModuleDoc(d plugingen.Definition) string {
 	case "callback":
 		return "The definition is marked callback: a plugin calls the calls of its service through the call\ncontext, which holds a Client under each key that this module declares, and listens on the\nhooks that it declares, each at a stage of its own."
 	}
-	return "The definition is marked remote no and owns a hook marked remote: a plugin listens on the\nhooks that this module declares and a remote caller makes the calls of its service."
+	return "The definition is marked remote no and owns a hook marked remote: a plugin listens on the\nhooks that this module declares. A listener takes the call context and then one parameter per\nfield of the request of the call that stands for its hook, and returns the verdict."
 }
 
 // pyVersioned is <name>_v<N> for the proto file f of a definition.

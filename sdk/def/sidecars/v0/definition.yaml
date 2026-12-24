@@ -4,9 +4,14 @@
 # cases of the note of 2026-12-05 at decision 67); ADR-063 decision 39. Suite revision
 # 2: case 6 holds a name that a report holds as well as one whose line left (ADR-060
 # decision 10; the note of 2026-12-06 at ADR-047 decision 67).
+# 0.2 adds sidecars.Bound, the form of the key inside a tenant's tree, with Bind (ADR-065
+# decision 4). It adds no more, so a plugin of 0.1 is admitted.
 key: sidecars
-version: "0.1"
+version: "0.2"
 stability: preview
-class: {provider: open, consumer: open}
+class:
+  sidecars: {provider: open, consumer: open}
+  sidecars.Bound: {provider: bound, consumer: open}
 remote: "no"
+compatibleFrom: "0.1"
 suite: 2

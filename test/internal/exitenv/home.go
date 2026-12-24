@@ -25,7 +25,7 @@ func HomeKeeps(home string) []string {
 		filepath.Join(run, "kernel.json"),
 		filepath.Join(run, "disposed.json"),
 		filepath.Join(run, "process.lock"),
-		filepath.Join(run, "reload.sock"),
+		filepath.Join(run, "admin.json"), // the port and the certificate of the internal listener
 		filepath.Join(run, "reload.lock"),
 		filepath.Join(run, "call.result.json"),   // the result of the example caller row
 		filepath.Join(run, "submit.result.json"), // the result of the test-submit row
@@ -33,8 +33,7 @@ func HomeKeeps(home string) []string {
 }
 
 // VolatileHome replaces the content hash of each path of HomeKeeps with a
-// volatile marker while keeping its mode and existence, leaves the mode of a
-// socket as Tree recorded it without content, drops the transient temporary
+// volatile marker while keeping its mode and existence, drops the transient temporary
 // files that an atomic write of one of its run/ files leaves
 // (.<name>.<decimal>, the suffix os.CreateTemp gives the pattern "."+name+".*"),
 // and keeps every other entry as Tree recorded it.
@@ -47,7 +46,7 @@ func VolatileHome(home string, entries map[string]string) map[string]string {
 			continue
 		}
 		known[filepath.Base(p)] = true
-		if v, ok := out[p]; ok && !strings.HasPrefix(v, "socket ") {
+		if v, ok := out[p]; ok {
 			mode, _, _ := strings.Cut(v, " ")
 			out[p] = mode + " volatile"
 		}

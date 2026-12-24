@@ -151,7 +151,7 @@ func TestStartStoreInMemory(t *testing.T) {
 	}
 }
 
-// The race line of the test job runs four packages at once on the one server, whose cases
+// The race line of the job race runs four packages at once on the one server, whose cases
 // open over 70 connections in cmd/aiopsctl/smokeboot alone. PostgreSQL takes 100 by default,
 // and refuses what comes on top in whichever case is the last to ask.
 func TestStartStoreTakesTheConnectionsOfEveryPackage(t *testing.T) {

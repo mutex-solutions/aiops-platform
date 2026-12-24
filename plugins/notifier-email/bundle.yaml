@@ -1,0 +1,4 @@
+# The row of aiops/notifier-email as an artifact carries it: one row, disabled. A site names its
+# relay in host, the sender in from, and in to the addresses that its notices go to.
+- insert:
+    - {id: notifier-email, plugin: aiops/notifier-email, roles: [worker], enabled: false, config: {host: "mail.example.com", from: "aiops@example.com", receives: [incidents, approvals, digests, pages]}}

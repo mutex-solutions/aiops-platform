@@ -62,12 +62,15 @@ func pythonNames(d *definition) []string {
 		keys = sortedKeys(f.Class)
 	}
 	for _, h := range sortedKeys(f.Hooks) {
-		if f.Hooks[h]["remote"].Value == "yes" {
+		if oneOf(f.Hooks[h]["remote"].Value, "yes", "raw") {
 			hooks = append(hooks, h)
 		}
 	}
 	if f.Remote != "contrib" && f.Remote != "callback" && len(hooks) == 0 {
 		return nil // the generator writes no Python module for it
+	}
+	if f.Remote == "no" {
+		keys = nil // a plugin listens on its hooks through no key
 	}
 	src, err := os.ReadFile(filepath.Join(d.dir, d.name+".proto"))
 	if err != nil {

@@ -1,0 +1,15 @@
+usage: aiopsctl agent check --agent <file> [--f <file>]... [--tier <A|B|C>]... [--os <linux|windows>]... [--arch <amd64|arm64>]
+
+Have the agent validate the configuration of features documents on each tier and system.
+
+Flags:
+  --agent <file>        the agent's own binary, of the version that a fleet serves
+  --f <file>            a features document, in YAML or JSON; the highest priority wins for each feature (default: the defaults of the templates)
+  --tier <A|B|C>        a tier (default: the three)
+  --os <linux|windows>  a system (default: the two)
+  --arch <amd64|arm64>  the architecture of the hosts
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

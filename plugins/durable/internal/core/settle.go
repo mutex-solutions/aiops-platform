@@ -136,6 +136,9 @@ func (a *activation) settle(ctx context.Context) error {
 	}
 	for _, row := range slices.Concat(g.Unmounted, a.comp.Mounted(composition.ScopeProcess)) {
 		composed[row.Plugin], composed[row.Origin] = true, true
+		if row.Scoped && !row.Denied { // tenant-trees mounts it, once per tenant
+			mounted[row.Plugin], mounted[row.Origin] = true, true
+		}
 	}
 	var errs []error
 	keep := func(scope string, err error) {
@@ -173,7 +176,7 @@ func (a *activation) detach(ctx context.Context, scope string) error {
 		if err := a.revokeOwned(ctx, scope); err != nil {
 			return err
 		}
-		if err := a.memory.moveOwned(scope, StateDetached); err != nil {
+		if err := a.memory.MoveOwned(scope, StateDetached); err != nil {
 			return err
 		}
 	}

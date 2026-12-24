@@ -1,7 +1,8 @@
 # ADR-041 (provisional): The remote protocol at major 0 and the identity of a remote instance on a single-tenant self-host
 
-- Status: **accepted 2026-11-29, provisional: it is ratified at S5 for the policy
-  callbacks and at S4b for one tenant per connection and activations across replicas
+- Status: **accepted 2026-11-29, provisional: it is ratified for the policy
+  callbacks of S5 on 2026-12-24 (the addition of that date under decision 35) and is
+  ratified at S4b for one tenant per connection and activations across replicas
   (decision 35). Answers recorded 2026-11-27, 2026-11-28, 2026-11-29, 2026-11-30,
   2026-12-01, 2026-12-02, 2026-12-03, 2026-12-04 and 2026-12-05, with the owner's
   second answers of 2026-11-28; the three runs of decision 38 recorded 2026-11-27, and
@@ -67,7 +68,8 @@
   runs of the same date in the S2b parts of ADR-047 and ADR-061 touch no decision of
   this ADR, and the ADR is accepted on 2026-11-29, with the edits of that list.
   The ADR is provisional by its row in the ADR table
-  (`08:1175`): it is ratified at S5 for the policy callbacks and at S4b for one tenant
+  (`08:1175`): it is ratified at S5 for the policy callbacks, which the addition of
+  2026-12-24 under decision 35 does, and at S4b for one tenant
   per connection and activations across replicas. It was proposed before the first
   commit of groups 1 to 3 of ADR-063 decision 30 and of the exit harness, and it is
   accepted before that code merges into `main` (ADR-063 decision 2). Until its
@@ -753,7 +755,8 @@ list against the code and the texts at `bbfd839` shows these facts:
       `credentials` what ties the callback to the `ChangeToken` of that call (`07:62`,
       R4). The kernel side checks it and the plugin never builds one. Its layout is
       fixed with its definition, by an addition to this ADR: the run handle at S8a with
-      ADR-051 (`07:74`, R16), that of `credentials` at S5.
+      ADR-051 (`07:74`, R16), that of `credentials` at S5 (the addition of 2026-12-24 under
+      decision 35).
     - A callback is accepted only on the stream of the activation that is ACTIVE on the
       wire, so only by the replica that holds it (`07:1165`; `03:492`). It has no
       credential of its own: it rides the authenticated connection (`00:419`; ADR-063
@@ -767,6 +770,11 @@ list against the code and the texts at `bbfd839` shows these facts:
       session message `Logs`. The logger is built in and has no definition (`00:213`), so
       no callback can name it. The layout of the five callbacks of S3 is in that
       addition, and none of them uses `handle`.
+    - Note of 2026-12-23 (ADR-051 decision 9): the run handle is 32 random bytes, which
+      `agent-runs` keeps in memory beside the run and forgets with it. The kernel side
+      compares it in constant time, takes the tenant from the run and never from the
+      callback, and answers a handle that it does not know as an ended run. No log, step
+      or error holds it.
     - A remote harness declares no network capability (`07:1197`). That stays a rule of
       the `harnesses` definition and its lint, under ADR-051. It is not a rule of the
       protocol or of the gate in general (delivery:369); the network of an instance is
@@ -3304,7 +3312,9 @@ list against the code and the texts at `bbfd839` shows these facts:
       is third-party code behind a boundary, and the error of a driver names the login, the
       database and the address of the site's store. Not chosen: to strip those from the
       text, which each driver writes in its own way; and the check in each provider, since
-      one outside the release may not make it. No text of an error of `secrets` holds a value. An object of `blob` or a
+      one outside the release may not make it. The callbacks of `tenants`, `audit` and
+      `credentials`, which later steps added, keep to it from the merge of that date, and what
+      the dispatcher of `executors` says of a lease crosses with its text. No text of an error of `secrets` holds a value. An object of `blob` or a
       value of `kv` that does not fit a frame is refused with `bound` on the side that
       would send it (decision 19). Not chosen: a chunked form of `blob`, which waits for a
       plugin that needs objects over 4 MiB.
@@ -3443,11 +3453,91 @@ list against the code and the texts at `bbfd839` shows these facts:
       that panics, and that no frame is answered. The proxy, the two SDKs, the generator
       and the fixture hold the other points of this addition.
 
+    **Addition of 2026-12-23: the callback of `tenants`** (decision 13, its row of S4a;
+    `00:224`, `07` §5; ADR-065, card T14; each point decided under the owner's delegation
+    of 2026-12-05). It has the form of the callbacks of S3 above, and what is not named
+    here is as for them.
+
+    - **The layout.** `Info`, whose request has no field and whose reply is `id`, `plan`,
+      `status` and `cohort`, each a string. It has no `handle`. The proxy answers it from
+      `tenants` under the handle of the connection, at each call, so a plugin sees a change
+      of the record at its next call. An unknown field of a request is ignored
+      (decision 6), so an instance that writes a tenant there reads its own. `pool` and
+      `cell` of the record say where the platform keeps the tenant, which no plugin acts on, and are not
+      sent. Not chosen: the whole record; and a request with an id that the proxy compares
+      with the one of the connection, a second place that says the tenant.
+    - **Every other method stays in process.** In Go `Record` is the callback, and its
+      `Pool` and `Cell` are empty in a plugin process. `Limits`, `List`, `Overlay`,
+      `Audience` and the calls of the bindings and of the platform users return
+      `remote.ErrNotOffered`. `Enabled`, which has no error, answers true, as its definition
+      has it of a provider that never read the row. In Python `ctx.tenants.info()` returns
+      the four fields as a tuple.
+    - **Its errors.** A tenant that the directory does not hold is an error of the
+      definition, `UNKNOWN` with its text, as any other. The reply says no `found`: the
+      directory holds the tenant of each connection, so its absence is a fault and no answer.
+    - **One key answers.** `tenants` is the first definition marked `callback` with more
+      open keys than one. A `Callback` names a definition and no key, so the key of the
+      definition's own name answers it, as in the proxy since S2b. `authz` is no callback: a
+      manifest that uses it builds no value, and `tenantMint`, `tenantRoots` and
+      `tenants.Bound` are also denied by check 9 (ADR-048 decision 39).
+    - **The form in `uses`** is `need` alone, since `tenants` is provider-bound, as
+      `secrets` is. A row that uses it waits for the directory.
+    - **The fixture.** The run of `plugin check` has a record of the tenant of its seed,
+      whatever its id, so `h.calls("tenants")` is `[("acme",)]` for a plugin that asks once.
+
+    **Addition of 2026-12-24: the policy side, and its ratification** (decisions 13 to 15,
+    their rows of S5; ADR-066 decisions 7 and 11 and its addition on P17; each point decided
+    under the owner's delegation of 2026-12-05). S5 ratifies this ADR for the callbacks
+    `audit` and `credentials`, the listeners of the three gates `approval/gates`,
+    `change/pre-dispatch` and `notify/pre-send`, their deadlines and their scrubbed payloads.
+    Every message, reason and bound of decisions 1 to 34 holds for them as written. What is
+    left of the ratification is S4b's.
+
+    - **The deadlines of decision 15** are 2 s, 2 s and 1 s, in the order above, each the
+      value of the owner of the gate. The protocol holds none (decision 47). A listener that
+      hangs denies at that deadline; one whose session is lost denies at once, while the
+      proxy dials again, and afterwards as a row that is absent.
+    - **A listener call** is the rpc of the service of the definition that is named as the
+      event of the hook: `Approval/Gates`, `Changes/PreDispatch` and `Notifier/PreSend`. Its
+      request has one field for each field of the payload of the gate, by the rules of
+      answer 1 and of Q29 (a): a list of entity references is a repeated string, a digest
+      `bytes`, and a time `int64` in nanoseconds since 1970 with the suffix `_unix_nanos`.
+      Its reply is the one field `verdict`. A word that is no verdict of the gate, the empty
+      one included, denies.
+    - **The payload is scrubbed in the proxy**, each string of it, under the tenant of the
+      dispatch and not of the connection. A hook marked `raw` crosses as it is.
+    - **The listen method** of the addition of 2026-12-01 is `On` of the gate: `sdk/remotehost`
+      gives the plugin a context in which it sends the `Register`, so a listener injects no key
+      of the owner. The adapter of a definition that has hooks says which, and one that has
+      nothing else provides no key. The value of the probe keeps its method `Listen`.
+    - **The callback of `audit`** is `Append` with `actor`, `action`, `object` and the map
+      `detail`, and an empty reply. It has no handle. In Go the other methods return
+      `remote.ErrNotOffered`; in Python it is `ctx.audit.append(actor, action, object,
+      detail)`. It is `need` alone in `uses`.
+    - **The callback of `credentials`** is `Write` with an empty request and the reply
+      `value` and `expires_unix_nanos`. Its `handle` is 32 random bytes, by the note of
+      decision 13 for the run handle: the kernel side keeps the digest of it beside the call,
+      takes the tenant from the call, forgets it with the call, and answers a handle that it
+      does not know with `inactive`, as a call that ended. No log, step or error holds it. No
+      `uses` lists the key: its consumer side is bound (ADR-048 decision 39).
+    - **The handle in the SDKs.** In Go it is a value of the context, `remote.WithHandle`; in
+      Python `with_handle(handle)` of a client returns one that sends it. The four callbacks of
+      S3 and that of `tenants` ignore it, as before.
+    - **The spec of a `Register` in Python** (decision 8): what `registration_spec` of the
+      contribution returns, the message `RegisterSpec` of its definition, encoded.
+    - **The run of `plugin check`** has an owner for each gate of the release, which asks the
+      listeners of the plugin once per hook and stage at step 4, over the fake of `pii`.
+    - **At the exit of S5** the three gates and the callbacks were attacked on a running server
+      (ADR-066, the addition on P20): a listener whose session is lost and whose reconnect budget
+      is over denies, a disabled instance that calls back past the check of its own library is
+      refused by the kernel process, and a remote row in a profile of many tenants is refused at
+      boot. All of it is on one replica; several are S4b.
+
 36. **Not fixed by this ADR.**
 
     | Part | Where | Why |
     |---|---|---|
-    | The layout of each real callback and of its handle | With its definition, by an addition to this ADR: S3, S4a, S5 and S8a (decision 13). Those of S3 are fixed by the addition of 2026-12-23 | ADR-063 decision 26; `07:74`, R16 |
+    | The layout of each real callback and of its handle | With its definition, by an addition to this ADR: S3, S4a, S5 and S8a (decision 13). Those of S3 and that of `tenants` are fixed by the additions of 2026-12-23, those of `audit` and `credentials` by the addition of 2026-12-24, and the run handle by the note of 2026-12-23 at decision 13 | ADR-063 decision 26; `07:74`, R16 |
     | The generated clients of a `callback` definition | S3, with the first one that ships; fixed by the addition of 2026-12-23 | Decision 13; `08:680` |
     | The issued certificate, the cell's plugin CA, the virtual key and their revocation by a leader | S4b on the test provider of `sidecars`, S9b in hosted | `00:410-411`; `03:495`; ADR-063 decision 26 |
     | Several activations of one instance; a second replica's connection | S4b | `07:1163`; ADR-063 decision 67 |

@@ -3,13 +3,21 @@
 # the keys sql, platformSql, sqlDriver and migrationSql; sql is class P and the three
 # others are class PC (ADR-064 decision 8). sqlDriver and migrationSql are declared by
 # sdk/def/sql/v0/driver.
+# 0.2 adds sql.Bound, the form of the key inside a tenant's tree, with Bind (ADR-065
+# decision 4), and OfPlatform with driver.Participant, by which a participant knows a
+# transaction of platformSql (decision 10). A plugin of 0.1 finds all it had, so it is
+# admitted. Suite revision 2 checks the second. Ended, by which a participant knows a
+# transaction that is over, joined 0.2 with suite revision 3 (ADR-045, point 5 of the addition
+# on audit).
 key: sql
-version: "0.1"
+version: "0.2"
 stability: preview
 class:
   sql: {provider: bound, consumer: open}
+  sql.Bound: {provider: bound, consumer: open}
   platformSql: {provider: bound, consumer: bound}
   sqlDriver: {provider: bound, consumer: bound}
   migrationSql: {provider: bound, consumer: bound}
 remote: "no"
-suite: 1
+compatibleFrom: "0.1"
+suite: 3

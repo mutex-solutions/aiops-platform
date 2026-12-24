@@ -1,0 +1,4 @@
+[
+  {"argv": ["agent", "render", "--tier", "A"], "delay": "0s"},
+  {"argv": ["agent", "check", "--agent", "agent"], "delay": "0s"}
+]

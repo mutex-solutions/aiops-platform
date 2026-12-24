@@ -6,7 +6,7 @@
 // purge see: when a namespace is created, what a commit leaves, what refuses a purge, what
 // a purge calls and names, and what the next leader finds. That a purge leaves every other
 // namespace untouched is for the suite of each kind's provider. It imports the standard
-// library, sdk/kernel, the definition and that of tenants only.
+// library, sdk/kernel, the definition, and those of tenants and composition only.
 package conformance
 
 import (
@@ -17,9 +17,11 @@ import (
 	"sync"
 	"testing"
 
+	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -29,11 +31,14 @@ type Row struct {
 	ID, Plugin string
 	Origin     string // the artifact whose group holds the row, "" for none
 	Kinds      []durable.Kind
-	Unmounted  bool // disabled, or of a role that this process does not run
+	External   []string // the external namespaces that its plugin declares
+	Unmounted  bool     // disabled, or of a role that this process does not run
 }
 
 // Site is a provider on a root of its own, ACTIVE, and the composition around it, empty at
-// first. A row with the plugin id conformance/registrant provides kv and blob.
+// first. The registrant of the suite, which provides kv and blob, is the plugin
+// conformance/registrant in a row of that id, and where it is composed it declares the
+// external namespaces backend and bucket.
 type Site struct {
 	Root     *kernel.Root
 	Provider *kernel.Fiber
@@ -45,14 +50,18 @@ type Site struct {
 	Candidate func(rows ...Row) error
 	// Successor mounts the next leader on the store of the provider, which has left.
 	Successor func() *kernel.Fiber
+	// Registrant, where it is set, is told the entry of the registrant once it is mounted, for a
+	// provider that finds its consumers in a module table.
+	Registrant func(kernel.Entry)
 }
 
 // Mount makes a site.
 type Mount func(t *testing.T) *Site
 
 const (
-	one  = "acme/one"
-	pack = "acme/pack"
+	one        = "acme/one"
+	pack       = "acme/pack"
+	registrant = "conformance/registrant"
 )
 
 // call is one call of a reconciler.
@@ -65,9 +74,10 @@ type call struct {
 
 // Run runs the suite, each case on a provider of its own.
 func Run(t *testing.T, mount Mount) {
-	rec := deftest.Ran(t, "durable", "obligations", "guard")
+	rec := deftest.Ran(t, "durable", "obligations", "external", "guard")
 	row := Row{ID: "row", Plugin: one, Kinds: []durable.Kind{durable.KindKV}}
 	held := []durable.Dropped{{Kind: durable.KindKV, Name: one}}
+	outside := Row{ID: registrant, Plugin: registrant, External: []string{"backend", "bucket"}}
 	rec.Run(t, "obligations", func(t *testing.T) {
 		rec.Run(t, "durable.O1 a purge calls the reconciler of each declared kind for that scope and tenant alone", func(t *testing.T) {
 			u := use(t, mount)
@@ -123,7 +133,7 @@ func Run(t *testing.T, mount Mount) {
 		rec.Run(t, "durable.O3 a registration leaves with the registrant's fiber", func(t *testing.T) {
 			u := use(t, mount)
 			u.compose(row)
-			sub := u.site.Root.Plugin(kernel.Define(kernel.Plugin{ID: "conformance/registrant", Inject: []kernel.Dep{kernel.Need(durable.Key)},
+			sub := u.site.Root.Plugin(kernel.Define(kernel.Plugin{ID: registrant, Inject: []kernel.Dep{kernel.Need(durable.Key)},
 				Apply: func(c *kernel.Context, _ any) error {
 					return durable.Key.Of(c).Declare(c, durable.KindKV, func(context.Context, durable.Operation, string) error { return nil })
 				}}), nil)
@@ -243,6 +253,117 @@ func Run(t *testing.T, mount Mount) {
 		})
 	})
 
+	rec.Run(t, "external", func(t *testing.T) {
+		rec.Run(t, "durable.O9 an external namespace of a removed plugin blocks its purge until the plugin has purged it", func(t *testing.T) {
+			u := use(t, mount)
+			u.declare(durable.KindKV)
+			if err := u.d.Declare(u.registrant, durable.KindExternal, func(context.Context, durable.Operation, string) error { return nil }); err == nil {
+				t.Error("a reconciler of the kind external was taken, which would purge what only the plugin that declared it can")
+			}
+			u.compose(outside, row)
+			u.compose(row)
+			u.calls()
+			u.blocked("default", "backend", "bucket")
+			u.compose(outside, row) // attached again
+			if err := u.performed("default", durable.OpPurge, "bucket"); err != nil {
+				t.Errorf("Performed purge of bucket = %v", err)
+			}
+			u.compose(row)
+			u.blocked("default", "backend")
+			u.compose(outside, row)
+			if err := u.performed("default", durable.OpPurge, "backend", "bucket"); err != nil {
+				t.Errorf("Performed purge of both = %v", err)
+			}
+			u.compose(row)
+			u.calls()
+			if got, err := u.p.Purge(t.Context(), registrant, "default"); err != nil || len(got) != 0 {
+				t.Errorf("Purge once both are purged = %v, %v; want nothing left to name", got, err)
+			}
+			u.want(call{durable.KindKV, durable.OpPurge, registrant, "default"})
+		})
+
+		rec.Run(t, "durable.O10 what an operator cleared by hand blocks no purge, for the next leader too", func(t *testing.T) {
+			u := use(t, mount)
+			u.compose(outside)
+			cleared := func(names ...string) error {
+				return u.p.Cleared(t.Context(), registrant, "default", "an operator", names...)
+			}
+			if err := cleared("backend"); !errors.Is(err, durable.ErrInUse) {
+				t.Errorf("Cleared of a plugin with a row = %v, want ErrInUse", err)
+			}
+			u.compose()
+			if err := cleared("backend", "bukcet"); !errors.Is(err, durable.ErrNotRecorded) || !strings.Contains(err.Error(), "bukcet") {
+				t.Errorf("Cleared of a name that is not on record = %v, want ErrNotRecorded naming it", err)
+			}
+			for _, tenant := range []string{"acme", ""} {
+				if err := u.p.Cleared(t.Context(), registrant, tenant, "an operator", "backend"); err == nil {
+					t.Errorf("Cleared for the tenant %q, which has none, passed", tenant)
+				}
+			}
+			for what, err := range map[string]error{"nobody": u.p.Cleared(t.Context(), registrant, "default", "", "backend"), "no name": cleared()} {
+				if !errors.Is(err, durable.ErrSpec) {
+					t.Errorf("Cleared with %s = %v, want ErrSpec", what, err)
+				}
+			}
+			u.blocked("default", "backend", "bucket") // a refused call recorded nothing
+			if err := cleared("backend"); err != nil {
+				t.Errorf("Cleared = %v", err)
+			}
+			u.blocked("default", "bucket")
+			deftest.Dispose(t, u.site.Root, u.site.Provider)
+			u.site.Provider = u.site.Successor()
+			for _, f := range u.fibers {
+				deftest.Active(t, f)
+			}
+			u.blocked("default", "bucket")
+			if err := cleared("bucket", "backend"); err != nil { // the second one again
+				t.Errorf("Cleared of both = %v", err)
+			}
+			if got, err := u.p.Purge(t.Context(), registrant, "default"); err != nil || len(got) != 0 {
+				t.Errorf("Purge once both are cleared = %v, %v", got, err)
+			}
+			u.compose(outside) // the plugin installed again may make them again
+			u.compose()
+			u.blocked("default", "backend", "bucket")
+		})
+
+		rec.Run(t, "durable.O11 a step is recorded for the tenant of its handle, by the plugin that declares it", func(t *testing.T) {
+			u := use(t, mount)
+			u.compose(outside)
+			if err := u.performed("acme", durable.OpCreate, "backend"); err != nil {
+				t.Errorf("Performed = %v", err)
+			}
+			for what, err := range map[string]error{
+				"with no tenant":            u.d.Performed(t.Context(), durable.OpCreate, "backend"),
+				"of a name not declared":    u.performed("acme", durable.OpCreate, "bucket", "engine"),
+				"of no such operation":      u.performed("acme", "move", "backend"),
+				"of a purge not declared":   u.performed("acme", durable.OpPurge, "engine"),
+				"of a purge with no tenant": u.d.Performed(t.Context(), durable.OpPurge, "backend"),
+			} {
+				if !errors.Is(err, durable.ErrSpec) {
+					t.Errorf("Performed %s = %v, want ErrSpec", what, err)
+				}
+			}
+			if err := u.performed("globex", durable.OpPurge, "backend"); err != nil { // the undo of a step that was never asked for
+				t.Errorf("Performed purge with nothing on record = %v", err)
+			}
+			u.compose()
+			u.blocked("acme", "backend")
+			if got, err := u.p.Purge(t.Context(), registrant, "globex"); err != nil || len(got) != 0 {
+				t.Errorf("Purge for a tenant with no step = %v, %v", got, err)
+			}
+			u.compose(outside)
+			if err := u.performed("acme", durable.OpPurge, "backend"); err != nil {
+				t.Errorf("Performed purge = %v", err)
+			}
+			u.compose()
+			if _, err := u.p.Purge(t.Context(), registrant, "acme"); err != nil {
+				t.Errorf("Purge for acme once it is purged = %v", err)
+			}
+			u.blocked("default", "backend", "bucket") // the site's own are still there
+		})
+	})
+
 	rec.Run(t, "guard", func(t *testing.T) {
 		rec.Run(t, "durable.G1 after release the keys and values fail with ErrInactive", func(t *testing.T) {
 			u := use(t, mount)
@@ -258,6 +379,12 @@ func Run(t *testing.T, mount Mount) {
 			}
 			if _, err := u.p.Purge(t.Context(), one, "default"); !errors.Is(err, kernel.ErrInactive) {
 				t.Errorf("Purge after release = %v, want ErrInactive", err)
+			}
+			if err := u.performed("default", durable.OpCreate); !errors.Is(err, kernel.ErrInactive) {
+				t.Errorf("Performed after release = %v, want ErrInactive", err)
+			}
+			if err := u.p.Cleared(t.Context(), one, "default", "an operator", "backend"); !errors.Is(err, kernel.ErrInactive) {
+				t.Errorf("Cleared after release = %v, want ErrInactive", err)
 			}
 		})
 
@@ -293,12 +420,18 @@ func use(t *testing.T, mount Mount) *user {
 	t.Helper()
 	u := &user{t: t, site: mount(t)}
 	for _, p := range []kernel.Plugin{
-		{ID: "conformance/registrant", Inject: []kernel.Dep{kernel.Need(durable.Key)},
-			Apply: func(c *kernel.Context, _ any) error { u.registrant, u.d = c, durable.Key.Of(c); return nil }},
+		{ID: registrant, Inject: []kernel.Dep{kernel.Need(durable.Key)},
+			Apply: func(c *kernel.Context, _ any) error {
+				if entry, _ := kernel.EntryOf(c); u.site.Registrant != nil {
+					u.site.Registrant(entry)
+				}
+				u.registrant, u.d = c, durable.Key.Of(c)
+				return nil
+			}},
 		{ID: "conformance/durable-consumer", Inject: []kernel.Dep{kernel.Need(durable.Key), kernel.Need(durable.PurgeKey)},
 			Apply: func(c *kernel.Context, _ any) error { u.c, u.p = c, durable.PurgeKey.Of(c); return nil }},
 	} {
-		f := u.site.Root.Plugin(kernel.Define(p), nil)
+		f := u.site.Root.Context().Intercept(composition.Key, composition.RowInfo{ID: p.ID}).Plugin(kernel.Define(p), nil)
 		deftest.Active(t, f)
 		u.fibers = append(u.fibers, f)
 	}
@@ -343,4 +476,20 @@ func (u *user) want(want ...call) {
 	if !slices.Equal(got, want) {
 		u.t.Errorf("the reconcilers were called with %+v, want %+v", got, want)
 	}
+}
+
+func (u *user) performed(tenant string, op durable.Operation, names ...string) error {
+	return u.d.Performed(tenantsfake.As(u.t.Context(), tenant), op, names...)
+}
+
+// blocked wants a purge of the registrant for tenant to name the external namespaces names,
+// and no other, and to call nothing.
+func (u *user) blocked(tenant string, names ...string) {
+	u.t.Helper()
+	u.calls()
+	got, err := u.p.Purge(u.t.Context(), registrant, tenant)
+	if !errors.Is(err, durable.ErrNoReconciler) || len(got) != 0 || !strings.Contains(err.Error(), "external ["+strings.Join(names, " ")+"]") {
+		u.t.Errorf("Purge for %s = %v, %v; want ErrNoReconciler naming external %v", tenant, got, err, names)
+	}
+	u.want()
 }

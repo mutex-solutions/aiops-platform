@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package remote is the root package of the module of the remote protocol (ADR-063
-// decisions 5 and 43): the one declaration of the majors that the module speaks, the
-// statuses of ADR-041 decision 10 in both directions, the names of the call metadata, the
-// form of the activation id and the bounds of ADR-041 decision 19, which the kernel
-// side, sdk/remotehost and the generated adapters share, and the contract of a generated
-// adapter. It writes no trailer aiops-error: no contrib definition declares errors of its
-// own yet (ADR-041 decisions 10 and 36).
+// Package remote is the root package of the module of the remote protocol (ADR-063 decisions 5 and
+// 43): the one declaration of the majors that the module speaks, the statuses of ADR-041 decision
+// 10 in both directions, the names of the call metadata, the form of the activation id and the
+// bounds of ADR-041 decision 19, which the kernel side, sdk/remotehost and the generated adapters
+// share, and the contract of a generated adapter. It writes no trailer aiops-error: no contrib
+// definition declares errors of its own yet (ADR-041 decisions 10 and 36).
 package remote
 
 import (
@@ -54,27 +53,24 @@ const (
 	ReasonRevoked        = "revoked"
 )
 
-// Status is a status of ADR-041 decision 10: the code of the transport, a reason of the
-// closed list or none, and the text, which a receiver logs as data and never as a format.
-// On a call of a definition's service the code is the transport's status code and the
-// reason the trailer MetadataReason; in a session message the three are the fields of the
-// message Status.
+// Status is a status of ADR-041 decision 10: the code of the transport, a reason of the closed list
+// or none, and the text, which a receiver logs as data and never as a format. On a call of a
+// definition's service the code is the transport's status code and the reason the trailer
+// MetadataReason; in a session message the three are the fields of the message Status.
 type Status struct {
 	Code    codes.Code
 	Reason  string
 	Message string
 }
 
-// StatusOf returns the status that err crosses the boundary as: a status that was read
-// keeps its code and reason; an error that matches kernel.ErrInactiveEffect, as a
-// registration on an inactive context does, is inactive-effect; one that matches
-// kernel.ErrInactive is inactive; the errors of a context are CANCELLED and
-// DEADLINE_EXCEEDED; any other error, a contribution's own and an *Error whose code is
-// OK, which no status that was read is, among them, is UNKNOWN, so that no error crosses
-// as OK (ADR-041 decision 10). The text is the error's: an error that wraps an *Error
-// crosses with the text of the whole error, and an *Error itself keeps its own (the
-// owner answers of 2026-12-04 on group 1, under decision 35). A panic is INTERNAL, which
-// the side that recovers it writes.
+// StatusOf returns the status that err crosses the boundary as: a status that was read keeps its code
+// and reason; an error that matches kernel.ErrInactiveEffect, as a registration on an inactive context
+// does, is inactive-effect; one that matches kernel.ErrInactive is inactive; the errors of a context are
+// CANCELLED and DEADLINE_EXCEEDED; any other error, a contribution's own and an *Error whose code is OK,
+// which no status that was read is, among them, is UNKNOWN, so that no error crosses as OK (ADR-041
+// decision 10). The text is the error's: an error that wraps an *Error crosses with the text of the
+// whole error, and an *Error itself keeps its own (the owner answers of 2026-12-04 on group 1, under
+// decision 35). A panic is INTERNAL, which the side that recovers it writes.
 func StatusOf(err error) Status {
 	var e *Error
 	switch {
@@ -98,14 +94,13 @@ func StatusOf(err error) Status {
 	return Status{codes.Unknown, "", err.Error()}
 }
 
-// ContributionStatus returns the status that err, not nil, crosses as when a
-// contribution returns it on a call of its definition's service whose context is ctx
-// (ADR-041 decision 10). It is the contribution's own error, UNKNOWN with the error's
-// text, whatever err is: a status that it read from a callback or a call of its own, an
-// *Error, kernel.ErrInactive and kernel.ErrInactiveEffect included, so that none crosses
-// as a refusal of the proxy or of the host. Only the rows of the caller's context keep
-// their code: an error that is the error of ctx, which has ended, is CANCELLED or
-// DEADLINE_EXCEEDED, with its text.
+// ContributionStatus returns the status that err, not nil, crosses as when a contribution returns
+// it on a call of its definition's service whose context is ctx (ADR-041 decision 10). It is the
+// contribution's own error, UNKNOWN with the error's text, whatever err is: a status that it read
+// from a callback or a call of its own, an *Error, kernel.ErrInactive and kernel.ErrInactiveEffect
+// included, so that none crosses as a refusal of the proxy or of the host. Only the rows of the
+// caller's context keep their code: an error that is the error of ctx, which has ended, is
+// CANCELLED or DEADLINE_EXCEEDED, with its text.
 func ContributionStatus(ctx context.Context, err error) Status {
 	s := Status{Code: codes.Unknown, Message: err.Error()}
 	if done := ctx.Err(); done != nil && errors.Is(err, done) {
@@ -114,14 +109,13 @@ func ContributionStatus(ctx context.Context, err error) Status {
 	return s
 }
 
-// ValidUTF8 returns an error that names the first field of type string of m that does not
-// hold valid UTF-8, or nil: a plain field, a list whose element, or a map whose key or
-// value, is not; it does not read the messages that m holds. The code that the adapter
-// generator writes checks each message of a definition with it before it sends, since the
-// encoder of the transport refuses such a string with INTERNAL: the kernel half returns
-// the error and makes no call, and the handler returns it as the contribution's own error
-// (ADR-041 decision 10, its note of 2026-12-02). The fields of a definition's messages are
-// plain strings.
+// ValidUTF8 returns an error that names the first field of type string of m that does not hold
+// valid UTF-8, or nil: a plain field, a list whose element, or a map whose key or value, is not; it
+// does not read the messages that m holds. The code that the adapter generator writes checks each
+// message of a definition with it before it sends, since the encoder of the transport refuses such
+// a string with INTERNAL: the kernel half returns the error and makes no call, and the handler
+// returns it as the contribution's own error (ADR-041 decision 10, its note of 2026-12-02). The
+// fields of a definition's messages are plain strings.
 func ValidUTF8(m protoreflect.ProtoMessage) error {
 	r := m.ProtoReflect()
 	fields := r.Descriptor().Fields()
@@ -149,14 +143,13 @@ func ValidUTF8(m protoreflect.ProtoMessage) error {
 	return nil
 }
 
-// Err returns the Go value that a receiver reads from s, or nil for OK. inactive-effect
-// matches kernel.ErrInactiveEffect and kernel.ErrInactive, as the kernel's own refusal of
-// an inactive context does; inactive matches kernel.ErrInactive; CANCELLED and
-// DEADLINE_EXCEEDED match the errors of a context. Each is an *Error that keeps the
-// status, as is every other status that has no Go value of its own: a refusal that names
-// its rule, UNAVAILABLE, which a dispatcher's breaker counts as any error, and a code with
-// a reason that the receiver does not know, or none. UNKNOWN and INTERNAL, a
-// contribution's error and a panic, are a plain error with the text.
+// Err returns the Go value that a receiver reads from s, or nil for OK. inactive-effect matches
+// kernel.ErrInactiveEffect and kernel.ErrInactive, as the kernel's own refusal of an inactive
+// context does; inactive matches kernel.ErrInactive; CANCELLED and DEADLINE_EXCEEDED match the
+// errors of a context. Each is an *Error that keeps the status, as is every other status that has
+// no Go value of its own: a refusal that names its rule, UNAVAILABLE, which a dispatcher's breaker
+// counts as any error, and a code with a reason that the receiver does not know, or none. UNKNOWN
+// and INTERNAL, a contribution's error and a panic, are a plain error with the text.
 func (s Status) Err() error {
 	var is []error
 	switch {
@@ -229,13 +222,12 @@ const (
 	CallbacksInFlight = 64      // the callbacks in flight on one activation
 )
 
-// HelloBound returns the bound of ADR-041 decision 19 that raw, the bytes of a Hello as
-// they were received, passes, with the size that passes it, or "" when it passes none.
-// The Hello is measured as encoded and not as decoded: a field that the decoder keeps
-// once, as a kind sent again or an entry of diagnostics whose key is sent again, counts
-// each time it was sent. It reads fields 1, majors, and 3, diagnostics, whose entries have
-// the key 1 and the value 2, the numbers of the frozen message (ADR-060 decision 42). A
-// record that does not parse ends the reading, and the decoder refuses the bytes.
+// HelloBound returns the bound of ADR-041 decision 19 that raw, the bytes of a Hello as they were
+// received, passes, with the size that passes it, or "" when it passes none. The Hello is measured as
+// encoded and not as decoded: a field that the decoder keeps once, as a kind sent again or an entry of
+// diagnostics whose key is sent again, counts each time it was sent. It reads fields 1, majors, and 3,
+// diagnostics, whose entries have the key 1 and the value 2, the numbers of the frozen message (ADR-060
+// decision 42). A record that does not parse ends the reading, and the decoder refuses the bytes.
 func HelloBound(raw []byte) (string, int) {
 	if len(raw) > HelloBytes {
 		return strconv.Itoa(HelloBytes) + " bytes", len(raw)
@@ -276,9 +268,8 @@ func HelloBound(raw []byte) (string, int) {
 	return "", 0
 }
 
-// records calls f with the number, the type and the value of each record of b, the bytes
-// of a message, the value of a record of type bytes without its length, until b ends or
-// a record does not parse.
+// records calls f with the number, the type and the value of each record of b, the bytes of a message,
+// the value of a record of type bytes without its length, until b ends or a record does not parse.
 func records(b []byte, f func(protowire.Number, protowire.Type, []byte)) {
 	for len(b) > 0 {
 		num, typ, n := protowire.ConsumeTag(b)
@@ -298,12 +289,11 @@ func records(b []byte, f func(protowire.Number, protowire.Type, []byte)) {
 	}
 }
 
-// Adapter is the contract of a generated adapter of a definition, which the main of a
-// remote Go plugin passes to sdk/remotehost (ADR-041 decision 35, addition of
-// 2026-11-30). In the plugin process its plugin half provides the key of its definition,
-// whose registrations and callbacks cross the session of the activation, and serves the
-// service of the definition, whose calls name a registration (ADR-063 decision 8;
-// ADR-041 decisions 4, 8, 9 and 13).
+// Adapter is the contract of a generated adapter of a definition, which the main of a remote Go
+// plugin passes to sdk/remotehost (ADR-041 decision 35, addition of 2026-11-30). In the plugin
+// process its plugin half provides the key of its definition, whose registrations and callbacks
+// cross the session of the activation, and serves the service of the definition, whose calls name a
+// registration (ADR-063 decision 8; ADR-041 decisions 4, 8, 9 and 13).
 type Adapter interface {
 	// Definition returns the name@major.minor of the definition, which
 	// Identify.definitions carries (ADR-041 decision 6).
@@ -313,29 +303,34 @@ type Adapter interface {
 	// Provide provides Key on c, the context of a fiber that sdk/remotehost mounts for
 	// one activation, with a value whose registrations and callbacks go through s.
 	Provide(c *kernel.Context, s Session) error
-	// Serve registers the service of the definition on r. A handler finds the target of
-	// the registration of its definition that the metadata of its call names with target,
-	// whose error it returns as it is, and returns an error of the target, or a reply that
-	// ValidUTF8 refuses, as the status that ContributionStatus gives it, through
-	// Status.Err: sdk/remotehost turns an error that is not a status of the transport into
-	// its status (StatusOf), a reply over MessageBytes into bound, and a panic into
-	// INTERNAL.
+	// Serve registers the service of the definition on r. A handler finds the target of the
+	// registration of its definition that the metadata of its call names with target, whose error
+	// it returns as it is, and returns an error of the target, or a reply that ValidUTF8 refuses,
+	// as the status that ContributionStatus gives it, through Status.Err: sdk/remotehost turns an
+	// error that is not a status of the transport into its status (StatusOf), a reply over
+	// MessageBytes into bound, and a panic into INTERNAL.
 	Serve(r grpc.ServiceRegistrar, target func(ctx context.Context, definition string) (any, error))
+}
+
+// HookAdapter is the Adapter of a definition that owns hooks marked remote, which Hooks lists. The
+// listeners of the plugin on them cross as a Register of its definition whose target is the func
+// that the plugin gave to On of the gate. One that provides no key returns nil from Key.
+type HookAdapter interface {
+	Adapter
+	Hooks() []string
 }
 
 // Session is what sdk/remotehost gives an adapter for one activation.
 type Session interface {
-	// Register sends a Register of the activation and holds target as that registration,
-	// as an effect of c's fiber labelled r.Label whose disposal sends Unregister. The target
-	// is served from the send, since the kernel may call a registration that it has
-	// accepted before its Result is read, and is dropped when the Result refuses. It
-	// returns the error that a refusing Result reads as, and one that matches
-	// kernel.ErrInactiveEffect once the activation is not ACTIVE on the wire or c's fiber
-	// is unloading.
+	// Register sends a Register of the activation and holds target as that registration, as an
+	// effect of c's fiber labelled r.Label whose disposal sends Unregister. The target is served
+	// from the send, since the kernel may call a registration that it has accepted before its
+	// Result is read, and is dropped when the Result refuses. It returns the error that a refusing
+	// Result reads as, and one that matches kernel.ErrInactiveEffect once the activation is not
+	// ACTIVE on the wire or c's fiber is unloading.
 	Register(c *kernel.Context, r Registration, target any) error
-	// Callback sends a Callback of the activation whose timeout is what is left of the
-	// deadline of ctx, and returns the payload of the Result that answers it, or the error
-	// that its status reads as.
+	// Callback sends a Callback of the activation whose timeout is what is left of the deadline of ctx,
+	// and returns the payload of the Result that answers it, or the error that its status reads as.
 	Callback(ctx context.Context, definition, method string, payload, handle []byte) ([]byte, error)
 	// Names lists, sorted, the names of the contributions of definition that the
 	// activation holds: those registered and not yet disposed.
@@ -349,9 +344,8 @@ type Invoker interface {
 	Invoke(ctx context.Context, effect uint64, method string, in, out any) error
 }
 
-// ErrNotOffered is what a dispatch method of the registry of a contrib definition
-// answers in a plugin process, where it makes no call (ADR-041 decision 35, addition of
-// 2026-11-30, answer 11).
+// ErrNotOffered is what a dispatch method of the registry of a contrib definition answers in a
+// plugin process, where it makes no call (ADR-041 decision 35, addition of 2026-11-30, answer 11).
 var ErrNotOffered = errors.New("not offered to a remote plugin")
 
 // Registration is what a Register carries besides the activation and the effect id (ADR-041

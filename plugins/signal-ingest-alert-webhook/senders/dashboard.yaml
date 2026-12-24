@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Grafana, a provisioned contact point: it posts with the ingest token of the tenant and signs the
+# time and the body with a secret, which is also signing-key.signal-ingest-alert-webhook.dashboard
+# of the tenant in the scope aiops/signal-core.
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: aiops
+    receivers:
+      - uid: aiops
+        type: webhook
+        settings:
+          url: https://aiops.example.com/v1/ingest/signal-ingest-alert-webhook/dashboard
+          httpMethod: POST
+          maxAlerts: 200
+          authorization_scheme: Bearer
+          authorization_credentials: $AIOPS_INGEST_TOKEN
+          hmacConfig:
+            secret: $AIOPS_SIGNING_KEY
+            timestampHeader: X-Alerting-Timestamp

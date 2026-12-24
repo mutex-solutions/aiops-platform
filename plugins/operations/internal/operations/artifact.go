@@ -30,6 +30,10 @@ import (
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/oci"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/layers"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/seed"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
@@ -73,11 +77,11 @@ func (l Library) Pack(ctx context.Context, r def.PackRequest) (_ def.Written, er
 	if err := errors.Join(absolute("the plugin directory", r.Dir), absolute("the layout", r.Out)); err != nil {
 		return def.Written{}, err
 	}
-	seed, err := readSeed(r.Seed)
+	secrets, err := seed.Read(r.Seed)
 	if err != nil {
 		return def.Written{}, err
 	}
-	defer func() { err = hideInError(err, seed) }()
+	defer func() { err = seed.HideInError(err, secrets) }()
 	entries, err := os.ReadDir(r.Out)
 	switch {
 	case err == nil && len(entries) > 0:
@@ -101,9 +105,9 @@ func (l Library) Pack(ctx context.Context, r def.PackRequest) (_ def.Written, er
 	if err := buildFile(r.Dir); err != nil && slices.Contains(sum.Runtimes, "remote") {
 		return def.Written{}, err
 	}
-	c := &checkRun{l: l, ctx: ctx, r: def.CheckRequest{Caller: r.Caller, Dir: r.Dir}, sum: sum, code: len(sum.Runtimes) > 0, seed: seed}
+	c := &checkRun{l: l, ctx: ctx, r: def.CheckRequest{Caller: r.Caller, Dir: r.Dir}, sum: sum, code: len(sum.Runtimes) > 0, seed: secrets}
 	if r.Seed != "" && !c.remote() {
-		return def.Written{}, remoteSeed()
+		return def.Written{}, seed.OtherCode()
 	}
 	ran, ds, err := c.attested()
 	switch {
@@ -234,7 +238,7 @@ func (l Library) layers(ctx context.Context, dir string, sum launch.ManifestSumm
 		return p, refused("plugin.yaml: %v", err)
 	}
 	p.layers = []blob{{layerManifest, p.manifest, title("plugin.yaml")}, {layerBundle, p.bundle, title("bundle.yaml")}}
-	doc := newSBOM(sum.ID, sum.Version, m.License)
+	doc := layers.NewSBOM(sum.ID, sum.Version, m.License)
 	if slices.Contains(sum.Runtimes, "remote") {
 		// image.json, exactly the three members of a descriptor of the image manifest, with
 		// its digest in an annotation of its own (ADR-047 decision 23).
@@ -248,7 +252,7 @@ func (l Library) layers(ctx context.Context, dir string, sum launch.ManifestSumm
 			Size      int64  `json:"size"`
 		}{ocispec.MediaTypeImageManifest, d.Digest.String(), d.Size})
 		p.layers = append(p.layers, blob{layerImage, ref, map[string]string{ocispec.AnnotationTitle: "image.json", imageDigestKey: d.Digest.String()}})
-		doc.image(d, p.image.m)
+		doc.Image(d, p.image.m)
 	}
 	if slices.Contains(sum.Runtimes, "inproc") {
 		// module.json, {"path", "version", "sum"}, and the build list in the SBOM, licences
@@ -258,7 +262,7 @@ func (l Library) layers(ctx context.Context, dir string, sum launch.ManifestSumm
 			return p, refused("the module of in-process code in %s: %v", dir, err)
 		}
 		for _, m := range append([]launch.Module{mod}, mod.Deps...) {
-			doc.module(m.Path, m.Version, m.Sum)
+			doc.Module(m.Path, m.Version, m.Sum)
 		}
 		b, _ := json.Marshal(struct {
 			Path    string `json:"path"`
@@ -271,7 +275,7 @@ func (l Library) layers(ctx context.Context, dir string, sum launch.ManifestSumm
 		dir, mediaType string
 		on             bool
 	}{{"content", layerContent, true}, {"fixtures", layerFixtures, len(sum.Runtimes) == 0}} {
-		files, err := regularFiles(filepath.Join(dir, t.dir))
+		files, err := layers.Files(filepath.Join(dir, t.dir))
 		switch {
 		case err != nil:
 			return p, refused("%s/: %v (ADR-047 decision 3)", t.dir, err)
@@ -280,7 +284,7 @@ func (l Library) layers(ctx context.Context, dir string, sum launch.ManifestSumm
 		case !t.on || files == nil:
 			continue
 		}
-		b, paths := canonicalTar(files)
+		b, paths := layers.Tar(files)
 		ann := title(t.dir + ".tar")
 		if t.dir == "content" {
 			j, _ := json.Marshal(paths)
@@ -288,7 +292,7 @@ func (l Library) layers(ctx context.Context, dir string, sum launch.ManifestSumm
 		}
 		p.layers = append(p.layers, blob{t.mediaType, b, ann})
 		for _, f := range paths {
-			doc.file("./"+t.dir+"/"+f, files[f], m.License)
+			doc.File("./"+t.dir+"/"+f, files[f], m.License)
 		}
 	}
 	sb, err := json.MarshalIndent(doc, "", "  ")
@@ -325,9 +329,9 @@ func (c *checkRun) seal(out string) (launch.Verdict, error) {
 		return launch.Verdict{}, err
 	}
 	for _, st := range [][]byte{signatureOf(c.sum.ID+"@"+c.sum.Version, d.Digest.Encoded()), c.attestation} {
-		b, err := SignStatement(k, st)
+		b, err := signing.SignStatement(k, st)
 		if err == nil {
-			_, err = VerifyStatement(&k.PublicKey, b, mustDecode(d.Digest.Encoded()))
+			_, err = signing.VerifyStatement(&k.PublicKey, b, mustDecode(d.Digest.Encoded()))
 		}
 		if err != nil {
 			return launch.Verdict{}, refused("step 7: the signature and the attestation of %s, signed with a throwaway key, do not verify: %v", d.Digest, err)
@@ -337,7 +341,7 @@ func (c *checkRun) seal(out string) (launch.Verdict, error) {
 		return launch.Verdict{}, err
 	}
 	der, err := x509.MarshalPKIXPublicKey(&k.PublicKey)
-	q := launch.GateRequest{Entry: entryCheck, Manifest: a.manifest, Bundle: a.bundle, Attestation: c.attestation, Digest: d.Digest.String(), Signer: keyID(der)}
+	q := launch.GateRequest{Entry: entryCheck, Manifest: a.manifest, Bundle: a.bundle, Attestation: c.attestation, Digest: d.Digest.String(), Signer: signing.KeyID(der)}
 	if err == nil && c.r.Against != "" {
 		q.Against, err = os.ReadFile(c.r.Against)
 	}
@@ -374,8 +378,8 @@ func signatureOf(name, digest string) []byte {
 // bundle form of cosign, its predicate type in the annotation that cosign writes
 // (ADR-020 decision 2).
 func pushBundle(ctx context.Context, dst content.Pusher, subject *ocispec.Descriptor, predicateType string, b []byte) (ocispec.Descriptor, error) {
-	return pushArtifact(ctx, dst, bundleType, subject, map[string]string{predicateKey: predicateType, "dev.sigstore.bundle.content": "dsse-envelope"},
-		blob{bundleType, b, nil})
+	return pushArtifact(ctx, dst, signing.BundleType, subject, map[string]string{predicateKey: predicateType, "dev.sigstore.bundle.content": "dsse-envelope"},
+		blob{signing.BundleType, b, nil})
 }
 
 func mustDecode(s string) []byte {
@@ -401,7 +405,7 @@ func writeLayout(ctx context.Context, dir string, d ocispec.Descriptor, raw []by
 		err = s.Tag(ctx, d, version)
 	}
 	if err == nil {
-		_, err = pushArtifact(ctx, s, statementType, &d, nil, blob{statementType, st, nil})
+		_, err = pushArtifact(ctx, s, signing.StatementType, &d, nil, blob{signing.StatementType, st, nil})
 	}
 	return err
 }
@@ -464,33 +468,54 @@ func openLayout(ctx context.Context, dir string) (*oci.ReadOnlyStore, ocispec.De
 // artifact, and no other blob; no signer is verified (ADR-047 decision 2; ADR-060
 // decision 58, reading 2).
 func (l Library) Inspect(ctx context.Context, r def.SpecRequest) (def.Inspected, error) {
-	src, d, err := open(ctx, r.Caller, r.Spec)
+	via, err := l.named(ctx, r)
 	if err != nil {
 		return def.Inspected{}, err
+	}
+	sayVia(r.Caller, via)
+	r.Spec = via.Spec
+	in, _, err := inspect(ctx, r, via)
+	return in, err
+}
+
+// opened is an artifact in its source: its descriptor, its image manifest and its plugin.yaml.
+type opened struct {
+	src source
+	d   ocispec.Descriptor
+	m   ocispec.Manifest
+	pluginYAML
+}
+
+// inspect reads the artifact at r.Spec, and refuses one that is not what the index of via lists.
+func inspect(ctx context.Context, r def.SpecRequest, via def.Found) (def.Inspected, opened, error) {
+	refuse := func(err error) (def.Inspected, opened, error) { return def.Inspected{}, opened{}, err }
+	src, d, err := open(ctx, r.Caller, r.Spec)
+	if err != nil {
+		return refuse(err)
 	}
 	m, err := manifest(ctx, src, d)
 	if err != nil {
-		return def.Inspected{}, err
+		return refuse(err)
 	}
 	man, bun := layer(m, layerManifest), layer(m, layerBundle)
 	if m.ArtifactType != artifactType || man == nil || bun == nil {
-		return def.Inspected{}, refused("%s is not a plugin artifact with plugin.yaml and a bundle (ADR-047 decision 1)", r.Spec)
+		return refuse(refused("%s is not a plugin artifact with plugin.yaml and a bundle (ADR-047 decision 1)", r.Spec))
 	}
 	in := def.Inspected{Digest: d.Digest.String()}
 	// The image reference of remote code from the annotation of its layer, which signs
 	// with the manifest, and no fetch of image.json or of the image (ADR-047 decision 25).
 	if l := layer(m, layerImage); l != nil {
 		if in.Image = l.Annotations[imageDigestKey]; !regexp.MustCompile(`^sha256:[0-9a-f]{64}$`).MatchString(in.Image) {
-			return def.Inspected{}, refused("%s: the annotation %s of image.json is %q, which is no digest sha256:<64 hex> (ADR-047 decision 23)", r.Spec, imageDigestKey, in.Image)
+			return refuse(refused("%s: the annotation %s of image.json is %q, which is no digest sha256:<64 hex> (ADR-047 decision 23)", r.Spec, imageDigestKey, in.Image))
 		}
 		if strings.HasPrefix(r.Spec, "oci://") {
 			repo, err := remoteRepo(r.Caller, r.Spec)
 			if err != nil {
-				return def.Inspected{}, err
+				return refuse(err)
 			}
 			name := repo.Reference.Registry + "/" + repo.Reference.Repository
 			if err := imageRepo(name); err != nil {
-				return def.Inspected{}, err
+				return refuse(err)
 			}
 			in.Image = name + "@" + in.Image
 		}
@@ -513,10 +538,10 @@ func (l Library) Inspect(ctx context.Context, r def.SpecRequest) (def.Inspected,
 		err = json.Unmarshal([]byte(c.Annotations[contentPaths]), &in.Content)
 	}
 	if err == nil {
-		err = readable(pm, in.Content)
+		err = cmp.Or(readable(pm, in.Content), asListed(via, pm))
 	}
 	if err != nil {
-		return def.Inspected{}, refused("%s: %v", r.Spec, err)
+		return refuse(refused("%s: %v", r.Spec, err))
 	}
 	in.ID, in.Version, in.Runtimes = pm.ID, pm.Version, pm.Runtimes
 	for _, it := range items {
@@ -524,7 +549,7 @@ func (l Library) Inspect(ctx context.Context, r def.SpecRequest) (def.Inspected,
 			in.Rows = append(in.Rows, def.Row{ID: row.ID, Plugin: row.Plugin, Config: row.Config})
 		}
 	}
-	return in, nil
+	return in, opened{src, d, m, pm}, nil
 }
 
 // readable refuses what boot's reader and install refuse of what inspect hands on to
@@ -562,10 +587,10 @@ func tagOfVersion(version string) error {
 // bundles returns the bundle of each referrer of d in src whose predicate type is
 // predicateType, in the bundle form of cosign (ADR-020 decision 2).
 func bundles(ctx context.Context, src source, d ocispec.Descriptor, predicateType string) ([][]byte, error) {
-	ms, err := referrers(ctx, src, d, bundleType)
+	ms, err := referrers(ctx, src, d, signing.BundleType)
 	var out [][]byte
 	for _, m := range ms {
-		if l := layer(m.Manifest, bundleType); err == nil && l != nil && m.Annotations[predicateKey] == predicateType {
+		if l := layer(m.Manifest, signing.BundleType); err == nil && l != nil && m.Annotations[predicateKey] == predicateType {
 			var b []byte
 			b, err = fetch(ctx, src, *l)
 			out = append(out, b)
@@ -581,6 +606,7 @@ type pluginYAML struct {
 	Runtimes     []string
 	Entrypoint   string
 	Capabilities struct{ Network []string }
+	ConfigSchema map[string]any `yaml:"configSchema"`
 	file         []byte
 }
 
@@ -636,7 +662,7 @@ func (l Library) Sign(ctx context.Context, r def.SignRequest) (def.Written, erro
 	if err != nil {
 		return def.Written{}, err
 	}
-	unsigned, err := referrers(ctx, s, d, statementType)
+	unsigned, err := referrers(ctx, s, d, signing.StatementType)
 	if err != nil {
 		return def.Written{}, err
 	}
@@ -644,7 +670,7 @@ func (l Library) Sign(ctx context.Context, r def.SignRequest) (def.Written, erro
 	if len(unsigned) > 0 && len(unsigned[0].Layers) == 1 {
 		st, err = fetch(ctx, s, unsigned[0].Layers[0])
 	} else if bs, berr := bundles(ctx, s, d, attestationURI); berr == nil && len(bs) > 0 {
-		b, lerr := load(bs[0])
+		b, lerr := signing.Load(bs[0])
 		if err = lerr; err == nil {
 			st = b.GetDsseEnvelope().GetPayload()
 		}
@@ -658,7 +684,7 @@ func (l Library) Sign(ctx context.Context, r def.SignRequest) (def.Written, erro
 	if err == nil {
 		pm, err = pluginOf(ctx, s, m)
 	}
-	if got, serr := subject(st); err != nil || serr != nil || name != pm.ID+"@"+pm.Version || hex.EncodeToString(got) != d.Digest.Encoded() {
+	if got, serr := signing.Subject(st); err != nil || serr != nil || name != pm.ID+"@"+pm.Version || hex.EncodeToString(got) != d.Digest.Encoded() {
 		return def.Written{}, refused("the attestation in %s names %s at %x, and the artifact is %s@%s at %s (ADR-020 decisions 9 and 24): %v",
 			r.Out, name, got, pm.ID, pm.Version, d.Digest, errors.Join(err, serr))
 	}
@@ -667,7 +693,7 @@ func (l Library) Sign(ctx context.Context, r def.SignRequest) (def.Written, erro
 		predicateType string
 		statement     []byte
 	}{{signURI, sig}, {attestationURI, st}} {
-		signed, err := SignStatement(k, b.statement)
+		signed, err := signing.SignStatement(k, b.statement)
 		if err != nil {
 			return def.Written{}, refused("%v", err)
 		}
@@ -738,16 +764,25 @@ func (l Library) Verify(ctx context.Context, r def.SpecRequest) (_ def.Verified,
 	if err != nil {
 		return def.Verified{}, err
 	}
-	seed, err := readSeed(r.Seed)
+	secrets, err := seed.Read(r.Seed)
 	if err != nil {
 		return def.Verified{}, err
 	}
-	defer func() { err = hideInError(err, seed) }()
+	defer func() { err = seed.HideInError(err, secrets) }()
+	via, err := l.named(ctx, r)
+	if err != nil {
+		return def.Verified{}, err
+	}
+	sayVia(r.Caller, via)
+	r.Spec = via.Spec
 	src, d, err := open(ctx, r.Caller, r.Spec)
 	if err != nil {
 		return def.Verified{}, err
 	}
-	a, err := verified(ctx, h, src, d)
+	a, err := verified(ctx, h, src, d, l.releaseSigner(ctx)...)
+	if err == nil {
+		err = a.through(h, via)
+	}
 	v := def.Verified{Digest: d.Digest.String(), Signer: a.signer}
 	if err != nil {
 		return v, err
@@ -760,14 +795,14 @@ func (l Library) Verify(ctx context.Context, r def.SpecRequest) (_ def.Verified,
 	v.Steps = []def.VerifyStep{{Name: "signature", Outcome: "pass", Reason: "signer " + v.Signer},
 		{Name: "attestation", Outcome: "pass", Reason: "names " + id + " at " + d.Digest.String()}}
 	if remote {
-		err := l.verifyRemote(ctx, r, h, src, a, seed, &v)
+		err := l.verifyRemote(ctx, r, h, src, a, secrets, &v)
 		for i := range v.Steps {
-			v.Steps[i].Reason = hide(v.Steps[i].Reason, secretValues(seed))
+			v.Steps[i].Reason = seed.Hide(v.Steps[i].Reason, seed.Values(secrets))
 		}
 		return v, err
 	}
 	if r.Seed != "" {
-		return def.Verified{}, remoteSeed()
+		return def.Verified{}, seed.OtherCode()
 	}
 	st, err := l.verifySuites(ctx, r, src, a)
 	v.Steps = append(v.Steps, st)
@@ -778,7 +813,8 @@ func (l Library) Verify(ctx context.Context, r def.SpecRequest) (_ def.Verified,
 // trusted is an artifact whose signature and attestation verified: its image
 // manifest, raw and read, plugin.yaml as pluginOf reads it, the signer's key id or
 // unsigned, and the bundles and the statement that install records (ADR-020 decision
-// 10); and for install the module of in-process code and the digest of the image of
+// 10), types being the predicate types of the other attestations that the signer's key
+// verifies; and for install the module of in-process code and the digest of the image of
 // remote code.
 type trusted struct {
 	m   ocispec.Manifest
@@ -786,8 +822,11 @@ type trusted struct {
 	pluginYAML
 	signer              string
 	sig, att, statement []byte
+	types               []string
 	mod                 *launch.Module
 	image               string
+	index               string       // the index that the spec came through, "" for none
+	egress              *unit.Egress // the network allow-list of remote code, nil for none
 }
 
 // verified verifies the signature of d with each signer of trust.yaml of h, then the
@@ -797,9 +836,10 @@ type trusted struct {
 // neither and is read with the statement that pack recorded. A signature's one subject
 // names <id>@<version>, as plugin sign writes it, or nothing, as cosign sign writes it;
 // the digest it signs fixes plugin.yaml either way (ADR-020 decision 2). An artifact
-// with no module under a reserved owner is refused (ADR-047 decision 2; ADR-020
-// decisions 8, 13 and 14), but for one of remote code that release, the release key of
-// the binary under test that RemoteRow alone hands in, signs (ADR-020 decision 38).
+// with no module under a reserved owner is refused but where release signs it, the
+// release key that the binary carries: a data pack under contrib/, and remote code under
+// either owner (ADR-047 decision 2; ADR-020 decisions 8, 13, 14, 38 and 49; ADR-067
+// decision 20).
 func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor, release ...trustKey) (trusted, error) {
 	var a trusted
 	t, err := readTrust(h.path("trust.yaml"))
@@ -823,7 +863,7 @@ func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor, rel
 	var found []signed
 	for i := range t.signers {
 		for _, b := range sigs {
-			st, err := VerifyStatement(t.signerKeys[i], b, mustDecode(d.Digest.Encoded()))
+			st, err := signing.VerifyStatement(t.signerKeys[i], b, mustDecode(d.Digest.Encoded()))
 			if n, pt := statementOf(st); err == nil && pt == signURI {
 				found = append(found, signed{i, n, b})
 			}
@@ -850,18 +890,17 @@ func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor, rel
 	})
 	owner, _, _ := strings.Cut(a.ID, "/")
 	reserved := !slices.Contains(a.Runtimes, "inproc") && (owner == "aiops" || owner == "contrib")
-	if reserved { // only the release key signs it
+	if reserved { // only the release key signs it, and no pack under aiops/
 		i = slices.IndexFunc(found, func(f signed) bool {
-			return f.signer >= listed && (f.name == id || f.name == "") && covers(t.signers[f.signer], a.ID, a.Runtimes)
+			return f.signer >= listed && (f.name == id || f.name == "") && (owner == "contrib" || slices.Contains(a.Runtimes, "remote"))
 		})
 	}
 	switch {
 	case slices.Contains(a.Runtimes, "wasm"): // no signer covers what the schema does not serve
 		return a, refused("check 1: %s lists the runtime wasm, which this schema version does not serve (ADR-060 decision 58)", id)
 	case reserved && i < 0:
-		// As the gate's check 5: only the release key signs such an artifact, and no
-		// binary built at S2a carries one (ADR-020 decision 13).
-		return a, refused("check 5: %s has no module and its id is under the reserved owner %s, which only the release key the binary carries signs (ADR-048 decision 14)", id, owner)
+		// As the gate's check 5.
+		return a, refused("check 5: %s has no module and its id is under the reserved owner %s, where only the release key the binary carries signs, remote code and the packs of contrib/ (ADR-048 decision 14; ADR-067 decision 20)", id, owner)
 	case i >= 0:
 		key, a.signer, a.sig = t.signerKeys[found[i].signer], t.signers[found[i].signer].KeyID, found[i].bundle
 	case slices.Contains(t.allow, a.ID) && slices.Contains(a.Runtimes, "remote"):
@@ -873,8 +912,57 @@ func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor, rel
 	default:
 		return a, refused("check 5: no signature of %s verifies with a key that trust.yaml lists for %s and the runtimes %v, and allowUnsigned does not list it", d.Digest, id, a.Runtimes)
 	}
-	a.statement, a.att, err = attestation(ctx, src, d, key, id)
+	if a.statement, a.att, err = attestation(ctx, src, d, key, id); err == nil && key != nil {
+		a.types, err = attested(ctx, src, d, key)
+	}
+	if why := t.lacks(a.signer, a.ID, a.Runtimes, a.types); err == nil && why != "" {
+		err = refused("check 5: %s at %s %s", id, d.Digest, why)
+	}
 	return a, err
+}
+
+// attested returns the predicate types, but those of the signature and of the conformance
+// attestation, of the statements on d that key verifies, a set in the form that boot reads
+// in a record (ADR-067 decision 18).
+func attested(ctx context.Context, src source, d ocispec.Descriptor, key *ecdsa.PublicKey) ([]string, error) {
+	ms, err := referrers(ctx, src, d, signing.BundleType)
+	var out []string
+	for _, m := range ms {
+		l := layer(m.Manifest, signing.BundleType)
+		if pt := m.Annotations[predicateKey]; err != nil || l == nil || pt == signURI || pt == attestationURI {
+			continue
+		}
+		var b []byte
+		if b, err = fetch(ctx, src, *l); err != nil {
+			return nil, err
+		}
+		// The annotation is nobody's word: the type is that of the statement that verified.
+		st, verr := signing.VerifyStatement(key, b, mustDecode(d.Digest.Encoded()))
+		if _, pt := statementOf(st); verr == nil && pt != signURI && pt != attestationURI && def.PredicateType(pt) {
+			out = append(out, pt)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), err
+}
+
+// unpacked reads the plugin.yaml of the artifact of the plugin id, unpacked into dir, with boot's
+// strict reader. Its lint admits an id under a reserved owner in a module of the repository alone
+// (ADR-048 decision 23): the release key vouched that the artifact is of one, so the reader finds
+// that module's go.mod beside it.
+func (l Library) unpacked(ctx context.Context, dir, id string) (launch.ManifestSummary, []launch.Diagnostic, error) {
+	if owner, _, _ := strings.Cut(id, "/"); owner == "aiops" || owner == "contrib" {
+		mod := "module github.com/mutex-solutions/aiops-platform"
+		if owner == "contrib" {
+			mod += "/" + id
+		}
+		p := filepath.Join(dir, "go.mod")
+		if err := os.WriteFile(p, []byte(mod+"\n"), 0o600); err != nil {
+			return launch.ManifestSummary{}, nil, err
+		}
+		defer func() { _ = os.Remove(p) }()
+	}
+	return l.Box.ReadManifest(ctx, launch.ManifestRequest{Dir: dir})
 }
 
 // verifySuites is the step suites of plugin verify: the suites of plugin check, run as
@@ -926,7 +1014,7 @@ func (l Library) verifySuites(ctx context.Context, r def.SpecRequest, src source
 		}
 		b, err := fetch(ctx, src, d)
 		if err == nil && name == "fixtures" {
-			err = untar(b, func(name string, data []byte) error {
+			err = layers.Untar(b, func(name string, data []byte) error {
 				f := filepath.Join(dir, "fixtures", filepath.FromSlash(name))
 				return errors.Join(os.MkdirAll(filepath.Dir(f), 0o700), os.WriteFile(f, data, 0o600))
 			})
@@ -937,7 +1025,7 @@ func (l Library) verifySuites(ctx context.Context, r def.SpecRequest, src source
 			return st, err
 		}
 	}
-	sum, ds, err := l.Box.ReadManifest(ctx, launch.ManifestRequest{Dir: dir})
+	sum, ds, err := l.unpacked(ctx, dir, pm.ID)
 	switch {
 	case err != nil:
 		return st, refused("plugin.yaml of the artifact: %v", err)
@@ -1007,7 +1095,7 @@ func attestation(ctx context.Context, src source, d ocispec.Descriptor, key *ecd
 	type found struct{ st, bundle []byte }
 	var sts []found
 	if key == nil {
-		ms, err := referrers(ctx, src, d, statementType)
+		ms, err := referrers(ctx, src, d, signing.StatementType)
 		for _, m := range ms {
 			if len(m.Layers) == 1 && err == nil {
 				var st []byte
@@ -1024,14 +1112,14 @@ func attestation(ctx context.Context, src source, d ocispec.Descriptor, key *ecd
 			return nil, nil, err
 		}
 		for _, b := range bs {
-			if st, err := VerifyStatement(key, b, mustDecode(d.Digest.Encoded())); err == nil {
+			if st, err := signing.VerifyStatement(key, b, mustDecode(d.Digest.Encoded())); err == nil {
 				sts = append(sts, found{st, b})
 			}
 		}
 	}
 	for _, f := range sts {
 		name, pt := statementOf(f.st)
-		got, err := subject(f.st)
+		got, err := signing.Subject(f.st)
 		if pt == attestationURI && name == id && err == nil && hex.EncodeToString(got) == d.Digest.Encoded() {
 			return f.st, f.bundle, nil
 		}

@@ -27,6 +27,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/dist"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
 	"github.com/mutex-solutions/aiops-platform/internal/serve"
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	blob "github.com/mutex-solutions/aiops-platform/sdk/def/blob/v0"
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
@@ -37,10 +38,12 @@ import (
 	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	secrets "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
+	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
 
@@ -54,6 +57,7 @@ const (
 	routePath   = "/seeded/path"
 	jobUnique   = "seeded-unique"
 	seededError = "seeded error"
+	subject     = "seeded-issuer#seeded-subject"
 )
 
 // workload is a plugin that uses each provider of aiops-base. The test drives it.
@@ -65,6 +69,9 @@ type workload struct {
 	kv       kv.KV
 	blob     blob.Blob
 	limiter  limiter.Limiter
+	audit    audit.Audit
+	tenants  tenants.Tenants
+	authz    tenants.Authz
 	row      *kernel.Context
 	gathered atomic.Pointer[metrics.Metrics]
 	refused  atomic.Bool // the subscriber refused one event
@@ -77,13 +84,14 @@ func (w *workload) plugin() kernel.Plugin {
 	return plugin.Define(plugin.Spec[struct{}]{
 		ID: workloadID,
 		Inject: []kernel.Dep{kernel.Need(sql.Key), kernel.Need(jobs.Key), kernel.Need(events.Key), kernel.Need(secrets.Key), kernel.Need(kv.Key),
-			kernel.Need(blob.Key), kernel.Need(limiter.Key), kernel.Need(httpdef.Key), kernel.Want(metrics.Key)},
+			kernel.Need(blob.Key), kernel.Need(limiter.Key), kernel.Need(httpdef.Key), kernel.Need(audit.Key), kernel.Need(tenants.Key), kernel.Need(tenants.AuthzKey), kernel.Want(metrics.Key)},
 		Durable: durable.Spec{KV: true, Blob: true, Secrets: true,
 			Schema:   &durable.Schema{Version: 1, Migrations: []durable.Migration{{Version: 1, Kind: durable.MigrationExpand, SQL: "CREATE TABLE entries (tenant_id text NOT NULL, id text NOT NULL, PRIMARY KEY (tenant_id, id));"}}},
 			JobKinds: []durable.JobKind{{Name: "ends", Class: durable.QueueReconcile}, {Name: "fails", Class: durable.QueueReconcile}, {Name: "panics", Class: durable.QueueReconcile}, {Name: "snoozes", Class: durable.QueueReconcile}}},
 		Apply: func(c *kernel.Context, _ *struct{}) error {
 			w.row, w.db, w.jobs, w.events, w.secrets = c, sql.Key.Of(c), jobs.Key.Of(c), events.Key.Of(c), secrets.Key.Of(c)
-			w.kv, w.blob, w.limiter = kv.Key.Of(c), blob.Key.Of(c), limiter.Key.Of(c)
+			w.kv, w.blob, w.limiter, w.audit = kv.Key.Of(c), blob.Key.Of(c), limiter.Key.Of(c), audit.Key.Of(c)
+			w.tenants, w.authz = tenants.Key.Of(c), tenants.AuthzKey.Of(c)
 			c.When([]kernel.Dep{kernel.Need(metrics.Key)}, func(m *kernel.Context) error {
 				v := metrics.Key.Of(m)
 				w.gathered.Store(&v)
@@ -103,7 +111,7 @@ func (w *workload) plugin() kernel.Plugin {
 					return errors.New(seededError)
 				}
 				return nil
-			}), httpdef.Key.Of(c).Handle(c, httpdef.Route{Listener: httpdef.Internal, Pattern: "GET " + routePath, Handler: nethttp.NotFoundHandler()}))
+			}), httpdef.Key.Of(c).Handle(c, httpdef.Route{Listener: httpdef.Internal, Pattern: "GET " + routePath, Permission: tenants.IncidentsView, Handler: nethttp.NotFoundHandler()}))
 			if err == nil {
 				close(w.applied)
 			}
@@ -130,6 +138,15 @@ func (w *workload) run(t *testing.T) {
 		defer func() { _ = recover() }()
 		_ = in(func(sql.Tx) error { panic(particular) })
 	}()
+
+	want("Append", w.audit.Append(ctx, audit.Record{Action: "series.ran"}), nil)
+
+	want("PutPlatformUser", w.tenants.PutPlatformUser(ctx, tenants.PlatformUser{Subject: subject, Role: tenants.PlatformAdmin}), nil)
+	want("Check of a platform user", w.authz.Check(ctx, subject, tenants.ManagePlatform), nil)
+	want("Check of nobody", w.authz.Check(ctx, subject, tenants.ChatAsk), tenants.ErrDenied)
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	want("Check that nobody waits for", w.authz.Check(gone, subject, tenants.ChatAsk), context.Canceled)
 
 	want("Set", w.kv.Set(ctx, kvKey, []byte("v"), 0), nil)
 	_, _, err := w.kv.Get(ctx, kvKey)
@@ -199,7 +216,7 @@ func linked(t *testing.T, p kernel.Plugin) (d serve.Distribution) {
 	}
 	var defs []plugingen.Definition
 	var ran []string
-	for _, name := range []string{"blob", "durable", "events", "http", "jobs", "kv", "limiter", "metrics", "secrets", "sql"} {
+	for _, name := range []string{"audit", "blob", "durable", "events", "http", "jobs", "kv", "limiter", "metrics", "secrets", "sql", "tenants"} {
 		src, err := os.ReadFile(filepath.Join("..", "..", "..", "sdk", "def", name, "v0", "definition.yaml"))
 		if err != nil {
 			t.Fatal(err)
@@ -285,7 +302,7 @@ func seriesOf(t *testing.T, enough func([]metrics.Series) error) []metrics.Serie
 		"series.patch.yml": fmt.Sprintf(`- {id: sql-postgres, config: {dsn: "${file:sql-runtime-dsn}", rolePrefix: %[1]s}}
 - {id: sql-platform, config: {platformDsn: "${file:sql-platform-dsn}", migrationDsn: "${file:sql-migration-dsn}", roleAdminDsn: "${file:sql-role-admin-dsn}", rolePrefix: %[1]s}}
 - {id: durable, config: {rolePrefix: %[1]s}}
-- {id: reload-socket, enabled: false}
+- {id: audit-chain, config: {sealEvery: 1s}}
 `, db.RolePrefix) + smokeboot.AnyPorts,
 	} {
 		p := filepath.Join(home, filepath.FromSlash(name))
@@ -320,11 +337,8 @@ func seriesOf(t *testing.T, enough func([]metrics.Series) error) []metrics.Serie
 		t.Fatal("the workload did not mount")
 	}
 	w.run(t)
-	at := regexp.MustCompile(`http listener open.*internal.*?(127\.0\.0\.1:\d+)`).FindStringSubmatch(log.String())
-	if at == nil {
-		t.Fatal("the process names no address of the internal listener")
-	}
-	res, err := nethttp.Get("http://" + at[1] + routePath)
+	at, client, _ := harness.Internal(t, home)
+	res, err := client.Get(at + routePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,6 +382,7 @@ func texts(all []metrics.Series) (out []string) {
 // The attempt that the subscriber refuses is an error of its delivery. As a job it may end as a
 // snooze, when the relay brings the job forward while it runs.
 var wanted = strings.Split(strings.TrimSpace(`
+plugin=aiops/audit-chain outcome=ok aiops_audit_seal_seconds
 plugin=aiops/blob-s3 operation=delete outcome=ok aiops_blob_operation_seconds
 plugin=aiops/blob-s3 operation=get outcome=error aiops_blob_operation_seconds
 plugin=aiops/blob-s3 operation=get outcome=ok aiops_blob_operation_seconds
@@ -400,6 +415,11 @@ plugin=aiops/secrets outcome=ok aiops_secrets_read_total
 plugin=aiops/sql-platform outcome=ok aiops_sql_platform_seconds
 plugin=aiops/sql-postgres outcome=error aiops_sql_transaction_seconds
 plugin=aiops/sql-postgres outcome=ok aiops_sql_transaction_seconds
+plugin=aiops/tenant-directory outcome=denied aiops_authz_check_total
+plugin=aiops/tenant-directory outcome=error aiops_authz_check_total
+plugin=aiops/tenant-directory outcome=granted aiops_authz_check_total
+plugin=aiops/tenant-lifecycle outcome=ok aiops_tenant_saga_total
+plugin=aiops/tenant-trees outcome=ok aiops_tenant_trees_pass_total
 `), "\n")
 
 // lacks returns what of wanted is not there, or nil.
@@ -411,6 +431,14 @@ func lacks(got []metrics.Series) error {
 	return nil
 }
 
+// silent are the plugins of aiops-base that the workload finds no series of: tenant-handle makes values;
+// http-server counts the requests of identity, its verifiers, admin-api and approval-surface-api; and
+// whoever dials counts the calls through dialer-guarded. approval and remediation have one each, of a
+// ticket that ends and of a write, which their own tests hold, since the release has no executor.
+// The other rows of the policy spine have none, and storm-mode of S8b has none.
+var silent = []string{"aiops/tenant-handle", "aiops/identity", "aiops/identity-service-token", "aiops/admin-api", "aiops/approval-surface-api", "aiops/dialer-guarded",
+	"aiops/approval", "aiops/remediation", "aiops/pii-pseudonym", "aiops/change-hub", "aiops/credential-lease", "aiops/verify-readback", "aiops/notifications", "aiops/notifier-webhook", "aiops/storm-mode"}
+
 // Each provider of aiops-base records its own series, under its own plugin id, in the boot of
 // the release (ADR-064 decision 18).
 func TestProvidersRecordTheirSeriesOnDSN(t *testing.T) {
@@ -418,9 +446,9 @@ func TestProvidersRecordTheirSeriesOnDSN(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range regexp.MustCompile(`(?m)^ +plugin: (\S+)$`).FindAllStringSubmatch(string(bundle), -1) {
-		if row[1] == "aiops/tenant-handle" {
-			continue // it makes values and does no work
+	for _, row := range regexp.MustCompile(`(?m)^ +plugin: (\S+)\n(?: +roles: .*\n)?( +enabled: false\n)?`).FindAllStringSubmatch(string(bundle), -1) {
+		if slices.Contains(silent, row[1]) || row[2] != "" {
+			continue // or the release boots with the row disabled
 		}
 		if !slices.ContainsFunc(wanted, func(s string) bool { return strings.HasPrefix(s, "plugin="+row[1]+" ") }) {
 			t.Errorf("no series of %s is wanted here", row[1])
@@ -438,7 +466,7 @@ func TestSeriesHoldNoIdentifier(t *testing.T) {
 			if !slices.Contains(labels, l.Key) {
 				t.Errorf("%s has the label %s, whose values this case does not know", s.Name, l.Key)
 			}
-			for _, id := range []string{secretName, kvKey, blobKey, eventTopic, limitName, routePath, jobUnique, seededError, "seeded"} {
+			for _, id := range []string{secretName, kvKey, blobKey, eventTopic, limitName, routePath, jobUnique, seededError, subject, "seeded"} {
 				if strings.Contains(l.Value, id) {
 					t.Errorf("%s names %q in the label %s", s.Name, l.Value, l.Key)
 				}

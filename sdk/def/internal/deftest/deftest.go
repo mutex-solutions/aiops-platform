@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package deftest holds helpers shared by the tests of the definitions. It
-// imports the standard library and sdk/kernel only. The bound kernel it builds
+// imports the standard library, sdk/kernel, sdk/gate and the fakes that a check of a gate
+// reads only. The bound kernel it builds
 // is kernel.New with binding maps, which kerneltest never builds
 // (07-c4-plugin-sdk.md:564), so a test can assert key classes. Parse reads a
 // definition.yaml in its fixed layout, and Agree holds the file of a definition
@@ -48,13 +49,21 @@ func Failure(tb testing.TB, f *kernel.Fiber) error {
 	return err
 }
 
-// Active awaits f and fails the test unless it is ACTIVE.
+// Active waits until f is ACTIVE, and fails the test when it fails or is not within a minute.
+// Await alone returns for a PENDING fiber too: the provider of a need may withhold its key for
+// now, as sql-postgres does whose database is slow to answer, and give it a moment later. That
+// may also be between Await and State, which says LOADING then.
 func Active(tb testing.TB, f *kernel.Fiber) {
 	tb.Helper()
-	err := f.Await(tb.Context())
-	st, _ := f.State(tb.Context())
-	if st != kernel.Active || err != nil {
-		tb.Fatalf("state = %s, err = %v, want ACTIVE", st, err)
+	for end := time.Now().Add(time.Minute); ; time.Sleep(5 * time.Millisecond) {
+		err := f.Await(tb.Context())
+		st, _ := f.State(tb.Context())
+		if st == kernel.Active && err == nil {
+			return
+		}
+		if st == kernel.Failed || st == kernel.Disposed || err != nil || time.Now().After(end) {
+			tb.Fatalf("state = %s, err = %v, want ACTIVE", st, err)
+		}
 	}
 }
 

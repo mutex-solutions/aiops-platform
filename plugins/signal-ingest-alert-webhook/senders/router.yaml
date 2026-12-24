@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Alertmanager: the receiver of a tenant. max_alerts keeps a payload under the bound of 1 MiB, and
+# the count of what it leaves out still reaches the storm counter. A 429 is not tried again at once:
+# the group comes with the next group_interval while its alert fires.
+route:
+  receiver: aiops
+  group_by: [cluster, namespace]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+receivers:
+  - name: aiops
+    webhook_configs:
+      - url: https://aiops.example.com/v1/ingest/signal-ingest-alert-webhook
+        send_resolved: true
+        max_alerts: 200
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /etc/alertmanager/aiops-token

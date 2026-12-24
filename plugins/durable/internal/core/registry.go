@@ -5,17 +5,34 @@ package core
 import (
 	"context"
 	"fmt"
+	"time"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/durable/internal/ledger"
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	driver "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
-// ownVersion is the version of the durable schema, the first that the leader applies
+// The ledger of the leader, which the tables below persist.
+type (
+	Memory    = ledger.Memory
+	Schema    = ledger.Schema
+	Namespace = ledger.Namespace
+	Owned     = ledger.Owned
+)
+
+// The states of its records.
+const (
+	StateActive   = ledger.StateActive
+	StateDetached = ledger.StateDetached
+	StatePurged   = ledger.StatePurged
+)
+
+// ownVersion is the version of the durable schema, which the leader applies first
 // (ADR-064 decision 28). It goes through the applier of every other schema, as platform
 // tables, which carry no tenant_id column and no tenant policy.
-const ownVersion = 1
+const ownVersion = 2
 
 const ownMigrationSQL = `create table durable_schema (
   plugin_id text primary key,
@@ -35,6 +52,11 @@ create table durable_namespace (
 );
 create index durable_namespace_plugin on durable_namespace (plugin_id);` + ownedSQL
 
+// Version 2 says of an external namespace that an operator cleared by hand, whose state is then
+// purged, who recorded that and when (ADR-042 decision 11). A leader of version 1 reads it as a
+// purged one, so the state has no value that it would refuse.
+const clearedSQL = `alter table durable_namespace add column cleared_by text not null default '', add column cleared_at timestamptz;`
+
 // SchemaRow is one row of durable_schema.
 type SchemaRow struct {
 	PluginID      string `sql:"plugin_id"`
@@ -52,6 +74,9 @@ type NamespaceRow struct {
 	Name     string `sql:"name"`
 	PluginID string `sql:"plugin_id"`
 	State    string `sql:"state"`
+
+	ClearedBy string     `sql:"cleared_by"`
+	ClearedAt *time.Time `sql:"cleared_at"`
 }
 
 // SchemasAfter and NamespacesFrom ask for the next page of a list.
@@ -89,7 +114,7 @@ func OwnDurable() sd.Spec {
 	return sd.Spec{
 		Schema: &sd.Schema{
 			Version:        ownVersion,
-			Migrations:     []sd.Migration{{Version: 1, Kind: sd.MigrationExpand, SQL: ownMigrationSQL}},
+			Migrations:     []sd.Migration{{Version: 1, Kind: sd.MigrationExpand, SQL: ownMigrationSQL}, {Version: 2, Kind: sd.MigrationExpand, SQL: clearedSQL}},
 			Catalog:        OwnCatalog(),
 			PlatformTables: []string{"durable_namespace", "durable_owned", "durable_schema"},
 		},
@@ -135,7 +160,7 @@ func (a *activation) openRegistry(ctx context.Context) error {
 // loadRegistry reads the registry page by page. Another process may have led since this one
 // read it last.
 func (a *activation) loadRegistry(ctx context.Context) error {
-	a.memory.clear()
+	a.memory.Clear()
 	return a.platform.InTx(ctx, func(tx sql.Tx) error {
 		for page := (SchemasAfter{}); ; {
 			rows, err := sql.ExecList(ctx, tx, listSchemasOp, page)
@@ -159,7 +184,11 @@ func (a *activation) loadRegistry(ctx context.Context) error {
 				return err
 			}
 			for _, r := range rows {
-				if err := a.memory.LoadNamespace(Namespace{Scope: r.Scope, Tenant: r.Tenant, Kind: sd.Kind(r.Kind), Name: r.Name, PluginID: r.PluginID, State: r.State}); err != nil {
+				ns := Namespace{Scope: r.Scope, Tenant: r.Tenant, Kind: sd.Kind(r.Kind), Name: r.Name, PluginID: r.PluginID, State: r.State, ClearedBy: r.ClearedBy}
+				if r.ClearedAt != nil {
+					ns.ClearedAt = *r.ClearedAt
+				}
+				if err := a.memory.LoadNamespace(ns); err != nil {
 					return err
 				}
 			}
@@ -194,7 +223,7 @@ type writer struct {
 	ctx      context.Context
 }
 
-var _ Writer = writer{}
+var _ ledger.Writer = writer{}
 
 // SaveSchema persists a schema row through platformSql under the durable role.
 func (w writer) SaveSchema(s Schema) error {
@@ -203,7 +232,11 @@ func (w writer) SaveSchema(s Schema) error {
 
 // SaveNamespace persists one namespace row through platformSql.
 func (w writer) SaveNamespace(ns Namespace) error {
-	return save(w, upsertNamespaceOp, NamespaceRow{Scope: ns.Scope, Tenant: ns.Tenant, Kind: string(ns.Kind), Name: ns.Name, PluginID: ns.PluginID, State: ns.State})
+	r := NamespaceRow{Scope: ns.Scope, Tenant: ns.Tenant, Kind: string(ns.Kind), Name: ns.Name, PluginID: ns.PluginID, State: ns.State, ClearedBy: ns.ClearedBy}
+	if !ns.ClearedAt.IsZero() {
+		r.ClearedAt = &ns.ClearedAt
+	}
+	return save(w, upsertNamespaceOp, r)
 }
 
 func save[R any](w writer, op sql.Operation[R, R], row R) error {

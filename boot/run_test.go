@@ -446,13 +446,13 @@ func TestRunRefusesAStoppedWrite(t *testing.T) {
 	}
 }
 
-// The writes of aiopsctl compose a profile with the bundles of the home: a server
-// whose --bundles names another directory refuses to start while its profile enables
-// reload-socket, which would carry the submissions of writes that compose otherwise
-// than it runs (ADR-062 decision 2).
-func TestRunRefusesBundlesApartFromTheHomeWithTheSocket(t *testing.T) {
+// The plugin manager composes a profile with the bundles of the home: a server whose
+// --bundles names another directory refuses to start while its profile enables
+// plugin-manager, which would submit writes that compose otherwise than the process
+// runs (ADR-062 decision 2).
+func TestRunRefusesBundlesApartFromTheHomeWithTheManager(t *testing.T) {
 	for _, bundles := range []string{"/b", "/h"} {
-		f := newFixture(t, happyBundle+"    - {id: reload-socket, plugin: aiops/reload-socket, roles: [api]}\n")
+		f := newFixture(t, happyBundle+"    - {id: plugin-manager, plugin: aiops/plugin-manager, roles: [api]}\n")
 		f.opt.Flags = map[string]string{"home": "/h", "bundles": bundles}
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		code := f.run(ctx)

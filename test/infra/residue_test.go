@@ -123,7 +123,9 @@ func (s *site) goes(t *testing.T, scope, row string, present, kinds []string, dr
 	stays("before the disable", "active")
 	s.row(t, "disable", row)
 	stays("after the disable", "active")
-	s.refuses(t, "durable: the scope has a row in the running composition: "+scope, "purge", scope, "--confirm")
+	if r := s.purge(t, scope); r.Code != 1 || !strings.Contains(r.ErrOut, "durable: the scope has a row in the running composition: "+scope) {
+		t.Errorf("the purge of %s, which has a row: exit %d, %q", scope, r.Code, r.ErrOut)
+	}
 	s.commits(t, "remove", scope)
 	stays("after the removal", "detached")
 	s.purges(t, scope, dropped...)
@@ -159,8 +161,8 @@ func (s *site) events(st teststate.State) (now, other string) {
 	return "events-outbox", "events-poll"
 }
 
-// stepX7 is the purge case of decision 33 on the site, through aiopsctl plugin purge over the
-// socket (decision 32): with both ledgers filled, the load paused and the backlog of the relay
+// stepX7 is the purge case of decision 33 on the site, through aiopsctl plugin purge on the
+// route of the manager (decision 32): with both ledgers filled, the load paused and the backlog of the relay
 // drained, the digest of what every other scope owns, and of the events that this step has seen
 // emitted, is the same before and after the purge of one ledger, and every row stays as it is in the same process. It comes before X6: a new
 // subscriber starts at the oldest event that the outbox holds, so a ledger that is installed
@@ -215,6 +217,8 @@ func (s *site) stepX7(t *testing.T, specs map[string]string) {
 		}
 		return append(out, fmt.Sprintf("generation %d", st.Generation))
 	}
+	s.refuses(t, "it waits as the approval ", "purge", ledger.ID, "--confirm")
+	s.approves(t)
 	mounted, before := rows(), digest()
 	for _, of := range []string{"rows durable.", "rows events_outbox.", "rows jobs_queue.", "rows kv_postgres.", "rows limiter.", "rows secrets.", "rows aiops_test__ledger_two.",
 		"rows events_outbox.outbox emitted by " + ledger.ID, "rows events_outbox.outbox emitted by aiops-test/load",
@@ -233,7 +237,10 @@ func (s *site) stepX7(t *testing.T, specs map[string]string) {
 	}
 
 	s.purges(t, ledger.ID, drops(ledger.ID)...)
-	if changed := residue.Changed(before, digest()); len(changed) != 0 {
+	// Its record on the chain of the platform and the use of its approval are no data of another scope.
+	if changed := slices.DeleteFunc(residue.Changed(before, digest()), func(item string) bool {
+		return strings.HasPrefix(item, "changed: rows audit_chain.audit_") || strings.Contains(item, " rows limiter.") || strings.HasSuffix(item, " rows jobs_queue.river_job aiops/audit-chain")
+	}); len(changed) != 0 {
 		t.Errorf("the purge of %s changed what it does not own:\n%s", ledger.ID, strings.Join(changed, "\n"))
 	}
 	if after := rows(); !slices.Equal(mounted, after) {

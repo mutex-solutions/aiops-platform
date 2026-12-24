@@ -86,7 +86,10 @@ func mount(t *testing.T, at *clock, s *store, solo *conformance.Solo) *conforman
 
 // declared keeps the reconciler of the job kinds, since the purge of the fake of durable
 // carries no handle.
-type declared struct{ kind chan durable.Reconciler }
+type declared struct {
+	durable.Durable // no other method is called
+	kind            chan durable.Reconciler
+}
 
 func (d *declared) Declare(_ *kernel.Context, kind durable.Kind, r durable.Reconciler) error {
 	if kind == durable.KindJobs {

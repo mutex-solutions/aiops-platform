@@ -423,8 +423,8 @@ func (e *exit) collect() {
 		if home == "" {
 			continue
 		}
-		// Never remote/, which holds the keys of the kernel and of the instances.
-		for _, sub := range []string{"run", "profiles", "bundles", "image.yaml", "trust.yaml", "sidecars.json"} {
+		// Nothing else of remote/, which holds the keys of the kernel and of the instances.
+		for _, sub := range []string{"run", "profiles", "bundles", "image.yaml", "trust.yaml", "remote/sidecars.json"} {
 			_ = filepath.WalkDir(filepath.Join(home, sub), func(p string, d fs.DirEntry, err error) error {
 				if err != nil || !d.Type().IsRegular() {
 					return nil
@@ -449,8 +449,8 @@ var s3Keys = map[string]string{"sql": "sql", "sqlDriver": "sql", "platformSql": 
 var earlierDefs = []string{"clock", "commands", "composition", "echoers", "launch", "loader", "operations", "reload", "sidecars", "stampers"}
 
 // X1 of the exit is make infra-suites: the suite of each definition of S3 against its fake and
-// against each provider of its keys in the test release. So a definition or a provider that is
-// added is one that the target runs, or a definition that one of the two lists above has to name.
+// against each provider of its keys in the test release. So a provider of such a key that is added
+// is one that the target runs. The definitions that later steps add are those of their exits.
 func TestX1RunsEverySuite(t *testing.T) {
 	script, err := os.ReadFile(filepath.Join("..", "..", "scripts", "ci", "infra-suites.sh"))
 	if err != nil {
@@ -481,8 +481,10 @@ func TestX1RunsEverySuite(t *testing.T) {
 	for i, dir := range there {
 		there[i] = filepath.Base(filepath.Dir(dir))
 	}
-	if known := slices.Sorted(slices.Values(slices.Concat(defs, earlierDefs))); !slices.Equal(there, known) {
-		t.Errorf("sdk/def has the definitions %q, and s3Keys and earlierDefs name %q", there, known)
+	for _, def := range slices.Concat(defs, earlierDefs) {
+		if !slices.Contains(there, def) {
+			t.Errorf("sdk/def has the definitions %q, and not %s, which s3Keys or earlierDefs names", there, def)
+		}
 	}
 	providers := 0
 	for _, m := range release.Modules {

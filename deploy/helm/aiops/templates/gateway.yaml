@@ -1,0 +1,102 @@
+{{- if .Values.gateway.enabled }}
+{{- $l := dict "root" $ "role" "gateway" }}
+{{- $ns := .Values.controlNamespace }}
+{{- with .Values.gateway }}
+# The files that the kernel renders. Helm makes the object and never writes its data, so an upgrade
+# keeps the listeners that are served.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-files
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gateway-files
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+rules: [{apiGroups: [""], resources: [configmaps], resourceNames: [gateway-files], verbs: [get, update]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gateway-files
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: gateway-files}
+subjects: [{kind: ServiceAccount, name: kernel, namespace: {{ $ns }}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+spec:
+  replicas: {{ .replicas }}
+  selector:
+    matchLabels: {{ include "aiops.selector" $l | nindent 6 }}
+  template:
+    metadata:
+      labels: {{ include "aiops.selector" $l | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext: {{ include "aiops.podSecurity" 65532 | nindent 8 }}
+      {{- include "aiops.placement" . | nindent 6 }}
+      containers:
+        # With no file it ends and is started again, until the kernel has rendered the first ones
+        # (ADR-068 decision 13).
+        - name: gateway
+          image: {{ .image | quote }}
+          command: [envoy]
+          args: [-c, /etc/gateway/bootstrap.json, --drain-strategy, immediate, --drain-time-s, "300", --reject-unknown-dynamic-fields]
+          ports: [{name: public, containerPort: 8443}, {name: internal, containerPort: 8444}]
+          # The route is in the listener file, so a replica that did not load it is never ready.
+          readinessProbe: {httpGet: {path: /ready, port: internal, scheme: HTTPS}, periodSeconds: 5, failureThreshold: 2}
+          resources: {{ toYaml .resources | nindent 12 }}
+          securityContext: {{ include "aiops.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: files, mountPath: /etc/gateway, readOnly: true}
+            - {name: tls, mountPath: /etc/gateway-tls, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: files, configMap: {name: gateway-files}}
+        - {name: tls, secret: {secretName: {{ .secret }}, defaultMode: 0440}}
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+  {{- with .service.annotations }}
+  annotations: {{ toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .service.type }}
+  {{- with .service.externalTrafficPolicy }}
+  externalTrafficPolicy: {{ . }}
+  {{- end }}
+  selector: {{ include "aiops.selector" $l | nindent 4 }}
+  ports: [{name: public, port: 8443, targetPort: public}]
+---
+# Each address of this name is a replica, which the kernel asks for the render that it serves. A
+# replica that is not ready is asked too, since it may still take tokens by the keys that it had.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-replicas
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {{ include "aiops.selector" $l | nindent 4 }}
+  ports: [{name: internal, port: 8444, targetPort: internal}]
+{{- end }}
+{{- end }}

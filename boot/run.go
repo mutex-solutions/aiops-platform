@@ -131,7 +131,7 @@ func kernelHooks() []kernel.AnyHook {
 func knownKeys() []kernel.AnyKey {
 	return []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey, launch.ReadyKey,
 		launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey,
-		launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey,
+		launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey, launch.LogTapKey,
 		loaderdef.Key, composition.Key, kernel.ReflectKey, kernel.RegistryKey, kernel.HooksKey, kernel.LoggerKey}
 }
 
@@ -316,9 +316,11 @@ type run struct {
 	leakWhy  atomic.Pointer[string] // the first leak the observer saw, as a line for the log
 	moved    chan struct{}          // pinged at each change of state, for waitUnloads
 	reader   atomic.Pointer[reader]
-	failed   atomic.Pointer[sync.Map] // the fibers boot's observer saw FAILED, by id, each with whether an ACTIVE followed, while boot runs; nil after
-	held     held                     // what the provider of sidecars holds after a report
-	onEvent  func(kernel.LedgerEvent) // a seam of the tests: runs first in boot's observer
+	failed   atomic.Pointer[sync.Map]     // the fibers boot's observer saw FAILED, by id, each with whether an ACTIVE followed, while boot runs; nil after
+	tapped   atomic.Pointer[slog.Handler] // what is attached to logTap
+	held     held                         // what the provider of sidecars holds after a report
+	onEvent  func(kernel.LedgerEvent)     // a seam of the tests: runs first in boot's observer
+	guest    *guest                       // what Toolbox.Run asked for; nil for a process
 }
 
 // reader is the launcher's own view of the tree: the composition key reads the rows
@@ -380,15 +382,18 @@ func (r *run) run(ctx context.Context) int {
 	}
 	for _, w := range warns {
 		fmt.Fprintf(r.errw, "warning: %s\n", w)
+		if r.guest != nil && w.Kind == WarnLeftOut {
+			r.guest.left = append(r.guest.left, w)
+		}
 	}
-	// The writes of aiopsctl compose with the bundles of the home; a server that composes
-	// with others does not serve their submissions (ADR-062 decision 2).
+	// The plugin manager writes and composes with the bundles of the home, so a server that composes
+	// with others does not run it (ADR-062 decision 2, for the row that took over).
 	if b, h := o.Flags["bundles"], o.Flags["home"]; !o.Command && b != "" && strings.TrimSuffix(b, "/") != strings.TrimSuffix(h, "/") &&
-		slices.ContainsFunc(comp.Rows, func(r ComposedRow) bool { return r.Plugin == "aiops/reload-socket" && r.Enabled }) {
-		return r.fail(ExitRefused, "--bundles %s is not the home %s, and the profile enables reload-socket, which carries the writes of aiopsctl, "+
-			"whose composition reads the bundles of the home: move the bundles into the home, or disable reload-socket (ADR-062 decision 2)", b, h)
+		slices.ContainsFunc(comp.Rows, func(r ComposedRow) bool { return r.Plugin == "aiops/plugin-manager" && r.Enabled }) {
+		return r.fail(ExitRefused, "--bundles %s is not the home %s, and the profile enables plugin-manager, which makes the changes of aiopsctl, "+
+			"whose composition reads the bundles of the home: move the bundles into the home, or disable plugin-manager (ADR-062 decision 2)", b, h)
 	}
-	if err := CheckReserved(comp); err != nil {
+	if err := cmp.Or(CheckReserved(comp), runnable(comp, r.guest != nil)); err != nil {
 		return r.fail(ExitRefused, "%v", err)
 	}
 	// 2 and 3. Admit, then the static graph and the static required audit
@@ -410,6 +415,9 @@ func (r *run) run(ctx context.Context) int {
 		}
 		return ExitRefused
 	}
+	if r.guest != nil && len(launchAdmission(a).Denied) > 0 {
+		return ExitRefused // a.Diagnostics named each: what it composes would lack the row
+	}
 	r.pub.update(func(s *ProcessStatus) { s.Role, s.Digest = role, fmt.Sprintf("%x", comp.Digest[:]) })
 
 	// 4. Build the kernel and prepare (03-c3-kernel.md:360).
@@ -419,10 +427,10 @@ func (r *run) run(ctx context.Context) int {
 	committed := a.Admitted
 	committed.Rows = committed.Rows[1:]
 	pc := &profileContext{profile: o.Profile, role: role, src: src, opt: opt, mods: mods, dist: dist, roles: roles,
-		signed: signed, release: o.Release, tie: tie, cat: cat, known: map[Digest]Composition{}, commits: make(chan struct{}, 1),
+		signed: signed, release: o.Release, tie: tie, cat: cat, known: map[Digest]Composition{}, commits: make(chan struct{}, 1), guest: r.guest != nil,
 		build: o.Registry.Remote, limits: o.Limits.Remote(), given: map[string]remoteModule{}, stores: o.Stores, keepStores: o.KeepStores}
-	cat.remote, cat.module = pc.entry, pc.module
-	pc.box = &toolbox{Tools: cmp.Or[launch.Tools](o.Tools, launch.NoTools{}), p: pc, files: orNone(o.Files), shipped: orNone(o.Shipped), signed: o.Signed, lint: o.Lint}
+	cat.remote, cat.module, cat.signer = pc.entry, pc.module, pc.signer
+	pc.box = &toolbox{Tools: cmp.Or[launch.Tools](o.Tools, launch.NoTools{}), p: pc, files: orNone(o.Files), shipped: orNone(o.Shipped), signed: o.Signed, lint: o.Lint, o: o}
 	r.ready = &latch{changed: func(v bool) { r.pub.update(func(s *ProcessStatus) { s.Ready = v }) }, booted: make(chan struct{})}
 	cfg, err := r.kernelConfig(cat, dist)
 	if err != nil {
@@ -503,6 +511,13 @@ func (r *run) run(ctx context.Context) int {
 	if len(errs) > 0 {
 		return r.stop(ctx, ExitRequired, fmt.Sprintf("the required set is not met: %d finding(s)", len(errs)), false)
 	}
+	if r.guest != nil {
+		if len(wls) > 0 {
+			return r.stop(ctx, ExitRequired, "a row of the agent profile is not ACTIVE", false)
+		}
+		r.guest.run(ctx, r)
+		return r.stop(ctx, ExitOK, "", true)
+	}
 	// The latch is the readiness row's, not boot's (03-c3-kernel.md:67): a distribution
 	// that links no readiness row is never ready, and says so by its required set. Boot
 	// has ended: Booted closes, and the cli row of aiopsctl dispatches (launch 0.2).
@@ -577,7 +592,7 @@ func (r *run) kernelConfig(cat *catalog, dist DistManifest) (kernel.Config, erro
 		ArchiveLimit: l.ArchiveLimit, EventWindow: l.EventWindow, ObserverQueue: l.ObserverQueue,
 		OwnerInbox: l.OwnerInbox, TerminalLimit: l.TerminalLimit,
 		ObserverLog: func(err error) { fmt.Fprintf(r.errw, "warning: observer: %v\n", err) },
-		LogHandler:  slog.NewTextHandler(r.errw, &slog.HandlerOptions{Level: level}),
+		LogHandler:  logTee{Handler: slog.NewTextHandler(r.errw, &slog.HandlerOptions{Level: level}), tap: &r.tapped},
 	}
 	var errs []error
 	resolve := func(side string, bs []Binding) kernel.Bindings {
@@ -646,6 +661,7 @@ func (r *run) prepare(pc *profileContext, cat *catalog) error {
 		launch.AvailabilityRecheckKey.ProvideFor(c, func(caller *kernel.Context) launch.AvailabilityRecheck {
 			return availabilityView{root: r.root, cat: cat, waits: pc.waits, caller: caller}
 		}),
+		launch.LogTapKey.Provide(c, logTap{&r.tapped}),
 	)
 }
 
@@ -780,9 +796,13 @@ func (r *run) view(ctx context.Context, loader *kernel.Fiber) StateView {
 		}
 		v.Held = r.held.reported(g.Rows)
 		maps.Copy(v.Held, r.pc.waitsForSecrets(g.Rows))
+		rows := slices.DeleteFunc(rd.rd.Mounted(composition.ScopeProcess), func(row composition.Row) bool { _, ok := copyOf(row.ID); return !ok })
+		rows = append(rows, g.Rows...)
+		for _, row := range rows {
+			v.Rows[row.ID] = State(row.State)
+		}
 		var again composition.Generation
 		for _, row := range g.Rows {
-			v.Rows[row.ID] = State(row.State)
 			if failed == nil || row.State == kernel.Active {
 				continue
 			}
@@ -798,7 +818,7 @@ func (r *run) view(ctx context.Context, loader *kernel.Fiber) StateView {
 				}
 			}
 		}
-		r.pc.waits.into(v, g.Rows, r.pc.cat)
+		r.pc.waits.into(v, rows, r.pc.cat)
 	}
 	return v
 }
@@ -835,11 +855,18 @@ func (r *run) loop(ctx context.Context) int {
 		case <-r.pc.waits.changed:
 			r.republish(ctx)
 		case <-r.moved:
-			if r.pc.waits.following() {
+			if r.pc.waits.following() || r.pc.hasScoped() { // no commit says that a copy moved
 				r.republish(ctx)
 			}
 		}
 	}
+}
+
+// hasScoped reports whether the committed composition has a row of tenant scope that runs.
+func (p *profileContext) hasScoped() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.ContainsFunc(p.committed.Rows, func(r ComposedRow) bool { return r.Scoped && r.Enabled })
 }
 
 // republish publishes the rows of the committed composition.

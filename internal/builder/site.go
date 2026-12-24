@@ -70,6 +70,9 @@ func ReadSite(data []byte) (Site, error) {
 		}
 		return Site{}, fmt.Errorf("dist.yaml: %w", err)
 	}
+	if err := ended(dec); err != nil {
+		return Site{}, fmt.Errorf("dist.yaml: %w", err)
+	}
 	if !byDigest.MatchString(raw.Release) {
 		return Site{}, fmt.Errorf("dist.yaml: release %q is not an OCI reference by digest (08:401)", raw.Release)
 	}

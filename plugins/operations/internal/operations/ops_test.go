@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
@@ -51,7 +52,7 @@ func TestGenerateKeyWritesCosignFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	k, err := LoadPrivateKey(priv, []byte("pw"))
+	k, err := signing.LoadPrivateKey(priv, []byte("pw"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestGenerateKeyWritesCosignFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pk, _, err := LoadPublicKey(pub); err != nil || !pk.Equal(&k.PublicKey) {
+	if pk, _, err := signing.LoadPublicKey(pub); err != nil || !pk.Equal(&k.PublicKey) {
 		t.Fatalf("the public key file does not hold the public key of the private one: %v", err)
 	}
 	for name, mode := range map[string]os.FileMode{".key": 0o600, ".pub": 0o644} {
@@ -183,7 +184,7 @@ func TestDistSignAndUseWriteTheRecord(t *testing.T) {
 	refs := reg.Referrers("site", img.Digest)
 	if !ok || !sok || len(refs) != 3 || !slices.ContainsFunc(refs, func(d ocitest.Descriptor) bool { return d.Digest == referrer && d.ArtifactType == def.DistributionType }) ||
 		!slices.ContainsFunc(refs, func(d ocitest.Descriptor) bool {
-			return d.Digest == signature && d.ArtifactType == bundleType && d.Annotations["dev.sigstore.bundle.predicateType"] == "https://sigstore.dev/cosign/sign/v1"
+			return d.Digest == signature && d.ArtifactType == signing.BundleType && d.Annotations["dev.sigstore.bundle.predicateType"] == "https://sigstore.dev/cosign/sign/v1"
 		}) {
 		t.Fatalf("SignDist wrote %v; the image has the referrers %+v", w.Paths, refs)
 	}
@@ -193,13 +194,13 @@ func TestDistSignAndUseWriteTheRecord(t *testing.T) {
 		Subject struct{ Digest string }
 	}
 	if err := json.Unmarshal(raw, &m); err != nil || len(m.Layers) != 2 || m.Layers[0].MediaType != def.DistributionLayer ||
-		m.Layers[1].MediaType != bundleType || m.Subject.Digest != img.Digest {
+		m.Layers[1].MediaType != signing.BundleType || m.Subject.Digest != img.Digest {
 		t.Fatalf("the referrer %s: %s, %v", referrer, raw, err)
 	}
 	bundle, _ := reg.Fetch("site", m.Layers[1].Digest)
 	pubPEM, _ := os.ReadFile(prefix + ".pub")
-	pub, id, _ := LoadPublicKey(pubPEM)
-	if err := VerifyBlob(pub, bundle, manifest); err != nil {
+	pub, id, _ := signing.LoadPublicKey(pubPEM)
+	if err := signing.VerifyBlob(pub, bundle, manifest); err != nil {
 		t.Fatalf("the bundle dist sign pushed: %v", err)
 	}
 	raw, _ = reg.Fetch("site", signature)
@@ -207,7 +208,7 @@ func TestDistSignAndUseWriteTheRecord(t *testing.T) {
 		t.Fatalf("the signature referrer %s: %s, %v", signature, raw, err)
 	}
 	b, _ := reg.Fetch("site", m.Layers[0].Digest)
-	if st, err := VerifyStatement(pub, b, mustHex(t, strings.TrimPrefix(img.Digest, "sha256:"))); err != nil || !strings.Contains(string(st), `"predicateType":"https://sigstore.dev/cosign/sign/v1"`) {
+	if st, err := signing.VerifyStatement(pub, b, mustHex(t, strings.TrimPrefix(img.Digest, "sha256:"))); err != nil || !strings.Contains(string(st), `"predicateType":"https://sigstore.dev/cosign/sign/v1"`) {
 		t.Fatalf("the signature of the image that dist sign pushed: %s, %v", st, err)
 	}
 	if _, err := l.UseDist(t.Context(), def.UseRequest{Caller: caller(), Home: home, Image: reg.Host + "/site:1"}); err == nil {
@@ -344,7 +345,7 @@ func TestDistUseRefusesWhatDoesNotVerify(t *testing.T) {
 	}
 	other := reg.Artifact("other", "1", "application/vnd.example.image.v1", nil)
 	reg.Artifact("other", "", def.DistributionType, &other, ocitest.Layer{MediaType: def.DistributionLayer, Data: []byte("distVersion: 2\n")},
-		ocitest.Layer{MediaType: bundleType, Data: bundle})
+		ocitest.Layer{MediaType: signing.BundleType, Data: bundle})
 	reg.Artifact("bare", "1", "application/vnd.example.image.v1", nil)
 	before, _ := l.Home(t.Context(), def.HomeRequest{Home: home})
 	for _, ref := range []string{"other:1", "bare:1"} {
@@ -416,7 +417,7 @@ func TestAddTrustRefusesTextBeforeTheBlock(t *testing.T) {
 		if err := os.WriteFile(f, data, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := LoadPublicKey(data); err == nil {
+		if _, _, err := signing.LoadPublicKey(data); err == nil {
 			t.Errorf("%q before the block: LoadPublicKey reads the key", lead)
 		}
 		for _, dist := range []bool{false, true} {

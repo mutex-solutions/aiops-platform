@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -68,6 +70,11 @@ const (
 	KeyPasswordVar = "AIOPS_KEY_PASSWORD" // the password of a private key, which may be empty (ADR-020 decision 4)
 )
 
+// Mounts are the directories of a home that the plugin manager writes, beside run/ and the file
+// write.lock. A kernel in a container needs a read-write mount of each, over a home that it has
+// read-only: nothing it does writes the home itself (added at 0.8; ADR-067 decision 2).
+var Mounts = []string{"profiles", "bundles", "content", "verified", "remote", "snapshot", "index"}
+
 // Release in Home.Distributions is the default release root, whose key the release
 // binary carries (ADR-020 decision 13).
 const Release = "release"
@@ -79,7 +86,31 @@ type Caller struct {
 	Env func(name string) (string, bool)
 	// Progress takes the progress lines, stderr in aiopsctl; nil drops them.
 	Progress io.Writer
+	// Dial connects to a registry and to an index (added at 0.8): a row of the kernel hands its
+	// dialer over (ADR-067 decision 4), and what it dials takes no proxy. nil, as in aiopsctl,
+	// dials as the process of the caller does.
+	Dial func(ctx context.Context, network, address string) (net.Conn, error)
+	// Reload is the queue of this process, which a row of the process that runs the profile hands
+	// over, as it does its dialer (added at 0.8; ADR-067 decision 2). The library then opens no
+	// connection: Enable, Disable, Install and Remove submit there, Told gets each result with an
+	// id that is not final, Purge asks Purger, and no unit is stopped and no directory labelled,
+	// which only aiopsctl can do on the host (decision 5).
+	Reload reload.Reload
+	Told   func(wire.Result)
+	Purger Purger
+	// Actor is who asked, as the row that hands Reload over has checked it, for the audit chain
+	// (added at 0.8; ADR-066 decision 17). With no Reload it is not read: the process that runs the
+	// profile names who its verifiers let in.
+	Actor string
+	// AcceptLoss names the definitions whose rows the caller accepts to lose where Install, Enable,
+	// Disable, Remove or the candidate of Render takes their provider away (added at 0.8).
+	AcceptLoss []string
 }
+
+// Purger drops what scope stored for the tenant of the site, once the external namespaces that the
+// operator cleared by hand are recorded, and answers as the route of a purge does (added at 0.8;
+// ADR-042 decisions 11 and 12).
+type Purger func(ctx context.Context, scope string, cleared []string) (*wire.Purged, *wire.Error)
 
 // HomeRequest asks what a home holds. Every path of a request is absolute.
 type HomeRequest struct {
@@ -95,6 +126,7 @@ type Home struct {
 	Signers       []Signer // signers of trust.yaml, in file order
 	Distributions []string // key ids of distributions, Release among them; [Release] when the field is absent
 	AllowUnsigned []string
+	Indexes       []Index  // indexes of trust.yaml, in file order (added at 0.8)
 	Records       []Record // the records under verified/, by digest
 	Current       string   // verified/current: the digest of the distribution that dist use verified last
 	Image         string   // image.yaml: the image that dist use verified last, by digest
@@ -127,7 +159,11 @@ type RemoteID struct {
 
 // Locked is one entry of plugins.lock: a plugin id, the digest of its artifact and
 // the digest of its content layer, "" for none. In-process code has no entry.
-type Locked struct{ ID, Digest, Content string }
+type Locked struct {
+	ID      string `json:"id"`
+	Digest  string `json:"digest"`
+	Content string `json:"content,omitempty"`
+}
 
 // Signer is one entry of signers of trust.yaml, its key by id (ADR-020 decisions 4
 // to 7).
@@ -137,9 +173,11 @@ type Signer struct {
 }
 
 // Record is one record under verified/ (ADR-020 decision 10). ID is empty for a
-// distribution.
+// distribution. Index names the index that the spec of the install came through, "" for none
+// (added at 0.8; ADR-067 decision 19).
 type Record struct {
 	Digest, Kind, Signer, ID string
+	Index                    string
 }
 
 // RenderRequest is profile render and profile verify: a request of the launcher's
@@ -259,8 +297,12 @@ type PushRequest struct {
 // oci://<registry>/<repository>@sha256:<hex> (ADR-047 decision 1).
 type Pushed struct{ Spec string }
 
-// SpecRequest names an artifact by its spec: oci:// and a reference, or the absolute
-// path of an OCI image layout. Home is the home whose trust.yaml plugin verify reads,
+// SpecRequest names an artifact by its spec: oci:// and a reference, the absolute path of an OCI
+// image layout, or, since 0.8, <id>@<version>, which an index of trust.yaml of Home resolves, and
+// <id> alone, which is its newest version that is not taken down. Index names that index, and is
+// ErrUsage for another spec. With it "", exactly one index may have a pattern of the id: where two
+// have, the request names one, and an id that an index does not list is not looked for in another
+// (ADR-067 decision 14). Home is the home whose trust.yaml plugin verify reads,
 // and Builder the builder of its suites, image or local. For in-process code plugin
 // verify builds the artifact's module on the release artifact Against, by digest, from
 // the module source ModCache, through Mirrors (added at 0.4; ADR-044 decision 1). DSN, S3
@@ -274,6 +316,7 @@ type SpecRequest struct {
 	Mirrors             map[string]string
 	DSN, S3, Network    string
 	Seed                string
+	Index               string
 }
 
 // Inspected is what plugin inspect read of an artifact, its manifest and its bundle
@@ -283,18 +326,21 @@ type SpecRequest struct {
 // (ADR-047 decision 2). Image is the image reference by digest of remote code, "" for
 // other code (added at 0.5; ADR-061 decision 56).
 type Inspected struct {
-	Digest, ID, Version string
-	Runtimes            []string
-	Rows                []Row
-	Content             []string
-	Signer              string
-	Image               string
+	Digest   string   `json:"digest"`
+	ID       string   `json:"id"`
+	Version  string   `json:"version"`
+	Runtimes []string `json:"runtimes"`
+	Rows     []Row    `json:"rows"`
+	Content  []string `json:"content"`
+	Signer   string   `json:"signer"`
+	Image    string   `json:"image"`
 }
 
 // Row is one row that a bundle inserts: its id, plugin and config.
 type Row struct {
-	ID, Plugin string
-	Config     map[string]any
+	ID     string         `json:"id"`
+	Plugin string         `json:"plugin"`
+	Config map[string]any `json:"config"`
 }
 
 // Verified is what plugin verify found (ADR-060 decisions 31 and 46): the digest, the
@@ -447,11 +493,23 @@ func (r CheckReport) Passed() bool {
 
 // InstallRequest is plugin install (ADR-047 decisions 5 to 10 and 17): the artifact of
 // Spec, as SpecRequest names one, into Profile of Home. ConnectWait and Wait bound the
-// submission (ADR-062 decisions 9 and 10); zero takes 60 seconds and 10 minutes.
+// submission (ADR-062 decisions 9 and 10); zero takes 60 seconds and 10 minutes. Index is that of
+// SpecRequest, and the record of the artifact then names the index that resolved the spec (added
+// at 0.8). Incoming, where it is not "", is the digest of the artifact, which the library then reads
+// from the OCI layout incoming/sha256-<hex>/ of Home and from nowhere else; Spec then says where it
+// came from, which the unit of remote code needs, or is "" (added at 0.8; ADR-067 decision 4).
 type InstallRequest struct {
 	Caller
 	Home, Profile, Spec string
+	Index, Incoming     string
 	ConnectWait, Wait   time.Duration
+}
+
+// SettleRequest names the operation of Caller.Reload whose write Settle ends (added at 0.8).
+type SettleRequest struct {
+	Caller
+	Home string
+	ID   reload.ID
 }
 
 // RowRequest is plugin enable and plugin disable: Row, a row id of the composition of
@@ -477,14 +535,17 @@ type PurgeRequest struct {
 	Caller
 	Home, Profile, Scope string
 	Confirm              bool
-	ConnectWait, Wait    time.Duration
+	// ExternalCleared names the external namespaces of Scope whose outside system the operator
+	// cleared by hand. The process records each before it purges (ADR-042 decision 11; 0.8).
+	ExternalCleared   []string
+	ConnectWait, Wait time.Duration
 }
 
 // Purged is what a purge dropped of Scope: each namespace by its kind and its name, at
 // least one.
 type Purged struct {
 	Scope      string
-	Namespaces []reload.WireNamespace
+	Namespaces []wire.Namespace
 }
 
 // GateRequest is plugin gate <spec> --against <dist.yaml>: the artifact of Spec gated
@@ -494,37 +555,83 @@ type GateRequest struct {
 	Spec, Against string
 }
 
+// AgentRequest is agent render and agent check (added at 0.8; ADR-061 decisions 89 and 90):
+// the configuration that the agent profile Profile composes of the features documents at the
+// paths Files, in YAML or JSON, none for the defaults, on each host of Points. Every document
+// counts as selected: its matchers are read and match nothing here, since there is no agent.
+// Facts, in place of Points, is the file that the facts hook of a host writes, from which the
+// one host is read. Binary, where it is not "", is the agent's own binary, which then
+// validates each configuration. Features are the feature keys that the answer explains, for a
+// caller that writes something else of them than a configuration (ADR-005 decision 5).
+type AgentRequest struct {
+	Caller
+	Home, Profile string
+	Files         []string
+	Points        []AgentPoint
+	Facts, Binary string
+	Features      []string
+}
+
+// AgentPoint is what a configuration depends on beside the documents: the tier A, B or C, the
+// system linux or windows, and the architecture of a host.
+type AgentPoint struct{ Tier, OS, Arch string }
+
+// AgentConfig is the configuration of one host: its text, the hex SHA-256 of it, and what the
+// agent said against it, "" where it accepted it or was not asked. Features is the JSON of an
+// AgentFeature for each key that the request names and a template has, "" where it names none.
+type AgentConfig struct {
+	AgentPoint
+	Content, Hash, Refusal string
+	Features               string
+}
+
+// AgentFeature is one feature on one host: the block that holds for it, whole and with every
+// default, and whether the configuration has it. A block that is enabled is off below the tier of
+// its template.
+type AgentFeature struct {
+	Block map[string]any `json:"block"`
+	On    bool           `json:"on"`
+}
+
 // Written is the paths a method wrote outside the home.
 type Written struct{ Paths []string }
 
 // Change is what a method that writes the home did (ADR-061 decision 17).
 type Change struct {
-	Written []string // the home paths written, in rename order
-	Notes   []string // what the operator is told: a snapshot restored, an item kept
-	Outcome Outcome  // NotRunning or RestartRequired, "" otherwise
-	Reason  string   // why, for RestartRequired
-	// The submission over the socket of ADR-062 by Install, Enable, Disable and Remove
-	// (ADR-061 decision 44): the final result as the wire carries it; or, with none, the
-	// error line before an id, or each operation id and the last status.
-	Result *reload.WireResult
-	Error  *reload.WireError
-	IDs    []reload.ID
-	Last   reload.Status
+	Written []string `json:"written"`           // the home paths written, in rename order
+	Notes   []string `json:"notes"`             // what the operator is told: a snapshot restored, an item kept
+	Outcome Outcome  `json:"outcome,omitempty"` // NotRunning or RestartRequired, "" otherwise
+	Reason  string   `json:"reason,omitempty"`  // why, for RestartRequired
+	// The submission by Install, Enable, Disable and Remove, through the plugin manager of the
+	// running process or to Caller.Reload (ADR-061 decision 44; ADR-067 decision 2): the final result
+	// as an answer carries it; or, with none, the error before an id, or each operation id and the
+	// last status. An answer that
+	// carries a Change holds the first two beside it.
+	Result *wire.Result  `json:"-"`
+	Error  *wire.Error   `json:"-"`
+	IDs    []reload.ID   `json:"ids,omitempty"`
+	Last   reload.Status `json:"last,omitempty"`
 	// Install: the clauses of the gate, and with rebuild-required the dist.yaml lines
 	// of the module, plugins: with its module, version and sum (08:397, :401).
-	Verdict   launch.Verdict
-	DistLines []string
+	Verdict   launch.Verdict `json:"verdict,omitzero"`
+	DistLines []string       `json:"distLines,omitempty"`
+	// Artifact is what Install verified and what Remove detached, by id and digest (added at 0.8).
+	Artifact Locked `json:"artifact,omitzero"`
 	// Disable and Remove of remote code: what they did to its unit, the zero value where
 	// they reached none (added at 0.5; ADR-061 decision 49).
-	Unit UnitDone
+	Unit UnitDone `json:"unit,omitzero"`
 }
 
 // UnitDone is what a method did to the unit of a remote plugin id (added at 0.5; ADR-061
 // decisions 49 and 70): its outcome; for one that failed, why and the command that does
 // it; and the image reference by digest and the target of a unit that it restarted.
 type UnitDone struct {
-	ID, Outcome, Reason, Command string
-	Image, Target                string
+	ID      string `json:"id"`
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason,omitempty"`
+	Command string `json:"command,omitempty"`
+	Image   string `json:"image,omitempty"`
+	Target  string `json:"target,omitempty"`
 }
 
 // The outcomes of a unit (added at 0.5).
@@ -585,7 +692,7 @@ const (
 
 	ReasonNotSubmitted = "not-submitted" // a write the wire does not carry: the running process reads it at its next start
 	ReasonImage        = "image"         // a new image is a new process (07-c4-plugin-sdk.md:1869)
-	ReasonNoAnswer     = "no-answer"     // a process runs the profile and its socket did not answer within ConnectWait
+	ReasonNoAnswer     = "no-answer"     // a process runs the profile and took no request within ConnectWait
 )
 
 // The names of the rows of the table of ADR-062 decision 11 that end with no final
@@ -642,7 +749,10 @@ type Operations interface {
 	// pushed by digest.
 	SignDist(ctx context.Context, r SignDistRequest) (Written, error)
 	// UseDist is dist use. It writes the record of the distribution, then
-	// verified/current, then image.yaml, and answers RestartRequired with ReasonImage.
+	// verified/current, then image.yaml and, where the site runs by a compose file, the image in
+	// its .env, and answers RestartRequired with ReasonImage. For such a site it refuses the path of a
+	// layout, which no compose file starts. An error beside Written is a home that names the image and a
+	// .env that may not: it has the line to write.
 	UseDist(ctx context.Context, r UseRequest) (Change, error)
 	// Pack is plugin pack. It writes no home; Written names the layout.
 	Pack(ctx context.Context, r PackRequest) (Written, error)
@@ -682,12 +792,14 @@ type Operations interface {
 	// its rows in the profile layer and names them, submits, and deletes bundles/<id>/
 	// and content/<id>/ when the change was kept and no other profile names the id.
 	Remove(ctx context.Context, r RemoveRequest) (Change, error)
-	// Purge is plugin purge (added at 0.7). It sends the request purge once over the socket
-	// of ADR-062, under the write lock, and writes no file of the home: it takes no snapshot
+	// Purge is plugin purge (added at 0.7). It asks the process that runs the profile once,
+	// which drops the data under the write lock, and writes no file of the home: it takes no snapshot
 	// and leaves one that it finds. It is no submission. It refuses, with nothing purged,
 	// where no process runs the profile or none answers within ConnectWait, where the
 	// process refuses; and where nothing is recorded for the scope, when what a store still
-	// held under it without a record is deleted, as the text says (ADR-042 decision 4).
+	// held under it without a record is deleted, as the text says (ADR-042 decision 4). What
+	// ExternalCleared names stays recorded where the process refuses the purge for another
+	// namespace.
 	Purge(ctx context.Context, r PurgeRequest) (Purged, error)
 	// New is plugin new (added at 0.2). It writes the files of the template into Dir
 	// and returns their paths, sorted; it refuses a Dir that holds anything, a template
@@ -710,4 +822,37 @@ type Operations interface {
 	// lock restarts each unit that runs (ADR-061 decisions 70 and 73). It refuses a home
 	// with no kernel pair and writes nothing then.
 	RenewKernel(ctx context.Context, r RenewKernelRequest) (Renewed, error)
+	// Agent is agent render and agent check (added at 0.8). It answers one AgentConfig for each
+	// host, in order, and writes nothing. A document that the templates of the profile refuse is
+	// ErrRefused, and a host that no agent runs on, or none, is ErrUsage; what the agent refuses
+	// is no error.
+	Agent(ctx context.Context, r AgentRequest) ([]AgentConfig, error)
+	// AddIndex is index add (added at 0.8). It appends an entry to indexes of trust.yaml, whose
+	// other entries it keeps as they are, and answers as AddTrust does.
+	AddIndex(ctx context.Context, r IndexRequest) (Change, error)
+	// ComposeIndex is index compose (added at 0.8). It lints each entry with the marks and the
+	// tiers of the toolbox, and reads the artifact of each version that Previous does not list. A
+	// finding that is no warning is ErrRefused, with the findings, and nothing is written. It
+	// writes no home.
+	ComposeIndex(ctx context.Context, r ComposeIndexRequest) (ComposedIndex, error)
+	// SignIndex is index sign (added at 0.8). It refuses a document that no client would read. It
+	// writes no home.
+	SignIndex(ctx context.Context, r SignIndexRequest) (Written, error)
+	// VerifyIndex is index verify (added at 0.8). It reads no home: a serial that a client has
+	// seen is not judged.
+	VerifyIndex(ctx context.Context, r VerifyIndexRequest) (IndexInfo, error)
+	// Search is plugin search (added at 0.8). It fetches the document of each index asked,
+	// verifies its signature before anything parses it, and keeps it in the home, against which a
+	// later one of a lower serial is refused. With an error it answers what the other indexes
+	// list. No index is ErrUsage.
+	Search(ctx context.Context, r SearchRequest) ([]Found, error)
+	// Resolve is what Install, Inspect and Verify do first with a spec that an index resolves
+	// (added at 0.8): the document as Search reads it, then the one version, or ErrRefused for one
+	// that the index does not list or that was taken down. It reads no artifact.
+	Resolve(ctx context.Context, r SpecRequest) (Found, error)
+	// Settle ends a write whose submission Caller.Reload took as the operation ID, and whose verdict
+	// its caller did not hear, as the generation restarted the row that asked: it waits for the final
+	// result, and restores the files where that did not pass (added at 0.8; ADR-062 decision 11).
+	// Until then they stay, and another write keeps them. It writes nothing else.
+	Settle(ctx context.Context, r SettleRequest) (Change, error)
 }

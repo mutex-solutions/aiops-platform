@@ -279,7 +279,7 @@ func (s served) Start(ctx context.Context, r operations.StartRequest) (operation
 			}
 			if x.endpoint == "" {
 				x.endpoint = endpoint(r.ID)
-				written = append(written, filepath.Join(r.Home, "sidecars.json"))
+				written = append(written, filepath.Join(r.Home, "remote", "sidecars.json"))
 				notes = append(notes, "the endpoint of "+r.ID+" was written again")
 			}
 			st.remote[r.ID] = x

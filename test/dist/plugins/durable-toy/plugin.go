@@ -34,7 +34,7 @@ var (
 // Plugin is the row.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID:     ID,
-	Inject: []kernel.Dep{kernel.Need(sql.Key), kernel.Need(tenants.Key)},
+	Inject: []kernel.Dep{kernel.Need(sql.Key), kernel.Need(tenants.MintKey)},
 	Durable: sd.Spec{
 		KV: true,
 		Schema: &sd.Schema{
@@ -44,7 +44,7 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 		},
 	},
 	Apply: func(c *kernel.Context, _ *Config) error {
-		h, err := tenants.Key.Of(c).Mint("default")
+		h, err := tenants.MintKey.Of(c).Mint("default")
 		if err != nil {
 			return err
 		}

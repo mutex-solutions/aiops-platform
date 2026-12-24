@@ -27,7 +27,7 @@ func TestRemoteVerdictNamesTheUnansweredInstance(t *testing.T) {
 	w := bootInstalled(t, harness.Options{Install: func(home string) error {
 		bundle := []byte("- insert:\n    - {id: e1, plugin: aiops-test/echo, roles: [api], enabled: false, config: {note: a, tag: t}}\n")
 		var err error
-		instance, err = harness.Remote(t, home, "smoke", "echo", bundle, `{"echoers":{"version":"0.2","suite":5}}`)
+		instance, err = harness.Remote(t, home, "smoke", "echo", bundle, `{"echoers":{"version":"0.2","suite":6}}`)
 		if err != nil {
 			return err
 		}
@@ -62,7 +62,7 @@ func TestRemoteVerdictNamesTheUnansweredInstance(t *testing.T) {
 	paused = false
 	// An enable renews the attempt in the endpoint table. The next
 	// generation must not inherit the refusal of the old mount.
-	file := filepath.Join(w.p.Home, "sidecars.json")
+	file := filepath.Join(w.p.Home, "remote", "sidecars.json")
 	b, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)

@@ -136,7 +136,7 @@ var (
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID: ID,
 	Inject: []kernel.Dep{kernel.Need(sql.Key), kernel.Need(kv.Key), kernel.Need(blob.Key), kernel.Need(jobs.Key), kernel.Need(events.Key),
-		kernel.Need(secrets.Key), kernel.Need(tenants.Key), kernel.Need(launch.CmdlineKey)},
+		kernel.Need(secrets.Key), kernel.Need(tenants.MintKey), kernel.Need(launch.CmdlineKey)},
 	Durable: durable.Spec{
 		KV: true, Blob: true, Secrets: true,
 		JobKinds: []durable.JobKind{{Name: kindWork, Class: durable.QueueIngest}, {Name: kindHold, Class: durable.QueueReport}},
@@ -163,7 +163,7 @@ func apply(c *kernel.Context, _ *Config) error {
 	if !ok {
 		return errors.New("ledger: no --home")
 	}
-	h, err := tenants.Key.Of(c).Mint("default")
+	h, err := tenants.MintKey.Of(c).Mint("default")
 	if err != nil {
 		return err
 	}

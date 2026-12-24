@@ -54,13 +54,13 @@ func rootKeyNames() []string {
 	return append(launchKeyNames(), kernel.ReflectKey.Name(), kernel.RegistryKey.Name(), kernel.HooksKey.Name(), kernel.LoggerKey.Name())
 }
 
-// launchKeyNames are the eight launch keys, which the definition makes provider-bound
+// launchKeyNames are the launch keys, which the definition makes provider-bound
 // (to the launcher, which is no row), whatever dist.yaml lists.
 func launchKeyNames() []string {
 	return []string{launch.ProfileContextKey.Name(), launch.CatalogKey.Name(), launch.CmdlineKey.Name(),
 		launch.ReadyKey.Name(), launch.KillSwitchesKey.Name(), launch.AppExitKey.Name(),
 		launch.RemoteHandshakeKey.Name(), launch.SidecarsRecheckKey.Name(),
-		launch.ModuleTableKey.Name(), launch.ModuleSchemasKey.Name(), launch.DrainedKey.Name(), launch.AvailabilityRecheckKey.Name()}
+		launch.ModuleTableKey.Name(), launch.ModuleSchemasKey.Name(), launch.DrainedKey.Name(), launch.AvailabilityRecheckKey.Name(), launch.LogTapKey.Name()}
 }
 
 func isRootKey(name string) bool { return slices.Contains(rootKeyNames(), name) }
@@ -94,6 +94,7 @@ type profileContext struct {
 	tie           map[string]Tie
 	commits       chan struct{} // pinged at each commit: the run loop publishes the rows
 	box           *toolbox
+	guest         bool        // the run is Toolbox.Run's
 	drained       *drainedSet // the registrations of Drained(), which a durable swap asks (swap.go)
 	waits         *waits      // what durable said last (launch_minor.go)
 	// build is Registry.Remote; limits is what the effective limits, which --limits may
@@ -186,10 +187,11 @@ func (p *profileContext) released() error {
 	return nil
 }
 
-// sameEnabled reports whether lc has the rows of c, each enabled as in c: the launcher's
-// copy differs from what it was composed from in that only.
+// sameEnabled reports whether lc has the rows of c, each enabled as in c, and lost the same
+// ones, which the digest does not cover: the launcher's copy differs from what it was composed
+// from in what is enabled only.
 func sameEnabled(lc launch.Composition, c Composition) bool {
-	return slices.EqualFunc(lc.Rows, c.Rows, func(a launch.Row, b ComposedRow) bool { return a.ID == b.ID && a.Enabled == b.Enabled })
+	return slices.Equal(lc.Lost, c.Lost) && slices.EqualFunc(lc.Rows, c.Rows, func(a launch.Row, b ComposedRow) bool { return a.ID == b.ID && a.Enabled == b.Enabled })
 }
 
 // admitted is the launcher's copy of c, what the tree runs of it: every row the gate
@@ -262,7 +264,43 @@ func (p *profileContext) entry(id string) (launch.CatalogEntry, bool) {
 		return launch.CatalogEntry{}, false
 	}
 	e := remoteEntry(man)
-	return launch.CatalogEntry{ID: id, Needs: e.Needs, Volatile: volatilePaths(e.Volatile)}, true
+	return launch.CatalogEntry{ID: id, Version: e.Release, Needs: union(e.Needs, p.mods[RemoteID].Needs), Volatile: volatilePaths(e.Volatile)}, true
+}
+
+// signer is the signer of the record of the installed artifact id, at the digest that the
+// committed composition pins, or "" where none reads.
+func (p *profileContext) signer(id string) string {
+	p.mu.Lock()
+	lock := pinnedLock(p.committed.Locks)
+	p.mu.Unlock()
+	return p.signerOf(id, lock)
+}
+
+func (p *profileContext) signerOf(id string, lock []LockEntry) string {
+	a := installedArtifact(p.src.Home, p.profile, id, lock, nil)
+	if a.Err != nil {
+		return ""
+	}
+	return a.Record.Signer
+}
+
+// Signed is the distribution of the process and the signer of each artifact that lc pins in
+// its digest or has a row of, which code built into the distribution has and pins nothing.
+func (p *profileContext) Signed(lc launch.Composition) (launch.Signed, error) {
+	c, err := p.lookup(lc, false)
+	if err != nil {
+		return launch.Signed{}, err
+	}
+	out, lock := launch.Signed{Distribution: p.signed.Digest, Signers: map[string]string{}}, pinnedLock(c.Locks)
+	for _, l := range lock {
+		out.Signers[l.ID] = p.signerOf(l.ID, lock)
+	}
+	for _, r := range lc.Rows {
+		if _, known := out.Signers[r.Origin]; r.Origin != "" && !known {
+			out.Signers[r.Origin] = p.signerOf(r.Origin, lock)
+		}
+	}
+	return out, nil
 }
 
 // pinned reports whether a generation whose rows the loader may mount pinned digest for
@@ -350,7 +388,7 @@ func (p *profileContext) Compose(ctx context.Context) (launch.Composition, error
 	opt.Locks = lockDigests(p.src.Home, p.profile)
 	c, _, err := Compose(p.src, opt)
 	if err == nil {
-		err = CheckReserved(c)
+		err = cmp.Or(CheckReserved(c), runnable(c, p.guest))
 	}
 	if err != nil {
 		return launch.Composition{}, err
@@ -390,7 +428,8 @@ func (p *profileContext) Admit(ctx context.Context, lc launch.Composition) (laun
 	p.mu.Lock()
 	committed := p.committed
 	p.mu.Unlock()
-	if err := errors.Join(p.drained.undrained(ctx, p.swapped(committed, c)), p.stranded(p.durables(committed), c)); err != nil {
+	lost, gone := p.drained.accepted(p.swapped(committed, c), lc.AcceptLoss)
+	if err := errors.Join(p.drained.undrained(ctx, gone), p.stranded(p.durables(committed), c)); err != nil {
 		errs = append(errs, err)
 	}
 	if len(errs) == 0 {
@@ -398,7 +437,14 @@ func (p *profileContext) Admit(ctx context.Context, lc launch.Composition) (laun
 		p.admittedLast = a.Admitted
 		p.mu.Unlock()
 	}
-	return launchAdmission(a), errors.Join(errs...)
+	// An artifact with no bundle that reads, whose rows an operator disabled, does not hold up
+	// the generation in which a gate stops expecting them (ADR-066 decision 6).
+	out := launchAdmission(a)
+	for _, v := range lost {
+		out.Losses = append(out.Losses, p.drained.answer(ctx, v))
+	}
+	out.Denied = slices.DeleteFunc(out.Denied, func(d launch.Denial) bool { return slices.Contains(c.off, d.Row) })
+	return out, errors.Join(errs...)
 }
 
 // dryRun is the dry run that config-refs provides under configRefsDryRun
@@ -418,8 +464,10 @@ type dryRun interface {
 // it as it would for the mount, decodes the resolved tree with the plugin's Decode and
 // returns no value. With no such row, or when c disables, removes or mounts config-refs
 // again, so that the tree would resolve the reference with another instance or none, it
-// is refused with launch.ErrRefsUnchecked. The error of a dry run is wrapped, so it still
-// matches the definition's ErrUnresolved.
+// is refused with launch.ErrRefsUnchecked. One of a row of tenant scope that holds a secret
+// reference is not checked: the secret is each tenant's, and the verdict on the trees finds
+// one that does not resolve (ADR-065 decision 18), unless no tree could resolve
+// it. The error of a dry run is wrapped, so it still matches the definition's ErrUnresolved.
 func (p *profileContext) configErrors(ctx context.Context, c Composition, in GateInput) []error {
 	p.mu.Lock()
 	old := p.committed
@@ -459,6 +507,10 @@ func (p *profileContext) configErrors(ctx context.Context, c Composition, in Gat
 		case len(r.Refs) == 0 && decode != nil:
 			err = decode(cfg)
 		case len(r.Refs) == 0:
+		case r.Scoped && holdsSecret(r):
+			if why := stampOf(r.Config).refused; why != "" {
+				err = fmt.Errorf("config: %s: %w", why, launch.ErrRefsUnchecked)
+			}
 		case moves:
 			err = fmt.Errorf("config-refs changes in this generation: %w", launch.ErrRefsUnchecked)
 		default:
@@ -501,15 +553,15 @@ func (p *profileContext) configRefs(ctx context.Context) dryRun {
 	return nil
 }
 
-// changedRows returns the active rows of nw that a generation from old creates, enables
-// or changes in any field (changed), and of those the ones it mounts with a row other
-// than the one that runs (remounted): created, enabled, changed in a field other than
-// required and roles, or held by a group that is, which the loader replaces with its
-// rows. A row held by a remounted group is changed too. A row whose secret reference the
-// generation refuses, and the one that runs did not, is changed; one whose refusal it
-// lifts is not (lifted).
+// changedRows returns the rows of nw that run, those of tenant scope among them, and that a
+// generation from old creates, enables or changes in any field (changed), and of those the
+// ones it mounts with a row other than the one that runs (remounted): created, enabled,
+// changed in a field other than required and roles, or held by a group that is, which the
+// loader replaces with its rows. A row held by a remounted group is changed too. A row
+// whose secret reference the generation refuses, and the one that runs did not, is changed;
+// one whose refusal it lifts is not (lifted).
 func changedRows(old, nw Composition, roles []Role) (changed, remounted map[string]bool) {
-	was, act, before := ActiveRows(old, roles), ActiveRows(nw, roles), indexRows(old)
+	was, act, before := runningRows(old, roles), runningRows(nw, roles), indexRows(old)
 	changed, remounted = map[string]bool{}, map[string]bool{}
 	for _, r := range nw.Rows {
 		fields := changedFields(lifted(before[r.ID].Row, r.Row), r.Row)
@@ -576,13 +628,14 @@ func (p *profileContext) Plan(ctx context.Context, from, to launch.Composition) 
 // catalog is the catalog service: the module table and the key table. It keeps the
 // Go values of the module table for boot, which builds the binding maps and the
 // loader's config from them; no method returns one. All of it is read-only after
-// construction but remote and module, which boot sets before it provides the services.
+// construction but remote, signer and module, which boot sets before it provides the services.
 type catalog struct {
 	entries []launch.CatalogEntry
 	byID    map[string]launch.CatalogEntry
 	plugins map[string]kernel.Plugin
 	keys    map[string]kernel.AnyKey
 	remote  func(id string) (launch.CatalogEntry, bool) // profileContext.entry
+	signer  func(id string) string                      // profileContext.signer
 	module  func(id string) (launch.ModuleInfo, bool)   // profileContext.module
 	// The launcher indexes the registered values before providing the catalog.
 	// Availability checks may run before any row of a module reaches Apply.
@@ -604,6 +657,8 @@ func (c *catalog) Lookup(id string) (launch.CatalogEntry, bool) {
 	}
 	return e, ok
 }
+
+func (c *catalog) Signer(id string) string { return c.signer(id) }
 
 func (c *catalog) Key(name string) (kernel.AnyKey, bool) {
 	k, ok := c.keys[name]
@@ -680,7 +735,7 @@ func newCatalog(reg Registry) (*catalog, error) {
 			}
 		}
 		c.plugins[id] = p
-		ce := launch.CatalogEntry{ID: id, Module: e.Module, Version: e.Version, Provides: slices.Clone(e.Provides),
+		ce := launch.CatalogEntry{ID: id, Module: e.Module, Version: e.Release, Provides: slices.Clone(e.Provides),
 			Needs: slices.Clone(e.Needs), Volatile: volatilePaths(e.Volatile)}
 		c.entries = append(c.entries, ce)
 		c.byID[id] = ce

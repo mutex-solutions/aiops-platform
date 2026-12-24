@@ -103,9 +103,8 @@ func (d *Driver) cycles(ctx context.Context, cmd Command, write func(Line) error
 	return write(last)
 }
 
-// restart asks the loader to restart the provider in place and returns the moment before it.
-func (s *suite) restart(ctx context.Context) (requested time.Time, err error) {
-	requested = time.Now()
+// restart asks the loader to restart the provider in place.
+func (s *suite) restart(ctx context.Context) error {
 	res, err := s.d.Load.Apply(ctx, []loader.Op{{Kind: loader.OpRestart, Entry: loader.EntrySpec{ID: s.cmd.Provider}}})
 	if err == nil && (len(res) != 1 || res[0].Outcome != loader.Restarted) {
 		err = fmt.Errorf("the loader answers %v", res)
@@ -113,7 +112,7 @@ func (s *suite) restart(ctx context.Context) (requested time.Time, err error) {
 	if err != nil {
 		err = fmt.Errorf("restart %s: %w", s.cmd.Provider, err)
 	}
-	return requested, err
+	return err
 }
 
 // back says whether the provider and every fiber that its restart unloaded are ACTIVE again.
@@ -170,41 +169,49 @@ func (s *suite) cycle(ctx context.Context, n int, begin, end time.Time) (Line, e
 	s.d.record(true)
 	defer s.d.record(false)
 
-	// The work in flight. It is held as long after the request as before it, or past the
-	// drain deadline where that is the fault.
-	lasts := 2 * cfg.Hold
+	// The work in flight. It is held until the request, however late that comes, and as long
+	// after it as it was to be held before, or past the drain deadline where that is the fault.
+	lasts := cfg.Hold
 	if s.cmd.Fault == SlowDispose {
 		lasts = cfg.Drain + 2*time.Second
 	}
-	route, err := s.slowCall(ctx)
-	if err != nil {
-		note("the route call: %v", err)
-	}
-	defer route.end(time.Now())
-	held, err := s.hold(ctx, lasts)
+	held, err := s.hold(ctx)
 	if err != nil {
 		note("the work in flight: %v", err)
-		held = &load.Held{Released: func() []load.Lease { return nil }}
+		held = &load.Held{Open: func() (tx, job bool) { return false, false }, End: func(time.Duration) {}, Released: func() []load.Lease { return nil }}
 	}
+	defer held.End(0) // where no request comes
 	s.sayAnswers(true)
 	defer s.sayAnswers(false)
 	var old *load.Activity
 	if w, err := s.d.current(); err == nil {
 		old = w.Activity()
 	}
-	workers, before := goroutines(), s.transactions(ctx)
+	before := s.transactions(ctx)
+	// Last, since a server waits for a body only so long, and with time for the server to take it.
+	route, err := s.slowCall(ctx)
+	if err != nil {
+		note("the route call: %v", err)
+	}
+	defer route.end(time.Now())
+	if taken := time.Now().Add(cfg.Hold / 2); taken.After(due) {
+		due = taken
+	}
 	if err := sleep(ctx, due); err != nil {
 		return line, err
 	}
+	workers := goroutines()
 	watched, stop := context.WithCancel(ctx)
 	defer stop()
 	watch := s.watchReady(watched, end)
 
-	if c.Requested, err = s.restart(ctx); err != nil {
+	c.Held.Tx, c.Held.Job = held.Open()
+	c.Requested = time.Now()
+	held.End(lasts)
+	if err = s.restart(ctx); err != nil {
 		return line, err
 	}
-	open := !c.Requested.After(held.Until)
-	c.Held = restartgate.Held{Tx: held.Tx && open, Job: held.Job && open, Route: route.open()}
+	c.Held.Route = route.open()
 	go route.end(c.Requested.Add(cfg.Hold))
 
 	if !poll(ctx, 5*time.Millisecond, end, func() bool { return s.back(c.Requested) }) {
@@ -281,14 +288,14 @@ func (s *suite) cycle(ctx context.Context, n int, begin, end time.Time) (Line, e
 }
 
 // hold opens the work in flight. The load row is there: the restart before this one is over.
-func (s *suite) hold(ctx context.Context, d time.Duration) (*load.Held, error) {
+func (s *suite) hold(ctx context.Context) (*load.Held, error) {
 	w, err := s.d.current()
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.cmd.OpTimeout)
 	defer cancel()
-	return w.Hold(ctx, d)
+	return w.Hold(ctx)
 }
 
 // latch is what became of readiness after the request.

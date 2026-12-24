@@ -43,14 +43,14 @@ esac
 		m := x.NewMachine(name, "ctl", name+"-network", "/bin", nil)
 		m.StartRuntime(Engine{Image: "fixture", Resolver: []string{"--fixture"}})
 		m.Must("", "aiopsctl", "plugin", "start", "acme/echo")
-		m.With().Offline("", "aiopsctl", "plugin", "enable", "echo:echo")
+		m.With().Run("", "aiopsctl", "plugin", "enable", "echo:echo")
 		lines := strings.Split(strings.TrimSpace(Read(t, filepath.Join(dir, "trace"))), "\n")
 		if len(lines) != 2*(i+1) {
 			t.Fatal("expected both operator commands")
 		}
 		for j, line := range lines[2*i:] {
-			if strings.Contains(line, "--network none ") != (j == 1) {
-				t.Fatal("the offline client must keep its own network isolation")
+			if !strings.Contains(line, "--network container:"+name+"-network ") { // whose loopback has the kernel
+				t.Fatal("an operator command must run in the network namespace of its machine")
 			}
 			if !strings.Contains(line, "--pid container:"+m.daemon+" ") || strings.Count(line, "--pid") != 1 {
 				t.Errorf("%s command %d cannot read the pid reported by its own engine", name, j+1)

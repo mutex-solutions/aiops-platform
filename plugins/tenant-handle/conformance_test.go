@@ -7,19 +7,18 @@ import (
 
 	tenanthandle "github.com/mutex-solutions/aiops-platform/plugins/tenant-handle"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/conformance"
-	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
-// The tenant-handle row passes the group-1 suite of tenants, as its fake does.
+// The tenant-handle row passes the part of the suite of tenants for tenantMint, as its fake does.
 func TestConformance(t *testing.T) {
 	conformance.Run(t, MountTenants)
 }
 
 // MountTenants mounts the tenant-handle row for the plugin's suite (plugin check step 5).
-func MountTenants(t *testing.T) (*kernel.Root, *kernel.Fiber) {
+func MountTenants(t *testing.T) conformance.Site {
 	root := kerneltest.New(t)
 	f := root.Plugin(tenanthandle.Plugin, nil)
 	active(t, f)
-	return root, f
+	return conformance.Site{Root: root, Provider: f}
 }

@@ -39,6 +39,47 @@ func TestRequiredFor(t *testing.T) {
 	}
 }
 
+// With any executor row that runs, a server profile needs the ledger, the leases and the dispatcher too
+// (08-profiles-roadmap-adrs.md section 1.6), in every process: the api role has a ledger and no
+// dispatcher. A disabled row, one in a group that is and one of an agent profile ask for nothing.
+func TestAnExecutorRowRequiresTheWayOfAWrite(t *testing.T) {
+	mods := mustMods(t, reqMods)
+	for id, m := range map[string]ModuleEntry{"o/ledger": {Provides: []string{"changes"}}, "o/leases": {Provides: []string{"credentials", "leases"}},
+		"o/dispatch": {Provides: []string{"executors"}}, "o/restarts": {Registers: []string{"executors"}}, "o/scales": {Registers: []string{"executors"}, Scope: []string{"tenant"}}} {
+		m.ID = id
+		mods[id] = m
+	}
+	dist := mustDist(t, "requiredKeys: [sql]")
+	way := []string{"id: sql, plugin: o/sql, roles: [api, worker]", "id: ledger, plugin: o/ledger, roles: [api, worker]", "id: leases, plugin: o/leases, roles: [worker]", "id: dispatch, plugin: o/dispatch, roles: [worker]"}
+	for row, want := range map[string]string{
+		"id: ex, plugin: o/restarts, roles: [worker]":                                                                         "changes,credentials,executors,sql",
+		"id: ex, plugin: o/scales, roles: [worker]":                                                                           "changes,credentials,executors,sql",
+		"id: ex, plugin: o/restarts, roles: [worker], enabled: false":                                                         "sql",
+		"id: g, plugin: core:group, roles: [worker], enabled: false, config: [{id: ex, plugin: o/restarts, roles: [worker]}]": "sql",
+		"id: other, plugin: o/extra, roles: [worker]":                                                                         "sql",
+	} {
+		c := comp(t, rows(append(way, row)...))
+		if got := strings.Join(RequiredFor(c, mods, dist, nil).Keys, ","); got != want {
+			t.Errorf("with {%s} the keys are %s, want %s", row, got, want)
+		}
+		if got := strings.Join(RequiredFor(c, mods, dist, []Role{RoleAPI}).Keys, ","); (got == "changes,sql") != strings.HasPrefix(want, "changes") {
+			t.Errorf("with {%s} the keys of the api role are %s", row, got)
+		}
+		if c.Agent = true; len(RequiredFor(c, mods, dist, nil).Keys) != 0 {
+			t.Errorf("with {%s} an agent profile requires keys", row)
+		}
+	}
+	c := comp(t, rows("id: sql, plugin: o/sql", "id: ex, plugin: o/restarts"))
+	g, _, _ := BuildGraph(c, mods, dist, nil)
+	var said []string
+	for _, e := range AuditStatic(c, mods, dist, g, nil) {
+		said = append(said, string(e.Rule)+" "+strings.Join(e.Keys, ","))
+	}
+	if got := strings.Join(said, "; "); got != "required-key changes; required-key credentials; required-key executors" {
+		t.Errorf("an executor with no way of a write: %s", got)
+	}
+}
+
 func TestAuditStatic(t *testing.T) {
 	cases := []struct {
 		name   string

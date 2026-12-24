@@ -6,10 +6,14 @@
 # artifact (ADR-064 decisions 3 and 28). 0.2 also carries Generation.Unmounted, the rows
 # that are composed and not mounted (ADR-042 decision 3), and Artifacts, the audience of
 # the rows under an installed artifact, in the same unreleased minor. Suite revision 3
-# checks them: O5 to O7.
+# checks them: O5 to O7. 0.3 adds RowInfo, the intercept config of the key, with RowOf,
+# Row.Scoped, Row.Registers (ADR-065 decisions 5 and 8) and Row.Denied, the mark of a row
+# that admission detached (ADR-066 decision 6). compatibleFrom is 0.2, whose methods and
+# fields stay as they are. Suite revision 4 checks them: O6 and O8.
 key: composition
-version: "0.2"
+version: "0.3"
 stability: preview
 class: {provider: open, consumer: open}
 remote: "no"
-suite: 3
+compatibleFrom: "0.2"
+suite: 4

@@ -1,0 +1,94 @@
+{{- /* The processes of an optional upstream (00-decisions.md section 3.2) and the instances of remote
+plugins. Each is reached by the kernel alone, and reaches the names of the cluster, what its entry
+lists and nothing more. */}}
+{{- $ns := .Values.controlNamespace }}
+{{- $all := list }}
+{{- with .Values.harnessSidecar }}{{ if .image }}{{ $all = append $all (merge (dict "name" "harness-sidecar" "port" (.port | default 8080)) .) }}{{ end }}{{ end }}
+{{- with .Values.oncallEngine }}{{ if .image }}{{ $all = append $all (merge (dict "name" "oncall-engine" "port" (.port | default 8080)) .) }}{{ end }}{{ end }}
+{{- range .Values.plugins.remote }}{{ $all = append $all (merge (dict "port" 7443 "remote" true) .) }}{{ end }}
+{{- range $all }}
+{{- $l := dict "root" $ "role" .name }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .name }}
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+spec:
+  # One shared instance serves the site (02-c2-containers.md section 4.2).
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{ include "aiops.selector" $l | nindent 6 }}
+  template:
+    metadata:
+      labels: {{ include "aiops.selector" $l | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {{ include "aiops.podSecurity" 65532 | nindent 8 }}
+      nodeSelector: {kubernetes.io/os: linux}
+      containers:
+        - name: {{ ternary "remote-plugin" .name (.remote | default false) }}
+          image: {{ .image | quote }}
+          {{- with .entrypoint }}
+          command: {{ toJson . }}
+          {{- end }}
+          {{- with .args }}
+          args: {{ toJson . }}
+          {{- end }}
+          env:
+            {{- if .remote }}
+            - {name: AIOPS_REMOTE_LISTEN, value: "0.0.0.0:7443"}
+            - {name: AIOPS_REMOTE_CREDENTIALS, value: /aiops/identity}
+            {{- end }}
+            {{- range $k, $v := .env }}
+            - {name: {{ $k }}, value: {{ $v | quote }}}
+            {{- end }}
+          {{- with .envSecret }}
+          envFrom: [{secretRef: {name: {{ . }}}}]
+          {{- end }}
+          ports: [{name: rpc, containerPort: {{ .port }}}]
+          {{- with .resources }}
+          resources: {{ toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext: {{ include "aiops.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            {{- if .remote }}
+            - {name: identity, mountPath: /aiops/identity, readOnly: true}
+            {{- end }}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        {{- if .remote }}
+        - {name: identity, secret: {secretName: {{ .identitySecret }}, defaultMode: 0440}}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .name }}
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+spec:
+  selector: {{ include "aiops.selector" $l | nindent 4 }}
+  ports: [{name: rpc, port: {{ .port }}, targetPort: rpc}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .name }}
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{ include "aiops.selector" $l | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress: [{from: [{podSelector: {matchLabels: {app.kubernetes.io/name: kernel}}}], ports: [{port: {{ .port }}}]}]
+  egress:
+    {{- include "aiops.dns" . | nindent 4 }}
+    {{- with .egress }}
+    - to: {{ toYaml . | nindent 8 }}
+    {{- end }}
+{{- end }}

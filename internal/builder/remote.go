@@ -25,7 +25,7 @@ const RemoteBinary = "runtime-remote"
 // that Toolbox.Release gives, the embedded one or the one that --against names (ADR-044
 // decisions 42 and 44; G3-D41). The file runs TestActivation and TestSuites through
 // internal/remotesuite, on the root of sdk/testkit with the fakes of the fixed needs of the
-// proxy fiber, sidecars, launch and tenants (decision 32). It passes, of each served major marked
+// proxy fiber, sidecars, launch and tenants, and of pii (decision 32). It passes, of each served major marked
 // contrib, the fake of its registry and the obligations half of its suite, and of each
 // marked callback the key, the hooks marked remote at each of their stages, the fake, and
 // the dispatch of each hook marked remote, which step 4 runs once per stage that the run's
@@ -34,7 +34,11 @@ const RemoteBinary = "runtime-remote"
 // sdk/remote/def, as the proxy of a server serves its provider, and that of another by
 // itself; the file has the forms of a uses entry that the class of the key has, a want alone
 // for metrics and tracer, which the proxy answers, and a need alone for a key that is
-// provider-bound (ADR-064 decision 39). The fakes of secrets and tenants hold what the seed
+// provider-bound (ADR-064 decision 39). It leaves out one that is bound on the consumer side,
+// credentials, whose callback is for a call in flight. A definition of sdk/def that marks a hook
+// remote has an entry whose Fake checks the gate of each: an owner of it asks the
+// listeners what Asked<Word> of the fake of the definition returns, scrubbed by the fake of pii
+// (ADR-066 decision 7). The fakes of secrets and tenants hold what the seed
 // of the run says (ADR-041, the addition of 2026-12-23 under decision 35). The Go package
 // of a definition is the package of d whose path ends in def/<name>/v<major> outside
 // sdk/remote, and a hook <name>/<word> is its variable Word there. No fake provides the
@@ -44,7 +48,8 @@ func RemoteSuiteTest(d boot.Distribution) ([]byte, error) {
 	n := 0
 	for _, name := range sortedKeys(d.Serves.Definitions) {
 		for _, sd := range d.Serves.Definitions[name] {
-			if sd.Remote != "contrib" && sd.Remote != "callback" {
+			marked := markedHooks(sd)
+			if sd.Remote == "no" && len(marked) == 0 || lent(name, sd) {
 				continue
 			}
 			pkg, err := defPackage(d, name, sd.Version, "marked "+sd.Remote)
@@ -52,6 +57,23 @@ func RemoteSuiteTest(d boot.Distribution) ([]byte, error) {
 				return nil, err
 			}
 			n++
+			if adapter := callbackAdapter(pkg); adapter != "" && len(marked) > 0 {
+				fmt.Fprintf(&imports, "\tr%d %q\n\td%d %q\n", n, adapter, n, pkg)
+				if sd.Remote == "no" {
+					fmt.Fprintf(&imports, "\tf%d %q\n", n, pkg+"/fake")
+				}
+				var hooks, gates []string
+				for _, h := range marked {
+					_, word, _ := strings.Cut(h, "/")
+					gates = append(gates, fmt.Sprintf("asks(d%[1]d.Key, seed.Tenant, d%[1]d.%[2]s, f%[1]d.Asked%[2]s())", n, goName(word)))
+					for _, st := range sd.Hooks[h].Stages {
+						hooks = append(hooks, fmt.Sprintf("d%d.%s.Use(%q)", n, goName(word), st))
+					}
+				}
+				fmt.Fprintf(&callbacks, `		{Definition: %q, Listens: kernel.Need(pii.Key), Hooks: []kernel.HookUse{%s}, Of: func(c *kernel.Context) any { return r%d.Listeners(pii.Key.Of(c)) },
+			Fake: func(_ string, seed launch.Seed) (kernel.Plugin, map[string]remotesuite.Dispatch) { return owners(%s) }},
+`, name, strings.Join(hooks, ", "), n, strings.Join(gates, ", "))
+			}
 			if sd.Remote == "contrib" {
 				fmt.Fprintf(&imports, "\tc%d %q\n\tf%d %q\n", n, pkg+"/conformance", n, pkg+"/fake")
 				fmt.Fprintf(&contribs, `		{Name: %[1]q, Revision: %[2]d, Registry: func() (kernel.Plugin, func() []string) { r, p := f%[3]d.New(); return p, r.Inventory },
@@ -61,17 +83,16 @@ func RemoteSuiteTest(d boot.Distribution) ([]byte, error) {
 `, name, sd.Suite, n)
 				continue
 			}
+			if sd.Remote == "no" {
+				continue
+			}
 			var hooks, dispatch []string
-			for _, h := range sortedKeys(sd.Hooks) {
+			for _, h := range marked {
 				_, word, _ := strings.Cut(h, "/")
-				if sd.Hooks[h].Remote == "yes" {
-					dispatch = append(dispatch, fmt.Sprintf("%q: func(ctx context.Context, msg string) (any, error) { return f.Dispatch(ctx, d%d.%s, msg) }",
-						h, n, goName(word)))
-				}
+				dispatch = append(dispatch, fmt.Sprintf("%q: func(ctx context.Context, msg string) (any, error) { return f.Dispatch(ctx, d%d.%s, msg) }",
+					h, n, goName(word)))
 				for _, st := range sd.Hooks[h].Stages {
-					if sd.Hooks[h].Remote == "yes" {
-						hooks = append(hooks, fmt.Sprintf("d%d.%s.Use(%q)", n, goName(word), st))
-					}
+					hooks = append(hooks, fmt.Sprintf("d%d.%s.Use(%q)", n, goName(word), st))
 				}
 			}
 			need, want := fmt.Sprintf("Need: kernel.Need(d%d.Key), ", n), fmt.Sprintf("Want: kernel.Want(d%d.Key), ", n)
@@ -90,7 +111,10 @@ func RemoteSuiteTest(d boot.Distribution) ([]byte, error) {
 				if name == "metrics" || name == "tracer" { // the proxy answers both itself
 					as, need, of = "_", "", ""
 				}
-				if name == "secrets" { // the one fake that a run seeds
+				if name == "tenants" { // the mint of the run is Tenants below, and its tenant has a record
+					fake = fmt.Sprintf("_, p := f%d.NewDirectory(seed.Tenant)", n)
+				}
+				if name == "secrets" { // the one fake that holds secrets of the seed
 					fake = fmt.Sprintf(`f, p := f%d.New()
 				f.Modules(func(kernel.Entry, string) (launch.ModuleInfo, bool) { return launch.ModuleInfo{Scope: id}, true })
 				for name, value := range seed.Secrets {
@@ -120,11 +144,17 @@ import (
 	"time"
 
 	"%[1]s/internal/remotesuite"
+	composition "%[1]s/sdk/def/composition/v0"
+	compositionfake "%[1]s/sdk/def/composition/v0/fake"
 	launch "%[1]s/sdk/def/launch/v0"
 	launchfake "%[1]s/sdk/def/launch/v0/fake"
+	metrics "%[1]s/sdk/def/metrics/v0"
+	pii "%[1]s/sdk/def/pii/v0"
+	piifake "%[1]s/sdk/def/pii/v0/fake"
 	sidecarsfake "%[1]s/sdk/def/sidecars/v0/fake"
 	tenants "%[1]s/sdk/def/tenants/v0"
 	tenantsfake "%[1]s/sdk/def/tenants/v0/fake"
+	"%[1]s/sdk/gate"
 	"%[1]s/sdk/kernel"
 	"%[1]s/sdk/testkit/kerneltest"
 %[2]s)
@@ -145,10 +175,11 @@ var binary = remotesuite.Binary{
 		l.Flags, l.HandshakeFn = map[string]string{"home": home}, entry
 		return p
 	},
-	Tenants: func(id string) kernel.Plugin {
+	Fakes: func(id string) []kernel.Plugin {
 		h, _ := tenants.FromContext(tenantsfake.As(context.Background(), id))
-		return kernel.Define(kernel.Plugin{ID: tenantsfake.Plugin.ID, Provides: tenantsfake.Plugin.Provides,
-			Apply: func(c *kernel.Context, _ any) error { return tenants.Key.Provide(c, mint{h}) }})
+		_, scrub := piifake.New()
+		return []kernel.Plugin{scrub, kernel.Define(kernel.Plugin{ID: tenantsfake.Plugin.ID, Provides: []kernel.AnyKey{tenants.MintKey},
+			Apply: func(c *kernel.Context, _ any) error { return tenants.MintKey.Provide(c, mint{h}) }})}
 	},
 	Contribs: []remotesuite.Contrib{
 %[3]s	},
@@ -161,12 +192,74 @@ type mint struct{ h tenants.Handle }
 
 func (m mint) Mint(string) (tenants.Handle, error) { return m.h, nil }
 
+// everyRow has each row enabled for the tenant of the run.
+type everyRow struct{}
+
+func (everyRow) Enabled(context.Context, string) bool { return true }
+
+// owner is the owner of one gate, and the check of it.
+type owner struct {
+	plugin kernel.Plugin
+	hook   string
+	check  remotesuite.Dispatch
+}
+
+// asks is an owner of g, which provides key, that asks its listeners about a for the tenant. A
+// listener that errs or that gives no verdict fails the check.
+func asks[A any, V comparable](key kernel.AnyKey, tenant string, g *gate.Gate[A, V], a A) owner {
+	var k gate.Checker[A, V]
+	rows, _ := compositionfake.New()
+	rows.Commit(composition.Generation{Scope: composition.ScopeProcess})
+	return owner{hook: g.Name(), plugin: kernel.Define(kernel.Plugin{ID: "owner of " + g.Name(), Provides: []kernel.AnyKey{key},
+		Inject: []kernel.Dep{kernel.Need(kernel.LoggerKey), kernel.Want(metrics.Key)},
+		Apply:  func(c *kernel.Context, _ any) error { k = g.Bind(c, everyRow{}, rows); return nil }}),
+		check: func(ctx context.Context, _ string) (any, error) {
+			var said any
+			d := k.Check(tenantsfake.As(ctx, tenant), []kernel.Audience{kernel.Unscoped}, a)
+			for _, v := range d.Votes {
+				if v.Err != nil {
+					return nil, v.Err
+				}
+				said = d.Verdict
+			}
+			return said, nil
+		}}
+}
+
+// owners mounts each owner. It declares the key and provides no value of it, so the fake of a
+// registry stands beside it.
+func owners(all ...owner) (kernel.Plugin, map[string]remotesuite.Dispatch) {
+	checks := map[string]remotesuite.Dispatch{}
+	for _, o := range all {
+		checks[o.hook] = o.check
+	}
+	return kernel.Define(kernel.Plugin{ID: "the owner of " + all[0].hook, Apply: func(c *kernel.Context, _ any) error {
+		for _, o := range all {
+			if err := c.Plugin(o.plugin, nil).Await(c.Std()); err != nil {
+				return err
+			}
+		}
+		return nil
+	}}), checks
+}
+
 func TestMain(m *testing.M) { os.Exit(binary.Main(m)) }
 
 func TestActivation(t *testing.T) { binary.Activation(t) }
 
 func TestSuites(t *testing.T) { binary.Suites(t) }
 `, rootModule, imports.String(), contribs.String(), callbacks.String()), nil
+}
+
+// markedHooks are the hooks of sd on which a remote plugin may listen, sorted.
+func markedHooks(sd boot.ServedDefinition) []string {
+	return slices.DeleteFunc(sortedKeys(sd.Hooks), func(h string) bool { return sd.Hooks[h].Remote == "no" })
+}
+
+// lent reports whether sd, the definition name, is marked callback for a call in flight alone: no
+// manifest takes its key, which is bound on the consumer side (ADR-066 decision 11).
+func lent(name string, sd boot.ServedDefinition) bool {
+	return sd.Remote == "callback" && sd.Classes[name].Consumer == "bound"
 }
 
 // callbackAdapter is the package of the wire form of the callbacks of pkg, a definition of
@@ -206,7 +299,8 @@ func defPackage(d boot.Distribution, name, version, what string) (string, error)
 // of the serves of d, which fail closed (ADR-044 decisions 32 and 37): of each served
 // major marked contrib the binary links its suite and its adapter; of each marked callback
 // its fake and, for one of sdk/def, its adapter; of each definition that the proxy fiber
-// injects, which the requires of aiops/remote in d names, its fake; and no package of a
+// injects, which the requires of aiops/remote in d names, its fake; of each that marks a hook
+// remote its adapter and the fake that is asked for it; and no package of a
 // module that no graph of others, the other binaries of the release, links.
 func remoteMarks(d boot.Distribution, graph []Package, others ...[]Package) error {
 	links, mods := map[string]bool{}, map[string]bool{}
@@ -224,7 +318,8 @@ func remoteMarks(d boot.Distribution, graph []Package, others ...[]Package) erro
 	}
 	for _, name := range sortedKeys(d.Serves.Definitions) {
 		for _, sd := range d.Serves.Definitions[name] {
-			if sd.Remote != "contrib" && sd.Remote != "callback" {
+			marked := markedHooks(sd)
+			if sd.Remote == "no" && len(marked) == 0 || lent(name, sd) {
 				continue
 			}
 			why, major := fmt.Sprintf("the served major %s@%s is marked %s", name, sd.Version, sd.Remote), strings.Split(sd.Version, ".")[0]
@@ -234,6 +329,9 @@ func remoteMarks(d boot.Distribution, graph []Package, others ...[]Package) erro
 			case sd.Remote == "contrib":
 				need(pkg+"/conformance", why)
 				need(rootModule+"/sdk/remote/def/"+name+"/v"+major, why)
+				if len(marked) > 0 {
+					need(rootModule+"/sdk/def/pii/v0/fake", why+" with a hook marked remote")
+				}
 			default:
 				need(pkg+"/fake", why)
 				if adapter := callbackAdapter(pkg); adapter != "" {
@@ -271,7 +369,7 @@ func remoteMarks(d boot.Distribution, graph []Package, others ...[]Package) erro
 // the release (ADR-044 decisions 31 and 32). The second phase compiles it with the pack
 // binaries (compileSuites).
 func (b *build) remoteSuite(ctx context.Context, pkgs []Package, l Licences) error {
-	man, err := Manifest{Graph: pkgs, Licences: l.Modules, Release: b.input}.Write()
+	man, err := Manifest{Graph: pkgs, Licences: l.Modules, Release: b.input, Contrib: b.contrib}.Write()
 	var d boot.Distribution
 	if err == nil {
 		d, err = boot.ReadDistribution("the serves of the release", man)

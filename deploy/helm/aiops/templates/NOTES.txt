@@ -1,0 +1,26 @@
+The profile {{ .Values.profile }} runs in {{ .Values.controlNamespace }}{{ if .Values.metricsStore.enabled }}, and its backends in {{ .Release.Namespace }}{{ end }}.
+
+{{ if eq (toString .Values.platformHealth.receiver) "none" -}}
+{{ if eq .Values.profile "self-host-full" -}}
+platformHealth.receiver is none: NOBODY HEARS that the kernel is dead or that no page can leave it.
+{{- else -}}
+Your alert router watches the kernel: aiopsctl prints the rules and the routes for it.
+{{- end }}
+{{- else -}}
+The platform-health receiver hears when the kernel is silent or its page path is broken. Prove that it
+reaches a person, and ask that person: aiopsctl platform-health test
+{{- end }}
+{{ if and .Values.metricsStore.enabled (not .Values.kernel.telemetryDisabled) (not .Values.kernel.telemetryToken) }}
+THE PAGE PATH IS NOT WATCHED YET. The kernel needs a token to write its own series:
+  aiopsctl service-token create --name kernel-telemetry --scope metrics:write
+  put "Bearer <the token>" into the Secret {{ .Values.kernel.secret }} under telemetry-authorization, and upgrade with
+  --set kernel.telemetryToken=true
+{{ end }}
+{{- if .Values.dashboardUi.enabled }}
+The dashboards read through the gateway with a service token:
+  aiopsctl service-token create --name dashboards --scope metrics:read --scope logs:read --scope traces:read --scope profiles:read
+  put it into the Secret aiops-dashboard-ui under service-token, then
+  kubectl -n {{ .Values.controlNamespace }} rollout restart deployment dashboard-ui
+{{ end }}
+Both watchers of the page path run in this cluster, so its loss tells nobody. A receiver or a monitor
+outside of it does.

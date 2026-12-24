@@ -1,0 +1,1 @@
+[{"argv": ["agent", "cluster", "enrol", "--edge-url", "https://example.com:8443", "--cluster", "a"], "delay": "0s"}]

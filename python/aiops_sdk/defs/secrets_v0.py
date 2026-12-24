@@ -15,7 +15,7 @@ from ._secrets_v0_pb2 import GetReply, GetRequest
 
 
 #: The definition of this module, as Identify and the manifest name it.
-DEFINITION = Definition(name="secrets", major=0, minor=1, mark="callback")
+DEFINITION = Definition(name="secrets", major=0, minor=2, mark="callback")
 
 #: The keys that a plugin calls through the call context.
 SECRETS = Key(name="secrets", major=0, attribute="secrets")

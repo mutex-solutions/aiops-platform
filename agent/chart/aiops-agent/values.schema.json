@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "ca": {
+      "description": "The authorities of the certificate of the gateway, in PEM; none for those of the system.",
+      "type": "string"
+    },
+    "ctl": {
+      "additionalProperties": false,
+      "properties": {
+        "authorities": {
+          "type": "string"
+        },
+        "image": {
+          "type": "string"
+        },
+        "pullPolicy": {
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        },
+        "pullSecrets": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "edgeUrl": {
+      "type": "string"
+    },
+    "enrol": {
+      "additionalProperties": false,
+      "properties": {
+        "nodeSelector": {
+          "type": "object"
+        },
+        "pods": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "replace": {
+          "type": "boolean"
+        },
+        "resources": {
+          "type": "object"
+        },
+        "rotation": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        },
+        "tokenSecret": {
+          "type": "string"
+        },
+        "tolerations": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "features": {
+      "additionalProperties": false,
+      "description": "The resolved features document. aiopsctl agent render writes it with every default, and its digest beside it.",
+      "properties": {
+        "ebpfProfiles": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "optIn": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled",
+            "optIn"
+          ],
+          "type": "object"
+        },
+        "ebpfTraces": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled"
+          ],
+          "type": "object"
+        },
+        "hostLogs": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "files": {
+              "default": [],
+              "items": {
+                "pattern": "^/([^/pds][^/]*|p([^/r][^/]*|r([^/o][^/]*|o([^/c][^/]*|c[^/]+)?)?)?|s([^/y][^/]*|y([^/s][^/]*|s[^/]+)?)?|d([^/e][^/]*|e([^/v][^/]*|v[^/]+)?)?)?(/|$)",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "journal": {
+              "default": true,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled",
+            "files",
+            "journal"
+          ],
+          "type": "object"
+        },
+        "hostMetrics": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled"
+          ],
+          "type": "object"
+        },
+        "otlpReceiver": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "featuresDigest": {
+      "type": "string"
+    },
+    "findings": {
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "enum": [
+            "wgpolicy",
+            "openreports"
+          ]
+        },
+        "resources": {
+          "type": "object"
+        },
+        "scanner": {
+          "type": "string"
+        },
+        "schedule": {
+          "type": "string"
+        },
+        "tokenSecret": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "global": {
+      "type": "object"
+    },
+    "k8s-monitoring": {
+      "description": "The values of the packaged chart, which aiopsctl agent render owns.",
+      "required": [
+        "cluster",
+        "destinations",
+        "collectors"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "features",
+    "featuresDigest",
+    "edgeUrl",
+    "k8s-monitoring",
+    "ctl",
+    "enrol",
+    "findings"
+  ],
+  "title": "The values of the chart aiops-agent",
+  "type": "object"
+}

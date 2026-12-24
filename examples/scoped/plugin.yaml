@@ -49,8 +49,8 @@ durable:
 requires:
   pluginApi: "0.6"
   definitions:
-    blob: ["0.1"]
+    blob: ["0.2"]
     echoers: ["0.2"]
-    kv: ["0.1"]
-    secrets: ["0.1"]
-    tenants: ["0.1"]
+    kv: ["0.2"]
+    secrets: ["0.2"]
+    tenants: ["0.2"]

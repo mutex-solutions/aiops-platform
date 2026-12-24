@@ -8,13 +8,17 @@
 # FAILED row and on a PENDING one. 0.4 adds OriginScope, the kernel.Scope of the
 # loader key that carries each row's origin artifact, nested children included
 # (ADR-064 decision 3). compatibleFrom stays 0.1. Suite revision 4 checks it.
+# 0.5 adds the optional EntrySpec.Scoped and the mount state scoped of a row of tenant
+# scope, which the loader records and mounts no fiber for, and EntrySpec.Revision, by which
+# a reader of composition knows a copy of the config before (ADR-065 decision 5).
+# compatibleFrom stays 0.1. Suite revision 5 checks them.
 key: loader
-version: "0.4"
+version: "0.5"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 4
+suite: 5
 hooks:
   loader/patch-context: {stages: [default], access: sealed, remote: "no"}
   loader/entry-init: {stages: [default], access: sealed, remote: "no"}

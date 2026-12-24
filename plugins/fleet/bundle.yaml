@@ -1,0 +1,4 @@
+# The row of aiops/fleet as an artifact carries it: one row, disabled. It runs in every role
+# (04-c3-agent-fleet-gateway.md section 3); aiops-stack composes it at S7.
+- insert:
+    - {id: fleet, plugin: aiops/fleet, roles: [edge, api, worker], enabled: false}

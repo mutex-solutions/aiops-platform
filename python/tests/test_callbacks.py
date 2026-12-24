@@ -21,7 +21,7 @@ import pytest
 
 from aiops_sdk import _calls, _decl, _session, errors, telemetry
 from aiops_sdk._wire import remote_v0_pb2
-from aiops_sdk.defs import blob_v0, kv_v0, metrics_v0, secrets_v0, tracer_v0
+from aiops_sdk.defs import blob_v0, kv_v0, metrics_v0, secrets_v0, tenants_v0, tracer_v0
 from opentelemetry.proto.common.v1 import common_pb2
 from opentelemetry.proto.logs.v1 import logs_pb2
 from opentelemetry.proto.metrics.v1 import metrics_pb2
@@ -38,6 +38,7 @@ USES = tuple(
         (metrics_v0, metrics_v0.METRICS, "want"),
         (probe_v0, probe_v0.PROBE, "need"),
         (secrets_v0, secrets_v0.SECRETS, "need"),
+        (tenants_v0, tenants_v0.TENANTS, "need"),
         (tracer_v0, tracer_v0.TRACER, "want"),
     )
 )
@@ -109,7 +110,7 @@ def test_client_methods():
     value, calls = answered(work, *replies)
     assert value == "hi"
     assert [(c.definition, c.method) for c in calls] == [
-        ("kv@0.1", "Set"), ("kv@0.1", "Delete"), ("blob@0.1", "Put"), ("secrets@0.1", "Get"), ("probe@0.1", "Echo"),
+        ("kv@0.2", "Set"), ("kv@0.2", "Delete"), ("blob@0.2", "Put"), ("secrets@0.2", "Get"), ("probe@0.1", "Echo"),
     ]
     assert kv_v0.SetRequest.FromString(calls[0].payload) == kv_v0.SetRequest(key="k", value=b"v\x00", ttl_nanos=5)
     assert blob_v0.PutRequest.FromString(calls[2].payload) == blob_v0.PutRequest(key="o", value=b"x")
@@ -136,6 +137,23 @@ def test_client_reply_forms():
     assert got == ("k", b"v", 7)
 
 
+def test_the_tenant_is_read_and_never_named():
+    """info() returns the record as a tuple and sends an empty request; it takes no tenant, and the
+    module has an object for no other key of the definition."""
+    record = tenants_v0.InfoReply(id="acme", plan="team", status="active", cohort="early")
+    value, (call,) = answered(lambda ctx: ctx.tenants.info(), record)
+    assert value == ("acme", "team", "active", "early")
+    assert (call.definition, call.method, call.payload) == ("tenants@0.2", "Info", b"") and not call.HasField("handle")
+    assert not tenants_v0.InfoRequest.DESCRIPTOR.fields
+
+    def named(ctx):
+        with pytest.raises(TypeError):
+            ctx.tenants.info("globex")
+
+    in_call(named)
+    assert [v for v in vars(tenants_v0).values() if isinstance(v, type(tenants_v0.TENANTS))] == [tenants_v0.TENANTS]
+
+
 def test_client_refusals():
     """A str that is not UTF-8 and a request over the frame are refused with nothing sent, and a
     refusal of the kernel keeps its text; a payload that does not decode is an error."""
@@ -156,7 +174,7 @@ def test_client_refusals():
     assert bound.reason == errors.BOUND
     broken = SimpleNamespace(SerializeToString=lambda: b"\xff")
     error, _ = answered(lambda ctx: refusal(lambda: ctx.kv.get("k")), broken)
-    assert isinstance(error, errors.RemoteError) and "the callback Get of kv@0.1" in str(error)
+    assert isinstance(error, errors.RemoteError) and "the callback Get of kv@0.2" in str(error)
 
 
 # What the telemetry clients send.

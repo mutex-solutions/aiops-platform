@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/mutex-solutions/aiops-platform/sdk/gate"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
@@ -183,7 +184,8 @@ func (ss *session) change(f *remotev0.KernelFrame) {
 // Activate after the Deactivate of the first is a second Activate. An Activate whose id an
 // activation of another session holds, from its Activate to the end of its dispose, is
 // refused protocol, and that activation stays (the owner answers of 2026-12-04 on group 1,
-// under decision 35).
+// under decision 35). On of a gate of an adapter with hooks crosses as a Register of the
+// activation (listen).
 func (ss *session) activate(m *remotev0.Activate) remote.Status {
 	id, ok := idOf(m.GetActivation())
 	if ss.open == nil || ss.activated || !ok || !sameID(m.GetActivation(), ss.open) {
@@ -213,8 +215,11 @@ func (ss *session) activate(m *remotev0.Activate) remote.Status {
 	h.logs.hold(a)
 	realm := h.root.Context()
 	for i, ad := range h.adapters {
-		realm = realm.Isolate(ad.Key(), a.realms[i])
+		if ad.Key() != nil {
+			realm = realm.Isolate(ad.Key(), a.realms[i])
+		}
 	}
+	realm = realm.Intercept(gate.ElsewhereKey, gate.Elsewhere(a.listen))
 	ctx, cancel := context.WithTimeout(ss.ctx, 2*h.kernelConfig().LoadDeadline)
 	defer cancel()
 	for i, ad := range h.adapters {

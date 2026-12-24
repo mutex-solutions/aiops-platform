@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package fake_test
+
+import (
+	"testing"
+
+	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
+	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	plugininventory "github.com/mutex-solutions/aiops-platform/sdk/def/plugininventory/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/conformance"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/fake"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
+)
+
+func TestConformance(t *testing.T) { conformance.Run(t, mount) }
+
+func mount(t *testing.T) conformance.Site {
+	f, p := fake.New()
+	root := kerneltest.New(t)
+	fiber := root.Plugin(p, nil)
+	deftest.Active(t, fiber)
+	s := conformance.Site{Root: root, Provider: fiber, Queue: f.Queue, Spec: "oci://registry.test/hours:0.1.0", ID: "acme/hours", Digest: "sha256:0a", Records: f.Records,
+		Silent:  func() (string, <-chan struct{}) { return "oci://silent.test/x:1", f.Silence("oci://silent.test/x:1") },
+		Approve: func(_ *testing.T, scope string, _ identities.Caller) { f.Approve(scope) }}
+	f.Put(plugininventory.Row{ID: conformance.Row, Plugin: "aiops/metrics-query-http", State: kernel.Active})
+	f.Put(plugininventory.Row{ID: conformance.Manager, Plugin: "aiops/plugin-manager", State: kernel.Active})
+	f.Offer(s.Spec, operations.Inspected{ID: s.ID, Digest: s.Digest})
+	f.Store(conformance.Scope, conformance.Stored)
+	return s
+}

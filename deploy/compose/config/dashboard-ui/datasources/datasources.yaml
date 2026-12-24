@@ -1,0 +1,48 @@
+# The four data sources, each a query route of the gateway under the service token that the
+# kernel issued (00-decisions.md §5.4, 04 §4.1). The token is read at a start: write it into
+# dashboard-ui/service-token of the state directory, then restart dashboard-ui. The tenant
+# is that of the token. The switches keep a source from calls that the gateway does not route
+# (ADR-053 decision 4).
+apiVersion: 1
+datasources:
+  - name: Metrics
+    uid: metrics
+    type: prometheus
+    access: proxy
+    url: https://gateway:8443/prometheus
+    isDefault: true
+    editable: false
+    jsonData: {httpHeaderName1: Authorization, tlsAuthWithCACert: true, httpMethod: POST, manageAlerts: false, disableRecordingRules: true}
+    secureJsonData:
+      httpHeaderValue1: Bearer $__file{/run/aiops/service-token}
+      tlsCACert: $__file{/run/aiops-tls/ca.pem}
+  - name: Logs
+    uid: logs
+    type: loki
+    access: proxy
+    url: https://gateway:8443
+    editable: false
+    jsonData: {httpHeaderName1: Authorization, tlsAuthWithCACert: true, manageAlerts: false}
+    secureJsonData:
+      httpHeaderValue1: Bearer $__file{/run/aiops/service-token}
+      tlsCACert: $__file{/run/aiops-tls/ca.pem}
+  - name: Traces
+    uid: traces
+    type: tempo
+    access: proxy
+    url: https://gateway:8443
+    editable: false
+    jsonData: {httpHeaderName1: Authorization, tlsAuthWithCACert: true}
+    secureJsonData:
+      httpHeaderValue1: Bearer $__file{/run/aiops/service-token}
+      tlsCACert: $__file{/run/aiops-tls/ca.pem}
+  - name: Profiles
+    uid: profiles
+    type: grafana-pyroscope-datasource
+    access: proxy
+    url: https://gateway:8443
+    editable: false
+    jsonData: {httpHeaderName1: Authorization, tlsAuthWithCACert: true}
+    secureJsonData:
+      httpHeaderValue1: Bearer $__file{/run/aiops/service-token}
+      tlsCACert: $__file{/run/aiops-tls/ca.pem}

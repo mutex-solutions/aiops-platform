@@ -1,0 +1,14 @@
+usage: aiopsctl agent token create [--ttl <duration>] [--uses <n>] [--cidr <prefix>] [--attr <name>=<value>]...
+
+Make a bootstrap token, with which hosts enrol, and print it once.
+
+Flags:
+  --ttl <duration>       how long the token may be used
+  --uses <n>             how many enrolments it may be used for
+  --cidr <prefix>        the addresses that it may be used from (default: any)
+  --attr <name>=<value>  an attribute of each agent that enrols with it
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

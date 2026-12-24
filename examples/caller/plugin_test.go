@@ -21,6 +21,8 @@ import (
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0"
 	stampfake "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/fake"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
@@ -42,6 +44,34 @@ func contribution[T any](id string, k kernel.Key[T], register func(T, *kernel.Co
 		Apply: func(c *kernel.Context, _ any) error { return register(k.Of(c), c) }})
 }
 
+// tenantOf answers with the tenant of the call.
+type tenantOf struct{}
+
+func (tenantOf) Echo(ctx context.Context, _ string) (string, error) {
+	h, _ := tenants.FromContext(ctx)
+	return h.Tenant(), nil
+}
+
+// The calls are for the tenant of the config, and with none for no tenant.
+func TestCallsForTheTenantOfTheConfig(t *testing.T) {
+	for _, tenant := range []string{"", "acme"} {
+		dir, root := t.TempDir(), kerneltest.New(t)
+		control(t, dir, "hi")
+		_, lp := launchfake.New()
+		clk, cp := clockfake.NewAt(time.Unix(0, 0))
+		_, ep := echofake.New()
+		_, sp := stampfake.New()
+		kerneltest.Mount(root, lp, cp, ep, sp, tenantsfake.Plugin,
+			contribution("test/echo", echoers.Key, func(r echoers.Registry, c *kernel.Context) error { return r.Register(c, "example", tenantOf{}) }))
+		if err := root.Plugin(caller.Plugin, map[string]any{"dir": dir, "tenant": tenant}).Await(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := result(t, dir, clk, "hi").Echoers["example"].Reply; got != tenant {
+			t.Errorf("a call of the caller for %q is under %q", tenant, got)
+		}
+	}
+}
+
 // When the control file changes, the caller calls every echoer and every stamper
 // through the dispatcher and writes what each answered (ADR-060 decision 37).
 func TestCallsBothRegistriesWhenAsked(t *testing.T) {
@@ -54,7 +84,7 @@ func TestCallsBothRegistriesWhenAsked(t *testing.T) {
 	clk, cp := clockfake.NewAt(time.Unix(0, 0))
 	_, ep := echofake.New()
 	_, sp := stampfake.New()
-	kerneltest.Mount(root, lp, cp, ep, sp,
+	kerneltest.Mount(root, lp, cp, ep, sp, tenantsfake.Plugin,
 		contribution("test/echo", echoers.Key, func(r echoers.Registry, c *kernel.Context) error { return r.Register(c, "example", reply("example: ")) }),
 		contribution("test/stamp", stampers.Key, func(r stampers.Registry, c *kernel.Context) error { return r.Register(c, "example", reply("example:")) }))
 	f := root.Plugin(contribution("test/loud", echoers.Key, func(r echoers.Registry, c *kernel.Context) error { return r.Register(c, "loud", reply("LOUD ")) }), nil)

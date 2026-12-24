@@ -45,7 +45,8 @@ type Fiber struct {
 // request to the next one, in the order in which they began. The kernel has no event for a
 // lease, so Leases, Held and Released are for the caller to fill. A child of a restarted
 // fiber is disposed and mounted anew with another id: it is one entry, ACTIVE again when its
-// successor is.
+// successor is. A child that was PENDING, as a When whose key nobody provides, ran nothing that the
+// restart could take, and is no entry.
 func Fibers(events []Event, requested time.Time) []Fiber {
 	var out []*Fiber
 	at := map[uint64]*Fiber{}
@@ -56,6 +57,8 @@ func Fibers(events []Event, requested time.Time) []Fiber {
 		}
 		f := at[e.Fiber]
 		switch {
+		case f == nil && e.Kind == "state" && e.State == kernel.Unloading && e.From == kernel.Pending:
+			continue
 		case e.Kind == "state" && e.State == kernel.Unloading:
 			if f == nil {
 				f = &Fiber{ID: e.Fiber, Plugin: e.Plugin, Unloading: e.At}
@@ -63,7 +66,7 @@ func Fibers(events []Event, requested time.Time) []Fiber {
 			}
 			f.Active = time.Time{} // once more, before the restart was over
 			continue
-		case f == nil && e.Kind == "state":
+		case f == nil && e.Kind == "state" && e.State == kernel.Active:
 			for i, old := range gone {
 				if old.Plugin == e.Plugin {
 					f, at[e.Fiber], gone = old, old, append(gone[:i:i], gone[i+1:]...)

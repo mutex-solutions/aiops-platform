@@ -23,6 +23,7 @@ registers: []
 hooks:
   - {hook: composition/applied, stage: default}
   - {hook: internal/status, stage: default}
+  - {hook: reload/committer, stage: default}
   - {hook: reload/operation, stage: default}
 configSchema:
   $schema: https://json-schema.org/draft/2020-12/schema
@@ -33,6 +34,6 @@ durable: []
 requires:
   pluginApi: "0.6"
   definitions:
-    composition: ["0.2"]
-    launch: ["0.8"]
-    reload: ["0.3"]
+    composition: ["0.3"]
+    launch: ["0.9"]
+    reload: ["0.4"]

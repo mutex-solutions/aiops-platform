@@ -3,13 +3,14 @@
 package operations_test
 
 import (
-	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
-	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -17,38 +18,18 @@ import (
 
 	ops "github.com/mutex-solutions/aiops-platform/plugins/operations/internal/operations"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	pluginmanager "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
+	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/managertest"
 )
 
-// silent runs a process on the socket of home that reads one request, calls then and
-// answers nothing until its client goes.
-func silent(t *testing.T, home string, then func()) {
-	t.Helper()
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(home, "run", "reload.sock"), Net: "unix"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	t.Cleanup(func() { _ = ln.Close(); <-done })
-	go func() {
-		defer close(done)
-		conn, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		_, _ = bufio.NewReader(conn).ReadBytes('\n')
-		then()
-		_, _ = conn.Read(make([]byte, 1))
-	}()
-}
-
-// files returns every file of home but the lock file and the socket.
+// files returns every file of home but the lock file.
 func files(t *testing.T, home string) []string {
 	t.Helper()
 	var out []string
 	if err := filepath.WalkDir(home, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && d.Name() != "write.lock" && d.Type()&fs.ModeSocket == 0 {
+		if err == nil && !d.IsDir() && d.Name() != "write.lock" {
 			b, _ := os.ReadFile(p)
 			out = append(out, strings.TrimPrefix(p, home)+" "+string(b))
 		}
@@ -59,11 +40,10 @@ func files(t *testing.T, home string) []string {
 	return out
 }
 
-// Purge sends one request, never a second, and tells a refusal, after which nothing is
+// Purge asks once, never a second time, and tells a refusal, after which nothing is
 // purged, from an outcome that it does not know, after which the purge can be run again. It
-// holds the write lock meanwhile and writes nothing (ADR-061 decision 86; ADR-062 decision
-// 29).
-func TestPurgeTransport(t *testing.T) {
+// writes nothing (ADR-061 decision 86; ADR-062 decision 29).
+func TestPurgeAsksTheManagerOnce(t *testing.T) {
 	l := ops.Library{LockWait: 50 * time.Millisecond}
 	request := def.PurgeRequest{Profile: "dev", Scope: "acme/ledger", Confirm: true, ConnectWait: 300 * time.Millisecond, Wait: 10 * time.Second}
 	purge := func(ctx context.Context, home string) (def.Purged, error) {
@@ -80,95 +60,84 @@ func TestPurgeTransport(t *testing.T) {
 			t.Errorf("Purge = %v; want that the purge can be run again, and no refusal", err)
 		}
 	}
-	const done = `{"v":1,"purged":{"scope":"acme/ledger","namespaces":[{"kind":"kv","name":"acme/ledger"}]}}` + "\n"
+	purged := func(scope string, ns ...wire.Namespace) pluginmanager.Answer {
+		return pluginmanager.Answer{Purged: &wire.Purged{Scope: scope, Namespaces: append([]wire.Namespace{}, ns...)}}
+	}
+	fails := func(err error) pluginmanager.Answer { return pluginmanager.Answer{Error: pluginmanager.Failure(err)} }
+	kv := wire.Namespace{Kind: "kv", Name: "acme/ledger"}
 	for _, c := range []struct {
-		name, line string
-		want       error
-		text       string
+		name   string
+		answer http.HandlerFunc
+		want   error
+		text   string
 	}{
-		{"purged", done, nil, ""},
-		{"nothing on record", `{"v":1,"purged":{"scope":"acme/ledger","namespaces":[]}}` + "\n", def.ErrRefused, "nothing is recorded for acme/ledger"},
-		{"in-use", refusal(reload.CauseInUse), def.ErrRefused, "refused: in-use"},
-		{"no-reconciler", refusal(reload.CauseNoReconciler), def.ErrRefused, "refused: no-reconciler"},
-		{"unavailable", refusal(reload.CauseUnavailable), def.ErrRefused, "refused: unavailable"},
-		{"busy", refusal(reload.CauseBusy), def.ErrRefused, "refused: busy"},
-		{"peer", refusal(reload.CausePeer), def.ErrRefused, "refused: peer"},
-		{"an earlier release", refusal(reload.CauseRequest), def.ErrRefused, "refused: request"},
-		{"an error with no cause", `{"v":1,"error":{"text":"the store is away","causes":[]}}` + "\n", def.ErrNotPurged, "the store is away"},
-		{"the end before the answer", "", def.ErrNotPurged, "verdict-unknown"},
-		{"half a line", done[:40], def.ErrNotPurged, "verdict-unknown"},
-		{"not JSON", "purged\n", def.ErrNotPurged, "another form"},
-		{"no list", `{"v":1,"purged":{"scope":"acme/ledger"}}` + "\n", def.ErrNotPurged, "another form"},
-		{"another scope", strings.Replace(done, "acme/ledger", "acme/books", 1), def.ErrNotPurged, "another form"},
-		{"a result", result(3, reload.Passed), def.ErrNotPurged, "another form"},
-		{"version 2", strings.Replace(done, `"v":1`, `"v":2`, 1), def.ErrNotPurged, "another version"},
+		{"purged", managertest.Says(purged("acme/ledger", kv)), nil, ""},
+		{"nothing on record", managertest.Says(purged("acme/ledger")), def.ErrRefused, "nothing is recorded for acme/ledger"},
+		{"refused by the library", managertest.Says(fails(fmt.Errorf("%w: nothing was purged of acme/ledger: in-use", def.ErrRefused))), def.ErrRefused, "nothing was purged of acme/ledger: in-use"},
+		{"not approved", managertest.Says(fails(fmt.Errorf("%w: it waits as the approval a1", pluginmanager.ErrApproval))), def.ErrRefused, "it waits as the approval a1"},
+		{"locked", managertest.Says(fails(fmt.Errorf("%w: by process 7", def.ErrLocked))), def.ErrLocked, "by process 7"},
+		{"unavailable", managertest.Says(refusal(wire.CauseUnavailable)), def.ErrRefused, "refused: unavailable"},
+		{"not identified", managertest.Refuses(http.StatusUnauthorized, "no"), def.ErrRefused, "aiops/identity-site-operator"},
+		{"a purge of a part", managertest.Says(fails(def.NotPurged("acme/ledger", "the store is away"))), def.ErrNotPurged, "the store is away"},
+		{"an error with no cause", managertest.Says(pluginmanager.Answer{Error: wire.NewError("the operation failed")}), def.ErrNotPurged, "the operation failed"},
+		{"the end before the answer", managertest.Cut(), def.ErrNotPurged, "verdict-unknown"},
+		{"no list", managertest.Says(pluginmanager.Answer{Purged: &wire.Purged{Scope: "acme/ledger"}}), def.ErrNotPurged, "another form"},
+		{"another scope", managertest.Says(purged("acme/books", kv)), def.ErrNotPurged, "another form"},
+		{"a result", managertest.Says(is(3, reload.Passed)), def.ErrNotPurged, "another form"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
-			before := files(t, home)
-			lines := []string{c.line}
-			s := serve(t, home, turn{lines: lines}, turn{lines: lines})
-			got, err := purge(t.Context(), home)
+			s := newSite(t)
+			if err := os.WriteFile(filepath.Join(s.home, wire.OperatorDir, wire.SiteKeyFile), s.key, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			p := managertest.Serve(t, s.home, c.answer)
+			before := files(t, s.home)
+			got, err := purge(t.Context(), s.home)
 			if c.want != nil {
 				wants(t, err, c.want, c.text)
-			} else if want := []reload.WireNamespace{{Kind: "kv", Name: "acme/ledger"}}; err != nil || got.Scope != "acme/ledger" || !slices.Equal(got.Namespaces, want) {
-				t.Errorf("Purge = %+v, %v; want %v", got, err, want)
+			} else if err != nil || got.Scope != "acme/ledger" || !slices.Equal(got.Namespaces, []wire.Namespace{kv}) {
+				t.Errorf("Purge = %+v, %v; want %v", got, err, kv)
 			}
 			time.Sleep(150 * time.Millisecond) // a second request would come 100 ms later
-			if n := len(s.requests); n != 1 {
-				t.Fatalf("%d requests, want one", n)
+			if q := p.Asked(); len(q) != 1 || q[0].Route != "POST /purge" || !reflect.DeepEqual(q[0].Body, wire.Request{ID: "acme/ledger"}) {
+				t.Errorf("the process was asked for %+v; want one purge", q)
 			}
-			if q := <-s.requests; q != (reload.Request{V: 1, Op: reload.OpPurge, Scope: "acme/ledger"}) {
-				t.Errorf("request %+v", q)
-			}
-			if after := files(t, home); !slices.Equal(after, before) {
+			if after := files(t, s.home); !slices.Equal(after, before) {
 				t.Errorf("the purge changed the home from %q to %q", before, after)
 			}
 		})
 	}
 
 	t.Run("wait elapsed", func(t *testing.T) {
-		home := newHome(t)
-		silent(t, home, func() {})
+		s := newSite(t)
+		managertest.Serve(t, s.home, managertest.Holds(func() {}))
 		q := request
-		q.Home, q.Wait = home, 300*time.Millisecond
+		q.Home, q.Wait = s.home, 300*time.Millisecond
 		_, err := l.Purge(t.Context(), q)
 		wants(t, err, def.ErrNotPurged, "verdict-unknown")
 	})
 	t.Run("interrupted", func(t *testing.T) {
-		home := newHome(t)
+		s := newSite(t)
 		ctx, cancel := context.WithCancel(t.Context())
-		silent(t, home, cancel)
-		_, err := purge(ctx, home)
+		managertest.Serve(t, s.home, managertest.Holds(cancel))
+		_, err := purge(ctx, s.home)
 		wants(t, err, def.ErrNotPurged, "verdict-unknown")
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("Purge = %v; want the end of the context as well", err)
 		}
 	})
-	t.Run("the lock", func(t *testing.T) {
-		home := newHome(t)
-		silent(t, home, func() {
-			_, err := l.Purge(t.Context(), def.PurgeRequest{Home: home, Profile: "dev", Scope: "acme/books", Confirm: true})
-			if !errors.Is(err, def.ErrLocked) || !strings.Contains(err.Error(), "plugin purge acme/ledger") {
-				t.Errorf("a purge beside a purge: %v; want ErrLocked naming the first", err)
-			}
-		})
-		q := request
-		q.Home, q.Wait = home, 500*time.Millisecond
-		_, err := l.Purge(t.Context(), q)
-		wants(t, err, def.ErrNotPurged, "verdict-unknown")
-	})
 	t.Run("no process", func(t *testing.T) {
-		home := newHome(t) // whose status says that dev runs
+		home := newSite(t).home
+		managertest.Status(t, home, "running", "dev")
 		_, err := purge(t.Context(), home)
-		wants(t, err, def.ErrRefused, "did not answer within 300ms")
-		for name, st := range map[string]string{"stopped": `{"phase":"stopped","profile":"dev"}`, "another profile": `{"phase":"running","profile":"ops"}`} {
-			status(t, home, st)
+		wants(t, err, def.ErrRefused, "took no request")
+		for name, st := range map[string][2]string{"stopped": {"stopped", "dev"}, "another profile": {"running", "ops"}} {
+			managertest.Status(t, home, st[0], st[1])
 			if _, err := purge(t.Context(), home); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "no process runs dev") {
 				t.Errorf("%s: %v; want ErrRefused that no process runs dev", name, err)
 			}
 		}
-		status(t, home, `{"phase":"running","profile":"dev"}`)
+		managertest.Status(t, home, "running", "dev")
 		if err := os.WriteFile(filepath.Join(home, "run", "process.lock"), nil, 0o600); err != nil { // a killed process
 			t.Fatal(err)
 		}
@@ -181,14 +150,25 @@ func TestPurgeTransport(t *testing.T) {
 			t.Errorf("a purge on a home that does not exist: %v; want that it made none", err)
 		}
 	})
-	t.Run("a socket path over the limit", func(t *testing.T) {
-		long := filepath.Join(t.TempDir(), strings.Repeat("h", 120))
-		if err := os.MkdirAll(filepath.Join(long, "run"), 0o700); err != nil {
-			t.Fatal(err)
+	// In the process itself the purge holds the write lock of the home, so that no other command
+	// changes the profile meanwhile.
+	t.Run("the lock", func(t *testing.T) {
+		home := newSite(t).home
+		q := request
+		q.Home = home
+		q.Purger = func(ctx context.Context, scope string, _ []string) (*wire.Purged, *wire.Error) {
+			second := q
+			second.Scope, second.Purger = "acme/books", func(context.Context, string, []string) (*wire.Purged, *wire.Error) {
+				t.Error("a second purge went beside the first")
+				return nil, nil
+			}
+			if _, err := l.Purge(ctx, second); !errors.Is(err, def.ErrLocked) || !strings.Contains(err.Error(), "plugin purge acme/ledger") {
+				t.Errorf("a purge beside a purge: %v; want ErrLocked naming the first", err)
+			}
+			return purged(scope, kv).Purged, nil
 		}
-		status(t, long, `{"phase":"running","profile":"dev"}`)
-		if _, err := purge(t.Context(), long); err == nil || !strings.Contains(err.Error(), "Linux holds at most 107") {
-			t.Errorf("Purge = %v", err)
+		if _, err := l.Purge(t.Context(), q); err != nil {
+			t.Error(err)
 		}
 	})
 }
@@ -196,7 +176,7 @@ func TestPurgeTransport(t *testing.T) {
 // The process asks every store for a scope with nothing on record too (ADR-042 decision 4), so
 // the answer must not say that nothing was there.
 func TestPurgeWithoutARecordSaysWhatItDeleted(t *testing.T) {
-	_, err := def.PurgeAnswer("acme/ledger", reload.Reply{V: reload.WireVersion, Purged: &reload.WirePurged{Scope: "acme/ledger"}})
+	_, err := def.PurgeAnswer("acme/ledger", &wire.Purged{Scope: "acme/ledger", Namespaces: []wire.Namespace{}}, nil)
 	if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "nothing is recorded for acme/ledger") ||
 		!strings.Contains(err.Error(), "what a store still held under that id without a record is deleted") {
 		t.Errorf("the answer to a purge with nothing on record is %v", err)

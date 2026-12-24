@@ -1,0 +1,11 @@
+# Written by install.sh of the aiops agent.
+[Unit]
+Description=Check every 5 minutes that the aiops agent polls its configuration
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

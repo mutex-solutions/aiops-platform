@@ -7,19 +7,25 @@ import (
 	"testing"
 
 	zzplugin "github.com/mutex-solutions/aiops-platform/plugins/limiter"
+	auditfake "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0/fake"
 	clockfake "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0/fake"
 	metricsfake "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0/fake"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 )
 
 func TestCycle(t *testing.T) {
-	clockFake, clockPlugin := clockfake.New()
+	tenantsFake, tenantsPlugin := tenantsfake.New()
 	sqlFake := sqlfake.For(t, zzplugin.Plugin)
+	auditFake, auditPlugin := auditfake.New()
+	clockFake, clockPlugin := clockfake.New()
 	metricsFake, metricsPlugin := metricsfake.New()
 	cycle.Run(t, zzplugin.Plugin, nil, nil,
-		cycle.Fake{Plugin: clockPlugin, Inventory: clockFake.Inventory},
+		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
 		cycle.Fake{Plugin: sqlFake.Plugin, Inventory: sqlFake.Fake.Inventory},
+		cycle.Fake{Plugin: auditPlugin, Inventory: auditFake.Inventory},
+		cycle.Fake{Plugin: clockPlugin, Inventory: clockFake.Inventory},
 		cycle.Fake{Plugin: metricsPlugin, Inventory: metricsFake.Inventory},
 	)
 }

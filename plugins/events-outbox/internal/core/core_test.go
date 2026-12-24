@@ -77,17 +77,17 @@ func onDSN(t *testing.T, h events.Handler) (*row, *partMint, *jobsfake.Fake, *sq
 	fake, jobsPlugin := jobsfake.New()
 	_, tenantsPlugin := tenantsfake.New()
 	mint := &partMint{refused: "tenant-a"}
-	r := &row{cfg: Config{Retain: minRetain}, log: slog.New(slog.DiscardHandler), mint: mint, wake: make(chan struct{}, 1), live: map[topicKey]*subscriber{}, last: map[string]string{}}
+	r := &row{cfg: Config{Retain: minRetain}, log: slog.New(slog.DiscardHandler), mint: mint, wake: make(chan struct{}, 1), live: map[liveKey]*subscriber{}, last: map[string]string{}}
 	root := kerneltest.New(t)
 	kerneltest.Mount(root, db.Plugin, jobsPlugin, tenantsPlugin)
 	f := root.Plugin(kernel.Define(kernel.Plugin{ID: ID,
-		Inject: []kernel.Dep{kernel.Need(driver.DriverKey), kernel.Need(jobs.Key), kernel.Need(tenants.Key)},
+		Inject: []kernel.Dep{kernel.Need(driver.DriverKey), kernel.Need(jobs.Key), kernel.Need(tenants.MintKey)},
 		Apply: func(c *kernel.Context, _ any) error {
-			r.act, r.drv, r.jobs, mint.site = c, driver.DriverKey.Of(c), jobs.Key.Of(c), tenants.Key.Of(c)
+			r.act, r.drv, r.jobs, mint.site = c, driver.DriverKey.Of(c), jobs.Key.Of(c), tenants.MintKey.Of(c)
 			r.done = metrics.For(c).Counter("aiops_events_deliver_total", "The deliveries of an event to a subscriber.", "outcome")
 			err := r.jobs.Handle(c, deliverKind, r.deliver)
 			if h != nil {
-				err = errors.Join(err, r.add(c, topicKey{"reader", "work"}, h))
+				err = errors.Join(err, r.add(c, liveKey{"", topicKey{"reader", "work"}}, h))
 			}
 			return err
 		}}), nil)
@@ -360,7 +360,7 @@ func TestAnUnloadWarnsOfNothingOnDSN(t *testing.T) {
 				root := kerneltest.New(t)
 				leaves = root.Plugin(kernel.Define(kernel.Plugin{ID: "reader", Apply: func(c *kernel.Context, _ any) error {
 					act = c
-					return r.add(c, topicKey{"reader", "work"}, handler)
+					return r.add(c, liveKey{"", topicKey{"reader", "work"}}, handler)
 				}}), nil)
 				if err := leaves.Await(t.Context()); err != nil {
 					t.Fatal(err)
@@ -439,7 +439,7 @@ func TestElsewhere(t *testing.T) {
 // run before that attempt has left the subscription. It must not wait out a claim then.
 func TestJobThatMeetsTheAttemptBeforeIt(t *testing.T) {
 	k := topicKey{"reader", "work"}
-	r := &row{live: map[topicKey]*subscriber{k: {running: map[string]context.CancelFunc{"s": func() {}}}}}
+	r := &row{live: map[liveKey]*subscriber{{"", k}: {running: map[string]context.CancelFunc{"s": func() {}}}}}
 	if s, _, _, _, wait := r.begin(t.Context(), work{Subscription: "s"}, "2", k); s != nil || wait > 2*time.Second {
 		t.Errorf("a job whose subscription is at work gets the subscriber %v and waits %s, want none and a second or two", s, wait)
 	}

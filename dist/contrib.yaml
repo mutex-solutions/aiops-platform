@@ -1,0 +1,16 @@
+# The builder's input for aiops-contrib, the release image with the in-process plugins
+# under contrib/ (08-profiles-roadmap-adrs.md section 1.5; ADR-060 decision 22). It extends
+# the release input beside it, whose modules, bindings and required set it takes unchanged,
+# and names nothing else: a contrib module changes no binding, no required set and no
+# release pin, and takes no licence acceptance, and the builder refuses any other field.
+#
+# ADD A CONTRIB MODULE HERE: the path of the Go module contrib/<name>, whose plugin has the
+# id contrib/<name>, with a require and a replace line of it in go.mod; then go run
+# ./tools/plugingen --write . generates the module table dist/contrib/modules.go and writes
+# dist/contrib/distribution.yaml again. A release builds each at the release version. The
+# image ships the rows of the bundle.yaml beside each plugin, and the builder refuses one that
+# is not disabled. A data pack under contrib/ has no module and
+# no line here: the release pipeline publishes it as a signed artifact.
+extends: dist.yaml
+contrib:
+  - github.com/mutex-solutions/aiops-platform/contrib/blob-dir

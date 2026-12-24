@@ -1,6 +1,6 @@
 # ADR-045: Caller transactions and SQL authority — S0 findings
 
-- Status: **S0 continuation scope approved by the owner, 2026-11-12; typed operations adopted as the plugin transaction surface by the owner, 2026-11-19 (decision section at the end).** The original raw-SQL gate remains recorded as failed. **The S3 legs were ratified on 2026-12-23** under the owner's delegation of 2026-12-05, on a run that passed on a shared host (the result section of that date); a run on a dedicated host is owed before 0.1.0. The `audit` leg stays open to S5 and the replica leg to S4b.
+- Status: **S0 continuation scope approved by the owner, 2026-11-12; typed operations adopted as the plugin transaction surface by the owner, 2026-11-19 (decision section at the end).** The original raw-SQL gate remains recorded as failed. **The S3 legs were ratified on 2026-12-23** under the owner's delegation of 2026-12-05, on a run that passed on a shared host (the result section of that date); a run on a dedicated host is owed before 0.1.0. The `audit` leg was proved with `audit-chain` at S4a and is **ratified 2026-12-24** at the exit of S5 (the addition of that date); the replica leg stays open to S4b.
 - Date: 2026-11-12.
 - Scope: S0 correctness evidence and the next experiment, not an accepted change
   to the canonical SQL contract or the later S3 definitions.
@@ -862,6 +862,73 @@ What the numbers do not say:
   trace of a single transaction, and the control arm, which switches no role, has a maximum of
   the same order.
 
+## Addition of 2026-12-23 (S4a, group 1): the `audit` participant
+
+Status: **accepted 2026-12-23 under the owner's delegation of 2026-12-05**, with the scope of
+S4a, whose decision 1 (ADR-065) is point 1 here. It rests on nothing of S3 and changes no line
+that S3 proves. Each point names what was not taken.
+
+1. **`audit` and `audit-chain` are built in S4a, not S5** (decided under the owner's delegation
+   of 2026-12-05; ADR-065 decision 1). `tenant-directory` injects `audit` (`03` section 3), and the exit of S4a asks for a
+   restored generation in the audit chain. Options: (a) the definition and its provider move to
+   S4a; (b) `tenant-directory` and the committer are built without `audit` and get it at S5; (c) a
+   test provider stands in. Taken: (a), since (b) and (c) fail the written exit. The rest of the
+   policy spine stays in S5. The audit leg of this record is then proved with `audit-chain` at S4a.
+   `00` section 7.2 and `08` section 2.1 say so, and the note of 2026-12-23 in ADR-064 on what S4a
+   changes there names its lines that say S5.
+2. **The definition holds the form of the hashes.** `03` section 8.5 gives
+   `hash = sha256(prev_hash || canonical(event))` and leaves `canonical` open. It is a JSON object with
+   the fields tenant, seq, at, plugin, row, actor, action, object and digest in this order, where
+   the digest is the SHA-256 of the detail of the event. `audit.Link` and `audit.Digest` compute it for
+   every provider, and `audit.Verify` for a reader. The alternative, a form per provider, makes an
+   export readable by one of them alone.
+3. **The chain of the platform** has the id `platform`. An append in a transaction of `platformSql`
+   goes there; the transaction says what it is with a method `Platform()` beside `sql.Tx`, which
+   those of `sql-postgres` and `sql-platform` have once rule 4 gets its platform form. A `sql`
+   transaction with no handle stays refused. The alternative, to take every transaction with no
+   tenant for one of the platform, turns a forgotten handle into a row of the platform.
+4. **The mark `remote: callback`** of `00` section 4.1 comes with the proto and the callback at S5
+   (ADR-041 decision 13). Until then `definition.yaml` says `remote: "no"`, so the gate refuses a
+   remote plugin that uses `audit`. The alternative, the mark now, admits a plugin whose calls
+   nothing answers.
+5. **An append to a transaction that has ended is lost, and promised no error** (decided under the
+   owner's delegation of 2026-12-05). The definition says that such a transaction takes no record and
+   that a caller does not count on an error. The providers in memory append in `AfterCommit`, which
+   `sql` ignores after the end of a transaction (its case O3), and nothing in `sql.Tx` says that the
+   transaction has ended: they return nil and the chain stays as it is. So a test on the fake does not
+   show a caller that keeps a transaction after `InTx`. The alternative is better and needs a change of
+   `sql` first: a method beside `sql.Tx`, as `Platform()` of rule 3 is, that says that the
+   transaction has ended, in both providers and the fake; then `AppendTx` returns an error and a case
+   of the suite holds every provider to it. It is open for the change of `sql` that brings `Platform()`
+   to its two providers; an error is a stricter promise, so no caller breaks when it comes. (Taken on
+   2026-12-23: point 2 of the next addition.)
+
+## Addition of 2026-12-23 (S4a, group 2): the `audit` leg, and the end of a transaction
+
+Status: **accepted 2026-12-23 under the owner's delegation of 2026-12-05**, with what S4a builds
+(ADR-065, T07; ADR-066 decision 18).
+
+1. **The `audit` leg is proved.** `audit-chain` takes the place of the participant that stood for
+   `audit`. `TestOneTransactionOnDSN` ends a transaction of a state change, a job, an event, a `kv`
+   entry and an audit record at each boundary in each of its four ways, and `TestArbitrationOnDSN`
+   races it against a revocation; all of it commits or nothing does. The job that seals the chain is
+   a sixth row of the transaction. The two numbers of the measurement were taken with the stand-in, whose insert
+   does less than an append: the run on a dedicated host that is owed before 0.1.0 may take the real row.
+2. **A transaction says that it has ended.** This closes point 5 of the addition above in the way
+   that it calls better. `sql.Ended(tx)` reads a method `Ended() bool` beside `sql.Tx`, which the
+   transactions of `sql-postgres`, `sql-platform` and the fake have from `driver.Identity`. It is true
+   once the function that the transaction was opened for is over, so also in its callbacks, and before the
+   COMMIT: what comes then can no longer join it. `audit.ChainOf`, through which every provider
+   goes, returns `ErrInvalid` for such a transaction, so `AppendTx` is refused by `audit-chain`, by the
+   fake and by the provider of the test distribution. Case O22 of the suite of `sql` (revision 3) and O16 of that
+   of `audit` (revision 2) hold each provider to it. Both definitions keep their minor, which is on no
+   released line yet. The in-memory providers of `jobs`, `events` and `kv` still ignore a
+   call after the end, as their definitions promise nothing for it. A transaction that has no such method is taken for open.
+3. **Lock order.** An append holds the head of its chain until the transaction ends, as `EmitTx`
+   holds the counter of its tenant. Two transactions of one tenant that take the two in opposite orders
+   may wait for each other, and PostgreSQL then ends one of them. A plugin that does both emits first
+   and appends last, which is also the shorter wait for the others.
+
 ## Addition of 2026-12-23 (S3, group 8): the last two probes are deleted
 
 `s0probe` and `s0workers` are deleted (ADR-064 decision 49). Commit `66c0131e` holds their
@@ -879,3 +946,14 @@ in `sql.O10` and the last in `sql.G2`. Two gaps were closed first: the suite giv
 operation a value with `SET LOCAL` of the tenant too, and
 `TestJobsQueueRetentionKeepsTheRestOnDSN` holds what the cleaner of River leaves, a recent
 job and one that is not finished.
+
+## Addition of 2026-12-24 (S5): the `audit` leg with its writers
+
+Status: **accepted 2026-12-24 under the owner's delegation of 2026-12-05**, at the exit of S5. It ratifies the `audit` leg, which the addition of 2026-12-23 (S4a,
+group 2) proved with the real row.
+
+1. **Four plugins write a state change, its event and its record in one transaction**: `approval`, `change-hub`, `notifications` and `credential-lease`, the last with no event. `remediation` keeps no
+   state and appends alone, before each call of an executor. The suite of `approval` and a case of `change-hub` make the append fail, and the event, and find nothing of the transaction.
+2. **The lock order is held by each of them**: the events first and the records last, as point 3 of that addition has it. `change-hub` had it the other way round, and a move and a vote at the same time waited for each other in a ring until PostgreSQL ended
+   one of them. `TestDispatchesAtOnceOnDSN` found it, and `change-hub` and `notifications` each have a case that holds the order since (ADR-066, the addition on the routes of `change-hub`).
+3. **The run on a dedicated host is still owed** before 0.1.0, with the real row in the place of the stand-in.

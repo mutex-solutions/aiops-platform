@@ -22,7 +22,7 @@ import (
 
 // checkRunnerObligations runs a race-built copy of the remote runner on the unchanged
 // Python stub and reads its own stdout and report, apart from plugin check:
-// cancel and release passed, the three obligations the stubs fail failed,
+// cancel and release passed, the five obligations the stubs fail failed,
 // no case skipped, and no attestation was made (ADR-041 decision 33;
 // §4 (bs) 3).
 func checkRunnerObligations(t *testing.T, x *exitenv.Exit, py *exitenv.Machine, dir string) {
@@ -84,7 +84,7 @@ func checkRunnerObligations(t *testing.T, x *exitenv.Exit, py *exitenv.Machine, 
 		t.Fatalf("the runner on the stub: %v, exit %v\n%s", err, cmd.ProcessState, out)
 	}
 	pass := []string{"cancel", "release"}
-	fail := []string{"register", "stable", "stamp"}
+	fail := []string{"disabled-for-tenant", "register", "stable", "stamp", "two-tenants"}
 	if err := exitenv.CheckRunnerOutcomes(string(out), "stampers", pass, fail); err != nil {
 		t.Errorf("the remote runner stdout: %v\n%s", err, out)
 	}
@@ -94,7 +94,7 @@ func checkRunnerObligations(t *testing.T, x *exitenv.Exit, py *exitenv.Machine, 
 		rerr = json.Unmarshal(raw, &rep)
 	}
 	if rerr != nil || len(rep.Definitions) != 1 || rep.Definitions[0].Name != "stampers" ||
-		len(rep.Definitions[0].Skipped) != 0 || len(rep.Definitions[0].Failed) != 3 {
+		len(rep.Definitions[0].Skipped) != 0 || len(rep.Definitions[0].Failed) != len(fail) {
 		t.Fatalf("the runner report: %+v, %v\n%s", rep, rerr, out)
 	}
 }

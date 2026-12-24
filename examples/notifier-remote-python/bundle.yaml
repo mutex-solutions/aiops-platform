@@ -1,0 +1,5 @@
+# The row of example/notifier-remote-python: one, disabled. It is remote code, so `aiopsctl plugin start example/notifier-remote-python`
+# runs its unit once the plugin is installed, and
+# `aiopsctl plugin enable notifier-remote-python:notifier-remote-python` enables the row.
+- insert:
+    - {id: notifier-remote-python, plugin: example/notifier-remote-python, roles: [api, worker], enabled: false}

@@ -27,5 +27,5 @@ durable: []
 requires:
   pluginApi: "0.6"
   definitions:
-    kv: ["0.1"]
-    launch: ["0.8"]
+    kv: ["0.2"]
+    launch: ["0.9"]

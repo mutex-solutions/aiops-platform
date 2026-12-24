@@ -432,7 +432,7 @@ requires:
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := ModuleEntry{ID: "aiops/example", Provides: []string{"own"}, Needs: []string{"logger", "store"}, Wants: []string{"store"},
+	want := ModuleEntry{ID: "aiops/example", Release: "0.1.0", Scope: []string{"process"}, Provides: []string{"own"}, Needs: []string{"logger", "store"}, Wants: []string{"store"},
 		Hooks: []HookDecl{{Hook: "internal/status", StageName: "default"}, {Hook: "reload/operation", StageName: "default"},
 			{Hook: "reload/operation", StageName: "late"}},
 		Volatile: []string{"config.note", "config.rules.*.url", "config.windows.*"}, Schema: m.ConfigSchema}

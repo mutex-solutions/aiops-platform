@@ -99,16 +99,17 @@ func RecordKernel(root *kernel.Root, runDir string) (stop func()) {
 // run no row and are left out, and so is a fiber whose plugin holds a space or two
 // slashes, which no plugin id and no row of the core does: a child that the fiber of a
 // row mounted, as the proxy of a remote row mounts one for each registration of its
-// instance, an effect of that fiber that is unwound with it.
+// instance, an effect of that fiber that is unwound with it. Those of tenant-trees are left out too: it
+// has one for each tenant under its own id.
 func TreeProblems(s State, fibers []Fiber) []string {
 	rows, live := map[string][]string{}, map[string][]string{}
 	for _, r := range s.Rows {
-		if r.Mount == string(loaderdef.Mounted) {
+		if r.Mount == string(loaderdef.Mounted) && r.Plugin != treesPlugin {
 			rows[r.Plugin] = append(rows[r.Plugin], r.State)
 		}
 	}
 	for _, f := range fibers {
-		if f.Plugin != "aiops/loader" && f.Plugin != "aiops/boot-audit" && strings.Count(f.Plugin, "/") < 2 && !strings.Contains(f.Plugin, " ") {
+		if f.Plugin != "aiops/loader" && f.Plugin != treesPlugin && f.Plugin != "aiops/boot-audit" && strings.Count(f.Plugin, "/") < 2 && !strings.Contains(f.Plugin, " ") {
 			live[f.Plugin] = append(live[f.Plugin], f.State)
 			if _, ok := rows[f.Plugin]; !ok {
 				rows[f.Plugin] = nil // a plugin with no row mounted has no fiber
@@ -124,3 +125,5 @@ func TreeProblems(s State, fibers []Fiber) []string {
 	}
 	return bad
 }
+
+const treesPlugin = "aiops/tenant-trees"

@@ -30,5 +30,5 @@ requires:
   pluginApi: "0.6"
   definitions:
     jobs: ["0.1"]
-    launch: ["0.8"]
+    launch: ["0.9"]
     sql: ["0.1"]

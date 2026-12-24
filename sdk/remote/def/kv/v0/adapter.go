@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package kv maps the callbacks of kv@0.1 to the kv definition by hand, over the wire form
+// Package kv maps the callbacks of kv@0.2 to the kv definition by hand, over the wire form
 // that the adapter generator writes from sdk/def/kv/v0/kv.proto (ADR-064 decision 39).
 package kv
 

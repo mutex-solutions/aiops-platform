@@ -1,0 +1,350 @@
+# Written from values.src.yaml by go test ./test/deploy -update. Edit that file.
+#
+# The values of the chart aiops. Every key, image and container of ours is named by its role
+# (00-decisions.md section 8.1). values-aiops-only.yaml beside this file switches the stack off, for
+# a site that has observability systems already.
+#
+# Two namespaces (02-c2-containers.md section 4.3). The release goes into the one of the four
+# backends, where nothing but the gateway and the backends reaches them, since the chart of the
+# traces store follows its release alone:
+#
+#   sh secrets.sh …   > secrets.yaml     # see its --help; then: kubectl apply -f secrets.yaml
+#   helm install aiops <chart> -n aiops-backends -f values.yaml
+#
+# `controlNamespace` holds the kernel, the gateway, the dashboards and the bundled object store.
+controlNamespace: aiops
+
+# self-host-full or aiops-only.
+profile: self-host-full
+
+# The platform-health receiver: who hears that the kernel is dead or that its page path is broken.
+# The alert router tells it with no help of the kernel. One of
+#   receiver: {webhook: {url: https://…}}
+#   receiver: {email: {to: …, from: …, smarthost: "host:587", username: …, password: …}}
+#   receiver: none      # nobody hears; the notes and each boot say so
+# It has no default, and the chart does not render without it (ADR-021 decision 8).
+platformHealth:
+  receiver: # none is not the default
+
+global:
+  # The S3-compatible object store. With objectStore.bundled the chart runs one.
+  objectStore:
+    endpoint: object-store.aiops.svc:8333 # host:port
+    insecure: true # plain HTTP, which the bundled store speaks
+    region: us-east-1
+
+# The server. Its image is that of the release, aiops or aiops-contrib, or one that the site built
+# (aiopsctl dist build), by digest. The archive of a release has it filled in.
+kernel:
+  image: ""
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+  # The Secret of the references of the profile: the connection strings, the key-encryption key, the
+  # object store and the certificates. secrets.sh writes it.
+  secret: aiops-kernel
+  # Row patches in YAML, the layer above the profile and the bundles.
+  patch: |
+    []
+  # Where people reach the public listener, https. The platform-health receiver may not be there.
+  publicUrl: ""
+  # The home: the profile layers of the site, the locks and the content of installed packs.
+  home: {size: 5Gi, storageClass: ""}
+  # AIOPS_TELEMETRY_DISABLED: nothing is exported, so the alert on the page path is left out.
+  telemetryDisabled: false
+  # The key telemetry-authorization of the Secret is `Bearer ` and a service token of the scope
+  # metrics:write. Until it is there, the alert on the page path is off, and the notes say so.
+  telemetryToken: false
+  # tool-kubernetes-read reads this cluster: a fixed list of kinds, no Secret (00 section 5.4).
+  readCluster: true
+  service: {type: ClusterIP, annotations: {}}
+  resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {memory: 2Gi}}
+  nodeSelector: {kubernetes.io/os: linux}
+  tolerations: []
+  affinity: {}
+
+# The tenant gateway: the one way to a backend, and where agents write.
+gateway:
+  enabled: true
+  image: docker.io/envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
+  replicas: 2
+  # The Secret with cert.pem, key.pem and edge-ca.pem, which secrets.sh writes. The gateway reads a
+  # renewed certificate with no restart. A Secret of a certificate controller has other names:
+  #   secretKeys: {cert: tls.crt, key: tls.key, edgeAuthority: edge-ca.pem}
+  secret: aiops-gateway-tls
+  secretKeys: {cert: cert.pem, key: key.pem, edgeAuthority: edge-ca.pem}
+  # A load balancer in front has to keep the address of the client, or send the PROXY protocol v2.
+  service: {type: ClusterIP, annotations: {}, externalTrafficPolicy: "", proxyProtocol: false}
+  resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 512Mi}}
+  # Connections at once in each replica; 0 takes one for each 128 KiB of the memory limit.
+  maxConnections: 0
+  nodeSelector: {kubernetes.io/os: linux}
+  tolerations: []
+  affinity: {}
+
+metricsStore:
+  enabled: true
+  image: docker.io/grafana/mimir:3.2.4@sha256:e4ff85d922c7c0a5131576d2659a1b98b3abfd73c92448dccf8ad3a6049a7ed8
+  storage: {size: 50Gi, storageClass: ""}
+  resources: {requests: {cpu: 500m, memory: 2Gi}, limits: {memory: 4Gi}}
+  nodeSelector: {kubernetes.io/os: linux}
+  tolerations: []
+  # The detection rules of the release in the ruler of the tenant default (ADR-026 decision 10).
+  rules: true
+
+profilesStore:
+  enabled: true
+  image: docker.io/grafana/pyroscope:2.4.3@sha256:bf667534cd403320573063894e3faba20a5a5d1bfb92eddaecfabeb2446c502b
+  storage: {size: 20Gi, storageClass: ""}
+  resources: {requests: {cpu: 250m, memory: 1Gi}, limits: {memory: 2Gi}}
+  nodeSelector: {kubernetes.io/os: linux}
+  tolerations: []
+
+# The bundled object store, one process with one disk. With bundled: false set global.objectStore to
+# the S3-compatible endpoint of the site and make its buckets: kernel, metrics-blocks,
+# metrics-ruler, metrics-alerts, logs, traces and profiles.
+objectStore:
+  bundled: true
+  image: docker.io/chrislusf/seaweedfs:4.57@sha256:565d076faa982b4bf170651ca9431c9d5a55340b557a195c36bb8f0540027580
+  # A Secret of both namespaces with AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY.
+  secret: aiops-object-store
+  storage: {size: 100Gi, storageClass: ""}
+  resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {memory: 2Gi}}
+  nodeSelector: {kubernetes.io/os: linux}
+  tolerations: []
+
+# Processes of an optional upstream, which an operator enables with its plugin. Nothing runs without
+# an image, by digest from the registry of its project: {image: …, port: 8080, env: {}, envSecret: "", args: [], egress: []}.
+harnessSidecar: {image: ""}
+oncallEngine: {image: ""}
+
+# Remote plugins, one entry for each instance that aiopsctl plugin install put into the home:
+#   - {name: remote-plugin-acme--tool-…, image: <registry>/<repository>@sha256:…, entrypoint: [/plugin], identitySecret: <Secret of remote/instances/<id>/>, egress: []}
+plugins:
+  remote: []
+
+# A backend takes the tenant header of whoever reaches it, so the fences are on (00 section 5.7).
+networkPolicy:
+  enabled: true
+  # The ranges of the nodes, the pods and the Services of this cluster. The dashboards and the alert
+  # router dial addresses that somebody typed, so none of these is among them. The chart asks for
+  # them: aiopsctl does not know them, and with no range the two would reach everything here.
+  clusterRanges: []
+
+# --- the packaged charts: their own values below the name of a role -------------------------------
+
+logsStore:
+  enabled: true
+  fullnameOverride: logs-store
+  nameOverride: logs-store
+  deploymentMode: Monolithic
+  defaults: {automountServiceAccountToken: false}
+  test: {enabled: false}
+  lokiCanary: {enabled: false}
+  gateway: {enabled: false}
+  chunksCache: {enabled: false}
+  resultsCache: {enabled: false}
+  memcached: {enabled: false}
+  sidecar: {rules: {enabled: false}}
+  rbac: {namespaced: true}
+  serviceAccount: {automountServiceAccountToken: false}
+  loki:
+    image: {tag: 3.7.9, digest: "sha256:0db216b630ae1f348a1584c67f3cead8b4c1fc839169a39501db664744158e28"}
+    useTestSchema: true # read by a check of that chart alone; the configuration below has the schema
+    storage: {type: s3, bucketNames: {chunks: logs, ruler: logs, admin: logs}}
+    commonConfig: {replication_factor: 1}
+    config: |
+      # logs-store: every component in one process, one tenant for each X-Scope-OrgID, chunks and
+      # index in the object store. The pattern ingester serves the log patterns of the query
+      # routes (04 §4.1), and the compactor the deletes of the admin route.
+      target: all
+      auth_enabled: true
+      analytics: {reporting_enabled: false}
+      server: {http_listen_port: 3100, grpc_listen_port: 9095, grpc_server_max_recv_msg_size: 8388608, grpc_server_max_send_msg_size: 8388608}
+
+      common:
+        path_prefix: /var/loki
+        replication_factor: 1
+        instance_addr: 127.0.0.1
+        ring: {kvstore: {store: inmemory}}
+        storage:
+          s3:
+            endpoint: {{ .Values.global.objectStore.endpoint }}
+            region: {{ .Values.global.objectStore.region }}
+            insecure: {{ .Values.global.objectStore.insecure }}
+            s3forcepathstyle: true
+            bucketnames: logs
+            access_key_id: ${AWS_ACCESS_KEY_ID}
+            secret_access_key: ${AWS_SECRET_ACCESS_KEY}
+      schema_config:
+        configs:
+          - from: "2026-01-01"
+            store: tsdb
+            object_store: s3
+            schema: v13
+            index: {prefix: index_, period: 24h}
+      # The size of one push after its decompression. The gateway lets 4 MiB through as sent (04
+      # §4.1), and a push that it took is not lost here for being larger inside.
+      distributor: {max_recv_msg_size: 104857600}
+      pattern_ingester: {enabled: true}
+      compactor:
+        working_directory: /var/loki/compactor
+        retention_enabled: true
+        delete_request_store: s3
+      limits_config:
+        allow_structured_metadata: true
+        volume_enabled: true
+        # The stamps of an OTLP line are labels of its stream (ADR-025 decision 14).
+        otlp_config:
+          resource_attributes:
+            attributes_config:
+              - action: index_label
+                attributes: [fleet_collector_id, host.name]
+  singleBinary:
+    replicas: 1
+    sidecar: false
+    persistence: {enabled: true, size: 50Gi}
+    extraEnvFrom: [{secretRef: {name: aiops-object-store}}]
+    resources: {requests: {cpu: 250m, memory: 1Gi}, limits: {memory: 2Gi}}
+  write: {replicas: 0}
+  read: {replicas: 0}
+  backend: {replicas: 0}
+
+tracesStore:
+  enabled: true
+  fullnameOverride: traces-store
+  nameOverride: traces-store
+  serviceAccount: {automountServiceAccountToken: false}
+  tempo:
+    tag: 3.1.1@sha256:64e2fbd56d9c2b3412a4b430a58ea59e91a670b1e75f920a0c702213ad145044
+    extraArgs: {config.expand-env: true}
+    securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+    extraEnvFrom: [{secretRef: {name: aiops-object-store}}]
+    resources: {requests: {cpu: 250m, memory: 1Gi}, limits: {memory: 2Gi}}
+  config: |
+      # traces-store: every component in one process, one tenant for each X-Scope-OrgID, blocks in
+      # the object store. The generator writes the span metrics and the service graph of a tenant
+      # to the metrics store under the same tenant.
+      target: all
+      multitenancy_enabled: true
+      usage_report: {reporting_enabled: false}
+      server: {http_listen_port: 3200, grpc_listen_port: 9095}
+
+      distributor:
+        receivers:
+          otlp:
+            protocols:
+              http: {endpoint: "0.0.0.0:4318", max_request_body_size: 20971520}
+      storage:
+        trace:
+          backend: s3
+          wal: {path: /var/tempo/wal}
+          s3:
+            endpoint: {{ .Values.global.objectStore.endpoint }}
+            region: {{ .Values.global.objectStore.region }}
+            insecure: {{ .Values.global.objectStore.insecure }}
+            forcepathstyle: true
+            bucket: traces
+            access_key: ${AWS_ACCESS_KEY_ID}
+            secret_key: ${AWS_SECRET_ACCESS_KEY}
+      live_store:
+        wal: {path: /var/tempo/live-store/traces}
+        shutdown_marker_dir: /var/tempo/live-store/shutdown-marker
+      backend_scheduler: {local_work_path: /var/tempo/scheduler}
+      metrics_generator:
+        storage:
+          path: /var/tempo/generator
+          remote_write:
+            - {url: "http://metrics-store:8080/api/v1/push", send_exemplars: true}
+      overrides:
+        defaults:
+          metrics_generator: {processors: [service-graphs, span-metrics]}
+  persistence: {enabled: true, size: 20Gi}
+
+dashboardUi:
+  enabled: true
+  fullnameOverride: dashboard-ui
+  nameOverride: dashboard-ui
+  namespaceOverride: aiops # controlNamespace
+  image: {tag: 13.3.1, sha: 0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf}
+  testFramework: {enabled: false}
+  initChownData: {enabled: false}
+  rbac: {create: false}
+  automountServiceAccountToken: false
+  deploymentStrategy: {type: Recreate}
+  # The Secret has admin-user and admin-password, the connection string GF_DATABASE_URL of the
+  # database `dashboard`, and service-token, the token by which it reads through the gateway.
+  admin: {existingSecret: aiops-dashboard-ui}
+  envValueFrom:
+    GF_DATABASE_URL: {secretKeyRef: {name: aiops-dashboard-ui, key: GF_DATABASE_URL}}
+  env:
+    GF_ANALYTICS_REPORTING_ENABLED: "false"
+    GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    GF_NEWS_NEWS_FEED_ENABLED: "false"
+    GF_PLUGINS_PREINSTALL_DISABLED: "true"
+  extraSecretMounts:
+    - {name: gateway-reader, secretName: aiops-dashboard-ui, mountPath: /run/aiops, readOnly: true, items: [{key: service-token, path: service-token}]}
+    - {name: gateway-authority, secretName: aiops-dashboard-ui, mountPath: /run/aiops-tls, readOnly: true, items: [{key: ca.pem, path: ca.pem}]}
+  extraConfigmapMounts:
+    - {name: dashboards, configMap: dashboards, mountPath: /etc/aiops/dashboards, readOnly: true}
+  datasources:
+    datasources.yaml:
+      # The four data sources, each a query route of the gateway under the service token that the
+      # kernel issued (00-decisions.md §5.4, 04 §4.1). The token is read at a start: write it into
+      # dashboard-ui/service-token of the state directory, then restart dashboard-ui. The tenant
+      # is that of the token. The switches keep a source from calls that the gateway does not route
+      # (ADR-053 decision 4).
+      apiVersion: 1
+      datasources:
+        - name: Metrics
+          uid: metrics
+          type: prometheus
+          access: proxy
+          url: https://gateway:8443/prometheus
+          isDefault: true
+          editable: false
+          jsonData: {httpHeaderName1: Authorization, tlsAuthWithCACert: true, httpMethod: POST, manageAlerts: false, disableRecordingRules: true}
+          secureJsonData:
+            httpHeaderValue1: Bearer $__file{/run/aiops/service-token}
+            tlsCACert: $__file{/run/aiops-tls/ca.pem}
+        - name: Logs
+          uid: logs
+          type: loki
+          access: proxy
+          url: https://gateway:8443
+          editable: false
+          jsonData: {httpHeaderName1: Authorization, tlsAuthWithCACert: true, manageAlerts: false}
+          secureJsonData:
+            httpHeaderValue1: Bearer $__file{/run/aiops/service-token}
+            tlsCACert: $__file{/run/aiops-tls/ca.pem}
+        - name: Traces
+          uid: traces
+          type: tempo
+          access: proxy
+          url: https://gateway:8443
+          editable: false
+          jsonData: {httpHeaderName1: Authorization, tlsAuthWithCACert: true}
+          secureJsonData:
+            httpHeaderValue1: Bearer $__file{/run/aiops/service-token}
+            tlsCACert: $__file{/run/aiops-tls/ca.pem}
+        - name: Profiles
+          uid: profiles
+          type: grafana-pyroscope-datasource
+          access: proxy
+          url: https://gateway:8443
+          editable: false
+          jsonData: {httpHeaderName1: Authorization, tlsAuthWithCACert: true}
+          secureJsonData:
+            httpHeaderValue1: Bearer $__file{/run/aiops/service-token}
+            tlsCACert: $__file{/run/aiops-tls/ca.pem}
+  dashboardProviders:
+    dashboards.yaml:
+      # The dashboards of deploy/dashboards, read-only in the server.
+      apiVersion: 1
+      providers:
+        - name: aiops
+          folder: AIOps
+          type: file
+          allowUiUpdates: false
+          options: {path: /etc/aiops/dashboards}
+  resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}

@@ -1,0 +1,18 @@
+apiVersion: v2
+name: aiops
+description: The server of a site on Kubernetes, with the telemetry stack behind its tenant gateway (profile self-host-full), or beside observability systems that the site has already (profile aiops-only).
+type: application
+version: 0.1.0
+appVersion: 0.1.0
+kubeVersion: ">=1.30.0-0"
+home: https://github.com/mutex-solutions/aiops-platform
+sources: [https://github.com/mutex-solutions/aiops-platform]
+annotations:
+  artifacthub.io/license: Apache-2.0
+# Each packaged unmodified, by the digest that the upstream register holds; make chart-archives
+# fetches it. The metrics store and the profiles store have templates of our own
+# (08-profiles-roadmap-adrs.md section 4.1).
+dependencies:
+  - {name: loki, alias: logsStore, version: 21.2.0, repository: "https://grafana-community.github.io/helm-charts", condition: logsStore.enabled}
+  - {name: tempo, alias: tracesStore, version: 3.2.1, repository: "https://grafana-community.github.io/helm-charts", condition: tracesStore.enabled}
+  - {name: grafana, alias: dashboardUi, version: 14.4.1, repository: "https://grafana-community.github.io/helm-charts", condition: dashboardUi.enabled}

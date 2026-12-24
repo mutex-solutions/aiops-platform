@@ -21,6 +21,6 @@ type Config struct{}
 // Plugin is the row.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID:       ID,
-	Provides: []kernel.AnyKey{tenants.Key},
+	Provides: []kernel.AnyKey{tenants.MintKey},
 	Apply:    func(c *kernel.Context, _ *Config) error { return tenants.ProvideMint(c) },
 })

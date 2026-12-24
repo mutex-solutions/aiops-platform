@@ -97,8 +97,9 @@ func TestPublishReachesListener(t *testing.T) {
 	f, p := fake.New()
 	var got []composition.Applied
 	var ops []reload.Status
+	var told []reload.CommitterState
 	l := kernel.Define(kernel.Plugin{ID: "aiops/listener",
-		Hooks: []kernel.HookUse{reload.Applied.Use(kernel.DefaultStage), reload.Operation.Use(kernel.DefaultStage)},
+		Hooks: []kernel.HookUse{reload.Applied.Use(kernel.DefaultStage), reload.Operation.Use(kernel.DefaultStage), reload.Committer.Use(kernel.DefaultStage)},
 		Apply: func(c *kernel.Context, _ any) error {
 			reload.Applied.On(c, kernel.DefaultStage, func(_ context.Context, a composition.Applied) (any, error) {
 				got = append(got, a)
@@ -106,6 +107,10 @@ func TestPublishReachesListener(t *testing.T) {
 			})
 			reload.Operation.On(c, kernel.DefaultStage, func(_ context.Context, r reload.Result) (any, error) {
 				ops = append(ops, r.Status)
+				return nil, nil
+			})
+			reload.Committer.On(c, kernel.DefaultStage, func(_ context.Context, s reload.CommitterState) (any, error) {
+				told = append(told, s)
 				return nil, nil
 			})
 			return nil
@@ -124,5 +129,8 @@ func TestPublishReachesListener(t *testing.T) {
 	}
 	if len(ops) != 2 || ops[0] != reload.Running || ops[1] != reload.RolledBack {
 		t.Errorf("listener heard %v", ops)
+	}
+	if err := f.Tell(t.Context(), reload.CommitterState{Reason: "no"}); err != nil || len(told) != 1 || told[0].Held || told[0].Reason != "no" {
+		t.Errorf("Tell = %v, heard %+v", err, told)
 	}
 }

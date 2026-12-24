@@ -1,0 +1,171 @@
+{
+ "resources": [
+  {
+   "@type": "type.googleapis.com/envoy.config.cluster.v3.Cluster",
+   "connect_timeout": "5s",
+   "load_assignment": {
+    "cluster_name": "kernel-edge",
+    "endpoints": [
+     {
+      "lb_endpoints": [
+       {
+        "endpoint": {
+         "address": {
+          "socket_address": {
+           "address": "kernel",
+           "port_value": 8082
+          }
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "metadata": {
+    "filter_metadata": {
+     "gateway": {
+      "listeners": "adc6711bcc41e54b249dece5ba459577724fe674babfcaa50534006d07e5dd99"
+     }
+    }
+   },
+   "name": "kernel-edge",
+   "per_connection_buffer_limit_bytes": 65536,
+   "transport_socket": {
+    "name": "envoy.transport_sockets.tls",
+    "typed_config": {
+     "@type": "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext",
+     "common_tls_context": {
+      "alpn_protocols": [
+       "http/1.1"
+      ],
+      "tls_params": {
+       "tls_maximum_protocol_version": "TLSv1_3",
+       "tls_minimum_protocol_version": "TLSv1_2"
+      },
+      "validation_context": {
+       "match_typed_subject_alt_names": [
+        {
+         "matcher": {
+          "exact": "kernel"
+         },
+         "san_type": "DNS"
+        }
+       ],
+       "trusted_ca": {
+        "filename": "/etc/gateway-tls/edge-ca.pem"
+       }
+      }
+     },
+     "max_session_keys": 0,
+     "sni": "kernel"
+    }
+   },
+   "type": "STRICT_DNS"
+  },
+  {
+   "@type": "type.googleapis.com/envoy.config.cluster.v3.Cluster",
+   "connect_timeout": "5s",
+   "load_assignment": {
+    "cluster_name": "metrics-store.compactor",
+    "endpoints": [
+     {
+      "lb_endpoints": [
+       {
+        "endpoint": {
+         "address": {
+          "socket_address": {
+           "address": "metrics-store",
+           "port_value": 9009
+          }
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "name": "metrics-store.compactor",
+   "per_connection_buffer_limit_bytes": 65536,
+   "type": "STRICT_DNS"
+  },
+  {
+   "@type": "type.googleapis.com/envoy.config.cluster.v3.Cluster",
+   "connect_timeout": "5s",
+   "load_assignment": {
+    "cluster_name": "metrics-store.distributor",
+    "endpoints": [
+     {
+      "lb_endpoints": [
+       {
+        "endpoint": {
+         "address": {
+          "socket_address": {
+           "address": "metrics-store",
+           "port_value": 9009
+          }
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "name": "metrics-store.distributor",
+   "per_connection_buffer_limit_bytes": 65536,
+   "type": "STRICT_DNS"
+  },
+  {
+   "@type": "type.googleapis.com/envoy.config.cluster.v3.Cluster",
+   "connect_timeout": "5s",
+   "load_assignment": {
+    "cluster_name": "metrics-store.query",
+    "endpoints": [
+     {
+      "lb_endpoints": [
+       {
+        "endpoint": {
+         "address": {
+          "socket_address": {
+           "address": "metrics-query",
+           "port_value": 9009
+          }
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "name": "metrics-store.query",
+   "per_connection_buffer_limit_bytes": 65536,
+   "type": "STRICT_DNS"
+  },
+  {
+   "@type": "type.googleapis.com/envoy.config.cluster.v3.Cluster",
+   "connect_timeout": "5s",
+   "load_assignment": {
+    "cluster_name": "metrics-store.ruler",
+    "endpoints": [
+     {
+      "lb_endpoints": [
+       {
+        "endpoint": {
+         "address": {
+          "socket_address": {
+           "address": "metrics-store",
+           "port_value": 9009
+          }
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "name": "metrics-store.ruler",
+   "per_connection_buffer_limit_bytes": 65536,
+   "type": "STRICT_DNS"
+  }
+ ]
+}

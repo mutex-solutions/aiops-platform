@@ -169,20 +169,29 @@ func TestReleaseAndBuilderImage(t *testing.T) {
 		t.Errorf("the SBOM of the release aiopsctl lacks the module of the suite binaries: %v", err)
 	}
 
+	if out := os.Getenv("AIOPS_RELEASE_OUT"); out != "" { // make charts-install installs what this case built
+		if err := os.CopyFS(out, os.DirFS(q.Out)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	layout := filepath.Join(q.Out, "image")
 	reg := ocitest.New(t, ocitest.Options{})
 	refs := pushLayout(t, reg, "aiops/release", layout)
-	img, bld, rel := refs["latest"], refs["builder"], refs[""]
+	img, bld, rel, cli := refs["latest"], refs["builder"], refs[""], refs["aiopsctl"]
 	if img.digest == "" || bld.digest == "" || rel.digest == "" {
 		t.Fatalf("the layout holds the release image %q, the builder image %q and the release artifact %q", img.digest, bld.digest, rel.digest)
 	}
 	if rel.subject != img.digest || rel.annotations[builder.BuilderAnnotation] != bld.digest || !sameList(rel.layers, "application/vnd.aiops.distribution.manifest.v1+yaml", "application/vnd.dev.sigstore.bundle.v0.3+json") {
 		t.Errorf("the release artifact %+v: a referrer of %s with the manifest and its bundle, annotated with the builder image %s", rel, img.digest, bld.digest)
 	}
+	if cli.digest == "" || rel.annotations[builder.CtlAnnotation] != cli.digest {
+		t.Errorf("the release artifact names the image aiopsctl %q, and the layout holds %q", rel.annotations[builder.CtlAnnotation], cli.digest)
+	}
 	for _, c := range []struct {
 		m    ref
 		want []string
 	}{
+		{cli, []string{"aiopsctl", "NOTICE", "aiopsctl.spdx.json", "THIRD_PARTY_LICENSES/golang.org/toolchain/LICENSE"}},
 		{img, []string{"aiops", "NOTICE", "aiops.spdx.json", "THIRD_PARTY_LICENSES/golang.org/toolchain/LICENSE"}},
 		{bld, []string{"aiopsctl", "NOTICE", "builder.spdx.json", "SOURCE-OFFER", "cache/aiopsctl/toolchain/" + builder.ToolchainVersion + "/bin/go",
 			"THIRD_PARTY_LICENSES/golang.org/toolchain/src/cmd/vendor/github.com/google/pprof/third_party/svgpan/LICENSE"}},

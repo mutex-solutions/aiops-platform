@@ -1,0 +1,19 @@
+The cluster {{ (index .Values "k8s-monitoring").cluster.name }} is enrolled at {{ .Values.edgeUrl }} and sends through its gateway.
+
+  See it in the inventory:    aiopsctl agent list
+  Change the features:        edit the features document, then
+                              aiopsctl agent render --profile agent-k8s --edge-url {{ .Values.edgeUrl }} --cluster {{ (index .Values "k8s-monitoring").cluster.name }} -f <document> > values.yaml
+                              helm upgrade {{ .Release.Name }} <chart> -n {{ .Release.Namespace }} -f values.yaml
+  Send OTLP from a workload:  {{ .Release.Name }}-receiver.{{ .Release.Namespace }}.svc:4317 (gRPC) or :4318 (HTTP), where otlpReceiver is on
+  Rotate the client secret:   helm upgrade with another enrol.rotation; no collector restarts
+
+The client of the cluster is in the Secret aiops-agent-client, which Helm does not own. helm uninstall
+leaves it, so that an install that follows keeps the agent id. To remove the cluster for good:
+
+  aiopsctl agent revoke <agent id>
+  kubectl -n {{ .Release.Namespace }} delete secret aiops-agent-client
+{{- if .Values.enrol.token }}
+
+The bootstrap token stands in the values of this release, which Helm stores in the cluster. End it
+now with aiopsctl agent token revoke, and give enrol.tokenSecret from the next install on.
+{{- end }}

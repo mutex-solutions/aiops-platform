@@ -101,7 +101,7 @@ func (h *Handshake) Register(definition, hook, stage string) error {
 		return nil
 	}
 	switch name, _, _ := strings.Cut(definition, "@"); {
-	case sd.Hooks[hook].Remote != "yes":
+	case !sd.Hooks[hook].remote():
 		return deny(CheckRemoteScope, "the registration is a listener on a hook that %s does not own marked remote (ADR-041 decision 14)", what)
 	case !requiredAt(h.man, name, sd):
 		return deny(CheckRemoteScope, "the registration is a listener of %s, which requires.definitions of the kept manifest does not name (ADR-048 decision 39)", what)

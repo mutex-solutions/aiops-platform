@@ -250,9 +250,9 @@
    "id": "a7",
    "from": "approval",
    "to": "change-hub",
-   "label": "decided, dispatch",
+   "label": "decided",
    "variant": "dashed",
-   "labelDx": 64,
+   "labelDx": 40,
    "labelDy": 30
   },
   {
@@ -263,9 +263,9 @@
   },
   {
    "id": "a9",
-   "from": "change-hub",
-   "to": "rem",
-   "label": "Plan, Apply, Verify",
+   "from": "rem",
+   "to": "change-hub",
+   "label": "dispatch, report",
    "variant": "emphasis",
    "labelDy": -4
   },

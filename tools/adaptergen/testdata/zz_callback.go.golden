@@ -34,12 +34,14 @@ func (c Client) Write(ctx context.Context, in *WriteRequest) (*WriteReply, error
 	return out, nil
 }
 
-// Callbacks answers each callback of notes@0.3 with srv. None of them has a handle.
+// Callbacks answers each callback of notes@0.3 with srv. The context of each has the handle of
+// the callback (remote.Handle).
 func Callbacks(srv NotesServer) remote.CallbackServer { return callbacks{srv} }
 
 type callbacks struct{ srv NotesServer }
 
-func (s callbacks) ServeCallback(ctx context.Context, method string, payload, _ []byte) ([]byte, error) {
+func (s callbacks) ServeCallback(ctx context.Context, method string, payload, handle []byte) ([]byte, error) {
+	ctx = remote.WithHandle(ctx, handle)
 	switch method {
 	case "Read":
 		return remote.Answer(ctx, payload, new(ReadRequest), s.srv.Read)

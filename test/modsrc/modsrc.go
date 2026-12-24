@@ -17,11 +17,15 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/sumdb/dirhash"
 	modzip "golang.org/x/mod/zip"
 
+	"github.com/mutex-solutions/aiops-platform/dist"
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
+	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
 // Fill copies into the module source src, from the download cache of the Go module
@@ -170,6 +174,131 @@ func Zip(tb testing.TB, src, path, version, dir string) string {
 		tb.Fatal(err)
 	}
 	return sum
+}
+
+// Contrib writes into dir the module contrib/<name> of the repository, the plugin
+// contrib/<name>, as plugin new commands --contrib writes it for the release version and
+// its author fills it in: it contributes the command example, which ends at once. edit
+// changes its files before they are resolved through the module source src, with a module
+// cache beside dir, and its generated half is written. It returns the module path.
+func Contrib(tb testing.TB, src, dir, name, version string, edit func(files map[string]string)) string {
+	tb.Helper()
+	data, err := templates.NewData("acme/"+name, version, true)
+	var rendered map[string][]byte
+	if err == nil {
+		rendered, err = templates.Render("commands", data)
+	}
+	if err != nil {
+		tb.Fatal(err)
+	}
+	files := map[string]string{"fixtures/commands/paths.json": `[{"path": "example", "summary": "An example command."}]` + "\n"}
+	for p, b := range rendered {
+		files[p] = string(b)
+	}
+	files["internal/command/command.go"] = strings.Replace(files["internal/command/command.go"], "return ErrNotImplemented", "return ctx.Err()", 1)
+	if edit != nil {
+		edit(files)
+	}
+	for p, s := range files {
+		at := filepath.Join(dir, filepath.FromSlash(p))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(at), 0o755), os.WriteFile(at, []byte(s), 0o644)); err != nil {
+			tb.Fatal(err)
+		}
+	}
+	for k, v := range map[string]string{"GOPROXY": "file://" + filepath.ToSlash(src), "GOSUMDB": "off", "GOFLAGS": "-mod=mod -modcacherw", "GOWORK": "off",
+		"GOMODCACHE": filepath.Join(filepath.Dir(dir), "mod"), "GONOSUMDB": "", "GOPRIVATE": "", "GOTOOLCHAIN": "local"} {
+		defer tb.Setenv(k, os.Getenv(k)) // plugingen reads the environment of the process
+		tb.Setenv(k, v)
+	}
+	resolve := func(args ...string) {
+		cmd := exec.Command("go", args...)
+		cmd.Dir = dir
+		if b, err := cmd.CombinedOutput(); err != nil {
+			tb.Fatalf("go %s of %s: %v\n%s", strings.Join(args, " "), data.ID, err, b)
+		}
+	}
+	resolve("mod", "tidy")
+	if err := plugingen.Write(dir); err != nil {
+		tb.Fatal(err)
+	}
+	resolve("list", "-deps", "-test", "./...") // the modules of the generated tests, with their go.sum lines
+	return data.Module
+}
+
+// Tree returns a copy of the repository at repo that holds the Go module contrib/<name> of
+// Contrib as a contributor's pull request adds it: resolved through the module source src
+// of a release at version, then with a replace line of each SDK module, required and
+// replaced by the root module's go.mod, and listed in dist/contrib.yaml. The copy leaves
+// out docs/, python/ and every hidden directory.
+func Tree(tb testing.TB, repo, src, name, version string) string {
+	tb.Helper()
+	root := filepath.Join(tb.TempDir(), "tree")
+	err := filepath.WalkDir(repo, func(p string, e os.DirEntry, err error) error {
+		rel, _ := filepath.Rel(repo, p)
+		to := filepath.Join(root, rel)
+		switch {
+		case err != nil:
+			return err
+		case e.IsDir() && (rel == "docs" || rel == "python" || rel != "." && strings.HasPrefix(e.Name(), ".")):
+			return filepath.SkipDir
+		case e.IsDir():
+			return os.MkdirAll(to, 0o755)
+		case !e.Type().IsRegular():
+			return nil
+		}
+		b, err := os.ReadFile(p) // a copy and no link: the go.mod of the tree is written again
+		return errors.Join(err, os.WriteFile(to, b, 0o644))
+	})
+	if err != nil {
+		tb.Fatal(err)
+	}
+	dir := filepath.Join(root, "contrib", name)
+	path := Contrib(tb, src, dir, name, version, nil)
+	edit := func(file string, change func(f *modfile.File) error) {
+		data, err := os.ReadFile(file)
+		var f *modfile.File
+		if err == nil {
+			f, err = modfile.Parse(file, data, nil)
+		}
+		if err == nil {
+			err = change(f)
+		}
+		if err == nil {
+			f.Cleanup()
+			data, err = f.Format()
+		}
+		if err = errors.Join(err, os.WriteFile(file, data, 0o644)); err != nil {
+			tb.Fatal(err)
+		}
+	}
+	edit(filepath.Join(dir, "go.mod"), func(f *modfile.File) error {
+		var errs []error
+		for _, r := range f.Require {
+			if sub, ok := strings.CutPrefix(r.Mod.Path, dist.ModulePath+"/"); ok {
+				errs = append(errs, f.AddRequire(r.Mod.Path, "v0.0.0"), f.AddReplace(r.Mod.Path, "", "../../"+sub, ""))
+			}
+		}
+		return errors.Join(errs...)
+	})
+	edit(filepath.Join(root, "go.mod"), func(f *modfile.File) error {
+		return errors.Join(f.AddRequire(path, "v0.0.0"), f.AddReplace(path, "", "./contrib/"+name, ""))
+	})
+	if err := os.WriteFile(filepath.Join(root, "dist", "contrib.yaml"), []byte("extends: dist.yaml\ncontrib: ["+path+"]\n"), 0o644); err != nil {
+		tb.Fatal(err)
+	}
+	return root
+}
+
+// Raise writes into the module source src the module path at the version raised, a copy of
+// its zip and its go.mod at version, which the source holds.
+func Raise(tb testing.TB, src, path, version, raised string) {
+	tb.Helper()
+	esc, _ := module.EscapePath(path)
+	at, dir := filepath.Join(src, esc, "@v"), tb.TempDir()
+	if err := modzip.Unzip(dir, module.Version{Path: path, Version: version}, filepath.Join(at, version+".zip")); err != nil {
+		tb.Fatal(err)
+	}
+	Zip(tb, src, path, raised, dir)
 }
 
 // LinkTree links every file under from into to, at the same path.

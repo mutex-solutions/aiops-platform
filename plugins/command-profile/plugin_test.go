@@ -179,14 +179,14 @@ func (w *world) run(ctx context.Context, argv ...string) int {
 func TestRenderResolvesPaths(t *testing.T) {
 	w := newWorld(t, &stub{}, "/home")
 	if code := w.run(t.Context(), "profile", "render", "--profile", "demo", "--bundles", "b", "--patch", "p.yml", "--patch", "/abs.yml",
-		"--dist", "d", "--server", "--role", "api,worker", "--role", "edge"); code != 0 {
+		"--dist", "d", "--server", "--role", "api,worker", "--role", "edge", "--accept-loss", "kv", "--accept-loss", "blob"); code != 0 {
 		t.Fatalf("exit %d: %s", code, w.err.String())
 	}
 	want := launch.RenderRequest{Home: "/home", Profile: "demo", Bundles: "/work/b", Patches: []string{"p.yml", "/abs.yml"},
 		Roles: []string{"api", "worker", "edge"}, Server: true, Against: "/work/d/distribution.yaml", Dir: "/work"}
 	got := w.s.lastRender()
-	if fmt.Sprint(got.RenderRequest) != fmt.Sprint(want) || got.Env == nil {
-		t.Errorf("request %+v, want %+v and the environment", got, want)
+	if fmt.Sprint(got.RenderRequest) != fmt.Sprint(want) || got.Env == nil || fmt.Sprint(got.AcceptLoss) != "[kv blob]" {
+		t.Errorf("request %+v, want %+v, the environment and the losses of kv and blob", got, want)
 	}
 	w.run(t.Context(), "profile", "render", "--profile", "demo", "--home", "h")
 	if got := w.s.lastRender(); got.Home != "/work/h" || got.Bundles != "" || got.Against != "" {

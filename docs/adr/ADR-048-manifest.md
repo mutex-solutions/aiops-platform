@@ -3,8 +3,8 @@
 - Status: **accepted by the project owner: the S2a part on 2026-11-23, the S2b part on
   2026-11-27.** The owner answered the questions of each part on its date with the
   recommended option of each: "Owner answers of 2026-11-23" records decisions 21 to 24,
-  "Owner answers of 2026-11-27" decisions 43 to 47. The S6a part (Scope) and the points
-  of decisions 20 and 42 stay open. Where an answer changes a line of `00-decisions.md`,
+  "Owner answers of 2026-11-27" decisions 43 to 47. The S6a part (Scope) is decided at the
+  end, on 2026-12-23. The points of decisions 20 and 42 stay open. Where an answer changes a line of `00-decisions.md`,
   the question names it, and `00` is edited in the commit that records it (`08:996`).
 - Scope: the S2a part of ADR-048 (`08:1179`; `00:782`), manifest schema 1.0, which S2a
   delivers (`08:694`). The S6a part of the same ADR, index format 1.0 with the trust roots
@@ -440,11 +440,10 @@ reference field".
 | 3, from S2b | `requires.remoteProtocol`; the manifest digest | `08:499`; `07:1886` |
 | 4 | `stability` | `08:500` |
 | 5 | `id`, `runtimes`; `id` for the reserved owners (decision 14) | `08:501` |
-| 7 | `provides`, `uses`, `hooks` | `08:503` |
+| 7 | `provides`, `uses`, `hooks`; from S8a, for a contributor to `harnesses`, `registers`, `capabilities.network` and `runtimes` too (ADR-051 decision 10, which names this check) | `08:503`; `07:1895`; harness:58 |
 | 8 | `id` and `instantiable` of the plugin a row names; from S4a, `scope` and `uses` for a `scope: tenant` plugin that injects the process form of a bound key; from S4b, `scope` and the fields of the tenant-toggleable test of `07:141`, at least `registers` and `hooks` (decision 20) | `08:504` |
 | 9, from S2b | `scope`, `runtimes`, `provides`, `registers`, `hooks`, and `uses`, since the contribution set includes the callbacks a remote plugin calls (`08:389`) | `08:505` |
 | 10 | `requires.definitions`; `provides` and `registers`, which name the definitions whose suite revision it asks for; `runtimes`, which tells a pack, whose attestation names a scenario version | `08:506`; ADR-060 decision 56 |
-| The check that ADR-051 names, from S8a | `registers`, for a `harnesses` contribution; `uses`; `capabilities.network`; `runtimes` | `07:1895`; harness:58 |
 
 Outside the gate, install reads `id`, for the group its rows mount under and the content
 directory (`08:391`; `07:1328`); `version`, for `plugins.lock` (`07:122`); and
@@ -724,6 +723,9 @@ above leaves a point to a question, the decision here settles it.
     takes one scope is settled by the scope ADR of S4a, with `tenant-trees` (decision
     20); until then such a row mounts at process scope, the only scope that exists. `00`
     is not edited, and the comment of `07:94` becomes "a set of process and tenant".
+    Settled 2026-12-23 (ADR-065 decision 5): such a row runs at process scope until S4b,
+    and gate check 8 judges it as one, so its clause on `scope: tenant` reads `[tenant]`
+    alone.
 
 23. **Step 1 of `plugin check` decides a reserved owner by where the code is** (Q3 (a)).
     An `aiops` id passes only in a module whose path is the root module path of this
@@ -933,7 +935,7 @@ Reading the sources against each other and against the code at `bbfd839` shows:
 | `entrypoint` | A string | Required; decision 28 | `07:148`, `:160` |
 | `[publisher]` | A table of `id`, `name` and `url` | Decision 4 | `07:162-163` |
 | `[support]` | A table of `url` and `email` | Decision 4 | `07:131` |
-| `[capabilities]` | A table of `network` and `secrets`, each an array of strings | Decision 4. Install refuses a remote manifest that lists a `network` entry until the allow-list is built (ADR-063 decision 56) | `07:135`, `:165-167` |
+| `[capabilities]` | A table of `network` and `secrets`, each an array of strings | Decision 4. Install refuses a remote manifest that lists a `network` entry until the allow-list is built (ADR-063 decision 56); built on 2026-12-23 (ADR-047, the addition proposed on that date) | `07:135`, `:165-167` |
 | `[[integrates]]` | An array of tables of `system`, `versions`, `tested`, `credential` and `license` | Decision 5 | `07:136` |
 | `[python]` | A table with the key `module`, a string, and with question Q9 (b) the three keys that option names | Decision 26. Written to no file | `07:79` |
 
@@ -2085,7 +2087,7 @@ check 1 refuses it. The kinds are:
 | `secretScope` | `kind` alone | A secret scope, derived in the same way. |
 | `jobKind` | `name`, `class` | A job kind under the plugin's derived prefix; `class` is one of `ingest`, `notify`, `investigate`, `remediate`, `reconcile`, `compliance`, `deliver`, `report`. |
 | `sidecar` | `name` | A sidecar instance; check 1 refuses the entry until `sidecars-kubernetes` (S4b/S9b). |
-| `external` | `name` | An external step; check 1 refuses the entry until `stack-provisioning` (S7). |
+| `external` | `name` | An external step; check 1 refused the entry until `stack-provisioning` (S7), and admits it from the note of 2026-12-24. |
 | `definitionOwned` | `key`; from the note of 2026-12-22 `name` (a lowercase SQL identifier), `version` (positive integer) and `digest` (64 lowercase hexadecimal digits) | A namespace of a definition, named by that definition's key; its name and SQL are the definition's. |
 
 A `definitionOwned` entry is admitted only from a plugin whose `provides` holds the
@@ -2124,7 +2126,8 @@ Check 1 reads the in-process manifest alone and denies when:
 - a `platformTables` entry appears in the schema of a plugin whose `uses` does not
   hold `platformSql`;
 - a migration is marked `contract` at S3;
-- a `sidecar` or `external` entry appears before the step that reconciles it;
+- a `sidecar` entry appears before the step that reconciles it (an `external` entry too,
+  until the note of 2026-12-24);
 - an instantiable plugin (`instantiable: true`) declares anything outside a `kv`
   prefix, a `blob` prefix and a secret scope.
 
@@ -2320,3 +2323,49 @@ points of the generated half are added.
   a call whose method is a keyword, a name of the module, the name of another call, `call`,
   the method of the envelope, or a name with a leading underscore, which the envelope keeps
   for itself. `registration_name`, `config_updated` and `key` stay free there.
+
+Note of 2026-12-23 on the callback of `tenants` (S4a; ADR-065, card T14; decided under the
+owner's delegation of 2026-12-05). It is declared `as: need` alone, as `secrets` is, and gives
+no entry of `durable`: the plugin keeps nothing by it. The definition declares five keys, of
+which `authz` is open too. A module of a definition marked `callback` holds an object for the
+key of the definition's own name alone, since a `Callback` names a definition and that key
+answers it (decision 31, "per key that a remote plugin may call"; ADR-041 decision 13). This
+replaces the sentence of decision 33 that a definition with several keys offers one object
+per key. A manifest written by hand with `uses` of `authz` is refused where the value is built,
+by `plugin check` and at boot, as one that names a key outside the set is. Not chosen: an object for
+each open key, whose client then makes the calls of `tenants` under the name `authz`; and a
+mark per key in `definition.yaml`, which waits for the definition that is `contrib` and
+`callback` (decision 39).
+
+Note of 2026-12-24 on external steps (S7; ADR-068 decision 30; ADR-042 decision 11). Check 1
+admits an `external` entry of in-process code, in a plugin that is not instantiable. Its first
+declarer is `stack-provisioning`, with one entry for each store of the stack. No reconciler has
+the kind: the plugin performs the step and records it, so check 1 has nothing more to read than
+the shape. Three refusals stand: a `sidecar` entry until `sidecars-kubernetes`, an `external`
+entry of an instantiable plugin (check 1), and one of remote code (check 9).
+
+## Addition of 2026-12-23: the S6a part, index format 1.0
+
+Status: accepted 2026-12-23 under the owner's delegation of 2026-12-05, with ADR-067, the
+scope of S6a, whose decisions 13 to 19 hold the text. It closes the first item of decision
+20 and what decisions 1, 5 and 40 leave to the index.
+
+- **The document and an entry** are those of `07` §9, "Index", in the form of ADR-067
+  decision 13. An entry also has `title`, `description`, `source` and `support` of the
+  manifest of its newest version (decision 5; `07` §2).
+- **The digest of an index entry** (decisions 1 and 40). `manifestDigest` is the SHA-256 of
+  `plugin.yaml`, as in the handshake. `artifact` names the OCI manifest by digest, as
+  `plugins.lock` does, and the descriptor of `plugin.yaml` in that manifest ties the two.
+- **Trust roots for indexes** are `indexes` of `trust.yaml` (ADR-067 decision 17). The
+  reserved owners of decision 14 are listed beside `key: release` alone.
+- **`renamedTo`** is followed once, to an id that the index lists and that its patterns
+  cover; a composition refuses any other. A version that the old entry still lists
+  stays what it was.
+- **`compat`** has the four statuses of `08` §2.5 and no other, written by the composition,
+  which keeps those of earlier releases.
+- **The driven process** (decision 5). The lint of the project index refuses an entry with
+  an `integrates[].license` that leaves no open licence to take, a `contrib` pack
+  included. It refuses `credential: broader` and a missing `source` or `support`.
+- **The re-certification job** and its trigger stay as `08` §2.5 and `00` §7.3 have
+  them: it is built when the first listed plugin with code outside `contrib/` uses a stable
+  definition, and nothing of format 1.0 waits for it. Its result is a `compat` entry.

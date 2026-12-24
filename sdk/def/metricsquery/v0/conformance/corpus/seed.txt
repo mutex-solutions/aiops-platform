@@ -1,0 +1,8 @@
+# TYPE node_load1 gauge
+node_load1{fleet_collector_id="agent-1",host_name="web-1"} 0.5 1766400000
+node_load1{fleet_collector_id="agent-1",host_name="web-1"} 1.25 1766400060
+node_load1{fleet_collector_id="agent-1",host_name="web-1"} 2 1766400120
+node_load1{fleet_collector_id="agent-2",host_name="web-2"} 4 1766400000
+node_load1{fleet_collector_id="agent-2",host_name="web-2"} 4 1766400060
+node_load1{fleet_collector_id="agent-2",host_name="web-2"} 4 1766400120
+# EOF

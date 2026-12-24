@@ -94,7 +94,7 @@ func moduleImport(root, mod, dir string, test, main bool, imp string) []string {
 		// The tests of the two sql rows mount them together for their suite.
 		pair := mod == modPath && filepath.Dir(dir) == filepath.Join(root, "plugins") && sqlPair(filepath.Base(dir), test, imp)
 		host := main && (isHost(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
-		other = !(isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || test && isTestkit(imp) || proxy || pair || host)
+		other = !(isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || isGate(imp) || isGuard(imp) || isEntity(imp) || isAPI(imp) || test && isTestkit(imp) || proxy || pair || host)
 	case hasPath(imp, mod):
 		_, err := os.Stat(filepath.Join(pkg, "plugin.yaml"))
 		other = err == nil
@@ -182,6 +182,7 @@ func Module(dir string, std Std) ([]Finding, error) {
 		}
 	}
 	pkgs := map[string]map[string]string{}
+	var files []vetResult
 	err = walkGo(dir, "", func(p, rel string, test bool) error {
 		fset := token.NewFileSet()
 		f, err := parser.ParseFile(fset, p, nil, parser.ImportsOnly|parser.SkipObjectResolution)
@@ -206,6 +207,8 @@ func Module(dir string, std Std) ([]Finding, error) {
 			allow = []string{"os/signal.NotifyContext", "os.Exit"}
 		}
 		r, err := vetFile(p, rel, false, id, allow...)
+		r.root = !strings.Contains(rel, "/")
+		files = append(files, r)
 		for _, v := range r.violations {
 			out = append(out, findingOf(v))
 		}
@@ -219,14 +222,18 @@ func Module(dir string, std Std) ([]Finding, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, files := range pkgs {
-		r, err := vetMethods(files, imp, false, id)
+	for _, pkg := range pkgs {
+		r, err := vetMethods(pkg, imp, false, id)
 		if err != nil {
 			return nil, err
 		}
+		files = append(files, r)
 		for _, v := range r.violations {
 			out = append(out, findingOf(v))
 		}
+	}
+	for _, v := range unlisted(id, files) {
+		out = append(out, findingOf(v))
 	}
 	return out, nil
 }

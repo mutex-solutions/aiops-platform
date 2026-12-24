@@ -13,8 +13,8 @@
 // Inspect and Verify (the OCI artifact of ADR-047 decision 1, its signature and its
 // attestation as referrers, ADR-020 decisions 2, 9 and 24), New and Check (plugin new
 // and plugin check, through the toolbox), and Gate, Install, Enable, Disable and
-// Remove (plugin gate --against and the plugins of a profile, which submit over the
-// socket of ADR-062). Pack and Verify run the suites of plugin check as Check runs
+// Remove (plugin gate --against and the plugins of a profile, which ask the plugin
+// manager of the process that runs the profile, ADR-067 decision 2). Pack and Verify run the suites of plugin check as Check runs
 // them, and a binary that does not carry them reports the suite step as not built
 // (ADR-060 decision 46). Build, added at 0.3, is dist build through the builder of
 // the toolbox (ADR-044); Smoke, added at 0.4, is plugin smoke through the same builder,
@@ -22,5 +22,8 @@
 // 0.5, are plugin start and plugin renew-kernel, through Unit of the toolbox (ADR-061
 // decisions 45, 46, 70 and 73); since 0.5 New, Check, Verify, Smoke and Inspect serve
 // remote code too (ADR-061 decisions 50, 51 and 53 to 56). Purge, added at 0.7, is plugin
-// purge, which the running process answers over the same socket (ADR-061 decision 86).
+// purge, which the running process answers in the same way (ADR-061 decision 86).
+// Agent, added at 0.8, is agent render and agent check, through the parts Run and Agent of the
+// toolbox (ADR-061 decisions 89 and 90). AddIndex, ComposeIndex, SignIndex, VerifyIndex, Search
+// and Resolve, of 0.8 too, are the index commands and plugin search (ADR-061 decision 88).
 package operations

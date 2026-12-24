@@ -1,0 +1,37 @@
+# aiops-sdk manifest wrote this file from plugin.toml: do not edit it by hand.
+manifestVersion: "1.0"
+id: "aiops-test/freeze"
+version: "0.1.0"
+title: "The test change freeze"
+description: "Denies every change on a Sunday, through the two gates of a write."
+license: "Apache-2.0"
+publisher:
+  id: "aiops-test"
+stability: "experimental"
+scope:
+  - "process"
+runtimes:
+  - "remote"
+entrypoint: "python -m freeze"
+uses: []
+provides: []
+registers: []
+hooks:
+  - hook: "approval/gates"
+    stage: "window"
+  - hook: "change/pre-dispatch"
+    stage: "policy"
+configSchema:
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+  "additionalProperties": false
+  "properties": {}
+  "type": "object"
+durable: []
+requires:
+  remoteProtocol:
+    - 0
+  definitions:
+    "approval":
+      - "0.1"
+    "changes":
+      - "0.1"

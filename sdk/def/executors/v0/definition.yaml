@@ -1,0 +1,10 @@
+# Layout: 07-c4-plugin-sdk.md section 4.1 (R13), fixed by ADR-060 decision 7.
+# Contract: 00-decisions.md sections 2.2 and 4.1 (class P), 03-c3-kernel.md section 5 and A16,
+# 07-c4-plugin-sdk.md sections 4.3, 4.6 and 8.2, ADR-019 decisions 6 to 8, ADR-066 decisions 1,
+# 8, 9 and 10 and its addition on P07. A remote executor is P2.
+key: executors
+version: "0.1"
+stability: preview
+class: {provider: bound, consumer: open}
+remote: "no"
+suite: 1

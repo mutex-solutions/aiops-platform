@@ -15,7 +15,8 @@
   `docs/design/plugin-system-2026-11.md`.
 - What is built: at this commit, of what follows, only `Generation.Unmounted` of
   decision 3. `durable` gains the refusals, the order and the records of decisions 2 to 7
-  with its leader; the socket and the command follow in group 7. Note of 2026-12-22: both
+  with its leader; the socket and the command follow in group 7. Decision 11 is built at S7
+  (its note of 2026-12-24). Note of 2026-12-22: both
   are built. `reload-socket` passes the purge on, and `aiopsctl plugin purge` sends it with
   `--confirm` (ADR-061 decision 86; ADR-062 decision 29). The tier of decision 9 stays L2.
 
@@ -185,6 +186,13 @@ Three facts of the code shaped the decisions:
     decision 17), with the scope, the tenant, who asked and the namespaces dropped. Until
     S5 it is not audited; the registry shows what was purged and not who asked.
 
+    Note of 2026-12-24: built (ADR-066 decision 17). `reload-socket` has `reload` write one record
+    of each purge that it was asked for to the chain of the platform, `plugin.purge`, once it ended: the
+    scope, the tenant, `uid <n>`, the namespaces dropped, those that the operator cleared by hand
+    (decision 11), and the outcome with the causes of a refusal. A purge that a crash ends between the
+    drop and the record leaves none, and the registry shows it; a purge that is repeated has a record of
+    its own. A site with no provider of `audit` has none either, as for a verdict.
+
 11. **An `external` namespace of a detached plugin** (decided under the owner's delegation
     of 2026-12-05). Only the plugin that declared an `external` step can perform it, so
     with the plugin detached the purge stops at step 1 of decision 4 and names the
@@ -206,10 +214,50 @@ Three facts of the code shaped the decisions:
     declares an `external` step (ADR-064 decision 26). Until then gate check 1 refuses
     such a declaration, so no registry can hold one, and `aiopsctl` has no such flag.
 
+    Note of 2026-12-24: built with `stack-provisioning` (ADR-068 decision 30), in minor 0.2
+    of `durable`. What the text above leaves open is decided under the owner's delegation of
+    2026-12-05:
+    - **How a plugin says that it performed a step.** `Durable.Performed(ctx, op, names...)`
+      records it for the tenant of the handle in `ctx` and for the plugin that resolved the
+      key, and refuses a name that its manifest does not declare. The kind `external` has no
+      reconciler, and `Declare` refuses it: a purge asks the reconciler of a kind for every
+      scope, and no plugin can clear what another one made. Options: (a) as written; (b) one
+      reconciler for each plugin that declares a step, which `durable` calls: a purge refuses a
+      scope that has a row (decision 3), so it would never be called. Taken: (a).
+    - **When a namespace is on record.** The leader records those of a mounted row for the
+      tenant of the site, `default`, as it does every other kind, before any step: a site
+      that exists already asks for no create step again, and its stores hold data. The step
+      records any other tenant. A plugin installed again after a purge has its namespaces
+      active again.
+    - **The scope is the plugin's**, also where its row is under an artifact, as for a schema
+      and job kinds: rows of several artifacts share the one outside system.
+    - **The form of the record.** The state is `purged`, with `cleared_by` and `cleared_at`
+      beside it, which are empty where the plugin purged it itself. A state `cleared` of its
+      own was the alternative, and is one that a leader of the version before refuses to read
+      (ADR-064 decision 21: binary N-1 runs on schema N). The two columns are version 2 of the
+      schema of `durable`. A name that is recorded again keeps who came first.
+    - **Who recorded it** is `uid <n>` over the socket, the site user whom the peer check let
+      in; `admin-api` gives the principal from S6a.
+    - **The order.** The names are recorded before the checks of a purge, in a call of its own,
+      `Purge.Cleared`, which refuses a scope with a row and a name that is not on record, and
+      records nothing then. Where the purge is refused after that for another namespace, what
+      was recorded stays, so no step is asked for twice. The answer lists the cleared
+      namespaces beside what the purge dropped.
+    - **What the purge says while it waits** names each namespace and the flag.
+
 12. **S6a.** `plugin-manager` calls the same `durablePurge.Purge` from `admin-api`. It adds
     the approval decision and the audit entry around the call and repeats none of the
     checks of decisions 3 and 4. `reload-socket` then leaves, with the wire form of a
     purge (ADR-062 decision 15).
+
+    Note of 2026-12-24: built with `plugin-manager`. The approval is a ticket of the floor at
+    tier L2, for one purge of one scope by the person who asked; the first request opens it.
+    With no identity issuer the purge is refused (ADR-067 decision 12 and its note of this date).
+
+    Second note of 2026-12-24: `reload-socket` left, and `aiopsctl plugin purge` asks the plugin
+    manager (ADR-067 decision 11). What decision 10 and decision 11 record of who asked is the subject of
+    the caller, `site-operator` for `aiopsctl` on the host. The use of an approval is kept in
+    `limiter`, so it is spent for every process and after a restart.
 
 ## Consequences
 

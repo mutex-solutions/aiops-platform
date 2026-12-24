@@ -128,21 +128,35 @@ type caller struct {
 func join(t *testing.T, env Env, name string, topics ...string) *caller {
 	t.Helper()
 	p := &caller{env: env}
-	p.plugin = kernel.Define(kernel.Plugin{ID: "conformance/" + name, Inject: []kernel.Dep{kernel.Need(events.Key), kernel.Need(sql.Key)},
-		Apply: func(c *kernel.Context, _ any) error {
-			p.mu.Lock()
-			p.c, p.view, p.db = c, events.Key.Of(c), sql.Key.Of(c)
-			view := p.view
-			p.mu.Unlock()
-			for _, topic := range topics {
-				if err := view.Subscribe(c, topic, p.handle); err != nil {
-					return err
-				}
-			}
-			return nil
-		}})
+	p.plugin = kernel.Define(kernel.Plugin{ID: "conformance/" + name, Inject: []kernel.Dep{kernel.Need(events.Key), kernel.Need(sql.Key)}, Apply: p.apply(topics)})
 	p.back(t)
 	return p
+}
+
+func (p *caller) apply(topics []string) func(*kernel.Context, any) error {
+	return func(c *kernel.Context, _ any) error {
+		p.mu.Lock()
+		p.c, p.view, p.db = c, events.Key.Of(c), sql.Key.Of(c)
+		view := p.view
+		p.mu.Unlock()
+		for _, topic := range topics {
+			if err := view.Subscribe(c, topic, p.handle); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+// copyIn mounts the plugin of p, whose row is known by now, once more in the tree of a tenant, as a
+// plugin of tenant scope is, and subscribes it to topics there.
+func (p *caller) copyIn(t *testing.T, tenant string, topics ...string) *caller {
+	t.Helper()
+	q := &caller{env: p.env, plugin: p.plugin, scope: p.scope}
+	q.plugin.Apply = q.apply(topics)
+	q.fiber = deftest.Tree(t, p.env.Root, tenant).Plugin(q.plugin, nil)
+	deftest.Active(t, q.fiber)
+	return q
 }
 
 func (p *caller) back(t *testing.T) {
@@ -318,19 +332,14 @@ func Run(t *testing.T, mount Mount) {
 			env := mount(t)
 			p := join(t, env, "both", work)
 			_, view, db := p.views()
-			for name, in := range map[string]func(context.Context, func(sql.Tx) error) error{
-				"sql with no handle": db.InTx, "platformSql InTx": env.Platform.InTx, "platformSql PlatformTx": env.Platform.PlatformTx,
-			} {
-				err := in(t.Context(), func(tx sql.Tx) error {
-					err := view.EmitTx(tx, events.Event{Topic: work, Payload: []byte("no tenant")})
-					if !errors.Is(err, events.ErrRule4) || !strings.Contains(err.Error(), "rule 4") {
-						t.Errorf("%s: EmitTx = %v, want ErrRule4, which names the rule", name, err)
-					}
-					return nil
-				})
-				if err != nil {
-					t.Errorf("%s: the transaction = %v", name, err)
+			if err := db.InTx(t.Context(), func(tx sql.Tx) error {
+				err := view.EmitTx(tx, events.Event{Topic: work, Payload: []byte("no tenant")})
+				if !errors.Is(err, events.ErrRule4) || !strings.Contains(err.Error(), "rule 4") {
+					t.Errorf("EmitTx in a transaction of sql with no handle = %v, want ErrRule4, which names the rule", err)
 				}
+				return nil
+			}); err != nil {
+				t.Errorf("the transaction = %v", err)
 			}
 			if err := view.EmitTx(nil, events.Event{Topic: work}); !errors.Is(err, events.ErrInvalidSpec) {
 				t.Errorf("EmitTx on no transaction = %v", err)
@@ -710,6 +719,88 @@ func Run(t *testing.T, mount Mount) {
 			env.wait(t, "delivery in another tenant after the purge", func() bool { return len(reader.took("two")) > 0 })
 			writer.emit(t, tenantA, work, "three")
 			env.wait(t, "delivery in the tenant after the purge", func() bool { return len(reader.took("three")) > 0 })
+		})
+
+		rec.Run(t, "events.O16 an event of a platformSql transaction is delivered with no handle", func(t *testing.T) {
+			env := mount(t)
+			writer, reader := join(t, env, "writer"), join(t, env, "reader", work)
+			_, view, _ := writer.views()
+			emit := func(open func(context.Context, func(sql.Tx) error) error, payload string, end error) {
+				t.Helper()
+				// The handle of the context is not the transaction's, which has none.
+				if err := open(as(t, tenantA), func(tx sql.Tx) error {
+					if err := view.EmitTx(tx, events.Event{Topic: work, Payload: []byte(payload)}); err != nil {
+						return err
+					}
+					return end
+				}); !errors.Is(err, end) {
+					t.Fatalf("the transaction that emits %q = %v, want %v", payload, err, end)
+				}
+			}
+			emit(env.Platform.InTx, "dropped", errVerdict)
+			emit(env.Platform.InTx, "first", nil)
+			emit(env.Platform.PlatformTx, "second", nil)
+			writer.emit(t, tenantA, work, "tenant's")
+			env.wait(t, "delivery of all three", func() bool {
+				return len(reader.took("first")) > 0 && len(reader.took("second")) > 0 && len(reader.took("tenant's")) > 0
+			})
+			if got := reader.called("dropped"); len(got) > 0 {
+				t.Errorf("an event of a rolled back transaction was delivered: %v", got)
+			}
+			for _, d := range reader.called() {
+				want, seq := "", map[string]int64{"first": 1, "second": 2, "tenant's": 1}[string(d.event.Payload)]
+				if string(d.event.Payload) == "tenant's" {
+					want = tenantA
+				}
+				if d.tenant != want || d.event.Seq != seq {
+					t.Errorf("delivered %s, want it under %q as number %d of its order", d, want, seq)
+				}
+			}
+			env.wait(t, "true Drained()", func() bool { return env.drained(t, view) })
+			// What the outbox holds for the platform is under its reserved id, and no tenant sees it.
+			for tenant, want := range map[string]int{tenants.Platform: 2, tenantA: 1} {
+				if n, err := env.CallerRows(as(t, tenant)); err != nil || n != want {
+					t.Errorf("the caller path sees %d events, %v, under %q, want %d", n, err, tenant, want)
+				}
+			}
+			reader.leave(t)
+			for _, tenant := range []string{tenantA, tenants.Platform} {
+				if n := env.residue(t, tenants.Platform, reader.scope); n == 0 {
+					t.Fatal("the platform holds no subscription before its purge")
+				}
+				if err := env.Purge(as(t, tenant), reader.scope); err != nil {
+					t.Fatalf("purge under %s: %v", tenant, err)
+				}
+			}
+			if n := env.residue(t, tenants.Platform, reader.scope); n != 0 {
+				t.Errorf("a purge of the platform left %d rows", n)
+			}
+		})
+
+		rec.Run(t, "events.O17 a plugin of tenant scope subscribes in each tree, to the events of that tenant alone", func(t *testing.T) {
+			env := mount(t)
+			writer, plain := join(t, env, "writer"), join(t, env, "reader")
+			a, b := plain.copyIn(t, tenantA, work), plain.copyIn(t, tenantB, work)
+			for _, tenant := range []string{tenantA, tenantB} {
+				writer.emit(t, tenant, work, "first")
+			}
+			env.wait(t, "delivery in each tree", func() bool { return len(a.took("first")) > 0 && len(b.took("first")) > 0 })
+			b.leave(t)
+			writer.emit(t, tenantB, work, "waits")
+			writer.emit(t, tenantA, work, "next")
+			env.wait(t, "delivery beside a tree with no copy", func() bool { return len(a.took("next")) > 0 })
+			for range 20 {
+				if err := env.Settle(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			again := plain.copyIn(t, tenantB, work)
+			env.wait(t, "delivery once the copy is back", func() bool { return len(again.took("waits")) > 0 })
+			for tenant, got := range map[string][]delivery{tenantA: a.called(), tenantB: append(b.called(), again.called()...)} {
+				if len(got) != 2 || slices.ContainsFunc(got, func(d delivery) bool { return d.tenant != tenant }) {
+					t.Errorf("the copies in the tree of %s got %v, want its two events, each once", tenant, got)
+				}
+			}
 		})
 	})
 

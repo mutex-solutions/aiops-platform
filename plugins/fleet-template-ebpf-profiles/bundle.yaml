@@ -1,0 +1,4 @@
+# The row of aiops/fleet-template-ebpf-profiles as an artifact carries it: one row, disabled. It runs in the
+# roles of the row fleet-composer, its dispatcher; agent-base composes it at S7.
+- insert:
+    - {id: fleet-template-ebpf-profiles, plugin: aiops/fleet-template-ebpf-profiles, roles: [edge, api, worker], enabled: false}

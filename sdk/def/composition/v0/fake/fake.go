@@ -125,6 +125,7 @@ func clone(rows []composition.Row) []composition.Row {
 	out := slices.Clone(rows)
 	for i := range out {
 		out[i].Hooks, out[i].Registrations = slices.Clone(out[i].Hooks), slices.Clone(out[i].Registrations)
+		out[i].Registers = slices.Clone(out[i].Registers)
 	}
 	return out
 }

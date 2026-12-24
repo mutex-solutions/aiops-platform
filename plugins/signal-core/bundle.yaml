@@ -1,0 +1,3 @@
+# The row of aiops/signal-core as an artifact carries it: one row, disabled.
+- insert:
+    - {id: signal-core, plugin: aiops/signal-core, roles: [api, worker], enabled: false, config: {}}

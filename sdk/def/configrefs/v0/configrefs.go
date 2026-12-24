@@ -52,7 +52,8 @@ var (
 // for none. Both are the launcher's own (launch.Ref). A name that the scope does not hold
 // is an error that matches ErrUnresolved, and any other error says that the store of the
 // values failed. No error holds a value. ctx is that of the caller: a load of the row, or
-// the dry run.
+// the dry run. The handle that it carries is that of the reference (launch.Ref.Tenant): the
+// tenant of the tree that the row is in, and the zero handle for a row of process scope.
 type Resolve func(ctx context.Context, entry kernel.Entry, origin, name string) (string, error)
 
 // Resolvers takes the resolvers of the schemes that config-refs does not resolve itself.

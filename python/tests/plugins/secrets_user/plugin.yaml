@@ -23,6 +23,9 @@ uses:
   - key: "secrets"
     major: 0
     as: "need"
+  - key: "tenants"
+    major: 0
+    as: "need"
 provides: []
 registers:
   - key: "echoers"
@@ -45,8 +48,10 @@ requires:
     "echoers":
       - "0.2"
     "kv":
-      - "0.1"
+      - "0.2"
     "probe":
       - "0.1"
     "secrets":
-      - "0.1"
+      - "0.2"
+    "tenants":
+      - "0.2"

@@ -18,7 +18,7 @@ import (
 // scope only, so any other scope has no generation, and it holds no generation
 // number or digest (reload commits, 03-c3-kernel.md:382): composition.Generation
 // is narrowed to the scope and the rows. A row that is not mounted (disabled, of
-// another role) is not part of what runs and is listed apart, in Unmounted.
+// another role, Scoped) is not part of what runs and is listed apart, in Unmounted.
 type reader struct {
 	t         *tree
 	committed func() launch.Composition
@@ -44,24 +44,33 @@ func (r reader) Committed(scope composition.Scope) (composition.Generation, bool
 		byID[row.ID] = row
 	}
 	g := composition.Generation{Scope: scope}
-	on, origins := map[string]bool{"": true}, map[string]string{}
+	on, kept, origins := map[string]bool{"": true}, map[string]bool{"": true}, map[string]string{} // kept: on, but for the denials
 	for _, s := range committed.Rows {
 		origin := s.Origin
 		if s.Parent != "" {
 			origin = origins[s.Parent]
 		}
 		origins[s.ID] = origin
-		on[s.ID] = on[s.Parent] && s.Enabled && (r.t.role == launch.RoleAll || slices.Contains(s.Roles, r.t.role))
+		kept[s.ID] = kept[s.Parent] && (s.Enabled || s.Denied) && (r.t.role == launch.RoleAll || slices.Contains(s.Roles, r.t.role))
+		on[s.ID] = on[s.Parent] && kept[s.ID] && s.Enabled
 		row := byID[s.ID]
-		if !on[s.ID] || row.ID != s.ID || row.Plugin != s.Plugin || row.Parent != s.Parent || row.Origin != origin {
-			row = composition.Row{ID: s.ID, Plugin: s.Plugin, Parent: s.Parent, Origin: origin, State: kernel.Pending}
+		if !on[s.ID] || s.Scoped || row.ID != s.ID || row.Plugin != s.Plugin || row.Parent != s.Parent || row.Origin != origin {
+			row = composition.Row{ID: s.ID, Plugin: s.Plugin, Parent: s.Parent, Origin: origin, State: kernel.Pending,
+				Scoped: kept[s.ID] && s.Scoped, Denied: kept[s.ID] && !on[s.ID]}
 			r.hooks(&row)
 		}
-		if on[s.ID] {
+		if s.Hooks != nil { // what the manifest says holds for a value that was not built too
+			row.Hooks = s.Hooks
+		}
+		row.Registers, row.Revision = s.Registers, s.Revision
+		if on[s.ID] && !s.Scoped {
 			g.Rows = append(g.Rows, row)
 		} else {
 			g.Unmounted = append(g.Unmounted, row)
 		}
+	}
+	for _, id := range committed.Lost {
+		g.Unmounted = append(g.Unmounted, composition.Row{ID: id, State: kernel.Pending, Denied: true})
 	}
 	return g, true
 }
@@ -101,7 +110,7 @@ func (r reader) Mounted(scope composition.Scope) []composition.Row {
 				origin = origins[s.Parent]
 			}
 			origins[id] = origin
-			rows = append(rows, held{composition.Row{ID: s.ID, Plugin: s.Plugin, Parent: s.Parent, Origin: origin, State: kernel.Pending}, e.fiber})
+			rows = append(rows, held{composition.Row{ID: s.ID, Plugin: s.Plugin, Parent: s.Parent, Origin: origin, State: kernel.Pending, Revision: s.Revision}, e.fiber})
 		}
 	}
 	t.mu.Unlock()
@@ -123,14 +132,5 @@ func (r reader) Mounted(scope composition.Scope) []composition.Row {
 // Declaring returns the rows of the process scope that declare hook.
 func (r reader) Declaring(scope composition.Scope, hook string) []composition.Row {
 	g, _ := r.Committed(scope)
-	var out []composition.Row
-	for _, row := range g.Rows {
-		for _, h := range row.Hooks {
-			if h == hook {
-				out = append(out, row)
-				break
-			}
-		}
-	}
-	return out
+	return slices.DeleteFunc(g.Rows, func(row composition.Row) bool { return !slices.Contains(row.Hooks, hook) })
 }

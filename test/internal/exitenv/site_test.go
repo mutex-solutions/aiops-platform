@@ -42,12 +42,20 @@ if [ "$1 $2" = 'run --rm' ]; then
     'docker container inspect '*)
       n=$(wc -l < "$TRACE.kernels"); read -r image < "$TRACE.image"
       printf '%064d %s started-%d %d true 0 %s\n' "$n" "$image" "$n" "$n" "${image#*@}" ;;
+    'docker inspect '*) wc -l < "$TRACE.kernels" ;; # the nth kernel has n as its address too
+    'docker network create '*) echo network ;;
     'docker stop '*|'docker rm '*) rm -f "$TRACE.running" ;;
     *) exit 2 ;;
   esac
   exit
 fi
 case "$last" in "$POSTGRES") id=$POSTGRES_ID ;; "$OBJECTS") id=$OBJECTS_ID ;; *) id=$last ;; esac
+case "$*" in
+  'run -d --name aiops-exit-run-clean-published '*) echo "published-$last"; exit ;;
+  'exec clean-network /exitnet dial '*) echo "$last connected"; exit ;;
+  'container inspect '*published-*) printf '%s\trun\n' "$last"; exit ;;
+  'logs published-'*|'rm -f published-'*) exit ;;
+esac
 case "$1 $2" in
   version*) echo '{"Os":"linux","Arch":"amd64"}' ;;
   'image save') echo "$last" ;;
@@ -76,7 +84,7 @@ func TestASiteRunsItsProfileAndTakesAnotherImage(t *testing.T) {
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	state, err := json.Marshal(teststate.State{Ready: true, Rows: []teststate.Row{{ID: "reload-socket", State: "ACTIVE"}}})
+	state, err := json.Marshal(teststate.State{Ready: true, Rows: []teststate.Row{{ID: "http-server", State: "ACTIVE"}, {ID: "identity-site-operator", State: "ACTIVE"}, {ID: "admin-api", State: "ACTIVE"}, {ID: "plugin-manager", State: "ACTIVE"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,11 +101,14 @@ func TestASiteRunsItsProfileAndTakesAnotherImage(t *testing.T) {
 		"POSTGRES": pinned(container.PostgresImage), "POSTGRES_ID": container.PostgresConfigID, "OBJECTS": pinned(container.ObjectStoreImage), "OBJECTS_ID": container.ObjectStoreConfigID} {
 		t.Setenv(k, v)
 	}
-	m := &Machine{T: t, owned: x.owned, Name: "clean", Root: dir, Work: dir, image: "ctl", netns: "clean-network", Runtime: true}
+	m := &Machine{T: t, owned: x.owned, Name: "clean", Root: dir, Work: dir, image: "ctl", netns: "clean-network", netd: "exitnet", Runtime: true}
 
 	const patch = "- insert: []\n"
+	published := func(n int) string {
+		return fmt.Sprintf("run -d --name aiops-exit-run-clean-published --label aiops.exit.run=run --network container:clean-network exitnet /exitnet forward 127.0.0.1:8081 %d:8081", n)
+	}
 	s := x.StartSite(t, m, home, "self-host-full-shape", patch)
-	if got := Read(t, filepath.Join(home, "profiles", "self-host-full-shape", "aiops.patch.yml")); got != patch {
+	if got := Read(t, filepath.Join(home, "profiles", "self-host-full-shape", "aiops.patch.yml")); got != AdminLayer+patch {
 		t.Errorf("the layer of the profile is %q", got)
 	}
 	first := s.Process
@@ -127,9 +138,13 @@ func TestASiteRunsItsProfileAndTakesAnotherImage(t *testing.T) {
 		t.Fatalf("%d kernels started", len(kernels))
 	}
 	for _, k := range kernels {
-		if !strings.Contains(k, " --network "+s.Stores.Store.Network+" ") || !strings.HasSuffix(k, " --profile self-host-full-shape --role all --refs-dir "+RefsDirForHome(home)) {
+		if !strings.Contains(k, " --network "+s.Stores.Store.Network+" --network name=exit-routed,alias=kernel-admin ") || !strings.HasSuffix(k, " --profile self-host-full-shape --role all --refs-dir "+RefsDirForHome(home)) {
 			t.Errorf("a kernel starts as %s", k)
 		}
+	}
+	// The loopback of the machine leads to the kernel that runs, and to no other.
+	if one, gone, two := slices.Index(lines, published(1)), index("rm -f published-1:8081"), slices.Index(lines, published(2)); one < 0 || gone < one || two < gone {
+		t.Errorf("the port of the first kernel is published at %d and taken back at %d, and that of the second published at %d", one, gone, two)
 	}
 	if stop := index("docker stop -t 60 " + first.ID); stop < 0 || stop > slices.Index(lines, kernels[1]) {
 		t.Error("the first kernel is not stopped before the second starts")

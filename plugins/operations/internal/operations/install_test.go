@@ -18,9 +18,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/layers"
+	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
+	reloadfake "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/managertest"
 )
 
 // installBox is packBox with the shipped profile dev, bundles [aiops-core], and a
@@ -162,7 +166,7 @@ func TestInProcessCodeCarriesNoContent(t *testing.T) {
 		t.Errorf("pack of in-process code with content/: %v; want ErrRefused naming ADR-060 decision 19", err)
 	}
 	home := filepath.Join(t.TempDir(), "home")
-	canonical, _ := canonicalTar(map[string][]byte{"runbooks/restart.md": []byte("# Restart\n")})
+	canonical, _ := layers.Tar(map[string][]byte{"runbooks/restart.md": []byte("# Restart\n")})
 	spec := handPack(t, l, home, blob{layerManifest, []byte(manifest), title("plugin.yaml")}, blob{layerBundle, []byte("[]\n"), title("bundle.yaml")},
 		blob{layerModule, []byte(`{"path":"example.test/echo","version":"v0.1.0","sum":"` + echoSum + `"}`), title("module.json")},
 		contentLayer(canonical, "runbooks/restart.md"), blob{layerSBOM, []byte("{}"), title("sbom.spdx.json")})
@@ -229,13 +233,13 @@ func contentLayer(b []byte, paths ...string) blob {
 // manifest that holds a layer type twice. A layer in that form installs.
 func TestInstallRefusesAContentLayerBootDenies(t *testing.T) {
 	l := Library{Box: installBox{&packBox{sum: packSummary()}}, LockWait: time.Second}
-	canonical, _ := canonicalTar(map[string][]byte{"runbooks/restart.md": []byte("# Restart\n")})
+	canonical, _ := layers.Tar(map[string][]byte{"runbooks/restart.md": []byte("# Restart\n")})
 	var stamped bytes.Buffer
 	tw := tar.NewWriter(&stamped)
 	_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "runbooks/restart.md", Mode: 0o755, Size: 10, ModTime: time.Unix(1700000000, 0)})
 	_, _ = tw.Write([]byte("# Restart\n"))
 	_ = tw.Close()
-	hidden, _ := canonicalTar(map[string][]byte{"runbooks/restart.md": []byte("# Restart\n"), "hidden/run.sh": []byte("#!/bin/sh\n")})
+	hidden, _ := layers.Tar(map[string][]byte{"runbooks/restart.md": []byte("# Restart\n"), "hidden/run.sh": []byte("#!/bin/sh\n")})
 	man, bun := blob{layerManifest, []byte(packManifest), title("plugin.yaml")}, blob{layerBundle, []byte(pack["bundle.yaml"]), title("bundle.yaml")}
 	sbom := blob{layerSBOM, []byte("{}"), title("sbom.spdx.json")}
 	for name, layers := range map[string][]blob{
@@ -296,20 +300,19 @@ func (b rowsBox) Render(context.Context, launch.RenderRequest) (launch.Rendered,
 	return b.rd, nil
 }
 
-// Disable refuses the rows that carry its own submission, reload-socket and reload,
-// writes nothing and submits nothing to the process that runs the profile, so the
-// command exits 1 with the home as it was (ADR-062 decisions 12 and 18).
-func TestDisableOfTheRowsOfTheSubmission(t *testing.T) {
-	rows := []launch.Row{{ID: "reload", Plugin: "aiops/reload", Enabled: true}, {ID: "reload-socket", Plugin: "aiops/reload-socket", Enabled: true}}
+// Disable refuses the row that carries its own submission, writes nothing and submits
+// nothing, so the command exits 1 with the home as it was (ADR-062 decisions 12 and 18).
+func TestDisableOfTheRowOfTheSubmission(t *testing.T) {
+	rows := []launch.Row{{ID: "reload", Plugin: "aiops/reload", Enabled: true}}
 	l := Library{Box: rowsBox{installBox{&packBox{}}, launch.Rendered{Composition: launch.Composition{Rows: rows}}}, LockWait: time.Second}
 	h := Home{Dir: filepath.Join(t.TempDir(), "home")}
 	put(t, h, "profiles/dev/profile.yaml", "bundles: [aiops-core]\n")
-	put(t, h, "run/status.json", `{"phase": "running", "profile": "dev"}`) // a process runs dev, with no socket to answer
 	before := tree(t, h)
-	for _, r := range rows {
-		ch, err := l.Disable(t.Context(), def.RowRequest{Home: h.Dir, Profile: "dev", Row: r.ID, ConnectWait: time.Millisecond})
-		if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "ADR-062 decision 12") || ch.Outcome != "" {
-			t.Errorf("disable %s: %+v, %v; want ErrRefused naming ADR-062 decision 12 and no submission", r.ID, ch, err)
+	q, _ := reloadfake.New()
+	for _, c := range []def.Caller{{}, {Reload: q}} {
+		ch, err := l.Disable(t.Context(), def.RowRequest{Caller: c, Home: h.Dir, Profile: "dev", Row: "reload"})
+		if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "ADR-062 decision 12") || ch.Outcome != "" || len(q.Submissions()) != 0 {
+			t.Errorf("disable reload: %+v, %v; want ErrRefused naming ADR-062 decision 12 and no submission", ch, err)
 		}
 	}
 	if got := tree(t, h); !equal(got, before) {
@@ -317,24 +320,8 @@ func TestDisableOfTheRowsOfTheSubmission(t *testing.T) {
 	}
 }
 
-// aiopsctl never listens (ADR-062 decision 2): enable refuses reload-socket in the
-// profile cli, whose row could not take effect there, and writes nothing.
-func TestEnableOfTheSocketInTheProfileCli(t *testing.T) {
-	rows := []launch.Row{{ID: "reload-socket", Plugin: "aiops/reload-socket"}}
-	l := Library{Box: rowsBox{installBox{&packBox{}}, launch.Rendered{Composition: launch.Composition{Rows: rows}}}, LockWait: time.Second}
-	h := Home{Dir: filepath.Join(t.TempDir(), "home")}
-	put(t, h, "profiles/cli/profile.yaml", "bundles: [aiops-core, aiops-cli]\n")
-	before := tree(t, h)
-	if _, err := l.Enable(t.Context(), def.RowRequest{Home: h.Dir, Profile: "cli", Row: "reload-socket"}); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "ADR-062 decision 2") {
-		t.Errorf("enable reload-socket in cli: %v; want ErrRefused naming ADR-062 decision 2", err)
-	}
-	if got := tree(t, h); !equal(got, before) {
-		t.Errorf("a refused enable wrote the home: %v", got)
-	}
-}
-
 // Remove takes the plugin id of an installed artifact only, one with its kept files or
-// its lock entry: aiops-cli of the profile cli, the bundle that inserts reload-socket,
+// its lock entry: aiops-cli of the profile cli, aiops-core,
 // another first-party bundle, an id with no kept files and an id that is no plugin id
 // are refused, and nothing is written (ADR-047 decision 10; ADR-062 decision 12). It
 // refuses too, before it writes, a removal that takes away the last enabled providers
@@ -349,13 +336,13 @@ func TestRemoveTakesAnInstalledArtifactOnly(t *testing.T) {
 	}
 	h := Home{Dir: home}
 	put(t, h, "profiles/cli/profile.yaml", "bundles: [aiops-core, aiops-cli, toys]\n")
-	put(t, h, "profiles/dev/profile.yaml", "bundles: [aiops-core, socket, acme/connector-x, acme/ghost, 'acme/../connector-x']\n")
+	put(t, h, "profiles/dev/profile.yaml", "bundles: [aiops-core, tools, acme/connector-x, acme/ghost, 'acme/../connector-x']\n")
 	before := tree(t, h)
 	remove := func(p, id string) error {
 		_, err := l.Remove(t.Context(), def.RemoveRequest{Home: home, Profile: p, ID: id})
 		return err
 	}
-	for _, c := range [][2]string{{"cli", "aiops-cli"}, {"dev", "socket"}, {"dev", "aiops-core"}, {"dev", "acme/ghost"}, {"dev", "acme/../connector-x"}} {
+	for _, c := range [][2]string{{"cli", "aiops-cli"}, {"dev", "tools"}, {"dev", "aiops-core"}, {"dev", "acme/ghost"}, {"dev", "acme/../connector-x"}} {
 		if err := remove(c[0], c[1]); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "no installed artifact") {
 			t.Errorf("remove %s from %s: %v; want ErrRefused naming no installed artifact", c[1], c[0], err)
 		}
@@ -537,22 +524,17 @@ func TestEnableSubmitsTheLayersAsTheyStand(t *testing.T) {
 	for status, want := range map[reload.Status]error{reload.Passed: nil, reload.Rejected: def.ErrSubmission} {
 		h := Home{Dir: filepath.Join(t.TempDir(), "home")}
 		put(t, h, "profiles/dev/profile.yaml", "bundles: [aiops-core]\n")
-		put(t, h, "run/status.json", `{"phase": "running", "profile": "dev"}`)
-		w := reload.WireResult{ID: 4, Status: status, Generation: 9}
-		w.Report.Rows = []reload.WireRow{{ID: "clock", State: "ACTIVE"}}
-		asked := answering(t, h, string(reload.Line(reload.Reply{V: reload.WireVersion, Result: &w})))
+		managertest.Status(t, h.Dir, "running", "dev")
+		q, _ := reloadfake.New()
+		q.Next = &reload.Result{Status: status, Generation: 9, Report: composition.Report{Rows: []composition.RowReport{{ID: "clock", State: "ACTIVE"}}}}
 		for row, call := range map[string]func(context.Context, def.RowRequest) (def.Change, error){"clock": l.Enable, "off": l.Disable} {
-			ch, err := call(t.Context(), def.RowRequest{Home: h.Dir, Profile: "dev", Row: row, ConnectWait: time.Second})
+			before := len(q.Submissions())
+			ch, err := call(t.Context(), def.RowRequest{Caller: def.Caller{Reload: q}, Home: h.Dir, Profile: "dev", Row: row})
 			if !errors.Is(err, want) || ch.Result == nil || ch.Result.Generation != 9 || len(ch.Written) != 0 {
 				t.Errorf("%s: a change of %s that writes nothing: %+v, %v; want the result of a submission and %v", status, row, ch, err, want)
 			}
-			select {
-			case line := <-asked:
-				if !strings.Contains(line, `"op":"submit"`) {
-					t.Errorf("%s: the process was asked %q", status, line)
-				}
-			default:
-				t.Errorf("%s: a change of %s submitted nothing", status, row)
+			if n := len(q.Submissions()) - before; n != 1 {
+				t.Errorf("%s: a change of %s submitted %d times", status, row, n)
 			}
 		}
 	}
@@ -610,6 +592,58 @@ func TestEnableOverriddenWithNoProcessSaysSo(t *testing.T) {
 	}
 }
 
+// lostBox renders an artifact whose bundle does not read: no row of it, and pack:echo as lost
+// while a layer that the render reads enables it and none disables it or the group.
+type lostBox struct{ installBox }
+
+func (lostBox) Render(_ context.Context, q launch.RenderRequest) (launch.Rendered, error) {
+	layer, _ := os.ReadFile(filepath.Join(q.Home, "profiles", q.Profile, "aiops.patch.yml"))
+	site, _ := os.ReadFile(filepath.Join(q.Home, "aiops.patch.yml"))
+	if text := string(layer) + string(site); len(q.Aside) > 0 || strings.Contains(string(layer), "enabled: false") && len(site) == 0 || !strings.Contains(text, "enabled: true") {
+		return launch.Rendered{}, nil
+	}
+	return launch.Rendered{Composition: launch.Composition{Lost: []string{"pack:echo"}}}, nil
+}
+
+// A gate expects a row that the profile enables of an artifact whose bundle does not read,
+// until an operator disables it (ADR-066 decision 6): disable takes the id of the row, and
+// that of its group, though the profile composes neither, and says so where the site layer
+// enables the row again. Enable takes neither.
+func TestDisableOfARowWhoseBundleDoesNotRead(t *testing.T) {
+	l := Library{Box: lostBox{installBox{&packBox{}}}, LockWait: time.Second}
+	for row, want := range map[string]string{"pack:echo": "- {id: 'pack:echo', enabled: false}\n", "pack": "- {id: 'pack:echo', enabled: true}\n- {id: pack, enabled: false}\n",
+		"pack:other": "", "pac": ""} {
+		for _, site := range []bool{false, true} {
+			h := Home{Dir: filepath.Join(t.TempDir(), "home")}
+			for f, text := range map[string]string{"profiles/dev/profile.yaml": "bundles: [aiops-core, acme/pack]\n", "profiles/dev/aiops.patch.yml": "- {id: 'pack:echo', enabled: true}\n"} {
+				if err := errors.Join(os.MkdirAll(h.path("profiles/dev"), 0o700), os.WriteFile(h.path(f), []byte(text), 0o600)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if site {
+				if err := os.WriteFile(h.path("aiops.patch.yml"), []byte("- {id: 'pack:echo', enabled: true}\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			q := def.RowRequest{Home: h.Dir, Profile: "dev", Row: row}
+			if _, err := l.Enable(t.Context(), q); !errors.Is(err, def.ErrRefused) {
+				t.Errorf("enable %s: %v, want ErrRefused", row, err)
+			}
+			ch, err := l.Disable(t.Context(), q)
+			if want == "" {
+				if !errors.Is(err, def.ErrRefused) {
+					t.Errorf("disable %s: %v, want ErrRefused", row, err)
+				}
+				continue
+			}
+			got, _ := os.ReadFile(h.path("profiles/dev/aiops.patch.yml"))
+			if err != nil || string(got) != want || strings.Contains(strings.Join(ch.Notes, "\n"), "overrides") != site {
+				t.Errorf("disable %s, enabled by the site layer %v: %q, notes %q, %v; want %q", row, site, got, ch.Notes, err, want)
+			}
+		}
+	}
+}
+
 // siteBox renders the row echo enabled by the bundle layers and disabled by the site
 // layer: enabled only in a render that sets the layers aside.
 type siteBox struct{ installBox }
@@ -641,8 +675,8 @@ func TestARefusalCopiesNothing(t *testing.T) {
 	if !errors.Is(err, def.ErrRefused) || slices.ContainsFunc(ch.Notes, func(n string) bool { return strings.Contains(n, "copied") }) {
 		t.Errorf("a refused disable: %+v, %v; want ErrRefused and no note of a copy", ch, err)
 	}
-	if _, err := os.Stat(filepath.Join(h.Dir, "profiles")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the refused disable wrote profiles/: %v", err)
+	if es, err := os.ReadDir(filepath.Join(h.Dir, "profiles")); err != nil || len(es) != 0 {
+		t.Errorf("the refused disable wrote %v into profiles/, %v", es, err)
 	}
 }
 

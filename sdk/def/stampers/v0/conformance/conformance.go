@@ -19,15 +19,18 @@
 // ends a run of failures, a trial that fails keeps the breaker open, and a caller's later
 // deadline does not lift the dispatcher's. From suite revision 5 a cancelled call ends no
 // run of failures. No case reads a limit of the dispatcher: each finds it by calling, and
-// takes a breaker to open after more than one failure in a row.
-// The two-tenant cases arrive with the tenants definition under a raised suite revision
-// (ADR-060 decision 43).
+// takes a breaker to open after more than one failure in a row. From suite revision 6 both
+// halves have the case of two tenants and that of a row that is disabled for one (ADR-060
+// decision 43; ADR-065 decision 16), and the guard half holds the cap and the breaker to one
+// tenant. The guard half mounts the fake of tenants on the root of the dispatcher, so a mount
+// provides what else the dispatcher needs and no tenants; the calls of the older cases have
+// no tenant, which the definition admits.
 //
 // Every case has an id. A failed case prints one line, which starts with its id, so
 // plugin check and a fresh template print one line per failed obligation
 // (07-c4-plugin-sdk.md:1561, :1563; ADR-060 decision 5). The package imports the
-// standard library, sdk/kernel, the definition, its fake and the shared helpers of
-// sdk/def/internal/deftest only.
+// standard library, sdk/kernel, the definition, its fake, tenants with
+// its fake and the shared helpers of sdk/def/internal/deftest only.
 package conformance
 
 import (
@@ -42,6 +45,8 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/fake"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -51,8 +56,8 @@ type Subject struct {
 	guard bool
 }
 
-// Dispatcher names the fiber of a dispatcher under test, which provides stampers.Key:
-// Run runs the guard half on it.
+// Dispatcher names the fiber of a dispatcher under test, which provides stampers.Key, on a root
+// where nothing provides tenants: Run runs the guard half on it.
 func Dispatcher(f *kernel.Fiber) Subject { return Subject{fiber: f, guard: true} }
 
 // Contribution names the fiber of a contribution under test, mounted on a root where
@@ -149,7 +154,25 @@ var obligations = []check{
 			e.fail("Stamp after the contribution's fiber was disposed = %v, want kernel.ErrInactive", err)
 		}
 	}},
+	{"stampers/two-tenants", func(e *env) {
+		for _, tenant := range []string{acme, globex, acme} {
+			m, other := "of "+tenant, map[string]string{acme: globex, globex: acme}[tenant]
+			if r, err := e.reg.Stamp(e.as(tenant), e.name, m); err != nil || r == "" || strings.ContainsAny(r, "\r\n") || strings.Contains(r, "of "+other) {
+				e.fail("Stamp(%q) as %s = %.40q, %v; want one line that is not empty and holds nothing that %s sent", m, tenant, r, err, other)
+			}
+		}
+	}},
+	{"stampers/disabled-for-tenant", func(e *env) {
+		e.rec.Disable(e.rec.Row(e.name), acme)
+		_, other := e.reg.Stamp(e.as(globex), e.name, "hi")
+		if r, err := e.reg.Stamp(e.as(acme), e.name, "hi"); other != nil || !errors.Is(err, stampers.ErrUnknown) {
+			e.fail("with the row disabled for %s Stamp = %q, %v for it and %v for %s; want stampers.ErrUnknown and an answer", acme, r, err, other, globex)
+		}
+	}},
 }
+
+// The tenants of the cases, both active in the fake of tenants.
+const acme, globex = "acme", "globex"
 
 var errStamp = errors.New("conformance: the stamper failed")
 
@@ -429,6 +452,74 @@ var guards = []check{
 		}
 		e.fail("with the breaker open on one name of a row, the other name of the row answered %d times of %d; want the fallback: the names that one row registered share its guard", rowTries, rowTries)
 	}},
+	{"stampers/guard-two-tenants", func(e *env) {
+		a, _ := e.contribute("a", nil)
+		mine := map[string]*stamper{acme: {name: "mine"}, globex: {name: "mine"}}
+		process, only := &stamper{name: "only"}, &stamper{name: "only"}
+		e.site.Row(e.t, "process-row", process.plugin("conformance/process"))
+		e.site.Copy(e.t, acme, "only-row", only.plugin("conformance/only"))
+		for _, tenant := range []string{acme, globex} {
+			e.site.Copy(e.t, tenant, "mine-row", mine[tenant].plugin("conformance/mine"))
+			_, errA := e.reg.Stamp(e.as(tenant), "a", "hi")
+			r, err := e.reg.Stamp(e.as(tenant), "mine", "hi")
+			if got := mine[tenant].callers(); r != "mine:hi" || errors.Join(errA, err) != nil || !slices.Equal(got, []string{tenant}) {
+				e.fail("as %s Stamp(mine) = %q, %v, and the contribution in its tree was called for %v; want one call, for it", tenant, r, errors.Join(errA, err), got)
+			}
+		}
+		if got, names := a.callers(), e.reg.Inventory(); !slices.Equal(got, []string{acme, globex}) || len(mine[acme].calls()) != 1 || !slices.Equal(names, []string{"a", "mine", "only"}) {
+			e.fail("the contribution of process scope was called for %v, that of %s heard %d calls, and Inventory = %v; want each caller's own handle, one call, and each name once", got, acme, len(mine[acme].calls()), names)
+		}
+		_, err := e.reg.Stamp(e.as(acme), "only", "hi")
+		if r, away := e.reg.Stamp(e.as(globex), "only", "hi"); err != nil || !errors.Is(away, stampers.ErrUnknown) || len(only.calls()) != 1 || len(process.calls()) != 0 {
+			e.fail("Stamp(only) as %s = %v, and as %s, whose copy of the row is away, %q, %v; the one in the tree heard %d calls and that of the process %d; want ErrUnknown for %s, 1 and 0: a lookup falls through to no other contribution of the name",
+				acme, err, globex, r, away, len(only.calls()), len(process.calls()), globex)
+		}
+		_, err = e.reg.Stamp(e.t.Context(), "mine", "hi")
+		if r, own := e.reg.Stamp(e.t.Context(), "only", "hi"); !errors.Is(err, stampers.ErrUnknown) || r != "only:hi" || own != nil || len(process.calls()) != 1 {
+			e.fail("with no tenant Stamp(mine) = %v and Stamp(only) = %q, %v; want ErrUnknown and the contribution of process scope: no tenant's tree is reached", err, r, own)
+		}
+	}},
+	{"stampers/guard-disabled-for-tenant", func(e *env) {
+		off, each := &stamper{name: "off"}, &stamper{name: "each"}
+		e.site.Row(e.t, "off-row", off.plugin("conformance/off"))
+		e.site.Row(e.t, "on-row", (&stamper{name: "on"}).plugin("conformance/on"))
+		e.site.Copy(e.t, acme, "each-row", each.plugin("conformance/each"))
+		e.site.Copy(e.t, globex, "each-row", (&stamper{name: "each"}).plugin("conformance/each"))
+		answers := func(tenant string, names ...string) {
+			for _, name := range names {
+				if r, err := e.reg.Stamp(e.as(tenant), name, "hi"); r != name+":hi" || err != nil {
+					e.fail("Stamp(%s) as %s, for whom the row is enabled, = %q, %v; want its answer", name, tenant, r, err)
+				}
+			}
+		}
+		answers(acme, "off", "each")
+		e.site.Disable("off-row", acme)
+		e.site.Disable("each-row", acme)
+		for _, name := range []string{"off", "each"} {
+			if r, err := e.reg.Stamp(e.as(acme), name, "hi"); !errors.Is(err, stampers.ErrUnknown) {
+				e.fail("Stamp(%s) as %s, for whom the row is disabled, = %q, %v; want ErrUnknown", name, acme, r, err)
+			}
+		}
+		if n, m := len(off.calls()), len(each.calls()); n != 1 || m != 1 {
+			e.fail("the rows disabled for %s heard %d and %d calls; want the one from before each: a row that is disabled for a tenant gets no call for it", acme, n, m)
+		}
+		answers(acme, "on")
+		answers(globex, "off", "each", "on")
+	}},
+	{"stampers/guard-per-tenant", func(e *env) {
+		e.contribute("bad", errStamp)
+		e.caller = e.as(acme)
+		e.open("bad")
+		if r, err := e.reg.Stamp(e.as(globex), "bad", "hi"); !errors.Is(err, errStamp) {
+			e.fail("with the breaker of a row open for %s Stamp(bad) as %s = %q, %v; want the contribution's error: the breaker is per tenant", acme, globex, r, err)
+		}
+		f := e.flood()
+		r, err := e.reg.Stamp(e.as(globex), "twin", "hi")
+		f.drain()
+		if r != "twin:hi" || err != nil {
+			e.fail("with the calls of a row for %s at their cap Stamp(twin) as %s = %q, %v; want twin:hi: the cap is per tenant", acme, globex, r, err)
+		}
+	}},
 }
 
 // env is what one case runs on.
@@ -440,7 +531,13 @@ type env struct {
 	reg  stampers.Registry
 	rec  *fake.Registry // the obligations half: the dispatcher the suite mounted
 	name string         // the obligations half: the one name the contribution registered
+
+	site   *deftest.Site   // the guard half: the root with the tenants that the suite mounted
+	caller context.Context // of the calls that open and flood make
 }
+
+// as returns the context of a call for the tenant.
+func (e *env) as(tenant string) context.Context { return tenantsfake.As(e.t.Context(), tenant) }
 
 // fail ends the case with its one line.
 func (e *env) fail(format string, a ...any) {
@@ -466,9 +563,11 @@ func (e *env) obligation() {
 	e.reg, e.rec, e.name = rec, rec, rec.Inventory()[0]
 }
 
-// guard waits for the dispatcher and reads the registry through a consumer of the key.
+// guard mounts the tenants, waits for the dispatcher and reads the registry through a
+// consumer of the key.
 func (e *env) guard() {
 	e.t.Helper()
+	e.site, e.caller = deftest.Tenants(e.t, e.root), e.t.Context()
 	err := e.s.fiber.Await(e.t.Context())
 	if st, _ := e.s.fiber.State(e.t.Context()); st != kernel.Active {
 		e.fail("the dispatcher is %s, want ACTIVE: %v", st, err)
@@ -522,7 +621,7 @@ func (e *env) row(n string, x stampers.Stamper, m string, y stampers.Stamper) {
 func (e *env) open(name string) int {
 	e.t.Helper()
 	for failed := 0; ; failed++ {
-		if r, err := e.reg.Stamp(e.t.Context(), name, "hi"); r == fallback && err == nil {
+		if r, err := e.reg.Stamp(e.caller, name, "hi"); r == fallback && err == nil {
 			return failed
 		} else if !errors.Is(err, errStamp) || failed > breakerBound {
 			e.fail("call %d in a row of a failing stamper = %q, %v; want its error unchanged, or the fallback once the breaker opens on repeated failures", failed+1, r, err)
@@ -595,7 +694,7 @@ func (e *env) flood() *flood {
 	for ; f.held <= capBound; f.held++ {
 		reply := make(chan string, 1)
 		go func() {
-			r, err := e.reg.Stamp(e.t.Context(), "slow", "hi")
+			r, err := e.reg.Stamp(e.caller, "slow", "hi")
 			reply <- r
 			f.out <- err
 		}()
@@ -666,6 +765,7 @@ type stamper struct {
 	mu      sync.Mutex
 	err     error
 	heard   []string
+	under   []string // the tenant of each call heard, "" for none
 }
 
 func (x *stamper) plugin(id string) kernel.Plugin {
@@ -687,7 +787,8 @@ func (x *stamper) Stamp(ctx context.Context, body string) (string, error) {
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	x.heard = append(x.heard, body)
+	h, _ := tenants.FromContext(ctx)
+	x.heard, x.under = append(x.heard, body), append(x.under, h.Tenant())
 	return x.name + ":" + body, x.err
 }
 
@@ -695,3 +796,5 @@ func (x *stamper) Stamp(ctx context.Context, body string) (string, error) {
 func (x *stamper) heal() { x.mu.Lock(); defer x.mu.Unlock(); x.err = nil }
 
 func (x *stamper) calls() []string { x.mu.Lock(); defer x.mu.Unlock(); return slices.Clone(x.heard) }
+
+func (x *stamper) callers() []string { x.mu.Lock(); defer x.mu.Unlock(); return slices.Clone(x.under) }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 )
 
@@ -23,10 +24,10 @@ func TestChangeKeepsNotesOnlyOfAKeptWrite(t *testing.T) {
 			return nil
 		}
 	}
-	f, _ := NewWith(Config{Shipped: shipped, Interrupted: true, Result: &reload.WireResult{ID: 8, Status: reload.RolledBack, Generation: 3}})
+	f, _ := NewWith(Config{Shipped: shipped, Interrupted: true, Result: &wire.Result{ID: 8, Status: reload.RolledBack, Generation: 3}})
 	keptFake, _ := NewWith(Config{Shipped: shipped})
 	ch := operations.Change{}
-	_, kept, err := f.change(t.Context(), filepath.Join(t.TempDir(), "home"), "dev", reload.CommandInstall, "acme/connector-x", &ch, edit(&ch))
+	_, kept, err := f.change(t.Context(), operations.Caller{}, filepath.Join(t.TempDir(), "home"), "dev", reload.CommandInstall, "acme/connector-x", &ch, edit(&ch))
 	notes := strings.Join(ch.Notes, "\n")
 	if kept || !errors.Is(err, operations.ErrSubmission) || strings.Contains(notes, "copied") || strings.Contains(notes, "leftover") {
 		t.Errorf("a rolled back change: kept %v, %v, notes %q; want ErrSubmission, no note of the copy or the plan, and the restore note", kept, err, ch.Notes)
@@ -36,7 +37,7 @@ func TestChangeKeepsNotesOnlyOfAKeptWrite(t *testing.T) {
 	}
 
 	ch = operations.Change{}
-	_, kept, err = keptFake.change(t.Context(), filepath.Join(t.TempDir(), "home"), "dev", reload.CommandInstall, "acme/connector-x", &ch, edit(&ch))
+	_, kept, err = keptFake.change(t.Context(), operations.Caller{}, filepath.Join(t.TempDir(), "home"), "dev", reload.CommandInstall, "acme/connector-x", &ch, edit(&ch))
 	notes = strings.Join(ch.Notes, "\n")
 	if !kept || err != nil || !strings.Contains(notes, "copied the shipped profile dev") || !strings.Contains(notes, "leftover") {
 		t.Errorf("a kept change: kept %v, %v, notes %q; want its copy note and its plan note", kept, err, ch.Notes)

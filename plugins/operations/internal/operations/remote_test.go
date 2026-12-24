@@ -20,6 +20,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2/content"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/layers"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
@@ -219,12 +220,12 @@ func TestPackOfRemoteCode(t *testing.T) {
 			t.Fatalf("the SBOM of remote code: %+v, %v; want the image as its one package with two files", sbom, err)
 		}
 		p := sbom.Packages[0]
-		if p.Name != "acme/echo-remote" || p.LicenseDeclared != "Apache-2.0" || p.LicenseConcluded != noAssertion || len(p.Checksums) != 1 ||
+		if p.Name != "acme/echo-remote" || p.LicenseDeclared != "Apache-2.0" || p.LicenseConcluded != layers.NoAssertion || len(p.Checksums) != 1 ||
 			"sha256:"+p.Checksums[0].ChecksumValue != img.Digest.String() || !strings.Contains(p.Comment, "publisher declares") {
 			t.Errorf("the package of the SBOM is %+v; want the image by its digest under the declared licence", p)
 		}
 		for i, d := range append([]ocispec.Descriptor{im.Config}, im.Layers...) {
-			if f := sbom.Files[i]; "sha256:"+f.Checksums[0].ChecksumValue != d.Digest.String() || f.LicenseConcluded != noAssertion || !strings.Contains(f.Comment, fmt.Sprintf("%d bytes", d.Size)) {
+			if f := sbom.Files[i]; "sha256:"+f.Checksums[0].ChecksumValue != d.Digest.String() || f.LicenseConcluded != layers.NoAssertion || !strings.Contains(f.Comment, fmt.Sprintf("%d bytes", d.Size)) {
 				t.Errorf("the SBOM lists %+v; want %s with its size %d", f, d.Digest, d.Size)
 			}
 		}
@@ -426,7 +427,7 @@ func TestReadTableRefusesTrailingData(t *testing.T) {
 		`{"tableVersion":1,"endpoints":[]}{"tableVersion":1,"endpoints":[]}`,
 	} {
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "sidecars.json"), []byte(data), 0o600); err != nil {
+		if err := errors.Join(os.MkdirAll(filepath.Join(dir, "remote"), 0o700), os.WriteFile(filepath.Join(dir, "remote", "sidecars.json"), []byte(data), 0o600)); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := readTable(Home{Dir: dir}); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "endpoint table") {
@@ -446,7 +447,7 @@ func TestReadTableClosedForm(t *testing.T) {
 	}
 	const attempt = "0123456789abcdef0123456789abcdef"
 	valid := `{"tableVersion":1,"endpoints":[{"name":"acme/echo-remote","address":"echo-remote:7443","attempt":"` + attempt + `"}]}`
-	if err := os.WriteFile(filepath.Join(dir, "sidecars.json"), []byte(valid), 0o600); err != nil {
+	if err := errors.Join(os.MkdirAll(filepath.Join(dir, "remote"), 0o700), os.WriteFile(filepath.Join(dir, "remote", "sidecars.json"), []byte(valid), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	if tb, err := readTable(Home{Dir: dir}); err != nil || len(tb.Endpoints) != 1 ||
@@ -485,7 +486,7 @@ func TestReadTableClosedForm(t *testing.T) {
 		`{"tableVersion":1,"endpoints":[{"name":"a","address":"a:1","attempt":"` + attempt + `"},{"name":"a","address":"a:2","attempt":"` + attempt + `"}]}`,
 	} {
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "sidecars.json"), []byte(data), 0o600); err != nil {
+		if err := errors.Join(os.MkdirAll(filepath.Join(dir, "remote"), 0o700), os.WriteFile(filepath.Join(dir, "remote", "sidecars.json"), []byte(data), 0o600)); err != nil {
 			t.Fatal(err)
 		}
 		if tb, err := readTable(Home{Dir: dir}); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "endpoint table") {

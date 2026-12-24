@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"time"
 
@@ -45,6 +46,23 @@ func handleOf(ctx context.Context) (tenants.Handle, error) {
 	return h, nil
 }
 
+// tenantOf is the tenant of ctx, or "" with no handle for a caller that may open a transaction
+// of platformSql: those are the jobs of the platform (ADR-065 decision 10).
+func (v *view) tenantOf(ctx context.Context) (string, error) {
+	h, err := handleOf(ctx)
+	if err == nil {
+		return h.Tenant(), nil
+	}
+	info, unknown := v.r.caller(v.c)
+	if unknown != nil {
+		return "", unknown
+	}
+	if slices.Contains(info.Inject, sql.PlatformKey.Name()) {
+		return "", nil
+	}
+	return "", err
+}
+
 // envelope is what River stores as the arguments of a job.
 type envelope struct {
 	kind string
@@ -66,7 +84,7 @@ func (e envelope) Kind() string { return e.kind }
 // stamp is the metadata of every job, from which the database derives the columns
 // tenant_id and scope.
 type stamp struct {
-	Tenant string `json:"aiops_tenant"`
+	Tenant string `json:"aiops_tenant"` // "" for a job of the platform
 	Scope  string `json:"aiops_scope"`
 	// Unowned is since when the job waits for a handler, in seconds of Unix time, 0 for one
 	// that had a handler at its last attempt.
@@ -90,7 +108,7 @@ func priority(p int) int { return jobs.MaxPriority + 1 - p }
 // insert writes j with River's InsertTx in tx, which runs under the role of the provider.
 func (r *row) insert(ctx context.Context, tx pgx.Tx, k kind, tenant string, j jobs.Job) (string, error) {
 	args := envelope{kind: k.river, Payload: j.Payload}
-	opts := &river.InsertOpts{Queue: k.queue, Priority: priority(j.Priority), ScheduledAt: j.RunAt,
+	opts := &river.InsertOpts{Queue: queueOf(k.class, tenant), Priority: priority(j.Priority), ScheduledAt: j.RunAt,
 		MaxAttempts: min(j.MaxAttempts, math.MaxInt16), Metadata: k.stamp(tenant)}
 	if j.Unique != "" {
 		args.Key = &key{Tenant: tenant, Unique: []byte(j.Unique)}
@@ -172,7 +190,7 @@ func (v *view) EnqueueTx(tx sql.Tx, j jobs.Job) (id string, err error) {
 		return "", fmt.Errorf("%w: EnqueueTx needs a transaction", jobs.ErrInvalidSpec)
 	}
 	tenant := tx.Tenant().Tenant()
-	if tenant == "" {
+	if tenant == "" && !sql.OfPlatform(tx) {
 		return "", fmt.Errorf("EnqueueTx in a transaction with no tenant: %w", jobs.ErrRule4)
 	}
 	if err := j.Validate(); err != nil {
@@ -208,22 +226,23 @@ func (v *view) Handle(c *kernel.Context, name string, fn jobs.Handler) error {
 	if err != nil {
 		return err
 	}
-	return v.r.handlers.add(c, k.river, name, fn)
+	tree, _ := tenants.Scope.From(v.c)
+	return v.r.handlers.add(c, owned{tree.Tenant(), k.river}, name, fn)
 }
 
-// own locks the job id of the caller's plugin and of the tenant of ctx, unless it is
-// final, and runs fn with its state in the same transaction.
+// own locks the job id of the caller's plugin and of the tenant of ctx, or of the platform,
+// unless it is final, and runs fn with its state in the same transaction.
 func (v *view) own(ctx context.Context, id string, fn func(tx pgx.Tx, id int64, state rivertype.JobState) error) error {
 	leave, err := v.r.enter()
 	if err != nil {
 		return err
 	}
 	defer leave()
-	h, err := handleOf(ctx)
+	tenant, err := v.tenantOf(ctx)
 	if err != nil {
 		return err
 	}
-	return v.r.drv.InTx(ctx, func(tx sql.Tx) error { return v.find(ctx, v.r.drv.Pgx(tx), h.Tenant(), id, fn) })
+	return v.r.drv.InTx(ctx, func(tx sql.Tx) error { return v.find(ctx, v.r.drv.Pgx(tx), tenant, id, fn) })
 }
 
 // find is own in tx, which runs under the role of the provider.
@@ -278,7 +297,7 @@ func (v *view) CancelTx(tx sql.Tx, id string) error {
 		return fmt.Errorf("%w: CancelTx needs a transaction", jobs.ErrInvalidSpec)
 	}
 	tenant := tx.Tenant().Tenant()
-	if tenant == "" {
+	if tenant == "" && !sql.OfPlatform(tx) {
 		return fmt.Errorf("CancelTx in a transaction with no tenant: %w", jobs.ErrRule4)
 	}
 	return v.r.drv.As(tx, func(ctx context.Context) error {
@@ -299,7 +318,7 @@ func (v *view) CancelTx(tx sql.Tx, id string) error {
 			return err
 		}
 		_, err = v.r.inserts.InsertTx(ctx, raw, envelope{kind: cancelKind, Payload: []byte(id)},
-			&river.InsertOpts{Queue: queueOf(cancelClass), Metadata: kind{plugin: info.ID}.stamp(tenant)})
+			&river.InsertOpts{Queue: queueOf(cancelClass, cohort), Metadata: kind{plugin: info.ID}.stamp(tenant)})
 		return err
 	})
 }

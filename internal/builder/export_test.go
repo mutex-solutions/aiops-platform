@@ -12,7 +12,7 @@ import (
 
 // ReleaseManifest returns the signed manifest of the release of q as its first phase writes
 // it, with the statements attested, by plugin id, in place of those of a run of the suites
-// of every first-party plugin, which needs the stores of all of them.
+// of every first-party plugin, which needs the stores of all of them; or that of the site of q.
 func ReleaseManifest(ctx context.Context, q Request, attested map[string]string) ([]byte, error) {
 	b := &build{q: q, recorded: map[string]string{}, from: map[string]string{}, progress: io.Discard}
 	scratch, err := os.MkdirTemp("", "aiopsctl-build-")
@@ -41,5 +41,5 @@ func ReleaseManifest(ctx context.Context, q Request, attested map[string]string)
 	if err := errors.Join(gerr, lerr, verr, serr); err != nil {
 		return nil, err
 	}
-	return Manifest{Graph: pkgs, Licences: l.Modules, Pins: pins, Release: b.input, Attested: attested}.Write()
+	return Manifest{Graph: pkgs, Licences: l.Modules, Pins: pins, Release: b.input, Site: b.site.Bindings, Contrib: b.contrib, Attested: attested}.Write()
 }

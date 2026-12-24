@@ -16,7 +16,9 @@ var Key = kernel.NewKey[Loader]("loader", 0, kernel.ConsumerBound())
 // OriginScope is the scope of the origin artifact of a row: the plugin id of the
 // installed artifact whose bundle inserted the row, "" for none. The loader writes
 // it into the context of each row it mounts, and From reads it down the context
-// tree, nested children included (added at 0.4; ADR-064 decision 3).
+// tree, nested children included (added at 0.4; ADR-064 decision 3). A group that a
+// listener of loader/patch-context places on a context of another fiber has it all the
+// same, for the entries beneath it (ADR-065, the addition on T10).
 var OriginScope = kernel.NewScope[string](Key)
 
 // The two plugin names that make an entry a group: its fiber mounts the entries
@@ -43,7 +45,7 @@ var (
 	// ErrNotGroup reports a Parent that is not a group.
 	ErrNotGroup = errors.New("loader: parent is not a group")
 	// ErrNotMounted reports an Await of an entry that has no fiber because it is
-	// disabled, of another role or under an entry that is not mounted.
+	// disabled, of another role, under an entry that is not mounted or Scoped.
 	ErrNotMounted = errors.New("loader: entry is not mounted")
 	// ErrUnsupported reports an Apply on a loader that was given no batch function.
 	ErrUnsupported = errors.New("loader: no batch function")
@@ -73,6 +75,11 @@ var (
 // for none: the loader records it with the entry and writes it into OriginScope on the
 // row's context, so the row's secret scope and purge key are the artifact's
 // (03-c3-kernel.md:64; ADR-060 decision 19; ADR-064 decision 3); added at 0.2.
+// Scoped marks a row of tenant scope: the loader records it and mounts no fiber for it,
+// and tenant-trees mounts one copy of it per tenant, an entry of its own with the id
+// "@<tenant>/<row id>" that is not Scoped (ADR-065 decision 5); added at 0.5. Revision is that
+// of the composed row that the entry was made from, a copy's too, and "" for none: the loader
+// records it with the entry (composition.Row.Revision); added at 0.5.
 type EntrySpec struct {
 	ID        string // the composed id, "<group>:<id>" for a child
 	Parent    string // composed id of the enclosing group, or ""
@@ -84,17 +91,21 @@ type EntrySpec struct {
 	Isolate   []string
 	Intercept map[string]any // key name -> intercept config
 	Origin    string
+	Scoped    bool
+	Revision  string
 }
 
 // Mount says whether an entry has a fiber, and if not why.
 type Mount string
 
-// The four mount states of an entry.
+// The mount states of an entry, the first that holds in this order: Disabled, OtherRole,
+// ParentUnmounted, Scoped, Mounted. So a Scoped entry would have a fiber but for its scope.
 const (
 	Mounted         Mount = "mounted"          // the entry has, or is waiting to get, a fiber
 	Disabled        Mount = "disabled"         // enabled is false
 	OtherRole       Mount = "other-role"       // the process role is not in the entry's roles
 	ParentUnmounted Mount = "parent-unmounted" // the entry's group is not mounted
+	Scoped          Mount = "scoped"           // recorded, and mounted once per tenant by tenant-trees (added at 0.5)
 )
 
 // Entry is an entry of the tree. State is the state of its fiber: PENDING while a
@@ -145,7 +156,7 @@ const (
 	Committed Outcome = "committed" // volatile values changed in place, no restart
 	Unchanged Outcome = "unchanged"
 	Removed   Outcome = "removed"   // the entry and its fiber are gone
-	Unmounted Outcome = "unmounted" // the entry stays, its fiber is gone: disabled or another role
+	Unmounted Outcome = "unmounted" // the entry stays, its fiber is gone: disabled, another role or Scoped
 )
 
 // Result is the outcome of the operation at the same position of Apply.
@@ -226,7 +237,7 @@ type PatchContextArgs struct {
 // EntryInitArgs is the payload of loader/entry-init, dispatched after an entry's
 // fiber is created, vetoed or not, with the context it was mounted from: the one
 // loader/patch-context returned, or the parent's for a vetoed entry (ADR-059
-// decision 44).
+// decision 44), with what the loader writes on it, OriginScope and the id of the row.
 type EntryInitArgs struct {
 	Entry   EntrySpec
 	Context *kernel.Context

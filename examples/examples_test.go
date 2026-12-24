@@ -15,6 +15,7 @@ import (
 	echoerremote "github.com/mutex-solutions/aiops-platform/examples/echoer-remote"
 	blobfake "github.com/mutex-solutions/aiops-platform/sdk/def/blob/v0/fake"
 	clockfake "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0/fake"
+	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
 	kvfake "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0/fake"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	secretsfake "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/fake"
@@ -30,10 +31,11 @@ func TestPluginsMountTogether(t *testing.T) {
 	l, lp := launchfake.New()
 	l.Flags = map[string]string{"home": t.TempDir()}
 	_, cp := clockfake.NewAt(time.Unix(0, 0))
+	_, op := compositionfake.New()
 	_, kp := kvfake.New()
 	_, bp := blobfake.New()
 	_, sp := secretsfake.New()
-	kerneltest.Mount(root, append([]kernel.Plugin{lp, cp, kp, bp, sp, tenantsfake.Plugin}, examples.Plugins()...)...)
+	kerneltest.Mount(root, append([]kernel.Plugin{lp, cp, op, kp, bp, sp, tenantsfake.Plugin}, examples.Plugins()...)...)
 	var ids []string
 	for _, p := range examples.Plugins() {
 		ids = append(ids, p.ID)

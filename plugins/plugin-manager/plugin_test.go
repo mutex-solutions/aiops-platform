@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package manager_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
+	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
+	durablefake "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0/fake"
+	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
+	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
+	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	def "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/conformance"
+	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
+	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
+)
+
+// manager returns the pluginManager that a consumer on the root of s reads now.
+func (s *site) manager() def.Manager {
+	s.Helper()
+	s.active()
+	var m def.Manager
+	f := s.root.Plugin(kernel.Define(kernel.Plugin{ID: "aiops-test/consumer", Inject: []kernel.Dep{kernel.Need(def.Key)},
+		Apply: func(c *kernel.Context, _ any) error { m = def.Key.Of(c); return nil }}), nil)
+	s.must(f.Await(s.Context()))
+	if m == nil {
+		s.Fatal("no pluginManager")
+	}
+	return m
+}
+
+func as(ctx context.Context, who string) context.Context {
+	return identities.With(tenantsfake.As(ctx, "default"), identitiesfake.Caller("default", who, true))
+}
+
+// outcomes are the operations of the chain, each "<action> <object> <outcome>".
+func (s *site) outcomes() (out []string) {
+	for _, r := range s.chain.records() {
+		out = append(out, r.Action+" "+r.Object+" "+r.Detail["outcome"])
+	}
+	return out
+}
+
+func (s *site) until(what string, ok func() bool) {
+	s.Helper()
+	for end := time.Now().Add(20 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			s.Fatalf("timed out waiting for %s; the chain holds %q", what, s.outcomes())
+		}
+	}
+}
+
+// The manager disables neither itself nor what a request needs to reach it (ADR-067 decision 6):
+// after either no request could enable the row again. Nothing is written or submitted, and the chain
+// says who tried.
+func TestManagerCannotDisableItself(t *testing.T) {
+	s := newSite(t)
+	m := s.manager()
+	for row, why := range map[string]string{conformance.Manager: "it is the plugin manager itself", "admin-api": "the requests of the site need it", "operators": "the requests of the site need it"} {
+		ch, err := m.Disable(as(t.Context(), "ann"), row, nil)
+		if !errors.Is(err, operations.ErrRefused) || !strings.Contains(err.Error(), why) || len(ch.Written) != 0 {
+			t.Errorf("Disable %s = %+v, %v; want ErrRefused, since %s", row, ch, err, why)
+		}
+	}
+	if n := len(s.queue.Submissions()); n != 0 {
+		t.Errorf("%d submissions", n)
+	}
+	got := s.outcomes()
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"plugin.disable admin-api refused", "plugin.disable operators refused", "plugin.disable plugin-manager refused"}) {
+		t.Errorf("the chain holds %q", got)
+	}
+}
+
+// Every operation leaves one row, whatever became of it: who asked, what, the target, the digest and
+// the outcome. An operation whose row does not land is answered all the same, and its row is
+// written once the chain takes it, in order (ADR-067 decision 8).
+func TestEveryOperationIsAudited(t *testing.T) {
+	s := newSite(t)
+	m, ctx := s.manager(), as(t.Context(), "ann")
+	type step struct {
+		what string
+		do   func() error
+		want string
+	}
+	install := func() error { _, err := m.Install(ctx, def.InstallRequest{Spec: s.spec}, nil); return err }
+	disable := func() error { _, err := m.Disable(ctx, conformance.Row, nil); return err }
+	purge := func(scope string) func() error {
+		return func() error { _, err := m.Purge(ctx, def.PurgeRequest{Scope: scope}); return err }
+	}
+	var want []string
+	for _, x := range []step{
+		{"an install", install, "plugin.install " + artifact + " passed"},
+		{"the same again", install, "plugin.install " + artifact + " refused"},
+		{"a disable that is rolled back", func() error {
+			s.queue.Next = &reload.Result{Status: reload.RolledBack, Err: reload.ErrVerdict}
+			defer func() { s.queue.Next = nil }()
+			return disable()
+		}, "plugin.disable " + conformance.Row + " rolled back"},
+		{"a disable", disable, "plugin.disable " + conformance.Row + " passed"},
+		{"an enable whose result does not show it", func() error { _, err := m.Enable(ctx, conformance.Row, nil); return err }, "plugin.enable " + conformance.Row + " not-shown"},
+		{"a removal", func() error { _, err := m.Remove(ctx, artifact, nil); return err }, "plugin.remove " + artifact + " passed"},
+		{"a purge with no approval", purge(conformance.Scope), "plugin.purge " + conformance.Scope + " not-approved"},
+		{"the approved purge", func() error { s.approve(); return purge(conformance.Scope)() }, "plugin.purge " + conformance.Scope + " purged"},
+	} {
+		err := x.do()
+		want = append(want, x.want)
+		if got := s.outcomes(); !slices.Equal(got, want) {
+			t.Fatalf("after %s (%v) the chain holds %q, want %q", x.what, err, got, want)
+		}
+	}
+	for _, r := range s.chain.records() {
+		if r.Actor != "fake#ann" {
+			t.Errorf("the row %+v names %q", r, r.Actor)
+		}
+	}
+	rows := s.chain.records()
+	if d := rows[0].Detail; d["digest"] != s.digest || d["operation"] != "1" || !strings.HasPrefix(d["composition"], "sha256:") {
+		t.Errorf("the row of the install holds %v", d)
+	}
+	if d := rows[len(rows)-1].Detail; d["namespaces"] != "kv "+conformance.Scope || d["approval"] == "" || d["tenant"] != "default" {
+		t.Errorf("the row of the purge holds %v", d)
+	}
+
+	s.chain.breaks(errors.New("the database is away"))
+	if err := disable(); err != nil {
+		t.Errorf("a disable while the chain is away: %v", err)
+	}
+	if got := s.outcomes(); !slices.Equal(got, want) {
+		t.Errorf("the chain holds %q", got)
+	}
+	s.chain.breaks(nil)
+	want = append(want, "plugin.disable "+conformance.Row+" passed")
+	s.until("the late row", func() bool { return slices.Equal(s.outcomes(), want) })
+}
+
+// The generation of an operation may restart the row that asked for it. The operation is answered
+// with its id and no verdict, and the next activation hears the verdict, has the library settle the
+// files, and writes the row, once.
+func TestTheNextActivationEndsAnOperation(t *testing.T) {
+	s := newSite(t)
+	m := s.manager()
+	s.queue.Next = &reload.Result{Status: reload.Running}
+	restart, gone := make(chan struct{}), make(chan error, 1)
+	go func() {
+		<-restart
+		gone <- s.row.Dispose(context.Background())
+	}()
+	ch, err := m.Disable(as(t.Context(), "ann"), conformance.Row, func(def.Result) { close(restart) })
+	if !errors.Is(err, operations.ErrSubmission) || !strings.Contains(err.Error(), operations.VerdictUnknown) || !slices.Equal(ch.IDs, []reload.ID{1}) {
+		t.Fatalf("Disable = %+v, %v; want verdict-unknown of operation 1", ch, err)
+	}
+	s.must(errors.Join(<-gone, s.row.Await(t.Context()))) // Dispose does not wait
+	s.row = s.root.Plugin(s.plugin, nil)
+	s.active()
+	if got := s.outcomes(); len(got) != 0 {
+		t.Errorf("the chain holds %q before the verdict", got)
+	}
+	s.queue.Finish(1, reload.Result{Status: reload.RolledBack, Err: reload.ErrVerdict})
+	s.until("the row of the operation", func() bool { return len(s.outcomes()) > 0 })
+	if got := s.outcomes(); !slices.Equal(got, []string{"plugin.disable " + conformance.Row + " rolled back"}) || s.chain.records()[0].Actor != "fake#ann" {
+		t.Errorf("the chain holds %+v", s.chain.records())
+	}
+	if !slices.Contains(s.ops.Calls(), "Settle") {
+		t.Errorf("the library was called for %q, and not to settle the files", s.ops.Calls())
+	}
+	if r, err := s.manager().Operation(t.Context(), 1); err != nil || r.Status != reload.RolledBack {
+		t.Errorf("Operation = %+v, %v", r, err)
+	}
+}
+
+// Nobody approves on a site with no identity issuer, so a purge is refused there and says so, and no
+// ticket is opened that nobody could close (ADR-067 decision 12).
+func TestAPurgeNeedsAnIssuer(t *testing.T) {
+	s := newSite(t)
+	s.rows.Commit(composition.Generation{Scope: composition.ScopeProcess})
+	if _, err := s.manager().Purge(as(t.Context(), "ann"), def.PurgeRequest{Scope: conformance.Scope}); !errors.Is(err, def.ErrApproval) || !strings.Contains(err.Error(), "no approver exists") {
+		t.Errorf("Purge = %v; want that no approver exists", err)
+	}
+	if ts := s.floor.Tickets("default"); len(ts) != 0 {
+		t.Errorf("the tickets %+v", ts)
+	}
+	s = newSite(t, "approval")
+	if _, err := s.manager().Purge(as(t.Context(), "ann"), def.PurgeRequest{Scope: conformance.Scope}); !errors.Is(err, def.ErrApproval) || !strings.Contains(err.Error(), "serves approval") {
+		t.Errorf("Purge with no approval = %v", err)
+	}
+}
+
+// A ticket is good for the purge that it was asked for, by the one who asked, in its time and while
+// who approved it still may. The tier is L2.
+func TestATicketIsForOnePurge(t *testing.T) {
+	s := newSite(t)
+	m := s.manager()
+	purge := func(who string, r def.PurgeRequest) error {
+		_, err := m.Purge(as(t.Context(), who), r)
+		return err
+	}
+	it := def.PurgeRequest{Scope: conformance.Scope}
+	refused := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, def.ErrApproval) {
+			t.Errorf("%s: %v; want ErrApproval", what, err)
+		}
+	}
+	refused("the first call", purge("ann", it))
+	ts := s.floor.Tickets("default")
+	if len(ts) != 1 {
+		t.Fatalf("the tickets %+v", ts)
+	}
+	first := ts[0]
+	if first.Tier != 2 || first.Requester != "fake#ann" || first.ActionClass != "plugin-purge" || len(first.Targets) != 1 || !strings.Contains(first.Targets[0].String(), "acme%2Fledger") {
+		t.Errorf("the ticket is %+v", first)
+	}
+	refused("a second call, for which there is one ticket", purge("ann", it))
+	if n := len(s.floor.Tickets("default")); n != 1 {
+		t.Errorf("%d tickets", n)
+	}
+	s.approve()
+	refused("another scope", purge("ann", def.PurgeRequest{Scope: "acme/other"}))
+	refused("what else was cleared by hand", purge("ann", def.PurgeRequest{Scope: conformance.Scope, ExternalCleared: []string{"mail"}}))
+	s.must(s.floor.Revoke("default", first.ID))
+	refused("an approver who lost the role", purge("ann", it))
+	s.must(s.floor.Approve("default", first.ID))
+	// Last, since it opens a ticket of its own for the plan, before which one that has lost its quorum ends.
+	refused("another person", purge("bob", it))
+	s.must(s.floor.Lapse("default", first.ID))
+	refused("a ticket whose time is over", purge("ann", it))
+	if slices.ContainsFunc(s.outcomes(), func(o string) bool { return strings.HasSuffix(o, " purged") }) {
+		t.Errorf("the chain holds %q", s.outcomes())
+	}
+}
+
+// The caller is the one who cleared an outside system by hand, by name (ADR-042 decision 11).
+func TestAPurgeRecordsWhoCleared(t *testing.T) {
+	s := newSite(t)
+	row := durablefake.Row{ID: "mailer", Plugin: "acme/mailer", Kinds: []durable.Kind{durable.KindKV}, External: []string{"mail"}}
+	s.must(s.stores.Compose(t.Context(), row))
+	s.must(s.stores.Compose(t.Context()))
+	m, ctx := s.manager(), as(t.Context(), "ann")
+	r := def.PurgeRequest{Scope: "acme/mailer", ExternalCleared: []string{"mail"}}
+	_, _ = m.Purge(ctx, r)
+	s.approve()
+	p, err := m.Purge(ctx, r)
+	if err != nil || len(p.Namespaces) != 2 || p.Namespaces[0] != (wire.Namespace{Kind: "external", Name: "mail"}) {
+		t.Errorf("Purge = %+v, %v", p, err)
+	}
+	if got := s.stores.External("acme/mailer", "default"); got["mail"] != "cleared by fake#ann" {
+		t.Errorf("the registry holds %v", got)
+	}
+	// A purge that the registry refuses says why, and uses the approval up for nothing.
+	s.must(s.stores.Compose(t.Context(), row))
+	_, _ = m.Purge(ctx, def.PurgeRequest{Scope: "acme/mailer"})
+	s.approve()
+	if _, err := m.Purge(ctx, def.PurgeRequest{Scope: "acme/mailer"}); !errors.Is(err, operations.ErrRefused) || !strings.Contains(err.Error(), "running composition") {
+		t.Errorf("a purge of a scope in use: %v", err)
+	}
+	s.must(s.stores.Compose(t.Context()))
+	if _, err := m.Purge(ctx, def.PurgeRequest{Scope: "acme/mailer"}); errors.Is(err, def.ErrApproval) {
+		t.Errorf("the same purge once the row is gone: %v", err)
+	}
+}
+
+// Without a durable row the process reaches no store.
+func TestAPurgeWithNoDurableRow(t *testing.T) {
+	s := newSite(t, "durable")
+	m, ctx := s.manager(), as(t.Context(), "ann")
+	_, _ = m.Purge(ctx, def.PurgeRequest{Scope: conformance.Scope})
+	s.approve()
+	if _, err := m.Purge(ctx, def.PurgeRequest{Scope: conformance.Scope}); !errors.Is(err, operations.ErrRefused) || !strings.Contains(err.Error(), "no durable row") {
+		t.Errorf("Purge = %v", err)
+	}
+}
+
+// recorder is an operations that records what it was asked for.
+type recorder struct {
+	operations.Operations
+	asked operations.InstallRequest
+}
+
+func (r *recorder) Install(_ context.Context, q operations.InstallRequest) (operations.Change, error) {
+	r.asked = q
+	return operations.Change{}, operations.ErrRefused
+}
+
+// The library is asked for the home and the profile of this process alone, and is handed the dialer
+// and no environment, in which a registry credential would be. With no dialer it reaches nothing,
+// and says that aiopsctl can bring the artifact (ADR-067 decisions 4 and 6).
+func TestTheLibraryPullsThroughTheDialerWithNoCredential(t *testing.T) {
+	for _, less := range [][]string{nil, {"dialer"}} {
+		s, rec := newSite(t, append([]string{"operations", "durable"}, less...)...), &recorder{}
+		kerneltest.Mount(s.root, provides("aiops-test/recorder", operations.Key, operations.Operations(rec)))
+		_, err := s.manager().Install(as(t.Context(), "ann"), def.InstallRequest{Spec: "oci://registry.example/x:1", Index: "i", Incoming: "sha256:ab"}, nil)
+		if !errors.Is(err, operations.ErrRefused) {
+			t.Errorf("Install = %v", err)
+		}
+		q := rec.asked
+		if q.Env != nil || q.Reload == nil || q.Home != s.home || q.Profile != "dev" || q.Index != "i" || q.Incoming != "sha256:ab" {
+			t.Fatalf("the library was asked for %+v", q)
+		}
+		s.dial.Refuse("registry.example:443")
+		_, err = q.Dial(t.Context(), "tcp", "registry.example:443")
+		if through := len(s.dial.Calls()) == 1; err == nil || through != (less == nil) || less != nil && (!errors.Is(err, operations.ErrRefused) || !strings.Contains(err.Error(), "aiopsctl pulls")) {
+			t.Errorf("without %q a dial gives %v, through the dialer %v", less, err, through)
+		}
+	}
+}
+
+// slow is an operations whose Install pulls until its context ends, and submits first where it is told.
+type slow struct {
+	operations.Operations
+	submits bool
+	pulls   chan struct{}
+	ended   chan error
+}
+
+func (s *slow) Install(ctx context.Context, q operations.InstallRequest) (operations.Change, error) {
+	if s.submits {
+		if _, err := q.Reload.Submit(ctx, reload.Op{Source: "test"}); err != nil {
+			return operations.Change{}, err
+		}
+	}
+	close(s.pulls)
+	select {
+	case <-ctx.Done():
+		s.ended <- ctx.Err()
+	case <-time.After(3 * time.Second):
+		s.ended <- nil
+	}
+	return operations.Change{}, operations.ErrRefused
+}
+
+// An operation that has no id yet ends with the caller who left, who could ask nobody how it ended. One
+// that was submitted goes on.
+func TestAnOperationWithNoIDEndsWithItsCaller(t *testing.T) {
+	for _, submits := range []bool{false, true} {
+		s, lib := newSite(t, "operations", "durable"), &slow{submits: submits, pulls: make(chan struct{}), ended: make(chan error, 1)}
+		s.queue.Next = &reload.Result{Status: reload.Running}
+		kerneltest.Mount(s.root, provides("aiops-test/slow", operations.Key, operations.Operations(lib)))
+		m := s.manager()
+		ctx, leave := context.WithCancel(as(t.Context(), "ann"))
+		done := make(chan error, 1)
+		go func() {
+			_, err := m.Install(ctx, def.InstallRequest{Spec: "oci://registry.example/x:1"}, nil)
+			done <- err
+		}()
+		<-lib.pulls
+		leave()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Errorf("Install of a caller who left = %v", err)
+		}
+		if err := <-lib.ended; (err == nil) != submits {
+			t.Errorf("submitted %t: the operation of a caller who left ends with %v", submits, err)
+		}
+	}
+}

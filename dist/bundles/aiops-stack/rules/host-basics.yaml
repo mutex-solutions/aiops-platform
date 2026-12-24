@@ -1,0 +1,257 @@
+# The rule group host-basics (ADR-026): five conditions of a host, each as two alerts, one for a host with
+# an agent of ours and one for a node of a cluster, because an alert names one entity by one set of
+# labels. A ruler that reads Prometheus rule files loads it as it is.
+#
+# Six rules start from rules of node-mixin v1.12.1, the mixin in the repository of node_exporter, and one
+# from a rule of kubernetes-mixin version-1.5.6 (both Apache-2.0, see NOTICE). They were changed: they
+# name the host in place of a scrape target, filesystem or device, and have other thresholds and times. The
+# annotation source of each rule names the rules that it starts from.
+#
+# The series of an agent host have the label fleet_collector_id; those of a node have cluster and no
+# fleet_collector_id, and the name of the node as instance. An upgrade replaces this file, so set an alert
+# aside in the ruler or the alert router and not here (ADR-026 decision 9). tools/rulelint checks the
+# file and writes rule_digest.
+groups:
+  - name: host-basics
+    rules:
+      # The series is one that every agent has of itself, whatever features are on, so a host whose
+      # hostMetrics are switched off is not reported as down.
+      - alert: HostDown
+        expr: |
+          max by (fleet_collector_id) (last_over_time(alloy_build_info{fleet_collector_id!=""}[1d]))
+          unless on (fleet_collector_id)
+          max by (fleet_collector_id) (last_over_time(alloy_build_info{fleet_collector_id!=""}[5m]))
+        for: 5m
+        labels:
+          rule_id: host-down
+          rule_pack: host-basics
+          signal_type: down
+          severity: critical
+        annotations:
+          summary: >-
+            {{ $name := $labels.fleet_collector_id -}}
+            {{ with printf "last_over_time(node_uname_info{fleet_collector_id=%q}[1d])" $labels.fleet_collector_id | query }}{{ $name = first . | label "nodename" }}{{ end -}}
+            Host {{ $name }} sends nothing any more
+          description: >-
+            Its agent sent series in the last day and none in the last five minutes, so the host, its network or its agent is down.
+            Threshold: five minutes without a series, which are five scrapes, held for 5 more, so a restart raises nothing.
+            An absent series is compared with the last day alone: this alert ends a day after the host went away, repaired or not. Revoke the agent of a host that is retired, and silence this alert once.
+          source: ours
+          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+
+      - alert: NodeDown
+        expr: |
+          max by (cluster, node) (
+            kube_node_status_condition{cluster!="", condition="Ready", status="true"} == 0
+            and on (cluster, node) kube_node_spec_unschedulable{cluster!=""} == 0
+          )
+        for: 5m
+        labels:
+          rule_id: node-down
+          rule_pack: host-basics
+          signal_type: down
+          severity: critical
+        annotations:
+          summary: 'Node {{ $labels.node }} of {{ $labels.cluster }} is not ready'
+          description: >-
+            The cluster itself reports it, and the alert stands as long as the cluster does so.
+            Threshold: 5 minutes, about when the cluster starts to move the pods away.
+            A node that is cordoned raises nothing, since somebody works on it.
+          source: kubernetes-mixin version-1.5.6 Apache-2.0 KubeNodeNotReady, changed
+          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+
+      - alert: HostFilesystemSpace
+        expr: |
+          min by (fleet_collector_id) (
+            node_filesystem_avail_bytes{fleet_collector_id!="", fstype!~"tmpfs|ramfs|nfs.*|cifs|smb.*|fuse[.].*"} / node_filesystem_size_bytes{fleet_collector_id!=""} < 0.15
+            and node_filesystem_readonly{fleet_collector_id!=""} == 0
+            and predict_linear(node_filesystem_avail_bytes{fleet_collector_id!=""}[6h], 86400) < 0.01 * node_filesystem_size_bytes{fleet_collector_id!=""}
+          )
+        for: 30m
+        labels:
+          rule_id: host-filesystem-space
+          rule_pack: host-basics
+          signal_type: saturated
+          severity: warning
+        annotations:
+          summary: >-
+            {{ $name := $labels.fleet_collector_id -}}
+            {{ with printf "last_over_time(node_uname_info{fleet_collector_id=%q}[1d])" $labels.fleet_collector_id | query }}{{ $name = first . | label "nodename" }}{{ end -}}
+            Host {{ $name }} runs out of space on a filesystem
+          description: >-
+            {{ humanizePercentage $value }} is left on the worst one.
+            Thresholds: less than 15 %, so a trend on a filesystem with much room left raises nothing; and by the trend of the last six hours less than 1 % within a day, which a full filesystem has already; held for 30 minutes, so a job that cleans up behind itself raises nothing.
+            Filesystems in memory and of servers elsewhere are left out.
+          worst: >-
+            {{ with printf "bottomk(1, node_filesystem_avail_bytes{fleet_collector_id=%[1]q, fstype!~\"tmpfs|ramfs|nfs.*|cifs|smb.*|fuse[.].*\"} / node_filesystem_size_bytes{fleet_collector_id=%[1]q} < 0.15 and node_filesystem_readonly{fleet_collector_id=%[1]q} == 0 and predict_linear(node_filesystem_avail_bytes{fleet_collector_id=%[1]q}[6h], 86400) < 0.01 * node_filesystem_size_bytes{fleet_collector_id=%[1]q})" $labels.fleet_collector_id | query -}}
+            {{ with first . }}{{ .Labels.mountpoint }} on {{ .Labels.device }}, {{ humanizePercentage .Value }} left{{ end }}{{ end }}
+          source: node-mixin v1.12.1 Apache-2.0 NodeFilesystemSpaceFillingUp, NodeFilesystemAlmostOutOfSpace, changed
+          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+
+      - alert: NodeFilesystemSpace
+        expr: |
+          min by (cluster, node) (
+            label_replace(
+              node_filesystem_avail_bytes{cluster!="", fleet_collector_id="", fstype!~"tmpfs|ramfs|nfs.*|cifs|smb.*|fuse[.].*"} / node_filesystem_size_bytes{cluster!="", fleet_collector_id=""} < 0.12
+              and node_filesystem_readonly{cluster!="", fleet_collector_id=""} == 0
+              and predict_linear(node_filesystem_avail_bytes{cluster!="", fleet_collector_id=""}[6h], 86400) < 0.01 * node_filesystem_size_bytes{cluster!="", fleet_collector_id=""},
+            "node", "$1", "instance", "(.+)")
+          )
+        for: 30m
+        labels:
+          rule_id: node-filesystem-space
+          rule_pack: host-basics
+          signal_type: saturated
+          severity: warning
+        annotations:
+          summary: 'Node {{ $labels.node }} of {{ $labels.cluster }} runs out of space on a filesystem'
+          description: >-
+            {{ humanizePercentage $value }} is left on the worst one.
+            Thresholds: less than 12 %, below the 15 % where the kubelet starts to remove images and above the 10 % where it evicts pods; and by the trend of the last six hours less than 1 % within a day, which a full filesystem has already; held for 30 minutes, so a job that cleans up behind itself raises nothing.
+            Filesystems in memory and of servers elsewhere are left out.
+          worst: >-
+            {{ with printf "bottomk(1, node_filesystem_avail_bytes{cluster=%[1]q, instance=%[2]q, fleet_collector_id=\"\", fstype!~\"tmpfs|ramfs|nfs.*|cifs|smb.*|fuse[.].*\"} / node_filesystem_size_bytes{cluster=%[1]q, instance=%[2]q, fleet_collector_id=\"\"} < 0.12 and node_filesystem_readonly{cluster=%[1]q, instance=%[2]q, fleet_collector_id=\"\"} == 0 and predict_linear(node_filesystem_avail_bytes{cluster=%[1]q, instance=%[2]q, fleet_collector_id=\"\"}[6h], 86400) < 0.01 * node_filesystem_size_bytes{cluster=%[1]q, instance=%[2]q, fleet_collector_id=\"\"})" $labels.cluster $labels.node | query -}}
+            {{ with first . }}{{ .Labels.mountpoint }} on {{ .Labels.device }}, {{ humanizePercentage .Value }} left{{ end }}{{ end }}
+          source: node-mixin v1.12.1 Apache-2.0 NodeFilesystemSpaceFillingUp, NodeFilesystemAlmostOutOfSpace, changed
+          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+
+      - alert: HostMemory
+        expr: |
+          min by (fleet_collector_id) (
+            node_memory_MemAvailable_bytes{fleet_collector_id!=""} / node_memory_MemTotal_bytes{fleet_collector_id!=""} < 0.10
+          )
+        for: 15m
+        labels:
+          rule_id: host-memory
+          rule_pack: host-basics
+          signal_type: saturated
+          severity: warning
+        annotations:
+          summary: >-
+            {{ $name := $labels.fleet_collector_id -}}
+            {{ with printf "last_over_time(node_uname_info{fleet_collector_id=%q}[1d])" $labels.fleet_collector_id | query }}{{ $name = first . | label "nodename" }}{{ end -}}
+            Host {{ $name }} has little memory left
+          description: >-
+            {{ humanizePercentage $value }} of its memory is available.
+            Threshold: 10 % for 15 minutes. What is available counts the caches that the kernel can drop, so a host below it is near the point where a process is killed.
+          source: node-mixin v1.12.1 Apache-2.0 NodeMemoryHighUtilization, changed
+          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+
+      - alert: NodeMemory
+        expr: |
+          min by (cluster, node) (
+            label_replace(
+              node_memory_MemAvailable_bytes{cluster!="", fleet_collector_id=""} / node_memory_MemTotal_bytes{cluster!="", fleet_collector_id=""} < 0.10,
+            "node", "$1", "instance", "(.+)")
+          )
+        for: 15m
+        labels:
+          rule_id: node-memory
+          rule_pack: host-basics
+          signal_type: saturated
+          severity: warning
+        annotations:
+          summary: 'Node {{ $labels.node }} of {{ $labels.cluster }} has little memory left'
+          description: >-
+            {{ humanizePercentage $value }} of its memory is available.
+            Threshold: 10 % for 15 minutes. What is available counts the caches that the kernel can drop, so a host below it is near the point where a process is killed.
+          source: node-mixin v1.12.1 Apache-2.0 NodeMemoryHighUtilization, changed
+          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+
+      - alert: HostFilesystemReadOnly
+        expr: |
+          max by (fleet_collector_id) (
+            node_filesystem_readonly{fleet_collector_id!="", fstype!~"tmpfs|ramfs|nfs.*|cifs|smb.*|fuse[.].*"} == 1
+            and min_over_time(node_filesystem_readonly{fleet_collector_id!=""}[1d]) == 0
+          )
+        for: 5m
+        labels:
+          rule_id: host-filesystem-read-only
+          rule_pack: host-basics
+          signal_type: faulty
+          severity: warning
+        annotations:
+          summary: >-
+            {{ $name := $labels.fleet_collector_id -}}
+            {{ with printf "last_over_time(node_uname_info{fleet_collector_id=%q}[1d])" $labels.fleet_collector_id | query }}{{ $name = first . | label "nodename" }}{{ end -}}
+            Host {{ $name }} has a filesystem that became read-only
+          description: >-
+            It was writable within the last day. The kernel does this to a filesystem on which it found an error, and what writes there fails.
+            Threshold: 5 minutes, longer than a remount by hand for a short piece of work.
+            One that was mounted read-only from the start raises nothing. For the same reason this alert ends a day after the change, repaired or not.
+          worst: >-
+            {{ with printf "topk(1, node_filesystem_readonly{fleet_collector_id=%[1]q, fstype!~\"tmpfs|ramfs|nfs.*|cifs|smb.*|fuse[.].*\"} == 1 and min_over_time(node_filesystem_readonly{fleet_collector_id=%[1]q}[1d]) == 0)" $labels.fleet_collector_id | query -}}
+            {{ with first . }}{{ .Labels.mountpoint }} on {{ .Labels.device }}{{ end }}{{ end }}
+          source: ours
+          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+
+      - alert: NodeFilesystemReadOnly
+        expr: |
+          max by (cluster, node) (
+            label_replace(
+              node_filesystem_readonly{cluster!="", fleet_collector_id="", fstype!~"tmpfs|ramfs|nfs.*|cifs|smb.*|fuse[.].*"} == 1
+              and min_over_time(node_filesystem_readonly{cluster!="", fleet_collector_id=""}[1d]) == 0,
+            "node", "$1", "instance", "(.+)")
+          )
+        for: 5m
+        labels:
+          rule_id: node-filesystem-read-only
+          rule_pack: host-basics
+          signal_type: faulty
+          severity: warning
+        annotations:
+          summary: 'Node {{ $labels.node }} of {{ $labels.cluster }} has a filesystem that became read-only'
+          description: >-
+            It was writable within the last day. The kernel does this to a filesystem on which it found an error, and what writes there fails.
+            Threshold: 5 minutes, longer than a remount by hand for a short piece of work.
+            One that was mounted read-only from the start raises nothing. For the same reason this alert ends a day after the change, repaired or not.
+          worst: >-
+            {{ with printf "topk(1, node_filesystem_readonly{cluster=%[1]q, instance=%[2]q, fleet_collector_id=\"\", fstype!~\"tmpfs|ramfs|nfs.*|cifs|smb.*|fuse[.].*\"} == 1 and min_over_time(node_filesystem_readonly{cluster=%[1]q, instance=%[2]q, fleet_collector_id=\"\"}[1d]) == 0)" $labels.cluster $labels.node | query -}}
+            {{ with first . }}{{ .Labels.mountpoint }} on {{ .Labels.device }}{{ end }}{{ end }}
+          source: ours
+          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+
+      - alert: HostClockDrift
+        expr: |
+          max by (fleet_collector_id) (
+            abs(node_timex_offset_seconds{fleet_collector_id!=""}) > 0.05
+            or node_timex_sync_status{fleet_collector_id!=""} == 0 and node_timex_maxerror_seconds{fleet_collector_id!=""} >= 16
+          )
+        for: 10m
+        labels:
+          rule_id: host-clock-drift
+          rule_pack: host-basics
+          signal_type: faulty
+          severity: warning
+        annotations:
+          summary: >-
+            {{ $name := $labels.fleet_collector_id -}}
+            {{ with printf "last_over_time(node_uname_info{fleet_collector_id=%q}[1d])" $labels.fleet_collector_id | query }}{{ $name = first . | label "nodename" }}{{ end -}}
+            Host {{ $name }} has a clock that is off or that nothing synchronises
+          description: >-
+            Times in its logs, traces and tokens do not fit those of other hosts.
+            Thresholds: 0.05 s off, more than a call between two hosts takes, or no source of time and an error of 16 s, at which the kernel itself calls its clock not synchronised; held for 10 minutes, so a correction that is under way ends first.
+          source: node-mixin v1.12.1 Apache-2.0 NodeClockSkewDetected, NodeClockNotSynchronising, changed
+          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+
+      - alert: NodeClockDrift
+        expr: |
+          max by (cluster, node) (
+            label_replace(
+              abs(node_timex_offset_seconds{cluster!="", fleet_collector_id=""}) > 0.05
+              or node_timex_sync_status{cluster!="", fleet_collector_id=""} == 0 and node_timex_maxerror_seconds{cluster!="", fleet_collector_id=""} >= 16,
+            "node", "$1", "instance", "(.+)")
+          )
+        for: 10m
+        labels:
+          rule_id: node-clock-drift
+          rule_pack: host-basics
+          signal_type: faulty
+          severity: warning
+        annotations:
+          summary: 'Node {{ $labels.node }} of {{ $labels.cluster }} has a clock that is off or that nothing synchronises'
+          description: >-
+            Times in its logs, traces and tokens do not fit those of other hosts.
+            Thresholds: 0.05 s off, more than a call between two hosts takes, or no source of time and an error of 16 s, at which the kernel itself calls its clock not synchronised; held for 10 minutes, so a correction that is under way ends first.
+          source: node-mixin v1.12.1 Apache-2.0 NodeClockSkewDetected, NodeClockNotSynchronising, changed
+          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90

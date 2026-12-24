@@ -48,6 +48,7 @@ type Machine struct {
 	daemon       string // the full id of the labelled outer runtime container
 	checkOutput  func(*testing.T, []byte)
 	image, netns string   // the image of its containers, and the container whose network namespace they join
+	netd         string   // the image of exitnet
 	opts, env    []string // the options of docker run of its containers, and their variables
 }
 
@@ -57,7 +58,7 @@ type Machine struct {
 func (x *Exit) NewMachine(name, image, netns, path string, opts []string, extra ...string) *Machine {
 	t := x.t
 	t.Helper()
-	m := &Machine{T: t, owned: x.objects(), Name: name, Root: filepath.Join(x.Root, name), image: image, netns: netns, checkOutput: x.CheckOutput}
+	m := &Machine{T: t, owned: x.objects(), Name: name, Root: filepath.Join(x.Root, name), image: image, netns: netns, netd: x.netd, checkOutput: x.CheckOutput}
 	m.Work = filepath.Join(m.Root, "work")
 	for _, d := range []string{"home", "tmp", "cache", "config", "gopath", "work"} {
 		if err := os.MkdirAll(filepath.Join(m.Root, d), 0o755); err != nil {
@@ -293,6 +294,20 @@ func (m *Machine) Copies(netd, name, dir string) (addr string, requests func() s
 	return "", nil
 }
 
+// Publish has port of the loopback of m lead to the address target, in place of what led there before,
+// as the published port of a container does. The engine of a machine publishes none: it runs with no
+// iptables and no proxy (ADR-047 decision 39).
+func (m *Machine) Publish(port, target string) {
+	m.T.Helper()
+	const listen = "127.0.0.1:"
+	m.owned.replace(m.Name+"-published", m.checkOutput, "--network", "container:"+m.netns, m.netd, "/exitnet", "forward", listen+port, target)
+	for end := time.Now().Add(30 * time.Second); dial(m.T, m.netns, listen+port)[listen+port] != "connected"; time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(end) {
+			m.T.Fatalf("the %s has no listener on port %s of its loopback", m.Name, port)
+		}
+	}
+}
+
 // Load loads the image of the container runtime of the job into the container runtime
 // of the environment, through a file in its directory, and returns its id there.
 func (m *Machine) Load(image string) string {
@@ -371,13 +386,6 @@ type Result struct {
 func (m *Machine) Run(dir string, args ...string) Result {
 	m.T.Helper()
 	return m.run("container:"+m.netns, dir, args...)
-}
-
-// Offline runs one command on the same files with no network. In particular
-// plugin enable reaches the running kernel only through its local socket.
-func (m *Machine) Offline(dir string, args ...string) Result {
-	m.T.Helper()
-	return m.run("none", dir, args...)
 }
 
 func (m *Machine) run(network, dir string, args ...string) Result {

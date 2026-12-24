@@ -1,0 +1,8 @@
+# The dashboards of deploy/dashboards, read-only in the server.
+apiVersion: 1
+providers:
+  - name: aiops
+    folder: AIOps
+    type: file
+    allowUiUpdates: false
+    options: {path: /etc/aiops/dashboards}

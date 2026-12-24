@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
 	"github.com/mutex-solutions/aiops-platform/dist"
 	"github.com/mutex-solutions/aiops-platform/internal/aiopsctl"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
@@ -25,6 +26,7 @@ import (
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
+	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -142,13 +144,33 @@ func swapDistribution(t *testing.T, one, two *holder) serve.Distribution {
 	t.Helper()
 	users := kernel.Define(kernel.Plugin{ID: "aiops-test/swap-user", Inject: []kernel.Dep{kernel.Need(kv.Key)},
 		Apply: func(c *kernel.Context, _ any) error { _ = kv.Key.Of(c); return nil }})
-	const ran = `{"kv": {"version": "0.1", "suite": 1}, "launch": {"version": "0.8"}}`
+	const ran = `{"kv": {"version": "0.2", "suite": 1}, "launch": {"version": "0.9"}}`
 	d := distributionWith(t, extra{one.plugin("aiops-test/swap-one"), []string{"kv", "launch"}, ran},
-		extra{two.plugin("aiops-test/swap-two"), []string{"kv", "launch"}, ran}, extra{users, []string{"kv"}, `{"kv": {"version": "0.1"}}`})
+		extra{two.plugin("aiops-test/swap-two"), []string{"kv", "launch"}, ran}, extra{users, []string{"kv"}, `{"kv": {"version": "0.2"}}`})
 	for _, id := range []string{"aiops-test/swap-one", "aiops-test/swap-two"} {
 		d.Signed = bind(t, d.Signed, "drained", id)
 	}
 	return d
+}
+
+var slots = make(chan struct{}, 4)
+
+// besideOthers runs t beside other cases in a process of its own, on a home and a database of its own,
+// and is false in there, where the case goes on. What bounds how many run at once is the connections of
+// the one database server.
+func besideOthers(t *testing.T) bool {
+	t.Helper()
+	if harness.OwnProcess() {
+		return false
+	}
+	if os.Getenv("AIOPS_TEST_DSN") == "" {
+		t.Skip("requires the PostgreSQL test store")
+	}
+	t.Parallel()
+	slots <- struct{}{}
+	defer func() { <-slots }()
+	harness.RunAlone(t)
+	return true
 }
 
 // The swap of a provider of kv in a running process, through the launcher, the loader and
@@ -183,8 +205,8 @@ func TestDurableSwapInARunningProcess(t *testing.T) {
 		says          string
 		runs          string
 	}{
-		{"rows are held", 1, 0, "aiops-test/swap-two", "", "rejected", "admit", "--accept-loss kv is unavailable", "aiops-test/swap-one"},
-		{"rows are held by a provider without successor", 1, 0, "aiops-test/swap-one", ", enabled: false", "rejected", "admit", "--accept-loss kv is unavailable", "aiops-test/swap-one"},
+		{"rows are held", 1, 0, "aiops-test/swap-two", "", "rejected", "admit", "--accept-loss kv, which is audited", "aiops-test/swap-one"},
+		{"rows are held by a provider without successor", 1, 0, "aiops-test/swap-one", ", enabled: false", "rejected", "admit", "--accept-loss kv, which is audited", "aiops-test/swap-one"},
 		{"a row lands before the quiesce", 0, 1, "aiops-test/swap-two", "", "rolled back", "publish", `Drained() of "kv" is false after the quiesce`, "aiops-test/swap-one"},
 		{"a row lands and no row takes the key over", 0, 1, "aiops-test/swap-one", ", enabled: false", "rolled back", "publish", `Drained() of "kv" is false after the quiesce`, "aiops-test/swap-one"},
 		{"drained", 0, 0, "aiops-test/swap-two", "", "passed", "publish", "", "aiops-test/swap-two"},
@@ -231,7 +253,7 @@ func TestNoSwapTakesTheLocalKeyAway(t *testing.T) {
 				kek.Key.Provide(c, struct{ kek.KEK }{}))
 		}})
 	d := distributionWith(t, extra{user, []string{"kek"}, `{"kek": {"version": "0.1"}}`},
-		extra{two, []string{"kek", "launch"}, `{"kek": {"version": "0.1", "suite": 1}, "launch": {"version": "0.8"}}`})
+		extra{two, []string{"kek", "launch"}, `{"kek": {"version": "0.1", "suite": 1}, "launch": {"version": "0.9"}}`})
 	d.Signed = bind(t, bind(t, d.Signed, "kek", user.ID), "drained", two.ID)
 	const provider = "\n    kek:\n      - "
 	d.Signed = bytes.Replace(d.Signed, []byte(provider+"aiops/kek-local-file\n"), []byte(provider+two.ID+"\n      - aiops/kek-local-file\n"), 1)
@@ -279,44 +301,28 @@ func TestNoSwapTakesTheLocalKeyAway(t *testing.T) {
 	}
 }
 
-// aiopsctl profile render asks the running process, over the socket of reload-socket, for
-// the Drained() of the provider that its candidate takes away: a render of the swap is
-// refused while rows are held and passes once they are gone, a render of what runs asks for
-// nothing, and once the process stopped the swap is refused, since nobody evaluates it
-// (ADR-064 decision 30).
+// aiopsctl profile render asks the plugin manager of the running process for the Drained() of the
+// provider that its candidate takes away: a render of the swap is refused while entries are held and
+// passes once they are gone, and a render of what runs names no swap (ADR-064 decision 30). A
+// stopped process is the case of TestKVSwapOfAStoppedSiteOnDSN.
 func TestRenderAsksTheRunningProcess(t *testing.T) {
-	one, two := &holder{}, &holder{}
-	d := swapDistribution(t, one, two)
-	dir := t.TempDir()
-	patch := func(provider string) string {
-		f := filepath.Join(dir, provider+".yml")
-		body := fmt.Sprintf("- insert:\n    - {id: reload-socket, plugin: aiops/reload-socket, roles: [api]}\n    - {id: swapped, plugin: aiops-test/%s, roles: [api]}\n    - {id: swap-user, plugin: aiops-test/swap-user, roles: [api]}\n", provider)
-		if err := os.WriteFile(f, []byte(body), 0o600); err != nil {
+	if besideOthers(t) {
+		return
+	}
+	s := newSwapSite(t, kvRows(oldKV, ""))
+	s.runs("kv aiops/kv-postgres", "plugin-manager aiops/plugin-manager")
+	const swap = "durable swap of kv: kv (aiops/kv-postgres) -> kv (aiops-test/kv-test); Drained() is "
+	hold := func(held bool) {
+		t.Helper()
+		if err := smokeboot.HoldKVEntry(t.Context(), s.db, held); err != nil {
 			t.Fatal(err)
 		}
-		return f
 	}
-	p := startDist(t, d, nil, "smoke", patch("swap-one"))
-	p.ready()
-	waitState(t, p, func(s teststate.State) bool {
-		return s.Ready && !slices.ContainsFunc(s.Rows, func(r teststate.Row) bool { return r.Mount == "mounted" && r.State != "ACTIVE" })
-	})
-	const swap = "durable swap of kv: swapped (aiops-test/swap-one) -> swapped (aiops-test/swap-two); Drained() is "
-	check := func(name, patch string, code int, want string) {
-		t.Helper()
-		got, stderr := p.render(d, patch)
-		if got != code || want != "" && !strings.Contains(stderr, want) || want == "" && strings.Contains(stderr, "Drained()") {
-			t.Errorf("%s: exit %d; want %d and %q in:\n%s", name, got, code, want, stderr)
-		}
+	hold(true)
+	s.renders("entries are held", kvRows(nextKV, ""), 1, "error: "+swap+"false in the running process")
+	hold(false)
+	s.renders("drained", kvRows(nextKV, ""), 0, "warning: "+swap+"true in the running process")
+	if code, says := s.render(s.d, s.live); code != 0 || strings.Contains(says, "Drained()") {
+		t.Errorf("a render of what runs exits with %d and says:\n%s", code, says)
 	}
-	one.set(1, 0)
-	check("rows are held", patch("swap-two"), 1, "error: "+swap+"false in the running process")
-	check("what runs", patch("swap-one"), 0, "")
-	one.set(0, 0)
-	check("drained", patch("swap-two"), 0, "warning: "+swap+"true in the running process")
-	if code := p.stop(); code != boot.ExitOK {
-		t.Fatalf("exit %d; stderr:\n%s", code, p.errb.String())
-	}
-	check("no process", patch("swap-two"), 1, `error: durable swap of kv: aiops-test/swap-one -> aiops-test/swap-two: Drained() of "kv" is not evaluated`)
-	check("no process, and no swap", patch("swap-one"), 0, "")
 }

@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,6 +107,35 @@ func TestCallbackRefusals(t *testing.T) {
 		tc.edit(set.File[0], &d)
 		if out, err := callback(set.File[0], d); err == nil || out != nil || !strings.HasPrefix(err.Error(), "sdk/def/notes/v0/notes.proto: ") || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+// Where the adapter of a contrib definition is written by hand, the generator writes what every
+// adapter has: the lines up to the registry are those of a generated adapter, whatever the
+// messages of the proto hold.
+func TestNamed(t *testing.T) {
+	set, d := notes(t)
+	if out, err := named(set.File[0], d); err == nil || out != nil || !strings.Contains(err.Error(), `the definition is marked remote "callback", not contrib`) {
+		t.Errorf("a definition marked callback: %v", err)
+	}
+	d.Remote = "contrib"
+	out, err := named(set.File[0], d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f, err := parser.ParseFile(token.NewFileSet(), "zz_adapter.go", out, parser.ParseComments); err != nil || !ast.IsGenerated(f) || f.Name.Name != "notes" {
+		t.Fatalf("the file does not parse, does not say it is generated or is not of the package: %v\n%s", err, out)
+	}
+	for _, want := range []string{"const Definition = \"notes@0.3\"\n", "var Adapter remote.Adapter = adapter{}\n", "RegisterNotesServer(r, server{target})\n",
+		"type registry struct{ s remote.Session }\n", "type server struct {\n\ttarget func(context.Context, string) (any, error)\n}\n"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("the file has no %q:\n%s", want, out)
+		}
+	}
+	for _, by := range []string{") Register(", ") Inventory(", "func New"} {
+		if strings.Contains(string(out), by) {
+			t.Errorf("the file has %q, which adapter.go writes:\n%s", by, out)
 		}
 	}
 }

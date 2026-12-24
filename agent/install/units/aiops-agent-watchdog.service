@@ -1,0 +1,7 @@
+# Written by install.sh of the aiops agent.
+[Unit]
+Description=Restart the aiops agent when it no longer polls its configuration
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/local/libexec/aiops-agent/watchdog.sh

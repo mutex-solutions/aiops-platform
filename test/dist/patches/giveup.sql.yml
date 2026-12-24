@@ -4,6 +4,7 @@
 # the launcher to replace the process (exit 5; ADR-064 decisions 35 and 40).
 - {id: restart-policy, config: {maxFailures: 3, window: 1m, backoffMin: 20ms, backoffMax: 100ms, factor: 2, infrastructure: [clock, sql, jobs, events, http]}}
 - insert:
+    - {id: tenants, plugin: aiops/tenant-handle, roles: [api]}
     - {id: provider, plugin: aiops/sql-postgres, roles: [api], config: {dsn: "${file:provider}", rolePrefix: "${env:AIOPS_REF_KERNDB_PREFIX}"}}
     - {id: probe, plugin: aiops-test/sql-probe, roles: [api]}
     - {id: restarter, plugin: aiops-test/telemetry-probe, roles: [api]}

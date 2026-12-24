@@ -19,7 +19,7 @@ func TestTieModules(t *testing.T) {
 		return &debug.Module{Path: path, Version: version, Sum: sum, Replace: rep}
 	}
 	builder := &debug.BuildInfo{Main: debug.Module{Path: "gen.test"}, Deps: []*debug.Module{
-		dep("m.test", "v1.0.0", sumA, nil), dep("m.test/sub", "v1.1.0", sumA, nil), dep("r.test", "v0.0.0", "", &debug.Module{Path: "./r"})}}
+		dep("m.test", "v1.0.0", sumA, nil), dep("m.test/sub", "v1.1.0", sumA, nil), dep("r.test", "v0.0.0", "", &debug.Module{Path: "./r"}), dep("d.test", "v0.0.0", "", &debug.Module{Path: "./d", Version: "(devel)"})}}
 	for _, tc := range []struct {
 		name    string
 		bi      *debug.BuildInfo
@@ -34,6 +34,9 @@ func TestTieModules(t *testing.T) {
 		{"another sum", builder, "m.test/p", []DistModule{{GoModule: GoModule{"m.test", "v1.0.0", "h1:x"}}}, "lists m.test v1.0.0 h1:x", false},
 		{"the main module of a build inside the repository", testBuildInfo(), testModule + "/p", []DistModule{{GoModule: GoModule{Path: testModule}}}, "", true},
 		{"a replaced module", builder, "r.test/p", []DistModule{{GoModule: GoModule{Path: "r.test"}, Replace: &GoModule{Path: "./r"}}}, "", true},
+		{"a module replaced by a directory, as Go records it", builder, "d.test/p", []DistModule{{GoModule: GoModule{Path: "d.test"}, Replace: &GoModule{Path: "./d"}}}, "", true},
+		{"one listed with another directory", builder, "d.test/p", []DistModule{{GoModule: GoModule{Path: "d.test"}, Replace: &GoModule{Path: "./r"}}}, "lists d.test => ./r", false},
+		{"one listed at a version", builder, "d.test/p", []DistModule{{GoModule: GoModule{"d.test", "v0.0.0", sumA}}}, "=> ./d", false},
 		{"a replaced module listed without its replacement", builder, "r.test/p", []DistModule{{GoModule: GoModule{Path: "r.test"}}}, "=> ./r", false},
 		{"another replacement", builder, "r.test/p", []DistModule{{GoModule: GoModule{Path: "r.test"}, Replace: &GoModule{Path: "./s"}}}, "lists r.test => ./s", false},
 		{"a module absent from the manifest", builder, "m.test/p", nil, "absent from the trusted distribution manifest", false},
@@ -92,8 +95,8 @@ func TestBootInputTrust(t *testing.T) {
 			h["trust.yaml"] = &fstest.MapFile{Data: []byte("distributions: []\n")}
 		}, nil, "which distributions of trust.yaml does not list", ""},
 		{"a trust.yaml that does not read", func(h fstest.MapFS, _ *Distribution) {
-			h["trust.yaml"] = &fstest.MapFile{Data: []byte("indexes: []\n")}
-		}, nil, "S6a", ""},
+			h["trust.yaml"] = &fstest.MapFile{Data: []byte("indexes: {}\n")}
+		}, nil, "indexes must be a list", ""},
 		{"a current file that does not read", func(h fstest.MapFS, _ *Distribution) {
 			h["verified/current"] = &fstest.MapFile{Data: []byte("x\n")}
 		}, nil, "one line", ""},

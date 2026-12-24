@@ -31,7 +31,8 @@ type toyLoaderCfg struct {
 	remote  func(id string, report func(string)) (kernel.Plugin, error)
 }
 
-// toyLoader mounts the enabled rows whose roles name the process role, as children,
+// toyLoader mounts the enabled rows whose roles name the process role and that are not of
+// tenant scope, as children,
 // and serves the composition key. A group row is not supported. A row whose plugin the
 // module table does not hold is mounted from the value that the launcher's function
 // builds, or as a fiber that fails with the function's reason.
@@ -54,7 +55,7 @@ func toyLoader() kernel.Plugin {
 			var rows []composition.Row
 			fibers := map[string]*kernel.Fiber{}
 			for _, s := range cfg.rows {
-				if !s.Enabled || role != launch.RoleAll && !contains(s.Roles, role) {
+				if !s.Enabled || s.Scoped || role != launch.RoleAll && !contains(s.Roles, role) {
 					continue
 				}
 				p, ok := cfg.plugins[s.Plugin]

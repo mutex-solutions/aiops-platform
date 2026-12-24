@@ -51,9 +51,8 @@ func (b checkRemoteBox) Gate(_ context.Context, q launch.GateRequest) (launch.Ve
 	return v, nil
 }
 
-// Plugin check of remote code (ADR-061 decisions 50, 51, 53 and 62; ADR-063 decision 56;
-// G3-D31): step 1 reads the manifest with no refusal of the runtime remote, and warns on
-// a network entry, which install refuses; steps 4 and 5 run through Suite in the runtime
+// Plugin check of remote code (ADR-061 decisions 50, 51, 53 and 62): step 1 reads the
+// manifest with no refusal of the runtime remote or of a network entry; steps 4 and 5 run through Suite in the runtime
 // remote, against the release of --against; step 7 packs the image through Image,
 // verifies and gates, and the attestation names the runtime remote. Where Image answers
 // launch.ErrNoRuntime, step 7 is not run: the gate at plugin check still reads the
@@ -88,11 +87,11 @@ func TestCheckOfRemoteCode(t *testing.T) {
 					t.Errorf("step 7 built %d images and asked the gate %+v; want the artifact packed and gated, and an attestation that names the runtime remote: %s", len(b.images), b.gates, r.Attestation)
 				}
 			}},
-		{name: "a network entry warns", files: map[string]string{"plugin.yaml": remoteManifest + "capabilities: {network: [\"config:/url\"]}\n"},
+		{name: "a network entry", files: map[string]string{"plugin.yaml": remoteManifest + "capabilities: {network: [\"config:/url\"]}\n"},
 			want: []string{"pass", "pass", "pass", "pass", "pass", "not applicable", "pass", "not applicable"},
 			check: func(t testing.TB, _ checkRemoteBox, r def.CheckReport) {
-				if ds := r.Steps[0].Diagnostics; len(ds) != 1 || !ds[0].Warning || !strings.Contains(ds[0].Text, "config:/url") || !strings.Contains(ds[0].Text, "install refuses") {
-					t.Errorf("step 1 says %+v; want one warning that names the network entry and that install refuses it", ds)
+				if ds := r.Steps[0].Diagnostics; len(ds) != 0 {
+					t.Errorf("step 1 says %+v; want nothing, since install renders the allow-list of the entry (ADR-047, addition of 2026-12-23)", ds)
 				}
 			}},
 		{name: "no container runtime", imageErr: noRuntime, want: []string{"pass", "pass", "pass", "pass", "pass", "not applicable", "not run", "not applicable"}, notRun: []int{7},

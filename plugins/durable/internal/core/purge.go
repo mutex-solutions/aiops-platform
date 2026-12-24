@@ -13,9 +13,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/durable/internal/ledger"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
-	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	driver "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -34,9 +34,9 @@ func (a *activation) declare(c *kernel.Context, by kernel.Entry, origin string, 
 	if c == nil {
 		return fmt.Errorf("%w: Declare needs the caller's context", sd.ErrSpec)
 	}
-	keyName, isKind := KeyOfKind(kind)
-	if !isKind {
-		return fmt.Errorf("%w: unknown namespace kind %q", sd.ErrSpec, kind)
+	keyName, isKind := ledger.KeyOfKind(kind)
+	if !isKind || kind == sd.KindExternal {
+		return fmt.Errorf("%w: namespace kind %q has no reconciler", sd.ErrSpec, kind)
 	}
 	if r == nil {
 		return fmt.Errorf("%w: nil reconciler for kind %s", sd.ErrSpec, kind)
@@ -112,35 +112,45 @@ func (a *activation) ensureKind(ctx context.Context, kind sd.Kind, scopes ...str
 	return nil
 }
 
+// turn waits for the token of reconcile within the term of now. No candidate expands beside
+// what the caller does with it, and the loop yields. The wait ends with ctx, that of the row
+// that asked (ADR-062 decision 29). done gives the token back.
+func (a *activation) turn(ctx context.Context) (t *term, done func(), err error) {
+	leave, ok := a.act.Enter()
+	if !ok {
+		return nil, nil, kernel.ErrInactive
+	}
+	resume := a.interrupt()
+	if err := a.lock(ctx); err != nil {
+		resume()
+		leave()
+		return nil, nil, err
+	}
+	done = func() { resume(); a.unlock(); leave() }
+	if t = a.leads(); t == nil {
+		err = fmt.Errorf("%w: %s", sd.ErrNotLeading, strings.TrimPrefix(a.idle, "durable: "))
+		done()
+		return nil, nil, err
+	}
+	return t, done, nil
+}
+
 // Purge drops every namespace of scope for tenant (ADR-042 decisions 2 to 7). It refuses
 // before it deletes anything; each step after that is a transaction of its own that can be
 // repeated, and the records change last, so the same call finishes a purge that was
 // interrupted. ctx ends it, as the unload of this row and the end of the term do.
 func (a *activation) Purge(ctx context.Context, scope, tenant string) ([]sd.Dropped, error) {
-	leave, ok := a.act.Enter()
-	if !ok {
-		return nil, kernel.ErrInactive
+	t, done, err := a.turn(ctx)
+	if err != nil {
+		return nil, err
 	}
-	defer leave()
+	defer done()
 	if scope == "" || tenant == "" {
 		return nil, fmt.Errorf("%w: Purge needs a scope and a tenant", sd.ErrSpec)
 	}
 	h, err := a.mint.Mint(tenant)
 	if err != nil {
 		return nil, fmt.Errorf("durable: mint tenant %q: %w", tenant, err)
-	}
-	// No candidate expands beside it, and the loop yields to it. The wait ends with the row that
-	// asked (ADR-062 decision 29).
-	resume := a.interrupt()
-	if err := a.lock(ctx); err != nil {
-		resume()
-		return nil, err
-	}
-	defer a.unlock()
-	defer resume()
-	t := a.leads()
-	if t == nil {
-		return nil, fmt.Errorf("%w: %s", sd.ErrNotLeading, strings.TrimPrefix(a.idle, "durable: "))
 	}
 	ctx, stop := t.within(tenants.With(ctx, h))
 	defer stop()
@@ -151,9 +161,12 @@ func (a *activation) Purge(ctx context.Context, scope, tenant string) ([]sd.Drop
 		return nil, err
 	}
 	var dropped []sd.Dropped
+	var outside []string
 	needed := map[sd.Kind]bool{}
 	for _, ns := range a.memory.Namespaces(scope, tenant) {
-		if ns.State != StatePurged {
+		if ns.State != StatePurged && ns.Kind == sd.KindExternal {
+			outside = append(outside, ns.Name)
+		} else if ns.State != StatePurged {
 			dropped, needed[ns.Kind] = append(dropped, sd.Dropped{Kind: ns.Kind, Name: ns.Name}), true
 		}
 	}
@@ -161,6 +174,10 @@ func (a *activation) Purge(ctx context.Context, scope, tenant string) ([]sd.Drop
 	reconcilers := maps.Clone(a.kinds)
 	a.mu.Unlock()
 	maps.DeleteFunc(needed, func(k sd.Kind, _ bool) bool { return reconcilers[k] != nil })
+	if len(outside) != 0 {
+		return nil, fmt.Errorf("%w: external %v of %s: attach the plugin again and have it purge what it made there, or clear that by hand and name each with plugin purge --external-cleared",
+			sd.ErrNoReconciler, outside, scope)
+	}
 	if len(needed) != 0 {
 		return nil, fmt.Errorf("%w: kind %v of %s", sd.ErrNoReconciler, slices.Sorted(maps.Keys(needed)), scope)
 	}
@@ -186,7 +203,11 @@ func (a *activation) Purge(ctx context.Context, scope, tenant string) ([]sd.Drop
 		// The record of a schema names no tenant: it is the site's, whose tenant is the default.
 		others = append(others, defaultTenant)
 	}
-	if whole && len(others) != 0 {
+	if len(others) == 0 {
+		if err := a.purgePlatform(ctx, scope, reconcilers); err != nil {
+			return nil, fmt.Errorf("durable: purge of %s for the platform: %w", scope, err)
+		}
+	} else if whole {
 		whole = false
 		a.log.Info("durable: a purge keeps the schema and the roles, which other tenants use", "plugin", scope, "tenant", tenant, "others", others)
 	}
@@ -204,7 +225,7 @@ func (a *activation) Purge(ctx context.Context, scope, tenant string) ([]sd.Drop
 		if err := a.dropRoles(ctx, scope, s.Name); err != nil {
 			return nil, fmt.Errorf("durable: purge of %s: %w", scope, err)
 		}
-		if err := a.memory.moveOwned(scope, StatePurged); err != nil {
+		if err := a.memory.MoveOwned(scope, StatePurged); err != nil {
 			return nil, fmt.Errorf("durable: purge of %s: registry: %w", scope, err)
 		}
 		dropped = slices.Insert(dropped, 0, own)
@@ -213,6 +234,22 @@ func (a *activation) Purge(ctx context.Context, scope, tenant string) ([]sd.Drop
 		return nil, fmt.Errorf("durable: purge of %s: registry: %w", scope, err)
 	}
 	return dropped, nil
+}
+
+// purgePlatform drops the jobs, the subscriptions and the acknowledgements that a scope has for
+// the platform and for no tenant. They go with the last tenant, as the schema does.
+func (a *activation) purgePlatform(ctx context.Context, scope string, reconcilers map[sd.Kind]sd.Reconciler) error {
+	h, err := a.mint.Mint(tenants.Platform)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, k := range []sd.Kind{sd.KindEvents, sd.KindJobs} {
+		if r := reconcilers[k]; r != nil {
+			errs = append(errs, r(tenants.With(ctx, h), sd.OpPurge, scope))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // unused refuses a scope that a row of the composition uses, by its plugin id or by its
@@ -288,8 +325,9 @@ func (a *activation) alone(ctx context.Context, schema string) error {
 // dropSchema drops a schema with its version table, and has every process read again what
 // is applied.
 func (a *activation) dropSchema(ctx context.Context, schema string) error {
-	if schema == events.Outbox.Name { // check 1 lets no plugin own it: each provider shares it
-		return fmt.Errorf("%w: it is the namespace of a definition", ErrDeclaration)
+	// Check 1 lets no plugin own one: the providers of its definition share it.
+	if slices.ContainsFunc(ownedNamespaces(), func(ns sd.Namespace) bool { return ns.Name == schema }) {
+		return fmt.Errorf("%w: it is the namespace of a definition", ledger.ErrDeclaration)
 	}
 	return a.migration.MigrationTx(ctx, schema, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "DROP SCHEMA "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {

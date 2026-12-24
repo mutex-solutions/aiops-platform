@@ -1,0 +1,11 @@
+# The row of aiops/telemetry-otlp as an artifact carries it: one row, disabled. Its receiver is
+# a collector on this host at the standard port; a site names its own and enables the row.
+- insert:
+    - id: telemetry-otlp
+      plugin: aiops/telemetry-otlp
+      roles: [edge, api, worker]
+      enabled: false
+      config:
+        metrics: {endpoint: "http://localhost:4318/v1/metrics"}
+        traces: {endpoint: "http://localhost:4318/v1/traces"}
+        logs: {endpoint: "http://localhost:4318/v1/logs"}

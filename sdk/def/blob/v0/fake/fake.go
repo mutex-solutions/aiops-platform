@@ -13,6 +13,7 @@ import (
 
 	blob "github.com/mutex-solutions/aiops-platform/sdk/def/blob/v0"
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/calllog"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
@@ -37,6 +38,8 @@ type objectKey struct {
 
 // Fake is the in-memory object store.
 type Fake struct {
+	calllog.Log
+
 	mu      sync.Mutex
 	objects map[objectKey][]byte
 	lookup  func(kernel.Entry, string) (launch.ModuleInfo, bool)
@@ -101,7 +104,8 @@ func (v view) scope() scope {
 }
 
 // call checks a call and runs fn with the object that it names, under a lease on the fake.
-func (v view) call(ctx context.Context, key string, fn func(objectKey)) error {
+func (v view) call(ctx context.Context, method, key string, value []byte, fn func(objectKey)) error {
+	v.f.Add(ctx, method, value)
 	leave, ok := v.act.Enter()
 	if !ok {
 		return fmt.Errorf("blob fake after release: %w", kernel.ErrInactive)
@@ -130,11 +134,11 @@ func (v view) Put(ctx context.Context, key string, value []byte) error {
 	if len(value) > MaxObject {
 		return blob.ErrTooLarge
 	}
-	return v.call(ctx, key, func(k objectKey) { v.f.objects[k] = clone(value) })
+	return v.call(ctx, "Put", key, value, func(k objectKey) { v.f.objects[k] = clone(value) })
 }
 
 func (v view) Get(ctx context.Context, key string) (value []byte, found bool, err error) {
-	err = v.call(ctx, key, func(k objectKey) {
+	err = v.call(ctx, "Get", key, nil, func(k objectKey) {
 		if b, ok := v.f.objects[k]; ok {
 			value, found = clone(b), true
 		}
@@ -143,7 +147,7 @@ func (v view) Get(ctx context.Context, key string) (value []byte, found bool, er
 }
 
 func (v view) Delete(ctx context.Context, key string) error {
-	return v.call(ctx, key, func(k objectKey) { delete(v.f.objects, k) })
+	return v.call(ctx, "Delete", key, nil, func(k objectKey) { delete(v.f.objects, k) })
 }
 
 func (v view) Drained(ctx context.Context) (bool, error) { return v.f.Drained(ctx) }

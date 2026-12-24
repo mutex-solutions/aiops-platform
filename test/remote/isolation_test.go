@@ -76,7 +76,7 @@ func checkIsolation(t *testing.T, clean *exitenv.Machine, home, helper, registry
 				t.Errorf("%s: the %s client must reach the listener but get no answer: %q", a.id, mode, got)
 			}
 		}
-		paths := []string{home, filepath.Join(home, "profiles/dev/plugins.lock"), filepath.Join(home, "run/reload.sock")}
+		paths := []string{home, filepath.Join(home, "profiles/dev/plugins.lock"), filepath.Join(home, "run/admin.json")}
 		own := []string{"/aiops/identity/key.pem", "/aiops/identity/cert.pem", "/aiops/identity/kernel.pem"}
 		opened := strings.Split(probe(instance, slices.Concat([]string{"open"}, own, paths)...), "\n")
 		for _, file := range own {
@@ -88,7 +88,7 @@ func checkIsolation(t *testing.T, clean *exitenv.Machine, home, helper, registry
 			if !slices.ContainsFunc(opened, func(line string) bool {
 				return strings.HasPrefix(line, path+" open "+path+": ") && (strings.HasSuffix(line, "no such file or directory") || strings.HasSuffix(line, "permission denied"))
 			}) {
-				t.Errorf("%s: the home and reload socket must be inaccessible: %q", a.id, opened)
+				t.Errorf("%s: the home must be inaccessible: %q", a.id, opened)
 			}
 		}
 		other := 1 - i

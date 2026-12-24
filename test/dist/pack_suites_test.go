@@ -38,7 +38,7 @@ func realSuites(t *testing.T) fs.FS {
 		t.Fatal(err)
 	}
 	out := t.TempDir()
-	for p, src := range builder.SuitesGo(map[string]int{"echoers": 5},
+	for p, src := range builder.SuitesGo(map[string]int{"echoers": 6},
 		[]builder.SuitePlugin{builder.SuitePluginOf("github.com/mutex-solutions/aiops-platform/"+pkg, "Plugin", m)}) {
 		name := filepath.Base(filepath.Dir(p))
 		if name != "echoers" && name != "scenario-echo" {

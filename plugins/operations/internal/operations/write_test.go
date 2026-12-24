@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
 
 // newHome returns a home in a fresh directory with trust.yaml "before\n", which the
@@ -109,8 +111,14 @@ func TestWriteReplacesAndCreates(t *testing.T) {
 			t.Errorf("%s: %v, %v; want mode 0600", rel, st, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(h.Dir, "snapshot")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the snapshot stays after the write: %v", err)
+	if es, err := os.ReadDir(filepath.Join(h.Dir, "snapshot")); err != nil || len(es) != 0 {
+		t.Errorf("the snapshot stays after the write: %v, %v", es, err)
+	}
+	// A container that runs the kernel finds each directory that it mounts apart.
+	for _, dir := range def.Mounts {
+		if st, err := os.Stat(filepath.Join(h.Dir, dir)); err != nil || !st.IsDir() || st.Mode().Perm() != 0o700 {
+			t.Errorf("%s: %v, %v; want a directory of mode 0700", dir, st, err)
+		}
 	}
 }
 
@@ -143,7 +151,7 @@ func TestHomeModesAndOwner(t *testing.T) {
 }
 
 // A run/ of another mode, as the S1 server created it with mode 0755, is set to 0700
-// by a write, which says so: reload-socket serves only from such a directory (ADR-047
+// by a write, which says so: aiopsctl trusts what a process leaves there (ADR-047
 // decision 14; ADR-062 decision 4).
 func TestWriteNarrowsTheModeOfRun(t *testing.T) {
 	h := Home{Dir: filepath.Join(t.TempDir(), "home"), LockWait: time.Second}
@@ -354,7 +362,7 @@ func TestKilledWriteIsRestoredByTheNextWriter(t *testing.T) {
 			h := newHome(t)
 			before := tree(t, h)
 			kill(t, h, mode)
-			if _, err := os.Stat(filepath.Join(h.Dir, "snapshot")); err != nil {
+			if _, err := os.Stat(filepath.Join(h.Dir, "snapshot", "paths.json")); err != nil {
 				t.Fatalf("the killed write left no snapshot: %v", err)
 			}
 			if got := tree(t, h); equal(got, before) {
@@ -465,8 +473,8 @@ func TestAStoppedRestoreResumes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var l paths
-	if err := json.Unmarshal(b, &l); err != nil || len(l.Replaced) != 0 || !slices.Equal(l.Created, []string{"verified"}) {
-		t.Fatalf("paths.json %s, %v; want only the created path that is left", b, err)
+	if err := json.Unmarshal(b, &l); err != nil || len(l.Replaced) != 0 || !slices.Equal(l.Created, []string{"verified/sha256-ab", "verified/current"}) {
+		t.Fatalf("paths.json %s, %v; want only the created paths that are left", b, err)
 	}
 	if got := tree(t, h)["trust.yaml"]; got != before["trust.yaml"] {
 		t.Fatalf("trust.yaml %q, want it restored to %q", got, before["trust.yaml"])

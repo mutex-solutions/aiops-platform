@@ -1,0 +1,104 @@
+prometheus.remote_write "fleet" {
+	endpoint {
+		url = sys.env("AIOPS_EDGE_URL") + "/api/v1/push"
+
+		oauth2 {
+			client_id          = sys.env("AIOPS_AGENT_ID")
+			client_secret_file = "/etc/aiops-agent/client_secret"
+			token_url          = sys.env("AIOPS_EDGE_URL") + "/oauth2/token"
+			scopes             = ["metrics:write"]
+		}
+	}
+}
+
+loki.write "fleet" {
+	endpoint {
+		url = sys.env("AIOPS_EDGE_URL") + "/loki/api/v1/push"
+
+		oauth2 {
+			client_id          = sys.env("AIOPS_AGENT_ID")
+			client_secret_file = "/etc/aiops-agent/client_secret"
+			token_url          = sys.env("AIOPS_EDGE_URL") + "/oauth2/token"
+			scopes             = ["logs:write"]
+		}
+	}
+}
+
+otelcol.auth.oauth2 "fleet" {
+	client_id          = sys.env("AIOPS_AGENT_ID")
+	client_secret_file = "/etc/aiops-agent/client_secret"
+	token_url          = sys.env("AIOPS_EDGE_URL") + "/oauth2/token"
+	scopes             = ["traces:write", "metrics:write", "logs:write"]
+}
+
+otelcol.exporter.otlphttp "fleet" {
+	traces_endpoint  = sys.env("AIOPS_EDGE_URL") + "/v1/traces"
+	metrics_endpoint = sys.env("AIOPS_EDGE_URL") + "/otlp/v1/metrics"
+	logs_endpoint    = sys.env("AIOPS_EDGE_URL") + "/otlp/v1/logs"
+
+	client {
+		endpoint = sys.env("AIOPS_EDGE_URL")
+		auth     = otelcol.auth.oauth2.fleet.handler
+	}
+}
+
+pyroscope.write "fleet" {
+	endpoint {
+		url = sys.env("AIOPS_EDGE_URL")
+
+		oauth2 {
+			client_id          = sys.env("AIOPS_AGENT_ID")
+			client_secret_file = "/etc/aiops-agent/client_secret"
+			token_url          = sys.env("AIOPS_EDGE_URL") + "/oauth2/token"
+			scopes             = ["profiles:write"]
+		}
+	}
+}
+
+declare "fleet_ebpf_traces" {
+	argument "metrics" { }
+	argument "otlp" { }
+
+probe "traces" {
+	on = ["linux", "amd64", "A"]
+}
+}
+
+fleet_ebpf_traces "default" {
+	metrics = prometheus.remote_write.fleet.receiver
+	otlp = otelcol.exporter.otlphttp.fleet.input
+}
+
+declare "fleet_host_logs" {
+	argument "logs" { }
+
+local.file_match "files" {
+	path_targets = ["/var/log/app/*.log"]
+	enabled      = true
+}
+
+loki.source.file "files" {
+	targets    = local.file_match.files.targets
+	forward_to = [argument.logs.value]
+}
+}
+
+fleet_host_logs "default" {
+	logs = loki.write.fleet.receiver
+}
+
+declare "fleet_self_monitoring" {
+	argument "metrics" { }
+	argument "logs" { }
+	argument "profiles" { }
+
+probe "self" {
+	on = ["linux", "amd64", "A"]
+}
+}
+
+fleet_self_monitoring "default" {
+	metrics = prometheus.remote_write.fleet.receiver
+	logs = loki.write.fleet.receiver
+	profiles = pyroscope.write.fleet.receiver
+}

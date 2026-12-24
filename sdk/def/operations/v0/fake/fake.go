@@ -39,7 +39,7 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
+	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -81,14 +81,17 @@ type Config struct {
 	// with which the running process of every home answers a submission; nil: no
 	// process runs.
 	Verdict launch.Verdict
-	Result  *reload.WireResult
-	// Socket, when set, is the outcome of every submission in place of Result:
+	Result  *wire.Result
+	// Process, when set, is the outcome of every submission in place of Result:
 	// SubmitRefused, NoFinalResult, VerdictUnknown or ReasonNoAnswer, as the suite's
-	// Setup.Socket names them.
-	Socket string
+	// Setup.Process names them.
+	Process string
 	// Purge, when set, is how the running process of every home answers a purge, as the
 	// suite's Setup.Purge says (added at 0.7).
-	Purge func(scope string) reload.Reply
+	Purge func(scope string, cleared []string) (*wire.Purged, *wire.Error)
+	// Judge is what the agent's binary says against a configuration, "" for one that it
+	// accepts; nil accepts every one (added at 0.8).
+	Judge func(config string) string
 	// Built is what dist build answers.
 	Built launch.Built
 	// Remote are the remote artifacts that every home holds, by plugin id, and Runtime
@@ -125,7 +128,9 @@ type Fake struct {
 	artifacts map[string]*artifact // the artifacts it packed, by layout and by spec
 	news      map[string]bool      // the directories plugin new wrote
 	calls     []string
-	run       runtime // the container runtime of 0.5
+	run       runtime              // the container runtime of 0.5
+	docs      map[string]*document // the documents index compose wrote, by path
+	served    map[string]string    // the path of each document that Serve serves, by URL
 }
 
 type home struct {
@@ -145,6 +150,8 @@ type state struct {
 	kept     map[string]string // bundles/<id>/: the digest of the kept artifact, by id
 	remote   map[string]remoteID
 	kernel   string // the fingerprint of the kernel's pair, "" for none
+	indexes  []operations.Index
+	seen     map[string]uint64 // the serial of the last document accepted, by index
 }
 
 type key struct {
@@ -166,11 +173,11 @@ func NewWith(cfg Config) (*Fake, kernel.Plugin) {
 	if cfg.LockWait == 0 {
 		cfg.LockWait = 2 * time.Minute
 	}
-	if cfg.Socket != "" {
-		cfg.Result = nil // a socket outcome replaces the default result
+	if cfg.Process != "" {
+		cfg.Result = nil // such an outcome replaces the default result
 	}
 	f := &Fake{cfg: cfg, homes: map[string]*home{}, keys: map[string]key{}, images: map[string]signature{},
-		artifacts: map[string]*artifact{}, news: map[string]bool{}}
+		artifacts: map[string]*artifact{}, news: map[string]bool{}, docs: map[string]*document{}, served: map[string]string{}}
 	f.SetRuntime(cfg.Runtime)
 	return f, kernel.Define(kernel.Plugin{
 		ID:       "aiops/operations-fake",
@@ -309,7 +316,7 @@ func (f *Fake) write(ctx context.Context, dir string, change func(*state) error)
 	next := h.state
 	next.signers, next.dists, next.records = slices.Clone(next.signers), slices.Clone(next.dists), slices.Clone(next.records)
 	next.profiles, next.layers, next.kept = slices.Clone(next.profiles), maps.Clone(next.layers), maps.Clone(next.kept)
-	next.remote = maps.Clone(next.remote)
+	next.remote, next.indexes, next.seen = maps.Clone(next.remote), slices.Clone(next.indexes), maps.Clone(next.seen)
 	if next.layers == nil { // a home no write has kept: kept is nil too
 		next.layers, next.kept = map[string]layer{}, map[string]string{}
 	}
@@ -318,6 +325,14 @@ func (f *Fake) write(ctx context.Context, dir string, change func(*state) error)
 	}
 	h.state = next
 	return notes, nil
+}
+
+// Settle restores what an interrupted write left, as each write does.
+func (s served) Settle(ctx context.Context, r operations.SettleRequest) (operations.Change, error) {
+	return do(s, "Settle", func() (operations.Change, error) {
+		notes, err := s.f.write(ctx, r.Home, func(*state) error { return homeOf(r.Home) })
+		return operations.Change{Notes: notes}, err
+	})
 }
 
 func (s served) Home(_ context.Context, r operations.HomeRequest) (operations.Home, error) {
@@ -329,7 +344,7 @@ func (s served) Home(_ context.Context, r operations.HomeRequest) (operations.Ho
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		h := f.home(r.Home)
-		out := operations.Home{Profiles: slices.Clone(h.state.profiles), Signers: slices.Clone(h.state.signers), Distributions: slices.Clone(h.state.dists),
+		out := operations.Home{Profiles: slices.Clone(h.state.profiles), Signers: slices.Clone(h.state.signers), Indexes: slices.Clone(h.state.indexes), Distributions: slices.Clone(h.state.dists),
 			Records: slices.Clone(h.state.records), Current: h.state.current, Image: h.state.image, Snapshot: h.snapshot != nil}
 		if out.Distributions == nil {
 			out.Distributions = []string{operations.Release}

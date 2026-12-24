@@ -31,7 +31,7 @@ type Config = core.Config
 // Plugin is the row.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID: ID,
-	Inject: []kernel.Dep{kernel.Need(driver.DriverKey), kernel.Need(tenants.Key), kernel.Need(kv.Key), kernel.Need(clock.Key),
+	Inject: []kernel.Dep{kernel.Need(driver.DriverKey), kernel.Need(tenants.MintKey), kernel.Need(kv.Key), kernel.Need(clock.Key),
 		kernel.Need(launch.ModuleTableKey), kernel.Need(launch.DrainedKey), kernel.Need(launch.CmdlineKey), kernel.Need(kernel.LoggerKey),
 		kernel.Want(metrics.Key)},
 	Provides: []kernel.AnyKey{jobs.Key},

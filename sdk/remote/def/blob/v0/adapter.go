@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package blob maps the callbacks of blob@0.1 to the blob definition by hand, over the wire
+// Package blob maps the callbacks of blob@0.2 to the blob definition by hand, over the wire
 // form that the adapter generator writes from sdk/def/blob/v0/blob.proto (ADR-064 decision
 // 39). An object crosses in one frame, so one over remote.MessageBytes is refused bound in
 // either direction, by sdk/remotehost for a Put and by the kernel side for a Get.

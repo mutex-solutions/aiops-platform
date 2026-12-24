@@ -33,7 +33,9 @@
 //     answered inactive while none is, so the instance keeps its telemetry until then.
 //   - Each callback runs under the handle of the tenant of the connection, default, which
 //     the proxy mints once per activation of its own. No frame names a tenant (the addition
-//     of 2026-12-23 under decision 35; ADR-064 decision 39).
+//     of 2026-12-23 under decision 35; ADR-064 decision 39). A call of the kernel for another
+//     tenant does not reach the instance, whatever the profile says of its tenants: a gate then
+//     denies, and a registry gets the error (ADR-066, the review of 2026-12-24).
 //   - What an instance sends of metrics, spans and log lines is read in telemetry.go, within
 //     the bounds of the row.
 //   - The generation of Activate is a label for logs, and the proxy hears no generation
@@ -73,28 +75,41 @@ import (
 
 // Adapter is one entry of the table of the generated adapters (answer G2-Q14): the
 // definition, as Register names it, the key of its registry, Register, which registers
-// the kernel half of the adapter, made on call and effect, under name with the registry
-// that c injects, and Label, the label of the effect of that registration.
+// the kernel half of the adapter, made on call and effect and on the spec of the Register,
+// under name with the registry that c injects, and Label, the label of the effect of that registration.
 type Adapter struct {
 	Definition string
 	Key        kernel.AnyKey
-	Register   func(c *kernel.Context, name string, call remote.Invoker, effect uint64) error
+	Register   func(c *kernel.Context, name string, spec []byte, call remote.Invoker, effect uint64) error
 	Label      func(name string) string
 }
 
 // Callback is a definition marked callback that the values of the proxy may serve
 // (answers G2-QA and G2-Q7): its name, as a Callback and a listener Register name it
 // before the @; the Need and the Want of its key, which a uses entry takes; the hooks
-// marked remote that it owns, one HookUse per stage; and Of, which reads the value of the
-// key on the context of a fiber that needs it. A form that a class does not have is the zero
+// marked remote that it owns, one HookUse per stage; Listens, what a listener on one of them
+// needs, such as the scrub of what crosses, which a row that lists the hook waits for; and Of,
+// which reads the value of the key on the context of a fiber that needs it. A form that a class does not have is the zero
 // Dep, which no uses entry takes: metrics and tracer are never a Need, and a key that is
-// provider-bound never a Want. Of is nil for metrics and tracer, which the proxy answers
+// provider-bound never a Want. A definition of which only the hooks cross has neither, and so has
+// credentials, whose key no manifest takes. Of is nil for metrics and tracer, which the proxy answers
 // itself within the bounds of the row.
 type Callback struct {
 	Definition string
 	Need, Want kernel.Dep
 	Hooks      []kernel.HookUse
+	Listens    kernel.Dep
 	Of         func(c *kernel.Context) any
+}
+
+// injects is d where it names a key.
+func injects(all ...kernel.Dep) (out []kernel.Dep) {
+	for _, d := range all {
+		if d.Key() != nil && !slices.ContainsFunc(out, func(o kernel.Dep) bool { return o.Key() == d.Key() }) {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // Options is what the caller of New passes besides the manifest: the dial of the seam,
@@ -111,6 +126,9 @@ type Options struct {
 	Adapters  []Adapter
 	Callbacks []Callback
 	Release   string
+	// AnyTenant hands the instance the calls for every tenant, as the suites of the definitions
+	// ask one instance for several. Over alone sets it, which the check runner alone calls.
+	AnyTenant bool
 
 	reconnectEnd func(time.Time) // a hook of the tests, called with the end of each reconnect budget
 }
@@ -144,6 +162,13 @@ func New(defined kernel.Plugin, kept []byte, m plugin.Manifest, set plugin.Contr
 	}
 	defined.Inject = slices.Clone(defined.Inject)
 	defined.Inject[i] = kernel.NeedWith(sidecars.Key, sidecars.Instances{m.ID})
+	for _, k := range o.Callbacks {
+		if slices.ContainsFunc(k.Hooks, func(u kernel.HookUse) bool {
+			return slices.Contains(m.Hooks, plugin.HookRef{Hook: u.Hook(), Stage: u.Stage()})
+		}) {
+			defined.Inject = injects(append(defined.Inject, k.Listens)...)
+		}
+	}
 	t := o.Timings.Resolve()
 	return plugin.FromManifest(defined, m, set, func(c *kernel.Context, m plugin.Manifest, cfg *plugin.ManifestConfig) error {
 		r := &row{o: o, t: t, m: m, kept: kept, cfg: cfg, entries: map[string]*entry{}, unwound: map[string]*entry{}, calls: map[uint64]context.CancelFunc{}}
@@ -238,7 +263,7 @@ func (r *row) apply(c *kernel.Context) error {
 	if r.bounds, err = r.boundsOf(c); err != nil {
 		return err
 	}
-	if r.tenant, err = tenants.Key.Of(c).Mint("default"); err != nil {
+	if r.tenant, err = tenants.MintKey.Of(c).Mint("default"); err != nil {
 		return fmt.Errorf("%s: the handle of the tenant of its callbacks: %w", r.m.ID, err)
 	}
 	r.dropped = metrics.For(c).Counter(droppedTotal, "What an instance of a remote plugin sent past a bound of telemetry, by the reason.", "reason")
@@ -667,7 +692,7 @@ func (r *row) holder(reg *remotev0.Register, e *entry) (string, string, kernel.P
 		if !ok || i < 0 {
 			return "", "", kernel.Plugin{}, unknown("the proxy holds no hook " + l.Hook + " at the stage " + l.Stage + " of " + reg.Definition)
 		}
-		return l.Hook + "@" + l.Stage, k.Definition + ":" + l.Hook + "/" + l.Stage, kernel.Plugin{Inject: []kernel.Dep{k.Need}, Hooks: k.Hooks[i : i+1], Apply: func(c *kernel.Context, _ any) error {
+		return l.Hook + "@" + l.Stage, k.Definition + ":" + l.Hook + "/" + l.Stage, kernel.Plugin{Inject: injects(k.Need, k.Listens), Hooks: k.Hooks[i : i+1], Apply: func(c *kernel.Context, _ any) error {
 			srv, _ := of(c, k).(remote.ListenServer)
 			if srv == nil {
 				return unknown("no value that the proxy injects has a wire form of the listen method of " + l.Hook)
@@ -682,7 +707,9 @@ func (r *row) holder(reg *remotev0.Register, e *entry) (string, string, kernel.P
 	}
 	a, name := r.o.Adapters[i], reg.GetContribution().GetName()
 	return name, a.Label(name), kernel.Plugin{Inject: []kernel.Dep{kernel.NeedKey(a.Key)},
-		Apply: func(c *kernel.Context, _ any) error { return a.Register(c, name, e, reg.EffectId) }}, nil
+		Apply: func(c *kernel.Context, _ any) error {
+			return a.Register(c, name, reg.GetContribution().GetSpec(), e, reg.EffectId)
+		}}, nil
 }
 
 // majorOf is the name and the major of a definition version name@major.minor.
@@ -764,6 +791,9 @@ func (e *entry) Invoke(ctx context.Context, _ uint64, method string, in, out any
 	r := e.r
 	if c := e.held.Load(); c == nil || !live(c) {
 		return kernel.ErrInactive
+	}
+	if h, _ := tenants.FromContext(ctx); h.Tenant() != "" && h.Tenant() != r.tenant.Tenant() && !r.o.AnyTenant {
+		return fmt.Errorf("%s: the instance serves the tenant %s alone, and the call is for %s: one instance for each tenant is not there yet (ADR-065 decision 5)", r.m.ID, r.tenant.Tenant(), h.Tenant())
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	r.mu.Lock()

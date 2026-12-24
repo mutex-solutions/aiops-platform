@@ -1,0 +1,266 @@
+{
+ "source": [
+  "Recorded on 2026-12-23 from release 3.13.5 of the server that defines the dialect, the image sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9, which held the samples of the seed file beside this one and nothing else.",
+  "The samples are synthetic: they were written for this corpus and come from no system."
+ ],
+ "exchanges": [
+  {
+   "path": "query",
+   "params": {
+    "query": [
+     "node_load1"
+    ],
+    "time": [
+     "1766400120"
+    ]
+   },
+   "status": 200,
+   "body": "{\"status\":\"success\",\"data\":{\"resultType\":\"vector\",\"result\":[{\"metric\":{\"__name__\":\"node_load1\",\"fleet_collector_id\":\"agent-1\",\"host_name\":\"web-1\"},\"value\":[1766400120,\"2\"]},{\"metric\":{\"__name__\":\"node_load1\",\"fleet_collector_id\":\"agent-2\",\"host_name\":\"web-2\"},\"value\":[1766400120,\"4\"]}]}}"
+  },
+  {
+   "path": "query",
+   "params": {
+    "query": [
+     "count_over_time(node_load1{fleet_collector_id=\"agent-1\"}[5m])"
+    ],
+    "time": [
+     "1766400120"
+    ]
+   },
+   "status": 200,
+   "body": "{\"status\":\"success\",\"data\":{\"resultType\":\"vector\",\"result\":[{\"metric\":{\"fleet_collector_id\":\"agent-1\",\"host_name\":\"web-1\"},\"value\":[1766400120,\"3\"]}]}}"
+  },
+  {
+   "path": "query",
+   "params": {
+    "query": [
+     "node_load1 / 0"
+    ],
+    "time": [
+     "1766400120"
+    ]
+   },
+   "status": 200,
+   "body": "{\"status\":\"success\",\"data\":{\"resultType\":\"vector\",\"result\":[{\"metric\":{\"fleet_collector_id\":\"agent-1\",\"host_name\":\"web-1\"},\"value\":[1766400120,\"+Inf\"]},{\"metric\":{\"fleet_collector_id\":\"agent-2\",\"host_name\":\"web-2\"},\"value\":[1766400120,\"+Inf\"]}]}}"
+  },
+  {
+   "path": "query",
+   "params": {
+    "query": [
+     "vector(0) / 0"
+    ],
+    "time": [
+     "1766400120"
+    ]
+   },
+   "status": 200,
+   "body": "{\"status\":\"success\",\"data\":{\"resultType\":\"vector\",\"result\":[{\"metric\":{},\"value\":[1766400120,\"NaN\"]}]}}"
+  },
+  {
+   "path": "query",
+   "params": {
+    "query": [
+     "scalar(count(node_load1))"
+    ],
+    "time": [
+     "1766400120"
+    ]
+   },
+   "status": 200,
+   "body": "{\"status\":\"success\",\"data\":{\"resultType\":\"scalar\",\"result\":[1766400120,\"2\"]}}"
+  },
+  {
+   "path": "query",
+   "params": {
+    "query": [
+     "\"a text\""
+    ],
+    "time": [
+     "1766400120"
+    ]
+   },
+   "status": 200,
+   "body": "{\"status\":\"success\",\"data\":{\"resultType\":\"string\",\"result\":[1766400120,\"a text\"]}}"
+  },
+  {
+   "path": "query",
+   "params": {
+    "query": [
+     "node_absent"
+    ],
+    "time": [
+     "1766400120"
+    ]
+   },
+   "status": 200,
+   "body": "{\"status\":\"success\",\"data\":{\"resultType\":\"vector\",\"result\":[]}}"
+  },
+  {
+   "path": "query",
+   "params": {
+    "query": [
+     "quantile(2, node_load1)"
+    ],
+    "time": [
+     "1766400120"
+    ]
+   },
+   "status": 200,
+   "body": "{\"status\":\"success\",\"data\":{\"resultType\":\"vector\",\"result\":[{\"metric\":{},\"value\":[1766400120,\"+Inf\"]}]},\"warnings\":[\"PromQL warning: quantile value should be between 0 and 1, got 2 (1:10)\"]}"
+  },
+  {
+   "path": "query",
+   "params": {
+    "query": [
+     "{evidence=\"change\"} |= \"openssl\""
+    ],
+    "time": [
+     "1766400120"
+    ]
+   },
+   "status": 400,
+   "body": "{\"status\":\"error\",\"errorType\":\"bad_data\",\"error\":\"invalid parameter \\\"query\\\": 1:21: parse error: unexpected character: '|'\"}"
+  },
+  {
+   "path": "query",
+   "params": {
+    "query": [
+     "node_load1 * on() node_load1"
+    ],
+    "time": [
+     "1766400120"
+    ]
+   },
+   "status": 422,
+   "body": "{\"status\":\"error\",\"errorType\":\"execution\",\"error\":\"found duplicate series for the match group {} on the right hand-side of the operation: [{__name__=\\\"node_load1\\\", fleet_collector_id=\\\"agent-2\\\", host_name=\\\"web-2\\\"}, {__name__=\\\"node_load1\\\", fleet_collector_id=\\\"agent-1\\\", host_name=\\\"web-1\\\"}];many-to-many matching not allowed: matching labels must be unique on one side\"}"
+  },
+  {
+   "path": "query_range",
+   "params": {
+    "end": [
+     "1766400120"
+    ],
+    "query": [
+     "node_load1"
+    ],
+    "start": [
+     "1766400000"
+    ],
+    "step": [
+     "60"
+    ]
+   },
+   "status": 200,
+   "body": "{\"status\":\"success\",\"data\":{\"resultType\":\"matrix\",\"result\":[{\"metric\":{\"__name__\":\"node_load1\",\"fleet_collector_id\":\"agent-1\",\"host_name\":\"web-1\"},\"values\":[[1766400000,\"0.5\"],[1766400060,\"1.25\"],[1766400120,\"2\"]]},{\"metric\":{\"__name__\":\"node_load1\",\"fleet_collector_id\":\"agent-2\",\"host_name\":\"web-2\"},\"values\":[[1766400000,\"4\"],[1766400060,\"4\"],[1766400120,\"4\"]]}]}}"
+  },
+  {
+   "path": "query_range",
+   "params": {
+    "end": [
+     "1766400120"
+    ],
+    "query": [
+     "node_load1"
+    ],
+    "start": [
+     "1766400000"
+    ],
+    "step": [
+     "0.001"
+    ]
+   },
+   "status": 400,
+   "body": "{\"status\":\"error\",\"errorType\":\"bad_data\",\"error\":\"exceeded maximum resolution of 11,000 points per timeseries. Try decreasing the query resolution (?step=XX)\"}"
+  },
+  {
+   "path": "labels",
+   "params": {
+    "end": [
+     "1766400120"
+    ],
+    "limit": [
+     "10"
+    ],
+    "match[]": [
+     "node_load1"
+    ],
+    "start": [
+     "1766400000"
+    ]
+   },
+   "status": 200,
+   "body": "{\"status\":\"success\",\"data\":[\"__name__\",\"fleet_collector_id\",\"host_name\"]}"
+  },
+  {
+   "path": "label/host_name/values",
+   "params": {
+    "end": [
+     "1766400120"
+    ],
+    "limit": [
+     "10"
+    ],
+    "start": [
+     "1766400000"
+    ]
+   },
+   "status": 200,
+   "body": "{\"status\":\"success\",\"data\":[\"web-1\",\"web-2\"]}"
+  },
+  {
+   "path": "label/host_name/values",
+   "params": {
+    "end": [
+     "1766400120"
+    ],
+    "limit": [
+     "1"
+    ],
+    "start": [
+     "1766400000"
+    ]
+   },
+   "status": 200,
+   "body": "{\"status\":\"success\",\"data\":[\"web-1\"],\"warnings\":[\"results truncated due to limit\"]}"
+  },
+  {
+   "path": "series",
+   "params": {
+    "end": [
+     "1766400120"
+    ],
+    "limit": [
+     "10"
+    ],
+    "match[]": [
+     "node_load1{host_name=\"web-2\"}",
+     "node_load1{host_name=\"web-1\"}"
+    ],
+    "start": [
+     "1766400000"
+    ]
+   },
+   "status": 200,
+   "body": "{\"status\":\"success\",\"data\":[{\"__name__\":\"node_load1\",\"fleet_collector_id\":\"agent-1\",\"host_name\":\"web-1\"},{\"__name__\":\"node_load1\",\"fleet_collector_id\":\"agent-2\",\"host_name\":\"web-2\"}]}"
+  },
+  {
+   "path": "series",
+   "params": {
+    "end": [
+     "1766400120"
+    ],
+    "limit": [
+     "10"
+    ],
+    "match[]": [
+     "node_absent"
+    ],
+    "start": [
+     "1766400000"
+    ]
+   },
+   "status": 200,
+   "body": "{\"status\":\"success\",\"data\":[]}"
+  }
+ ]
+}

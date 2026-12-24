@@ -55,8 +55,8 @@ func TestTheProxyServesACallbackThroughTheProvider(t *testing.T) {
 
 // A listener Register of the plugin puts the proxy's listener on the chain of the hook,
 // which the provider owns, at its stage: the provider's dispatch of probe/seen reaches the
-// listener of the earlier stage, whose answer ends the chain, and that of probe/signed the
-// listener of its stage, each the answer of the plugin to the msg. A dispatch with no
+// listener of the earlier stage, whose answer ends the chain, and those of probe/signed and
+// of probe/raw, which crosses with no scrub, the listener of their stage, each the answer of the plugin to the msg. A dispatch with no
 // deadline makes no call (ADR-041 decision 16): each listener returns the refusal of the
 // kernel side, which the kernel logs as it lets the chain go on, so the dispatch has no
 // answer. Once the proxy is disposed its listeners have left the chains: a dispatch calls
@@ -65,11 +65,11 @@ func TestTheProxyServesACallbackThroughTheProvider(t *testing.T) {
 func TestTheProxyListensOnTheHooksOfProbe(t *testing.T) {
 	k, p := world(t)
 	f := k.Root.Plugin(proxytest.Value(t, manifest, proxytest.Short, probeprovider.Served()),
-		map[string]any{"listen": []any{"probe/seen@early", "probe/seen@late", "probe/signed@default"}})
+		map[string]any{"listen": []any{"probe/seen@early", "probe/seen@late", "probe/signed@default", "probe/raw@default"}})
 	k.Want(f, kernel.Active)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	for hook, want := range map[*kernel.Event[string]]string{probe.Seen: "probe/seen@early:x", probe.Signed: "probe/signed@default:x"} {
+	for hook, want := range map[*kernel.Event[string]]string{probe.Seen: "probe/seen@early:x", probe.Signed: "probe/signed@default:x", probe.Raw: "probe/raw@default:x"} {
 		if got, err := p.Dispatch(ctx, hook, "x"); err != nil || got != want {
 			t.Errorf("the dispatch of %s: %v, %v; want %s", hook.Name(), got, err, want)
 		}

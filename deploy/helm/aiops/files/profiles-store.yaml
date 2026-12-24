@@ -1,0 +1,25 @@
+# profiles-store: every component in one process, one tenant for each X-Scope-OrgID, profiles
+# in the object store. It sends no profile of its own, which would name no tenant.
+target: all
+multitenancy_enabled: true
+analytics: {reporting_enabled: false}
+self_profiling: {disable_push: true}
+server: {http_listen_port: 4040, grpc_listen_port: 9095}
+
+storage:
+  backend: s3
+  s3:
+    endpoint: {{ .Values.global.objectStore.endpoint }}
+    region: {{ .Values.global.objectStore.region }}
+    insecure: {{ .Values.global.objectStore.insecure }}
+    bucket_lookup_type: path-style
+    bucket_name: profiles
+    access_key_id: ${AWS_ACCESS_KEY_ID}
+    secret_access_key: ${AWS_SECRET_ACCESS_KEY}
+pyroscopedb: {data_path: /data/local}
+metastore:
+  data_dir: /data/metastore
+  raft: {dir: /data/raft}
+compactor: {data_dir: /data/compactor}
+# The size of one profile (04 §4.1).
+limits: {max_profile_size_bytes: 4194304}

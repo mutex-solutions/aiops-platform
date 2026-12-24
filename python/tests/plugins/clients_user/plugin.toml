@@ -1,10 +1,10 @@
-# The test plugin that uses each callback client of S3 (ADR-041 decision 13, addition of
+# The test plugin that uses each callback client of S3 and that of tenants (ADR-041 decision 13, addition of
 # 2026-12-23 under decision 35; ADR-064 decision 39), which the Go cross test drives.
 manifestVersion = "1.0"
 id = "aiops-test/clients-user"
 version = "0.1.0"
 title = "The callback clients' user"
-description = "Uses the kv, blob, secrets, metrics and tracer callbacks and logs, inside one call."
+description = "Uses the kv, blob, secrets, tenants, metrics and tracer callbacks and logs, inside one call."
 license = "Apache-2.0"
 publisher = {id = "aiops-test"}
 stability = "experimental"

@@ -1,0 +1,12 @@
+# Layout: 07-c4-plugin-sdk.md section 4.1 (R13), fixed by ADR-060 decision 7.
+# Contract: 00-decisions.md section 4.1, 03-c3-kernel.md section 4,
+# 09-c3-estate-and-troubleshooting.md section 3.1, 07-c4-plugin-sdk.md sections 3.4 and 8.2, the
+# additions of 2026-12-24 to ADR-066 (stages) and ADR-026 (keys and priorities).
+key: correlator
+version: "0.1"
+stability: preview
+class: {provider: open, consumer: open}
+remote: "no"
+suite: 1
+hooks:
+  incident/correlate: {stages: [storm, fold], access: signed, remote: "no"}

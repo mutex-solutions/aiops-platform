@@ -3,6 +3,8 @@
 # Version 0.2 adds configRefsResolvers, `PC`: the registry of the resolver of `secret`
 # references, which the secrets provider alone registers (ADR-064 decision 38). Suite
 # revision 2 holds a provider to it, and to the row that a `secret` reference carries.
+# Suite revision 3 holds it to the tenant of that reference, that of the tree a copy is in
+# (ADR-065 decision 18).
 key: configrefs
 version: "0.2"
 stability: preview
@@ -11,4 +13,4 @@ class:
   configRefsResolvers: {provider: bound, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 2
+suite: 3

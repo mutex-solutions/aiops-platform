@@ -21,7 +21,11 @@
 // it once and nobody mutates it, so slices and maps are shared, never copied.
 package boot
 
-import launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+import (
+	"slices"
+
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+)
 
 // Role is one value of the closed role vocabulary of a row
 // (08-profiles-roadmap-adrs.md:156; 07-c4-plugin-sdk.md:1307).
@@ -107,6 +111,13 @@ type Field struct {
 // and the Config of a core:group row is an empty list. Roles, Inject and
 // Isolate are sorted sets without duplicates. Intercept maps a key name to
 // the intercept config of that key (ADR-059 decision 2).
+//
+// Scoped is no field of the format and no part of the digest: Compose sets it on a row
+// whose plugin the module table says runs at tenant scope alone (ModuleEntry.tenantOnly), and
+// so are Registers, the registries that the module table says its plugin contributes to, and
+// Denied and Hooks, which the admitted copy has (GateResult.Admitted): the row was enabled
+// and the gate disabled it, and the hooks that its manifest names, nil where none reads. The
+// Scoped and the Registers of a Denied row are its manifest's too. Revision is a hash of Config.
 type Row struct {
 	ID        string
 	Plugin    string // "<owner>/<name>", "core:group" or "core:include"
@@ -119,6 +130,11 @@ type Row struct {
 	Intercept []Field
 	Isolate   []string
 	Group     bool
+	Scoped    bool
+	Denied    bool
+	Hooks     []string
+	Registers []string
+	Revision  string
 }
 
 // FieldName names one of the ten row fields, or "intercept.<key>", the provenance of
@@ -243,7 +259,9 @@ type Digest [32]byte
 // row composed before it or of the loader's row, so none of their rows is inserted;
 // gate check 8 denies them (ADR-047 decision 6). Unread holds, by plugin id, why the
 // kept bundle of an installed artifact is missing or does not parse: none of its rows
-// is inserted, and gate check 5 or 8 denies it (ADR-047 decisions 6 and 18). Locks are
+// is inserted, and gate check 5 or 8 denies it (ADR-047 decisions 6 and 18). Lost are the
+// ids of the rows of the artifacts in Clashes and Unread that the profile enables, and off the
+// artifacts of these whose rows it disables; neither is in the digest. Locks are
 // the lock digests that Compose was given and that Digest covers: the artifact that
 // the generation pinned for each locked id, which a mount is held to (ADR-063 decision
 // 12).
@@ -252,12 +270,21 @@ type Composition struct {
 	Digest       Digest
 	Locks        []LockDigest
 	MinStability string
-	Clashes      []string
-	Unread       map[string]string
+	// MultiTenant is multiTenant of profile.yaml, false when absent: the profile serves
+	// more tenants than one, so gate check 9 denies a remote row that runs at process
+	// scope (ADR-065 decision 17).
+	MultiTenant bool
+	Clashes     []string
+	Unread      map[string]string
+	Lost, off   []string
 	// Server records the server rule the composition was made under (Options.Server):
 	// the required keys of the distribution manifest apply only when it is set
 	// (ADR-064 decision 35).
 	Server bool
+	// Agent says that profile.yaml states kind: agent. No process runs such a profile: the
+	// toolbox runs it inside aiopsctl, so the required rows and keys of the distribution
+	// manifest, which are those of a process, do not apply (ADR-061 decision 89).
+	Agent bool
 }
 
 // ModuleEntry is what the launcher knows of one plugin of the module table: what its
@@ -268,13 +295,19 @@ type Composition struct {
 // entry, and gate check 7 reads the classes of the keys it provides and injects
 // (classesOf). Plugin takes no part in the digest.
 type ModuleEntry struct {
-	ID       string // manifest id "<owner>/<name>"
-	Module   string // Go module path
-	Version  string
-	Sum      string
+	ID      string // manifest id "<owner>/<name>"
+	Module  string // Go module path
+	Version string // of the module; that of the plugin is Release
+	Sum     string
+	// Release is the version that the manifest of the plugin states, which list and inspect
+	// show (launch.CatalogEntry.Version). It takes no part in the digest.
+	Release  string
 	Plugin   any
+	Scope    []string // scope of the manifest: process, tenant or both (ADR-048 decision 22)
 	Provides []string // key names the plugin provides
-	Needs    []string // key names the plugin needs
+	// Registers lists the registries that the plugin contributes to, by key name.
+	Registers []string
+	Needs     []string // key names the plugin needs
 	// Wants lists the keys the plugin reads optionally (a When body). A want
 	// is no edge of the graph, and a provider-bound key refuses it
 	// (07-c4-plugin-sdk.md:553). Added at S1 for gate check 7.
@@ -299,6 +332,14 @@ type ModuleEntry struct {
 	// table for moduleTable and moduleSchemas (added for launch 0.7; ADR-064
 	// decision 3).
 	Durable launch.Durable
+}
+
+// tenantOnly reports whether the plugin runs at tenant scope alone, so its rows have no fiber
+// at process scope: its manifest says scope: [tenant] and it is in-process code. A plugin of
+// both scopes runs at process scope until S4b, and remote code as one instance that every
+// tenant shares (ADR-065 decision 5).
+func (e ModuleEntry) tenantOnly() bool {
+	return e.Runs == "" && slices.Equal(e.Scope, []string{"tenant"})
 }
 
 // HookDecl is one hook a plugin listens on, at the stage StageName. Stage is the

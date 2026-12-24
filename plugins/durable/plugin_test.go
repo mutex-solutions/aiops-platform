@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	core "github.com/mutex-solutions/aiops-platform/plugins/durable/internal/core"
+	"github.com/mutex-solutions/aiops-platform/plugins/durable/internal/ledger"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
@@ -279,7 +280,7 @@ func TestMountedPrefixOnlyRowMustNotReuseHeldName(t *testing.T) {
 	if got := mem.Namespaces(module.ID, "default"); len(got) != 0 {
 		t.Fatalf("a row whose derived name another plugin holds has the namespaces %v", got)
 	}
-	if text := log.String(); !strings.Contains(text, core.ErrNameCollision.Error()) || !strings.Contains(text, "row=row") || !strings.Contains(text, "retry=false") {
+	if text := log.String(); !strings.Contains(text, ledger.ErrNameCollision.Error()) || !strings.Contains(text, "row=row") || !strings.Contains(text, "retry=false") {
 		t.Fatalf("the log names no refused row: %s", text)
 	}
 }
@@ -469,7 +470,7 @@ func TestLedgerHoldsNames(t *testing.T) {
 			"RecordSchema": m.RecordSchema("aiops/one", 1, "d"),
 			"LoadSchema":   m.LoadSchema(core.Schema{PluginID: "aiops/one", Name: "one", State: core.StateActive}),
 		} {
-			if !errors.Is(err, core.ErrNameCollision) || !strings.Contains(err.Error(), "acme/other") || !strings.Contains(err.Error(), "aiops/one") {
+			if !errors.Is(err, ledger.ErrNameCollision) || !strings.Contains(err.Error(), "acme/other") || !strings.Contains(err.Error(), "aiops/one") {
 				t.Errorf("%s of a name held by a %s record = %v, want ErrNameCollision naming both ids", what, state, err)
 			}
 		}
@@ -478,7 +479,7 @@ func TestLedgerHoldsNames(t *testing.T) {
 		}
 	}
 	m := NewMemory()
-	if err := m.LoadSchema(core.Schema{PluginID: "aiops/one", Name: "one", State: "gone"}); !errors.Is(err, core.ErrDeclaration) {
+	if err := m.LoadSchema(core.Schema{PluginID: "aiops/one", Name: "one", State: "gone"}); !errors.Is(err, ledger.ErrDeclaration) {
 		t.Errorf("an unknown state = %v, want ErrDeclaration", err)
 	}
 }
@@ -537,11 +538,12 @@ func TestParseDeclarations(t *testing.T) {
 			"migrations": []any{map[string]any{"kind": "contract", "version": int64(1)}},
 			"catalog":    digest, "platformTables": []any{}}}, core.ErrContractMigration},
 		{"sidecar", []any{map[string]any{"kind": "sidecar", "name": "engine"}}, core.ErrUnsupported},
-		{"external", []any{map[string]any{"kind": "external", "name": "backend"}}, core.ErrUnsupported},
+		{"external twice", []any{map[string]any{"kind": "external", "name": "backend"}, map[string]any{"kind": "external", "name": "backend"}}, ledger.ErrDeclaration},
+		{"external of no name", []any{map[string]any{"kind": "external", "name": "Backend"}}, ledger.ErrDeclaration},
 		{"bad digest", []any{map[string]any{"kind": "schema", "version": int64(1), "migrator": false,
 			"migrations": []any{map[string]any{"kind": "expand", "version": int64(1)}},
-			"catalog":    "x", "platformTables": []any{}}}, core.ErrDeclaration},
-		{"unknown kind", []any{map[string]any{"kind": "later"}}, core.ErrDeclaration},
+			"catalog":    "x", "platformTables": []any{}}}, ledger.ErrDeclaration},
+		{"unknown kind", []any{map[string]any{"kind": "later"}}, ledger.ErrDeclaration},
 	}
 	for _, tc := range bad {
 		if _, err := core.ParseDeclarations("aiops/x", "", "", "aiops_", tc.entries); !errors.Is(err, tc.want) {
@@ -667,6 +669,7 @@ func (t *testTx) ExecOperation(_ context.Context, d sql.Descriptor, in any) (any
 type testLease struct{}
 
 func (testLease) Done() <-chan struct{}         { return nil }
+func (testLease) Check(context.Context) error   { return nil }
 func (testLease) Release(context.Context) error { return nil }
 
 type testPlatform struct {

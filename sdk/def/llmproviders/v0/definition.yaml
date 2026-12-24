@@ -1,0 +1,14 @@
+# Layout: 07-c4-plugin-sdk.md:525-534 (R13), fixed by ADR-060 decision 7.
+# Contract: 00-decisions.md:229 and section 2.1 row 13, 03-c3-kernel.md section 8.7,
+# 07-c4-plugin-sdk.md sections 4.3 and 8.2. The definition takes the mark contrib of
+# 00-decisions.md:229 with its proto and its remote adapter, after that of tools, the second
+# product registry with one (07-c4-plugin-sdk.md:1221): its Stream is a server stream of
+# messages, which neither the adapter generator nor the two SDKs carry yet (ADR-063 decision
+# 13; ADR-041 decision 35). Until then a remote plugin that registers here is refused at the
+# gate, not at its first call.
+key: llmProviders
+version: "0.1"
+stability: preview
+class: {provider: open, consumer: open}
+remote: "no"
+suite: 1

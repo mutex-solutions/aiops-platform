@@ -229,7 +229,7 @@
       "id": "c-check",
       "from": "http-server",
       "to": "tenant-directory",
-      "label": "2 authz.Check",
+      "label": "3 authz.Check",
       "fromSide": "bottom",
       "toSide": "top",
       "labelAt": [
@@ -241,7 +241,7 @@
       "id": "d-mint",
       "from": "http-server",
       "to": "tenant-handle",
-      "label": "3 tenantMint.Mint",
+      "label": "2 tenantMint.Mint",
       "variant": "emphasis",
       "fromSide": "right",
       "toSide": "left"

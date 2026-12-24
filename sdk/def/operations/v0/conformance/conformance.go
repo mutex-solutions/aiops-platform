@@ -9,8 +9,9 @@
 // use on the images of a registry, the profile commands on the launcher's toolbox, the
 // outcomes they answer, plugin pack, sign, push, inspect and verify of the pack of the
 // suite and their refusals, and plugin install, enable, disable and remove with the
-// outcome of their submission and what they refuse, plugin purge, and dist build through
-// the toolbox. The guard half holds it to the write lock and the
+// outcome of their submission and what they refuse, plugin purge, agent render and agent check
+// on an agent profile of the toolbox, the index commands and the specs that an index resolves, and
+// dist build through the toolbox. The guard half holds it to the write lock and the
 // snapshot: a write after an interrupted one restores first, a second writer fails
 // after its bound naming the holder, concurrent writers lose nothing; and to what it
 // refuses once released, with no side door; at suite revision 8, Start and RenewKernel
@@ -39,6 +40,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -81,21 +83,24 @@ type Setup struct {
 	// release whose serves hold the key echoers under echoers, which step 5 reads.
 	Plugin Plugin
 	// Verdict is what the toolbox's Gate answers at plugin install, and Result the final
-	// result with which a process that runs the profile answers a submission over the
-	// socket of ADR-062; with no Result no process runs.
+	// result with which a process that runs the profile answers a submission to its plugin manager;
+	// with no Result no process runs.
 	Verdict launch.Verdict
-	Result  *reload.WireResult
-	// Socket, when set, is how a process that runs the profile answers a submission in
+	Result  *wire.Result
+	// Process, when set, is how a process that runs the profile answers a submission in
 	// place of Result (ADR-062 decision 11): operations.SubmitRefused, an error line
 	// before an id; NoFinalResult, the id of each submission and then the end of the
 	// connection, with an await of it answered unknown; VerdictUnknown, the id and then
 	// nothing within Wait; ReasonNoAnswer, no connection within ConnectWait.
-	Socket string
+	Process string
 	// Purge, when set, is how a process that runs dev answers a plugin purge of a scope
-	// (ADR-062 decision 29). With Result or Socket alone a process runs too: to a purge,
+	// (ADR-062 decision 29). With Result or Process alone a process runs too: to a purge,
 	// ReasonNoAnswer is no connection within ConnectWait, VerdictUnknown nothing within Wait,
 	// and any other is unavailable.
-	Purge func(scope string) reload.Reply
+	Purge func(scope string, cleared []string) (*wire.Purged, *wire.Error)
+	// Judge is what the agent's binary of the toolbox says against a configuration, "" for one
+	// that it accepts.
+	Judge func(config string) string
 	// Built is what the toolbox's builder answers for dist build. use sets the suite's.
 	Built launch.Built
 	// Remote are the remote artifacts that the home holds, by plugin id, with the pair of
@@ -135,7 +140,9 @@ var Built = launch.Built{Image: "/site/build/image", Manifest: []byte("distVersi
 // bundle inserts one row, disabled, with content and a fixture (ADR-047 decision 1).
 var Pack = map[string][]byte{
 	"plugin.yaml": []byte("manifestVersion: \"1.0\"\nid: acme/connector-x\nversion: 0.1.0\ntitle: Acme connector for X\nlicense: Apache-2.0\n" +
-		"publisher: {id: acme}\nstability: experimental\nscope: [process]\nruntimes: []\nrequires: {definitions: {}}\n"),
+		"publisher: {id: acme}\nstability: experimental\nscope: [process]\nruntimes: []\nrequires: {definitions: {}}\n" +
+		"source: https://example.com/src\nsupport: {url: \"https://example.com/help\"}\n" +
+		"integrates: [{system: x, versions: \">=1\", tested: [\"1.0\"], credential: read-only}]\n"),
 	"bundle.yaml":                 []byte("- insert: [{id: logs, plugin: aiops/echoer, roles: [api], enabled: false, config: {endpoint: 'http://x.example.test'}}]\n"),
 	"content/runbooks/restart.md": []byte("# Restart\n"),
 	"content/labels.yaml":         []byte("service: x\n"),
@@ -221,8 +228,8 @@ var Rendered = map[string]launch.Rendered{"cli": {Departures: []string{"the site
 const Row = "connector-x:logs"
 
 // Passed is a final result that shows plugin enable of Row.
-var Passed = &reload.WireResult{ID: 7, Source: "aiopsctl plugin enable", Status: reload.Passed, Generation: 2, Digest: "ab",
-	Report: reload.WireReport{Pass: true, Rows: []reload.WireRow{{ID: Row, Outcome: "pass", State: "ACTIVE"}}}}
+var Passed = &wire.Result{ID: 7, Source: "aiopsctl plugin enable", Status: reload.Passed, Generation: 2, Digest: "ab",
+	Report: wire.Report{Pass: true, Rows: []wire.Row{{ID: Row, Outcome: "pass", State: "ACTIVE"}}}}
 
 // Subject is a mounted provider of operations.Key.
 type Subject struct {
@@ -237,6 +244,13 @@ type Subject struct {
 	// (suite revision 8).
 	Runtime func(Runtime)
 	Units   func() []string
+	// Serve serves the index document at the path document, and the signature beside it, as they
+	// are at each request, under a URL of the name, which it returns: the same for each document
+	// served under that name, and one that index add takes (added at 0.8).
+	Serve func(name, document string) string
+	// Attestation returns the digest of the bundle that holds the conformance attestation of the
+	// artifact at spec, as plugin sign wrote it, which the entry of an index states (added at 0.8).
+	Attestation func(spec string) string
 }
 
 // Mount mounts a provider of operations.Key on a root of its own, its home in the
@@ -668,7 +682,7 @@ func Run(t *testing.T, mount Mount) {
 		})
 
 		rec.Run(t, "operations.O19 a result that does not pass restores the files, and plugin remove detaches", func(t *testing.T) {
-			u := use(t, mount, Setup{Result: &reload.WireResult{ID: 8, Status: reload.RolledBack, Generation: 3}})
+			u := use(t, mount, Setup{Result: &wire.Result{ID: 8, Status: reload.RolledBack, Generation: 3}})
 			before := u.home()
 			if ch, err := u.ops.Enable(t.Context(), u.row(Row)); !errors.Is(err, operations.ErrSubmission) || ch.Result == nil || !reflect.DeepEqual(u.home(), before) {
 				t.Errorf("enable rolled back: %+v, %v; want ErrSubmission and the home restored", ch, err)
@@ -800,21 +814,21 @@ func Run(t *testing.T, mount Mount) {
 			}
 		})
 		rec.Run(t, "operations.O26 a submission with no final result keeps or restores the files, and a write the wire does not carry is not submitted", func(t *testing.T) {
-			for _, c := range []struct{ socket, says string }{{operations.SubmitRefused, "refused"}, {operations.NoFinalResult, "no-final-result"},
+			for _, c := range []struct{ process, says string }{{operations.SubmitRefused, "refused"}, {operations.NoFinalResult, "no-final-result"},
 				{operations.VerdictUnknown, "verdict-unknown"}, {operations.ReasonNoAnswer, "restart-required"}} {
-				u := use(t, mount, Setup{Socket: c.socket})
+				u := use(t, mount, Setup{Process: c.process})
 				before, q := u.homeOf("dev"), u.row(Row)
 				q.ConnectWait, q.Wait = time.Second, time.Second
 				ch, err := u.ops.Enable(t.Context(), q)
-				refused, after := c.socket == operations.SubmitRefused, u.homeOf("dev")
+				refused, after := c.process == operations.SubmitRefused, u.homeOf("dev")
 				switch {
 				case !errors.Is(err, operations.ErrSubmission) || !strings.Contains(err.Error(), ": "+c.says+":"):
-					t.Errorf("%s: %+v, %v; want ErrSubmission saying %s", c.socket, ch, err, c.says)
+					t.Errorf("%s: %+v, %v; want ErrSubmission saying %s", c.process, ch, err, c.says)
 				case refused && (ch.Error == nil || !reflect.DeepEqual(after, before)), !refused && !after.Enabled[Row]:
-					t.Errorf("%s: %+v, the departure of %s %v; want the error line and the files restored, or the files kept", c.socket, ch, Row, after.Enabled[Row])
-				case c.socket == operations.NoFinalResult && len(ch.IDs) != 2, c.socket == operations.VerdictUnknown && len(ch.IDs) != 1,
-					c.socket == operations.ReasonNoAnswer && (ch.Outcome != operations.RestartRequired || ch.Reason != operations.ReasonNoAnswer):
-					t.Errorf("%s: %+v; want the id of each submission, or restart-required for no-answer", c.socket, ch)
+					t.Errorf("%s: %+v, the departure of %s %v; want the error line and the files restored, or the files kept", c.process, ch, Row, after.Enabled[Row])
+				case c.process == operations.NoFinalResult && len(ch.IDs) != 2, c.process == operations.VerdictUnknown && len(ch.IDs) != 1,
+					c.process == operations.ReasonNoAnswer && (ch.Outcome != operations.RestartRequired || ch.Reason != operations.ReasonNoAnswer):
+					t.Errorf("%s: %+v; want the id of each submission, or restart-required for no-answer", c.process, ch)
 				}
 			}
 			u := use(t, mount, Setup{Result: Passed})
@@ -990,7 +1004,7 @@ func Run(t *testing.T, mount Mount) {
 				t.Errorf("Disable = %+v, %v, the runtime called %q; want the pin deleted and the unit stopped last", ch.Unit, err, units)
 			}
 			// A submission that is rolled back restores the pin and stops nothing.
-			u = use(t, mount, Setup{Result: &reload.WireResult{ID: 8, Status: reload.RolledBack, Generation: 3}, Remote: installed(Remote{Profiles: dev, Enabled: dev})})
+			u = use(t, mount, Setup{Result: &wire.Result{ID: 8, Status: reload.RolledBack, Generation: 3}, Remote: installed(Remote{Profiles: dev, Enabled: dev})})
 			u.s.Runtime(running)
 			before := u.home().Remote
 			if _, err := u.ops.Disable(t.Context(), u.row(RemoteRow)); !errors.Is(err, operations.ErrSubmission) || !reflect.DeepEqual(u.home().Remote, before) ||
@@ -1206,7 +1220,7 @@ func Run(t *testing.T, mount Mount) {
 			id := EchoRemote.ID
 			installed := map[string]Remote{id: {Profiles: []string{"dev"}, Enabled: []string{"dev"}}}
 			for _, method := range []string{"Disable", "Remove"} {
-				u := use(t, mount, Setup{Socket: operations.ReasonNoAnswer, Remote: installed})
+				u := use(t, mount, Setup{Process: operations.ReasonNoAnswer, Remote: installed})
 				u.s.Runtime(Runtime{Kernel: "kernel", Running: []string{id}, StopFails: true})
 				var ch operations.Change
 				var err error
@@ -1227,7 +1241,7 @@ func Run(t *testing.T, mount Mount) {
 		rec.Run(t, "operations.O42 plugin remove of a remote plugin whose submission is rolled back keeps its files and its pin and stops nothing", func(t *testing.T) {
 			id := EchoRemote.ID
 			installed := map[string]Remote{id: {Profiles: []string{"dev"}, Enabled: []string{"dev"}}}
-			u := use(t, mount, Setup{Result: &reload.WireResult{ID: 8, Status: reload.RolledBack, Generation: 3}, Remote: installed})
+			u := use(t, mount, Setup{Result: &wire.Result{ID: 8, Status: reload.RolledBack, Generation: 3}, Remote: installed})
 			u.s.Runtime(Runtime{Kernel: "kernel", Running: []string{id}})
 			before := u.home().Remote
 			_, err := u.ops.Remove(t.Context(), operations.RemoveRequest{Caller: u.caller(), Home: u.s.Home, Profile: "dev", ID: id})
@@ -1274,7 +1288,7 @@ func Run(t *testing.T, mount Mount) {
 		})
 		rec.Run(t, "operations.O48 the notes of a write that was not kept name no work the restore undid", func(t *testing.T) {
 			rejected := func() Setup {
-				return Setup{Result: &reload.WireResult{ID: 8, Status: reload.RolledBack, Generation: 3}}
+				return Setup{Result: &wire.Result{ID: 8, Status: reload.RolledBack, Generation: 3}}
 			}
 			u := use(t, mount, rejected())
 			before := u.home()
@@ -1413,6 +1427,10 @@ func Run(t *testing.T, mount Mount) {
 		rec.Run(t, casePurgeConfirm, func(t *testing.T) { purgeConfirm(t, mount) })
 		rec.Run(t, casePurgeAnswer, func(t *testing.T) { purgeAnswer(t, mount) })
 		rec.Run(t, casePurgeProcess, func(t *testing.T) { purgeProcess(t, mount) })
+		rec.Run(t, casePurgeCleared, func(t *testing.T) { purgeCleared(t, mount) })
+		rec.Run(t, caseQueue, func(t *testing.T) { queued(t, mount) })
+		rec.Run(t, casePurger, func(t *testing.T) { purger(t, mount) })
+		rec.Run(t, caseIncoming, func(t *testing.T) { incoming(t, mount) })
 		rec.Run(t, casePurgeRefused, func(t *testing.T) { purgeRefused(t, mount) })
 
 		rec.Run(t, "operations.O57 plugin check, pack and smoke refuse a seed for code that is not remote", func(t *testing.T) {
@@ -1434,6 +1452,15 @@ func Run(t *testing.T, mount Mount) {
 			}
 		})
 
+		rec.Run(t, caseAgentConfigs, func(t *testing.T) { agentConfigs(t, mount) })
+		rec.Run(t, caseAgentRefusals, func(t *testing.T) { agentRefusals(t, mount) })
+		rec.Run(t, caseIndexAdd, func(t *testing.T) { indexAdd(t, mount) })
+		rec.Run(t, caseIndexCompose, func(t *testing.T) { indexCompose(t, mount) })
+		rec.Run(t, caseIndexVerifies, func(t *testing.T) { indexVerifies(t, mount) })
+		rec.Run(t, caseIndexTwo, func(t *testing.T) { indexTwo(t, mount) })
+		rec.Run(t, caseIndexInstall, func(t *testing.T) { indexInstall(t, mount) })
+		rec.Run(t, caseIndexTakedown, func(t *testing.T) { indexTakedown(t, mount) })
+		rec.Run(t, caseIndexVerify, func(t *testing.T) { indexVerify(t, mount) })
 	})
 
 	rec.Run(t, "guard", func(t *testing.T) {
@@ -1528,8 +1555,16 @@ func Run(t *testing.T, mount Mount) {
 			_, calls["Smoke"] = u.ops.Smoke(ctx, operations.BuildRequest{Caller: c, BuildRequest: launch.BuildRequest{Plugin: u.s.Dir,
 				Against: "oci://registry.test/aiops/release@sha256:" + strings.Repeat("ab", 32), ModCache: u.s.Dir, Builder: "local"}})
 			// Suite revision 8: the methods of 0.5.
+			_, calls["Agent"] = u.ops.Agent(ctx, operations.AgentRequest{Caller: c, Profile: AgentProfile, Points: []operations.AgentPoint{{Tier: "A", OS: "linux", Arch: "amd64"}}})
 			_, calls["Start"] = u.ops.Start(ctx, operations.StartRequest{Caller: c, Home: u.s.Home, ID: EchoRemote.ID})
 			_, calls["RenewKernel"] = u.ops.RenewKernel(ctx, operations.RenewKernelRequest{Caller: c, Home: u.s.Home})
+			_, calls["AddIndex"] = u.ops.AddIndex(ctx, operations.IndexRequest{Caller: c, Home: u.s.Home, Name: "late", URL: "https://example.org/index.json", KeyFile: a, IDs: []string{"acme/*"}})
+			_, calls["ComposeIndex"] = u.ops.ComposeIndex(ctx, operations.ComposeIndexRequest{Caller: c, Dir: u.s.Dir, Check: true})
+			_, calls["SignIndex"] = u.ops.SignIndex(ctx, operations.SignIndexRequest{Caller: c, Document: out, Key: private(a)})
+			_, calls["VerifyIndex"] = u.ops.VerifyIndex(ctx, operations.VerifyIndexRequest{Caller: c, Document: out, Key: a})
+			_, calls["Search"] = u.ops.Search(ctx, operations.SearchRequest{Caller: c, Home: u.s.Home})
+			_, calls["Settle"] = u.ops.Settle(ctx, operations.SettleRequest{Caller: c, Home: u.s.Home})
+			_, calls["Resolve"] = u.ops.Resolve(ctx, operations.SpecRequest{Caller: c, Home: u.s.Home, Spec: "acme/x@0.1.0"})
 			for name, err := range calls {
 				if !errors.Is(err, kernel.ErrInactive) {
 					t.Errorf("%s after release: %v, want ErrInactive", name, err)

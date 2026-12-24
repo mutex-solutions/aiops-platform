@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -141,7 +142,7 @@ func (h *Home) Line(name, addr, attempt string) {
 	}
 	b, _ := json.Marshal(table)
 	p := filepath.Join(h.Dir, sidecars.TableFile)
-	if err := os.WriteFile(p+".tmp", b, 0o600); err != nil {
+	if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p+".tmp", b, 0o600)); err != nil {
 		h.t.Fatal(err)
 	}
 	if err := os.Rename(p+".tmp", p); err != nil {
@@ -335,6 +336,21 @@ func Value(t testing.TB, kept []byte, tm kernelside.Timings, served ...aiopsremo
 	limits := boot.DefaultLimits().Remote()
 	limits.Load = load
 	v, err := aiopsremote.Factory(tm, served)(kept, limits, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// Suite is Value for the suite of a definition, whose cases call for several tenants: the
+// proxy of Value hands its instance the calls for one tenant alone (ADR-065 decision 5).
+func Suite(t testing.TB, kept []byte) kernel.Plugin {
+	t.Helper()
+	limits := boot.DefaultLimits().Remote()
+	limits.Load = load
+	v, err := aiopsremote.Over(kept, limits, func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error) {
+		return kernelside.Dial(ctx, endpoint, files, Short)
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

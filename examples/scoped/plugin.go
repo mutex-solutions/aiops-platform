@@ -53,7 +53,7 @@ type Config struct {
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID: ID,
 	Inject: []kernel.Dep{kernel.Need(echoers.Key), kernel.Need(kv.Key), kernel.Need(blob.Key), kernel.Need(secrets.Key),
-		kernel.Need(tenants.Key)},
+		kernel.Need(tenants.MintKey)},
 	Registers: []kernel.AnyKey{echoers.Key},
 	Durable:   sd.Spec{KV: true, Blob: true, Secrets: true},
 	Validate: func(cfg *Config) error {
@@ -63,7 +63,7 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 		return nil
 	},
 	Apply: func(c *kernel.Context, cfg *Config) error {
-		tenant, err := tenants.Key.Of(c).Mint("default")
+		tenant, err := tenants.MintKey.Of(c).Mint("default")
 		if err != nil {
 			return err
 		}

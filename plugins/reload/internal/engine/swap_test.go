@@ -156,6 +156,15 @@ func newSwaps(t *testing.T) *swaps {
 			go func() { _ = run(t.Context()) }()
 			return nil
 		},
+		Refuse: func() error { return nil },
+		Hold:   func(context.Context, launch.Composition) error { return nil },
+		Record: func(_ context.Context, v engine.Verdict) {
+			if v.Applying {
+				w.log.add("applying %d", v.Generation)
+				return
+			}
+			w.log.add("record %d %d %t", v.Generation, v.Restores, v.Report.Pass)
+		},
 	}, engine.NewMemory(), 4, 8)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
@@ -223,8 +232,8 @@ func TestWriteAfterTheCheckRestores(t *testing.T) {
 	if r.Report.Pass || len(r.Report.Rows) != 1 || r.Report.Rows[0].Outcome != "fail" {
 		t.Errorf("report = %+v", r.Report)
 	}
-	want := []string{"begin 1>2", "event running", "apply update store acme/new", "end true", "publish 1 false",
-		"begin 2>1", "apply update store acme/old, restart user ", "end true", "await", "publish 2 true", "event rolled back"}
+	want := []string{"begin 1>2", "applying 1", "event running", "apply update store acme/new", "end true", "publish 1 false", "record 1 0 false",
+		"begin 2>1", "apply update store acme/old, restart user ", "end true", "await", "publish 2 true", "record 2 1 true", "event rolled back"}
 	if !slices.Equal(said, want) {
 		t.Errorf("order =\n%s\nwant\n%s", strings.Join(said, "\n"), strings.Join(want, "\n"))
 	}
@@ -246,7 +255,7 @@ func TestRefusedBatchEndsTheSwapUnapplied(t *testing.T) {
 	if r.Status != def.Rejected || r.Stage != def.StageApply || !errors.Is(r.Err, refused) || errors.Is(r.Err, launch.ErrNotDrained) {
 		t.Fatalf("result = %+v", r)
 	}
-	if want := []string{"begin 1>2", "event running", "apply update store acme/new", "end false", "event rejected"}; !slices.Equal(said, want) {
+	if want := []string{"begin 1>2", "applying 1", "event running", "apply update store acme/new", "end false", "event rejected"}; !slices.Equal(said, want) {
 		t.Errorf("order = %q, want %q", said, want)
 	}
 }

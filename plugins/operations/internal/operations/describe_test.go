@@ -5,6 +5,7 @@ package operations
 import (
 	"testing"
 
+	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 )
 
@@ -13,14 +14,14 @@ import (
 // the row's reason (ADR-061 decisions 52 and 61; ADR-063 decision 27).
 func TestDescribeKeepsTheRowReasonsOfARolledBackGeneration(t *testing.T) {
 	const reason = `the instance of acme/echo did not answer: run "aiopsctl plugin start acme/echo"`
-	r := &reload.WireResult{
+	r := &wire.Result{
 		Status:     reload.RolledBack,
 		Generation: 3,
-		Error:      &reload.WireError{Text: reload.ErrVerdict.Error(), Causes: []string{reload.CauseVerdict}},
-		Report: reload.WireReport{Rows: []reload.WireRow{
+		Error:      &wire.Error{Text: reload.ErrVerdict.Error(), Causes: []string{wire.CauseVerdict}},
+		Report: wire.Report{Rows: []wire.Row{
 			{ID: "echo:echo", Outcome: "fail", State: "PENDING", Detail: reason},
 		}},
-		Rollback: &reload.WireRollback{Generation: 4},
+		Rollback: &wire.Rollback{Generation: 4},
 	}
 	want := "row echo:echo fail: " + reason + "; rolled back to generation 4"
 	if got := describe(r); got != want {

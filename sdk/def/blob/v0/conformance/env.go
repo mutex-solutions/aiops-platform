@@ -83,7 +83,7 @@ func (s *Site) Consumer(t *testing.T, plugin, origin string) *Consumer {
 // Durable is a plugin that provides durable and keeps the reconciler of blob for Purge.
 func (s *Site) Durable() kernel.Plugin {
 	return kernel.Define(kernel.Plugin{ID: "conformance/durable", Provides: []kernel.AnyKey{durable.Key},
-		Apply: func(c *kernel.Context, _ any) error { return durable.Key.Provide(c, recorder{s}) }})
+		Apply: func(c *kernel.Context, _ any) error { return durable.Key.Provide(c, recorder{s: s}) }})
 }
 
 // Purge is Env.Purge through the reconciler that Durable keeps.
@@ -96,7 +96,10 @@ func (s *Site) Purge(ctx context.Context, scope string) error {
 	}
 }
 
-type recorder struct{ s *Site }
+type recorder struct {
+	durable.Durable // no other method is called
+	s               *Site
+}
 
 func (r recorder) Declare(_ *kernel.Context, kind durable.Kind, fn durable.Reconciler) error {
 	if kind != durable.KindBlob {

@@ -48,16 +48,16 @@ func pythonSkeleton(t *testing.T, py *exitenv.Machine) string {
 	return dir
 }
 
-// All five cases run on the proxy. It meets cancel and release even for
+// All seven cases run on the proxy. It meets cancel and release even for
 // the skeleton. The remote runner reports failures in id order, not in
 // the order in which the suite ran them (ADR-061 decision 51).
 func checkStamperFailures(t *testing.T, got []launch.Diagnostic, stderr string) {
 	t.Helper()
-	failed := []string{"stampers/register", "stampers/stable", "stampers/stamp"}
+	failed := []string{"stampers/disabled-for-tenant", "stampers/register", "stampers/stable", "stampers/stamp", "stampers/two-tenants"}
 	all := append(slices.Clone(failed), "stampers/cancel", "stampers/release")
 	slices.Sort(all)
 	if !slices.Equal(slices.Sorted(slices.Values(stampers.Obligations)), all) {
-		t.Fatalf("unexpected stampers suite: %v, want all five obligations", stampers.Obligations)
+		t.Fatalf("unexpected stampers suite: %v, want all seven obligations", stampers.Obligations)
 	}
 	var want []launch.Diagnostic
 	var lines []string

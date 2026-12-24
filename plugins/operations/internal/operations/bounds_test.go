@@ -23,6 +23,8 @@ import (
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/oci"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/layers"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
 
@@ -67,7 +69,7 @@ func TestUntarKeepsNoMoreThanTheLayer(t *testing.T) {
 	sparse := append(rawTar("PaxHeaders/big", 'x', []byte(records)), rawTar("big", '0', []byte("x"))...)
 	sparse = append(sparse, make([]byte, 1024)...)
 	held := 0
-	err := untar(sparse, func(_ string, data []byte) error { held += len(data); return nil })
+	err := layers.Untar(sparse, func(_ string, data []byte) error { held += len(data); return nil })
 	if !errors.Is(err, def.ErrRefused) || held > len(sparse) {
 		t.Errorf("a sparse entry of %d bytes in a tar of %d: %v, kept %d bytes; want ErrRefused", 1<<20, len(sparse), err, held)
 	}
@@ -109,7 +111,7 @@ func TestReferrersAreBoundedBeforeTrust(t *testing.T) {
 		var junk []string
 		for i := range c.n {
 			b := append(bytes.Repeat([]byte("x"), c.bytes), byte(i))
-			r, err := pushArtifact(ctx, s, bundleType, &d, map[string]string{predicateKey: signURI}, blob{bundleType, b, nil})
+			r, err := pushArtifact(ctx, s, signing.BundleType, &d, map[string]string{predicateKey: signURI}, blob{signing.BundleType, b, nil})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -134,7 +136,7 @@ func TestReferrersAreBoundedBeforeTrust(t *testing.T) {
 // each with a link to the next, is refused within a few pages, before any trust
 // decision, not after it served them all, nor never.
 func TestReferrersAreBoundedAcrossPages(t *testing.T) {
-	for _, typ := range []string{bundleType, "application/vnd.example.other"} {
+	for _, typ := range []string{signing.BundleType, "application/vnd.example.other"} {
 		var pages atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			n := pages.Add(1)
@@ -155,7 +157,7 @@ func TestReferrersAreBoundedAcrossPages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = referrers(t.Context(), repo, content.NewDescriptorFromBytes(ocispec.MediaTypeImageManifest, []byte("{}")), bundleType)
+		_, err = referrers(t.Context(), repo, content.NewDescriptorFromBytes(ocispec.MediaTypeImageManifest, []byte("{}")), signing.BundleType)
 		if got := pages.Load(); err == nil || got > 17 {
 			t.Errorf("referrers of %s: %v after %d pages; want an error within 17 pages", typ, err, got)
 		}
