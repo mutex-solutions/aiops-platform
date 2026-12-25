@@ -1,0 +1,11 @@
+# What install-check.sh gives the chart aiops, beside the ranges of its cluster: smaller than a site,
+# for one runner. TestTheChartAsTheClusterGetsIt renders it.
+platformHealth: {receiver: none}
+kernel: {resources: null}
+gateway: {replicas: 1, resources: {requests: null}}
+metricsStore: {resources: null}
+profilesStore: {resources: null}
+objectStore: {resources: null}
+logsStore: {singleBinary: {resources: null}}
+tracesStore: {tempo: {resources: null}}
+dashboardUi: {resources: {requests: null, limits: null}}

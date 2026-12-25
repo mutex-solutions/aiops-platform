@@ -75,8 +75,9 @@ func TestS6aExitOnTheHost(t *testing.T) {
 
 // TestS6aExit is the same exit with a kernel in a container, on the runtime that
 // AIOPS_REMOTE_RUNTIME names: the server of each image runs from the image, in the container form of
-// ADR-047 decision 15, with its internal listener on the routed network alone and published on the
-// loopback of this host, where aiopsctl runs (ADR-067 decision 10). The test starts its own stores.
+// ADR-047 decision 15, with its internal listener on the routed network alone, on Podman for the
+// container itself alone, and published on the loopback of this host, where aiopsctl runs
+// (ADR-067 decision 10). The test starts its own stores.
 func TestS6aExit(t *testing.T) {
 	prog := os.Getenv("AIOPS_REMOTE_RUNTIME")
 	if testing.Short() || prog == "" {

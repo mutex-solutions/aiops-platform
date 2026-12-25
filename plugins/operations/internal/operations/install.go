@@ -148,7 +148,7 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 			}
 			body.Spec = "oci://" + untagged(repo) + "@" + in.digest
 		}
-		if ch, asked, err := l.managed(ctx, r.Caller, op{home: r.Home, profile: r.Profile, command: reload.CommandInstall, route: "install", body: body, waits: [2]time.Duration{r.ConnectWait, r.Wait}}); asked {
+		if ch, asked, err := l.managed(ctx, r.Caller, op{home: r.Home, profile: r.Profile, command: reload.CommandInstall, remote: in.remote, route: "install", body: body, waits: [2]time.Duration{r.ConnectWait, r.Wait}}); asked {
 			return ch, err
 		}
 	}
@@ -293,7 +293,7 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 		// place, a reused instance among them, and a refusal restores the snapshot
 		// (ADR-047 decision 56).
 		Applied: func(d *Done) error {
-			if !remote || r.Reload != nil { // plugin start labels it on the host (ADR-067 decision 5)
+			if !remote || r.Reload != nil { // aiopsctl labels it on the host (ADR-067 decision 5)
 				return nil
 			}
 			notes, err := l.system().label(h.path("remote/instances/" + a.ID))

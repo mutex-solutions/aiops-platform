@@ -218,8 +218,8 @@ type unitWorld struct {
 // on Docker and, where podman is true, on the rootless Podman of the site user with the
 // user of the home kept, on its store network, an internal network that the operator
 // makes, with test stores of the case (ADR-064 decision 36 addition; ADR-047 decision 15), and on
-// a routed one, on which alone it has its internal listener, published on the loopback of the host
-// at the same port (ADR-067 decision 10); and the artifact of
+// a routed one, on which alone it has its internal listener on Docker, published on the loopback of the
+// host at the same port (ADR-067 decision 10); and the artifact of
 // examples/echoer-remote,
 // packed on Docker, which alone builds an image (G3-D40), signed by a key that trust.yaml
 // lists for example/* and the runtime remote, pushed and installed into u. On Podman the
@@ -234,7 +234,11 @@ func newUnitWorld(t *testing.T, podman bool) *unitWorld {
 	w.probe = caseImage(t, "probe", writeProbe(t), ".")
 	kernelImage := caseImage(t, "aiops-test", filepath.Join(repo, "test", "dist", "cmd", "aiops-test"), ".")
 	w.admin = freePort(t)
-	home := siteHome(t, w.admin)
+	internal := adminAlias
+	if podman { // whose forwarder dials an address of any network of the container (ADR-047 decision 32)
+		internal = "%self"
+	}
+	home := siteHome(t, internal+":"+w.admin)
 	w.home = home
 	w.kernel = "aiops-case-kernel-" + strings.TrimPrefix(unitName(t), "remote-plugin-guard-")
 	homeSum := sha256.Sum256([]byte(home))
@@ -251,7 +255,7 @@ func newUnitWorld(t *testing.T, podman bool) *unitWorld {
 		// The kernel container of the case reads the home and writes run/ as the site user
 		// under SELinux with no label on its binds, the operator's setup of the kernel
 		// container and no file of a unit.
-		prog, on, keep = "podman", "%s:alias="+adminAlias, []string{"--userns=keep-id", "--security-opt", "label=disable"}
+		prog, on, keep = "podman", "%s", []string{"--userns=keep-id", "--security-opt", "label=disable"}
 	}
 	for _, args := range [][]string{{"--internal", network}, {routed}} {
 		must(t, prog, append([]string{"network", "create"}, args...)...)
@@ -309,7 +313,7 @@ func newUnitWorld(t *testing.T, podman bool) *unitWorld {
 // plugin's own tests under -race, runs on the host (S2b report §4 (am) 11).
 const packedVar = "AIOPS_CASE_PACKED"
 
-// adminAlias is the name of the kernel container on its routed network.
+// adminAlias is the name of the kernel container on its routed network, on Docker.
 const adminAlias = "kernel-admin"
 
 // kernelWrites are the paths of the home that a kernel container writes: run/, write.lock and what
@@ -379,9 +383,9 @@ func caseStores(t *testing.T, podman bool, network string) string {
 }
 
 // siteHome makes a home that trusts the test distribution, with the profile u of the bundles of a
-// self-host, whose internal listener is on port, and the row dispatch, and the cli
+// self-host, whose internal listener is at internal, and the row dispatch, and the cli
 // profile of aiopsctl.
-func siteHome(t testing.TB, port string) string {
+func siteHome(t testing.TB, internal string) string {
 	t.Helper()
 	home, err := os.MkdirTemp("", "u3-")
 	if err != nil {
@@ -390,7 +394,7 @@ func siteHome(t testing.TB, port string) string {
 	t.Cleanup(func() { _ = os.RemoveAll(home) })
 	trusted.Write(t, home, harness.Signed)
 	if err := writeFiles(home, map[string]string{"limits.yaml": harness.ReleaseLimits, "profiles/u/profile.yaml": "bundles: [aiops-core, aiops-base, aiops-selfhost, u]\n",
-		"profiles/u/aiops.patch.yml": "- {id: http-server, config: {listen: {public: \"127.0.0.1:8080\", internal: \"" + adminAlias + ":" + port + "\", edge: \"127.0.0.1:8082\"}}}\n",
+		"profiles/u/aiops.patch.yml": "- {id: http-server, config: {listen: {public: \"127.0.0.1:8080\", internal: \"" + internal + "\", edge: \"127.0.0.1:8082\"}}}\n",
 		// The cli profile of the home meets the required set of the test distribution, whose
 		// required keys toy.spine and toy.store no row of aiops-core provides.
 		"profiles/cli/profile.yaml": "bundles: [aiops-core, aiops-cli, toys]\n",
@@ -429,7 +433,7 @@ func TestPackTheRemoteExample(t *testing.T) {
 	if dir == "" {
 		t.Skip("make systemd-units sets AIOPS_CASE_PACK on the host")
 	}
-	w := &unitWorld{t: t, repo: abs(t, filepath.Join("..", "..")), home: siteHome(t, "8081"), env: map[string]string{"PWD": dir}}
+	w := &unitWorld{t: t, repo: abs(t, filepath.Join("..", "..")), home: siteHome(t, adminAlias+":8081"), env: map[string]string{"PWD": dir}}
 	w.packExample()
 }
 

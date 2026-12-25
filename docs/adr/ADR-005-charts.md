@@ -167,7 +167,7 @@ its sub-chart while it is rendered.
 ## As built, 2026-12-24
 
 Each is decided under the owner's delegation of 2026-12-05. Both charts were linted and rendered with
-the pinned Helm 4.3.3, and none was installed yet.
+the pinned Helm 4.3.3, and none was installed until 2026-12-25 (decision 19).
 
 12. **What the generator settled.**
 
@@ -229,6 +229,26 @@ the pinned Helm 4.3.3, and none was installed yet.
     that the reader of a row's config does not take. The entry `go-yaml` gains the three directories
     under `importers`. No server row links the library for this.
 
+19. **What the first cluster said, 2026-12-25.** The job `charts-install` of CI had never come past the
+    render. `make charts-install` ran on a virtual machine of the maintainers, as the job runs it, and
+    three things kept the charts from what they say. No case had seen them, since the cases rendered with
+    values of their own and none started a pod:
+
+    | Found | Repaired | Held by |
+    |---|---|---|
+    | The packaged chart of the dashboards reads `resources.limits` and ends the render where `resources` is null, which the job gave | The job sets the two fields below it. Its values are a file, `deploy/helm/install-check.yaml` | `TestTheChartAsTheClusterGetsIt` renders that file |
+    | The kernel never started: the root of a volume belongs to root, whatever `fsGroup` says, and the server takes a home of its own user alone (ADR-047 decision 14) | The home is `/var/lib/aiops/home`, a directory below the volume, which the server makes. (b) An init container that gives the root of the volume to the user needs root and a capability; (c) a server that takes a home of root weakens the rule. Taken: (a) | `TestTheChartHasTheServerMakeItsHome` |
+    | The dashboards never started: `secrets.sh` wrote `service-token`, which a running site issues, as a key with no value, and a cluster drops such a key | The value is an empty text, as `prepare.sh` writes an empty file | `TestTheSecretsOfASiteHaveNoValueOfNothing` |
+
+    The run holds more than ready pods now: each row is ACTIVE, the first tenant is made, for which the
+    kernel asks the four stores through the gateway, and an upgrade that starts the kernel again finds its
+    home and leaves the files of the gateway as they were. After the uninstall of the agent chart it waits
+    for the pods, since `helm uninstall --wait` ends while they still have their time to stop.
+
+    Helm warns at each install that it cannot overwrite `logsStore.gateway.image`. It compares the values
+    of the packaged chart of the logs store with ours one level too high, where `gateway.image` is the text
+    of our own gateway. That chart gets nothing of it, and renders no gateway.
+
 ## What the chart run confirms
 
 | Point | By |
@@ -237,7 +257,7 @@ the pinned Helm 4.3.3, and none was installed yet.
 | A cluster on `kind` ships four signals through the gateway with one client, and shows in the inventory within two minutes | Leg A, step 1 |
 | A rotation reaches every pod with no restart and no write lost | `kind`, past two TTLs |
 | The labels of cluster, namespace, node and workload on the stored series, which close ADR-025 part 5 | `kind`, with the readings written into ADR-025 |
-| `helm uninstall` ends with no resource left but the Secret, with the hooks of the operator | `kind` |
+| `helm uninstall` ends with no resource left but the Secret, with the hooks of the operator | `kind`. **Holds, 2026-12-25**, for the default features of a cluster and a client that no site gave, whose collectors send nothing: `make charts-install` on a virtual machine of the maintainers, not in CI. The definition of the resource of the operator, `alloys.collectors.grafana.com`, stays too: Helm removes no such definition |
 
 A reading that disagrees changes this record by a dated note.
 

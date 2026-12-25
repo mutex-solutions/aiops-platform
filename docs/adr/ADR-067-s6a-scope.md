@@ -58,7 +58,8 @@ site would lose the live `enable` that ADR-060 decision 48 brought to it. Decisi
 5. **Stopping a unit [D].** `Unit` of the toolbox is not carried in a server. `disable` and `remove` of remote code
    return `not-stopped` with the command, and `aiopsctl` runs it when it asked. (a) Carry the container runtime in the
    server; (b) as stated. Taken: (b): the kernel launches and stops no plugin process (`08` §4.1). The label of an
-   instance's directory (ADR-047 decision 56) is written by `plugin start` as today, and not by the manager.
+   instance's directory (ADR-047 decision 56) is written by `plugin start` as today, and not by the manager. After an
+   install `aiopsctl` writes it too (the note of 2026-12-25).
 6. **What the manager may name.** The profile of its own process alone (ADR-061 decision 17). It refuses to disable or
    remove itself, a required row, the last provider of a bound key, and, for the same reason, a row that the requests
    of the site need: `admin-api`, `http-server`, `identity`, and the last enabled row that vouches for a caller, of
@@ -410,6 +411,16 @@ the listener serves no TLS, and `aiopsctl` goes on over the socket.
 - **Decision 4, the request.** `install` takes `digest`, the artifact under `incoming/`, alone or beside the `spec` that it
   came from. Remote code needs both, since its unit names the repository of its image. The manager refuses a spec that is a path.
 - **Decision 5.** `disable` and `remove` end as done, with `not-stopped`, the unit and the command in the change.
+- **Decision 5, the label (2026-12-25).** Decided under the owner's delegation of 2026-12-05. An install through the
+  manager left the directory of the instance with no label until somebody ran `plugin start`, where ADR-047 decision 56
+  has `aiopsctl` write it at the install too. On a host with SELinux enforcing, root could copy and enable the unit for
+  Podman in between, and the instance ended with status 1, since it could not read its credential: the case of
+  `make systemd-units` that does so failed on it. (a) `aiopsctl` writes the label once the manager answers that the
+  install passed; (b) the manager writes it, whose container need not see the SELinux of its host; (c) the operator runs
+  `plugin start` before root enables the unit, which changes the written order. Taken: (a). A label that is refused
+  leaves the artifact installed, which the error says, and the command exits 1. An install whose end nobody heard gets
+  its label from `plugin start`, as does one that did not come through `aiopsctl`.
+  `TestAiopsctlLabelsWhatTheManagerInstalled` holds it.
 - **Decision 6.** The refusal of the rows that a request needs is in the rule that `aiopsctl` keeps too, by the ids
   of the plugins. `aiopsctl` therefore does not disable them either, and the profile layer is edited by hand.
 - **Decision 7.** The event follows the audit row, and names the operation, the target, the outcome, the digest and
@@ -467,7 +478,8 @@ no row listens on a Unix socket.
 - **Decision 10, the certificate.** `http-server` has `internalTLS` for one that a site gives, and writes `run/admin.json` for
   that one too, since `aiopsctl` accepts what the file has. The file goes when the row unloads. A home with no `run/` gets none.
 - **Decision 10, a container.** The internal listener has the address of the routed network alone (ADR-047, the note of this
-  date).
+  date). On the rootless Podman of the site user `listen.internal` is `%self` with the port (ADR-047, the same section, the
+  note of 2026-12-25).
 - **Decision 9, a site whose tenant is not made.** The caller is of the tenant `default`, which the saga of ADR-065 makes, and
   it waits where a row such as `stack-provisioning` waits: for a dialer that the operator has to enable. `http-server` refuses a
   caller whose tenant is not in the directory. So it lets the site operator in before that, asks the rows of the process alone

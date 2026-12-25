@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -276,6 +277,16 @@ var systemdCases = []struct {
 		}
 		w.ctl("plugin", "enable", w.row, "--profile", "u")
 		w.active()
+		// The internal listener, which aiopsctl has just reached, is on no network of an instance on Docker,
+		// and on Podman it closes what an instance opens before a byte of it (ADR-047 decision 32, point 4).
+		kernel := docker(w.t, "inspect", "--format", "{{with index .NetworkSettings.Networks \""+w.unit+"\"}}{{.IPAddress}}{{end}}", w.kernel)
+		want := "connection refused"
+		if w.podman {
+			want = "EOF"
+		}
+		if out := w.probeIn("container:"+w.unit, "65532:65532", nil, "tls", net.JoinHostPort(kernel, w.admin), "-"); !strings.HasPrefix(out, "refused: ") || !strings.Contains(out, want) {
+			w.t.Errorf("an instance that dials the internal listener at %s:%s: %q; want refused, %s", kernel, w.admin, out, want)
+		}
 		if label, err := runtimeCmd(w.t, "ls", "-dZ", filepath.Join(w.home, "remote", "instances", "example", "echoer-remote")); err != nil || !strings.Contains(label, ":container_file_t:s0 ") {
 			w.t.Errorf("the label of the directory of the instance: %q, %v", label, err)
 		}

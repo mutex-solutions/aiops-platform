@@ -167,7 +167,7 @@ func (a *activation) settle(ctx context.Context) error {
 
 // unread says whether a row that nobody can read may have scope: one of an installed artifact that
 // did not compose, which is of its own plugin or of an instantiable one of the distribution (ADR-047
-// decision 19). An instantiable plugin has neither a schema nor roles, so a plugin that has them and
+// decision 11). An instantiable plugin has neither a schema nor, by the bindings, roles, so a plugin that has them and
 // no row loses its rights whatever did not compose.
 func (a *activation) unread(g composition.Generation, scope string) bool {
 	_, roles := a.memory.Schema(scope)

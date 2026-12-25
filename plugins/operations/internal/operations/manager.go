@@ -35,6 +35,7 @@ import (
 type op struct {
 	home, profile   string // of the request
 	command, target string // reload.CommandEnable and the row, and so on
+	remote          string // the id of the remote code that an install is of
 	route           string
 	body            wire.Request
 	waits           [2]time.Duration
@@ -55,7 +56,7 @@ func (l Library) managed(ctx context.Context, c def.Caller, o op) (ch def.Change
 	if err != nil {
 		return def.Change{}, true, err
 	}
-	remote := "" // the remote code whose unit the operation may leave with nobody to run it
+	remote := o.remote // or the remote code whose unit the operation may leave with nobody to run it
 	switch o.command {
 	case reload.CommandDisable:
 		_, remote = l.remoteRow(ctx, def.RowRequest{Home: h.Dir, Profile: o.profile, Row: o.target})
@@ -107,8 +108,20 @@ func because(why string, unknown bool) error {
 
 // onHost does what the manager leaves to aiopsctl: it stops the unit of the remote code whose
 // credential the operation revoked, and once a removed artifact has no unit any more it removes the
-// files of that unit (ADR-067 decision 5).
+// files of that unit (ADR-067 decision 5). The directory of an instance that was installed gets its
+// label here, since root may enable the unit before anybody runs plugin start (ADR-047 decision 56).
 func (l Library) onHost(ctx context.Context, h Home, o op, remote string, ch def.Change, err error) (def.Change, error) {
+	if o.command == reload.CommandInstall {
+		if err != nil || remote == "" {
+			return ch, err
+		}
+		notes, err := l.system().label(h.path("remote/instances/" + remote))
+		if err != nil {
+			err = fmt.Errorf("%s is installed, and its instance cannot read its credential: %w", remote, err)
+		}
+		ch.Notes = append(ch.Notes, notes...)
+		return ch, err
+	}
 	id := ch.Unit.ID
 	if id == "" && remote != "" && ch.Result != nil && def.Shows(ch.Result, o.command, o.target) {
 		// The line that named the unit was lost. The pin went with the change where the unit is to stop.
@@ -200,6 +213,7 @@ func (h Home) readSiteKey() ([]byte, error) {
 // left is an artifact that aiopsctl put under incoming/ of the home for the manager.
 type left struct {
 	digest string
+	remote string // the id of remote code, "" for any other artifact
 	done   func() // removes it, unless another command has the same one there
 }
 
@@ -257,7 +271,10 @@ func (l Library) leave(ctx context.Context, h Home, r def.InstallRequest, via de
 		_ = os.RemoveAll(tmp)
 		return left{}, err
 	}
-	return left{digest: d.Digest.String(), done: func() {
+	if slices.Contains(a.Runtimes, "remote") {
+		in.remote = a.ID
+	}
+	return left{digest: d.Digest.String(), remote: in.remote, done: func() {
 		turn, err := flocked(filepath.Join(dir, ".lock"), os.O_RDWR, syscall.LOCK_EX)
 		_ = use.Close()
 		if err == nil {

@@ -130,9 +130,11 @@ spec:
         - name: kernel
           image: {{ .image | quote }}
           imagePullPolicy: {{ .pullPolicy }}
-          args: [--profile, {{ $.Values.profile }}, --home, /var/lib/aiops, --refs-dir, /etc/aiops/refs, --patch, /etc/aiops/patch/chart.patch.yml, --patch, /etc/aiops/patch/site.patch.yml]
+          # The root of a volume belongs to root, whatever fsGroup says, and the server takes a home of
+          # its own user alone (ADR-047 decision 14). So the home is below it, and the server makes it.
+          args: [--profile, {{ $.Values.profile }}, --home, /var/lib/aiops/home, --refs-dir, /etc/aiops/refs, --patch, /etc/aiops/patch/chart.patch.yml, --patch, /etc/aiops/patch/site.patch.yml]
           env:
-            - {name: AIOPS_HOME, value: /var/lib/aiops}
+            - {name: AIOPS_HOME, value: /var/lib/aiops/home}
             - {name: HOME, value: /tmp}
             - {name: SSL_CERT_FILE, value: /tmp/authorities.pem}
             {{- if .telemetryDisabled }}

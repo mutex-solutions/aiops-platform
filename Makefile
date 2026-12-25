@@ -77,8 +77,8 @@ SPDXDATA  := github.com/spdx/license-list-data@v3.29.0+incompatible
 .PHONY: builder
 builder:
 	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
-	go mod download $(TOOLCHAIN) $(SPDXDATA); \
-	go run ./tools/spdxcorpus .; \
+	go mod download $(TOOLCHAIN) $(SPDXDATA) || exit 1; \
+	go run ./tools/spdxcorpus . || exit 1; \
 	out=$$(go test -count=1 -v -timeout 30m -run '^(TestBoringReading|TestStdNotices|TestLicenceReport|TestGRPCNeedsTheTag|TestToolchainLicenceFiles|TestThirdPartyJobsMigrator|TestReleaseBuildTakesContribModules|TestContribManifestListsEveryReleasePluginUnchanged|TestContribModuleMayNotRaiseAPin|TestSiteBuildStillRefusesTheContribOwner)$$' ./internal/builder 2>&1 && \
 		go test -count=1 -v -timeout 10m -run '^TestTheContribDistributionInTheRepository$$' ./tools/plugingen 2>&1 && \
 		go test -count=1 -v -timeout 40m -run '^(TestDistBuildSignAndUse|TestTestRelease)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
@@ -196,7 +196,7 @@ s6a-exit-podman:
 	go test -race -c -o $$m/share/contrib.test ./test/contrib && \
 	$(SAVE_STORES) && \
 	printf '%s\n' "$$S6A_MACHINE_JOB" > $$m/share/job.sh && \
-	$(MACHINE) || s=1; \
+	$(MACHINE) || { echo '$@: a step before the machine failed'; exit 1; }; \
 	$(call BOOT_MACHINE,70m); \
 	cat $$m/share/job.log $$m/share/test.log 2>/dev/null; \
 	if [ "$$(cat $$m/share/test.exit 2>/dev/null)" != 0 ] || grep -q -- '--- SKIP' $$m/share/test.log || ! grep -q '^--- PASS: TestS6aExit (' $$m/share/test.log; then echo '$@: the exit did not pass in full'; s=1; fi; \
@@ -701,7 +701,7 @@ container-runtime:
 .PHONY: remote-runtime
 remote-runtime:
 	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
-	go mod download $(TOOLCHAIN); \
+	go mod download $(TOOLCHAIN) || exit 1; \
 	r=$$(mktemp -d); s=0; \
 	if [ -f $(RUNTIME_DIR)/env ]; then set -a; . $(RUNTIME_DIR)/env; set +a; fi; \
 	docker version --format 'docker: client {{.Client.Version}}, engine {{.Server.Version}}' && docker buildx version && \
@@ -748,7 +748,7 @@ endef
 define BOOT_MACHINE
 if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then a='-machine q35,accel=kvm -cpu host'; else a='-machine q35,accel=tcg -cpu max'; fi; \
 echo "$@: $$a; $$(qemu-system-x86_64 --version | head -n 1)"; \
-[ $$s -ne 0 ] || timeout $(1) qemu-system-x86_64 $$a -smp 4 -m 6144 -display none -monitor none -serial file:$$m/console.log \
+timeout $(1) qemu-system-x86_64 $$a -smp 4 -m 6144 -display none -monitor none -serial file:$$m/console.log \
 	-drive if=virtio,file=$$m/disk.qcow2 \
 	-drive if=virtio,format=raw,readonly=on,file.driver=vvfat,file.dir=$$m/seed,file.label=CIDATA \
 	-virtfs local,path=$$m/share,mount_tag=share,security_model=none \
@@ -765,7 +765,7 @@ endef
 # a case on the loopback address, and the pinned engine as a service of the machine,
 # with the packet filter that the image has (nftables). Then, as the site user, the
 # cases TestSystemdUnits* and their list, with the systemd version in the log (ADR-054
-# decision 53), and the journal, all into the share.
+# decision 53), and the journal, whole and what it says of the units, all into the share.
 define MACHINE_JOB
 s=/mnt/share
 exec > $$s/job.log 2>&1
@@ -818,6 +818,7 @@ as env AIOPS_REMOTE_RUNTIME=podman $$s/remote.test -test.v -test.count=1 -test.t
 echo $$? > $$s/egress.exit
 mkdir -p $$s/race && cp $$home/race/report.* $$s/race/
 journalctl -b --no-pager > $$s/journal.txt
+grep -E 'remote-plugin-|avc: +denied .*:container_t:' $$s/journal.txt > $$s/units.txt
 endef
 export MACHINE_JOB
 
@@ -857,7 +858,9 @@ export MACHINE_JOB
 # example, whose image buildx builds, and the test release, run on the client and the
 # engine that $(RUNTIME_DIR)/env names where make container-runtime wrote it, as the job
 # of CI does before this target, and on the default engine otherwise, as remote-runtime
-# does; the toolchain module that the test release builds with is downloaded first.
+# does; the toolchain module that the test release builds with is downloaded first, and so is
+# every module of the build list, which the copy for the machine is made of: a target that is
+# given its release builds nothing that would have fetched them all.
 STORE_IMAGES = $(shell sed -n 's/^\t\(Postgres\|ObjectStore\)Image *= "\(.*\)"$$/\2/p' internal/container/store.go)
 # Each download lands under a temporary name, and only one whose SHA-256 is the pinned one is
 # renamed into place, so that a download cut off leaves no file that a later run takes as fetched.
@@ -870,6 +873,7 @@ machine-image:
 systemd-units:
 	$(MAKE) --no-print-directory runtime-files machine-image
 	go mod download $(TOOLCHAIN)
+	go mod download
 	for p in $(POLKIT_RPMS); do f=$(RUNTIME_DIR)/$${p%%:*}; \
 		[ -f $$f ] || { $(DOWNLOAD) $$f.part $(FEDORA_URL)/Everything/x86_64/os/Packages/p/$${p%%:*} && echo "$${p##*:}  $$f.part" | sha256sum -c - && mv $$f.part $$f; } || exit 1; \
 		echo "$${p##*:}  $$f" | sha256sum -c - || exit 1; done
@@ -885,7 +889,7 @@ systemd-units:
 	$(SAVE_STORES) && \
 	src=$$(go env GOMODCACHE) && GOMODCACHE=$$m/share/mod GOPROXY=file://$$src/cache/download GOSUMDB=off GOFLAGS=-modcacherw go mod download && chmod -R a+rX $$m/share/mod && \
 	printf '%s\n' "$$MACHINE_JOB" > $$m/share/job.sh && \
-	$(MACHINE) || s=1; \
+	$(MACHINE) || { echo '$@: a step before the machine failed'; rm -rf $$m; exit 1; }; \
 	$(call BOOT_MACHINE,80m); \
 	cat $$m/share/job.log $$m/share/test.log $$m/share/egress.log 2>/dev/null; \
 	if [ "$$(cat $$m/share/egress.exit 2>/dev/null)" != 0 ] || ! grep -q -- '^--- PASS: TestRemoteEgress' $$m/share/egress.log; then echo 'systemd-units: the network allow-list did not pass on Podman'; s=1; fi; \
@@ -894,7 +898,7 @@ systemd-units:
 	if grep -q -- '--- SKIP' $$m/share/test.log 2>/dev/null; then echo 'systemd-units: a case skipped'; s=1; fi; \
 	if [ "$${want:-0}" -eq 0 ] || [ "$${got:-0}" -ne "$$want" ]; then echo "systemd-units: $$got cases passed of the $$want that -test.list lists"; s=1; fi; \
 	if ls $$m/share/race/report.* >/dev/null 2>&1; then cat $$m/share/race/report.*; echo 'systemd-units: the race-built test binary reported a data race'; s=1; fi; \
-	if [ $$s -ne 0 ]; then tail -n 200 $$m/share/journal.txt $$m/console.log 2>/dev/null; fi; \
+	if [ $$s -ne 0 ]; then cat $$m/share/units.txt 2>/dev/null; tail -n 200 $$m/share/journal.txt $$m/console.log 2>/dev/null; fi; \
 	rm -rf $$m; exit $$s
 
 # `make plugin-check` is standing rule 2 (ADR-060 decisions 32 and 36; ADR-020 decision

@@ -98,7 +98,7 @@ type Generation struct {
 	// Uncomposed lists, sorted, the plugin ids of the installed artifacts of the committed
 	// composition whose bundle did not compose. Of their rows Unmounted has at most the enabled
 	// ones, by their ids, and nobody can tell which plugins they are of: the artifact's own, or
-	// instantiable ones of the distribution (ADR-047 decision 19). So while there is an artifact
+	// instantiable ones of the distribution (ADR-047 decision 11). So while there is an artifact
 	// here, none of these with no row is known to be out of the composition (added at 0.3;
 	// ADR-042 decision 3).
 	Uncomposed []string

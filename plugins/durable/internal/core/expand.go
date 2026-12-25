@@ -222,7 +222,8 @@ func (a *activation) expandRow(ctx context.Context, row composition.Row, ref lau
 		return err
 	}
 	// The record says active before the logins hold a role, so that the next leader detaches
-	// what a candidate left behind when this process ends before the verdict.
+	// what a candidate left behind when this process ends before the verdict, unless a row of
+	// it is composed and off or its own artifact did not compose: undone is of this process.
 	for _, scope := range []string{info.ID, d.Scope} {
 		if !a.memory.Holds(scope, StateActive) {
 			a.op.mu.Lock()

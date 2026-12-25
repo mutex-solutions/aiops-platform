@@ -159,7 +159,7 @@ func (s *Server) Apply(c *kernel.Context, listen map[httpdef.Listener]string, ce
 			continue
 		}
 		if err := c.Effect("http listener "+string(l), func() (kernel.Disposer, error) {
-			ln, err := net.Listen("tcp", listen[l])
+			ln, err := open(listen[l])
 			if err != nil {
 				return nil, fmt.Errorf("http-server: the %s listener: %w", l, err)
 			}
@@ -206,6 +206,43 @@ func (s *Server) Apply(c *kernel.Context, listen map[httpdef.Listener]string, ce
 		a.serve(l, ln, der)
 	}
 	return nil
+}
+
+// Self is the host of a listener on every IPv4 address of the process that lets in only what comes from
+// the address that it dialled: a process of its own network namespace, since no packet from elsewhere
+// has an address of this host as its source. The port forwarder of rootless Podman is such a process, and
+// dials an address of any network of the container (ADR-047 decision 32, the note of 2026-12-25).
+const Self = "%self"
+
+// open listens at address, host:port.
+func open(address string) (net.Listener, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil || host != Self {
+		return net.Listen("tcp", address)
+	}
+	ln, err := net.Listen("tcp4", ":"+port)
+	if err != nil {
+		return nil, err
+	}
+	return self{ln}, nil
+}
+
+// self is the listener of the host Self.
+type self struct{ net.Listener }
+
+// Accept closes each connection of another source with nothing read of it, and nothing written.
+func (l self) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		from, ok := c.RemoteAddr().(*net.TCPAddr)
+		if to, is := c.LocalAddr().(*net.TCPAddr); ok && is && from.IP.Equal(to.IP) {
+			return c, nil
+		}
+		_ = c.Close()
+	}
 }
 
 // announce writes where the internal listener is into run/ of the home, which the site user alone

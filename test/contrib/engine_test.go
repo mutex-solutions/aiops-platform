@@ -133,7 +133,7 @@ type box struct {
 }
 
 // alias is the name of the kernel container on its routed network, on which alone it has its
-// internal listener (ADR-047 decision 32; ADR-067 decision 10).
+// internal listener on Docker (ADR-047 decision 32; ADR-067 decision 10).
 const alias = "kernel-admin"
 
 // boxed makes the routed network of the site and the paths of the home that its container writes,
@@ -150,7 +150,11 @@ func (s *site) boxed(t *testing.T) string {
 		}
 	}
 	write(t, filepath.Join(s.home, "write.lock"), nil)
-	return fmt.Sprintf("- {id: http-server, config: {listen: {public: \"0.0.0.0:%s\", internal: \"%s:%s\", edge: \"127.0.0.1:8082\"}}}\n", s.box.public, alias, s.box.internal)
+	internal := alias
+	if s.on.prog == "podman" { // whose forwarder dials an address of any network of the container
+		internal = "%self"
+	}
+	return fmt.Sprintf("- {id: http-server, config: {listen: {public: \"0.0.0.0:%s\", internal: \"%s:%s\", edge: \"127.0.0.1:8082\"}}}\n", s.box.public, internal, s.box.internal)
 }
 
 // runs are the arguments that run a server on the site in the container form of ADR-047 decision
@@ -160,7 +164,7 @@ func (s *site) boxed(t *testing.T) string {
 func (s *site) runs() []string {
 	on := "name=" + s.box.routed + ",alias=" + alias
 	if s.on.prog == "podman" {
-		on = s.box.routed + ":alias=" + alias
+		on = s.box.routed
 	}
 	args := []string{"run", "--rm", "--name", s.box.name, "--pull=never", "--network", s.on.network, "--network", on,
 		"-p", "127.0.0.1:" + s.box.internal + ":" + s.box.internal, "-p", "127.0.0.1:" + s.box.public + ":" + s.box.public,

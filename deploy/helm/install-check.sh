@@ -97,11 +97,32 @@ EOF
   k -n database wait --for=condition=Ready pod/db --timeout=300s
   k apply -f - < "$tmp/secrets.yaml"
   ranges=$(k get nodes -o 'jsonpath={.items[0].spec.podCIDR},{.items[0].status.addresses[?(@.type=="InternalIP")].address}/32'),$(k get service kubernetes -o 'jsonpath={.spec.clusterIP}')/32
-  # Smaller than a site, for one runner.
-  helm install aiops "$tmp"/out/aiops-0.1.0.tgz -n aiops-backends --set platformHealth.receiver=none --set "networkPolicy.clusterRanges={$ranges}" --set gateway.replicas=1 \
-    --set kernel.resources=null --set gateway.resources.requests=null --set metricsStore.resources=null --set profilesStore.resources=null --set objectStore.resources=null \
-    --set logsStore.singleBinary.resources=null --set tracesStore.tempo.resources=null --set dashboardUi.resources=null --timeout 15m --wait
+  server() { helm "$@" "$tmp"/out/aiops-0.1.0.tgz -n aiops-backends -f deploy/helm/install-check.yaml --set "networkPolicy.clusterRanges={$ranges}" --timeout 15m --wait; }
+  # Ready is said of the rows that the profile requires; here each row is ACTIVE.
+  rows() {
+    docker exec "$name-control-plane" sh -c 'cat /var/local-path-provisioner/*_aiops_kernel-home/*/run/status.json' > "$tmp/status.json"
+    n=$(grep -c '"state": "ACTIVE"' "$tmp/status.json") all=$(grep -c '"state":' "$tmp/status.json")
+    echo "$n of $all rows are ACTIVE"
+    [ "$n" -eq "$all" ] || { cat "$tmp/status.json" >&2; exit 1; }
+  }
+  files() { k -n aiops get configmap gateway-files -o 'jsonpath={.data}'; }
+  server install aiops
   k -n aiops get deployments,statefulsets
+  rows
+  # The first tenant is made once the kernel has a token of a key that signs five minutes after the
+  # gateway serves it, and has asked each store for its data through the gateway (ADR-068 decision 30).
+  i=0
+  until k -n aiops logs deployment/kernel -c kernel | grep 'a tenant is made' | grep 'tenant=default'; do
+    i=$((i + 1))
+    [ "$i" -lt 60 ] || { echo "no first tenant" >&2; k -n aiops logs deployment/kernel -c kernel --tail=200 >&2; exit 1; }
+    sleep 10
+  done
+  # An upgrade that starts the kernel again finds its home, and leaves the listeners that are served.
+  files > "$tmp/files"
+  grep -q 'lds\.json' "$tmp/files" || { echo "the gateway has no files" >&2; exit 1; }
+  server upgrade aiops --set kernel.telemetryDisabled=true
+  rows
+  files | cmp - "$tmp/files"
   helm uninstall aiops -n aiops-backends --wait --timeout 5m
   # The home of the site outlives the release.
   k -n aiops get persistentvolumeclaim kernel-home
@@ -109,8 +130,9 @@ else
   echo "NOT INSTALLED: the profile self-host-full lists no aiops-stack yet, whose rows the server chart configures"
 fi
 
-# The agent chart, with a client that no site gave: the operator makes the four collectors, each takes
-# its configuration and mounts the client, and an uninstall leaves the Secret alone.
+# The agent chart, with a client that no site gave: the operator makes the three collectors of a
+# cluster with no eBPF, each takes its configuration and mounts the client, and an uninstall leaves
+# the Secret alone, beside the definition of the resource of the operator, which Helm never removes.
 helm template aiops-agent "$tmp"/out/aiops-agent-0.1.0.tgz > /dev/null 2>&1 && { echo "the archive's own values install" >&2; exit 1; }
 k create namespace telemetry
 printf %s nobody | k -n telemetry create secret generic aiops-agent-client --from-literal=client_id=default.nobody --from-literal=edge_url=https://gateway.example.com --from-file=client_secret=/dev/stdin
@@ -126,6 +148,9 @@ for w in statefulset/aiops-agent-metrics daemonset/aiops-agent-node daemonset/ai
   k -n telemetry rollout status "$w" --timeout=300s
 done
 helm uninstall aiops-agent -n telemetry --wait --timeout 10m
-left=$(k -n telemetry get all,configmaps,secrets,serviceaccounts,roles,rolebindings -o name | grep -v -e '^configmap/kube-root-ca.crt$' -e '^serviceaccount/default$' -e '^secret/aiops-agent-client$' || :)
+# Helm waits for what it made and not for the pods below it, which have their time to end.
+k -n telemetry wait --for=delete pod --all --timeout=180s
+left=$(k -n telemetry get all,configmaps,secrets,serviceaccounts,roles,rolebindings -o name | grep -v -e '^configmap/kube-root-ca.crt$' -e '^serviceaccount/default$' -e '^secret/aiops-agent-client$' || :
+  k get clusterroles,clusterrolebindings,validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep aiops-agent || :)
 [ -z "$left" ] || { echo "helm uninstall leaves $left" >&2; exit 1; }
 echo "both charts install and leave what they say"

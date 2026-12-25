@@ -322,9 +322,12 @@ func (s *site) impostor(t *testing.T) func() int {
 	}
 }
 
+var forwards = regexp.MustCompile(`^/run/user/[0-9]+/libpod/tmp/rootlessport[0-9]+/\.bp\.sock$`)
+
 // unixListeners are the names of the Unix sockets that the server listens on, "" for one without a
-// name. A container has a network of its own, whose sockets are all its own; on the host they are
-// those that the process holds.
+// name. A container has a network of its own, whose sockets are all its own but for the one of the
+// process that rootless Podman puts there to forward the ports, at a path that no container has; on
+// the host they are those that the process holds.
 func (s *site) unixListeners(t *testing.T) (names []string) {
 	t.Helper()
 	proc := "/proc/" + s.pid(t)
@@ -353,7 +356,7 @@ func (s *site) unixListeners(t *testing.T) (names []string) {
 			t.Fatal(err)
 		}
 		const accepts = 1 << 16 // __SO_ACCEPTCON
-		if flags&accepts != 0 && (s.on != nil || own["socket:["+f[6]+"]"]) {
+		if flags&accepts != 0 && (s.on != nil && !forwards.MatchString(f[7]) || own["socket:["+f[6]+"]"]) {
 			names = append(names, f[7])
 		}
 	}

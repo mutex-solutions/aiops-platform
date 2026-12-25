@@ -5931,6 +5931,28 @@ the manager (its note of 2026-12-24).
   `0.0.0.0`, as a published port is mostly served, which every instance would reach; (c) a rule of the packet
   filter, which the home cannot carry. Taken: (a), under the owner's delegation of 2026-12-05. The cases of the
   unit dial the port from inside an instance.
+- **Decision 32, point 4, on rootless Podman (note of 2026-12-25).** Decided under the owner's delegation of
+  2026-12-05. There (a) works by chance. The forwarder of a published port runs in the network namespace of the
+  container and dials one address of it, of any network that the container is on: Podman takes the first that a
+  map of the networks gives, anew at each start and after each `podman network disconnect`, which `disable` and
+  `remove` run (`GetRootlessPortChildIP` of the pinned 6.1.3). A kernel container is on two networks at the least.
+  Of ten containers with a listener on one of two networks five could not be reached from the host at their start,
+  on the pinned machine, and `aiopsctl` then says `no-answer` after a minute and writes the files for the next start.
+  Taken: (d), `listen.internal` is `%self` with the port: a listener on every IPv4 address of the container, which
+  closes a connection whose source is not the very address that it dialled. The forwarder is always such a source,
+  and an instance never is, since Linux takes no packet from elsewhere that has an address of the host as its source.
+  Fourteen of fourteen containers were reached, at the start, with two units attached and after one had left.
+  **It is less than (a) in one point:** an instance that dials the port is answered by the TCP of the kernel of the
+  host and then cut off, with no byte read and none written, where under (a) it is refused. It learns that the port
+  is open and can cost an accept, and reaches no TLS, no token and no route. The decision asks for a listener that is
+  off those networks or that an instance is shown not to reach, and this is the second. On Docker (a) stays.
+  Not taken: (e) the other forwarder of Podman, `rootless_port_forwarder = "pasta"`, by which none of ten was
+  reached at a port published on the loopback, and which Podman calls experimental; (f) a listener on each address
+  that the container has at its start, which misses that of a unit, taken by the forwarder in three of fourteen;
+  (g) a socket bound to the loopback device, which was reached by none of ten; (h) a filter on the socket that drops
+  the first packet, the strict form, which the pinned kernel refused to the site user and to a container without
+  added capabilities, and gave with `CAP_NET_ADMIN` and `CAP_NET_RAW`: the kernel container gets neither. `TestAListenerForThisHostAlone` holds the form, and
+  `make systemd-units` that `aiopsctl` gets in on both runtimes and an instance on neither.
 
 ## Addition proposed 2026-12-23 (S5): the network allow-list of a remote plugin
 

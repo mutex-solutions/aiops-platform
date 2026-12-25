@@ -117,7 +117,7 @@ const (
 	webhook = ranges + "platformHealth: {receiver: {webhook: {url: \"https://pager.example.org/x?token=t\"}}}\n"
 )
 
-func render(t *testing.T, h charts.Helm, values string, more ...string) []charts.Resource {
+func render(t testing.TB, h charts.Helm, values string, more ...string) []charts.Resource {
 	t.Helper()
 	all, err := h.Render(t, "aiops", "aiops-backends", values, append([]string{"--set", "kernel.image=" + serverImage}, more...)...)
 	if err != nil {
@@ -141,6 +141,28 @@ func TestTheChartAsksTheKernelOverTLS(t *testing.T) {
 	// The internal listener speaks TLS, to a probe too (ADR-067 decision 10).
 	if b, _ := json.Marshal(charts.At(workloads(all)["aiops/kernel"], "spec", "template", "spec")); !strings.Contains(string(b), `{"path":"/healthz","port":"internal","scheme":"HTTPS"}`) {
 		t.Errorf("the kernel is asked whether it is ready in clear text: %s", b)
+	}
+}
+
+// Whatever fsGroup says, the root of a volume belongs to root, and the server takes a home of its own
+// user alone (ADR-047 decision 14): the home is one directory below the volume, which it makes.
+func TestTheChartHasTheServerMakeItsHome(t *testing.T) {
+	c := charts.At(workloads(render(t, charts.New(t, serverChart, packaged...), webhook))["aiops/kernel"], "spec", "template", "spec", "containers").([]any)[0]
+	var volume string
+	for _, m := range charts.At(c, "volumeMounts").([]any) {
+		if charts.At(m, "name") == "home" {
+			volume, _ = charts.At(m, "mountPath").(string)
+		}
+	}
+	args := charts.At(c, "args").([]any)
+	home, _ := args[slices.Index(args, any("--home"))+1].(string)
+	if volume == "" || filepath.Dir(home) != volume {
+		t.Errorf("the home %q is not one directory below the volume %q", home, volume)
+	}
+	for _, e := range charts.At(c, "env").([]any) {
+		if charts.At(e, "name") == "AIOPS_HOME" && charts.At(e, "value") != home {
+			t.Errorf("AIOPS_HOME is %v and --home %s", charts.At(e, "value"), home)
+		}
 	}
 }
 
@@ -255,6 +277,27 @@ func TestTheServerChart(t *testing.T) {
 	}
 	if rows["telemetry-otlp"]["enabled"] != true {
 		t.Error("the kernel has a token and exports nothing")
+	}
+}
+
+// The values of make charts-install: the case renders what that job installs, so a value that a
+// template does not take fails here first.
+func TestTheChartAsTheClusterGetsIt(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	all, err := h.Render(t, "aiops", "aiops-backends", read(t, root+"/deploy/helm/install-check.yaml"), "--set", "kernel.image="+serverImage, "--set", "networkPolicy.clusterRanges={192.0.2.0/24}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := workloads(all)
+	if len(w) != 8 {
+		t.Errorf("the workloads are %v", slices.Sorted(maps.Keys(w)))
+	}
+	for name, r := range w {
+		for _, c := range charts.At(r, "spec", "template", "spec", "containers").([]any) {
+			if asks := charts.At(c, "resources", "requests"); asks != nil {
+				t.Errorf("%s asks the one node for %v", name, asks)
+			}
+		}
 	}
 }
 
@@ -508,6 +551,30 @@ func TestTheSecretsOfASite(t *testing.T) {
 	for _, args := range [][]string{{}, {"--database", "db", "--passwords", dir + "/x"}, {"--database", "db:1"}, {"--database", "db:1", "--passwords", dir + "/x", "--namespace", "A"}} {
 		if out, err := run(args...); err == nil || out != "" {
 			t.Errorf("secrets.sh %q wrote %d bytes, %v", args, len(out), err)
+		}
+	}
+}
+
+// The dashboards start before their token is issued and mount its key, so secrets.sh writes an empty
+// one, as prepare.sh does. A value of nothing is no key: a cluster drops it, and the pod never starts.
+func TestTheSecretsOfASiteHaveNoValueOfNothing(t *testing.T) {
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl is not installed")
+	}
+	out, err := exec.CommandContext(t.Context(), "sh", serverChart+"/secrets.sh", "--database", "db.example.com:5432", "--passwords", t.TempDir()+"/passwords.sql").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for d := yaml.NewDecoder(bytes.NewReader(out)); ; {
+		var r charts.Resource
+		if err := d.Decode(&r); err != nil {
+			break
+		}
+		data, _ := r["data"].(map[string]any)
+		for k, v := range data {
+			if _, ok := v.(string); !ok {
+				t.Errorf("the key %s of the Secret %v is %v", k, charts.At(r, "metadata", "name"), v)
+			}
 		}
 	}
 }

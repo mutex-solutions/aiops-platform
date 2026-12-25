@@ -40,7 +40,7 @@ const (
 	compose = root + "/deploy/compose"
 )
 
-func read(t *testing.T, file string) string {
+func read(t testing.TB, file string) string {
 	t.Helper()
 	b, err := os.ReadFile(file)
 	if err != nil {

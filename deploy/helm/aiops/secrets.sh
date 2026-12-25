@@ -92,7 +92,7 @@ signed gateway "aiops gateway" "$(in_cluster gateway),$(in_cluster gateway-repli
 # the authority.
 signed edge "aiops kernel" "$(in_cluster kernel-edge)" 3650
 
-item() { printf '  %s: %s\n' "$1" "$(b64)"; }
+item() { printf '  %s: "%s"\n' "$1" "$(b64)"; } # quoted: an empty one is a key, and nothing is none
 head_of() { # head_of NAME NAMESPACE
   printf -- '---\napiVersion: v1\nkind: Secret\nmetadata: {name: %s, namespace: %s}\ntype: Opaque\ndata:\n' "$1" "$2"
 }

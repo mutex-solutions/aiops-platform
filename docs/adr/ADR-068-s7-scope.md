@@ -899,9 +899,12 @@ Each is decided under the owner's delegation of 2026-12-05.
   refused, and the current revision stays.
 - **The gateway on a cluster (decisions 12, 17 and 19).** `gateway-renderer` takes `configMap`,
   `tls.watch` and `maxConnections`; ADR-005 decision 15 has the reasons. All three are off by default,
-  so the files of the compose site are the same bytes as before. The measured propagation of a
-  ConfigMap is read when the chart first runs on a cluster; until then the margin is the 300 seconds
-  of decision 12, which begins only when every replica serves the key.
+  so the files of the compose site are the same bytes as before. The margin is the 300 seconds of
+  decision 12, which begins only when every replica serves the key. Read on 2026-12-25 on a cluster of
+  one node, on a virtual machine of the maintainers: a replica served a new listener file 7, 14, 16, 22
+  and 26 seconds after the kernel had written the ConfigMap. So the 300 seconds are the longer of the
+  two. Five readings on an idle node bound nothing: a kubelet may take its sync period and more, and then
+  the key waits, since its margin has not begun.
 
 ## Order
 

@@ -106,11 +106,21 @@ The first run of CI on this code is 51674932631, of 2026-12-24, on the branch th
 
 `race-long` **failed**, in `cmd/aiopsctl/smokeboot`, whose cases share one PostgreSQL server behind the relay of the test. Six cases failed. Two compared an order of text (S4a exit report). `TestAuthOnDSN` and `TestARotationOnDSN`, of `auth` and its keys, read an `unexpected EOF` from the server: the relay closed each connection beyond 128, where the server takes 400. It passes on all of them now (`internal/container`). That the bound was reached in that run is inferred, as the relay logs nothing. The same may be behind `TestSignalsTwoReplicasOnDSN`, which waited for `the event of each group`, and `TestNotificationsPeerEndsWindowOnDSN`, but nothing in the log says so. The next run has to show the six pass together; if one of the last two fails again, it has a cause of its own.
 
+`charts-install` **failed** in run 51736858251: Helm did not render the server chart with the values of the job. Behind that no pod of the kernel and none of the dashboards could start. The three causes are in ADR-005, decision 19. With them repaired **the job passed whole on a virtual machine of the maintainers, not in CI**: twice, each time on a new cluster, in 23.5 and 25.5 minutes on 8 processors, of which the build of the images took 13.5 and 15. In both runs, and in the one before them that found the causes:
+
+- **The server chart** with the four stores, the gateway, the dashboards and the object store was ready within 2.6 minutes of `helm install`, and 59 of 59 rows of `self-host-full` were ACTIVE.
+- **The first tenant** was made at the first attempt, five minutes after the first keys were served. For it the kernel asks each of the four stores through the gateway.
+- **An upgrade** that starts the kernel again found its home and left the files of the gateway byte for byte. An uninstall kept the volume of the home.
+- **The agent chart**, with the default features and a client that no site gave: its operator started the three collectors with their configuration, and an uninstall left the Secret of the client and the definition of the resource of the operator.
+
+That run also read what ADR-068 had left to the first cluster: a replica served a new listener file 7 to 26 seconds after the kernel wrote the ConfigMap, in five readings on one node. No telemetry went through that gateway, since the two charts did not know each other; a cluster that enrols and ships is step 1 of leg A of S8b.
+
 `token-load` **passed** (section 2), and so did `gateway-suite` and `collector-validate`. What is left:
 
 | Job | What it shows first |
 |---|---|
 | `s7-exit` | **The `dev` compose, live**: that the metrics store starts too and the four stores answer the kernel; the first tenant there. **The machine**: `install.sh` as root under systemd, with the RPM from its upstream release, the journal, the watchdog timer, and the eBPF templates on a kernel with BTF. **The stores**: the four signals read back with their stamps as labels, a `host_id` of an SDK as it was sent, and what the eBPF child sets, which closes the host half of ADR-025. **The dashboards**: the health of the four data sources, the pages in a browser, their calls against ADR-053 and the versions of the four plugins. The lines behind the first tenant have never run, but for the judgement of the calls of the pages (`TestThePagesOfTheDashboardsAreJudged`), so the next run may fail for a reason of its own |
+| `charts-install` | Nothing that the machine of the maintainers did not show, but on a runner of CI |
 
 `make s7-exit-host` passed again on a development host on 2026-12-25, race-built, with no skip and no race report, on the tree with the repairs of that day. One is of S7: a sweep that comes before the provider of `metricsQuery` of the composition is `ACTIVE`, as at the start of a process, judges nobody, where an agent that ships on without a poll had lapsed for good (ADR-068, decision 8). No job of S7 takes the test release of the job `test-release`, so none waits for it.
 
@@ -128,4 +138,4 @@ If the runner gives no KVM the machine is emulated and slow, and where the eBPF 
 - **The denylist holds 6,000 service tokens, of all tenants** (ADR-002 decision 3). A bound for each tenant is due before there is a second one (S4b, S9b).
 - **ADR-025** closes for hosts with the job `s7-exit` and for the chart at S8b.
 - **The browser of X7** is the Chromium of the runner image, at whatever version that has, which the case logs. The register pins the other programs of CI, and a pinned browser is a new component with a licence to read, so that is for the owner to decide.
-- **The chart, the mirror and `self-host-full` with the stack** are S8b, and the revisions of a pipeline with them.
+- **The chart, the mirror and `self-host-full` with the stack** are S8b, for which both charts install on a cluster now (section 4), and the revisions of a pipeline with them.

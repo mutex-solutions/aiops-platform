@@ -3,10 +3,12 @@
 package operations
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,10 +19,12 @@ import (
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	pluginmanager "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	reloadfake "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
 	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/managertest"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -454,6 +458,58 @@ func TestTheManagerStopsNoUnit(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, "remote", "pins", "acme", "echo-remote", "cert.pem")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the credential was not revoked: %v", err)
+	}
+}
+
+// The manager labels no directory, and root may enable the unit of remote code before anybody runs
+// plugin start: aiopsctl gives the directory of the instance its label once the manager installed the
+// artifact (ADR-047 decision 56; ADR-067 decision 5). One that is refused fails the command, which says
+// that the artifact stays, and one that the manager did not install gets none.
+func TestAiopsctlLabelsWhatTheManagerInstalled(t *testing.T) {
+	for what, c := range map[string]struct {
+		label   error
+		refuses bool
+	}{"labelled": {}, "a refused label": {label: errors.New("operation not permitted")}, "a refused install": {refuses: true}} {
+		l := Library{Box: newRemoteBox(), LockWait: time.Second}
+		p, home := newPublisher(t, l, "remote"), filepath.Join(t.TempDir(), "home")
+		p.trusts(t, home)
+		spec, _ := p.publish(t, remotePlugin, true)
+		labels := map[string]string{}
+		l.host = &host{ids: func() (int, int) { return os.Geteuid(), os.Getegid() }, selinux: func() bool { return true },
+			getLabel: func(p string) (string, error) { return cmp.Or(labels[p], "unconfined_u:object_r:user_tmp_t:s0"), nil },
+			setLabel: func(p, label string) error {
+				if c.label == nil {
+					labels[p] = label
+				}
+				return c.label
+			}}
+		q, _ := reloadfake.New()
+		managertest.Serve(t, home, func(w http.ResponseWriter, r *http.Request) {
+			if c.refuses {
+				managertest.Says(pluginmanager.Changes(def.Change{}, refused("no")))(w, r)
+				return
+			}
+			_, digest, _ := strings.Cut(spec, "@")
+			ch, err := l.Install(r.Context(), def.InstallRequest{Caller: def.Caller{Reload: q}, Home: home, Profile: "dev", Spec: spec, Incoming: digest})
+			if err != nil || len(labels) != 0 {
+				t.Errorf("%s: the manager installed %+v, %v and labelled %v", what, ch, err, labels)
+			}
+			managertest.Says(pluginmanager.Changes(ch, err))(w, r)
+		})
+		ch, err := l.Install(t.Context(), def.InstallRequest{Caller: caller(), Home: home, Profile: "dev", Spec: spec, ConnectWait: time.Second})
+		dir := filepath.Join(home, "remote", "instances", "acme", "echo-remote")
+		switch {
+		case c.refuses:
+			if !errors.Is(err, def.ErrRefused) || len(labels) != 0 {
+				t.Errorf("%s: Install = %+v, %v, labels %v", what, ch, err, labels)
+			}
+		case c.label != nil:
+			if err == nil || !strings.Contains(err.Error(), "acme/echo-remote is installed") || !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "operation not permitted") || len(ch.Written) == 0 {
+				t.Errorf("%s: Install = %+v, %v; want the change kept and the refusal of the label", what, ch, err)
+			}
+		case err != nil || labels[dir] != "unconfined_u:object_r:container_file_t:s0" || labels[filepath.Join(dir, "key.pem")] != labels[dir] || !slices.Contains(ch.Notes, dir+": labelled container_file_t"):
+			t.Errorf("%s: Install = %+v, %v, labels %v; want the directory of the instance and its files labelled", what, ch, err, labels)
+		}
 	}
 }
 

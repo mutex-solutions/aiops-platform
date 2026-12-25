@@ -59,7 +59,7 @@ func TestAProviderHoldsTheNamespaceUntilItsRowIsGone(t *testing.T) {
 
 // ADR-064 decision 28: a scope that no row has is detached. Of an artifact that did not compose nobody
 // can read the rows, which are of its own plugin or of an instantiable one of the distribution (ADR-047
-// decision 19), so those two scopes stay, and no other: a plugin that is gone loses its rights at once.
+// decision 11), so those two scopes stay, and no other: a plugin that is gone loses its rights at once.
 // What a restored candidate brought is detached whatever did not compose.
 func TestAnUncomposedArtifactKeepsOnlyTheScopesOfItsRows(t *testing.T) {
 	relay := func(id string) launch.ModuleInfo {
@@ -79,6 +79,7 @@ func TestAnUncomposedArtifactKeepsOnlyTheScopesOfItsRows(t *testing.T) {
 		"of a provider of the distribution":     {relay("aiops/relay"), []string{"acme/pack"}, false, "detached"},
 		"of a plugin that it may instantiate":   {scoped, []string{"acme/pack"}, false, "active"},
 		"of one, restored":                      {scoped, []string{"acme/pack"}, true, "detached"},
+		"of one, with nothing broken":           {scoped, nil, false, "detached"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := leadRows(t, c.plugin)

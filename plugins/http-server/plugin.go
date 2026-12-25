@@ -58,7 +58,9 @@ type TLS struct{ Cert, Key string }
 
 // Listen is the address of each listener as host:port. All three are set, since the row is
 // one for every role; a role opens its own. The row logs the address that it opened, which
-// is how a reader of port 0 learns it.
+// is how a reader of port 0 learns it. The host %self is every address of the process, for what comes
+// from the address that it dialled and for nothing else: listen.internal has it in a container of
+// rootless Podman, whose port forwarder dials an address of any network of the container.
 type Listen struct{ Public, Internal, Edge string }
 
 func (l Listen) addresses() map[httpdef.Listener]string {

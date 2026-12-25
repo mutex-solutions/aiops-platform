@@ -2,6 +2,7 @@
 # one that nothing outside it reaches. aiopsctl on the host calls the internal one, which is on the
 # address that the container has on the network routed alone, by its name there: the network of a
 # plugin that runs beside the kernel does not reach it (ADR-047 decision 32; ADR-067 decision 10).
+# On rootless Podman internal is "%self:8081" (ADR-047, the note of 2026-12-25 on decision 32).
 # The gateway calls the edge one, over TLS (ADR-068 decision 18).
 - id: http-server
   config:

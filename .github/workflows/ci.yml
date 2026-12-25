@@ -5,8 +5,9 @@ name: CI
 #
 # The variable CI_RUNNER of the repository, where it is set, is the label of the runners of the
 # longer jobs: one virtual machine for each job, thrown away after it. The jobs systemd-units,
-# s6a-exit and s7-exit stay on ubuntu-24.04, since each runs a machine of its own. A pull request of
-# a fork never gets one, and every job runs on ubuntu-24.04 where the variable is not set.
+# s6a-exit and s7-exit run a machine of their own, so they have the variable CI_RUNNER_KVM, the label
+# of the runners that may start one. A pull request of a fork never gets a runner of either, and every
+# job runs on ubuntu-24.04 where its variable is not set.
 on:
   push:
     branches: [main, "ci/**"]
@@ -860,7 +861,7 @@ jobs:
     # tools/teststores; the test starts those of the other two. Race-built, but for the servers, which
     # are those of the release; a race report or a skip fails the job. Nothing is pushed or published
     # outside the job, and no key outlives it.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_KVM || 'ubuntu-24.04' }}
     timeout-minutes: 240
     env:
       AIOPS_TEST_DATABASE: memory # no case of it measures the disk of the runner
@@ -1229,7 +1230,7 @@ jobs:
     # runner opens the pages of the dashboards. The harness starts every store, so the job starts
     # none (ADR-064 decision 55). The logs hold each answer that the exit read, from which part 5 of
     # ADR-025 and decision 7 of ADR-053 are written. Nothing is pushed or published outside the job.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_KVM || 'ubuntu-24.04' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1356,7 +1357,9 @@ jobs:
     name: The charts on a cluster
     # ADR-005, "What the chart run confirms": make charts-install makes a cluster of the pinned kind
     # and node image on the pinned container runtime, builds the images of this tree, installs the
-    # server chart and the agent chart with them, and removes the cluster. Nothing is pushed.
+    # server chart and the agent chart with them, and removes the cluster. Every row of the server
+    # is ACTIVE there, the first tenant is made through the gateway, and an upgrade keeps the home
+    # and the files of the gateway. Nothing is pushed.
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 100
     steps:
@@ -1488,7 +1491,7 @@ jobs:
     # release of the job test-release (G3-D7; ADR-054 decision 34, its note of 2026-12-09).
     # The machine's network reaches no other host; nothing is pushed or published outside the job.
     needs: test-release
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_KVM || 'ubuntu-24.04' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
