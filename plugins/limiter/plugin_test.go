@@ -380,10 +380,12 @@ func TestAKeptAmountThatNobodyReleasedIsAudited(t *testing.T) {
 	if err := errors.Join(left.fiber.Dispose(t.Context()), left.fiber.Await(t.Context())); err != nil {
 		t.Fatal(err)
 	}
+	dead.Advance(term / 3) // the pass that ends a lease whose holder left before the kernel had recorded its end
 	charged("once a holder left", "lease.charged money 4")
 
 	money(u, "money", 5)
 	money(u, "other", 6)
+	peer.Advance(term / 3)
 	peer.Advance(term)
 	v.refused(1, 0)
 	charged("before anybody asks for the names of a process that died", "lease.charged money 4")
