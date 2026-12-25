@@ -1,0 +1,4 @@
+# The row of aiops/stack-provisioning as an artifact carries it: one row, disabled. A site names
+# in gateway the internal listener of its gateway, and in ca the authority of its certificate.
+- insert:
+    - {id: stack-provisioning, plugin: aiops/stack-provisioning, roles: [worker], enabled: false, config: {gateway: "https://gateway.example.com:8444"}}

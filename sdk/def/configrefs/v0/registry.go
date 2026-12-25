@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -120,6 +121,7 @@ func (r *Registry) Resolve(ctx context.Context, ref launch.Ref) (v string, err e
 			v, err = "", errors.New("the secret store failed: the resolver panicked")
 		}
 	}()
+	ctx = tenants.With(ctx, ref.Tenant) // and never what the ctx of a caller carries
 	switch v, err = cur.resolve(ctx, ref.Entry, ref.Origin, ref.Name); {
 	case err != nil && cur.c.Std().Err() != nil: // the store is not at fault
 		return "", errNone

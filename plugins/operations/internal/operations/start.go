@@ -21,6 +21,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"go.yaml.in/yaml/v3"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
@@ -39,9 +40,12 @@ const attachWait = 5 * time.Second
 
 // locked is what the home holds of an installed remote plugin id, held to its lock as
 // boot holds it at check 5: the digest of the image that its kept artifact.json pins,
-// the words of its entrypoint and the repository that its unit names.
+// the words of its entrypoint and the repository that its unit names; its kept
+// plugin.yaml; and the network allow-list of its unit, nil for none.
 type locked struct {
 	id, image, entrypoint, repo string
+	pm                          pluginYAML
+	egress                      *unit.Egress
 }
 
 // check5 evaluates check 5 on the installed artifact of the remote plugin id as boot
@@ -88,8 +92,8 @@ func (l Library) check5(ctx context.Context, h Home, id string) (locked, string)
 		}
 	}
 	var rec struct {
-		Digest, Signer, ID string
-		Runtimes           []string `yaml:",flow"`
+		Digest, Signer, ID, Index string
+		Runtimes, Attestations    []string `yaml:",flow"`
 	}
 	if err == nil {
 		err = readYAML(h.path("verified/"+strings.Replace(digest, ":", "-", 1)+"/record.yaml"), &rec)
@@ -103,28 +107,32 @@ func (l Library) check5(ctx context.Context, h Home, id string) (locked, string)
 	case rec.Signer == "unsigned" || rec.Signer == "":
 		return in, "the record names no signer, and allowUnsigned covers no remote code"
 	}
-	in.entrypoint = pm.Entrypoint
+	in.entrypoint, in.pm = pm.Entrypoint, pm
+	t, err := readTrust(h.path("trust.yaml"))
 	if owner == "aiops" || owner == "contrib" {
-		rel, err := l.Box.Release(ctx, "")
-		_, key, kerr := LoadPublicKey(rel.Key)
-		if err != nil || kerr != nil || key != rec.Signer {
+		rel, rerr := l.Box.Release(ctx, "")
+		_, key, kerr := signing.LoadPublicKey(rel.Key)
+		if rerr != nil || kerr != nil || key != rec.Signer {
 			return in, fmt.Sprintf("%s is under the reserved owner %s, and its signer %s is not the release key the binary carries", id, owner, rec.Signer)
 		}
-		return in, ""
-	}
-	t, err := readTrust(h.path("trust.yaml"))
-	if err != nil || !slices.ContainsFunc(t.signers, func(s def.Signer) bool { return s.KeyID == rec.Signer && covers(s, id, []string{"remote"}) }) {
+	} else if err != nil || !slices.ContainsFunc(t.signers, func(s def.Signer) bool { return s.KeyID == rec.Signer && covers(s, id, []string{"remote"}) }) {
 		return in, fmt.Sprintf("the record names the signer %s, which trust.yaml does not list for %s and the runtime remote", rec.Signer, id)
+	}
+	if err != nil {
+		return in, "trust.yaml does not read"
+	}
+	if why := cmp.Or(t.unlisted(rec.Index, id), t.lacks(rec.Signer, id, []string{"remote"}, rec.Attestations), t.index(rec.Index).lacks(rec.Attestations)); why != "" {
+		return in, "the locked artifact " + why
 	}
 	return in, ""
 }
 
 // held holds the unit files of the home to what install renders for the locked artifact
 // in, the repository taken from the fragment itself and never the digest (ADR-061
-// decision 45), and returns what differs, "" for none. The image is read by the decoder
-// of YAML, so the quotes that the encoder chose, as for a registry named by an IPv6
+// decision 45), and returns what install renders and what differs, "" for none. The image
+// is read by the decoder of YAML, so the quotes that the encoder chose, as for a registry named by an IPv6
 // literal, are not part of it, and each $$ is the $ that the renderer escaped.
-func (l Library) held(h Home, in *locked) string {
+func (l Library) held(h Home, in *locked) (map[string][]byte, string) {
 	dir := h.path("remote/units/" + in.id)
 	cur, _ := os.ReadFile(filepath.Join(dir, "compose.yaml"))
 	var f struct {
@@ -133,9 +141,9 @@ func (l Library) held(h Home, in *locked) string {
 	_ = yaml.Unmarshal(cur, &f)
 	in.repo, _, _ = strings.Cut(strings.ReplaceAll(f.Services["instance"].Image, "$$", "$"), "@")
 	uid, gid := l.system().ids()
-	files, err := unit.Render(unit.Input{ID: in.id, Image: in.repo + "@" + in.image, Entrypoint: in.entrypoint, Instance: h.path("remote/instances/" + in.id), UID: uid, GID: gid})
+	files, err := unit.Render(unit.Input{ID: in.id, Image: in.repo + "@" + in.image, Entrypoint: in.entrypoint, Instance: h.path("remote/instances/" + in.id), UID: uid, GID: gid, Egress: in.egress})
 	if err != nil {
-		return err.Error()
+		return nil, err.Error()
 	}
 	var found []string
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -147,23 +155,23 @@ func (l Library) held(h Home, in *locked) string {
 	})
 	for _, f := range found {
 		if _, ok := files[f]; !ok {
-			return f + " is no file of the unit"
+			return files, f + " is no file of the unit"
 		}
 	}
 	for _, f := range slicesSorted(files) {
 		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(f)))
 		switch {
 		case err != nil:
-			return f + " is missing"
+			return files, f + " is missing"
 		case !bytes.Equal(b, files[f]):
 			i := 0
 			for i < len(b) && i < len(files[f]) && b[i] == files[f][i] {
 				i++
 			}
-			return fmt.Sprintf("%s differs at byte %d", f, i)
+			return files, fmt.Sprintf("%s differs at byte %d", f, i)
 		}
 	}
-	return ""
+	return files, ""
 }
 
 func slicesSorted(m map[string][]byte) []string {
@@ -282,17 +290,13 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 		return out, none()
 	}
 	var in locked
+	var files map[string][]byte // the unit files, where its allow-list changed
+	var said []string           // of the allow-list
 	// gate makes the checks that come before anything is written: check 5 on the locked
 	// artifact, and the unit files held to what install renders.
-	gate := func() error {
-		var why string
-		if in, why = l.check5(ctx, h, r.ID); why != "" {
-			return refused("%s is denied with check 5: %s: nothing was started", r.ID, why)
-		}
-		if d := l.held(h, &in); d != "" {
-			return refused("the unit of %s in %s is not what install renders for the locked artifact: %s: remove the plugin from each profile that names it and install it again", r.ID, h.Dir, d)
-		}
-		return nil
+	gate := func() (err error) {
+		in, files, said, err = l.unitFiles(ctx, h, r.ID, rowRef{})
+		return err
 	}
 	if err != nil { // a fragment that the runtime does not read meets the gate first
 		return out, cmp.Or(gate(), err)
@@ -336,6 +340,10 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 					return nil, err
 				}
 				changes, notes = append(changes, Change{Path: tableFile, Data: b}), append(notes, "the endpoint of "+r.ID+" was written again")
+			}
+			notes = append(notes, said...)
+			if files != nil {
+				changes, notes = append(changes, Change{Path: "remote/units/" + r.ID, Files: files}), append(notes, "the network allow-list of "+r.ID+" changed, and its unit was rendered again")
 			}
 			if len(changes) == 0 { // nothing to rename: the label is written here, under the lock
 				return nil, label()
@@ -443,8 +451,14 @@ func restartCommand(target, id string) string {
 // revoked its credential is kept (ADR-061 decision 49; ADR-047 decision 37): Change.Unit
 // says what it did, and a note on the systemd target says that root's copy stays
 // enabled. It reports whether the unit is stopped or did not run; in a server process,
-// whose toolbox carries no Unit, it notes that the command run on the host stops it.
-func (l Library) stopUnit(ctx context.Context, h Home, id string, ch *def.Change) bool {
+// whose toolbox carries no Unit, it notes that the command run on the host stops it, and for the
+// plugin manager, manager, it answers not-stopped with that command (ADR-067 decision 5).
+func (l Library) stopUnit(ctx context.Context, h Home, id string, manager bool, ch *def.Change) bool {
+	if manager {
+		ch.Unit = def.UnitDone{ID: id, Outcome: def.UnitNotStopped, Command: stopCommand("compose", id),
+			Reason: "the kernel stops no process of a plugin; where systemd runs the unit, the command is " + stopCommand("systemd", id)}
+		return false
+	}
 	ch.Unit = def.UnitDone{ID: id}
 	st, err := l.Box.Unit(ctx, launch.UnitRequest{Home: h.Dir, ID: id, Action: "state"})
 	if errors.Is(err, launch.ErrNotCarried) {
@@ -583,7 +597,12 @@ func (l Library) restart(ctx context.Context, c def.Caller, h Home, id string, s
 	}
 	in, why := l.check5(ctx, h, id)
 	if why == "" {
-		why = l.held(h, &in)
+		var err error
+		if in.egress, _, err = l.egressOf(ctx, h, id, in.pm, rowRef{}); err != nil {
+			why = err.Error()
+		} else {
+			_, why = l.held(h, &in)
+		}
 	}
 	if why != "" {
 		u.Outcome, u.Reason, u.Command = def.UnitNotRestarted, why, "aiopsctl plugin start "+id

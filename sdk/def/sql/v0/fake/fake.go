@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/calllog"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	driver "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
@@ -25,8 +26,10 @@ import (
 
 // Fake configures the provider. Version is the schema version that the consumer declares:
 // sql and sqlDriver wait until the schema has it. Zero waits for none. A test asks for the
-// check again with root.Notify, as the fake has no listener.
+// check again with root.Notify, as the fake has no listener. The Log holds the transactions of
+// the caller path, of every activation.
 type Fake struct {
+	*calllog.Log
 	Version int
 	engine  *engine
 }
@@ -38,6 +41,7 @@ type Fake struct {
 func New() (*Fake, kernel.Plugin) { return provider(&Fake{}) }
 
 func provider(f *Fake) (*Fake, kernel.Plugin) {
+	f.Log = &calllog.Log{}
 	return f, kernel.Define(kernel.Plugin{
 		ID:       "aiops/sql-fake",
 		Provides: []kernel.AnyKey{sql.Key, sql.PlatformKey, driver.DriverKey, driver.MigrationKey},
@@ -59,7 +63,7 @@ func provider(f *Fake) (*Fake, kernel.Plugin) {
 			if err != nil {
 				return err
 			}
-			return (&Fake{Version: f.Version, engine: active}).provide(c)
+			return (&Fake{Log: f.Log, Version: f.Version, engine: active}).provide(c)
 		},
 	})
 }
@@ -122,7 +126,7 @@ func (v driverView) As(t sql.Tx, fn func(context.Context) error) error {
 	if !ok || fn == nil {
 		return errors.New("sql fake: As needs a transaction of the fake")
 	}
-	return v.f.engine.as(x, fn)
+	return driver.As(x, v.f.engine.spec.Role, v.f.engine.spec.Name, fn)
 }
 
 func (v driverView) InTx(ctx context.Context, fn func(sql.Tx) error) error {
@@ -158,11 +162,31 @@ func (v driverView) Maintain(ctx context.Context, fn func(sql.Tx) error) error {
 	if v.released.Load() {
 		return kernel.ErrInactive
 	}
-	return v.f.engine.run(ctx, v.f.engine.maintenance, tenants.Handle{}, fn)
+	return v.f.engine.run(ctx, v.f.engine.maintenance, v.f.engine.maintenanceRole(), false, tenants.Handle{}, fn)
 }
 
 // Inventory returns nothing: the fake holds no registration of the caller.
 func (*Fake) Inventory() []string { return nil }
+
+// Stored fails for a row of one tenant that holds what the generated two-tenant case sent as
+// another: it reads every table with a tenant_id, whatever its row-level security says. The
+// database of New goes with its activation, so there is nothing to read of it.
+func (f *Fake) Stored(ctx context.Context) error {
+	if f.engine == nil {
+		return nil
+	}
+	conn, err := pgx.Connect(ctx, f.engine.dsn)
+	if err != nil {
+		return err
+	}
+	defer conn.Close(ctx)
+	var read, own, table, row string
+	err = conn.QueryRow(ctx, `SELECT coalesce(string_agg(format('SELECT tenant_id::text, %L, t::text FROM %I.%I t', table_schema || '.' || table_name, table_schema, table_name), ' UNION ALL '),
+		'SELECT NULL, NULL, NULL WHERE false') FROM information_schema.columns WHERE column_name = 'tenant_id' AND set_config('row_security', 'off', false) = 'off'`).Scan(&read)
+	rows, _ := conn.Query(ctx, read)
+	_, bad := pgx.ForEachRow(rows, []any{&own, &table, &row}, func() error { return calllog.Row(own, table, row) })
+	return errors.Join(err, bad)
+}
 
 type migrationView view
 
@@ -204,8 +228,9 @@ func (v migrationView) guarded(ctx context.Context, fn func(pgx.Tx) error) func(
 type dbView view
 
 func (v dbView) InTx(ctx context.Context, fn func(sql.Tx) error) error {
+	v.f.Add(ctx, "InTx")
 	h, _ := tenants.FromContext(ctx)
-	return v.f.engine.run(ctx, v.f.engine.pool, h, fn, v.act, v.caller)
+	return v.f.engine.run(ctx, v.f.engine.pool, v.f.engine.spec.Role, false, h, fn, v.act, v.caller)
 }
 
 func (v dbView) SchemaVersion(ctx context.Context) (int, error) {
@@ -240,11 +265,12 @@ func (v platformView) run(ctx context.Context, cross bool, call func(sql.Tx) err
 		}
 		return driver.Guard(ctx, nil, v.act)
 	}
-	pool := v.f.engine.own
+	e := v.f.engine
+	pool, role := e.own, e.spec.Role
 	if cross {
-		pool = v.f.engine.platform
+		pool, role = e.platform, e.platformRole
 	}
-	return v.f.engine.run(ctx, pool, tenants.Handle{}, fn, v.act, v.caller)
+	return e.run(ctx, pool, role, true, tenants.Handle{}, fn, v.act, v.caller)
 }
 
 func (v platformView) Lock(ctx context.Context, key int64) (sql.Lease, error) {
@@ -280,7 +306,8 @@ func (t *tx) admit(owners []*kernel.Context) error {
 	if err := admitted(owners); err != nil {
 		return err
 	}
-	return t.broken
+	_, err := driver.Current(t)
+	return err
 }
 
 func admitted(owners []*kernel.Context) error {
@@ -293,11 +320,9 @@ func admitted(owners []*kernel.Context) error {
 }
 
 type tx struct {
+	*driver.Identity
 	e        *engine // that began it
 	raw      pgx.Tx
-	ctx      context.Context
-	schema   string // that its statements run in now
-	broken   error  // the role is unknown
 	mu       sync.Mutex
 	done     bool
 	tenant   tenants.Handle
@@ -308,10 +333,11 @@ type tx struct {
 func (t *tx) Tenant() tenants.Handle { return t.tenant }
 
 func (t *tx) ExecOperation(ctx context.Context, desc sql.Descriptor, in any) (any, error) {
-	if t.broken != nil {
-		return nil, t.broken
+	schema, err := driver.Current(t)
+	if err != nil {
+		return nil, err
 	}
-	return t.e.plan.Execute(ctx, t.raw, t.schema, t.tenant, desc, in)
+	return t.e.plan.Execute(ctx, t.raw, schema, t.tenant, desc, in)
 }
 
 func (t *tx) AfterCommit(fn func()) {

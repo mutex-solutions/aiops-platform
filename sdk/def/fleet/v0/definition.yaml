@@ -1,0 +1,10 @@
+# Layout: 07-c4-plugin-sdk.md:525-534 (R13), fixed by ADR-060 decision 7.
+# Contract: 00-decisions.md:239 (`fleet` is class `-`, no contribution from another process),
+# 04-c3-agent-fleet-gateway.md sections 3.1 to 3.5 and ADR-025 part 2. The document of features
+# and the input of a composition are those of fleettemplates.
+key: fleet
+version: "0.1"
+stability: preview
+class: {provider: open, consumer: open}
+remote: "no"
+suite: 1

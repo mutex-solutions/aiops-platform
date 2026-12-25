@@ -30,6 +30,7 @@ type toolbox struct {
 	shipped fs.FS
 	signed  []byte
 	lint    ManifestLint
+	o       RunOptions // of the process, from which Run makes those of an agent profile
 }
 
 var _ launch.Toolbox = (*toolbox)(nil)
@@ -310,7 +311,7 @@ func (t *toolbox) Gate(ctx context.Context, q launch.GateRequest) (launch.Verdic
 		return v, nil
 	}
 	art := Artifact{ID: man.ID, Digest: q.Digest, Kept: Kept{Manifest: q.Manifest, Bundle: q.Bundle},
-		Record: Record{Signer: q.Signer, ID: man.ID, Version: man.Version, Runtimes: man.Runtimes, Attestation: q.Attestation}}
+		Record: Record{Signer: q.Signer, ID: man.ID, Version: man.Version, Runtimes: man.Runtimes, Attestation: q.Attestation, Attestations: q.Attestations, Index: q.Index}}
 	if m := q.Module; m != nil { // the record that install writes, which checks 5 and 10 judge as boot does
 		art.Record.Module = &GoModule{Path: m.Path, Version: m.Version, Sum: m.Sum}
 	}

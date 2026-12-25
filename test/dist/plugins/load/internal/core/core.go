@@ -100,7 +100,7 @@ func Durable() durable.Spec {
 func Inject() []kernel.Dep {
 	return []kernel.Dep{kernel.Need(sql.Key), kernel.Need(driver.DriverKey), kernel.Need(events.Key), kernel.Need(jobs.Key),
 		kernel.Need(kv.Key), kernel.Need(blob.Key), kernel.Need(limiter.Key), kernel.Need(secrets.Key), kernel.Need(kek.Key), kernel.Need(httpdef.Key),
-		kernel.Need(tenants.Key), kernel.Need(kernel.LoggerKey), kernel.Want(metrics.Key)}
+		kernel.Need(tenants.MintKey), kernel.Need(kernel.LoggerKey), kernel.Want(metrics.Key)}
 }
 
 // Work is one activation of the row.
@@ -130,12 +130,12 @@ type Work struct {
 // Mount registers what the row takes from the providers and returns its work. ttl is that of
 // the kv entries, and paused names what is switched off.
 func Mount(c *kernel.Context, ttl time.Duration, paused func() []string) (*Work, error) {
-	h, err := tenants.Key.Of(c).Mint("default")
+	h, err := tenants.MintKey.Of(c).Mint("default")
 	if err != nil {
 		return nil, err
 	}
 	w := &Work{c: c, tenant: h, ttl: ttl, paused: paused, db: sql.Key.Of(c), drv: driver.DriverKey.Of(c), out: events.Key.Of(c),
-		queue: jobs.Key.Of(c), store: kv.Key.Of(c), objects: blob.Key.Of(c), limits: limiter.Key.Of(c), secrets: secrets.Key.Of(c), kek: kek.Key.Of(c), mint: tenants.Key.Of(c),
+		queue: jobs.Key.Of(c), store: kv.Key.Of(c), objects: blob.Key.Of(c), limits: limiter.Key.Of(c), secrets: secrets.Key.Of(c), kek: kek.Key.Of(c), mint: tenants.MintKey.Of(c),
 		count: metrics.For(c).Counter(counter, "The operations of the load that were done."),
 		series: func(c *kernel.Context, ctx context.Context) ([]metrics.Series, error) {
 			return metrics.Key.Of(c).Gather(ctx)
@@ -154,7 +154,7 @@ func Mount(c *kernel.Context, ttl time.Duration, paused func() []string) (*Work,
 		return nil, err
 	}
 	// The public listener is that of the roles api and all (03-c3-kernel.md section 9).
-	route := httpdef.Route{Listener: httpdef.Public, Pattern: "POST " + load.Path,
+	route := httpdef.Route{Listener: httpdef.Public, Pattern: "POST " + load.Path, Permission: tenants.IncidentsAct,
 		Handler: nethttp.HandlerFunc(func(rw nethttp.ResponseWriter, _ *nethttp.Request) { rw.WriteHeader(nethttp.StatusNoContent) })}
 	if err := httpdef.Key.Of(c).Handle(c, route); err != nil && !errors.Is(err, httpdef.ErrListener) {
 		return nil, err

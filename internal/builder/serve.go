@@ -20,16 +20,26 @@ import (
 	modzip "golang.org/x/mod/zip"
 )
 
+// contribModules is the path under which each Go module of contrib/ is, one element
+// below it. The release pipeline builds and serves them too, at the release version, and
+// --allow-bump never names one.
+const contribModules = rootModule + "/contrib/"
+
+// ofRelease reports whether the release pipeline builds the module path.
+func ofRelease(path string) bool {
+	return slices.Contains(sdkModules, path) || strings.HasPrefix(path, contribModules)
+}
+
 // Served returns the served copy of a go.mod of the repository at version (ADR-060
 // decision 21; ADR-044 decision 23): each require line of a module of the repository
-// names version, and no replace line is left; nothing else changes.
+// that a release serves names version, and no replace line is left; nothing else changes.
 func Served(gomod []byte, version string) ([]byte, error) {
 	f, err := modfile.Parse("go.mod", gomod, nil)
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range f.Require {
-		if slices.Contains(sdkModules, r.Mod.Path) {
+		if ofRelease(r.Mod.Path) {
 			if err := f.AddRequire(r.Mod.Path, version); err != nil {
 				return nil, err
 			}
@@ -45,13 +55,18 @@ func Served(gomod []byte, version string) ([]byte, error) {
 }
 
 // Serve writes into the module source dir, in the download layout of the module proxy
-// protocol, the root module of the repository at root and the five SDK modules, each at
-// version with its served go.mod: the module source that a release builds from and
+// protocol, the root module of the repository at root, the five SDK modules and each Go
+// module directly under contrib/, each at version with its served go.mod: the module source that a release builds from and
 // that a site's builds reach, which serves only these until L14 clears (ADR-060
 // decisions 21 and 40; ADR-044 decisions 23 and 28).
 func Serve(root, version, dir string) error {
-	var errs []error
-	for _, m := range sdkModules {
+	contrib, err := filepath.Glob(filepath.Join(root, "contrib", "*", "go.mod")) // from S6a
+	errs := []error{err}
+	mods := slices.Clone(sdkModules)
+	for _, f := range contrib {
+		mods = append(mods, contribModules+filepath.Base(filepath.Dir(f)))
+	}
+	for _, m := range mods {
 		sub := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(strings.TrimPrefix(m, rootModule), "/")))
 		errs = append(errs, serveModule(module.Version{Path: m, Version: version}, sub, dir))
 	}

@@ -1,0 +1,3 @@
+# The row of aiops/plugin-manager as an artifact carries it: one row, disabled.
+- insert:
+    - {id: plugin-manager, plugin: aiops/plugin-manager, roles: [worker], enabled: false}

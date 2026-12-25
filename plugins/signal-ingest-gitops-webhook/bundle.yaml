@@ -1,0 +1,3 @@
+# The row of aiops/signal-ingest-gitops-webhook as an artifact carries it: one row, disabled.
+- insert:
+    - {id: signal-ingest-gitops-webhook, plugin: aiops/signal-ingest-gitops-webhook, roles: [api, worker], enabled: false, config: {}}

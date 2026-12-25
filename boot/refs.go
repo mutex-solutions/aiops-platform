@@ -65,10 +65,10 @@ func stampOf(v Value) refStamp {
 	return v.stamp
 }
 
-// secretRefusals returns why the secret references of each active row of c fail at once,
-// for the rows of which they do: g, the graph of c in the roles of the process, holds no
-// active row that needs configRefsResolvers, or the row is one that such a row needs, or
-// that row itself, and would wait for itself. A row whose schema the leader makes waits for
+// secretRefusals returns why the secret references of each active row of c, and of each row of
+// tenant scope, fail at once, for the rows of which they do: g, the graph of c in the roles
+// of the process, holds no active row that needs configRefsResolvers, or the row is one
+// that such a row needs, or that row itself, and would wait for itself. A row whose schema the leader makes waits for
 // the leader too, though no key says so, and the leader for what it needs: a site whose
 // schemas are all made would run without that, until one gets a new version. A row that is
 // not in it waits, as does one that is not active.
@@ -118,7 +118,7 @@ func secretRefusals(c Composition, g Graph) map[string]string {
 	for _, r := range c.Rows {
 		from, inNeeds := via[r.ID]
 		switch {
-		case !holdsSecret(r) || !inSet(r.ID, g.Active...):
+		case !holdsSecret(r) || !inSet(r.ID, g.Active...) && !inSet(r.ID, g.Scoped...):
 		case none:
 			out[r.ID] = "no resolver of `secret` is composed"
 		case inNeeds && from == "":

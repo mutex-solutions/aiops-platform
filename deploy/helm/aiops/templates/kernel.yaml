@@ -1,0 +1,192 @@
+{{- $l := dict "root" $ "role" "kernel" }}
+{{- $ns := .Values.controlNamespace }}
+{{- with .Values.kernel }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kernel
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+automountServiceAccountToken: false
+{{- if .readCluster }}
+---
+# The read credential of tool-kubernetes-read: its closed list of kinds, no Secret and no write
+# (ADR-053 decision 12; 00-decisions.md section 5.4).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ printf "aiops-kernel-read-%s" $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+rules:
+  - {apiGroups: [""], resources: [pods, pods/log, nodes, namespaces, services, events, configmaps, persistentvolumeclaims, persistentvolumes, resourcequotas, limitranges], verbs: [get, list]}
+  - {apiGroups: [storage.k8s.io], resources: [storageclasses], verbs: [get, list]}
+  - {apiGroups: [apps], resources: [deployments, replicasets, statefulsets, daemonsets], verbs: [get, list]}
+  - {apiGroups: [batch], resources: [jobs, cronjobs], verbs: [get, list]}
+  - {apiGroups: [autoscaling], resources: [horizontalpodautoscalers], verbs: [get, list]}
+  - {apiGroups: [policy], resources: [poddisruptionbudgets], verbs: [get, list]}
+  - {apiGroups: [discovery.k8s.io], resources: [endpointslices], verbs: [get, list]}
+  - {apiGroups: [networking.k8s.io], resources: [ingresses, networkpolicies], verbs: [get, list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "aiops-kernel-read-%s" $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ printf "aiops-kernel-read-%s" $ns }}}
+subjects: [{kind: ServiceAccount, name: kernel, namespace: {{ $ns }}}]
+{{- end }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kernel-home
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+  annotations: {helm.sh/resource-policy: keep}
+spec: {{ include "aiops.claim" .home | nindent 2 }}
+---
+# The rows as this chart runs them, then those of the site.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kernel-patch
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+data:
+  chart.patch.yml: |
+    - id: http-server
+      config:
+        listen: {public: "0.0.0.0:8080", internal: "0.0.0.0:8081", edge: {{ ternary "0.0.0.0:8082" "127.0.0.1:8082" $.Values.gateway.enabled | quote }}}
+        {{- if $.Values.gateway.enabled }}
+        tls: {cert: "${file:edge-cert}", key: "${file:edge-key}"}
+        {{- end }}
+    {{- if $.Values.gateway.enabled }}
+    {{- $g := $.Values.gateway }}
+    {{- $backends := printf "%s.svc" $.Release.Namespace }}
+    - id: gateway-renderer
+      config:
+        ca: "${file:gateway-ca}"
+        configMap: {namespace: {{ $ns }}, name: gateway-files}
+        tls: {cert: /etc/gateway-tls/{{ $g.secretKeys.cert }}, key: /etc/gateway-tls/{{ $g.secretKeys.key }}, edgeAuthority: /etc/gateway-tls/{{ $g.secretKeys.edgeAuthority }}, watch: true}
+        listen: {public: "0.0.0.0:8443", internal: "0.0.0.0:8444", proxyProtocol: {{ $g.service.proxyProtocol }}}
+        replicas: ["gateway-replicas:8444"]
+        maxConnections: {{ $g.maxConnections | default (div (include "aiops.kib" $g.resources.limits.memory | trim | int64) 128) | int64 | max 1024 }}
+        upstreams:
+          kernel-edge: kernel-edge:8082
+          metrics-store: metrics-store.{{ $backends }}:8080
+          logs-store: logs-store.{{ $backends }}:3100
+          traces-store: traces-store.{{ $backends }}:3200
+          traces-store.distributor: traces-store.{{ $backends }}:4318
+          profiles-store: profiles-store.{{ $backends }}:4040
+    - {id: stack-provisioning, config: {gateway: "https://gateway-replicas:8444", ca: "${file:gateway-ca}"}}
+    # The address of the gateway that an enrolment answers, by the first --edge-host of secrets.sh.
+    - {id: auth-endpoints, config: {edgeUrl: "${file:edge-url}"}}
+    {{- if and .telemetryToken (not .telemetryDisabled) }}
+    - id: telemetry-otlp
+      enabled: true
+      config:
+        metrics: {endpoint: "https://gateway:8443/otlp/v1/metrics", ca: "${file:gateway-ca}", headers: {Authorization: "${file:telemetry-authorization}"}}
+        traces: {endpoint: ""}
+        logs: {endpoint: ""}
+    {{- end }}
+    {{- end }}
+  site.patch.yml: |
+    {{- .patch | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kernel
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+spec:
+  # One process holds every row and every leader (02-c2-containers.md section 4.3); a second one
+  # would not get the lock. So the old one ends before the new one starts.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{ include "aiops.selector" $l | nindent 6 }}
+  template:
+    metadata:
+      labels: {{ include "aiops.selector" $l | nindent 8 }}
+      annotations: {aiops/patch: {{ printf "%s%v%v" .patch .telemetryToken $.Values.gateway | sha256sum }}}
+    spec:
+      serviceAccountName: kernel
+      automountServiceAccountToken: true
+      terminationGracePeriodSeconds: 60
+      securityContext: {{ include "aiops.podSecurity" 65532 | nindent 8 }}
+      {{- with .pullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- include "aiops.placement" . | nindent 6 }}
+      # The image of the server holds no public authorities of certificates (ADR-044 decision 17).
+      initContainers:
+        - name: authorities
+          image: {{ $.Values.gateway.image | quote }}
+          command: [cp, -L, /etc/ssl/certs/ca-certificates.crt, /tmp/authorities.pem]
+          securityContext: {{ include "aiops.containerSecurity" . | nindent 12 }}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      containers:
+        - name: kernel
+          image: {{ .image | quote }}
+          imagePullPolicy: {{ .pullPolicy }}
+          args: [--profile, {{ $.Values.profile }}, --home, /var/lib/aiops, --refs-dir, /etc/aiops/refs, --patch, /etc/aiops/patch/chart.patch.yml, --patch, /etc/aiops/patch/site.patch.yml]
+          env:
+            - {name: AIOPS_HOME, value: /var/lib/aiops}
+            - {name: HOME, value: /tmp}
+            - {name: SSL_CERT_FILE, value: /tmp/authorities.pem}
+            {{- if .telemetryDisabled }}
+            - {name: AIOPS_TELEMETRY_DISABLED, value: "1"}
+            {{- end }}
+          ports:
+            - {name: public, containerPort: 8080}
+            - {name: internal, containerPort: 8081}
+            {{- if $.Values.gateway.enabled }}
+            - {name: edge, containerPort: 8082}
+            {{- end }}
+          # A first boot runs the migrations. Ready says that every required row is ACTIVE.
+          startupProbe: {tcpSocket: {port: internal}, periodSeconds: 5, failureThreshold: 60}
+          readinessProbe: {httpGet: {path: /healthz, port: internal, scheme: HTTPS}, periodSeconds: 5, failureThreshold: 3}
+          livenessProbe: {tcpSocket: {port: internal}, periodSeconds: 20, failureThreshold: 6}
+          resources: {{ toYaml .resources | nindent 12 }}
+          securityContext: {{ include "aiops.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: home, mountPath: /var/lib/aiops}
+            - {name: refs, mountPath: /etc/aiops/refs, readOnly: true}
+            - {name: patch, mountPath: /etc/aiops/patch, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: home, persistentVolumeClaim: {claimName: kernel-home}}
+        - {name: refs, secret: {secretName: {{ .secret }}, defaultMode: 0440}}
+        - {name: patch, configMap: {name: kernel-patch}}
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kernel
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+  {{- with .service.annotations }}
+  annotations: {{ toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .service.type }}
+  selector: {{ include "aiops.selector" $l | nindent 4 }}
+  ports: [{name: public, port: 8080, targetPort: public}]
+{{- if $.Values.gateway.enabled }}
+---
+# The hop of the gateway, which checks the certificate of this name (ADR-068 decision 18). A kernel
+# that is not ready serves it too: agents enrol and poll while a row of the site restarts.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kernel-edge
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+spec:
+  selector: {{ include "aiops.selector" $l | nindent 4 }}
+  publishNotReadyAddresses: true
+  ports: [{name: edge, port: 8082, targetPort: edge}]
+{{- end }}
+{{- end }}

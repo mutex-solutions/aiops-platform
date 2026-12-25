@@ -24,6 +24,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	"github.com/mutex-solutions/aiops-platform/internal/container"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
 
 // The store network and the files of the clean machine of the S2a and S2b exits
@@ -523,20 +524,33 @@ func (s Stores) Objects(ctx context.Context) (map[string]string, error) {
 }
 
 // KernelArgs is KernelArgsFor on the dev profile.
-func KernelArgs(home, refsDir, network, image string) []string {
-	return KernelArgsFor("dev", home, refsDir, network, image)
+func KernelArgs(home, refsDir, network, routed, image string) []string {
+	return KernelArgsFor("dev", home, refsDir, network, routed, image)
 }
 
+// The internal listener of a kernel container is on its routed network alone, at the name that the
+// container has there: an instance, whose network the container joins too, reaches no listener of it
+// (ADR-047 decision 32, point 4; ADR-067 decision 10). AdminLayer is the layer of a profile that
+// puts it there, and AdminPort its port, which is published on the loopback of the host.
+const (
+	adminAlias = "kernel-admin"
+	AdminPort  = "8081"
+	AdminLayer = `- {id: http-server, config: {listen: {public: "127.0.0.1:8080", internal: "` + adminAlias + ":" + AdminPort + `", edge: "127.0.0.1:8082"}}}` + "\n"
+)
+
 // KernelArgsFor is the options and arguments of the kernel container's docker run on the
-// store network: the home read-only at its path, run/ read-write, the references
+// store network and on the routed one (ADR-047 decision 15; ADR-067 decision 10): the home read-only at its path, run/, write.lock and the directories that the
+// plugin manager writes read-write over it (ADR-067 decision 2), the references
 // directory read-only at its path, the user of the test, AIOPS_HOME, the profile with every
 // role in the one process, and --refs-dir naming the references directory (ADR-064 decisions
 // 34, 36 and 42).
-func KernelArgsFor(profile, home, refsDir, network, image string) []string {
-	run := filepath.Join(home, "run")
-	return []string{"--pull=never", "--network", network,
+func KernelArgsFor(profile, home, refsDir, network, routed, image string) []string {
+	args := []string{"--pull=never", "--network", network, "--network", "name=" + routed + ",alias=" + adminAlias,
 		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
-		"-v", home + ":" + home + ":ro", "-v", run + ":" + run,
-		"-v", refsDir + ":" + refsDir + ":ro",
-		"-e", "AIOPS_HOME=" + home, image, "--profile", profile, "--role", "all", "--refs-dir", refsDir}
+		"-v", home + ":" + home + ":ro", "-v", refsDir + ":" + refsDir + ":ro"}
+	for _, rel := range append([]string{"run", "write.lock"}, operations.Mounts...) {
+		p := filepath.Join(home, rel)
+		args = append(args, "-v", p+":"+p)
+	}
+	return append(args, "-e", "AIOPS_HOME="+home, image, "--profile", profile, "--role", "all", "--refs-dir", refsDir)
 }

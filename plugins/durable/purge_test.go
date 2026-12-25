@@ -30,8 +30,9 @@ func TestPurgeRefusesAComposedRow(t *testing.T) {
 	row := composition.Row{ID: "one", Plugin: id, State: kernel.Pending}
 	in := composition.Row{ID: "two", Plugin: id, Origin: pack, State: kernel.Pending}
 	other := composition.Row{ID: "other", Plugin: "aiops/other", State: kernel.Pending}
-	process := func(rows, unmounted []composition.Row) *composition.Generation {
-		return &composition.Generation{Scope: composition.ScopeProcess, Rows: append(rows, other), Unmounted: unmounted}
+	lost := composition.Row{ID: "acme/pack:db", State: kernel.Pending, Denied: true} // of an artifact whose bundle does not compose
+	process := func(rows, unmounted []composition.Row, uncomposed ...string) *composition.Generation {
+		return &composition.Generation{Scope: composition.ScopeProcess, Rows: append(rows, other), Unmounted: unmounted, Uncomposed: uncomposed}
 	}
 	for name, c := range map[string]struct {
 		g       *composition.Generation
@@ -48,7 +49,9 @@ func TestPurgeRefusesAComposedRow(t *testing.T) {
 		"of durable":                {process(nil, nil), []composition.Row{other}, ID, "[" + ID + "]"},
 		"no composition to compare": {nil, nil, id, "no committed composition"},
 		"in no row":                 {process(nil, nil), []composition.Row{other}, id, ""},
-		"another artifact":          {process([]composition.Row{in}, nil), []composition.Row{in, other}, "acme/two", ""},
+		"in a row that is lost":     {process(nil, []composition.Row{lost}, pack), []composition.Row{other}, id, "[acme/pack]"},
+		"in a row of an artifact that did not compose": {process(nil, nil, pack), []composition.Row{other}, id, "[acme/pack]"}, // and is off
+		"another artifact": {process([]composition.Row{in}, nil), []composition.Row{in, other}, "acme/two", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			db := sqlfake.For(t, Plugin)

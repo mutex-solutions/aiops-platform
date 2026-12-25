@@ -1,0 +1,10 @@
+{{- if .Values.dashboardUi.enabled }}
+# The dashboards of the release, read-only in the server.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dashboards
+  namespace: {{ .Values.controlNamespace }}
+  labels: {{ include "aiops.labels" (dict "root" $ "role" "dashboard-ui") | nindent 4 }}
+data: {{ (.Files.Glob "files/dashboards/*.json").AsConfig | nindent 2 }}
+{{- end }}

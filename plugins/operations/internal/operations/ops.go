@@ -15,8 +15,10 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 )
 
 // Library is the operations library behind the operations key: the methods of
@@ -28,6 +30,8 @@ type Library struct {
 	host     *host          // the site user and SELinux of the host; nil for this process and host
 	attach   time.Duration  // the wait after an attach that leaves the no-network mode; attachWait where zero
 	smoke    time.Duration  // the bound of step 6 of plugin smoke of remote code; smokeBound where zero
+	pull     time.Duration  // the bound of reading one artifact; artifactWait where zero
+	parse    parser         // the reader of the document of an index; index.Read where nil
 }
 
 // bundleFile is the name of the bundle of a distribution manifest: beside it in the
@@ -83,7 +87,7 @@ func (l Library) Home(_ context.Context, r def.HomeRequest) (def.Home, error) {
 	if err != nil {
 		return def.Home{}, err
 	}
-	out := def.Home{Signers: t.signers, Distributions: t.dists, AllowUnsigned: t.allow}
+	out := def.Home{Signers: t.signers, Distributions: t.dists, AllowUnsigned: t.allow, Indexes: t.listed()}
 	profiles := h.glob("profiles/*/profile.yaml")
 	for _, p := range profiles {
 		out.Profiles = append(out.Profiles, filepath.Base(filepath.Dir(p)))
@@ -93,11 +97,11 @@ func (l Library) Home(_ context.Context, r def.HomeRequest) (def.Home, error) {
 	}
 	files := h.glob("verified/sha256-*/record.yaml")
 	for _, f := range files {
-		var rec struct{ Kind, Digest, Signer, ID string }
+		var rec struct{ Kind, Digest, Signer, ID, Index string }
 		if err := readYAML(f, &rec); err != nil {
 			return def.Home{}, err
 		}
-		out.Records = append(out.Records, def.Record{Digest: rec.Digest, Kind: rec.Kind, Signer: rec.Signer, ID: rec.ID})
+		out.Records = append(out.Records, def.Record{Digest: rec.Digest, Kind: rec.Kind, Signer: rec.Signer, ID: rec.ID, Index: rec.Index})
 	}
 	b, err := os.ReadFile(h.path("verified/current"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -109,7 +113,7 @@ func (l Library) Home(_ context.Context, r def.HomeRequest) (def.Home, error) {
 		return def.Home{}, err
 	}
 	out.Image = img.Image
-	_, err = os.Stat(h.path(snapshotDir))
+	_, err = os.Stat(h.path(snapshotList))
 	out.Snapshot = err == nil
 	if out.Remote, err = remoteOf(h); err != nil {
 		return def.Home{}, err
@@ -134,6 +138,40 @@ func (l Library) Home(_ context.Context, r def.HomeRequest) (def.Home, error) {
 		}
 	}
 	return out, err
+}
+
+// Settle has the snapshot that the pending submission r.ID left end as the queue says that its
+// operation did. The number is of a queue of this process, so its caller names one that it submitted
+// there. Another write has dropped the snapshot of one that is not there.
+func (l Library) Settle(ctx context.Context, r def.SettleRequest) (def.Change, error) {
+	h, err := l.home(r.Home)
+	if err != nil || r.Reload == nil {
+		return def.Change{}, err
+	}
+	end, err := r.Reload.Await(ctx, r.ID)
+	if err != nil {
+		return def.Change{}, err
+	}
+	unlock, err := h.lock(ctx, "plugin manager")
+	if err != nil {
+		return def.Change{}, err
+	}
+	defer unlock()
+	switch b, _ := os.ReadFile(h.path(snapshotSent)); {
+	case string(b) != fmt.Sprint(r.ID):
+		return def.Change{}, nil
+	case end.Status == reload.Passed:
+		notes, err := h.over(true)
+		return def.Change{Notes: notes}, err
+	}
+	if err := h.unmark(); err != nil {
+		return def.Change{}, fmt.Errorf("operation %d ended as %s; %w", r.ID, end.Status, err)
+	}
+	stays, err := h.restore(ctx)
+	if err != nil {
+		return def.Change{}, fmt.Errorf("operation %d ended as %s; the restore stopped, and the next writer restores %s: %w", r.ID, end.Status, h.path(snapshotDir), err)
+	}
+	return def.Change{Notes: append([]string{fmt.Sprintf("restored the home from its snapshot, since operation %d ended as %s", r.ID, end.Status)}, stays...)}, nil
 }
 
 // readYAML decodes the file p into v; a missing file leaves v as it is.
@@ -164,9 +202,14 @@ func (l Library) AddTrust(ctx context.Context, r def.TrustRequest) (def.Change, 
 	if err != nil {
 		return def.Change{}, err
 	}
+	return addTrust(ctx, h, "trust add "+r.KeyFile, e)
+}
+
+// addTrust appends e to trust.yaml of h, for command.
+func addTrust(ctx context.Context, h Home, command string, e entry) (def.Change, error) {
 	var ch def.Change
 	done, err := h.Write(ctx, Write{
-		Command: "trust add " + r.KeyFile,
+		Command: command,
 		Plan: func() ([]Change, error) {
 			data, err := appendTrust(h.path("trust.yaml"), e)
 			return []Change{{Path: "trust.yaml", Data: data}}, err
@@ -202,7 +245,7 @@ func (l Library) GenerateKey(_ context.Context, r def.KeyRequest) (def.Written, 
 	if err != nil {
 		return def.Written{}, err
 	}
-	priv, pub, err := GenerateKeyPair(pw)
+	priv, pub, err := signing.GenerateKeyPair(pw)
 	if err != nil {
 		return def.Written{}, err
 	}

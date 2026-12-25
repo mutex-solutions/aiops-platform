@@ -452,7 +452,7 @@ func TestHoldNeedsEveryPart(t *testing.T) {
 				}
 			}()
 		}
-		return s.Hold(ctx, 300*time.Millisecond)
+		return s.Hold(ctx)
 	}
 	for _, c := range []struct {
 		name, without, says string
@@ -473,8 +473,12 @@ func TestHoldNeedsEveryPart(t *testing.T) {
 	t.Run("every part", func(t *testing.T) {
 		s := newSite(t)
 		held, err := hold(t, s, true)
-		if err != nil || !held.Tx || !held.Job {
-			t.Fatalf("Hold = %+v, %v", held, err)
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond) // nothing ends it but End
+		if tx, job := held.Open(); !tx || !job {
+			t.Errorf("held: a transaction %t, a job handler %t; want both open", tx, job)
 		}
 		fibers := map[uint64]bool{}
 		for _, l := range held.Released() {
@@ -499,13 +503,16 @@ func TestHoldNeedsEveryPart(t *testing.T) {
 			t.Errorf("the sessions are %+v; want one with a transaction", sessions)
 		}
 		// The unload waits for what is held.
+		until := time.Now().Add(300 * time.Millisecond)
+		held.End(300 * time.Millisecond)
+		held.End(0)
 		s.free(t)
-		if time.Now().Before(held.Until) {
+		if tx, job := held.Open(); tx || job || time.Now().Before(until) {
 			t.Error("the row unloaded with its leases open")
 		}
 		for _, l := range held.Released() {
-			if l.Released.Before(held.Until) {
-				t.Errorf("the lease on fiber %d was released at %s, before %s", l.Fiber, l.Released, held.Until)
+			if l.Released.Before(until) {
+				t.Errorf("the lease on fiber %d was released at %s, before %s", l.Fiber, l.Released, until)
 			}
 		}
 	})

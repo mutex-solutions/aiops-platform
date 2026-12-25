@@ -13,6 +13,7 @@ import (
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -54,7 +55,7 @@ func (v *view) EmitTx(tx sql.Tx, event events.Event) error {
 		return fmt.Errorf("%w: EmitTx needs a transaction", events.ErrInvalidSpec)
 	case events.CheckTopic(event.Topic) != nil:
 		return events.ErrTopicRequired
-	case tx.Tenant().Tenant() == "":
+	case tx.Tenant().Tenant() == "" && !sql.OfPlatform(tx):
 		return events.ErrRule4
 	}
 	scope, err := v.scope()
@@ -65,6 +66,7 @@ func (v *view) EmitTx(tx sql.Tx, event events.Event) error {
 	if payload == nil {
 		payload = []byte{} // the column takes no NULL
 	}
+	// emit stamps the tenant of the transaction, which As makes the platform's in one of platformSql.
 	return v.r.drv.As(tx, func(ctx context.Context) error {
 		_, err := v.r.drv.Pgx(tx).Exec(ctx, "SELECT events_outbox.emit($1, $2, $3)", scope, event.Topic, payload)
 		return err
@@ -87,11 +89,12 @@ func (v *view) Subscribe(c *kernel.Context, topic string, h events.Handler) erro
 	if err != nil {
 		return err
 	}
+	tree, _ := tenants.Scope.From(v.c)
 	k := topicKey{scope, topic}
 	if err := v.r.register(c.Std(), []topicKey{k}); err != nil {
 		return err
 	}
-	return v.r.add(c, k, h)
+	return v.r.add(c, liveKey{tree.Tenant(), k}, h)
 }
 
 func (v *view) Drained(ctx context.Context) (bool, error) {
@@ -116,7 +119,7 @@ type subscriber struct {
 
 // add makes h the live subscriber of k as an effect of c, beside a goroutine of c that ends
 // the deliveries that h runs, and what else holds c, once c unloads.
-func (r *row) add(c *kernel.Context, k topicKey, h events.Handler) error {
+func (r *row) add(c *kernel.Context, k liveKey, h events.Handler) error {
 	s := &subscriber{c: c, h: h, running: map[string]context.CancelFunc{}, sent: map[string]sent{}, held: map[*context.CancelCauseFunc]struct{}{}}
 	if err := c.Effect("events:"+k.topic, func() (kernel.Disposer, error) {
 		r.mu.Lock()
@@ -188,7 +191,13 @@ func (r *row) letGo(s *subscriber) {
 	}
 }
 
-// holding runs fn with the live subscribers that pick chooses, sorted, each held by a lease
+// subscriber is the live one of k for the events of the tenant: that in its tree, or that of the
+// process, and never one of another tree. The mutex of the row is held.
+func (r *row) subscriber(tenant string, k topicKey) *subscriber {
+	return cmp.Or(r.live[liveKey{tenant, k}], r.live[liveKey{"", k}])
+}
+
+// holding runs fn with what the live subscribers that pick chooses subscribe to, sorted, each held by a lease
 // on its fiber: none of them unloads meanwhile, so none can be purged as one that left. One
 // that unloads ends the context of fn after a grace.
 func (r *row) holding(ctx context.Context, pick func(topicKey) bool, fn func(context.Context, []topicKey) error) error {
@@ -197,11 +206,11 @@ func (r *row) holding(ctx context.Context, pick func(topicKey) bool, fn func(con
 	var live []topicKey
 	r.mu.Lock()
 	for k, s := range r.live {
-		if !pick(k) {
+		if !pick(k.topicKey) {
 			continue
 		}
 		if end, ok := s.c.Enter(); ok {
-			live = append(live, k)
+			live = append(live, k.topicKey)
 			defer end()
 			s.hold(&cancel)
 			defer r.drop(s, &cancel)
@@ -210,7 +219,7 @@ func (r *row) holding(ctx context.Context, pick func(topicKey) bool, fn func(con
 	r.mu.Unlock()
 	// Two processes register the same rows, in one order.
 	slices.SortFunc(live, func(a, b topicKey) int { return cmp.Or(cmp.Compare(a.scope, b.scope), cmp.Compare(a.topic, b.topic)) })
-	err := fn(ctx, live)
+	err := fn(ctx, slices.Compact(live))
 	if err != nil && errors.Is(context.Cause(ctx), errLeaves) {
 		return errLeaves
 	}

@@ -25,10 +25,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
@@ -110,7 +112,7 @@ var (
 
 var keys = []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey, launch.ReadyKey,
 	launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey,
-	launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey}
+	launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey, launch.LogTapKey}
 
 // ManifestDir is the directory where the suite keeps plugin.yaml, ManifestText;
 // ManifestJSON is the form of its reading that the toolbox's ReadManifest answers
@@ -165,6 +167,9 @@ func Run(t *testing.T, mount Mount) {
 			if _, err := pc.Plan(ctx, pc.Committed(), c); err != nil {
 				t.Errorf("Plan = %v", err)
 			}
+			if _, err := pc.Signed(c); err != nil {
+				t.Errorf("Signed of a candidate = %v", err)
+			}
 			if err := pc.Commit(c); err != nil {
 				t.Fatalf("Commit = %v", err)
 			}
@@ -198,6 +203,9 @@ func Run(t *testing.T, mount Mount) {
 			}
 			if e, ok := u.cat.Lookup("conformance/none"); ok {
 				t.Errorf("Lookup of an unknown id = %+v", e)
+			}
+			if got := u.cat.Signer("conformance/none"); got != "" {
+				t.Errorf("Signer of an id that no artifact has = %q", got)
 			}
 			for _, n := range names {
 				if k, ok := u.cat.Key(n); !ok || k.Name() != n {
@@ -310,8 +318,9 @@ func Run(t *testing.T, mount Mount) {
 			_, errSuite := tb.Suite(ctx, launch.SuiteRequest{})
 			_, errTemplate := tb.Template(ctx, launch.TemplateRequest{})
 			_, errScenario := tb.Scenario(ctx, launch.ScenarioRequest{})
+			_, errDeny := tb.DenyList(ctx)
 			for name, err := range map[string]error{"Build": errBuild, "Generate": errGenerate, "Vet": errVet,
-				"Suite": errSuite, "Template": errTemplate, "Scenario": errScenario} {
+				"Suite": errSuite, "Template": errTemplate, "Scenario": errScenario, "DenyList": errDeny} {
 				if !errors.Is(err, launch.ErrNotCarried) {
 					t.Errorf("%s = %v, want ErrNotCarried", name, err)
 				}
@@ -491,6 +500,48 @@ func Run(t *testing.T, mount Mount) {
 			}
 		})
 
+		rec.Run(t, "launch.O21 the parts of agent render and agent check answer ErrNotCarried where the launcher carries none", func(t *testing.T) {
+			tb, ctx := toolbox(t, use(t, mount).pc), t.Context()
+			_, errAgent := tb.Agent(ctx, launch.AgentRequest{Binary: "/conformance/agent", Version: "1.0", Configs: []string{""}})
+			errRun := tb.Run(ctx, launch.RunRequest{Profile: "conformance", Use: func(context.Context, *kernel.Context) error {
+				t.Error("Run calls Use")
+				return nil
+			}})
+			for name, err := range map[string]error{"Agent": errAgent, "Run": errRun} {
+				if !errors.Is(err, launch.ErrNotCarried) {
+					t.Errorf("%s = %v, want ErrNotCarried", name, err)
+				}
+			}
+		})
+
+		rec.Run(t, "launch.O22 logTap passes the records of the logger on while the fiber lives", func(t *testing.T) {
+			u := use(t, mount)
+			log, first := u.log.With("a", 1).WithGroup("g"), &lines{}
+			log.Warn("before")
+			attach := func(to *lines) *kernel.Fiber {
+				return u.c.When([]kernel.Dep{kernel.NeedKey(DurableKey)}, func(c *kernel.Context) error { return u.lt.Attach(c, slog.NewTextHandler(to, nil)) })
+			}
+			holder := attach(first)
+			deftest.Active(t, holder)
+			log.Warn("during", "b", 2)
+			log.Debug("under the level of the launcher")
+			if err := deftest.Failure(t, attach(first)); err == nil {
+				t.Error("a second Attach = nil")
+			}
+			deftest.Dispose(t, u.root, holder)
+			log.Warn("after")
+			second := &lines{}
+			deftest.Active(t, attach(second))
+			log.Warn("again")
+			want := " level=WARN msg=during plugin=" + u.s.Consumer.ID + " a=1 g.b=2\n"
+			if got := first.of("plugin=" + u.s.Consumer.ID); len(got) != 1 || !strings.HasSuffix(got[0], want) {
+				t.Errorf("the first handler got %q; want one line that ends in %q", got, want)
+			}
+			if got := second.of("plugin=" + u.s.Consumer.ID); len(got) != 1 || !strings.Contains(got[0], "msg=again") {
+				t.Errorf("the handler attached after it got %q", got)
+			}
+		})
+
 		rec.Run(t, "launch.O9 Booted is closed once the launcher has booted", func(t *testing.T) {
 			rd := use(t, mount).rd
 			select {
@@ -558,6 +609,7 @@ func Run(t *testing.T, mount Mount) {
 				func() { launch.RemoteHandshakeKey.Of(u.c) }, func() { launch.SidecarsRecheckKey.Of(u.c) },
 				func() { launch.ModuleTableKey.Of(u.c) }, func() { launch.ModuleSchemasKey.Of(u.c) },
 				func() { launch.DrainedKey.Of(u.c) }, func() { launch.AvailabilityRecheckKey.Of(u.c) },
+				func() { launch.LogTapKey.Of(u.c) },
 			} {
 				if err := deftest.ReadError(read); !errors.Is(err, kernel.ErrInactive) {
 					t.Errorf("a read of a launch key after release = %v, want ErrInactive", err)
@@ -580,6 +632,7 @@ func Run(t *testing.T, mount Mount) {
 				"moduleSchemas":       deftest.SideDoors[launch.ModuleSchemas](u.ms),
 				"drained":             deftest.SideDoors[launch.Drained](u.dr),
 				"availabilityRecheck": deftest.SideDoors[launch.AvailabilityRecheck](u.ar),
+				"logTap":              deftest.SideDoors[launch.LogTap](u.lt),
 			} {
 				if len(doors) > 0 {
 					t.Errorf("the value provided under %s has methods outside its interface: %v", name, doors)
@@ -610,6 +663,30 @@ func (noSidecars) Endpoint(string) (sidecars.Endpoint, error) {
 }
 func (noSidecars) Report(string, string) {}
 
+// lines keeps the lines that a text handler writes.
+type lines struct {
+	mu  sync.Mutex
+	all []string
+}
+
+func (l *lines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.all = append(l.all, string(p))
+	return len(p), nil
+}
+
+func (l *lines) of(text string) (out []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, s := range l.all {
+		if strings.Contains(s, text) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // user is the consumer of the eight keys on a started launcher.
 type user struct {
 	s       Setup
@@ -628,6 +705,8 @@ type user struct {
 	ms      launch.ModuleSchemas
 	dr      launch.Drained
 	ar      launch.AvailabilityRecheck
+	lt      launch.LogTap
+	log     *slog.Logger // of the consumer, as its plugin has it
 	checks  atomic.Int32
 }
 
@@ -640,9 +719,11 @@ func use(t *testing.T, mount Mount) *user {
 		u.rd, u.ks, u.ex = launch.ReadyKey.Of(c), launch.KillSwitchesKey.Of(c), launch.AppExitKey.Of(c)
 		u.hs, u.rc = launch.RemoteHandshakeKey.Of(c), launch.SidecarsRecheckKey.Of(c)
 		u.mt, u.ms = launch.ModuleTableKey.Of(c), launch.ModuleSchemasKey.Of(c)
-		u.dr, u.ar = launch.DrainedKey.Of(c), launch.AvailabilityRecheckKey.Of(c)
+		u.dr, u.ar, u.lt = launch.DrainedKey.Of(c), launch.AvailabilityRecheckKey.Of(c), launch.LogTapKey.Of(c)
+		u.log = kernel.LoggerKey.Of(c).For(c)
 		return DurableKey.Provide(c, struct{}{}, kernel.Available(func(*kernel.Context) bool { u.checks.Add(1); return true }))
 	}}
+	p.Inject = []kernel.Dep{kernel.Need(kernel.LoggerKey)}
 	for _, k := range keys {
 		p.Inject = append(p.Inject, kernel.NeedKey(k))
 	}

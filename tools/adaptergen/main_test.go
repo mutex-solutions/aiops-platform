@@ -575,7 +575,7 @@ func TestGlueBuildsOnGRPC(t *testing.T) {
 	}
 	mod := "module example.test/x\n\ngo 1.26.0\n\nrequire (\n\tgoogle.golang.org/grpc v1.82.1\n\tgoogle.golang.org/protobuf v1.36.11\n" +
 		"\tgolang.org/x/net v0.59.0\n\tgolang.org/x/sys v0.48.0\n\tgolang.org/x/text v0.43.0\n" +
-		"\tgoogle.golang.org/genproto/googleapis/rpc v0.0.0-20260523011958-0a33c5d7ca68\n)\n"
+		"\tgoogle.golang.org/genproto/googleapis/rpc v0.0.0-20260526163538-3dc84a4a5aaa\n)\n"
 	for name, content := range map[string]string{"go.mod": mod, "go.sum": string(sum), "zz_x.go": string(glued),
 		"x.go": "package x\n\ntype Req struct{}\n\ntype Res struct{}\n\ntype Res_Part struct{}\n"} {
 		if err := os.WriteFile(filepath.Join(d, name), []byte(content), 0o644); err != nil {

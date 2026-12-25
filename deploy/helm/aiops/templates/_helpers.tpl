@@ -1,0 +1,66 @@
+{{/* Labels of what is ours: (dict "root" $ "role" "gateway"). */}}
+{{- define "aiops.labels" -}}
+{{ include "aiops.selector" . }}
+app.kubernetes.io/part-of: aiops
+app.kubernetes.io/version: {{ .root.Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .root.Release.Service }}
+helm.sh/chart: {{ printf "%s-%s" .root.Chart.Name .root.Chart.Version }}
+{{- end }}
+
+{{- define "aiops.selector" -}}
+app.kubernetes.io/name: {{ .role }}
+app.kubernetes.io/instance: {{ .root.Release.Name }}
+{{- end }}
+
+{{- define "aiops.podSecurity" -}}
+runAsNonRoot: true
+runAsUser: {{ . }}
+runAsGroup: {{ . }}
+fsGroup: {{ . }}
+seccompProfile: {type: RuntimeDefault}
+{{- end }}
+
+{{- define "aiops.containerSecurity" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities: {drop: [ALL]}
+{{- end }}
+
+{{- define "aiops.placement" -}}
+{{- with .nodeSelector }}
+nodeSelector: {{ toYaml . | nindent 2 }}
+{{- end }}
+{{- with .tolerations }}
+tolerations: {{ toYaml . | nindent 2 }}
+{{- end }}
+{{- with .affinity }}
+affinity: {{ toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+
+{{- define "aiops.claim" -}}
+accessModes: [ReadWriteOnce]
+{{- with .storageClass }}
+storageClassName: {{ . }}
+{{- end }}
+resources: {requests: {storage: {{ .size }}}}
+{{- end }}
+
+{{/* The peers that an egress fence always lets through: the names of the cluster. */}}
+{{- define "aiops.dns" -}}
+- to: [{namespaceSelector: {}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
+  ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+{{- end }}
+
+{{/* Any address outside of the cluster, and no link-local one. */}}
+{{- define "aiops.outside" -}}
+- to: [{ipBlock: {cidr: 0.0.0.0/0, except: {{ toJson (append .Values.networkPolicy.clusterRanges "169.254.0.0/16") }}}}]
+{{- end }}
+
+{{/* A quantity of memory in KiB, 0 for a form that this does not read. */}}
+{{- define "aiops.kib" -}}
+{{- $q := . | toString }}
+{{- if hasSuffix "Gi" $q }}{{ mulf (trimSuffix "Gi" $q | float64) 1048576 | int64 }}
+{{- else if hasSuffix "Mi" $q }}{{ mulf (trimSuffix "Mi" $q | float64) 1024 | int64 }}
+{{- else }}0{{ end }}
+{{- end }}

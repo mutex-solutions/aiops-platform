@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+# Argo CD, notifications: merge data into the ConfigMap that is there, and put the ingest token of
+# the tenant into the Secret argocd-notifications-secret as aiops-ingest-token. Each sync, and each
+# application that is not well after one, then posts a change/1. context.cluster is the name of the
+# cluster that the application lands on where its destination names none, spelled as the labels of
+# your alerts spell it: a change is found for an incident by that name and the namespace.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-notifications-cm
+  namespace: argocd
+data:
+  context: |
+    cluster: prod
+    ui: https://cd.example.com
+  service.webhook.aiops: |
+    url: https://aiops.example.com/v1/ingest/signal-ingest-gitops-webhook
+    headers:
+      - name: Authorization
+        value: Bearer $aiops-ingest-token
+      - name: Content-Type
+        value: application/json
+    retryMax: 8
+    retryWaitMax: 60000000000 # 60 s, in nanoseconds
+  template.aiops-change: |
+    webhook:
+      aiops:
+        method: POST
+        body: |
+          {{- $op := .app.status.operationState }}
+          {
+            "schema": "change/1",
+            "source": "argo-cd",
+            "app": {{ .app.metadata.name | toJson }},
+            "outcome": {{ if has $op.phase (list "Failed" "Error") }}"failed"{{ else if eq .app.status.health.status "Degraded" }}"degraded"{{ else }}"synced"{{ end }},
+            {{- with $op.syncResult }}
+            "revision": {{ .revision | toString | toJson }},
+            "resources": {{ .resources | toJson }},
+            {{- end }}
+            "cluster": {{ .app.spec.destination.name | default .context.cluster | toJson }},
+            "namespace": {{ .app.spec.destination.namespace | default "" | toJson }},
+            "at": {{ $op.finishedAt | toJson }},
+            "message": {{ $op.message | default "" | toJson }},
+            "url": "{{ .context.ui }}/applications/{{ .app.metadata.name }}"
+          }
+  trigger.aiops-change: |
+    - when: app.status.operationState.phase in ['Failed', 'Error']
+      send: [aiops-change]
+      oncePer: app.status.operationState.finishedAt
+    - when: app.status.operationState.phase == 'Succeeded' and app.status.health.status in ['Healthy', 'Degraded']
+      send: [aiops-change]
+      oncePer: app.status.operationState.finishedAt + app.status.health.status
+  subscriptions: |
+    - recipients: [aiops]
+      triggers: [aiops-change]

@@ -22,9 +22,9 @@ type Config struct{}
 // Plugin is the row.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID:     ID,
-	Inject: []kernel.Dep{kernel.Need(tenants.Key), kernel.Need(sd.Key)},
+	Inject: []kernel.Dep{kernel.Need(tenants.MintKey), kernel.Need(sd.Key)},
 	Apply: func(c *kernel.Context, _ *Config) error {
-		_, _ = tenants.Key.Of(c), sd.Key.Of(c)
+		_, _ = tenants.MintKey.Of(c), sd.Key.Of(c)
 		return nil
 	},
 })

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/calllog"
 	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -20,6 +21,8 @@ import (
 
 // Fake holds the metrics of the callers.
 type Fake struct {
+	calllog.Log
+
 	mu      sync.Mutex
 	callers []kernel.Entry
 	live    []*metric
@@ -175,6 +178,7 @@ func (m *metric) Record(ctx context.Context, v float64, values ...string) {
 	if m.d.Admits(v, values) != nil || m.act.Std().Err() != nil {
 		return
 	}
+	m.f.AddTenant(ctx, "Record")
 	want := metrics.Series{Name: m.d.Name, Help: m.d.Help, Kind: m.d.Kind, Labels: []metrics.Attr{{Key: metrics.LabelPlugin, Value: m.plugin}}}
 	if h, _ := tenants.FromContext(ctx); h.Tenant() != "" {
 		want.Labels = append(want.Labels, metrics.Attr{Key: metrics.LabelTenant, Value: h.Tenant()})

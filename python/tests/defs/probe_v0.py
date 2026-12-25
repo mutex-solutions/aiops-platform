@@ -21,6 +21,7 @@ DEFINITION = Definition(name="probe", major=0, minor=1, mark="callback")
 PROBE = Key(name="probe", major=0, attribute="probe")
 
 #: The hooks that a plugin listens on, with the stages of each in chain order.
+PROBE_RAW = Hook(name="probe/raw", stages=("default",))
 PROBE_SEEN = Hook(name="probe/seen", stages=("early", "late"))
 PROBE_SIGNED = Hook(name="probe/signed", stages=("default",))
 

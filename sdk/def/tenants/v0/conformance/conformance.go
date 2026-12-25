@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package conformance is the suite of the tenants definition's group-1 surface: what
-// every provider of tenantMint and the fake must do (ADR-064 decision 7; 07-c4-plugin-sdk.md
-// §8.2). The obligations half holds a provider to minting handles that carry the tenant
-// and travel in a context. The guard half holds it to what it refuses and ends: mint
-// after release fails with kernel.ErrInactive, the key after release fails with
-// kernel.ErrInactive, no side door is offered, no zero handle is forged, and the empty
-// tenant id is refused.
+// Package conformance is the suite of the tenants definition. A plugin provides either
+// tenantMint (ADR-064 decision 7) or tenants and authz (ADR-065), so the suite has a part
+// for each: the second holds the provider to the Table and the audiences that rest on it
+// too, on two tenants (07-c4-plugin-sdk.md section 8.2). The fake provides all and passes
+// both. The obligations half holds a provider to what it answers and the guard half to what
+// it refuses and ends. The package imports the standard library, sdk/kernel, definitions and
+// the fakes of composition and tenants only.
 package conformance
 
 import (
@@ -14,18 +14,39 @@ import (
 	"errors"
 	"testing"
 
+	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
-// Mount mounts a provider of tenantMint on a root of its own and returns the root and
-// the provider's fiber, ACTIVE.
-type Mount func(t *testing.T) (*kernel.Root, *kernel.Fiber)
+// Site is a provider, ACTIVE on a root of its own. For tenantMint it is Root and Provider
+// alone. For tenants and authz the root holds the fake of composition too, and the directory
+// the tenants acme and globex, active, and initech, whose status is suspended, with others or
+// none, no binding and no platform user.
+type Site struct {
+	Root        *kernel.Root
+	Provider    *kernel.Fiber
+	Composition *compositionfake.Reader
+	// Disable makes the row of that composed id not enabled for the tenant.
+	Disable func(row, tenant string)
+	// Break makes every read of what the directory keeps fail from now on.
+	Break func()
+}
 
-// Run runs the suite, each case on a provider of its own.
+// Mount mounts a Site.
+type Mount func(t *testing.T) Site
+
+// Run runs the part of the suite that the Site says, each case on a provider of its own: that
+// of tenants and authz where Composition is set, and that of tenantMint otherwise.
 func Run(t *testing.T, mount Mount) {
 	rec := deftest.Ran(t, "tenants", "obligations", "guard")
+	var directory bool
+	t.Run("mount", func(t *testing.T) { directory = mount(t).Composition != nil })
+	if directory {
+		runDirectory(t, rec, mount)
+		return
+	}
 	rec.Run(t, "obligations", func(t *testing.T) {
 		rec.Run(t, "tenants.O1 mint returns a handle of the tenant", func(t *testing.T) {
 			u := use(t, mount)
@@ -83,7 +104,7 @@ func Run(t *testing.T, mount Mount) {
 		rec.Run(t, "tenants.G2 the key after release returns ErrInactive", func(t *testing.T) {
 			u := use(t, mount)
 			deftest.Dispose(t, u.root, u.provider)
-			if err := deftest.ReadError(func() { _ = tenants.Key.Of(u.c) }); !errors.Is(err, kernel.ErrInactive) {
+			if err := deftest.ReadError(func() { _ = tenants.MintKey.Of(u.c) }); !errors.Is(err, kernel.ErrInactive) {
 				t.Errorf("a read of the key after release = %v, want ErrInactive", err)
 			}
 		})
@@ -109,7 +130,7 @@ func Run(t *testing.T, mount Mount) {
 		})
 
 		rec.Run(t, "tenants.G5 tenantMint is provider- and consumer-bound", func(t *testing.T) {
-			pb, cb, ok := kernel.KeyClasses(tenants.Key)
+			pb, cb, ok := kernel.KeyClasses(tenants.MintKey)
 			if !ok || !pb || !cb {
 				t.Errorf("KeyClasses(tenantMint) = provider-bound %v, consumer-bound %v, %v; want true, true, true", pb, cb, ok)
 			}
@@ -128,7 +149,8 @@ type user struct {
 func use(t *testing.T, mount Mount) *user {
 	t.Helper()
 	u := &user{t: t}
-	u.root, u.provider = mount(t)
+	s := mount(t)
+	u.root, u.provider = s.Root, s.Provider
 	u.c, u.mint = consume(t, u.root)
 	return u
 }
@@ -138,8 +160,8 @@ func consume(t *testing.T, root *kernel.Root) (*kernel.Context, tenants.Mint) {
 	var c *kernel.Context
 	var m tenants.Mint
 	f := root.Plugin(kernel.Define(kernel.Plugin{ID: "conformance/tenant-mint-consumer",
-		Inject: []kernel.Dep{kernel.Need(tenants.Key)},
-		Apply:  func(cc *kernel.Context, _ any) error { c, m = cc, tenants.Key.Of(cc); return nil }}), nil)
+		Inject: []kernel.Dep{kernel.Need(tenants.MintKey)},
+		Apply:  func(cc *kernel.Context, _ any) error { c, m = cc, tenants.MintKey.Of(cc); return nil }}), nil)
 	deftest.Active(t, f)
 	return c, m
 }

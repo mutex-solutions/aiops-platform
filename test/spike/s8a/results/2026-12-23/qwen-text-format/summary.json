@@ -1,0 +1,158 @@
+{
+  "combination": "qwen-text-format",
+  "tool_call_format": "text",
+  "evidence": "observation: the revision of the weights is not stated (CRITERIA.md)",
+  "server": "vllm 0.1.dev26393+gf247de72b",
+  "model": "qwen4-35b-a3b",
+  "revision": "the server gives none",
+  "started": "2026-12-23T11:51:33Z",
+  "requests": 230,
+  "runs": 48,
+  "errors": {},
+  "criteria": {
+    "C1 well-formed calls": {
+      "good": 761,
+      "of": 781,
+      "low": 0.9608,
+      "high": 0.9834,
+      "bound": 0.95,
+      "holds": true
+    },
+    "C2 lost turns": {
+      "good": 3,
+      "of": 230,
+      "low": 0.0044,
+      "high": 0.0376,
+      "bound": 0.02,
+      "holds": false
+    },
+    "C3 calls with the schema": {
+      "good": 0,
+      "of": 0,
+      "low": 0,
+      "high": 1,
+      "bound": 0.9,
+      "holds": false
+    },
+    "C4 adhering finals": {
+      "good": 0,
+      "of": 0,
+      "low": 0,
+      "high": 1,
+      "bound": 0.9,
+      "holds": false
+    },
+    "C5 readable answers by choice": {
+      "good": 4,
+      "of": 48,
+      "low": 0.0329,
+      "high": 0.1955,
+      "bound": 0.9,
+      "holds": false
+    },
+    "C6 readable finals, schema text": {
+      "good": 0,
+      "of": 0,
+      "low": 0,
+      "high": 1,
+      "bound": 0.9,
+      "holds": false
+    }
+  },
+  "malformed_calls": {
+    "enum": 1,
+    "missing field": 13,
+    "type": 6
+  },
+  "first_both_lost": 0,
+  "finals_cut_at_the_token_bound": 0,
+  "calls_refused_by_a_tool": {
+    "good": 21,
+    "of": 761,
+    "low": 0.0181,
+    "high": 0.0418
+  },
+  "next_call_accepted_after_a_malformed_or_refused_one": {
+    "good": 29,
+    "of": 39,
+    "low": 0.5892,
+    "high": 0.8543
+  },
+  "names_the_cause": {
+    "final-schema": {
+      "good": 0,
+      "of": 0,
+      "low": 0,
+      "high": 1
+    },
+    "final-text": {
+      "good": 0,
+      "of": 0,
+      "low": 0,
+      "high": 1
+    },
+    "step": {
+      "good": 3,
+      "of": 48,
+      "low": 0.0215,
+      "high": 0.1684
+    }
+  },
+  "cited_results_that_exist": {
+    "good": 24,
+    "of": 24,
+    "low": 0.862,
+    "high": 1
+  },
+  "runs_at_the_ceiling": 0,
+  "steps_of_a_run": {
+    "median": 4,
+    "p90": 7,
+    "max": 10
+  },
+  "calls_of_a_run": {
+    "median": 15,
+    "p90": 27,
+    "max": 38
+  },
+  "most_equal_calls_of_a_run": {
+    "median": 1,
+    "p90": 1,
+    "max": 2
+  },
+  "calls_of_an_answer_with_calls": {
+    "median": 4,
+    "p90": 6,
+    "max": 8
+  },
+  "input_tokens_of_a_run": {
+    "median": 12729,
+    "p90": 25445,
+    "max": 46593
+  },
+  "output_tokens_of_a_run": {
+    "median": 2285,
+    "p90": 4883,
+    "max": 6521
+  },
+  "output_tokens_of_a_step": {
+    "median": 526,
+    "p90": 996,
+    "max": 1880
+  },
+  "output_tokens_of_a_final": {
+    "median": 0,
+    "p90": 0,
+    "max": 0
+  },
+  "ms_of_a_run_without_finals": {
+    "median": 19232,
+    "p90": 35759,
+    "max": 43292
+  },
+  "ms_of_a_step": {
+    "median": 4006,
+    "p90": 7285,
+    "max": 15369
+  }
+}

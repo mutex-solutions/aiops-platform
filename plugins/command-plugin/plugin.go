@@ -2,21 +2,22 @@
 
 // Package commandplugin is the row command-plugin of aiops-cli: the commands of the
 // authoring path and of the plugins of a profile, plugin new, check, smoke, pack,
-// sign, push, inspect, verify, gate, install, enable, disable, remove and purge (ADR-061
-// decisions 30 and 86; 07-c4-plugin-sdk.md:1565, :1578; 08-profiles-roadmap-adrs.md:373-375).
+// sign, push, search, inspect, verify, gate, install, enable, disable, remove and purge (ADR-061
+// decisions 30, 86 and 88; 07-c4-plugin-sdk.md:1565, :1578; 08-profiles-roadmap-adrs.md:373-375).
 // pack, sign, push, inspect and verify call the methods of the operations library of
 // the same names on the OCI artifact of ADR-047; plugin new and plugin check call New
 // and Check and print what was written or the steps of the check (ADR-061 decisions 16
 // and 20; ADR-060 decisions 23 and 24); gate, install, enable, disable and remove call
-// Gate, Install, Enable, Disable and Remove, which submit over the socket of ADR-062
+// Gate, Install, Enable, Disable and Remove, which ask the plugin manager of a running process
 // within --connect-wait and --wait, and print the outcome (ADR-061 decisions 17 and
 // 44). plugin smoke calls Smoke, which builds a throwaway distribution with the builder
 // of ADR-044 and boots its test-only profile, and prints each row (ADR-060 decision 58,
-// reading 1). plugin purge calls Purge, which asks the running process over the same socket
+// reading 1). plugin purge calls Purge, which asks the running process in the same way
 // to drop the durable data of a removed plugin (ADR-042). plugin start and plugin
 // renew-kernel call Start and RenewKernel, which start the unit of a remote plugin and
 // renew the kernel's key pair through the container runtime of the host, and print
-// what each did (ADR-061 decisions 45, 70 and 72).
+// what each did (ADR-061 decisions 45, 70 and 72). plugin search calls Search, and install, inspect
+// and verify take <id>@<version> of an index.
 package commandplugin
 
 import (
@@ -55,7 +56,7 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 		r, ops := commands.Key.Of(c), operations.Key.Of(c)
 		runs := map[string]func(context.Context, operations.Operations, commands.Invocation) error{
 			"new": newPlugin, "check": check, "smoke": smoke, "pack": pack, "sign": sign, "push": push, "inspect": inspect, "verify": verify,
-			"gate": gate, "install": install, "enable": enable, "disable": disable, "remove": remove, "purge": purge, "start": start, "renew-kernel": renewKernel}
+			"gate": gate, "install": install, "enable": enable, "disable": disable, "remove": remove, "purge": purge, "search": search, "start": start, "renew-kernel": renewKernel}
 		for _, s := range specs() {
 			if err := r.Register(c, s, library(ops, runs[s.Path[1]])); err != nil {
 				return err
@@ -88,10 +89,13 @@ func specs() []commands.Spec {
 	s3 := commands.Flag{Name: "s3", Kind: commands.String, Value: "<url>", Usage: "the object test store the suites run against, as http://<key id>:<secret>@<host>:<port>/<bucket>"}
 	network := commands.Flag{Name: "network", Kind: commands.String, Value: "<network>", Usage: "the run network the builder image joins with --dsn or --s3"}
 	mirror := commands.Flag{Name: "mirror", Kind: commands.List, Value: "<prefix>=<site prefix>", Usage: "read the modules under a prefix from the site's mirror"}
-	// The bounds of a submission over the socket of reload-socket (ADR-062 decisions 9
+	// The bounds of a request to the plugin manager of a running process (ADR-062 decisions 9
 	// and 10).
-	connect := commands.Flag{Name: "connect-wait", Kind: commands.String, Value: "<duration>", Usage: "how long to try the socket of a running process (default: 60s)"}
+	connect := commands.Flag{Name: "connect-wait", Kind: commands.String, Value: "<duration>", Usage: "how long to try to reach a running process (default: 60s)"}
 	wait := commands.Flag{Name: "wait", Kind: commands.String, Value: "<duration>", Usage: "how long to wait for the final result (default: 10m)"}
+	// The rows that a generation leaves in the store of a provider that it takes away, whose loss
+	// the audit chain records before it happens (ADR-066 decision 17).
+	loss := commands.Flag{Name: "accept-loss", Kind: commands.List, Value: "<definition>", Usage: "let a provider of this definition go although its store still holds rows, which are lost; audited"}
 	seed := commands.Flag{Name: "seed", Kind: commands.String, Value: "<file>", Usage: "for remote code, the tenant and the secrets of its callbacks, as JSON in a file of mode 0600"}
 	packSeed := seed
 	packSeed.Usage = "for remote code, the tenant and the secrets that the suites of the pack get, as JSON in a file of mode 0600; the site that boots holds none"
@@ -116,17 +120,19 @@ func specs() []commands.Spec {
 		spec("sign", "Sign the packed artifact and its attestation.", nil, 0, 0,
 			required(commands.Flag{Name: "key", Kind: commands.String, Value: "<file>", Usage: "the private key file"}), out),
 		spec("push", "Push the signed artifact to a registry.", []string{"<registry>"}, 1, 1, out),
-		spec("inspect", "Show what a spec names, fetching only its manifest and its bundle.", []string{"<spec>"}, 1, 1),
-		spec("verify", "Verify the signer of an artifact and run its suites.", []string{"<spec>"}, 1, 1, builder, release, modcache, mirror, dsn, s3, network, seed),
+		searchSpec(),
+		spec("inspect", "Show what a spec names, fetching only its manifest and its bundle.", []string{"<spec>"}, 1, 1, indexFlag()),
+		spec("verify", "Verify the signer of an artifact and run its suites.", []string{"<spec>"}, 1, 1, builder, release, modcache, mirror, dsn, s3, network, seed, indexFlag()),
 		spec("gate", "Run the clauses of the gate on an artifact against a published release.", []string{"<spec>"}, 1, 1, required(against)),
-		spec("install", "Install an artifact into a profile of the home.", []string{"<spec>"}, 1, 1, profile, connect, wait),
-		spec("enable", "Enable a row in a profile of the home.", []string{"<row>"}, 1, 1, profile, connect, wait),
-		spec("disable", "Disable a row in a profile of the home.", []string{"<row>"}, 1, 1, profile, connect, wait),
-		spec("remove", "Remove an installed plugin from a profile of the home.", []string{"<id>"}, 1, 1, profile, connect, wait),
+		spec("install", "Install an artifact into a profile of the home.", []string{"<spec>"}, 1, 1, profile, connect, wait, loss, indexFlag()),
+		spec("enable", "Enable a row in a profile of the home.", []string{"<row>"}, 1, 1, profile, connect, wait, loss),
+		spec("disable", "Disable a row in a profile of the home.", []string{"<row>"}, 1, 1, profile, connect, wait, loss),
+		spec("remove", "Remove an installed plugin from a profile of the home.", []string{"<id>"}, 1, 1, profile, connect, wait, loss),
 		// The library refuses a purge with no --confirm, since its text names the id (ADR-042
 		// decision 8), so the flag is not marked required here.
 		spec("purge", "Drop the durable data of a removed plugin or artifact, which cannot be recovered.", []string{"<id>"}, 1, 1,
 			commands.Flag{Name: "confirm", Kind: commands.Bool, Usage: "confirm the purge; without it nothing is sent"},
+			commands.Flag{Name: "external-cleared", Kind: commands.List, Value: "<name>", Usage: "record that you cleared this external namespace of the plugin by hand; written once for each"},
 			commands.Flag{Name: "profile", Kind: commands.String, Value: "<p>", Usage: "the profile whose process holds the stores (default: the one that run/status.json of the home names)"},
 			connect, commands.Flag{Name: "wait", Kind: commands.String, Value: "<duration>", Usage: "how long to wait for the answer (default: 10m)"}),
 		// A unit and the kernel's pair are of the site, not of a profile, and neither
@@ -165,6 +171,13 @@ func abs(inv commands.Invocation, p string) string {
 
 func caller(inv commands.Invocation) operations.Caller {
 	return operations.Caller{Env: inv.Env, Progress: inv.Err}
+}
+
+// accepting is the caller of a command that submits, with the losses that --accept-loss names.
+func accepting(inv commands.Invocation) operations.Caller {
+	c := caller(inv)
+	c.AcceptLoss = inv.List("accept-loss")
+	return c
 }
 
 // newPlugin is plugin new <registry> <id>: the template written into the directory of
@@ -293,7 +306,7 @@ func push(ctx context.Context, ops operations.Operations, inv commands.Invocatio
 
 // inspect is plugin inspect: what the manifest and the bundle say, on stdout.
 func inspect(ctx context.Context, ops operations.Operations, inv commands.Invocation) error {
-	in, err := ops.Inspect(ctx, operations.SpecRequest{Caller: caller(inv), Spec: specOf(inv, inv.Args[0])})
+	in, err := ops.Inspect(ctx, operations.SpecRequest{Caller: caller(inv), Home: inv.Home, Spec: indexed(inv, inv.Args[0]), Index: inv.Value("index")})
 	if err != nil {
 		return err
 	}
@@ -380,7 +393,7 @@ func verify(ctx context.Context, ops operations.Operations, inv commands.Invocat
 	if err != nil {
 		return err
 	}
-	v, err := ops.Verify(ctx, operations.SpecRequest{Caller: caller(inv), Spec: specOf(inv, inv.Args[0]), Home: inv.Home, Builder: inv.Value("builder"),
+	v, err := ops.Verify(ctx, operations.SpecRequest{Caller: caller(inv), Spec: indexed(inv, inv.Args[0]), Index: inv.Value("index"), Home: inv.Home, Builder: inv.Value("builder"),
 		Against: inv.Value("against"), ModCache: abs(inv, inv.Value("modcache")), Mirrors: m,
 		DSN: inv.Value("dsn"), S3: inv.Value("s3"), Network: inv.Value("network"), Seed: abs(inv, inv.Value("seed"))})
 	if err != nil {
@@ -456,8 +469,8 @@ func install(ctx context.Context, ops operations.Operations, inv commands.Invoca
 	if err != nil {
 		return err
 	}
-	return changed(inv)(ops.Install(ctx, operations.InstallRequest{Caller: caller(inv), Home: inv.Home, Profile: inv.Value("profile"),
-		Spec: specOf(inv, inv.Args[0]), ConnectWait: c, Wait: w}))
+	return changed(inv)(ops.Install(ctx, operations.InstallRequest{Caller: accepting(inv), Home: inv.Home, Profile: inv.Value("profile"),
+		Spec: indexed(inv, inv.Args[0]), Index: inv.Value("index"), ConnectWait: c, Wait: w}))
 }
 
 func enable(ctx context.Context, ops operations.Operations, inv commands.Invocation) error {
@@ -473,7 +486,7 @@ func row(ctx context.Context, inv commands.Invocation, m func(context.Context, o
 	if err != nil {
 		return err
 	}
-	return changed(inv)(m(ctx, operations.RowRequest{Caller: caller(inv), Home: inv.Home, Profile: inv.Value("profile"), Row: inv.Args[0],
+	return changed(inv)(m(ctx, operations.RowRequest{Caller: accepting(inv), Home: inv.Home, Profile: inv.Value("profile"), Row: inv.Args[0],
 		ConnectWait: c, Wait: w}))
 }
 
@@ -482,7 +495,7 @@ func remove(ctx context.Context, ops operations.Operations, inv commands.Invocat
 	if err != nil {
 		return err
 	}
-	return changed(inv)(ops.Remove(ctx, operations.RemoveRequest{Caller: caller(inv), Home: inv.Home, Profile: inv.Value("profile"), ID: inv.Args[0],
+	return changed(inv)(ops.Remove(ctx, operations.RemoveRequest{Caller: accepting(inv), Home: inv.Home, Profile: inv.Value("profile"), ID: inv.Args[0],
 		ConnectWait: c, Wait: w}))
 }
 
@@ -493,7 +506,7 @@ func purge(ctx context.Context, ops operations.Operations, inv commands.Invocati
 		return err
 	}
 	p, err := ops.Purge(ctx, operations.PurgeRequest{Caller: caller(inv), Home: inv.Home, Profile: inv.Value("profile"), Scope: inv.Args[0],
-		Confirm: inv.Bool("confirm"), ConnectWait: c, Wait: w})
+		Confirm: inv.Bool("confirm"), ExternalCleared: inv.List("external-cleared"), ConnectWait: c, Wait: w})
 	for _, n := range p.Namespaces {
 		fmt.Fprintf(inv.Err, "purged %s %s\n", shown(n.Kind), shown(n.Name))
 	}
@@ -607,6 +620,59 @@ func renewKernel(ctx context.Context, ops operations.Operations, inv commands.In
 	}
 	if errors.Is(err, operations.ErrNotRestarted) && len(failed) > 0 {
 		return fmt.Errorf("the new kernel pair of %s is kept, and these units were not restarted: %s", inv.Home, strings.Join(failed, ", "))
+	}
+	return err
+}
+
+// The specs of an index (ADR-061 decision 88; ADR-067 decision 14): plugin search, and
+// <id>@<version> as the spec of plugin install, plugin inspect and plugin verify.
+
+// indexFlag is --index of the three commands that take a spec of an index.
+func indexFlag() commands.Flag {
+	return commands.Flag{Name: "index", Kind: commands.String, Value: "<name>", Usage: "the index of trust.yaml that resolves <id>@<version>, or <id> for its newest version"}
+}
+
+func searchSpec() commands.Spec {
+	return spec("search", "Find plugins in the indexes of trust.yaml, whose signature is verified first.", []string{"[<query>]"}, 0, 1,
+		commands.Flag{Name: "index", Kind: commands.String, Value: "<name>", Usage: "the one index to search (default: every index of trust.yaml)"})
+}
+
+// indexed returns the spec s as the library reads it: <id>@<version> as written, and with --index
+// <id> alone too, which is its newest version; else what specOf returns. A layout under a relative
+// path of either form is written with ./ before it.
+func indexed(inv commands.Invocation, s string) string {
+	if _, version, ok := operations.IndexSpec(s); ok && (version != "" || inv.Value("index") != "") {
+		return s
+	}
+	return specOf(inv, s)
+}
+
+// search is plugin search: each plugin on stdout with the index that lists it, and what its line
+// does not say below it. What the other indexes list is printed before the error of one that does
+// not answer or does not verify. An index says what its publisher states, so it is shown and never
+// run by a terminal.
+func search(ctx context.Context, ops operations.Operations, inv commands.Invocation) error {
+	query := ""
+	if len(inv.Args) > 0 {
+		query = inv.Args[0]
+	}
+	fs, err := ops.Search(ctx, operations.SearchRequest{Caller: caller(inv), Home: inv.Home, Index: inv.Value("index"), Query: query})
+	for _, f := range fs {
+		id := f.ID
+		if f.Version != "" {
+			id += "@" + f.Version
+		}
+		fmt.Fprintf(inv.Out, "%s: %s (index %s)\n", shown(id), shown(f.Title), shown(f.Index))
+		checked := strings.TrimSpace(f.Release + " " + f.Status)
+		for _, x := range [][2]string{{"renamed to", f.RenamedTo}, {"description", f.Description}, {"systems", strings.Join(f.Systems, ", ")},
+			{"license", f.License}, {"conformance level", f.Level}, {"checked against", checked}, {"spec", f.Spec}} {
+			if x[1] != "" {
+				fmt.Fprintf(inv.Out, "  %s: %s\n", x[0], shown(x[1]))
+			}
+		}
+	}
+	if err == nil && len(fs) == 0 {
+		fmt.Fprintln(inv.Err, "no index lists a plugin that matches")
 	}
 	return err
 }

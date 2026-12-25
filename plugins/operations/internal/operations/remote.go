@@ -26,18 +26,20 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2/content/oci"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 )
 
 // The rows of the home that a remote plugin adds (ADR-047 decisions 28 to 31, 35, 43
 // and 46): its unit files under remote/units/<id>/, the directory of its instance under
 // remote/instances/<id>/, its pin under remote/pins/<id>/, the kernel's pair under
-// remote/kernel/, and its line of the endpoint table, sidecars.json.
+// remote/kernel/, and its line of the endpoint table, remote/sidecars.json.
 
-// tableFile is the endpoint table of the home, the file name that the definition sidecars
-// names (sidecars.TableFile; ADR-047 decision 29).
-const tableFile = "sidecars.json"
+// tableFile is the endpoint table of the home, and tableBefore where a home without it has it, as the
+// definition sidecars names both (ADR-047 decision 29; ADR-067 decision 2).
+const tableFile, tableBefore = sidecars.TableFile, sidecars.TableBefore
 
 // line is one line of the endpoint table: the plugin id, the unit name with the port of
 // every instance, and the attempt value, 32 hexadecimal digits from the random source of
@@ -62,6 +64,9 @@ type table struct {
 func readTable(h Home) (table, error) {
 	t := table{TableVersion: 1, Endpoints: []line{}}
 	b, err := os.ReadFile(h.path(tableFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		b, err = os.ReadFile(h.path(tableBefore))
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return t, nil
 	}
@@ -221,9 +226,9 @@ func closed(h Home, id string, uid int) ([]string, error) {
 // remoteChanges returns, in rename order, the files that install of the remote artifact
 // a writes beside its kept files (ADR-047 decision 35): its unit files rendered through
 // internal/unit from the image of the repository repo, which imageRepo holds to the
-// reading of Docker, by the digest of image.json, the
-// words of entrypoint and the directory of its instance, for the site user; the pairs
-// of the one function, with remote/kernel/ on first need, the directory of the instance
+// reading of Docker, by the digest of image.json, the words of entrypoint, the directory
+// of its instance and its network allow-list, for the site user; the pairs of the one
+// function, with remote/kernel/ on first need, the directory of the instance
 // and the pin; and the endpoint table with its line. It refuses a site user of the uid
 // 65532 and a unit name that another installed id of the site holds, and checks and
 // closes the directories above the instance, saying so in the notes. A directory
@@ -235,7 +240,7 @@ func (l Library) remoteChanges(h Home, a trusted, repo string) ([]Change, []stri
 	}
 	uid, gid := l.system().ids()
 	name := unit.Name(a.ID)
-	files, err := unit.Render(unit.Input{ID: a.ID, Image: repo + "@" + a.image, Entrypoint: a.Entrypoint, Instance: h.path("remote/instances/" + a.ID), UID: uid, GID: gid})
+	files, err := unit.Render(unit.Input{ID: a.ID, Image: repo + "@" + a.image, Entrypoint: a.Entrypoint, Instance: h.path("remote/instances/" + a.ID), UID: uid, GID: gid, Egress: a.egress})
 	if err != nil {
 		return nil, nil, refused("the unit of %s: %v", a.ID, err)
 	}
@@ -288,7 +293,7 @@ func (l Library) RemoteRow(ctx context.Context, dir, profile, layout, key string
 	case err != nil:
 		return err
 	case release && rerr == nil:
-		pub, id, lerr := LoadPublicKey(b)
+		pub, id, lerr := signing.LoadPublicKey(b)
 		rel, err = []trustKey{{id: id, pub: pub}}, lerr
 	case release:
 		err = rerr

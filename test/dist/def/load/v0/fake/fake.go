@@ -28,6 +28,9 @@ type Fake struct {
 	// Read is how long Rows takes for each id, as one that asks a store for each. Set it
 	// before the plugin is mounted.
 	Read time.Duration
+	// Look is how long Sessions takes, as one that waits for a connection. Set it before the
+	// plugin is mounted.
+	Look time.Duration
 
 	mu       sync.Mutex
 	attempts map[string]int
@@ -108,20 +111,26 @@ func (w *work) Do(_ context.Context, id string) error {
 	return nil
 }
 
-func (w *work) Hold(_ context.Context, d time.Duration) (*load.Held, error) {
+func (w *work) Hold(context.Context) (*load.Held, error) {
 	leave, err := w.enter()
 	if err != nil {
 		return nil, err
 	}
 	var mu sync.Mutex
 	var lease load.Lease
-	time.AfterFunc(d, func() {
+	var once sync.Once
+	end := func() {
 		mu.Lock()
 		lease.Released = time.Now()
 		mu.Unlock()
 		leave()
-	})
-	return &load.Held{Until: time.Now().Add(d), Tx: true, Job: true, Released: func() []load.Lease {
+	}
+	open := func() (tx, job bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		return lease.Released.IsZero(), lease.Released.IsZero()
+	}
+	return &load.Held{Open: open, End: func(after time.Duration) { once.Do(func() { time.AfterFunc(after, end) }) }, Released: func() []load.Lease {
 		mu.Lock()
 		defer mu.Unlock()
 		if at := w.disposed.Load(); at != nil {
@@ -170,6 +179,7 @@ func (w *work) Sessions(context.Context) ([]load.Session, int, error) {
 		return nil, 0, err
 	}
 	defer leave()
+	time.Sleep(w.f.Look)
 	return []load.Session{{PID: 1, Role: "fake"}}, 0, nil
 }
 

@@ -58,12 +58,10 @@ func kernelName(home string) string {
 }
 
 // pulledLabel is the label of a kernel container that Boot started from an image that
-// the runtime did not hold, which stop then removes; patchLabel is the label that names
-// the directory of its patch, which stop removes too; networkLabel names the internal
+// the runtime did not hold, which stop then removes; networkLabel names the internal
 // network that start created for it, which stop removes where non-empty.
 const (
 	pulledLabel  = "org.aiops.boot.pulled"
-	patchLabel   = "org.aiops.boot.patch"
 	networkLabel = "org.aiops.boot.network"
 )
 
@@ -158,8 +156,7 @@ func fullName(ref string) string {
 // note of 2026-12-07; G3-D37):
 //   - start pulls the image of a release by digest and runs it in the container form of
 //     ADR-047 decision 15: the home read-only at its path, run/ over it read-write, the
-//     user of this process, AIOPS_HOME and the profile, with a --patch file that disables
-//     reload-socket, as nothing submits in smoke (ADR-062 decision 27). On both Docker
+//     user of this process, AIOPS_HOME and the profile. On both Docker
 //     and rootless Podman it runs on the store network, internal with no route out:
 //     q.Network where given, or the internal network aiops-kernel-<hash> that start
 //     creates and stop removes (ADR-064 decision 36; ADR-047 decision 69; G3-D40), with
@@ -169,13 +166,10 @@ func fullName(ref string) string {
 //     removes the status that its stop wrote and starts it again, on the networks that
 //     it was attached to since;
 //   - state reads each row's state and what it waits for from run/status.json;
-//   - stop removes the container, its network on Podman, the directory of the patch and
+//   - stop removes the container, its network on Podman and
 //     the image, where start pulled it.
 //
-// The patch is written into a new directory of mode 0700 that start makes in the
-// temporary directory, named by the kernel container and a random part, and that a label
-// of the container names, so that no other user of the host plants the directory or the
-// file that the kernel boots from (ADR-047 decision 14). A start that fails removes what
+// A start that fails removes what
 // it made, the image that it pulled among them; a start that restarted an existing
 // container made nothing new and stops the restarted container.
 func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootState, error) {
@@ -255,7 +249,7 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 			return launch.BootState{}, fmt.Errorf("docker pull %s: %w", ref, err)
 		}
 	}
-	pulled, patch, madeNet, createdNet := "", "", false, ""
+	pulled, madeNet, createdNet := "", false, ""
 	if !had {
 		pulled = ref
 	}
@@ -266,20 +260,13 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 		if madeNet {
 			net = createdNet
 		}
-		return launch.BootState{}, errors.Join(err, r.unboot(cctx, s, name, pulled, patch, net))
+		return launch.BootState{}, errors.Join(err, r.unboot(cctx, s, name, pulled, net))
 	}
 	run := runfile.Dir(q.Home)
-	text := "# plugin smoke: reload-socket disabled, as nothing submits (ADR-062 decision 27).\n- {id: reload-socket, enabled: false}\n"
 	if err := os.MkdirAll(run, 0o700); err != nil {
 		return undo(err)
 	}
 	if err := os.Remove(filepath.Join(run, serve.StatusFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return undo(err)
-	}
-	if patch, err = os.MkdirTemp("", name+"-"); err != nil {
-		return undo(err)
-	}
-	if err := os.WriteFile(filepath.Join(patch, "smoke.patch.yml"), []byte(text), 0o600); err != nil {
 		return undo(err)
 	}
 	network := q.Network
@@ -324,16 +311,16 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 		form = append(form, "-e", k)
 	}
 	mounts := []string{"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--mount", "type=bind,readonly," + csvField("src="+q.Home) + "," + csvField("dst="+q.Home),
-		"--mount", "type=bind," + csvField("src="+run) + "," + csvField("dst="+run), "--mount", "type=bind,readonly," + csvField("src="+patch) + "," + csvField("dst="+patch)}
+		"--mount", "type=bind," + csvField("src="+run) + "," + csvField("dst="+run)}
 	if q.RefsDir != "" {
 		mounts = append(mounts, "--mount", "type=bind,readonly,"+csvField("src="+q.RefsDir)+","+csvField("dst="+q.RefsDir))
 	}
-	kernelArgs := []string{ref, "--profile", q.Profile, "--home", q.Home, "--patch", filepath.Join(patch, "smoke.patch.yml")}
+	kernelArgs := []string{ref, "--profile", q.Profile, "--home", q.Home}
 	if q.RefsDir != "" {
 		kernelArgs = append(kernelArgs, "--refs-dir", q.RefsDir)
 	}
 	args := slices.Concat([]string{"run", "-d", "--name", name, "--pull=never", "--network", network, "--label", pulledLabel + "=" + strconv.FormatBool(!had),
-		"--label", patchLabel + "=" + patch, "--label", networkLabel + "=" + createdNet}, more, mounts, form, kernelArgs)
+		"--label", networkLabel + "=" + createdNet}, more, mounts, form, kernelArgs)
 	if _, err := r.run(ctx, Cmd{Name: prog, Args: args, Env: stores}); err != nil {
 		return undo(fmt.Errorf("%s run of %s: %w", prog, ref, err))
 	}
@@ -418,9 +405,8 @@ func (r Runtime) bootState(home, name string) (launch.BootState, error) {
 	return st, nil
 }
 
-// bootStop removes the kernel container name, its network on Podman, the directory of
-// its patch, and the image that start pulled for it, as the labels of the container name
-// the last two.
+// bootStop removes the kernel container name, its network on Podman, and the
+// image that start pulled for it, as the labels of the container name them.
 func (r Runtime) bootStop(ctx context.Context, name string) error {
 	s, err := r.server(ctx)
 	if err != nil {
@@ -431,21 +417,19 @@ func (r Runtime) bootStop(ctx context.Context, name string) error {
 		prog = "podman"
 	}
 	out, err := r.run(ctx, Cmd{Name: prog, Args: []string{"container", "inspect", "--format",
-		"{{index .Config.Labels \"" + pulledLabel + "\"}} {{.Config.Image}} {{index .Config.Labels \"" + patchLabel + "\"}} {{index .Config.Labels \"" + networkLabel + "\"}}", name}})
+		"{{index .Config.Labels \"" + pulledLabel + "\"}} {{.Config.Image}} {{index .Config.Labels \"" + networkLabel + "\"}}", name}})
 	pulled, rest, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
-	image, rest, _ := strings.Cut(rest, " ")
-	patch, network, _ := strings.Cut(rest, " ")
+	image, network, _ := strings.Cut(rest, " ")
 	if err != nil || pulled != "true" {
 		image = ""
 	}
-	return r.unboot(ctx, s, name, image, patch, network)
+	return r.unboot(ctx, s, name, image, network)
 }
 
 // unboot removes the kernel container name where it exists, the internal network
-// network where it is not "" (one that Boot start created), the image where it is not
-// "", and the directory patch where it is one that Boot start makes for name: a
-// directory of the temporary directory named by name and a random part.
-func (r Runtime) unboot(ctx context.Context, s server, name, image, patch, network string) error {
+// network where it is not "" (one that Boot start created), and the image where it
+// is not "".
+func (r Runtime) unboot(ctx context.Context, s server, name, image, network string) error {
 	prog := "docker"
 	if s.podman() {
 		prog = "podman"
@@ -465,9 +449,6 @@ func (r Runtime) unboot(ctx context.Context, s server, name, image, patch, netwo
 		if _, err := r.run(ctx, Cmd{Name: prog, Args: []string{"image", "rm", image}}); err != nil {
 			errs = append(errs, fmt.Errorf("%s image rm %s: %w", prog, image, err))
 		}
-	}
-	if patch != "" && filepath.Dir(patch) == filepath.Clean(os.TempDir()) && strings.HasPrefix(filepath.Base(patch), name+"-") {
-		errs = append(errs, os.RemoveAll(patch))
 	}
 	return errors.Join(errs...)
 }

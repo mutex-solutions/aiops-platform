@@ -4,7 +4,6 @@ package exitenv
 
 import (
 	"archive/tar"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,7 +27,7 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/templates"
 	"github.com/mutex-solutions/aiops-platform/test/modsrc"
-	"github.com/mutex-solutions/aiops-platform/test/trusted"
+	"github.com/mutex-solutions/aiops-platform/test/release"
 )
 
 // registryImage is the registry the exit runs inside the job, pinned by digest, with its
@@ -53,12 +52,13 @@ type Exit struct {
 	AIOPSctl     string                   // the aiopsctl of the test release
 	BuilderImage string                   // the builder image, by digest
 	CheckOutput  func(*testing.T, []byte) // optional checks before reporting command output
-	OnSigned     func(func([]byte) bool)  // arm the check before the second phase runs
+	OnSigned     func(func([]byte) bool)  // arm the check before the second phase runs; nil for a release that was given
 	SelfKey      string                   // the public key of the artifacts of SelfPack
 
 	DatabaseInMemory bool // of the sites that StartSite starts
 	owned            *objects
 	suite            *Stores // the throwaway stores of the pipeline, once started
+	netd             string  // the image of exitnet, of Networks
 }
 
 // NewExit returns the pipeline of an exit of the repository at repo, whose clean machine
@@ -128,6 +128,7 @@ type Access struct {
 func (x *Exit) Networks(registry, netd string, machines ...Access) map[string]string {
 	t := x.t
 	o := x.objects()
+	x.netd = netd
 	netns := map[string]string{}
 	for _, a := range machines {
 		name := a.Name
@@ -217,8 +218,9 @@ func (x *Exit) StartRegistry() string {
 
 // PushLayout copies each manifest of the OCI image layout dir, with what it points to,
 // into the repository repo of the registry on the loopback interface, tagged as the
-// layout tags it, referrers after their subjects, and returns the index of the layout.
-func PushLayout(t *testing.T, dir, repo string) []ocispec.Descriptor {
+// layout tags it, referrers after their subjects, and returns the index of the layout. With
+// tags it copies the manifests of these tags and returns them.
+func PushLayout(t *testing.T, dir, repo string, tags ...string) []ocispec.Descriptor {
 	t.Helper()
 	ctx := context.Background()
 	src, err := oci.NewFromFS(ctx, os.DirFS(dir))
@@ -230,7 +232,9 @@ func PushLayout(t *testing.T, dir, repo string) []ocispec.Descriptor {
 		t.Fatal(err)
 	}
 	dst.PlainHTTP = true
-	idx := ReadIndex(t, dir)
+	idx := slices.DeleteFunc(ReadIndex(t, dir), func(d ocispec.Descriptor) bool {
+		return len(tags) > 0 && !slices.Contains(tags, d.Annotations[ocispec.AnnotationRefName])
+	})
 	slices.SortStableFunc(idx, func(a, b ocispec.Descriptor) int {
 		return boolInt(ManifestOf(t, dir, a).Subject != nil) - boolInt(ManifestOf(t, dir, b).Subject != nil)
 	})
@@ -263,53 +267,44 @@ func InProcess(registries ...string) []Form {
 	return forms
 }
 
-// BuildRelease primes the module proxy, builds releaseFile at version in two
-// phases with a throwaway key and pushes the two images and the release
-// artifact to the registry of the job.
-func (x *Exit) BuildRelease(releaseFile []byte, version string, forms []Form) {
+// BuildRelease primes the module proxy, takes the test release that the job was given, or
+// builds it in two phases with a throwaway key, and pushes the two images and the release
+// artifact, with the signatures, to the registry of the job.
+func (x *Exit) BuildRelease(forms []Form) {
 	t := x.t
-	dsn, s3 := x.suiteStores() // on the caches of the job, before the pipeline takes its own
 	x.Proxy = filepath.Join(x.Root, "proxy")
-	if err := builder.Serve(x.Repo, version, x.Proxy); err != nil {
+	if err := builder.Serve(x.Repo, release.Version, x.Proxy); err != nil {
 		t.Fatal(err)
+	}
+	out := filepath.Join(x.Root, "release")
+	given := release.Given(t, x.Proxy, out)
+	var dsn, s3 string
+	if !given {
+		// A release build runs the suites of its plugins, some of which need a test store.
+		dsn, s3 = x.suiteStores() // on the caches of the job, before the pipeline takes its own
 	}
 	modsrc.Fill(t, x.Repo, x.Proxy)
-	x.PrimeProxy(version, forms)
-	def, err := os.ReadFile(filepath.Join(x.Repo, "dist", "builder", "image.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	x.PrimeProxy(release.Version, forms)
 	cache := filepath.Join(x.Root, "pipeline-cache")
 	t.Setenv("XDG_CACHE_HOME", cache)
 	t.Setenv("GOPROXY", "")
-	var progress bytes.Buffer
-	// A release build runs the suites of its plugins, some of which need a test store.
-	q := builder.Request{Input: releaseFile, Root: version, ModCache: x.Proxy, Cache: filepath.Join(cache, "aiopsctl"), DSN: dsn, S3: s3, Out: filepath.Join(x.Root, "release-first"), Progress: &progress}
-	first, err := builder.Build(context.Background(), q)
-	checkOutput(t, x.CheckOutput, progress.Bytes())
-	if err != nil {
-		t.Fatalf("the test release, its first phase: %v\n%s", err, progress.String())
+	if !given {
+		release.Build(t, release.Request{Repo: x.Repo, Source: x.Proxy, Cache: filepath.Join(cache, "aiopsctl"), Out: out, DSN: dsn, S3: s3,
+			Output: func(b []byte) { checkOutput(t, x.CheckOutput, b) }, OnSigned: x.OnSigned})
+	} else if x.OnSigned != nil {
+		// The key of a release that is given never was on this machine: the one way for it to get
+		// here is a file of the release, and release.Build let none out that holds it.
+		x.OnSigned(nil)
 	}
-	bundle, pub := trusted.Sign(t, first.Manifest)
-	if x.OnSigned != nil {
-		x.OnSigned(trusted.ReleaseKeyCheck(t))
-	}
-	q.Out, q.Signed = filepath.Join(x.Root, "release"), &builder.Signed{Manifest: first.Manifest, Bundle: bundle, Key: pub, Definition: def}
-	progress.Reset()
-	_, err = builder.Build(context.Background(), q)
-	checkOutput(t, x.CheckOutput, progress.Bytes())
-	if err != nil {
-		t.Fatalf("the test release, its second phase: %v\n%s", err, progress.String())
-	}
-	x.Manifest, x.AIOPSctl = first.Manifest, filepath.Join(q.Out, "aiopsctl", "aiopsctl")
 	x.Signed = filepath.Join(x.Root, "release.yaml")
-	Write(t, x.Signed, string(first.Manifest))
-	layout := filepath.Join(q.Out, "image")
+	x.Manifest, x.AIOPSctl = []byte(Read(t, filepath.Join(out, "distribution.yaml"))), filepath.Join(out, "aiopsctl", "aiopsctl")
+	Write(t, x.Signed, string(x.Manifest))
+	layout := filepath.Join(out, "image")
 	idx := PushLayout(t, layout, x.Reg+"/aiops/release")
 	for _, d := range idx {
 		m := ManifestOf(t, layout, d)
 		switch {
-		case m.ArtifactType == Distribution && m.Subject != nil:
+		case m.ArtifactType == Distribution && m.Subject != nil && len(m.Annotations) > 0: // that of the builder, and not the copy of dist sign
 			x.Release = x.Reg + "/aiops/release@" + d.Digest.String()
 			x.ServerImage = x.Reg + "/aiops/release@" + m.Subject.Digest.String()
 		case d.Annotations[ocispec.AnnotationRefName] == "builder":

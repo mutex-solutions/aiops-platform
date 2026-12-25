@@ -1,0 +1,15 @@
+# A remote test plugin of the Python SDK (ADR-066 decision 7): the listeners of two gates.
+manifestVersion = "1.0"
+id = "aiops-test/freeze"
+version = "0.1.0"
+title = "The test change freeze"
+description = "Denies every change on a Sunday, through the two gates of a write."
+license = "Apache-2.0"
+publisher = {id = "aiops-test"}
+stability = "experimental"
+scope = ["process"]
+runtimes = ["remote"]
+entrypoint = "python -m freeze"
+
+[python]
+module = "freeze"

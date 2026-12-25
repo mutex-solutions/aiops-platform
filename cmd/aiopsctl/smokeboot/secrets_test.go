@@ -20,6 +20,7 @@ import (
 	sqlplatform "github.com/mutex-solutions/aiops-platform/plugins/sql-platform"
 	sqlpostgres "github.com/mutex-solutions/aiops-platform/plugins/sql-postgres"
 	tenanthandle "github.com/mutex-solutions/aiops-platform/plugins/tenant-handle"
+	auditfake "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0/fake"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
 	refsdef "github.com/mutex-solutions/aiops-platform/sdk/def/configrefs/v0"
@@ -42,13 +43,18 @@ func kekKey(first byte) string {
 
 // secretsSite is the row of secrets on the real chain: durable expands its schema through
 // sql-platform, sql-postgres serves it, kek-local-file wraps its keys, tenant-handle mints
-// for its resolver and config-refs asks it.
+// for its resolver and config-refs asks it. The chain and the directory are fakes:
+// TestAdminAPIOnTheBinary runs the row beside the real ones.
 type secretsSite struct {
 	*pgSite
 	*conformance.Env
+	directory *tenantsfake.Fake
+	chain     *kernel.Fiber // of the fake of audit, which a test disposes that mounts the real one
 }
 
-func newSecretsSite(t *testing.T) *secretsSite {
+// newSecretsSite makes the site. durable makes the namespaces of the plugins of more too, which the
+// test mounts on it.
+func newSecretsSite(t *testing.T, more ...kernel.Plugin) *secretsSite {
 	t.Helper()
 	s := &secretsSite{pgSite: openSite(t)}
 	comp, compPlugin := compositionfake.New()
@@ -67,16 +73,20 @@ func newSecretsSite(t *testing.T) *secretsSite {
 	}
 	// durable expands a schema before its row mounts, so a row of its own entry stands for it.
 	mounted := map[string]launch.MountedModule{}
-	s.mount(kernel.Define(kernel.Plugin{ID: "aiops-test/row", Apply: func(c *kernel.Context, _ any) error {
-		e, _ := kernel.EntryOf(c)
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.modules[e], mounted[secrets.ID] = moduleOf(t, secrets.Plugin), launch.MountedModule{Entry: e}
-		return nil
-	}}), nil, launch.ModuleInfo{ID: "aiops-test/row"})
+	var composed []composition.Row
+	for _, p := range append([]kernel.Plugin{secrets.Plugin}, more...) {
+		s.mount(kernel.Define(kernel.Plugin{ID: "aiops-test/row", Apply: func(c *kernel.Context, _ any) error {
+			e, _ := kernel.EntryOf(c)
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.modules[e], mounted[p.ID] = moduleOf(t, p), launch.MountedModule{Entry: e}
+			return nil
+		}}), nil, launch.ModuleInfo{ID: "aiops-test/row"})
+		composed = append(composed, composition.Row{ID: p.ID, Plugin: p.ID, State: kernel.Pending})
+	}
 	s.launcher.MountedFn = func() map[string]launch.MountedModule { return mounted }
 	comp.Commit(composition.Generation{Scope: composition.ScopeProcess}) // which a purge reads
-	comp.Mount(composition.ScopeProcess, []composition.Row{{ID: secrets.ID, Plugin: secrets.ID, State: kernel.Pending}})
+	comp.Mount(composition.ScopeProcess, composed)
 
 	if err := ApplyBootstrap(t.Context(), s.db.DSN, s.db.RolePrefix); err != nil {
 		t.Fatal(err)
@@ -105,6 +115,14 @@ func newSecretsSite(t *testing.T) *secretsSite {
 // kek, and returns the row of secrets.
 func (s *secretsSite) process(t *testing.T, key string) *kernel.Fiber {
 	t.Helper()
+	_, chain := auditfake.New()
+	var directory kernel.Plugin
+	s.directory, directory = tenantsfake.NewDirectory(conformance.Tenants()...)
+	kerneltest.Mount(s.root, directory)
+	s.chain = s.root.Plugin(chain, nil)
+	if err := s.chain.Await(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	s.mount(configrefs.Plugin, map[string]any{"maxFileBytes": int64(64)}, moduleOf(t, configrefs.Plugin))
 	s.mount(keklocalfile.Plugin, map[string]any{"key": key}, moduleOf(t, keklocalfile.Plugin))
 	s.mount(sqlpostgres.Plugin, map[string]any{"dsn": loginDSN(t, s.db.DSN, s.db.RolePrefix, driver.PrincipalRuntimeLogin), "rolePrefix": s.db.RolePrefix},

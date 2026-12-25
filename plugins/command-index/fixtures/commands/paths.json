@@ -1,0 +1,6 @@
+[
+  {"path": "index add", "summary": "Add a plugin index to trust.yaml, limited to the ids that it may list."},
+  {"path": "index compose", "summary": "Lint the entries of an index and compose them into one document."},
+  {"path": "index sign", "summary": "Sign the document of an index into a detached signature beside it."},
+  {"path": "index verify", "summary": "Verify the document of an index as a client does, its signature first."}
+]

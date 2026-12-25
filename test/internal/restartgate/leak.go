@@ -33,6 +33,9 @@ type Resources struct {
 
 	Goroutines []Count `json:"goroutines"` // by owner and entry function (ParseGoroutines)
 	FDs        []Count `json:"fds"`        // by class (ClassifyFDs)
+	// Files are the paths of the class "file", to say which one it is that leaked or is gone.
+	// Only their number is judged.
+	Files []string `json:"files,omitempty"`
 	// Sessions are those of PostgreSQL, every one of the process, by role, generation and
 	// state. pg_stat_activity names no generation: a reader takes it from the backend start
 	// against the moments at which the owner was ACTIVE again, from an application_name, or
@@ -74,6 +77,7 @@ const (
 
 	postgresPeer = "peer:postgres"
 	otherSocket  = "socket-other"
+	file         = "file"
 )
 
 // unmeasured names what a reading does not hold. Section 10 asks for each kind, and no process
@@ -151,7 +155,11 @@ func Leaks(baseline, now Resources) (found []string) {
 					lines = append(lines, fmt.Sprintf("%s of %s: want at most %d, got %d", kind.name, c, n, g))
 				}
 			} else if g > w || g < w && !kind.pooled(c) {
-				lines = append(lines, fmt.Sprintf("%s of %s: want %d, got %d", kind.name, c, w, g))
+				line := fmt.Sprintf("%s of %s: want %d, got %d", kind.name, c, w, g)
+				if kind.name == "descriptors" && c.Name == file {
+					line += fmt.Sprintf(" (%q, now %q)", baseline.Files, now.Files)
+				}
+				lines = append(lines, line)
 			}
 			if c.Owner == unclassified {
 				lines = append(lines, fmt.Sprintf("%s of %s: no owner is known", kind.name, c))
@@ -183,6 +191,21 @@ func Leaks(baseline, now Resources) (found []string) {
 		found = append(found, fmt.Sprintf("the heap grew from %d to %d bytes, and may grow by %d", baseline.Heap, now.Heap, limit))
 	}
 	return found
+}
+
+// Usual returns the reading that came most often, whatever its heap and its paths, and how often it came. Of
+// two that came as often it is the later one, and it is always the last of its like.
+func Usual(readings []Resources) (usual Resources, times int) {
+	seen := map[string]int{}
+	for _, r := range readings {
+		alike := r
+		alike.Heap, alike.Files = 0, nil
+		key := fmt.Sprintf("%#v", alike) // Count.String leaves the count out
+		if seen[key]++; seen[key] >= times {
+			usual, times = r, seen[key]
+		}
+	}
+	return usual, times
 }
 
 // Varied returns the goroutines and the entries that readings have a different count of, each
@@ -262,8 +285,12 @@ func Process(ports Ports) (Resources, error) {
 	for _, e := range entries {
 		if l, err := os.Readlink(filepath.Join(fds, e.Name())); err == nil { // the one of ReadDir itself is closed
 			links = append(links, l)
+			if strings.HasPrefix(l, "/") {
+				r.Files = append(r.Files, l)
+			}
 		}
 	}
+	slices.Sort(r.Files)
 	sockets := map[uint64]Socket{}
 	for _, table := range []string{"tcp", "tcp6"} {
 		text, err := os.ReadFile("/proc/self/net/" + table)
@@ -422,7 +449,7 @@ func ClassifyFDs(links []string, sockets map[uint64]Socket, ports Ports) []Count
 		case strings.HasPrefix(l, "anon_inode:"):
 			class = "anon-inode"
 		case strings.HasPrefix(l, "/"):
-			class = "file"
+			class = file
 		}
 		classes[Count{Name: class}]++
 	}

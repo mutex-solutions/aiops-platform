@@ -246,13 +246,13 @@ func TestDurableOnDSN(t *testing.T) {
 	if err := conn.QueryRow(ctx, `SELECT schema_name, version, catalog_digest, state FROM durable.durable_schema WHERE plugin_id = $1`, durable.ID).Scan(&schemaName, &version, &schemaDigest, &state); err != nil {
 		t.Fatalf("durable_schema row for %s: %v", durable.ID, err)
 	}
-	if schemaName != "durable" || version != 1 || schemaDigest != digest || state != "active" {
-		t.Errorf("durable_schema row = %q/%d/%q/%q; want durable/1/%q/active", schemaName, version, schemaDigest, state, digest)
+	if schemaName != "durable" || version != 2 || schemaDigest != digest || state != "active" {
+		t.Errorf("durable_schema row = %q/%d/%q/%q; want durable/2/%q/active", schemaName, version, schemaDigest, state, digest)
 	}
 	var recordedVersion int
 	var recordedDigest string
-	if err := conn.QueryRow(ctx, `SELECT version, catalog_digest FROM durable._aiops_schema_version WHERE id = 1`).Scan(&recordedVersion, &recordedDigest); err != nil || recordedVersion != 1 || recordedDigest != digest {
-		t.Errorf("durable schema version = %d/%q, %v; want 1/%q", recordedVersion, recordedDigest, err, digest)
+	if err := conn.QueryRow(ctx, `SELECT version, catalog_digest FROM durable._aiops_schema_version WHERE id = 1`).Scan(&recordedVersion, &recordedDigest); err != nil || recordedVersion != 2 || recordedDigest != digest {
+		t.Errorf("durable schema version = %d/%q, %v; want 2/%q", recordedVersion, recordedDigest, err, digest)
 	}
 	if err := mem.RecordNamespace(durable.ID, "scope", "tenant", sd.KindKV, "name"); err != nil {
 		t.Fatalf("RecordNamespace: %v", err)
@@ -301,7 +301,7 @@ func TestDurableOnDSN(t *testing.T) {
 	if _, err := purge.Purge(ctx, "scope", "tenant"); !errors.Is(err, sd.ErrNoReconciler) || !strings.Contains(err.Error(), "kv") {
 		t.Fatalf("Purge with no reconcilers = %v; want ErrNoReconciler naming kv", err)
 	}
-	if mem2.SchemaVersion(durable.ID) != 1 || len(mem2.Namespaces("scope", "tenant")) != 1 {
+	if mem2.SchemaVersion(durable.ID) != 2 || len(mem2.Namespaces("scope", "tenant")) != 1 {
 		t.Fatalf("registry was not reloaded: schema version %d, namespaces %v", mem2.SchemaVersion(durable.ID), mem2.Namespaces("scope", "tenant"))
 	}
 	if mem2.SchemaVersion(module) != 1 {
@@ -662,12 +662,12 @@ func TestRowThatNeverEndsHoldsUpNothingOnDSN(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	late := slowly("aiops/late", 0)
-	cut := tries.cut.Load()
+	var ahead int32
+	late, _ := notes("aiops/late", func(context.Context) error { ahead = tries.Load() - tries.cutAt.Load(); return nil })
 	mount("late", blocked, long, ledger, late)
 	s.until("the late row", func() bool { return l.mem.SchemaVersion(late.id) == 1 })
-	if tries.cut.Load() == cut {
-		t.Error("the late row waited for the end of the try that ran at its mount")
+	if ahead != 0 {
+		t.Errorf("%d tries of the slow row ended by themselves before the late one was made; want the one that ran at its mount cut, and none after it", ahead)
 	}
 	mount("again", blocked, long, ledger, late)
 	during := tries.Load()
@@ -813,6 +813,7 @@ type noted struct {
 	atomic.Int32
 	limit atomic.Int64
 	cut   atomic.Int32 // the tries that ended before their time
+	cutAt atomic.Int32 // the number of the last of them
 }
 
 func (n *noted) given() time.Duration { return time.Duration(n.limit.Load()) }
@@ -839,6 +840,7 @@ func notes(id string, run func(context.Context) error) (module, *noted) {
 		err := run(ctx)
 		if ctx.Err() != nil && (!bounded || time.Now().Before(end)) {
 			n.cut.Add(1)
+			n.cutAt.Store(n.Load())
 		}
 		return err
 	}}, n
@@ -1079,8 +1081,8 @@ func operationMeetsAnOldRow(t testing.TB) {
 	if err := l.loader.Create(t.Context(), loader.EntrySpec{ID: "new", Plugin: "test/row", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	if before != 0 || own.given() <= time.Minute || old.Load() == 0 || old.given() > time.Minute {
-		t.Fatalf("the new row had %s after %d tries of the old one, which had %s; want no limit, 0 and a part of the minute", own.given(), before, old.given())
+	if before != 0 || own.given() <= time.Minute || old.Load() == 0 || old.given() > 30*time.Second {
+		t.Fatalf("the new row had %s after %d tries of the old one, which had %s; want no limit, 0 and half of the minute at most", own.given(), before, old.given())
 	}
 	if v, n := l.mem.SchemaVersion(ledger.id), l.mem.SchemaVersion(brought.id); v != 1 || n != 1 || len(l.launch.Waits()) != 1 {
 		t.Errorf("the verdict finds the old row at version %d, the new one at %d and rows that wait for %q; want 1, 1 and row-0", v, n, l.launch.Waits())
@@ -1910,13 +1912,22 @@ func TestDurableSuiteOnDSN(t *testing.T) {
 				for _, k := range r.Kinds {
 					m.entries = append(m.entries, map[string]any{"kind": string(k)})
 				}
+				for _, name := range r.External {
+					m.entries = append(m.entries, map[string]any{"kind": "external", "name": name})
+				}
 				mods = append(mods, m)
 			}
 			g, err := l.candidate(mods)
 			g.Unmounted = unmounted
 			return g, err
 		}
-		return &conformance.Site{Root: l.root, Provider: mount(), Successor: mount,
+		registrant := func(e kernel.Entry) {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			l.infos[e] = launch.ModuleInfo{ID: "conformance/registrant", Provides: []string{"kv", "blob"}, Durable: launch.Durable{Entries: []any{
+				map[string]any{"kind": "external", "name": "backend"}, map[string]any{"kind": "external", "name": "bucket"}}}}
+		}
+		return &conformance.Site{Root: l.root, Provider: mount(), Successor: mount, Registrant: registrant,
 			Candidate: func(rows ...conformance.Row) error { _, err := candidate(rows); return err },
 			Compose: func(rows ...conformance.Row) error {
 				g, err := candidate(rows)
@@ -2109,7 +2120,8 @@ func TestMigratorSchemaKeepsItsOwnRightsOnDSN(t *testing.T) {
 	s.want("row-level security", rlsQuery, "_aiops_schema_version false false", "leader false false", "line false false")
 	s.want("policies", policiesQuery)
 	s.want("grants", grantsQuery, "_aiops_schema_version p_ledger SELECT", "line p_ledger INSERT,SELECT", "schema p_ledger USAGE")
-	s.want("memberships", membersQuery, "p_ledger s_runtime_login false true false")
+	// The plugin provides jobs, so it joins the transactions of platformSql too (ADR-065 decision 10).
+	s.want("memberships", membersQuery, "p_ledger s_platform_login false true false", "p_ledger s_runtime_login false true false")
 	s.leave(f)
 	again, _ := s.lead(module{id: "aiops/ledger", inject: []string{"sqlDriver"}, migrator: toyLine(&ran, nil), version: 2})
 	s.active(again)
@@ -2178,7 +2190,7 @@ func TestOldBinaryRunsOnNewerSchemaOnDSN(t *testing.T) {
 	s.active(f)
 	s.leave(f)
 	digest, _ := newer.catalog.Digest()
-	if _, err := s.admin.Exec(t.Context(), `UPDATE durable._aiops_schema_version SET version = 2, catalog_digest = 'newer'`); err != nil {
+	if _, err := s.admin.Exec(t.Context(), `UPDATE durable._aiops_schema_version SET version = 3, catalog_digest = 'newer'`); err != nil {
 		t.Fatal(err)
 	}
 	line.version, ran = 1, nil
@@ -2187,14 +2199,14 @@ func TestOldBinaryRunsOnNewerSchemaOnDSN(t *testing.T) {
 	if len(ran) != 0 {
 		t.Errorf("the older binary ran the migrator: %+v", ran)
 	}
-	for id, want := range map[string]int{"aiops/ledger": 2, "aiops/line": 2, durable.ID: 2} {
+	for id, want := range map[string]int{"aiops/ledger": 2, "aiops/line": 2, durable.ID: 3} {
 		if got := mem.SchemaVersion(id); got != want {
 			t.Errorf("registry version of %s = %d, want %d", id, got, want)
 		}
 	}
 	s.want("version and digest", versionsQuery, "2 "+digest[:8])
-	s.want("own version", `SELECT version || ' ' || catalog_digest FROM durable._aiops_schema_version`, "2 newer")
-	s.want("registry", `SELECT plugin_id || ' ' || version FROM durable.durable_schema ORDER BY 1`, "aiops/durable 2", "aiops/ledger 2", "aiops/line 2")
+	s.want("own version", `SELECT version || ' ' || catalog_digest FROM durable._aiops_schema_version`, "3 newer")
+	s.want("registry", `SELECT plugin_id || ' ' || version FROM durable.durable_schema ORDER BY 1`, "aiops/durable 3", "aiops/ledger 2", "aiops/line 2")
 }
 
 // A plugin that stops injecting sqlDriver goes on with its schema, whose tables keep the
@@ -2234,7 +2246,8 @@ func TestPluginThatLeavesTheDriverAppliesItsNextVersionOnDSN(t *testing.T) {
 }
 
 // ADR-064 decisions 8 and 23: a participant with no schema gets its role, a provider of
-// events its maintenance role as well, and the role transaction notifies.
+// events its maintenance role as well, which joins no transaction of platformSql as its own
+// role does, and the role transaction notifies.
 func TestParticipantWithoutSchemaGetsItsRoleOnDSN(t *testing.T) {
 	s := newSite(t)
 	if _, err := s.admin.Exec(t.Context(), "LISTEN "+driver.VersionChannel); err != nil {
@@ -2242,15 +2255,17 @@ func TestParticipantWithoutSchemaGetsItsRoleOnDSN(t *testing.T) {
 	}
 	f, mem := s.lead(
 		outboxProvider(t, "aiops/relay"),
+		module{id: "aiops/chain", inject: []string{"sqlDriver"}, provides: []string{"audit"}},
 		module{id: "aiops/reader", inject: []string{"sqlDriver"}},
 		module{id: "aiops/caller", inject: []string{"sql"}, entries: []any{map[string]any{"kind": "kv"}}},
 	)
 	s.active(f)
 	s.want("memberships", membersQuery, "m_relay s_runtime_login false true false",
-		"p_reader s_runtime_login false true false", "p_relay s_runtime_login false true false")
+		"p_chain s_platform_login false true false", "p_chain s_runtime_login false true false",
+		"p_reader s_runtime_login false true false", "p_relay s_platform_login false true false", "p_relay s_runtime_login false true false")
 	s.want("schemas", `SELECT nspname::text FROM pg_namespace WHERE nspname IN ('relay','reader','caller')`)
 	s.want("registry", `SELECT plugin_id || ' ' || schema_name || ' ' || version FROM durable.durable_schema WHERE version = 0 ORDER BY 1`,
-		"aiops/reader reader 0", "aiops/relay relay 0")
+		"aiops/chain chain 0", "aiops/reader reader 0", "aiops/relay relay 0")
 	if mem.SchemaVersion("aiops/reader") != 0 {
 		t.Errorf("schema version of a participant with no schema = %d", mem.SchemaVersion("aiops/reader"))
 	}

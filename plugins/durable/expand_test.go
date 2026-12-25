@@ -238,3 +238,27 @@ func TestRestoredCandidateDetachesItsNamespaces(t *testing.T) {
 	l.operate(reload.Passed, l.mount("acme/one", "acme/two"))
 	want("active", "active")
 }
+
+// A row of tenant scope runs as its copies in the trees, and the generation names it among the
+// rows that the process does not mount. What was detached is attached again while it runs so,
+// and a row that only a denial or an operator keeps from running attaches nothing (ADR-065
+// decision 5).
+func TestARowOfTenantScopeIsAttached(t *testing.T) {
+	l := leadRows(t, launch.ModuleInfo{ID: "aiops/scoped", Durable: prefixes("kv")}, "acme/one")
+	state := func(when, state string, mark func(*composition.Row)) {
+		t.Helper()
+		row := composition.Row{ID: "each", Plugin: "aiops/scoped", Origin: "acme/one", State: kernel.Pending}
+		mark(&row)
+		l.comp.Commit(composition.Generation{Scope: composition.ScopeProcess, Unmounted: []composition.Row{row}})
+		l.operate(reload.RolledBack, nil)
+		if got, want := recorded(l.mem, "acme/one"), []string{"acme/one kv acme/one aiops/scoped " + state}; !slices.Equal(got, want) {
+			t.Errorf("%s: recorded %q, want %q", when, got, want)
+		}
+	}
+	l.comp.Commit(composition.Generation{Scope: composition.ScopeProcess})
+	l.operate(reload.RolledBack, l.mount("acme/one")) // of a candidate that is restored
+	state("disabled", "detached", func(*composition.Row) {})
+	state("denied", "detached", func(r *composition.Row) { r.Scoped, r.Denied = true, true })
+	state("in the trees", "active", func(r *composition.Row) { r.Scoped = true })
+	state("disabled again", "active", func(*composition.Row) {}) // a disable keeps
+}

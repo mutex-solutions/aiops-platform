@@ -31,6 +31,13 @@ const (
 	final
 )
 
+type limit struct{ tenant, class string }
+
+type bucket struct {
+	owner
+	kind string
+}
+
 // owner is what a kind, a unique key and a schedule belong to.
 type owner struct{ plugin, tenant string }
 
@@ -50,6 +57,7 @@ type job struct {
 
 type handler struct {
 	c      *kernel.Context
+	tree   string // of a tenant, whose jobs alone it runs, "" for a row of the process
 	plugin string
 	kind   string
 	run    jobs.Handler
@@ -77,9 +85,12 @@ type store struct {
 	now     func() time.Time
 	seq     int
 	jobs    []*job
-	open    map[sql.Tx]*writes // of each open transaction
-	workers []*worker          // the first one leads
-	led     time.Time          // since when
+	open    map[sql.Tx]*writes   // of each open transaction
+	workers []*worker            // the first one leads
+	led     time.Time            // since when
+	classes map[[2]string]string // of each kind, by its plugin and name
+	rates   map[limit]jobs.Rate
+	buckets map[bucket]*jobs.Bucket
 }
 
 // writes are the jobs that a transaction enqueued and those that it cancelled.
@@ -224,7 +235,7 @@ func (s *store) reconcile(ctx context.Context, op durable.Operation, scope strin
 	}
 	defer s.lock()()
 	s.jobs = slices.DeleteFunc(s.jobs, func(j *job) bool {
-		purged := j.owner == owner{scope, h.Tenant()}
+		purged := j.plugin == scope && cmp.Or(j.tenant, tenants.Platform) == h.Tenant()
 		if purged && j.state == running {
 			j.stop()
 		}
@@ -292,6 +303,22 @@ func (w *worker) claim(ctx context.Context) func() {
 	}
 }
 
+// take takes a token of the bucket of j, or returns how long j waits for one.
+func (s *store) take(j *job, now time.Time) time.Duration {
+	rate, ok := s.rates[limit{j.tenant, s.classes[[2]string{j.plugin, j.Kind}]}]
+	if !ok || rate < 0 || j.tenant == "" {
+		return 0
+	}
+	k := bucket{j.owner, j.Kind}
+	if s.buckets == nil {
+		s.buckets = map[bucket]*jobs.Bucket{}
+	}
+	if s.buckets[k] == nil {
+		s.buckets[k] = &jobs.Bucket{}
+	}
+	return s.buckets[k].Take(rate, now)
+}
+
 // schedule inserts the runs of the minutes since the last look.
 func (w *worker) schedule(now time.Time) {
 	for _, sc := range w.schedules {
@@ -307,10 +334,12 @@ func (w *worker) schedule(now time.Time) {
 }
 
 // start marks j as running and returns its attempt, which holds a lease on the registrant
-// until its result is stored; nil without a live handler. The provider waits for it as
+// until its result is stored; nil without a live handler or a token. The provider waits for it as
 // for its own goroutine.
 func (w *worker) start(ctx context.Context, j *job) func() {
-	i := slices.IndexFunc(w.handlers, func(h *handler) bool { return h.plugin == j.plugin && h.kind == j.Kind })
+	i := slices.IndexFunc(w.handlers, func(h *handler) bool {
+		return h.plugin == j.plugin && h.kind == j.Kind && (h.tree == "" || h.tree == j.tenant)
+	})
 	if i < 0 {
 		return nil
 	}
@@ -320,6 +349,11 @@ func (w *worker) start(ctx context.Context, j *job) func() {
 		return nil
 	}
 	if h.c.Std().Err() != nil { // the end of its attempts may have passed
+		leave()
+		return nil
+	}
+	if wait := w.s.take(j, w.s.now()); wait > 0 {
+		j.RunAt = w.s.now().Add(wait)
 		leave()
 		return nil
 	}

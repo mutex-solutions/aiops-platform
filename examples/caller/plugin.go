@@ -31,6 +31,7 @@ import (
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 )
@@ -62,13 +63,15 @@ type Config struct {
 	Dir string
 	// Interval is how often the control file is read, positive.
 	Interval time.Duration `default:"25ms"`
+	// Tenant is the tenant that the calls are for; empty, they carry none.
+	Tenant string
 }
 
 // Plugin is the caller.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID: ID,
 	Inject: []kernel.Dep{kernel.Need(echoers.Key), kernel.Need(stampers.Key), kernel.Need(clock.Key),
-		kernel.Need(launch.CmdlineKey)},
+		kernel.Need(launch.CmdlineKey), kernel.Need(tenants.MintKey)},
 	Validate: func(cfg *Config) error {
 		if cfg.Interval <= 0 {
 			return errors.New("interval is not positive")
@@ -84,6 +87,13 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 			}
 			dir = filepath.Join(home, "run")
 		}
+		var tenant tenants.Handle // the zero handle is none
+		if cfg.Tenant != "" {
+			var err error
+			if tenant, err = tenants.MintKey.Of(c).Mint(cfg.Tenant); err != nil {
+				return err
+			}
+		}
 		ec, sc, clk := echoers.Key.Of(c), stampers.Key.Of(c), clock.Key.Of(c)
 		c.Go("example-caller-poll", func(ctx context.Context) error {
 			var last [sha256.Size]byte // no content has the zero digest
@@ -91,7 +101,7 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 				if msg, err := os.ReadFile(filepath.Join(dir, Control)); err == nil {
 					if sum := sha256.Sum256(msg); sum != last {
 						last = sum
-						if err := write(dir, Result, call(ctx, ec, sc, sum, string(msg))); err != nil {
+						if err := write(dir, Result, call(tenants.With(ctx, tenant), ec, sc, sum, string(msg))); err != nil {
 							return err
 						}
 					}

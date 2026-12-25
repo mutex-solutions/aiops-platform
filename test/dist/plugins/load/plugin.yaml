@@ -58,15 +58,15 @@ durable:
 requires:
   pluginApi: "0.6"
   definitions:
-    blob: ["0.1"]
-    events: ["0.1"]
-    http: ["0.1"]
-    jobs: ["0.1"]
+    blob: ["0.2"]
+    events: ["0.2"]
+    http: ["0.2"]
+    jobs: ["0.2"]
     kek: ["0.1"]
-    kv: ["0.1"]
+    kv: ["0.2"]
     limiter: ["0.1"]
     load: ["0.1"]
     metrics: ["0.1"]
-    secrets: ["0.1"]
-    sql: ["0.1"]
-    tenants: ["0.1"]
+    secrets: ["0.2"]
+    sql: ["0.2"]
+    tenants: ["0.2"]

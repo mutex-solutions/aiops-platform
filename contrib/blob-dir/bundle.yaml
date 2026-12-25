@@ -1,0 +1,5 @@
+# The row of contrib/blob-dir as aiops-contrib ships it: one row, disabled. A site gives it the
+# directory of the objects, which the process may write, before it enables the row in place of
+# the provider of blob that it has.
+- insert:
+    - {id: blob-dir, plugin: contrib/blob-dir, roles: [edge, api, worker], enabled: false}

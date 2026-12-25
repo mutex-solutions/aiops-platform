@@ -52,7 +52,7 @@ func relayPort(store string) (string, error) {
 }
 
 func forwardStore(l *net.TCPListener, upstream string) error {
-	limit := make(chan struct{}, 128)
+	limit := make(chan struct{}, 2*databaseConnections) // beyond it the database has refused, by an error that names its limit
 	for {
 		client, err := l.AcceptTCP()
 		if err != nil {

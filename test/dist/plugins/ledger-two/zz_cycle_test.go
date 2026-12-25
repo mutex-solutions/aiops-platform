@@ -19,8 +19,8 @@ import (
 )
 
 func TestCycle(t *testing.T) {
-	blobFake, blobPlugin := blobfake.New()
 	tenantsFake, tenantsPlugin := tenantsfake.New()
+	blobFake, blobPlugin := blobfake.New()
 	sqlFake := sqlfake.For(t, zzplugin.Plugin)
 	eventsFake, eventsPlugin := eventsfake.New()
 	jobsFake, jobsPlugin := jobsfake.New()
@@ -29,8 +29,8 @@ func TestCycle(t *testing.T) {
 	launchFake.Flags = map[string]string{"home": t.TempDir()}
 	secretsFake, secretsPlugin := secretsfake.New()
 	cycle.Run(t, zzplugin.Plugin, nil, nil,
-		cycle.Fake{Plugin: blobPlugin, Inventory: blobFake.Inventory},
 		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
+		cycle.Fake{Plugin: blobPlugin, Inventory: blobFake.Inventory},
 		cycle.Fake{Plugin: sqlFake.Plugin, Inventory: sqlFake.Fake.Inventory},
 		cycle.Fake{Plugin: eventsPlugin, Inventory: eventsFake.Inventory},
 		cycle.Fake{Plugin: jobsPlugin, Inventory: jobsFake.Inventory},

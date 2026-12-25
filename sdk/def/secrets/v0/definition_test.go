@@ -11,5 +11,5 @@ import (
 )
 
 func TestDefinitionFile(t *testing.T) {
-	deftest.Agree(t, deftest.Decl{Keys: []kernel.AnyKey{secrets.Key}})
+	deftest.Agree(t, deftest.Decl{Keys: []kernel.AnyKey{secrets.Key, secrets.Bound, secrets.AdminKey}})
 }

@@ -61,9 +61,16 @@ func (*Reader) Inventory() []string { return nil }
 func (f *Reader) Commit(g composition.Generation) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	g.Rows, g.Unmounted = clone(g.Rows), clone(g.Unmounted)
+	g.Rows, g.Unmounted, g.Uncomposed = clone(g.Rows), clone(g.Unmounted), slices.Clone(g.Uncomposed)
 	f.gens[g.Scope] = g
 	f.mounted[g.Scope] = clone(g.Rows)
+}
+
+// Uncommit takes the committed generation of scope back, as before the first commit.
+func (f *Reader) Uncommit(scope composition.Scope) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.gens, scope)
 }
 
 // Mount sets the rows that the loader holds mounted now in scope, a candidate's
@@ -79,7 +86,7 @@ func (f *Reader) Committed(scope composition.Scope) (composition.Generation, boo
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	g, ok := f.gens[scope]
-	g.Rows, g.Unmounted = clone(g.Rows), clone(g.Unmounted)
+	g.Rows, g.Unmounted, g.Uncomposed = clone(g.Rows), clone(g.Unmounted), slices.Clone(g.Uncomposed)
 	return g, ok
 }
 
@@ -125,6 +132,7 @@ func clone(rows []composition.Row) []composition.Row {
 	out := slices.Clone(rows)
 	for i := range out {
 		out[i].Hooks, out[i].Registrations = slices.Clone(out[i].Hooks), slices.Clone(out[i].Registrations)
+		out[i].Registers = slices.Clone(out[i].Registers)
 	}
 	return out
 }

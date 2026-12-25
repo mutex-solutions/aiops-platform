@@ -1,0 +1,19 @@
+# The rule group platform-page-path (ADR-021 decision 5): the kernel's own readiness, as the alerting
+# stack sees it. It is no detection content. The alert router sends it straight to the platform-health
+# receiver, never through the kernel (06-c3-chatops-oncall.md section 8.3).
+groups:
+  - name: platform-page-path
+    interval: 30s
+    rules:
+      - alert: PagePathSilent
+        expr: absent_over_time(aiops_inventory_key_up[3m])
+        for: 2m
+        labels: {rule_group: platform-page-path, severity: critical}
+        annotations:
+          summary: The kernel says nothing of itself. It is down, or what lies on the way of its series is, the gateway, the metrics store or the export of the kernel. No page and no incident can be relied on.
+      - alert: PagePathBroken
+        expr: min by (key) (aiops_inventory_key_up) == 0
+        for: 5m
+        labels: {rule_group: platform-page-path, severity: critical}
+        annotations:
+          summary: "The kernel runs without {{ $labels.key }}, which lies on the way of a page. Look at aiopsctl plugin inventory."

@@ -22,13 +22,17 @@ import (
 func TestKernelStartUsesStoreNetwork(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "site", "home")
 	refs := RefsDirForHome(home)
-	args := KernelArgs(home, refs, "aiops-store-net", "registry.example/site/aiops@sha256:"+strings.Repeat("a", 64))
+	args := KernelArgs(home, refs, "aiops-store-net", "aiops-routed", "registry.example/site/aiops@sha256:"+strings.Repeat("a", 64))
 	joined := strings.Join(args, " ")
 	if strings.Contains(joined, "--network none") || strings.Contains(joined, "--network=none") {
 		t.Fatalf("kernel starts with no network: %q", joined)
 	}
 	if got := args[slices.Index(args, "--network")+1]; got != "aiops-store-net" {
 		t.Errorf("kernel network = %q, want aiops-store-net", got)
+	}
+	// The internal listener is on the routed network alone (ADR-067 decision 10).
+	if !strings.Contains(joined, " --network name=aiops-routed,alias=kernel-admin ") || !strings.Contains(AdminLayer, `internal: "kernel-admin:`+AdminPort+`"`) {
+		t.Errorf("the kernel starts with %q, and its layer is %s", joined, AdminLayer)
 	}
 	wantMount := refs + ":" + refs + ":ro"
 	if !slices.Contains(args, wantMount) {
@@ -42,6 +46,18 @@ func TestKernelStartUsesStoreNetwork(t *testing.T) {
 	}
 	if !slices.Contains(args, home+":"+home+":ro") || !slices.Contains(args, filepath.Join(home, "run")+":"+filepath.Join(home, "run")) {
 		t.Errorf("kernel args do not bind the home read-only and run/ read-write: %q", args)
+	}
+	// What the plugin manager writes, and none of the files that say whom the site trusts (ADR-067
+	// decision 2).
+	var writable []string
+	for _, a := range args {
+		if from, to, ok := strings.Cut(a, ":"); ok && from == to && strings.HasPrefix(from, home+"/") {
+			writable = append(writable, strings.TrimPrefix(from, home+"/"))
+		}
+	}
+	slices.Sort(writable)
+	if want := []string{"bundles", "content", "index", "profiles", "remote", "run", "snapshot", "verified", "write.lock"}; !slices.Equal(writable, want) {
+		t.Errorf("the kernel writes %q, want %q", writable, want)
 	}
 }
 

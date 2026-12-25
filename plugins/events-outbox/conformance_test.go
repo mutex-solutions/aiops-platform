@@ -36,6 +36,8 @@ func TestConformance(t *testing.T) { conformance.Run(t, MountEvents) }
 
 // declared keeps the reconciler that the provider declares, as durable does.
 type declared struct {
+	durable.Durable // no other method is called
+
 	mu sync.Mutex
 	fn durable.Reconciler
 }

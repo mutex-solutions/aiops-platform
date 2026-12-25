@@ -1,0 +1,6 @@
+{
+  "name": "ops",
+  "quiet_from": 22,
+  "quiet_to": 6,
+  "receives": ["incident", "digest"]
+}

@@ -61,6 +61,19 @@ func (p *profileContext) swapped(from, to Composition) []provision {
 	return slices.DeleteFunc(p.durables(from), func(v provision) bool { return slices.Contains(kept, v) })
 }
 
+// accepted parts gone, which a candidate takes away, into what an operator accepts to lose, by
+// the names of its definitions, and the rest (ADR-066 decision 17).
+func (d *drainedSet) accepted(gone []provision, definitions []string) (lost, rest []provision) {
+	for _, v := range gone {
+		if slices.Contains(definitions, d.durable[v.key]) {
+			lost = append(lost, v)
+		} else {
+			rest = append(rest, v)
+		}
+	}
+	return lost, rest
+}
+
 // stranded refuses to where it gives a durable-class key a provider beside which the data of
 // the key would stay behind in another store: the plugin that kept it last, by the record of
 // the home, is not in to and does not run, so nobody can ask its Drained(). A key without a
@@ -146,7 +159,7 @@ func (d *drainedSet) answer(ctx context.Context, v provision) launch.DrainedAnsw
 	d.mu.Lock()
 	fns := d.registered(v)
 	d.mu.Unlock()
-	a := launch.DrainedAnswer{Key: v.key, Row: v.row, Plugin: v.plugin, Registered: len(fns) > 0, Drained: len(fns) > 0}
+	a := launch.DrainedAnswer{Key: v.key, Row: v.row, Plugin: v.plugin, Definition: d.durable[v.key], Registered: len(fns) > 0, Drained: len(fns) > 0}
 	for _, fn := range fns {
 		if ok, err := ask(ctx, fn); err != nil {
 			a.Drained, a.Err = false, err.Error()
@@ -203,7 +216,7 @@ func (d *drainedSet) refusal(v provision, a launch.DrainedAnswer) error {
 
 func (d *drainedSet) notDrained(v provision, why string) error {
 	def := d.durable[v.key]
-	return fmt.Errorf("%w: Drained() of %q %s row %q (%s): stop what writes to it and let it drain; --accept-loss %s is unavailable until an audit provider exists (S5)",
+	return fmt.Errorf("%w: Drained() of %q %s row %q (%s): stop what writes to it and let it drain, or lose what it holds with --accept-loss %s, which is audited",
 		launch.ErrNotDrained, def, why, v.row, v.plugin, def)
 }
 
@@ -322,8 +335,9 @@ func (p *profileContext) BeginSwap(ctx context.Context, from, to launch.Composit
 		return nil, err
 	}
 	// Armed before it is asked: a provider that leaves by itself after its answer, and may
-	// not come back before the batch, has then given its last one.
-	gone := p.swapped(f, t)
+	// not come back before the batch, has then given its last one. A provider whose rows the
+	// operator accepts to lose is not asked.
+	_, gone := p.drained.accepted(p.swapped(f, t), to.AcceptLoss)
 	end := p.drained.arm(ctx, gone, p.durables(t))
 	if err := p.drained.undrained(ctx, gone); err != nil {
 		_ = end(false)

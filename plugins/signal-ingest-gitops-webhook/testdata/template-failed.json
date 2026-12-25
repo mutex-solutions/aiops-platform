@@ -1,0 +1,1 @@
+{"schema":"change/1","source":"argo-cd","app":"storefront","revision":"4f2c1d9a","outcome":"failed","cluster":"prod","namespace":"shop","resources":null,"at":"2026-01-02T03:05:05Z","message":"one or more objects failed to apply","url":"https://cd.example.com/applications/storefront"}

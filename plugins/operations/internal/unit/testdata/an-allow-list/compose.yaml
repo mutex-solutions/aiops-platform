@@ -1,0 +1,46 @@
+name: remote-plugin-acme--echo-remote-1076b3611030feea
+services:
+  egress:
+    container_name: remote-plugin-acme--echo-remote-1076b3611030feea-egress
+    image: registry.test/site/aiops@sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+    entrypoint: [/aiops]
+    command: [egress, --listen, '0.0.0.0:3128', --allow, '[2001:db8::1]:8443', --allow, 'api.example:443', --refuse, 169.254.0.0/16, --refuse, 'fe80::/10']
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    sysctls:
+      net.ipv4.ip_forward: "0"
+    networks: [unit, routed]
+  instance:
+    container_name: remote-plugin-acme--echo-remote-1076b3611030feea
+    image: registry.test/acme/echo-remote@sha256:abababababababababababababababababababababababababababababababab
+    entrypoint: [./echo-remote]
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    environment:
+      AIOPS_REMOTE_CREDENTIALS: /aiops/identity
+      AIOPS_REMOTE_LISTEN: 0.0.0.0:7443
+      HTTPS_PROXY: http://egress:3128
+    volumes:
+      - type: bind
+        source: /site/aiops/remote/instances/acme/echo-remote
+        target: /aiops/identity
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [unit]
+networks:
+  routed:
+    name: remote-plugin-acme--echo-remote-1076b3611030feea-egress
+    driver: bridge
+    internal: false
+    enable_ipv6: false
+  unit:
+    name: remote-plugin-acme--echo-remote-1076b3611030feea
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated

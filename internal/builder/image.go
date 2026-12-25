@@ -48,8 +48,11 @@ import (
 // release image that holds the release's signed manifest and its bundle, whose value is
 // the digest of the release's builder image in the same repository (ADR-044 decision
 // 1). bundleType is the media type of a Sigstore bundle (ADR-020 decision 2).
+// CtlAnnotation is that of the image aiopsctl, which the jobs of the agent chart run (ADR-005
+// decision 10).
 const (
 	BuilderAnnotation = "vnd.aiops.builder.image"
+	CtlAnnotation     = "vnd.aiops.ctl.image"
 	bundleType        = "application/vnd.dev.sigstore.bundle.v0.3+json"
 )
 
@@ -71,7 +74,7 @@ func readDefinition(data []byte) (definition, error) {
 	var d definition
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
-	if err := dec.Decode(&d); err != nil {
+	if err := errors.Join(dec.Decode(&d), ended(dec)); err != nil {
 		return d, fmt.Errorf("the definition of the builder image: %w", err)
 	}
 	if len(d.Bakes) != 1 || d.Bakes[0].Entry != "go-toolchain" || !strings.Contains(ToolchainVersion, "-"+d.Bakes[0].Version+".") {
@@ -338,6 +341,18 @@ func builderImage(ctx context.Context, s *oci.Store, def []byte, goroot, ctl str
 	y.file("builder.spdx.json", sbom)
 	y.file("SOURCE-OFFER", []byte(d.SourceOffer))
 	return pushImage(ctx, s, y, ocispec.ImageConfig{Entrypoint: []string{"/aiopsctl"}, Env: append(slices.Clone(d.Env), "XDG_CACHE_HOME=/cache")})
+}
+
+// ctlImage writes the image aiopsctl into s from the directory ctl, which holds the release aiopsctl
+// with its THIRD_PARTY_LICENSES/, NOTICE and SBOM, on no base layer (ADR-005 decision 10): the
+// image aiops holds the server alone, and the builder image a toolchain. It has no authorities of
+// certificates, as the server image has none, so who runs it mounts them and sets SSL_CERT_FILE.
+func ctlImage(ctx context.Context, s *oci.Store, ctl string) (ocispec.Descriptor, error) {
+	y := layer{}
+	if err := y.tree(ctl, ""); err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	return pushImage(ctx, s, y, ocispec.ImageConfig{Entrypoint: []string{"/aiopsctl"}})
 }
 
 // ImageRequest is dist build on the image path: the site's dist.yaml and the module source,

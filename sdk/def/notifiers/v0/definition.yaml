@@ -1,0 +1,14 @@
+# Layout: 07-c4-plugin-sdk.md:525-534 (R13), fixed by ADR-060 decision 7.
+# Contract: 00-decisions.md section 4.1, 06-c3-chatops-oncall.md sections 1.2 and 1.4,
+# 07-c4-plugin-sdk.md section 8.2, ADR-066 decisions 5, 7 and 12 and its addition on P05 and
+# P13. Its proto, notifiers.proto, is beside it and its remote adapter in
+# sdk/remote/def/notifiers/v0, with the listeners of a remote plugin on the hook (ADR-066 decision
+# 7 and its addition on P17).
+key: notifiers
+version: "0.1"
+stability: preview
+class: {provider: bound, consumer: open}
+remote: contrib
+suite: 1
+hooks:
+  notify/pre-send: {stages: [window, policy], access: open, remote: "yes"}

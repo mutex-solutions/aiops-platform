@@ -166,7 +166,7 @@ func judge(t *testing.T, c Cycle, want map[int]bool) {
 // What the events can hold beside a clean restart.
 func TestFibersOfOtherEvents(t *testing.T) {
 	state := func(ms int, fiber uint64, from, to kernel.State) Event {
-		return Event{Fiber: fiber, Plugin: map[uint64]string{1: "a", 2: "b", 3: "b/when", 4: "b/when", 5: "c"}[fiber], Kind: "state", From: from, State: to, At: at(ms)}
+		return Event{Fiber: fiber, Plugin: map[uint64]string{1: "a", 2: "b", 3: "b/when", 4: "b/when", 5: "c", 6: "b/when", 7: "b/when"}[fiber], Kind: "state", From: from, State: to, At: at(ms)}
 	}
 	got := Fibers([]Event{
 		state(5, 5, kernel.Active, kernel.Unloading), // before the request
@@ -178,9 +178,12 @@ func TestFibersOfOtherEvents(t *testing.T) {
 		state(30, 1, kernel.Loading, kernel.Active),
 		state(40, 1, kernel.Active, kernel.Unloading), // it failed right away and unloads once more
 		state(50, 1, kernel.Unloading, kernel.Failed),
+		state(55, 6, kernel.Pending, kernel.Unloading), // a child that waits for a key, and its successor does
+		state(56, 6, kernel.Unloading, kernel.Disposed),
 		state(60, 3, kernel.Active, kernel.Unloading),
 		{Fiber: 3, Plugin: "b/when", Kind: "deadline", Label: "dispose", At: at(65)},
 		state(70, 3, kernel.Unloading, kernel.Disposed),
+		state(75, 7, "", kernel.Pending),
 		state(80, 4, "", kernel.Pending),
 		state(90, 4, kernel.Loading, kernel.Active),
 		state(95, 5, kernel.Loading, kernel.Active),

@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package http is the definition of the inbound HTTP surface of the process: routes as
-// effects on the public, internal and edge listeners, with identity and then a minted
-// handle before every handler (00-decisions.md:217; 03-c3-kernel.md §8.8; ADR-064 decision
-// 17). A route that the committed generation declares while its owner is not ACTIVE answers
-// 503 (00-decisions.md:264).
+// effects on the public, internal and edge listeners (00-decisions.md:217; 03-c3-kernel.md
+// §8.8; ADR-064 decision 17). Before a handler runs, a provider asks identities who the
+// request is from, mints the handle of that tenant, checks the gate Request and asks authz for
+// the permission of the route, in this order (ADR-066, the addition on P04). A route that the
+// committed generation declares while its owner is not ACTIVE answers 503
+// (00-decisions.md:264). The route of a mint point is the one that passes no step but the last
+// (Route.Mint), and so is the one that serves the public keys (Route.Open).
 package http
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	nethttp "net/http"
 	"strings"
 
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/gate"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -28,12 +34,71 @@ const (
 )
 
 // Route is one route. Pattern is a pattern of net/http.ServeMux with no host, such as
-// "GET /v1/incidents/{id}". Handler runs under a minted handle, after identity: a provider
-// that cannot verify a request answers it 401 and never calls Handler.
+// "GET /v1/incidents/{id}". Permission is what the subject of a request must hold in its
+// tenant, or over the platform, or what its credential permits (identities.Caller.Permission);
+// every route names one (added at 0.2).
+//
+// Handler runs under a context that carries the handle of the tenant (tenants.FromContext) and
+// the caller (identities.FromContext). The context ends when the client leaves, and soon after
+// the row that registered the route, or the provider, begins to unload. A provider bounds the
+// time in which a handler reads its request and writes its answer; a handler that lasts
+// longer, such as a live view, clears both deadlines with an http.ResponseController. A
+// request that nothing identifies is answered 401, one whose subject lacks the permission
+// 403, and Handler runs for neither.
+//
+// A route that a row in the tree of a tenant registers serves the callers of that tenant and
+// no others, who do not find it.
+//
+// Mint is set for the route of a mint point beside the provider (00-decisions.md section 5.1),
+// which reads a credential of its own, such as the token of an agent, and mints the handle
+// itself. It is what tenantMint serves that row, and stands in place of Permission: the consumer
+// binding of the key lists the rows that can have it, so no other row registers a route that
+// asks for no identity. Handler then runs for every request, whoever sent it, under a context
+// with no tenant and no caller, and the gate Request is not asked, since both that and authz
+// wait for the directory (added at 0.2; ADR-068 decision 34).
 type Route struct {
-	Listener Listener
-	Pattern  string
-	Handler  nethttp.Handler
+	Listener   Listener
+	Pattern    string
+	Permission tenants.Permission
+	Mint       tenants.Mint
+	Handler    nethttp.Handler
+}
+
+// KeySet is the pattern, on Edge, of the one route that asks nobody who they are and brings no
+// mint: the public keys of the tokens (04-c3-agent-fleet-gateway.md section 3.1 jwks), which hold
+// nothing of a tenant. Its handler runs as that of a mint point does (added at 0.2; ADR-068, as
+// built, "auth-endpoints").
+const KeySet = "GET /.well-known/jwks.json"
+
+// Open reports whether r is the route of KeySet. The answer is of this definition, so no row
+// opens a route of its own to everybody.
+func (r Route) Open() bool { return r.Listener == Edge && r.Pattern == KeySet }
+
+// AdminFile is the file under run/ of the home in which a process says where its internal listener
+// is, an Admin as JSON with mode 0600: aiopsctl on the same host dials it there and takes the one
+// certificate that the file has (ADR-067 decision 10).
+const AdminFile = "admin.json"
+
+// Admin is what AdminFile holds: the port that the internal listener opened and its certificate, as
+// PEM.
+type Admin struct {
+	Port        int    `json:"port"`
+	Certificate string `json:"certificate"`
+}
+
+type certificateKey struct{}
+
+// WithCertificate returns ctx with the certificate, in DER, of the listener that a request came in
+// on. The provider of Key calls it before it asks identities.
+func WithCertificate(ctx context.Context, der []byte) context.Context {
+	return context.WithValue(ctx, certificateKey{}, der)
+}
+
+// Certificate returns the certificate of the listener that a request came in on, for a credential
+// that is good for that listener alone, nil for one that speaks no TLS.
+func Certificate(ctx context.Context) []byte {
+	der, _ := ctx.Value(certificateKey{}).([]byte)
+	return der
 }
 
 // Routes is the http view.
@@ -47,20 +112,33 @@ type Routes interface {
 // Key is the http key, class P: the distribution binds its provider (00-decisions.md:217).
 var Key = kernel.NewKey[Routes]("http", 0, kernel.ProviderBound())
 
-// Admission is the payload of http/request: the route that a request matched.
+// Admission is the payload of http/request: the route that a request matched. The tenant is the
+// one of the handle in the context of the check.
 type Admission struct {
 	Listener        Listener
 	Method, Pattern string
 }
 
+// Verdict is what a listener of Request says.
+type Verdict string
+
+// The verdicts, the loosest first.
+const (
+	Allow Verdict = "allow"
+	Deny  Verdict = "deny"
+)
+
 // Request is the gate on whether a request is admitted, before any write
-// (03-c3-kernel.md:216). The provider of Key owns it. No request passes identity before S5,
-// so nothing dispatches it until then.
-var Request = kernel.NewEvent[Admission]("http/request", kernel.OwnedBy(Key))
+// (03-c3-kernel.md:216). It is on the ack path, so rows of process scope alone listen on it
+// (07-c4-plugin-sdk.md §3.4). The provider of Key owns it and checks it once per request,
+// under the handle of the caller. A request that a listener denies is answered 403, and one for
+// which an expected listener did not answer 503.
+var Request = gate.New[Admission]("http/request", Key, []Verdict{Allow, Deny}).ProcessOnly()
 
 // Errors of the http definition.
 var (
-	// ErrRoute refuses a route that is malformed, conflicts with another one or is taken.
+	// ErrRoute refuses a route that is malformed, names no permission and brings no mint (Open),
+	// conflicts with another one or is taken.
 	ErrRoute = errors.New("http: the route is invalid, conflicts or is taken")
 	// ErrListener refuses a route on a listener that this process does not open.
 	ErrListener = errors.New("http: no such listener in this process")
@@ -70,8 +148,8 @@ var (
 func Label(r Route) string { return "http:" + string(r.Listener) + " " + r.Pattern }
 
 // AddTo adds r to mux, which holds the other routes of its listener, or returns what every
-// provider refuses: ErrListener, or ErrRoute for no handler, a pattern that is malformed or
-// names a host, and one that conflicts with a pattern of mux.
+// provider refuses: ErrListener, or ErrRoute for no handler, not one of Permission and Mint (none
+// for the one of Open), a pattern that is malformed or names a host, and one that conflicts with a pattern of mux.
 func (r Route) AddTo(mux *nethttp.ServeMux) (err error) {
 	switch r.Listener {
 	case Public, Internal, Edge:
@@ -85,6 +163,9 @@ func (r Route) AddTo(mux *nethttp.ServeMux) (err error) {
 	if r.Handler == nil || !strings.HasPrefix(path, "/") {
 		return fmt.Errorf("%w: %q needs a handler and a pattern [METHOD ]/path with no host", ErrRoute, r.Pattern)
 	}
+	if named, mints := r.Permission != "", r.Mint != nil; named && mints || (named || mints) == r.Open() {
+		return fmt.Errorf("%w: %q names no permission, has the mint of a mint point beside it, or is for everybody and has one of the two", ErrRoute, r.Pattern)
+	}
 	defer func() { // ServeMux.Handle has no other way to refuse a pattern
 		if p := recover(); p != nil {
 			err = fmt.Errorf("%w: %v", ErrRoute, p)
@@ -92,4 +173,21 @@ func (r Route) AddTo(mux *nethttp.ServeMux) (err error) {
 	}()
 	mux.Handle(r.Pattern, r.Handler)
 	return nil
+}
+
+// proof is the tenant of Proven. No tenant can have the id.
+const proof = "http.route"
+
+// Proven is what a provider asks of a route once, as Handle gets it, beside AddTo: that its Mint,
+// where it has one, is that of tenantMint. Only that one makes a handle, which has no exported
+// constructor, so a value of a plugin's own is ErrRoute.
+func (r Route) Proven() error {
+	if r.Mint == nil {
+		return nil
+	}
+	h, err := r.Mint.Mint(proof)
+	if err == nil && h.Tenant() != proof {
+		err = fmt.Errorf("%w: the mint of %q makes no handle", ErrRoute, r.Pattern)
+	}
+	return err
 }

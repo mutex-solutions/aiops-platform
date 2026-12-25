@@ -605,6 +605,68 @@ decisions win.
     rows; the suites use it only to observe, through `Root.Inspect`, and it is nil in
     every shipped binary.
 
+## Addition of 2026-12-23: what the inventory of the rows reads (S6a)
+
+`plugin-inventory` provides `pluginInventory` and `health` (`03-c3-kernel.md:70`). Three
+points of this record meet it. Each is decided under the owner's delegation of 2026-12-05.
+
+54. **The inventory shows a fiber and a count of activations, and no epoch.** `03` and `08`
+    section 1.5 listed an epoch for each row. The epoch of the kernel is the tuple of the
+    provisions that a fiber uses, and only `Root.Inspect` shows it, which no plugin reaches.
+    - (a) The id of the fiber and how often it became ACTIVE; (b) a kernel read of the tuple;
+      (c) a launch key that hands out what `Root.Inspect` says.
+    - Taken: (a). The two numbers together tell one activation from the next, which is what a
+      reader of a reload asks of an epoch: a restart in place raises the count, and a replaced
+      row has a new fiber. (b) edits `sdk/kernel`, which holds nearly all of the lines that its
+      fixed cap allows, and (c) shows every plugin the value of every provision.
+    - The count begins with the inventory: the activation that it finds counts as one, and
+      after an overflow of the observer queue it is what was heard. It says that a row
+      restarted, not how often in the life of the process. `03`, `08` and the definition say
+      fiber and activations.
+
+55. **`plugin-inventory` is a consumer of `registry` and of `profileContext`, and a listener of
+    `internal/status`** (decisions 33 and 40). It answers why a row FAILED and what one waits
+    for, and `composition` says neither: it has no error, no inject and no isolate.
+    - (a) The two bound keys for this one row, as `readiness` and `restart-policy` have them;
+      (b) an error, an inject and an isolate on `composition.Row`; (c) the state and the needs
+      of the plugin alone, with no reason.
+    - Taken: (a). (c) leaves a row with an inject of its own waiting for nothing, against
+      `run/status.json`, and a FAILED one unexplained. (b) puts the error text of every row in
+      a key that any plugin reads through the loader, whose line cap has no room for it. The row
+      calls `Committed` and `Waits` of `profileContext` and `Await` of a fiber and nothing that
+      changes the tree. The keys are of the root, so the row is in the restart closure of
+      no other.
+    - `boot` alone knows what a provider that does not admit a row waits for, a sidecar that is not
+      ready or the resolver of a secret, and names it in `run/status.json`. The inventory says of such
+      a row that a provider does not admit it yet, and does not say which.
+    - The error of a FAILED row is the text that the launcher and `restart-policy` log today.
+      `pluginInventory` is an open key, so a plugin puts no secret in the error of its `Apply`, as
+      it puts none in its log.
+
+56. **The catalog says who vouched for an artifact.** `list` shows a signer, and the record of an
+    artifact is read by `boot` alone (ADR-020 decision 10). `launch` 0.9, which no release has yet,
+    gains `Catalog.Signer(id)`, the signer of the record at the digest that the committed composition
+    pins. The entry of an installed remote plugin, which `Catalog.Lookup` gives, gains its
+    version and the needs of the code that runs it, as the static graph has them. The version of
+    every entry is that of the plugin in its manifest; it was empty before.
+    - The alternative is a reader of `verified/` and of `plugins.lock` in the plugin, a second
+      one beside the one that boot verifies with. The entry holds no other new field.
+
+**`health`.** The definition is the `Registry` with `Register`, `Read` and `Inventory`, the handle
+of `For`, and the `Table` that a provider serves, so that the deadline of one second and the
+containment of a panic are written once. A probe runs as tracked work of the fiber that
+registered it: one that ignores its context keeps that fiber from its unload, and holds neither the
+reader nor the inventory. `Read` returns an error where the plan of the step had none, since a call
+after release returns `kernel.ErrInactive` (`07-c4-plugin-sdk.md` section 4.3).
+
+**Line caps.**
+
+| Package | Cap |
+|---|---|
+| `sdk/def/health/v0`, its fake and its suite | 350, 50, 300 |
+| `sdk/def/plugininventory/v0`, its fake and its suite | 150, 150, 300 |
+| `plugins/plugin-inventory` | 300 |
+
 ## Addition of 2026-12-23 (S3, group 8; ADR-064 decision 40): the limits against the restarts under load
 
 Status: dated addition under the owner's delegation of 2026-12-05. Decision 30 revisits the

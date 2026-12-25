@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -776,59 +777,82 @@ func layerEscape(token []byte) []byte {
 	return fmt.Appendf(nil, `\u%04x`, r)
 }
 
-// parseProfile reads profile.yaml: {bundles: [name, ...], minStability: <stability>},
-// the bundles in bundle order and minStability optional (ADR-060 decision 14).
-func parseProfile(file string, data []byte) ([]string, string, error) {
+// profileFields are the fields of profile.yaml that are no row's.
+type profileFields struct {
+	minStability string
+	multiTenant  bool
+	agent        bool // kind: agent
+}
+
+// parseProfile reads profile.yaml: {bundles: [name, ...], minStability: <stability>,
+// multiTenant: true|false, kind: agent}, the bundles in bundle order and the others optional
+// (ADR-060 decision 14; ADR-065 decision 17). An agent profile states its kind (ADR-061
+// decision 89).
+func parseProfile(file string, data []byte) ([]string, profileFields, error) {
+	var out profileFields
 	root, err := parseDocument(file, data)
 	if err != nil {
-		return nil, "", err
+		return nil, out, err
 	}
 	p := &parser{file: file}
 	prs, err := p.pairs(root, "", "profile.yaml")
 	if err != nil {
-		return nil, "", err
+		return nil, out, err
 	}
 	var bundles []string
-	found, min := false, ""
+	found := false
 	for _, pr := range prs {
-		if pr.key == "minStability" {
-			if min, err = p.text(pr.v, "", "minStability"); err == nil && rank(min) < 1 {
-				err = p.err(pr.v, RuleType, "", "minStability %q is not experimental, preview or ga", min)
+		switch pr.key {
+		case "bundles":
+			found = true
+			bundles, err = p.bundles(pr.v)
+		case "minStability":
+			if out.minStability, err = p.text(pr.v, "", pr.key); err == nil && rank(out.minStability) < 1 {
+				err = p.err(pr.v, RuleType, "", "minStability %q is not experimental, preview or ga", out.minStability)
 			}
-			if err != nil {
-				return nil, "", err
+		case "multiTenant":
+			out.multiTenant, err = p.boolean(pr.v, "", pr.key)
+		case "kind":
+			var kind string
+			if kind, err = p.text(pr.v, "", pr.key); err == nil && kind != "agent" {
+				err = p.err(pr.v, RuleType, "", "kind %q is not agent", kind)
 			}
-			continue
+			out.agent = true
+		default:
+			err = p.err(pr.k, RuleUnknownField, "", "unknown field %q in profile.yaml", pr.key)
 		}
-		if pr.key != "bundles" {
-			return nil, "", p.err(pr.k, RuleUnknownField, "", "unknown field %q in profile.yaml", pr.key)
-		}
-		if err := p.guard(pr.v, ""); err != nil {
-			return nil, "", err
-		}
-		if pr.v.Kind != yaml.SequenceNode {
-			return nil, "", p.err(pr.v, RuleType, "", "bundles must be a list")
-		}
-		found = true
-		seen := map[string]bool{}
-		for _, c := range pr.v.Content {
-			s, err := p.text(c, "", "bundle name")
-			if err != nil {
-				return nil, "", err
-			}
-			owner, name, two := strings.Cut(s, "/")
-			if !okIdent(owner) || two && !okIdent(name) {
-				return nil, "", p.err(c, RuleSyntaxID, "", "bundle name %q is not a name", s)
-			}
-			if seen[s] {
-				return nil, "", p.err(c, RuleSyntaxID, "", "bundle %q is listed twice", s)
-			}
-			seen[s] = true
-			bundles = append(bundles, s)
+		if err != nil {
+			return nil, out, err
 		}
 	}
 	if !found {
-		return nil, "", p.err(root, RuleType, "", "profile.yaml states bundles")
+		return nil, out, p.err(root, RuleType, "", "profile.yaml states bundles")
 	}
-	return bundles, min, nil
+	return bundles, out, nil
+}
+
+// bundles reads the list of the bundles of a profile, each named once.
+func (p *parser) bundles(n *yaml.Node) ([]string, error) {
+	if err := p.guard(n, ""); err != nil {
+		return nil, err
+	}
+	if n.Kind != yaml.SequenceNode {
+		return nil, p.err(n, RuleType, "", "bundles must be a list")
+	}
+	var out []string
+	for _, c := range n.Content {
+		s, err := p.text(c, "", "bundle name")
+		if err != nil {
+			return nil, err
+		}
+		owner, name, two := strings.Cut(s, "/")
+		if !okIdent(owner) || two && !okIdent(name) {
+			return nil, p.err(c, RuleSyntaxID, "", "bundle name %q is not a name", s)
+		}
+		if slices.Contains(out, s) {
+			return nil, p.err(c, RuleSyntaxID, "", "bundle %q is listed twice", s)
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }

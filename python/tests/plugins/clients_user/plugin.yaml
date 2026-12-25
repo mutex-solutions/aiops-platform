@@ -3,7 +3,7 @@ manifestVersion: "1.0"
 id: "aiops-test/clients-user"
 version: "0.1.0"
 title: "The callback clients' user"
-description: "Uses the kv, blob, secrets, metrics and tracer callbacks and logs, inside one call."
+description: "Uses the kv, blob, secrets, tenants, metrics and tracer callbacks and logs, inside one call."
 license: "Apache-2.0"
 publisher:
   id: "aiops-test"
@@ -24,6 +24,9 @@ uses:
     major: 0
     as: "want"
   - key: "secrets"
+    major: 0
+    as: "need"
+  - key: "tenants"
     major: 0
     as: "need"
   - key: "tracer"
@@ -48,14 +51,16 @@ requires:
     - 0
   definitions:
     "blob":
-      - "0.1"
+      - "0.2"
     "echoers":
       - "0.2"
     "kv":
-      - "0.1"
+      - "0.2"
     "metrics":
       - "0.1"
     "secrets":
-      - "0.1"
+      - "0.2"
+    "tenants":
+      - "0.2"
     "tracer":
       - "0.1"

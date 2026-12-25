@@ -305,7 +305,10 @@ class Session:
             name, status = errors.attempt(what, name_of)
             if status is not None:
                 return status
-            status = self._register(activation, Target("contribution", str(decl.definition), instance, name))
+            spec, status = errors.attempt(f"the registration_spec of {decl.cls.__name__}", lambda: spec_of(instance, decl.definition, activation.config))
+            if status is not None:
+                return status
+            status = self._register(activation, Target("contribution", str(decl.definition), instance, name), spec=spec)
             if not status.ok():
                 return status
             activation.instances.append((decl, instance))
@@ -315,13 +318,13 @@ class Session:
                 return status
         return errors.Status()
 
-    def _register(self, activation: Activation, target: Target, hook: str = "", stage: str = "") -> errors.Status:
+    def _register(self, activation: Activation, target: Target, hook: str = "", stage: str = "", spec: bytes = b"") -> errors.Status:
         """_register sends a Register and waits for its Result, which G4-D47 requires before Activated."""
         register = remote_v0_pb2.Register(activation=wire_id(activation.name), definition=target.definition)
         if hook:
             register.listener.hook, register.listener.stage = hook, stage
         else:
-            register.contribution.name, register.contribution.spec = target.label, b""
+            register.contribution.name, register.contribution.spec = target.label, spec
         try:
             _text.check_message(register)
         except _text.Utf8Error as exc:
@@ -526,6 +529,18 @@ def fit_status(frame) -> None:
 def answer(re: int, status: errors.Status):
     """answer is the Result of status that answers the kernel's frame re."""
     return remote_v0_pb2.PluginFrame(re=re, result=remote_v0_pb2.Result(status=wire(status)))
+
+
+def spec_of(instance, definition, config) -> bytes:
+    """spec_of is the RegisterSpec that instance gives for its Register, encoded, and nothing
+    where its definition declares none (ADR-041 decision 8)."""
+    if not hasattr(instance, "registration_spec"):
+        return b""
+    spec, want = instance.registration_spec(config), f"aiops.def.{definition.name}.v{definition.major}.RegisterSpec"
+    if getattr(getattr(spec, "DESCRIPTOR", None), "full_name", "") != want:
+        raise errors.Panicked(f"the registration_spec of {type(instance).__name__} returned {type(spec).__name__}, not a {want}")
+    _text.check_message(spec)
+    return spec.SerializeToString()
 
 
 def read(status) -> errors.Status:

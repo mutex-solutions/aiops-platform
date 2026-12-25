@@ -1,11 +1,16 @@
 # Layout: 07-c4-plugin-sdk.md:525-534 (R13), fixed by ADR-060 decision 7.
 # Contract: ADR-064 decisions 9, 26, 27 and 28. durable is open on both sides;
 # durablePurge is consumer-bound (class C). Remote code declares kv, blob and secretScope alone (check 9).
+# 0.2 adds the external steps of a plugin: Durable.Performed, by which the plugin records that
+# it made or purged them for a tenant, and Purge.Cleared with ErrNotRecorded, by which an
+# operator records those of a removed plugin (ADR-042 decision 11). A consumer built for 0.1
+# is admitted. Suite revision 2: their cases, O9 to O11.
 key: durable
-version: "0.1"
+version: "0.2"
 stability: preview
 class:
   durable: {provider: open, consumer: open}
   durablePurge: {provider: open, consumer: bound}
 remote: "no"
-suite: 1
+compatibleFrom: "0.1"
+suite: 2

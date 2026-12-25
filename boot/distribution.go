@@ -117,6 +117,10 @@ type ServedHook struct {
 	Access, Remote string
 }
 
+// remote reports whether a remote plugin may listen on the hook: yes, or raw, where a field
+// crosses that nothing scrubs (ADR-020 decision 44; ADR-066 decision 7).
+func (h ServedHook) remote() bool { return h.Remote == "yes" || h.Remote == "raw" }
+
 // ReadDistribution reads the signed distribution manifest data, the content of file.
 func ReadDistribution(file string, data []byte) (Distribution, error) {
 	r, root, err := newReader(file, data, RuleDist, MaxDistBytes, "a distribution manifest")
@@ -316,7 +320,7 @@ func (r *mreader) servedHooks(n *yaml.Node, what string) map[string]ServedHook {
 	for _, pr := range r.mapping(n, what, okHook) {
 		e := r.fields(pr.v, what+" "+pr.key, []string{"stages", "access", "remote"}, "stages", "access", "remote")
 		h := ServedHook{Access: r.word(e["access"], what+" access", oneOf("open", "signed", "sealed")),
-			Remote: r.word(e["remote"], what+" remote", oneOf("yes", "no"))}
+			Remote: r.word(e["remote"], what+" remote", oneOf("yes", "no", "raw"))}
 		for _, c := range r.list(e["stages"], what+" stages") {
 			h.Stages = append(h.Stages, r.word(c, what+" stage", okIdent))
 		}

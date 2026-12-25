@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package adminapi_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	nethttp "net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
+	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	plugininventory "github.com/mutex-solutions/aiops-platform/sdk/def/plugininventory/v0"
+	pluginmanager "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
+	managerfake "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/fake"
+	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
+	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
+)
+
+// spec names the artifact that the manager of these cases can install.
+const spec = "oci://registry.test/hours:0.1.0"
+
+// newManaged is a site with a manager, a row, an artifact and what a purge would drop.
+func newManaged(t *testing.T) (*site, *managerfake.Fake) {
+	t.Helper()
+	s := newSite(t, nil)
+	f, p := managerfake.New()
+	f.Put(plugininventory.Row{ID: "echo", Plugin: "acme/echo", State: kernel.Active})
+	f.Put(plugininventory.Row{ID: "plugin-manager", Plugin: "aiops/plugin-manager", State: kernel.Active})
+	f.Offer(spec, operations.Inspected{ID: "acme/hours", Version: "0.1.0", Digest: "sha256:0a", Rows: []operations.Row{{ID: "quiet", Plugin: "acme/hours"}}},
+		operations.Found{Index: "project", ID: "acme/hours", Version: "0.1.0", Spec: spec})
+	f.Store("acme/ledger", wire.Namespace{Kind: "kv", Name: "acme/ledger"})
+	kerneltest.Mount(s.root, p)
+	s.bind(root, tenants.PlatformAdmin)
+	s.bind(ann, tenants.TenantAdmin)
+	return s, f
+}
+
+// lines makes the request and reads each line of the answer.
+func (s *site) lines(as, route, body string) (int, []pluginmanager.Answer) {
+	s.Helper()
+	code, text := s.asks(as, route, body)
+	var out []pluginmanager.Answer
+	for d := json.NewDecoder(strings.NewReader(text)); d.More(); {
+		var a pluginmanager.Answer
+		if err := d.Decode(&a); err != nil {
+			s.Fatalf("%s answers %q: %v", route, text, err)
+		}
+		out = append(out, a)
+	}
+	return code, out
+}
+
+const plugins = "/v1/admin/plugins"
+
+// The table of routes of ADR-067 decision 10, each for platform.plugins alone, which an
+// administrator of a tenant does not have, and each an operation on the audit chain with who asked.
+func TestEachPluginRouteAsksTheManager(t *testing.T) {
+	for _, c := range []struct {
+		route, body string
+		holds       string // of the answer
+		record      string // "<action> <object> <outcome>"
+	}{
+		{"GET " + plugins, "", `{"plugins":[{"id":"echo","plugin":"acme/echo","version":"","runtime":"","origin":"","signer":"","scope":"","state":"ACTIVE",`, ""},
+		{"POST " + plugins + "/inspect", `{"spec": "` + spec + `"}`, `{"digest":"sha256:0a","id":"acme/hours","version":"0.1.0",`, ""},
+		{"POST " + plugins + "/search", `{"query": "hours"}`, `{"found":[{"index":"project","id":"acme/hours",`, ""},
+		{"POST " + plugins + "/install", `{"spec": "` + spec + `"}`, `"artifact":{"id":"acme/hours","digest":"sha256:0a"}`, "plugin.install acme/hours passed"},
+		{"POST " + plugins + "/install", `{"digest": "sha256:0a"}`, `"artifact":{"id":"acme/hours","digest":"sha256:0a"}`, "plugin.install acme/hours passed"},
+		{"POST " + plugins + "/enable", `{"row": "echo"}`, `{"result":{"id":1,"source":"aiopsctl plugin enable","status":"passed"`, "plugin.enable echo passed"},
+		{"POST " + plugins + "/disable", `{"row": "echo"}`, `{"result":{"id":1,"source":"aiopsctl plugin disable","status":"passed"`, "plugin.disable echo passed"},
+		{"POST " + plugins + "/purge", `{"id": "acme/ledger", "externalCleared": ["mail"]}`, `{"purged":{"scope":"acme/ledger","namespaces":[{"kind":"kv","name":"acme/ledger"}]}}`, "plugin.purge acme/ledger purged"},
+		{"GET " + plugins + "/drained", "", `{"drained":[]}`, ""},
+	} {
+		t.Run(strings.ReplaceAll(c.route, "/", "|"), func(t *testing.T) {
+			s, f := newManaged(t)
+			f.Approve("acme/ledger")
+			s.wants("", c.route, c.body, 401, "unauthorized\n")
+			s.wants(ann, c.route, c.body, 403, "forbidden\n")
+			if n := len(f.Records()); n != 0 {
+				t.Errorf("the refused requests left %+v", f.Records())
+			}
+			if code, text := s.asks(root, c.route, c.body); code != 200 || !strings.Contains(text, c.holds) {
+				t.Errorf("%s = %d %q; want %q", c.route, code, text, c.holds)
+			}
+			var got string
+			for _, r := range f.Records() {
+				got += r.Action + " " + r.Object + " " + r.Detail["outcome"]
+				if r.Actor != "fake#root" {
+					t.Errorf("the row %+v", r)
+				}
+			}
+			if got != c.record {
+				t.Errorf("the chain holds %q, want %q", got, c.record)
+			}
+		})
+	}
+	s, _ := newManaged(t)
+	s.asks(root, "POST "+plugins+"/install", `{"spec": "`+spec+`"}`)
+	if code, as := s.lines(root, "POST "+plugins+"/remove", `{"id": "acme/hours"}`); code != 200 || len(as) != 1 || as[0].Change.Artifact.ID != "acme/hours" {
+		t.Errorf("a removal = %d %+v", code, as)
+	}
+	n := slices.DeleteFunc(s.http.Inventory(), func(l string) bool { return !strings.Contains(l, " "+plugins) })
+	if len(n) != 10 {
+		t.Errorf("the routes %q", n)
+	}
+}
+
+// An operation is written twice: as it stands once it has an id, and final. One that is asked for by
+// its id is written once it is final.
+func TestAnOperationIsAnsweredTwice(t *testing.T) {
+	s, f := newManaged(t)
+	f.Queue.Next = &reload.Result{Status: reload.Running, Stage: reload.StageApply}
+	time.AfterFunc(200*time.Millisecond, func() {
+		f.Queue.Finish(1, reload.Result{Status: reload.RolledBack, Generation: 3, Err: reload.ErrVerdict})
+	})
+	code, as := s.lines(root, "POST "+plugins+"/disable", `{"row": "echo"}`)
+	if code != 200 || len(as) != 2 || as[0].Result.Status != reload.Running || as[0].Change != nil || as[1].Result.Status != reload.RolledBack || !as[1].Result.Error.Has(wire.CauseVerdict) ||
+		!as[1].Error.Has(wire.CauseSubmission) || !slices.Equal(as[1].Change.IDs, []reload.ID{1}) {
+		t.Errorf("the answer = %d %+v", code, as)
+	}
+	if code, as := s.lines(root, "GET "+plugins+"/operations/1", ""); code != 200 || len(as) != 1 || as[0].Result.Generation != 3 {
+		t.Errorf("the operation = %d %+v", code, as)
+	}
+}
+
+// A request that ends before its operation, as http-server ends one whose row restarts, says of it neither
+// that it failed nor anything else: the connection is cut, and the client asks for it by its id.
+func TestTheAnswerOfARequestThatEndedIsCut(t *testing.T) {
+	for route, body := range map[string]string{"/enable": `{"row": "echo"}`, "/purge": `{"id": "acme/ledger"}`} {
+		s, f := newManaged(t)
+		f.Queue.Next = &reload.Result{Status: reload.Running}
+		f.Approve("acme/ledger")
+		ctx, ends := context.WithCancel(t.Context())
+		cut := make(chan struct{})
+		f.Dropping(func() { ends(); <-cut })
+		r := httptest.NewRequestWithContext(ctx, nethttp.MethodPost, plugins+route, strings.NewReader(body))
+		r.Header.Set("As", root)
+		go func() {
+			for route == "/enable" && len(f.Queue.Submissions()) == 0 {
+				time.Sleep(time.Millisecond)
+			}
+			if route == "/enable" {
+				ends()
+			}
+		}()
+		got := func() (p any) {
+			defer close(cut)
+			defer func() {
+				if v := recover(); v != nil {
+					p = v
+				}
+			}()
+			b, _ := io.ReadAll(s.http.Do(httpdef.Internal, r).Body)
+			return string(b)
+		}()
+		if got != nethttp.ErrAbortHandler || strings.Contains(s.log.String(), "a plugin operation failed") {
+			t.Errorf("%s of a request that ended = %v; want a cut connection and no failure in the log:\n%s", route, got, s.log)
+		}
+	}
+}
+
+// What is refused before an operation has an id has a status of its own, and its causes in the body,
+// which are those that the last line of an operation has.
+func TestARefusalHasAStatusAndItsCauses(t *testing.T) {
+	for what, c := range map[string]struct {
+		route, body string
+		script      func(*managerfake.Fake)
+		code        int
+		cause       string
+	}{
+		"a body that is no object":         {"POST " + plugins + "/enable", `[]`, nil, 400, wire.CauseRequest},
+		"a field that names a tenant":      {"POST " + plugins + "/enable", `{"row": "echo", "tenant": "globex"}`, nil, 400, wire.CauseRequest},
+		"a body over the bound":            {"POST " + plugins + "/enable", `{"row": "` + strings.Repeat("x", 4096) + `"}`, nil, 400, wire.CauseRequest},
+		"no row":                           {"POST " + plugins + "/enable", `{}`, nil, 400, wire.CauseRequest},
+		"a path":                           {"POST " + plugins + "/inspect", `{"spec": "/etc"}`, nil, 400, wire.CauseRequest},
+		"a number that is none":            {"GET " + plugins + "/operations/x", "", nil, 400, wire.CauseRequest},
+		"an operation that nobody made":    {"GET " + plugins + "/operations/9", "", nil, 404, wire.CauseUnknown},
+		"a disable of the manager":         {"POST " + plugins + "/disable", `{"row": "plugin-manager"}`, nil, 409, wire.CauseRefused},
+		"a purge that nobody approved":     {"POST " + plugins + "/purge", `{"id": "acme/ledger"}`, nil, 409, wire.CauseApproval},
+		"a full queue":                     {"POST " + plugins + "/enable", `{"row": "echo"}`, func(f *managerfake.Fake) { f.Queue.SubmitErr = reload.ErrQueueFull }, 429, wire.CauseQueueFull},
+		"a process that is no committer":   {"POST " + plugins + "/enable", `{"row": "echo"}`, func(f *managerfake.Fake) { f.Queue.SubmitErr = reload.ErrNotCommitter }, 503, wire.CauseNotCommitter},
+		"a tree whose state nobody knows":  {"POST " + plugins + "/enable", `{"row": "echo"}`, func(f *managerfake.Fake) { f.Queue.SubmitErr = reload.ErrStateUnknown }, 503, wire.CauseStateUnknown},
+		"a search where no index is named": {"POST " + plugins + "/search", `{"query": ""}`, nil, 200, ""},
+	} {
+		s, f := newManaged(t)
+		if c.script != nil {
+			c.script(f)
+		}
+		code, as := s.lines(root, c.route, c.body)
+		if code != c.code || c.cause != "" && (len(as) != 1 || !as[0].Error.Has(c.cause) || as[0].Error.Text == "") {
+			t.Errorf("%s = %d %+v; want %d with the cause %q", what, code, as, c.code, c.cause)
+		}
+	}
+	// Where no manager is mounted, as in a process of the api role alone, each says so.
+	s := newSite(t, nil)
+	s.bind(root, tenants.PlatformAdmin)
+	if code, as := s.lines(root, "GET "+plugins, ""); code != 503 || len(as) != 1 || !as[0].Error.Has(wire.CauseClosed) {
+		t.Errorf("with no manager = %d %+v", code, as)
+	}
+}
+
+// half is a manager one of whose indexes does not answer.
+type half struct{ pluginmanager.Manager }
+
+func (half) Search(_ context.Context, query string) ([]operations.Found, error) {
+	err := errors.New("the index site: connection refused")
+	if query == "" {
+		return nil, err
+	}
+	return []operations.Found{{Index: "project", ID: "acme/hours"}}, err
+}
+
+// A search says what the other indexes list, and beside it which one did not answer.
+func TestASearchSaysWhichIndexFailed(t *testing.T) {
+	s := newSite(t, nil)
+	s.bind(root, tenants.PlatformAdmin)
+	kerneltest.Mount(s.root, kernel.Define(kernel.Plugin{ID: "aiops-test/half", Provides: []kernel.AnyKey{pluginmanager.Key},
+		Apply: func(c *kernel.Context, _ any) error {
+			return pluginmanager.Key.Provide(c, pluginmanager.Manager(half{}))
+		}}))
+	for query, want := range map[string]string{"hours": `{"found":[{"index":"project","id":"acme/hours",`, "": `{"found":[]`} {
+		code, text := s.asks(root, "POST "+plugins+"/search", `{"query": "`+query+`"}`)
+		if want = strings.Replace(want, `{"found"`, `"found"`, 1); code != 200 || !strings.Contains(text, want) || !strings.Contains(text, "the index site: connection refused") {
+			t.Errorf("a search for %q = %d %s", query, code, text)
+		}
+	}
+}
+
+// Eight requests are open at most, and the next one is told to come again.
+func TestThePluginRoutesAreBounded(t *testing.T) {
+	s, f := newManaged(t)
+	f.Queue.Next = &reload.Result{Status: reload.Running}
+	s.asks(root, "GET "+plugins, "")
+	done := make(chan int, 8)
+	for range 8 {
+		go func() { code, _ := s.asks(root, "POST "+plugins+"/disable", `{"row": "echo"}`); done <- code }()
+	}
+	for end := time.Now().Add(20 * time.Second); len(f.Queue.Submissions()) < 8; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%d operations", len(f.Queue.Submissions()))
+		}
+	}
+	if code, as := s.lines(root, "GET "+plugins, ""); code != 429 || !as[0].Error.Has(wire.CauseBusy) {
+		t.Errorf("the ninth request = %d %+v", code, as)
+	}
+	for id := range 8 {
+		f.Queue.Finish(reload.ID(id+1), reload.Result{Status: reload.Passed})
+	}
+	for range 8 {
+		if code := <-done; code != 200 {
+			t.Errorf("an operation = %d", code)
+		}
+	}
+	if code, text := s.asks(root, "GET "+plugins, ""); code != 200 {
+		t.Error(fmt.Sprint("after them ", code, text))
+	}
+}

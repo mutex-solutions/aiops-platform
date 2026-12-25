@@ -25,6 +25,7 @@ import (
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/oci"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -632,13 +633,13 @@ func TestSignWritesTheReferrersOfCosign(t *testing.T) {
 	_, out, _, prefix := signed(t)
 	desc, _, blob := layout(t, out)
 	pubPEM, _ := os.ReadFile(prefix + ".pub")
-	pub, _, _ := LoadPublicKey(pubPEM)
+	pub, _, _ := signing.LoadPublicKey(pubPEM)
 	refs := layoutReferrers(t, out, desc, "application/vnd.dev.sigstore.bundle.v0.3+json")
 	var predicates []string
 	for _, r := range refs {
 		p := r.Annotations["dev.sigstore.bundle.predicateType"]
 		predicates = append(predicates, p)
-		st, err := VerifyStatement(pub, blob(r.Layers[0]), mustHex(t, desc.Digest.Encoded()))
+		st, err := signing.VerifyStatement(pub, blob(r.Layers[0]), mustHex(t, desc.Digest.Encoded()))
 		if err != nil || r.Layers[0].MediaType != "application/vnd.dev.sigstore.bundle.v0.3+json" || !strings.Contains(string(st), `"predicateType":"`+p+`"`) {
 			t.Errorf("the referrer %+v: %s, %v", r, st, err)
 		}
@@ -761,13 +762,13 @@ func TestVerifyRefusesAnotherSubject(t *testing.T) {
 	l, out, home, prefix := signed(t)
 	desc, _, _ := layout(t, out)
 	priv, _ := os.ReadFile(prefix + ".key")
-	k, err := LoadPrivateKey(priv, []byte("pw"))
+	k, err := signing.LoadPrivateKey(priv, []byte("pw"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	st := `{"_type":"https://in-toto.io/Statement/v1","subject":[{"name":"acme/other@0.1.0","digest":{"sha256":"` + desc.Digest.Encoded() +
 		`"}}],"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","predicate":{"definitions":{}}}`
-	b, err := SignStatement(k, []byte(st))
+	b, err := signing.SignStatement(k, []byte(st))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -802,7 +803,7 @@ func TestVerifyTakesTheSignatureOfCosign(t *testing.T) {
 	l, out, home, prefix := signed(t)
 	desc, _, _ := layout(t, out)
 	priv, _ := os.ReadFile(prefix + ".key")
-	k, err := LoadPrivateKey(priv, []byte("pw"))
+	k, err := signing.LoadPrivateKey(priv, []byte("pw"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -810,7 +811,7 @@ func TestVerifyTakesTheSignatureOfCosign(t *testing.T) {
 	// (github.com/sigstore/cosign/v3@v3.1.4/cmd/cosign/cli/sign/sign.go:158-179).
 	st := `{"_type":"https://in-toto.io/Statement/v1","subject":[{"digest":{"sha256":"` + desc.Digest.Encoded() +
 		`"},"annotations":{}}],"predicateType":"https://sigstore.dev/cosign/sign/v1","predicate":{}}`
-	b, err := SignStatement(k, []byte(st))
+	b, err := signing.SignStatement(k, []byte(st))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -830,7 +831,7 @@ func TestVerifyTakesTheSignatureOfCosign(t *testing.T) {
 		t.Fatal(err)
 	}
 	pub, _ := os.ReadFile(prefix + ".pub")
-	_, id, _ := LoadPublicKey(pub)
+	_, id, _ := signing.LoadPublicKey(pub)
 	if v, err := l.Verify(t.Context(), def.SpecRequest{Caller: caller(), Spec: out, Home: home}); err != nil || v.Signer != id || v.Steps[1].Outcome != "pass" {
 		t.Errorf("Verify of the signature cosign writes = %+v, %v; want the signer %s and the attestation verified", v, err, id)
 	}

@@ -19,10 +19,10 @@ import (
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	"github.com/mutex-solutions/aiops-platform/templates"
 	"github.com/mutex-solutions/aiops-platform/test/internal/exitenv"
-	"github.com/mutex-solutions/aiops-platform/test/trusted"
+	"github.com/mutex-solutions/aiops-platform/test/release"
 )
 
-const version = "v0.0.0-rc.1"
+const version = release.Version
 
 func TestS2bExit(t *testing.T) {
 	if testing.Short() {
@@ -53,11 +53,10 @@ func TestS2bExit(t *testing.T) {
 	x := exitenv.NewExit(t, repo, "image")
 	guard := newOutputGuard(x.Root)
 	x.CheckOutput = guard.command
-	x.OnSigned = func(contains func([]byte) bool) { guard.release = contains }
+	x.OnSigned = func(contains func([]byte) bool) { guard.release, guard.signed = contains, true }
 	registry := x.StartRegistry()
 	forms := append(exitenv.InProcess(templates.Registries...), exitenv.Form{Registry: "echoers", Remote: true})
-	x.BuildRelease([]byte(exitenv.Read(t, filepath.Join(repo, "test", "release", "dist.yaml"))), version, forms)
-	trusted.SignImage(t, x.ServerImage)
+	x.BuildRelease(forms)
 	secondServing(t, x)
 	packages := x.Packages(t, python, pyDir, version)
 	basePaths := seedPython(t, x)

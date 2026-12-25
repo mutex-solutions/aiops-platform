@@ -10,6 +10,7 @@ package jobstest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -23,51 +24,39 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
-// ID is the plugin id.
-const ID = "aiops-test/jobs-test"
-
 const tick = 10 * time.Millisecond
 
-// Plugin is the test provider. Each activation starts with an empty store.
-var Plugin = provider(func() *store { return &store{now: time.Now} })
-
-func provider(open func() *store) kernel.Plugin {
-	return kernel.Define(kernel.Plugin{
-		ID:       ID,
-		Inject:   []kernel.Dep{kernel.Need(launch.ModuleTableKey), kernel.Need(launch.DrainedKey)},
-		Provides: []kernel.AnyKey{jobs.Key},
-		Apply: func(c *kernel.Context, _ any) error {
-			w := &worker{s: open(), c: c}
-			modules := launch.ModuleTableKey.Of(c)
-			if err := w.s.join(w); err != nil {
-				return err
-			}
-			if err := jobs.Key.ProvideFor(c, func(caller *kernel.Context) jobs.Jobs {
-				return &view{w: w, modules: modules, caller: caller}
-			}); err != nil {
-				return err
-			}
-			if err := launch.DrainedKey.Of(c).Register(c, jobs.Key, w.s.drained); err != nil {
-				return err
-			}
-			c.When([]kernel.Dep{kernel.Need(durable.Key)}, func(d *kernel.Context) error {
-				return durable.Key.Of(d).Declare(d, durable.KindJobs, w.s.reconcile)
-			})
-			c.Go("jobs-test worker", func(std context.Context) error {
-				t := time.NewTicker(tick)
-				defer t.Stop()
-				for {
-					select {
-					case <-std.Done():
-						return nil
-					case <-t.C:
-						w.work(std)
-					}
-				}
-			})
-			return nil
-		},
+// provide is the whole of the plugin over the jobs of s.
+func provide(c *kernel.Context, s *store) error {
+	w := &worker{s: s, c: c}
+	modules := launch.ModuleTableKey.Of(c)
+	if err := w.s.join(w); err != nil {
+		return err
+	}
+	if err := jobs.Key.ProvideFor(c, func(caller *kernel.Context) jobs.Jobs {
+		return &view{w: w, modules: modules, caller: caller}
+	}); err != nil {
+		return err
+	}
+	if err := launch.DrainedKey.Of(c).Register(c, jobs.Key, w.s.drained); err != nil {
+		return err
+	}
+	c.When([]kernel.Dep{kernel.Need(durable.Key)}, func(d *kernel.Context) error {
+		return durable.Key.Of(d).Declare(d, durable.KindJobs, w.s.reconcile)
 	})
+	c.Go("jobs-test worker", func(std context.Context) error {
+		t := time.NewTicker(tick)
+		defer t.Stop()
+		for {
+			select {
+			case <-std.Done():
+				return nil
+			case <-t.C:
+				w.work(std)
+			}
+		}
+	})
+	return nil
 }
 
 type view struct {
@@ -94,11 +83,53 @@ func (v *view) plugin(kind string) (string, error) {
 	info, ok := v.modules.Lookup(entry, origin)
 	if ok && (kind == "" || slices.ContainsFunc(info.Durable.Entries, func(e any) bool {
 		m, _ := e.(map[string]any)
-		return m["kind"] == "jobKind" && m["name"] == kind
+		if m["kind"] != "jobKind" || m["name"] != kind {
+			return false
+		}
+		defer v.w.s.lock()()
+		if v.w.s.classes == nil {
+			v.w.s.classes = map[[2]string]string{}
+		}
+		v.w.s.classes[[2]string{info.ID, kind}], _ = m["class"].(string)
+		return true
 	})) {
 		return info.ID, nil
 	}
 	return "", fmt.Errorf("%w: plugin %q, kind %q", jobs.ErrKindUndeclared, info.ID, kind)
+}
+
+// tenantOf returns the handle of ctx, or the zero one for a caller that injects platformSql.
+func (v *view) tenantOf(ctx context.Context) (tenants.Handle, error) {
+	h, err := handleOf(ctx)
+	if errors.Is(err, jobs.ErrTenantRequired) {
+		entry, _ := kernel.EntryOf(v.caller)
+		origin, _ := loader.OriginScope.From(v.caller)
+		if info, _ := v.modules.Lookup(entry, origin); slices.Contains(info.Inject, sql.PlatformKey.Name()) {
+			return h, ctx.Err()
+		}
+	}
+	return h, err
+}
+
+func (v *view) Limit(ctx context.Context, class durable.QueueClass, rate jobs.Rate) error {
+	leave, err := v.enter()
+	if err != nil {
+		return err
+	}
+	defer leave()
+	h, err := handleOf(ctx)
+	if err != nil {
+		return err
+	}
+	if err := jobs.CheckLimit(class, rate); err != nil {
+		return err
+	}
+	defer v.w.s.lock()()
+	if v.w.s.rates == nil {
+		v.w.s.rates = map[limit]jobs.Rate{}
+	}
+	v.w.s.rates[limit{h.Tenant(), string(class)}] = rate
+	return nil
 }
 
 func (v *view) Enqueue(ctx context.Context, j jobs.Job) (string, error) {
@@ -133,7 +164,7 @@ func (v *view) EnqueueTx(tx sql.Tx, j jobs.Job) (string, error) {
 		return "", fmt.Errorf("%w: EnqueueTx needs a transaction", jobs.ErrInvalidSpec)
 	}
 	h := tx.Tenant()
-	if h.Tenant() == "" {
+	if h.Tenant() == "" && !sql.OfPlatform(tx) {
 		return "", fmt.Errorf("EnqueueTx in a transaction with no tenant: %w", jobs.ErrRule4)
 	}
 	if err := j.Validate(); err != nil {
@@ -172,9 +203,10 @@ func (v *view) Handle(c *kernel.Context, kind string, run jobs.Handler) error {
 	if err != nil {
 		return err
 	}
-	h := &handler{c: c, plugin: id, kind: kind, run: run}
+	tree, _ := tenants.Scope.From(v.caller)
+	h := &handler{c: c, tree: tree.Tenant(), plugin: id, kind: kind, run: run}
 	if err := add(c, v.w, "jobs:"+kind, &v.w.handlers, h, jobs.ErrKindTaken,
-		func(o *handler) bool { return o.plugin == id && o.kind == kind }); err != nil {
+		func(o *handler) bool { return o.tree == h.tree && o.plugin == id && o.kind == kind }); err != nil {
 		return err
 	}
 	c.Go("jobs-test attempts:"+kind, func(std context.Context) error {
@@ -191,9 +223,11 @@ func (v *view) Schedule(c *kernel.Context, ctx context.Context, s jobs.Schedule)
 		return err
 	}
 	defer leave()
-	h, ok := tenants.FromContext(ctx)
-	if !ok || h.Tenant() == "" {
+	h, err := v.tenantOf(ctx)
+	if errors.Is(err, jobs.ErrTenantRequired) {
 		return fmt.Errorf("a periodic schedule with no tenant: %w", jobs.ErrRule4)
+	} else if err != nil {
+		return err
 	}
 	cron, err := s.Parse()
 	if err != nil {
@@ -232,7 +266,7 @@ func (v *view) own(ctx context.Context, id string, fn func(*job) error) error {
 		return err
 	}
 	defer leave()
-	h, err := handleOf(ctx)
+	h, err := v.tenantOf(ctx)
 	if err != nil {
 		return err
 	}
@@ -256,7 +290,7 @@ func (v *view) CancelTx(tx sql.Tx, id string) error {
 	if tx == nil {
 		return fmt.Errorf("%w: CancelTx needs a transaction", jobs.ErrInvalidSpec)
 	}
-	if tx.Tenant().Tenant() == "" {
+	if tx.Tenant().Tenant() == "" && !sql.OfPlatform(tx) {
 		return fmt.Errorf("CancelTx in a transaction with no tenant: %w", jobs.ErrRule4)
 	}
 	leave, err := v.enter()

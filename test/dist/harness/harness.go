@@ -216,7 +216,7 @@ func PythonRemote(tb testing.TB, home, profile, dir, definitions string, bundle 
 		addr := l.Addr().String()
 		l.Close()
 		if startPython(tb, interpreter, repo, dir, module, filepath.Join(home, "remote", "instances", filepath.FromSlash(m.ID)), addr) {
-			return withLine(filepath.Join(home, "sidecars.json"), m.ID, addr)
+			return withLine(filepath.Join(home, "remote", "sidecars.json"), m.ID, addr)
 		}
 	}
 	return fmt.Errorf("the instance of %s does not listen", m.ID)
@@ -311,7 +311,7 @@ func remote(tb testing.TB, home, profile, bin string, manifest, bundle []byte, d
 		addr := l.Addr().String()
 		l.Close()
 		if inst := startRemote(tb, bin, filepath.Join(home, "remote", "instances", filepath.FromSlash(m.ID)), addr); inst != nil {
-			if err := withLine(filepath.Join(home, "sidecars.json"), m.ID, addr); err != nil {
+			if err := withLine(filepath.Join(home, "remote", "sidecars.json"), m.ID, addr); err != nil {
 				return nil, err
 			}
 			return inst, nil
@@ -463,6 +463,7 @@ type Options struct {
 	Limits  string          // content of the --limits file; default Limits
 	RefsDir string          // --refs-dir, the directory of ${file:} references; default: not passed
 	Context context.Context // ends the process when done (a test timeout); default Background
+	Signed  []byte          // the signed manifest that the binary embeds and the home trusts; default Signed
 	// Install writes more into the fresh home once it trusts the signed manifest and
 	// before the process starts: what plugin install keeps (trusted.Install). Optional.
 	Install func(home string) error
@@ -487,7 +488,7 @@ type Proc struct {
 	code   int
 }
 
-// Start runs the binary with a fresh home, which trusts Signed through the
+// Start runs the binary with a fresh home, which trusts Signed, or that of o, through the
 // operations row mounted for tb (test/trusted). The caller must call Stop or Kill; a test
 // registers it with t.Cleanup.
 func Start(tb testing.TB, bin string, o Options) (*Proc, error) {
@@ -499,7 +500,11 @@ func Start(tb testing.TB, bin string, o Options) (*Proc, error) {
 	if lim == "" {
 		lim = Limits
 	}
-	trusted.Write(tb, home, Signed)
+	signed := o.Signed
+	if signed == nil {
+		signed = Signed
+	}
+	trusted.Write(tb, home, signed)
 	if o.Install != nil {
 		if err := o.Install(home); err != nil {
 			_ = os.RemoveAll(home) // no process for the caller to release
@@ -524,24 +529,45 @@ func Start(tb testing.TB, bin string, o Options) (*Proc, error) {
 	for _, p := range o.Patches {
 		args = append(args, "--patch", p)
 	}
-	p := &Proc{Home: home, out: &syncBuf{}, exited: make(chan struct{})}
 	ctx := o.Context
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	p.cmd = proc.Command(ctx, bin, args...)
-	p.cmd.Env = append(os.Environ(), o.Env...)
-	p.cmd.Stdout, p.cmd.Stderr = p.out, p.out
-	// proc starts it so that it dies with this process (see package proc).
-	child, err := proc.Start(p.cmd)
+	cmd := proc.Command(ctx, bin, args...)
+	cmd.Env = append(os.Environ(), o.Env...)
+	p, err := starts(home, cmd)
 	if err != nil {
 		_ = os.RemoveAll(home)
+	}
+	return p, err
+}
+
+// Again starts a process that has ended once more, on its home and with its arguments, and ends it
+// with ctx. The files by which a Snapshot is read are those of the new process.
+func (p *Proc) Again(ctx context.Context) (*Proc, error) {
+	<-p.exited
+	for _, name := range []string{serve.StatusFile, teststate.File, teststate.KernelFile} {
+		if err := os.Remove(filepath.Join(p.RunDir(), name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	cmd := proc.Command(ctx, p.cmd.Path, p.cmd.Args[1:]...)
+	cmd.Env = p.cmd.Env
+	return starts(p.Home, cmd)
+}
+
+func starts(home string, cmd *exec.Cmd) (*Proc, error) {
+	p := &Proc{Home: home, cmd: cmd, out: &syncBuf{}, exited: make(chan struct{})}
+	cmd.Stdout, cmd.Stderr = p.out, p.out
+	// proc starts it so that it dies with this process (see package proc).
+	child, err := proc.Start(cmd)
+	if err != nil {
 		return nil, err
 	}
 	p.child = child
 	go func() {
 		<-child.Done()
-		p.code = p.cmd.ProcessState.ExitCode()
+		p.code = cmd.ProcessState.ExitCode()
 		close(p.exited)
 	}()
 	return p, nil

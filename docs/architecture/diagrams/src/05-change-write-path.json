@@ -8,7 +8,7 @@
   "column_fit": "spread",
   "viewBox": [
    1080,
-   690
+   774
   ],
   "legend": {
    "mode": "hidden"
@@ -19,19 +19,19 @@
    "id": "change-hub",
    "type": "security",
    "label": "change-hub",
-   "sublabel": "ledger, token, checks"
-  },
-  {
-   "id": "ledger",
-   "type": "database",
-   "label": "ledger",
-   "sublabel": "change_hub schema"
+   "sublabel": "ledger, token, verdict"
   },
   {
    "id": "signals",
    "type": "database",
    "label": "Signal rows",
    "sublabel": "resolved webhooks"
+  },
+  {
+   "id": "checks",
+   "type": "security",
+   "label": "checks",
+   "sublabel": "two verifiers rows"
   },
   {
    "id": "remediation",
@@ -61,84 +61,98 @@
  "segments": [
   {
    "from": 160,
-   "to": 372,
+   "to": 414,
    "label": "Apply"
   },
   {
-   "from": 394,
-   "to": 606,
+   "from": 436,
+   "to": 690,
    "label": "Verify"
   }
  ],
  "messages": [
   {
+   "from": "remediation",
+   "to": "change-hub",
+   "y": 186,
+   "label": "dispatch, fresh plan",
+   "variant": "emphasis"
+  },
+  {
    "from": "change-hub",
    "to": "remediation",
-   "y": 186,
-   "label": "Apply, ChangeToken",
-   "variant": "emphasis"
+   "y": 228,
+   "label": "ChangeToken",
+   "variant": "return"
   },
   {
    "from": "remediation",
    "to": "lease",
-   "y": 228,
+   "y": 270,
    "label": "Write, token",
    "variant": "security"
   },
   {
    "from": "remediation",
    "to": "executor",
-   "y": 270,
+   "y": 312,
    "label": "Apply, one credential",
    "variant": "emphasis"
   },
   {
    "from": "executor",
    "to": "ext-customer-estate",
-   "y": 312,
+   "y": 354,
    "label": "typed write",
    "variant": "emphasis"
   },
   {
    "from": "remediation",
    "to": "change-hub",
-   "y": 354,
+   "y": 396,
    "label": "receipt",
    "variant": "return"
   },
   {
    "from": "change-hub",
+   "to": "checks",
+   "y": 462,
+   "label": "run two checks",
+   "variant": "default"
+  },
+  {
+   "from": "checks",
    "to": "signals",
-   "y": 420,
+   "y": 504,
    "label": "check 1, alerts",
    "variant": "default"
   },
   {
-   "from": "change-hub",
+   "from": "checks",
    "to": "remediation",
-   "y": 462,
+   "y": 546,
    "label": "check 2, Verify",
    "variant": "default"
   },
   {
    "from": "remediation",
    "to": "executor",
-   "y": 504,
+   "y": 588,
    "label": "Verify",
    "variant": "default"
   },
   {
    "from": "executor",
    "to": "ext-customer-estate",
-   "y": 546,
+   "y": 630,
    "label": "read-back",
    "variant": "default"
   },
   {
-   "from": "change-hub",
-   "to": "ledger",
-   "y": 588,
-   "label": "verdict",
+   "from": "checks",
+   "to": "change-hub",
+   "y": 672,
+   "label": "findings, one verdict",
    "variant": "emphasis"
   }
  ]

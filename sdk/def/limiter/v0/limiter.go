@@ -109,6 +109,10 @@ type Limiter interface {
 	// does not wait. The lease ends with its Release, or with the fiber of c, whose effect it
 	// is. The provider renews it until then: when the process is killed, or when the provider
 	// unloads before c does, it ends within the term of the provider's config.
+	//
+	// A provider that keeps an audit chain appends a record of a kept amount that nobody
+	// released, which may be in the commit of a later Acquire of the name. So a caller whose own
+	// transaction of sql has appended to the chain of the tenant ends it first.
 	Acquire(c *kernel.Context, ctx context.Context, r Request) (Lease, error)
 	// Allow takes n units of the bucket name and reports whether this replica had them. The
 	// bucket is that of the tenant of ctx, or one for the callers with no tenant.

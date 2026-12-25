@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"strings"
@@ -497,7 +498,7 @@ var errOutboxRollback = errors.New("roll back")
 type sqlRelay struct {
 	o    *outbox
 	mu   sync.Mutex
-	live map[[2]string]sqlSubscriber // by scope and topic
+	live map[[3]string]sqlSubscriber // by the tree of a tenant, "" for the process, scope and topic
 }
 
 type sqlSubscriber struct {
@@ -509,6 +510,7 @@ type sqlView struct {
 	r     *sqlRelay
 	act   *kernel.Context
 	drv   driver.Driver
+	tree  string
 	scope func() string
 }
 
@@ -531,7 +533,8 @@ func (r *sqlRelay) plugin() kernel.Plugin {
 				return nil
 			})
 			return events.Key.ProvideFor(c, func(caller *kernel.Context) events.Events {
-				return &sqlView{r: r, act: c, drv: drv, scope: func() string {
+				tree, _ := tenants.Scope.From(caller)
+				return &sqlView{r: r, act: c, drv: drv, tree: tree.Tenant(), scope: func() string {
 					e, _ := kernel.EntryOf(caller)
 					info, _ := modules.Lookup(e, "")
 					return info.Scope
@@ -551,10 +554,15 @@ func (v *sqlView) EmitTx(tx sql.Tx, e events.Event) error {
 		return events.ErrInvalidSpec
 	case events.CheckTopic(e.Topic) != nil:
 		return events.ErrTopicRequired
-	case tx.Tenant().Tenant() == "":
+	case tx.Tenant().Tenant() == "" && !sql.OfPlatform(tx):
 		return events.ErrRule4
 	}
 	ctx, raw := v.act.Std(), v.drv.Pgx(tx)
+	if sql.OfPlatform(tx) {
+		if _, err := raw.Exec(ctx, "SELECT set_config($1, $2, true)", driver.TenantSetting, tenants.Platform); err != nil {
+			return err
+		}
+	}
 	var prior string
 	if err := raw.QueryRow(ctx, "SELECT current_user").Scan(&prior); err != nil {
 		return err
@@ -581,8 +589,8 @@ func (v *sqlView) Subscribe(c *kernel.Context, topic string, h events.Handler) e
 	if h == nil {
 		return events.ErrInvalidSpec
 	}
-	k := [2]string{v.scope(), topic}
-	if err := v.r.register(c.Std(), k[0], k[1]); err != nil {
+	k := [3]string{v.tree, v.scope(), topic}
+	if err := v.r.register(c.Std(), k[1], k[2]); err != nil {
 		return err
 	}
 	return c.Effect("events:"+topic, func() (kernel.Disposer, error) {
@@ -615,7 +623,7 @@ func (r *sqlRelay) subscribers() (scopes, topics []string) {
 	defer r.mu.Unlock()
 	scopes, topics = []string{}, []string{}
 	for k := range r.live {
-		scopes, topics = append(scopes, k[0]), append(topics, k[1])
+		scopes, topics = append(scopes, k[1]), append(topics, k[2])
 	}
 	return scopes, topics
 }
@@ -639,29 +647,26 @@ func (r *sqlRelay) register(ctx context.Context, scope, topic string) error {
 
 // again registers a live subscriber once more. The lease holds it live until that is done:
 // one that leaves meanwhile may be purged, and would come back.
-func (r *sqlRelay) again(ctx context.Context, k [2]string) error {
-	r.mu.Lock()
-	s := r.live[k]
-	r.mu.Unlock()
-	if s.h == nil {
-		return nil
-	}
+func (r *sqlRelay) again(ctx context.Context, k [3]string, s sqlSubscriber) error {
 	leave, ok := s.c.Enter()
 	if !ok {
 		return nil
 	}
 	defer leave()
-	return r.register(ctx, k[0], k[1])
+	return r.register(ctx, k[1], k[2])
 }
 
 // pass makes the missing subscriptions and delivers the head of each one.
 func (r *sqlRelay) pass(ctx context.Context) error {
-	scopes, topics := r.subscribers()
-	for i := range scopes {
-		if err := r.again(ctx, [2]string{scopes[i], topics[i]}); err != nil {
+	r.mu.Lock()
+	live := maps.Clone(r.live)
+	r.mu.Unlock()
+	for k, s := range live {
+		if err := r.again(ctx, k, s); err != nil {
 			return err
 		}
 	}
+	scopes, topics := r.subscribers()
 	list := func(query string, args ...any) (out []sqlRow, err error) {
 		err = r.o.tx(ctx, r.o.maintainer, "", func(tx pgx.Tx) error {
 			rows, _ := tx.Query(ctx, query, args...)
@@ -698,7 +703,10 @@ func (r *sqlRelay) deliver(ctx context.Context, d sqlRow) (err error) {
 		return err
 	}
 	r.mu.Lock()
-	s := r.live[[2]string{d.Scope, d.Topic}]
+	s, ok := r.live[[3]string{d.Tenant, d.Scope, d.Topic}]
+	if !ok {
+		s = r.live[[3]string{"", d.Scope, d.Topic}]
+	}
 	r.mu.Unlock()
 	if s.h == nil {
 		return nil
@@ -713,7 +721,7 @@ func (r *sqlRelay) deliver(ctx context.Context, d sqlRow) (err error) {
 			err = fmt.Errorf("panic: %v", p)
 		}
 	}()
-	if err := s.h(tenantsfake.As(ctx, d.Tenant), e); err != nil {
+	if err := s.h(events.Delivered(tenantsfake.As(ctx, d.Tenant)), e); err != nil {
 		return err
 	}
 	_, err = outboxAsk[bool](ctx, r.o, r.o.caller, d.Tenant, "SELECT events_outbox.ack($1::uuid, $2)", d.ID, d.Seq)
@@ -787,7 +795,7 @@ func purgedElsewhere(t *testing.T, env conformance.Env, purge func(ctx context.C
 // mountSQLRelay mounts the relay over the outbox of a new database.
 func mountSQLRelay(t *testing.T) (*outbox, conformance.Env) {
 	o := newOutbox(t)
-	r := &sqlRelay{o: o, live: map[[2]string]sqlSubscriber{}}
+	r := &sqlRelay{o: o, live: map[[3]string]sqlSubscriber{}}
 	var mu sync.Mutex
 	rows := map[kernel.Entry]launch.ModuleInfo{}
 	lf, lp := launchfake.New()

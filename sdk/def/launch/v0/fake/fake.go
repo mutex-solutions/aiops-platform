@@ -13,11 +13,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
@@ -38,7 +40,10 @@ type Launcher struct {
 	RoleName    string
 	LayerList   []launch.Layer
 	Modules     []launch.CatalogEntry
+	Installed   []launch.CatalogEntry    // of installed remote plugins, which Lookup finds and Entries does not list
 	Keys        map[string]kernel.AnyKey // by key name, for Catalog.Key
+	Signers     map[string]string        // by the id of the artifact, for Catalog.Signer and ProfileContext.Signed
+	Dist        string                   // the digest of the distribution, for ProfileContext.Signed
 	Argv        []string
 	Flags       map[string]string
 	Switches    map[string]bool
@@ -89,6 +94,7 @@ type Launcher struct {
 	known   map[launch.Digest]bool // composed or replaced by a commit
 	drained map[drainedKey]bool    // active Drained() registrations, by entry and key
 	watched *Registration          // of Registration
+	tapped  atomic.Pointer[slog.Handler]
 }
 
 type drainedKey struct {
@@ -105,7 +111,7 @@ var (
 	_ launch.AppExit        = (*Launcher)(nil)
 )
 
-// New returns an empty launcher and the plugin that provides the twelve launch keys.
+// New returns an empty launcher and the plugin that provides the thirteen launch keys.
 // Each call returns a new plugin value, which a test lists in the provider binding
 // map to stand for the launcher. Each key serves a value with the methods of its own
 // interface only: Exits is the test's (no side door, 07-c4-plugin-sdk.md §4.3). The
@@ -117,7 +123,7 @@ func New() (*Launcher, kernel.Plugin) {
 		ID: "aiops/launch-fake",
 		Provides: []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey,
 			launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey,
-			launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey},
+			launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey, launch.LogTapKey},
 		Apply: func(c *kernel.Context, _ any) error {
 			for _, err := range []error{
 				launch.ProfileContextKey.Provide(c, served{f, c.Std()}),
@@ -132,6 +138,7 @@ func New() (*Launcher, kernel.Plugin) {
 				launch.ModuleSchemasKey.Provide(c, struct{ launch.ModuleSchemas }{schemas{f, c.Std()}}),
 				launch.DrainedKey.Provide(c, drain{f}),
 				launch.AvailabilityRecheckKey.Provide(c, availabilityRecheck{f, c.Std()}),
+				launch.LogTapKey.Provide(c, logTap{f}),
 			} {
 				if err != nil {
 					return err
@@ -139,6 +146,50 @@ func New() (*Launcher, kernel.Plugin) {
 			}
 			return nil
 		},
+	})
+}
+
+// LogHandler is the handler that a test gives the kernel as Config.LogHandler: what is
+// attached to logTap gets the records of the root's logger, and nothing else does.
+func (f *Launcher) LogHandler() slog.Handler { return logHandler{f: f} }
+
+type logHandler struct {
+	f    *Launcher
+	with []func(slog.Handler) slog.Handler
+}
+
+func (logHandler) Enabled(_ context.Context, l slog.Level) bool { return l >= slog.LevelInfo }
+
+func (h logHandler) Handle(ctx context.Context, r slog.Record) error {
+	p := h.f.tapped.Load()
+	if p == nil {
+		return nil
+	}
+	to := *p
+	for _, with := range h.with {
+		to = with(to)
+	}
+	return to.Handle(ctx, r)
+}
+
+func (h logHandler) WithAttrs(as []slog.Attr) slog.Handler {
+	h.with = append(slices.Clip(h.with), func(to slog.Handler) slog.Handler { return to.WithAttrs(as) })
+	return h
+}
+
+func (h logHandler) WithGroup(name string) slog.Handler {
+	h.with = append(slices.Clip(h.with), func(to slog.Handler) slog.Handler { return to.WithGroup(name) })
+	return h
+}
+
+type logTap struct{ f *Launcher }
+
+func (l logTap) Attach(c *kernel.Context, h slog.Handler) error {
+	return c.Effect("log tap", func() (kernel.Disposer, error) {
+		if !l.f.tapped.CompareAndSwap(nil, &h) {
+			return nil, errors.New("launch fake: a handler is attached to logTap already")
+		}
+		return func(context.Context) error { l.f.tapped.Store(nil); return nil }, nil
 	})
 }
 
@@ -732,6 +783,16 @@ func (f *Launcher) RequiredOf(c launch.Composition) (launch.RequiredSet, error) 
 	return f.requiredOf(c), nil
 }
 
+// Signed is the digest and the Signers of the test, for a composition that Commit would take.
+func (f *Launcher) Signed(c launch.Composition) (launch.Signed, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.knownLocked(c); err != nil {
+		return launch.Signed{}, err
+	}
+	return launch.Signed{Distribution: f.Dist, Signers: maps.Clone(f.Signers)}, nil
+}
+
 // requiredOf is Needed plus the rows of cur marked required, sorted. For a role other
 // than RoleAll ("" is RoleAll) a row of cur whose roles do not name it drops out, and
 // so does a key whose provider rows in cur all run elsewhere.
@@ -771,13 +832,15 @@ func (f *Launcher) requiredOf(cur launch.Composition) launch.RequiredSet {
 func (f *Launcher) Entries() []launch.CatalogEntry { return slices.Clone(f.Modules) }
 
 func (f *Launcher) Lookup(id string) (launch.CatalogEntry, bool) {
-	for _, e := range f.Modules {
+	for _, e := range slices.Concat(f.Modules, f.Installed) {
 		if e.ID == id {
 			return e, true
 		}
 	}
 	return launch.CatalogEntry{}, false
 }
+
+func (f *Launcher) Signer(id string) string { return f.Signers[id] }
 
 func (f *Launcher) Key(name string) (kernel.AnyKey, bool) {
 	k, ok := f.Keys[name]

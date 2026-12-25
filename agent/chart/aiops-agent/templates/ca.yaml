@@ -1,0 +1,10 @@
+{{- if .Values.ca }}
+# The authorities of the certificate of the gateway, which each collector mounts.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aiops-agent-ca
+  labels: {{ include "aiops-agent.labels" . | nindent 4 }}
+data:
+  ca.pem: {{ .Values.ca | quote }}
+{{- end }}

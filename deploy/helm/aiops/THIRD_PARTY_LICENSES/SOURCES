@@ -1,0 +1,11 @@
+The charts that this archive packages, unmodified, and the charts that are nested in them, the
+disabled ones too: name, version, repository of its source, and the SHA-256 of the archive or where
+in it the chart stands. No archive holds a licence file for all of them. Each is under the Apache
+License 2.0, whose text is in Apache-2.0-LICENSE beside this file. The licence of each source was read
+in its repository on 2026-12-24.
+
+crds 0.1.0 https://github.com/grafana/helm-charts in loki-21.2.0, at loki/charts/rollout-operator/charts/crds
+grafana 14.4.1 https://github.com/grafana-community/helm-charts sha256:08fcc1f997fa8545c7e6132242c57fba902d103c9d5ebbe42063beafa00ed3df
+loki 21.2.0 https://github.com/grafana-community/helm-charts sha256:d61d6fab49f33e5edad7a04f655649d36b25626e46e1ffc5dc1b385a07f4851f
+rollout-operator 0.54.0 https://github.com/grafana/helm-charts in loki-21.2.0, at loki/charts/rollout-operator
+tempo 3.2.1 https://github.com/grafana-community/helm-charts sha256:3389c896bd3c8f2a54f054ac00eb1881c34eff2b8e53053e3ad42c9f394925c3

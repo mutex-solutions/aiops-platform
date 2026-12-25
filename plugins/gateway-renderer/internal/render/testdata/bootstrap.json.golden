@@ -1,0 +1,34 @@
+{
+ "admin": {
+  "address": {
+   "socket_address": {
+    "address": "127.0.0.1",
+    "port_value": 9901
+   }
+  }
+ },
+ "dynamic_resources": {
+  "cds_config": {
+   "path_config_source": {
+    "path": "/etc/gateway/cds.json",
+    "watched_directory": {
+     "path": "/etc/gateway"
+    }
+   },
+   "resource_api_version": "V3"
+  },
+  "lds_config": {
+   "path_config_source": {
+    "path": "/etc/gateway/lds.json",
+    "watched_directory": {
+     "path": "/etc/gateway"
+    }
+   },
+   "resource_api_version": "V3"
+  }
+ },
+ "node": {
+  "cluster": "gateway",
+  "id": "gateway"
+ }
+}

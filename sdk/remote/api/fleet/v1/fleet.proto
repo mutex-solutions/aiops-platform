@@ -1,0 +1,162 @@
+// The management API of a fleet (04-c3-agent-fleet-gateway.md section 3.2 mgmt; ADR-068 decision
+// 35): the agents of a tenant, its features documents, its bootstrap tokens and its service
+// tokens. The row fleet serves each call at POST /aiops.fleet.v1.FleetService/<method> of the
+// public listener, with a message in JSON or in the binary form. The tenant is that of the caller.
+// A time is a text of RFC 3339 in UTC, and a span a number of seconds.
+syntax = "proto3";
+
+package aiops.fleet.v1;
+
+service FleetService {
+  // ListAgents lists the agents by id, the revoked ones too, page by page.
+  rpc ListAgents(ListAgentsRequest) returns (ListAgentsReply);
+  // GetAgent returns one agent, with the lines of its secrets.
+  rpc GetAgent(GetAgentRequest) returns (GetAgentReply);
+  // RevokeAgent ends an agent for good with every secret of it, or with a line that line of
+  // secrets alone.
+  rpc RevokeAgent(RevokeAgentRequest) returns (RevokeAgentReply);
+  // PutPipeline publishes a features document as the next revision of its pipeline.
+  rpc PutPipeline(PutPipelineRequest) returns (PutPipelineReply);
+  // ListPipelines lists the current revision of each pipeline, by name.
+  rpc ListPipelines(ListPipelinesRequest) returns (ListPipelinesReply);
+  // CreateBootstrapToken makes a token with which agents enrol. Its text is in this answer alone.
+  rpc CreateBootstrapToken(CreateBootstrapTokenRequest) returns (CreateBootstrapTokenReply);
+  // RevokeBootstrapToken ends a bootstrap token. The agents that enrolled with it stay.
+  rpc RevokeBootstrapToken(RevokeBootstrapTokenRequest) returns (RevokeBootstrapTokenReply);
+  // CreateServiceToken makes a token that reads through the gateway, or writes metrics. Its text
+  // is in this answer alone.
+  rpc CreateServiceToken(CreateServiceTokenRequest) returns (CreateServiceTokenReply);
+  // RevokeServiceToken ends a service token at the next render of the gateway.
+  rpc RevokeServiceToken(RevokeServiceTokenRequest) returns (RevokeServiceTokenReply);
+}
+
+message Agent {
+  string id = 1;
+  string entity = 2; // host:agent/<id>, or cluster:<name>
+  string kind = 3;   // host or cluster
+  string name = 4;
+  bool revoked = 5;
+  bool inactive = 6;       // not heard for three polls, or never
+  string enrolled_at = 7;
+  string last_seen = 8;    // absent for one that was never heard
+  string version = 9;
+  string config_state = 10; // UNSET, APPLIED, APPLYING or FAILED, as last reported
+  string config_error = 11;
+  string withheld = 12;     // why nothing composes for it now
+  string served_hash = 13;
+  map<string, string> remote_attributes = 14; // given by the server, which win
+  map<string, string> local_attributes = 15;  // reported by the agent
+  Facts facts = 16;                           // of its last enrolment
+}
+
+message Facts {
+  string hostname = 1;
+  string machine_id = 2;
+  string os = 3;
+  string arch = 4;
+  string distro = 5;
+  string kernel = 6;
+  string cluster_name = 7;
+  int32 pod_count = 8;
+}
+
+// SecretLine is the secrets of one holder of the agent id, a machine or a cluster.
+message SecretLine {
+  int32 number = 1;
+  string issued_at = 2;
+  string last_used_at = 3;
+  bool rotating = 4; // a newer secret stands beside the one of the two times
+  string newer_issued_at = 5;
+  string newer_last_used_at = 6;
+}
+
+message ListAgentsRequest {
+  int32 page_size = 1;   // 0 for 100, at most 1000
+  string page_token = 2; // next_page_token of the page before
+}
+
+message ListAgentsReply {
+  repeated Agent agents = 1;
+  string next_page_token = 2; // absent on the last page
+}
+
+message GetAgentRequest {
+  string id = 1;
+}
+
+message GetAgentReply {
+  Agent agent = 1;
+  int32 pods = 2; // of a cluster, as the token budget counts them
+  repeated SecretLine lines = 3;
+}
+
+message RevokeAgentRequest {
+  string id = 1;
+  int32 line = 2; // 0 for the agent, else the number of the one line that ends
+  bool older = 3; // with line: the older of its two secrets ends, and the line stays
+}
+
+message RevokeAgentReply {}
+
+message Pipeline {
+  string name = 1;
+  int32 revision = 2;
+  bool disabled = 3;
+  string author = 4;
+  string published_at = 5;
+  int32 parsed = 6;    // the configurations that were composed and parsed for the revision
+  string document = 7; // JSON, with every default
+}
+
+message PutPipelineRequest {
+  string document = 1; // JSON; the name in it is that of the pipeline
+  bool disabled = 2;   // the pipeline stays, and selects no agent
+  bool validate_only = 3;
+}
+
+message PutPipelineReply {
+  Pipeline pipeline = 1; // as published, or as it would be
+}
+
+message ListPipelinesRequest {}
+
+message ListPipelinesReply {
+  repeated Pipeline pipelines = 1;
+}
+
+message CreateBootstrapTokenRequest {
+  int64 ttl_seconds = 1;
+  int32 max_uses = 2;
+  string cidr = 3;                    // where it may be used from; absent for anywhere
+  map<string, string> attributes = 4; // of each agent that enrols with it
+}
+
+message CreateBootstrapTokenReply {
+  string id = 1;
+  string token = 2;
+  string expires_at = 3;
+}
+
+message RevokeBootstrapTokenRequest {
+  string id = 1;
+}
+
+message RevokeBootstrapTokenReply {}
+
+message CreateServiceTokenRequest {
+  string name = 1;
+  repeated string scopes = 2;
+  int64 life_seconds = 3; // 0 for 365 days
+}
+
+message CreateServiceTokenReply {
+  string id = 1;
+  string token = 2;
+  string expires_at = 3;
+}
+
+message RevokeServiceTokenRequest {
+  string id = 1;
+}
+
+message RevokeServiceTokenReply {}

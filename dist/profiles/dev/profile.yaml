@@ -1,6 +1,8 @@
 # The dev profile: the server profile of a developer's machine and of the S2a and S2b
 # exits (08-profiles-roadmap-adrs.md:687, :1226). It lists only bundles that hold a
-# built row, at S2a aiops-core, whose reload-socket serves plugin enable (ADR-060
-# decision 27; ADR-062 decision 2); each later step adds its bundle with its first row:
-# from S2b aiops-selfhost, with the row sidecars-static (ADR-063 decisions 22 and 39).
-bundles: [aiops-core, aiops-base, aiops-selfhost]
+# built row, at S2a aiops-core (ADR-060 decision 27); each later step adds its bundle with its first row:
+# from S2b aiops-selfhost, with the row sidecars-static (ADR-063 decisions 22 and 39) and from S6a the rows by which plugin
+# enable reaches the process (ADR-067 decisions 1 and 9), from
+# S7 aiops-stack, whose row fleet takes the templates of agent-base (ADR-068 decision 39), and from
+# S5 aiops-dev, which names an issuer on the developer's machine (ADR-066, P21).
+bundles: [aiops-core, aiops-base, aiops-stack, agent-base, aiops-selfhost, aiops-dev]

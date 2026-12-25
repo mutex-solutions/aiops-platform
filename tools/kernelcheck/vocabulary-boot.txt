@@ -17,14 +17,8 @@ estate
 # the commit that adds its register entry, from which the name lint U1 reads it over
 # sdk/, boot/ and loader/ (ADR-054 decisions 14 and 20; TestVocabularyLists). Words split
 # at case changes, so PostgreSQL reads as Postgre and SQL.
-envoy
-mimir
 alertmanager
-loki
-tempo
-pyroscope
 kafka
-grafana
 holmesgpt
 goalert
 tetragon

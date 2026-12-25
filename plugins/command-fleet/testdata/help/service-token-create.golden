@@ -1,0 +1,13 @@
+usage: aiopsctl service-token create --name <name> --scope <scope>... [--life <duration>]
+
+Make a service token, with which a program reads telemetry, and print it once.
+
+Flags:
+  --name <name>      the name of the program, which is the subject of the token
+  --scope <scope>    what the token may do: read scopes such as metrics:read, or metrics:write alone
+  --life <duration>  how long the token lives (default: 8760h)
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

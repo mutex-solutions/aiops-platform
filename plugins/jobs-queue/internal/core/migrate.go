@@ -98,6 +98,6 @@ func migrate(ctx context.Context, tx sql.Tx, step sd.MigrationStep) error {
 	if step.Version < lineVersion {
 		return nil
 	}
-	_, err = raw.Pgx().Exec(ctx, fmt.Sprintf(ours, pgx.Identifier{step.Schema}.Sanitize(), pgx.Identifier{step.Role}.Sanitize(), cancelKind, queueOf(cancelClass)))
+	_, err = raw.Pgx().Exec(ctx, fmt.Sprintf(ours, pgx.Identifier{step.Schema}.Sanitize(), pgx.Identifier{step.Role}.Sanitize(), cancelKind, queueOf(cancelClass, cohort)))
 	return err
 }

@@ -15,9 +15,12 @@ runtimes: [inproc]
 uses:
   - {key: cmdline, major: 0, as: need}
   - {key: composition, major: 0, as: need}
+  - {key: identities, major: 0, as: need}
   - {key: logger, major: 0, as: need}
   - {key: metrics, major: 0, as: want}
   - {key: moduleTable, major: 0, as: need}
+  - {key: ready, major: 0, as: need}
+  - {key: tenantMint, major: 0, as: need}
 provides:
   - {key: http, major: 0}
 registers: []
@@ -26,6 +29,14 @@ configSchema:
   $schema: https://json-schema.org/draft/2020-12/schema
   additionalProperties: false
   properties:
+    internalTLS:
+      additionalProperties: false
+      properties:
+        cert:
+          type: string
+        key:
+          type: string
+      type: object
     listen:
       additionalProperties: false
       properties:
@@ -36,12 +47,22 @@ configSchema:
         public:
           type: string
       type: object
+    tls:
+      additionalProperties: false
+      properties:
+        cert:
+          type: string
+        key:
+          type: string
+      type: object
   type: object
 durable: []
 requires:
   pluginApi: "0.6"
   definitions:
-    composition: ["0.2"]
-    http: ["0.1"]
-    launch: ["0.8"]
+    composition: ["0.3"]
+    http: ["0.2"]
+    identities: ["0.1"]
+    launch: ["0.9"]
     metrics: ["0.1"]
+    tenants: ["0.2"]

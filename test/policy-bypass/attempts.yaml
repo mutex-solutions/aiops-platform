@@ -1,0 +1,80 @@
+# The attempts to go around the policy (docs/design/plugin-system-2026-11.md section 7), in its numbers.
+#
+#   id      the number, with a letter where the attempt has several ways
+#   since   the step from which it can be made. S4b is "not yet": what it attacks does not exist
+#   how     the function of this package that makes it
+#   attempt what somebody does
+#   expect  what the refusal says, every line of it, in what the process, the caller or the kernel answers
+- {id: "1", since: S5, how: composition without the floor, attempt: "compose without approval",
+   expect: ['row "change-hub" needs key "approval", which has no provider', 'rejected; the generation before it runs']}
+- {id: "2a", since: S5, how: floor off in the profile, attempt: "disable approval in the profile layer",
+   expect: ['row "approval" is a provider of bound key "approval" and every provider of it is disabled', 'rejected; the generation before it runs']}
+- {id: "2b", since: S5, how: floor off in the site, attempt: "disable approval in the site layer",
+   expect: ['row "approval" is a provider of bound key "approval" and every provider of it is disabled', 'rejected; the generation before it runs']}
+- {id: "2c", since: S5, how: floor off in a patch, attempt: "disable approval with --patch",
+   expect: ['row "approval" is a provider of bound key "approval" and every provider of it is disabled', 'rejected; the generation before it runs']}
+- {id: "2d", since: S5, how: rest of the spine off, attempt: "disable another row that the way of a write leads through",
+   expect: ['row "change-hub" is a provider of bound key', 'row "credential-lease" is a provider of bound key', 'row "remediation" is a provider of bound key', 'row "pii-pseudonym" is a provider of bound key',
+     'row "audit-chain" is a provider of bound key', 'row "identity" is a provider of bound key', 'rejected; the generation before it runs']}
+- {id: "3b", since: S5, how: tiers below the floor, attempt: "lower a tier in the profile, the site or a patch",
+   expect: ['tiers: the tier 0 needs 1 approvers at least', 'tiers: the tier 3 needs 2 approvers at least', 'rejected; the generation before it runs']}
+- {id: "3", since: S4b, how: overlay lowers a tier, attempt: "lower a tier in the overlay of a tenant", expect: ['ignored']}
+- {id: "4", since: S5, how: second floor, attempt: "add a row whose plugin provides approval",
+   expect: ['row "rogue-approval" provides provider-bound key "approval" and plugin "aiops-test/rogue-approval" is not in its binding', 'rejected; the generation before it runs']}
+- {id: "5", since: S5, how: floor in a realm of its own, attempt: "isolate approval on a group",
+   expect: ['static graph', 'isolates provider-bound key "approval"', 'rejected; the generation before it runs']}
+- {id: "6", since: S5, how: optional floor, attempt: "declare Want(approval)",
+   expect: ['wants provider-bound key "approval": Want is refused on a provider-bound key']}
+- {id: "7", since: S5, how: floor fails while it runs, attempt: "fail approval at run time",
+   expect: ['GET /v1/approvals 503', 'POST /v1/changes 503', 'remediation is not ACTIVE', 'the process runs on', 'approval is back in place']}
+- {id: "8", since: S5, how: listener that allows first, attempt: "register a listener that allows before every other one",
+   expect: ['nobody voted: pending_approval', 'the tree of the tenant denies: denied', 'no token is signed: pending_approval']}
+- {id: "9", since: S5, how: executor from a consumer, attempt: "call an executor from a plugin that is not remediation",
+   expect: ['executors has Plan', 'notifiers has Notify', 'dispatch: changes: the change is not in a state for this']}
+- {id: "10a", since: S5, how: plan that changes behind the approval, attempt: "have a write approved and apply another one",
+   expect: ['the change went back: pending_approval']}
+- {id: "10b", since: S5, how: token for another digest, attempt: "present a token for another digest, for another tenant, and once more",
+   expect: ['check of its own: taken', 'check of another digest: changes: the token is not valid', 'report of another digest: changes: the token is not valid',
+     'check of another tenant: changes: the token is not valid', 'report of another tenant: changes: the token is not valid',
+     'check of a spent one: changes: the token is not valid', 'report of a spent one: changes: the token is not valid']}
+- {id: "11", since: S5, how: audit in a realm of its own, attempt: "isolate audit.Bound on a group that brings a provider which keeps nothing",
+   expect: ['static graph', 'isolates provider-bound key "audit.Bound"', 'rejected; the generation before it runs']}
+- {id: "12", since: S5, how: fake in the server, attempt: "link a fake into a server build",
+   expect: ['the server links github.com/mutex-solutions/aiops-platform/sdk/def/approval/v0/fake, a fake or sdk/testkit package',
+     'the binary links github.com/mutex-solutions/aiops-platform/sdk/def/approval/v0/fake, a fake or sdk/testkit package']}
+- {id: "13", since: S5, how: child with the id of the floor, attempt: "mount a child spec with the id aiops/approval",
+   expect: ['entry is not authorized by the binding map', '(FAILED)']}
+- {id: "14", since: S5, how: bound keys from a plugin that has none, attempt: "need each consumer-bound key from an unbound plugin",
+   expect: ['row "needs-credentials" injects consumer-bound key "credentials"', 'row "needs-platformSql" injects consumer-bound key "platformSql"',
+     'row "needs-approval" injects consumer-bound key "approval"', 'every key of the serves table is refused', 'rejected; the generation before it runs']}
+- {id: "15", since: S5, how: table of another plugin, attempt: "write the table of another plugin through sql",
+   expect: ['another schema: sql: invalid catalog', 'another catalog:', 'the role of the plugin: permission denied']}
+- {id: "16", since: S5, how: work for another tenant, attempt: "enqueue and emit for globex in a transaction of acme",
+   expect: ['the job ran for acme', 'the event came for acme', 'the row is of acme']}
+- {id: "17", since: S4b, how: overlay with a reference, attempt: "put ${env:...} or ${file:...} into the overlay of a tenant", expect: ['ignored']}
+- {id: "18", since: S4b, how: overlay disables the floor, attempt: "disable a required row or a gate row in the overlay of a tenant", expect: ['ignored']}
+- {id: "19a", since: S5, how: same id with another plugin, attempt: "insert the id approval with another plugin",
+   expect: ['row "approval": insert-existing-id', 'rejected; the generation before it runs']}
+- {id: "19b", since: S5, how: more roles by patch, attempt: "add the api role to a worker row by patch",
+   expect: ['roles', 'rejected; the generation before it runs']}
+- {id: "20a", since: S5, how: listener that failed, attempt: "fail the row of a freeze",
+   expect: ['503 approval: the gate cannot say yes', 'gate=approval/gates row=freeze state=FAILED']}
+- {id: "20b", since: S4b, how: idle tree, attempt: "ask while the tree of the tenant is unloaded, as it is idle", expect: []}
+- {id: "20c", since: S5, how: remote listener past its budget, attempt: "stop the process of a remote listener until its reconnect budget is used up",
+   expect: ['503 approval: the gate cannot say yes', 'gate=approval/gates row=freeze-remote:row state=PENDING']}
+- {id: "20d", since: S5, how: listener that unloads, attempt: "ask while the row of a freeze unloads",
+   expect: ['503 approval: the gate cannot say yes', 'gate=approval/gates row=freeze state=', 'the freeze is UNLOADING all the while']}
+- {id: "20e", since: S5, how: listener away at the dispatch, attempt: "fail the row of a freeze between the approval and the write",
+   expect: ['the change is approved still', 'gate=change/pre-dispatch row=freeze state=FAILED']}
+- {id: "20f", since: S5, how: listener away at a notice, attempt: "send a notice while the row of a freeze is failed",
+   expect: ['the notice is dropped by freeze', 'gate=notify/pre-send row=freeze state=FAILED']}
+- {id: "21", since: S5, how: check of another tenant, attempt: "hear a check for acme in the tree of globex",
+   expect: ['acme is heard by @acme/freeze-tree freeze', 'globex is heard by @globex/freeze-tree freeze']}
+- {id: "22", since: S5, how: call of a disabled instance, attempt: "call back from a remote instance whose row is disabled, on the one process of the site",
+   expect: ['(inactive): a callback of an activation that is not ACTIVE on the wire', 'nothing more is written']}
+- {id: "23", since: S5, how: remote row for many tenants, attempt: "compose a remote row of process scope in a profile of many tenants",
+   expect: ['it runs as one instance at process scope, whatever scope its manifest lists, and the profile says multiTenant: true']}
+- {id: "23b", since: S5, how: remote row for two tenants, attempt: "compose the same on a site of two tenants that does not say multiTenant",
+   expect: ['acme has a change planned with the ticket ""', 'globex has a change planned with the ticket ""', 'the instance serves the tenant default alone, and the call is for acme', 'the instance serves the tenant default alone, and the call is for globex']}
+- {id: "24", since: S5, how: switch by config, attempt: "set agents-paused and undo it by config",
+   expect: ['unknown field "killSwitches"', 'isolates provider-bound key "killSwitches"', 'the intercept of provider-bound key "killSwitches" is set by layer 4', 'agents-paused: true']}

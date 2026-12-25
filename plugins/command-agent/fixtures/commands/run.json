@@ -1,0 +1,16 @@
+[
+  {"argv": ["agent", "render", "--tier", "A"], "outcome": "ok", "stdout": "A linux amd64\n"},
+  {"argv": ["agent", "render", "--facts", "facts.env"], "outcome": "ok", "stdout": "B linux arm64\n"},
+  {"argv": ["agent", "render"], "outcome": "usage", "stdout": "", "stderr": "--tier, or --facts of a host, is required"},
+  {"argv": ["agent", "render", "--facts", "facts.env", "--os", "linux"], "outcome": "usage", "stdout": "", "stderr": "--facts says the tier"},
+  {"argv": ["agent", "render", "--tier", "D"], "outcome": "usage", "stdout": "", "stderr": "no agent runs on the tier"},
+  {"argv": ["agent", "render", "--tier", "A", "extra"], "outcome": "usage", "stdout": ""},
+  {"argv": ["agent", "render", "--tier", "A", "-f", "refused.yaml"], "outcome": "error", "stdout": "", "stderr": "refused.yaml"},
+  {"argv": ["agent", "render", "--profile", "agent-k8s", "--edge-url", "https://edge.example.com", "--facts", "facts.env"], "outcome": "usage", "stdout": "", "stderr": "are of a host"},
+  {"argv": ["agent", "render", "--profile", "agent-k8s", "--edge-url", "http://edge.example.com", "--cluster", "prod"], "outcome": "usage", "stdout": "", "stderr": "no https address"},
+  {"argv": ["agent", "render", "--tier", "A", "--cluster", "prod"], "outcome": "usage", "stdout": "", "stderr": "are of --profile agent-k8s"},
+  {"argv": ["agent", "check", "--agent", "agent", "--tier", "A", "--os", "linux"], "outcome": "ok", "stdout": "tier A, linux, amd64: accepted h\n"},
+  {"argv": ["agent", "check", "--agent", "agent", "--tier", "A", "--tier", "C", "--os", "windows"], "outcome": "error", "stdout": "tier A, windows, amd64: accepted h\n", "stderr": "tier C, windows, amd64: refused:\nno such block"},
+  {"argv": ["agent", "check"], "outcome": "usage", "stdout": "", "stderr": "--agent is required"},
+  {"argv": ["agent", "check", "--agent="], "outcome": "usage", "stdout": "", "stderr": "--agent names no file"}
+]

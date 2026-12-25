@@ -5,6 +5,11 @@
 // schedules are effects of the registrant's fiber; Enqueue and EnqueueTx carry the
 // caller's tenant handle, and EnqueueTx joins the caller's sql transaction.
 //
+// A job of the platform has no tenant: it comes from an EnqueueTx in a transaction of
+// platformSql, or from a schedule that a consumer of platformSql registered with no handle,
+// waits on a queue apart from those of the tenants, and runs with no handle (ADR-065 decision
+// 10). A handler that fans out mints a handle for each tenant and enqueues under it.
+//
 // A kind is named by its bare name and belongs to the calling plugin, which declares it
 // with its queue class in Spec.Durable: two plugins may use one name and never see each
 // other's jobs. A job of a kind that no live handler owns waits, uses no attempt and
@@ -15,8 +20,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
+	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -34,8 +41,9 @@ var (
 	ErrNotFound       = errors.New("jobs: job not found")
 	ErrRunning        = errors.New("jobs: the job is running elsewhere")
 	ErrInvalidSpec    = errors.New("jobs: invalid job specification")
-	// ErrRule4 names rule 4 of the transaction contract: work with no tenant needs
-	// platformSql, whose form lands at S4a (ADR-064 decisions 8 and 11).
+	// ErrRule4 names rule 4 of the transaction contract: work with no tenant needs a
+	// transaction of platformSql, and a schedule with none a caller that has that key
+	// (ADR-064 decision 8; ADR-065 decision 10).
 	ErrRule4 = errors.New("jobs: rule 4: work with no tenant handle needs platformSql")
 )
 
@@ -82,8 +90,8 @@ func (j Job) Validate() error {
 }
 
 // Handler runs one attempt of a job. Its context carries the handle of the tenant that
-// the job was written under, and ends when the registrant or the provider unloads and
-// when the job is cancelled.
+// the job was written under, none for a job of the platform, and ends when the registrant or
+// the provider unloads and when the job is cancelled.
 //
 // An attempt that returns nil completes the job. One that returns SnoozeFor ends as a
 // snooze. Any other error, or a panic, is a failed attempt: the job runs again after a
@@ -133,6 +141,53 @@ func (s Schedule) Parse() (Cron, error) {
 	return ParseCron(s.Cron)
 }
 
+// Rate is a number of jobs a minute.
+type Rate int
+
+// DefaultRate is the Rate that sets no limit of the tenant's own.
+const DefaultRate Rate = -1
+
+// CheckLimit checks what every provider refuses in a Limit: a class that is none of the
+// eight queue classes, and a rate below DefaultRate.
+func CheckLimit(class durable.QueueClass, rate Rate) error {
+	if _, err := (durable.Spec{JobKinds: []durable.JobKind{{Name: "any", Class: class}}}).Entries(); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidSpec, err)
+	}
+	if rate < DefaultRate {
+		return fmt.Errorf("%w: a rate of %d a minute", ErrInvalidSpec, rate)
+	}
+	return nil
+}
+
+// Bucket is the token bucket of a tenant and kind, the same rule for every provider. The zero
+// value is a full one.
+type Bucket struct {
+	Left float64   `json:"left"`
+	At   time.Time `json:"at"`
+}
+
+// Take refills the bucket at rate up to now, takes one token, and returns 0, or how long to
+// wait for one. A rate of 0 has none, and looks again in a minute.
+func (b *Bucket) Take(rate Rate, now time.Time) time.Duration {
+	if rate <= 0 {
+		return time.Minute
+	}
+	full := float64(rate)
+	if b.At.IsZero() {
+		b.Left, b.At = full, now
+	}
+	b.Left = min(full, b.Left+max(0, now.Sub(b.At).Minutes())*full)
+	if b.At.Before(now) {
+		b.At = now
+	}
+	// A wait that ended leaves the bucket at one token but for a rounding error.
+	if b.Left < 1-1e-6 {
+		return time.Duration(math.Ceil((1 - b.Left) / full * float64(time.Minute)))
+	}
+	b.Left--
+	return 0
+}
+
 // Jobs is the jobs view of one plugin. Every method but Drained returns
 // kernel.ErrInactive once the provider is released.
 type Jobs interface {
@@ -140,27 +195,33 @@ type Jobs interface {
 	// returns its id. Without a handle it is ErrTenantRequired.
 	Enqueue(ctx context.Context, job Job) (string, error)
 	// EnqueueTx inserts a job in the caller's transaction, stamped with its tenant: the
-	// job exists once tx commits, and never when it rolls back. A tx with no tenant is
-	// refused with ErrRule4.
+	// job exists once tx commits, and never when it rolls back. In a transaction of
+	// platformSql it is a job of the platform. A tx of sql with no tenant is refused with
+	// ErrRule4.
 	EnqueueTx(tx sql.Tx, job Job) (string, error)
 	// Handle registers h for the caller's kind as an effect of c, and refuses a second
 	// one while the first is registered (ErrKindTaken). A release of c waits for the
-	// attempts that h is running.
+	// attempts that h is running. In the tree of a tenant h is one of that tree and gets the
+	// jobs of its tenant alone; those of a tenant with no handler wait for one.
 	Handle(c *kernel.Context, kind string, h Handler) error
 	// Schedule registers a periodic schedule as an effect of c. ctx carries the handle of
-	// the tenant whose runs it makes; without one it is refused with ErrRule4. Of the
+	// the tenant whose runs it makes. Without one the runs are jobs of the platform, and a
+	// caller that does not inject platformSql is refused with ErrRule4. Of the
 	// replicas that registered a schedule the leader makes its runs, one for each minute
 	// that matches; a minute at whose start there is no leader, or the store does not
 	// answer the leader, is not made up for.
 	Schedule(c *kernel.Context, ctx context.Context, s Schedule) error
 	// Cancel ends a job of the caller's plugin and of the tenant of ctx. A waiting job
 	// never runs; the context of a running attempt ends, and no other follows it. A job
-	// that is final, unknown or another's is ErrNotFound.
+	// that is final, unknown or another's is ErrNotFound. A ctx with no handle names the
+	// jobs of the platform for a caller that injects platformSql, and is ErrTenantRequired
+	// for any other.
 	Cancel(ctx context.Context, id string) error
 	// CancelTx is Cancel in the caller's transaction, for a job of its tenant, one that tx
 	// enqueued included: the job ends once tx commits, and goes on when it rolls back. It
 	// frees the unique key of a job that waits for a later EnqueueTx of tx. ErrNotFound
-	// leaves tx as it was. A tx with no tenant is refused with ErrRule4.
+	// leaves tx as it was. In a transaction of platformSql it ends a job of the platform. A tx
+	// of sql with no tenant is refused with ErrRule4.
 	//
 	// A job that runs goes on until the commit, and its context ends soon after. One whose
 	// attempt ends before the commit, and that waits again, is final with the commit, which
@@ -177,6 +238,15 @@ type Jobs interface {
 	// job that another process runs is ErrRunning, and so is one that a process holds for a
 	// moment without running it, so the call may be tried again.
 	Snooze(ctx context.Context, id string, until time.Time) error
+	// Limit sets the token bucket of the tenant of ctx for the kinds of one queue class,
+	// whichever plugin declares them, until the next call: up to rate jobs of each kind
+	// start at once after a pause, and rate a minute from then on. 0 starts none, which pauses the class for the tenant, and
+	// DefaultRate gives it back to the config of the provider. A job over the budget waits
+	// and uses no attempt; one that waits when the rate rises starts within a minute, or
+	// after those of its tenant that come back before it where many wait. The jobs of the
+	// platform have no bucket. It is for the owner of the limits of a tenant, tenant-directory
+	// (ADR-065 decision 15), and no provider refuses another caller: this is a convention. A ctx with no handle is ErrTenantRequired.
+	Limit(ctx context.Context, class durable.QueueClass, rate Rate) error
 	// Leader reports whether this process holds the leadership of the provider, which one
 	// process of a site holds at a time.
 	Leader(ctx context.Context) (bool, error)

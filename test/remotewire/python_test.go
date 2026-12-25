@@ -22,7 +22,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -92,15 +91,14 @@ type instance struct {
 	cmd  *proc.Child
 }
 
-// freePort returns a port of the loopback that is free now.
+// freePort returns a port of the loopback that no other socket gets while the test runs.
 func freePort(t testing.TB) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	_, port, err := net.SplitHostPort(proc.Address(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
-	return strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	return port
 }
 
 // start starts the plugin of dir as `python -m <package>` with the environment of the

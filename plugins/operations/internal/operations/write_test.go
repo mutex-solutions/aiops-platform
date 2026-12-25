@@ -18,11 +18,13 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
 
 // newHome returns a home in a fresh directory with trust.yaml "before\n", which the
 // writes of these tests replace, and a short lock wait.
-func newHome(t *testing.T) Home {
+func newHome(t testing.TB) Home {
 	t.Helper()
 	h := Home{Dir: filepath.Join(t.TempDir(), "home"), LockWait: 50 * time.Millisecond}
 	if err := os.Mkdir(h.Dir, 0o700); err != nil {
@@ -109,8 +111,14 @@ func TestWriteReplacesAndCreates(t *testing.T) {
 			t.Errorf("%s: %v, %v; want mode 0600", rel, st, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(h.Dir, "snapshot")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the snapshot stays after the write: %v", err)
+	if es, err := os.ReadDir(filepath.Join(h.Dir, "snapshot")); err != nil || len(es) != 0 {
+		t.Errorf("the snapshot stays after the write: %v, %v", es, err)
+	}
+	// A container that runs the kernel finds each directory that it mounts apart.
+	for _, dir := range def.Mounts {
+		if st, err := os.Stat(filepath.Join(h.Dir, dir)); err != nil || !st.IsDir() || st.Mode().Perm() != 0o700 {
+			t.Errorf("%s: %v, %v; want a directory of mode 0700", dir, st, err)
+		}
 	}
 }
 
@@ -143,7 +151,7 @@ func TestHomeModesAndOwner(t *testing.T) {
 }
 
 // A run/ of another mode, as the S1 server created it with mode 0755, is set to 0700
-// by a write, which says so: reload-socket serves only from such a directory (ADR-047
+// by a write, which says so: aiopsctl trusts what a process leaves there (ADR-047
 // decision 14; ADR-062 decision 4).
 func TestWriteNarrowsTheModeOfRun(t *testing.T) {
 	h := Home{Dir: filepath.Join(t.TempDir(), "home"), LockWait: time.Second}
@@ -157,6 +165,159 @@ func TestWriteNarrowsTheModeOfRun(t *testing.T) {
 	st, serr := os.Stat(filepath.Join(h.Dir, "run"))
 	if err != nil || serr != nil || st.Mode().Perm() != 0o700 || !slices.ContainsFunc(done.Notes, func(n string) bool { return strings.Contains(n, "0700") }) {
 		t.Errorf("a write on a run/ of mode 0755: %+v, %v; run/ %v, %v; want mode 0700 and a note", done, err, st, serr)
+	}
+}
+
+// A write is over once no writer restores it any more, whatever stays of its snapshot: it is kept,
+// After runs, and a note names what stays. One whose snapshot is whole still, and that submitted
+// nothing, is restored like any other that fails, by the next writer where it cannot be now.
+func TestAWriteWhoseSnapshotStays(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes from a directory of mode 0500")
+	}
+	for _, x := range []struct {
+		name, stays   string
+		submits, kept bool
+	}{
+		{"the copies", snapshotDir + "/files", false, true},
+		{"the copies of one that submitted", snapshotDir + "/files", true, true},
+		{"the list", snapshotDir, false, false},
+		{"the list of one that submitted", snapshotDir, true, true},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			h := newHome(t)
+			before := tree(t, h)
+			dir := h.path(x.stays)
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+			after := false
+			shut := func() error { return os.Chmod(dir, 0o500) }
+			w := Write{Command: "test", Plan: plan(record("after\n")), After: func(*Done) { after = true }}
+			if w.Applied = func(*Done) error { return shut() }; x.submits {
+				w.Applied, w.Submit = nil, func(context.Context) error { return shut() }
+			}
+			done, err := h.Write(t.Context(), w)
+			if (err == nil) != x.kept || after != x.kept || (len(done.Written) > 0) != x.kept {
+				t.Errorf("write = %+v, %v, and After ran: %t; want it kept: %t", done, err, after, x.kept)
+			}
+			if x.kept && (len(done.Notes) != 1 || !strings.Contains(done.Notes[0], h.path(snapshotDir))) {
+				t.Errorf("the notes %q; want one that names what stays", done.Notes)
+			}
+			listed := x.kept && x.stays == snapshotDir
+			if !listed && strings.Contains(strings.Join(done.Notes, "; "), "no server starts") {
+				t.Errorf("the notes %q; want none that says so of a home with no list", done.Notes)
+			}
+			if !x.kept && (err == nil || !strings.Contains(err.Error(), "the next writer restores")) {
+				t.Errorf("the error %v; want that the next writer restores", err)
+			}
+			if err := os.Chmod(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			next, err := h.Write(t.Context(), Write{Command: "next", Plan: plan(nil)})
+			if err != nil {
+				t.Errorf("the next write: %v", err)
+			}
+			if listed { // what a server refuses to start on (boot, TestRunRefusesAStoppedWrite)
+				if note := strings.Join(done.Notes, "; "); !strings.Contains(note, "no server starts") || !strings.Contains(note, "aiopsctl profile sanitize") {
+					t.Errorf("the notes %q; want that no server starts, and what cures it", done.Notes)
+				}
+				if len(next.Notes) != 0 {
+					t.Errorf("the next write says %q of a write that was told as done", next.Notes)
+				}
+			}
+			if got := tree(t, h); equal(got, before) == x.kept || got["trust.yaml"] != map[bool]string{true: "after\n", false: "before\n"}[x.kept] {
+				t.Errorf("home %v after the next write; want it kept: %t", got, x.kept)
+			}
+		})
+	}
+}
+
+// Where snapshot/ cannot even be entered nobody knows whether a mark is in it, but a write that submitted
+// nothing never made one: the next writer restores its files, and the error says no other.
+func TestAWriteThatSubmittedNothingIsRestored(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root enters a directory of mode 0")
+	}
+	for name, x := range map[string]struct {
+		mode    os.FileMode
+		submits bool // and fails at the mark
+	}{"none to submit": {0, false}, "none to submit, listed": {0o400, false}, "no mark": {0, true}, "no mark, listed": {0o400, true}} {
+		h, failed := newHome(t), errors.New("applied failed")
+		before, dir := tree(t, h), h.path(snapshotDir)
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+		w := Write{Command: "test", Plan: plan(record("after\n")), Applied: func(*Done) error { return errors.Join(os.Chmod(dir, x.mode), failed) }}
+		if x.submits {
+			failed = fs.ErrPermission
+			w.Applied = func(*Done) error { return os.Chmod(dir, x.mode) }
+			w.Submit = func(context.Context) error { t.Error("a write with no mark submits"); return nil }
+		}
+		done, err := h.Write(t.Context(), w)
+		if !errors.Is(err, failed) || !strings.Contains(err.Error(), "the next writer restores") || len(done.Written) != 0 {
+			t.Errorf("%s: write = %+v, %v; want that the next writer restores", name, done, err)
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		next, err := h.Write(t.Context(), Write{Command: "next", Plan: plan(nil)})
+		if err != nil || len(next.Notes) != 1 || !strings.Contains(next.Notes[0], "restored the snapshot") || !equal(tree(t, h), before) {
+			t.Errorf("%s: the next write = %+v, %v, and the home is %v; want it restored", name, next, err, tree(t, h))
+		}
+	}
+}
+
+// A write whose submission was refused goes back whole or stays whole. Where a snapshot/ that takes no
+// change stops its restore, the next writer finishes it; where not even the mark of the submission can
+// be changed, which has the next writer keep the files, nothing is restored, and the error names them. A
+// mark that takes no word goes, and the write is restored at once.
+func TestARefusedWriteWhoseMarkStays(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes from a directory of mode 0500")
+	}
+	for name, x := range map[string]struct {
+		mode os.FileMode // of the directory
+		shut bool        // the mark takes no word
+	}{"the directory": {0o500, false}, "the mark too": {0o500, true}, "the mark alone": {0o700, true}, "all of it": {0, false}} {
+		t.Run(name, func(t *testing.T) {
+			h, stays, back := newHome(t), x.mode == 0 || x.shut && x.mode == 0o500, x.mode == 0o700
+			want, dir, refused := tree(t, h), h.path(snapshotDir), errors.New("refused")
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+			done, err := h.Write(t.Context(), Write{Command: "test", Plan: plan(record("after\n")), Submit: func(context.Context) error {
+				if stays {
+					want = map[string]string{"trust.yaml": "after\n", "verified/sha256-ab/record.yaml": "kind: distribution\n",
+						"verified/sha256-ab/manifest": "after\n", "verified/current": "sha256:ab\n"}
+				}
+				if x.shut {
+					if err := os.Chmod(h.path(snapshotSent), 0o400); err != nil {
+						t.Error(err)
+					}
+				}
+				return errors.Join(os.Chmod(dir, x.mode), refused)
+			}})
+			says := []string{"the next writer restores"}
+			if stays {
+				says = []string{"stay", "trust.yaml", "verified/sha256-ab", "verified/current"}
+			}
+			if x.mode == 0 { // nor the list of them be read
+				says = []string{"stay", "those that " + h.path(snapshotList) + " lists"}
+			}
+			if back {
+				says = nil
+				if got := tree(t, h); !equal(got, want) || !slices.Contains(done.Notes, "restored the home from its snapshot") {
+					t.Errorf("home %v and notes %q; want %v and that it was restored", got, done.Notes, want)
+				}
+			}
+			if !errors.Is(err, refused) || slices.ContainsFunc(says, func(s string) bool { return !strings.Contains(err.Error(), s) }) || (len(done.Written) > 0) != stays {
+				t.Errorf("write = %+v, %v; want the refusal and %q", done, err, says)
+			}
+			if err := os.Chmod(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.Write(t.Context(), Write{Command: "next", Plan: plan(nil)}); err != nil {
+				t.Errorf("the next write: %v", err)
+			}
+			if got := tree(t, h); !equal(got, want) {
+				t.Errorf("home %v after the next write; want %v", got, want)
+			}
+		})
 	}
 }
 
@@ -354,7 +515,7 @@ func TestKilledWriteIsRestoredByTheNextWriter(t *testing.T) {
 			h := newHome(t)
 			before := tree(t, h)
 			kill(t, h, mode)
-			if _, err := os.Stat(filepath.Join(h.Dir, "snapshot")); err != nil {
+			if _, err := os.Stat(filepath.Join(h.Dir, "snapshot", "paths.json")); err != nil {
 				t.Fatalf("the killed write left no snapshot: %v", err)
 			}
 			if got := tree(t, h); equal(got, before) {
@@ -465,8 +626,8 @@ func TestAStoppedRestoreResumes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var l paths
-	if err := json.Unmarshal(b, &l); err != nil || len(l.Replaced) != 0 || !slices.Equal(l.Created, []string{"verified"}) {
-		t.Fatalf("paths.json %s, %v; want only the created path that is left", b, err)
+	if err := json.Unmarshal(b, &l); err != nil || len(l.Replaced) != 0 || !slices.Equal(l.Created, []string{"verified/sha256-ab", "verified/current"}) {
+		t.Fatalf("paths.json %s, %v; want only the created paths that are left", b, err)
 	}
 	if got := tree(t, h)["trust.yaml"]; got != before["trust.yaml"] {
 		t.Fatalf("trust.yaml %q, want it restored to %q", got, before["trust.yaml"])

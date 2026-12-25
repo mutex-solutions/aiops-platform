@@ -1359,6 +1359,15 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
       each definition that the build serves marked `callback`: the generated test file
       of the binary hands them to `internal/remotesuite`, and it still references
       neither function of the seam (answer G2-QA).
+
+    Note of 2026-12-24 (decided under the owner's delegation of 2026-12-05): since the
+    proxy hands its one instance the calls for the tenant of its connection alone
+    (ADR-065 decision 5), a suite, whose cases call for several tenants, runs over `Over`,
+    whose value hands them all to the instance. The cross tests run the suites of
+    `echoers`, `stampers` and `notifiers` on a real server, so `test/remotewire/proxytest`
+    joins the two directories that may reference `Over` of `plugins/remote`, with a dial
+    that is `kernelside.Dial`. Alternatives: a field on `Factory`, which every distribution
+    could set; suites that call for one tenant, which would test the definitions less.
 33. **How the binary is run, and who starts the plugin's process.** In ADR-063
     decisions 9, 16, 17, 23, 42, 54 and 57, "the check runner" is `aiopsctl` running
     `plugin check`. Since the suites run in a test binary (decision 31), it is two
@@ -2506,3 +2515,100 @@ file to what a build writes; it changes no decision above.
   runtime has it by its ID alone, as `docker load` and `podman load` leave it, and asks no
   registry. The ID is the digest of the content. A machine with no route to a registry runs
   the stores of `plugin smoke` so.
+
+## Note of 2026-12-23 (S6a; ADR-067 decision 21)
+
+ADR-067, the scope of S6a, fixes what the input of `aiops-contrib` may hold: the release
+input unchanged, and the Go modules under `contrib/` at the release version. It gives no
+binding, sealed hook, required row or accepted licence and raises no pin, and the id
+`contrib/<name>` comes from the module `contrib/<name>` alone. How the builder reads,
+checks and serves those modules is recorded in this ADR with the code that builds it.
+
+## Addition of 2026-12-23 (S6a, contrib modules in a release build)
+
+Status: **accepted 2026-12-23 under the owner's delegation of 2026-12-05**, with the scope
+record of S6a (ADR-067 decision 21), which fixes what the input holds and leaves its form to
+this text; each point names its alternatives. It builds what `08` sections 1.5, 4 and L16 and
+ADR-060 decision 22 say of `dist/contrib.yaml`, and changes decision 28 in one point: a
+release also serves the Go modules under `contrib/`.
+
+- **The contrib input.** `dist/contrib.yaml` holds `extends: dist.yaml` and `contrib`, the
+  paths of the Go modules `contrib/<name>`. The builder takes it beside the release input,
+  whose modules, bindings and required set it leaves unchanged, and refuses every other
+  field, a binding, a sealed hook, a required row and an accepted licence among them.
+  Alternatives: a full copy of `dist.yaml` with more modules, which can drift from the
+  release and can hold a binding; and a list in `dist.yaml` itself, which would give the
+  input of `aiops` a field that `aiops` ignores.
+- **One version, one pipeline.** A release serves each Go module under `contrib/` as it
+  serves the six (decisions 23, 28 and 29), at the release version. A build of
+  `aiops-contrib` checks each against the hashes it serves and pins it (decision 40), runs
+  its suites with those of the first-party plugins and attests it (ADR-060 decision 50),
+  and holds it to the import boundary and to plugin vet, as a module of a site: it
+  imports the SDK and never the root module (`07` section 1). No job runs `plugin check` on
+  a contrib plugin, so the build fails for one on which the suite of a definition did not
+  run the half that the plugin owes, and names the plugin, the half and the definition: the
+  guard half of a definition that it provides, a registry or not, and the obligations half
+  of one that it registers with (`07` section 8.2). A plugin that does both owes both. A
+  test that is missing or that skips would else leave a signed statement with no suite.
+  `--allow-bump` never names one (decision 20). A module that declares no plugin fails: a
+  data pack has no module.
+- **The owner `contrib`.** The id `contrib/<name>` is admitted from the module
+  `contrib/<name>` of this repository alone, where the contrib input of the release lists
+  it, and that module declares no other id. Before, any of the six could declare an id of
+  that owner. A site's module is refused as before, whatever path it claims. A site that
+  builds on `aiops-contrib` keeps the contrib plugins that its release's signed manifest
+  records.
+- **No raised pin.** The build list of `aiops-contrib` is held to each version that the
+  `go.mod` of the served root module names, which are the versions that a build of `aiops`
+  selects; a contrib module that raises one fails the build with the module that requires
+  it. In the repository the root module requires each contrib module through a `replace`
+  line, so a raise shows as a change of the root `go.mod`, and `-mod=readonly` refuses a
+  build without it. Alternative: the signed manifest of `aiops` as a third input, which
+  says the same and can be another release's.
+- **In the repository.** `cmd/aiops-contrib` is `cmd/aiops` on the table of `dist/contrib`,
+  which `plugingen` generates. The manifest of each contrib plugin is text of the table,
+  since `go:embed` reads no file of another module. The signed manifest is written on that
+  of `aiops`, whose statements it keeps, and the suites of a contrib module run in that
+  module. The import rules of a server binary and the check of embedded files read both
+  binaries, a contrib module among their modules; the register check reads the build of
+  each contrib module, its tests too; and the import boundary and plugin vet of
+  `make check` read `contrib/` as they read `plugins/`. No shipped bundle has a row of a contrib plugin, so none is enabled; the input
+  lists no module until the first member of `contrib/`. (Both ended on 2026-12-24, by the
+  addition below.)
+
+## Addition of 2026-12-24 (S6a, the first contributed module)
+
+Status: **accepted 2026-12-24 under the owner's delegation of 2026-12-05** (ADR-067 decision
+21). `contrib/blob-dir`, a provider of `blob` on a directory of the host for a site of one
+process, is the first module of `dist/contrib.yaml`. With it come two points that the addition
+of 2026-12-23 left open.
+
+- **The rows ship in the image, disabled.** `08` section 1.5 has each row of a contrib plugin
+  disabled by default, and `07` section 8 has the row ship in the next image. The `bundle.yaml`
+  beside each plugin is part of the module table. The server and the `aiopsctl` of the
+  distribution put its rows behind those of `aiops-selfhost`, which each server profile of a
+  self-host lists, and of `aiops-cli`, for a plugin that brings a command. So `plugin enable` is
+  the one step of an operator, no profile differs between the two images, and a profile that the
+  home has a copy of holds the rows too. The
+  builder and `plugingen` refuse a bundle that is no block list, inserts nothing, patches a row,
+  or has a row that is enabled, required, without roles or of another plugin. Alternatives: a
+  bundle `aiops-contrib` in the profiles of that image alone, which the copy of a profile in a
+  home lacks, and which has the image `aiops` refuse a profile that names it; an optional bundle
+  that an operator adds, by which an image with nothing to build would need an edit of the
+  profile; and the state of 2026-12-23, by which the operator writes the row.
+- **A bound key that a contrib plugin needs is in the binding of the release.** The contrib input
+  holds no binding, and `blob` is an open key, but each provider of it needs two keys whose
+  consumers are bound: `moduleTable`, which says the scope of the row that calls, and `drained`,
+  by which a swap waits until its store is empty (ADR-064 decision 30). `dist.yaml` therefore lists
+  `contrib/blob-dir` as a consumer of both, and the contrib input still names no binding (ADR-067
+  decision 21). A maintainer sees the line in the change that adds the module. The builder writes
+  a consumer under `contrib/` into the signed manifest of a binary that links the plugin, and
+  leaves it out of one that does not, since boot stops on a binding of a plugin that its module
+  table lacks (`03` section 8.1). So the manifest of `aiops` is the one of before, and that of
+  `aiops-contrib` has each binding of `aiops` unchanged and its own plugins beside them, as it
+  has with the pins. A provider under `contrib/` in a binding is not treated so: it would change
+  who may provide a bound key, and boot refuses it in `aiops`. Alternatives: a field `bindings` of
+  the contrib input, which decision 21 refuses; the entry in both manifests, with a rule of boot
+  that passes over an absent plugin of `contrib/`, which weakens a check for a spelling; and a
+  provider that works out the scope by itself and registers no `Drained()`, which could then never
+  be replaced, since boot takes a provider with none for one that is not drained.

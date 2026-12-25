@@ -20,14 +20,15 @@ import (
 func TestConformance(t *testing.T) {
 	conformance.Run(t, func(t *testing.T, s conformance.Setup) (*kernel.Root, *kernel.Fiber) {
 		f, p := fake.New()
-		g := composition.Generation{Scope: composition.ScopeProcess}
+		g := composition.Generation{Scope: composition.ScopeProcess, Uncomposed: s.Uncomposed}
 		off := map[string]bool{}
 		for _, r := range s.Rows {
 			for _, u := range s.Plugins[r.Plugin].Hooks {
 				r.Hooks = append(r.Hooks, u.Hook())
 			}
-			if off[r.ID] = off[r.Parent] || slices.Contains(s.Disabled, r.ID) || slices.Contains(s.OtherRole, r.ID); off[r.ID] {
-				r.State = kernel.Pending
+			off[r.ID] = off[r.Parent] || slices.Contains(s.Disabled, r.ID) || slices.Contains(s.OtherRole, r.ID)
+			if scoped := slices.Contains(s.Scoped, r.ID); off[r.ID] || scoped {
+				r.State, r.Scoped = kernel.Pending, scoped && !off[r.ID]
 				g.Unmounted = append(g.Unmounted, r)
 				continue
 			}
@@ -47,7 +48,7 @@ func TestConformance(t *testing.T) {
 				}
 			}
 			if p, ok := s.Plugins[r.Plugin]; ok {
-				deftest.Active(t, c.Plugin(p, nil))
+				deftest.Active(t, c.Intercept(composition.Key, composition.RowInfo{ID: r.ID}).Plugin(p, nil))
 			}
 		}
 		return root, fb

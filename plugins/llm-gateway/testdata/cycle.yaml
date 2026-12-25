@@ -1,0 +1,9 @@
+# The row config of the generated tests, with the surface on, so that it registers its verifier.
+models:
+  - alias: default
+    provider: probe
+    model: suite
+    price: {inputPerMillion: "0", cachedInputPerMillion: "0", outputPerMillion: "0"}
+    contextTokens: 32768
+    outputTokens: 4096
+surface: {enabled: true}

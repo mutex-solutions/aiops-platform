@@ -1,0 +1,2702 @@
+{
+ "resources": [
+  {
+   "@type": "type.googleapis.com/envoy.config.listener.v3.Listener",
+   "address": {
+    "socket_address": {
+     "address": "0.0.0.0",
+     "port_value": 8443
+    }
+   },
+   "filter_chains": [
+    {
+     "filters": [
+      {
+       "name": "envoy.filters.network.http_connection_manager",
+       "typed_config": {
+        "@type": "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager",
+        "access_log": [
+         {
+          "name": "envoy.access_loggers.stdout",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog",
+           "log_format": {
+            "json_format": {
+             "details": "%RESPONSE_CODE_DETAILS%",
+             "duration_ms": "%DURATION%",
+             "flags": "%RESPONSE_FLAGS%",
+             "group": "%ROUTE_NAME%",
+             "method": "%REQ(:METHOD)%",
+             "received": "%BYTES_RECEIVED%",
+             "sent": "%BYTES_SENT%",
+             "status": "%RESPONSE_CODE%",
+             "tenant": "%DYNAMIC_METADATA(envoy.filters.http.jwt_authn:jwt_payload:orgid)%",
+             "time": "%START_TIME%"
+            }
+           }
+          }
+         }
+        ],
+        "early_header_mutation_extensions": [
+         {
+          "name": "envoy.http.early_header_mutation.header_mutation",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation",
+           "mutations": [
+            {
+             "remove": "X-Scope-OrgID"
+            }
+           ]
+          }
+         }
+        ],
+        "http2_protocol_options": {
+         "initial_connection_window_size": 1048576,
+         "initial_stream_window_size": 65536,
+         "max_concurrent_streams": 100
+        },
+        "http_filters": [
+         {
+          "name": "envoy.filters.http.jwt_authn",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication",
+           "providers": {
+            "agent": {
+             "audiences": [
+              "gateway"
+             ],
+             "claim_to_headers": [
+              {
+               "claim_name": "orgid",
+               "header_name": "X-Scope-OrgID"
+              }
+             ],
+             "forward": false,
+             "from_headers": [
+              {
+               "name": "Authorization",
+               "value_prefix": "Bearer "
+              }
+             ],
+             "issuer": "https://edge.example.net",
+             "jwt_cache_config": {
+              "jwt_cache_size": 250000
+             },
+             "local_jwks": {
+              "inline_string": "{\"keys\":[{\"kty\":\"EC\",\"crv\":\"P-256\",\"kid\":\"edge-1\",\"alg\":\"ES256\",\"use\":\"sig\",\"x\":\"rjTyop3ZDOXcfzks7SOC_UbeMG-mjKlD5VVt8Nj5Ttc\",\"y\":\"r0EUgDaAbZ8uShi27sg4A1bC_C4JRC8gpG3iFGWqjqc\"}]}"
+             },
+             "normalize_payload_in_metadata": {
+              "space_delimited_claims": [
+               "scope"
+              ]
+             },
+             "payload_in_metadata": "jwt_payload",
+             "require_expiration": true
+            },
+            "agent-fleet": {
+             "audiences": [
+              "gateway"
+             ],
+             "claim_to_headers": [
+              {
+               "claim_name": "orgid",
+               "header_name": "X-Scope-OrgID"
+              }
+             ],
+             "forward": true,
+             "from_headers": [
+              {
+               "name": "Authorization",
+               "value_prefix": "Bearer "
+              }
+             ],
+             "issuer": "https://edge.example.net",
+             "jwt_cache_config": {
+              "jwt_cache_size": 250000
+             },
+             "local_jwks": {
+              "inline_string": "{\"keys\":[{\"kty\":\"EC\",\"crv\":\"P-256\",\"kid\":\"edge-1\",\"alg\":\"ES256\",\"use\":\"sig\",\"x\":\"rjTyop3ZDOXcfzks7SOC_UbeMG-mjKlD5VVt8Nj5Ttc\",\"y\":\"r0EUgDaAbZ8uShi27sg4A1bC_C4JRC8gpG3iFGWqjqc\"}]}"
+             },
+             "normalize_payload_in_metadata": {
+              "space_delimited_claims": [
+               "scope"
+              ]
+             },
+             "payload_in_metadata": "jwt_payload",
+             "require_expiration": true
+            }
+           },
+           "requirement_map": {
+            "agent": {
+             "provider_name": "agent"
+            },
+            "agent-fleet": {
+             "provider_name": "agent-fleet"
+            }
+           },
+           "rules": [
+            {
+             "match": {
+              "prefix": "/"
+             },
+             "requires": {
+              "provider_name": "agent"
+             }
+            }
+           ]
+          }
+         },
+         {
+          "name": "gateway.deny",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC",
+           "rules": {
+            "action": "DENY",
+            "policies": {
+             "revoked": {
+              "permissions": [
+               {
+                "any": true
+               }
+              ],
+              "principals": [
+               {
+                "sourced_metadata": {
+                 "metadata_matcher": {
+                  "filter": "envoy.filters.http.jwt_authn",
+                  "path": [
+                   {
+                    "key": "jwt_payload"
+                   },
+                   {
+                    "key": "jti"
+                   }
+                  ],
+                  "value": {
+                   "or_match": {
+                    "value_matchers": [
+                     {
+                      "string_match": {
+                       "exact": "service-token-1"
+                      }
+                     },
+                     {
+                      "string_match": {
+                       "exact": "service-token-2"
+                      }
+                     }
+                    ]
+                   }
+                  }
+                 }
+                }
+               }
+              ]
+             }
+            }
+           }
+          }
+         },
+         {
+          "name": "gateway.scope",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC",
+           "rules": {
+            "action": "ALLOW",
+            "policies": {}
+           }
+          }
+         },
+         {
+          "name": "gateway.flood",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit",
+           "stat_prefix": "public"
+          }
+         },
+         {
+          "name": "envoy.filters.http.router",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.filters.http.router.v3.Router",
+           "suppress_envoy_headers": true
+          }
+         }
+        ],
+        "internal_address_config": {
+         "cidr_ranges": [
+          {
+           "address_prefix": "255.255.255.255",
+           "prefix_len": 32
+          }
+         ],
+         "unix_sockets": false
+        },
+        "local_reply_config": {
+         "mappers": [
+          {
+           "filter": {
+            "and_filter": {
+             "filters": [
+              {
+               "or_filter": {
+                "filters": [
+                 {
+                  "status_code_filter": {
+                   "comparison": {
+                    "op": "EQ",
+                    "value": {
+                     "default_value": 401,
+                     "runtime_key": "gateway.refused_401"
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "status_code_filter": {
+                   "comparison": {
+                    "op": "EQ",
+                    "value": {
+                     "default_value": 403,
+                     "runtime_key": "gateway.refused_403"
+                    }
+                   }
+                  }
+                 }
+                ]
+               }
+              },
+              {
+               "or_filter": {
+                "filters": [
+                 {
+                  "header_filter": {
+                   "header": {
+                    "name": ":path",
+                    "string_match": {
+                     "safe_regex": {
+                      "regex": "/api/v1/push(\\?.*)?"
+                     }
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "header_filter": {
+                   "header": {
+                    "name": ":path",
+                    "string_match": {
+                     "safe_regex": {
+                      "regex": "/api/v1/push(\\?.*)?"
+                     }
+                    }
+                   }
+                  }
+                 }
+                ]
+               }
+              }
+             ]
+            }
+           },
+           "headers_to_add": [
+            {
+             "append_action": "OVERWRITE_IF_EXISTS_OR_ADD",
+             "header": {
+              "key": "Retry-After",
+              "value": "30"
+             }
+            }
+           ],
+           "status_code": 503
+          }
+         ]
+        },
+        "merge_slashes": true,
+        "normalize_path": true,
+        "path_with_escaped_slashes_action": "REJECT_REQUEST",
+        "request_headers_timeout": "30s",
+        "route_config": {
+         "name": "public",
+         "virtual_hosts": [
+          {
+           "domains": [
+            "*"
+           ],
+           "name": "public",
+           "routes": [
+            {
+             "direct_response": {
+              "status": 413
+             },
+             "match": {
+              "headers": [
+               {
+                "name": ":method",
+                "string_match": {
+                 "safe_regex": {
+                  "regex": "POST"
+                 }
+                }
+               },
+               {
+                "name": "content-length",
+                "range_match": {
+                 "end": 9223372036854775807,
+                 "start": 104857601
+                }
+               }
+              ],
+              "path": "/api/v1/push"
+             },
+             "name": "metrics-write",
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "requirement_name": "agent"
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute",
+               "rbac": {
+                "rules": {
+                 "action": "ALLOW",
+                 "policies": {
+                  "metrics:write": {
+                   "permissions": [
+                    {
+                     "any": true
+                    }
+                   ],
+                   "principals": [
+                    {
+                     "and_ids": {
+                      "ids": [
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "scope"
+                           }
+                          ],
+                          "value": {
+                           "list_match": {
+                            "one_of": {
+                             "string_match": {
+                              "exact": "metrics:write"
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       },
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "orgid"
+                           }
+                          ],
+                          "value": {
+                           "string_match": {
+                            "safe_regex": {
+                             "regex": "[^|]+"
+                            }
+                           }
+                          }
+                         }
+                        }
+                       }
+                      ]
+                     }
+                    }
+                   ]
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "match": {
+              "headers": [
+               {
+                "name": ":method",
+                "string_match": {
+                 "safe_regex": {
+                  "regex": "POST"
+                 }
+                }
+               }
+              ],
+              "path": "/api/v1/push"
+             },
+             "name": "metrics-write",
+             "route": {
+              "cluster": "metrics-store.distributor",
+              "timeout": "300s"
+             },
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "requirement_name": "agent"
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute",
+               "rbac": {
+                "rules": {
+                 "action": "ALLOW",
+                 "policies": {
+                  "metrics:write": {
+                   "permissions": [
+                    {
+                     "any": true
+                    }
+                   ],
+                   "principals": [
+                    {
+                     "and_ids": {
+                      "ids": [
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "scope"
+                           }
+                          ],
+                          "value": {
+                           "list_match": {
+                            "one_of": {
+                             "string_match": {
+                              "exact": "metrics:write"
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       },
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "orgid"
+                           }
+                          ],
+                          "value": {
+                           "string_match": {
+                            "safe_regex": {
+                             "regex": "[^|]+"
+                            }
+                           }
+                          }
+                         }
+                        }
+                       }
+                      ]
+                     }
+                    }
+                   ]
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "match": {
+              "headers": [
+               {
+                "name": ":method",
+                "string_match": {
+                 "safe_regex": {
+                  "regex": "GET|POST"
+                 }
+                }
+               }
+              ],
+              "path": "/prometheus/api/v1/query"
+             },
+             "name": "metrics-read",
+             "route": {
+              "cluster": "metrics-store.query",
+              "timeout": "300s"
+             },
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "requirement_name": "agent"
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute",
+               "rbac": {
+                "rules": {
+                 "action": "ALLOW",
+                 "policies": {
+                  "metrics:read": {
+                   "permissions": [
+                    {
+                     "any": true
+                    }
+                   ],
+                   "principals": [
+                    {
+                     "and_ids": {
+                      "ids": [
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "scope"
+                           }
+                          ],
+                          "value": {
+                           "list_match": {
+                            "one_of": {
+                             "string_match": {
+                              "exact": "metrics:read"
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       },
+                       {
+                        "or_ids": {
+                         "ids": [
+                          {
+                           "sourced_metadata": {
+                            "metadata_matcher": {
+                             "filter": "envoy.filters.http.jwt_authn",
+                             "path": [
+                              {
+                               "key": "jwt_payload"
+                              },
+                              {
+                               "key": "orgid"
+                              }
+                             ],
+                             "value": {
+                              "string_match": {
+                               "safe_regex": {
+                                "regex": "[^|]+"
+                               }
+                              }
+                             }
+                            }
+                           }
+                          },
+                          {
+                           "and_ids": {
+                            "ids": [
+                             {
+                              "sourced_metadata": {
+                               "metadata_matcher": {
+                                "filter": "envoy.filters.http.jwt_authn",
+                                "path": [
+                                 {
+                                  "key": "jwt_payload"
+                                 },
+                                 {
+                                  "key": "orgid"
+                                 }
+                                ],
+                                "value": {
+                                 "string_match": {
+                                  "safe_regex": {
+                                   "regex": ".+"
+                                  }
+                                 }
+                                }
+                               }
+                              }
+                             },
+                             {
+                              "sourced_metadata": {
+                               "metadata_matcher": {
+                                "filter": "envoy.filters.http.jwt_authn",
+                                "path": [
+                                 {
+                                  "key": "jwt_payload"
+                                 },
+                                 {
+                                  "key": "scope"
+                                 }
+                                ],
+                                "value": {
+                                 "list_match": {
+                                  "one_of": {
+                                   "string_match": {
+                                    "exact": "admin"
+                                   }
+                                  }
+                                 }
+                                }
+                               }
+                              }
+                             }
+                            ]
+                           }
+                          }
+                         ]
+                        }
+                       }
+                      ]
+                     }
+                    }
+                   ]
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "match": {
+              "headers": [
+               {
+                "name": ":method",
+                "string_match": {
+                 "safe_regex": {
+                  "regex": "GET"
+                 }
+                }
+               }
+              ],
+              "path": "/prometheus/config/v1/rules"
+             },
+             "name": "rules",
+             "route": {
+              "cluster": "metrics-store.ruler",
+              "timeout": "300s"
+             },
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "requirement_name": "agent"
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute",
+               "rbac": {
+                "rules": {
+                 "action": "ALLOW",
+                 "policies": {
+                  "rules:read": {
+                   "permissions": [
+                    {
+                     "any": true
+                    }
+                   ],
+                   "principals": [
+                    {
+                     "and_ids": {
+                      "ids": [
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "scope"
+                           }
+                          ],
+                          "value": {
+                           "list_match": {
+                            "one_of": {
+                             "string_match": {
+                              "exact": "rules:read"
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       },
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "orgid"
+                           }
+                          ],
+                          "value": {
+                           "string_match": {
+                            "safe_regex": {
+                             "regex": "[^|]+"
+                            }
+                           }
+                          }
+                         }
+                        }
+                       }
+                      ]
+                     }
+                    }
+                   ]
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "direct_response": {
+              "status": 413
+             },
+             "match": {
+              "headers": [
+               {
+                "name": ":method",
+                "string_match": {
+                 "safe_regex": {
+                  "regex": "POST"
+                 }
+                }
+               },
+               {
+                "name": "content-length",
+                "range_match": {
+                 "end": 9223372036854775807,
+                 "start": 8388609
+                }
+               }
+              ],
+              "safe_regex": {
+               "regex": "/fleet/collector\\.v1\\.CollectorService/[^/]+"
+              }
+             },
+             "name": "fleet",
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "requirement_name": "agent-fleet"
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute",
+               "rbac": {
+                "rules": {
+                 "action": "ALLOW",
+                 "policies": {
+                  "fleet": {
+                   "permissions": [
+                    {
+                     "any": true
+                    }
+                   ],
+                   "principals": [
+                    {
+                     "and_ids": {
+                      "ids": [
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "scope"
+                           }
+                          ],
+                          "value": {
+                           "list_match": {
+                            "one_of": {
+                             "string_match": {
+                              "exact": "fleet"
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       },
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "orgid"
+                           }
+                          ],
+                          "value": {
+                           "string_match": {
+                            "safe_regex": {
+                             "regex": "[^|]+"
+                            }
+                           }
+                          }
+                         }
+                        }
+                       }
+                      ]
+                     }
+                    }
+                   ]
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "match": {
+              "headers": [
+               {
+                "name": ":method",
+                "string_match": {
+                 "safe_regex": {
+                  "regex": "POST"
+                 }
+                }
+               }
+              ],
+              "safe_regex": {
+               "regex": "/fleet/collector\\.v1\\.CollectorService/[^/]+"
+              }
+             },
+             "name": "fleet",
+             "route": {
+              "cluster": "kernel-edge",
+              "timeout": "300s"
+             },
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "requirement_name": "agent-fleet"
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute",
+               "rbac": {
+                "rules": {
+                 "action": "ALLOW",
+                 "policies": {
+                  "fleet": {
+                   "permissions": [
+                    {
+                     "any": true
+                    }
+                   ],
+                   "principals": [
+                    {
+                     "and_ids": {
+                      "ids": [
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "scope"
+                           }
+                          ],
+                          "value": {
+                           "list_match": {
+                            "one_of": {
+                             "string_match": {
+                              "exact": "fleet"
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       },
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "orgid"
+                           }
+                          ],
+                          "value": {
+                           "string_match": {
+                            "safe_regex": {
+                             "regex": "[^|]+"
+                            }
+                           }
+                          }
+                         }
+                        }
+                       }
+                      ]
+                     }
+                    }
+                   ]
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "direct_response": {
+              "status": 413
+             },
+             "match": {
+              "headers": [
+               {
+                "name": ":method",
+                "string_match": {
+                 "safe_regex": {
+                  "regex": "POST"
+                 }
+                }
+               },
+               {
+                "name": "content-length",
+                "range_match": {
+                 "end": 9223372036854775807,
+                 "start": 65537
+                }
+               }
+              ],
+              "path": "/v1/enrol"
+             },
+             "name": "auth",
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "disabled": true
+              },
+              "gateway.flood": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit",
+               "filter_enabled": {
+                "default_value": {
+                 "denominator": "HUNDRED",
+                 "numerator": 100
+                }
+               },
+               "filter_enforced": {
+                "default_value": {
+                 "denominator": "HUNDRED",
+                 "numerator": 100
+                }
+               },
+               "response_headers_to_add": [
+                {
+                 "append_action": "OVERWRITE_IF_EXISTS_OR_ADD",
+                 "header": {
+                  "key": "Retry-After",
+                  "value": "1"
+                 }
+                }
+               ],
+               "stat_prefix": "flood",
+               "token_bucket": {
+                "fill_interval": "1s",
+                "max_tokens": 500,
+                "tokens_per_fill": 500
+               }
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute"
+              }
+             }
+            },
+            {
+             "match": {
+              "headers": [
+               {
+                "name": ":method",
+                "string_match": {
+                 "safe_regex": {
+                  "regex": "POST"
+                 }
+                }
+               }
+              ],
+              "path": "/v1/enrol"
+             },
+             "name": "auth",
+             "route": {
+              "cluster": "kernel-edge",
+              "timeout": "300s"
+             },
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "disabled": true
+              },
+              "gateway.flood": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit",
+               "filter_enabled": {
+                "default_value": {
+                 "denominator": "HUNDRED",
+                 "numerator": 100
+                }
+               },
+               "filter_enforced": {
+                "default_value": {
+                 "denominator": "HUNDRED",
+                 "numerator": 100
+                }
+               },
+               "response_headers_to_add": [
+                {
+                 "append_action": "OVERWRITE_IF_EXISTS_OR_ADD",
+                 "header": {
+                  "key": "Retry-After",
+                  "value": "1"
+                 }
+                }
+               ],
+               "stat_prefix": "flood",
+               "token_bucket": {
+                "fill_interval": "1s",
+                "max_tokens": 500,
+                "tokens_per_fill": 500
+               }
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute"
+              }
+             }
+            },
+            {
+             "direct_response": {
+              "status": 404
+             },
+             "match": {
+              "prefix": "/"
+             },
+             "name": "none",
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "disabled": true
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute"
+              }
+             }
+            }
+           ]
+          }
+         ]
+        },
+        "stat_prefix": "public",
+        "use_remote_address": true,
+        "xff_num_trusted_hops": 0
+       }
+      }
+     ],
+     "transport_socket": {
+      "name": "envoy.transport_sockets.tls",
+      "typed_config": {
+       "@type": "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext",
+       "common_tls_context": {
+        "alpn_protocols": [
+         "h2",
+         "http/1.1"
+        ],
+        "tls_certificates": [
+         {
+          "certificate_chain": {
+           "filename": "/etc/gateway-tls/tls.crt"
+          },
+          "private_key": {
+           "filename": "/etc/gateway-tls/tls.key"
+          }
+         }
+        ],
+        "tls_params": {
+         "tls_minimum_protocol_version": "TLSv1_2"
+        }
+       }
+      }
+     }
+    }
+   ],
+   "listener_filters": [
+    {
+     "name": "envoy.filters.listener.proxy_protocol",
+     "typed_config": {
+      "@type": "type.googleapis.com/envoy.extensions.filters.listener.proxy_protocol.v3.ProxyProtocol"
+     }
+    }
+   ],
+   "name": "public",
+   "per_connection_buffer_limit_bytes": 65536
+  },
+  {
+   "@type": "type.googleapis.com/envoy.config.listener.v3.Listener",
+   "address": {
+    "socket_address": {
+     "address": "0.0.0.0",
+     "port_value": 8444
+    }
+   },
+   "filter_chains": [
+    {
+     "filter_chain_match": {
+      "source_prefix_ranges": [
+       {
+        "address_prefix": "255.255.255.255",
+        "prefix_len": 32
+       }
+      ]
+     },
+     "filters": [
+      {
+       "name": "envoy.filters.network.http_connection_manager",
+       "typed_config": {
+        "@type": "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager",
+        "access_log": [
+         {
+          "name": "envoy.access_loggers.stdout",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog",
+           "log_format": {
+            "json_format": {
+             "details": "%RESPONSE_CODE_DETAILS%",
+             "duration_ms": "%DURATION%",
+             "flags": "%RESPONSE_FLAGS%",
+             "group": "%ROUTE_NAME%",
+             "method": "%REQ(:METHOD)%",
+             "received": "%BYTES_RECEIVED%",
+             "sent": "%BYTES_SENT%",
+             "status": "%RESPONSE_CODE%",
+             "tenant": "%DYNAMIC_METADATA(envoy.filters.http.jwt_authn:jwt_payload:orgid)%",
+             "time": "%START_TIME%"
+            }
+           }
+          }
+         }
+        ],
+        "early_header_mutation_extensions": [
+         {
+          "name": "envoy.http.early_header_mutation.header_mutation",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation",
+           "mutations": [
+            {
+             "remove": "X-Scope-OrgID"
+            }
+           ]
+          }
+         }
+        ],
+        "http2_protocol_options": {
+         "initial_connection_window_size": 1048576,
+         "initial_stream_window_size": 65536,
+         "max_concurrent_streams": 100
+        },
+        "http_filters": [
+         {
+          "name": "envoy.filters.http.jwt_authn",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication",
+           "providers": {
+            "agent": {
+             "audiences": [
+              "gateway"
+             ],
+             "claim_to_headers": [
+              {
+               "claim_name": "orgid",
+               "header_name": "X-Scope-OrgID"
+              }
+             ],
+             "forward": false,
+             "from_headers": [
+              {
+               "name": "Authorization",
+               "value_prefix": "Bearer "
+              }
+             ],
+             "issuer": "https://edge.example.net",
+             "jwt_cache_config": {
+              "jwt_cache_size": 250000
+             },
+             "local_jwks": {
+              "inline_string": "{\"keys\":[{\"kty\":\"EC\",\"crv\":\"P-256\",\"kid\":\"edge-1\",\"alg\":\"ES256\",\"use\":\"sig\",\"x\":\"rjTyop3ZDOXcfzks7SOC_UbeMG-mjKlD5VVt8Nj5Ttc\",\"y\":\"r0EUgDaAbZ8uShi27sg4A1bC_C4JRC8gpG3iFGWqjqc\"}]}"
+             },
+             "normalize_payload_in_metadata": {
+              "space_delimited_claims": [
+               "scope"
+              ]
+             },
+             "payload_in_metadata": "jwt_payload",
+             "require_expiration": true
+            },
+            "agent-fleet": {
+             "audiences": [
+              "gateway"
+             ],
+             "claim_to_headers": [
+              {
+               "claim_name": "orgid",
+               "header_name": "X-Scope-OrgID"
+              }
+             ],
+             "forward": true,
+             "from_headers": [
+              {
+               "name": "Authorization",
+               "value_prefix": "Bearer "
+              }
+             ],
+             "issuer": "https://edge.example.net",
+             "jwt_cache_config": {
+              "jwt_cache_size": 250000
+             },
+             "local_jwks": {
+              "inline_string": "{\"keys\":[{\"kty\":\"EC\",\"crv\":\"P-256\",\"kid\":\"edge-1\",\"alg\":\"ES256\",\"use\":\"sig\",\"x\":\"rjTyop3ZDOXcfzks7SOC_UbeMG-mjKlD5VVt8Nj5Ttc\",\"y\":\"r0EUgDaAbZ8uShi27sg4A1bC_C4JRC8gpG3iFGWqjqc\"}]}"
+             },
+             "normalize_payload_in_metadata": {
+              "space_delimited_claims": [
+               "scope"
+              ]
+             },
+             "payload_in_metadata": "jwt_payload",
+             "require_expiration": true
+            }
+           },
+           "requirement_map": {
+            "agent": {
+             "provider_name": "agent"
+            },
+            "agent-fleet": {
+             "provider_name": "agent-fleet"
+            }
+           },
+           "rules": [
+            {
+             "match": {
+              "prefix": "/"
+             },
+             "requires": {
+              "provider_name": "agent"
+             }
+            }
+           ]
+          }
+         },
+         {
+          "name": "gateway.deny",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC"
+          }
+         },
+         {
+          "name": "gateway.scope",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC",
+           "rules": {
+            "action": "ALLOW",
+            "policies": {}
+           }
+          }
+         },
+         {
+          "name": "gateway.flood",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit",
+           "stat_prefix": "public"
+          }
+         },
+         {
+          "name": "envoy.filters.http.router",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.filters.http.router.v3.Router",
+           "suppress_envoy_headers": true
+          }
+         }
+        ],
+        "internal_address_config": {
+         "cidr_ranges": [
+          {
+           "address_prefix": "255.255.255.255",
+           "prefix_len": 32
+          }
+         ],
+         "unix_sockets": false
+        },
+        "local_reply_config": {
+         "mappers": [
+          {
+           "filter": {
+            "and_filter": {
+             "filters": [
+              {
+               "or_filter": {
+                "filters": [
+                 {
+                  "status_code_filter": {
+                   "comparison": {
+                    "op": "EQ",
+                    "value": {
+                     "default_value": 401,
+                     "runtime_key": "gateway.refused_401"
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "status_code_filter": {
+                   "comparison": {
+                    "op": "EQ",
+                    "value": {
+                     "default_value": 403,
+                     "runtime_key": "gateway.refused_403"
+                    }
+                   }
+                  }
+                 }
+                ]
+               }
+              },
+              {
+               "or_filter": {
+                "filters": [
+                 {
+                  "header_filter": {
+                   "header": {
+                    "name": ":path",
+                    "string_match": {
+                     "safe_regex": {
+                      "regex": "/api/v1/push(\\?.*)?"
+                     }
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "header_filter": {
+                   "header": {
+                    "name": ":path",
+                    "string_match": {
+                     "safe_regex": {
+                      "regex": "/api/v1/push(\\?.*)?"
+                     }
+                    }
+                   }
+                  }
+                 }
+                ]
+               }
+              }
+             ]
+            }
+           },
+           "headers_to_add": [
+            {
+             "append_action": "OVERWRITE_IF_EXISTS_OR_ADD",
+             "header": {
+              "key": "Retry-After",
+              "value": "30"
+             }
+            }
+           ],
+           "status_code": 503
+          }
+         ]
+        },
+        "merge_slashes": true,
+        "normalize_path": true,
+        "path_with_escaped_slashes_action": "REJECT_REQUEST",
+        "request_headers_timeout": "30s",
+        "route_config": {
+         "name": "public",
+         "virtual_hosts": [
+          {
+           "domains": [
+            "*"
+           ],
+           "name": "public",
+           "routes": [
+            {
+             "direct_response": {
+              "status": 413
+             },
+             "match": {
+              "headers": [
+               {
+                "name": ":method",
+                "string_match": {
+                 "safe_regex": {
+                  "regex": "POST"
+                 }
+                }
+               },
+               {
+                "name": "content-length",
+                "range_match": {
+                 "end": 9223372036854775807,
+                 "start": 104857601
+                }
+               }
+              ],
+              "path": "/api/v1/push"
+             },
+             "name": "metrics-write",
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "requirement_name": "agent"
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute",
+               "rbac": {
+                "rules": {
+                 "action": "ALLOW",
+                 "policies": {
+                  "metrics:write": {
+                   "permissions": [
+                    {
+                     "any": true
+                    }
+                   ],
+                   "principals": [
+                    {
+                     "and_ids": {
+                      "ids": [
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "scope"
+                           }
+                          ],
+                          "value": {
+                           "list_match": {
+                            "one_of": {
+                             "string_match": {
+                              "exact": "metrics:write"
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       },
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "orgid"
+                           }
+                          ],
+                          "value": {
+                           "string_match": {
+                            "safe_regex": {
+                             "regex": "[^|]+"
+                            }
+                           }
+                          }
+                         }
+                        }
+                       }
+                      ]
+                     }
+                    }
+                   ]
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "match": {
+              "headers": [
+               {
+                "name": ":method",
+                "string_match": {
+                 "safe_regex": {
+                  "regex": "POST"
+                 }
+                }
+               }
+              ],
+              "path": "/api/v1/push"
+             },
+             "name": "metrics-write",
+             "route": {
+              "cluster": "metrics-store.distributor",
+              "timeout": "300s"
+             },
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "requirement_name": "agent"
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute",
+               "rbac": {
+                "rules": {
+                 "action": "ALLOW",
+                 "policies": {
+                  "metrics:write": {
+                   "permissions": [
+                    {
+                     "any": true
+                    }
+                   ],
+                   "principals": [
+                    {
+                     "and_ids": {
+                      "ids": [
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "scope"
+                           }
+                          ],
+                          "value": {
+                           "list_match": {
+                            "one_of": {
+                             "string_match": {
+                              "exact": "metrics:write"
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       },
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "orgid"
+                           }
+                          ],
+                          "value": {
+                           "string_match": {
+                            "safe_regex": {
+                             "regex": "[^|]+"
+                            }
+                           }
+                          }
+                         }
+                        }
+                       }
+                      ]
+                     }
+                    }
+                   ]
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "match": {
+              "headers": [
+               {
+                "name": ":method",
+                "string_match": {
+                 "safe_regex": {
+                  "regex": "GET|POST"
+                 }
+                }
+               }
+              ],
+              "path": "/prometheus/api/v1/query"
+             },
+             "name": "metrics-read",
+             "route": {
+              "cluster": "metrics-store.query",
+              "timeout": "300s"
+             },
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "requirement_name": "agent"
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute",
+               "rbac": {
+                "rules": {
+                 "action": "ALLOW",
+                 "policies": {
+                  "metrics:read": {
+                   "permissions": [
+                    {
+                     "any": true
+                    }
+                   ],
+                   "principals": [
+                    {
+                     "and_ids": {
+                      "ids": [
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "scope"
+                           }
+                          ],
+                          "value": {
+                           "list_match": {
+                            "one_of": {
+                             "string_match": {
+                              "exact": "metrics:read"
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       },
+                       {
+                        "or_ids": {
+                         "ids": [
+                          {
+                           "sourced_metadata": {
+                            "metadata_matcher": {
+                             "filter": "envoy.filters.http.jwt_authn",
+                             "path": [
+                              {
+                               "key": "jwt_payload"
+                              },
+                              {
+                               "key": "orgid"
+                              }
+                             ],
+                             "value": {
+                              "string_match": {
+                               "safe_regex": {
+                                "regex": "[^|]+"
+                               }
+                              }
+                             }
+                            }
+                           }
+                          },
+                          {
+                           "and_ids": {
+                            "ids": [
+                             {
+                              "sourced_metadata": {
+                               "metadata_matcher": {
+                                "filter": "envoy.filters.http.jwt_authn",
+                                "path": [
+                                 {
+                                  "key": "jwt_payload"
+                                 },
+                                 {
+                                  "key": "orgid"
+                                 }
+                                ],
+                                "value": {
+                                 "string_match": {
+                                  "safe_regex": {
+                                   "regex": ".+"
+                                  }
+                                 }
+                                }
+                               }
+                              }
+                             },
+                             {
+                              "sourced_metadata": {
+                               "metadata_matcher": {
+                                "filter": "envoy.filters.http.jwt_authn",
+                                "path": [
+                                 {
+                                  "key": "jwt_payload"
+                                 },
+                                 {
+                                  "key": "scope"
+                                 }
+                                ],
+                                "value": {
+                                 "list_match": {
+                                  "one_of": {
+                                   "string_match": {
+                                    "exact": "admin"
+                                   }
+                                  }
+                                 }
+                                }
+                               }
+                              }
+                             }
+                            ]
+                           }
+                          }
+                         ]
+                        }
+                       }
+                      ]
+                     }
+                    }
+                   ]
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "match": {
+              "headers": [
+               {
+                "name": ":method",
+                "string_match": {
+                 "safe_regex": {
+                  "regex": "GET"
+                 }
+                }
+               }
+              ],
+              "path": "/prometheus/config/v1/rules"
+             },
+             "name": "rules",
+             "route": {
+              "cluster": "metrics-store.ruler",
+              "timeout": "300s"
+             },
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "requirement_name": "agent"
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute",
+               "rbac": {
+                "rules": {
+                 "action": "ALLOW",
+                 "policies": {
+                  "rules:read": {
+                   "permissions": [
+                    {
+                     "any": true
+                    }
+                   ],
+                   "principals": [
+                    {
+                     "and_ids": {
+                      "ids": [
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "scope"
+                           }
+                          ],
+                          "value": {
+                           "list_match": {
+                            "one_of": {
+                             "string_match": {
+                              "exact": "rules:read"
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       },
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "orgid"
+                           }
+                          ],
+                          "value": {
+                           "string_match": {
+                            "safe_regex": {
+                             "regex": "[^|]+"
+                            }
+                           }
+                          }
+                         }
+                        }
+                       }
+                      ]
+                     }
+                    }
+                   ]
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "direct_response": {
+              "status": 413
+             },
+             "match": {
+              "headers": [
+               {
+                "name": ":method",
+                "string_match": {
+                 "safe_regex": {
+                  "regex": "POST"
+                 }
+                }
+               },
+               {
+                "name": "content-length",
+                "range_match": {
+                 "end": 9223372036854775807,
+                 "start": 8388609
+                }
+               }
+              ],
+              "safe_regex": {
+               "regex": "/fleet/collector\\.v1\\.CollectorService/[^/]+"
+              }
+             },
+             "name": "fleet",
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "requirement_name": "agent-fleet"
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute",
+               "rbac": {
+                "rules": {
+                 "action": "ALLOW",
+                 "policies": {
+                  "fleet": {
+                   "permissions": [
+                    {
+                     "any": true
+                    }
+                   ],
+                   "principals": [
+                    {
+                     "and_ids": {
+                      "ids": [
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "scope"
+                           }
+                          ],
+                          "value": {
+                           "list_match": {
+                            "one_of": {
+                             "string_match": {
+                              "exact": "fleet"
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       },
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "orgid"
+                           }
+                          ],
+                          "value": {
+                           "string_match": {
+                            "safe_regex": {
+                             "regex": "[^|]+"
+                            }
+                           }
+                          }
+                         }
+                        }
+                       }
+                      ]
+                     }
+                    }
+                   ]
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "match": {
+              "headers": [
+               {
+                "name": ":method",
+                "string_match": {
+                 "safe_regex": {
+                  "regex": "POST"
+                 }
+                }
+               }
+              ],
+              "safe_regex": {
+               "regex": "/fleet/collector\\.v1\\.CollectorService/[^/]+"
+              }
+             },
+             "name": "fleet",
+             "route": {
+              "cluster": "kernel-edge",
+              "timeout": "300s"
+             },
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "requirement_name": "agent-fleet"
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute",
+               "rbac": {
+                "rules": {
+                 "action": "ALLOW",
+                 "policies": {
+                  "fleet": {
+                   "permissions": [
+                    {
+                     "any": true
+                    }
+                   ],
+                   "principals": [
+                    {
+                     "and_ids": {
+                      "ids": [
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "scope"
+                           }
+                          ],
+                          "value": {
+                           "list_match": {
+                            "one_of": {
+                             "string_match": {
+                              "exact": "fleet"
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       },
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "orgid"
+                           }
+                          ],
+                          "value": {
+                           "string_match": {
+                            "safe_regex": {
+                             "regex": "[^|]+"
+                            }
+                           }
+                          }
+                         }
+                        }
+                       }
+                      ]
+                     }
+                    }
+                   ]
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "direct_response": {
+              "status": 413
+             },
+             "match": {
+              "headers": [
+               {
+                "name": ":method",
+                "string_match": {
+                 "safe_regex": {
+                  "regex": "POST"
+                 }
+                }
+               },
+               {
+                "name": "content-length",
+                "range_match": {
+                 "end": 9223372036854775807,
+                 "start": 65537
+                }
+               }
+              ],
+              "path": "/v1/enrol"
+             },
+             "name": "auth",
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "disabled": true
+              },
+              "gateway.flood": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit",
+               "filter_enabled": {
+                "default_value": {
+                 "denominator": "HUNDRED",
+                 "numerator": 100
+                }
+               },
+               "filter_enforced": {
+                "default_value": {
+                 "denominator": "HUNDRED",
+                 "numerator": 100
+                }
+               },
+               "response_headers_to_add": [
+                {
+                 "append_action": "OVERWRITE_IF_EXISTS_OR_ADD",
+                 "header": {
+                  "key": "Retry-After",
+                  "value": "1"
+                 }
+                }
+               ],
+               "stat_prefix": "flood",
+               "token_bucket": {
+                "fill_interval": "1s",
+                "max_tokens": 500,
+                "tokens_per_fill": 500
+               }
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute"
+              }
+             }
+            },
+            {
+             "match": {
+              "headers": [
+               {
+                "name": ":method",
+                "string_match": {
+                 "safe_regex": {
+                  "regex": "POST"
+                 }
+                }
+               }
+              ],
+              "path": "/v1/enrol"
+             },
+             "name": "auth",
+             "route": {
+              "cluster": "kernel-edge",
+              "timeout": "300s"
+             },
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "disabled": true
+              },
+              "gateway.flood": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit",
+               "filter_enabled": {
+                "default_value": {
+                 "denominator": "HUNDRED",
+                 "numerator": 100
+                }
+               },
+               "filter_enforced": {
+                "default_value": {
+                 "denominator": "HUNDRED",
+                 "numerator": 100
+                }
+               },
+               "response_headers_to_add": [
+                {
+                 "append_action": "OVERWRITE_IF_EXISTS_OR_ADD",
+                 "header": {
+                  "key": "Retry-After",
+                  "value": "1"
+                 }
+                }
+               ],
+               "stat_prefix": "flood",
+               "token_bucket": {
+                "fill_interval": "1s",
+                "max_tokens": 500,
+                "tokens_per_fill": 500
+               }
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute"
+              }
+             }
+            },
+            {
+             "direct_response": {
+              "status": 404
+             },
+             "match": {
+              "prefix": "/"
+             },
+             "name": "none",
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "disabled": true
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute"
+              }
+             }
+            }
+           ]
+          }
+         ]
+        },
+        "stat_prefix": "public",
+        "use_remote_address": true,
+        "xff_num_trusted_hops": 0
+       }
+      }
+     ],
+     "name": "public-twin 42b8eaf89db855b58dcba50cf7cef03d0cdcd3a8466dc31b1c2af8d100aecb48",
+     "transport_socket": {
+      "name": "envoy.transport_sockets.tls",
+      "typed_config": {
+       "@type": "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext",
+       "common_tls_context": {
+        "alpn_protocols": [
+         "h2",
+         "http/1.1"
+        ],
+        "tls_certificates": [
+         {
+          "certificate_chain": {
+           "filename": "/etc/gateway-tls/tls.crt"
+          },
+          "private_key": {
+           "filename": "/etc/gateway-tls/tls.key"
+          }
+         }
+        ],
+        "tls_params": {
+         "tls_minimum_protocol_version": "TLSv1_2"
+        },
+        "validation_context": {
+         "trusted_ca": {
+          "filename": "/etc/gateway-tls/edge-ca.pem"
+         }
+        }
+       },
+       "require_client_certificate": true
+      }
+     }
+    },
+    {
+     "filters": [
+      {
+       "name": "envoy.filters.network.http_connection_manager",
+       "typed_config": {
+        "@type": "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager",
+        "access_log": [
+         {
+          "name": "envoy.access_loggers.stdout",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog",
+           "log_format": {
+            "json_format": {
+             "details": "%RESPONSE_CODE_DETAILS%",
+             "duration_ms": "%DURATION%",
+             "flags": "%RESPONSE_FLAGS%",
+             "group": "%ROUTE_NAME%",
+             "method": "%REQ(:METHOD)%",
+             "received": "%BYTES_RECEIVED%",
+             "sent": "%BYTES_SENT%",
+             "status": "%RESPONSE_CODE%",
+             "tenant": "%DYNAMIC_METADATA(envoy.filters.http.jwt_authn:jwt_payload:orgid)%",
+             "time": "%START_TIME%"
+            }
+           }
+          }
+         }
+        ],
+        "early_header_mutation_extensions": [
+         {
+          "name": "envoy.http.early_header_mutation.header_mutation",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation",
+           "mutations": [
+            {
+             "remove": "X-Scope-OrgID"
+            }
+           ]
+          }
+         }
+        ],
+        "http2_protocol_options": {
+         "initial_connection_window_size": 1048576,
+         "initial_stream_window_size": 65536,
+         "max_concurrent_streams": 100
+        },
+        "http_filters": [
+         {
+          "name": "envoy.filters.http.jwt_authn",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication",
+           "providers": {
+            "admin": {
+             "audiences": [
+              "gateway"
+             ],
+             "claim_to_headers": [
+              {
+               "claim_name": "orgid",
+               "header_name": "X-Scope-OrgID"
+              }
+             ],
+             "forward": false,
+             "from_headers": [
+              {
+               "name": "Authorization",
+               "value_prefix": "Bearer "
+              }
+             ],
+             "issuer": "https://admin.example.net",
+             "jwt_cache_config": {
+              "jwt_cache_size": 250000
+             },
+             "local_jwks": {
+              "inline_string": "{\"keys\":[{\"kty\":\"EC\",\"crv\":\"P-256\",\"kid\":\"admin-1\",\"alg\":\"ES256\",\"use\":\"sig\",\"x\":\"vIKeXLBZQhS4J-YsYleM-pCQ7BVKRmVSJ5yYJZazkN4\",\"y\":\"GGcdA_1W8Y4XnM9wj3LEzLIx_E6_eU7vP9YmvrtiyAo\"}]}"
+             },
+             "normalize_payload_in_metadata": {
+              "space_delimited_claims": [
+               "scope"
+              ]
+             },
+             "payload_in_metadata": "jwt_payload",
+             "require_expiration": true
+            }
+           },
+           "requirement_map": {
+            "admin": {
+             "provider_name": "admin"
+            }
+           },
+           "rules": [
+            {
+             "match": {
+              "prefix": "/"
+             },
+             "requires": {
+              "provider_name": "admin"
+             }
+            }
+           ]
+          }
+         },
+         {
+          "name": "gateway.deny",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC",
+           "rules": {
+            "action": "DENY",
+            "policies": {
+             "revoked": {
+              "permissions": [
+               {
+                "any": true
+               }
+              ],
+              "principals": [
+               {
+                "sourced_metadata": {
+                 "metadata_matcher": {
+                  "filter": "envoy.filters.http.jwt_authn",
+                  "path": [
+                   {
+                    "key": "jwt_payload"
+                   },
+                   {
+                    "key": "jti"
+                   }
+                  ],
+                  "value": {
+                   "or_match": {
+                    "value_matchers": [
+                     {
+                      "string_match": {
+                       "exact": "service-token-1"
+                      }
+                     },
+                     {
+                      "string_match": {
+                       "exact": "service-token-2"
+                      }
+                     }
+                    ]
+                   }
+                  }
+                 }
+                }
+               }
+              ]
+             }
+            }
+           }
+          }
+         },
+         {
+          "name": "gateway.scope",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC",
+           "rules": {
+            "action": "ALLOW",
+            "policies": {}
+           }
+          }
+         },
+         {
+          "name": "gateway.flood",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit",
+           "stat_prefix": "internal"
+          }
+         },
+         {
+          "name": "envoy.filters.http.router",
+          "typed_config": {
+           "@type": "type.googleapis.com/envoy.extensions.filters.http.router.v3.Router",
+           "suppress_envoy_headers": true
+          }
+         }
+        ],
+        "internal_address_config": {
+         "cidr_ranges": [
+          {
+           "address_prefix": "255.255.255.255",
+           "prefix_len": 32
+          }
+         ],
+         "unix_sockets": false
+        },
+        "merge_slashes": true,
+        "normalize_path": true,
+        "path_with_escaped_slashes_action": "REJECT_REQUEST",
+        "request_headers_timeout": "30s",
+        "route_config": {
+         "name": "internal",
+         "virtual_hosts": [
+          {
+           "domains": [
+            "*"
+           ],
+           "name": "internal",
+           "routes": [
+            {
+             "direct_response": {
+              "body": {
+               "inline_string": "42b8eaf89db855b58dcba50cf7cef03d0cdcd3a8466dc31b1c2af8d100aecb48"
+              },
+              "status": 200
+             },
+             "match": {
+              "path": "/ready"
+             },
+             "name": "ready",
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "disabled": true
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute"
+              }
+             }
+            },
+            {
+             "match": {
+              "headers": [],
+              "path": "/admin/metrics/compactor/delete_tenant"
+             },
+             "name": "admin",
+             "route": {
+              "cluster": "metrics-store.compactor",
+              "regex_rewrite": {
+               "pattern": {
+                "regex": "^/admin/metrics/"
+               },
+               "substitution": "/"
+              },
+              "timeout": "300s"
+             },
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "requirement_name": "admin"
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute",
+               "rbac": {
+                "rules": {
+                 "action": "ALLOW",
+                 "policies": {
+                  "admin": {
+                   "permissions": [
+                    {
+                     "any": true
+                    }
+                   ],
+                   "principals": [
+                    {
+                     "and_ids": {
+                      "ids": [
+                       {
+                        "sourced_metadata": {
+                         "metadata_matcher": {
+                          "filter": "envoy.filters.http.jwt_authn",
+                          "path": [
+                           {
+                            "key": "jwt_payload"
+                           },
+                           {
+                            "key": "scope"
+                           }
+                          ],
+                          "value": {
+                           "list_match": {
+                            "one_of": {
+                             "string_match": {
+                              "exact": "admin"
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       },
+                       {
+                        "or_ids": {
+                         "ids": [
+                          {
+                           "sourced_metadata": {
+                            "metadata_matcher": {
+                             "filter": "envoy.filters.http.jwt_authn",
+                             "path": [
+                              {
+                               "key": "jwt_payload"
+                              },
+                              {
+                               "key": "orgid"
+                              }
+                             ],
+                             "value": {
+                              "string_match": {
+                               "safe_regex": {
+                                "regex": "[^|]+"
+                               }
+                              }
+                             }
+                            }
+                           }
+                          },
+                          {
+                           "not_id": {
+                            "sourced_metadata": {
+                             "metadata_matcher": {
+                              "filter": "envoy.filters.http.jwt_authn",
+                              "path": [
+                               {
+                                "key": "jwt_payload"
+                               },
+                               {
+                                "key": "orgid"
+                               }
+                              ],
+                              "value": {
+                               "present_match": true
+                              }
+                             }
+                            }
+                           }
+                          }
+                         ]
+                        }
+                       }
+                      ]
+                     }
+                    }
+                   ]
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "direct_response": {
+              "status": 404
+             },
+             "match": {
+              "prefix": "/"
+             },
+             "name": "none",
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "disabled": true
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute"
+              }
+             }
+            }
+           ]
+          }
+         ]
+        },
+        "stat_prefix": "internal",
+        "use_remote_address": true,
+        "xff_num_trusted_hops": 0
+       }
+      }
+     ],
+     "transport_socket": {
+      "name": "envoy.transport_sockets.tls",
+      "typed_config": {
+       "@type": "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext",
+       "common_tls_context": {
+        "alpn_protocols": [
+         "h2",
+         "http/1.1"
+        ],
+        "tls_certificates": [
+         {
+          "certificate_chain": {
+           "filename": "/etc/gateway-tls/tls.crt"
+          },
+          "private_key": {
+           "filename": "/etc/gateway-tls/tls.key"
+          }
+         }
+        ],
+        "tls_params": {
+         "tls_minimum_protocol_version": "TLSv1_2"
+        }
+       }
+      }
+     }
+    }
+   ],
+   "name": "internal",
+   "per_connection_buffer_limit_bytes": 65536
+  }
+ ],
+ "version_info": "42b8eaf89db855b58dcba50cf7cef03d0cdcd3a8466dc31b1c2af8d100aecb48"
+}

@@ -25,6 +25,7 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	opsfake "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
+	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
@@ -51,6 +52,8 @@ type stub struct {
 	pg   operations.Purged
 	prog string
 	err  error
+
+	found []operations.Found
 
 	mu     sync.Mutex
 	reqs   []any
@@ -170,13 +173,13 @@ func (w withFake) RenewKernel(ctx context.Context, r operations.RenewKernelReque
 // drops one namespace.
 func MountCommands(t *testing.T) (conformance.Subject, *kernel.Root) {
 	remote := opsfake.Config{Remote: map[string]opsfake.Remote{"acme/echo": {}}, Runtime: opsfake.Runtime{Kernel: "aiops-kernel", RestartFails: true}}
-	root, f := mountRow(t, withFake{&stub{v: operations.Verified{Passed: true}, pg: operations.Purged{Namespaces: []reload.WireNamespace{{Kind: "kv", Name: "acme/echo"}}}}, fakeOps(t, remote)})
+	root, f := mountRow(t, withFake{&stub{v: operations.Verified{Passed: true}, pg: operations.Purged{Namespaces: []wire.Namespace{{Kind: "kv", Name: "acme/echo"}}}}, fakeOps(t, remote)})
 	return conformance.Contribution(f, "fixtures"), root
 }
 
 // The row keeps the obligations of a command on the cases of its fixtures: the paths
 // that fixtures/commands/paths.json lists, which the name lint reads, a case of outcome
-// ok for each of its sixteen commands and the cancel cases (ADR-061 decision 5).
+// ok for each of its seventeen commands and the cancel cases (ADR-061 decision 5).
 func TestObligations(t *testing.T) { conformance.Run(t, MountCommands) }
 
 // The help of each command is the CLI spec (ADR-061 decision 30).
@@ -203,12 +206,12 @@ func dispatch(t testing.TB, rec *fake.Registry, argv ...string) (code int, out, 
 
 // Every command of the row runs through the operations library (ADR-061 decision 16;
 // ADR-047 decision 1; ADR-060 decisions 23, 24 and 58): none answers that it is not
-// built. The row registers sixteen commands, plugin start, plugin renew-kernel and plugin
-// purge among them (ADR-061 decisions 45, 72 and 86).
+// built. The row registers seventeen commands, plugin start, plugin renew-kernel, plugin
+// purge and plugin search among them (ADR-061 decisions 45, 72, 86 and 88).
 func TestEveryCommandIsBuilt(t *testing.T) {
 	rec := world(t, &stub{})
 	want := []string{"plugin check", "plugin disable", "plugin enable", "plugin gate", "plugin inspect", "plugin install", "plugin new",
-		"plugin pack", "plugin purge", "plugin push", "plugin remove", "plugin renew-kernel", "plugin sign", "plugin smoke", "plugin start", "plugin verify"}
+		"plugin pack", "plugin purge", "plugin push", "plugin remove", "plugin renew-kernel", "plugin search", "plugin sign", "plugin smoke", "plugin start", "plugin verify"}
 	if got := rec.Inventory(); !slices.Equal(got, want) {
 		t.Errorf("the commands %v, want %v", got, want)
 	}
@@ -543,7 +546,7 @@ func (s *stub) Remove(ctx context.Context, r operations.RemoveRequest) (operatio
 // (ADR-061 decisions 10, 11, 17 and 44).
 func TestInstallEnableDisableAndRemoveCallTheLibrary(t *testing.T) {
 	s := &stub{ch: operations.Change{Written: []string{"/site/profiles/dev/aiops.patch.yml"}, Notes: []string{"passed at generation 4, digest ab"},
-		Result: &reload.WireResult{ID: 3, Status: reload.Passed, Generation: 4, Digest: "ab"}}}
+		Result: &wire.Result{ID: 3, Status: reload.Passed, Generation: 4, Digest: "ab"}}}
 	rec := world(t, s)
 	for _, c := range []struct {
 		argv []string
@@ -641,7 +644,7 @@ func TestStartPrintsTheInstanceAndTheKernel(t *testing.T) {
 	for _, c := range []struct{ id, want string }{
 		{"acme/a", "started acme/a: registry.fake/acme/a@sha256:<d>\nkernel container aiops-kernel: attached\n"},
 		{"acme/a", "running acme/a: registry.fake/acme/a@sha256:<d>\nkernel container aiops-kernel: already attached\n"},
-		{"acme/b", "wrote /site/remote/instances/acme/b\nwrote /site/remote/pins/acme/b/cert.pem\nwrote /site/sidecars.json\n" +
+		{"acme/b", "wrote /site/remote/instances/acme/b\nwrote /site/remote/pins/acme/b/cert.pem\nwrote /site/remote/sidecars.json\n" +
 			"a new credential was made for acme/b\nthe endpoint of acme/b was written again\n" +
 			"restarted acme/b: registry.fake/acme/b@sha256:<d>\nkernel container aiops-kernel: attached\n"},
 	} {
@@ -911,7 +914,7 @@ func TestPrintsTheWordsOfTheLibraryForRemoteCode(t *testing.T) {
 		{"remove acme/a --profile dev", "acme/a is removed from dev and its credential is revoked; its unit was not stopped: no container runtime: docker: " +
 			"run \"docker stop remote-plugin-acme-a\""},
 	} {
-		s.ch = operations.Change{Notes: []string{root}, Result: &reload.WireResult{Status: reload.Passed, Generation: 4, Digest: "ab"},
+		s.ch = operations.Change{Notes: []string{root}, Result: &wire.Result{Status: reload.Passed, Generation: 4, Digest: "ab"},
 			Unit: operations.UnitDone{ID: "acme/a", Outcome: operations.UnitNotStopped, Target: "systemd"}}
 		s.err = notStopped(c.text)
 		want := root + "\nresult passed, generation 4, digest ab\naiopsctl: plugin " + strings.Fields(c.argv)[0] + ": operations: " + c.text + "\n"
@@ -924,12 +927,12 @@ func TestPrintsTheWordsOfTheLibraryForRemoteCode(t *testing.T) {
 	s.ch = operations.Change{Outcome: operations.RestartRequired, Reason: operations.ReasonNoAnswer,
 		Unit: operations.UnitDone{ID: "acme/a", Outcome: operations.UnitNotStopped, Target: "compose"}}
 	stop := "the row a:echo is disabled and the credential of acme/a is revoked; its unit was not stopped: the stop fails: run \"docker stop remote-plugin-acme-a\""
-	s.err = errors.Join(fmt.Errorf("%w: restart-required: /site/run/reload.sock did not answer", operations.ErrSubmission), notStopped(stop))
+	s.err = errors.Join(fmt.Errorf("%w: restart-required: the process that runs dev took no request", operations.ErrSubmission), notStopped(stop))
 	if code, out, errOut := dispatch(t, rec, "plugin", "disable", "a:echo"); code != 1 || out != "" || !strings.HasPrefix(errOut, "restart-required: no-answer\naiopsctl: plugin disable: ") ||
-		!strings.HasSuffix(errOut, "did not answer\noperations: "+stop+"\n") {
+		!strings.HasSuffix(errOut, "took no request\noperations: "+stop+"\n") {
 		t.Errorf("disable with no answer and a stop that failed: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
-	s.ch = operations.Change{Result: &reload.WireResult{Status: reload.RolledBack, Generation: 5}}
+	s.ch = operations.Change{Result: &wire.Result{Status: reload.RolledBack, Generation: 5}}
 	s.err = fmt.Errorf("%w: rolled back at generation 5: row a:echo fail: the instance of acme/a did not answer: run \"aiopsctl plugin start acme/a\"; \x1b[2K\rrow b fail: \u009b2K",
 		operations.ErrSubmission)
 	if code, _, errOut := dispatch(t, rec, "plugin", "enable", "a:echo"); code != 1 || strings.ContainsAny(errOut, "\x1b\r\u009b") || !strings.Contains(errOut, `run \"aiopsctl plugin start acme/a\"`) {
@@ -943,8 +946,8 @@ func TestEnablePrintsTheFailedRowStateApartFromTheReason(t *testing.T) {
 	const reason = `the instance of acme/a did not answer: run "aiopsctl plugin start acme/a"`
 	s := &stub{}
 	rec := world(t, s)
-	s.ch = operations.Change{Result: &reload.WireResult{Status: reload.RolledBack, Generation: 5,
-		Report: reload.WireReport{Rows: []reload.WireRow{
+	s.ch = operations.Change{Result: &wire.Result{Status: reload.RolledBack, Generation: 5,
+		Report: wire.Report{Rows: []wire.Row{
 			{ID: "b", Outcome: "pass", State: "ACTIVE"},
 			{ID: "a:echo", Outcome: "fail", State: "PENDING", Detail: reason},
 		}}}}

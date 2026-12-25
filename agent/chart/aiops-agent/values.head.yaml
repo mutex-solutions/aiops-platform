@@ -1,0 +1,56 @@
+# The values of the chart aiops-agent. The part below the mark is what
+#
+#   aiopsctl agent render --profile agent-k8s --edge-url https://… --cluster <name> > values.yaml
+#
+# writes for the default features document. Render your own and install with it:
+#
+#   helm install aiops-agent <chart> -f values.yaml --set enrol.tokenSecret=<name>
+#
+# The render writes no key of this part, so what is set here goes into a second values file.
+
+# The image aiopsctl of the release, by digest, which runs the two jobs of the chart (ADR-005
+# decision 10). The archive of a release has it filled in.
+ctl:
+  image: ""
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+  # The image aiopsctl holds no public authorities of certificates. The jobs copy those of the image
+  # of the agent, at the digest below.
+  authorities: docker.io/grafana/alloy
+
+# The Job that enrols the cluster before an install and before an upgrade. It keeps the client of
+# the cluster in the Secret aiops-agent-client, which Helm does not own.
+enrol:
+  # A Secret of this namespace whose key `token` is a bootstrap token of the site. It is read when the
+  # cluster has no client; a later upgrade may go without it.
+  tokenSecret: ""
+  # The bootstrap token itself, for a trial: it stands in the values, which Helm stores.
+  token: ""
+  # Another value asks for a new secret of the same client, with no restart of a collector.
+  rotation: ""
+  # Enrol again with the bootstrap token when the client of the cluster was revoked.
+  replace: false
+  # How many collector pods the cluster runs, by which the site sizes the budget of the tokens. 0
+  # counts them by the nodes, which a render with no cluster cannot; the site corrects the number
+  # from the series that arrive.
+  pods: 0
+  resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+  nodeSelector: {kubernetes.io/os: linux}
+  tolerations: []
+
+# The push of what a policy or posture scanner found, off until a scanner is named (ADR-018 decision
+# 1). It holds a signal-ingest token of its own and no client of the agent.
+findings:
+  # kyverno or kubescape: the control catalogue knows the rules of these two by name. Findings of
+  # any other name have no control and show no text.
+  scanner: ""
+  # wgpolicy or openreports: the reports that the scanner leaves in the cluster.
+  format: openreports
+  # The ingest route of the tenant at the public address of the site.
+  url: ""
+  # A Secret of this namespace whose key `token` is the signal-ingest token.
+  tokenSecret: ""
+  schedule: "*/15 * * * *"
+  resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+
+# --- below: written by aiopsctl agent render; go test ./test/agent -update writes it here ---

@@ -16,14 +16,14 @@ import (
 )
 
 func TestCycle(t *testing.T) {
-	blobFake, blobPlugin := blobfake.New()
 	tenantsFake, tenantsPlugin := tenantsfake.New()
+	blobFake, blobPlugin := blobfake.New()
 	echoersFake, echoersPlugin := echoersfake.New()
 	kvFake, kvPlugin := kvfake.New()
 	secretsFake, secretsPlugin := secretsfake.New()
 	cycle.Run(t, zzplugin.Plugin, nil, []string{"echoers"},
-		cycle.Fake{Plugin: blobPlugin, Inventory: blobFake.Inventory},
 		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
+		cycle.Fake{Plugin: blobPlugin, Inventory: blobFake.Inventory},
 		cycle.Fake{Plugin: echoersPlugin, Inventory: echoersFake.Inventory},
 		cycle.Fake{Plugin: kvPlugin, Inventory: kvFake.Inventory},
 		cycle.Fake{Plugin: secretsPlugin, Inventory: secretsFake.Inventory},

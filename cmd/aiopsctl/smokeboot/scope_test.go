@@ -68,6 +68,12 @@ func TestTwoPacksReadOnlyTheirOwnOnDSN(t *testing.T) {
 		t.Helper()
 		id := "acme/" + name
 		s.ctl("plugin", "remove", id, "--profile", "dev")
+		if code, r := s.try("plugin", "purge", id, "--confirm", "--profile", "dev"); code != 1 || !strings.Contains(r.errOut, "it waits as the approval ") {
+			t.Fatalf("the first request for a purge of %s: exit %d, %q", id, code, r.errOut)
+		}
+		if err := smokeboot.Exec(t.Context(), s.db, harness.Approve); err != nil {
+			t.Fatal(err)
+		}
 		if got := s.ctl("plugin", "purge", id, "--confirm", "--profile", "dev").errOut; !strings.HasSuffix(got, "purged blob "+id+"\npurged kv "+id+"\npurged secrets "+id+"\n") {
 			t.Errorf("the purge of %s says %q", id, got)
 		}
@@ -110,14 +116,15 @@ func newPackSite(t *testing.T, s3 string) *packSite {
 		}
 	}
 	bin := harness.Binary(t)
-	t.Cleanup(harness.Cleanup)
 	const toys = "- insert:\n    - {id: spine, plugin: aiops-test/toy-spine, config: {workers: 2}%[1]s}\n    - {id: store, plugin: aiops-test/toy-provider%[1]s}\n"
 	s.p, err = harness.Start(t, bin, harness.Options{Profile: "dev", Context: t.Context(), Limits: harness.ReleaseLimits, RefsDir: refs, Install: func(home string) error {
 		return write(home, map[string]string{
 			"profiles/dev/aiops.patch.yml": fmt.Sprintf(`- {id: sql-postgres, config: {dsn: "${file:sql-runtime-dsn}", rolePrefix: %[1]s}}
 - {id: sql-platform, config: {platformDsn: "${file:sql-platform-dsn}", migrationDsn: "${file:sql-migration-dsn}", roleAdminDsn: "${file:sql-role-admin-dsn}", rolePrefix: %[1]s}}
 - {id: durable, config: {rolePrefix: %[1]s}}
-`, s.db.RolePrefix) + smokeboot.AnyPorts + fmt.Sprintf(toys, ", roles: [api]") + `    - {id: state, plugin: aiops-test/test-state, roles: [api]}
+`, s.db.RolePrefix) + smokeboot.AnyPorts + harness.NewOperators(t).PeopleRows() +
+				"- {id: stack-provisioning, enabled: false}\n" + // no gateway proves the stores of the tenant here
+				fmt.Sprintf(toys, ", roles: [api]") + `    - {id: state, plugin: aiops-test/test-state, roles: [api]}
     - {id: dispatch, plugin: aiops/example-dispatch, roles: [api], config: {deadline: 30s}}
     - {id: caller, plugin: aiops/example-caller, roles: [api]}
 `,
@@ -135,7 +142,7 @@ func newPackSite(t *testing.T, s3 string) *packSite {
 		s.p.Stop(10 * time.Second)
 		s.p.Release()
 	})
-	s.active("reload-socket", "durable", "secrets", "kv-postgres", "blob-s3", "caller")
+	s.active("plugin-manager", "durable", "secrets", "kv-postgres", "blob-s3", "caller")
 	if s.against, err = filepath.Abs(filepath.Join("..", "..", "..", "test", "dist", "distribution.yaml")); err != nil {
 		t.Fatal(err)
 	}
@@ -174,9 +181,19 @@ func (s *packSite) active(rows ...string) {
 
 type ctlResult struct{ out, errOut string }
 
-// ctl runs aiopsctl on the home of the process, with the module table of the test
-// distribution, and requires that it passes.
+// ctl is try for a command that has to pass.
 func (s *packSite) ctl(args ...string) ctlResult {
+	s.t.Helper()
+	code, r := s.try(args...)
+	if code != 0 {
+		s.t.Fatalf("aiopsctl %q: exit %d, stdout %q; stderr:\n%s", args, code, r.out, r.errOut)
+	}
+	return r
+}
+
+// try runs aiopsctl on the home of the process, with the module table of the test
+// distribution.
+func (s *packSite) try(args ...string) (int, ctlResult) {
 	s.t.Helper()
 	d, err := testdist.Distribution()
 	if err != nil {
@@ -189,16 +206,13 @@ func (s *packSite) ctl(args ...string) ctlResult {
 	var out, errOut bytes.Buffer
 	code := aiopsctl.Run(s.t.Context(), args, aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &errOut, Environ: environ, Dir: s.env["PWD"], Files: os.DirFS("/")},
 		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: d.Limits, Shipped: d.Shipped, Suites: packSuites})
-	if code != 0 {
-		s.t.Fatalf("aiopsctl %q: exit %d, stdout %q; stderr:\n%s", args, code, out.String(), errOut.String())
-	}
-	return ctlResult{out.String(), errOut.String()}
+	return code, ctlResult{out.String(), errOut.String()}
 }
 
 // packSuites stand in for the suite of echoers and the echo scenario that the aiopsctl of a
 // release embeds, each reporting a pass: the suite runs on example-scoped in its own package.
 var packSuites = fstest.MapFS{
-	"suites/echoers.test":       packSuite(`{"Name":"echoers","Revision":5,"Halves":["obligations"]}`),
+	"suites/echoers.test":       packSuite(`{"Name":"echoers","Revision":6,"Halves":["obligations"]}`),
 	"suites/scenario-echo.test": packSuite(`{"Name":"echo","Version":"1","Halves":["kernel"]}`),
 }
 

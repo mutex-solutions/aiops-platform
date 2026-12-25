@@ -13,7 +13,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
+	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
+	"github.com/mutex-solutions/aiops-platform/sdk/gate"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -40,7 +45,7 @@ type Decl struct {
 }
 
 // Hook is one hook a definition owns, with its stages and what the test needs to
-// listen on each of them and to dispatch it once. Event and Waterfall make one.
+// listen on each of them and to dispatch it once. Event, Waterfall and Gate make one.
 type Hook struct {
 	hook   kernel.AnyHook
 	owner  kernel.AnyKey
@@ -93,6 +98,32 @@ func Waterfall[A, R any](w *kernel.Waterfall[A, R], stages ...string) Hook {
 			}
 		}}
 }
+
+// Gate declares a gate the definition owns with the stages it passes to gate.New, none for
+// the default stage; its dispatch is a check for one tenant with no expected row.
+func Gate[A any, V comparable](g *gate.Gate[A, V], stages ...string) Hook {
+	return Hook{hook: g, owner: g.Owner(), stages: stagesOf(stages), use: g.Use,
+		listen: func(c *kernel.Context, stage string, heard func()) {
+			g.On(c, stage, func(context.Context, A) (v V, err error) { heard(); return v, nil })
+		},
+		bind: func(c *kernel.Context) func(context.Context) error {
+			rows, _ := compositionfake.New()
+			rows.Commit(composition.Generation{Scope: composition.ScopeProcess})
+			k := g.Bind(c, everyRow{}, rows)
+			return func(ctx context.Context) error {
+				ctx, cancel := context.WithTimeout(tenantsfake.As(ctx, "one"), 10*time.Second)
+				defer cancel()
+				var a A
+				k.Check(ctx, []kernel.Audience{kernel.Unscoped}, a) // a stage that is not asked shows in the order
+				return nil
+			}
+		}}
+}
+
+// everyRow is a tenants key that has each row enabled.
+type everyRow struct{}
+
+func (everyRow) Enabled(context.Context, string) bool { return true }
 
 // Agree fails the test unless the definition.yaml of the working directory, the
 // package directory sdk/def/<name>/v<N> of a definition test, agrees with d (ADR-060
@@ -227,7 +258,7 @@ func stageOrder(tb testing.TB, f File, d Decl) []string {
 			owned = append(owned, h.owner)
 		}
 	}
-	owner := Plugin("deftest/owner", nil, owned, nil, func(c *kernel.Context) error {
+	owner := Plugin("deftest/owner", []kernel.Dep{kernel.Need(kernel.LoggerKey)}, owned, nil, func(c *kernel.Context) error {
 		if err := d.Provide(c); err != nil {
 			return err
 		}

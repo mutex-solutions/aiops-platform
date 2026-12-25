@@ -147,13 +147,13 @@ func (w *swapWorld) dispose(row string) {
 }
 
 // refusedSwap says what is wrong with the refusal of a swap, "" for nothing: it matches
-// ErrNotDrained and names the definition, the row and its plugin, and the flag that does
-// not exist yet.
+// ErrNotDrained and names the definition, the row and its plugin, and the flag that
+// accepts the loss.
 func refusedSwap(err error, plugin string) string {
 	if !errors.Is(err, launch.ErrNotDrained) {
 		return fmt.Sprintf("%v does not match ErrNotDrained", err)
 	}
-	for _, want := range []string{`Drained() of "ledger-store"`, `row "ledger" (` + plugin + `)`, "--accept-loss ledger-store is unavailable", "S5"} {
+	for _, want := range []string{`Drained() of "ledger-store"`, `row "ledger" (` + plugin + `)`, "with --accept-loss ledger-store, which is audited"} {
 		if !strings.Contains(err.Error(), want) {
 			return fmt.Sprintf("%q lacks %q", err, want)
 		}
@@ -333,7 +333,7 @@ func TestProviderWithoutRegistrationIsNotDrained(t *testing.T) {
 	if end != nil {
 		t.Error("a refused BeginSwap returned an end")
 	}
-	want := []launch.DrainedAnswer{{Key: "ledger", Row: "ledger", Plugin: "t/mute"}}
+	want := []launch.DrainedAnswer{{Key: "ledger", Definition: "ledger-store", Row: "ledger", Plugin: "t/mute"}}
 	if got := w.pc.Drained(t.Context()); !slices.Equal(got, want) {
 		t.Errorf("Drained = %+v, want %+v", got, want)
 	}
@@ -419,6 +419,40 @@ func TestDisposerAnswerFailsTheSwap(t *testing.T) {
 		cancel()
 		if err := end(true); !strings.Contains(refusedSwapText(err), "gave no answer") {
 			t.Errorf("end with no answer = %v", err)
+		}
+	})
+	// The operator accepts the loss of the definition, so nothing is asked but what Admit reports,
+	// and what the disposer would find is no error (ADR-066 decision 17).
+	t.Run("a loss that is accepted", func(t *testing.T) {
+		w := newSwapWorld(t, one)
+		w.says(no)
+		next := w.compose(to)
+		next.AcceptLoss = []string{"other", "ledger-store"}
+		a, err := w.pc.Admit(t.Context(), next)
+		if want := []launch.DrainedAnswer{{Key: "ledger", Definition: "ledger-store", Row: "ledger", Plugin: "t/one", Registered: true}}; err != nil || !slices.Equal(a.Losses, want) {
+			t.Fatalf("Admit = %+v, %v; want the losses %+v", a, err, want)
+		}
+		end, err := w.pc.BeginSwap(t.Context(), w.pc.Committed(), next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.dispose("ledger")
+		w.awaitNoRegistration()
+		if err := end(true); err != nil || w.calls() != 1 {
+			t.Errorf("end = %v after %d calls, want one of Admit", err, w.calls())
+		}
+	})
+	t.Run("the loss of another definition", func(t *testing.T) {
+		w := newSwapWorld(t, one)
+		w.says(no)
+		next := w.compose(to)
+		next.AcceptLoss = []string{"ledger", ""} // the key, and nothing
+		a, admit := w.pc.Admit(t.Context(), next)
+		_, begin := w.pc.BeginSwap(t.Context(), w.pc.Committed(), next)
+		for name, err := range map[string]error{"Admit": admit, "BeginSwap": begin} {
+			if bad := refusedSwap(err, "t/one"); bad != "" || len(a.Losses) != 0 {
+				t.Errorf("%s: %v %s, losses %+v", name, err, bad, a.Losses)
+			}
 		}
 	})
 	t.Run("a swap of nothing", func(t *testing.T) {
@@ -540,7 +574,7 @@ func TestDrainedAnswersPerKeyAndRow(t *testing.T) {
 		w.says(answer)
 		return w.pc.Drained(t.Context())
 	}
-	base := launch.DrainedAnswer{Key: "ledger", Row: "ledger", Plugin: "t/one", Registered: true}
+	base := launch.DrainedAnswer{Key: "ledger", Definition: "ledger-store", Row: "ledger", Plugin: "t/one", Registered: true}
 	held, empty, failed := base, base, base
 	empty.Drained, failed.Err = true, "the store does not answer"
 	for _, tc := range []struct {

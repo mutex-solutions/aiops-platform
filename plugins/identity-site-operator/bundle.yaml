@@ -1,0 +1,4 @@
+# The row of aiops/identity-site-operator as an artifact carries it: one row, disabled (ADR-060
+# decision 19). aiops-selfhost composes it, under the id that authz knows the site operator by.
+- insert:
+    - {id: identity-site-operator, plugin: aiops/identity-site-operator, roles: [edge, api, worker], enabled: false}

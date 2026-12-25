@@ -197,17 +197,16 @@ func TestTemplateJob(t *testing.T) {
 					t.Fatalf("go %s: exit %d\n%s", strings.Join(args, " "), r.code, r.errOut)
 				}
 			}
-			// The parity of step 2, T0, and the generated tests and its own under -race,
-			// where the two-tenant test skips until S4a and is reported as not run; then
-			// conformance fails with exactly one line per obligation.
+			// The parity of step 2, T0, and the generated tests and its own under -race, which
+			// all run; then conformance fails with exactly one line per obligation.
 			r, rep, texts := j.check(dir)
 			outcomes := []string{}
 			for _, s := range rep.Steps {
 				outcomes = append(outcomes, s.Outcome)
 			}
 			if want := []string{"pass", "pass", "pass", "pass", "fail", "skipped", "skipped", "skipped"}; r.code != 1 || !slices.Equal(outcomes, want) ||
-				!slices.Contains(texts[4], "TestTwoTenants skipped and did not run") {
-				t.Errorf("plugin check: exit %d, steps %v, step 4 %q; want %v and the two-tenant test reported\n%s", r.code, outcomes, texts[4], want, r.errOut)
+				slices.ContainsFunc(texts[4], func(s string) bool { return strings.Contains(s, "did not run") }) {
+				t.Errorf("plugin check: exit %d, steps %v, step 4 %q; want %v and no case that did not run\n%s", r.code, outcomes, texts[4], want, r.errOut)
 			}
 			if got := ids(texts[5], "the obligation failed"); !slices.Equal(got, obligations[reg]) || len(texts[5]) != len(got) {
 				t.Errorf("step 5: %q; want one line per obligation of %v", texts[5], obligations[reg])

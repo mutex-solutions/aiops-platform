@@ -13,9 +13,9 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 )
 
-// The run of a plugin that uses kv and secrets, with what plugin check --seed gives it: the
+// The run of a plugin that uses kv, secrets and tenants, with what plugin check --seed gives it: the
 // fakes answer the callbacks through the wire forms of a server, under the tenant of the
-// seed, secrets holds the seed in the scope of the plugin, and the report lists each callback
+// seed, which has a record whatever its id, secrets holds the seed in the scope of the plugin, and the report lists each callback
 // that was answered, in its order (ADR-041, the addition of 2026-12-23 under decision 35).
 func TestTheRunServesTheSeed(t *testing.T) {
 	if runtime.GOOS != "linux" {
@@ -33,13 +33,14 @@ func TestTheRunServesTheSeed(t *testing.T) {
 			{Definition: "secrets", Tenant: tenant, Method: "Get", Args: []string{"api-token"}},
 			{Definition: "kv", Tenant: tenant, Method: "Set", Args: []string{"seen"}},
 			{Definition: "kv", Tenant: tenant, Method: "Get", Args: []string{"seen"}},
+			{Definition: "tenants", Tenant: tenant, Method: "Info"},
 		}
 	}
 	for _, c := range []struct {
 		name, tenant string
 		seed         launch.Seed
 	}{
-		{"the tenant and the secrets of the seed", "acme", launch.Seed{Tenant: "acme", Secrets: map[string]string{"api-token": "a value"}}},
+		{"the tenant and the secrets of the seed", "initech", launch.Seed{Tenant: "initech", Secrets: map[string]string{"api-token": "a value"}}},
 		{"no tenant is default", "default", launch.Seed{Secrets: map[string]string{"api-token": "a value"}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -13,7 +13,7 @@ import (
 )
 
 func TestDefinitionFile(t *testing.T) {
-	deftest.Agree(t, deftest.Decl{Keys: []kernel.AnyKey{blob.Key}, Durable: true})
+	deftest.Agree(t, deftest.Decl{Keys: []kernel.AnyKey{blob.Key, blob.Bound}, Durable: true})
 }
 
 // A key that a store on S3, on a directory or in an XML answer would take for another one is

@@ -12,19 +12,25 @@ import (
 
 	"google.golang.org/grpc/codes"
 
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	blob "github.com/mutex-solutions/aiops-platform/sdk/def/blob/v0"
 	blobfake "github.com/mutex-solutions/aiops-platform/sdk/def/blob/v0/fake"
+	credentials "github.com/mutex-solutions/aiops-platform/sdk/def/credentials/v0"
 	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
 	kvfake "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0/fake"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	secrets "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0"
 	secretsfake "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/fake"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
+	remoteaudit "github.com/mutex-solutions/aiops-platform/sdk/remote/def/audit/v0"
 	remoteblob "github.com/mutex-solutions/aiops-platform/sdk/remote/def/blob/v0"
+	remotecredentials "github.com/mutex-solutions/aiops-platform/sdk/remote/def/credentials/v0"
 	remotekv "github.com/mutex-solutions/aiops-platform/sdk/remote/def/kv/v0"
 	remotesecrets "github.com/mutex-solutions/aiops-platform/sdk/remote/def/secrets/v0"
+	remotetenants "github.com/mutex-solutions/aiops-platform/sdk/remote/def/tenants/v0"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
@@ -305,6 +311,8 @@ type (
 	awayKV      struct{ kv.KV }
 	awayBlob    struct{ blob.Blob }
 	awaySecrets struct{ secrets.Secrets }
+	awayAudit   struct{ audit.Audit }
+	awayTenants struct{ tenants.Tenants }
 )
 
 var errAway = errors.New("failed to connect to `user=runtime database=site`: db.internal:5432: connection refused")
@@ -316,6 +324,8 @@ func (awayBlob) Get(context.Context, string) ([]byte, bool, error)      { return
 func (awayBlob) Put(context.Context, string, []byte) error              { return errAway }
 func (awayBlob) Delete(context.Context, string) error                   { return errAway }
 func (awaySecrets) Get(context.Context, string) ([]byte, error)         { return nil, errAway }
+func (awayAudit) Append(context.Context, audit.Record) error            { return errAway }
+func (awayTenants) Record(context.Context) (tenants.Record, error)      { return tenants.Record{}, errAway }
 
 // An error of a provider that is none of the definition crosses without its text, which may
 // name the login and the host of a store: the process of the plugin is not trusted with them
@@ -328,6 +338,8 @@ func TestAnErrorOfTheStoreStaysInTheKernel(t *testing.T) {
 		"kv":      {remotekv.Serve(awayKV{}), []string{"Get", "Set", "Delete"}},
 		"blob":    {remoteblob.Serve(awayBlob{}), []string{"Get", "Put", "Delete"}},
 		"secrets": {remotesecrets.Serve(awaySecrets{}), []string{"Get"}},
+		"audit":   {remoteaudit.Serve(awayAudit{}), []string{"Append"}},
+		"tenants": {remotetenants.Serve(awayTenants{}), []string{"Info"}},
 	} {
 		for _, method := range c.methods {
 			_, err := c.srv.ServeCallback(t.Context(), method, nil, nil)
@@ -335,6 +347,13 @@ func TestAnErrorOfTheStoreStaysInTheKernel(t *testing.T) {
 				t.Errorf("%s of %s while the store is away crosses as %+v", method, definition, st)
 			}
 		}
+	}
+	calls := new(remotecredentials.Calls)
+	handle, done := calls.Open(t.Context(), func(context.Context) (credentials.Lease, error) { return credentials.Lease{}, errAway })
+	defer done()
+	_, err := calls.Serve().ServeCallback(t.Context(), "Write", nil, handle)
+	if st := remote.StatusOf(err); st.Code != codes.Unknown || st.Message != "the provider of credentials failed" {
+		t.Errorf("a lease while the store is away crosses as %+v", st)
 	}
 }
 

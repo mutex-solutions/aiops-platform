@@ -57,6 +57,53 @@ func TestAProviderHoldsTheNamespaceUntilItsRowIsGone(t *testing.T) {
 	want("after the row is back", "events acme/relay active")
 }
 
+// ADR-064 decision 28: a scope that no row has is detached. Of an artifact that did not compose nobody
+// can read the rows, which are of its own plugin or of an instantiable one of the distribution (ADR-047
+// decision 19), so those two scopes stay, and no other: a plugin that is gone loses its rights at once.
+// What a restored candidate brought is detached whatever did not compose.
+func TestAnUncomposedArtifactKeepsOnlyTheScopesOfItsRows(t *testing.T) {
+	relay := func(id string) launch.ModuleInfo {
+		return launch.ModuleInfo{ID: id, Provides: []string{"events"}, Durable: launch.Durable{Entries: outboxEntries(t)}}
+	}
+	scoped := launch.ModuleInfo{ID: "aiops/scoped", Durable: prefixes("kv")}
+	for name, c := range map[string]struct {
+		plugin     launch.ModuleInfo
+		uncomposed []string
+		restored   bool // the operation that mounted the row is rolled back
+		want       string
+	}{
+		"of its own plugin":                     {relay("acme/pack"), []string{"acme/pack"}, false, "active"},
+		"of its own plugin, once it is removed": {relay("acme/pack"), nil, false, "detached"},
+		"of its own plugin, restored":           {relay("acme/pack"), []string{"acme/pack"}, true, "detached"},
+		"of another artifact":                   {relay("acme/relay"), []string{"acme/pack"}, false, "detached"},
+		"of a provider of the distribution":     {relay("aiops/relay"), []string{"acme/pack"}, false, "detached"},
+		"of a plugin that it may instantiate":   {scoped, []string{"acme/pack"}, false, "active"},
+		"of one, restored":                      {scoped, []string{"acme/pack"}, true, "detached"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := leadRows(t, c.plugin)
+			committed := composition.Generation{Scope: composition.ScopeProcess, Uncomposed: c.uncomposed}
+			l.comp.Commit(committed)
+			if c.restored {
+				l.operate(reload.RolledBack, l.mount(""))
+			} else {
+				l.operate(reload.Passed, l.mount(""))
+				l.comp.Commit(committed)
+				l.operate(reload.RolledBack, nil)
+			}
+			other := map[string]string{"active": "detached", "detached": "active"}[c.want]
+			if !l.mem.Holds(c.plugin.ID, c.want) || l.mem.Holds(c.plugin.ID, other) {
+				t.Errorf("the scope %s is not %s", c.plugin.ID, c.want)
+			}
+			for _, o := range l.mem.Owned() {
+				if o.State != c.want {
+					t.Errorf("%+v, want it %s", o, c.want)
+				}
+			}
+		})
+	}
+}
+
 // A declaration names the namespace that this binary holds, or nothing is made for it.
 func TestDefinitionOwnedDeclarationIsHeldToTheDefinition(t *testing.T) {
 	entry := outboxEntries(t)[0].(map[string]any)

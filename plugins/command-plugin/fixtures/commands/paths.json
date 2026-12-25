@@ -5,6 +5,7 @@
   {"path": "plugin pack", "summary": "Pack a plugin directory into the layout of an artifact."},
   {"path": "plugin sign", "summary": "Sign the packed artifact and its attestation."},
   {"path": "plugin push", "summary": "Push the signed artifact to a registry."},
+  {"path": "plugin search", "summary": "Find plugins in the indexes of trust.yaml, whose signature is verified first."},
   {"path": "plugin inspect", "summary": "Show what a spec names, fetching only its manifest and its bundle."},
   {"path": "plugin verify", "summary": "Verify the signer of an artifact and run its suites."},
   {"path": "plugin gate", "summary": "Run the clauses of the gate on an artifact against a published release."},

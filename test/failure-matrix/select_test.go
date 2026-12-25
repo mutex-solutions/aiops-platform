@@ -13,21 +13,22 @@ import (
 	"github.com/mutex-solutions/aiops-platform/boot"
 )
 
-// The harness runs every cell whose step is S1, S2b or S3, and no cell of a later step
-// (ADR-063 decision 20; ADR-064 decision 40). The cells of S2b are the five that
+// The harness runs every cell whose step is S1, S2b, S3 or S5, and no cell of a later step
+// (ADR-063 decision 20; ADR-064 decision 40; ADR-066, P21). The cells of S2b are the five that
 // matrix.yaml marks: the row "Remote unreachable or handshake mismatch" in its four
 // process columns, and the live recomposition of a disposer that passes its deadline.
 // The cells of S3 are the four process columns of "`kernel-db` unreachable" (ADR-064
-// decision 8). A mark of expectedToFail names a run of one of the S2b or S3 cells: a
-// cell of S1 is never expected to fail.
-func TestHarnessSelectsS1AndS2b(t *testing.T) {
+// decision 8), and those of S5 are three of a policy provider, four of a gate listener that is
+// away and four of a listener that errors. A mark of expectedToFail names a run of one of the
+// cells of S2b, S3 or S5: a cell of S1 is never expected to fail.
+func TestHarnessSelectsTheStepsThatAreBuilt(t *testing.T) {
 	t.Setenv("MATRIX_STEP", "")
-	for _, step := range []string{"S1", "S2b", "S3"} {
+	for _, step := range []string{"S1", "S2b", "S3", "S5"} {
 		if !selected(step) {
 			t.Errorf("the harness does not run the cells of %s", step)
 		}
 	}
-	for _, step := range []string{"S2a", "S4a", "S4b", "S5", "S6a", "S6b", "S7", "S8a", "S8b", "S9a", "S9b", "S10", boot.NotApplicable} {
+	for _, step := range []string{"S2a", "S4a", "S4b", "S6a", "S6b", "S7", "S8a", "S8b", "S9a", "S9b", "S10", boot.NotApplicable} {
 		if selected(step) {
 			t.Errorf("the harness runs the cells of %s", step)
 		}
@@ -41,7 +42,7 @@ func TestHarnessSelectsS1AndS2b(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, rowIdx := rowsOf(m.Cells)
-	var s2b, s3 []string
+	var s2b, s3, s5 []string
 	for _, c := range m.Cells {
 		for _, fault := range c.Fault {
 			if c.Since == "S2b" {
@@ -50,6 +51,9 @@ func TestHarnessSelectsS1AndS2b(t *testing.T) {
 			if c.Since == "S3" {
 				s3 = append(s3, runID(rowIdx, c, fault))
 			}
+			if c.Since == "S5" {
+				s5 = append(s5, runID(rowIdx, c, fault))
+			}
 		}
 	}
 	want := []string{"11.1/stub-remote-hang", "11.2/stub-remote-hang", "11.3/stub-remote-hang", "11.4/stub-remote-hang",
@@ -57,9 +61,13 @@ func TestHarnessSelectsS1AndS2b(t *testing.T) {
 	if !slices.Equal(s2b, want) {
 		t.Errorf("the runs of the cells of S2b are %q, want %q", s2b, want)
 	}
+	want = []string{"8.2/fail-apply", "8.3/fail-apply", "8.4/fail-apply", "10.1", "10.2", "10.3", "10.4", "16.1", "16.2", "16.3", "16.4"}
+	if !slices.Equal(s5, want) {
+		t.Errorf("the runs of the cells of S5 are %q, want %q", s5, want)
+	}
 	for _, id := range slices.Sorted(maps.Keys(expectedToFail)) {
-		if !slices.Contains(slices.Concat(s2b, s3), id) {
-			t.Errorf("the mark %q names no run of a cell of S2b or S3", id)
+		if !slices.Contains(slices.Concat(s2b, s3, s5), id) {
+			t.Errorf("the mark %q names no run of a cell of S2b, S3 or S5", id)
 		}
 	}
 }
@@ -110,14 +118,14 @@ func runsMatrixStep(file string, b []byte) bool {
 }
 
 // The cells of S2b run in the test job, which is make check (ADR-063 decision 37: "the
-// S2b cells of the failure matrix, in the `test` job"). The race tests of that job are
+// S2b cells of the failure matrix, in the `test` job"). The race tests of make check are
 // short and skip the harness, so a step of its own runs it, held to the cells of one
 // step by MATRIX_STEP. The s1-suites job still runs every cell of S1 and of S2b.
 func TestTheTestJobRunsTheCellsOfS2b(t *testing.T) {
-	for step, want := range map[string][]string{"S2b": {"S2b"}, "S1": {"S1"}, "S3": {"S3"}, "": {"S1", "S2b", "S3"}} {
+	for step, want := range map[string][]string{"S2b": {"S2b"}, "S1": {"S1"}, "S3": {"S3"}, "S5": {"S5"}, "": {"S1", "S2b", "S3", "S5"}} {
 		t.Setenv("MATRIX_STEP", step)
 		var got []string
-		for _, since := range []string{"S1", "S2a", "S2b", "S3", "S4a"} {
+		for _, since := range []string{"S1", "S2a", "S2b", "S3", "S4a", "S5"} {
 			if selected(since) {
 				got = append(got, since)
 			}

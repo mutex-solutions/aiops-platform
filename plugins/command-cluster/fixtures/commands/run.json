@@ -1,0 +1,4 @@
+[
+  {"argv": ["agent", "cluster", "enrol", "--edge-url", "https://example.com:8443", "--cluster", "prod-east"], "outcome": "ok", "stdout": "the cluster prod-east is enrolled as acme.1, and its client gets a token\n"},
+  {"argv": ["agent", "cluster", "enrol", "--cluster", "a"], "outcome": "usage", "stdout": "", "stderr": "--edge-url is required"}
+]

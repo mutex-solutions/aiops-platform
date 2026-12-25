@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net"
 	"os"
 	"os/exec"
 	"path"
@@ -63,12 +62,19 @@ const (
 	loadOff = "- {id: load, config: {rate: 0, ttl: 24h}}\n"
 )
 
-// siteRows is the profile layer of a site: its load, and the dispatcher and the caller through
-// which a step reaches the echoers of the packs and of the remote plugin.
+// siteRows is the profile layer of a site: its load, the dispatcher and the caller through
+// which a step reaches the echoers of the packs and of the remote plugin, and what a purge needs:
+// an issuer of people, one of whom may approve, and the approvals (ADR-042 decision 9; ADR-067
+// decision 12). Nobody signs in here, so nothing dials the issuer.
 const siteRows = loadOn + `- insert:
     - {id: dispatch, plugin: aiops/example-dispatch, roles: [api], config: {deadline: 30s}}
     - {id: caller, plugin: aiops/example-caller, roles: [api]}
+- {id: identity-oidc, enabled: true, config: {issuer: "https://idp.example.com", audience: aiops, tenant: default}}
+- {id: tenant-directory, config: {admins: [{subject: "` + approver + `", role: approver}]}}
 `
+
+// approver is the subject of the person who approves.
+const approver = "https://idp.example.com#bob"
 
 // site is a running site.
 type site struct {
@@ -447,7 +453,32 @@ func (s *site) names(t *testing.T, scope string) []string {
 	return slices.Sorted(maps.Keys(s.data(t, scope)))
 }
 
-// purges purges a scope over the socket, and holds the command to naming what it dropped and
+// approves gives the approval of the one purge that waits for it, written as the floor writes the vote
+// of a person.
+func (s *site) approves(t *testing.T) {
+	t.Helper()
+	if got, err := s.Column(t.Context(), `WITH vote AS (INSERT INTO approval.approval_decision (tenant_id, request_id, subject, vote, source, void, at)
+			SELECT tenant_id, id, '`+approver+`', 'approve', 'test', false, now() FROM approval.approval_request WHERE state = 'open' RETURNING request_id),
+		now AS (UPDATE approval.approval_request SET state = 'approved' WHERE state = 'open' RETURNING id)
+		SELECT (SELECT count(*) FROM vote) || ' ' || (SELECT count(*) FROM now)`); err != nil || !slices.Equal(got, []string{"1 1"}) {
+		t.Fatalf("the approval of the purge: %q, %v", got, err)
+	}
+}
+
+// purge asks for the purge of a scope: where it waits for an approval, that is given and the same
+// request comes again. An approval that a refused purge gave back is good for the next one.
+func (s *site) purge(t *testing.T, scope string) exitenv.Result {
+	t.Helper()
+	args := []string{"plugin", "purge", scope, "--confirm", "--profile", siteProfile}
+	r := s.run(t, args...)
+	if r.Code == 1 && strings.Contains(r.ErrOut, "it waits as the approval ") {
+		s.approves(t)
+		r = s.run(t, args...)
+	}
+	return r
+}
+
+// purges purges a scope, and holds the command to naming what it dropped and
 // the stores to having nothing left of it.
 func (s *site) purges(t *testing.T, scope string, dropped ...string) {
 	t.Helper()
@@ -455,8 +486,8 @@ func (s *site) purges(t *testing.T, scope string, dropped ...string) {
 	for _, d := range dropped {
 		want += "purged " + d + "\n"
 	}
-	if got := s.plugin(t, "purge", scope, "--confirm"); !strings.HasSuffix("\n"+got, "\n"+want) || strings.Count(got, "purged ") != len(dropped) {
-		t.Errorf("the purge of %s says %q, want %q", scope, got, want)
+	if r := s.purge(t, scope); r.Code != 0 || !strings.HasSuffix("\n"+r.ErrOut, "\n"+want) || strings.Count(r.ErrOut, "purged ") != len(dropped) {
+		t.Errorf("the purge of %s: exit %d, %q; want %q", scope, r.Code, r.ErrOut, want)
 	}
 	if left, err := s.Left(t.Context(), scope, "default"); err != nil || len(left) != 0 {
 		t.Errorf("the purge of %s has left %q, %v", scope, left, err)
@@ -658,7 +689,7 @@ func (e *exit) hostSite(t *testing.T, name string) *site {
 		kernels++
 		kernel = start(t, fmt.Sprintf("%s-kernel-%d", name, kernels), proc.Command(context.Background(), filepath.Join(runs, "aiops", "aiops"),
 			"--home", home, "--profile", siteProfile, "--role", "all", "--refs-dir", refs))
-		exitenv.WaitState(t, home, func(st teststate.State) bool { return st.Ready && exitenv.Active(st, "reload-socket") })
+		exitenv.WaitState(t, home, exitenv.Reachable)
 	}
 	starts(t)
 	s.same = func(t *testing.T) {
@@ -699,12 +730,7 @@ func (e *exit) hostSite(t *testing.T, name string) *site {
 
 	s.instance = func(t *testing.T, id string) {
 		t.Helper()
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		addr, creds := l.Addr().String(), filepath.Join(home, "remote", "instances", id)
-		_ = l.Close()
+		addr, creds := proc.Address(t), filepath.Join(home, "remote", "instances", id)
 		cmd := proc.Command(context.Background(), filepath.Join(e.Root, "pack", path.Base(id), path.Base(id)))
 		cmd.Env = append(os.Environ(), "AIOPS_REMOTE_LISTEN="+addr, "AIOPS_REMOTE_CREDENTIALS="+creds)
 		child := start(t, path.Base(id), cmd)
@@ -713,11 +739,11 @@ func (e *exit) hostSite(t *testing.T, name string) *site {
 			t.Fatalf("the instance of %s does not listen", id)
 		}
 		// install wrote the address that the unit of the plugin has on its network.
-		table, unit := exitenv.Read(t, filepath.Join(home, "sidecars.json")), regexp.MustCompile(`"remote-plugin-[^"]*:7443"`)
+		table, unit := exitenv.Read(t, filepath.Join(home, "remote", "sidecars.json")), regexp.MustCompile(`"remote-plugin-[^"]*:7443"`)
 		if n := len(unit.FindAllString(table, -1)); n != 1 {
 			t.Fatalf("the endpoint table has %d units, want that of %s:\n%s", n, id, table)
 		}
-		exitenv.Write(t, filepath.Join(home, "sidecars.json"), unit.ReplaceAllString(table, strconv.Quote(addr)))
+		exitenv.Write(t, filepath.Join(home, "remote", "sidecars.json"), unit.ReplaceAllString(table, strconv.Quote(addr)))
 	}
 	return s
 }

@@ -1,0 +1,5 @@
+# The index: its name, which a site gives its entry in trust.yaml, and how long a client uses a
+# document before it asks for a newer one. release.yml composes one each week, so the lifetime is
+# longer than that.
+name: example
+lifetime: 720h

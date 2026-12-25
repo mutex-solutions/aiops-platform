@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
@@ -17,18 +18,17 @@ import (
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 )
 
-// auditedTx is oneTx with a fifth writer: a participant of sqlDriver with a schema of its
-// own, which stands for audit until S5 (ADR-064 decision 25).
+// auditedTx is oneTx with audit-chain as its fifth writer, the audit leg of ADR-045, and a
+// participant of sqlDriver through which a case reaches the transaction of the driver.
 type auditedTx struct {
 	*oneTx
-	audit *pgModule
+	probe *pgModule
 }
 
 func newAuditedTx(t testing.TB) *auditedTx {
 	t.Helper()
-	o := &auditedTx{oneTx: newOneTx(t)}
-	o.audit = o.module("aiops-test/audit", tenantEntries, entryCatalog)
-	o.rows[o.audit.spec.Name+".entries"] = 1
+	o := &auditedTx{oneTx: newOneTx(t, never)}
+	o.probe = o.module("aiops-test/probe", tenantEntries, entryCatalog)
 	return o
 }
 
@@ -44,7 +44,7 @@ func (o *auditedTx) steps(ctx context.Context) (names []string, run []func(sql.T
 			return err
 		}
 	}
-	forged := []byte(`{"tenant_id": "initech", "aiops_tenant": "initech", "scope": "aiops-test/audit", "aiops_scope": "aiops-test/audit"}`)
+	forged := []byte(`{"tenant_id": "initech", "aiops_tenant": "initech", "scope": "aiops-test/probe", "aiops_scope": "aiops-test/probe"}`)
 	add("state", state("before"))
 	add("job", func(tx sql.Tx) error {
 		_, err := o.jobs.EnqueueTx(tx, jobs.Job{Kind: "nobody-handles-it", Payload: forged})
@@ -53,10 +53,7 @@ func (o *auditedTx) steps(ctx context.Context) (names []string, run []func(sql.T
 	add("event", func(tx sql.Tx) error { return o.ev.EmitTx(tx, events.Event{Topic: "changed", Payload: forged}) })
 	add("kv", func(tx sql.Tx) error { return o.kv.SetTx(tx, "k", []byte("v"), 0) })
 	add("audit", func(tx sql.Tx) error {
-		return o.audit.drv.As(tx, func(ctx context.Context) error {
-			_, err := o.audit.drv.Pgx(tx).Exec(ctx, "INSERT INTO entries VALUES (current_setting('aiops.tenant'), 'audited', 'n')")
-			return err
-		})
+		return o.chain.AppendTx(tx, audit.Record{Action: "entry.changed", Object: "before", Detail: map[string]string{"payload": string(forged)}})
 	})
 	// The caller writes again under its own role and schema, which every participant gave back.
 	add("second state", state("after"))
@@ -68,7 +65,7 @@ func (o *auditedTx) steps(ctx context.Context) (names []string, run []func(sql.T
 func (o *auditedTx) session(ctx context.Context) (login bool, tenant, path string) {
 	o.Helper()
 	if err := o.view.InTx(ctx, func(tx sql.Tx) error {
-		raw := o.audit.drv.Pgx(tx)
+		raw := o.probe.drv.Pgx(tx)
 		if _, err := raw.Exec(ctx, "ROLLBACK"); err != nil {
 			return err
 		}
@@ -83,8 +80,8 @@ func (o *auditedTx) session(ctx context.Context) (login bool, tenant, path strin
 }
 
 // TestOneTransactionOnDSN is the leg of ADR-064 decision 25 on the real providers: a state
-// change, its job, its event, its kv entry and the row of a participant that stands for
-// audit commit together, or none of them is there. Each way in which a transaction can end
+// change, its job, its event, its kv entry and its audit record commit together, or none of
+// them is there. Each way in which a transaction can end
 // early is tried at every boundary, and leaves the pool usable for the next one.
 func TestOneTransactionOnDSN(t *testing.T) {
 	needDSN(t)
@@ -137,7 +134,7 @@ func TestOneTransactionOnDSN(t *testing.T) {
 			"the backend is killed": func(context.CancelFunc) func(sql.Tx) error {
 				return func(tx sql.Tx) error {
 					var gone bool
-					pid := o.audit.drv.Pgx(tx).Conn().PgConn().PID()
+					pid := o.probe.drv.Pgx(tx).Conn().PgConn().PID()
 					if err := o.admin.QueryRow(context.Background(), "SELECT pg_terminate_backend($1, 5000)", int64(pid)).Scan(&gone); err != nil || !gone {
 						t.Errorf("end the backend: %t, %v", gone, err)
 					}
@@ -147,8 +144,8 @@ func TestOneTransactionOnDSN(t *testing.T) {
 			// The caller goes on as if nothing had failed, and returns no error.
 			"a statement fails and the caller hides it": func(context.CancelFunc) func(sql.Tx) error {
 				return func(tx sql.Tx) error {
-					_ = o.audit.drv.As(tx, func(ctx context.Context) error {
-						_, err := o.audit.drv.Pgx(tx).Exec(ctx, "SELECT 1/0")
+					_ = o.probe.drv.As(tx, func(ctx context.Context) error {
+						_, err := o.probe.drv.Pgx(tx).Exec(ctx, "SELECT 1/0")
 						return err
 					})
 					return nil
@@ -199,7 +196,7 @@ func TestOneTransactionOnDSN(t *testing.T) {
 
 	// A Tx that its caller kept reaches nothing of the transaction that has its connection next.
 	var kept sql.Tx
-	pid := func(tx sql.Tx) uint32 { return o.audit.drv.Pgx(tx).Conn().PgConn().PID() }
+	pid := func(tx sql.Tx) uint32 { return o.probe.drv.Pgx(tx).Conn().PgConn().PID() }
 	var first, second uint32
 	if err := o.view.InTx(as(), func(tx sql.Tx) error { kept, first = tx, pid(tx); return nil }); err != nil {
 		t.Fatal(err)
@@ -238,11 +235,15 @@ func TestOneTransactionOnDSN(t *testing.T) {
 			}
 		}
 	}
-	// The outbox and the queue keep who wrote, which the caller never says.
-	for _, table := range []string{"events_outbox.outbox", "jobs_queue.river_job"} {
-		if n := o.count(table + " WHERE scope <> 'aiops-test/caller'"); n != 0 {
+	// The outbox, the queue and the chain keep who wrote, which the caller never says. The job
+	// that seals a chain is of audit-chain.
+	for _, table := range []string{"events_outbox.outbox WHERE scope", "jobs_queue.river_job WHERE args->'key' IS NULL AND scope", "audit_chain.audit_event WHERE plugin"} {
+		if n := o.count(table + " <> 'aiops-test/caller'"); n != 0 {
 			t.Errorf("%s holds %d rows of another scope", table, n)
 		}
+	}
+	if n := o.count("jobs_queue.river_job WHERE args->'key' IS NOT NULL AND scope <> 'aiops/audit-chain'"); n != 0 {
+		t.Errorf("%d jobs of a seal are of another scope", n)
 	}
 	// What was committed is worked, for its tenant: the job runs and the event is delivered.
 	worked := make(chan string, 16)

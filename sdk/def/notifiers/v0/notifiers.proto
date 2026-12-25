@@ -1,0 +1,83 @@
+// The wire form of the notifiers registry (06-c3-chatops-oncall.md section 1.4; ADR-066
+// decision 12): the contribution interface Notifier with its one call, the call that
+// stands for the hook, and the spec of a registration. Every field of the Go types is here, under the name that the document gives it.
+// Capabilities cross in the spec and not in a call, since a notifier has the same ones for the
+// life of a registration. A word of a list, such as a class, is a string: each side holds it to
+// its own list. The file imports nothing and carries no option.
+syntax = "proto3";
+
+package aiops.def.notifiers.v0;
+
+service Notifier {
+  rpc Send(SendRequest) returns (SendReply);
+
+  // What the gate notify/pre-send asks a listener of a remote plugin (ADR-066 decision 7).
+  rpc PreSend(PreSendRequest) returns (PreSendReply);
+}
+
+message SendRequest {
+  Notification notification = 1;
+}
+
+message SendReply {
+  string id = 1; // the id of the message, which a later reply_to names
+}
+
+// All that a listener learns of a notice. The texts are scrubbed.
+message PreSendRequest {
+  string target = 1;
+  string severity = 2;
+  string incident_key = 3;
+}
+
+message PreSendReply {
+  string verdict = 1; // allow, delay or drop
+}
+
+message Notification {
+  string notification_class = 1; // incident, approval, digest or page
+  string kind = 2;
+  string target = 3;
+  Recipient recipient = 4; // of the class page alone
+  string pillar = 5;
+  string incident_key = 6;
+  string severity = 7;
+  string dedupe_key = 8;
+  string reply_to = 9;
+  bool update = 10;
+  string title = 11;
+  string body = 12;
+  repeated Field fields = 13;
+  repeated Action actions = 14;
+}
+
+// One person. This is personal data: it is the one part of a notification that is not scrubbed,
+// since it is where the message goes. Do not log it, and do not pass it on.
+message Recipient {
+  string subject = 1; // the platform user
+  string address = 2; // of one contact method: a mail address, the id of a chat user, a URL
+}
+
+message Field {
+  string name = 1;
+  string value = 2;
+}
+
+message Action {
+  string kind = 1; // ack, investigate or catalogue
+  string name = 2; // the id of the action in the catalogue
+  string ref = 3;  // the id of what it acts on
+}
+
+message Capabilities {
+  bool threads = 1;
+  bool updates = 2;
+  bool actions = 3;
+  bool direct = 4;
+}
+
+// The spec of a Register of a notifier: what it receives and what it can do.
+message RegisterSpec {
+  repeated string receives = 1; // classes, as in notification_class
+  Capabilities capabilities = 2;
+}

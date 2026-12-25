@@ -1,9 +1,22 @@
 # Layout: 07-c4-plugin-sdk.md:525-534 (R13), fixed by ADR-060 decision 7; the
 # internal/ package is admitted for tenants by ADR-064 decision 7.
-# Contract: 03-c3-kernel.md:142 (tenantMint is class PC), ADR-064 decision 7.
-key: tenantMint
-version: "0.1"
+# Contract: 00-decisions.md section 4.1 and 03-c3-kernel.md section 3 (tenantMint
+# and tenantRoots are class PC, the three others class P), ADR-064 decision 7. 0.2 adds the
+# keys tenants, authz, tenantRoots and tenants.Bound with the scope of a tenant's tree, ConfigFor and Table, and names the Go
+# variable of tenantMint MintKey (ADR-065 decisions 2, 4, 7, 8 and 13), so a plugin of 0.1
+# does not compile and compatibleFrom is not set. Suite revision 2 checks them, and that authz gives the
+# site operator the plugin operations alone (ADR-067 decision 9). The mark is
+# that of the key tenants, whose record a remote plugin reads with the callback Info, for the
+# tenant of its connection (00-decisions.md section 4.1; ADR-041 decision 13); no callback
+# answers for another key of it.
+key: tenants
+version: "0.2"
 stability: preview
-class: {provider: bound, consumer: bound}
-remote: "no"
-suite: 1
+class:
+  tenantMint: {provider: bound, consumer: bound}
+  tenants: {provider: bound, consumer: open}
+  authz: {provider: bound, consumer: open}
+  tenantRoots: {provider: bound, consumer: bound}
+  tenants.Bound: {provider: bound, consumer: open}
+remote: callback
+suite: 2

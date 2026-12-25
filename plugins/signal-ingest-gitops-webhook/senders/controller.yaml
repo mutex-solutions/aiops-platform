@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+# Flux, notification-controller: one Provider for each tenant and one Alert for each cluster and
+# namespace that its Kustomizations and Helm releases land on. An event names the object that was
+# reconciled and not where it landed, so eventMetadata says it, spelled as the labels of your alerts
+# spell it. The controller signs the body with token, which is also the secret
+# signing-key.signal-ingest-gitops-webhook.signed of the tenant in the scope aiops/signal-core.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: aiops
+  namespace: flux-system
+stringData:
+  token: a long random text
+  headers: |
+    Authorization: Bearer the ingest token of the tenant
+---
+apiVersion: notification.toolkit.fluxcd.io/v1beta3
+kind: Provider
+metadata:
+  name: aiops
+  namespace: flux-system
+spec:
+  type: generic-hmac
+  address: https://aiops.example.com/v1/ingest/signal-ingest-gitops-webhook/signed
+  secretRef:
+    name: aiops
+---
+apiVersion: notification.toolkit.fluxcd.io/v1beta3
+kind: Alert
+metadata:
+  name: aiops-shop
+  namespace: flux-system
+spec:
+  providerRef:
+    name: aiops
+  eventSeverity: info
+  eventSources:
+    - kind: Kustomization
+      name: shop
+    - kind: HelmRelease
+      namespace: shop
+      name: "*"
+  eventMetadata:
+    cluster: prod
+    namespace: shop

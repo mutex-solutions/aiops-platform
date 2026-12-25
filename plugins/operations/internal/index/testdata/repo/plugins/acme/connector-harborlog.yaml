@@ -1,0 +1,40 @@
+id: acme/connector-harborlog
+publisher:
+  id: acme
+  name: Acme Observability
+  keys:
+    - |
+      -----BEGIN PUBLIC KEY-----
+      MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDPUA/g3IPqH6QTcfQ0jRwcMFM0tN
+      7yQPBey7pje6bz/JcApeDVyUU/8pRp2KZLPoQlYINAMey7QYvuqN7/5CSg==
+      -----END PUBLIC KEY-----
+title: Acme connector for harborlog
+description: Reads the logs of harborlog.
+source: https://example.com/acme/connector-harborlog
+support: {url: "https://example.com/acme/help"}
+versions:
+  - version: 0.1.0
+    artifact: oci://registry.example.com/acme/connector-harborlog@sha256:f55ff16f66f43360266b95db6f8fec01d76031054306ae4a4b380598f6cfd114
+    manifestDigest: sha256:2c3a4249d77070058649dbd822dcaf7957586fce428cfb2ca88b94741eda8b07
+    runtimes: []
+    license: Apache-2.0
+    requires: {definitions: {tools: ["0.1"], signals: ["0.1"]}}
+    integrates: [{system: harborlog, versions: ">=1.2 <2", tested: ["1.4.0"], credential: read-only, license: AGPL-3.0-only OR LicenseRef-commercial}]
+    attestations: [{type: "https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1", digest: sha256:f46dd28a5499d8efef0b8fb8ee1ec1c5a5e407c9381741d576ba8deb4f59ec3f}]
+  - version: 0.10.0
+    artifact: oci://registry.example.com/acme/connector-harborlog@sha256:7dc96f776c8423e57a2785489a3f9c43fb6e756876d6ad9a9cac4aa4e72ec193
+    manifestDigest: sha256:4814d92093ac8a0f4a2163ab87dee509ba306a58f5888be0edcb2fcd0712028b
+    runtimes: []
+    license: Apache-2.0
+    requires: {definitions: {tools: ["0.1"], signals: ["0.1"]}}
+    integrates: [{system: harborlog, versions: ">=1.2 <2", tested: ["1.4.0"], credential: read-only, license: AGPL-3.0-only OR LicenseRef-commercial}]
+    attestations: [{type: "https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1", digest: sha256:76a8277347f52530e1cf979175a178980b3a180d176165c985d85f7e142f1eed}]
+    yanked: the label map drops the severity of an alert
+  - version: 0.9.0
+    artifact: oci://registry.example.com/acme/connector-harborlog@sha256:d0f631ca1ddba8db3bcfcb9e057cdc98d0379f1bee00e75a545147a27dadd982
+    manifestDigest: sha256:9c0abe51c6e6655d81de2d044d4fb194931f058c0426c67c7285d8f5657ed64a
+    runtimes: []
+    license: Apache-2.0
+    requires: {definitions: {tools: ["0.1"], signals: ["0.1"]}}
+    integrates: [{system: harborlog, versions: ">=1.2 <2", tested: ["1.4.0"], credential: read-only, license: AGPL-3.0-only OR LicenseRef-commercial}]
+    attestations: [{type: "https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1", digest: sha256:7c1c97df17c066924822b0af09a65251554962c61e23329aed04cd19020dc3b8}]

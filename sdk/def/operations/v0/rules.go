@@ -3,12 +3,16 @@
 package operations
 
 import (
+	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
+	fleettemplates "github.com/mutex-solutions/aiops-platform/sdk/def/fleettemplates/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -76,13 +80,18 @@ func TrustForm(r TrustRequest) error {
 
 // CannotDisable refuses a change that disables or removes the row id of the profile
 // that rd renders, which the manager cannot make (ADR-061 decision 17; ADR-062 decision
-// 12): a row of aiops-cli in the profile cli, the transport's rows reload-socket and
-// reload, a required row, and the last enabled provider of a provider-bound or
-// consumer-bound key, whose consumers would lose it. Each refusal says to edit the
-// profile layer and restart the process.
+// 12): a row of aiops-cli in the profile cli, the row reload, a required row, and the last enabled provider of a provider-bound or
+// consumer-bound key, whose consumers would lose it; and, since 0.8, the plugin manager and the
+// rows without which no request reaches it, the last one that vouches for a caller among them (ADR-067
+// decision 6). Each refusal says to edit the
+// profile layer and restart the process. It takes a row that the profile enables of an artifact
+// whose bundle does not compose, or a group of one (Lost).
 func CannotDisable(rd launch.Rendered, profile, id string) error {
 	i := slices.IndexFunc(rd.Composition.Rows, func(r launch.Row) bool { return r.ID == id })
-	if i < 0 {
+	switch {
+	case i < 0 && Lost(rd, id):
+		return nil
+	case i < 0:
 		return refused("%s composes no row %q", profile, id)
 	}
 	r := rd.Composition.Rows[i]
@@ -90,10 +99,15 @@ func CannotDisable(rd launch.Rendered, profile, id string) error {
 	switch {
 	case profile == "cli" && (r.Plugin == "aiops/cli" || r.Plugin == "aiops/operations" || strings.HasPrefix(r.Plugin, "aiops/command-")):
 		why = "it is a row of aiops-cli, which runs this command"
-	case r.Plugin == "aiops/reload-socket" || r.Plugin == "aiops/reload":
+	case r.Plugin == "aiops/reload":
 		why = "it carries the submission of this command (ADR-062 decision 12)"
 	case r.Required || slices.Contains(rd.Required.Rows, id):
 		why = "it is a required row"
+	case r.Plugin == "aiops/plugin-manager":
+		why = "it is the plugin manager itself"
+	case slices.Contains([]string{"aiops/admin-api", "aiops/http-server", "aiops/identity"}, r.Plugin), vouches(r) &&
+		!slices.ContainsFunc(rd.Composition.Rows, func(x launch.Row) bool { return x.ID != id && vouches(x) }):
+		why = "the requests of the site need it (ADR-067 decision 6)"
 	}
 	for _, k := range rd.Keys {
 		if why == "" && slices.Equal(k.Rows, []string{id}) && (k.Provider == "bound" || k.Consumer == "bound") {
@@ -106,20 +120,34 @@ func CannotDisable(rd launch.Rendered, profile, id string) error {
 	return nil
 }
 
+// vouches reports whether r is a row by which a request to the manager has a caller: that of an issuer,
+// or of the operator of the site.
+func vouches(r launch.Row) bool {
+	return r.Enabled && (r.Plugin == "aiops/identity-oidc" || r.Plugin == "aiops/identity-site-operator")
+}
+
+// Lost reports whether id is a row that the profile of rd enables of an artifact whose bundle
+// does not compose, or a group that holds one. Each gate expects the row, so an operator
+// disables it, although the profile composes no such row (added at 0.7; ADR-066 decision 6).
+func Lost(rd launch.Rendered, id string) bool {
+	return slices.ContainsFunc(rd.Composition.Lost, func(row string) bool { return strings.HasPrefix(row+":", id+":") })
+}
+
 // CannotRemove refuses the removal of the installed artifact id from the profile that
 // rd renders, which takes away the rows whose origin is id, when one of them is a row
 // that CannotDisable refuses, or when they are every enabled provider of a bound or a
 // required key (ADR-061 decision 17).
 func CannotRemove(rd launch.Rendered, profile, id string) error {
 	lost := map[string]bool{}
-	for _, row := range rd.Composition.Rows {
+	rd.Composition.Rows = slices.Clone(rd.Composition.Rows)
+	for i, row := range rd.Composition.Rows {
 		if row.Origin != id {
 			continue
 		}
 		if err := CannotDisable(rd, profile, row.ID); err != nil {
 			return err
 		}
-		lost[row.ID] = true
+		lost[row.ID], rd.Composition.Rows[i].Enabled = true, false
 	}
 	for _, k := range rd.Keys {
 		bound := k.Provider == "bound" || k.Consumer == "bound" || slices.Contains(rd.Required.Keys, k.Name)
@@ -135,7 +163,7 @@ func CannotRemove(rd launch.Rendered, profile, id string) error {
 // target (ADR-062 decision 11): its report holds the row of enable as ACTIVE, and holds
 // neither the row of disable nor a row of the group of the artifact that remove
 // removed; a pass of install shows its change.
-func Shows(r *reload.WireResult, command, target string) bool {
+func Shows(r *wire.Result, command, target string) bool {
 	if r == nil || r.Status != reload.Passed {
 		return false
 	}
@@ -152,45 +180,103 @@ func Shows(r *reload.WireResult, command, target string) bool {
 }
 
 // PurgeForm refuses a purge with no confirmation, naming what it would drop, and one whose
-// scope no process reads (added at 0.7; ADR-042 decision 8; ADR-062 decision 29).
+// scope or whose names no process reads (added at 0.7; ADR-042 decision 8; ADR-062 decision
+// 29).
 func PurgeForm(r PurgeRequest) error {
-	if r.Scope == "" || len(r.Scope) > reload.MaxScope {
-		return usage("plugin purge takes the id of a plugin or of an installed artifact, of at most %d bytes", reload.MaxScope)
+	if r.Scope == "" || len(r.Scope) > wire.MaxScope {
+		return usage("plugin purge takes the id of a plugin or of an installed artifact, of at most %d bytes", wire.MaxScope)
 	}
 	if !r.Confirm {
 		return usage("plugin purge drops the durable data of %s, which cannot be recovered: confirm it with --confirm", r.Scope)
 	}
+	for i, name := range r.ExternalCleared {
+		if !externalName.MatchString(name) || slices.Contains(r.ExternalCleared[:i], name) {
+			return usage("--external-cleared takes the name of an external namespace, as the refusal of a purge gives it, and each once, not %q", name)
+		}
+	}
+	if b, _ := json.Marshal(PurgeBody(r)); len(b) > wire.MaxRequest {
+		return usage("no request holds the %d names of --external-cleared: purge again with the rest, since each stays recorded", len(r.ExternalCleared))
+	}
 	return nil
+}
+
+// externalName is the form of the name that a plugin declares.
+var externalName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,62}$`)
+
+// PurgeBody is the body of the request of a purge that PurgeForm passes (added at 0.8).
+func PurgeBody(r PurgeRequest) wire.Request {
+	return wire.Request{ID: r.Scope, ExternalCleared: r.ExternalCleared}
 }
 
 // PurgeAnswer is what the answer of the process to the purge of scope comes to (added at
 // 0.7; ADR-061 decision 86): what was dropped; ErrRefused where a cause says that nothing
-// was; and ErrNotPurged for any other error, which may follow a purge of a part, and for a
-// line of another form. A scope with nothing on record is refused, as a mistyped id is one;
+// was; and ErrNotPurged for any other error, which may follow a purge of a part, and for an
+// answer of another form. A scope with nothing on record is refused, as a mistyped id is one;
 // the process asked each store for it all the same (ADR-042 decision 4).
-func PurgeAnswer(scope string, r reload.Reply) (Purged, error) {
-	switch e := r.Error; {
-	case r.V != reload.WireVersion:
-		return Purged{}, NotPurged(scope, VerdictUnknown+": the process answered in another version")
+func PurgeAnswer(scope string, p *wire.Purged, e *wire.Error) (Purged, error) {
+	switch {
 	case e != nil:
-		for _, c := range []string{reload.CauseInUse, reload.CauseNoReconciler, reload.CauseUnavailable,
-			reload.CausePeer, reload.CauseBusy, reload.CauseRequest, reload.CauseVersion} {
+		for _, c := range []string{wire.CauseInUse, wire.CauseNoReconciler, wire.CauseUnavailable, wire.CauseNotRecorded,
+			wire.CausePeer, wire.CauseBusy, wire.CauseRequest, wire.CauseClosed, wire.CauseApproval, wire.CauseRefused} {
 			if e.Has(c) {
 				return Purged{}, refused("nothing was purged of %s: %s", scope, e.Text)
 			}
 		}
 		return Purged{}, NotPurged(scope, e.Text)
-	case r.Purged == nil || r.Purged.Scope != scope:
+	case p == nil || p.Scope != scope || p.Namespaces == nil:
 		return Purged{}, NotPurged(scope, VerdictUnknown+": the process answered in another form")
-	case len(r.Purged.Namespaces) == 0:
+	case len(p.Namespaces) == 0:
 		return Purged{}, refused("nothing is recorded for %s: no plugin or artifact of that id declared durable data, or it is purged already; what a store still held under that id without a record is deleted", scope)
 	}
-	return Purged{Scope: scope, Namespaces: r.Purged.Namespaces}, nil
+	return Purged{Scope: scope, Namespaces: p.Namespaces}, nil
 }
 
 // NotPurged is the error of a purge of scope with no confirmed end (added at 0.7).
 func NotPurged(scope, why string) error {
 	return fmt.Errorf("%w: %s: %s; run the purge again, which finishes one that ended early", ErrNotPurged, scope, why)
+}
+
+// AgentForm refuses, with ErrUsage, an agent render or an agent check that names no host, the
+// hosts in two ways, or one that no agent runs on, and a file by a relative path.
+func AgentForm(r AgentRequest) error {
+	if err := ProfileName(r.Profile); err != nil {
+		return err
+	}
+	if r.Home != "" && !filepath.IsAbs(r.Home) {
+		return usage("the home %s is not an absolute path", r.Home)
+	}
+	for _, p := range append([]string{r.Facts, r.Binary}, r.Files...) {
+		if p != "" && !filepath.IsAbs(p) {
+			return usage("%q is not an absolute path", p)
+		}
+	}
+	if (len(r.Points) == 0) == (r.Facts == "") {
+		return usage("the hosts are the tiers and the systems given, or the one of a facts file")
+	}
+	for _, p := range r.Points {
+		if !fleettemplates.Tier(p.Tier).Valid() || p.OS != "linux" && p.OS != "windows" || p.Arch == "" {
+			return usage("no agent runs on the tier %q, the system %q and the architecture %q: the tiers are A, B and C, and the systems linux and windows", p.Tier, p.OS, p.Arch)
+		}
+	}
+	return nil
+}
+
+// AgentHost reads the host of a facts file, which holds one NAME=value on each line as its hook
+// writes it: the facts that the agent sends as attributes, from which the tier is read
+// (04-c3-agent-fleet-gateway.md sections 2.1 and 2.4). Only a host of linux has the hook.
+func AgentHost(facts string) (AgentPoint, error) {
+	attrs := map[string]string{"collector.os": "linux"}
+	for _, l := range strings.Split(facts, "\n") {
+		for _, n := range []string{"kernel", "btf", "arch", "cgroup"} {
+			if v, ok := strings.CutPrefix(l, "AIOPS_"+strings.ToUpper(n)+"="); ok {
+				attrs["host."+n] = strings.TrimSpace(v)
+			}
+		}
+	}
+	if attrs["host.kernel"] == "" || attrs["host.arch"] == "" {
+		return AgentPoint{}, refused("the facts file has no AIOPS_KERNEL or no AIOPS_ARCH")
+	}
+	return AgentPoint{Tier: string(fleettemplates.TierOf(attrs)), OS: "linux", Arch: attrs["host.arch"]}, nil
 }
 
 // Group is the group under which the rows of the artifact id mount: its name

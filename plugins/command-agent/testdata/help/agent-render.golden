@@ -1,0 +1,19 @@
+usage: aiopsctl agent render [--profile <agent-host|agent-k8s>] [--f <file>]... [--tier <A|B|C>] [--os <linux|windows>] [--arch <amd64|arm64>] [--facts <file>] [--edge-url <url>] [--cluster <name>] [--ca <file>]
+
+Print the configuration that a fleet serves to the agent of a host, or the values of the agent chart for a cluster, for features documents and a tier.
+
+Flags:
+  --profile <agent-host|agent-k8s>  what the agent runs on
+  --f <file>                        a features document, in YAML or JSON; the highest priority wins for each feature (default: the defaults of the templates)
+  --tier <A|B|C>                    the tier of the host; this or --facts; for a cluster that of its lowest node, C where it is not given
+  --os <linux|windows>              the system of the host (default: linux)
+  --arch <amd64|arm64>              the architecture of the host (default: amd64)
+  --facts <file>                    the facts file of a host, /run/aiops-agent/facts.env, which says its tier and its architecture
+  --edge-url <url>                  with agent-k8s: where the agents of the cluster reach the gateway, an https address
+  --cluster <name>                  with agent-k8s: the name of the cluster
+  --ca <file>                       with agent-k8s: the authorities of the certificate of the gateway, in PEM (default: those of the system)
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

@@ -61,12 +61,14 @@ func DurableRoleName(prefix string, kind byte, name string) (string, error) {
 }
 
 // DefinitionOwnedNamespace returns the name that a definition fixes for the namespace it
-// owns, by its key (ADR-064 decisions 12 and 26). At S3 the one instance is the outbox of
-// events, whose definition boot does not import: a test holds the name to it.
+// owns, by its key (ADR-064 decisions 12 and 26): the outbox of events, and the chains of audit
+// (ADR-066 decision 18). boot imports neither definition: a test holds the names to them.
 func DefinitionOwnedNamespace(key string) (string, bool) {
 	switch key {
 	case "events":
 		return "events_outbox", true
+	case "audit":
+		return "audit_chain", true
 	}
 	return "", false
 }

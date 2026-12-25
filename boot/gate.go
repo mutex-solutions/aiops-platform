@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -79,10 +80,10 @@ func GateChecks() []CheckInfo {
 		{CheckDefinitions, "Definition versions", exempt},
 		{CheckRemoteProto, "Remote protocol", ""},
 		{CheckStability, "Stability", exempt},
-		{CheckTrust, "Trust", "the index clause is S6a"},
+		{CheckTrust, "Trust", ""},
 		{CheckLicence, "Licence", ""},
 		{CheckKeyHookClass, "Key and hook classes", ""},
-		{CheckLayerRules, "Layer rules", "the tenant overlay is S4b, the scope: tenant clause S4a"},
+		{CheckLayerRules, "Layer rules", "the tenant overlay is S4b"},
 		{CheckRemoteScope, "Remote scope", ""},
 		{CheckAttestation, "Attestation", ""},
 	}
@@ -123,10 +124,10 @@ func notEvaluated(in GateInput) map[string]string {
 			"8 installed": noDist, "9": noDist, "10": noDist}
 	}
 	// The digest and registration clauses of check 3 need a connection, which only the
-	// handshake of a remote row has, and the profile clause of check 9 a profile that
-	// holds tenants (ADR-063 decisions 16, 47 and 59).
+	// handshake of a remote row has, and the profile clause of check 9 a profile, which says
+	// whether it serves several tenants (ADR-063 decisions 16, 47 and 59; ADR-065 decision 17).
 	out := map[string]string{}
-	conn, tenants := "no connection (ADR-063 decision 16)", "no profile holds tenants before S4a (ADR-063 decision 47)"
+	conn := "no connection (ADR-063 decision 16)"
 	switch in.Entry {
 	case EntryBuild:
 		const noRemote = "a build list holds no remote code"
@@ -135,11 +136,9 @@ func notEvaluated(in GateInput) map[string]string {
 			"10": "dist.yaml lists {module, version, sum} and no artifact, so no attestation reaches the builder"}
 	case EntryCheck:
 		out = map[string]string{"4": "no profile", "5 signer": "no trust.yaml", "5 module": "no site distribution",
-			"6": "detected licences belong to a build list (08-profiles-roadmap-adrs.md:1344)", "7 signed": noSigner}
-		tenants = "no profile"
+			"6": "detected licences belong to a build list (08-profiles-roadmap-adrs.md:1344)", "7 signed": noSigner, "9 profile": "no profile"}
 	case EntryOffline:
-		out = map[string]string{"4": "no profile", "5": "no trust.yaml", "6": "no module source and no build list", "7 signed": noSigner}
-		tenants = "no profile"
+		out = map[string]string{"4": "no profile", "5": "no trust.yaml", "6": "no module source and no build list", "7 signed": noSigner, "9 profile": "no profile"}
 	case EntryInstall:
 		out = map[string]string{"6": "in-process code has no build list yet",
 			"5 module": "in-process code: when every evaluated clause passes, install answers rebuild-required"}
@@ -149,7 +148,7 @@ func notEvaluated(in GateInput) map[string]string {
 		conn = "at the handshake of each enabled remote row, inside the generation that mounts it; a disabled one is not dialled (ADR-063 decisions 16 and 59)"
 	}
 	if out["3"] == "" {
-		out["3 digest"], out["3 registrations"], out["9 profile"] = conn, conn, tenants
+		out["3 digest"], out["3 registrations"] = conn, conn
 	}
 	// The module tie of checks 5 and 10 reads the binary's build information, which an
 	// entry point that gives no Tie, profile render among them, does not hold.
@@ -209,6 +208,7 @@ type GateResult struct {
 	Detached    []string
 	Inactive    []string
 	Warnings    []RowResult
+	entries     map[string]*ModuleEntry // by row, what a manifest of its plugin says; nil where none does
 }
 
 // Result returns the result of one check on one row: pass or fail with a
@@ -320,13 +320,22 @@ func (g GateResult) Denied() error {
 
 // Admitted returns the launcher's copy of a composition: every row with a
 // failure is disabled, whatever it is. No file is rewritten and the digest is
-// that of the composed tree (08-profiles-roadmap-adrs.md:508).
+// that of the composed tree (08-profiles-roadmap-adrs.md:508). A row that was enabled is
+// marked Denied, which tells it from one that an operator disabled: a gate goes on expecting
+// its listener (ADR-066 decision 6), and a registry the names that a row of tenant scope holds.
 func (g GateResult) Admitted(c Composition) Composition {
 	out := c
 	out.Rows = slices.Clone(c.Rows)
 	for i, r := range out.Rows {
+		e := g.entries[r.ID]
+		if out.Rows[i].Hooks = nil; e != nil {
+			out.Rows[i].Hooks = e.listed()
+		}
 		if _, denied := g.Denial(r.ID); denied {
-			out.Rows[i].Enabled = false
+			out.Rows[i].Enabled, out.Rows[i].Denied = false, r.Enabled || r.Denied
+			if e != nil {
+				out.Rows[i].Scoped, out.Rows[i].Registers = e.tenantOnly(), e.Registers
+			}
 		}
 	}
 	return out
@@ -348,6 +357,7 @@ func GateWith(c Composition, in GateInput) GateResult {
 		subjects: map[string]*subject{},
 		feeds:    map[string][]string{},
 		min:      c.MinStability,
+		multi:    c.MultiTenant,
 	}
 	g.pb, g.cb, g.sh = classesOf(in.Mods, dist, in.Dist)
 	g.signed, g.faults = signedOf(in.Dist), g.binaryFaults()
@@ -376,7 +386,10 @@ func GateWith(c Composition, in GateInput) GateResult {
 		}
 	}
 	open := notEvaluated(in)
-	res := GateResult{Entry: in.Entry, Slots: make([]Slot, NumChecks)}
+	if open["9"] == "" && open["9 profile"] == "" && !slices.ContainsFunc(c.Rows, func(r ComposedRow) bool { return g.remote(r.Plugin) }) {
+		open["9 profile"] = "the composition holds no row of remote code"
+	}
+	res := GateResult{Entry: in.Entry, Slots: make([]Slot, NumChecks), entries: map[string]*ModuleEntry{}}
 	for i, info := range GateChecks() {
 		n := strconv.Itoa(info.N)
 		s := Slot{CheckInfo: info, Reason: open[n]}
@@ -419,7 +432,7 @@ func GateWith(c Composition, in GateInput) GateResult {
 	// The rows of an installed artifact are evaluated disabled too: install, plugin check
 	// and plugin gate --against hold them so (ADR-060 decision 17).
 	for _, r := range c.Rows {
-		res.Rows = append(res.Rows, r.ID)
+		res.Rows, res.entries[r.ID] = append(res.Rows, r.ID), g.describes(r.Plugin)
 		if !r.Enabled && installedBundle(r) == "" {
 			res.Unevaluated = append(res.Unevaluated, r.ID)
 			continue
@@ -429,6 +442,7 @@ func GateWith(c Composition, in GateInput) GateResult {
 			continue
 		}
 		add(g.classes(r.Row))
+		add(g.processForm(r.Row))
 		if r.Plugin != pluginGroup && r.Plugin != pluginInclude {
 			add(g.checks(r))
 		}
@@ -438,7 +452,7 @@ func GateWith(c Composition, in GateInput) GateResult {
 	}
 	add(g.lastProvider(c, dist))
 	add(g.installed(c))
-	res.Rows = append(slices.Concat(res.Rows, c.Clashes), slices.Collect(maps.Keys(c.Unread))...)
+	res.Rows = append(res.Rows, c.uncomposed()...)
 	sort.Strings(res.Rows)
 	res.finish()
 	for _, w := range g.warns {
@@ -498,6 +512,7 @@ type gate struct {
 	signed   map[string]bool     // the keys and hooks that served data puts in the signed class
 	faults   []binaryFault       // the denials of every row that the signed manifest decides (binaryFaults)
 	min      string              // the profile's minStability
+	multi    bool                // the profile's multiTenant
 	warns    []RowResult         // each use of a deprecated major, kept for a row no check denies
 }
 
@@ -613,6 +628,33 @@ func (g *gate) resolve(r Row) (RowResult, bool) {
 	return f, false
 }
 
+// describes returns the entry of plugin that its manifest gives, or nil where no manifest of it
+// reads: what the kept files say when they are not those that the record vouches for is no answer.
+func (g *gate) describes(plugin string) *ModuleEntry {
+	if e, ok := g.mods[plugin]; ok || plugin == pluginGroup || plugin == pluginInclude {
+		return &e
+	}
+	a := g.in.Artifacts[plugin]
+	m, err := ReadManifest("plugin.yaml of "+plugin, a.Kept.Manifest, ManifestLenient)
+	if a.Err != nil || err != nil {
+		return nil
+	}
+	e := m.Entry()
+	if g.remote(plugin) {
+		e.Runs = RemoteID
+	}
+	return &e
+}
+
+// listed returns the hooks of e, once for each stage, and never nil.
+func (e ModuleEntry) listed() []string {
+	out := []string{}
+	for _, h := range e.Hooks {
+		out = append(out, h.Hook)
+	}
+	return out
+}
+
 // classes is gate check 7 for one enabled row whose plugin resolved: the
 // provider and consumer bindings, Want, isolate and sealed hooks. A launch key is
 // provider-bound to the launcher, which is no row, so dist.yaml lists no provider.
@@ -682,6 +724,46 @@ func (g *gate) classes(r Row) []RowResult {
 	return out
 }
 
+// The seven keys that have a bound form, "<key>.Bound", which tenant-trees provides inside a
+// tenant's tree, and the key by which it says that a tree is mounted (00-decisions.md §5.1).
+const (
+	boundSuffix    = ".Bound"
+	tenantTreesKey = "tenantTrees"
+)
+
+func boundForms() []string {
+	return []string{"audit", "blob", "kv", "secrets", "sidecars", "sql", "tenants"}
+}
+
+// scoped reports whether the rows of plugin are of tenant scope. Before install writes the
+// lock the entry of remote code says no more than its manifest, so it is asked for too.
+func (g *gate) scoped(plugin string) bool { return g.mods[plugin].tenantOnly() && !g.remote(plugin) }
+
+// processForm is the clause of check 8 on a plugin of tenant scope: it reaches data through
+// bound views alone, so neither it nor its row takes the process form of a key that has one.
+// It judges the rows that check 7 judges, so that a denied row can still be disabled. The
+// inject of a group is no use of the plugin's: a copy of the row only waits for it
+// (00-decisions.md §5.1; ADR-065 decision 5). Nor does it provide a key: only the bound views have a
+// realm in a tree.
+func (g *gate) processForm(r Row) []RowResult {
+	if !g.scoped(r.Plugin) {
+		return nil
+	}
+	var out []RowResult
+	e := g.mods[r.Plugin]
+	for _, k := range e.Provides {
+		out = append(out, g.fail(CheckLayerRules, r, RuleTenantProvides, false,
+			"row %q: plugin %s is of tenant scope and provides %s, which every tenant would then share: a key of the process is provided at process scope", r.ID, r.Plugin, k))
+	}
+	for _, k := range union(e.Needs, e.Wants, r.Inject) {
+		if inSet(k, boundForms()...) {
+			out = append(out, g.fail(CheckLayerRules, r, RuleProcessForm, false,
+				"row %q: plugin %s is of tenant scope and injects the process form of %s, where a tenant's tree has %s%s", r.ID, r.Plugin, k, k, boundSuffix))
+		}
+	}
+	return out
+}
+
 // patched reports whether a field of a row was last set by a layer item other
 // than the insert of the row, and the origin that set it.
 func patched(r ComposedRow, f FieldName) (Origin, bool) {
@@ -728,6 +810,21 @@ func (g *gate) layers(r ComposedRow) []RowResult {
 				"row %q: the intercept of provider-bound key %q is set by layer %d (%s), and only bundle layers may", r.ID, k, fo.Origin.Layer, fo.Origin.Source))
 		}
 	}
+	// The loader says on the context of a row which row it is, through this key.
+	if name := composition.Key.Name(); slices.ContainsFunc(r.Intercept, func(f Field) bool { return f.Key == name }) {
+		out = append(out, g.fail(c, r.Row, RuleRowID, false,
+			"row %q sets an intercept on %s, which names the row that a context belongs to and which the loader alone writes (ADR-065 decision 8)", r.ID, name))
+	}
+	// The isolate and the intercept of a group do not reach a row of tenant scope, which is
+	// mounted in the trees.
+	if g.scoped(r.Plugin) {
+		for a, ok := g.rows[r.Parent]; ok; a, ok = g.rows[a.Parent] {
+			if len(a.Isolate)+len(a.Intercept) > 0 {
+				out = append(out, g.fail(c, a.Row, RuleTenantGroup, false,
+					"group %q sets isolate or intercept, which do not reach row %q of tenant scope that it holds (00-decisions.md §5.1)", a.ID, r.ID))
+			}
+		}
+	}
 	return out
 }
 
@@ -752,7 +849,8 @@ func (g *gate) lastProvider(c Composition, dist DistManifest) []RowResult {
 				// decision 19); that placeholder is not a profile disabling the key's
 				// provider. A row a layer enabled, or any row of the profile itself,
 				// still counts.
-				if installedBundle(r) != "" && !r.Enabled {
+				// Nor is a row of tenant scope, which provides nothing at process scope.
+				if installedBundle(r) != "" && !r.Enabled || r.Scoped {
 					continue
 				}
 				cands = append(cands, r)

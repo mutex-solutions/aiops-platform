@@ -1,0 +1,3 @@
+# Test-only: the policy spine with two tenants, which test/policy-bypass tries to go around
+# (ADR-066, its section on the exit; plugin record section 7). It runs with every role.
+bundles: [aiops-core, aiops-base, policy]

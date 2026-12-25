@@ -136,15 +136,13 @@ func (b *unitBox) Unit(_ context.Context, q launch.UnitRequest) (launch.UnitRepo
 	return r, nil
 }
 
-// unitImage is the image reference that the fragment of id in home names.
+// unitImage is the image reference that the fragment of id in home gives its instance.
 func unitImage(home, id string) (string, error) {
-	b, err := os.ReadFile(filepath.Join(home, "remote", "units", id, "compose.yaml"))
-	for _, l := range strings.Split(string(b), "\n") {
-		if ref, ok := strings.CutPrefix(strings.TrimSpace(l), "image: "); ok {
-			return ref, nil
-		}
+	var f struct {
+		Services map[string]struct{ Image string }
 	}
-	return "", err
+	err := readYAML(filepath.Join(home, "remote", "units", id, "compose.yaml"), &f)
+	return f.Services["instance"].Image, err
 }
 
 // site is a home with acme/echo-remote installed into dev with its row enabled, on a
@@ -190,7 +188,7 @@ func TestStartWritesThenRuns(t *testing.T) {
 
 	// The pin and the line are absent, and the instance runs: a new pair, a new line, the
 	// label, then a stop and a start, each with no lock.
-	if err := errors.Join(os.RemoveAll(filepath.Join(home, "remote", "pins", "acme", "echo-remote")), os.WriteFile(filepath.Join(home, "sidecars.json"), []byte(`{"tableVersion":1,"endpoints":[]}`), 0o600)); err != nil {
+	if err := errors.Join(os.RemoveAll(filepath.Join(home, "remote", "pins", "acme", "echo-remote")), os.WriteFile(filepath.Join(home, "remote", "sidecars.json"), []byte(`{"tableVersion":1,"endpoints":[]}`), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	labels := map[string]string{}
@@ -274,7 +272,7 @@ func TestStartReportsOnlyTheRestoreOfAFailedWrite(t *testing.T) {
 	l, home := site(t, b)
 	instances := filepath.Join(home, "remote", "instances")
 	if err := errors.Join(os.RemoveAll(filepath.Join(home, "remote", "pins", "acme", "echo-remote")),
-		os.WriteFile(filepath.Join(home, "sidecars.json"), []byte(`{"tableVersion":1,"endpoints":[]}`), 0o600),
+		os.WriteFile(filepath.Join(home, "remote", "sidecars.json"), []byte(`{"tableVersion":1,"endpoints":[]}`), 0o600),
 		os.Chmod(instances, 0o755)); err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +426,7 @@ func TestEnableOfARemoteRow(t *testing.T) {
 		rm   string
 		want string
 	}{
-		"no endpoint": {"sidecars.json", "operations: refused: the endpoint table of " + home + " holds no endpoint of acme/echo-remote, the plugin of the row echo-remote:echo: run \"aiopsctl plugin start acme/echo-remote\""},
+		"no endpoint": {"remote/sidecars.json", "operations: refused: the endpoint table of " + home + " holds no endpoint of acme/echo-remote, the plugin of the row echo-remote:echo: run \"aiopsctl plugin start acme/echo-remote\""},
 		"no pin":      {"remote/pins", "operations: refused: " + home + " holds no pin of acme/echo-remote, the plugin of the row echo-remote:echo: its credential was revoked: run \"aiopsctl plugin start acme/echo-remote\""},
 	} {
 		snapshot := tree(t, Home{Dir: home})
@@ -452,6 +450,7 @@ func TestEnableOfARemoteRow(t *testing.T) {
 // before the files of the unit go, and keeps them where the stop failed (ADR-061 decision
 // 49; ADR-047 decisions 35 and 37).
 func TestDisableAndRemoveStopTheUnit(t *testing.T) {
+	t.Parallel()
 	enabled := []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
 	disabled := []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote"}}
 	b := newUnitBox()
@@ -583,6 +582,44 @@ func TestRemoveLeavesTheUnitWhenCliEnablesTheRemoteRow(t *testing.T) {
 	if berr != nil || aerr != nil || !bytes.Equal(before, after) || err != nil ||
 		ch.Unit != (def.UnitDone{ID: "acme/echo-remote", Outcome: def.UnitLeft}) || len(b.calls) != 0 || !b.running {
 		t.Errorf("Remove with an enabled remote row in cli = %+v, %v, calls %q; want left, the pin kept and no stop", ch, err, b.calls)
+	}
+}
+
+// lostUnit renders dev as enabling the remote row, whose bundle does not read, until the
+// profile layer disables it, and ops as it says.
+type lostUnit struct {
+	*unitBox
+	ops []string
+}
+
+func (b *lostUnit) Render(_ context.Context, q launch.RenderRequest) (launch.Rendered, error) {
+	layer, _ := os.ReadFile(filepath.Join(q.Home, "profiles", q.Profile, "aiops.patch.yml"))
+	switch {
+	case q.Profile == "ops":
+		return launch.Rendered{Composition: launch.Composition{Lost: b.ops}}, nil
+	case len(q.Aside) > 0 || strings.Contains(string(layer), "enabled: false"):
+		return launch.Rendered{}, nil
+	}
+	return launch.Rendered{Composition: launch.Composition{Lost: []string{"echo-remote:echo"}}}, nil
+}
+
+// A disable of a remote row whose bundle does not read revokes the credential and stops the
+// unit, as that of a composed row does, unless another profile enables such a row (ADR-061
+// decision 49; ADR-066 decision 6).
+func TestDisableOfALostRemoteRowStopsTheUnit(t *testing.T) {
+	for want, ops := range map[string][]string{def.UnitStopped: nil, def.UnitLeft: {"echo-remote:echo"}} {
+		b := newUnitBox()
+		l, home := site(t, b)
+		put(t, Home{Dir: home}, "profiles/ops/profile.yaml", "bundles: [acme/echo-remote]\n")
+		if err := os.Remove(filepath.Join(home, "bundles", "acme", "echo-remote", "bundle.yaml")); err != nil {
+			t.Fatal(err)
+		}
+		l.Box, b.running, b.calls = &lostUnit{b, ops}, true, nil
+		ch, err := l.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo"})
+		_, pin := os.Stat(filepath.Join(home, "remote", "pins", "acme", "echo-remote", "cert.pem"))
+		if err != nil || ch.Unit.Outcome != want || (pin == nil) != (want == def.UnitLeft) || b.running != (want == def.UnitLeft) {
+			t.Errorf("Disable = %+v, %v, calls %q, pin %v; want the unit %s", ch, err, b.calls, pin, want)
+		}
 	}
 }
 
@@ -913,7 +950,7 @@ func TestHeldReadsTheImageOfAnIPv6Registry(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if d := l.held(h, &in); d != "" || in.repo != repo {
+		if _, d := l.held(h, &in); d != "" || in.repo != repo {
 			t.Errorf("the unit of the registry %s: %q, the repository %q; want no difference", repo, d, in.repo)
 		}
 	}

@@ -3,21 +3,20 @@
 package operations
 
 import (
-	"bufio"
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
-	"time"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/submit"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
+	pluginmanager "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
+	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 )
 
-// Purge is plugin purge (ADR-042; ADR-061 decision 86): it asks the process that runs the
-// profile to drop the durable data of a scope, once, and waits for its one answer under the
-// write lock, so that no other command changes the profile meanwhile. It is no write of the
-// home: it takes no snapshot, restores none and creates no home.
+// Purge is plugin purge (ADR-042; ADR-061 decision 86). The process that runs the profile drops the
+// durable data of a scope: aiopsctl asks its plugin manager, once, and waits for the one answer. In that
+// process Purger does it under the write lock, so that no other command changes the profile meanwhile.
+// It is no write of the home: it takes no snapshot, restores none and creates no home.
 func (l Library) Purge(ctx context.Context, r def.PurgeRequest) (def.Purged, error) {
 	if err := def.PurgeForm(r); err != nil {
 		return def.Purged{}, err
@@ -35,48 +34,45 @@ func (l Library) Purge(ctx context.Context, r def.PurgeRequest) (def.Purged, err
 	} else if err != nil {
 		return def.Purged{}, err
 	}
+	if r.Purger == nil {
+		if !submit.Running(h.Dir, r.Profile) {
+			return def.Purged{}, none
+		}
+		return askPurge(ctx, h, r, none)
+	}
 	unlock, err := h.lock(ctx, "plugin purge "+r.Scope)
 	if err != nil {
 		return def.Purged{}, err
 	}
 	defer unlock()
-	if !running(h.Dir, r.Profile) {
-		return def.Purged{}, none
-	}
-	sock, err := socketOf(h.Dir)
+	p, no := r.Purger(ctx, r.Scope, r.ExternalCleared)
+	return def.PurgeAnswer(r.Scope, p, no)
+}
+
+// askPurge has the plugin manager make the purge of r. none is the error where the process has ended.
+func askPurge(ctx context.Context, h Home, r def.PurgeRequest, none error) (def.Purged, error) {
+	key, err := h.siteKey()
 	if err != nil {
 		return def.Purged{}, err
 	}
-	q := Request{ConnectWait: r.ConnectWait, Wait: r.Wait}.bounded()
-	s := &session{r: q, o: Outcome{Socket: sock}, until: time.Now().Add(q.Wait)}
-	return s.purge(ctx, r.Scope)
-}
-
-// purge sends the request purge of scope and reads its answer. It never sends a second: once
-// a connection stands, an end with no answer leaves the outcome unknown.
-func (s *session) purge(ctx context.Context, scope string) (def.Purged, error) {
-	conn, err := s.dial(ctx, false)
+	got, err := submit.Once(ctx, submit.Ask{Home: h.Dir, Profile: r.Profile, Key: key, Route: "purge", Body: def.PurgeBody(r), ConnectWait: r.ConnectWait, Wait: r.Wait})
 	switch {
-	case ctx.Err() != nil:
-		if err == nil {
-			_ = conn.Close()
-		}
-		return def.Purged{}, ctx.Err()
+	case err != nil && got.Kind == submit.Unknown && got.Lost:
+		return def.Purged{}, errors.Join(def.NotPurged(r.Scope, def.VerdictUnknown+": no answer came"), err)
 	case err != nil:
-		return def.Purged{}, refused("%s did not answer within %s: nothing was purged of %s", s.o.Socket, s.r.ConnectWait, scope)
+		return def.Purged{}, err
+	case got.Kind == submit.NotRunning:
+		return def.Purged{}, none
+	case got.Kind == submit.RestartRequired:
+		return def.Purged{}, refused("the process that runs %s took no request where %s says (%s): nothing was purged of %s", r.Profile, h.path("run/admin.json"), got.Why, r.Scope)
+	case got.Kind != submit.Final:
+		return def.Purged{}, def.NotPurged(r.Scope, def.VerdictUnknown+": no answer came: "+got.Why)
 	}
-	defer conn.Close()
-	_ = conn.SetWriteDeadline(s.until)
-	// A refusal may close the connection before the request is written; its line is still
-	// read below.
-	_, _ = conn.Write(reload.Line(reload.Request{V: reload.WireVersion, Op: reload.OpPurge, Scope: scope}))
-	line, err := s.line(ctx, conn, bufio.NewReader(conn))
-	if err != nil {
-		return def.Purged{}, errors.Join(def.NotPurged(scope, def.VerdictUnknown+": no answer came: "+err.Error()), ctx.Err())
+	// What the library said in the process says it all; the rest is said here.
+	for _, c := range []string{wire.CauseRefused, wire.CauseNotPurged, wire.CauseRequest, wire.CauseBusy} {
+		if got.Last.Error.Has(c) {
+			return def.Purged{}, pluginmanager.Err(got.Last.Error)
+		}
 	}
-	reply, err := reload.DecodeReply(line)
-	if err != nil {
-		return def.Purged{}, def.NotPurged(scope, fmt.Sprintf("%s: an answer of another form: %q", def.VerdictUnknown, line))
-	}
-	return def.PurgeAnswer(scope, reply)
+	return def.PurgeAnswer(r.Scope, got.Last.Purged, got.Last.Error)
 }

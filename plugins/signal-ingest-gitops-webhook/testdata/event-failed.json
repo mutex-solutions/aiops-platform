@@ -1,0 +1,1 @@
+{"involvedObject":{"kind":"HelmRelease","namespace":"shop","name":"podinfo"},"severity":"error","timestamp":"2026-01-02T03:04:05Z","reportingController":"helm-controller","reportingInstance":"kustomize-controller-6c9f","message":"Helm upgrade failed: timed out","reason":"UpgradeFailed","metadata":{"revision":"6.5.4","cluster":"prod","namespace":"shop"}}

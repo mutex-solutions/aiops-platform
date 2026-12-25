@@ -27,6 +27,8 @@ import (
 	configrefs "github.com/mutex-solutions/aiops-platform/sdk/def/configrefs/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -130,8 +132,19 @@ func Run(t *testing.T, mount Mount) {
 			if !resolvedFrom(tree, got) || got.(map[string]any)["a"].([]any)[0] != secretValue {
 				t.Errorf("decode got %v, want the value of the resolver in the tree", got)
 			}
-			if want := (asked{r.entry, "acme/pack", "held"}); len(s.asked) != 1 || s.asked[0] != want {
+			if want := (asked{r.entry, "acme/pack", "held", ""}); len(s.asked) != 1 || s.asked[0] != want {
 				t.Errorf("the resolver was asked %+v, want %+v once", s.asked, want)
+			}
+			// The tenant is the one of the reference, whatever handle the caller's context carries
+			// (ADR-065 decision 18).
+			for _, tenant := range []string{"acme", ""} {
+				s.asked, secret.Tenant = nil, tenants.Handle{}
+				if tenant != "" {
+					secret.Tenant, _ = tenants.FromContext(tenantsfake.As(t.Context(), tenant))
+				}
+				if err := u.dr.Check(tenantsfake.As(t.Context(), "globex"), secret, nil); err != nil || len(s.asked) != 1 || s.asked[0].tenant != tenant {
+					t.Errorf("a reference of the tenant %q, checked by a caller of globex, asked for %+v, %v", tenant, s.asked, err)
+				}
 			}
 			// A name that the scope does not hold, and a store that fails.
 			for _, name := range []string{"absent", "broken"} {
@@ -308,14 +321,15 @@ const secretValue = "conformance-secret-7c4"
 // asked is one call of the suite's resolver, and store the resolver with its calls. The
 // cases call it from their own goroutine alone.
 type asked struct {
-	entry        kernel.Entry
-	origin, name string
+	entry                kernel.Entry
+	origin, name, tenant string
 }
 
 type store struct{ asked []asked }
 
-func (s *store) resolve(_ context.Context, entry kernel.Entry, origin, name string) (string, error) {
-	s.asked = append(s.asked, asked{entry, origin, name})
+func (s *store) resolve(ctx context.Context, entry kernel.Entry, origin, name string) (string, error) {
+	h, _ := tenants.FromContext(ctx)
+	s.asked = append(s.asked, asked{entry, origin, name, h.Tenant()})
 	switch name {
 	case "held":
 		return secretValue, nil

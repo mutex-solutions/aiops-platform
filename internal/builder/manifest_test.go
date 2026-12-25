@@ -54,10 +54,10 @@ func TestDistributionOfTheTestBinary(t *testing.T) {
 		if err != nil || !bytes.Equal(p.Manifest, m.Manifest) || st.Digest != fmt.Sprintf("sha256:%x", sha256.Sum256(p.Manifest)) || !strings.Contains(p.Package, "/") {
 			t.Fatalf("%s: %v, statement %+v", m.Plugin.ID, err, st)
 		}
-		// It names the generated tests that did not run on its package: the two-tenant
-		// test, which skips until S4a (ADR-060 decisions 18 and 43).
-		if !slices.Equal(st.NotRun, []string{"TestTwoTenants"}) {
-			t.Errorf("%s names %v as not run; want the generated TestTwoTenants", m.Plugin.ID, st.NotRun)
+		// It would name a generated test that did not run on its package (ADR-060 decision 18).
+		// Both ran (ADR-065 decision 16).
+		if len(st.NotRun) != 0 {
+			t.Errorf("%s names %v as not run", m.Plugin.ID, st.NotRun)
 		}
 	}
 	st, err := boot.ReadAttestation("aiops-test/toy-provider", d.Plugins["aiops-test/toy-provider"].Attestation)
@@ -134,6 +134,67 @@ func TestTheStatementOfAnEntryNamesInproc(t *testing.T) {
 	}
 }
 
+// A contrib plugin is attested by the suites that ran on it, and no other job runs them, so
+// the manifest of a build that ran none on it, whose suite skipped, which nothing records,
+// or that ran the other half alone, is refused with the plugin, the half and the definition
+// (ADR-044, addition of 2026-12-23 for S6a): the guard half is what a provider owes, the
+// obligations half what a contribution owes, and a plugin that is both owes both. The suite
+// of a definition that is no registry records both on its provider. A plugin that the
+// release attested keeps its statement.
+func TestAContribPluginNeedsItsSuites(t *testing.T) {
+	root := filepath.Join("..", "..")
+	const registers = "registers: []"
+	for _, tc := range []struct {
+		name, dir, registers string
+		ran                  map[string][]string // nil: a run that left the package out
+		missing              string              // the half and the definition that the refusal names; "" for none
+	}{
+		{"a provider with no suite", "plugins/clock", registers, map[string][]string{}, "the guard half of the suite of clock"},
+		{"a provider with a suite of something else", "plugins/clock", registers, map[string][]string{"kv": {"obligations", "guard"}}, "the guard half of the suite of clock"},
+		{"a run that left the provider out", "plugins/clock", registers, nil, "the guard half of the suite of clock"},
+		{"a provider", "plugins/clock", registers, map[string][]string{"clock": {"obligations", "guard"}}, ""},
+		{"a dispatcher", "examples/dispatch", registers, map[string][]string{"echoers": {"guard"}, "stampers": {"guard"}}, ""},
+		{"a dispatcher with one suite of two", "examples/dispatch", registers, map[string][]string{"echoers": {"guard"}}, "the guard half of the suite of stampers"},
+		{"a dispatcher that ran as a contribution", "examples/dispatch", registers, map[string][]string{"echoers": {"obligations"}, "stampers": {"guard"}}, "the guard half of the suite of echoers"},
+		{"a contribution", "examples/echoer", registers, map[string][]string{"echoers": {"obligations"}}, ""},
+		{"a contribution with the guard half", "examples/echoer", registers, map[string][]string{"echoers": {"guard"}}, "the obligations half of the suite of echoers"},
+		{"a dispatcher that contributes to itself", "examples/dispatch", "registers: [{key: echoers, major: 0}]", map[string][]string{"echoers": {"obligations", "guard"}, "stampers": {"guard"}}, ""},
+		{"the same with the guard half alone", "examples/dispatch", "registers: [{key: echoers, major: 0}]", map[string][]string{"echoers": {"guard"}, "stampers": {"guard"}}, "the obligations half of the suite of echoers"},
+		{"the same with the obligations half alone", "examples/dispatch", "registers: [{key: echoers, major: 0}]", map[string][]string{"echoers": {"obligations"}, "stampers": {"guard"}}, "the guard half of the suite of echoers"},
+	} {
+		src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(tc.dir), "plugin.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.NewReplacer("instantiable: true\n", "", "publisher: {id: aiops}", "publisher: {id: contrib}", registers, tc.registers).Replace(string(src))
+		text = regexp.MustCompile(`(?m)^id: .*$`).ReplaceAllString(text, "id: contrib/mine")
+		mod := Module{Path: contribModules + "mine", Version: "v0.1.0", Sum: h1("mine"), Dir: moduleDir(t, map[string]string{"plugin.go": "package mine\n", "plugin.yaml": text})}
+		sdk := Module{Path: rootModule + "/sdk", Version: "v0.1.0", Sum: h1("sdk")}
+		graph := []Package{{ImportPath: mod.Path, Dir: mod.Dir, Module: mod}}
+		for _, def := range []string{"clock", "echoers", "stampers"} {
+			graph = append(graph, Package{ImportPath: sdk.Path + "/def/" + def + "/v0", Dir: filepath.Join(root, "sdk", "def", def, "v0"), Module: sdk})
+		}
+		write := func(ran Ran, attested map[string]string) error {
+			_, err := Manifest{Graph: graph, Contrib: []string{mod.Path}, Ran: ran, Attested: attested,
+				Licences: map[string]string{mod.Path: "Apache-2.0", sdk.Path: "Apache-2.0"}}.Write()
+			return err
+		}
+		ran := Ran{}
+		if tc.ran != nil {
+			ran[mod.Path] = tc.ran
+		}
+		switch err := write(ran, nil); {
+		case tc.missing == "" && err != nil:
+			t.Errorf("%s: %v", tc.name, err)
+		case tc.missing != "" && (err == nil || !strings.Contains(err.Error(), "contrib/mine: "+tc.missing+" did not run on it")):
+			t.Errorf("%s: %v, want a refusal that names %s", tc.name, err, tc.missing)
+		}
+		if err := write(Ran{}, map[string]string{"contrib/mine": "the statement of the release"}); err != nil {
+			t.Errorf("%s, which its release attested: %v", tc.name, err)
+		}
+	}
+}
+
 // What a site build adds, boot reads: the site's entries apart from the release's
 // bindings, a raised pin beside the release's version, a hash checked against nothing,
 // and the accepted licences (ADR-044 decisions 8, 10 and 13; ADR-060 decision 20).
@@ -161,6 +222,42 @@ func TestManifestOfASite(t *testing.T) {
 	}
 	if _, err := (Manifest{Graph: []Package{pkg(m, "x")}}).Write(); err == nil || !strings.Contains(err.Error(), "no detected licence") {
 		t.Errorf("a module with no licence: %v", err)
+	}
+}
+
+// The release input lists contrib/mine as a consumer of a bound key. The manifest of a binary that
+// links the plugin binds it, and that of aiops does not, whose boot would stop on it; every
+// other entry is that of the input in both, one of a first-party plugin that the binary lacks
+// and a provider among them, which boot still refuses (ADR-044, addition of 2026-12-24).
+func TestAContribConsumerIsBoundWhereItIsLinked(t *testing.T) {
+	clock, err := os.ReadFile(filepath.Join("..", "..", "plugins", "clock", "plugin.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := Module{Path: contribModules + "mine", Version: "v0.3.0", Sum: h1("mine"), Dir: moduleDir(t, map[string]string{"plugin.go": "package mine\n",
+		"plugin.yaml": strings.NewReplacer("id: aiops/clock", "id: contrib/mine", "publisher: {id: aiops}", "publisher: {id: contrib}").Replace(string(clock))})}
+	other := Module{Path: "example.test/other", Version: "v0.1.0", Sum: h1("other"), Dir: moduleDir(t, map[string]string{"x/x.go": "package x\n"})}
+	input := boot.DistManifest{Providers: []boot.Binding{{Key: "sql", Plugins: []string{"contrib/mine"}}},
+		Consumers: []boot.Binding{{Key: "drained", Plugins: []string{"aiops/away", "contrib/mine"}}}}
+	for _, c := range []struct {
+		graph []Package
+		want  []string
+	}{{[]Package{pkg(other, "x")}, []string{"aiops/away"}}, {[]Package{pkg(other, "x"), {ImportPath: mine.Path, Dir: mine.Dir, Module: mine}}, []string{"aiops/away", "contrib/mine"}}} {
+		out, err := Manifest{Graph: c.graph, Contrib: []string{mine.Path}, Licences: map[string]string{mine.Path: "Apache-2.0", other.Path: "MIT"},
+			Attested: map[string]string{"contrib/mine": "{}"}, Release: input}.Write()
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := boot.ReadDistribution("distribution.yaml", out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := d.Release; !slices.Equal(got.Consumers[0].Plugins, c.want) || !slices.Equal(got.Providers[0].Plugins, []string{"contrib/mine"}) {
+			t.Errorf("a binary of %d packages binds %+v, want the consumers %v", len(c.graph), got, c.want)
+		}
+	}
+	if len(input.Consumers[0].Plugins) != 2 {
+		t.Errorf("the input is changed: %+v", input)
 	}
 }
 
@@ -206,7 +303,7 @@ func TestManifestServesTheRemoteFields(t *testing.T) {
 		{"a graph without the kernel side", remote(seven), false, "  remoteProtocol: []\n"},
 	} {
 		out, err := write(c.mod, c.kernelside)
-		if err != nil || !strings.Contains(out, c.want) || !strings.Contains(out, "    echoers:\n      - version: \"0.2\"\n        suite: 5\n        remote: contrib\n") {
+		if err != nil || !strings.Contains(out, c.want) || !strings.Contains(out, "    echoers:\n      - version: \"0.2\"\n        suite: 6\n        remote: contrib\n") {
 			t.Errorf("%s: %v, want %q and the mark contrib of echoers:\n%s", c.name, err, c.want, out)
 		}
 	}
@@ -260,12 +357,12 @@ func TestManifestOwners(t *testing.T) {
 		!strings.Contains(err.Error(), "acme/clock is declared by example.test/sneak and by example.test/other") {
 		t.Errorf("one id declared twice: %v", err)
 	}
-	if err := fakes([]Package{pkg(sneak, "internal/testdata/reg")}); err == nil || !strings.Contains(err.Error(), "under testdata/") {
+	if err := NoFakes([]Package{pkg(sneak, "internal/testdata/reg")}); err == nil || !strings.Contains(err.Error(), "under testdata/") {
 		t.Errorf("a package under testdata/ in the server graph: %v", err)
 	}
 	testkit := Module{Path: rootModule + "/sdk/testkit", Version: "v0.2.0"}
 	for _, p := range []Package{pkg(sneak, "internal/fake"), {ImportPath: testkit.Path + "/kerneltest", Module: testkit}} {
-		if err := fakes([]Package{p}); err == nil || !strings.Contains(err.Error(), "the server links "+p.ImportPath+", a fake or sdk/testkit package") {
+		if err := NoFakes([]Package{p}); err == nil || !strings.Contains(err.Error(), "the server links "+p.ImportPath+", a fake or sdk/testkit package") {
 			t.Errorf("%s in the server graph: %v", p.ImportPath, err)
 		}
 	}

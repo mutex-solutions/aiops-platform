@@ -2,12 +2,15 @@
 
 // Package conformance is the suite of the http definition: a route is an effect of the row
 // that registers it, it answers 503 while the committed generation holds a row that is not
-// active, and no handler runs for a request that nothing identified (ADR-064 decision 17;
-// 07-c4-plugin-sdk.md §8.2). Each case mounts a provider of its own.
+// active, no handler runs for a request that nothing identified or whose subject lacks the
+// permission of the route, and one that runs does so under the tenant of its caller (ADR-064
+// decision 17; ADR-066 decision 3; 07-c4-plugin-sdk.md §8.2). Each case mounts a provider of
+// its own.
 package conformance
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	nethttp "net/http"
 	"net/http/httptest"
@@ -17,14 +20,18 @@ import (
 	"testing"
 
 	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
+	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/scopetest"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
 // Mount mounts the provider under test on a root of its own, in a process that opens the
-// three listeners and has nothing that identifies a request.
+// three listeners, with a verifier that knows the credentials of Subject.As alone and the
+// tenants acme and globex, in which nobody has a role at first.
 type Mount func(t *testing.T) *Subject
 
 // Subject is one mounted provider with what the cases need around it.
@@ -40,6 +47,10 @@ type Subject struct {
 	// Active says whether the row that Keep put there is ACTIVE in that generation, which
 	// no row is at first.
 	Active func(plugin, origin string, active bool)
+	// As puts a credential into r that says it is from name of the tenant, and returns r.
+	As func(r *nethttp.Request, tenant, name string) *nethttp.Request
+	// Grant gives name the role in the tenant, or over the platform for a role of that.
+	Grant func(tenant, name string, role tenants.Role)
 }
 
 // Site is a root with the rows that register routes on it.
@@ -79,6 +90,10 @@ func Run(t *testing.T, mount Mount) {
 			{"http.O4 a route that is malformed, conflicts or is taken is refused", refused},
 			{"http.O5 an unknown path, method or listener answers 404", unknown},
 			{"http.O6 a withdrawn route hides no live route that serves its path", hidden},
+			{"http.O7 a handler runs under the tenant of the caller", served},
+			{"http.O8 no handler runs without the permission of the route", forbidden},
+			{"http.O9 the handler of a mint point runs for whoever asks, under no tenant", minting},
+			{"http.O10 the public keys of the tokens are for everybody, and no other route is", open},
 		} {
 			rec.Run(t, c.name, func(t *testing.T) { c.run(t, mount(t)) })
 		}
@@ -134,7 +149,7 @@ func (s *Subject) ledger(t *testing.T) []string {
 }
 
 func on(l httpdef.Listener, pattern string) httpdef.Route {
-	return httpdef.Route{Listener: l, Pattern: pattern, Handler: nethttp.NotFoundHandler()}
+	return httpdef.Route{Listener: l, Pattern: pattern, Permission: tenants.IncidentsView, Handler: nethttp.NotFoundHandler()}
 }
 
 func (r row) handle(t *testing.T, routes ...httpdef.Route) {
@@ -291,7 +306,7 @@ func hidden(t *testing.T, s *Subject) {
 func unidentified(t *testing.T, s *Subject) {
 	var calls atomic.Int32
 	counted := func(l httpdef.Listener, pattern string) httpdef.Route {
-		return httpdef.Route{Listener: l, Pattern: pattern, Handler: nethttp.HandlerFunc(func(nethttp.ResponseWriter, *nethttp.Request) { calls.Add(1) })}
+		return httpdef.Route{Listener: l, Pattern: pattern, Permission: tenants.IncidentsView, Handler: nethttp.HandlerFunc(func(nethttp.ResponseWriter, *nethttp.Request) { calls.Add(1) })}
 	}
 	s.Keep(app, "", true)
 	a := s.row(t, app, "")
@@ -322,6 +337,183 @@ func unidentified(t *testing.T, s *Subject) {
 	}
 }
 
+// asks sends a request of name in the tenant and returns the status and the body.
+func (s *Subject) asks(t *testing.T, method, path, body, tenant, name string) (int, string) {
+	t.Helper()
+	res := s.Do(httpdef.Public, s.As(httptest.NewRequest(method, path, strings.NewReader(body)), tenant, name))
+	defer res.Body.Close()
+	b, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.StatusCode, string(b)
+}
+
+func served(t *testing.T, s *Subject) {
+	s.Keep(app, "", true)
+	a := s.row(t, app, "")
+	says := on(httpdef.Public, "POST /things/{id}")
+	says.Handler = nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		h, _ := tenants.FromContext(r.Context())
+		c, _ := identities.FromContext(r.Context())
+		b, _ := io.ReadAll(r.Body)
+		w.WriteHeader(nethttp.StatusCreated)
+		_, _ = io.WriteString(w, strings.Join([]string{h.Tenant(), c.Tenant(), c.Subject()[strings.LastIndex(c.Subject(), "#")+1:], r.PathValue("id"), string(b)}, " "))
+	})
+	a.handle(t, says, on(httpdef.Public, "GET /tree/"))
+	s.Grant("acme", "alice", tenants.Viewer)
+	s.Grant("globex", "bob", tenants.Viewer)
+	for range 2 {
+		if code, got := s.asks(t, "POST", "/things/7", "hello", "acme", "alice"); code != 201 || got != "acme acme alice 7 hello" {
+			t.Errorf("alice of acme = %d %q; want the answer of the handler under her tenant", code, got)
+		}
+		if code, got := s.asks(t, "POST", "/things/8", "", "globex", "bob"); code != 201 || got != "globex globex bob 8 " {
+			t.Errorf("bob of globex = %d %q; want the answer of the handler under his tenant", code, got)
+		}
+	}
+	if code, _ := s.asks(t, "GET", "/tree", "", "acme", "alice"); code/100 != 3 {
+		t.Errorf("a path that only lacks its slash = %d; want the redirect of net/http", code)
+	}
+	if code, _ := s.asks(t, "GET", "/things/7", "", "acme", "alice"); code != 404 {
+		t.Errorf("an unknown method of a caller = %d; want 404", code)
+	}
+	a.leave(t)
+	if code, _ := s.asks(t, "POST", "/things/7", "", "acme", "alice"); code != 503 {
+		t.Errorf("a caller of a route whose row is away = %d; want 503", code)
+	}
+}
+
+func forbidden(t *testing.T, s *Subject) {
+	var calls atomic.Int32
+	counted := nethttp.HandlerFunc(func(nethttp.ResponseWriter, *nethttp.Request) { calls.Add(1) })
+	s.Keep(app, "", true)
+	s.row(t, app, "").handle(t,
+		httpdef.Route{Listener: httpdef.Public, Pattern: "GET /view", Permission: tenants.IncidentsView, Handler: counted},
+		httpdef.Route{Listener: httpdef.Public, Pattern: "GET /act", Permission: tenants.IncidentsAct, Handler: counted},
+		httpdef.Route{Listener: httpdef.Public, Pattern: "GET /platform", Permission: tenants.ManagePlatform, Handler: counted},
+		httpdef.Route{Listener: httpdef.Public, Pattern: "GET /unknown", Permission: "no.such", Handler: counted})
+	s.Grant("acme", "alice", tenants.Viewer)
+	s.Grant("acme", "carol", tenants.Operator)
+	s.Grant("acme", "root", tenants.PlatformAdmin)
+	ran := int32(0)
+	for _, c := range []struct {
+		path, tenant, name string
+		status             int
+	}{
+		{"/view", "acme", "alice", 200}, {"/act", "acme", "alice", 403}, {"/act", "acme", "carol", 200},
+		{"/view", "globex", "alice", 403}, {"/view", "acme", "bob", 403}, {"/platform", "acme", "carol", 403},
+		{"/platform", "acme", "root", 200}, {"/view", "acme", "root", 403}, {"/unknown", "acme", "carol", 403},
+	} {
+		if c.status == 200 {
+			ran++
+		}
+		if code, _ := s.asks(t, "GET", c.path, "", c.tenant, c.name); code != c.status {
+			t.Errorf("GET %s of %s in %s = %d; want %d", c.path, c.name, c.tenant, code, c.status)
+		}
+		if n := calls.Load(); n != ran {
+			t.Errorf("after GET %s of %s in %s %d handlers ran; want %d", c.path, c.name, c.tenant, n, ran)
+			ran = n
+		}
+	}
+}
+
+// mint returns what tenantMint serves a mint point.
+func mint(t *testing.T) (m tenants.Mint) {
+	t.Helper()
+	_, p := tenantsfake.New()
+	point := deftest.Plugin(app, []kernel.Dep{kernel.Need(tenants.MintKey)}, nil, nil, func(c *kernel.Context) error { m = tenants.MintKey.Of(c); return nil })
+	provides := kernel.Bindings{}
+	for _, k := range p.Provides {
+		provides[k] = []kernel.Plugin{p}
+	}
+	root := deftest.Bound(t, deftest.Config(provides, kernel.Bindings{tenants.MintKey: {point}}))
+	deftest.Active(t, root.Plugin(p, nil))
+	deftest.Active(t, root.Plugin(point, nil))
+	return m
+}
+
+// forged is a mint that no tenantMint made.
+type forged struct{}
+
+func (forged) Mint(string) (tenants.Handle, error) { return tenants.Handle{}, nil }
+
+// minting: the row of the route reads the credential, so its handler gets every request as it
+// came, and the provider says neither who sent it nor for which tenant. The other routes ask as
+// before, and the route of a row that is away is 503 as theirs is.
+func minting(t *testing.T, s *Subject) {
+	m := mint(t)
+	s.Keep(app, "", true)
+	a := s.row(t, app, "")
+	own := httpdef.Route{Listener: httpdef.Edge, Pattern: "POST /agents/{call}", Mint: m, Handler: nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		h, handled := tenants.FromContext(r.Context())
+		_, called := identities.FromContext(r.Context())
+		b, _ := io.ReadAll(r.Body)
+		w.WriteHeader(nethttp.StatusTeapot)
+		_, _ = fmt.Fprint(w, r.PathValue("call"), " ", string(b), " ", r.Header.Get("X-Own"), " ", h.Tenant(), handled, called)
+	})}
+	a.handle(t, own, on(httpdef.Edge, "GET /agents/{call}"))
+	s.Grant("acme", "alice", tenants.Viewer)
+	for _, as := range []func(*nethttp.Request) *nethttp.Request{
+		func(r *nethttp.Request) *nethttp.Request { return r },
+		func(r *nethttp.Request) *nethttp.Request { return s.As(r, "acme", "alice") },
+	} {
+		req := as(httptest.NewRequest("POST", "/agents/poll", strings.NewReader("hello")))
+		req.Header.Set("X-Own", "credential")
+		res := s.Do(httpdef.Edge, req)
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if want := "poll hello credential false false"; res.StatusCode != nethttp.StatusTeapot || string(b) != want {
+			t.Errorf("a request of a mint point = %d %q; want the answer of its handler, %q", res.StatusCode, b, want)
+		}
+	}
+	s.answers(t, httpdef.Edge, "GET", "/agents/poll", 401)
+	s.answers(t, httpdef.Edge, "PUT", "/agents/poll", 404)
+	s.answers(t, httpdef.Public, "POST", "/agents/poll", 404)
+	b := s.row(t, other, "")
+	for name, r := range map[string]httpdef.Route{
+		"a mint of its own":       {Listener: httpdef.Edge, Pattern: "/x", Mint: forged{}, Handler: own.Handler},
+		"a mint and a permission": {Listener: httpdef.Edge, Pattern: "/x", Mint: m, Permission: tenants.IncidentsView, Handler: own.Handler},
+	} {
+		if err := b.view.Handle(b.c, r); !errors.Is(err, httpdef.ErrRoute) {
+			t.Errorf("Handle of a route with %s = %v; want ErrRoute", name, err)
+		}
+	}
+	a.leave(t)
+	s.answers(t, httpdef.Edge, "POST", "/agents/poll", 503)
+	s.row(t, app, "").handle(t, own)
+	s.answers(t, httpdef.Edge, "POST", "/agents/poll", nethttp.StatusTeapot)
+}
+
+func open(t *testing.T, s *Subject) {
+	s.Keep(app, "", true)
+	a := s.row(t, app, "")
+	keys := httpdef.Route{Listener: httpdef.Edge, Pattern: httpdef.KeySet, Handler: nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		h, handled := tenants.FromContext(r.Context())
+		_, called := identities.FromContext(r.Context())
+		_, _ = fmt.Fprint(w, "keys ", h.Tenant(), handled, called)
+	})}
+	named, minted, elsewhere, other := keys, keys, keys, keys
+	named.Permission, minted.Mint, elsewhere.Listener, other.Pattern = tenants.IncidentsView, mint(t), httpdef.Public, "GET /.well-known/other.json"
+	for name, r := range map[string]httpdef.Route{"with a permission": named, "with a mint": minted, "on another listener": elsewhere, "under another path": other} {
+		if err := a.view.Handle(a.c, r); !errors.Is(err, httpdef.ErrRoute) {
+			t.Errorf("Handle of the public keys %s = %v; want ErrRoute", name, err)
+		}
+	}
+	a.handle(t, keys)
+	const path = "/.well-known/jwks.json"
+	for _, r := range []*nethttp.Request{httptest.NewRequest("GET", path, nil), s.As(httptest.NewRequest("GET", path, nil), "acme", "alice")} {
+		res := s.Do(httpdef.Edge, r)
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if want := "keys false false"; res.StatusCode != nethttp.StatusOK || string(b) != want {
+			t.Errorf("the public keys = %d %q; want %q", res.StatusCode, b, want)
+		}
+	}
+	s.answers(t, httpdef.Edge, "POST", path, 404)
+	a.leave(t)
+	s.answers(t, httpdef.Edge, "GET", path, 503)
+}
+
 func refused(t *testing.T, s *Subject) {
 	s.Keep(app, "", true)
 	a, b := s.row(t, app, ""), s.row(t, other, "")
@@ -340,7 +532,8 @@ func refused(t *testing.T, s *Subject) {
 		"example.com/things", "GET example.com/things", "GET /things/{id}", "GET /things/{name}", "GET /{x}/both", "GET  /things/{id}"} {
 		refuse(on(httpdef.Public, pattern), httpdef.ErrRoute)
 	}
-	refuse(httpdef.Route{Listener: httpdef.Public, Pattern: "GET /nothing"}, httpdef.ErrRoute)
+	refuse(httpdef.Route{Listener: httpdef.Public, Pattern: "GET /nothing", Permission: tenants.IncidentsView}, httpdef.ErrRoute)
+	refuse(httpdef.Route{Listener: httpdef.Public, Pattern: "GET /nothing", Handler: nethttp.NotFoundHandler()}, httpdef.ErrRoute)
 	refuse(on("admin", "GET /x"), httpdef.ErrListener)
 	refuse(on("", "GET /x"), httpdef.ErrListener)
 	s.answers(t, httpdef.Public, "GET", "/things/1", 401)

@@ -85,7 +85,7 @@ func checkUnit(t *testing.T, home string, a artifact) string {
 	}
 	type endpoint struct{ Name, Address, Attempt string }
 	var table struct{ Endpoints []endpoint }
-	if err := json.Unmarshal([]byte(exitenv.Read(t, filepath.Join(home, "sidecars.json"))), &table); err != nil ||
+	if err := json.Unmarshal([]byte(exitenv.Read(t, filepath.Join(home, "remote", "sidecars.json"))), &table); err != nil ||
 		!slices.ContainsFunc(table.Endpoints, func(e endpoint) bool { return e.Name == a.id && e.Address == doc.Name+":7443" && len(e.Attempt) == 32 }) {
 		t.Errorf("no endpoint for %s at %s:7443: %v", a.id, doc.Name, err)
 	}

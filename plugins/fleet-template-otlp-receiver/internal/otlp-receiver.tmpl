@@ -1,0 +1,55 @@
+otelcol.receiver.otlp "loopback" {
+	grpc {
+		endpoint = "127.0.0.1:4317"
+	}
+
+	http {
+		endpoint = "127.0.0.1:4318"
+	}
+
+	output {
+		metrics = [otelcol.processor.transform.identity.input]
+		logs    = [otelcol.processor.transform.identity.input]
+		traces  = [otelcol.processor.transform.identity.input]
+	}
+}
+
+otelcol.processor.transform "identity" {
+	metric_statements {
+		context    = "resource"
+		statements = [
+			string.format("set(attributes[\"fleet_collector_id\"], %q) where attributes[\"fleet_collector_id\"] == nil", sys.env("AIOPS_AGENT_ID")),
+			string.format("set(attributes[\"host.name\"], %q) where attributes[\"host.name\"] == nil", constants.hostname),
+		]
+	}
+
+	log_statements {
+		context    = "resource"
+		statements = [
+			string.format("set(attributes[\"fleet_collector_id\"], %q) where attributes[\"fleet_collector_id\"] == nil", sys.env("AIOPS_AGENT_ID")),
+			string.format("set(attributes[\"host.name\"], %q) where attributes[\"host.name\"] == nil", constants.hostname),
+		]
+	}
+
+	trace_statements {
+		context    = "resource"
+		statements = [
+			string.format("set(attributes[\"fleet_collector_id\"], %q) where attributes[\"fleet_collector_id\"] == nil", sys.env("AIOPS_AGENT_ID")),
+			string.format("set(attributes[\"host.name\"], %q) where attributes[\"host.name\"] == nil", constants.hostname),
+		]
+	}
+
+	output {
+		metrics = [otelcol.processor.batch.loopback.input]
+		logs    = [otelcol.processor.batch.loopback.input]
+		traces  = [otelcol.processor.batch.loopback.input]
+	}
+}
+
+otelcol.processor.batch "loopback" {
+	output {
+		metrics = [argument.otlp.value]
+		logs    = [argument.otlp.value]
+		traces  = [argument.otlp.value]
+	}
+}

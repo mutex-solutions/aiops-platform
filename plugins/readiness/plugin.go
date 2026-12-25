@@ -21,6 +21,11 @@
 // latch stays dropped until the process restarts: the activations of the row New
 // returns share that knowledge (ADR-059).
 //
+// It listens on reload/committer too and keeps the latch down while that event gives a
+// reason: the process does not hold the commit lock of a composition that needs it, or the
+// audit chain misses a verdict (ADR-065 decision 9). Until it has heard the event, which
+// reload repeats, such a composition is not ready either.
+//
 // The listener on internal/status is sealed: the distribution lists this row for it in
 // Config.Listeners (ADR-034, "S1 additions"; 07-c4-plugin-sdk.md:463).
 package readiness
@@ -36,6 +41,7 @@ import (
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
+	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 )
@@ -50,7 +56,7 @@ func New() kernel.Plugin {
 		Inject: []kernel.Dep{kernel.Need(launch.ProfileContextKey), kernel.Need(launch.CatalogKey),
 			kernel.Need(launch.ReadyKey), kernel.Need(composition.Key), kernel.Need(kernel.LoggerKey)},
 		Hooks: []kernel.HookUse{kernel.InternalStatus.Use(kernel.DefaultStage), reload.Applied.Use(kernel.DefaultStage),
-			reload.Operation.Use(kernel.DefaultStage)},
+			reload.Operation.Use(kernel.DefaultStage), reload.Committer.Use(kernel.DefaultStage)},
 		Apply: func(c *kernel.Context, _ *Config) error { return apply(c, unknown) },
 	})
 }
@@ -95,6 +101,12 @@ func apply(c *kernel.Context, unknown *atomic.Bool) error {
 		}
 		return nil, nil
 	})
+	reload.Committer.On(c, kernel.DefaultStage, func(_ context.Context, s reload.CommitterState) (any, error) {
+		if r.hear(s) {
+			r.evaluate()
+		}
+		return nil, nil
+	})
 	return nil
 }
 
@@ -109,10 +121,33 @@ type latch struct {
 	unknown *atomic.Bool // the state of the tree is unknown: the latch stays dropped
 
 	mu       sync.Mutex
+	told     *reload.CommitterState // what reload/committer said last, nil before it did
 	known    bool
 	last     string
 	wasReady bool // the required set was ACTIVE once: a drop after it is a warning
 	ended    bool // the launcher ended the latch: the process stops, and a drop is no fault
+}
+
+// hear keeps s and says whether it is news.
+func (r *latch) hear(s reload.CommitterState) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	news := r.told == nil || *r.told != s
+	r.told = &s
+	return news
+}
+
+// uncommitted is why the process may not serve as the committer that its composition needs,
+// "" when it may. Nothing commits in a composition without a reload row.
+func (r *latch) uncommitted() string {
+	c := r.pc.Committed()
+	switch {
+	case !reload.Composes(c, r.cat, sql.PlatformKey) || !reload.Composes(c, r.cat, reload.Key):
+		return ""
+	case r.told == nil:
+		return "the commit lock (reload)"
+	}
+	return r.told.Reason
 }
 
 // evaluate sets or drops the latch from the live states and logs a change of what the
@@ -132,6 +167,9 @@ func (r *latch) evaluate() {
 	})
 	if r.unknown.Load() {
 		unmet = append(unmet, "a known state of the tree (reload)")
+	}
+	if why := r.uncommitted(); why != "" {
+		unmet = append(unmet, why)
 	}
 	// Only this row sets and drops the latch, and the launcher ends it when the process
 	// stops (boot's stop): a latch that is down while this row last held it up is that end.

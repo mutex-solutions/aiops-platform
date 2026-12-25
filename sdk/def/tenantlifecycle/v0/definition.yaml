@@ -1,0 +1,15 @@
+# Layout: 07-c4-plugin-sdk.md:525-534 (R13), fixed by ADR-060 decision 7.
+# Contract: 00-decisions.md sections 4.1 and 5.6, 03-c3-kernel.md section 3, ADR-065
+# decision 11. The key is open and owns the two hooks of the sagas, which third-party
+# code hears when a trusted key signed it. The create saga alone runs at S4a:
+# tenant/purge is declared for its listeners and dispatched from S4b, when create,
+# suspend and delete as operator actions join the key.
+key: tenantLifecycle
+version: "0.1"
+stability: preview
+class: {provider: open, consumer: open}
+remote: "no"
+suite: 1
+hooks:
+  tenant/create: {stages: [default], access: signed, remote: "no"}
+  tenant/purge: {stages: [default], access: signed, remote: "no"}

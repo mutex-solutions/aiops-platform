@@ -1,6 +1,8 @@
 package boot
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -177,6 +179,27 @@ func TestGateChecksTable(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The admitted copy marks a row that the gate disabled, and not one that was disabled, and says
+// what each listens on: by the module table, or by the manifest that install kept where the
+// table has no such module. Kept files that the record does not vouch for say nothing.
+func TestAdmittedMarksTheDeniedRows(t *testing.T) {
+	kept := func(id string, err error) Artifact {
+		return Artifact{ID: id, Err: err, Kept: Kept{Manifest: []byte(remoteText(id, "hooks: [{hook: approval/gates, stage: default}, {hook: approval/gates, stage: late}]"))}}
+	}
+	c := comp(t, "- insert:\n    - {id: gone, plugin: acme/gone}\n    - {id: off, plugin: acme/gone, enabled: false}\n    - {id: bad, plugin: acme/bad}\n    - {id: none, plugin: acme/none}\n    - {id: g, plugin: \"core:group\", config: []}\n")
+	in := GateInput{Entry: EntryBoot, Mods: ModuleTable{}, Artifacts: map[string]Artifact{"acme/gone": kept("acme/gone", nil), "acme/bad": kept("acme/bad", errors.New("the digest differs"))}}
+	both := []string{"approval/gates", "approval/gates"}
+	want := map[string]Row{"gone": {Denied: true, Hooks: both}, "off": {Hooks: both}, "bad": {Denied: true}, "none": {Denied: true}, "g": {Enabled: true, Hooks: []string{}}}
+	once := GateWith(c, in).Admitted(c)
+	for _, ad := range []Composition{once, GateWith(once, in).Admitted(once)} { // and again, as a commit admits it
+		for _, r := range ad.Rows {
+			if w := want[r.ID]; r.Denied != w.Denied || r.Enabled != w.Enabled || !slices.Equal(r.Hooks, w.Hooks) || (r.Hooks == nil) != (w.Hooks == nil) {
+				t.Errorf("row %s: enabled %v, denied %v, hooks %#v; want %v, %v, %#v", r.ID, r.Enabled, r.Denied, r.Hooks, w.Enabled, w.Denied, w.Hooks)
+			}
+		}
 	}
 }
 

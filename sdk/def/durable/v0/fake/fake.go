@@ -6,7 +6,7 @@
 // a purge as the leader does (ADR-064 decision 9; ADR-042). The registry outlives an
 // activation, so a second mount of the plugin stands for the next leader. Applied schema
 // versions are settable by the test. It imports the standard library, sdk/kernel, its
-// definition and the fake of tenants only.
+// definition, and those of tenants and composition only.
 package fake
 
 import (
@@ -17,7 +17,10 @@ import (
 	"slices"
 	"sync"
 
+	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/calllog"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -25,12 +28,15 @@ import (
 // siteTenant is the one tenant of a site, for which a row owns its namespaces.
 const siteTenant = "default"
 
+const active = "active" // the state of an external namespace that a purge waits for
+
 // Row is a row of the composition and the kinds that its plugin declares.
 type Row struct {
 	ID, Plugin string
 	Origin     string // the artifact whose group holds the row, "" for none
 	Kinds      []durable.Kind
-	Unmounted  bool // disabled, or of a role that this process does not run
+	External   []string // the external namespaces that its plugin declares
+	Unmounted  bool     // disabled, or of a role that this process does not run
 }
 
 func (r Row) scope() string {
@@ -40,8 +46,10 @@ func (r Row) scope() string {
 	return r.Plugin
 }
 
-// Fake is the in-memory durable registry.
+// Fake is the in-memory durable registry, with the log of the calls of Performed.
 type Fake struct {
+	calllog.Log
+
 	turn sync.Mutex // one expansion or purge at a time
 
 	mu       sync.Mutex // guards the rest
@@ -49,8 +57,12 @@ type Fake struct {
 	rows     []Row // committed
 	mounted  []Row // now, a candidate's included
 	records  map[string]map[durable.Kind]bool
+	external map[outside]string // the state: "active", "purged", or "cleared by <who>"
 	cur      *activation
 }
+
+// outside is one external namespace of a plugin, which stays the plugin's under an artifact.
+type outside struct{ scope, tenant, name string }
 
 type activation struct {
 	f       *Fake
@@ -61,8 +73,11 @@ type activation struct {
 
 // durableView and purgeView serve the methods of their own key alone (no side door).
 type (
-	durableView struct{ a *activation }
-	purgeView   struct{ a *activation }
+	durableView struct {
+		a   *activation
+		row string // of the consumer, "" for one that is no row
+	}
+	purgeView struct{ a *activation }
 )
 
 var (
@@ -73,7 +88,7 @@ var (
 // New returns the fake and the plugin that provides durable.Key and
 // durable.PurgeKey. It takes no argument, so the generated cycle test mounts it.
 func New() (*Fake, kernel.Plugin) {
-	f := &Fake{versions: map[string]int{}, records: map[string]map[durable.Kind]bool{}}
+	f := &Fake{versions: map[string]int{}, records: map[string]map[durable.Kind]bool{}, external: map[outside]string{}}
 	return f, kernel.Define(kernel.Plugin{
 		ID:       "aiops/durable-fake",
 		Provides: []kernel.AnyKey{durable.Key, durable.PurgeKey},
@@ -82,7 +97,10 @@ func New() (*Fake, kernel.Plugin) {
 			f.mu.Lock()
 			f.cur = a
 			f.mu.Unlock()
-			if err := durable.Key.Provide(c, durableView{a}); err != nil {
+			if err := durable.Key.ProvideFor(c, func(caller *kernel.Context) durable.Durable {
+				row, _ := composition.RowOf(caller)
+				return durableView{a, row}
+			}); err != nil {
 				return err
 			}
 			return durable.PurgeKey.Provide(c, purgeView{a})
@@ -124,8 +142,14 @@ func (f *Fake) follow(ctx context.Context, committed, mounted []Row) error {
 	defer f.turn.Unlock()
 	f.mu.Lock()
 	f.rows = slices.Clone(committed)
+	before := f.mounted
 	f.mounted = slices.DeleteFunc(slices.Clone(mounted), func(r Row) bool { return r.Unmounted })
 	for _, r := range f.mounted {
+		if !slices.ContainsFunc(before, func(b Row) bool { return b.Plugin == r.Plugin }) {
+			for _, name := range r.External {
+				f.external[outside{r.Plugin, siteTenant, name}] = active
+			}
+		}
 		for _, k := range r.Kinds {
 			if f.records[r.scope()] == nil {
 				f.records[r.scope()] = map[durable.Kind]bool{}
@@ -169,6 +193,23 @@ func (a *activation) create(ctx context.Context) error {
 	return nil
 }
 
+// Drive calls each reconciler of now once under ctx, to purge a scope that no plugin has. What
+// it answers is its own matter.
+func (f *Fake) Drive(ctx context.Context) error {
+	f.mu.Lock()
+	var kinds map[durable.Kind]durable.Reconciler
+	if f.cur != nil {
+		kinds = maps.Clone(f.cur.kinds)
+	}
+	f.mu.Unlock()
+	for _, k := range slices.Sorted(maps.Keys(kinds)) {
+		within, cancel := calllog.Entry(ctx)
+		_ = kinds[k](within, durable.OpPurge, "aiops-test/no-such-plugin")
+		cancel()
+	}
+	return nil
+}
+
 func (v durableView) Declare(c *kernel.Context, kind durable.Kind, r durable.Reconciler) error {
 	a := v.a
 	leave, ok := a.act.Enter()
@@ -176,8 +217,8 @@ func (v durableView) Declare(c *kernel.Context, kind durable.Kind, r durable.Rec
 		return kernel.ErrInactive
 	}
 	defer leave()
-	if kind == "" {
-		return fmt.Errorf("%w: empty kind", durable.ErrSpec)
+	if kind == "" || kind == durable.KindExternal {
+		return fmt.Errorf("%w: kind %q has no reconciler", durable.ErrSpec, kind)
 	}
 	if r == nil {
 		return fmt.Errorf("%w: nil reconciler for kind %s", durable.ErrSpec, kind)
@@ -204,6 +245,102 @@ func (v durableView) Declare(c *kernel.Context, kind durable.Kind, r durable.Rec
 	})
 }
 
+// External returns the state of each external namespace that scope has on record for tenant:
+// "active", "purged", or "cleared by <who>".
+func (f *Fake) External(scope, tenant string) map[string]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]string{}
+	for ns, state := range f.external {
+		if ns.scope == scope && ns.tenant == tenant {
+			out[ns.name] = state
+		}
+	}
+	return out
+}
+
+// Performed knows the caller by the id of its row. Of a row that no Compose named, any name
+// is one that its plugin declares, and the id of the row is the scope.
+func (v durableView) Performed(ctx context.Context, op durable.Operation, names ...string) error {
+	f := v.a.f
+	leave, ok := v.a.act.Enter()
+	if !ok {
+		return kernel.ErrInactive
+	}
+	defer leave()
+	f.Add(ctx, "Performed")
+	h, _ := tenants.FromContext(ctx)
+	if h.Tenant() == "" || op != durable.OpCreate && op != durable.OpPurge {
+		return fmt.Errorf("%w: Performed needs a tenant, and create or purge", durable.ErrSpec)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	scope := v.row
+	if i := slices.IndexFunc(f.mounted, func(r Row) bool { return r.ID == v.row }); i >= 0 {
+		scope = f.mounted[i].Plugin
+		for _, name := range names {
+			if !slices.Contains(f.mounted[i].External, name) {
+				return fmt.Errorf("%w: %s declares no external namespace %q", durable.ErrSpec, scope, name)
+			}
+		}
+	}
+	for _, name := range names {
+		ns := outside{scope, h.Tenant(), name}
+		if _, held := f.external[ns]; op == durable.OpCreate {
+			f.external[ns] = active
+		} else if held {
+			f.external[ns] = "purged"
+		}
+	}
+	return nil
+}
+
+func (v purgeView) Cleared(ctx context.Context, scope, tenant, by string, names ...string) error {
+	f := v.a.f
+	leave, ok := v.a.act.Enter()
+	if !ok {
+		return kernel.ErrInactive
+	}
+	defer leave()
+	if scope == "" || tenant == "" || by == "" || len(names) == 0 {
+		return fmt.Errorf("%w: Cleared needs a scope, a tenant, who cleared it and a name", durable.ErrSpec)
+	}
+	f.turn.Lock()
+	defer f.turn.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.unused(scope); err != nil {
+		return err
+	}
+	for _, name := range names {
+		if _, held := f.external[outside{scope, tenant, name}]; !held {
+			return fmt.Errorf("%w: external %q of %s", durable.ErrNotRecorded, name, scope)
+		}
+	}
+	for _, name := range names {
+		if ns := (outside{scope, tenant, name}); f.external[ns] == active {
+			f.external[ns] = "cleared by " + by
+		}
+	}
+	return nil
+}
+
+// unused refuses a scope that a row of the composition uses. f.mu is held.
+func (f *Fake) unused(scope string) error {
+	for _, r := range slices.Concat(f.rows, f.mounted) {
+		if r.Plugin == scope || r.Origin == scope {
+			return fmt.Errorf("%w: %s: row %s", durable.ErrInUse, scope, r.ID)
+		}
+	}
+	return nil
+}
+
 func (v purgeView) Purge(ctx context.Context, scope, tenant string) ([]durable.Dropped, error) {
 	a, f := v.a, v.a.f
 	leave, ok := a.act.Enter()
@@ -220,16 +357,24 @@ func (v purgeView) Purge(ctx context.Context, scope, tenant string) ([]durable.D
 		return nil, err
 	}
 	f.mu.Lock()
-	rows, kinds := slices.Concat(f.rows, f.mounted), maps.Clone(a.kinds)
+	kinds, used := maps.Clone(a.kinds), f.unused(scope)
 	var held []durable.Kind
 	if tenant == siteTenant {
 		held = slices.Sorted(maps.Keys(f.records[scope]))
 	}
-	f.mu.Unlock()
-	for _, r := range rows {
-		if r.Plugin == scope || r.Origin == scope {
-			return nil, fmt.Errorf("%w: %s: row %s", durable.ErrInUse, scope, r.ID)
+	var waits []string
+	for ns, state := range f.external {
+		if ns.scope == scope && ns.tenant == tenant && state == active {
+			waits = append(waits, ns.name)
 		}
+	}
+	f.mu.Unlock()
+	if used != nil {
+		return nil, used
+	}
+	if len(waits) != 0 {
+		slices.Sort(waits)
+		return nil, fmt.Errorf("%w: external %v of %s", durable.ErrNoReconciler, waits, scope)
 	}
 	var dropped []durable.Dropped
 	for _, k := range held {

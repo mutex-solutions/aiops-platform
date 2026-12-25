@@ -1,0 +1,10 @@
+# Layout: 07-c4-plugin-sdk.md section 4.1 (R13), fixed by ADR-060 decision 7.
+# Contract: 00-decisions.md sections 2.2 and 4.1 (class -), 03-c3-kernel.md section 8.3,
+# 05-c3-pillars.md section 5.6, 07-c4-plugin-sdk.md section 4.6, ADR-066 decision 10 and its
+# addition on P07.
+key: verifiers
+version: "0.1"
+stability: preview
+class: {provider: open, consumer: open}
+remote: "no"
+suite: 1

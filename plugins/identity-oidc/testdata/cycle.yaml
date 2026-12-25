@@ -1,0 +1,4 @@
+# The row config the generated cycle test mounts the row with. Nothing dials the issuer.
+issuer: "http://127.0.0.1:1"
+audience: aiops
+tenant: default

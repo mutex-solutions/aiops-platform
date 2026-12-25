@@ -21,8 +21,28 @@ import (
 // smoke on a home that holds no aiops-core (cmd/aiopsctl, TestDistBuildSignAndUse).
 func TestGeneratedMainsShipTheReleaseFiles(t *testing.T) {
 	for name, src := range map[string]string{"cmd/aiops": aiopsMain, "cmd/aiopsctl": aiopsctlMain} {
-		if !strings.Contains(src, "Shipped: dist.Shipped()") {
+		if !strings.Contains(src, "Shipped: dist.Shipped(site.Modules()...)") {
 			t.Errorf("the %s that dist build writes embeds no shipped file of the release", name)
+		}
+	}
+}
+
+// The server that dist build writes is the network allow-list of a remote plugin too, as
+// cmd/aiops is, since a unit runs it from the image of the kernel (ADR-047, addition of
+// 2026-12-23).
+func TestTheGeneratedServerServesTheAllowList(t *testing.T) {
+	mains := map[string]string{"the server of dist build": aiopsMain}
+	for _, dir := range []string{"aiops", "aiops-contrib"} {
+		main, err := os.ReadFile(filepath.Join("..", "..", "cmd", dir, "main.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		mains["cmd/"+dir] = string(main)
+	}
+	const branch = "if len(os.Args) > 1 && os.Args[1] == \"egress\" {\n\t\tctx, _ := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)\n\t\tos.Exit(egress.Run(ctx, os.Args[2:], os.Stderr))\n\t}\n"
+	for name, src := range mains {
+		if !strings.Contains(src, branch) {
+			t.Errorf("%s does not run aiops egress", name)
 		}
 	}
 }

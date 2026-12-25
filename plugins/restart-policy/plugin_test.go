@@ -1108,7 +1108,7 @@ func bound(t *testing.T, launcher kernel.Plugin, consumers, listeners []kernel.P
 			launch.ProfileContextKey: {launcher}, launch.CatalogKey: {launcher}, launch.CmdlineKey: {launcher},
 			launch.ReadyKey: {launcher}, launch.KillSwitchesKey: {launcher}, launch.AppExitKey: {launcher},
 			launch.RemoteHandshakeKey: {launcher}, launch.SidecarsRecheckKey: {launcher},
-			launch.ModuleTableKey: {launcher}, launch.ModuleSchemasKey: {launcher}, launch.DrainedKey: {launcher}, launch.AvailabilityRecheckKey: {launcher},
+			launch.ModuleTableKey: {launcher}, launch.ModuleSchemasKey: {launcher}, launch.DrainedKey: {launcher}, launch.AvailabilityRecheckKey: {launcher}, launch.LogTapKey: {launcher},
 		},
 		Consumers: kernel.Bindings{launch.AppExitKey: consumers, kernel.RegistryKey: consumers},
 		Listeners: map[kernel.AnyHook][]kernel.Plugin{kernel.InternalStatus: listeners},

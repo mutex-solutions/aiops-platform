@@ -14,6 +14,7 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 )
 
@@ -50,7 +51,10 @@ func (s served) Gate(_ context.Context, r operations.GateRequest) (launch.Verdic
 func (s served) Install(ctx context.Context, r operations.InstallRequest) (operations.Change, error) {
 	return do(s, "Install", func() (operations.Change, error) {
 		ch := operations.Change{Verdict: s.f.cfg.Verdict}
-		a, signer, err := s.f.signer(r.Home, r.Spec)
+		if r.Incoming != "" { // what it packed stands for what aiopsctl left there
+			r.Spec = s.f.byDigest(r.Incoming)
+		}
+		a, signer, via, err := s.f.signer(ctx, operations.SpecRequest{Caller: r.Caller, Home: r.Home, Spec: r.Spec, Index: r.Index})
 		if err == nil {
 			err = operations.ProfileName(r.Profile)
 		}
@@ -68,7 +72,8 @@ func (s served) Install(ctx context.Context, r operations.InstallRequest) (opera
 		case r.Profile == "cli" && !slices.Contains(a.in.Runtimes, "inproc"):
 			return ch, refused("into the profile cli only in-process code installs (ADR-061 decision 40)")
 		}
-		ch, _, err = s.f.change(ctx, r.Home, r.Profile, reload.CommandInstall, a.in.ID, &ch, func(l *layer, st *state) error {
+		ch.Artifact = operations.Locked{ID: a.in.ID, Digest: a.in.Digest}
+		ch, _, err = s.f.change(ctx, r.Caller, r.Home, r.Profile, reload.CommandInstall, a.in.ID, &ch, func(l *layer, st *state) error {
 			held, kept := st.holders(r.Profile, a.in.ID), st.kept[a.in.ID]
 			clash := slices.IndexFunc(l.bundles, func(b string) bool { return operations.Group(b) == operations.Group(a.in.ID) })
 			switch {
@@ -80,12 +85,15 @@ func (s served) Install(ctx context.Context, r operations.InstallRequest) (opera
 			case kept != "" && len(held) == 0:
 				ch.Notes = append(ch.Notes, "removed the leftover bundles/"+a.in.ID+", which no profile names (ADR-047 decision 10)")
 			}
+			if via.RenamedFrom != "" {
+				ch.Notes = append(ch.Notes, via.RenamedFrom+" was renamed to "+via.ID)
+			}
 			st.kept[a.in.ID], l.bundles = a.in.Digest, append(l.bundles, a.in.ID)
 			if !slices.Contains(a.in.Runtimes, "inproc") {
 				l.locked = append(l.locked, operations.Locked{ID: a.in.ID, Digest: a.in.Digest})
 			}
 			st.records = append(slices.DeleteFunc(st.records, func(x operations.Record) bool { return x.Digest == a.in.Digest }),
-				operations.Record{Digest: a.in.Digest, Kind: "artifact", Signer: signer, ID: a.in.ID})
+				operations.Record{Digest: a.in.Digest, Kind: "artifact", Signer: signer, ID: a.in.ID, Index: via.Index})
 			return nil
 		})
 		return ch, err
@@ -136,14 +144,14 @@ func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (opera
 	id := f.originOf(r.Profile, r.Row)
 	var renderNotes []string
 	noWrite := errors.New("no departure to write")
-	ch, res.kept, err = f.change(ctx, r.Home, r.Profile, command, r.Row, &ch, func(l *layer, st *state) error {
+	ch, res.kept, err = f.change(ctx, r.Caller, r.Home, r.Profile, command, r.Row, &ch, func(l *layer, st *state) error {
 		// A remote row is enabled only with its endpoint and its pin (ADR-061 decision 52).
 		if x, ok := st.remote[id]; on && ok && (x.endpoint == "" || x.pin == "") {
 			return refused("%s holds no endpoint or no pin of %s: run \"aiopsctl plugin start %s\"", r.Home, id, id)
 		}
 		// A value that the bundle layers give the row is no departure (08:375).
 		old, held := l.enabled[r.Row]
-		if i := slices.IndexFunc(rd.Composition.Rows, func(x launch.Row) bool { return x.ID == r.Row }); rd.Composition.Rows[i].Enabled == on {
+		if i := slices.IndexFunc(rd.Composition.Rows, func(x launch.Row) bool { return x.ID == r.Row }); i >= 0 && rd.Composition.Rows[i].Enabled == on {
 			if held {
 				delete(l.enabled, r.Row)
 				res.wrote = true
@@ -159,7 +167,7 @@ func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (opera
 			}
 		}
 		if !res.wrote {
-			// Return before change commits a copied profile or consults the socket.
+			// Return before change commits a copied profile or asks the process.
 			return noWrite
 		}
 		return nil
@@ -168,8 +176,8 @@ func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (opera
 		res.kept, err = true, nil
 		// A process that runs the profile is given the layers as they stand, but for a disable of
 		// a remote row (ADR-061 decision 17).
-		if _, remote := f.cfg.Remote[id]; (on || !remote) && (f.cfg.Result != nil || f.cfg.Socket != "") {
-			keeps, restores := f.submission(&ch)
+		if _, remote := f.cfg.Remote[id]; (on || !remote) && (r.Reload != nil || f.cfg.Result != nil || f.cfg.Process != "") {
+			keeps, restores := f.submission(ctx, r.Caller, command, &ch)
 			err = shown(&ch, cmp.Or(restores, keeps), command, r.Row)
 		}
 	}
@@ -241,7 +249,7 @@ func (s served) Remove(ctx context.Context, r operations.RemoveRequest) (operati
 	return do(s, "Remove", func() (operations.Change, error) {
 		var ch operations.Change
 		var left bool
-		ch, kept, err := s.f.change(ctx, r.Home, r.Profile, reload.CommandRemove, r.ID, &ch, func(l *layer, st *state) error {
+		ch, kept, err := s.f.change(ctx, r.Caller, r.Home, r.Profile, reload.CommandRemove, r.ID, &ch, func(l *layer, st *state) error {
 			i, err := slices.Index(l.bundles, r.ID), cmp.Or(operations.CannotRemove(s.f.cfg.Rendered[r.Profile], r.Profile, r.ID), s.f.composes(r.Profile))
 			switch _, kept := st.kept[r.ID]; {
 			case i < 0:
@@ -251,13 +259,14 @@ func (s served) Remove(ctx context.Context, r operations.RemoveRequest) (operati
 			case err != nil:
 				return err
 			}
+			ch.Artifact = operations.Locked{ID: r.ID, Digest: st.kept[r.ID]}
 			l.bundles = slices.Delete(l.bundles, i, i+1)
 			l.locked = slices.DeleteFunc(l.locked, func(e operations.Locked) bool { return e.ID == r.ID })
 			maps.DeleteFunc(l.enabled, func(id string, _ bool) bool { return strings.HasPrefix(id, operations.Group(r.ID)+":") })
-			// A socket outcome takes precedence over Result. The edit and
+			// An outcome of Process takes precedence over Result. The edit and
 			// stop may stand without a verdict, but the files must stay.
 			cfg := &s.f.cfg
-			if cfg.Socket == "" && len(st.holders(r.Profile, r.ID)) == 0 &&
+			if cfg.Process == "" && len(st.holders(r.Profile, r.ID)) == 0 &&
 				(cfg.Result == nil || operations.Shows(cfg.Result, reload.CommandRemove, r.ID)) {
 				delete(st.kept, r.ID)
 			}
@@ -289,18 +298,21 @@ func (s served) Purge(ctx context.Context, r operations.PurgeRequest) (operation
 			return operations.Purged{}, err
 		}
 		defer unlock()
-		answer := reload.Reply{V: reload.WireVersion, Error: reload.NewError("no durable row serves this process", reload.CauseUnavailable)}
+		var purged *wire.Purged
+		no := wire.NewError("no durable row serves this process", wire.CauseUnavailable)
 		switch cfg := &s.f.cfg; {
+		case r.Purger != nil:
+			purged, no = r.Purger(ctx, r.Scope, r.ExternalCleared)
 		case cfg.Purge != nil:
-			answer = cfg.Purge(r.Scope)
-		case cfg.Socket == operations.ReasonNoAnswer:
-			return operations.Purged{}, refused("the socket did not answer: nothing was purged of %s", r.Scope)
-		case cfg.Socket == operations.VerdictUnknown:
-			return operations.Purged{}, operations.NotPurged(r.Scope, cfg.Socket)
-		case !cfg.Running && cfg.Socket == "" && cfg.Result == nil:
+			purged, no = cfg.Purge(r.Scope, r.ExternalCleared)
+		case cfg.Process == operations.ReasonNoAnswer:
+			return operations.Purged{}, refused("the process took no request: nothing was purged of %s", r.Scope)
+		case cfg.Process == operations.VerdictUnknown:
+			return operations.Purged{}, operations.NotPurged(r.Scope, cfg.Process)
+		case !cfg.Running && cfg.Process == "" && cfg.Result == nil:
 			return operations.Purged{}, refused("no process runs %s on %s: nothing was purged of %s", r.Profile, r.Home, r.Scope)
 		}
-		return operations.PurgeAnswer(r.Scope, answer)
+		return operations.PurgeAnswer(r.Scope, purged, no)
 	})
 }
 
@@ -348,11 +360,11 @@ func (f *Fake) copyProfile(st *state, profile string) (bool, error) {
 
 // change runs edit on the layer of profile under the lock of the home, after a copy of
 // the shipped profile where the home holds none, and answers the submission of
-// command on target by the config: with no Result and no Socket no process runs; a
-// Result that does not pass and a refusal of Socket restore the home; a pass that does
-// not show the change and the other outcomes of Socket keep it, and each fails with
+// command on target by the config: with no Result and no Process no process runs; a
+// Result that does not pass and a refusal of Process restore the home; a pass that does
+// not show the change and the other outcomes of Process keep it, and each fails with
 // ErrSubmission.
-func (f *Fake) change(ctx context.Context, home, profile, command, target string, ch *operations.Change, edit func(*layer, *state) error) (operations.Change, bool, error) {
+func (f *Fake) change(ctx context.Context, c operations.Caller, home, profile, command, target string, ch *operations.Change, edit func(*layer, *state) error) (operations.Change, bool, error) {
 	if err := homeOf(home); err != nil {
 		return *ch, false, err
 	}
@@ -377,7 +389,7 @@ func (f *Fake) change(ctx context.Context, home, profile, command, target string
 		}
 		st.layers[profile] = l
 		var err error
-		submit, err = f.submission(ch)
+		submit, err = f.submission(ctx, c, command, ch)
 		if err != nil {
 			return err
 		}
@@ -395,17 +407,22 @@ func (f *Fake) change(ctx context.Context, home, profile, command, target string
 	return *ch, kept, err
 }
 
-// submission is the outcome that the config gives a submission: keeps is the error of one
-// after which the files stay, and restores that of one after which they do not.
-func (f *Fake) submission(ch *operations.Change) (keeps, restores error) {
+// submission is the outcome of a submission of command, which the queue of c gives, or the config
+// where c hands none over: keeps is the error of one after which the files stay, and restores that
+// of one after which they do not.
+func (f *Fake) submission(ctx context.Context, c operations.Caller, command string, ch *operations.Change) (keeps, restores error) {
+	if c.Reload != nil {
+		ch.Result, keeps, restores = here(ctx, c, command, ch)
+		return keeps, restores
+	}
 	ch.Result = f.cfg.Result
-	switch s := f.cfg.Socket; {
+	switch s := f.cfg.Process; {
 	case s == operations.SubmitRefused:
-		ch.Error = reload.NewError("the queue is full", reload.CauseQueueFull)
+		ch.Error = wire.NewError("the queue is full", wire.CauseQueueFull)
 		return nil, fmt.Errorf("%w: %s: %s", operations.ErrSubmission, s, ch.Error.Text)
 	case s == operations.ReasonNoAnswer:
 		ch.Outcome, ch.Reason = operations.RestartRequired, s
-		return fmt.Errorf("%w: restart-required: the socket did not answer; the change applies at the next start", operations.ErrSubmission), nil
+		return fmt.Errorf("%w: restart-required: the process took no request; the change applies at the next start", operations.ErrSubmission), nil
 	case s != "": // NoFinalResult, an id of each submission, or VerdictUnknown, of the one
 		ch.IDs, ch.Last = []reload.ID{1}, reload.Queued
 		if s == operations.NoFinalResult {
@@ -427,4 +444,26 @@ func shown(ch *operations.Change, err error, command, target string) error {
 		err = fmt.Errorf("%w: passed, and a later layer overrides %s %s", operations.ErrSubmission, command, target)
 	}
 	return err
+}
+
+// here submits command to the queue of c, once. kept is the error of an outcome that keeps the change.
+func here(ctx context.Context, c operations.Caller, command string, ch *operations.Change) (w *wire.Result, kept, restore error) {
+	id, err := c.Reload.Submit(ctx, reload.Op{Source: reload.SourcePrefix + command, Actor: c.Actor, AcceptLoss: c.AcceptLoss})
+	if err != nil {
+		ch.Error = wire.EncodeError(err)
+		return nil, nil, fmt.Errorf("%w: %s: %s", operations.ErrSubmission, operations.SubmitRefused, ch.Error.Text)
+	}
+	ch.IDs = append(ch.IDs, id)
+	if now, ok := c.Reload.Result(id); ok && !now.Status.Done() && c.Told != nil {
+		c.Told(wire.EncodeResult(now))
+	}
+	r, err := c.Reload.Await(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", operations.ErrSubmission, operations.VerdictUnknown, err), nil
+	}
+	end := wire.EncodeResult(r)
+	if ch.Last = r.Status; r.Status != reload.Passed {
+		restore = fmt.Errorf("%w: %s", operations.ErrSubmission, r.Status)
+	}
+	return &end, nil, restore
 }

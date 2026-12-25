@@ -1,0 +1,9 @@
+# aiops-datasources: the default connector pack (00-decisions.md sections 4.4 and 6.2;
+# 08-profiles-roadmap-adrs.md section 1.4), the rows and the content that are specific to the
+# dialects of the default stack. signal-ingest-alert-webhook parses the payloads of Alertmanager and
+# of the alerting of the dashboards (ADR-054): its route is on the api role and its parser in the
+# jobs of signal-core on the worker role. It waits for signal-core, so the profiles list this bundle
+# once aiops-base holds that row. The two query rows and the read tools join it with theirs. The host
+# runbook is content.
+- insert:
+    - {id: signal-ingest-alert-webhook, plugin: aiops/signal-ingest-alert-webhook, roles: [api, worker]}

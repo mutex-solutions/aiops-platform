@@ -34,7 +34,7 @@ esac
 			t.Fatal(err)
 		}
 		m := NewExit(t, dir, "").NewMachine("clean", "ctl", "net", "/bin", nil)
-		m.With().Offline("", "aiopsctl", "plugin", "inspect", "fixture")
+		m.With().Run("", "aiopsctl", "plugin", "inspect", "fixture")
 		return
 	}
 	for _, mode := range []string{"out", "err"} {

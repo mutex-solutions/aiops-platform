@@ -1,0 +1,50 @@
+# metrics-store: every component in one process, one tenant for each X-Scope-OrgID, blocks
+# and rules in the object store (00-decisions.md §3.2).
+target: all,alertmanager
+multitenancy_enabled: true
+usage_stats: {enabled: false}
+server: {http_listen_port: 8080, grpc_listen_port: 9095}
+activity_tracker: {filepath: /data/metrics-activity.log}
+
+common:
+  storage:
+    backend: s3
+    s3:
+      endpoint: object-store:8333
+      region: us-east-1
+      insecure: true
+      bucket_lookup_type: path
+      access_key_id: ${AWS_ACCESS_KEY_ID}
+      secret_access_key: ${AWS_SECRET_ACCESS_KEY}
+blocks_storage:
+  s3: {bucket_name: metrics-blocks}
+  tsdb: {dir: /data/tsdb}
+  bucket_store: {sync_dir: /data/tsdb-sync}
+ruler_storage:
+  s3: {bucket_name: metrics-ruler}
+alertmanager_storage:
+  s3: {bucket_name: metrics-alerts}
+
+# The size of one write, as the gateway lets it through (04 §4.1).
+distributor:
+  max_recv_msg_size: 104857600
+  max_otlp_request_size: 104857600
+  ring: {kvstore: {store: inmemory}}
+ingester:
+  ring: {replication_factor: 1, kvstore: {store: inmemory}}
+store_gateway:
+  sharding_ring: {replication_factor: 1, kvstore: {store: inmemory}}
+compactor:
+  data_dir: /data/compactor
+  sharding_ring: {kvstore: {store: inmemory}}
+# The resource attributes of OTLP that name the host are labels of every series, as the stamps
+# of the other pipelines are (ADR-025 decision 14).
+limits:
+  promote_otel_resource_attributes: fleet_collector_id,host.name,host.id
+ruler:
+  rule_path: /data/ruler
+  alertmanager_url: http://127.0.0.1:8080/alertmanager
+  ring: {kvstore: {store: inmemory}}
+alertmanager:
+  data_dir: /data/alertmanager
+  sharding_ring: {replication_factor: 1, kvstore: {store: inmemory}}

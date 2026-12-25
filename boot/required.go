@@ -2,6 +2,7 @@ package boot
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -60,7 +61,10 @@ type RequiredSet struct {
 // RequiredFor computes the required set. A row is required when its own
 // required field is set or the distribution manifest names it. The required keys of the
 // manifest apply only under the server rule (Composition.Server): aiopsctl turns it off
-// and checks the required rows only (ADR-064 decision 35). With roles, the
+// and checks the required rows only (ADR-064 decision 35). Neither applies to an agent
+// profile (Composition.Agent), whose set is what its layers mark. Where an executor row runs
+// in any role, the keys of the way of a write (executorKeys) join those of the manifest, so
+// that no profile can write with no ledger. With roles, the
 // set applies to the rows that role runs (08-profiles-roadmap-adrs.md:459): a
 // required row of another role drops out, and so does a required key whose
 // providers in the composition all run in another role. A key with no provider
@@ -75,6 +79,11 @@ func RequiredFor(c Composition, mods ModuleTable, dist DistManifest, roles []Rol
 	b := builder{rows: make(map[string]ComposedRow, len(c.Rows)), mods: mods, keyReq: map[string]bool{}}
 	for _, r := range c.Rows {
 		b.rows[r.ID] = r
+	}
+	if c.Agent {
+		dist.RequiredRows, dist.RequiredKeys = nil, nil
+	} else if c.Server && runsExecutor(c, mods) {
+		dist.RequiredKeys = union(dist.RequiredKeys, executorKeys())
 	}
 	if c.Server {
 		for _, k := range dist.RequiredKeys {
@@ -126,6 +135,20 @@ func RequiredFor(c Composition, mods ModuleTable, dist DistManifest, roles []Rol
 		}
 	}
 	return RequiredSet{Rows: sortedKeys(rows), Keys: keys}
+}
+
+// executorKeys returns the keys that a server profile requires with any executor row: the
+// ledger, the leases and the dispatcher (08-profiles-roadmap-adrs.md section 1.6). The
+// manifest cannot list them, since a release with no executor boots without them.
+func executorKeys() []string { return []string{"changes", "credentials", "executors"} }
+
+// runsExecutor says whether a row that contributes to executors runs in any role, in the
+// process or in the tree of a tenant.
+func runsExecutor(c Composition, mods ModuleTable) bool {
+	runs := runningRows(c, nil)
+	return slices.ContainsFunc(c.Rows, func(r ComposedRow) bool {
+		return runs[r.ID] && slices.Contains(mods[r.Plugin].Registers, "executors")
+	})
 }
 
 // refsRows returns the config-refs rows that serve the process: active in the roles
@@ -207,8 +230,11 @@ func AuditStatic(c Composition, mods ModuleTable, dist DistManifest, g Graph, ro
 			continue
 		}
 		why := "is absent"
-		if _, ok := findRow(c, id); ok {
+		if r, ok := findRow(c, id); ok {
 			why = "is disabled, detached by the gate, or inside a group that is"
+			if r.Scoped {
+				why = "is of tenant scope: it has no fiber in the process, whose readiness waits for each required row (ADR-065 decision 5)"
+			}
 		}
 		errs = append(errs, StaticError{Stage: "required set", Rule: RuleRequiredMissing, Rows: []string{id},
 			Msg: fmt.Sprintf("required row %q %s", id, why)})
@@ -313,7 +339,11 @@ func stateName(s State) string {
 // that is not ACTIVE, what it waits for of v.Held, or its reason of v.Idle.
 func waiting(g Graph, v StateView, id string) []string {
 	var ks []string
-	for _, k := range g.needs[id] {
+	needs := g.needs[id]
+	if row, ok := copyOf(id); ok {
+		needs = g.needs[row]
+	}
+	for _, k := range needs {
 		if !v.Providers[k] {
 			ks = append(ks, k)
 		}
@@ -338,11 +368,27 @@ func waitsFor(g Graph, v StateView, id string) string {
 }
 
 // rowStates lists each row that g mounts with its state in v and what it waits for:
-// the rows of the status (ADR-059 decision 31 as amended).
+// the rows of the status (ADR-059 decision 31 as amended), and behind them the copies of the
+// rows of tenant scope that are in the trees now, by their entries (ADR-065 decision 5).
 func rowStates(g Graph, v StateView) []RowStatus {
 	out := make([]RowStatus, 0, len(g.Active))
 	for _, id := range g.Active {
 		out = append(out, RowStatus{ID: id, State: v.Rows[id], WaitsFor: waiting(g, v, id)})
 	}
+	for _, id := range slices.Sorted(maps.Keys(v.Rows)) {
+		if row, ok := copyOf(id); ok && inSet(row, g.Scoped...) {
+			out = append(out, RowStatus{ID: id, State: v.Rows[id], WaitsFor: waiting(g, v, id)})
+		}
+	}
 	return out
+}
+
+// copyOf returns the row of which the entry id of the loader is a copy in the tree of a tenant,
+// "@<tenant>/<row id>".
+func copyOf(id string) (row string, ok bool) {
+	if !strings.HasPrefix(id, "@") {
+		return "", false
+	}
+	_, row, ok = strings.Cut(id, "/")
+	return row, ok
 }

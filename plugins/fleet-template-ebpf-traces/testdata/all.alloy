@@ -1,0 +1,59 @@
+beyla.ebpf "applications" {
+	discovery {
+		instrument {
+			open_ports = "1-65535"
+		}
+	}
+
+	metrics {
+		features = ["application", "application_service_graph"]
+	}
+
+	output {
+		traces = [otelcol.processor.transform.identity.input]
+	}
+}
+
+prometheus.scrape "applications" {
+	targets      = beyla.ebpf.applications.targets
+	honor_labels = true
+	forward_to   = [prometheus.relabel.identity.receiver]
+}
+
+prometheus.relabel "identity" {
+	forward_to = [argument.metrics.value]
+
+	rule {
+		source_labels = ["fleet_collector_id"]
+		regex         = "^$"
+		target_label  = "fleet_collector_id"
+		replacement   = sys.env("AIOPS_AGENT_ID")
+	}
+
+	rule {
+		source_labels = ["host_name"]
+		regex         = "^$"
+		target_label  = "host_name"
+		replacement   = constants.hostname
+	}
+}
+
+otelcol.processor.transform "identity" {
+	trace_statements {
+		context    = "resource"
+		statements = [
+			string.format("set(attributes[\"fleet_collector_id\"], %q) where attributes[\"fleet_collector_id\"] == nil", sys.env("AIOPS_AGENT_ID")),
+			string.format("set(attributes[\"host.name\"], %q) where attributes[\"host.name\"] == nil", constants.hostname),
+		]
+	}
+
+	output {
+		traces = [otelcol.processor.batch.applications.input]
+	}
+}
+
+otelcol.processor.batch "applications" {
+	output {
+		traces = [argument.otlp.value]
+	}
+}

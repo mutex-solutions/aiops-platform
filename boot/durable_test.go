@@ -92,7 +92,7 @@ func durablePlug(entries ...string) Manifest {
 	return m
 }
 
-func runDurableClause(t *testing.T, m Manifest, mods ModuleTable) []RowResult {
+func runDurableClause(t testing.TB, m Manifest, mods ModuleTable) []RowResult {
 	t.Helper()
 	g := &gate{in: GateInput{Entry: EntryBoot, Mods: mods}, provider: map[string][]string{}}
 	s := &subject{id: m.ID, man: m}
@@ -138,7 +138,11 @@ func TestDurableClausesRefuse(t *testing.T) {
 	}{
 		{"contract migration", durablePlug(schema(false, `{kind: contract, version: 1}`, base)), nil, "contract migration"},
 		{"sidecar entry", durablePlug(`{kind: sidecar, name: engine}`), nil, "sidecar"},
-		{"external entry", durablePlug(`{kind: external, name: backend}`), nil, "external"},
+		{"instantiable with an external step", func() Manifest {
+			m := durablePlug(`{kind: external, name: backend}`)
+			m.Instantiable = true
+			return m
+		}(), nil, "instantiable"},
 		{"catalog differs from code", durablePlug(schema(false, `{kind: expand, version: 1}`, base)), ModuleTable{"acme/stateful": {ID: "acme/stateful", Durable: launchDurable(t, digestStub{d: strings.Repeat("b", 64)})}}, "differs from the code's catalog digest"},
 		{"catalog malformed", func() Manifest {
 			m := durablePlug(schema(false, `{kind: expand, version: 1}`, base))
@@ -150,7 +154,12 @@ func TestDurableClausesRefuse(t *testing.T) {
 			m := durablePlug(schema(false, `{kind: expand, version: 1}`, base))
 			m.ID = "aiops/events-outbox"
 			return m
-		}(), nil, "definition-owned namespace"},
+		}(), nil, "definition-owned namespace of events"},
+		{"derived schema equals audit_chain", func() Manifest {
+			m := durablePlug(schema(false, `{kind: expand, version: 1}`, base))
+			m.ID = "aiops/audit-chain"
+			return m
+		}(), nil, "definition-owned namespace of audit"},
 		{"instantiable with jobKind", func() Manifest {
 			m := durablePlug(`{kind: jobKind, name: work, class: reconcile}`)
 			m.Instantiable = true
@@ -294,7 +303,7 @@ func TestDurableClausesAtEveryEntryPoint(t *testing.T) {
 		{"the name of a definition-owned namespace", "aiops/events-outbox", schema(1, one, ""), "definition-owned namespace"},
 		{"platform tables without platformSql", "", schema(1, one, "platform_rows"), "platformSql"},
 		{"a sidecar", "", "durable: [{kind: sidecar, name: engine}]", "sidecar"},
-		{"an external store", "", "durable: [{kind: external, name: backend}]", "external"},
+		{"an external step of an instantiable plugin", "", "durable: [{kind: external, name: backend}]\ninstantiable: true", "instantiable"},
 		{"a name of the manifest's own", "", strings.Replace(schema(1, one, ""), "version: 1,", "version: 1, name: other,", 1), `unknown field "name"`},
 	} {
 		id := cmp.Or(c.id, "acme/stateful")
@@ -304,7 +313,7 @@ func TestDurableClausesAtEveryEntryPoint(t *testing.T) {
 			if strings.Contains(c.name, "the code") {
 				fx.code = map[string]launch.Durable{id: launchDurable(t, digestStub{d: strings.Repeat("b", 64)})}
 			}
-			fx.installEchoer(id, c.durable)
+			fx.installEchoer(id, strings.Split(c.durable, "\n")...)
 			if !slices.ContainsFunc(fx.run(t).Slots[CheckManifest-1].Fails, func(r RowResult) bool {
 				return strings.HasSuffix(r.Row, ":e2") && strings.Contains(r.Reason, c.want)
 			}) {

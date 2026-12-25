@@ -22,19 +22,10 @@ import (
 // one service of unary calls, each from <Call>Request to <Call>Reply, none named S, the
 // field of Client.
 func callback(f *descriptorpb.FileDescriptorProto, d plugingen.Definition) ([]byte, error) {
-	where, dir := f.GetName()+": ", path.Dir(f.GetName())
-	pkg := "aiops.def." + path.Base(path.Dir(dir)) + "." + path.Base(dir)
-	switch {
-	case d.Remote != "callback":
-		return nil, fmt.Errorf("%sthe definition is marked remote %q, not callback", where, d.Remote)
-	case f.GetSyntax() != "proto3":
-		return nil, fmt.Errorf("%sis not written in proto3", where)
-	case f.GetPackage() != pkg:
-		return nil, fmt.Errorf("%sdeclares the package %s, where its path gives %s, a namespace of the definition's own (ADR-041 decision 35, addition of 2026-11-30, answer 1)", where, f.GetPackage(), pkg)
-	case len(f.Dependency) > 0:
-		return nil, fmt.Errorf("%simports %s; the proto of a definition imports nothing (ADR-063 decision 44)", where, strings.Join(f.Dependency, ", "))
-	case len(f.Service) != 1:
-		return nil, fmt.Errorf("%sdeclares %d services; the proto of a definition declares one", where, len(f.Service))
+	where := f.GetName() + ": "
+	pkg, err := wire(f, d, "callback")
+	if err != nil {
+		return nil, err
 	}
 	svc := f.Service[0].GetName()
 	var b, cases bytes.Buffer
@@ -62,10 +53,12 @@ func callback(f *descriptorpb.FileDescriptorProto, d plugingen.Definition) ([]by
 		p("if err := remote.Call(ctx, c.S, Definition, %q, in, out); err != nil {\nreturn nil, err\n}\nreturn out, nil\n}", n)
 		fmt.Fprintf(&cases, "case %q:\nreturn remote.Answer(ctx, payload, new(%sRequest), s.srv.%s)\n", n, n, n)
 	}
-	p("\n// Callbacks answers each callback of %s@%s with srv. None of them has a handle.", d.Name, d.Version)
+	p("\n// Callbacks answers each callback of %s@%s with srv. The context of each has the handle of", d.Name, d.Version)
+	p("// the callback (remote.Handle).")
 	p("func Callbacks(srv %sServer) remote.CallbackServer { return callbacks{srv} }\n", svc)
 	p("type callbacks struct{ srv %sServer }\n", svc)
-	p("func (s callbacks) ServeCallback(ctx context.Context, method string, payload, _ []byte) ([]byte, error) {")
+	p("func (s callbacks) ServeCallback(ctx context.Context, method string, payload, handle []byte) ([]byte, error) {")
+	p("ctx = remote.WithHandle(ctx, handle)")
 	p("switch method {\n%s}", cases.String())
 	p("return nil, fmt.Errorf(\"%%s has no callback %%q: %%w\", Definition, method, errors.ErrUnsupported)\n}")
 	out, err := format.Source(b.Bytes())
@@ -73,4 +66,41 @@ func callback(f *descriptorpb.FileDescriptorProto, d plugingen.Definition) ([]by
 		return nil, fmt.Errorf("%sthe callbacks do not parse: %w", where, err)
 	}
 	return out, nil
+}
+
+// wire checks what the proto f of the definition d, marked mark, has to be whatever its messages
+// hold, and returns its package.
+func wire(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, mark string) (string, error) {
+	where, dir := f.GetName()+": ", path.Dir(f.GetName())
+	pkg := "aiops.def." + path.Base(path.Dir(dir)) + "." + path.Base(dir)
+	switch {
+	case d.Remote != mark:
+		return "", fmt.Errorf("%sthe definition is marked remote %q, not %s", where, d.Remote, mark)
+	case f.GetSyntax() != "proto3":
+		return "", fmt.Errorf("%sis not written in proto3", where)
+	case f.GetPackage() != pkg:
+		return "", fmt.Errorf("%sdeclares the package %s, where its path gives %s, a namespace of the definition's own (ADR-041 decision 35, addition of 2026-11-30, answer 1)", where, f.GetPackage(), pkg)
+	case len(f.Dependency) > 0:
+		return "", fmt.Errorf("%simports %s; the proto of a definition imports nothing (ADR-063 decision 44)", where, strings.Join(f.Dependency, ", "))
+	case len(f.Service) != 1:
+		return "", fmt.Errorf("%sdeclares %d services; the proto of a definition declares one", where, len(f.Service))
+	}
+	return pkg, nil
+}
+
+// named writes zz_adapter.go of the definition d, marked contrib, for which a file adapter.go is
+// written by hand, since its messages hold more than the strings of the toys (ADR-066, the
+// addition on P05 and P13): what every adapter has. The methods of registry and of server, and
+// the kernel half, are in that file, and the compiler holds them to the generated wire form and
+// to the Go interface.
+func named(f *descriptorpb.FileDescriptorProto, d plugingen.Definition) ([]byte, error) {
+	if _, err := wire(f, d, "contrib"); err != nil {
+		return nil, err
+	}
+	var b bytes.Buffer
+	p := printer(&b)
+	head(p, f, d, f.Service[0].GetName())
+	p("")
+	serverType(p)
+	return format.Source(b.Bytes())
 }

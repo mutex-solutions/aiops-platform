@@ -1,0 +1,13 @@
+usage: aiopsctl agent features apply --f <file>... [--validate-only] [--disabled]
+
+Publish features documents, each as the next revision of the pipeline that it names.
+
+Flags:
+  --f <file>       a features document, in YAML or JSON; - is stdin
+  --validate-only  check the documents against the fleet and publish nothing
+  --disabled       publish the documents switched off, so that they select no agent
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

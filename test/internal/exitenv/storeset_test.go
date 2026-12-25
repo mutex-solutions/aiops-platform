@@ -150,12 +150,12 @@ func TestThePipelineTakesTheStoresOfTheJob(t *testing.T) {
 }
 
 func TestKernelArgsForNameTheProfileAndEveryRole(t *testing.T) {
-	args := KernelArgsFor("self-host-full-shape", "/site/home", "/site/refs", "net", "image")
+	args := KernelArgsFor("self-host-full-shape", "/site/home", "/site/refs", "net", "routed", "image")
 	i := slices.Index(args, "image")
 	if want := []string{"--profile", "self-host-full-shape", "--role", "all", "--refs-dir", "/site/refs"}; i < 0 || !slices.Equal(args[i+1:], want) {
 		t.Errorf("the kernel gets %q; want %q after the image", args, want)
 	}
-	if !slices.Equal(KernelArgs("/h", "/r", "n", "i"), KernelArgsFor("dev", "/h", "/r", "n", "i")) {
+	if !slices.Equal(KernelArgs("/h", "/r", "n", "o", "i"), KernelArgsFor("dev", "/h", "/r", "n", "o", "i")) {
 		t.Error("KernelArgs is not the profile dev")
 	}
 }

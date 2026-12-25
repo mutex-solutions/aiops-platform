@@ -1,0 +1,13 @@
+# Layout: 07-c4-plugin-sdk.md:525-534 (R13), fixed by ADR-060 decision 7.
+# Contract: 00-decisions.md:222, 08-profiles-roadmap-adrs.md section 1.5, ADR-067 decisions 2 to
+# 8, 10 and 12. The consumer side is bound, so no contributed tool can wrap it. The event is open
+# and carries no name of a person. The package wire has the bodies of the route, which operations names too,
+# and the token of the site operator (ADR-067 decisions 9 to 11).
+key: pluginManager
+version: "0.1"
+stability: preview
+class: {provider: open, consumer: bound}
+remote: "no"
+suite: 1
+hooks:
+  plugin-manager/changed: {stages: [default], access: open, remote: "no"}

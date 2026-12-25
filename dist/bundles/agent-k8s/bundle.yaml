@@ -1,0 +1,6 @@
+# agent-k8s: what a cluster gets beside its configuration (00-decisions.md section 6.2): the chart
+# aiops-agent with its enrol Job, whose values aiopsctl agent render writes from the rows of
+# agent-base (ADR-005 decision 5). Neither is a row, so the bundle holds none
+# (00-decisions.md section 6.2). Its place in the profile is that of agent-security of P2, whose rows
+# follow those of agent-base.
+[]

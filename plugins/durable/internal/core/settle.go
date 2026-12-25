@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -136,6 +137,9 @@ func (a *activation) settle(ctx context.Context) error {
 	}
 	for _, row := range slices.Concat(g.Unmounted, a.comp.Mounted(composition.ScopeProcess)) {
 		composed[row.Plugin], composed[row.Origin] = true, true
+		if row.Scoped && !row.Denied { // tenant-trees mounts it, once per tenant
+			mounted[row.Plugin], mounted[row.Origin] = true, true
+		}
 	}
 	var errs []error
 	keep := func(scope string, err error) {
@@ -149,7 +153,7 @@ func (a *activation) settle(ctx context.Context) error {
 		}
 	}
 	for _, scope := range a.memory.Scopes(StateActive) {
-		if !mounted[scope] && (!composed[scope] || undone[scope]) {
+		if !mounted[scope] && (undone[scope] || !composed[scope] && !a.unread(g, scope)) {
 			keep(scope, a.detach(ctx, scope))
 		}
 	}
@@ -159,6 +163,15 @@ func (a *activation) settle(ctx context.Context) error {
 		a.op.mu.Unlock()
 	}
 	return errors.Join(errs...)
+}
+
+// unread says whether a row that nobody can read may have scope: one of an installed artifact that
+// did not compose, which is of its own plugin or of an instantiable one of the distribution (ADR-047
+// decision 19). An instantiable plugin has neither a schema nor roles, so a plugin that has them and
+// no row loses its rights whatever did not compose.
+func (a *activation) unread(g composition.Generation, scope string) bool {
+	_, roles := a.memory.Schema(scope)
+	return slices.Contains(g.Uncomposed, scope) || len(g.Uncomposed) != 0 && !roles && strings.HasPrefix(scope, "aiops/")
 }
 
 // detach records what the registry holds of a scope detached and keeps its data. The logins
@@ -173,7 +186,7 @@ func (a *activation) detach(ctx context.Context, scope string) error {
 		if err := a.revokeOwned(ctx, scope); err != nil {
 			return err
 		}
-		if err := a.memory.moveOwned(scope, StateDetached); err != nil {
+		if err := a.memory.MoveOwned(scope, StateDetached); err != nil {
 			return err
 		}
 	}

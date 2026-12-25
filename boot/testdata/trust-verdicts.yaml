@@ -1,0 +1,37 @@
+# Files of trust.yaml and whether they read. The reader of boot and that of the operations
+# plugin give the same verdict on each (ADR-067 decision 19). KEY stands for a PEM block of an
+# ECDSA P-256 public key, in quotes.
+- {name: a signer, reads: true, file: 'signers: [{key: KEY, ids: [acme/*, beta/echoer], runtimes: [inproc, remote], signed: [http/request, identities], requireAttestations: ["https://example.com/a", "https://example.com/b"]}]'}
+- {name: no signer, reads: true, file: 'signers: []'}
+- {name: ids that are not sorted, reads: false, file: 'signers: [{key: KEY, ids: [beta/echoer, acme/*]}]'}
+- {name: one id twice, reads: false, file: 'signers: [{key: KEY, ids: [acme/*, acme/*]}]'}
+- {name: a signer with no ids, reads: false, file: 'signers: [{key: KEY}]'}
+- {name: runtimes that are not sorted, reads: false, file: 'signers: [{key: KEY, ids: [acme/*], runtimes: [remote, inproc]}]'}
+- {name: signed that is not sorted, reads: false, file: 'signers: [{key: KEY, ids: [acme/*], signed: [identities, http/request]}]'}
+- {name: attestations that are not sorted, reads: false, file: 'signers: [{key: KEY, ids: [acme/*], requireAttestations: ["https://example.com/b", "https://example.com/a"]}]'}
+- {name: allowUnsigned, reads: true, file: 'allowUnsigned: [acme/a, acme/b]'}
+- {name: allowUnsigned of an owner, reads: false, file: 'allowUnsigned: [acme]'}
+- {name: allowUnsigned of a pattern, reads: false, file: 'allowUnsigned: ["acme/*"]'}
+- {name: allowUnsigned that is not sorted, reads: false, file: 'allowUnsigned: [acme/b, acme/a]'}
+- {name: no distribution, reads: true, file: 'distributions: []'}
+- {name: the release and a key, reads: true, file: 'distributions: [{key: release}, {key: KEY}]'}
+- {name: the release twice, reads: false, file: 'distributions: [{key: release}, {key: release}]'}
+- {name: a key twice, reads: false, file: 'distributions: [{key: KEY}, {key: KEY}]'}
+- {name: a distribution with no key, reads: false, file: 'distributions: [{}]'}
+- {name: the index of the release, reads: true, file: 'indexes: [{name: project, url: "https://example.com/i.json", key: release, ids: [acme/*, aiops/*]}]'}
+- {name: an index of the release with an owner alone, reads: false, file: 'indexes: [{name: project, url: "https://example.com/i.json", key: release, ids: [aiops]}]'}
+- {name: an index of the release with an owner that is no name, reads: false, file: 'indexes: [{name: project, url: "https://example.com/i.json", key: release, ids: ["Aiops/*"]}]'}
+- {name: an index of the release with no ids, reads: false, file: 'indexes: [{name: project, url: "https://example.com/i.json", key: release, ids: []}]'}
+- {name: an index whose ids are not sorted, reads: false, file: 'indexes: [{name: project, url: "https://example.com/i.json", key: release, ids: [contrib/*, aiops/*]}]'}
+- {name: indexes with no value, reads: false, file: 'indexes:'}
+- {name: distributions with no value, reads: false, file: 'distributions:'}
+- {name: signers with no value, reads: false, file: 'signers: ~'}
+- {name: an anchor, reads: false, file: 'signers: [{key: KEY, ids: &ids [acme/*]}]'}
+- {name: an alias, reads: false, file: 'signers: [{key: KEY, ids: &ids [acme/*]}, {key: KEY, ids: *ids}]'}
+- {name: a tag, reads: false, file: 'allowUnsigned: [!!str acme/a]'}
+- {name: a number for a text, reads: false, file: 'indexes: [{name: 1, url: "https://example.com/i.json", key: release, ids: [acme/*]}]'}
+- {name: a list for a text, reads: false, file: 'distributions: [{key: [release]}]'}
+- {name: one field twice, reads: false, file: "allowUnsigned: []\nallowUnsigned: []"}
+- {name: a list, reads: false, file: '[]'}
+- {name: a comment alone, reads: false, file: '# nothing'}
+- {name: a merge key, reads: false, file: 'signers: [{<<: {key: KEY}, ids: [acme/*]}]'}

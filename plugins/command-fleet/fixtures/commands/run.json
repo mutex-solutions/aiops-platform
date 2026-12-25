@@ -1,0 +1,19 @@
+[
+  {"argv": ["agent", "list"], "outcome": "ok", "stdout": "ID        NAME   KIND  STATE   VERSION  CONFIG   LAST SEEN\nacme.a-1  web-1  host  active  v1.21.3  APPLIED  2026-01-02T03:04:05Z\n", "stderr": ""},
+  {"argv": ["agent", "list", "acme.a-1", "acme.a-2"], "outcome": "usage", "stdout": "", "stderr": "agent list takes"},
+  {"argv": ["agent", "revoke", "acme.a-1"], "outcome": "ok", "stdout": "", "stderr": "the agent acme.a-1 is revoked\n"},
+  {"argv": ["agent", "revoke", "acme.a-1", "--line", "2", "--older"], "outcome": "ok", "stdout": "", "stderr": "the older secret in the line 2 of the agent acme.a-1 has ended\n"},
+  {"argv": ["agent", "revoke", "acme.a-1", "--older"], "outcome": "usage", "stdout": "", "stderr": "--older needs --line"},
+  {"argv": ["agent", "revoke", "acme.a-1", "--line", "0"], "outcome": "usage", "stdout": "", "stderr": "is no number from 1"},
+  {"argv": ["agent", "revoke"], "outcome": "usage", "stdout": "", "stderr": "agent revoke takes 1 arguments, not 0"},
+  {"argv": ["agent", "token", "create", "--ttl", "90m", "--uses", "3", "--attr", "env=prod"], "outcome": "ok", "stdout": "aiops-bt.acme.a-secret\n", "stderr": "the bootstrap token bt-1 may be used 3 times until 2026-01-02T03:04:05Z, and is shown this once\n"},
+  {"argv": ["agent", "token", "create", "--ttl", "90"], "outcome": "usage", "stdout": "", "stderr": "is no duration"},
+  {"argv": ["agent", "token", "create", "--attr", "env"], "outcome": "usage", "stdout": "", "stderr": "is not <name>=<value>"},
+  {"argv": ["agent", "token", "revoke", "bt-1"], "outcome": "ok", "stdout": "", "stderr": "the bootstrap token bt-1 has ended\n"},
+  {"argv": ["agent", "features", "apply", "-f", "-"], "stdin": "apiVersion: aiops/v1\nkind: AgentFeatures\nmetadata: {name: base}\nfeatures: {}\n", "outcome": "ok", "stdout": "base is at revision 4, which composes for 2 configurations\n"},
+  {"argv": ["agent", "features", "apply"], "outcome": "usage", "stdout": "", "stderr": "-f is required"},
+  {"argv": ["agent", "features", "apply", "-f", "absent.yaml"], "outcome": "error", "stdout": "", "stderr": "no such file"},
+  {"argv": ["service-token", "create", "--name", "dashboards", "--scope", "metrics:read"], "outcome": "ok", "stdout": "a-service-token\n", "stderr": "the service token st-1 of dashboards lives until 2026-01-02T03:04:05Z, and is shown this once\n"},
+  {"argv": ["service-token", "create", "--name", "dashboards"], "outcome": "usage", "stdout": "", "stderr": "--scope is required"},
+  {"argv": ["service-token", "revoke", "st-1"], "outcome": "ok", "stdout": "", "stderr": "the service token st-1 has ended"}
+]

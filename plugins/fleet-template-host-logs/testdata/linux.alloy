@@ -1,0 +1,240 @@
+loki.source.journal "host" {
+	forward_to    = [loki.process.journal.receiver]
+	relabel_rules = loki.relabel.journal.rules
+}
+
+loki.relabel "journal" {
+	forward_to = []
+
+	rule {
+		source_labels = ["__journal__systemd_unit"]
+		target_label  = "unit"
+	}
+
+	rule {
+		source_labels = ["__journal_syslog_identifier"]
+		target_label  = "identifier"
+	}
+
+	rule {
+		source_labels = ["__journal_priority_keyword"]
+		target_label  = "level"
+	}
+
+	// Change evidence: a job of a service unit that ended, by the fields that process 1, the
+	// service manager of the host, gives the entry. The manager of a user's session writes the
+	// same text and is another process.
+	rule {
+		source_labels = ["__journal__pid", "__journal_unit", "__journal_job_type", "__journal_job_result"]
+		regex         = "1;(.+\\.service);(start|stop|restart|reload);.+"
+		target_label  = "target"
+		replacement   = "$1"
+	}
+
+	rule {
+		source_labels = ["target", "__journal_job_type"]
+		regex         = ".+;(.+)"
+		target_label  = "operation"
+		replacement   = "$1"
+	}
+
+	rule {
+		source_labels = ["target"]
+		regex         = ".+"
+		target_label  = "outcome"
+		replacement   = "failed"
+	}
+
+	rule {
+		source_labels = ["target", "__journal_job_result"]
+		regex         = ".+;done"
+		target_label  = "outcome"
+		replacement   = "succeeded"
+	}
+
+	rule {
+		source_labels = ["target"]
+		regex         = ".+"
+		target_label  = "source"
+		replacement   = "unit"
+	}
+
+	rule {
+		source_labels = ["target"]
+		regex         = ".+"
+		target_label  = "evidence"
+		replacement   = "change"
+	}
+}
+
+loki.process "journal" {
+	forward_to = [loki.relabel.identity.receiver]
+
+	// A command that the privilege tool let run or refused: the reason of a refusal stands before
+	// the first field.
+	stage.match {
+		selector = "{identifier=\"sudo\"} |~ \"^\\\\s*(?P<actor>\\\\S.*?) : +(?P<refused>(?:[^;=]+ ; )*)(?:[A-Z]+=.*? )?COMMAND=(?P<target>.+)$\""
+
+		stage.regex {
+			expression = "^\\s*(?P<actor>\\S.*?) : +(?P<refused>(?:[^;=]+ ; )*)(?:[A-Z]+=.*? )?COMMAND=(?P<target>.+)$"
+		}
+
+		stage.template {
+			source   = "operation"
+			template = "run"
+		}
+
+		stage.template {
+			source   = "outcome"
+			template = "{{ if .refused }}failed{{ else }}succeeded{{ end }}"
+		}
+
+		stage.static_labels {
+			values = { evidence = "change", source = "privileged-command" }
+		}
+	}
+
+	// The link by which another unit starts a service unit. The control tool of the service manager
+	// says so on its output, which is in the journal where a service ran it.
+	stage.match {
+		selector = "{identifier=~\".+\"} |~ \"^(?P<action>Created|Removed)(?: symlink)?(?: from)? ['\\\"‘]?/\\\\S*\\\\.(?:wants|requires|upholds)/(?P<target>[^\\\\s/'\\\"’]+\\\\.service)['\\\"’.\\\\s]\""
+
+		stage.regex {
+			expression = "^(?P<action>Created|Removed)(?: symlink)?(?: from)? ['\"‘]?/\\S*\\.(?:wants|requires|upholds)/(?P<target>[^\\s/'\"’]+\\.service)['\"’.\\s]"
+		}
+
+		stage.template {
+			source   = "operation"
+			template = "{{ if eq .action \"Created\" }}enable{{ else }}disable{{ end }}"
+		}
+
+		stage.template {
+			source   = "outcome"
+			template = "succeeded"
+		}
+
+		stage.static_labels {
+			values = { evidence = "change", source = "unit" }
+		}
+	}
+
+	// Metadata of the line and no labels: a host has a unit for each session, and a stream for each
+	// would multiply streams, as one for each actor and each target would.
+	stage.structured_metadata {
+		values = { unit = "", identifier = "", level = "", operation = "", outcome = "", actor = "", target = "" }
+	}
+
+	// The document leaves the journal out: its change evidence alone goes on.
+	stage.match {
+		selector            = "{evidence=\"\"}"
+		action              = "drop"
+		drop_counter_reason = "no_change_evidence"
+	}
+}
+
+// The logs of the package managers of both package families, whether the document lists files or
+// not. A path that is not there matches nothing.
+local.file_match "packages" {
+	path_targets = [
+		{ "__path__" = "/var/log/dpkg.log" },
+		{ "__path__" = "/var/log/dnf.rpm.log" },
+		{ "__path__" = "/var/log/dnf5.log" },
+	]
+}
+
+loki.source.file "packages" {
+	targets    = local.file_match.packages.targets
+	forward_to = [loki.process.packages.receiver]
+}
+
+loki.process "packages" {
+	forward_to = [loki.relabel.identity.receiver]
+
+	// The time of a line is the one it states, or a new agent would report the packages of the last
+	// months as changes of now. Lines of more than a week are of no use, and the store refuses them.
+	stage.regex {
+		expression = "^(?P<time>\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}(?:[+-]\\d{4})?) "
+	}
+
+	stage.timestamp {
+		source           = "time"
+		format           = "2006-01-02T15:04:05-0700"
+		fallback_formats = ["2006-01-02 15:04:05"]
+		location         = "Local"
+	}
+
+	stage.drop {
+		older_than          = "168h"
+		drop_counter_reason = "older_than_the_store_takes"
+	}
+
+	// The log of the Debian family names a purge beside a removal, and has one word for an upgrade,
+	// a downgrade and a reinstall.
+	stage.match {
+		selector = "{filename=~\".+\"} |~ \"^\\\\S+ \\\\S+ (?P<action>install|upgrade|remove|purge) (?P<target>[^\\\\s:]+)(?::\\\\S+)? (?P<from>\\\\S+) (?P<to>\\\\S+)$\""
+
+		stage.regex {
+			expression = "^\\S+ \\S+ (?P<action>install|upgrade|remove|purge) (?P<target>[^\\s:]+)(?::\\S+)? (?P<from>\\S+) (?P<to>\\S+)$"
+		}
+
+		stage.template {
+			source   = "operation"
+			template = "{{ if eq .action \"purge\" }}remove{{ else if and (eq .action \"upgrade\") (eq .from .to) }}reinstall{{ else }}{{ .action }}{{ end }}"
+		}
+
+		stage.template {
+			source   = "outcome"
+			template = "succeeded"
+		}
+
+		stage.static_labels {
+			values = { evidence = "change", source = "package" }
+		}
+	}
+
+	// The logs of the two managers of the RPM family. The newer one, whose lines have a number in
+	// brackets, has an upgrade as an install and an uninstall.
+	stage.match {
+		selector = "{filename=~\".+\"} |~ \"^\\\\S+ (?:SUBDEBUG |ERROR |\\\\[\\\\d+\\\\] [A-Z]+ RPM callback )(?P<action>Installed|Upgrade|Downgrade|Reinstall|Erase|Obsoleted|Error unpacking|install stop|uninstall stop|unpack error)(?:: | rpm package | \\\")(?P<target>.+)-(?:\\\\d+:)?[^-\\\\s\\\"]+-[^-\\\\s\\\"]+\""
+
+		stage.regex {
+			expression = "^\\S+ (?:SUBDEBUG |ERROR |\\[\\d+\\] [A-Z]+ RPM callback )(?P<action>Installed|Upgrade|Downgrade|Reinstall|Erase|Obsoleted|Error unpacking|install stop|uninstall stop|unpack error)(?:: | rpm package | \")(?P<target>.+)-(?:\\d+:)?[^-\\s\"]+-[^-\\s\"]+"
+		}
+
+		stage.template {
+			source   = "operation"
+			template = "{{ if or (eq .action \"Erase\") (eq .action \"Obsoleted\") (eq .action \"uninstall stop\") }}remove{{ else if or (eq .action \"Upgrade\") (eq .action \"Downgrade\") (eq .action \"Reinstall\") }}{{ ToLower .action }}{{ else }}install{{ end }}"
+		}
+
+		stage.template {
+			source   = "outcome"
+			template = "{{ if or (eq .action \"Error unpacking\") (eq .action \"unpack error\") }}failed{{ else }}succeeded{{ end }}"
+		}
+
+		stage.static_labels {
+			values = { evidence = "change", source = "package" }
+		}
+	}
+
+	stage.structured_metadata {
+		values = { operation = "", outcome = "", target = "" }
+	}
+}
+
+loki.relabel "identity" {
+	forward_to = [argument.logs.value]
+
+	rule {
+		source_labels = ["fleet_collector_id"]
+		regex         = "^$"
+		target_label  = "fleet_collector_id"
+		replacement   = sys.env("AIOPS_AGENT_ID")
+	}
+
+	rule {
+		source_labels = ["host_name"]
+		regex         = "^$"
+		target_label  = "host_name"
+		replacement   = constants.hostname
+	}
+}

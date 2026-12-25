@@ -1,0 +1,4 @@
+# The row of aiops/notifier-webhook as an artifact carries it: one row, disabled. A tenant names
+# its endpoint in url, by "${secret:webhook-url}" where the URL is a credential.
+- insert:
+    - {id: notifier-webhook, plugin: aiops/notifier-webhook, roles: [worker], enabled: false, config: {receives: [incidents, approvals, digests, pages]}}

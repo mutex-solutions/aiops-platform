@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -473,6 +474,75 @@ func databaseObligations(t *testing.T, rec *deftest.Record, mount Mount) {
 		s.query(t, "SELECT count(*)::text FROM pg_class WHERE relnamespace = 'ledger'::regnamespace AND relkind = 'r' AND relrowsecurity AND relforcerowsecurity", nil, &got)
 		if got != "4" {
 			t.Errorf("%s of 4 tables have forced row-level security", got)
+		}
+	})
+
+	rec.Run(t, "sql.O21 As takes a transaction of platformSql, for the rows of the platform", func(t *testing.T) {
+		s := mount(t)
+		caller, part := s.open(t, ledger), s.open(t, ledger.named("part"))
+		acme := caller.as("acme")
+		for name, open := range map[string]opener{"sql": caller.db.InTx, "sqlDriver InTx": caller.drv.InTx, "sqlDriver Maintain": caller.drv.Maintain} {
+			if err := open(t.Context(), func(tx sql.Tx) error {
+				if sql.OfPlatform(tx) {
+					t.Errorf("a transaction of %s with no handle says that it is the platform's", name)
+				}
+				return nil
+			}); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		failure := errors.New("the participant's own error")
+		for name, open := range map[string]opener{"InTx": caller.platform.InTx, "PlatformTx": caller.platform.PlatformTx} {
+			if err := open(acme, func(tx sql.Tx) error { // the handle of the context is not the transaction's
+				if !sql.OfPlatform(tx) {
+					t.Errorf("%s does not say that it is the platform's", name)
+				}
+				raw := part.drv.Pgx(tx)
+				before, err := identity(acme, raw)
+				if err != nil {
+					return err
+				}
+				for _, end := range []error{nil, failure} {
+					if err := part.drv.As(tx, func(ctx context.Context) error {
+						got, err := identity(ctx, raw)
+						if want := fmt.Sprintf("role %s, schemas part, tenant %q", strings.Trim(s.role(t, driver.RoleKindPlugin, "part"), `"`), tenants.Platform); err != nil || got != want {
+							t.Errorf("%s: inside As: %s, %v; want %s", name, got, err, want)
+						}
+						if _, err := raw.Exec(ctx, "INSERT INTO entries VALUES (current_setting('"+driver.TenantSetting+"'), gen_random_uuid()::text, 'n')"); err != nil {
+							return err
+						}
+						return end
+					}); !errors.Is(err, end) {
+						return err
+					}
+					if after, err := identity(acme, raw); err != nil || after != before {
+						t.Errorf("%s: after As: %s, %v; want %s", name, after, err, before)
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			// As in a transaction of sql, one of an unknown role runs nothing and does not commit.
+			if err := open(t.Context(), func(tx sql.Tx) error {
+				raw := part.drv.Pgx(tx)
+				_, _ = raw.Exec(acme, "SAVEPOINT s")
+				if err := part.drv.As(tx, func(ctx context.Context) error { _, err := raw.Exec(ctx, "SELECT 1/0"); return err }); err == nil {
+					t.Error("As reports no failed statement")
+				}
+				_, _ = raw.Exec(acme, "ROLLBACK TO SAVEPOINT s")
+				if _, err := sql.Exec(acme, tx, putPlan, entry{ID: "poisoned"}); err == nil {
+					t.Error("an operation ran under an unknown role")
+				}
+				return nil
+			}); err == nil {
+				t.Errorf("%s: a transaction of an unknown role committed", name)
+			}
+		}
+		var tenant string
+		s.query(t, "SELECT string_agg(DISTINCT tenant_id, ',') FROM part.entries", nil, &tenant)
+		if n := s.count(t, "part.entries"); n != 4 || tenant != tenants.Platform {
+			t.Errorf("the participant wrote %d rows of the tenants %q, want 4 of %q", n, tenant, tenants.Platform)
 		}
 	})
 }

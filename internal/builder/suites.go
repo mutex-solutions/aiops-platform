@@ -311,13 +311,13 @@ type Ran map[string]map[string][]string
 const RecordVar = "AIOPS_SUITE_RECORD"
 
 // suitesRan runs with g and flags the tests of each first-party plugin of pkgs, a package
-// of the root module with a plugin.yaml, prints to w what and why, and returns what each
+// of the root module or of a contrib module with a plugin.yaml, prints to w what and why, and returns what each
 // suite recorded (sdk/def/internal/deftest.Ran) and the generated tests that skipped: the
 // release pipeline attests a first-party plugin by what ran on it (ADR-060 decision 50).
 func suitesRan(ctx context.Context, g Go, w io.Writer, why string, pkgs []Package, flags ...string) (Ran, error) {
 	dirs := map[string]string{}
 	for _, p := range pkgs {
-		if p.Module.Path == rootModule && fileExists(filepath.Join(p.Dir, "plugin.yaml")) {
+		if (p.Module.Path == rootModule || strings.HasPrefix(p.Module.Path, contribModules)) && fileExists(filepath.Join(p.Dir, "plugin.yaml")) {
 			dirs[p.Dir] = p.ImportPath
 		}
 	}

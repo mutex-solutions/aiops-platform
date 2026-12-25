@@ -1,0 +1,40 @@
+The charts that this archive packages, unmodified, and the charts that are nested in them, the
+disabled ones too: name, version, repository of its source, and the SHA-256 of the archive or where
+in it the chart stands. No archive holds a licence file for all of them. Each is under the Apache
+License 2.0, whose text is in Apache-2.0-LICENSE beside this file. The licence of each source was read
+in its repository on 2026-12-24.
+
+alloy-crd 1.0.1 https://github.com/grafana/alloy-operator in k8s-monitoring-4.6.0, at k8s-monitoring/charts/alloy-operator/charts/alloy-crd
+alloy-operator 0.9.4 https://github.com/grafana/alloy-operator in k8s-monitoring-4.6.0, at k8s-monitoring/charts/alloy-operator
+beyla 1.16.17 https://github.com/grafana/helm-charts in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-auto-instrumentation/charts/beyla
+beyla 1.16.17 https://github.com/grafana/helm-charts in k8s-monitoring-4.6.0, at k8s-monitoring/charts/telemetry-services/charts/beyla
+feature-annotation-autodiscovery 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-annotation-autodiscovery
+feature-application-observability 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-application-observability
+feature-auto-instrumentation 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-auto-instrumentation
+feature-cluster-events 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-cluster-events
+feature-cluster-metrics 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-cluster-metrics
+feature-cost-metrics 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-cost-metrics
+feature-host-metrics 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-host-metrics
+feature-integrations 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-integrations
+feature-kubernetes-manifests 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-kubernetes-manifests
+feature-loki-logs-receiver 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-loki-logs-receiver
+feature-node-logs 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-node-logs
+feature-pod-logs-objects 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-pod-logs-objects
+feature-pod-logs-via-kubernetes-api 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-pod-logs-via-kubernetes-api
+feature-pod-logs-via-loki 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-pod-logs-via-loki
+feature-pod-logs-via-opentelemetry 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-pod-logs-via-opentelemetry
+feature-profiles-receiver 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-profiles-receiver
+feature-profiling 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-profiling
+feature-prometheus-metrics-receiver 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-prometheus-metrics-receiver
+feature-prometheus-operator-objects 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-prometheus-operator-objects
+feature-windows-event-logs 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/feature-windows-event-logs
+k8s-injection-controller 0.3.0 https://github.com/grafana/k8s-injection-controller in k8s-monitoring-4.6.0, at k8s-monitoring/charts/telemetry-services/charts/k8s-injection-controller
+k8s-manifest-tail 0.1.6 https://github.com/grafana/k8s-manifest-tail in k8s-monitoring-4.6.0, at k8s-monitoring/charts/telemetry-services/charts/k8s-manifest-tail
+k8s-monitoring 4.6.0 https://github.com/grafana/k8s-monitoring-helm sha256:082ecdcea60924b879e7ef7cc0f8ef3bc4128954da72688fe72075c7acdde0d2
+kepler 0.6.1 https://github.com/sustainable-computing-io/kepler-helm-chart in k8s-monitoring-4.6.0, at k8s-monitoring/charts/telemetry-services/charts/kepler
+kube-state-metrics 8.8.0 https://github.com/prometheus-community/helm-charts in k8s-monitoring-4.6.0, at k8s-monitoring/charts/telemetry-services/charts/kube-state-metrics
+opencost 2.5.33 https://github.com/opencost/opencost-helm-chart in k8s-monitoring-4.6.0, at k8s-monitoring/charts/telemetry-services/charts/opencost
+podlogs-crd 0.0.0 https://github.com/grafana/alloy-operator in k8s-monitoring-4.6.0, at k8s-monitoring/charts/alloy-operator/charts/podlogs-crd
+prometheus-node-exporter 4.60.1 https://github.com/prometheus-community/helm-charts in k8s-monitoring-4.6.0, at k8s-monitoring/charts/telemetry-services/charts/prometheus-node-exporter
+prometheus-windows-exporter 0.13.1 https://github.com/prometheus-community/helm-charts in k8s-monitoring-4.6.0, at k8s-monitoring/charts/telemetry-services/charts/prometheus-windows-exporter
+telemetry-services 1.0.0 https://github.com/grafana/k8s-monitoring-helm in k8s-monitoring-4.6.0, at k8s-monitoring/charts/telemetry-services

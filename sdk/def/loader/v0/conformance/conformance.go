@@ -81,6 +81,39 @@ func Run(t *testing.T, mount Mount) {
 		s.heard([]string{"a", "g", "g:c", "h", "h:c"})
 	})
 
+	rec.Run(t, "a row of tenant scope is recorded and not mounted", func(t *testing.T) {
+		s := start(t, mount, nil)
+		one, in, off := row("one", p), child("g", "in", p), row("off", p)
+		one.Scoped, in.Scoped, off.Scoped, off.Enabled = true, true, true, false
+		s.apply([]string{"recorded one", "created g", "recorded g:in", "created g:c", "recorded off"},
+			create(one), create(row("g", group)), create(in), create(child("g", "c", q)), create(off))
+		s.is("one", loader.Scoped, "")
+		s.is("g:in", loader.Scoped, "")
+		s.is("off", loader.Disabled, "")
+		s.is("g:c", loader.Mounted, kernel.Active)
+		if e, _ := s.ld.Locate("one"); !e.Spec.Scoped {
+			t.Error("Locate drops Scoped")
+		}
+		s.heard([]string{"g", "g:c"})
+		copied := row("@one/one", p) // the copy of a tenant is an entry of its own
+		copied.Revision = "1"
+		s.apply([]string{"created @one/one"}, create(copied))
+		s.is("@one/one", loader.Mounted, kernel.Active)
+		copied.Revision = "2"
+		s.apply([]string{"unchanged @one/one"}, update(copied))
+		if e, _ := s.ld.Locate("@one/one"); e.Spec.Revision != "2" {
+			t.Errorf("Locate has the revision %q after an update to 2", e.Spec.Revision)
+		}
+		one.Config = 1
+		s.apply([]string{"unchanged one"}, update(one))
+		one.Scoped = false
+		s.apply([]string{"created one"}, update(one))
+		s.is("one", loader.Mounted, kernel.Active)
+		one.Scoped = true
+		s.apply([]string{"unmounted one"}, update(one))
+		s.is("one", loader.Scoped, "")
+	})
+
 	rec.Run(t, "the reason belongs to the mounted proxy alone", func(t *testing.T) {
 		const remote, reason = "conformance/remote", "gate check 3: no common major"
 		local := kernel.Define(kernel.Plugin{ID: p, Apply: func(*kernel.Context, any) error { return nil }})
@@ -363,7 +396,7 @@ func Run(t *testing.T, mount Mount) {
 	// The built-in step is innermost (ADR-034 G8): a listener that does not call next,
 	// or returns no context, vetoes the entry, which is FAILED; the entries under a
 	// vetoed group wait, PENDING. entry-init carries the context the entry was mounted
-	// from, the one the chain returned.
+	// from: the one the chain returned, or a child of it that says which row it is.
 	rec.Run(t, "patch-context and entry-init", func(t *testing.T) {
 		s := start(t, mount, nil)
 		s.apply([]string{"created ok", "created veto", "created veto:c", "created nil"},
@@ -376,8 +409,12 @@ func Run(t *testing.T, mount Mount) {
 		s.h.mu.Lock()
 		defer s.h.mu.Unlock()
 		for _, in := range s.h.inits {
-			if in.Context == nil || in.Entry.ID == "ok" && in.Context != s.h.built["ok"] {
-				t.Errorf("entry-init of %s has the context %p, the chain returned %p", in.Entry.ID, in.Context, s.h.built[in.Entry.ID])
+			var want []string
+			if in.Entry.ID == "ok" {
+				want = []string{"ok"}
+			}
+			if in.Context == nil || !slices.Equal(kernel.Intercepts[string](in.Context, returned), want) {
+				t.Errorf("entry-init of %s has a context that is not of the one the chain returned", in.Entry.ID)
 			}
 		}
 	})
@@ -485,25 +522,27 @@ func (s *suite) origins(want map[string]origin) {
 	}
 }
 
-// heard records the three hooks. Its listener vetoes the entry "veto" by not calling
-// next and the entry "nil" by returning no context, and returns what next returned
-// for any other.
+// returned marks the context that the listener returned for an entry, with its id.
+var returned = kernel.NewKey[int]("conformance/returned", 0, kernel.InterceptConfig[string]())
+
 type origin struct {
 	value string
 	ok    bool
 }
 
+// heard records the three hooks. Its listener vetoes the entry "veto" by not calling
+// next and the entry "nil" by returning no context, and returns what next returned,
+// marked, for any other.
 type heard struct {
 	mu       sync.Mutex
 	inits    []loader.EntryInitArgs
 	volatile []loader.VolatileUpdateArgs
 	origins  map[string]origin
-	built    map[string]*kernel.Context // what next returned, by entry id
 }
 
 func listen(t *testing.T, root *kernel.Root) *heard {
 	t.Helper()
-	h := &heard{built: map[string]*kernel.Context{}, origins: map[string]origin{}}
+	h := &heard{origins: map[string]origin{}}
 	l := kernel.Define(kernel.Plugin{ID: "conformance/listener",
 		Hooks: []kernel.HookUse{loader.PatchContext.Use(kernel.DefaultStage), loader.EntryInit.Use(kernel.DefaultStage), loader.VolatileUpdate.Use(kernel.DefaultStage)},
 		Apply: func(c *kernel.Context, _ any) error {
@@ -512,13 +551,10 @@ func listen(t *testing.T, root *kernel.Root) *heard {
 					return a.Context, nil
 				}
 				built, err := next()
-				h.mu.Lock()
-				h.built[a.Entry.ID] = built
-				h.mu.Unlock()
-				if a.Entry.ID == "nil" {
+				if a.Entry.ID == "nil" || built == nil {
 					return nil, err
 				}
-				return built, err
+				return built.Intercept(returned, a.Entry.ID), err
 			})
 			loader.EntryInit.On(c, kernel.DefaultStage, func(_ context.Context, a loader.EntryInitArgs) (any, error) {
 				v, ok := loader.OriginScope.From(a.Context)

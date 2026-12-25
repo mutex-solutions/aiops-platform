@@ -1,0 +1,13 @@
+# Layout: 07-c4-plugin-sdk.md section 4.1 (R13), fixed by ADR-060 decision 7.
+# Contract: 00-decisions.md sections 2.2 and 4.1 (class P), 03-c3-kernel.md sections 5, 8.3 and
+# 8.4, ADR-066 decisions 1, 5, 8, 9 and 11 and its addition on P07. The proto beside it is
+# the wire form of the hook alone (ADR-066 decision 7 and its addition on P17), whose remote
+# listeners are in sdk/remote/def/changes/v0.
+key: changes
+version: "0.1"
+stability: preview
+class: {provider: bound, consumer: open}
+remote: "no"
+suite: 1
+hooks:
+  change/pre-dispatch: {stages: [window, policy], access: open, remote: "yes"}

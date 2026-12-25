@@ -7,9 +7,19 @@ import (
 	"testing"
 
 	zzplugin "github.com/mutex-solutions/aiops-platform/examples/dispatch"
+	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
+	tenanttreesfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
 )
 
 func TestCycle(t *testing.T) {
-	cycle.Run(t, zzplugin.Plugin, nil, nil)
+	compositionFake, compositionPlugin := compositionfake.New()
+	tenantsFake, tenantsPlugin := tenantsfake.New()
+	tenanttreesFake, tenanttreesPlugin := tenanttreesfake.New()
+	cycle.Run(t, zzplugin.Plugin, nil, nil,
+		cycle.Fake{Plugin: compositionPlugin, Inventory: compositionFake.Inventory},
+		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
+		cycle.Fake{Plugin: tenanttreesPlugin, Inventory: tenanttreesFake.Inventory},
+	)
 }

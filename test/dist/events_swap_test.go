@@ -22,6 +22,7 @@ import (
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
+	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -82,7 +83,7 @@ func (h *hand) distribution(t *testing.T) serve.Distribution {
 	var err error
 	keys, p := d.Registry.Keys, h.plugin()
 	man := manifestOf(t, p, "durable", "reload")
-	if d.Signed, err = trusted.With(d.Signed, dist.ModulePath+"/test/dist", man, `{"durable": {"version": "0.1"}, "reload": {"version": "0.3"}}`); err != nil {
+	if d.Signed, err = trusted.With(d.Signed, dist.ModulePath+"/test/dist", man, `{"durable": {"version": "0.2"}, "reload": {"version": "0.4"}}`); err != nil {
 		t.Fatal(err)
 	}
 	var blobs dist.Module
@@ -130,7 +131,7 @@ func bind(t *testing.T, signed []byte, key, plugin string) []byte {
 }
 
 // swapSite is one running process on a database of its own. rows gives its live layer
-// beside durableRows, the socket, the hand and what the load needs that no case swaps.
+// beside durableRows, the plugin manager, the hand and what the load needs that no case swaps.
 type swapSite struct {
 	*proc
 	hand
@@ -167,14 +168,16 @@ func newSwapSite(t *testing.T, rows string) *swapSite {
 
 func (s *swapSite) write(file, rows string) {
 	s.t.Helper()
-	body := fmt.Sprintf(durableRows, s.db.RolePrefix, "RUNTIME") + `    - {id: socket, plugin: aiops/reload-socket, roles: [api]}
-    - {id: hand, plugin: aiops-test/hand, roles: [api]}
+	body := fmt.Sprintf(durableRows, s.db.RolePrefix, "RUNTIME") + `    - {id: hand, plugin: aiops-test/hand, roles: [api]}
     - {id: kek, plugin: aiops/kek-local-file, roles: [api], config: {key: "${env:AIOPS_REF_KEK}"}}
     - {id: secrets, plugin: aiops/secrets, roles: [api]}
     - {id: limiter, plugin: aiops/limiter, roles: [api]}
+    - {id: audits, plugin: aiops-test/audit-test, roles: [api]}
+    - {id: directory, plugin: aiops-test/tenants-test, roles: [api], config: {tenants: [default]}}
+    - {id: identity, plugin: aiops/identity, roles: [api]}
     - {id: http-server, plugin: aiops/http-server, roles: [api], config: {listen: {public: "127.0.0.1:0", internal: "127.0.0.1:0", edge: "127.0.0.1:0"}}}
     - {id: blobs, plugin: ` + memoryBlobID + `, roles: [api]}
-` + rows
+` + harness.ManagerRows("[api]") + rows
 	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
 		s.t.Fatal(err)
 	}
@@ -197,6 +200,7 @@ func (s *swapSite) apply(what, rows, status, says string) *teststate.Op {
 // and to what it says of a durable swap.
 func (s *swapSite) renders(what, rows string, code int, says string) {
 	s.t.Helper()
+	harness.SiteKey(s.t, s.home) // which the first command that changes a profile makes
 	candidate := s.live + ".candidate.yml"
 	s.write(candidate, rows)
 	if got, stderr := s.render(s.d, candidate); got != code || !strings.Contains(stderr, says) {
@@ -279,6 +283,9 @@ func eventsRows(poll bool, pause string, paused bool) string {
 // render says true, and the swap commits, but for the one before it, where a write lands
 // between the check and the quiesce and the running provider is restored. No event is lost.
 func TestEventsSwapOnDSN(t *testing.T) {
+	if besideOthers(t) {
+		return
+	}
 	s := newSwapSite(t, eventsRows(false, "", false))
 	const (
 		old, next = "outbox aiops/events-outbox", "poll aiops-test/events-poll"
@@ -302,7 +309,7 @@ func TestEventsSwapOnDSN(t *testing.T) {
 	s.until("a backlog", "SELECT ("+undelivered+") > 10")
 	s.renders("with a backlog", eventsRows(true, "", true), 1, "error: "+swap+"false in the running process")
 	op := s.apply("swap with a backlog", eventsRows(true, "", true), "rejected", `Drained() of "events" is false for row "outbox" (aiops/events-outbox)`)
-	if op.Stage != "admit" || !strings.Contains(op.Error, "--accept-loss events is unavailable") {
+	if op.Stage != "admit" || !strings.Contains(op.Error, "--accept-loss events, which is audited") {
 		t.Errorf("the refused swap: %+v; want it at admit, with the flag that is unavailable", op)
 	}
 	s.runs(old)

@@ -53,6 +53,7 @@ type box struct {
 	running    bool
 	pid        int
 	exitCode   int
+	command    []string // Config.Cmd after its entrypoint /aiops, for the proxy of an allow-list
 }
 
 // net is a network of the fake runtime.
@@ -112,6 +113,15 @@ type world struct {
 	// the unit and then returns an error
 	failUp, failStart bool
 	ctx               context.Context // the context of Unit, the case's where nil
+	// egress is the command of the second service of the fragment, the allow-list of a unit
+	// whose manifest lists network entries, nil for none; proxyExit is the exit status with
+	// which it ends at once, proxyBad edits the container that a run of it makes, and
+	// fragProxy edits the service in the fragment
+	egress    []string
+	proxyExit int
+	proxyBad  func(b *box)
+	fragProxy func(s map[string]any)
+	noProxy   bool // the service manager runs the instance and not its proxy
 }
 
 func newWorld(t testing.TB) *world { return newWorldIn(t, t.TempDir()) }
@@ -226,6 +236,16 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 			services += fmt.Sprintf(`,"extra":{"container_name":"extra","image":%q,"user":"65532:65532","volumes":[{"type":"bind","source":%q,"target":"/aiops/other","read_only":true}]}`,
 				esc(caseRef), esc(w.instance()))
 		}
+		if w.egress != nil {
+			services = strings.TrimSuffix(services, "}") + `,"networks":{"unit":null}}`
+			x := map[string]any{"container_name": caseProxy, "image": caseProxyRef, "user": "65532:65532", "entrypoint": []string{"/aiops"},
+				"command": w.egress, "networks": map[string]any{"unit": nil, "routed": nil}, "sysctls": map[string]string{"net.ipv4.ip_forward": "0"}}
+			if w.fragProxy != nil {
+				w.fragProxy(x)
+			}
+			b, _ := json.Marshal(x)
+			return fmt.Appendf(nil, `{"name":%q,"services":{%s,"egress":%s},"networks":{"unit":{"name":%q},"routed":{"name":%q}}}`, name, services, b, name, caseProxy), nil
+		}
 		return fmt.Appendf(nil, `{"name":%q,"services":{%s}}`, name, services), nil
 	case c.Name == "docker" && a[0] == "compose" && a[3] == "up":
 		w.broken = w.breakAfterUp
@@ -239,6 +259,7 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 				exitCode: w.exitAfterUp,
 				mounts:   []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
 		}
+		w.runProxy(caseUnit, false)
 		if w.failUp {
 			return nil, errors.New("exit status 1: failed to start the services of the fragment")
 		}
@@ -251,9 +272,9 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 	case line == "podman info --format {{.Host.Security.Rootless}} {{.Host.NetworkBackend}}":
 		return []byte(fmt.Sprintf("%t netavark\n", !w.rootful)), nil
 	case c.Name == "systemctl" && a[0] == "show" && a[3] == "FragmentPath":
-		f := filepath.Join(w.home, "remote", "units", "acme", "echo-remote", caseUnit+".service")
+		f := filepath.Join(w.home, "remote", "units", "acme", "echo-remote", a[1])
 		if w.podman {
-			f = filepath.Join(filepath.Dir(f), "podman", caseUnit+".service")
+			f = filepath.Join(filepath.Dir(f), "podman", a[1])
 		}
 		if w.elsewhere {
 			f = filepath.Join(w.t.TempDir(), caseUnit+".service")
@@ -267,11 +288,17 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 			return []byte("loaded\n"), nil
 		}
 		return []byte("not-found\n"), nil
-	case c.Name == "systemctl" && a[0] == "start":
+	case c.Name == "systemctl" && (a[0] == "start" || a[0] == "restart"):
+		if a[0] == "restart" { // docker run --rm: what the units ran goes
+			w.boxes = slices.DeleteFunc(w.boxes, func(b *box) bool { return b.autoRemove })
+		}
 		if w.box(caseUnit) == nil { // docker run --rm --name of the unit fails on the name once systemctl has returned
 			w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: "65532:65532", autoRemove: true, running: true, pid: 42,
 				mounts: []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
 			w.nets[caseUnit] = w.unitNet()
+		}
+		if !w.noProxy {
+			w.runProxy("", true)
 		}
 		if w.failStart {
 			return nil, errors.New("exit status 1: Failed to start the unit")
@@ -318,13 +345,16 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 			}
 		}
 		return json.Marshal([]any{map[string]any{"Name": "/" + b.name, "Image": image, "State": map[string]any{"Running": b.running, "Pid": b.pid, "ExitCode": b.exitCode},
-			"Config":     map[string]any{"Image": b.image, "User": b.user, "Labels": map[string]string{"com.docker.compose.project": b.project}},
+			"Config":     map[string]any{"Image": b.image, "User": b.user, "Entrypoint": b.entrypoint(), "Cmd": b.command, "Labels": map[string]string{"com.docker.compose.project": b.project}},
 			"HostConfig": map[string]any{"AutoRemove": b.autoRemove},
 			"Mounts":     b.mounts, "NetworkSettings": map[string]any{"Networks": nets, "Ports": map[string]any{"7443/tcp": nil}}}})
 	case c.Name == "podman" && a[0] == "container":
 		b := w.box(a[4])
 		return []byte(b.digest + " " + strings.Repeat("c", 64) + "\n"), nil
 	case c.Name == "podman" && a[0] == "image":
+		if w.egress != nil {
+			return []byte(`["` + caseRef + `","` + caseProxyRef + `"]`), nil
+		}
 		return []byte(`["` + caseRef + `"]`), nil
 	case c.Name == "docker" && a[0] == "image" && a[1] == "inspect" && a[3] == "{{json .RepoDigests}}":
 		if a[4] == classicID || a[4] == caseDigest {

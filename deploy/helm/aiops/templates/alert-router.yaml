@@ -1,0 +1,109 @@
+{{- if .Values.metricsStore.enabled }}
+{{- $l := dict "root" $ "role" "metrics-store" }}
+{{- $r := .Values.platformHealth.receiver }}
+{{- /* What the alert router does for a tenant that has no configuration of its own: the page path of
+the platform goes to the operator, and nothing else goes anywhere (06-c3-chatops-oncall.md section
+8.3; ADR-021 decisions 5 to 8). It is a file of the router, so it needs neither the kernel nor its
+database. A Secret, since an address may hold a token. */}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: alert-router
+  namespace: {{ .Release.Namespace }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+stringData:
+  alert-router.yaml: |
+    route:
+      receiver: nobody
+      routes:
+        - receiver: {{ ternary "nobody" "platform-health" (eq (toString $r) "none") }}
+          matchers: ['rule_group="platform-page-path"']
+          group_by: [alertname, key]
+          group_wait: 30s
+          group_interval: 5m
+          repeat_interval: 1h
+    receivers:
+      - name: nobody
+      {{- if kindIs "map" $r }}
+      - name: platform-health
+        {{- with $r.webhook }}
+        webhook_configs: [{url: {{ .url | quote }}, send_resolved: true, max_alerts: 50}]
+        {{- end }}
+        {{- with $r.email }}
+        email_configs: [{to: {{ .to | quote }}, from: {{ .from | quote }}, smarthost: {{ .smarthost | quote }}, send_resolved: true{{ if .username }}, auth_username: {{ .username | quote }}, auth_password: {{ .password | quote }}{{ end }}}]
+        {{- end }}
+      {{- end }}
+{{- $watched := and .Values.kernel.telemetryToken (not .Values.kernel.telemetryDisabled) }}
+{{- $files := dict }}
+{{- if .Values.metricsStore.rules }}
+{{- range $path, $_ := .Files.Glob "files/rules/*.yaml" }}
+{{- $_ := set $files (base $path | trimSuffix ".yaml") ($.Files.Get $path | fromYaml) }}
+{{- end }}
+{{- end }}
+{{- if $watched }}
+{{- $_ := set $files "platform-page-path" (.Files.Get "files/platform-page-path.yaml" | fromYaml) }}
+{{- end }}
+{{- if $files }}
+---
+# One key for each group, <file>.<group>, as the ruler takes them.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alert-rules
+  namespace: {{ .Release.Namespace }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+data:
+{{- range $file, $f := $files }}
+{{- range $f.groups }}
+  {{ printf "%s.%s" $file .name }}: |
+    {{- toYaml . | nindent 4 }}
+{{- end }}
+{{- end }}
+---
+# It hands the groups to the ruler of the tenant default. It runs among the backends, since nothing
+# but the gateway reaches a backend from outside of them, and needs no token there. A group that the
+# release no longer has goes: each file is a namespace of the ruler, which is made anew.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: alert-rules
+  namespace: {{ .Release.Namespace }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: alert-rules, app.kubernetes.io/instance: {{ .Release.Name }}}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: {{ include "aiops.podSecurity" 65532 | nindent 8 }}
+      nodeSelector: {kubernetes.io/os: linux}
+      containers:
+        - name: hand-over
+          image: {{ .Values.objectStore.image | quote }}
+          command: [sh, /etc/aiops/alert-rules.sh, "http://metrics-store:8080", /etc/aiops/rules{{ range $file := keys $files | sortAlpha }}, {{ $file }}{{ end }}]
+          securityContext: {{ include "aiops.containerSecurity" . | nindent 12 }}
+          resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 128Mi}}
+          volumeMounts:
+            - {name: rules, mountPath: /etc/aiops/rules, readOnly: true}
+            - {name: script, mountPath: /etc/aiops/alert-rules.sh, subPath: alert-rules.sh, readOnly: true}
+      volumes:
+        - {name: rules, configMap: {name: alert-rules}}
+        - {name: script, configMap: {name: alert-rules-script}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alert-rules-script
+  namespace: {{ .Release.Namespace }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+data:
+  alert-rules.sh: |
+    {{- .Files.Get "files/alert-rules.sh" | nindent 4 }}
+{{- end }}
+{{- end }}

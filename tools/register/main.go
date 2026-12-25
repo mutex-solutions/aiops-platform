@@ -1,7 +1,8 @@
 // Command register runs the checks of ADR-054 that read the names of the upstream
 // register: the name lint U1 (decisions 14 and 22) and suite neutrality U3 (decision
-// 15), in names.go, and the register check U7 (decision 12; ADR-060 decisions 36 and
-// 51). The import boundary U2 is tools/kernelcheck imports.
+// 15), in names.go and, for its clause on cassettes, in cassettes.go, and the register
+// check U7 (decision 12; ADR-060 decisions 36 and 51). The import boundary U2 is
+// tools/kernelcheck imports.
 //
 // U7 reads tools/upstream-components.yaml and fails when an
 // entry breaks the schema of ADR-054 decisions 3 and 4, when a module in the package
@@ -66,6 +67,17 @@ const (
 // serves (ADR-054 decision 28; ADR-063 decision 43).
 var modules = []string{".", "sdk", "sdk/kernel", "sdk/testkit", "sdk/remote", "sdk/remotehost"}
 
+// modulesOf returns modules and the module of each member of contrib/ under root, which
+// aiops-contrib links (ADR-044, addition of 2026-12-23 for S6a).
+func modulesOf(root string) []string {
+	out := slices.Clone(modules)
+	files, _ := filepath.Glob(filepath.Join(root, "contrib", "*", "go.mod")) // the pattern is well formed
+	for _, f := range files {
+		out = append(out, "contrib/"+filepath.Base(filepath.Dir(f)))
+	}
+	return out
+}
+
 func main() {
 	if len(os.Args) != 2 {
 		fmt.Fprintln(os.Stderr, "usage: register <repository root>")
@@ -98,7 +110,11 @@ func runCheck(root string) error {
 	if bad := check(r, in); len(bad) > 0 {
 		fails = append(fails, "U7 fails (ADR-054 decision 12):\n"+strings.Join(bad, "\n"))
 	}
-	if bad := lint(r, ps); len(bad) > 0 {
+	cs, err := cassettes(root)
+	if err != nil {
+		return err
+	}
+	if bad := append(lint(r, ps), lintCassettes(r, cs)...); len(bad) > 0 {
 		fails = append(fails, "U1 or U3 fails (ADR-054 decisions 14, 15 and 22):\n"+strings.Join(bad, "\n"))
 	}
 	if len(fails) > 0 {
@@ -1001,7 +1017,7 @@ func needsImages(e entry) bool {
 	if slices.Contains(e.Modes, "pull") {
 		return true
 	}
-	if !slices.Contains(e.Modes, "ship") || slices.Contains(e.Modes, "tool") {
+	if !slices.Contains(e.Modes, "ship") || slices.Contains(e.Modes, "tool") || e.Form == "content" {
 		return false
 	}
 	return !imageBuiltByProject(e)
@@ -1076,7 +1092,7 @@ func gather(root string) (inputs, error) {
 	if err != nil {
 		return in, err
 	}
-	for _, m := range modules {
+	for _, m := range modulesOf(root) {
 		dir := filepath.Join(root, m)
 		out, err := goCmd(dir, "list", "-deps", "-test", "-f", "{{with .Module}}{{.Path}}\t{{.Version}}\t{{.Dir}}\t{{with .Replace}}{{.Path}} {{.Version}}{{end}}{{end}}", "./...")
 		if err != nil {
@@ -1148,11 +1164,15 @@ func gather(root string) (inputs, error) {
 var firstPartyEmbedded = []struct{ pattern, reason string }{
 	{"loader/plugin.yaml", "the loader's own manifest"},
 	{"plugins/*/plugin.yaml", "the manifest of each plugin of the repository"},
+	{"contrib/*/plugin.yaml", "the manifest of each plugin of contrib/"},
+	{"plugins/fleet-template-*/internal/*.tmpl", "the text of a fleet template, written here (04-c3-agent-fleet-gateway.md section 2.4)"},
 	{"dist/distribution.yaml", "the distribution manifest that dist build signs"},
+	{"dist/contrib/distribution.yaml", "the distribution manifest of aiops-contrib"},
 	{"dist/limits.yaml", "the limits of the release distribution"},
 	{"dist/bundles/**", "a bundle shipped with the release"},
 	{"dist/profiles/**", "a profile shipped with the release"},
 	{"templates/**", "a template of aiopsctl plugin new"},
+	{"sdk/def/audit/v0/sql/*.sql", "the SQL of the chains that the audit definition owns (ADR-066 decision 18)"},
 	{"sdk/def/events/v0/sql/*.sql", "the SQL of the outbox that the events definition owns (ADR-064 decision 12)"},
 	{"sdk/def/sql/v0/driver/bootstrap.sql", "the bootstrap of the site database's roles, which the release ships (ADR-064 decision 23)"},
 	{"internal/builder/stdnotices.txt", "the first-party list of the Go standard library file paths whose headers carry third-party notices, written by StdNotices (ADR-044 decision 27); not the upstream notice content"},
@@ -1175,8 +1195,8 @@ func isFirstPartyEmbedded(p string) bool {
 	return false
 }
 
-// readEmbedded returns every file that a //go:embed directive in a package of the aiops
-// or aiopsctl package graph embeds, relative to root in slash form. A package of any
+// readEmbedded returns every file that a //go:embed directive in a package of the aiops,
+// aiops-contrib or aiopsctl package graph embeds, relative to root in slash form. A package of any
 // module of the repository is read, the root module and its nested modules alike, since a
 // shipped binary may link them all (ADR-054 decisions 5 and 12). Let the build resolve
 // patterns, quoting, hidden files and build constraints.
@@ -1186,7 +1206,7 @@ func readEmbedded(root string) ([]string, error) {
 		return nil, err
 	}
 	args := []string{"list", "-deps", "-json=Dir,Module,EmbedFiles"}
-	for _, cmd := range []string{"cmd/aiops", "cmd/aiopsctl"} {
+	for _, cmd := range []string{"cmd/aiops", "cmd/aiops-contrib", "cmd/aiopsctl"} {
 		if _, err := os.Stat(filepath.Join(abs, cmd)); errors.Is(err, fs.ErrNotExist) {
 			continue
 		} else if err != nil {
@@ -1232,8 +1252,11 @@ func readEmbedded(root string) ([]string, error) {
 }
 
 // isRepositoryModule reports whether path is the path of the root module or of one of the
-// modules of the repository.
+// modules of the repository, a member of contrib/ among them.
 func isRepositoryModule(path string) bool {
+	if name, ok := strings.CutPrefix(path, modPath+"/contrib/"); ok && !strings.Contains(name, "/") {
+		return true
+	}
 	for _, m := range modules {
 		if m == "." {
 			if path == modPath {

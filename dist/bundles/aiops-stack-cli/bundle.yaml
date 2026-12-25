@@ -1,0 +1,14 @@
+# aiops-stack-cli: the companion bundle of aiops-stack for aiopsctl (ADR-068 decisions 28 and
+# 36; ADR-061 decision 40). command-fleet calls the management API of a site, and the cli
+# profile composes no dialer, so the bundle brings the row. No shipped profile lists it: an operator
+# of a site with aiops-stack appends it to the bundles of the profile cli of the home, and names
+# the site in AIOPS_API_URL and AIOPS_API_TOKEN, or in a patch of the row:
+#
+#   - {id: command-fleet, config: {url: "https://aiops.example.com", tokenFile: /run/aiops/token}}
+#
+# command-cluster is what the enrol Job of the chart aiops-agent runs, with a home that lists this
+# bundle (ADR-005 decisions 3 and 10).
+- insert:
+    - {id: dialer-guarded, plugin: aiops/dialer-guarded}
+    - {id: command-fleet, plugin: aiops/command-fleet}
+    - {id: command-cluster, plugin: aiops/command-cluster}

@@ -1,0 +1,4 @@
+# The row of aiops/fleet-composer as an artifact carries it: one row, disabled. It runs in every
+# role that fleet runs in (04-c3-agent-fleet-gateway.md section 3); agent-base composes it at S7.
+- insert:
+    - {id: fleet-composer, plugin: aiops/fleet-composer, roles: [edge, api, worker], enabled: false}

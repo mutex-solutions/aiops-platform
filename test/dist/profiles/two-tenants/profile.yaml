@@ -1,0 +1,3 @@
+# Test-only: the rows of a server with two tenants, whose trees hold the toy of tenant scope
+# (ADR-065, the exit case N2; 03-c3-kernel.md section 3). It runs with --role worker.
+bundles: [aiops-core, aiops-base, two-tenants]

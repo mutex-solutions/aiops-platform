@@ -6,12 +6,12 @@ import json
 import logging
 
 from aiops_sdk import contributes, errors
-from aiops_sdk.defs import blob_v0, echoers_v0, kv_v0, metrics_v0, secrets_v0, tracer_v0
+from aiops_sdk.defs import blob_v0, echoers_v0, kv_v0, metrics_v0, secrets_v0, tenants_v0, tracer_v0
 
 
 @contributes(
     echoers_v0.DEFINITION,
-    needs=(kv_v0.KV, blob_v0.BLOB, secrets_v0.SECRETS),
+    needs=(kv_v0.KV, blob_v0.BLOB, secrets_v0.SECRETS, tenants_v0.TENANTS),
     wants=(metrics_v0.METRICS, tracer_v0.TRACER),
 )
 class Echoer(echoers_v0.Echoer):
@@ -31,6 +31,12 @@ class Echoer(echoers_v0.Echoer):
             out += [client.get("k"), verb("k", b"a\x00\xff", *extra), client.get("k")]
             out += [verb("empty", b"", *extra), client.get("empty"), client.delete("k"), client.get("k")]
         return out + [ctx.secrets.get("api-token"), ctx.secrets.get("absent")]
+
+    def tenant(self, ctx):
+        """tenant reads the record of the tenant, and again with a request that names another."""
+        named = tenants_v0.InfoReply(id="globex", plan="other", status="other", cohort="other").SerializeToString()
+        again = tenants_v0.InfoReply.FromString(ctx.tenants.call("Info", named, handle=b"globex"))
+        return [ctx.tenants.info(), (again.id, again.plan, again.status, again.cohort)]
 
     def refused(self, ctx):
         """refused returns the reason or the text of each callback that is refused."""

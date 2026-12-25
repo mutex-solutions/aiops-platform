@@ -104,8 +104,8 @@ func builtAiopsctl(t *testing.T, repo string) (bin, home string) {
 // against the signed manifest of the test distribution, which serves the toy
 // definitions; a plugin of plugins/ against the release this aiopsctl embeds. The echoer
 // of examples/ is the filled-in echoer of step A2 of the exit (ADR-060 decision 30):
-// steps 1 to 5 and 7 pass, step 4 reports the generated two-tenant case that did not
-// run, which the attestation names (question Q7), steps 6 and 8 are not applicable, and
+// steps 1 to 5 and 7 pass, step 4 reports no generated case that did not run and the
+// attestation names none, steps 6 and 8 are not applicable, and
 // the report that --json prints is kept, with the attestation it would sign. The remote
 // Go echoer, examples/echoer-remote, passes steps 1 to 5 in the runtime remote, and step
 // 7 packs its image on the container runtime of the host, so that the attestation names
@@ -170,6 +170,12 @@ func TestOperationsPluginCheckBoundsNestedRaceTests(t *testing.T) {
 	}
 }
 
+// remoteExamples are the examples of remote code, each with the registry whose suite step 5 runs on
+// it: the echoer and the stamper of S2b, and the notifier of S5 in Go and in Python, which listens
+// on the gate notify/pre-send too, so that step 4 asks it (ADR-066 decisions 7 and 12).
+var remoteExamples = map[string]string{"examples/echoer-remote": "echoers", "examples/stamper-remote": "stampers",
+	"examples/notifier-remote": "notifiers", "examples/notifier-remote-python": "notifiers"}
+
 // checkOne runs plugin check in the plugin directory dir and holds it to standing rule 2.
 func checkOne(t testing.TB, bin, home, repo, against, dir string) {
 	cmd := pluginCheckCommand(t, bin, home, repo, against, dir)
@@ -185,7 +191,7 @@ func checkOne(t testing.TB, bin, home, repo, against, dir string) {
 	for _, f := range failures {
 		t.Error(f)
 	}
-	if dir == "examples/echoer-remote" || dir == "examples/stamper-remote" {
+	if remoteExamples[dir] != "" {
 		remoteOne(t, dir, outcomes, rep)
 	}
 	if len(rep.NotRun) > 0 {
@@ -199,7 +205,7 @@ func checkOne(t testing.TB, bin, home, repo, against, dir string) {
 	if err != nil {
 		t.Fatalf("%s: the attestation it would sign: %v", dir, err)
 	}
-	for example, registry := range map[string]string{"examples/echoer-remote": "echoers", "examples/stamper-remote": "stampers"} {
+	for example, registry := range remoteExamples {
 		if dir == example && (!slices.Equal(st.Runtimes, []string{"remote"}) || st.Definitions[registry].Suite == nil) {
 			t.Errorf("%s: the attestation names the runtimes %v and %s %+v; want the runtime remote and the suite of %s", dir, st.Runtimes, registry, st.Definitions[registry], registry)
 		}
@@ -212,16 +218,16 @@ func checkOne(t testing.TB, bin, home, repo, against, dir string) {
 			t.Errorf("step A2: step %d is %s, want %s", n, outcomes[n], want)
 		}
 	}
-	var q7 []string
+	var skipped []string
 	for _, d := range rep.Steps[3].Diagnostics {
 		if d.Warning && strings.HasSuffix(d.Text, "skipped and did not run") {
-			q7 = append(q7, strings.Fields(d.Text)[0])
+			skipped = append(skipped, strings.Fields(d.Text)[0])
 		}
 	}
 	var pred struct{ Predicate struct{ NotRun []string } }
-	if e := st.Definitions["echoers"]; e.Suite == nil || *e.Suite != 5 || !slices.Equal(e.Halves, []string{"obligations"}) ||
-		json.Unmarshal(rep.Attestation, &pred) != nil || !slices.Contains(q7, "TestTwoTenants") || !slices.Equal(pred.Predicate.NotRun, q7) {
-		t.Errorf("step A2: echoers %+v, the cases of Q7 that step 4 reports %v, the attestation's notRun %v", st.Definitions["echoers"], q7, pred.Predicate.NotRun)
+	if e := st.Definitions["echoers"]; e.Suite == nil || *e.Suite != 6 || !slices.Equal(e.Halves, []string{"obligations"}) ||
+		json.Unmarshal(rep.Attestation, &pred) != nil || len(skipped) != 0 || len(pred.Predicate.NotRun) != 0 {
+		t.Errorf("step A2: echoers %+v, the cases that step 4 reports as skipped %v and the attestation's notRun %v; want none", st.Definitions["echoers"], skipped, pred.Predicate.NotRun)
 	}
 	kept := filepath.Join(t.TempDir(), "check.json")
 	var again checkReport
@@ -368,9 +374,7 @@ func remoteOne(t testing.TB, dir string, outcomes map[int]string, rep checkRepor
 }
 
 // checkEach runs check on each plugin directory of dirs, each as a subtest of its own,
-// in parallel. No check writes the tree of the repository: the tests of
-// plugins/reload-socket run in a temporary working directory of their own process
-// (§4 (ar) 17), and step 7 of every other check zips the module of the repository.
+// in parallel. No check writes the tree of the repository: step 7 of every other check zips the module of the repository.
 func checkEach(t *testing.T, dirs []string, check func(t *testing.T, dir string)) {
 	for _, dir := range dirs {
 		t.Run(dir, func(t *testing.T) {
@@ -399,28 +403,31 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 	}
 	repo := abs(t, filepath.Join("..", ".."))
 	server := map[string]string{"plugins/clock": "clock", "plugins/config-refs": "refs", "plugins/readiness": "readiness",
-		"plugins/reload": "reload", "plugins/reload-socket": "reload-socket", "plugins/restart-policy": "restart-policy",
-		"plugins/sidecars-static": "sidecars-static", "plugins/remote": "echo:e1", "examples/dispatch": "dispatch", "examples/echoer": "echoer",
+		"plugins/reload": "reload", "plugins/restart-policy": "restart-policy",
+		"plugins/sidecars-static": "sidecars-static", "plugins/identity-site-operator": "identity-site-operator", "plugins/remote": "echo:e1", "examples/dispatch": "dispatch", "examples/echoer": "echoer",
 		"examples/stamper": "stamper", "examples/caller": "caller", "examples/scoped": "scoped", "examples/echoer-remote": "echoer-remote:echoer-remote",
-		"examples/stamper-remote": "stamper-remote:stamper-remote",
-		"plugins/sql-postgres":    "sql-postgres", "plugins/sql-platform": "sql-platform",
-		"plugins/durable": "durable", "plugins/kv-postgres": "kv-postgres", "plugins/limiter": "limiter", "plugins/telemetry": "telemetry", "plugins/kek-local-file": "kek-local-file", "plugins/secrets": "secrets", "plugins/blob-s3": "blob-s3", "plugins/jobs-queue": "jobs-queue", "plugins/http-server": "http-server", "plugins/events-outbox": "events-outbox", "plugins/tenant-handle": "tenant-handle"}
-	cli := []string{"plugins/cli", "plugins/operations", "plugins/command-dist", "plugins/command-key", "plugins/command-plugin",
+		"examples/stamper-remote": "stamper-remote:stamper-remote", "examples/notifier-remote": "notifier-remote:notifier-remote", "examples/notifier-remote-python": "notifier-remote-python:notifier-remote-python",
+		"plugins/sql-postgres": "sql-postgres", "plugins/sql-platform": "sql-platform",
+		"plugins/durable": "durable", "plugins/kv-postgres": "kv-postgres", "plugins/limiter": "limiter", "plugins/telemetry": "telemetry", "plugins/plugin-inventory": "plugin-inventory", "plugins/plugin-index": "plugin-index", "plugins/plugin-manager": "plugin-manager", "plugins/telemetry-otlp": "telemetry-otlp", "plugins/log-export": "log-export", "plugins/kek-local-file": "kek-local-file", "plugins/secrets": "secrets", "plugins/blob-s3": "blob-s3", "plugins/jobs-queue": "jobs-queue", "plugins/http-server": "http-server", "plugins/dialer-guarded": "dialer-guarded", "plugins/events-outbox": "events-outbox", "plugins/tenant-handle": "tenant-handle", "plugins/identity": "identity", "plugins/identity-oidc": "identity-oidc", "plugins/identity-service-token": "identity-service-token", "plugins/fleet": "fleet", "plugins/fleet-agentapi": "fleet-agentapi", "plugins/fleet-sweeper": "fleet-sweeper", "plugins/fleet-composer": "fleet-composer", "plugins/metrics-query-http": "metrics-query-http", "plugins/logs-query-http": "logs-query-http",
+		"plugins/fleet-template-ebpf-profiles": "fleet-template-ebpf-profiles", "plugins/fleet-template-ebpf-traces": "fleet-template-ebpf-traces", "plugins/fleet-template-host-logs": "fleet-template-host-logs", "plugins/fleet-template-host-metrics": "fleet-template-host-metrics", "plugins/fleet-template-otlp-receiver": "fleet-template-otlp-receiver", "plugins/fleet-template-self-monitoring": "fleet-template-self-monitoring",
+		"plugins/llm-gateway": "llm-gateway", "plugins/llm-provider-openai-compatible": "llm-provider-openai-compatible", "plugins/llm-provider-replay": "llm-provider-replay", "plugins/pii-pseudonym": "pii-pseudonym", "plugins/audit-chain": "audit-chain", "plugins/auth": "auth", "plugins/auth-endpoints": "auth-endpoints", "plugins/auth-keys": "auth-keys", "plugins/approval": "approval", "plugins/change-hub": "change-hub", "plugins/credential-lease": "credential-lease", "plugins/approval-surface-api": "approval-surface-api", "plugins/remediation": "remediation", "plugins/verify-readback": "verify-readback", "plugins/gateway-renderer": "gateway-renderer", "plugins/stack-provisioning": "stack-provisioning", "plugins/tenant-lifecycle": "tenant-lifecycle", "plugins/tenant-directory": "tenant-directory", "plugins/tenant-trees": "tenant-trees", "plugins/admin-api": "admin-api",
+		"plugins/notifier-webhook": "notifier-webhook", "plugins/notifier-email": "notifier-email", "plugins/notifications": "notifications", "plugins/signal-core": "signal-core", "plugins/signal-ingest-alert-webhook": "signal-ingest-alert-webhook", "plugins/signal-ingest-generic-json": "signal-ingest-generic-json", "plugins/signal-ingest-gitops-webhook": "signal-ingest-gitops-webhook", "plugins/signal-ingest-policyreport": "signal-ingest-policyreport", "plugins/correlate": "correlate", "plugins/storm-mode": "storm-mode", "plugins/compliance": "compliance"}
+	cli := []string{"plugins/cli", "plugins/operations", "plugins/command-agent", "plugins/command-cluster", "plugins/command-audit", "plugins/command-dist", "plugins/command-fleet", "plugins/command-index", "plugins/command-key", "plugins/command-plugin",
 		"plugins/command-profile", "plugins/command-trust"}
 	for _, dir := range plugins(t, repo) {
-		if _, ok := server[dir]; !ok && !slices.Contains(cli, dir) {
+		if server[dir] == "" && !slices.Contains(cli, dir) {
 			t.Errorf("%s has no row in either T3 boot of this case", dir)
 		}
 	}
 	enable := filepath.Join(t.TempDir(), "enable.yml")
 	if err := os.WriteFile(enable, []byte("- {id: echo:e1, enabled: true}\n- {id: echoer-remote:echoer-remote, enabled: true}\n"+
-		"- {id: stamper-remote:stamper-remote, enabled: true}\n"), 0o644); err != nil {
+		"- {id: stamper-remote:stamper-remote, enabled: true}\n- {id: notifier-remote:notifier-remote, enabled: true}\n- {id: notifier-remote-python:notifier-remote-python, enabled: true}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	db, refs := storeRefs(t)
 	p, err := harness.Start(t, harness.Binary(t), harness.Options{Profile: "t3", Context: t.Context(), Limits: harness.ReleaseLimits, Patches: []string{enable}, RefsDir: refs, Install: func(home string) error {
 		bundle := []byte("- insert:\n    - {id: e1, plugin: aiops-test/echo, roles: [api], enabled: false, config: {note: t3}}\n")
-		defs := `{"echoers": {"version": "0.2", "suite": 5}}`
+		defs := `{"echoers": {"version": "0.2", "suite": 6}}`
 		if _, err := harness.Remote(t, home, "t3", "echo", bundle, defs); err != nil {
 			return err
 		}
@@ -433,30 +440,96 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		pydirs := `{"stampers": {"version": "0.2", "suite": 5}}`
+		pydirs := `{"stampers": {"version": "0.2", "suite": 6}}`
 		if err := harness.PythonRemote(t, home, "t3", filepath.Join(repo, "examples", "stamper-remote"), pydirs, pybundle); err != nil {
 			return err
 		}
+		notified := `{"notifiers": {"version": "0.1", "suite": 1}}`
+		if err := harness.RemoteExample(t, home, "t3", filepath.Join(repo, "examples", "notifier-remote"), notified); err != nil {
+			return err
+		}
+		pynotifier, err := os.ReadFile(filepath.Join(repo, "examples", "notifier-remote-python", "bundle.yaml"))
+		if err != nil {
+			return err
+		}
+		if err := harness.PythonRemote(t, home, "t3", filepath.Join(repo, "examples", "notifier-remote-python"), notified, pynotifier); err != nil {
+			return err
+		}
 		return writeFiles(home, map[string]string{
-			"profiles/t3/profile.yaml": "bundles: [smoke, t3, aiops-test/echo, example/echoer-remote, example/stamper-remote]\n",
-			"bundles/t3/bundle.yaml": "- insert:\n    - {id: reload-socket, plugin: aiops/reload-socket, roles: [api]}\n" +
+			"profiles/t3/profile.yaml": "bundles: [smoke, t3, aiops-test/echo, example/echoer-remote, example/stamper-remote, example/notifier-remote, example/notifier-remote-python]\n",
+			"bundles/t3/bundle.yaml": "- insert:\n    - {id: identity-site-operator, plugin: aiops/identity-site-operator, roles: [api]}\n" +
 				"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n    - {id: echoer, plugin: aiops/example-echoer, roles: [api]}\n" +
 				"    - {id: stamper, plugin: aiops/example-stamper, roles: [api]}\n    - {id: caller, plugin: aiops/example-caller, roles: [api]}\n" +
 				"    - {id: scoped, plugin: aiops/example-scoped, roles: [api]}\n" +
 				"    - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [api]}\n" +
 				"    - {id: tenant-handle, plugin: aiops/tenant-handle, roles: [api, worker]}\n" +
+				"    - {id: identity, plugin: aiops/identity, roles: [api]}\n    - {id: identity-service-token, plugin: aiops/identity-service-token, roles: [api]}\n" +
 				fmt.Sprintf("    - {id: sql-postgres, plugin: aiops/sql-postgres, roles: [api, worker], config: {dsn: \"${file:sql-runtime-dsn}\", rolePrefix: %q}}\n", db.RolePrefix) +
 				fmt.Sprintf("    - {id: sql-platform, plugin: aiops/sql-platform, roles: [worker], config: {platformDsn: \"${file:sql-platform-dsn}\", migrationDsn: \"${file:sql-migration-dsn}\", roleAdminDsn: \"${file:sql-role-admin-dsn}\", rolePrefix: %q}}\n", db.RolePrefix) +
 				fmt.Sprintf("    - {id: durable, plugin: aiops/durable, roles: [worker], config: {rolePrefix: %q}}\n", db.RolePrefix) +
 				"    - {id: kv-postgres, plugin: aiops/kv-postgres, roles: [worker]}\n" +
 				"    - {id: limiter, plugin: aiops/limiter, roles: [worker]}\n" +
 				"    - {id: telemetry, plugin: aiops/telemetry, roles: [api]}\n" +
+				"    - {id: plugin-inventory, plugin: aiops/plugin-inventory, roles: [api]}\n" +
+				"    - {id: operations, plugin: aiops/operations, roles: [api]}\n    - {id: plugin-index, plugin: aiops/plugin-index, roles: [api]}\n    - {id: plugin-manager, plugin: aiops/plugin-manager, roles: [worker]}\n" +
+				"    - {id: log-export, plugin: aiops/log-export, roles: [api]}\n" +
+				"    - {id: telemetry-otlp, plugin: aiops/telemetry-otlp, roles: [api], config: {logs: {endpoint: \"http://127.0.0.1:1/v1/logs\"}}}\n" +
 				"    - {id: kek-local-file, plugin: aiops/kek-local-file, roles: [worker], config: {key: \"${file:kek-key}\"}}\n" +
 				"    - {id: secrets, plugin: aiops/secrets, roles: [worker]}\n" +
+				"    - {id: pii-pseudonym, plugin: aiops/pii-pseudonym, roles: [worker]}\n" +
+				"    - {id: notifications, plugin: aiops/notifications, roles: [worker]}\n" +
+				"    - {id: notifier-webhook, plugin: aiops/notifier-webhook, roles: [worker], config: {receives: [incidents, approvals, digests, pages]}}\n" +
+				"    - {id: notifier-email, plugin: aiops/notifier-email, roles: [worker], config: {host: \"mail.example.com\", from: \"aiops@example.com\", receives: [incidents, approvals, digests, pages]}}\n" +
+				"    - {id: signal-core, plugin: aiops/signal-core, roles: [worker]}\n" +
+				"    - {id: signal-ingest-alert-webhook, plugin: aiops/signal-ingest-alert-webhook, roles: [worker]}\n" +
+				"    - {id: signal-ingest-generic-json, plugin: aiops/signal-ingest-generic-json, roles: [worker]}\n" +
+				"    - {id: signal-ingest-gitops-webhook, plugin: aiops/signal-ingest-gitops-webhook, roles: [worker]}\n" +
+				"    - {id: signal-ingest-policyreport, plugin: aiops/signal-ingest-policyreport, roles: [worker]}\n" +
+				"    - {id: incidents-test, plugin: aiops-test/incidents-test, roles: [worker]}\n    - {id: correlate, plugin: aiops/correlate, roles: [worker]}\n    - {id: storm-mode, plugin: aiops/storm-mode, roles: [worker]}\n" +
+				"    - {id: compliance, plugin: aiops/compliance, roles: [worker]}\n" +
 				"    - {id: blob-s3, plugin: aiops/blob-s3, roles: [worker], config: {endpoint: \"${file:s3-endpoint}\", bucket: \"${file:s3-bucket}\", accessKey: \"${file:s3-access-key}\", secretKey: \"${file:s3-secret-key}\"}}\n" +
 				"    - {id: jobs-queue, plugin: aiops/jobs-queue, roles: [worker]}\n" +
+				"    - {id: tenant-lifecycle, plugin: aiops/tenant-lifecycle, roles: [worker], config: {tenants: [default]}}\n" +
+				"    - {id: tenant-directory, plugin: aiops/tenant-directory, roles: [worker]}\n" +
+				"    - {id: tenant-trees, plugin: aiops/tenant-trees, roles: [worker]}\n" +
+				"    - {id: admin-api, plugin: aiops/admin-api, roles: [worker]}\n" +
 				"    - {id: http-server, plugin: aiops/http-server, roles: [api], config: {listen: {public: \"127.0.0.1:0\", internal: \"127.0.0.1:0\", edge: \"127.0.0.1:0\"}}}\n" +
-				"    - {id: events-outbox, plugin: aiops/events-outbox, roles: [worker]}\n",
+				"    - {id: dialer-guarded, plugin: aiops/dialer-guarded, roles: [worker]}\n" +
+				"    - {id: identity-oidc, plugin: aiops/identity-oidc, roles: [worker], config: {issuer: \"https://idp.example.com\", audience: aiops, tenant: default}}\n" +
+				"    - {id: events-outbox, plugin: aiops/events-outbox, roles: [worker]}\n" +
+				"    - {id: audit-chain, plugin: aiops/audit-chain, roles: [worker]}\n" +
+				"    - {id: auth, plugin: aiops/auth, roles: [worker]}\n" +
+				"    - {id: auth-endpoints, plugin: aiops/auth-endpoints, roles: [api], config: {edgeUrl: \"https://edge.example.com\"}}\n" +
+				"    - {id: auth-keys, plugin: aiops/auth-keys, roles: [worker]}\n" +
+				"    - {id: approval, plugin: aiops/approval, roles: [worker], config: {tiers: {\"0\": {approvers: 1}, \"1\": {approvers: 1}, \"2\": {approvers: 1}, \"3\": {approvers: 2}}}}\n" +
+				"    - {id: change-hub, plugin: aiops/change-hub, roles: [worker]}\n" +
+				"    - {id: credential-lease, plugin: aiops/credential-lease, roles: [worker]}\n" +
+				"    - {id: lease-static, plugin: aiops-test/lease-static, roles: [worker]}\n" +
+				"    - {id: approval-surface-api, plugin: aiops/approval-surface-api, roles: [api]}\n" +
+				"    - {id: remediation, plugin: aiops/remediation, roles: [worker]}\n" +
+				"    - {id: verify-readback, plugin: aiops/verify-readback, roles: [worker]}\n" +
+				"    - {id: executor-noop, plugin: aiops-test/executor-noop, roles: [worker]}\n" +
+				"    - {id: gateway-renderer, plugin: aiops/gateway-renderer, roles: [worker]}\n" +
+				"    - {id: stack-provisioning, plugin: aiops/stack-provisioning, roles: [worker], config: {gateway: \"https://127.0.0.1:1\"}}\n" +
+				"    - {id: metrics-query-http, plugin: aiops/metrics-query-http, roles: [worker], config: {endpoint: \"http://127.0.0.1:9090\"}}\n" +
+				"    - {id: logs-query-http, plugin: aiops/logs-query-http, roles: [worker], config: {endpoint: \"http://127.0.0.1:3100\"}}\n" +
+				"    - {id: fleet, plugin: aiops/fleet, roles: [api]}\n" +
+				"    - {id: fleet-agentapi, plugin: aiops/fleet-agentapi, roles: [api]}\n" +
+				"    - {id: fleet-sweeper, plugin: aiops/fleet-sweeper, roles: [worker]}\n" +
+				"    - {id: fleet-composer, plugin: aiops/fleet-composer, roles: [api]}\n" +
+				"    - {id: fleet-template-ebpf-profiles, plugin: aiops/fleet-template-ebpf-profiles, roles: [api]}\n" +
+				"    - {id: fleet-template-ebpf-traces, plugin: aiops/fleet-template-ebpf-traces, roles: [api]}\n" +
+				"    - {id: fleet-template-host-logs, plugin: aiops/fleet-template-host-logs, roles: [api]}\n" +
+				"    - {id: fleet-template-host-metrics, plugin: aiops/fleet-template-host-metrics, roles: [api]}\n" +
+				"    - {id: fleet-template-otlp-receiver, plugin: aiops/fleet-template-otlp-receiver, roles: [api]}\n" +
+				"    - {id: fleet-template-self-monitoring, plugin: aiops/fleet-template-self-monitoring, roles: [api]}\n" +
+				"    - {id: llm-gateway, plugin: aiops/llm-gateway, roles: [worker], config: {surface: {enabled: true}, models: [{alias: default, provider: replay, model: suite, price: {inputPerMillion: \"0\", cachedInputPerMillion: \"0\", outputPerMillion: \"0\"}, contextTokens: 8192, outputTokens: 1024}]}}\n" +
+				"    - {id: llm-probe, plugin: aiops-test/llm-probe, roles: [worker]}\n" +
+				"    - {id: llm-provider-openai-compatible, plugin: aiops/llm-provider-openai-compatible, roles: [worker], config: {baseURL: \"http://localhost:8000/v1\"}}\n" +
+				fmt.Sprintf("    - {id: llm-provider-replay, plugin: aiops/llm-provider-replay, roles: [worker], config: {cassettes: [%q]}}\n", filepath.Join(repo, "plugins", "llm-provider-replay", "testdata", "transcript.cassette.jsonl")) +
+				// An executor makes the way of a write required, and so what that needs, which a release requires anyway.
+				"- {id: approval, required: true}\n- {id: sql-postgres, required: true}\n- {id: tenant-handle, required: true}\n- {id: kv-postgres, required: true}\n- {id: jobs-queue, required: true}\n" +
+				"- {id: events-outbox, required: true}\n- {id: audit-chain, required: true}\n- {id: tenant-directory, required: true}\n- {id: identity, required: true}\n- {id: secrets, required: true}\n- {id: kek-local-file, required: true}\n",
 		})
 	}})
 	if err != nil {
@@ -476,6 +549,10 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 	}
 
 	bin, home := builtAiopsctl(t, repo)
+	// The companion bundles of command rows, which an operator appends (ADR-061 decision 40).
+	if err := writeFiles(home, map[string]string{"profiles/cli/profile.yaml": "bundles: [aiops-core, aiops-cli, aiops-stack-cli]\n"}); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.CommandContext(t.Context(), bin, "help")
 	cmd.Env = append(os.Environ(), "AIOPS_HOME="+home)
 	out, err := cmd.Output()

@@ -262,7 +262,7 @@
   column: "Required at boot"
   outcome: "Stop"
   fault: [fail-apply]
-  expect: {exit: nonzero, ready: false, states: {fault: FAILED}, diagnostic: "policy provider"}
+  expect: {exit: nonzero, ready: false, states: {fault: FAILED}, diagnostic: "required set"}
   since: S5
 
 - failure: "A policy provider fails (`approval`, `changes`, `credentials`, `audit`, `pii`)"
@@ -326,28 +326,28 @@
   column: "Optional row at boot"
   outcome: "Checks on that gate deny"
   fault: [none]
-  expect: {exit: running, ready: true, states: {}, diagnostic: "gate"}
+  expect: {exit: running, ready: true, states: {freeze: FAILED}, diagnostic: "a gate counts a listener as the strictest verdict"}
   since: S5
 
 - failure: "A gate listener in the expected set is absent, FAILED, PENDING, unloading or unreachable"
   column: "Required at boot"
   outcome: "Stop"
   fault: [none]
-  expect: {exit: nonzero, ready: false, states: {}, diagnostic: "gate"}
+  expect: {exit: nonzero, ready: false, states: {freeze: FAILED}, diagnostic: "required row"}
   since: S5
 
 - failure: "A gate listener in the expected set is absent, FAILED, PENDING, unloading or unreachable"
   column: "Live recomposition"
   outcome: "Failed verdict"
   fault: [none]
-  expect: {exit: running, ready: true, states: {}, diagnostic: "failed verdict"}
+  expect: {exit: running, ready: true, states: {}, diagnostic: "rolled back"}
   since: S5
 
 - failure: "A gate listener in the expected set is absent, FAILED, PENDING, unloading or unreachable"
   column: "While running"
   outcome: "Checks deny for that scope until it is ACTIVE or an operator disables the row (audited)"
   fault: [none]
-  expect: {exit: running, ready: true, states: {}, diagnostic: "gate"}
+  expect: {exit: running, ready: true, states: {freeze: FAILED}, diagnostic: "a gate counts a listener as the strictest verdict"}
   since: S5
 
 - failure: "A gate listener in the expected set is absent, FAILED, PENDING, unloading or unreachable"
@@ -536,28 +536,28 @@
   column: "Optional row at boot"
   outcome: "Gate: the strictest verdict. Event: skipped and logged"
   fault: [none]
-  expect: {exit: running, ready: true, states: {}, diagnostic: "listener"}
+  expect: {exit: running, ready: true, states: {freeze: ACTIVE}, diagnostic: "observer: listener"}
   since: S5
 
 - failure: "A hook listener errors or times out"
   column: "Required at boot"
   outcome: "Same"
   fault: [none]
-  expect: {exit: running, ready: true, states: {}, diagnostic: "listener"}
+  expect: {exit: running, ready: true, states: {freeze: ACTIVE}, diagnostic: "observer: listener"}
   since: S5
 
 - failure: "A hook listener errors or times out"
   column: "Live recomposition"
   outcome: "Same"
   fault: [none]
-  expect: {exit: running, ready: true, states: {}, diagnostic: "listener"}
+  expect: {exit: running, ready: true, states: {freeze: ACTIVE}, diagnostic: "observer: listener"}
   since: S5
 
 - failure: "A hook listener errors or times out"
   column: "While running"
   outcome: "Same"
   fault: [none]
-  expect: {exit: running, ready: true, states: {}, diagnostic: "listener"}
+  expect: {exit: running, ready: true, states: {freeze: ACTIVE}, diagnostic: "observer: listener"}
   since: S5
 
 - failure: "A hook listener errors or times out"

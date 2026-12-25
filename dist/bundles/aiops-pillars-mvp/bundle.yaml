@@ -1,0 +1,32 @@
+# aiops-pillars-mvp: the pillars of the first release (00-decisions.md section 4.4; 05-c3-pillars.md
+# section 2). A pillar is a core:group row that holds the rows which it alone uses, and waits for
+# the registry that feeds it: with no provider of signals its rows are PENDING and say so. Each
+# later step adds its row here: pillar-incident comes with the first of its tools, its executor and
+# lease-kubernetes.
+#
+# The rows of the scanners and of the GitOps controllers read a payload in the job of signal-core and
+# state the api role too, since a route is of the row that reads it. compliance answers its routes on
+# the api role, and takes the findings and evaluates the controls on the worker role
+# (03-c3-kernel.md section 9). A sender posts to the path of its row, whose id has that of the group
+# before it: /v1/ingest/pillar-compliance:signal-ingest-policyreport.
+- insert:
+    - id: pillar-change
+      plugin: core:group
+      roles: [api, worker]
+      inject: [signals]
+      config:
+        - id: signal-ingest-gitops-webhook
+          plugin: aiops/signal-ingest-gitops-webhook
+          roles: [api, worker]
+    - id: pillar-compliance
+      plugin: core:group
+      roles: [api, worker]
+      inject: [signals]
+      config:
+        - id: signal-ingest-policyreport
+          plugin: aiops/signal-ingest-policyreport
+          roles: [api, worker]
+        - id: compliance
+          plugin: aiops/compliance
+          roles: [api, worker]
+          config: {interval: 15m}

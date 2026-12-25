@@ -17,8 +17,7 @@ import (
 )
 
 // A pack with a bundle that inserts nothing and with content, which the gate of the
-// release this aiopsctl was built from admits: the release has no instantiable plugin
-// for a row of a pack to name (ADR-060 decision 38).
+// release this aiopsctl was built from admits (ADR-060 decision 38).
 var packFiles = map[string]string{
 	"plugin.yaml": "manifestVersion: \"1.0\"\nid: acme/connector-x\nversion: 0.1.0\ntitle: Acme connector for X\nlicense: Apache-2.0\n" +
 		"publisher: {id: acme}\nstability: experimental\nscope: [process]\nruntimes: []\nrequires: {definitions: {}}\n",

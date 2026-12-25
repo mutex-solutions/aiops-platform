@@ -17,8 +17,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/submit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 )
 
@@ -29,6 +31,10 @@ import (
 // profile sanitize write the home through Home.Write, under its lock and its snapshot.
 
 // Render is profile render: the request as the launcher's toolbox renders it, with what
+// drainedWait bounds the whole request drained: the connection has 5 s, and the manager gives the
+// providers 5 s together, so a process that answers does so within it.
+const drainedWait = 10 * time.Second
+
 // durableSwaps says of it. With no home the toolbox composes the shipped profiles alone
 // (ADR-061 decision 25), which no process runs.
 func (l Library) Render(ctx context.Context, r def.RenderRequest) (launch.Rendered, error) {
@@ -37,7 +43,7 @@ func (l Library) Render(ctx context.Context, r def.RenderRequest) (launch.Render
 	if err != nil || r.Home == "" || stopped { // a composition that stopped holds no row
 		return rd, err
 	}
-	ds, err := l.durableSwaps(ctx, r.RenderRequest, rd)
+	ds, err := l.durableSwaps(ctx, r.RenderRequest, r.AcceptLoss, rd)
 	if err != nil {
 		return launch.Rendered{}, err
 	}
@@ -61,12 +67,12 @@ func (l Library) compose(ctx context.Context, r def.RenderRequest) (launch.Rende
 // durableSwaps names each durable swap of the candidate rd of q with its precondition,
 // Drained() of the provider that goes (ADR-064 decision 30; ADR-062 decision 28). A
 // process that runs the profile on the home is asked what provides each durable-class key
-// and what that says: a true answer is a warning, and any other an error. With no process, a
-// swap away from a plugin that the last one left as the keeper of the data is an error, since
-// boot refuses it. Where no answer comes otherwise, the swap is not evaluated: a warning with
-// the reason.
-func (l Library) durableSwaps(ctx context.Context, q launch.RenderRequest, rd launch.Rendered) ([]launch.Diagnostic, error) {
-	st, runs := processOf(q.Home, q.Profile)
+// and what that says: a true answer is a warning, and any other an error, but for a definition
+// of lost, whose rows the caller accepts to lose. With no process, a swap away from a plugin
+// that the last one left as the keeper of the data is an error, since boot refuses it. Where no
+// answer comes otherwise, the swap is not evaluated: a warning with the reason.
+func (l Library) durableSwaps(ctx context.Context, q launch.RenderRequest, lost []string, rd launch.Rendered) ([]launch.Diagnostic, error) {
+	st, runs := submit.ProcessOf(q.Home, q.Profile)
 	if !runs {
 		had, err := storesOf(q.Home, q.Profile)
 		if err != nil {
@@ -78,7 +84,7 @@ func (l Library) durableSwaps(ctx context.Context, q launch.RenderRequest, rd la
 		}
 		return ds, err
 	}
-	as, why, err := askDrained(ctx, q.Home, drainedWait)
+	as, why, err := askDrained(ctx, q.Home, q.Profile)
 	if err != nil {
 		return nil, err
 	}
@@ -115,9 +121,27 @@ func (l Library) durableSwaps(ctx context.Context, q launch.RenderRequest, rd la
 		case a.Error != "":
 			said = "Drained() failed in the running process: " + a.Error
 		}
-		out = append(out, durableSwap(a.Key, gone, now[a.Key], next, said, a.Drained))
+		accepted := !a.Drained && slices.Contains(lost, cmp.Or(a.Definition, a.Key))
+		if accepted {
+			said += "; what it holds is lost, as --accept-loss says"
+		}
+		out = append(out, durableSwap(a.Key, gone, now[a.Key], next, said, a.Drained || accepted))
 	}
 	return out, nil
+}
+
+// askDrained asks the plugin manager of the process on home, once and with no wait for a connection,
+// what the providers of its durable-class keys say. why says why there is no answer. A render writes
+// nothing, so it makes no key pair of the site operator where the home has none yet.
+func askDrained(ctx context.Context, home, profile string) (as []wire.Drained, why string, err error) {
+	h := Home{Dir: home}
+	key, err := h.readSiteKey()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, "the home has no key pair of the site operator yet, which the first plugin install, enable, disable or remove makes", ctx.Err()
+	} else if err = cmp.Or(h.owned(), err); err != nil {
+		return nil, "the running process was not asked: " + err.Error(), ctx.Err()
+	}
+	return submit.Drained(ctx, submit.Ask{Home: home, Profile: profile, Key: key, Wait: drainedWait})
 }
 
 // unevaluatedSwaps names the durable swaps that the patches, the bundles or the
@@ -202,7 +226,7 @@ func strandedBy(had map[string][]string, rd launch.Rendered) (out []string) {
 
 // stranded refuses what a stopped site would not start with (strandedBy).
 func stranded(h Home, profile string, rd launch.Rendered) error {
-	if running(h.Dir, profile) {
+	if submit.Running(h.Dir, profile) {
 		return nil
 	}
 	had, err := storesOf(h.Dir, profile)

@@ -49,6 +49,7 @@ uses:
 provides: []
 registers: []
 hooks:
+  - {hook: probe/raw, stage: default}
   - {hook: probe/seen, stage: early}
   - {hook: probe/seen, stage: late}
   - {hook: probe/signed, stage: default}
@@ -68,7 +69,7 @@ func main() {
 }
 
 // hooks are the hooks of probe by name.
-var hooks = map[string]*kernel.Event[string]{probe.Seen.Name(): probe.Seen, probe.Signed.Name(): probe.Signed}
+var hooks = map[string]*kernel.Event[string]{probe.Seen.Name(): probe.Seen, probe.Signed.Name(): probe.Signed, probe.Raw.Name(): probe.Raw}
 
 // plugin is the plugin of the process, which does what the config of each activation says.
 func plugin() kernel.Plugin {

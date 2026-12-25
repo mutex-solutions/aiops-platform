@@ -11,9 +11,9 @@ import (
 )
 
 // Definition is the definition of the callbacks, as Identify and a Callback name it.
-const Definition = "kv@0.1"
+const Definition = "kv@0.2"
 
-// Client calls the callbacks of kv@0.1 through S, the session of an activation.
+// Client calls the callbacks of kv@0.2 through S, the session of an activation.
 type Client struct{ S remote.Session }
 
 // Get calls the callback Get.
@@ -43,12 +43,14 @@ func (c Client) Delete(ctx context.Context, in *DeleteRequest) (*DeleteReply, er
 	return out, nil
 }
 
-// Callbacks answers each callback of kv@0.1 with srv. None of them has a handle.
+// Callbacks answers each callback of kv@0.2 with srv. The context of each has the handle of
+// the callback (remote.Handle).
 func Callbacks(srv KvServer) remote.CallbackServer { return callbacks{srv} }
 
 type callbacks struct{ srv KvServer }
 
-func (s callbacks) ServeCallback(ctx context.Context, method string, payload, _ []byte) ([]byte, error) {
+func (s callbacks) ServeCallback(ctx context.Context, method string, payload, handle []byte) ([]byte, error) {
+	ctx = remote.WithHandle(ctx, handle)
 	switch method {
 	case "Get":
 		return remote.Answer(ctx, payload, new(GetRequest), s.srv.Get)

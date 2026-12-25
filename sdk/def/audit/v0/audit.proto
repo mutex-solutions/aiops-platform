@@ -1,0 +1,20 @@
+// The wire form of the callback of audit (00-decisions.md section 4.1; ADR-041 decision 13): the
+// append, in a commit of its own. The chain is that of the tenant of the connection, and the kernel
+// writes the plugin and the row, so the request has no field for any of the three. A remote plugin
+// reads no chain. The file imports nothing and carries no option.
+syntax = "proto3";
+
+package aiops.def.audit.v0;
+
+service Audit {
+  rpc Append(AppendRequest) returns (AppendReply);
+}
+
+message AppendRequest {
+  string actor = 1; // the subject that asked for the action, empty when the plugin acted on its own
+  string action = 2;
+  string object = 3;
+  map<string, string> detail = 4; // ids and digests, and no free text
+}
+
+message AppendReply {}

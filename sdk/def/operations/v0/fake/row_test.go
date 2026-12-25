@@ -105,7 +105,7 @@ func TestRowWithoutDepartureSubmitsLikeLibrary(t *testing.T) {
 			Shipped:  conformance.Shipped,
 			Rendered: rendered,
 			Remote:   tc.remote,
-			Socket:   operations.SubmitRefused,
+			Process:  operations.SubmitRefused,
 		})
 		root := kerneltest.New(t)
 		deftest.Active(t, root.Plugin(p, nil))

@@ -52,7 +52,7 @@ const (
 // Plugin is the row.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID: ID,
-	Inject: []kernel.Dep{kernel.Need(driver.DriverKey), kernel.Need(tenants.Key), kernel.Need(launch.ModuleTableKey),
+	Inject: []kernel.Dep{kernel.Need(driver.DriverKey), kernel.Need(tenants.MintKey), kernel.Need(launch.ModuleTableKey),
 		kernel.Need(launch.DrainedKey), kernel.Need(kernel.LoggerKey)},
 	Provides: []kernel.AnyKey{events.Key},
 	Durable:  durable.Spec{DefinitionOwned: []durable.DefinitionOwned{{Key: events.Key, Namespace: events.Outbox}}},
@@ -63,8 +63,8 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 		return nil
 	},
 	Apply: func(c *kernel.Context, cfg *Config) error {
-		r := &row{act: c, modules: launch.ModuleTableKey.Of(c), live: map[subscription]*kernel.Context{},
-			relay: &relay.Relay{Driver: driver.DriverKey.Of(c), Mint: tenants.Key.Of(c), Log: kernel.LoggerKey.Of(c).For(c), Every: cfg.Every}}
+		r := &row{act: c, modules: launch.ModuleTableKey.Of(c), live: map[liveKey]*kernel.Context{},
+			relay: &relay.Relay{Driver: driver.DriverKey.Of(c), Mint: tenants.MintKey.Of(c), Log: kernel.LoggerKey.Of(c).For(c), Every: cfg.Every}}
 		if err := events.Key.ProvideFor(c, func(caller *kernel.Context) events.Events { return &view{r, caller} }); err != nil {
 			return err
 		}
@@ -86,11 +86,18 @@ type row struct {
 	relay   *relay.Relay
 
 	mu   sync.Mutex
-	live map[subscription]*kernel.Context // the fiber of each live subscriber
+	live map[liveKey]*kernel.Context // the fiber of each live subscriber
 }
 
 // subscription is what the outbox knows a subscriber by, apart from any tenant.
 type subscription struct{ scope, topic string }
+
+// liveKey is a live subscriber: a plugin of tenant scope has one in the tree of each tenant, which gets
+// the events of that tenant alone. The tree is "" for a row of the process.
+type liveKey struct {
+	tree string
+	subscription
+}
 
 // view is the events view of one consumer.
 type view struct {
@@ -120,7 +127,7 @@ func (v *view) EmitTx(tx sql.Tx, event events.Event) error {
 		return fmt.Errorf("%w: EmitTx needs a transaction", events.ErrInvalidSpec)
 	case events.CheckTopic(event.Topic) != nil:
 		return events.ErrTopicRequired
-	case tx.Tenant().Tenant() == "":
+	case tx.Tenant().Tenant() == "" && !sql.OfPlatform(tx):
 		return events.ErrRule4
 	}
 	scope, err := v.scope()
@@ -150,7 +157,8 @@ func (v *view) Subscribe(c *kernel.Context, topic string, h events.Handler) erro
 	if err != nil {
 		return err
 	}
-	k := subscription{scope, topic}
+	tree, _ := tenants.Scope.From(v.c)
+	k := liveKey{tree.Tenant(), subscription{scope, topic}}
 	// Before Subscribe returns, so that no sweep takes an event which this one waits for.
 	if err := v.r.relay.Register(c.Std(), scope, topic); err != nil {
 		return err
@@ -171,7 +179,7 @@ func (v *view) Subscribe(c *kernel.Context, topic string, h events.Handler) erro
 	}); err != nil {
 		return err
 	}
-	c.Go("events pull:"+topic, func(ctx context.Context) error { return v.r.relay.Pull(ctx, scope, topic, h) })
+	c.Go("events pull:"+topic, func(ctx context.Context) error { return v.r.relay.Pull(ctx, k.tree, scope, topic, h) })
 	return nil
 }
 

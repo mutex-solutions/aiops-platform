@@ -61,10 +61,10 @@ func class(bound bool) string {
 	return "open"
 }
 
-// The definition.yaml of probe marks it callback and declares its two Go hooks, each owned
-// by its key and marked remote, probe/seen of access open and probe/signed of access
-// signed, each with the stages of its Go hook in their order: probe.SeenStages, the list
-// that probe.go gives kernel.Stages, and the default stage alone for probe/signed, which it
+// The definition.yaml of probe marks it callback and declares its three Go hooks, each owned
+// by its key: probe/seen of access open and probe/signed of access signed, marked remote, and
+// probe/raw of access open, marked raw. Each is there with the stages of its Go hook in their order: probe.SeenStages, the list
+// that probe.go gives kernel.Stages, and the default stage alone for the other two, which it
 // gives none. A listener on each stage of the file is called in that order when the kernel
 // dispatches the hook, as deftest.Agree holds the definitions of sdk/def (ADR-060 decision
 // 7; ADR-063 decision 51 and its notes): a stage left out, one added and another order, in
@@ -79,16 +79,16 @@ func TestProbeHooksAgreeWithTheirDefinition(t *testing.T) {
 		t.Fatal(err)
 	}
 	hooks := map[*kernel.Event[string]]struct {
-		access string
-		stages []string
-	}{probe.Seen: {"open", probe.SeenStages}, probe.Signed: {"signed", []string{kernel.DefaultStage}}}
+		access, remote string
+		stages         []string
+	}{probe.Seen: {"open", "yes", probe.SeenStages}, probe.Signed: {"signed", "yes", []string{kernel.DefaultStage}}, probe.Raw: {"open", "raw", []string{kernel.DefaultStage}}}
 	if d.Remote != "callback" || len(d.Hooks) != len(hooks) {
 		t.Errorf("probe is marked %q and declares %d hooks, want callback and %d", d.Remote, len(d.Hooks), len(hooks))
 	}
 	for hook, want := range hooks {
 		h, ok := d.Hooks[hook.Name()]
-		if !ok || h.Access != want.access || h.Remote != "yes" || hook.Owner().Name() != probe.Key.Name() || !slices.Equal(h.Stages, want.stages) {
-			t.Errorf("hook %s: %+v in definition.yaml, owned by %s; want access %s, marked remote, owned by probe, with the stages %v", hook.Name(), h, hook.Owner().Name(), want.access, want.stages)
+		if !ok || h.Access != want.access || h.Remote != want.remote || hook.Owner().Name() != probe.Key.Name() || !slices.Equal(h.Stages, want.stages) {
+			t.Errorf("hook %s: %+v in definition.yaml, owned by %s; want access %s, marked %s, owned by probe, with the stages %v", hook.Name(), h, hook.Owner().Name(), want.access, want.remote, want.stages)
 		}
 		if heard := stageOrder(t, hook, h.Stages); !slices.Equal(heard, h.Stages) {
 			t.Errorf("hook %s: the kernel called the stages in the order %v, definition.yaml says %v", hook.Name(), heard, h.Stages)

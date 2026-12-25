@@ -50,14 +50,15 @@ func spec(open func() *queue.Store) plugin.Spec[Config] {
 		Provides: []kernel.AnyKey{jobs.Key},
 		Durable:  durable.Spec{Schema: s},
 		Apply: func(c *kernel.Context, _ *Config) error {
-			db := driver.DriverKey.Of(c)
-			err := db.InTx(c.Std(), func(tx sql.Tx) error {
-				return line.Register(c.Std(), db.Pgx(tx))
-			})
+			// The worker is of the process and of no tenant, so it is written on the pool of the row.
+			pool, err := driver.DriverKey.Of(c).Pool(c.Std())
 			if err != nil {
 				return err
 			}
-			return queue.Provider(open()).Apply(c, nil)
+			if err := pgx.BeginFunc(c.Std(), pool, func(tx pgx.Tx) error { return line.Register(c.Std(), tx) }); err != nil {
+				return err
+			}
+			return queue.Provide(c, open())
 		},
 	}
 }

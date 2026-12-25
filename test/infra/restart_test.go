@@ -15,7 +15,6 @@ import (
 	"io"
 	"io/fs"
 	"maps"
-	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -40,6 +39,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	loaddriver "github.com/mutex-solutions/aiops-platform/test/dist/plugins/load-driver"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
+	"github.com/mutex-solutions/aiops-platform/test/internal/proc"
 	"github.com/mutex-solutions/aiops-platform/test/internal/restartgate"
 )
 
@@ -145,15 +145,8 @@ func startBinary(t *testing.T) *host {
 	h.database["connections of each pool"] = strconv.Itoa(poolSize)
 	dir := t.TempDir()
 	site := []any{db.RolePrefix}
-	var free [3]net.Listener // three ports, which stay the same over a restart
-	for i := range free {
-		if free[i], err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
-			t.Fatal(err)
-		}
-		site = append(site, free[i].Addr())
-	}
-	for _, l := range free {
-		_ = l.Close()
+	for range 3 { // the listeners, which keep their addresses over a restart
+		site = append(site, proc.Address(t))
 	}
 	refs["site.yml"] = fmt.Appendf(nil, `- {id: sql-postgres, config: {dsn: "${file:sql-runtime-dsn}", rolePrefix: %[1]q}}
 - {id: sql-platform, config: {platformDsn: "${file:sql-platform-dsn}", migrationDsn: "${file:sql-migration-dsn}", roleAdminDsn: "${file:sql-role-admin-dsn}", rolePrefix: %[1]q}}
@@ -519,18 +512,27 @@ func (r *record) judge(cmd loaddriver.Command, shared bool) verdict {
 }
 
 // report writes the lines of a run, without the paths and the addresses that an error or a
-// stack has.
+// stack has. The files of a reading keep their names alone: the log of the run has the paths.
 func (r *record) report(w io.Writer, v verdict) error {
 	type line struct {
 		Provider string `json:"provider"`
 		cycle
 	}
 	enc := json.NewEncoder(w)
-	err := enc.Encode(line{r.provider, cycle{Line: loaddriver.Line{Baseline: &r.baseline}}})
+	names := func(paths []string) (names []string) {
+		for _, p := range paths {
+			names = append(names, filepath.Base(p))
+		}
+		return names
+	}
+	baseline := r.baseline
+	baseline.Files = names(baseline.Files)
+	err := enc.Encode(line{r.provider, cycle{Line: loaddriver.Line{Baseline: &baseline}}})
 	for _, c := range r.cycles {
 		c.Notes = redact(c.Notes)
 		one := *c.Cycle // it was judged with every id
 		c.Cycle, c.LeftOut = &one, map[string]int{}
+		one.Use.Files = names(one.Use.Files)
 		for name, ids := range map[string]*[]string{"lost": &one.Ops.Lost, "falseAcks": &one.Ops.FalseAcks, "slow": &one.Ops.Slow, "unserved": &one.Ops.Unserved,
 			"reordered": &one.Ops.Reordered, "duplicates": &one.Ops.Duplicates} {
 			if n := len(*ids) - maxIDs; n > 0 {
@@ -539,7 +541,10 @@ func (r *record) report(w io.Writer, v verdict) error {
 		}
 		err = errors.Join(err, enc.Encode(line{r.provider, c}))
 	}
-	v.Problems = redact(v.Problems)
+	v.Problems, v.Bounds = redact(v.Problems), slices.Clone(v.Bounds)
+	for i := range v.Bounds {
+		v.Bounds[i].Observed = redact([]string{v.Bounds[i].Observed})[0]
+	}
 	return errors.Join(err, enc.Encode(v))
 }
 
@@ -665,9 +670,15 @@ func first(file, name string) string {
 	return "not exposed"
 }
 
-// noise counts what the host does that disturbs a run, from its start.
+// noise counts what the host does that disturbs a run, from its start. The load of decision 40
+// needs about two processors with the race detector: where others leave it less, operations wait
+// for one, and bounds 3 and 4 fail with no fault of the provider. The kernel gives the wait as a
+// part of all processors of the host.
 func noise() map[string]int64 {
 	n := map[string]int64{}
+	if _, total, ok := strings.Cut(first("/proc/pressure/cpu", ""), "total="); ok { // some task of the host waited
+		n["cpu_waited_us"], _ = strconv.ParseInt(total, 10, 64)
+	}
 	for file, names := range map[string][]string{"/proc/vmstat": {"pswpin", "pswpout"}, "/sys/fs/cgroup/cpu.stat": {"nr_throttled"}} {
 		data, _ := os.ReadFile(file)
 		for line := range strings.Lines(string(data)) {
@@ -801,7 +812,7 @@ func restart(t *testing.T, start func(*testing.T) *host, cmd loaddriver.Command,
 			t.Logf("%s: its unload: %+v", v.Provider, u)
 		}
 	}
-	t.Logf("%s: %s, a lease costs %+v", v.Provider, v.Verdict, v.LeaseCost)
+	t.Logf("%s: %s, a lease costs %+v; in %s the host had %v", v.Provider, v.Verdict, v.LeaseCost, a.EndedUTC.Sub(a.StartedUTC).Round(time.Second), a.Noise)
 	return v
 }
 
@@ -860,10 +871,15 @@ func TestRestart(t *testing.T) {
 	}
 }
 
-// short is a run of one cycle that a suite of cases has the time for.
+// short is a run of one cycle that a suite of cases has the time for, at a fifth of the rate of
+// decision 40: whether a shared machine carries the whole of it says nothing of the provider.
+// Of the time after the request bounds 2 and 4 need 10 s. The rest is for a request that comes
+// late, since the work in flight opens late on a slow machine: with little of it, ids of bound 4
+// fell past the end.
 func short(t testing.TB, provider string) loaddriver.Command {
 	t.Helper()
-	reduced := map[string]string{"AIOPS_RESTART_PROVIDER": provider, "AIOPS_RESTART_CYCLES": "1", "AIOPS_RESTART_BEFORE": "5s", "AIOPS_RESTART_AFTER": "15s"}
+	reduced := map[string]string{"AIOPS_RESTART_PROVIDER": provider, "AIOPS_RESTART_CYCLES": "1", "AIOPS_RESTART_BEFORE": "5s", "AIOPS_RESTART_AFTER": "25s",
+		"AIOPS_RESTART_RATE": "20", "AIOPS_RESTART_RECOVERY_IDS": "100"}
 	cfg, err := restartgate.FromEnv(func(name string) string { return reduced[name] })
 	if err != nil {
 		t.Fatal(err)
@@ -886,10 +902,11 @@ func busy(t *testing.T) *host {
 	return h
 }
 
-// TestRestartShort runs the command of the restart case for one cycle at the rate of decision
-// 40, on the provider that every other one needs and on the one whose operations are its
-// requests. Its report says that it is no acceptance. Each operation waits for a flush of the log
-// of the database, so infra-suites keeps that in memory in CI (testDatabaseVar), as X5 does.
+// TestRestartShort runs the command of the restart case for one cycle, on the provider that every
+// other one needs and on the one whose operations are its requests, and holds it to every bound.
+// Its report says that it is no acceptance. TestRestart and X5 have the rate of decision 40. Each
+// operation waits for a flush of the log of the database, so infra-suites keeps that in memory in CI
+// (testDatabaseVar), as X5 does.
 func TestRestartShort(t *testing.T) {
 	needStores(t)
 	for _, provider := range []string{"sql-postgres", restartgate.HTTPServer} {
@@ -1080,8 +1097,11 @@ func TestARunThatBeginsAnewFails(t *testing.T) {
 
 // The results are committed, so what an error or a stack says of the machine is taken out.
 func TestTheReportHoldsNoAddressAndNoPath(t *testing.T) {
-	r := &record{provider: "kek-local-file", problems: []string{"dial tcp 192.0.2.3:5432: refused"}, cycles: []cycle{{Line: loaddriver.Line{
-		Cycle: &restartgate.Cycle{}, Notes: []string{"a worker: github.com/acme/x.run()\n\t/src/build/x/y.go:12 +0x1", "dial unix /run/pg/.s.PGSQL.5432", "http://[::1]:80 answers"}}}}}
+	files := func(paths ...string) restartgate.Resources {
+		return restartgate.Resources{FDs: []restartgate.Count{{Name: "file", Count: len(paths)}}, Files: paths}
+	}
+	r := &record{baseline: files("/src/data/kept"), provider: "kek-local-file", problems: []string{"dial tcp 192.0.2.3:5432: refused"}, cycles: []cycle{{Line: loaddriver.Line{
+		Cycle: &restartgate.Cycle{Use: files("/src/data/kept", "/src/data/lost")}, Notes: []string{"a worker: github.com/acme/x.run()\n\t/src/build/x/y.go:12 +0x1", "dial unix /run/pg/.s.PGSQL.5432", "http://[::1]:80 answers"}}}}}
 	var out bytes.Buffer
 	if err := r.report(&out, r.judge(loaddriver.Command{Config: restartgate.Config{Rate: 1}}, false)); err != nil {
 		t.Fatal(err)
@@ -1091,7 +1111,7 @@ func TestTheReportHoldsNoAddressAndNoPath(t *testing.T) {
 			t.Errorf("the report holds %s:\n%s", private, out.String())
 		}
 	}
-	for _, kept := range []string{"github.com/acme/x.run()", "refused", "answers"} {
+	for _, kept := range []string{"github.com/acme/x.run()", "refused", "answers", `"kept","lost"`, "descriptors of file: want 1, got 2"} {
 		if !strings.Contains(out.String(), kept) {
 			t.Errorf("the report lost %q", kept)
 		}

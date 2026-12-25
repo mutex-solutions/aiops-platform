@@ -1,0 +1,4 @@
+# The row of aiops/fleet-agentapi as an artifact carries it: one row, disabled. It runs on the
+# edge (03-c3-kernel.md section 9); aiops-stack composes it at S7.
+- insert:
+    - {id: fleet-agentapi, plugin: aiops/fleet-agentapi, roles: [edge], enabled: false}

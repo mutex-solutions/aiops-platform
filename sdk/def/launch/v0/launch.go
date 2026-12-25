@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -65,11 +66,16 @@ type Digest [32]byte
 // entry and the plugin id of its installed artifact, "" for none. The launcher alone sets
 // them, and a "secret" reference with a zero Entry is refused (ADR-064 decision 38).
 // Refused, when set, is why the launcher fails the reference without asking a resolver.
+//
+// Added at 0.9: Tenant is the tenant whose secret a "secret" reference names. tenant-trees sets
+// it in the config of a copy in the tree of a tenant, and the zero handle, in every other row,
+// is the tenant of the references of the process (ADR-065 decision 18).
 type Ref struct {
 	Scheme, Name string
 	Entry        kernel.Entry
 	Origin       string
 	Refused      string
+	Tenant       tenants.Handle
 }
 
 // String is the reference as a config file writes it, and never holds the row.
@@ -83,7 +89,13 @@ func (r Ref) String() string { return "${" + r.Scheme + ":" + r.Name + "}" }
 // config of that key. A child of a group is a row of its own with the composed id
 // "<group>:<id>" and Parent set (08-profiles-roadmap-adrs.md:159). Origin is the
 // plugin id of the installed artifact whose bundle inserted the row, "" for none
-// (ADR-060 decision 19); added at 0.2.
+// (ADR-060 decision 19); added at 0.2. Scoped is set on a row whose plugin's manifest says
+// scope: [tenant], which the launcher alone reads: the row has no fiber at process scope,
+// and tenant-trees mounts it once per tenant (ADR-065 decision 5); added at 0.9. So are
+// Denied, set on a row of the committed composition that was enabled and that the admission
+// disabled; Hooks, the hooks that the manifest of its plugin names, once for each stage, which
+// is nil where none reads; Registers, the registries that the plugin contributes to, by key
+// name; and Revision, a hash of Config. The provider of composition reads them (ADR-066 decision 6).
 type Row struct {
 	ID        string
 	Plugin    string // "<owner>/<name>", "core:group" or "core:include"
@@ -97,13 +109,26 @@ type Row struct {
 	Isolate   []string
 	Intercept map[string]any
 	Origin    string
+	Scoped    bool
+	Denied    bool
+	Hooks     []string
+	Registers []string
+	Revision  string
 }
 
 // Composition is one immutable composed tree: rows in final order, parents before
-// children, and the digest of the tree.
+// children, and the digest of the tree. Lost, added at 0.9, are the ids of the rows that the
+// profile enables of an installed artifact whose bundle did not compose, so that Rows has
+// none of them. Uncomposed, added at 0.9, are the plugin ids, sorted, of those artifacts, whatever
+// the profile says of their rows. AcceptLoss, added at 0.9, is for reload to set on a candidate: the definitions
+// whose rows an operator accepts to lose, which Admit and BeginSwap then let go undrained
+// (ADR-066 decision 17). No composition that the launcher returns has it.
 type Composition struct {
-	Rows   []Row
-	Digest Digest
+	Rows       []Row
+	Digest     Digest
+	Lost       []string
+	Uncomposed []string
+	AcceptLoss []string
 }
 
 // Layer says where one composed layer came from (08-profiles-roadmap-adrs.md:111).
@@ -123,8 +148,12 @@ type Denial struct {
 // Admission is the result of admitting a candidate: the denied rows. At boot a denied
 // optional row is detached as disabled; reload rejects a generation that has one
 // (ADR-059 decision 15). A denied required row is listed in Denied too, and Admit
-// also returns an error for it (03-c3-kernel.md:358, :1361).
-type Admission struct{ Denied []Denial }
+// also returns an error for it (03-c3-kernel.md:358, :1361). Losses, added at 0.9, are the
+// providers that the candidate takes away under its AcceptLoss, each with what it said.
+type Admission struct {
+	Denied []Denial
+	Losses []DrainedAnswer
+}
 
 // Action is what a Plan does to one row.
 type Action string
@@ -145,6 +174,12 @@ type PlanEntry struct {
 	Action      Action
 	Changed     []string
 	ConfigPaths []string
+}
+
+// Signed says who vouched for one composition (ProfileContext.Signed; added at 0.9).
+type Signed struct {
+	Distribution string            // the digest of the signed distribution manifest that the process runs
+	Signers      map[string]string // by the id of each installed artifact that the composition pins or has a row of, as Catalog.Signer names it
 }
 
 // Plan is the diff between two compositions by row id, sorted by id, and the
@@ -269,6 +304,10 @@ type ProfileContext interface {
 	// that restarted the row of the leader when that row is ACTIVE and has a reason that it
 	// did not have before (added at 0.7).
 	Waits() map[string]string
+	// Signed says who vouched for c, a composition that Compose returned, committed or not:
+	// the committer writes it to the audit chain with each verdict (added at 0.9; ADR-065
+	// decision 9). An artifact whose record does not read has the signer "".
+	Signed(c Composition) (Signed, error)
 	// Toolbox returns the launcher's toolbox (added at 0.2; ADR-061 decision 33). The
 	// release manifest lists aiops/operations as a consumer of profileContext for it;
 	// every other consumer reaches it too, so it is that plugin's by review.
@@ -285,7 +324,7 @@ const RoleAll = "all"
 type CatalogEntry struct {
 	ID       string // "<owner>/<name>"
 	Module   string
-	Version  string
+	Version  string   // of the plugin, as its manifest states it
 	Provides []string // key names
 	Needs    []string // key names
 	// Volatile lists the config paths of the plugin that a change commits in place,
@@ -307,8 +346,15 @@ type CatalogEntry struct {
 type Catalog interface {
 	// Entries lists every entry, sorted by id.
 	Entries() []CatalogEntry
-	// Lookup returns the entry of a plugin id.
+	// Lookup returns the entry of a plugin id: one of Entries, or that of a remote plugin
+	// that is installed, which Entries does not list, with no Module and with the needs of
+	// the code that runs it among its own.
 	Lookup(id string) (CatalogEntry, bool)
+	// Signer returns who vouched for the installed artifact id that the committed
+	// composition runs, as its verified record names it: the id of a key, or "unsigned" for
+	// one that trust.yaml let in without. It is "" for an id that no artifact has, which the
+	// distribution itself brings (added at 0.9).
+	Signer(id string) string
 	// Key returns the key that a row names by string in inject, isolate and
 	// intercept (07-c4-plugin-sdk.md:1244, :1347): the kernel addresses keys by
 	// value and has no lookup by name, so the launcher fills this read-only table

@@ -158,14 +158,21 @@ func TestLinesCountAGeneratedFileThatNoParityCheckHolds(t *testing.T) {
 // fails on a difference: a file written by hand that says it is generated fails here.
 func TestGeneratedFilesAreHeldByAParityCheck(t *testing.T) {
 	held := []string{
-		"dist/modules.go", // go run ./tools/plugingen . (ADR-060 decision 20)
+		"dist/contrib/modules.go", "dist/modules.go", // go run ./tools/plugingen . (ADR-060 decision 20)
 		// go run ./tools/adaptergen . (ADR-063 decision 13)
+		"sdk/remote/api/fleet/v1/fleet.pb.go", "sdk/remote/api/fleet/v1/zz_fleet_glue.go",
+		"sdk/remote/def/approval/v0/approval.pb.go", "sdk/remote/def/approval/v0/zz_approval_glue.go", "sdk/remote/def/approval/v0/zz_listener.go",
+		"sdk/remote/def/audit/v0/audit.pb.go", "sdk/remote/def/audit/v0/zz_audit_glue.go", "sdk/remote/def/audit/v0/zz_callback.go",
 		"sdk/remote/def/blob/v0/blob.pb.go", "sdk/remote/def/blob/v0/zz_blob_glue.go", "sdk/remote/def/blob/v0/zz_callback.go",
+		"sdk/remote/def/changes/v0/changes.pb.go", "sdk/remote/def/changes/v0/zz_changes_glue.go", "sdk/remote/def/changes/v0/zz_listener.go",
+		"sdk/remote/def/credentials/v0/credentials.pb.go", "sdk/remote/def/credentials/v0/zz_callback.go", "sdk/remote/def/credentials/v0/zz_credentials_glue.go",
 		"sdk/remote/def/echoers/v0/echoers.pb.go", "sdk/remote/def/echoers/v0/zz_adapter.go", "sdk/remote/def/echoers/v0/zz_echoers_glue.go",
 		"sdk/remote/def/kv/v0/kv.pb.go", "sdk/remote/def/kv/v0/zz_callback.go", "sdk/remote/def/kv/v0/zz_kv_glue.go",
 		"sdk/remote/def/metrics/v0/metrics.pb.go", "sdk/remote/def/metrics/v0/zz_callback.go", "sdk/remote/def/metrics/v0/zz_metrics_glue.go",
+		"sdk/remote/def/notifiers/v0/notifiers.pb.go", "sdk/remote/def/notifiers/v0/zz_adapter.go", "sdk/remote/def/notifiers/v0/zz_listener.go", "sdk/remote/def/notifiers/v0/zz_notifiers_glue.go",
 		"sdk/remote/def/secrets/v0/secrets.pb.go", "sdk/remote/def/secrets/v0/zz_callback.go", "sdk/remote/def/secrets/v0/zz_secrets_glue.go",
 		"sdk/remote/def/stampers/v0/stampers.pb.go", "sdk/remote/def/stampers/v0/zz_adapter.go", "sdk/remote/def/stampers/v0/zz_stampers_glue.go",
+		"sdk/remote/def/tenants/v0/tenants.pb.go", "sdk/remote/def/tenants/v0/zz_callback.go", "sdk/remote/def/tenants/v0/zz_tenants_glue.go",
 		"sdk/remote/def/tracer/v0/tracer.pb.go", "sdk/remote/def/tracer/v0/zz_callback.go", "sdk/remote/def/tracer/v0/zz_tracer_glue.go",
 		"sdk/remote/handshake/call.pb.go", "sdk/remote/handshake/handshake.pb.go", "sdk/remote/handshake/zz_call_glue.go",
 		"sdk/remote/v0/remote.pb.go", "sdk/remote/v0/zz_remote_glue.go",
@@ -275,5 +282,17 @@ func TestRemoteWireImports(t *testing.T) {
 				t.Errorf("err %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// make check and the test job of CI both vet the modules under contrib/, once there is one.
+func TestPluginVetReadsContrib(t *testing.T) {
+	for f, want := range map[string]string{
+		"../../Makefile":                 "$(KC) pluginvet plugins loader boot $(wildcard contrib)",
+		"../../.github/workflows/ci.yml": "go run ./tools/kernelcheck pluginvet plugins loader boot $(find . -maxdepth 1 -name contrib)",
+	} {
+		if !slices.Contains(commands(t, f), want) {
+			t.Errorf("%s does not run %s", f, want)
+		}
 	}
 }

@@ -63,8 +63,34 @@
 # 0.8 also carries AvailabilityRecheck.Withheld, why a provider withholds its keys from a
 # plugin (ADR-064 decision 28; note of 2026-12-24), which O19 calls.
 # compatibleFrom stays 0.1.
+# 0.9 adds the optional Row.Scoped, which the launcher sets on a row whose plugin runs at
+# tenant scope alone (ADR-065 decision 5), and Catalog.Signer, who vouched for an installed
+# artifact, for the inventory of the rows (ADR-059, the addition of 2026-12-23); the entry of
+# a remote plugin gains its version and the needs of the code that runs it. compatibleFrom
+# stays 0.1. Suite revision 8: the case of Signer, in O3, and the two named below.
+# 0.9 also adds GateRequest.Attestations, the attestations that install verified beside the
+# conformance attestation (ADR-067 decision 18), and the functions NameWords and NameForm,
+# the rule of a third party's name that the lints of plugin check and of the index share
+# (ADR-067 decision 16). They change no service and add no suite case.
+# 0.9 adds too Toolbox.Run, which runs an agent profile inside aiopsctl, and Tools.Agent, by
+# which the agent's own binary validates what it composed (ADR-061 decisions 89 and 90),
+# and the consumer-bound key logTap, by which log-export takes the records of the built-in
+# logger (ADR-064 decision 18, the note on the exporter).
+# 0.9 adds Tools.DenyList too, the marks and the tiers of the lint of an index, and
+# GateRequest.Index, the index that the spec of an install came through (ADR-067 decisions 16
+# and 19). Suite revision 8 has DenyList in the case of the parts of Tools.
+# 0.9 has ProfileContext.Signed too, the digest of the distribution and the signers of the
+# artifacts of a composition, for the audit record of its verdict (ADR-065 decision 9).
+# Suite revision 8 has the case of Signed, in O2, the case of the two parts in a process that carries neither, and
+# the case of logTap.
+# 0.9 also adds Row.Denied, Row.Hooks, Row.Registers and Composition.Lost, by which the
+# provider of composition tells a row that admission detached from one that an operator
+# disabled (ADR-066 decision 6) and names the registries of a row (ADR-065 decision 5), and
+# Composition.Uncomposed, the installed artifacts that have no row in it (ADR-042 decision 3).
+# 0.9 adds too Composition.AcceptLoss, Admission.Losses and DrainedAnswer.Definition, by which
+# an operator lets a provider go whose store still holds rows (ADR-066 decision 17).
 key: launch
-version: "0.8"
+version: "0.9"
 stability: preview
 class:
   profileContext: {provider: bound, consumer: bound}
@@ -79,6 +105,7 @@ class:
   moduleSchemas: {provider: bound, consumer: bound}
   drained: {provider: bound, consumer: bound}
   availabilityRecheck: {provider: bound, consumer: bound}
+  logTap: {provider: bound, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 7
+suite: 8

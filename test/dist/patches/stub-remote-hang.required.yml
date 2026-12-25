@@ -2,6 +2,7 @@
 # aiops-test/stub-remote-hang inserted under its group (ADR-047 decision 5) is enabled
 # and required. Require its providers too, so the static closure passes and
 # the audit after the handshake, not admission, stops the boot.
+- {id: tenants-test, required: true}
 - {id: dispatch, required: true}
 - {id: sidecars-static, required: true}
 - {id: tenant-handle, required: true}

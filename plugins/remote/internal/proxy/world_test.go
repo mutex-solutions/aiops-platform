@@ -73,7 +73,7 @@ var short = kernelside.Timings{Handshake: 800 * time.Millisecond, UpdateConfig: 
 
 // adapters is the table of the tests: echoers, through its generated kernel half.
 var adapters = []proxy.Adapter{{Definition: remoteechoers.Definition, Key: echoers.Key, Label: echoers.Label,
-	Register: func(c *kernel.Context, name string, call remote.Invoker, effect uint64) error {
+	Register: func(c *kernel.Context, name string, _ []byte, call remote.Invoker, effect uint64) error {
 		return echoers.Key.Of(c).Register(c, name, remoteechoers.NewEchoer(call, effect))
 	}}}
 
@@ -183,6 +183,7 @@ type world struct {
 	root         *kernel.Root
 	side         *sidecarsfake.Sidecars
 	echo         *echoersfake.Registry
+	tenants      *tenantsfake.Fake
 	gate         *gate
 	logs         *logs
 	home         string
@@ -233,7 +234,9 @@ func buildWith(t testing.TB, lines *lines, echo kernel.Plugin, opts []kerneltest
 	if echo.Apply == nil {
 		w.echo, echo = echoersfake.New()
 	}
-	kerneltest.Mount(w.root, sp, lp, echo, tenantsfake.Plugin)
+	var tp kernel.Plugin
+	w.tenants, tp = tenantsfake.New()
+	kerneltest.Mount(w.root, sp, lp, echo, tp)
 	key, err := x509.MarshalECPrivateKey(w.kernel.key)
 	if err != nil {
 		t.Fatal(err)
@@ -431,6 +434,7 @@ type instance struct {
 	play     func(n int, p *peer) error
 	identify func(*remotev0.Identify)
 	echo     func(ctx context.Context)       // unless nil, each call of Echo runs it before it answers
+	other    grpc.StreamHandler              // unless nil, serves each call of a service that the instance does not name
 	heard    atomic.Pointer[handshake.Hello] // the last Hello of the kernel
 	opens    chan *remotev0.Open
 	echoes   chan echoCall
@@ -476,6 +480,9 @@ func (w *world) serve(in *instance, own *pair, attempt string) *instance {
 				}
 				return nil
 			}})))
+	}
+	if in.other != nil {
+		opts = append(opts, grpc.UnknownServiceHandler(in.other))
 	}
 	srv := grpc.NewServer(opts...)
 	in.srv = srv

@@ -66,6 +66,14 @@ class CallbackEnvelope:
         self._definition = definition
         self._deadline = deadline
         self._cancelled = cancelled
+        self._handle: bytes | None = None
+
+    def with_handle(self, handle: bytes) -> "CallbackEnvelope":
+        """with_handle is the client of the call in flight that handle names: what the kernel put
+        into the request of that call, which each callback of the returned client carries."""
+        client = type(self)(self._activation, self._definition, self._deadline, self._cancelled)
+        client._handle = handle
+        return client
 
     def call(self, method: str, payload: bytes, *, handle: bytes | None = None) -> bytes:
         """call makes the callback and returns the payload of the answer.
@@ -78,7 +86,7 @@ class CallbackEnvelope:
         _text.check("aiops.remote.v0.Callback.method", method)
         if self._deadline is None:
             raise errors.NoDeadline("a callback needs a deadline: its timeout is what is left of the deadline of the plugin's call")
-        return self._activation.callback(self._deadline, self._cancelled, self._definition, method, payload, handle)
+        return self._activation.callback(self._deadline, self._cancelled, self._definition, method, payload, self._handle if handle is None else handle)
 
     def _unary(self, method, *args):
         """_unary makes the call method of the generated table with args, the fields of its

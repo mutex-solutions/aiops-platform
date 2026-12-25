@@ -52,7 +52,7 @@ func TestARemoteRowWrittenThroughTheCodeOfInstall(t *testing.T) {
 		owner, _, _ := strings.Cut(c.id, "/")
 		m := bytes.ReplaceAll(manifest, []byte("example/echoer-remote"), []byte(c.id))
 		a := trusted.Artifact{Manifest: bytes.Replace(m, []byte("publisher: {id: example}"), []byte("publisher: {id: "+owner+"}"), 1),
-			Bundle: bytes.ReplaceAll(bundle, []byte("example/echoer-remote"), []byte(c.id)), Definitions: `{"echoers": {"version": "0.2", "suite": 5}}`,
+			Bundle: bytes.ReplaceAll(bundle, []byte("example/echoer-remote"), []byte(c.id)), Definitions: `{"echoers": {"version": "0.2", "suite": 6}}`,
 			Release: owner == "aiops"}
 		if err := trusted.RemoteRow(t, home, "p", a); err != nil {
 			t.Fatalf("%s: %v", c.id, err)

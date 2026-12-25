@@ -4,19 +4,21 @@ package smokeboot
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 )
 
 // The cases that need seconds and more spend them on a wait: for a timeout of the product, a
@@ -26,10 +28,12 @@ import (
 func TestMain(m *testing.M) {
 	flag.Parse()
 	_ = flag.Set("test.parallel", "64")
-	os.Exit(m.Run())
+	code := m.Run()
+	harness.Cleanup() // of the binary that cases of smokeboot_test build once for all
+	os.Exit(code)
 }
 
-var slots = make(chan struct{}, 2)
+var slots = make(chan struct{}, 4)
 
 // BesideOthers lets t run at once with other cases, each on a database and roles of its own.
 // The cases of smokeboot_test call it too.
@@ -40,33 +44,17 @@ func BesideOthers(t *testing.T) {
 	t.Cleanup(func() { <-slots })
 }
 
-const ownProcess = "AIOPS_OWN_PROCESS"
-
-// inOwnProcess runs t beside other cases in a process of its own, and is false in there,
-// where the case goes on. A case that emits an event, as each does that has an operation of
-// reload, needs one: a hook is a value of the process, so its event reaches the listeners
-// of every kernel root there, and so the durable leader of any case that runs at the time.
+// inOwnProcess runs t beside other cases in a process of its own, and is false in there, where the
+// case goes on (harness.OwnProcess).
 func inOwnProcess(t *testing.T) bool {
 	t.Helper()
-	if os.Getenv(ownProcess) != "" {
-		return false
+	if !harness.OwnProcess() {
+		needDSN(t)
+		BesideOthers(t)
+		harness.RunAlone(t)
+		return true
 	}
-	needDSN(t)
-	BesideOthers(t)
-	name := strings.Split(t.Name(), "/")
-	for i, n := range name {
-		name[i] = "^" + regexp.QuoteMeta(n) + "$"
-	}
-	args := []string{"-test.v", "-test.count=1", "-test.run=" + strings.Join(name, "/")}
-	if end, ok := t.Deadline(); ok {
-		args = append(args, "-test.timeout="+time.Until(end).String())
-	}
-	cmd := exec.CommandContext(t.Context(), os.Args[0], args...)
-	cmd.Env = append(os.Environ(), ownProcess+"=1")
-	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()+" (") {
-		t.Errorf("in a process of its own: %v\n%s", err, out)
-	}
-	return true
+	return false
 }
 
 // The DSN of a login keeps the socket directory of the server: a URL may name its host in
@@ -132,5 +120,49 @@ func TestSmokeWithNoDSNUsesTheEngine(t *testing.T) {
 	}
 	if left, err := os.ReadDir(tmp); err != nil || len(left) != 0 || strings.Contains(progress.String(), "drop the throwaway database") {
 		t.Errorf("the engine left %v, %v\n%s", left, err, &progress)
+	}
+}
+
+// plugin smoke of a plugin of tenant scope mounts it in the trees of two tenants and answers for
+// its copies: ACTIVE, or what they wait for (ADR-065 decision 5; 07-c4-plugin-sdk.md section 8.1).
+func TestSmokeOfAPluginOfTenantScopeOnDSN(t *testing.T) {
+	dsn := os.Getenv("AIOPS_TEST_DSN")
+	if dsn == "" {
+		t.Skip("AIOPS_TEST_DSN is unset; set it to run this case on PostgreSQL")
+	}
+	aiops := harness.Binary(t)
+	BesideOthers(t)
+	for name, c := range map[string]struct {
+		more  string // of the bundle
+		state kernel.State
+		waits []string
+	}{
+		"with all that it needs": {"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [worker], enabled: false}\n", kernel.Active, nil},
+		"without its registry":   {"", kernel.Pending, []string{"echoers"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			manifest, err := os.ReadFile("../../../test/dist/plugins/tenant-toy/plugin.yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			bundle := "- insert:\n    - {id: toy, plugin: aiops-test/tenant-toy, roles: [worker], enabled: false}\n" +
+				"    - {id: spine, plugin: aiops-test/toy-spine, config: {workers: 2}, roles: [worker], enabled: false}\n" + // what the test distribution requires
+				"    - {id: store, plugin: aiops-test/toy-provider, roles: [worker], enabled: false}\n" + c.more
+			if err := errors.Join(os.WriteFile(filepath.Join(dir, "plugin.yaml"), manifest, 0o644), os.WriteFile(filepath.Join(dir, "bundle.yaml"), []byte(bundle), 0o644)); err != nil {
+				t.Fatal(err)
+			}
+			var progress bytes.Buffer
+			rows, err := BootWithDSN(t.Context(), aiops, harness.Signed, dir, filepath.Join(dir, "home"), dsn, "http://id:secret@127.0.0.1:9/none", &progress)
+			if err != nil {
+				t.Fatalf("smoke: %v\n%+v\n%s", err, rows, &progress)
+			}
+			for _, id := range []string{"@default/toy", "@acme/toy"} {
+				i := slices.IndexFunc(rows, func(r launch.RowWait) bool { return r.ID == id })
+				if i < 0 || rows[i].State != c.state || !slices.Equal(rows[i].WaitsFor, c.waits) {
+					t.Errorf("%s is not %s waiting for %q: %+v\n%s", id, c.state, c.waits, rows, &progress)
+				}
+			}
+		})
 	}
 }

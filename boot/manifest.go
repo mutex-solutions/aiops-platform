@@ -276,9 +276,12 @@ func ReadManifest(file string, data []byte, mode ManifestMode) (Manifest, error)
 // signed distribution manifest places (Distribution.Table), so Stage is 0 here.
 // Module, Version, Sum and Plugin are the module table's.
 func (m Manifest) Entry() ModuleEntry {
-	e := ModuleEntry{ID: m.ID, Schema: m.ConfigSchema}
+	e := ModuleEntry{ID: m.ID, Release: m.Version, Schema: m.ConfigSchema, Scope: m.Scope}
 	for _, k := range m.Provides {
 		e.Provides = append(e.Provides, k.Key)
+	}
+	for _, k := range m.Registers {
+		e.Registers = append(e.Registers, k.Key)
 	}
 	for _, u := range m.Uses {
 		if u.As == "want" {

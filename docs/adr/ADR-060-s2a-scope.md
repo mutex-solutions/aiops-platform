@@ -308,7 +308,7 @@ gaps:
     evaluated at the handshake of each enabled remote row, inside the generation that
     mounts it, while a disabled remote row is not dialled. The profile clause of check 9
     is reported "not evaluated": no profile holds tenants before S4a (ADR-063 decision
-    47), and no profile at `plugin check` and `plugin gate --against`. Given no signed
+    47; from S4a a composition with no remote row, ADR-065 decision 17), and no profile at `plugin check` and `plugin gate --against`. Given no signed
     distribution manifest, both checks are not evaluated, as checks 1 and 2 are.
     The table gains the row of the remote handshake, the entry point of ADR-063 decision
     15, run by the proxy inside boot and inside a live generation and by step 5 of

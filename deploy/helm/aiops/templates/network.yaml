@@ -1,0 +1,118 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $ns := .Values.controlNamespace }}
+{{- $gateway := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" $ns)) "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "gateway")) }}
+{{- if .Values.metricsStore.enabled }}
+# The namespace of the backends is closed. A backend takes the tenant header of whoever reaches it, so
+# none but the gateway and the other backends does (00-decisions.md section 5.7).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backends
+  namespace: {{ .Release.Namespace }}
+  labels: {{ include "aiops.labels" (dict "root" $ "role" "backends") | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {}}, {{ toJson $gateway }}]
+---
+# The alert router is in this process, and sends what a rule says to an address of the operator: its
+# peers are fixed.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: metrics-store
+  namespace: {{ .Release.Namespace }}
+  labels: {{ include "aiops.labels" (dict "root" $ "role" "metrics-store") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{ include "aiops.selector" (dict "root" $ "role" "metrics-store") | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    {{- include "aiops.dns" . | nindent 4 }}
+    - to: [{podSelector: {}}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $ns }}}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: object-store}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $ns }}}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: kernel}}
+    {{- include "aiops.outside" . | nindent 4 }}
+---
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kernel
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" (dict "root" $ "role" "kernel") | nindent 4 }}
+spec:
+  # Nothing routes to the internal listener (02-c2-containers.md section 4.1): the probes come from
+  # the node. The edge listener is for the gateway.
+  podSelector:
+    matchLabels: {{ include "aiops.selector" (dict "root" $ "role" "kernel") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: public}]
+    {{- if .Values.gateway.enabled }}
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: gateway}}}]
+      ports: [{port: edge}]
+    {{- end }}
+{{- if .Values.gateway.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" (dict "root" $ "role" "gateway") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{ include "aiops.selector" (dict "root" $ "role" "gateway") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: public}]
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: kernel}}}]
+      ports: [{port: internal}]
+{{- end }}
+{{- if .Values.objectStore.bundled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: object-store
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" (dict "root" $ "role" "object-store") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{ include "aiops.selector" (dict "root" $ "role" "object-store") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress: []
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: kernel}}
+        {{- if .Values.metricsStore.enabled }}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Release.Namespace }}}}
+        {{- end }}
+      ports: [{port: s3}]
+{{- end }}
+{{- if .Values.dashboardUi.enabled }}
+---
+# The dashboards read through the gateway, keep their state in the database of the site and log people
+# in at the identity provider of the site.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dashboard-ui
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" (dict "root" $ "role" "dashboard-ui") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{ include "aiops.selector" (dict "root" $ "role" "dashboard-ui") | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    {{- include "aiops.dns" . | nindent 4 }}
+    - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: gateway}}}]
+    - ports: [{port: 5432}]
+    {{- include "aiops.outside" . | nindent 4 }}
+{{- end }}
+{{- end }}

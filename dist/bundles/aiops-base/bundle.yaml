@@ -12,7 +12,36 @@
 # before a call. The connection strings are file references named through config-refs
 # (ADR-064 decision 23). Group 5 adds http-server, whose role says which of the three
 # listeners it opens (03-c3-kernel.md:554); they are on the loopback address until a site
-# opens them. No later-group row is listed here.
+# opens them; it needs identity, the dispatcher of the verifiers. S7 adds telemetry-otlp, the
+# exporter, disabled and with a collector on this host at the standard port: a site names the
+# receivers that it has and enables the row, which reaches them through dialer-guarded. S4a adds audit-chain, whose consumers append in
+# every role and whose seals run on the worker role (03-c3-kernel.md section 8.5), and
+# tenant-directory, which answers in every role and makes the record of a tenant on the worker
+# role (03-c3-kernel.md section 3), admin-api, the routes of an operator on the internal
+# listener of the api role, tenant-lifecycle, whose saga makes the tenant default at the first
+# boot of a site, on the worker role, and tenant-trees, which mounts the tree of each tenant in
+# every role (ADR-065 decisions 5 and 11).
+#
+# S5 adds the policy spine (ADR-066), in the roles of 03-c3-kernel.md section 9. dialer-guarded is
+# the one way out for the rows that call a host that a config names, and refuses the link-local ranges
+# until a site lists others (00-decisions.md section 5.7). identity-oidc lets the people
+# of one issuer in, for one tenant: it is disabled, since each site names its own, with issuer,
+# audience and tenant, and a site with more than one tenant or issuer inserts a row for each.
+# identity-service-token takes the tokens of auth, and refuses every one where aiops-stack is not
+# composed. pii-pseudonym scrubs what leaves. approval is the floor under every write, change-hub
+# the ledger, credential-lease the one way to a write credential and remediation the dispatcher of
+# executors, which has none before S8b; verify-readback asks an executor whether its write is
+# there, and approval-surface-api has the routes of whoever approves. approval and pii are required
+# keys of a release, and so are changes, credentials and executors once a profile has an executor
+# (08-profiles-roadmap-adrs.md section 1.6). notifications sends the notices: notifier-webhook to the
+# URL that each tenant sets, and none fails to start for want of one; notifier-email is disabled until
+# a site names its relay in host and the sender in from.
+#
+# S8b adds storm-mode, which counts the alerts of a tenant by the minute on the worker role
+# (05-c3-pillars.md section 5.2). signal-core, the row
+# signal-ingest-generic-json beside it and correlate come together with casefile: correlate waits for
+# the incidents that casefile keeps, and a payload that signal-core took would wait for correlate. No
+# later-group row is listed here.
 - insert:
     - id: sql-postgres
       plugin: aiops/sql-postgres
@@ -46,6 +75,16 @@
     - id: jobs-queue
       plugin: aiops/jobs-queue
       roles: [edge, api, worker]
+    - id: identity
+      plugin: aiops/identity
+      roles: [edge, api, worker]
+    - id: identity-oidc
+      plugin: aiops/identity-oidc
+      roles: [edge, api, worker]
+      enabled: false
+    - id: identity-service-token
+      plugin: aiops/identity-service-token
+      roles: [edge, api, worker]
     - id: http-server
       plugin: aiops/http-server
       roles: [edge, api, worker]
@@ -53,10 +92,73 @@
     - id: events-outbox
       plugin: aiops/events-outbox
       roles: [edge, api, worker]
+    - id: audit-chain
+      plugin: aiops/audit-chain
+      roles: [edge, api, worker]
+    - id: tenant-directory
+      plugin: aiops/tenant-directory
+      roles: [edge, api, worker]
+    - id: tenant-lifecycle
+      plugin: aiops/tenant-lifecycle
+      roles: [worker]
+      config: {tenants: [default]}
+    - id: tenant-trees
+      plugin: aiops/tenant-trees
+      roles: [edge, api, worker]
+    - id: admin-api
+      plugin: aiops/admin-api
+      roles: [api]
+    - id: pii-pseudonym
+      plugin: aiops/pii-pseudonym
+      roles: [api, worker]
+    - id: approval
+      plugin: aiops/approval
+      roles: [api, worker]
+      config: {tiers: {"0": {approvers: 1}, "1": {approvers: 1}, "2": {approvers: 1}, "3": {approvers: 2}}}
+    - id: approval-surface-api
+      plugin: aiops/approval-surface-api
+      roles: [api]
+    - id: change-hub
+      plugin: aiops/change-hub
+      roles: [api, worker]
+    - id: credential-lease
+      plugin: aiops/credential-lease
+      roles: [worker]
+    - id: remediation
+      plugin: aiops/remediation
+      roles: [worker]
+    - id: verify-readback
+      plugin: aiops/verify-readback
+      roles: [worker]
+    - id: notifications
+      plugin: aiops/notifications
+      roles: [worker]
+    - id: notifier-webhook
+      plugin: aiops/notifier-webhook
+      roles: [worker]
+      config: {receives: [incidents, approvals, digests, pages]}
+    - id: notifier-email
+      plugin: aiops/notifier-email
+      roles: [worker]
+      enabled: false
+    - id: storm-mode
+      plugin: aiops/storm-mode
+      roles: [worker]
     - id: limiter
       plugin: aiops/limiter
+      roles: [edge, api, worker]
+    - id: dialer-guarded
+      plugin: aiops/dialer-guarded
       roles: [edge, api, worker]
     - id: blob-s3
       plugin: aiops/blob-s3
       roles: [edge, api, worker]
       config: {endpoint: "${file:s3-endpoint}", bucket: "${file:s3-bucket}", accessKey: "${file:s3-access-key}", secretKey: "${file:s3-secret-key}"}
+    - id: telemetry-otlp
+      plugin: aiops/telemetry-otlp
+      roles: [edge, api, worker]
+      enabled: false
+      config:
+        metrics: {endpoint: "http://localhost:4318/v1/metrics"}
+        traces: {endpoint: "http://localhost:4318/v1/traces"}
+        logs: {endpoint: "http://localhost:4318/v1/logs"}

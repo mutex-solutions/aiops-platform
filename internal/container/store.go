@@ -46,6 +46,8 @@ const (
 	ownerLabel = StoreLabel + ".owner="
 	// storeBound is how long StartStore waits for the store to be ready.
 	storeBound = 2 * time.Minute
+	// databaseConnections are for the packages that go test runs at once.
+	databaseConnections = 400
 	// storePoll is the readiness polling interval.
 	storePoll = 100 * time.Millisecond
 )
@@ -68,7 +70,7 @@ type engine struct {
 var engines = []engine{{
 	name: launch.StoreDatabase, label: "postgres", image: PostgresImage, config: PostgresConfigID, port: "5432",
 	options: []string{"--env", "POSTGRES_HOST_AUTH_METHOD=trust", "--env", "POSTGRES_DB=postgres"},
-	command: []string{"-c", "max_connections=400"}, // for the packages that go test runs at once
+	command: []string{"-c", "max_connections=" + strconv.Itoa(databaseConnections)},
 	env:     func([2]string) []string { return nil },
 	ready:   pgReady, relayed: pgReady,
 	url: func(_ [2]string, host, port string) string {

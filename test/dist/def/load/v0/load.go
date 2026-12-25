@@ -40,9 +40,9 @@ type Work interface {
 	// caller that got no answer tries again under the same id.
 	Do(ctx context.Context, id string) error
 	// Hold opens a transaction, a job handler and a lease of the kernel on each fiber of
-	// the row, and returns when all are open. They stay open for d from then on, whatever
+	// the row, and returns when all are open. They stay open until Held.End, whatever
 	// unloads. When one does not open before ctx ends, it closes the others and fails.
-	Hold(ctx context.Context, d time.Duration) (*Held, error)
+	Hold(ctx context.Context) (*Held, error)
 	// Done returns the results that committed since the cursor after, 0 for all, and the
 	// next cursor. It leaves none out, in whatever order their transactions end.
 	Done(ctx context.Context, after int64) (results []Result, next int64, err error)
@@ -71,9 +71,9 @@ type Activity struct{ Transactions, Handlers atomic.Int64 }
 
 // Held is the work that Hold opened.
 type Held struct {
-	Until    time.Time // when it ends
-	Tx, Job  bool
-	Released func() []Lease // the leases with what is known of them now
+	Open     func() (tx, job bool)     // whether the transaction and the job handler are open now
+	End      func(after time.Duration) // closes everything so long from now; the first call counts, and each hold needs one
+	Released func() []Lease            // the leases with what is known of them now
 }
 
 // Lease is one lease of the kernel.

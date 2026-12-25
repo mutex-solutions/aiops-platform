@@ -8,19 +8,25 @@ import (
 
 	zzplugin "github.com/mutex-solutions/aiops-platform/plugins/http-server"
 	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
+	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	metricsfake "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0/fake"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
 )
 
 func TestCycle(t *testing.T) {
 	compositionFake, compositionPlugin := compositionfake.New()
+	tenantsFake, tenantsPlugin := tenantsfake.New()
+	metricsFake, metricsPlugin := metricsfake.New()
+	identitiesFake, identitiesPlugin := identitiesfake.New()
 	launchFake, launchPlugin := launchfake.New()
 	launchFake.Flags = map[string]string{"home": t.TempDir()}
-	metricsFake, metricsPlugin := metricsfake.New()
 	cycle.Run(t, zzplugin.New(), map[string]any{"listen": map[string]any{"edge": "127.0.0.1:0", "internal": "127.0.0.1:0", "public": "127.0.0.1:0"}}, nil,
 		cycle.Fake{Plugin: compositionPlugin, Inventory: compositionFake.Inventory},
-		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
+		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
 		cycle.Fake{Plugin: metricsPlugin, Inventory: metricsFake.Inventory},
+		cycle.Fake{Plugin: identitiesPlugin, Inventory: identitiesFake.Inventory},
+		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
 	)
 }

@@ -259,6 +259,36 @@ func TestBuilderImage(t *testing.T) {
 	}
 }
 
+// The image aiopsctl holds the release aiopsctl with its licences, its notices and its SBOM, and no
+// base layer, no toolchain and nothing else (ADR-005 decision 10).
+func TestCtlImage(t *testing.T) {
+	ctl := moduleDir(t, map[string]string{"aiopsctl": "binary\n", "bootstrap.sql": "", "NOTICE": "Notices of aiopsctl.\n", "aiopsctl.spdx.json": "{}\n", "THIRD_PARTY_LICENSES/example.test/mit/LICENSE": "MIT\n"})
+	if err := os.Chmod(filepath.Join(ctl, "aiopsctl"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	s, err := oci.NewWithContext(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := ctlImage(t.Context(), s, ctl)
+	if err == nil {
+		err = s.Tag(t.Context(), d, "aiopsctl")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, cfg, headers, files := layoutImage(t, dir, "aiopsctl")
+	if len(m.Layers) != 1 || !slices.Equal(cfg.Config.Entrypoint, []string{"/aiopsctl"}) || headers["aiopsctl"] == nil || headers["aiopsctl"].Mode != 0o755 {
+		t.Errorf("the image has %d layers, the entry point %q and %+v", len(m.Layers), cfg.Config.Entrypoint, headers["aiopsctl"])
+	}
+	for _, name := range []string{"NOTICE", "aiopsctl.spdx.json", "THIRD_PARTY_LICENSES/example.test/mit/LICENSE"} {
+		if _, ok := files[name]; !ok {
+			t.Errorf("the image holds no %s", name)
+		}
+	}
+}
+
 // The licence and notice files of the tree of the pin, as a walk with the names of
 // ADR-044 decision 3 finds them, with the two module zips under lib/fips140/ opened and
 // the IANA statement of lib/time/README (ADR-044 decision 5, What was read): 36 files

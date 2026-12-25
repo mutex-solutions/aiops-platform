@@ -1,0 +1,257 @@
+{
+  "expires": "2027-01-22T09:30:00Z",
+  "indexVersion": "1.0",
+  "name": "project",
+  "plugins": [
+    {
+      "description": "Reads the logs of harborlog.",
+      "id": "acme/connector-harborlog",
+      "publisher": {
+        "id": "acme",
+        "keys": [
+          "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDPUA/g3IPqH6QTcfQ0jRwcMFM0tN\n7yQPBey7pje6bz/JcApeDVyUU/8pRp2KZLPoQlYINAMey7QYvuqN7/5CSg==\n-----END PUBLIC KEY-----\n"
+        ],
+        "name": "Acme Observability"
+      },
+      "source": "https://example.com/acme/connector-harborlog",
+      "support": {
+        "url": "https://example.com/acme/help"
+      },
+      "title": "Acme connector for harborlog",
+      "versions": [
+        {
+          "artifact": "oci://registry.example.com/acme/connector-harborlog@sha256:7dc96f776c8423e57a2785489a3f9c43fb6e756876d6ad9a9cac4aa4e72ec193",
+          "attestations": [
+            {
+              "digest": "sha256:76a8277347f52530e1cf979175a178980b3a180d176165c985d85f7e142f1eed",
+              "type": "https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1"
+            }
+          ],
+          "compat": [],
+          "integrates": [
+            {
+              "credential": "read-only",
+              "license": "AGPL-3.0-only OR LicenseRef-commercial",
+              "system": "harborlog",
+              "tested": [
+                "1.4.0"
+              ],
+              "versions": ">=1.2 <2"
+            }
+          ],
+          "license": "Apache-2.0",
+          "manifestDigest": "sha256:4814d92093ac8a0f4a2163ab87dee509ba306a58f5888be0edcb2fcd0712028b",
+          "requires": {
+            "definitions": {
+              "signals": [
+                "0.1"
+              ],
+              "tools": [
+                "0.1"
+              ]
+            }
+          },
+          "runtimes": [],
+          "version": "0.10.0",
+          "yanked": "the label map drops the severity of an alert"
+        },
+        {
+          "artifact": "oci://registry.example.com/acme/connector-harborlog@sha256:d0f631ca1ddba8db3bcfcb9e057cdc98d0379f1bee00e75a545147a27dadd982",
+          "attestations": [
+            {
+              "digest": "sha256:7c1c97df17c066924822b0af09a65251554962c61e23329aed04cd19020dc3b8",
+              "type": "https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1"
+            }
+          ],
+          "compat": [],
+          "integrates": [
+            {
+              "credential": "read-only",
+              "license": "AGPL-3.0-only OR LicenseRef-commercial",
+              "system": "harborlog",
+              "tested": [
+                "1.4.0"
+              ],
+              "versions": ">=1.2 <2"
+            }
+          ],
+          "license": "Apache-2.0",
+          "manifestDigest": "sha256:9c0abe51c6e6655d81de2d044d4fb194931f058c0426c67c7285d8f5657ed64a",
+          "requires": {
+            "definitions": {
+              "signals": [
+                "0.1"
+              ],
+              "tools": [
+                "0.1"
+              ]
+            }
+          },
+          "runtimes": [],
+          "version": "0.9.0"
+        },
+        {
+          "artifact": "oci://registry.example.com/acme/connector-harborlog@sha256:f55ff16f66f43360266b95db6f8fec01d76031054306ae4a4b380598f6cfd114",
+          "attestations": [
+            {
+              "digest": "sha256:f46dd28a5499d8efef0b8fb8ee1ec1c5a5e407c9381741d576ba8deb4f59ec3f",
+              "type": "https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1"
+            }
+          ],
+          "compat": [],
+          "integrates": [
+            {
+              "credential": "read-only",
+              "license": "AGPL-3.0-only OR LicenseRef-commercial",
+              "system": "harborlog",
+              "tested": [
+                "1.4.0"
+              ],
+              "versions": ">=1.2 <2"
+            }
+          ],
+          "license": "Apache-2.0",
+          "manifestDigest": "sha256:2c3a4249d77070058649dbd822dcaf7957586fce428cfb2ca88b94741eda8b07",
+          "requires": {
+            "definitions": {
+              "signals": [
+                "0.1"
+              ],
+              "tools": [
+                "0.1"
+              ]
+            }
+          },
+          "runtimes": [],
+          "version": "0.1.0"
+        }
+      ]
+    },
+    {
+      "id": "beta/night-hours",
+      "publisher": {
+        "id": "beta",
+        "keys": [
+          "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDPUA/g3IPqH6QTcfQ0jRwcMFM0tN\n7yQPBey7pje6bz/JcApeDVyUU/8pRp2KZLPoQlYINAMey7QYvuqN7/5CSg==\n-----END PUBLIC KEY-----\n"
+        ],
+        "name": "Beta"
+      },
+      "renamedTo": "beta/quiet-hours",
+      "source": "https://example.com/beta/night-hours",
+      "support": {
+        "email": "help@example.com"
+      },
+      "title": "Night hours",
+      "versions": [
+        {
+          "artifact": "oci://registry.example.com/beta/night-hours@sha256:8b5cc4df7eec7d32a7814eca4af047ae33b2d52342667715682e19c25b0b9faa",
+          "attestations": [],
+          "compat": [],
+          "license": "MIT",
+          "manifestDigest": "sha256:ac0f09c0f8bf5e7a4b063d863255f16d8ce9abe600e288d934cf313bcbff63eb",
+          "requires": {
+            "definitions": {
+              "notifiers": [
+                "0.1"
+              ]
+            },
+            "remoteProtocol": [
+              0
+            ]
+          },
+          "runtimes": [
+            "remote"
+          ],
+          "version": "1.1.0"
+        }
+      ]
+    },
+    {
+      "id": "beta/quiet-hours",
+      "publisher": {
+        "id": "beta",
+        "keys": [
+          "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDPUA/g3IPqH6QTcfQ0jRwcMFM0tN\n7yQPBey7pje6bz/JcApeDVyUU/8pRp2KZLPoQlYINAMey7QYvuqN7/5CSg==\n-----END PUBLIC KEY-----\n"
+        ],
+        "name": "Beta"
+      },
+      "source": "https://example.com/beta/quiet-hours",
+      "support": {
+        "email": "help@example.com"
+      },
+      "title": "Quiet hours",
+      "versions": [
+        {
+          "artifact": "oci://registry.example.com/beta/quiet-hours@sha256:8b53639f152c8fc6ef30802fde462ba0be9cf085f7580dc69efd72e002abbb35",
+          "attestations": [
+            {
+              "digest": "sha256:f451a61749c611ba0fa0e16c61831db44f38c611dff25879cf271a24c81a88b6",
+              "type": "https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1"
+            }
+          ],
+          "compat": [
+            {
+              "checked": "2026-12-23T09:30:00Z",
+              "release": "0.1.0",
+              "status": "suite-passed",
+              "suite": {
+                "notifiers": 1
+              }
+            }
+          ],
+          "license": "MIT OR Apache-2.0",
+          "manifestDigest": "sha256:e788103ee15318fcd2af9b73b4ebbb33a903b020de7b307d71f5fed0f433e548",
+          "requires": {
+            "definitions": {
+              "notifiers": [
+                "0.1"
+              ]
+            },
+            "remoteProtocol": [
+              0
+            ]
+          },
+          "runtimes": [
+            "remote"
+          ],
+          "version": "1.2.0"
+        }
+      ]
+    },
+    {
+      "id": "contrib/runbooks",
+      "publisher": {
+        "id": "contrib",
+        "keys": [
+          "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDPUA/g3IPqH6QTcfQ0jRwcMFM0tN\n7yQPBey7pje6bz/JcApeDVyUU/8pRp2KZLPoQlYINAMey7QYvuqN7/5CSg==\n-----END PUBLIC KEY-----\n"
+        ],
+        "name": "The project"
+      },
+      "source": "https://example.com/contrib/runbooks",
+      "support": {
+        "url": "https://example.com/contrib/help"
+      },
+      "title": "Host runbooks",
+      "versions": [
+        {
+          "artifact": "oci://registry.example.com/contrib/runbooks@sha256:3f524cdc07a11d7c6220bdb049fe8dd41b27483c96cc59b581e022d547290d69",
+          "attestations": [
+            {
+              "digest": "sha256:625e0f649de27800fc3bcf4c118ef79f69dcb762c2e73fbb1cfce0e7a86f6b80",
+              "type": "https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1"
+            }
+          ],
+          "compat": [],
+          "license": "CC-BY-4.0",
+          "manifestDigest": "sha256:e4ab4e3b1493d5a997b4e51cdefbaa10570ef3ea9432bd72e7b6a89654ceb7f6",
+          "requires": {
+            "definitions": {}
+          },
+          "runtimes": [],
+          "version": "0.1.0"
+        }
+      ]
+    }
+  ],
+  "serial": 1
+}

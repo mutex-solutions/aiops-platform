@@ -161,8 +161,35 @@ func TestDistributionHoldsTheReleaseTablePlusTheTestPlugins(t *testing.T) {
 	// and blob-s3 of group 4 with the consumers
 	// secrets-probe and blob-probe (ADR-064 decisions 13, 14 and 16), and
 	// telemetry and http-server of group 5 with their consumers telemetry-probe and http-probe
-	// (ADR-064 decisions 17 and 18), and the two ledgers of group 7 (ADR-064 decision 33).
-	if len(d.Registry.Modules) != 71 {
+	// (ADR-064 decisions 17 and 18), the two ledgers of group 7 (ADR-064 decision 33), the
+	// audit test provider and its probe consumer of S4a (ADR-045, addition of 2026-12-23 on
+	// audit), dialer-guarded of S5 with its consumer dialer-probe (ADR-064 decision 19;
+	// ADR-062 decision 30) and identity with identity-service-token and identity-oidc (ADR-066 decisions 2 to
+	// 4), plugin-inventory and plugin-index of S6a with their consumers inventory-probe and index-probe, plugin-manager with the
+	// listener manager-probe, and fleet and fleet-composer of S7
+	// with their consumer fleet-probe, the six
+	// rows of the fleet templates and gateway-renderer with its consumer gateway-probe
+	// (04-c3-agent-fleet-gateway.md sections 2.4 and 4), and of S8a the two query rows with
+	// their consumer query-probe (03-c3-kernel.md section 5) and the two providers of models
+	// with the gateway that dispatches them (00-decisions.md section 2.1 row 13), its consumer
+	// llm-probe, and of S5 pii-pseudonym
+	// and notifications, the dispatcher of notifiers, with its consumer
+	// notifiers-probe (ADR-066 decisions 12 to 14), and of S4a audit-chain, tenant-lifecycle
+	// with its listener create-listener (ADR-065 decision 11), and tenant-directory with
+	// tenants-test, its stand-in for a composition with no database, and tenant-trees with the
+	// toy of tenant scope that it mounts, tenant-toy (ADR-065 decision 5), and of S5
+	// change-hub, credential-lease with the mechanism lease-static, remediation with the executor
+	// executor-noop and verify-readback, with their consumer changes-probe (ADR-066 decisions 1 and 8 to 10), identity-oidc,
+	// notifier-webhook and notifier-email, approval with its consumers approval-surface-api and
+	// approval-probe (ADR-066 decision 6); of S6a command-index, and of S4a admin-api (ADR-065 decision 14); and of S7 auth
+	// with its consumer tokens-probe (ADR-068 decisions 2 to 6), fleet-agentapi (decision 34),
+	// fleet-sweeper and command-fleet (decisions 36 and 37), stack-provisioning (decision 30),
+	// and auth-endpoints and auth-keys (as built, 2026-12-24), of S6a plugin-manager
+	// with its consumer manager-probe (ADR-067 decision 1), and of S5 command-audit (ADR-066 decision 17); and of S8b
+	// signal-core with its four rows (ADR-047, the addition on signals), correlate, which it asks, storm-mode,
+	// and the test provider of incidents that both read; and the toys of test/policy-bypass: freeze-toy, freeze-tree,
+	// rogue-approval and rogue-consumer.
+	if len(d.Registry.Modules) != 153 {
 		t.Fatalf("%d modules", len(d.Registry.Modules))
 	}
 	// The test table is the release table plus the test plugins, never the other way.

@@ -34,6 +34,7 @@ func TestLaunchConformance(t *testing.T) {
 			{Key: launch.ModuleSchemasKey.Name(), Plugins: []string{s.Consumer.ID}},
 			{Key: launch.DrainedKey.Name(), Plugins: []string{s.Consumer.ID}},
 			{Key: launch.AvailabilityRecheckKey.Name(), Plugins: []string{s.Consumer.ID}},
+			{Key: launch.LogTapKey.Name(), Plugins: []string{s.Consumer.ID}},
 		}
 		f.durable = map[string]string{"conformance-durable": conformance.DurableKey.Name()}
 		f.reg.Keys[s.Sidecars.Name()] = s.Sidecars

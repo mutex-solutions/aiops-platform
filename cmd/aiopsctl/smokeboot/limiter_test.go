@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/limiter"
 	sqlplatform "github.com/mutex-solutions/aiops-platform/plugins/sql-platform"
 	sqlpostgres "github.com/mutex-solutions/aiops-platform/plugins/sql-postgres"
+	auditfake "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0/fake"
 	clockfake "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0/fake"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
@@ -97,7 +98,9 @@ func limiterReplica(t *testing.T, dsn, prefix string, clk kernel.Plugin, cfg any
 	root, info := kerneltest.New(t), moduleOf(t, limiter.Plugin)
 	launcher.TableFn = func(kernel.Entry, string) (launch.ModuleInfo, bool) { return info, true } // it alone asks sql
 	launcher.AvailabilityRecheckFn = func(k kernel.AnyKey) error { return root.Notify(context.Background(), k) }
-	kerneltest.Mount(root, lp, clk)
+	_, chain := auditfake.New()
+	_, directory := tenantsfake.New()
+	kerneltest.Mount(root, lp, clk, chain, directory)
 	if err := root.Plugin(sqlpostgres.Plugin, map[string]any{"dsn": loginDSN(t, dsn, prefix, driver.PrincipalRuntimeLogin), "rolePrefix": prefix}).Await(t.Context()); err != nil {
 		t.Fatal(err)
 	}

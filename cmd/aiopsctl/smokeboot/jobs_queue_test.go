@@ -621,6 +621,46 @@ func TestJobsQueueUniqueUnderLoadOnDSN(t *testing.T) {
 func TestJobsQueueUnloadsInAnOutageOnDSN(t *testing.T) {
 	t.Parallel()
 	s := newJobsSite(t, nil)
+	s.unloadInAnOutage(t, nil)
+}
+
+// TestJobsQueueUnloadsAsItsClientStartsOnDSN: the same of a client that has not started every
+// queue. They start one after the other, each with a write, and the first run jobs by then. On a slow
+// disk an outage comes between two of them. Here the write after that of the queue of the job waits
+// for a lock of the test, and fails.
+func TestJobsQueueUnloadsAsItsClientStartsOnDSN(t *testing.T) {
+	t.Parallel()
+	s := newJobsSite(t, nil)
+	s.unload(s.env.Provider)
+	// River takes the queues that it starts in any order. A start that comes to that of the job last
+	// fails, and the next one has another order.
+	s.exec("DELETE FROM jobs_queue.river_queue")
+	s.exec(`CREATE FUNCTION jobs_queue.hold_the_start() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+		IF NEW.name <> 'stable_reconcile' AND EXISTS (SELECT FROM jobs_queue.river_queue WHERE name = 'stable_reconcile') THEN
+			PERFORM pg_advisory_xact_lock(1);
+			RAISE 'an outage';
+		ELSIF NEW.name = 'stable_reconcile' AND (SELECT count(*) FROM jobs_queue.river_queue) = 16 THEN
+			DELETE FROM jobs_queue.river_queue;
+			RETURN NULL;
+		END IF;
+		RETURN NEW; END $$`)
+	s.exec("CREATE TRIGGER hold_the_start BEFORE INSERT ON jobs_queue.river_queue FOR EACH ROW EXECUTE FUNCTION jobs_queue.hold_the_start()")
+	lock, err := s.admin.Begin(t.Context())
+	if err == nil {
+		_, err = lock.Exec(t.Context(), "SELECT pg_advisory_xact_lock(1)")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Rollback(context.Background()) }() // where the case ends early
+	s.env.Mounts(t, s.launcher, jobsqueue.Plugin, nil)
+	s.unloadInAnOutage(t, lock)
+}
+
+// unloadInAnOutage takes the database from the provider while it runs a job, whose result it cannot
+// write then, and unloads it. The client is still starting where lock holds it up.
+func (s *jobsSite) unloadInAnOutage(t *testing.T, lock pgx.Tx) {
+	t.Helper()
 	c := s.env.Consumer(t, jobsCaller, jobKinds("work")...)
 	started, finish := make(chan struct{}, 1), make(chan struct{})
 	if err := c.Jobs.Handle(c.Context, "work", func(context.Context, jobs.Job) error { started <- struct{}{}; <-finish; return nil }); err != nil {
@@ -629,12 +669,21 @@ func TestJobsQueueUnloadsInAnOutageOnDSN(t *testing.T) {
 	enqueueJobs(t, c.Jobs, "acme", 1, jobs.Job{Kind: "work"})
 	<-started
 	login, _ := s.db.BootstrapRole(driver.PrincipalRuntimeLogin)
-	role := pgx.Identifier{login}.Sanitize()
+	role, sessions := pgx.Identifier{login}.Sanitize(), "pg_stat_activity WHERE usename = '"+login+"'"
+	if lock != nil {
+		s.until("a start that waits", func() bool { return s.count(sessions+" AND wait_event = 'advisory'") == 1 })
+	}
 	s.exec("ALTER ROLE " + role + " NOLOGIN")
 	defer s.exec("ALTER ROLE " + role + " LOGIN")
-	s.exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1", login)
+	s.exec("SELECT pg_terminate_backend(pid) FROM " + sessions + " AND wait_event IS DISTINCT FROM 'advisory'")
 	close(finish)
-	time.Sleep(time.Second) // the first try to write the result has failed
+	time.Sleep(1500 * time.Millisecond) // two tries to write the result have failed
+	if lock != nil {
+		if err := lock.Rollback(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		s.exec("SELECT pg_terminate_backend(pid) FROM " + sessions) // the next try is a second away
+	}
 	if err := errors.Join(s.env.Provider.Dispose(t.Context()), s.env.Provider.Await(t.Context())); err != nil {
 		t.Errorf("the unload: %v", err)
 	}

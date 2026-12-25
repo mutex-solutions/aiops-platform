@@ -1,21 +1,43 @@
 # aiopsctl profile render --dump-hooks
-digest sha256:32366eaaa4ef956d5b6ef00d04b719a8395dc82431453a060ef7d1073479a524
+digest sha256:8a1fde76dfd7991ec25d3cadca7f48d7b1c354da630877740bd34b6aeb9c0b21
 roles all
 
 hook composition/applied
   1. stage 0 (default) plugin aiops/readiness row readiness
 
+hook incident/correlate
+  1. stage 0 (storm) plugin aiops/storm-mode row storm-mode
+
+hook incident/investigate
+  1. stage 0 (default) plugin aiops/storm-mode row storm-mode
+
 hook internal/config sealed to aiops/config-refs
   1. stage 0 (default) plugin aiops/config-refs row config-refs
 
-hook internal/status sealed to aiops/readiness, aiops/restart-policy
-  1. stage 0 (default) plugin aiops/readiness row readiness
-  2. stage 0 (default) plugin aiops/restart-policy row restart-policy
+hook internal/status sealed to aiops/plugin-inventory, aiops/readiness, aiops/restart-policy
+  1. stage 0 (default) plugin aiops/plugin-inventory row plugin-inventory
+  2. stage 0 (default) plugin aiops/readiness row readiness
+  3. stage 0 (default) plugin aiops/restart-policy row restart-policy
 
 hook loader/entry-init sealed to aiops/durable
   1. stage 0 (default) plugin aiops/durable row durable
+
+hook loader/patch-context sealed to aiops/tenant-trees
+  1. stage 0 (default) plugin aiops/tenant-trees row tenant-trees
+
+hook reload/committer
+  1. stage 0 (default) plugin aiops/readiness row readiness
 
 hook reload/operation
   1. stage 0 (default) plugin aiops/durable row durable
   2. stage 0 (default) plugin aiops/readiness row readiness
   3. stage 0 (default) plugin aiops/restart-policy row restart-policy
+  4. stage 0 (default) plugin aiops/tenant-trees row tenant-trees
+
+hook tenant/create
+  1. stage 0 (default) plugin aiops/stack-provisioning row stack-provisioning
+  2. stage 0 (default) plugin aiops/tenant-directory row tenant-directory
+  3. stage 0 (default) plugin aiops/tenant-trees row tenant-trees
+
+hook tenant/purge
+  1. stage 0 (default) plugin aiops/stack-provisioning row stack-provisioning

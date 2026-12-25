@@ -1,0 +1,58 @@
+# aiops-sdk manifest wrote this file from plugin.toml: do not edit it by hand.
+manifestVersion: "1.0"
+id: "example/notifier-remote-python"
+version: "0.1.0"
+title: "Remote example notifier in Python"
+description: "A notifier with quiet hours that writes each message to its standard output, in a process of its own."
+license: "Apache-2.0"
+publisher:
+  id: "example"
+source: "https://example.com/example/notifier-remote-python"
+support:
+  url: "https://example.com/example/notifier-remote-python/issues"
+stability: "experimental"
+scope:
+  - "process"
+runtimes:
+  - "remote"
+entrypoint: "python -m example_notifier_remote_python"
+uses: []
+provides: []
+registers:
+  - key: "notifiers"
+    major: 0
+hooks:
+  - hook: "notify/pre-send"
+    stage: "window"
+configSchema:
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+  "additionalProperties": false
+  "examples":
+    - "name": "ops"
+      "quiet_from": 22
+      "quiet_to": 6
+      "receives":
+        - "incident"
+        - "digest"
+  "properties":
+    "name":
+      "default": "notifier-remote-python"
+      "type": "string"
+    "quiet_from":
+      "default": 0
+      "type": "integer"
+    "quiet_to":
+      "default": 0
+      "type": "integer"
+    "receives":
+      "items":
+        "type": "string"
+      "type": "array"
+  "type": "object"
+durable: []
+requires:
+  remoteProtocol:
+    - 0
+  definitions:
+    "notifiers":
+      - "0.1"

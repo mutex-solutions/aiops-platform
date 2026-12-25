@@ -59,6 +59,7 @@ func Run(t *testing.T, mount Mount) {
 			{"limiter.O7 the bucket refuses when it is empty and refills on the clock", bucket},
 			{"limiter.O8 a lowered limit refuses the next lease and accepts a release", lowered},
 			{"limiter.O9 a malformed request is refused", malformed},
+			{"limiter.O10 a release whose context has ended still gives back what was not used", lateRelease},
 		} {
 			rec.Run(t, c.name, func(t *testing.T) { c.run(t, mount(t)) })
 		}
@@ -252,6 +253,25 @@ func holderDies(t *testing.T, env *Env) {
 	alive.free(t, tenantA, kept, 1)
 	must(t, taken.Release(t.Context(), 0))
 	alive.free(t, tenantA, slots(0, 2), 2)
+}
+
+// lateRelease is the end of a call that ran out of time: whatever Release says then, the
+// provider ends the lease with the units that it named.
+func lateRelease(t *testing.T, env *Env) {
+	h := holderOf(t, env)
+	ended, cancel := context.WithCancel(as(t, tenantA))
+	cancel()
+	for _, keep := range []bool{false, true} {
+		r := limiter.Request{Name: "slots", Amount: 3, Limit: 4, Keep: keep}
+		if err := h.take(t, tenantA, r).Release(ended, 1); err != nil && !errors.Is(err, context.Canceled) {
+			t.Errorf("Release with a context that has ended = %v; want nothing or the end of the context", err)
+		}
+		if !keep {
+			h.free(t, tenantA, r, 3)
+			continue
+		}
+		h.free(t, tenantA, r, 2) // beside the one of the first lease
+	}
 }
 
 func tenants(t *testing.T, env *Env) {

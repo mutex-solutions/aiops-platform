@@ -1,0 +1,21 @@
+id: beta/quiet-hours
+publisher:
+  id: beta
+  name: Beta
+  keys:
+    - |
+      -----BEGIN PUBLIC KEY-----
+      MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDPUA/g3IPqH6QTcfQ0jRwcMFM0tN
+      7yQPBey7pje6bz/JcApeDVyUU/8pRp2KZLPoQlYINAMey7QYvuqN7/5CSg==
+      -----END PUBLIC KEY-----
+title: Quiet hours
+source: https://example.com/beta/quiet-hours
+support: {email: help@example.com}
+versions:
+  - version: 1.2.0
+    artifact: oci://registry.example.com/beta/quiet-hours@sha256:8b53639f152c8fc6ef30802fde462ba0be9cf085f7580dc69efd72e002abbb35
+    manifestDigest: sha256:e788103ee15318fcd2af9b73b4ebbb33a903b020de7b307d71f5fed0f433e548
+    runtimes: [remote]
+    license: MIT OR Apache-2.0
+    requires: {remoteProtocol: [0], definitions: {notifiers: ["0.1"]}}
+    attestations: [{type: "https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1", digest: sha256:f451a61749c611ba0fa0e16c61831db44f38c611dff25879cf271a24c81a88b6}]

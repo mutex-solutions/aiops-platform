@@ -1,0 +1,15 @@
+usage: aiopsctl index compose [<dir>] [--out <file>] [--previous <document>] [--key <file>] [--against <version>=<dist.yaml>]... [--check]
+
+Lint the entries of an index and compose them into one document.
+
+Flags:
+  --out <file>                     the document to write (default: index.json)
+  --previous <document>            the document before this one, a file or a URL, whose serial this one follows
+  --key <file>                     the public key file that verifies the document before, or the word release for the release key
+  --against <version>=<dist.yaml>  gate the newest version of each plugin against the signed manifest of a release
+  --check                          check alone, as for a pull request, and write nothing
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

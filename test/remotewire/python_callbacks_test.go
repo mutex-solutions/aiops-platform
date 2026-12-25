@@ -26,6 +26,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0"
 	secretsfake "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/fake"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
@@ -34,6 +35,7 @@ import (
 	remotekv "github.com/mutex-solutions/aiops-platform/sdk/remote/def/kv/v0"
 	remotemetrics "github.com/mutex-solutions/aiops-platform/sdk/remote/def/metrics/v0"
 	remotesecrets "github.com/mutex-solutions/aiops-platform/sdk/remote/def/secrets/v0"
+	remotetenants "github.com/mutex-solutions/aiops-platform/sdk/remote/def/tenants/v0"
 	remotetracer "github.com/mutex-solutions/aiops-platform/sdk/remote/def/tracer/v0"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
@@ -98,8 +100,8 @@ func (s tracerServer) Export(_ context.Context, in *remotetracer.ExportRequest) 
 	return &remotetracer.ExportReply{}, nil
 }
 
-// pythonCallbacks serves the callbacks of a remote row as the proxy does, from the fakes of kv, blob
-// and secrets, which the row resolves in a kernel under the tenant acme, and from r.
+// pythonCallbacks serves the callbacks of a remote row as the proxy does, from the fakes of kv, blob,
+// secrets and tenants, which the row resolves in a kernel under the tenant acme, and from r.
 func pythonCallbacks(t testing.TB, r *received) func(context.Context, *remotev0.Callback) ([]byte, error) {
 	t.Helper()
 	kf, kp := kvfake.New()
@@ -112,14 +114,17 @@ func pythonCallbacks(t testing.TB, r *received) func(context.Context, *remotev0.
 	bf.Modules(scope)
 	sf.Modules(scope)
 	sf.Seed("acme", "acme/clients", "", "api-token", []byte("s3cret"))
+	tf, tp := tenantsfake.New()
+	tf.Put(tenants.Record{ID: "acme", Plan: "team", Status: tenants.StatusActive, Cohort: "early", Pool: "shared-2", Cell: "cell-7"}, tenants.Limits{Version: 1})
 	served := make(chan map[string]remote.CallbackServer, 1)
 	root := kerneltest.New(t)
-	for _, p := range []kernel.Plugin{kp, bp, sp, {ID: "aiops/remote", Inject: []kernel.Dep{kernel.Need(kv.Key), kernel.Need(blob.Key), kernel.Need(secrets.Key)},
+	for _, p := range []kernel.Plugin{kp, bp, sp, tp, {ID: "aiops/remote", Inject: []kernel.Dep{kernel.Need(kv.Key), kernel.Need(blob.Key), kernel.Need(secrets.Key), kernel.Need(tenants.Key)},
 		Apply: func(c *kernel.Context, _ any) error {
 			served <- map[string]remote.CallbackServer{
 				remotekv.Definition:      remotekv.Serve(kv.Key.Of(c)),
 				remoteblob.Definition:    remoteblob.Serve(blob.Key.Of(c)),
 				remotesecrets.Definition: remotesecrets.Serve(secrets.Key.Of(c)),
+				remotetenants.Definition: remotetenants.Serve(tenants.Key.Of(c)),
 				remotemetrics.Definition: remotemetrics.Callbacks(metricsServer{r}),
 				remotetracer.Definition:  remotetracer.Callbacks(tracerServer{r}),
 			}
@@ -184,6 +189,11 @@ func TestPythonCallbackClients(t *testing.T) {
 	want, _ := json.Marshal(append(slices.Concat(each, each), "733363726574", nil))
 	if got := strings.ReplaceAll(run("data"), " ", ""); got != string(want) {
 		t.Errorf("kv, blob and secrets: %s, want %s", got, want)
+	}
+	// The record of the tenant of the connection, once more for a request that names another.
+	const record = `["acme", "team", "active", "early"]`
+	if got, want := run("tenant"), "["+record+", "+record+"]"; got != want {
+		t.Errorf("tenants: %s, want %s", got, want)
 	}
 	if got, want := run("refused"), `["bound", "`+kv.ErrKeyRequired.Error()+`", "the field aiops.def.kv.v0.GetRequest.key is not valid UTF-8"]`; got != want {
 		t.Errorf("the refusals: %s, want %s", got, want)

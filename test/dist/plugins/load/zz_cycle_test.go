@@ -26,24 +26,24 @@ func TestCycle(t *testing.T) {
 	sqlFake := sqlfake.For(t, zzplugin.Plugin)
 	blobFake, blobPlugin := blobfake.New()
 	eventsFake, eventsPlugin := eventsfake.New()
+	metricsFake, metricsPlugin := metricsfake.New()
 	httpFake, httpPlugin := httpfake.New()
 	jobsFake, jobsPlugin := jobsfake.New()
 	kekFake, kekPlugin := kekfake.New()
 	kvFake, kvPlugin := kvfake.New()
 	limiterFake, limiterPlugin := limiterfake.New()
-	metricsFake, metricsPlugin := metricsfake.New()
 	secretsFake, secretsPlugin := secretsfake.New()
 	cycle.Run(t, zzplugin.Plugin, nil, nil,
 		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
 		cycle.Fake{Plugin: sqlFake.Plugin, Inventory: sqlFake.Fake.Inventory},
 		cycle.Fake{Plugin: blobPlugin, Inventory: blobFake.Inventory},
 		cycle.Fake{Plugin: eventsPlugin, Inventory: eventsFake.Inventory},
+		cycle.Fake{Plugin: metricsPlugin, Inventory: metricsFake.Inventory},
 		cycle.Fake{Plugin: httpPlugin, Inventory: httpFake.Inventory},
 		cycle.Fake{Plugin: jobsPlugin, Inventory: jobsFake.Inventory},
 		cycle.Fake{Plugin: kekPlugin, Inventory: kekFake.Inventory},
 		cycle.Fake{Plugin: kvPlugin, Inventory: kvFake.Inventory},
 		cycle.Fake{Plugin: limiterPlugin, Inventory: limiterFake.Inventory},
-		cycle.Fake{Plugin: metricsPlugin, Inventory: metricsFake.Inventory},
 		cycle.Fake{Plugin: secretsPlugin, Inventory: secretsFake.Inventory},
 	)
 }

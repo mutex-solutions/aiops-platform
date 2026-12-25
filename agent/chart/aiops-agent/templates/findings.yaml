@@ -1,0 +1,90 @@
+{{- with .Values.findings }}
+{{- if .scanner }}
+{{- $name := "aiops-agent-findings" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{ include "aiops-agent.labels" $ | nindent 4 }}
+automountServiceAccountToken: false
+---
+# It may list the reports of the scanner and the namespaces that they are of, and nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ printf "%s-%s" $name $.Release.Namespace }}
+  labels: {{ include "aiops-agent.labels" $ | nindent 4 }}
+rules:
+  - {apiGroups: [""], resources: [namespaces], verbs: [list]}
+  {{- if eq .format "wgpolicy" }}
+  - {apiGroups: [wgpolicyk8s.io], resources: [policyreports, clusterpolicyreports], verbs: [list]}
+  {{- else }}
+  - {apiGroups: [openreports.io], resources: [reports, clusterreports], verbs: [list]}
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "%s-%s" $name $.Release.Namespace }}
+  labels: {{ include "aiops-agent.labels" $ | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ printf "%s-%s" $name $.Release.Namespace }}}
+subjects:
+  - {kind: ServiceAccount, name: {{ $name }}, namespace: {{ $.Release.Namespace }}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{ include "aiops-agent.labels" $ | nindent 4 }}
+data:
+  profile.yaml: |
+    bundles: [aiops-core, aiops-cli, aiops-stack-cli]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  labels: {{ include "aiops-agent.labels" $ | nindent 4 }}
+spec:
+  schedule: {{ .schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: {{ $name }}
+            app.kubernetes.io/instance: {{ $.Release.Name }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ $name }}
+          automountServiceAccountToken: true
+          {{- include "aiops-agent.pod" $ | nindent 10 }}
+          nodeSelector: {kubernetes.io/os: linux}
+          initContainers: {{ include "aiops-agent.authorities" $ | nindent 12 }}
+          containers:
+            - name: push
+              {{- include "aiops-agent.container" $ | nindent 14 }}
+              args:
+                - findings
+                - push
+                - {{ printf "--url=%s" .url | quote }}
+                - {{ printf "--cluster=%s" (index $.Values "k8s-monitoring").cluster.name | quote }}
+                - {{ printf "--scanner=%s" .scanner | quote }}
+                - {{ printf "--format=%s" .format | quote }}
+                - --token-file=/run/aiops/ingest/token
+              resources: {{ toYaml .resources | nindent 16 }}
+              volumeMounts:
+                - {name: home, mountPath: /etc/aiops, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+                - {name: ingest, mountPath: /run/aiops/ingest, readOnly: true}
+          volumes:
+            - {name: home, configMap: {name: {{ $name }}, items: [{key: profile.yaml, path: profiles/cli/profile.yaml}]}}
+            - {name: tmp, emptyDir: {}}
+            - {name: ingest, secret: {secretName: {{ .tokenSecret }}}}
+{{- end }}
+{{- end }}

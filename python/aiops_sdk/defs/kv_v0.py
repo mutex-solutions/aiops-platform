@@ -15,7 +15,7 @@ from ._kv_v0_pb2 import DeleteReply, DeleteRequest, GetReply, GetRequest, SetRep
 
 
 #: The definition of this module, as Identify and the manifest name it.
-DEFINITION = Definition(name="kv", major=0, minor=1, mark="callback")
+DEFINITION = Definition(name="kv", major=0, minor=2, mark="callback")
 
 #: The keys that a plugin calls through the call context.
 KV = Key(name="kv", major=0, attribute="kv")

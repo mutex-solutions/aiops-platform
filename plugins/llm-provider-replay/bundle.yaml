@@ -1,0 +1,4 @@
+# The row of aiops/llm-provider-replay as an artifact carries it: one row, disabled. It runs in
+# the roles of its dispatcher (03-c3-kernel.md section 9), in development and in tests only.
+- insert:
+    - {id: llm-provider-replay, plugin: aiops/llm-provider-replay, roles: [api, worker], enabled: false, config: {cassettes: [model.cassette.jsonl]}}

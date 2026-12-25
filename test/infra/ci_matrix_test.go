@@ -5,6 +5,7 @@ package infra
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -35,6 +36,33 @@ func TestCIMatrixIsTheProviderList(t *testing.T) {
 		}
 		if !strings.Contains(text, c.want) {
 			t.Errorf("%s has no line %q in %q", c.file, strings.TrimSpace(c.want), c.job)
+		}
+	}
+}
+
+// make expands the right side of := and the names on the line of a rule while it reads the file, so
+// a variable that a later line sets is empty there: CHARTS_DIR was "/charts" that way.
+func TestTheMakefileReadsNoVariableThatALaterLineSets(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sets := regexp.MustCompile(`^(?:export )?([A-Za-z_][\w.-]*)\s*[:?+]?=|^define (\w+)`)
+	now, names := regexp.MustCompile(`^(?:export )?[\w.-]+\s*:=|^[^\t#=]*:(?:[^=]|$)`), regexp.MustCompile(`\$[({]([\w.-]+)[)}]`)
+	lines, set := strings.Split(string(data), "\n"), map[string]int{}
+	for i, l := range lines {
+		if m := sets.FindStringSubmatch(l); m != nil && set[m[1]+m[2]] == 0 {
+			set[m[1]+m[2]] = i + 1
+		}
+	}
+	for i, l := range lines {
+		if !now.MatchString(l) {
+			continue
+		}
+		for _, m := range names.FindAllStringSubmatch(l, -1) {
+			if set[m[1]] > i+1 {
+				t.Errorf("line %d reads %s, which line %d sets: %s", i+1, m[1], set[m[1]], l)
+			}
 		}
 	}
 }

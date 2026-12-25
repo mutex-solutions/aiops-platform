@@ -1,0 +1,27 @@
+loki.source.windowsevent "application" {
+	eventlog_name = "Application"
+	forward_to    = [loki.relabel.identity.receiver]
+}
+
+loki.source.windowsevent "system" {
+	eventlog_name = "System"
+	forward_to    = [loki.relabel.identity.receiver]
+}
+
+loki.relabel "identity" {
+	forward_to = [argument.logs.value]
+
+	rule {
+		source_labels = ["fleet_collector_id"]
+		regex         = "^$"
+		target_label  = "fleet_collector_id"
+		replacement   = sys.env("AIOPS_AGENT_ID")
+	}
+
+	rule {
+		source_labels = ["host_name"]
+		regex         = "^$"
+		target_label  = "host_name"
+		replacement   = constants.hostname
+	}
+}

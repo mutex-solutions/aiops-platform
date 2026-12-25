@@ -5,20 +5,26 @@ package core
 import (
 	"context"
 	"fmt"
-	"slices"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/durable/internal/ledger"
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	driver "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 )
 
-// ownedNamespace returns the namespace that a definition owns, by the name of its key. The
-// outbox of events is the one instance at S3 (ADR-064 decision 26). The leader makes it
-// from this data and never from the copy of a provider.
+// ownedNamespaces are those of the definitions that own one: the outbox of events (ADR-064
+// decision 26) and the chains of audit (ADR-066 decision 18). The leader makes each from this
+// data and never from the copy of a provider.
+func ownedNamespaces() []sd.Namespace { return []sd.Namespace{events.Outbox, audit.Chains} }
+
+// ownedNamespace returns the namespace that a definition owns, by the name of its key.
 func ownedNamespace(key string) (sd.Namespace, bool) {
-	if key == events.Key.Name() {
-		return events.Outbox, true
+	for _, ns := range ownedNamespaces() {
+		if ns.Key.Name() == key {
+			return ns, true
+		}
 	}
 	return sd.Namespace{}, false
 }
@@ -29,7 +35,7 @@ func parseOwned(e map[string]any) (string, error) {
 	key, _ := e["key"].(string)
 	ns, ok := ownedNamespace(key)
 	if !ok {
-		return "", fmt.Errorf("%w: the definition of %q owns no namespace", ErrDeclaration, key)
+		return "", fmt.Errorf("%w: the definition of %q owns no namespace", ledger.ErrDeclaration, key)
 	}
 	digest, err := ns.Digest()
 	if err != nil {
@@ -37,43 +43,9 @@ func parseOwned(e map[string]any) (string, error) {
 	}
 	if version, _ := asInt(e["version"]); e["name"] != ns.Name || version != ns.Version || e["digest"] != digest {
 		return "", fmt.Errorf("%w: the provider was built against another %s: it declares %v version %v with digest %.12v, and this binary has %s version %d with digest %.12s",
-			ErrDeclaration, key, e["name"], e["version"], e["digest"], ns.Name, ns.Version, digest)
+			ledger.ErrDeclaration, key, e["name"], e["version"], e["digest"], ns.Name, ns.Version, digest)
 	}
 	return key, nil
-}
-
-// Owned records what one provider holds of the namespace of a definition: active while it
-// has its rights and policy there, and detached once they are revoked. The namespace itself
-// has no record and is never dropped (ADR-064 decision 12).
-type Owned struct{ Key, PluginID, State string }
-
-// RecordOwned records the state of a provider in the namespace of a definition.
-func (m *Memory) RecordOwned(o Owned) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	k := Owned{Key: o.Key, PluginID: o.PluginID}
-	if m.owned[k] == o.State {
-		return nil
-	}
-	if m.writer != nil {
-		if err := m.writer.SaveOwned(o); err != nil {
-			return err
-		}
-	}
-	m.owned[k] = o.State
-	return nil
-}
-
-// Owned lists the providers of every definition-owned namespace, sorted.
-func (m *Memory) Owned() []Owned {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []Owned
-	for k, state := range m.owned {
-		out = append(out, Owned{k.Key, k.PluginID, state})
-	}
-	slices.SortFunc(out, func(a, b Owned) int { return slices.Compare([]string{a.Key, a.PluginID}, []string{b.Key, b.PluginID}) })
-	return out
 }
 
 // OwnedRow is one row of durable_owned.
@@ -109,13 +81,10 @@ func (a *activation) loadOwned(ctx context.Context, tx sql.Tx) error {
 	if len(rows) == pageSize {
 		return fmt.Errorf("durable_owned holds %d providers or more", pageSize)
 	}
-	a.memory.mu.Lock()
-	defer a.memory.mu.Unlock()
 	for _, r := range rows {
-		if !validState(r.State) {
-			return fmt.Errorf("%w: registry row of a provider %+v", ErrDeclaration, r)
+		if err := a.memory.LoadOwned(Owned(r)); err != nil {
+			return err
 		}
-		a.memory.owned[Owned{Key: r.Key, PluginID: r.PluginID}] = r.State
 	}
 	return nil
 }
@@ -139,7 +108,7 @@ func (a *activation) expandOwned(ctx context.Context, pluginID string, keys []st
 		if err != nil {
 			return err
 		}
-		if err := a.memory.RecordOwned(Owned{key, pluginID, StateActive}); err != nil {
+		if err := a.memory.RecordOwned(Owned{Key: key, PluginID: pluginID, State: StateActive}); err != nil {
 			return err
 		}
 		_, err = driver.ApplyNamespace(ctx, a.migration, a.prefix, ns)
@@ -163,7 +132,7 @@ func (a *activation) revokeOwned(ctx context.Context, pluginID string) error {
 		}
 		ns, ok := ownedNamespace(o.Key)
 		if !ok {
-			return fmt.Errorf("%w: this binary knows no namespace of %q", ErrDeclaration, o.Key)
+			return fmt.Errorf("%w: this binary knows no namespace of %q", ledger.ErrDeclaration, o.Key)
 		}
 		p, err := a.provider(pluginID)
 		if err != nil {
@@ -171,18 +140,6 @@ func (a *activation) revokeOwned(ctx context.Context, pluginID string) error {
 		}
 		if err := driver.RevokeNamespace(ctx, a.migration, a.prefix, ns, p); err != nil {
 			return fmt.Errorf("revoke the rights of %s in the namespace of %s: %w", pluginID, o.Key, err)
-		}
-	}
-	return nil
-}
-
-// moveOwned records the state of a plugin in each namespace that it has, or had, rights in.
-func (m *Memory) moveOwned(pluginID, state string) error {
-	for _, o := range m.Owned() {
-		if o.PluginID == pluginID && o.State != StatePurged {
-			if err := m.RecordOwned(Owned{o.Key, pluginID, state}); err != nil {
-				return err
-			}
 		}
 	}
 	return nil

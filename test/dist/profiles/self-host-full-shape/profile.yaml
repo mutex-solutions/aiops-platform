@@ -1,4 +1,5 @@
 # Test-only, the shape of self-host-full (ADR-064 decision 34): the bundles of that profile
-# in its order (00-decisions.md:516) as far as their rows exist, then the bundle of the
-# restart suite. One process runs it with --role all (03-c3-kernel.md:547).
+# in its order (00-decisions.md:516) that need nothing outside the stores of the tests, then the
+# bundle of the restart suite. aiops-stack waits for a gateway, and agent-base comes with it. One
+# process runs it with --role all (03-c3-kernel.md:547).
 bundles: [aiops-core, aiops-base, aiops-selfhost, infra-load]

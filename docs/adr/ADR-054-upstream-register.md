@@ -355,6 +355,14 @@ entry, and cosign is pinned as a CI tool with its entry (ADR-060 decisions 23 an
     `suffix-ok` now has its first case; U7's clause on a row of the allow-list lands
     with the register's first entry whose `plugins` name a base provider row.
 
+    Note of 2026-12-23, accepted on that day under the owner's delegation of 2026-12-05
+    (ADR-025 decision 2), with `sdk/entity`: the Kubernetes item gives the token
+    `k8s` one more place, `sdk/entity/`. `00` §8.1 and `07` §4.6 write the host form
+    `k8s/<cluster>/<node>` into the reference grammar, so the package that checks the form
+    holds its first part, a stored key that no other word replaces. The register carries it
+    as an item of its own with that token alone, so that no other protocol name of the item
+    enters the package. `00:267` is not edited, since `00` §8.1 states the form.
+
     Note of 2026-12-11, group 4, decided under the owner's delegation of
     2026-12-05 (G4-D23, G4-D40, G4-D54). Group 4 adds no item to this list and
     edits no line of the table. The item of `python` and `cpython` that decision
@@ -534,6 +542,25 @@ entry, and cosign is pinned as a CI tool with its entry (ADR-060 decisions 23 an
     PostgreSQL and query dialect items, since its places hold a fake and a suite, those of
     the `operations` definition (question Q10 (b), decision 45). From S2b U3 reads
     `python/` as decision 37 says.
+    Note of 2026-12-23, decided under the owner's delegation of 2026-12-05: the file form
+    of a cassette, fixed with the first ones, those of `llm-provider-replay` and
+    `llm-provider-openai-compatible`. A cassette is a file of JSON lines whose name ends in
+    `.cassette.jsonl`. Its first line is the header, an object with `cassette`, the version
+    of the form, 1; `kind`, which says what the lines after it are; `upstream`, the id of
+    the entry whose output the file copies, or the empty string for a file that was written
+    by hand; `attribution`, the line that a copy owes (licence record §2.2); and a free
+    `note`. Two kinds exist: `llmProviders`, a call of a provider of models to a line, whose
+    Go is `llmproviders.Cassette` and which a `Recorder` writes and a `Replay` answers from,
+    and `http`, a request and its answer to a line, which the tests of a plugin that speaks
+    a protocol replay. The clause has its case now: `tools/register` finds every cassette of
+    the repository, one under `testdata` too, and fails for a header that does not read, an
+    `upstream` that is no entry, a copy with no attribution, and a copy outside
+    `plugins/<plugin>/`, `contrib/<plugin>/` and `fixtures/<plugin>/` of the `plugins` of
+    its entry. Alternatives: a cassette found by its directory alone, which a copy in
+    another place escapes; one YAML document, as the usual record-and-replay libraries
+    write, which a recorder cannot append to and which would keep neither the bytes of a
+    chunk nor a stable diff; the wire of one protocol for every cassette, which would tie
+    the replay of the model to an upstream's API.
 
 ### Working rule
 
@@ -2347,6 +2374,10 @@ stand.
       too.
     - **Not chosen:** to admit both modules and leave the listener to the call rules of
       plugin vet.
+    - Note of 2026-12-24 (ADR-066, the addition on P17), on what the two modules import: U2
+      admits `sdk/entity` in both, since the messages of `approval` and `changes` hold entity
+      references, and `sdk/gate` in `sdk/remotehost`, which carries `On` of a gate over the
+      session. Both are libraries of the SDK module with no upstream.
 
     Note of 2026-12-01 (the owner answers of 2026-12-01 on group 1; the addition of
     that date under ADR-041 decision 35 lists the set): answer 4 of the owner answers
@@ -2571,6 +2602,89 @@ that group 4 adds to the register.
   no linked module and no importer. `blob-s3` stays on the base provider allow-list as the
   provider of the S3 API, one of the protocols of decision 9; whether "S3" may stand in an
   id is question Q14 of the licence record (ADR-064 decision 53).
+
+## Addition of 2026-12-23 (S7): the images of the dev compose file and the agent
+
+Status: dated addition under the owner's delegation of 2026-12-05, made with the commit that
+adds `deploy/compose` and `agent/install` and taken by the scope record of S7 (ADR-068
+decisions 27 and 31).
+
+- **Eight images and one package.** Each image of `deploy/compose/dev.yaml` has an entry with
+  the mode `pull` and `default: true`, whose `role` is the service: `gateway-proxy`, `mimir`,
+  `loki`, `tempo`, `pyroscope` and `grafana` are new, and `postgresql` and `seaweedfs` gain the
+  mode beside `tool`. `agent` has the mode `user-installs`: the host fetches the package from
+  its upstream, and the four sums in its evidence are the pin table that `Enrol` answers from.
+  The readings are section 13 of the licence record.
+- **The entries keep the names of their upstreams as ids**, as `postgresql` and `seaweedfs` do,
+  except `gateway-proxy` and `agent`, whose roles the plan of S7 names. An id of the register is
+  no id of the SDK, a chart or a compose file, so decision 14 does not reach it.
+- **The names enter U1 with the entries**, so five places of `00` are reworded in the same
+  commit, as decision 22 has it: rows 7, 8 and 10 of §2.1 and the first stage of §5.6 name the
+  role, and an upstream only after "default:". No statement of those rows changes.
+- **U1 on the compose file.** `test/deploy` holds each service, network and file name of
+  `deploy/` against the names of the register, until U8 lints deployments (the table of the
+  checks above). The server image is a variable, for which `prepare.sh` takes a reference by
+  digest alone, since the digest of an image of ours is each release's.
+
+## Addition of 2026-12-23 (S7; ADR-068 decisions 9 and 31): the gateway suite, the exporter and the linked modules
+
+Status: dated addition under the owner's delegation of 2026-12-05, accepted with ADR-068 before
+the code it permits.
+
+- **How the suite of `gateway` meets U3** (the open item of `04` section 9). The suite under
+  `sdk/def/gateway/v0/conformance` holds what a client and an upstream can see, and names and
+  imports no upstream. Its route table holds paths that carry upstream names, so the caller
+  gives it: `gateway-renderer` writes the table by hand beside its render, inside the plugin
+  that U1 allows those wire names to as code of the default stack bundle (decision 9). What
+  reads the proxy itself is a test of that plugin. Options: (a) this split; (b) the suite on
+  the exception list of U3, which would let a definition name one implementation; (c) no suite
+  and only tests of the renderer, which leaves a second provider nothing to pass. Taken: (a).
+- **The proxy stays in no process of ours.** `gateway-proxy` has the modes `tool` and `pull`:
+  the binary for the job `gateway-suite`, by its SHA-256, and the image by digest in the
+  compose file. The renderer writes JSON with the standard library and links no module of the
+  proxy's control plane.
+- **`telemetry-otlp` joins the base provider allow-list** (decision 10) as its ninth row, the
+  provider of OTLP, one of the protocols of decision 9, when its entry has a verdict. It is a row outside
+  `aiops-core` that wraps the OpenTelemetry SDK at v1.44.0 (ADR-064 decision 18; its note of
+  2026-12-23 on the exporter names the parts that are linked and the one indirect module
+  that their versions raise), and `otlp` in its id names the protocol. `00` section 4.3 and `03`
+  section 3 already describe such a row, so no line of theirs changes but the list of the
+  register. `log-export` is a row of `aiops-core`, imports no upstream (decision 23), and hands
+  its records to it. Not taken: an exporter on the standard library, which would keep an
+  encoder of three signals in step with a protocol that has one maintained elsewhere.
+- **The modules of the fleet API**: `connectrpc.com/connect` v1.21.1 and
+  `github.com/grafana/alloy-remote-config` v0.0.12, linked in `plugins/fleet-agentapi` and
+  `plugins/fleet` alone (U2), and in the cases of `test/agent` that make the calls of an agent
+  (ADR-068 decision 34). Linking the generated messages is taken over a copy of the
+  `.proto`, which would bring its licence text and a `NOTICE` line into the tree (`04`, the
+  table of upstreams). Each entry lands with its licence row, read at the pin, in the commit
+  that first imports the module.
+- **The plugins inside the image of the dashboard server.** The image bundles the four data
+  source plugins that the compose file uses, by the build files of the server at v13.3.1, which
+  pin no version of them. They are part of the image that is pulled by digest and are no entry
+  of their own while nothing of ours ships them. Their versions are read from the image in the
+  exit of S7 and written into the evidence of the entry `grafana` (ADR-053 decision 7).
+
+## Addition of 2026-12-23 (S8a): the places of the query dialects
+
+Status: proposed with the commit that adds the two query definitions, under the owner's
+delegation of 2026-12-05; it stands once the scope record of S8a takes it.
+
+- **The exception of the two query dialect keys names two files.** The definitions of
+  `metricsQuery` and `logsQuery` have to say which dialect each is. `loki` is a name of the
+  register since the compose file of S7, and the test of U1 already reads `prometheus` as
+  one. The item gains the places `sdk/def/metricsquery/v0/metricsquery.go` and
+  `sdk/def/logsquery/v0/logsquery.go`, whose doc comments say it. The fakes, the suites and
+  their corpora stay outside, so U3 still refuses the names there: they write a path of the
+  API from below its base, and for logs the provider alone names that base. Alternative: the
+  directories of the two definitions, which would let the names into the suites and into code.
+- **The corpora are recorded, and say so with no name.** Each `corpus.json` gives the release,
+  the digest of the image and the day. The two images are
+  `quay.io/prometheus/prometheus:v3.13.5@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9`
+  and
+  `grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e`,
+  each run unmodified on 2026-12-23 with the synthetic samples of its seed file alone. Neither
+  is started by a build, a test or CI, and the compose file has its own pins.
 
 Note of 2026-12-23 (S3, group 8): the S0 probes are deleted (ADR-064 decision 49), so
 `plugins/jobs-river` leaves the importers of River and of pgx, and `jobs-queue` is the one

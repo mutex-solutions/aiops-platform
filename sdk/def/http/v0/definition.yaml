@@ -1,11 +1,17 @@
 # Layout: 07-c4-plugin-sdk.md:525-534 (R13), fixed by ADR-060 decision 7.
 # Contract: 00-decisions.md:217, 03-c3-kernel.md:109, 07-c4-plugin-sdk.md:465, ADR-064
-# decision 17. http/request is a gate: nothing dispatches it before S5.
+# decision 17, ADR-066 decisions 3 and 5 and its addition on P04. 0.2 adds the permission of a
+# route, which every route names, so a plugin of 0.1 registers none and compatibleFrom is not
+# set; it makes http/request a gate of sdk/gate, and suite revision 2 runs handlers. It also
+# adds the route of a mint point, which brings its tenantMint in place of a permission (ADR-068
+# decision 34), and that of the public keys, KeySet, which is for everybody (as built, there). It says where
+# the internal listener of a process is, Admin in run/admin.json, and which certificate a request
+# came in on (ADR-067 decisions 9 and 10).
 key: http
-version: "0.1"
+version: "0.2"
 stability: preview
 class: {provider: bound, consumer: open}
 remote: "no"
-suite: 1
+suite: 2
 hooks:
   http/request: {stages: [default], access: signed, remote: "no"}

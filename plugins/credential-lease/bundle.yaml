@@ -1,0 +1,3 @@
+# The row of aiops/credential-lease as an artifact carries it: one row, disabled.
+- insert:
+    - {id: credential-lease, plugin: aiops/credential-lease, roles: [worker], enabled: false, config: {}}

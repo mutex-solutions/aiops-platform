@@ -38,6 +38,10 @@ var (
 // resolved for, whatever ctx derives from, and no call takes one. Every method returns
 // kernel.ErrInactive once the provider is released. A method commits on its own, and may be
 // called in a transaction of sql.
+//
+// A provider that keeps an audit chain appends a record of each change to that of the tenant,
+// in the commit of Put or Delete. So a caller whose own transaction has appended to that chain
+// ends it first: each would wait for the other (audit.Audit.AppendTx).
 type Secrets interface {
 	// Get returns a copy of the secret, or ErrNotFound.
 	Get(ctx context.Context, name string) ([]byte, error)

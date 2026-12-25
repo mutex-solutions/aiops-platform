@@ -1,0 +1,9 @@
+# Layout: 07-c4-plugin-sdk.md:525-534 (R13), fixed by ADR-060 decision 7.
+# Contract: 00-decisions.md section 2.1 row 7 and section 4.1; 04-c3-agent-fleet-gateway.md
+# sections 3.2 and 4. The HTTP behaviour of the gateway is the suite conformance.Proxy.
+key: gateway
+version: "0.1"
+stability: preview
+class: {provider: open, consumer: signed}
+remote: "no"
+suite: 1

@@ -29,4 +29,4 @@ requires:
   pluginApi: "0.6"
   definitions:
     commands: ["0.1"]
-    operations: ["0.7"]
+    operations: ["0.8"]

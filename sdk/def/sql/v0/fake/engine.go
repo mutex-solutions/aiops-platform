@@ -5,7 +5,6 @@ package fake
 import (
 	"context"
 	"errors"
-	"fmt"
 	"regexp"
 	"slices"
 	"sync/atomic"
@@ -128,7 +127,7 @@ func (l Logins) as(ctx context.Context, principal string, fn func(pgx.Tx) error)
 
 type engine struct {
 	plan                                               *driver.Plan
-	dsn, prefix                                        string
+	dsn, prefix, platformRole                          string
 	spec                                               driver.SchemaSpec
 	pool, maintenance, own, platform, admin, migration *pgxpool.Pool
 
@@ -143,13 +142,16 @@ func NewPostgres(dsn, prefix string, spec driver.SchemaSpec, plan *driver.Plan) 
 	return provider(&Fake{engine: &engine{dsn: dsn, prefix: prefix, spec: spec, plan: plan}})
 }
 
-func (e engine) open(c *kernel.Context) (*engine, error) {
-	maintenance := "" // for a participant alone
-	if len(e.spec.MaintenanceRoles) != 0 {
-		maintenance = e.spec.MaintenanceRoles[0]
+// maintenanceRole is "" for a plugin that is no participant.
+func (e *engine) maintenanceRole() string {
+	if len(e.spec.MaintenanceRoles) == 0 {
+		return ""
 	}
-	platform, err := driver.BootstrapRole(e.prefix, driver.PrincipalPlatformRole)
-	if err != nil {
+	return e.spec.MaintenanceRoles[0]
+}
+
+func (e engine) open(c *kernel.Context) (_ *engine, err error) {
+	if e.platformRole, err = driver.BootstrapRole(e.prefix, driver.PrincipalPlatformRole); err != nil {
 		return nil, err
 	}
 	if e.spec.Name == "" { // nobody provisioned the database, so it may be new
@@ -163,9 +165,9 @@ func (e engine) open(c *kernel.Context) (*engine, error) {
 		login, role string
 	}{
 		{&e.pool, driver.PrincipalRuntimeLogin, e.spec.Role},
-		{&e.maintenance, driver.PrincipalRuntimeLogin, maintenance},
+		{&e.maintenance, driver.PrincipalRuntimeLogin, e.maintenanceRole()},
 		{&e.own, driver.PrincipalPlatformLogin, e.spec.Role},
-		{&e.platform, driver.PrincipalPlatformLogin, platform},
+		{&e.platform, driver.PrincipalPlatformLogin, e.platformRole},
 		{&e.admin, driver.PrincipalRoleAdmin, ""},
 		{&e.migration, driver.PrincipalMigrationLogin, ""},
 	} {
@@ -240,7 +242,7 @@ func (e *engine) reached(ctx context.Context, declared int) bool {
 	return e.last.Load() >= int64(declared)
 }
 
-func (e *engine) run(ctx context.Context, pool *pgxpool.Pool, h tenants.Handle, fn func(sql.Tx) error, owners ...*kernel.Context) error {
+func (e *engine) run(ctx context.Context, pool *pgxpool.Pool, role string, platform bool, h tenants.Handle, fn func(sql.Tx) error, owners ...*kernel.Context) error {
 	leave, err := enter(owners)
 	if err != nil {
 		return err
@@ -253,7 +255,7 @@ func (e *engine) run(ctx context.Context, pool *pgxpool.Pool, h tenants.Handle, 
 	if err != nil {
 		return err
 	}
-	t := &tx{e: e, raw: raw, ctx: ctx, schema: e.spec.Name, tenant: h}
+	t := &tx{Identity: driver.Identify(ctx, raw, platform), e: e, raw: raw, tenant: h}
 	committed := false
 	defer func() {
 		if !committed {
@@ -261,10 +263,13 @@ func (e *engine) run(ctx context.Context, pool *pgxpool.Pool, h tenants.Handle, 
 		}
 		t.finish(committed)
 	}()
-	if _, err := raw.Exec(ctx, "SELECT set_config($1, $2, true)", driver.TenantSetting, h.Tenant()); err != nil {
+	if role == "" { // the database holds no plugin, only the logins
+		role = "none"
+	}
+	if err := driver.Enter(t, role, e.spec.Name, h.Tenant()); err != nil {
 		return err
 	}
-	if err := fn(t); err != nil {
+	if err := driver.Run(t, fn); err != nil {
 		return err
 	}
 	if err := errors.Join(t.admit(owners), ctx.Err()); err != nil {
@@ -275,32 +280,6 @@ func (e *engine) run(ctx context.Context, pool *pgxpool.Pool, h tenants.Handle, 
 	}
 	committed = true
 	return nil
-}
-
-const setIdentity = "SELECT set_config('role', $1, true), set_config('search_path', $2, true)"
-
-// as gives the transaction to the participant e and back, whichever way fn ends. Without
-// the way back nobody knows the role, so the transaction is broken for good.
-func (e *engine) as(t *tx, fn func(context.Context) error) (err error) {
-	if t.broken != nil {
-		return t.broken
-	}
-	var role, path string
-	if err := t.raw.QueryRow(t.ctx, "SELECT current_user, current_setting('search_path')").Scan(&role, &path); err != nil {
-		return err
-	}
-	defer func(schema string) {
-		t.schema = schema
-		if _, back := t.raw.Exec(t.ctx, setIdentity, role, path); back != nil {
-			t.broken = fmt.Errorf("sql fake: the role of the transaction is unknown: %w", back)
-			err = errors.Join(err, back)
-		}
-	}(t.schema)
-	if _, err := t.raw.Exec(t.ctx, setIdentity, e.spec.Role, quote(e.spec.Name)); err != nil {
-		return err
-	}
-	t.schema = e.spec.Name
-	return fn(t.ctx)
 }
 
 // listen opens a connection of its own under the plugin's role, which no pool ever holds.

@@ -39,6 +39,13 @@ func TakeLease(ctx context.Context, cfg *pgx.ConnConfig, key int64, act, holder 
 
 func (l *Lease) Done() <-chan struct{} { return l.s.Done() }
 
+func (l *Lease) Check(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return l.alive()
+}
+
 func (l *Lease) Release(ctx context.Context) error {
 	ended := l.s.life.Err() != nil
 	err := errors.Join(ctx.Err(), l.s.Close(ctx))

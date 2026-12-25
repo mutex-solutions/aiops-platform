@@ -1,0 +1,21 @@
+id: contrib/runbooks
+publisher:
+  id: contrib
+  name: The project
+  keys:
+    - |
+      -----BEGIN PUBLIC KEY-----
+      MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDPUA/g3IPqH6QTcfQ0jRwcMFM0tN
+      7yQPBey7pje6bz/JcApeDVyUU/8pRp2KZLPoQlYINAMey7QYvuqN7/5CSg==
+      -----END PUBLIC KEY-----
+title: Host runbooks
+source: https://example.com/contrib/runbooks
+support: {url: "https://example.com/contrib/help"}
+versions:
+  - version: 0.1.0
+    artifact: oci://registry.example.com/contrib/runbooks@sha256:3f524cdc07a11d7c6220bdb049fe8dd41b27483c96cc59b581e022d547290d69
+    manifestDigest: sha256:e4ab4e3b1493d5a997b4e51cdefbaa10570ef3ea9432bd72e7b6a89654ceb7f6
+    runtimes: []
+    license: CC-BY-4.0
+    requires: {definitions: {}}
+    attestations: [{type: "https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1", digest: sha256:625e0f649de27800fc3bcf4c118ef79f69dcb762c2e73fbb1cfce0e7a86f6b80}]
