@@ -360,6 +360,52 @@ client, since none of them knows a run.
   - *Size.* The definition has 470 lines, its fake 460 and its suite 640, and the row with the surface 2,110, comments
     included. The estimates above left out the comments, the counts that a run of an instance keeps in its row, and `Report`.
     The provisional caps are 600 (520 lines since the scrub reads the numbers of a schema), 500, 800 and 2,300.
+- **2026-12-24: the row of the release has a stand-in for a model (S8a; decision 7).** `aiops-base` has the row `llm-gateway`
+  beside `tools`, `agent-runs`, `ask-api` and the default harness. A row with no model does not start, and check 8 of the gate refuses a
+  bundle that disables the only provider of a bound key. So the config of the release has one entry, `default`, whose provider,
+  `unset`, no row registers and whose three rates are `"0"`. Decided under the owner's delegation of 2026-12-05.
+  (a) As stated; (b) no config, with which the row fails at each start of a site that has no model yet; (c) the row in
+  no bundle, so that a site inserts it, which `00` section 4.4 does not have. Taken: (a). It is no silent zero: a patch replaces
+  the whole config of a row, so a site that names its model states the price with it, or the row does not start.
+  `aiops-base` has the row `llm-provider-openai-compatible` beside it, disabled, since nobody can guess the address of a server: the same
+  patch enables it and gives it `baseURL`. `aiops-dev` does so for a server on the developer's machine, `http://localhost:8000/v1`, and a model
+  of the name `local` at no cost, and holds `llm-provider-replay`, disabled until the developer names the recordings.
+
+- **2026-12-24: the callbacks of `llm` are built, for a harness in a process of its own (S8a; decisions 1 and 11).** They are
+  `Limits`, `Stream`, `Next` and `Stop`, each with the run handle of ADR-051 decision 9, and no field of them names a run, a tenant, a model
+  or a provider. Decided under the owner's delegation of 2026-12-05:
+  - *A stream crosses as callbacks that take its parts.* A callback is one message and one `Result` (ADR-041 decision 8), and an
+    answer comes in parts. (a) `Stream` begins the answer and returns, `Next` waits for a part and returns all that are there, and
+    `Stop` ends it; (b) one callback with the whole answer, which shows no part before the last and cannot be given up; (c) a message
+    of the session with more than one `Result`, which changes the protocol in every SDK for one definition. Taken: (a). The proxy holds
+    64 parts that nobody asked for, and then the model waits, and at most 16 answers of a run at once.
+  - *What gives an answer up ends it at the model.* `Stop` returns once the model is no longer asked, so the last request of a run
+    finds its place. The end of the run ends every answer of it, whatever the harness does.
+  - *A refusal crosses as what it is*: `*Cap`, `*Budget` and `*Overloaded` with their fields, and `ErrTier`, `ErrDenied`, `ErrPaused`,
+    `ErrSuspended` and `ErrRequest` by name. The words of a provider or of a listener stay in the kernel process, which joins them to
+    the result of the run, so a job snoozes for an overload as it does for a harness of this process.
+  - *`llm` is `need` alone in `uses`*, since it is provider-bound. A plugin that lists it and serves no run is answered as for a run
+    that has ended: the key of an instance is that of the surface (decision 14), and hosted adds one for each remote instance.
+  - The mark `contrib` of `llmProviders` waits for its own proto, as decision 11 says.
+
+- **2026-12-24: the refused call that decision 13 builds the surface for is made at the exit of S8a.** `test/policy-bypass/agents`, attempt 7,
+  calls the surface of the built binary with the key of an instance: 200 while its run is open, 403 with `no_run` after it, and 401 for a key
+  that nobody made. The row that makes the key and opens the run is one of the test distribution, until `harness-external` does (S8b). The
+  cell of the failure matrix on an instance that is disabled has the key dropped with its row, and the call in flight ended.
+
+- **2026-12-25: the key of an external harness has its command (decisions 10 and 14).** The routes `/v1/admin/harness-keys/{instance}` and the commands
+  `harness setup` and `harness revoke` are those of ADR-003 decision 14. The answer has the limits of the model of each tier too, which the process
+  compacts by. `Totals.FirstRequest` is the digest of the first request of a run, over its messages, its tools and its schema as they left the gateway
+  (ADR-051, `wrapped-prompt`). `KeyIssuer` and `InstanceOf` say by the subject of a caller which instance it is.
+- **2026-12-25: a key has a record of its own in the chain (decision 10).** `llm-gateway` writes `llm_key.made` and `llm_key.deleted`, with
+  the instance as the object and nothing of the key, in the transaction that writes or deletes it. The record of the binding, which the
+  addition of 2026-12-23 took for that of the key, is written once: a key that was made anew voided the one before and ended its run, and
+  the chain did not say so. (a) As stated; (b) a record of the binding at each `PutBinding`, which says something that did not happen. Taken: (a),
+  decided under the owner's delegation of 2026-12-05.
+
+- **2026-12-26: the start of a stream** (decisions 4 and 8). Decided under the owner's delegation of 2026-12-05.
+  The first upstream event that is not a fault counts even where it says nothing visible. A later fault, an overload
+  included, is a broken stream: the request stays charged and is not tried again. A fault at the first event keeps its kind.
 
 ## Consequences
 

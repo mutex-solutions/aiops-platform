@@ -4,6 +4,7 @@ package llm
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,17 @@ type Request struct {
 	MaxTokens   int // of the answer; the caps and the model may allow less
 	Temperature *float64
 	Stop        []string
+}
+
+// Digest is "sha256:" and the digest of what r says to a model: its messages, its tools and the schema of
+// its answer, as JSON.
+func (r *Request) Digest() string {
+	b, _ := json.Marshal(struct {
+		Messages []llmproviders.Message
+		Tools    []llmproviders.ToolSpec
+		Answer   json.RawMessage
+	}{r.Messages, r.Tools, r.Answer}) // each has a form, or Check has refused r
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(b))
 }
 
 // For returns the request to model.

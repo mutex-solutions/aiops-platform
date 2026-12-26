@@ -1,8 +1,10 @@
-# The four data sources, each a query route of the gateway under the service token that the
+# The data sources of the four signals, each a query route of the gateway under the service token that the
 # kernel issued (00-decisions.md §5.4, 04 §4.1). The token is read at a start: write it into
 # dashboard-ui/service-token of the state directory, then restart dashboard-ui. The tenant
 # is that of the token. The switches keep a source from calls that the gateway does not route
-# (ADR-053 decision 4).
+# (ADR-053 decision 4). The fifth is what the kernel knows: the read-only views that its plugins
+# show on the database of the site, by the reader login, which may read nothing else (ADR-064, the
+# addition on the reader login).
 apiVersion: 1
 datasources:
   - name: Metrics
@@ -46,3 +48,19 @@ datasources:
     secureJsonData:
       httpHeaderValue1: Bearer $__file{/run/aiops/service-token}
       tlsCACert: $__file{/run/aiops-tls/ca.pem}
+  - name: Kernel
+    uid: kernel
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: $__file{/run/aiops/kernel-db-address}
+    user: aiops_s_reader_login
+    editable: false
+    jsonData:
+      database: aiops
+      sslmode: $__file{/run/aiops/kernel-db-sslmode}
+      postgresVersion: 1600
+      maxOpenConns: 5
+      maxIdleConns: 2
+      connMaxLifetime: 3600
+    secureJsonData:
+      password: $__file{/run/aiops/kernel-db-password}

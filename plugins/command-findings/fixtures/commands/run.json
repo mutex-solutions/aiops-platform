@@ -1,0 +1,5 @@
+[
+  {"argv": ["findings", "push", "--url", "https://example.com/v1/ingest/policyreport", "--cluster", "prod", "--scanner", "kyverno", "--format", "openreports"], "outcome": "ok", "stdout": "prod: 3 scopes of kyverno are sent, and the index is complete\n", "stderr": ""},
+  {"argv": ["findings", "push", "--cluster", "prod", "--scanner", "kyverno", "--format", "openreports"], "outcome": "usage", "stdout": "", "stderr": "--url is required"},
+  {"argv": ["findings", "push", "--url", "https://example.com/v1/ingest/policyreport", "--cluster", "prod", "--scanner", "kubescape", "--format", "kubescape", "--file", "absent.json"], "outcome": "error", "stdout": "", "stderr": "no such file"}
+]

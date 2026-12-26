@@ -35,7 +35,7 @@ func installable(t *testing.T) (env map[string]string, layout string) {
 	}
 	trusted.Write(t, home, testdist.Signed)
 	err := writeFiles(home, map[string]string{
-		"profiles/dev/aiops.patch.yml": "- insert:\n    - {id: spine, plugin: aiops-test/toy-spine, roles: [api], config: {workers: 2}}\n" +
+		"profiles/dev/aiops.patch.yml": noExecutor + "- insert:\n    - {id: spine, plugin: aiops-test/toy-spine, roles: [api], config: {workers: 2}}\n" +
 			"    - {id: store, plugin: aiops-test/toy-provider, roles: [api]}\n    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n",
 		"profiles/cli/profile.yaml": "bundles: [aiops-core, aiops-cli, toys]\n",
 		"bundles/toys/bundle.yaml":  "- insert:\n    - {id: spine, plugin: aiops-test/toy-spine, config: {workers: 2}}\n    - {id: store, plugin: aiops-test/toy-provider}\n",
@@ -89,6 +89,9 @@ func homeTree(t *testing.T, home string) map[string]string {
 func TestAnInstallKilledOrInterruptedLeavesTheProfileToTheProcess(t *testing.T) {
 	for _, killed := range []bool{true, false} {
 		t.Run(map[bool]string{true: "killed", false: "interrupted"}[killed], func(t *testing.T) {
+			if apart(t) {
+				return
+			}
 			env, layout := installable(t)
 			home, sent := env["AIOPS_HOME"], make(chan struct{}, 2)
 			managertest.Serve(t, home, managertest.Holds(func() { sent <- struct{}{} }, pluginmanager.Answer{Result: &wire.Result{ID: 3, Status: reload.Queued}}))

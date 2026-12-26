@@ -1,0 +1,77 @@
+# A plain metrics store, a plain logs store and the traces store, for the exit of S8a
+# (docs/architecture/08-profiles-roadmap-adrs.md section 2.2): what a site reads that runs no gateway
+# and none of our telemetry stack. A server of that site asks them over HTTP, with no credential and no
+# tenant header. It is no profile and no site: each start is empty but for the seeds, and nothing is kept.
+#
+#   docker compose -f ask-exit.yaml up --detach
+#   docker compose -f ask-exit.yaml port metrics-store 9090
+#
+# make s8a-exit-compose starts it, sends the logs store its seed and runs the cases of test/agentrun.
+# The seeds are those of the two corpora (sdk/def/metricsquery and sdk/def/logsquery), so what these
+# stores answer is what the corpora hold. Each image is unmodified, is pulled by digest from its own
+# registry and has its entry in tools/upstream-components.yaml; those of the logs and the traces store
+# are the ones of dev.yaml. Every port is on the loopback address, at a number that the system chooses.
+name: aiops-ask-exit
+
+services:
+  # Its samples are of December 2025, so they are written as blocks before the server starts, and are
+  # kept for longer than anybody runs this file. It scrapes nothing, itself included.
+  metrics-store:
+    image: prom/prometheus:v3.13.5@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9
+    entrypoint: [/bin/sh, -euc]
+    command:
+      - |
+        promtool tsdb create-blocks-from openmetrics /seed.txt /prometheus
+        echo 'global: {}' > /tmp/metrics-store.yaml
+        exec prometheus --config.file=/tmp/metrics-store.yaml --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=50y
+    volumes:
+      - ../../sdk/def/metricsquery/v0/conformance/corpus/seed.txt:/seed.txt:ro
+    ports: ["127.0.0.1::9090"]
+    security_opt: [no-new-privileges:true]
+
+  logs-store:
+    image: grafana/loki:3.7.9@sha256:0db216b630ae1f348a1584c67f3cead8b4c1fc839169a39501db664744158e28
+    command: [-config.file=/etc/aiops/logs-store.yaml]
+    configs:
+      - {source: logs-store, target: /etc/aiops/logs-store.yaml}
+    ports: ["127.0.0.1::3100"]
+    security_opt: [no-new-privileges:true]
+
+  traces-store:
+    image: grafana/tempo:3.1.1@sha256:64e2fbd56d9c2b3412a4b430a58ea59e91a670b1e75f920a0c702213ad145044
+    command: [-config.file=/etc/aiops/traces-store.yaml]
+    configs:
+      - {source: traces-store, target: /etc/aiops/traces-store.yaml}
+    ports: ["127.0.0.1::3200", "127.0.0.1::4318"]
+    security_opt: [no-new-privileges:true]
+
+configs:
+  # The lines of the seed are of one day, so they are taken however old they are, and a query of that
+  # day asks the ingester too, which has them until they are flushed.
+  logs-store:
+    content: |
+      auth_enabled: false
+      analytics: {reporting_enabled: false}
+      server: {http_listen_port: 3100}
+      common:
+        path_prefix: /loki
+        replication_factor: 1
+        instance_addr: 127.0.0.1
+        ring: {kvstore: {store: inmemory}}
+        storage: {filesystem: {chunks_directory: /loki/chunks, rules_directory: /loki/rules}}
+      schema_config:
+        configs:
+          - from: "2026-01-01"
+            store: tsdb
+            object_store: filesystem
+            schema: v13
+            index: {prefix: index_, period: 24h}
+      querier: {query_ingesters_within: 0s}
+      limits_config: {reject_old_samples: false}
+  traces-store:
+    content: |
+      usage_report: {reporting_enabled: false}
+      server: {http_listen_port: 3200}
+      distributor: {receivers: {otlp: {protocols: {http: {endpoint: "0.0.0.0:4318"}}}}}
+      storage: {trace: {backend: local, wal: {path: /var/tempo/wal}, local: {path: /var/tempo/blocks}}}
+      metrics_generator: {storage: {path: /var/tempo/generator}}

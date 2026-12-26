@@ -3,6 +3,7 @@
 package blobdir
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,5 +45,36 @@ func TestAnObjectIsOnTheDiskOnceItHasItsName(t *testing.T) {
 	}
 	if want := []string{"aiops", "."}; !slices.Equal(synced, want) {
 		t.Errorf("behind the delete the directories %q are synced, want %q", synced, want)
+	}
+}
+
+// Each directory is synced after the rename, and a disk that refuses is an error of the Put.
+func TestADiskThatRefusesTheNameFailsThePut(t *testing.T) {
+	const object = "objects/acme/o/n/a/b"
+	dir, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	var fails error
+	r := &row{sync: func(f *os.File) error {
+		if _, err := dir.Lstat(object); err != nil {
+			t.Errorf("%s is synced before the object has its name", f.Name())
+		}
+		return errors.Join(fails, f.Sync())
+	}}
+	put := func() error {
+		f, tmp, err := r.create(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return errors.Join(f.Close(), r.rename(dir, tmp, object))
+	}
+	if err := put(); err != nil {
+		t.Error(err)
+	}
+	fails = errors.New("the disk is gone")
+	if err := put(); !errors.Is(err, fails) {
+		t.Errorf("a Put whose name is not on the disk ends with %v", err)
 	}
 }

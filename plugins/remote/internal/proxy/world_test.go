@@ -4,7 +4,6 @@ package proxy_test
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -247,26 +246,42 @@ func buildWith(t testing.TB, lines *lines, echo kernel.Plugin, opts []kerneltest
 	return w
 }
 
-// absent returns an address of the loopback where nothing listens, held by a socket that
-// is bound to it and does not listen until free runs or the test ends, so that a dial
-// there is refused and no other process takes the port meanwhile.
-func absent(t testing.TB) (addr string, free func()) {
+// absent returns an address of the loopback where nothing listens, held until the test ends by a socket
+// that is bound to it and never listens: a dial there is refused, and no other socket of the host takes the
+// port. A listener that names it may have it, as often as it likes, since both have SO_REUSEADDR, which
+// net.Listen sets.
+func absent(t testing.TB) string {
 	t.Helper()
 	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var once sync.Once
-	free = func() { once.Do(func() { syscall.Close(fd) }) }
-	t.Cleanup(free)
-	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+	t.Cleanup(func() { syscall.Close(fd) })
+	if err := errors.Join(syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1), syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}})); err != nil {
 		t.Fatal(err)
 	}
 	sa, err := syscall.Getsockname(fd)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return fmt.Sprintf("127.0.0.1:%d", sa.(*syscall.SockaddrInet4).Port), free
+	return fmt.Sprintf("127.0.0.1:%d", sa.(*syscall.SockaddrInet4).Port)
+}
+
+// The port of an instance that is down waits for it, and no other socket of the host takes it.
+func TestAnInstanceThatIsDownKeepsItsPort(t *testing.T) {
+	w := newWorld(t)
+	in := w.serve(&instance{}, &w.instance, "a1")
+	w.want(w.mount(nil), kernel.Active) // so the server has its listener, which Stop closes before it returns
+	in.srv.Stop()
+	other := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error { // as a connection has it, which shares no port
+		var err error
+		return errors.Join(c.Control(func(fd uintptr) { err = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 0) }), err)
+	}}
+	if l, err := other.Listen(t.Context(), "tcp", in.addr); err == nil {
+		l.Close()
+		t.Error("another socket has the port of an instance that is down")
+	}
+	w.serve(in, &w.instance, "a2")
 }
 
 // write writes a file of the home.
@@ -464,11 +479,14 @@ func (l counting) Accept() (net.Conn, error) {
 // attempt.
 func (w *world) serve(in *instance, own *pair, attempt string) *instance {
 	w.t.Helper()
-	lis, err := net.Listen("tcp", cmp.Or(in.addr, "127.0.0.1:0"))
+	if in.addr == "" {
+		in.addr = absent(w.t)
+	}
+	lis, err := net.Listen("tcp", in.addr)
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	in.addr, in.opens, in.echoes = lis.Addr().String(), make(chan *remotev0.Open, 64), make(chan echoCall, 64)
+	in.opens, in.echoes = make(chan *remotev0.Open, 64), make(chan echoCall, 64)
 	var opts []grpc.ServerOption
 	if own != nil {
 		kernel := w.kernel.cert.Raw

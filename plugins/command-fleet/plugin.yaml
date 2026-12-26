@@ -5,7 +5,7 @@ manifestVersion: "1.0"
 id: aiops/command-fleet
 version: 0.1.0
 title: Fleet commands
-description: The commands agent list, agent revoke, agent token, agent features apply and service-token of aiopsctl, which call the management API of a fleet.
+description: The commands agent list, agent revoke, agent token, agent features and service-token of aiopsctl, which call the management API of a fleet.
 license: Apache-2.0
 publisher: {id: aiops}
 stability: experimental

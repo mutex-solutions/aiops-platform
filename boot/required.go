@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -63,7 +65,7 @@ type RequiredSet struct {
 // manifest apply only under the server rule (Composition.Server): aiopsctl turns it off
 // and checks the required rows only (ADR-064 decision 35). Neither applies to an agent
 // profile (Composition.Agent), whose set is what its layers mark. Where an executor row runs
-// in any role, the keys of the way of a write (executorKeys) join those of the manifest, so
+// in any role, the keys of the way of a write (executorKeys, wayOfAWrite) join those of the manifest, so
 // that no profile can write with no ledger. With roles, the
 // set applies to the rows that role runs (08-profiles-roadmap-adrs.md:459): a
 // required row of another role drops out, and so does a required key whose
@@ -83,7 +85,7 @@ func RequiredFor(c Composition, mods ModuleTable, dist DistManifest, roles []Rol
 	if c.Agent {
 		dist.RequiredRows, dist.RequiredKeys = nil, nil
 	} else if c.Server && runsExecutor(c, mods) {
-		dist.RequiredKeys = union(dist.RequiredKeys, executorKeys())
+		dist.RequiredKeys = wayOfAWrite(c, b, dist.RequiredRows, union(dist.RequiredKeys, executorKeys()))
 	}
 	if c.Server {
 		for _, k := range dist.RequiredKeys {
@@ -141,6 +143,50 @@ func RequiredFor(c Composition, mods ModuleTable, dist DistManifest, roles []Rol
 // ledger, the leases and the dispatcher (08-profiles-roadmap-adrs.md section 1.6). The
 // manifest cannot list them, since a release with no executor boots without them.
 func executorKeys() []string { return []string{"changes", "credentials", "executors"} }
+
+// wayOfAWrite returns keys with what the providers of the three keys of an executor need, followed
+// transitively, as far as the composition provides it from no row that is required already, by its id in
+// rows, by its own mark or by a key that is there. Boot
+// asks for the three where the manifest does not list them, so what they stand on is required with them, or
+// the last clause of gate check 7 would refuse the site for it. It only ever adds. The manifest of a
+// release lists all of it. The needs of observability keys and of config-refs are no part, as in a closure.
+func wayOfAWrite(c Composition, b builder, rows, keys []string) []string {
+	runs := runningRows(c, nil)
+	providers := func(k string) (out []string) {
+		for _, r := range c.Rows {
+			if runs[r.ID] && inSet(k, b.provides(r.ID)...) && b.realm(r.ID, k) == "" {
+				out = append(out, r.ID)
+			}
+		}
+		return out
+	}
+	inside, set := map[string]bool{}, map[string]bool{}
+	for _, r := range c.Rows {
+		inside[r.ID] = r.Required || inSet(r.ID, rows...)
+	}
+	for _, k := range keys {
+		set[k] = true
+		for _, id := range providers(k) {
+			inside[id] = true
+		}
+	}
+	for queue := executorKeys(); len(queue) > 0; queue = queue[1:] {
+		for _, id := range providers(queue[0]) {
+			for _, k := range b.needs(id) {
+				from := providers(k)
+				if set[k] || b.realm(id, k) != "" || k == configRefsReady || inSet(k, observability()...) || len(from) == 0 || slices.ContainsFunc(from, func(p string) bool { return inside[p] }) {
+					continue
+				}
+				set[k] = true
+				queue = append(queue, k)
+				for _, p := range from {
+					inside[p] = true
+				}
+			}
+		}
+	}
+	return sortedKeys(set)
+}
 
 // runsExecutor says whether a row that contributes to executors runs in any role, in the
 // process or in the tree of a tenant.

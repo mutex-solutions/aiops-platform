@@ -1,8 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package kernelside
 
 import (
 	"context"
 	"errors"
+	"io"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -11,6 +15,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
@@ -227,5 +232,170 @@ func TestCall(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+	}
+}
+
+// answered makes one call to a plugin that answers it with a status and a trailer.
+func answered(t testing.TB, code codes.Code, text string, trailer ...string) error {
+	t.Helper()
+	var calls atomic.Int32
+	c := over(t, serving(&calls, func(_ metadata.MD, _ *remotev0.Result, s grpc.ServerStream) error {
+		s.SetTrailer(metadata.Pairs(trailer...))
+		return status.Error(code, text)
+	}), Timings{})
+	if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+		t.Fatal(err)
+	}
+	return c.Invoke(timeout(t, 5*time.Second), 1, echo, &remotev0.Result{}, new(remotev0.Result))
+}
+
+// An error of a contribution that its definition names crosses with the name, in the trailer
+// aiops-error, and the kernel half of the adapter reads it from the error of the call. A name on
+// any other status is no name of an error, since only a contribution's own error has one (ADR-041
+// decision 10).
+func TestAnErrorOfADefinitionHasItsName(t *testing.T) {
+	name := func(err error) string {
+		n, _ := errors.AsType[interface {
+			error
+			ErrorName() string
+		}](err)
+		if n == nil {
+			return ""
+		}
+		return n.ErrorName()
+	}
+	if err := answered(t, codes.Unknown, "no payload", "aiops-error", "payload"); name(err) != "payload" || err.Error() != "no payload" {
+		t.Errorf("a named error reads as %#v with the name %q", err, name(err))
+	}
+	if err := answered(t, codes.Unknown, "no payload"); err == nil || name(err) != "" {
+		t.Errorf("an error with no name reads as %#v with the name %q", err, name(err))
+	}
+	for _, code := range []codes.Code{codes.Internal, codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted} {
+		if err := answered(t, code, "x", "aiops-error", "payload"); err == nil || name(err) != "" {
+			t.Errorf("%v with a name reads as %#v with the name %q", code, err, name(err))
+		}
+	}
+}
+
+// The text of a status is written by third-party code, and is logged and stored: it is cut, and
+// holds no NUL and nothing that is not UTF-8, which no text column takes.
+func TestTheTextOfAStatusIsBounded(t *testing.T) {
+	err := answered(t, codes.Unknown, "a\x00b\xff"+strings.Repeat("\u00e9", 1<<16))
+	if err == nil || len(err.Error()) > 4096 || !strings.HasPrefix(err.Error(), "a\ufffdb\ufffd\u00e9") || strings.ToValidUTF8(err.Error(), "") != err.Error() {
+		t.Errorf("a text of 128 KiB reads as one of %d bytes: %.20q", len(err.Error()), err)
+	}
+}
+
+// A reply under 4 MiB may still stand for millions of messages, each two bytes on the wire and
+// some hundred in memory. One of more than 65,536 is over a bound, before anything is decoded, and
+// the session stays.
+func TestAReplyOfTooManyMessages(t *testing.T) {
+	for n, ok := range map[int]bool{1 << 16: true, 1<<16 + 1: false} {
+		var calls atomic.Int32
+		c := over(t, serving(&calls, func(_ metadata.MD, _ *remotev0.Result, s grpc.ServerStream) error {
+			return s.SendMsg(&descriptorpb.FileDescriptorSet{File: make([]*descriptorpb.FileDescriptorProto, n)})
+		}), Timings{})
+		if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+			t.Fatal(err)
+		}
+		out := new(descriptorpb.FileDescriptorSet)
+		err := c.Invoke(timeout(t, 5*time.Second), 1, echo, &remotev0.Result{}, out)
+		if ok && (err != nil || len(out.File) != n) || !ok && !isStatus(err, codes.ResourceExhausted, remote.ReasonBound) || c.Err() != nil {
+			t.Errorf("a reply of %d messages: %v with %d of them, the session %v; want it taken: %v", n, err, len(out.File), c.Err(), ok)
+		}
+	}
+}
+
+// A call that is a stream has the metadata of any call, and both sides send in turn. Its end is io.EOF, or the
+// error of the plugin with its name; a message has the bounds of a request and of a reply; and the end of the
+// session is UNAVAILABLE, that of the caller's context alone CANCELLED (ADR-041 decisions 9, 10 and 19; decision
+// 35, the addition of 2026-12-24 on a remote harness).
+func TestACallThatIsAStream(t *testing.T) {
+	stream := func(t testing.TB, ctx context.Context, answer func(md metadata.MD, in *remotev0.Result, s grpc.ServerStream) error, do func(c *Conn, send, recv func(any) error) error) error {
+		t.Helper()
+		var calls atomic.Int32
+		c := over(t, serving(&calls, answer), Timings{})
+		if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+			t.Fatal(err)
+		}
+		return c.Stream(ctx, 42, echo, func(send, recv func(any) error) error { return do(c, send, recv) })
+	}
+	twice := func(md metadata.MD, in *remotev0.Result, s grpc.ServerStream) error {
+		if e := md.Get(remote.MetadataEffect); len(e) != 1 || e[0] != "42" || len(md.Get(remote.MetadataActivation)) != 1 {
+			return errors.New("the call names no registration")
+		}
+		for range 2 {
+			if err := s.SendMsg(&remotev0.Result{Payload: append([]byte("echo:"), in.Payload...)}); err != nil {
+				return err
+			}
+			if err := s.RecvMsg(in); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	ask := func(send, recv func(any) error, text string) (string, error) {
+		out := new(remotev0.Result)
+		err := send(&remotev0.Result{Payload: []byte(text)})
+		if err == nil {
+			err = recv(out)
+		}
+		return string(out.Payload), err
+	}
+	if err := stream(t, timeout(t, 5*time.Second), twice, func(_ *Conn, send, recv func(any) error) error {
+		for _, text := range []string{"a", "b"} {
+			if got, err := ask(send, recv, text); err != nil || got != "echo:"+text {
+				t.Errorf("a turn of a stream = %q, %v", got, err)
+			}
+		}
+		_, err := ask(send, recv, "c")
+		if !errors.Is(err, io.EOF) {
+			t.Errorf("after its end a stream reads %v, want io.EOF", err)
+		}
+		return nil
+	}); err != nil {
+		t.Error(err)
+	}
+	if err := stream(t, context.Background(), twice, nil); !errors.Is(err, ErrNoDeadline) {
+		t.Errorf("a stream with no deadline = %v", err)
+	}
+	one := func(_ *Conn, send, recv func(any) error) error { _, err := ask(send, recv, "a"); return err }
+	err := stream(t, timeout(t, 5*time.Second), func(_ metadata.MD, _ *remotev0.Result, s grpc.ServerStream) error {
+		s.SetTrailer(metadata.Pairs(remote.MetadataError, "ended"))
+		return status.Error(codes.Unknown, "the run has ended")
+	}, one)
+	if n, ok := errors.AsType[named](err); !ok || n.name != "ended" || err.Error() != "the run has ended" {
+		t.Errorf("a named error of a stream reads as %#v", err)
+	}
+	err = stream(t, timeout(t, 5*time.Second), func(_ metadata.MD, _ *remotev0.Result, s grpc.ServerStream) error {
+		return s.SendMsg(&descriptorpb.FileDescriptorSet{File: make([]*descriptorpb.FileDescriptorProto, 1<<16+1)})
+	}, func(_ *Conn, send, recv func(any) error) error {
+		return errors.Join(send(&remotev0.Result{}), recv(new(descriptorpb.FileDescriptorSet)))
+	})
+	if e, ok := errors.AsType[*remote.Error](err); !ok || e.Reason != remote.ReasonBound {
+		t.Errorf("a reply of too many messages = %v, want bound", err)
+	}
+	hold := func(_ metadata.MD, _ *remotev0.Result, s grpc.ServerStream) error {
+		<-s.Context().Done()
+		return s.Context().Err()
+	}
+	if err := stream(t, timeout(t, 5*time.Second), hold, func(c *Conn, send, recv func(any) error) error {
+		if err := send(&remotev0.Result{}); err != nil {
+			return err
+		}
+		c.Close()
+		return recv(new(remotev0.Result))
+	}); !isStatus(err, codes.Unavailable, "") || errors.Is(err, context.Canceled) {
+		t.Errorf("a stream across the end of its session = %#v, want UNAVAILABLE", err)
+	}
+	ctx, cancel := context.WithCancel(timeout(t, 5*time.Second))
+	if err := stream(t, ctx, hold, func(_ *Conn, send, recv func(any) error) error {
+		if err := send(&remotev0.Result{}); err != nil {
+			return err
+		}
+		cancel()
+		return recv(new(remotev0.Result))
+	}); !errors.Is(err, context.Canceled) {
+		t.Errorf("a stream whose caller left = %#v, want the end of its context", err)
 	}
 }

@@ -1,7 +1,7 @@
 {
   "uid": "aiops-fleet",
   "title": "Agent fleet",
-  "description": "The agents of the tenant, from their own self-monitoring series: configuration polls and lost data.",
+  "description": "The agents of the tenant: as the kernel knows them, and from their own self-monitoring series, configuration polls and lost data.",
   "tags": [
     "aiops"
   ],
@@ -40,9 +40,61 @@
     ]
   },
   "annotations": {
-    "list": []
+    "list": [
+      {
+        "name": "Incidents",
+        "enable": true,
+        "hide": false,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "iconColor": "red",
+        "target": {
+          "type": "tags",
+          "tags": [
+            "aiops",
+            "incident"
+          ],
+          "matchAny": false,
+          "limit": 100
+        }
+      },
+      {
+        "name": "Changes",
+        "enable": true,
+        "hide": false,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "iconColor": "blue",
+        "target": {
+          "type": "tags",
+          "tags": [
+            "aiops",
+            "change"
+          ],
+          "matchAny": false,
+          "limit": 100
+        }
+      }
+    ]
   },
-  "links": [],
+  "links": [
+    {
+      "title": "AIOps",
+      "type": "dashboards",
+      "tags": [
+        "aiops"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": false,
+      "icon": "external link",
+      "targetBlank": false
+    }
+  ],
   "panels": [
     {
       "id": 1,
@@ -493,6 +545,340 @@
           "expr": "{fleet_collector_id=~\"$agent\"} |~ \"level=(warn|error)\"",
           "legendFormat": "",
           "queryType": "range"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Agents",
+      "description": "The agents as the kernel knows them. One is lapsed when it is silent, and deaf when its telemetry comes and it asks for no configuration.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 24,
+        "h": 12
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": ""
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "failed": {
+                        "text": "failed",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "uncertain": {
+                        "text": "uncertain",
+                        "color": "red",
+                        "index": 1
+                      },
+                      "escalated": {
+                        "text": "escalated",
+                        "color": "red",
+                        "index": 2
+                      },
+                      "degraded": {
+                        "text": "degraded",
+                        "color": "red",
+                        "index": 3
+                      },
+                      "deaf": {
+                        "text": "deaf",
+                        "color": "red",
+                        "index": 4
+                      },
+                      "awaiting_approval": {
+                        "text": "awaiting_approval",
+                        "color": "orange",
+                        "index": 5
+                      },
+                      "pending_approval": {
+                        "text": "pending_approval",
+                        "color": "orange",
+                        "index": 6
+                      },
+                      "remediating": {
+                        "text": "remediating",
+                        "color": "orange",
+                        "index": 7
+                      },
+                      "applying": {
+                        "text": "applying",
+                        "color": "orange",
+                        "index": 8
+                      },
+                      "verifying": {
+                        "text": "verifying",
+                        "color": "orange",
+                        "index": 9
+                      },
+                      "rolling_back": {
+                        "text": "rolling_back",
+                        "color": "orange",
+                        "index": 10
+                      },
+                      "lapsed": {
+                        "text": "lapsed",
+                        "color": "orange",
+                        "index": 11
+                      },
+                      "open": {
+                        "text": "open",
+                        "color": "blue",
+                        "index": 12
+                      },
+                      "investigating": {
+                        "text": "investigating",
+                        "color": "blue",
+                        "index": 13
+                      },
+                      "running": {
+                        "text": "running",
+                        "color": "blue",
+                        "index": 14
+                      },
+                      "waiting": {
+                        "text": "waiting",
+                        "color": "blue",
+                        "index": 15
+                      },
+                      "planned": {
+                        "text": "planned",
+                        "color": "blue",
+                        "index": 16
+                      },
+                      "approved": {
+                        "text": "approved",
+                        "color": "blue",
+                        "index": 17
+                      },
+                      "applied": {
+                        "text": "applied",
+                        "color": "blue",
+                        "index": 18
+                      },
+                      "new": {
+                        "text": "new",
+                        "color": "blue",
+                        "index": 19
+                      },
+                      "resolved": {
+                        "text": "resolved",
+                        "color": "green",
+                        "index": 20
+                      },
+                      "completed": {
+                        "text": "completed",
+                        "color": "green",
+                        "index": 21
+                      },
+                      "rolled_back": {
+                        "text": "rolled_back",
+                        "color": "green",
+                        "index": 22
+                      },
+                      "synced": {
+                        "text": "synced",
+                        "color": "green",
+                        "index": 23
+                      },
+                      "passed": {
+                        "text": "passed",
+                        "color": "green",
+                        "index": 24
+                      },
+                      "closed": {
+                        "text": "closed",
+                        "color": "green",
+                        "index": 25
+                      },
+                      "polling": {
+                        "text": "polling",
+                        "color": "green",
+                        "index": 26
+                      },
+                      "complete": {
+                        "text": "complete",
+                        "color": "green",
+                        "index": 27
+                      },
+                      "merged": {
+                        "text": "merged",
+                        "color": "text",
+                        "index": 28
+                      },
+                      "denied": {
+                        "text": "denied",
+                        "color": "text",
+                        "index": 29
+                      },
+                      "expired": {
+                        "text": "expired",
+                        "color": "text",
+                        "index": 30
+                      },
+                      "not_evaluated": {
+                        "text": "not_evaluated",
+                        "color": "text",
+                        "index": 31
+                      },
+                      "excepted": {
+                        "text": "excepted",
+                        "color": "text",
+                        "index": 32
+                      },
+                      "revoked": {
+                        "text": "revoked",
+                        "color": "text",
+                        "index": 33
+                      },
+                      "cancelled": {
+                        "text": "cancelled",
+                        "color": "text",
+                        "index": 34
+                      },
+                      "incomplete": {
+                        "text": "incomplete",
+                        "color": "text",
+                        "index": 35
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Kind"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last call"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Version"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Enrolled"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Error"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Withheld"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT name AS \"Agent\", id AS \"Id\", kind AS \"Kind\", state AS \"State\", last_seen AS \"Last call\", agent_version AS \"Version\", remote_config_status AS \"Configuration\", error_message AS \"Error\", withheld AS \"Withheld\", enrolled_at AS \"Enrolled\" FROM fleet.agent_view ORDER BY state IN ('polling', 'revoked'), name LIMIT 2000"
         }
       ]
     }

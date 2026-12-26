@@ -10,8 +10,10 @@
 // variable names no program, and there a skip fails. The results of the pinned versions are in
 // ADR-047, its addition on signals.
 //
-// Two rows have no sender to run: that of findings, whose sender is a command of ours, and the
-// generic one, whose sender is whoever writes its JSON.
+// The sender of findings is a command of ours, which commands_test.go runs as its row registers it.
+// sample_test.go has the sample sender of the release, which is a few lines of its own. The generic row has
+// none to run: its sender is whoever writes its JSON. That file also has the way
+// of the test alert through the real alert router.
 package senders
 
 import (
@@ -34,6 +36,7 @@ import (
 
 	alertwebhook "github.com/mutex-solutions/aiops-platform/plugins/signal-ingest-alert-webhook"
 	gitopswebhook "github.com/mutex-solutions/aiops-platform/plugins/signal-ingest-gitops-webhook"
+	policyreport "github.com/mutex-solutions/aiops-platform/plugins/signal-ingest-policyreport"
 	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
 	signalsfake "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0/fake"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
@@ -81,14 +84,15 @@ type delivery struct {
 	body []byte
 }
 
-func newSite(t *testing.T) *site {
+func newSite(t *testing.T, more ...kernel.Plugin) *site {
 	t.Helper()
 	s := &site{T: t}
 	root := kerneltest.New(t)
 	var p kernel.Plugin
 	s.f, p = signalsfake.New()
-	kerneltest.Mount(root, p, alertwebhook.Plugin, gitopswebhook.Plugin, kernel.Define(kernel.Plugin{ID: "test/reader", Inject: []kernel.Dep{kernel.Need(signals.Key)},
+	kerneltest.Mount(root, p, alertwebhook.Plugin, gitopswebhook.Plugin, policyreport.Plugin, kernel.Define(kernel.Plugin{ID: "test/reader", Inject: []kernel.Dep{kernel.Need(signals.Key)},
 		Apply: func(c *kernel.Context, _ any) error { s.reg = signals.Key.Of(c); return nil }}))
+	kerneltest.Mount(root, more...)
 	var err error
 	if _, s.token, err = s.reg.CreateToken(s.acme(), "sender"); err != nil {
 		t.Fatal(err)

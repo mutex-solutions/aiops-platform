@@ -37,7 +37,12 @@ const rootModule = "github.com/mutex-solutions/aiops-platform"
 
 // lint returns the findings of step 1 on m, the manifest in dir of files.
 func (l ManifestLint) lint(files fs.FS, dir string, m Manifest) []string {
-	out := reservedOwner(files, dir, m)
+	out := append(reservedOwner(files, dir, m), reaches(m)...)
+	// A secret has to be explained by a departure that the plugin declares. None explains one: the key and
+	// the credential of a loop in a process of the site are of that process, and its row has neither.
+	if slices.ContainsFunc(m.Registers, func(k ManifestKey) bool { return k.Key == launch.Fenced }) && m.Capabilities != nil && len(m.Capabilities.Secrets) > 0 {
+		out = append(out, "registers with "+launch.Fenced+" and declares capabilities.secrets, which no departure from its contract explains (ADR-051 decisions 10 and 11)")
+	}
 	if l.Licenses != nil {
 		exprs := []string{m.License}
 		for _, in := range m.Integrates {

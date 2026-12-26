@@ -11,6 +11,9 @@ tests:
       - {series: 'node_uname_info{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", nodename="web-1.example", sysname="Linux"}', values: '1x60'}
       - {series: 'alloy_build_info{instance="web-1", job="integrations/self", fleet_collector_id="acme.2", version="v1.21.3"}', values: '1x30'}
       - {series: 'alloy_build_info{instance="web-1", job="integrations/self", fleet_collector_id="acme.3", version="v1.21.3"}', values: '1x2000'}
+      # Two collectors of a cluster that was taken away, with the labels that the chart gives them.
+      - {series: 'alloy_build_info{instance="aiops-agent-metrics-0", job="integrations/self", cluster="prod", k8s_cluster_name="prod", fleet_collector_id="acme.c1", namespace="telemetry", pod="aiops-agent-metrics-0", collector="metrics", version="v1.21.3"}', values: '1x30'}
+      - {series: 'alloy_build_info{instance="aiops-agent-node-x7k2p", job="integrations/self", cluster="prod", k8s_cluster_name="prod", fleet_collector_id="acme.c1", namespace="telemetry", pod="aiops-agent-node-x7k2p", collector="node", version="v1.21.3"}', values: '1x30'}
       - {series: 'alloy_build_info{cluster="prod", instance="c", job="integrations/alloy"}', values: '1x30'}
     alert_rule_test:
       - {eval_time: 38m, alertname: HostDown, exp_alerts: []}
@@ -22,7 +25,7 @@ tests:
               summary: 'Host acme.2 sends nothing any more'
               description: 'Its agent sent series in the last day and none in the last five minutes, so the host, its network or its agent is down. Threshold: five minutes without a series, which are five scrapes, held for 5 more, so a restart raises nothing. An absent series is compared with the last day alone: this alert ends a day after the host went away, repaired or not. Revoke the agent of a host that is retired, and silence this alert once.'
               source: ours
-              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+              rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
       - eval_time: 75m
         alertname: HostDown
         exp_alerts:
@@ -31,13 +34,13 @@ tests:
               summary: 'Host acme.2 sends nothing any more'
               description: 'Its agent sent series in the last day and none in the last five minutes, so the host, its network or its agent is down. Threshold: five minutes without a series, which are five scrapes, held for 5 more, so a restart raises nothing. An absent series is compared with the last day alone: this alert ends a day after the host went away, repaired or not. Revoke the agent of a host that is retired, and silence this alert once.'
               source: ours
-              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+              rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
           - exp_labels: {fleet_collector_id: "acme.1", rule_id: host-down, rule_pack: host-basics, signal_type: down, severity: critical}
             exp_annotations:
               summary: 'Host web-1.example sends nothing any more'
               description: 'Its agent sent series in the last day and none in the last five minutes, so the host, its network or its agent is down. Threshold: five minutes without a series, which are five scrapes, held for 5 more, so a restart raises nothing. An absent series is compared with the last day alone: this alert ends a day after the host went away, repaired or not. Revoke the agent of a host that is retired, and silence this alert once.'
               source: ours
-              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+              rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
       - {eval_time: 1510m, alertname: HostDown, exp_alerts: []}
   - name: an agent that takes a new version, or restarts, is there
     interval: 1m
@@ -68,7 +71,7 @@ tests:
               summary: 'Node node-1 of prod is not ready'
               description: 'The cluster itself reports it, and the alert stands as long as the cluster does so. Threshold: 5 minutes, about when the cluster starts to move the pods away. A node that is cordoned raises nothing, since somebody works on it.'
               source: kubernetes-mixin version-1.5.6 Apache-2.0 KubeNodeNotReady, changed
-              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+              rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
       - eval_time: 80m
         alertname: NodeDown
         exp_alerts:
@@ -77,7 +80,7 @@ tests:
               summary: 'Node node-1 of prod is not ready'
               description: 'The cluster itself reports it, and the alert stands as long as the cluster does so. Threshold: 5 minutes, about when the cluster starts to move the pods away. A node that is cordoned raises nothing, since somebody works on it.'
               source: kubernetes-mixin version-1.5.6 Apache-2.0 KubeNodeNotReady, changed
-              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+              rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
   - name: a node that is ready is not down, whatever else presses it
     interval: 1m
     input_series:
@@ -119,7 +122,7 @@ tests:
               description: '9.5% is left on the worst one. Thresholds: less than 15 %, so a trend on a filesystem with much room left raises nothing; and by the trend of the last six hours less than 1 % within a day, which a full filesystem has already; held for 30 minutes, so a job that cleans up behind itself raises nothing. Filesystems in memory and of servers elsewhere are left out.'
               worst: '/var on /dev/sdb1, 9.5% left'
               source: node-mixin v1.12.1 Apache-2.0 NodeFilesystemSpaceFillingUp, NodeFilesystemAlmostOutOfSpace, changed
-              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+              rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
       - {eval_time: 385m, alertname: NodeFilesystemSpace, exp_alerts: []}
       - eval_time: 410m
         alertname: NodeFilesystemSpace
@@ -130,7 +133,7 @@ tests:
               description: '9.5% is left on the worst one. Thresholds: less than 12 %, below the 15 % where the kubelet starts to remove images and above the 10 % where it evicts pods; and by the trend of the last six hours less than 1 % within a day, which a full filesystem has already; held for 30 minutes, so a job that cleans up behind itself raises nothing. Filesystems in memory and of servers elsewhere are left out.'
               worst: '/var on /dev/sdb1, 9.5% left'
               source: node-mixin v1.12.1 Apache-2.0 NodeFilesystemSpaceFillingUp, NodeFilesystemAlmostOutOfSpace, changed
-              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+              rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
   - name: a full filesystem has nothing left to run out of
     interval: 1m
     input_series:
@@ -152,7 +155,7 @@ tests:
               description: '0.5% is left on the worst one. Thresholds: less than 15 %, so a trend on a filesystem with much room left raises nothing; and by the trend of the last six hours less than 1 % within a day, which a full filesystem has already; held for 30 minutes, so a job that cleans up behind itself raises nothing. Filesystems in memory and of servers elsewhere are left out.'
               worst: '/ on /dev/sda1, 0.5% left'
               source: node-mixin v1.12.1 Apache-2.0 NodeFilesystemSpaceFillingUp, NodeFilesystemAlmostOutOfSpace, changed
-              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+              rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
       - eval_time: 31m
         alertname: NodeFilesystemSpace
         exp_alerts:
@@ -162,7 +165,7 @@ tests:
               description: '0.5% is left on the worst one. Thresholds: less than 12 %, below the 15 % where the kubelet starts to remove images and above the 10 % where it evicts pods; and by the trend of the last six hours less than 1 % within a day, which a full filesystem has already; held for 30 minutes, so a job that cleans up behind itself raises nothing. Filesystems in memory and of servers elsewhere are left out.'
               worst: '/ on /dev/sda1, 0.5% left'
               source: node-mixin v1.12.1 Apache-2.0 NodeFilesystemSpaceFillingUp, NodeFilesystemAlmostOutOfSpace, changed
-              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+              rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
   - name: a filesystem with room, one that is read-only and a short peak raise nothing
     interval: 1m
     input_series:
@@ -208,7 +211,7 @@ tests:
               summary: 'Host web-1.example has little memory left'
               description: '8% of its memory is available. Threshold: 10 % for 15 minutes. What is available counts the caches that the kernel can drop, so a host below it is near the point where a process is killed.'
               source: node-mixin v1.12.1 Apache-2.0 NodeMemoryHighUtilization, changed
-              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+              rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
       - {eval_time: 14m, alertname: NodeMemory, exp_alerts: []}
       - eval_time: 16m
         alertname: NodeMemory
@@ -218,7 +221,7 @@ tests:
               summary: 'Node node-1 of prod has little memory left'
               description: '6% of its memory is available. Threshold: 10 % for 15 minutes. What is available counts the caches that the kernel can drop, so a host below it is near the point where a process is killed.'
               source: node-mixin v1.12.1 Apache-2.0 NodeMemoryHighUtilization, changed
-              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+              rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
   - name: a host with enough memory, or with a peak
     interval: 1m
     input_series:
@@ -264,7 +267,7 @@ tests:
               description: 'It was writable within the last day. The kernel does this to a filesystem on which it found an error, and what writes there fails. Threshold: 5 minutes, longer than a remount by hand for a short piece of work. One that was mounted read-only from the start raises nothing. For the same reason this alert ends a day after the change, repaired or not.'
               worst: '/ on /dev/sda1'
               source: ours
-              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+              rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
       - eval_time: 70m
         alertname: NodeFilesystemReadOnly
         exp_alerts:
@@ -274,7 +277,7 @@ tests:
               description: 'It was writable within the last day. The kernel does this to a filesystem on which it found an error, and what writes there fails. Threshold: 5 minutes, longer than a remount by hand for a short piece of work. One that was mounted read-only from the start raises nothing. For the same reason this alert ends a day after the change, repaired or not.'
               worst: '/ on /dev/sda1'
               source: ours
-              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+              rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
       - {eval_time: 1520m, alertname: HostFilesystemReadOnly, exp_alerts: []}
       - {eval_time: 1520m, alertname: NodeFilesystemReadOnly, exp_alerts: []}
   - name: a filesystem that was never writable is as it should be
@@ -310,7 +313,7 @@ tests:
               summary: 'Host web-1.example has a clock that is off or that nothing synchronises'
               description: 'Times in its logs, traces and tokens do not fit those of other hosts. Thresholds: 0.05 s off, more than a call between two hosts takes, or no source of time and an error of 16 s, at which the kernel itself calls its clock not synchronised; held for 10 minutes, so a correction that is under way ends first.'
               source: node-mixin v1.12.1 Apache-2.0 NodeClockSkewDetected, NodeClockNotSynchronising, changed
-              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+              rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
       - {eval_time: 9m, alertname: NodeClockDrift, exp_alerts: []}
       - eval_time: 11m
         alertname: NodeClockDrift
@@ -320,7 +323,7 @@ tests:
               summary: 'Node node-1 of prod has a clock that is off or that nothing synchronises'
               description: 'Times in its logs, traces and tokens do not fit those of other hosts. Thresholds: 0.05 s off, more than a call between two hosts takes, or no source of time and an error of 16 s, at which the kernel itself calls its clock not synchronised; held for 10 minutes, so a correction that is under way ends first.'
               source: node-mixin v1.12.1 Apache-2.0 NodeClockSkewDetected, NodeClockNotSynchronising, changed
-              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+              rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
   - name: a clock that is right, and one that is being corrected
     interval: 1m
     input_series:

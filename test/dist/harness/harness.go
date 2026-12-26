@@ -464,6 +464,7 @@ type Options struct {
 	RefsDir string          // --refs-dir, the directory of ${file:} references; default: not passed
 	Context context.Context // ends the process when done (a test timeout); default Background
 	Signed  []byte          // the signed manifest that the binary embeds and the home trusts; default Signed
+	Home    string          // the home of a site, which trusts its distribution already; default: a fresh one
 	// Install writes more into the fresh home once it trusts the signed manifest and
 	// before the process starts: what plugin install keeps (trusted.Install). Optional.
 	Install func(home string) error
@@ -489,12 +490,15 @@ type Proc struct {
 }
 
 // Start runs the binary with a fresh home, which trusts Signed, or that of o, through the
-// operations row mounted for tb (test/trusted). The caller must call Stop or Kill; a test
+// operations row mounted for tb (test/trusted), or on the home that o names. The caller must call Stop or Kill; a test
 // registers it with t.Cleanup.
 func Start(tb testing.TB, bin string, o Options) (*Proc, error) {
-	home, err := os.MkdirTemp("", "aiops-test-home-")
-	if err != nil {
-		return nil, err
+	home := o.Home
+	if home == "" {
+		var err error
+		if home, err = os.MkdirTemp("", "aiops-test-home-"); err != nil {
+			return nil, err
+		}
 	}
 	lim := o.Limits
 	if lim == "" {
@@ -504,7 +508,9 @@ func Start(tb testing.TB, bin string, o Options) (*Proc, error) {
 	if signed == nil {
 		signed = Signed
 	}
-	trusted.Write(tb, home, signed)
+	if o.Home == "" {
+		trusted.Write(tb, home, signed)
+	}
 	if o.Install != nil {
 		if err := o.Install(home); err != nil {
 			_ = os.RemoveAll(home) // no process for the caller to release

@@ -54,7 +54,9 @@ type Executor interface {
 	// Describe returns the catalogue, the same for the life of a registration.
 	Describe(ctx context.Context) (*Spec, error)
 	// Plan says what the action would do and writes nothing. It reads with a read credential of the
-	// executor's own. It returns ErrAction, ErrTarget and ErrParams.
+	// executor's own. It returns ErrAction, ErrTarget and ErrParams, in this order: a target that the
+	// executor does not write to is ErrTarget whatever the parameters are, so that a plan with none says
+	// whether the action can be offered. An object that is gone may be found out later.
 	Plan(ctx context.Context, req *PlanRequest) (*Plan, error)
 	// Apply makes the write that req.Plan says. It is idempotent on the token: a second call with
 	// one token writes nothing more and returns a receipt too. It takes its write credential from

@@ -116,8 +116,19 @@ var readings = []reading{
 		"", "", "CC-BY-SA-4.0 for README.md and CONTRIBUTING.md only, which no binary links (ADR-020 decision 30, reading 4; ADR-047 decision 21)"},
 	{"go.yaml.in/yaml/v3", "v3.0.6", "LICENSE", "d18f6323b71b0b768bb5e9616e36da390fbd39369a81807cca352de4e4e6aa0b",
 		"Apache-2.0 AND MIT", "", "its prose puts the files ported from libyaml under the MIT text it holds and the rest under the Apache-2.0 notice it holds (licence record §2.1, read 2026-11-21)"},
+	{"github.com/modelcontextprotocol/go-sdk", "v1.9.1", "LICENSE", "af679003d933f045393a6a029f43da113f9ae364eac651d9ae268392985580f5",
+		"Apache-2.0 AND MIT", "", "the MCP composite, allowed by name: its prose puts new and relicensed code under the Apache-2.0 text it holds, other code under the MIT text it holds and documentation, which no binary links, under CC-BY-4.0 (08-profiles-roadmap-adrs.md section 5.1 L7; licence record §2.1, read 2026-12-24)"},
 	{"github.com/mattn/go-isatty", "v0.0.22", "LICENSE", "08eab1118c80885fa1fa6a6dd7303f65a379fcb3733e063d20d1bbc2c76e6fa1",
 		"MIT", "", "it is the MIT text, word for word, under the title \"MIT License (Expat)\" and a copyright line with an address (licence record §2.3, read 2026-12-23)"},
+	// Four modules that the client of the Kubernetes API links (licence record, the row client-go).
+	{"gopkg.in/inf.v0", "v0.9.1", "LICENSE", "050855d9ceedf916a9e9f30d20c6f61a484448d2c2ed5810934bc8aef43861b4",
+		"BSD-3-Clause", "", "it is the text of the Go Authors, word for word, under a copyright line of two holders that goes over two lines (read 2026-12-24)"},
+	{"sigs.k8s.io/json", "v0.0.0-20250730193827-2d320260d730", "LICENSE", "ef523ecf6292d4b80e02e6003dcbaf386e774efe70e8607ad762b1437d1f383b",
+		"Apache-2.0 AND BSD-3-Clause", "", "it holds the text of each, and its own words say which files are under which: internal/golang under that of the Go Authors, and the rest under Apache-2.0 (read 2026-12-24)"},
+	{"go.yaml.in/yaml/v2", "v2.4.4", "LICENSE.libyaml", "a94710b55e03b5285f77d048c5ba61bb9d6ee04a06c0eb90e68821e11b0c707a",
+		"MIT", "", "it is the MIT text under a list of the eight files ported from libyaml that it governs; LICENSE beside it has the rest under Apache-2.0 (read 2026-12-24)"},
+	{"sigs.k8s.io/yaml", "v1.6.0", "LICENSE", "5dc79da695aea39a47245008a168e3f7d461b686da8bec299fd55fee0393cbcc",
+		"MIT AND BSD-3-Clause AND Apache-2.0", "", "it holds the three texts, and its own words put the two forks of go-yaml in it under MIT and Apache-2.0 (read 2026-12-24)"},
 }
 
 // corpusTexts holds the texts of the corpus by id and corpusVars the variables of its

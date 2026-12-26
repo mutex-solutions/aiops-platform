@@ -159,6 +159,9 @@
     "findings": {
       "additionalProperties": false,
       "properties": {
+        "ca": {
+          "type": "string"
+        },
         "format": {
           "enum": [
             "wgpolicy",

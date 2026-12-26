@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -95,7 +97,7 @@ type Serves struct {
 
 // ServedDefinition is one served major of a definition. Deprecated is nil unless the
 // major is deprecated, and Hooks unless the definition owns a hook. Remote is the mark
-// of the major, contrib, callback or no, and "" for the kernel part, whose keys carry
+// of the major, contrib, callback, both or no, and "" for the kernel part, whose keys carry
 // none and are no callback (ADR-044 decision 35).
 type ServedDefinition struct {
 	Version, CompatibleFrom string
@@ -106,6 +108,12 @@ type ServedDefinition struct {
 	Classes                 map[string]KeyClass
 	Hooks                   map[string]ServedHook
 }
+
+// Contrib says whether a remote plugin may register with a key of sd, and Callback whether it may call
+// one back. A definition marked both is either, each by the entry of the manifest that asks for it:
+// registers for the one and uses for the other (ADR-048 decision 16).
+func (sd ServedDefinition) Contrib() bool  { return sd.Remote == "contrib" || sd.Remote == "both" }
+func (sd ServedDefinition) Callback() bool { return sd.Remote == "callback" || sd.Remote == "both" }
 
 // KeyClass is the provider class and the consumer class of a key.
 type KeyClass struct{ Provider, Consumer string }
@@ -280,7 +288,7 @@ func (r *mreader) served(n *yaml.Node, what string) ServedDefinition {
 		"version", "suite", "remote", "classes")
 	sd := ServedDefinition{Version: r.word(e["version"], what+" version", okMajorMinor),
 		CompatibleFrom: r.word(e["compatibleFrom"], what+" compatibleFrom", okMajorMinor), Suite: r.num(e["suite"], what+" suite"),
-		Remote:  r.word(e["remote"], what+" remote", oneOf("contrib", "callback", "no")),
+		Remote:  r.word(e["remote"], what+" remote", oneOf("contrib", "callback", "both", "no")),
 		Classes: r.classes(e["classes"], what+" classes"), Hooks: r.servedHooks(e["hooks"], what+" hooks")}
 	major, minor, _ := majorMinor(sd.Version)
 	sd.Durable = r.flag(e["durable"], what+" durable")

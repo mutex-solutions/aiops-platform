@@ -263,6 +263,14 @@ func (e *engine) run(ctx context.Context, pool *pgxpool.Pool, role string, platf
 		}
 		t.finish(committed)
 	}()
+	if platform && driver.LeaseOf(ctx) != nil { // as the login, which may take the lock of a lease
+		if _, err := raw.Exec(ctx, "SET LOCAL ROLE none"); err != nil {
+			return err
+		}
+		if err := driver.Guard(ctx, raw, owners[0]); err != nil {
+			return err
+		}
+	}
 	if role == "" { // the database holds no plugin, only the logins
 		role = "none"
 	}

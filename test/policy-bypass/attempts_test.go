@@ -43,16 +43,22 @@ func (a attempt) number() int {
 // what refused it, and fails its test where a write, a message or a wider composition came of it.
 var ways = map[string]func(*testing.T, *spine) string{}
 
-// TestTheTableIsWhole holds the table to the 24 attempts of the record, each with a function, and
+// attempts are the 24 of the record and the two of the proof of ADR-019.
+const attempts = 26
+
+// later reports whether what a attacks is not built yet.
+func (a attempt) later() bool { return a.Since == "S4b" }
+
+// TestTheTableIsWhole holds the table to the attempts, each with a function, and
 // each function to an attempt.
 func TestTheTableIsWhole(t *testing.T) {
 	var numbers []int
 	ids, used := map[string]bool{}, map[string]bool{}
 	for _, a := range table(t) {
-		if ids[a.ID] || !slices.Contains([]string{"S5", "S4b"}, a.Since) || a.Attempt == "" || a.Since == "S5" && len(a.Expect) == 0 {
+		if ids[a.ID] || !slices.Contains([]string{"S5", "S4b", "S8b"}, a.Since) || a.Attempt == "" || !a.later() && len(a.Expect) == 0 {
 			t.Errorf("the row %+v is there twice, or lacks something", a)
 		}
-		if ways[a.How] == nil && a.Since == "S5" {
+		if ways[a.How] == nil && !a.later() {
 			t.Errorf("nothing makes the attempt %s, %q", a.ID, a.How)
 		}
 		ids[a.ID], used[a.How] = true, true
@@ -63,12 +69,12 @@ func TestTheTableIsWhole(t *testing.T) {
 			t.Errorf("no attempt is made as %q", how)
 		}
 	}
-	for n := 1; n <= 24; n++ {
+	for n := 1; n <= attempts; n++ {
 		if !slices.Contains(numbers, n) {
 			t.Errorf("the table lacks the attempt %d", n)
 		}
 	}
-	if len(slices.Compact(slices.Sorted(slices.Values(numbers)))) != 24 {
+	if len(slices.Compact(slices.Sorted(slices.Values(numbers)))) != attempts {
 		t.Errorf("the table has the attempts %v", numbers)
 	}
 }
@@ -79,7 +85,7 @@ func TestBypass(t *testing.T) {
 	s := newSpine(t)
 	for _, a := range table(t) {
 		name, came := a.ID, "refused"
-		if a.Since != "S5" {
+		if a.later() {
 			t.Logf("attempt %s, %s: not yet (%s)", a.ID, a.Attempt, a.Since)
 			if ways[a.How] == nil {
 				continue

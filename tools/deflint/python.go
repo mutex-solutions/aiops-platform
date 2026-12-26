@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 // The Python name rule of the definition lint (ADR-048 decision 31; ADR-063 decision 13;
@@ -34,11 +36,12 @@ type protoCall struct {
 }
 
 // protoDecls are the names that the Python module of a definition derives from its proto:
-// its service, its calls, and the fields of its messages.
+// its services, their calls, the fields of its messages and its errors.
 type protoDecls struct {
 	services []string
-	calls    []protoCall
+	calls    [][]protoCall // of each service
 	messages map[string][]protoField
+	errors   []string // the values of the enum Error, but the one numbered 0
 }
 
 // pythonNames returns the problems of the Python names of the definition d (ADR-048
@@ -66,7 +69,7 @@ func pythonNames(d *definition) []string {
 			hooks = append(hooks, h)
 		}
 	}
-	if f.Remote != "contrib" && f.Remote != "callback" && len(hooks) == 0 {
+	if !oneOf(f.Remote, "contrib", "callback", "both") && len(hooks) == 0 {
 		return nil // the generator writes no Python module for it
 	}
 	if f.Remote == "no" {
@@ -74,25 +77,32 @@ func pythonNames(d *definition) []string {
 	}
 	src, err := os.ReadFile(filepath.Join(d.dir, d.name+".proto"))
 	if err != nil {
-		if f.Remote == "contrib" {
+		if oneOf(f.Remote, "contrib", "both") {
 			return nil // contrib reports the missing proto of a contrib definition
 		}
 		return []string{"no proto beside the definition, " + d.name + ".proto, whose service names the Python module of its definition (ADR-048 decision 31; ADR-041 decision 35)"}
 	}
 	p := readProto(string(src))
-	switch len(p.services) {
-	case 0:
+	switch n := len(p.services); {
+	case n == 0:
 		return []string{"the proto declares no service, whose name the Python module of its definition takes (ADR-048 decision 31; ADR-041 decision 35)"}
-	case 1:
-	default:
+	case f.Remote == "both" && n != 2:
+		return []string{fmt.Sprintf("the proto declares %d services, and that of a definition marked both the one of its contribution and then the one of its callbacks (ADR-048 decision 16)", n)}
+	case f.Remote != "both" && n > 1:
 		return []string{fmt.Sprintf("the proto declares %d services, and the Python module of a definition serves one (ADR-048 decision 31; ADR-041 decision 35)", len(p.services))}
 	}
-	decl := pynames.Definition{Module: pynames.ModuleName(d.name, d.major), Mark: f.Remote, Service: p.services[0], Keys: keys, Hooks: hooks}
+	errs, err := pynames.Errors(p.errors)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	decl := pynames.Definition{Module: pynames.ModuleName(d.name, d.major), Mark: f.Remote, Service: p.services[0], Keys: keys, Hooks: hooks, Errors: errs}
 	for _, m := range sortedKeys(p.messages) {
 		decl.Messages = append(decl.Messages, m)
 	}
-	for _, c := range p.calls {
-		decl.Calls = append(decl.Calls, pynames.Call{Name: c.name, Fields: fieldNamesOf(p.messages[c.request])})
+	for i, of := range []*[]pynames.Call{&decl.Calls, &decl.Called}[:len(p.calls)] {
+		for _, c := range p.calls[i] {
+			*of = append(*of, pynames.Call{Name: c.name, Fields: fieldNamesOf(p.messages[c.request])})
+		}
 	}
 	if err := pynames.Check(decl); err != nil {
 		return strings.Split(err.Error(), "\n")
@@ -114,7 +124,7 @@ func fieldNamesOf(fields []protoField) []string {
 }
 
 // readProto reads the declarations of a .proto file of a definition: its services, the
-// calls of each service, and the top-level messages with their fields.
+// calls of each service, the top-level messages with their fields, and the enum Error.
 func readProto(src string) protoDecls {
 	toks := protoTokens(src)
 	out := protoDecls{messages: map[string][]protoField{}}
@@ -128,10 +138,17 @@ func readProto(src string) protoDecls {
 		case "service":
 			out.services = append(out.services, name)
 			body, i = protoBody(toks, i+2)
-			out.calls = append(out.calls, protoCalls(body)...)
+			out.calls = append(out.calls, protoCalls(body))
 		case "message":
 			body, i = protoBody(toks, i+2)
 			out.messages[name] = protoFields(body)
+		case "enum":
+			body, i = protoBody(toks, i+2)
+			for _, v := range protoFields(body) {
+				if name == "Error" && v.number != 0 {
+					out.errors = append(out.errors, v.name)
+				}
+			}
 		}
 	}
 	return out

@@ -43,6 +43,7 @@ type Launcher struct {
 	Installed   []launch.CatalogEntry    // of installed remote plugins, which Lookup finds and Entries does not list
 	Keys        map[string]kernel.AnyKey // by key name, for Catalog.Key
 	Signers     map[string]string        // by the id of the artifact, for Catalog.Signer and ProfileContext.Signed
+	Carries     []launch.Carried         // for Catalog.Content
 	Dist        string                   // the digest of the distribution, for ProfileContext.Signed
 	Argv        []string
 	Flags       map[string]string
@@ -841,6 +842,20 @@ func (f *Launcher) Lookup(id string) (launch.CatalogEntry, bool) {
 }
 
 func (f *Launcher) Signer(id string) string { return f.Signers[id] }
+
+// Content is what the test set with Carry, or Carries.
+func (f *Launcher) Content() []launch.Carried {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.Carries)
+}
+
+// Carry sets what Content returns.
+func (f *Launcher) Carry(c ...launch.Carried) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Carries = c
+}
 
 func (f *Launcher) Key(name string) (kernel.AnyKey, bool) {
 	k, ok := f.Keys[name]

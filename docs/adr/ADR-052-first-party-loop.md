@@ -107,6 +107,22 @@ a later reading can change with no change of a definition, and each says which c
    The bound of output tokens stays on the last request. A model that is held to a schema may write
    blank space for ever, which it did once in the 88 requests of decision 4.
 
+   Added after the review of 2026-12-24. An answer that its server cut, at its bound or by a filter, is no
+   answer by the model's own choice: the last request follows. A last one that is cut is given as it is, with
+   the reason `output-tokens` or `filtered`. Where the last request is itself more than the model takes at
+   once, which the results of two steps can be, the loop shortens results until it fits, the oldest first
+   and the pinned ones last, with a note on each, and the reason is `context-tokens`, also where the model
+   had ended by itself and the schema of the last request is what finds no room. That is the one
+   exception to the rule that nobody shortens the last two steps: a listener still may not.
+
+   | Option for results past the context of the model | |
+   |---|---|
+   | (a) As above | An answer from what is left, which names itself incomplete, and the transcript has the whole results |
+   | (b) A bound on what one step may add, by the context that is left | Cuts each result of a step that would have fitted, before anybody knows what the next request holds |
+   | (c) The run ends with no answer, as it was built | The attempts of its job begin from the same first message and may meet it again |
+
+   Taken: (a), under the owner's delegation of 2026-12-05.
+
 6. **Up to four calls of one answer run at the same time, and the others of that answer wait.** None is
    dropped: one model asked for five or six at once in 27 of 188 answers. The cap on calls counts each.
 
@@ -176,6 +192,135 @@ a later reading can change with no change of a definition, and each says which c
 
     A last answer is bounded to 8,192 output tokens or to the output limit of the entry, whichever is
     smaller. The longest seen had 3,072.
+
+## Additions
+
+- **2026-12-24: `agentLoop`, `harness-native` and the four rows are built (W17).** Where the text above does not say how, or
+  could not be built as it is written, this was decided under the owner's delegation of 2026-12-05:
+  - *A listener joins a hook by a function of the definition*, `OnPreStep` or `OnToolResult`, with no `next`. The kernel
+    shows the owner of a waterfall nothing between two listeners, so decision 8 could not name the one that loosens. (a) As
+    stated: the dispatch collects the listeners that the audience reaches, and the loop asks one after another in the order of
+    the stages, each with a plan of its own, and compares; (b) the plan with methods alone, which cannot loosen but also hides
+    from a reviewer that one tried; (c) a check of the whole chain, which knows that a row loosened and not which. Taken: (a).
+    The hooks stay waterfalls of the kernel. No listener can keep the ones behind it from being asked, which would be a
+    loosening too.
+  - *What a loop does around a listener is code of the definition*, `Course`, and the scripted driver of the tests uses it as the
+    loop does. The suite runs on both.
+  - *The plan holds the whole run*: each call with its arguments, status and hash, every notice, what was used and the caps. So
+    a row keeps nothing between two calls, and a process-scope row serves every tenant (`07` section 3.5).
+  - *Everything of the history that a listener may change is the text that the model sees of a result*, shorter, outside of the
+    last two steps, and the pin that keeps it. It takes out no step: a result is short enough as one line, and a transcript with
+    a hole cannot give back what the model saw.
+  - *A listener adds one notice for a request* (harness section 4.2). A row with two things to say says the second with the next.
+  - *`Why` goes with a directive*, a reason of `harnesses`, since the answer has to say what stopped it. `stop` ends the run with no
+    answer, with the digest and the row in its failure.
+  - *The words come with the request.* `harness-native` injects nothing beyond its registry (ADR-051 decision 6), so `Request`
+    gains `Loop`, the field `loop` of the pillar group, and `Audience`, whom its hooks reach. Under `loop`, `notices` has the
+    words of `answer-now`, `budget`, `repeat`, `withheld` and `withdrawn`, with places such as `{tool}`, and the name of a row has what
+    the pillar overrides of its config. (a) As stated; (b) default words in the config of the rows, which is prose in a plugin.
+    Taken: (a). For a notice with no words the model reads the facts alone, `[budget: cap tool-calls, used 40, limit 50]`: the
+    pillars of S8b bring the words. A field that a row does not have fails the run.
+  - *The notice of the last request goes with each one that the loop adds*, also behind a text that is no answer yet (decision 5),
+    since a chat cannot end with the model. It lists the tools that were withdrawn, for the answer to name.
+  - *A run that is offered no tool sends the schema with its first request*, which is its last one, and no notice.
+  - *A refused call is a note* of the kind `notice` with the name of the tool: it is no `ToolCall` step (decision 2), and without the
+    note no row of the run would say what the model read. It goes back to the model with arguments that are an object and a name
+    that a server takes. An id that comes twice in a run is replaced.
+  - *The fifth call is made and its result withheld*, by `loop/tool-result`, whose listener replaces what the model sees. (a) As
+    stated; (b) the loop does not make the call, for which the plan would need a list of forbidden arguments. Taken: (a): the
+    fifth of the same reads costs little, and four steps with nothing new end the run.
+  - *A step with refused calls alone has no new hash of a result*, so four of them in a row end a run.
+  - *The room of the last request* (decision 10, "the caps leave room") is taken off the caps on tokens before 80 % and 100 % are
+    read: in input twice the estimate of the next request, one for it and one for the last; in output the bound of a last answer,
+    or a quarter of a cap that is small. The other requests are sent with a bound on their answer that leaves it.
+  - *The loop ends a run at the cap on calls itself where no row did before*, so that a pillar without `loop-budget` gets an answer.
+    A cap or a budget by which the model view refuses a request with tools leads to the last request in the same way.
+  - *A call or a request that is in flight at the wrap-up is given up.* The model reads that the tool did not answer in time.
+  - *The loop asks at the tier `standard`* where the range of the run has it, and at the lowest one else. A listener may move it.
+  - *The rules stand before the persona* in the system message, as decision 1 lists them.
+  - *Caps of the packages*, each provisional: the definition 800 lines (750 until the review of 2026-12-24), its fake 300 and its suite 550; `harness-native` 550 and each
+    row 200.
+- **2026-12-25: a last request that the cap on input refuses, and a conversation longer than the context** (the review of the
+  release; decisions 5 and 10). Decided under the owner's delegation of 2026-12-05:
+  - *The last request is made to fit the cap on input as it is made to fit the context.* The room of decision 10 is counted before the
+    results of the step are there, so several large ones pass it, and the gateway refused the last request: the run ended with
+    no answer. (a) The loop shortens results until the request fits the context and what is left of the cap, the oldest
+    first, and the reason stays `input-tokens`; (b) more room, by the most that a step may bring, which with 25 calls of 32 KiB is
+    more than half of the default cap. Taken: (a), as for the context.
+  - *The oldest turns of a conversation are left out* until the first request, with the schema of the answer, is half of the context
+    of the tier. The other half is for the results of the run and the last answer. A `compacted` note of the loop has the number, and the
+    model reads it as a notice, `history` with `left-out` among the words of the pillar. Before, a conversation that had grown past the
+    context failed at each further question. (a) As stated, in the loop, which alone knows the limits of the tier; (b) a bound in bytes on
+    `HistoryOf`, which knows no model; (c) a summary by a model, which is `FastCall` and the second stage of the compaction. Taken: (a). A
+    harness in another process gets the 20 turns and bounds them itself.
+  - *In a chat a question with no answer loses no history.* A surface keeps the last run that answered, and the next question goes on from that one.
+- **2026-12-26: what a conversation, a follow-up and a request that was given up leave of a run** (the second review of the
+  release; decision 5 and the addition above). Decided under the owner's delegation of 2026-12-05:
+  - *The cap on input bounds the history too.* The first request is at most half of the context and at most a quarter of the cap on input
+    that the run has. A tenant with a low cap on a model with a large context had each further question refused, since a last request has
+    no result to shorten. (a) A quarter; (b) half, by which `loop-budget`, whose room is twice the next request, asks for the answer
+    before the first call of a tool; (c) the cap divided by the steps, which leaves little of a conversation for steps that most
+    runs do not make. Taken: (a). With the initial caps the context decides for a model whose context is 200,000 tokens at most
+    in a question and 500,000 in an investigation, as the 32,768 that are shipped; above that the cap does. A question that is
+    itself above the cap has no answer.
+  - *The turns of the run itself stay.* The follow-up of a checker gets the question and the first answer of its run as the last turn
+    of the history, and `History.Own` counts such turns, so that a harness leaves out only older ones. (a) As stated; (b) the loop
+    keeps the newest turn wherever the context has room for it, which takes from the half that is for results. Taken: (a). Where
+    that turn leaves no room, the gateway refuses the follow-up and the first answer stands.
+  - *A request that was given up at the wrap-up counts* with its estimate in what the loop has spent, as the gateway keeps it charged.
+    Before, the loop saw room for the last request that was not there, shortened nothing, and the run ended with no answer.
+  - *Both pillars with runs have words for `history`*, and a test holds the words of the shipped pillars to the notices that
+    the loop and its rows say.
+
+- **2026-12-26, second: results that do not fit as one line each, and requests that nobody counted** (the third review of the
+  release; decision 5 and the additions above). Decided under the owner's delegation of 2026-12-05:
+  - *What does not fit after it is shortened is left out.* One line for each result is still too much where one answer asks for many calls
+    under a low cap or in a small context, and the last request was then refused. The loop leaves out calls with their results, and
+    what the model said with them, the oldest first and the pinned ones last, until the request fits. The model reads how many in a notice, `results`
+    with `left-out` among the words of the pillar, and a `compacted` note has the ids too. (a) As stated; (b) whole steps, which loses all eight
+    results of one step where two are too many; (c) the run ends with no answer, against decision 5. Taken: (a). A model whose answer may be longer
+    than half of its context counts with half here, since otherwise nothing would be left to answer from. (Half of what the question leaves, since the third addition of this day.)
+  - *The loop asks for the answer while the question still has room once more.* A pillar without `loop-budget` could spend the cap on
+    requests until not even the question alone fitted, which leaving out results does not mend.
+  - *What is promised.* A run has an answer where the cap and the context have room for its question and the notices of the last request. A question above them has none, nor has
+    a run whose provider counts more tokens than the estimate of ADR-012 decision 3 by as much as was left.
+  - *A follow-up has what the gateway has left for it.* `Live` counts each request of its view as the gateway charges it: by the figure of the
+    provider, else by the estimate, and not at all where no model worked on it. The larger of this and of what the steps say counts, since the
+    requests of a harness in another process may reach the gateway past the view. Of those that such a harness does not count, the dispatcher knows nothing, and
+    the gateway refuses what is too much: the first answer stands. (a) As stated; (b) the estimate as a field of the step, which each
+    harness would have to fill in and which the wire would carry; (c) a method of `llm.View` that says what is left, a change of a definition
+    for one caller. Taken: (a).
+  - *A count of zero is none*, as it was for the gateway: some servers report no token for a request that had some. The loop, `Live` and the fake
+    of the gateway took it for a request that costs nothing. The rule is `Usage.Counted` of the definition `llmproviders` now, for all four.
+
+- **2026-12-26, third: the room of the last request, counted in full** (the fourth review of the release; decisions 5, 10 and 12 and
+  the additions above). Decided under the owner's delegation of 2026-12-05:
+  - *The room that the loop keeps in the cap on input has the notices too*: those that the run has, that of the last answer and `results`, in the
+    words of the pillar. With words longer than the tools of the pillar a run could still spend that room. Where a row says something more
+    before the last request, `Fit` leaves notices out, after the results and the oldest first, but never that of the last answer; the
+    steps keep each one. (a) As stated; (b) the count alone, which cannot know what a row says next; (c) `results` left out
+    alone, which is too little where a row says more than that. Taken: (a). So *what is promised* above holds with the notice of the last answer as
+    the one that has to find room.
+  - *A run whose next request is the last one anyway is not ended by a cap.* With no tool offered, or with the last one withdrawn, a question above
+    half of the cap on input, or a ceiling of one step, had the model told to say what is missing and a whole answer marked as cut short. The loop
+    and `loop-budget` pass such a run over, for each cap: the one on input, the one on tool calls and the ceiling of steps. So the loop
+    reads the ceiling after its rows, which may withdraw the last tool in that very step, and the notice of the last answer names each tool
+    that is gone. A row therefore does not see by the directive that the ceiling is reached, and `loop-budget` may add its notice at 80 % before
+    the last request, or name another cap that is reached with it. The deadline still counts: at the wrap-up the time is short for any answer.
+  - *No request asks for more tokens than its text leaves of the context*, by the estimate. A server that adds `max_tokens` to the prompt refuses the sum, and
+    the run failed; the gateway holds the prompt alone to the context. It is so for the last request and for each one before it, and where one
+    before it leaves no token at all, the answer is asked for, by `context-tokens`. (a) As stated, in the loop, which can make room; (b) in the gateway, which
+    would cut the answer to a few tokens where the loop can shorten results. Taken: (a). The gateway passes on what another caller asks for.
+  - *The last request is made to fit before it is sent, and not after a refusal.* It would else go out with a bound of a few tokens where the
+    results fill the context. So results are shortened as soon as an answer at its bound has no room behind them: with the 32,768 and 4,096 that
+    are shipped, from 28,672 tokens of the last request on. The answer names a cap only where something was shortened or left out.
+  - *An answer whose bound is above half of what the question leaves counts with that half*, and no longer with half of the context: behind a long
+    question that left the results nothing. The answer gets all that the request then leaves, up to its bound.
+
+- **2026-12-26, fourth: the order of calls at the cap** (decisions 2, 6 and 11). Decided under the owner's delegation of 2026-12-05.
+  The loop divides the remaining calls in request order before starting parallel reads. A bad call uses a place too. Each call
+  beyond the cap gets a refusal and a note, not an invocation. A follow-up gets no place back for a call refused locally.
+  The independent cap at `Invoke` still holds whatever the harness reports.
 
 ## Consequences
 

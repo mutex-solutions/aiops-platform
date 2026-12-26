@@ -79,7 +79,9 @@ func (s *directorySite) denied(what string, err error) {
 // TestTenantDirectorySuiteOnDSN is the suite of tenants and authz on the row. The tables of the
 // platform and those of a tenant are read under the roles that durable made.
 func TestTenantDirectorySuiteOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	conformance.Run(t, func(t *testing.T) conformance.Site {
 		s := newDirectorySite(t, "acme", "globex", "initech")
 		s.exec("UPDATE tenant_directory.tenant SET status = 'suspended' WHERE tenant_id = 'initech'")
@@ -155,6 +157,9 @@ func TestBindingAuditAndEventCommitTogether(t *testing.T) {
 // TestTheDirectoryEmitsBeforeItAppends: a plugin that does both in a transaction emits first
 // and appends last (ADR-045), as the row does, so the two never wait for each other in a ring.
 func TestTheDirectoryEmitsBeforeItAppends(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	s := newDirectorySite(t, "acme")
 	ctx, stop := context.WithTimeout(s.as("acme"), 30*time.Second)
 	defer stop()

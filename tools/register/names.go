@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 import (
@@ -221,32 +223,16 @@ func splitCamel(s string) []string {
 // the rows of aiops-core and aiops-cli, the schema read as JSON, its property names,
 // keywords and string values; each command path that a command row lists in
 // fixtures/commands/paths.json (ADR-061 decision 5), read as an id is; the row ids and
-// the golden dumps of the shipped profiles (shippedPlaces); and the documentation
-// places of 00-decisions.md.
+// the golden dumps of the shipped profiles (shippedPlaces); the names that a deployment
+// gives (deploymentPlaces); and the documentation places of 00-decisions.md.
 func places(root string) ([]place, error) {
 	var out []place
 	for _, d := range []string{"sdk", "boot", "loader", "python"} {
-		err := filepath.WalkDir(filepath.Join(root, d), func(p string, de fs.DirEntry, err error) error {
-			if err != nil || de.IsDir() {
-				return err
-			}
-			b, err := os.ReadFile(p)
-			if err != nil {
-				return err
-			}
-			rel := repoPath(root, p)
-			out = append(out, place{rel, rel, rel})
-			if bytes.IndexByte(b, 0) >= 0 {
-				return nil // a binary file is read by its path only
-			}
-			for i, l := range strings.Split(string(b), "\n") {
-				out = append(out, place{fmt.Sprintf("%s:%d", rel, i+1), rel, l})
-			}
-			return nil
-		})
+		ls, err := lines(root, d)
 		if err != nil {
 			return nil, err
 		}
+		out = append(out, ls...)
 	}
 	manifests, _ := filepath.Glob(filepath.Join(root, "plugins", "*", "plugin.yaml"))
 	for _, m := range manifests {
@@ -293,11 +279,39 @@ func places(root string) ([]place, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(append(out, shipped...), docPlaces(string(doc))...), nil
+	deployment, err := deploymentPlaces(root, string(doc))
+	if err != nil {
+		return nil, err
+	}
+	return slices.Concat(out, shipped, docPlaces(string(doc)), deployment), nil
+}
+
+// lines returns every file under the directory dir and its path, line by line.
+func lines(root, dir string) (out []place, err error) {
+	err = filepath.WalkDir(filepath.Join(root, filepath.FromSlash(dir)), func(p string, de fs.DirEntry, err error) error {
+		if err != nil || de.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel := repoPath(root, p)
+		out = append(out, place{rel, rel, rel})
+		if bytes.IndexByte(b, 0) >= 0 {
+			return nil // a binary file is read by its path only
+		}
+		for i, l := range strings.Split(string(b), "\n") {
+			out = append(out, place{fmt.Sprintf("%s:%d", rel, i+1), rel, l})
+		}
+		return nil
+	})
+	return out, err
 }
 
 // shippedPlaces returns, for each shipped profile dist/profiles/<p>/profile.yaml, the id
-// of each row of each bundle under dist/bundles/ that it lists, read as an id is, and
+// of each row of each bundle under dist/bundles/ that it lists, those of a group among
+// them, read as an id is, and
 // each line of its golden dumps, cmd/*/testdata/<p>/*.golden, keyed by the dump's path
 // (decision 14; 00-decisions.md:651; 08-profiles-roadmap-adrs.md:1266).
 func shippedPlaces(root string) ([]place, error) {
@@ -313,23 +327,13 @@ func shippedPlaces(root string) ([]place, error) {
 			return nil, fmt.Errorf("%s: %w", repoPath(root, pf), err)
 		}
 		for _, name := range prof.Bundles {
-			f := filepath.Join(root, "dist", "bundles", name, "bundle.yaml")
-			var items []struct {
-				Insert []struct {
-					ID string `yaml:"id"`
-				} `yaml:"insert"`
+			f := "dist/bundles/" + name + "/bundle.yaml"
+			var v any
+			if err := readYAML(root, f, &v); err != nil {
+				return nil, err
 			}
-			b, err := os.ReadFile(f)
-			if err == nil {
-				err = yaml.Unmarshal(b, &items)
-			}
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", repoPath(root, f), err)
-			}
-			for _, it := range items {
-				for _, r := range it.Insert {
-					out = append(out, place{repoPath(root, f) + ": row " + r.ID, "ids", r.ID})
-				}
+			for _, r := range rowsOf(v) {
+				out = append(out, place{f + ": row " + r.id, "ids", r.id})
 			}
 		}
 		dumps, _ := filepath.Glob(filepath.Join(root, "cmd", "*", "testdata", filepath.Base(filepath.Dir(pf)), "*.golden"))

@@ -1,0 +1,15 @@
+# The store and its MCP server, as the fixtures of this pack were recorded against them. A contributor runs it
+# to record again; the project deploys neither, and CI replays the recording. Both listen on this host alone.
+services:
+  store:
+    image: victoriametrics/victoria-logs:v1.53.0@sha256:251121fa882af99b95ba0c230a4a2f412ea602d2698c64a96c58dc9842bb755d
+    command: [-retentionPeriod=100y]
+    ports: ["127.0.0.1:9428:9428"]
+  mcp:
+    image: ghcr.io/victoriametrics/mcp-victorialogs:v1.11.0@sha256:0b3acd058159adc196ace66b2168895d4fbe6cb2ed75bbad49799863ac4dc56e
+    environment:
+      VL_INSTANCE_ENTRYPOINT: http://store:9428
+      MCP_SERVER_MODE: http
+      MCP_LISTEN_ADDR: ":8081"
+    ports: ["127.0.0.1:8081:8081"]
+    depends_on: [store]

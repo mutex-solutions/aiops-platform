@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/entity"
 )
 
 // attempts is the bound of a job, which snoozes while it waits and fails only while its stores are
@@ -103,8 +105,8 @@ func (c *held) topic(from changes.State) string {
 		if from != changes.Planned {
 			return changes.TopicReturned
 		}
-	case changes.Expired:
-		if c.ticket == "" { // there is no ticket whose event says so
+	case changes.Denied, changes.Expired:
+		if c.back || c.ticket == "" { // there is no ticket whose event says so
 			return changes.TopicVerdict
 		}
 	}
@@ -124,6 +126,16 @@ func (u *unit) moveSince(c *held, to changes.State, reason, actor string, since 
 		return err
 	}
 	if err := u.set(c); err != nil {
+		return err
+	}
+	var err error
+	switch { // what a call writes is a candidate from its start on, and one that wrote nothing is none
+	case to == changes.Applying:
+		err = lands(u.ctx, u.tx, c.ID, false, []entity.Ref{c.Plan.Target}, c.Updated)
+	case from == changes.Applying && to == changes.PendingApproval:
+		err = left(u.ctx, u.tx, c.ID, []entity.Ref{c.Plan.Target})
+	}
+	if err != nil {
 		return err
 	}
 	if err := u.say(*c, c.topic(from), actor); err != nil {
@@ -265,7 +277,7 @@ func (r *row) gone(ctx context.Context, id, token string) error {
 
 func request(c held) approval.Request {
 	q := c.Request(c.Plan)
-	return approval.Request{Digest: q.Digest, ActionClass: q.ActionClass, Targets: q.Targets, Tier: c.Tier, Requester: c.Requester}
+	return approval.Request{Digest: q.Digest, ActionClass: q.ActionClass, Targets: q.Targets, Tier: c.Tier, Requester: c.Requester, Warning: c.Plan.Warning()}
 }
 
 // unasked reports whether c waits for an approval that nobody was asked for yet.
@@ -299,7 +311,14 @@ func (r *row) ask(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	if c.State != changes.PendingApproval {
+	switch c.State {
+	case changes.Denied, changes.Expired:
+		if c.ticket == "" {
+			return r.orphan(ctx, c)
+		}
+		return r.frees(ctx, c.ticket)
+	case changes.PendingApproval:
+	default:
 		return nil
 	}
 	t, err := r.approval.Get(ctx, c.ticket)
@@ -307,6 +326,57 @@ func (r *row) ask(ctx context.Context, id string) error {
 		return err
 	}
 	return r.settle(ctx, t)
+}
+
+// frees gives back a ticket whose change was denied, unless another change waits on it. One that ended,
+// which is why a change is denied otherwise, stays as it is.
+func (r *row) frees(ctx context.Context, ticket string) error {
+	if ticket == "" {
+		return nil
+	}
+	waits := false
+	if err := r.db.InTx(ctx, func(tx sql.Tx) error {
+		return onEach(ctx, tx, ticket, func(id string) error {
+			c, err := load(ctx, tx, id)
+			waits = waits || c.State == changes.PendingApproval
+			return err
+		})
+	}); err != nil || waits {
+		return err
+	}
+	if _, err := r.approval.Withdraw(ctx, ticket); !errors.Is(err, approval.ErrUnknown) {
+		return err
+	}
+	return nil // purged
+}
+
+// orphan gives back the ticket of c that never got as far as the ledger: c ended, or the process did,
+// between the request and the write of its id. The open one of a plan and a requester is one.
+func (r *row) orphan(ctx context.Context, c held) error {
+	open, err := r.approval.List(ctx, approval.Open)
+	i := slices.IndexFunc(open, func(t approval.Ticket) bool { return t.Digest == c.Plan.Digest() && t.Requester == c.Requester })
+	if err != nil || i < 0 {
+		return err
+	}
+	return r.frees(ctx, open[i].ID)
+}
+
+// onEach does do for each change that has the ticket, the oldest first.
+func onEach(ctx context.Context, tx sql.Tx, ticket string, do func(id string) error) error {
+	for after, more := "", true; more; {
+		ids, err := sql.ExecList(ctx, tx, listOnTicket, onTicket{ticket, after})
+		if err != nil {
+			return err
+		}
+		more = len(ids) == page
+		for _, x := range ids {
+			if err := do(x.ID); err != nil {
+				return err
+			}
+			after = x.ID
+		}
+	}
+	return nil
 }
 
 // closed is when the last approval that counts for t was given.
@@ -321,7 +391,8 @@ func closed(t approval.Ticket) (at time.Time) {
 
 // settle does what the end of a ticket asks for. A denial and an end of its time are for every change
 // of the plan that waits on it. An approval is for one, since every write needs its own: the oldest
-// takes it, and the others ask again. It is approved since the vote, whose event may have waited for long:
+// takes it, and the others ask again. So does a change that came to a ticket as that was taken back, which
+// says nothing of the plan. It is approved since the vote, whose event may have waited for long:
 // what the vote is worth ends with its age, whenever the ledger hears of it.
 func (r *row) settle(ctx context.Context, t approval.Ticket) error {
 	to, ended := map[approval.State]changes.State{approval.Approved: changes.Approved, approval.Denied: changes.Denied, approval.Expired: changes.Expired}[t.State]
@@ -335,31 +406,23 @@ func (r *row) settle(ctx context.Context, t approval.Ticket) error {
 		}
 		var wait []held
 		taken := false
-		for after, more := "", true; more; {
-			ids, err := sql.ExecList(u.ctx, u.tx, listOnTicket, onTicket{t.ID, after})
-			if err != nil {
-				return err
+		if err := onEach(u.ctx, u.tx, t.ID, func(id string) error {
+			c, err := u.hold(id)
+			switch {
+			case err != nil || c.ticket != t.ID:
+			case c.State == changes.PendingApproval:
+				wait = append(wait, c)
+			case c.State != changes.Denied && c.State != changes.Expired:
+				taken = true
 			}
-			more = len(ids) == page
-			for _, x := range ids {
-				c, err := u.hold(x.ID)
-				if err != nil {
-					return err
-				}
-				after = x.ID
-				switch {
-				case c.ticket != t.ID:
-				case c.State == changes.PendingApproval:
-					wait = append(wait, c)
-				case c.State != changes.Denied && c.State != changes.Expired:
-					taken = true
-				}
-			}
+			return err
+		}); err != nil {
+			return err
 		}
 		for i := range wait {
 			c := &wait[i]
 			var err error
-			if to == changes.Approved && (taken || i > 0) {
+			if to == changes.Approved && (taken || i > 0) || t.Reason == approval.ReasonWithdrawn {
 				c.ticket, c.Updated = "", u.r.now() // from when on nobody is asked for it
 				err = errors.Join(u.later(c.ID), u.set(c))
 			} else {

@@ -6,3 +6,24 @@
 # container, as in deploy/compose, has no issuer on its own loopback address, so that site names
 # one by https in its own layer.
 - {id: identity-oidc, enabled: true, config: {issuer: "http://localhost:5556", audience: aiops, tenant: default}}
+# The model is any server of the OpenAI-compatible API that the developer runs on this port and has
+# serve a model by the name local, such as an inference server with weights of the developer's choice. It
+# costs nothing, so its price is 0. Nobody has to listen there either: a run then ends and says that the
+# model was not reached. llm-provider-replay answers from recorded calls with no model at all: enable it
+# with the files of the recording in cassettes, and name provider: replay in the gateway.
+# reload-watch-files applies a layer file as soon as it is saved, with no command (00-decisions.md section
+# 4.4): it submits one generation, which is judged and rolled back as any other, and the log says what
+# became of it. No other bundle has the row: on a server a change goes through aiopsctl.
+- {id: llm-provider-openai-compatible, enabled: true, config: {baseURL: "http://localhost:8000/v1"}}
+- id: llm-gateway
+  config:
+    models:
+      - alias: default
+        provider: openai-compatible
+        model: local
+        price: {inputPerMillion: "0", cachedInputPerMillion: "0", outputPerMillion: "0"}
+        contextTokens: 32768
+        outputTokens: 4096
+- insert:
+    - {id: llm-provider-replay, plugin: aiops/llm-provider-replay, roles: [api, worker], enabled: false}
+    - {id: reload-watch-files, plugin: aiops/reload-watch-files, roles: [edge, api, worker]}

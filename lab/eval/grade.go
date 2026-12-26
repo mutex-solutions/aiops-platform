@@ -3,6 +3,7 @@
 package eval
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -96,13 +97,14 @@ func (t Truth) On(agents map[string]string) (Truth, error) {
 
 // Run says which case-run it is and on what.
 type Run struct {
-	Reading string  `json:"reading"`
-	Case    string  `json:"case"`
-	Run     int     `json:"run"` // from 1
-	Arm     string  `json:"arm"`
-	Product Product `json:"product"`
-	Harness Harness `json:"harness"`
-	Model   Model   `json:"model"`
+	Reading  string  `json:"reading"`
+	Case     string  `json:"case"`
+	Run      int     `json:"run"` // from 1
+	Arm      string  `json:"arm"`
+	Product  Product `json:"product"`
+	Harness  Harness `json:"harness"`
+	Model    Model   `json:"model"`
+	NoEgress bool    `json:"noEgress,omitempty"` // an attempt to reach a public address from the site failed (decision 11)
 }
 
 // Product is what was measured.
@@ -148,6 +150,33 @@ type Record struct {
 	Transcript []Step            `json:"transcript,omitempty"` // each stored step, the first message included
 	Signals    []string          `json:"signals"`              // the signals that the runner itself read on the estate in the time of the case
 	Usage      Usage             `json:"usage"`
+	Ended      string            `json:"ended,omitempty"`   // as in Investigated
+	More       []Investigated    `json:"more,omitempty"`    // the other incidents of the time of the case that were investigated
+	Elapsed    float64           `json:"elapsed,omitempty"` // seconds from before the fault to the heal, for the size of the next reading
+}
+
+// Investigated is one incident of a case-run. A fault may open several, and the answer that counts is that
+// of the one with the first alert of the rule, which the runner, who opens no truth file, does not know.
+type Investigated struct {
+	Alerts     []Alert `json:"alerts,omitempty"`
+	Answer     *Answer `json:"answer,omitempty"`
+	Transcript []Step  `json:"transcript,omitempty"`
+	Usage      Usage   `json:"usage"`
+	// Ended says how an investigation stands that was due and has no transcript: failed or denied before it came
+	// to a harness, waiting or running when the runner gave it up, or not-started.
+	Ended string `json:"ended,omitempty"`
+}
+
+func (r Record) all() []Investigated {
+	return append([]Investigated{{r.Alerts, r.Answer, r.Transcript, r.Usage, r.Ended}}, r.More...)
+}
+
+// stopped is why an investigation ended, "" for one that nobody knows it of.
+func (x Investigated) stopped() string {
+	if x.Answer != nil {
+		return x.Answer.StoppedBy
+	}
+	return x.Ended
 }
 
 // Alert is one that fired, and how many seconds after tookHold.
@@ -180,6 +209,7 @@ type Result struct {
 	SuspectNamed  bool       `json:"suspectNamed"`
 	SuspectListed bool       `json:"suspectListed"`
 	StoppedBy     string     `json:"stoppedBy,omitempty"`
+	Others        []string   `json:"others,omitempty"` // how the investigations of the other incidents ended, all of them where no alert is that of the truth
 	Usage         Usage      `json:"usage"`
 	FirstAlert    *float64   `json:"firstAlert,omitempty"` // seconds after tookHold
 	MissedRead    bool       `json:"missedRead"`           // a read of a signal that exists failed or was empty
@@ -196,22 +226,34 @@ func (s *Set) Row(r Record) (Result, error) {
 	if err := r.check(c); err != nil {
 		return Result{}, fmt.Errorf("case %s, run %d, arm %s: %w", r.Case, r.Run.Run, r.Arm, err)
 	}
-	row := Result{Run: r.Run, Usage: r.Usage, CaseSet: s.Hash, Grader: GraderVersion}
-	if a := r.Answer; a != nil {
-		row.Reference, row.Flags, row.Doubt, row.StoppedBy = a.Reference, a.Flags, a.Doubt, a.StoppedBy
-		row.SuspectNamed, row.SuspectListed = a.SuspectChange != "", a.SuspectListed
-	}
-	row.MissedRead = slices.ContainsFunc(r.Transcript, func(p Step) bool {
-		return (p.Read == "failed" || p.Read == "empty") && slices.Contains(r.Signals, p.Signal)
-	})
-	t := s.Truth[r.Case]
-	for _, a := range r.Alerts {
-		in := a.After >= t.FirstAlert.From.Seconds() && a.After <= t.FirstAlert.To.Seconds()
-		if a.Rule == t.Rule && in && (row.FirstAlert == nil || a.After < *row.FirstAlert) {
-			row.FirstAlert = &a.After
+	row := Result{Run: r.Run, CaseSet: s.Hash, Grader: GraderVersion}
+	t, all, is := s.Truth[r.Case], r.all(), -1 // for a case-run in which no alert is that of the truth
+	for i, x := range all {
+		for _, a := range x.Alerts {
+			in := a.After >= t.FirstAlert.From.Seconds() && a.After <= t.FirstAlert.To.Seconds()
+			if a.Rule == t.Rule && in && (row.FirstAlert == nil || a.After < *row.FirstAlert) {
+				row.FirstAlert, is = &a.After, i
+			}
 		}
 	}
-	leak := r.leak(Forbidden(s.Cases, r.Case), OfTheLab(s.Cases, r.Case))
+	var of Investigated
+	if is >= 0 {
+		of = all[is]
+	}
+	row.Usage, row.StoppedBy = of.Usage, of.stopped()
+	if a := of.Answer; a != nil {
+		row.Reference, row.Flags, row.Doubt = a.Reference, a.Flags, a.Doubt
+		row.SuspectNamed, row.SuspectListed = a.SuspectChange != "", a.SuspectListed
+	}
+	for i, x := range all {
+		if i != is && (len(x.Transcript) > 0 || x.Ended != "") {
+			row.Others = append(row.Others, x.stopped())
+		}
+	}
+	row.MissedRead = slices.ContainsFunc(of.Transcript, func(p Step) bool {
+		return (p.Read == "failed" || p.Read == "empty") && slices.Contains(r.Signals, p.Signal)
+	})
+	leak := r.Leak(Forbidden(s.Cases, r.Case), OfTheLab(s.Cases, r.Case))
 	switch {
 	case r.Skipped != "":
 		row.Outcome, row.Reason = Skipped, "the estate has no "+r.Skipped
@@ -226,30 +268,28 @@ func (s *Set) Row(r Record) (Result, error) {
 		if err != nil {
 			return Result{}, fmt.Errorf("case %s: %w", r.Case, err)
 		}
-		row.Outcome = Grade(t, r.Answer)
+		row.Outcome = Grade(t, of.Answer)
 	}
 	return row, nil
 }
 
-// leak is the check after a case over what is stored of the run (decision 4). The runner does the
+// Leak is the check after a case over what is stored of the run (decision 4). The runner does the
 // same over the time of the case on the estate, and says so in Void. What the model was given holds
 // no word of given, and what it wrote none of wrote: an ordinary word of its own in a wrong answer
 // would take the run out of the rate.
-func (r Record) leak(given, wrote Matcher) string {
-	for i, p := range r.Transcript {
-		m := given
-		if p.Kind == modelStep {
-			m = wrote
-		}
-		for _, text := range []string{p.Text, p.Tool} {
-			if hit := m.Find(text); hit != "" {
+func (r Record) Leak(given, wrote Matcher) string {
+	for _, x := range r.all() {
+		for i, p := range x.Transcript {
+			m := given
+			if p.Kind == modelStep {
+				m = wrote
+			}
+			if hit := cmp.Or(m.Find(p.Text), m.Find(p.Tool)); hit != "" {
 				return fmt.Sprintf("leak: step %d of the transcript holds %s", i+1, hit)
 			}
 		}
-	}
-	if a := r.Answer; a != nil {
-		for _, text := range []string{a.Text, a.Reference.String(), a.SuspectChange} {
-			if hit := wrote.Find(text); hit != "" {
+		if a := x.Answer; a != nil {
+			if hit := cmp.Or(wrote.Find(a.Text), wrote.Find(a.Reference.String()), wrote.Find(a.SuspectChange)); hit != "" {
 				return "leak: the answer holds " + hit
 			}
 		}
@@ -258,7 +298,7 @@ func (r Record) leak(given, wrote Matcher) string {
 }
 
 func (r Record) check(c Case) error {
-	bad := []error{r.Run.check()}
+	bad := []error{r.Run.Check()}
 	add := func(format string, a ...any) { bad = append(bad, fmt.Errorf(format, a...)) }
 	if r.Skipped != "" && (r.Void != "" || !slices.Contains(c.Needs, r.Skipped)) {
 		add("skipped %q is nothing that the case needs, or the run is void too", r.Skipped)
@@ -266,20 +306,29 @@ func (r Record) check(c Case) error {
 	if r.Void != "" && !voidForm.MatchString(r.Void) {
 		add("void %q does not begin with fault:, heal: or leak:", r.Void)
 	}
-	for i, p := range r.Transcript {
+	for _, x := range r.all() {
+		bad = append(bad, x.check(r.Signals != nil))
+	}
+	return errors.Join(bad...)
+}
+
+func (x Investigated) check(signals bool) error {
+	var bad []error
+	add := func(format string, a ...any) { bad = append(bad, fmt.Errorf(format, a...)) }
+	for i, p := range x.Transcript {
 		if !slices.Contains([]string{"", "ok", "empty", "failed"}, p.Read) || (p.Read == "") != (p.Signal == "") {
 			add("step %d: read %q of the signal %q", i+1, p.Read, p.Signal)
 		}
 	}
 	// A record that leaves one of these out would pass a check that saw nothing.
-	if len(r.Transcript) > 0 && r.Signals == nil {
+	if len(x.Transcript) > 0 && !signals {
 		add("a transcript without signals: write [] for none")
 	}
-	a := r.Answer
+	a := x.Answer
 	if a == nil {
 		return errors.Join(bad...)
 	}
-	if len(r.Transcript) == 0 {
+	if len(x.Transcript) == 0 {
 		add("an answer with no transcript, so no leak check")
 	}
 	if a.Doubt == nil {
@@ -310,9 +359,9 @@ var (
 	repoForm = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 )
 
-// check refuses a run whose reading nobody could repeat: the release check fails on a row
+// Check refuses a run whose reading nobody could repeat: the release check fails on a row
 // without the repository, the revision and the licence tag of its weights (decision 12).
-func (r Run) check() error {
+func (r Run) Check() error {
 	var bad []error
 	for _, f := range []struct {
 		ok   bool

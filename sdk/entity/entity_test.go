@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -152,4 +153,32 @@ func FuzzParseOfNew(f *testing.F) {
 			t.Errorf("New(%q, %q) = %q, and Parse of it = %q with parts %q, %v", kind, parts, r, got, got.Parts(), err)
 		}
 	})
+}
+
+// A reference is a key of stores, and the longest one has to fit an index of each: labels of any length come
+// with an alert.
+func TestAReferenceIsBounded(t *testing.T) {
+	fits := strings.Repeat("a", 1024-len("unmapped:"))
+	if r, err := New(Unmapped, fits); err != nil || len(r.String()) != 1024 {
+		t.Errorf("a reference of 1024 bytes: %v", err)
+	}
+	for _, id := range []string{fits + "a", strings.Repeat("服", 300)} { // three bytes, each written as three
+		if r, err := New(Unmapped, id); err == nil || len(err.Error()) > 300 {
+			t.Errorf("a reference of %d bytes is taken, or the refusal %.300v repeats it", len(r.String()), err)
+		}
+	}
+}
+
+// The kind of a workload has one spelling whichever label or person gives it, so one Deployment is one key, one
+// target and one candidate. A kind that a cluster does not have by itself stays as it is.
+func TestTheKindOfAWorkloadHasOneSpelling(t *testing.T) {
+	for in, want := range map[string]string{"deployment": "Deployment", "STATEFULSET": "StatefulSet", "Daemonset": "DaemonSet", "cronjob": "CronJob", "Deployment": "Deployment", "Rollout": "Rollout", "rollout": "rollout"} {
+		r, err := New(Workload, "prod", "shop", in, "web")
+		if err != nil || r.String() != "workload:prod/shop/"+want+"/web" {
+			t.Errorf("New with the kind %s = %q, %v; want %s", in, r, err, want)
+		}
+	}
+	if r, err := Parse("workload:prod/shop/deployment/web"); err == nil || !strings.Contains(err.Error(), "workload:prod/shop/Deployment/web") {
+		t.Errorf("Parse = %q, %v; want a refusal that names the right one", r, err)
+	}
 }

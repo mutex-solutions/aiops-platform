@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/llm-gateway/internal/core"
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	clock "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
@@ -164,7 +165,7 @@ func compile(cfg *Config) (core.Config, error) {
 // Plugin is the row.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID: ID,
-	Inject: []kernel.Dep{kernel.Need(sql.Key), kernel.Need(clock.Key), kernel.Need(limiter.Key), kernel.Need(pii.Key), kernel.Need(launch.KillSwitchesKey),
+	Inject: []kernel.Dep{kernel.Need(sql.Key), kernel.Need(audit.Key), kernel.Need(clock.Key), kernel.Need(limiter.Key), kernel.Need(pii.Key), kernel.Need(launch.KillSwitchesKey),
 		kernel.Need(tenants.Key), kernel.Need(tenants.MintKey), kernel.Need(composition.Key), kernel.Need(identities.Key), kernel.Need(httpdef.Key),
 		kernel.Need(kernel.LoggerKey), kernel.Want(metrics.Key), kernel.Want(tenanttrees.Key)},
 	Provides:  []kernel.AnyKey{llm.Key, llmproviders.Key},

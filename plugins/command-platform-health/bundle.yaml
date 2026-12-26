@@ -1,0 +1,4 @@
+# The row of aiops/command-platform-health as an artifact carries it: one row, disabled
+# (ADR-060 decision 19). The bundle aiops-stack-cli composes it for the profile cli.
+- insert:
+    - {id: command-platform-health, plugin: aiops/command-platform-health, roles: [api, worker], enabled: false}

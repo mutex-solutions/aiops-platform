@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/aiopsctl"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
@@ -61,7 +62,7 @@ func TestTheFleetOnTheBinary(t *testing.T) {
 		var out, errOut bytes.Buffer
 		code := aiopsctl.Run(t.Context(), args, aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &errOut, Dir: dir, Files: os.DirFS("/"),
 			Environ: []string{"AIOPS_HOME=" + p.Home, "PWD=" + dir, "AIOPS_API_URL=http://" + public[1], "AIOPS_API_TOKEN=" + token}},
-			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: d.Limits, Shipped: d.Shipped, Suites: packSuites})
+			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: boot.DefaultLimits(), Shipped: d.Shipped, Suites: packSuites})
 		return code, out.String(), errOut.String()
 	}
 	wants := func(token string, code int, stdout, stderr string, args ...string) string {
@@ -79,6 +80,11 @@ func TestTheFleetOnTheBinary(t *testing.T) {
 	wants("nobody", 1, "", "does not know the token", "agent", "list")
 	wants(admin, 0, "base is at revision 1, which composes for 1 configurations\n", "", "agent", "features", "apply", "-f", "base.yaml")
 	wants(viewer, 1, "", "lacks the permission", "agent", "features", "apply", "-f", "base.yaml")
+	wants(admin, 0, "base is at revision 2, which .*\n", "", "agent", "features", "apply", "-f", "base.yaml", "--disabled")
+	wants(viewer, 1, "", "lacks the permission", "agent", "features", "restore", "base", "1")
+	wants(admin, 1, "", "not_found", "agent", "features", "restore", "base", "9")
+	wants(admin, 0, "base is at revision 3, which composes for 1 configurations\n", "", "agent", "features", "restore", "base", "1")
+	wants(viewer, 0, "REVISION .*\n3 +restore +true +"+regexp.QuoteMeta(ann)+" .*\n2 +update +false .*\n1 +create +true .*\n", "", "agent", "features", "history", "base")
 	wants(admin, 1, "", "invalid_argument", "agent", "token", "create", "--attr", "host.name=x")
 	wants(admin, 1, "", "unavailable: tokens: no signing key is published", "service-token", "create", "--name", "ci", "--scope", "metrics:read") // auth-keys publishes one
 
@@ -101,7 +107,7 @@ func TestTheFleetOnTheBinary(t *testing.T) {
 
 	s.is("the transitions", lapsed, "agent.lapsed default "+id)
 	s.is("the chain", `SELECT concat_ws(' ', action, actor) FROM audit_chain.audit_event WHERE tenant_id = 'default' AND action ~ '^(revision|agent|bootstrap)' ORDER BY seq`,
-		"bootstrap_token.created "+ann, "revision.published "+ann, "agent.revoked "+ann, "agent_client.revoked "+ann)
+		"bootstrap_token.created "+ann, "revision.published "+ann, "revision.published "+ann, "revision.published "+ann, "agent.revoked "+ann, "agent_client.revoked "+ann)
 	s.stop(p)
 	for _, text := range []string{token, token[strings.LastIndex(token, ".")+1:], admin} {
 		if strings.Contains(p.Output(), text) {

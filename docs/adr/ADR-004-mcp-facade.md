@@ -93,6 +93,22 @@ fixed headers, and can fill one more from a header of the request that it is ser
    section 2.5, an external harness that calls after its run ended, runs against `/v1/llm` and
    `/v1/tools`.
 
+## As built, 2026-12-25 (S8b)
+
+Decided under the owner's delegation of 2026-12-05.
+
+9. **The run is found by `Registry.Leased`** of `harnesses`: the instance of the key, the tenant of its handle, and the run that the header
+   `X-Aiops-Run` names. It finds the runs of the process that it is asked in, as the handle of a remote harness does (ADR-051 decision 9),
+   so S9b, which splits the roles, has to bring the call to that process.
+10. **The dispatcher writes the steps of these calls**, a call before it is made and its result behind it, since the harness does not see them
+    first. The harness leaves them out.
+11. **The harness is starting** while its row is on for the tenant and has registered nothing. A row of the harness that waits for
+    its process is ACTIVE by the kernel, so its state does not say it.
+12. **The route asks for `models.use`.** The role of an instance key holds that alone, and the run decides over both surfaces. A permission of its
+    own would say nothing that the lease does not.
+13. **Each message is a session of its own**, answered as JSON. The server has no way to call the client, and nothing of a run is kept
+    between two requests.
+
 ## Consequences
 
 - The route `/v1/tools` exists only where the row is enabled, and boot prints it beside

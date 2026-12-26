@@ -14,6 +14,11 @@ import (
 
 const root = "../.."
 
+// The marks of 00 section 8.1, and the two sentences that go with one (08 section 5.2, T3).
+const statement = "The Grafana Labs Marks are trademarks of Grafana Labs, and are used with Grafana Labs' permission. We are not affiliated with, endorsed or sponsored by Grafana Labs or its affiliates."
+
+var marks = regexp.MustCompile(`(?i)\b(grafana|loki|tempo|mimir|pyroscope|logql|traceql|alloy|beyla)\b`)
+
 // The records that S8b is due (08 section 2.2, "ADRs and owner answers due").
 var dueS8b = []string{"003", "004", "005", "018", "019", "021", "026", "055"}
 
@@ -46,7 +51,6 @@ func TestTheRecordsDueAtS8bAreDecided(t *testing.T) {
 		"00": read(t, "docs/architecture/00-decisions.md"),
 	}
 	status := regexp.MustCompile(`(?m)^- Status: \*\*.*\baccepted 2026-`)
-	marks := regexp.MustCompile(`(?i)\b(grafana|loki|tempo|mimir|pyroscope|alloy|beyla)\b`)
 	for _, n := range dueS8b {
 		text := record(t, n)
 		for _, want := range []string{"# ADR-" + n + ": ", "\n## Context\n", "\n## Decision", "\n## Consequences\n"} {
@@ -57,7 +61,7 @@ func TestTheRecordsDueAtS8bAreDecided(t *testing.T) {
 		if !status.MatchString(text) {
 			t.Errorf("the status of ADR-%s does not say accepted", n)
 		}
-		if marks.MatchString(text) && !strings.Contains(text, "The Grafana Labs Marks are trademarks of Grafana Labs, and are used with Grafana Labs' permission. We are not affiliated with, endorsed or sponsored by Grafana Labs or its affiliates.") {
+		if marks.MatchString(text) && !strings.Contains(text, statement) {
 			t.Errorf("ADR-%s names a mark without the statement of 08 section 5.2", n)
 		}
 		for doc, all := range index {
@@ -105,6 +109,34 @@ func TestOnCallShipsProvidersOnly(t *testing.T) {
 			if !strings.Contains(line, "ADR-055") {
 				t.Errorf("%s has an on-call bundle in a profile and does not say that 0.1.0 has none: %.120s", filepath.Base(d), line)
 			}
+		}
+	}
+}
+
+// The plugin for an on-call engine and its bundle have generic ids, since the mark of the engine is not
+// cleared (00-decisions.md section 8.1), and the files of the set name them so. The dated notes of 00 keep
+// what was decided at their time.
+func TestTheArchitectureNamesTheOnCallPluginAsItIsBuilt(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join(root, "docs/architecture", "0[1-9]-*.md"))
+	if err != nil || len(files) != 9 {
+		t.Fatalf("%d files, %v", len(files), err)
+	}
+	built := 0
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		built += strings.Count(string(data), "on-call-provider-external") + strings.Count(string(data), "aiops-oncall-external")
+		for _, old := range []string{"on-call-provider-goalert", "aiops-oncall-goalert"} {
+			if strings.Contains(string(data), old) {
+				t.Errorf("%s has the id %s", f, old)
+			}
+		}
+	}
+	for _, id := range []string{"plugins/on-call-provider-external", "dist/bundles/aiops-oncall-external"} {
+		if _, err := os.Stat(filepath.Join(root, id)); err != nil || built == 0 {
+			t.Errorf("%s is not built, or not named: %v", id, err)
 		}
 	}
 }

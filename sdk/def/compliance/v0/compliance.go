@@ -79,7 +79,7 @@ type Score struct {
 	At        time.Time `json:"at,omitzero"` // when it was counted, zero where it never was
 	Passed    int       `json:"passed"`
 	Evaluated int       `json:"evaluated"`
-	Accepted  int       `json:"accepted"` // the open findings that are left out, since their risk is accepted
+	Accepted  int       `json:"accepted"` // the findings that fail or are excepted and are left out, since their risk is accepted
 	Stale     bool      `json:"stale"`    // a source of it has said nothing for three intervals
 	Sources   []Source  `json:"sources,omitempty"`
 }
@@ -117,7 +117,8 @@ type State string
 const (
 	Passed State = "passed"
 	Failed State = "failed"
-	// NotEvaluated is a control that nothing gave evidence for. It is not in the score.
+	// NotEvaluated is a control that nothing gave evidence for, or that fails no more because somebody
+	// excepted a finding in the scanner. It is not in the score.
 	NotEvaluated State = "not_evaluated"
 )
 
@@ -126,7 +127,7 @@ type Result struct {
 	Control
 	State    State     `json:"state"`
 	Open     int       `json:"open"`           // the findings that count
-	Accepted int       `json:"accepted"`       // the open ones that are left out
+	Accepted int       `json:"accepted"`       // those that are left out, since their risk is accepted
 	Since    time.Time `json:"since,omitzero"` // of the State
 }
 

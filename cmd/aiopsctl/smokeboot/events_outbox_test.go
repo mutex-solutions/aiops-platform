@@ -520,8 +520,9 @@ func TestEventsOutboxKeepsUpOnASlowDiskOnDSN(t *testing.T) {
 }
 
 // TestEventsOutboxDatabaseCrashOnEmbedded ends the server as an immediate stop does, while a
-// subscriber has events that it handled and that are not acknowledged. The outbox delivers
-// those again, none is missing or out of order, and none that was acknowledged comes back. It
+// subscriber has events that it handled and that are not acknowledged. The attempt outlives the
+// server: either it acknowledges those on a session made since, all of them, or the outbox delivers
+// each of them again. None is missing or out of order, and none that was acknowledged comes back. It
 // runs on a server of its own.
 func TestEventsOutboxDatabaseCrashOnEmbedded(t *testing.T) {
 	if os.Getenv("AIOPS_TEST_DSN") != "" && os.Getenv("AIOPS_TEST_EMBEDDED") != "1" {
@@ -578,15 +579,13 @@ func TestEventsOutboxDatabaseCrashOnEmbedded(t *testing.T) {
 	took := r.took("tenant-a")
 	t.Logf("%d of %d events were acknowledged at the crash, in event %d; every one was delivered %s after it, %d of them again", acked, len(ids), at+1, time.Since(begun), len(took)-len(ids))
 	s.same("the events in order", once(took), ids...)
-	for _, id := range ids {
-		n := 0
-		for _, p := range took {
-			if p == id {
-				n++
-			}
-		}
-		if i := slices.Index(ids, id); i < acked && n != 1 || i >= acked && i <= at && n < 2 {
-			t.Errorf("%s was delivered %d times, and %d events were acknowledged at the crash", id, n, acked)
+	times := map[string]int{}
+	for _, id := range took {
+		times[id]++
+	}
+	for i, id := range ids {
+		if n := times[id]; i < acked && n != 1 || i >= acked && i <= at && n != times[ids[at]] {
+			t.Errorf("%s was delivered %d times, that of the crash %d times, and %d events were acknowledged at the crash", id, n, times[ids[at]], acked)
 		}
 	}
 	eventually(t, 30*time.Second, "true Drained()", func() bool { ok, err := s.env.Drained(t.Context()); return ok && err == nil })
@@ -692,6 +691,32 @@ func TestEventsOutboxTwoProcessesOnDSN(t *testing.T) {
 	}
 }
 
+// TestEventsOutboxJobsStayWithTheRowOnDSN: a process whose row events-outbox has stopped, and
+// whose provider of jobs goes on, takes no job of a subscription. It would have to give each one
+// back, and the process with the row would find it by chance (ADR-064 decision 12).
+func TestEventsOutboxJobsStayWithTheRowOnDSN(t *testing.T) {
+	t.Parallel()
+	s := newOutboxSite(t, 10)
+	var with []string // the client of the process that keeps its row
+	s.until("a sign of life of the client", func() bool { with = s.column("SELECT client FROM jobs_queue.client_beat"); return len(with) == 1 })
+	p, _ := s.replica(t, nil)
+	other := s.on(t, p, s.linked[0])
+	r := subscriber(t, s.env, "reader", nil, "work")
+	subscriber(t, other, "reader", nil, "work")
+	s.unload(other.Provider)
+	taken := func() string {
+		return s.column("SELECT count(*)::text FROM "+jobsTable+", unnest(attempted_by) AS client WHERE client <> $1", with[0])[0]
+	}
+	s.exec("UPDATE " + jobsTable + " SET attempted_by = '{}'") // what it took while it had the row
+	ids := numbered("e", 40)
+	for _, id := range ids {
+		r.emit(t, "tenant-a", "work", id)
+		time.Sleep(50 * time.Millisecond)
+	}
+	eventually(t, 30*time.Second, "every event", func() bool { return len(once(r.took("tenant-a"))) == len(ids) })
+	s.same("the attempts of the process whose row has stopped", []string{taken()}, "0")
+}
+
 // TestEventsOutboxLetsASubscriberGoOnDSN: work that holds a subscriber ends soon after that
 // begins to unload, though the database does not answer: a pass that registers it, the
 // acknowledgement of an event and a purge. The drain deadline, past which the process is
@@ -745,15 +770,15 @@ func TestEventsOutboxLetsASubscriberGoOnDSN(t *testing.T) {
 }
 
 // TestEventsOutboxGoesOnAfterACleanStopOnDSN: both of two processes have the subscriber, and
-// the one that works off a backlog stops cleanly, as in a rolling update: its row unloads, or
-// its provider of jobs too. The other goes on within seconds, and once that provider is gone in
-// both cases, through more than one slice to the last event. How long that takes is the
-// machine's: only a stall fails it.
+// the one that works off a backlog stops cleanly, as in a rolling update: its row unloads, its
+// provider of jobs too, or the subscriber alone. The other goes on within seconds, and through
+// more than one slice to the last event, beside what the first process still runs. How long that
+// takes is the machine's: only a stall fails it.
 func TestEventsOutboxGoesOnAfterACleanStopOnDSN(t *testing.T) {
 	t.Parallel()
 	const n, stall = 1500, 10 * time.Second
-	for _, whole := range []bool{false, true} {
-		t.Run(fmt.Sprintf("with the jobs %t", whole), func(t *testing.T) {
+	for _, stops := range []string{"the row", "the jobs", "the subscriber"} {
+		t.Run(stops, func(t *testing.T) {
 			t.Parallel()
 			s := newOutboxSite(t, 10)
 			p, jobsOther := s.replica(t, nil)
@@ -770,25 +795,17 @@ func TestEventsOutboxGoesOnAfterACleanStopOnDSN(t *testing.T) {
 			a.emitAll(t, "tenant-a", "work", numbered("e", n)...)
 			eventually(t, 30*time.Second, "a backlog in work", func() bool { return a.called()+b.called() > 100 })
 			// The attempt stays with one process for its slice.
-			goes, provider, ofJobs := b, s.env.Provider, s.jobsSite.env.Provider
+			goes, fibers := b, map[string]*kernel.Fiber{"the row": s.env.Provider, "the jobs": s.jobsSite.env.Provider, "the subscriber": a.fiber}
 			if inOther.Load() {
-				goes, provider, ofJobs = a, other.Provider, jobsOther.Provider
+				goes, fibers = a, map[string]*kernel.Fiber{"the row": other.Provider, "the jobs": jobsOther.Provider, "the subscriber": b.fiber}
 			}
-			if whole { // whose unload takes the row with it
-				provider = ofJobs
-			}
-			s.unload(provider)
+			s.unload(fibers[stops]) // that of the jobs takes the row with it
 			begun, had := time.Now(), goes.called()
 			eventually(t, 90*time.Second, "the other process at work", func() bool { return goes.called() > had })
 			took := time.Since(begun)
 			t.Logf("the other process went on after %s", took)
 			if took > stall {
 				t.Errorf("a clean stop held the subscription up for %s", took)
-			}
-			if !whole {
-				// The process ends as well. While it stays, it fetches and gives back the job of each
-				// slice, and which process finds that first is chance (ADR-064 decision 12).
-				s.unload(ofJobs)
 			}
 			for seen, since := 0, time.Now(); seen < n; time.Sleep(50 * time.Millisecond) {
 				got := map[string]bool{} // an event may come again, which is none of the others

@@ -26,6 +26,9 @@ var ErrWithheld = errors.New("fake: the guard makes no call")
 
 // Guard holds the rows of one activation. The zero Guard has seen no call.
 type Guard struct {
+	// Now is the clock of the breaker, time.Now where it is nil: a fake that lets time pass has its own.
+	Now func() time.Time
+
 	mu   sync.Mutex
 	rows map[[2]string]*row
 }
@@ -33,6 +36,13 @@ type Guard struct {
 type row struct {
 	flying, failed int       // the calls in flight; the calls that failed in a row
 	until          time.Time // with the breaker open: when it lets the next trial through
+}
+
+func (g *Guard) now() time.Time {
+	if g.Now != nil {
+		return g.Now()
+	}
+	return time.Now()
 }
 
 // Do makes one call for the tenant of the contribution of row, within limit and with the lease that
@@ -48,11 +58,11 @@ func (g *Guard) Do(ctx context.Context, tenant, name string, limit time.Duration
 		g.rows[k] = &row{}
 	}
 	w := g.rows[k]
-	if w.flying == inFlight || w.failed >= breakAfter && time.Now().Before(w.until) {
+	if w.flying == inFlight || w.failed >= breakAfter && g.now().Before(w.until) {
 		g.mu.Unlock()
 		return ErrWithheld
 	}
-	w.flying, w.until = w.flying+1, time.Now().Add(rest)
+	w.flying, w.until = w.flying+1, g.now().Add(rest)
 	g.mu.Unlock()
 	made := false
 	defer func() {
@@ -65,7 +75,7 @@ func (g *Guard) Do(ctx context.Context, tenant, name string, limit time.Duration
 		switch {
 		case !made || err != nil && ctx.Err() != nil:
 		case err != nil:
-			w.failed, w.until = w.failed+1, time.Now().Add(rest)
+			w.failed, w.until = w.failed+1, g.now().Add(rest)
 		default:
 			w.failed = 0
 		}

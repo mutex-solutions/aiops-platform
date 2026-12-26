@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 import (
@@ -32,6 +34,19 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	harness.Cleanup()
 	os.Exit(code)
+}
+
+// apart runs the case beside others in a process of its own, as many at once as there are
+// processors, and is false in there, where the case goes on. A case mounts the kernel of the command
+// in its process, and a hook is a value of the process, so two may not share one.
+func apart(t *testing.T) bool {
+	t.Helper()
+	if harness.OwnProcess() || *update { // the process of a case does not get -update
+		return false
+	}
+	t.Parallel()
+	harness.RunAlone(t)
+	return true
 }
 
 // asCtl makes the test binary the aiopsctl of the test distribution: TestMain runs its
@@ -81,6 +96,10 @@ func ctlRun(t *testing.T, env map[string]string, args ...string) result {
 	return result{cmd.ProcessState.ExitCode(), out.String(), errOut.String()}
 }
 
+// noExecutor is the patch of dev on the test distribution. An executor makes the keys of a write required
+// (ADR-066), whose needs are in the required set of the release and not in that of this distribution.
+const noExecutor = "- {id: \"pillar-incident:remediation-executor-kubernetes\", enabled: false}\n"
+
 // standIns are the stand-ins of the suite and scenario binaries that a release build
 // embeds, each reporting a pass (ADR-060 decision 46).
 var standIns = authoring.Tools{Suites: fstest.MapFS{
@@ -128,7 +147,7 @@ func TestInstallAndEnableReachARunningProcess(t *testing.T) {
 `, db.RolePrefix)
 	p, err := harness.Start(t, bin, harness.Options{Profile: "dev", Context: t.Context(), Limits: harness.ReleaseLimits, RefsDir: refs, Install: func(home string) error {
 		return writeFiles(home, map[string]string{
-			"profiles/dev/aiops.patch.yml": patch + smokeboot.AnyPorts + "- insert:\n    - {id: state, plugin: aiops-test/test-state, roles: [api]}\n" +
+			"profiles/dev/aiops.patch.yml": patch + smokeboot.AnyPorts + noExecutor + "- insert:\n    - {id: state, plugin: aiops-test/test-state, roles: [api]}\n" +
 				"    - {id: spine, plugin: aiops-test/toy-spine, roles: [api], config: {workers: 2}}\n" +
 				"    - {id: store, plugin: aiops-test/toy-provider, roles: [api]}\n" +
 				"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n",
@@ -192,7 +211,7 @@ func TestInstallAndEnableReachARunningProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"profiles/dev/profile.yaml": strings.Replace(string(dev), "bundles: [aiops-core, aiops-base, aiops-stack, agent-base, aiops-selfhost, aiops-dev]\n", "bundles: [aiops-core, aiops-base, aiops-stack, agent-base, aiops-selfhost, aiops-dev, acme/echo-pack]\n", 1),
+	for name, want := range map[string]string{"profiles/dev/profile.yaml": strings.Replace(string(dev), "bundles: [aiops-core, aiops-base, aiops-datasources, aiops-stack, aiops-dashboards, agent-base, aiops-pillars-mvp, aiops-selfhost, aiops-dev]\n", "bundles: [aiops-core, aiops-base, aiops-datasources, aiops-stack, aiops-dashboards, agent-base, aiops-pillars-mvp, aiops-selfhost, aiops-dev, acme/echo-pack]\n", 1),
 		"content/acme/echo-pack/README.md": echoPack["content/README.md"]} {
 		if b, err := os.ReadFile(filepath.Join(p.Home, filepath.FromSlash(name))); err != nil || string(b) != want {
 			t.Errorf("%s of the home: %q, %v; want %q", name, b, err, want)
@@ -221,7 +240,7 @@ func TestInstallAndEnableReachARunningProcess(t *testing.T) {
 // bundles and profiles of the test distribution, its own over the release's, and tools.
 func doTest(t *testing.T, env map[string]string, tools authoring.Tools, args ...string) result {
 	t.Helper()
-	d, err := testdist.Distribution()
+	d, err := tested()
 	if err != nil {
 		t.Fatal(err)
 	}

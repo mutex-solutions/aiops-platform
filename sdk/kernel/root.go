@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -113,7 +114,8 @@ func NewForTest(tb testing.TB, cfg Config) *Root {
 	tb.Cleanup(func() {
 		switch err := r.Close(context.Background()); {
 		case errors.Is(err, ErrLeaked):
-			tb.Errorf("kernel close: %v", err)
+			b := make([]byte, 1<<20)
+			tb.Errorf("kernel close: %v\nthe goroutines then:\n%s", err, b[:runtime.Stack(b, true)])
 		case err != nil:
 			tb.Logf("kernel close: %v", err)
 		}

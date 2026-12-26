@@ -6,7 +6,8 @@
 // read from it. All that it needs is of the root and of the loader, so it is in the restart
 // closure of no row and outlives each one it reports on.
 //
-// It only reads. profileContext tells it the inject and the isolate of a row and why one
+// It also writes the one series by which the alerting stack sees that a page can leave the kernel
+// (ADR-021 decision 5). Else it only reads. profileContext tells it the inject and the isolate of a row and why one
 // waits for the durable leader, and registry the error of a fiber that failed; both are
 // consumer-bound, and internal/status, whose events it counts, is sealed (ADR-059, the
 // addition of 2026-12-23).
@@ -15,15 +16,19 @@ package inventory
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
+	harnesses "github.com/mutex-solutions/aiops-platform/sdk/def/harnesses/v0"
 	health "github.com/mutex-solutions/aiops-platform/sdk/def/health/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	plugininventory "github.com/mutex-solutions/aiops-platform/sdk/def/plugininventory/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
@@ -32,25 +37,64 @@ import (
 // ID is the plugin id.
 const ID = "aiops/plugin-inventory"
 
-// Config is the row config, which has none.
-type Config struct{}
+// Config is the row config.
+type Config struct {
+	// Keys are those that lie on the way of a page. The row writes aiops_inventory_key_up for each
+	// of them, by which the alerting stack watches the kernel (ADR-021 decision 5). aiops-base lists
+	// them; a bundle may add one and never removes one.
+	Keys []string `json:"keys"`
+	// PlatformHealth is "none" where the operator said that nobody hears of a dead kernel, which
+	// each boot then says (ADR-021 decision 8). The receiver itself is the alert router's alone.
+	PlatformHealth string `json:"platformHealth"`
+	// Every is the pause between two samples of the series.
+	Every time.Duration `json:"every" default:"15s"`
+}
+
+func validate(cfg *Config) error {
+	for i, k := range cfg.Keys {
+		if k == "" || slices.Contains(cfg.Keys[:i], k) {
+			return fmt.Errorf("keys[%d]: %q is no key, or is there twice", i, k)
+		}
+	}
+	if cfg.PlatformHealth != "" && cfg.PlatformHealth != "none" {
+		return errors.New("platformHealth is none or nothing: the receiver belongs to the alert router, which works with no help of the kernel")
+	}
+	if cfg.Every <= 0 {
+		return errors.New("every must be positive")
+	}
+	return nil
+}
 
 // Plugin is the row.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID: ID,
 	Inject: []kernel.Dep{kernel.Need(composition.Key), kernel.Need(launch.CatalogKey), kernel.Need(launch.ProfileContextKey),
-		kernel.Need(kernel.RegistryKey)},
+		kernel.Need(kernel.RegistryKey), kernel.Need(kernel.LoggerKey), kernel.Want(metrics.Key)},
 	Provides: []kernel.AnyKey{plugininventory.Key, health.Key},
 	Hooks:    []kernel.HookUse{kernel.InternalStatus.Use(kernel.DefaultStage)},
-	Apply: func(c *kernel.Context, _ *Config) error {
+	Validate: validate,
+	Apply: func(c *kernel.Context, cfg *Config) error {
 		r := &row{act: c, rows: composition.Key.Of(c), cat: launch.CatalogKey.Of(c), pc: launch.ProfileContextKey.Of(c),
 			failed: failures(c), seen: map[uint64]uint64{}}
 		kernel.InternalStatus.On(c, kernel.DefaultStage, func(_ context.Context, e kernel.LedgerEvent) (any, error) {
 			r.status(e)
 			return nil, nil
 		})
+		c.When([]kernel.Dep{kernel.Need(harnesses.Key)}, func(w *kernel.Context) error { // a profile may have none
+			reg := harnesses.Key.Of(w)
+			r.runs.Store(&reg)
+			w.Defer("the harnesses", func(context.Context) error { r.runs.Store(nil); return nil })
+			return nil
+		})
 		if err := health.Key.Provide(c, r.probes.Serve(c)); err != nil {
 			return err
+		}
+		if cfg.PlatformHealth == "none" {
+			kernel.LoggerKey.Of(c).For(c).Warn("platformHealth.receiver is none: NOBODY HEARS that the kernel is dead or that no page can leave it")
+		}
+		if len(cfg.Keys) > 0 {
+			up := metrics.For(c).Gauge("aiops_inventory_key_up", "1 while the key has an ACTIVE provider whose health is not failed, else 0.", "key")
+			c.Go("keys", func(ctx context.Context) error { r.watch(ctx, up, cfg.Keys, cfg.Every); return nil })
 		}
 		return plugininventory.Key.Provide(c, inventory{r})
 	},
@@ -64,6 +108,7 @@ type row struct {
 	failed func(ctx context.Context, fiber uint64) string
 
 	probes health.Table
+	runs   atomic.Pointer[harnesses.Registry] // nil while there is none
 
 	mu   sync.Mutex
 	seen map[uint64]uint64 // how often a fiber became ACTIVE, by its id
@@ -201,6 +246,16 @@ func (r *row) list(ctx context.Context) ([]plugininventory.Row, error) {
 	for _, p := range readings {
 		worst[p.Row] = health.Worse(worst[p.Row], p.Status)
 	}
+	departs := map[string][]string{} // of the harnesses of the process: a copy in the tree of a tenant is no row here
+	if runs := r.runs.Load(); runs != nil {
+		for _, e := range (*runs).Inventory() {
+			for _, d := range e.Departures {
+				if e.Tenant == "" {
+					departs[e.Row] = append(departs[e.Row], string(d))
+				}
+			}
+		}
+	}
 	var out []plugininventory.Row
 	mounted := r.rows.Mounted(composition.ScopeProcess)
 	v := r.look(mounted)
@@ -208,7 +263,7 @@ func (r *row) list(ctx context.Context) ([]plugininventory.Row, error) {
 		e, known := v.entries[m.Plugin]
 		row := plugininventory.Row{ID: m.ID, Plugin: m.Plugin, Version: e.Version, Origin: m.Origin,
 			Signer: r.cat.Signer(cmp.Or(m.Origin, m.Plugin)), Scope: composition.ScopeProcess, State: m.State, Fiber: m.Fiber,
-			Activations: r.activations(m.Fiber, m.State), Health: worst[m.ID], Effects: m.Registrations}
+			Activations: r.activations(m.Fiber, m.State), Health: worst[m.ID], Effects: m.Registrations, Departures: departs[m.ID]}
 		if known {
 			row.Runtime = plugininventory.RuntimeRemote
 			if v.inproc[m.Plugin] {
@@ -237,6 +292,60 @@ func (r *row) list(ctx context.Context) ([]plugininventory.Row, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// watch samples the series of keys until ctx ends. It reads the time of the system and not clock,
+// which would bring the row into the restart closure of a row that it watches.
+func (r *row) watch(ctx context.Context, up metrics.Instrument, keys []string, every time.Duration) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		if rows, err := r.list(ctx); err == nil {
+			for _, k := range keys {
+				if v, here := r.up(rows, k); here {
+					up.Record(ctx, v, k)
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// up is 1 where a row of rows provides key to the root realm, is ACTIVE and has no probe that
+// answers failed. here is false for a key whose only providers are rows of another role: this
+// process says nothing of them, and the one that runs them does.
+//
+// ponytail: a series that was written stays as it is when an edit moves the row to another role. Only
+// a restart of this row ends it.
+func (r *row) up(rows []plugininventory.Row, key string) (v float64, here bool) {
+	view := r.look(r.rows.Mounted(composition.ScopeProcess))
+	provides := func(plugin string) bool {
+		e, ok := view.entries[plugin]
+		if !ok {
+			e, _ = r.cat.Lookup(plugin)
+		}
+		return slices.Contains(e.Provides, key)
+	}
+	for _, m := range rows {
+		if m.State == kernel.Active && m.Health != health.Failed && provides(m.Plugin) && view.realm(m.ID, key) == "" {
+			return 1, true
+		}
+	}
+	away := false
+	for _, s := range view.specs {
+		if !s.Enabled || !provides(s.Plugin) {
+			continue
+		}
+		if len(s.Roles) == 0 || slices.Contains(s.Roles, r.pc.Role()) {
+			return 0, true
+		}
+		away = true
+	}
+	return 0, !away
 }
 
 type inventory struct{ r *row }

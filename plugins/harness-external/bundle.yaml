@@ -1,0 +1,4 @@
+# The row of aiops/harness-external as an artifact carries it: one row, disabled. It waits for the process
+# harness-sidecar.
+- insert:
+    - {id: harness-external, plugin: aiops/harness-external, roles: [worker], enabled: false}

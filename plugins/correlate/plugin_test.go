@@ -272,6 +272,22 @@ func TestThePayloadThatPassesTheCap(t *testing.T) {
 	place("e", "open", "unmapped-cap")
 }
 
+// A tenant with no label map gets one new unmapped alert after the other, whose incidents are resolved
+// soon. What was opened and is over counts no more, however steadily they come.
+func TestATrickleOfUnmappedAlertsMeetsNoCap(t *testing.T) {
+	s := newSite(t, nil)
+	for i := range 200 {
+		p, _ := s.takes("acme", alert(fmt.Sprint(i), nil))
+		if p.Rule != correlator.Open {
+			t.Fatalf("alert %d, with 2 unmapped incidents open, gives %+v", i, p)
+		}
+		s.clk.Advance(20 * time.Second)
+		if i >= 2 {
+			s.inc.Resolve("acme", fmt.Sprint("acme-", i-1))
+		}
+	}
+}
+
 // An alert that joins lifts its incident to the paging threshold, once, and none lowers it (row 3 of
 // the P1 list). The page is of the first time that the incident meets the threshold.
 func TestAJoinLiftsThePriority(t *testing.T) {

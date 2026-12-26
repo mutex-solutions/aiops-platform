@@ -1,0 +1,48 @@
+name: A question to a local model
+
+# The part of the exit of S8a that needs a model (docs/architecture/08-profiles-roadmap-adrs.md section
+# 2.2). Manual only, and a gate of nothing: a maintainer names a runner that reaches a model server of
+# theirs, and the weights of the model. The address of the server, the id of the model there and its key
+# are secrets of the repository, ASK_MODEL_URL, ASK_MODEL and, where the server asks for one, ASK_MODEL_KEY.
+# make s8a-exit-model starts the stores of deploy/compose/ask-exit.yaml and asks the question; the run, with
+# its steps, is in model-run.json, which names the weights and never the address.
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: The label of a runner that reaches the model server
+        required: true
+      weights:
+        description: "The weights: <repository>@<revision of 40 digits> <Apache-2.0 or MIT>"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  GOWORK: "off"
+  GOFLAGS: -mod=readonly -tags=grpcnotrace
+
+jobs:
+  ask-model:
+    name: The question of the exit on a local model
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - name: Ask
+        env:
+          AIOPS_ASK_MODEL_URL: ${{ secrets.ASK_MODEL_URL }}
+          AIOPS_ASK_MODEL: ${{ secrets.ASK_MODEL }}
+          AIOPS_ASK_MODEL_KEY: ${{ secrets.ASK_MODEL_KEY }}
+          AIOPS_ASK_MODEL_FROM: ${{ inputs.weights }}
+        run: make s8a-exit-model S8A_EXIT_LOGS="$RUNNER_TEMP/ask-model"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: ask-model
+          path: ${{ runner.temp }}/ask-model/*/model-run.json

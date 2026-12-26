@@ -1,0 +1,5 @@
+version: 1
+case: web-data-read-only
+rootCause: host:agent/web-1 # its name in the lab: the grader puts the id of its agent there
+rule: host-filesystem-read-only
+firstAlert: {from: 4m, to: 12m}

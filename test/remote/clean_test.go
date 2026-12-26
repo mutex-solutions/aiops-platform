@@ -140,7 +140,7 @@ func requestFailures(log, after string, unchanged, required []string) []string {
 // and the callers of the toys in its layer.
 func startServer(t *testing.T, x *exitenv.Exit, clean *exitenv.Machine, home string) process {
 	t.Helper()
-	return process{x.StartSite(t, clean, home, "dev", "- insert:\n"+
+	return process{x.StartSite(t, clean, home, "dev", exitenv.NoFollower+"- insert:\n"+
 		"    - {id: state, plugin: aiops-test/test-state, roles: [api]}\n"+
 		"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api, worker]}\n"+
 		"    - {id: caller, plugin: aiops/example-caller, roles: [api, worker]}\n").Process}
@@ -197,7 +197,7 @@ func installArtifacts(t *testing.T, clean *exitenv.Machine, home, registry strin
 		t.Fatalf("plugins.lock: %v, %v; want %v", lock, err, want)
 	}
 	profile := exitenv.Read(t, filepath.Join(home, "profiles", "dev", "profile.yaml"))
-	if !strings.Contains(profile, "bundles: [aiops-core, aiops-base, aiops-stack, agent-base, aiops-selfhost, aiops-dev, acme/echo, acme/stamper-remote]\n") {
+	if !strings.Contains(profile, "bundles: [aiops-core, aiops-base, aiops-datasources, aiops-stack, aiops-dashboards, agent-base, aiops-pillars-mvp, aiops-selfhost, aiops-dev, acme/echo, acme/stamper-remote]\n") {
 		t.Fatalf("unexpected dev profile: %s", profile)
 	}
 	for _, a := range arts {

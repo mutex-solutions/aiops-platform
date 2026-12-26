@@ -57,6 +57,8 @@ data:
     - id: http-server
       config:
         listen: {public: "0.0.0.0:8080", internal: "0.0.0.0:8081", edge: {{ ternary "0.0.0.0:8082" "127.0.0.1:8082" $.Values.gateway.enabled | quote }}}
+        # That of localhost, by which connect.sh knows the internal listener behind a port-forward.
+        internalTLS: {cert: "${file:internal-cert}", key: "${file:internal-key}"}
         {{- if $.Values.gateway.enabled }}
         tls: {cert: "${file:edge-cert}", key: "${file:edge-key}"}
         {{- end }}
@@ -78,7 +80,24 @@ data:
           traces-store: traces-store.{{ $backends }}:3200
           traces-store.distributor: traces-store.{{ $backends }}:4318
           profiles-store: profiles-store.{{ $backends }}:4040
+    {{- if $.Values.metricsStore.enabled }}
+    # The alert router of each tenant sends to the kernel, with the beat that paging then expects, and
+    # keeps the page path for platformHealth.receiver (ADR-021).
+    - id: stack-provisioning
+      config:
+        gateway: "https://gateway-replicas:8444"
+        ca: "${file:gateway-ca}"
+        alertRouter: {ingest: "http://kernel.{{ $ns }}:8080/v1/ingest/signal-ingest-alert-webhook", platformHealth: "${file:platform-health}"}
+    - {id: paging, config: {watchdog: expected}}
+    {{- else }}
     - {id: stack-provisioning, config: {gateway: "https://gateway-replicas:8444", ca: "${file:gateway-ca}"}}
+    {{- end }}
+    # The rows of aiops-datasources that read the stores through the gateway check it by the same authority.
+    # Each asks for a tenant once that has its secret service-token, with the read scope of the one signal,
+    # which connect.sh makes (ADR-028 decision 2).
+    - {id: metrics-query-http, config: {endpoint: "${file:metrics-query-url}", auth: {secret: service-token}, ca: "${file:gateway-ca}"}}
+    - {id: logs-query-http, config: {endpoint: "${file:logs-query-url}", auth: {secret: service-token}, ca: "${file:gateway-ca}"}}
+    - {id: tool-traces-query, config: {endpoint: "${file:traces-query-url}", auth: {secret: service-token}, ca: "${file:gateway-ca}", pillars: [incident]}}
     # The address of the gateway that an enrolment answers, by the first --edge-host of secrets.sh.
     - {id: auth-endpoints, config: {edgeUrl: "${file:edge-url}"}}
     {{- if and .telemetryToken (not .telemetryDisabled) }}
@@ -90,8 +109,63 @@ data:
         logs: {endpoint: ""}
     {{- end }}
     {{- end }}
+    {{- if $.Values.dashboardUi.enabled }}
+    # The Service of the dashboards.
+    - {id: annotator, config: {url: "http://dashboard-ui.{{ $ns }}:80"}}
+    {{- end }}
+    {{- if and (eq $.Values.profile "self-host-full") (eq (toString $.Values.platformHealth.receiver) "none") }}
+    # Each boot says that nobody hears of a dead kernel. The keys are those of aiops-base.
+    - {id: plugin-inventory, config: {keys: [http, sql, jobs, events, signals, notifiers, pii, audit, oncallProviders], platformHealth: none}}
+    {{- end }}
+    {{- if .people.issuer }}
+    - {id: identity-oidc, enabled: true, config: {issuer: {{ .people.issuer | quote }}, audience: {{ .people.audience | quote }}, tenant: default}}
+    - id: tenant-directory
+      config:
+        admins:
+          {{- range .people.admins }}
+          - {subject: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: tenant-admin}
+          - {subject: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: operator}
+          {{- end }}
+          {{- range .people.approvers }}
+          - {subject: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: approver}
+          {{- end }}
+    {{- end }}
+    {{- with .model }}
+    {{- if .url }}
+    - {id: llm-provider-openai-compatible, enabled: true, config: {baseURL: {{ .url | quote }}}}
+    - id: llm-gateway
+      config:
+        models:
+          - alias: default
+            provider: openai-compatible
+            model: {{ .id | quote }}
+            price: {inputPerMillion: {{ .price.input | quote }}, cachedInputPerMillion: {{ .price.cachedInput | quote }}, outputPerMillion: {{ .price.output | quote }}}
+            contextTokens: {{ int64 .contextTokens }}
+            outputTokens: {{ int64 .outputTokens }}
+    {{- end }}
+    {{- end }}
+    {{- if .notices }}
+    # The classes are those of aiops-base.
+    - {id: notifier-webhook, config: {url: "${file:notices-url}", receives: [incidents, approvals, digests, pages]}}
+    {{- end }}
+    {{- if and .leases.enabled .clusterName }}
+    # This cluster, read with the account of the pod and changed with the leases of its issuer (ADR-019).
+    - {id: "pillar-incident:remediation-executor-kubernetes", config: {clusters: { {{- .clusterName | quote }}: {account: /var/run/secrets/kubernetes.io/serviceaccount}}}}
+    - {id: "pillar-incident:lease-kubernetes", config: {clusters: { {{- .clusterName | quote }}: {account: /etc/aiops/lease-issuer}}}}
+    {{- end }}
   site.patch.yml: |
     {{- .patch | nindent 4 }}
+{{- with .authorities }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kernel-authorities
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+data:
+  authorities.pem: {{ . | quote }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -109,7 +183,7 @@ spec:
   template:
     metadata:
       labels: {{ include "aiops.selector" $l | nindent 8 }}
-      annotations: {aiops/patch: {{ printf "%s%v%v" .patch .telemetryToken $.Values.gateway | sha256sum }}}
+      annotations: {aiops/patch: {{ printf "%s%v%v%v%v%v%v%v%s" .patch .telemetryToken $.Values.gateway (eq (toString $.Values.platformHealth.receiver) "none") .people .model .notices .clusterName .authorities | sha256sum }}}
     spec:
       serviceAccountName: kernel
       automountServiceAccountToken: true
@@ -137,6 +211,9 @@ spec:
             - {name: AIOPS_HOME, value: /var/lib/aiops/home}
             - {name: HOME, value: /tmp}
             - {name: SSL_CERT_FILE, value: /tmp/authorities.pem}
+            {{- if .authorities }}
+            - {name: SSL_CERT_DIR, value: /etc/aiops/authorities} # those of the site, beside the public ones
+            {{- end }}
             {{- if .telemetryDisabled }}
             - {name: AIOPS_TELEMETRY_DISABLED, value: "1"}
             {{- end }}
@@ -147,20 +224,38 @@ spec:
             - {name: edge, containerPort: 8082}
             {{- end }}
           # A first boot runs the migrations. Ready says that every required row is ACTIVE.
-          startupProbe: {tcpSocket: {port: internal}, periodSeconds: 5, failureThreshold: 60}
+          # The two others ask the public listener, which speaks plain HTTP: a connection to the internal one that
+          # says nothing is an error of its TLS in the log, at each probe.
+          startupProbe: {tcpSocket: {port: public}, periodSeconds: 5, failureThreshold: 60}
           readinessProbe: {httpGet: {path: /healthz, port: internal, scheme: HTTPS}, periodSeconds: 5, failureThreshold: 3}
-          livenessProbe: {tcpSocket: {port: internal}, periodSeconds: 20, failureThreshold: 6}
+          livenessProbe: {tcpSocket: {port: public}, periodSeconds: 20, failureThreshold: 6}
           resources: {{ toYaml .resources | nindent 12 }}
           securityContext: {{ include "aiops.containerSecurity" . | nindent 12 }}
           volumeMounts:
             - {name: home, mountPath: /var/lib/aiops}
             - {name: refs, mountPath: /etc/aiops/refs, readOnly: true}
             - {name: patch, mountPath: /etc/aiops/patch, readOnly: true}
+            {{- if .authorities }}
+            - {name: authorities, mountPath: /etc/aiops/authorities, readOnly: true}
+            {{- end }}
+            {{- if .leases.enabled }}
+            - {name: lease-issuer, mountPath: /etc/aiops/lease-issuer, readOnly: true}
+            {{- end }}
             - {name: tmp, mountPath: /tmp}
       volumes:
         - {name: home, persistentVolumeClaim: {claimName: kernel-home}}
+        {{- if $.Values.metricsStore.enabled }}
+        - {name: refs, projected: {defaultMode: 0440, sources: [{secret: {name: {{ .secret }}}}, {secret: {name: {{ dig "secret" "platform-health" (ternary $.Values.platformHealth.receiver dict (kindIs "map" $.Values.platformHealth.receiver)) }}, items: [{key: platform-health, path: platform-health}]}}]}}
+        {{- else }}
         - {name: refs, secret: {secretName: {{ .secret }}, defaultMode: 0440}}
+        {{- end }}
         - {name: patch, configMap: {name: kernel-patch}}
+        {{- if .authorities }}
+        - {name: authorities, configMap: {name: kernel-authorities}}
+        {{- end }}
+        {{- if .leases.enabled }}
+        - {name: lease-issuer, secret: {secretName: aiops-lease-issuer, defaultMode: 0440}}
+        {{- end }}
         - {name: tmp, emptyDir: {}}
 ---
 apiVersion: v1
@@ -190,5 +285,19 @@ spec:
   selector: {{ include "aiops.selector" $l | nindent 4 }}
   publishNotReadyAddresses: true
   ports: [{name: edge, port: 8082, targetPort: edge}]
+{{- end }}
+{{- if $.Values.harnessSidecar.image }}
+---
+# The way of the process of an external harness to the internal listener, whose certificate has this name
+# (internalTLS of the row http-server). The network policy admits nobody else.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kernel-internal
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+spec:
+  selector: {{ include "aiops.selector" $l | nindent 4 }}
+  ports: [{name: internal, port: 8081, targetPort: internal}]
 {{- end }}
 {{- end }}

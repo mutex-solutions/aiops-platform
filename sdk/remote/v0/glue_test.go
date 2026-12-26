@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package remotev0
 
 import (

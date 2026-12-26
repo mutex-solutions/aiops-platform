@@ -267,8 +267,8 @@ func (v view) change(ctx context.Context, operation, command, target string, acc
 		}
 		apply, err := plan(&ch)
 		v.f.mu.Unlock()
-		if err == nil {
-			err = ctx.Err()
+		if left := ctx.Err(); left != nil { // whatever the plan says: nobody asks any more
+			err = left
 		}
 		if err == nil {
 			apply, outcome, err = v.f.submit(std, reload.Op{Source: reload.SourcePrefix + command, Actor: who.Subject(), AcceptLoss: acceptLoss}, &ch, apply, first)

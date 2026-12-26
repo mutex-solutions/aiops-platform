@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 import (
@@ -80,6 +82,9 @@ func TestExitCodes(t *testing.T) {
 // private key with mode 0600, and refuses a prefix whose files exist (ADR-061 decisions
 // 20 and 29; ADR-020 decisions 4 and 21).
 func TestKeyGenerateWritesThePair(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	dir := t.TempDir()
 	env := map[string]string{"PWD": dir, "AIOPS_KEY_PASSWORD": "test"}
 	r := do(t, fstest.MapFS{}, env, "key", "generate", "site")
@@ -106,8 +111,8 @@ func TestKeyGenerateWritesThePair(t *testing.T) {
 // directory of the plugin's name; plugin check runs its steps through boot's strict
 // reader, so a fresh plugin, whose generated half plugin check --write has not written
 // yet, fails step 1 and skips the rest, on stderr, with exit 1. plugin new connector
-// against the shipped release writes a disabled row of the one instantiable plugin that
-// it serves, notifier-webhook, with the example of its manifest as the config (ADR-060
+// against the shipped release writes a disabled row of each instantiable plugin that it
+// serves, notifier-webhook and tool-mcp, with the example of its manifest as the config (ADR-060
 // decision 24; ADR-047 decision 12).
 func TestPluginNewAndCheck(t *testing.T) {
 	dir := t.TempDir()
@@ -133,12 +138,13 @@ func TestPluginNewAndCheck(t *testing.T) {
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "connector-x", "bundle.yaml"))
 	for _, want := range []string{"    - {id: notifier-webhook, plugin: aiops/notifier-webhook, roles: [api, worker], enabled: false, config: {", `"url":"https://hooks.example.com/aiops"`,
-		"    - {id: signal-ingest-generic-json, plugin: aiops/signal-ingest-generic-json, roles: [api, worker], enabled: false, config: {", `"from":["app"],"to":"service"`} {
+		"    - {id: signal-ingest-generic-json, plugin: aiops/signal-ingest-generic-json, roles: [api, worker], enabled: false, config: {", `"from":["app"],"to":"service"`,
+		"    - {id: tool-mcp, plugin: aiops/tool-mcp, roles: [api, worker], enabled: false, config: {", `"endpoint":"https://logs.example.com/mcp"`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("the bundle of the pack lacks %s", want)
 		}
 	}
-	if err != nil || strings.Count(string(b), "- {id: ") != 2 { // the instantiable plugins of the release
+	if err != nil || strings.Count(string(b), "- {id: ") != 3 { // the instantiable plugins of the release
 		t.Errorf("the bundle of the pack: %v\n%s", err, b)
 	}
 }
@@ -149,6 +155,9 @@ func TestPluginNewAndCheck(t *testing.T) {
 // not-submitted while one runs, since the plugin manager has no trust add
 // (ADR-061 decisions 17 and 20; ADR-020 decisions 5 and 13).
 func TestTrustAddWritesTheHome(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	dir, home := t.TempDir(), t.TempDir()
 	env := map[string]string{"PWD": dir, "AIOPS_HOME": home, "AIOPS_KEY_PASSWORD": "test"}
 	if r := do(t, os.DirFS("/"), env, "key", "generate", "site"); r.code != 0 {
@@ -182,6 +191,9 @@ func TestTrustAddWritesTheHome(t *testing.T) {
 // resolved it against $PWD and aiops resolves its home: the cli profile composes from
 // it, and each command gets it as an absolute path (ADR-061 decisions 2 and 25).
 func TestARelativeHomeIsUnderTheWorkingDirectory(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	w := world(t)
 	args := []string{"profile", "render", "--profile", "demo", "--dist", "dist", "--server", "--dump"}
 	abs := do(t, w, map[string]string{"PWD": "/work", "AIOPS_HOME": "/work/home"}, args...)

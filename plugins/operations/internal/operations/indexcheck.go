@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -29,7 +31,7 @@ import (
 // The checks of the repository of an index beyond the lint of an entry (07-c4-plugin-sdk.md
 // section 9, "Index"; 08-profiles-roadmap-adrs.md section 2.5; ADR-067 decisions 15, 16 and 20):
 // what a composition finds in the artifacts that the entries name. They read an artifact and run
-// nothing of it.
+// no code of it: of a pack, which has none, they replay the scenario.
 
 // The checks of a finding here, beside the rules of the lint.
 const (
@@ -38,6 +40,7 @@ const (
 	checkSignature   = "signature"   // no key of the publisher signed the artifact
 	checkAttestation = "attestation" // its attestation, or what the entry says of it
 	checkGate        = "gate"        // a release denies it
+	checkScenario    = "scenario"    // the scenario of a pack fails on its fixtures
 	checkReview      = "review"      // what a person reviews, always a warning
 )
 
@@ -245,6 +248,9 @@ func (l Library) artifact(ctx context.Context, c def.Caller, p index.Plugin, v i
 		}
 		if toolText(b) {
 			got.ToolText = append(got.ToolText, name)
+			if at := path.Dir(name) + "/LICENSE"; path.Base(name) == "tool-list.json" && strings.TrimSpace(string(files[at])) == "" {
+				finding(index.RuleToolText, false, "carries in %s what a server says of its tools, and no %s with the text of the licence of that server", name, at)
+			}
 		}
 	}
 	slices.Sort(got.ToolText)
@@ -254,13 +260,55 @@ func (l Library) artifact(ctx context.Context, c def.Caller, p index.Plugin, v i
 		}
 	}
 	if len(o.Runtimes) == 0 {
-		say(c, "%s@%s: the connector scenario is not evaluated: it is built at S8b (07-c4-plugin-sdk.md section 8.4)", p.ID, v.Version)
+		bundle, err := fetchLayer(ctx, o.src, o.m, layerBundle)
+		if err != nil {
+			return index.Found{}, err
+		}
+		files["plugin.yaml"], files["bundle.yaml"] = o.file, bundle
+		if err := l.replay(ctx, c, p.ID+"@"+v.Version, files, finding); err != nil {
+			return index.Found{}, err
+		}
 	}
 	return got, nil
 }
 
+// replay runs the scenario of a pack on the files of its artifact, which hold no code (07-c4-plugin-sdk.md
+// section 9, "Index"). An aiopsctl that does not carry it says so and refuses nothing.
+func (l Library) replay(ctx context.Context, c def.Caller, what string, files map[string][]byte, finding report) error {
+	var m struct {
+		Requires struct{ Definitions map[string][]string }
+	}
+	if err := yaml.Unmarshal(files["plugin.yaml"], &m); err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp("", "aiops-index-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	for name, b := range files {
+		f := filepath.Join(dir, filepath.FromSlash(name))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(f), 0o700), os.WriteFile(f, b, 0o600)); err != nil {
+			return err
+		}
+	}
+	name := scenarioOf(m.Requires.Definitions)
+	rep, err := l.Box.Scenario(ctx, launch.ScenarioRequest{Dir: dir, Name: name})
+	if errors.Is(err, launch.ErrNotCarried) {
+		say(c, "%s: the %s scenario is not evaluated: %v", what, name, err)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, f := range rep.Failures {
+		finding(checkScenario, false, "the %s scenario fails: %s", name, f)
+	}
+	return nil
+}
+
 // misstated says what the entry p says of its version v that file, the plugin.yaml of the artifact,
-// does not. The lint judges the entry, so an entry that says less than the artifact passes nothing.
+// does not, and what no entry may bring. The lint judges the entry, so an entry that says less than the artifact passes nothing.
 func misstated(p index.Plugin, v index.Release, newest bool, file []byte) []string {
 	var m struct {
 		Title, Description, Source, License string
@@ -268,6 +316,8 @@ func misstated(p index.Plugin, v index.Release, newest bool, file []byte) []stri
 		Runtimes                            []string
 		Requires                            any
 		Integrates                          []index.Integration
+		Registers                           []struct{ Key string }
+		Capabilities                        struct{ Secrets []string }
 	}
 	if err := yaml.Unmarshal(file, &m); err != nil {
 		return []string{fmt.Sprintf("plugin.yaml: %v", err)}
@@ -282,6 +332,11 @@ func misstated(p index.Plugin, v index.Release, newest bool, file []byte) []stri
 		fields = append(fields, said{"title", p.Title, m.Title}, said{"description", p.Description, m.Description}, said{"source", p.Source, m.Source}, said{"support", p.Support, m.Support})
 	}
 	var out []string
+	// The gate, which each artifact passes here, holds the rest of ADR-051 decision 10. This is a lint, as in
+	// step 1 of plugin check.
+	if len(m.Capabilities.Secrets) > 0 && slices.ContainsFunc(m.Registers, func(k struct{ Key string }) bool { return k.Key == launch.Fenced }) {
+		out = append(out, "plugin.yaml registers with "+launch.Fenced+" and declares capabilities.secrets, which no departure from its contract explains")
+	}
 	for _, f := range fields {
 		if a, b := shown(f.entry), shown(f.plugin); a != b {
 			out = append(out, fmt.Sprintf("the entry states %s %s, and plugin.yaml of the artifact %s", f.field, a, b))

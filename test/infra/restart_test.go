@@ -550,7 +550,7 @@ func (r *record) report(w io.Writer, v verdict) error {
 
 var (
 	address  = regexp.MustCompile(`\b\d{1,3}(\.\d{1,3}){3}(:\d+)?\b|\[[0-9a-fA-F:]+\]:\d+`)
-	filePath = regexp.MustCompile(`(^|[^\w.])/[\w.@+~-]+(/[\w.@+~-]+)+`)
+	filePath = regexp.MustCompile(`(^|[^\w.])(?:/[^\n":]*?\.s\.PGSQL\.\d+(?: \([^)\n]*\))?|/[\w.@+~-]+(?:/[\w.@+~-]+)+)`)
 )
 
 func redact(text []string) (out []string) {
@@ -1101,12 +1101,12 @@ func TestTheReportHoldsNoAddressAndNoPath(t *testing.T) {
 		return restartgate.Resources{FDs: []restartgate.Count{{Name: "file", Count: len(paths)}}, Files: paths}
 	}
 	r := &record{baseline: files("/src/data/kept"), provider: "kek-local-file", problems: []string{"dial tcp 192.0.2.3:5432: refused"}, cycles: []cycle{{Line: loaddriver.Line{
-		Cycle: &restartgate.Cycle{Use: files("/src/data/kept", "/src/data/lost")}, Notes: []string{"a worker: github.com/acme/x.run()\n\t/src/build/x/y.go:12 +0x1", "dial unix /run/pg/.s.PGSQL.5432", "http://[::1]:80 answers"}}}}}
+		Cycle: &restartgate.Cycle{Use: files("/src/data/kept", "/src/data/lost")}, Notes: []string{"a worker: github.com/acme/x.run()\n\t/src/build/x/y.go:12 +0x1", "dial unix /run/pg/.s.PGSQL.5432", "dial unix /tmp/pg cluster/.s.PGSQL.5432 (/tmp/pg cluster): refused", "http://[::1]:80 answers"}}}}}
 	var out bytes.Buffer
 	if err := r.report(&out, r.judge(loaddriver.Command{Config: restartgate.Config{Rate: 1}}, false)); err != nil {
 		t.Fatal(err)
 	}
-	for _, private := range []string{"192.0.2.3", "5432", "/src", "/run/pg", "::1"} {
+	for _, private := range []string{"192.0.2.3", "5432", "/src", "/run/pg", "::1", "cluster"} {
 		if strings.Contains(out.String(), private) {
 			t.Errorf("the report holds %s:\n%s", private, out.String())
 		}

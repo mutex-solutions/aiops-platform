@@ -1,0 +1,39 @@
+# What happens on the estate of leg A, and what its stores answer (docs/architecture/00-decisions.md section
+# 7.1). Everything here was written by hand for this test and comes from no system. In a text {{.Host}} is the
+# id of the enrolled host, and {{ago `10m`}} a time before the start of the run, in RFC 3339.
+
+# The workload that breaks: the alerts are rules of the release by their ids, first the one that opens the
+# incident and then the rest of the burst.
+workload:
+  labels: {cluster: prod, namespace: shop, workload_kind: Deployment, workload: web}
+  first: [workload-replicas-short]
+  then: [workload-crash-loop, workload-rollout-stuck, workload-down]
+  # What a pipeline said before that.
+  change: |
+    {"schema": "change/1", "source": "pipeline", "app": "web", "revision": "1.8.2", "outcome": "synced", "cluster": "prod", "namespace": "shop",
+     "resources": [{"kind": "Deployment", "name": "web"}], "at": "{{ago `12m`}}", "message": "a new login for the ledger"}
+  # What the cluster has.
+  objects:
+    /apis/apps/v1/namespaces/shop/deployments/web: >-
+      {"kind": "Deployment", "apiVersion": "apps/v1", "spec": {"replicas": 2, "selector": {"matchLabels": {"app": "web"}},
+       "template": {"metadata": {"labels": {"app": "web"}}, "spec": {"containers": [{"name": "app", "image": "shop:1.8.2"}]}}}}
+
+# The host that breaks is the one that was enrolled. Its owner says that it is critical, without which one
+# alert of a host meets no threshold of a page (ADR-026 decision 4).
+host:
+  criticality: critical
+  first: [host-filesystem-space]
+  then: [host-memory]
+
+# What the logs store answers to a query that holds each text of with. One that nothing here answers has no
+# lines.
+logs:
+  - with: ["namespace=\"shop\"", "workload=\"web\""]
+    labels: {cluster: prod, namespace: shop, workload: web, pod: web-7c9d}
+    lines:
+      - {at: "{{ago `9m`}}", text: "the ledger refuses the login of web: the secret was changed"}
+      - {at: "{{ago `11m`}}", text: "web 1.8.2 starts, with the login that it read at 07:02"}
+  - with: ["evidence=\"change\"", "fleet_collector_id=\"{{.Host}}\""]
+    labels: {evidence: change, source: package, fleet_collector_id: "{{.Host}}", operation: upgrade, outcome: succeeded, target: reportd}
+    lines:
+      - {at: "{{ago `41m`}}", text: "upgrade reportd 2.3.0-1 2.4.0-1"}

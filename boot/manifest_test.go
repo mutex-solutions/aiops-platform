@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -648,5 +650,22 @@ func TestManifestSummaryJSON(t *testing.T) {
 	var got4 map[string]any
 	if err := json.Unmarshal(inst.Summary().Manifest, &got4); err != nil || got4["instantiable"] != true {
 		t.Errorf("an instantiable manifest as read = %s; want instantiable true", inst.Summary().Manifest)
+	}
+}
+
+// A start reads the manifest of each plugin of the distribution, a hundred and more, so a word of
+// one is held to an expression that is there and not to one compiled for it.
+func TestAWordIsReadWithoutACompile(t *testing.T) {
+	for name, read := range map[string]func(){
+		"okMajorMinor": func() { okMajorMinor("12.3") },
+		"okSemver":     func() { okSemver("1.2.3-rc.1+build.5") },
+		"okManifestID": func() { okManifestID("aiops/notifier-webhook") },
+		"DurableName":  func() { _, _ = DurableName("acme/echoer") },
+		"durableIdent": func() { durableIdent("some_name") },
+		"durableName":  func() { durableName("some-name") },
+	} {
+		if n := testing.AllocsPerRun(10, read); n > 20 {
+			t.Errorf("%s allocates %.0f times for one word", name, n)
+		}
 	}
 }

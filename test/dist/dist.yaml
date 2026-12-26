@@ -39,6 +39,8 @@ providers:
   pii: [aiops/pii-pseudonym]
   llm: [aiops/llm-gateway]
   notifiers: [aiops/notifications]
+  tools: [aiops/tools]
+  harnesses: [aiops/agent-runs]
   audit: [aiops/audit-chain, aiops-test/audit-test]
   # The approval floor: only its row says that a write is approved (00-decisions.md section 2.2).
   approval: [aiops/approval]
@@ -52,15 +54,15 @@ providers:
 consumers:
   # The toy consumer of tenantMint of the test distribution.
   migrationSql: [aiops/durable]
-  platformSql: [aiops/durable, aiops/reload, aiops/tenant-lifecycle, aiops/auth, aiops/gateway-renderer, aiops/fleet-sweeper, aiops/auth-keys, aiops/plugin-manager]
+  platformSql: [aiops/durable, aiops/reload, aiops/tenant-lifecycle, aiops/auth, aiops/gateway-renderer, aiops/fleet-sweeper, aiops/auth-keys, aiops/plugin-manager, aiops/chat-surface-slack]
   # The consumers of a release come with their rows (ADR-068 decision 6).
   tokens: [aiops-test/tokens-probe, aiops/gateway-renderer, aiops/fleet-agentapi, aiops/fleet, aiops/fleet-sweeper, aiops/stack-provisioning, aiops/auth-endpoints, aiops/auth-keys, aiops/identity-service-token]
   gateway: [aiops-test/gateway-probe, aiops/stack-provisioning, aiops/auth-keys]
-  tenantMint: [aiops-test/rogue-consumer, aiops/signal-core, aiops-test/tenant-probe, aiops-test/durable-toy, aiops-test/jobs-probe, aiops-test/events-poll, aiops-test/load, aiops/durable, aiops/jobs-queue, aiops/events-outbox, aiops/secrets, aiops/remote, aiops/example-scoped, aiops-test/ledger, aiops-test/ledger-two, aiops-test/sql-probe, aiops/tenant-lifecycle, aiops/tenant-directory, aiops/tenant-trees, aiops/example-caller, aiops/http-server, aiops/llm-gateway, aiops/auth, aiops/fleet-agentapi, aiops/fleet-sweeper]
-  identities: [aiops/http-server, aiops/identity-oidc, aiops/identity-service-token, aiops/identity-site-operator, aiops/llm-gateway, aiops/approval, aiops/auth-endpoints]
+  tenantMint: [aiops-test/rogue-consumer, aiops/chat-surface-slack, aiops/identity-link-slack, aiops/chat, aiops/signal-core, aiops/paging, aiops/stack-provisioning, aiops-test/tenant-probe, aiops-test/durable-toy, aiops-test/jobs-probe, aiops-test/events-poll, aiops-test/load, aiops/durable, aiops/jobs-queue, aiops/events-outbox, aiops/secrets, aiops/remote, aiops/example-scoped, aiops-test/ledger, aiops-test/ledger-two, aiops-test/sql-probe, aiops/tenant-lifecycle, aiops/tenant-directory, aiops/tenant-trees, aiops/example-caller, aiops/http-server, aiops/llm-gateway, aiops/auth, aiops/fleet-agentapi, aiops/fleet-sweeper, aiops/tool-mcp]
+  identities: [aiops/identity-link-slack, aiops/http-server, aiops/chat, aiops/identity-oidc, aiops/identity-service-token, aiops/identity-site-operator, aiops/llm-gateway, aiops/approval, aiops/auth-endpoints]
   # A signed key: the probe and the ledger ask, the dispatcher works only beside it, and the surfaces of S5 hand on what a verified
   # caller decides, and authorise nothing; the plugin manager asks for a purge, and compliance for a risk that somebody accepts.
-  approval: [aiops-test/approval-probe, aiops/change-hub, aiops/remediation, aiops/approval-surface-api, aiops/plugin-manager, aiops/compliance]
+  approval: [aiops/approval-surface-slack, aiops-test/approval-probe, aiops/change-hub, aiops/remediation, aiops/approval-surface-api, aiops/plugin-manager, aiops/compliance]
   # A write credential goes to the dispatcher of executors alone (00-decisions.md section 2.2).
   credentials: [aiops/remediation]
   appExit: [aiops/restart-policy, aiops/cli]
@@ -69,11 +71,11 @@ consumers:
   # each infrastructure provider (ADR-064 decision 40).
   loader: [aiops/reload, aiops/tenant-trees, aiops-test/test-state, aiops-test/telemetry-probe, aiops-test/load-driver]
   # test-state composes a candidate through profileContext.
-  profileContext: [aiops/loader, aiops/reload, aiops/readiness, aiops/operations, aiops/plugin-inventory, aiops-test/test-state]
+  profileContext: [aiops/loader, aiops/reload, aiops/reload-watch-files, aiops/readiness, aiops/operations, aiops/plugin-inventory, aiops-test/test-state]
   # plugin-manager submits as in the release; test-submit submits; test-state reads the
   # results.
   tenantRoots: [aiops/tenant-trees]
-  reload: [aiops/tenant-trees, aiops/plugin-manager, aiops-test/test-submit, aiops-test/test-state]
+  reload: [aiops/tenant-trees, aiops/plugin-manager, aiops/reload-watch-files, aiops-test/test-submit, aiops-test/test-state]
   durablePurge: [aiops/plugin-manager]
   # The command rows that call the operations library, as in the release (ADR-061
   # decision 20).
@@ -86,7 +88,7 @@ consumers:
   moduleTable: [aiops/sql-postgres, aiops/sql-platform, aiops/durable, aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops/audit-chain, aiops/telemetry, aiops/http-server, aiops/secrets, aiops/blob-s3, aiops-test/kv-test, aiops-test/jobs-test, aiops-test/events-poll, aiops-test/audit-test]
   moduleSchemas: [aiops/durable]
   configRefsResolvers: [aiops/secrets]
-  kek: [aiops/secrets, aiops/auth, aiops-test/load]
+  kek: [aiops/chat-surface-slack, aiops/secrets, aiops/auth, aiops-test/load]
   secretsAdmin: [aiops/admin-api]
   availabilityRecheck: [aiops/sql-postgres, aiops/durable, aiops/config-refs]
   sqlDriver: [aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops/audit-chain, aiops-test/events-poll, aiops-test/load]

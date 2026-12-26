@@ -1,0 +1,26 @@
+- insert:
+    - id: search
+      plugin: aiops/tool-mcp
+      roles: [api, worker]
+      enabled: false
+      config:
+        auth: {secret: tickets-login, scheme: basic}
+        signal: platform
+        scopeNote: "Tickets of the site"
+        pillars: [incident]
+        allow: [tickets.search]
+        describe: {tickets.search: "Finds the tickets whose text has the words."}
+        toolListDigest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        effects: read
+    - id: alerts
+      plugin: aiops/signal-ingest-generic-json
+      roles: [api, worker]
+      enabled: false
+      config:
+        busy: 503
+        labelMap: [{to: service, from: [ci]}]
+    - id: notices
+      plugin: aiops/notifier-webhook
+      roles: [worker]
+      enabled: false
+      config: {receives: [incidents]}

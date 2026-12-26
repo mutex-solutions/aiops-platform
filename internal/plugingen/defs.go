@@ -42,6 +42,18 @@ type Definition struct {
 	Hooks          map[string]Hook  // by hook name
 }
 
+// The marks of a definition that a remote plugin reaches: it registers with one marked contrib and
+// calls back one marked callback, and one marked both is either (ADR-048 decision 16).
+const (
+	Contrib  = "contrib"
+	Callback = "callback"
+	Both     = "both"
+)
+
+// Contrib says whether a remote plugin may register with d, and Callback whether it may call it back.
+func (d Definition) Contrib() bool  { return d.Remote == Contrib || d.Remote == Both }
+func (d Definition) Callback() bool { return d.Remote == Callback || d.Remote == Both }
+
 // Class is the provider class and the consumer class of a key.
 type Class struct {
 	Provider string `yaml:"provider"`

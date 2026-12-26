@@ -77,6 +77,7 @@ type entry struct {
 	Tier      int             `json:"tier"`
 	Digest    string          `json:"digest"` // in hex
 	Plan      changes.Plan    `json:"plan"`
+	Warning   string          `json:"warning,omitempty"` // of the plan
 	Receipt   *receipt        `json:"receipt,omitempty"`
 	Created   time.Time       `json:"created"`
 	Updated   time.Time       `json:"updated"`
@@ -89,7 +90,7 @@ type receipt struct {
 
 func shown(c changes.Change) entry {
 	digest := c.Plan.Digest()
-	return entry{c.ID, c.State, c.Reason, c.Verdict, c.Requester, c.Tier, hex.EncodeToString(digest[:]), c.Plan, (*receipt)(c.Receipt), c.Created, c.Updated}
+	return entry{c.ID, c.State, c.Reason, c.Verdict, c.Requester, c.Tier, hex.EncodeToString(digest[:]), c.Plan, c.Plan.Warning(), (*receipt)(c.Receipt), c.Created, c.Updated}
 }
 
 // fault is a refusal whose text the caller gets.

@@ -85,6 +85,7 @@ type ticket struct {
 	Quorum      int            `json:"quorum"`
 	State       approval.State `json:"state"`
 	Reason      string         `json:"reason,omitempty"`
+	Warning     string         `json:"warning,omitempty"`
 	Decisions   []decision     `json:"decisions,omitzero"`
 	Created     time.Time      `json:"created"`
 	Expires     time.Time      `json:"expires"`
@@ -100,7 +101,7 @@ type decision struct {
 
 func shown(t approval.Ticket) ticket {
 	return ticket{ID: t.ID, Digest: hex.EncodeToString(t.Digest[:]), ActionClass: t.ActionClass, Targets: t.Targets, Requester: t.Requester,
-		Asked: t.Asked, Tier: t.Tier, Quorum: t.Quorum, State: t.State, Reason: t.Reason, Created: t.Created, Expires: t.Expires}
+		Asked: t.Asked, Tier: t.Tier, Quorum: t.Quorum, State: t.State, Reason: t.Reason, Warning: t.Warning, Created: t.Created, Expires: t.Expires}
 }
 
 func whole(t approval.Ticket) ticket {

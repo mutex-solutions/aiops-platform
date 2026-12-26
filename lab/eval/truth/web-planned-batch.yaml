@@ -1,0 +1,5 @@
+version: 1
+case: web-planned-batch
+rootCause: none
+rule: host-memory
+firstAlert: {from: 14m, to: 26m}

@@ -1,0 +1,12 @@
+[
+  {"argv": ["incident", "list"], "outcome": "ok", "stdout": "ID  PRIORITY  STATE  FIRING  OPENED                TITLE\ni1  P2        open   2 of 3  2026-01-02T03:00:00Z  HostDown�[2K on cart\n", "stderr": ""},
+  {"argv": ["incident", "show", "i1"], "outcome": "ok", "stdout": "P2: HostDown�[2K on cart\nEvery request fails\n\nincident  i1\nkey       service:prod/shop/cart\nstate     open\npriority  P2, down, criticality high\nopened    2026-01-02T03:00:00Z\n\nalerts, 2 of 3 fire\n  firing  2026-01-02T03:00:00Z  HostDown\n  firing  2026-01-02T03:00:00Z  DiskFull\n  over    2026-01-02T03:00:00Z  Slow\n\ninvestigation run-1 is incomplete, asked for by amy\nmarked incomplete\n\nIt is the disk.\n\n2 alerts and 0 changes arrived after this analysis started and are not accounted for.\nTo investigate again: aiopsctl incident investigate <incident>\n", "stderr": ""},
+  {"argv": ["incident", "investigate", "i1"], "outcome": "ok", "stdout": "run-2\n", "stderr": "the investigation waits for its turn; aiopsctl incident show has its answer\n"},
+  {"argv": ["incident", "ack", "i1"], "outcome": "ok", "stdout": "", "stderr": "the page of the incident i1 is acknowledged\n"},
+  {"argv": ["incident", "resolve", "i1"], "outcome": "ok", "stdout": "", "stderr": "the incident i1 is resolved\n"},
+  {"argv": ["incident", "merge", "i1", "--into", "i2"], "outcome": "ok", "stdout": "", "stderr": "the incident i1 is merged into i2\n"},
+  {"argv": ["incident", "rate", "i1", "helpful"], "outcome": "ok", "stdout": "", "stderr": "the feedback is on the timeline of i1\n"},
+  {"argv": ["incident", "timeline", "i1"], "outcome": "ok", "stdout": "2026-01-02T03:00:00Z  The incident opens [open]\n2026-01-02T03:00:00Z  A person asks for an investigation (amy)\n", "stderr": ""},
+  {"argv": ["incident", "show"], "outcome": "usage", "stdout": "", "stderr": "incident show"},
+  {"argv": ["incident", "rate", "i1"], "outcome": "usage", "stdout": "", "stderr": "feedback is helpful, wrong"}
+]

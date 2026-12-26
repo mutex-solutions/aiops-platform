@@ -1,0 +1,4 @@
+[
+  {"argv": ["eval", "{evaluation}", "a-reading"], "delay": "0s"},
+  {"argv": ["eval", "{evaluation}/slow", "a-reading"], "delay": "1500ms"}
+]

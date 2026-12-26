@@ -117,7 +117,7 @@ func TestLoss(t *testing.T) {
 			// The instance is gone: its line, with its attempt value, names an address where
 			// nothing listens, which is held for the whole case so that no test beside it
 			// takes the port.
-			addr, _ := absent(t)
+			addr := absent(t)
 			w.side.Set(id, addr, "a1")
 			close(lose)
 			w.want(f, kernel.Pending)
@@ -171,12 +171,11 @@ func TestLoss(t *testing.T) {
 		// starts to listen within it gets one session, the row is ACTIVE and nothing is
 		// reported (ADR-041 decision 18).
 		{"a refused dial at load is tried again within the handshake wait", func(t testing.TB) {
-			addr, free := absent(t)
+			addr := absent(t)
 			l := &lines{admit: true, ready: func(int) bool { return true }, line: sidecars.Endpoint{Address: addr, Attempt: "a1"}}
 			w := build(t, l, nil)
 			f := w.mount(nil)
 			until(t, "a lookup after a refused dial", func() bool { n, _ := l.count(); return n >= 2 })
-			free()
 			in := w.serve(&instance{addr: addr}, &w.instance, "a1")
 			w.want(f, kernel.Active)
 			if _, reports := l.count(); reports != 0 || in.opened.Load() != 1 || !w.never(f, kernel.Failed, kernel.Pending) {

@@ -58,6 +58,9 @@ type pgUpdate struct {
 // runtime login, migrations apply through sql-platform, and driver.InTx switches to
 // the caller's plugin role and reaches the schema it owns.
 func TestSQLPostgresOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	dsn := os.Getenv("AIOPS_TEST_DSN")
 	if strings.TrimSpace(dsn) == "" {
 		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL sql-postgres integration case")
@@ -819,7 +822,7 @@ func (s *pgSite) holdCommit(table string) (free func()) {
 	})
 	s.Cleanup(free)
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(640025);
-		CREATE FUNCTION public.hold_commit() RETURNS trigger LANGUAGE plpgsql AS
+		CREATE FUNCTION public.hold_commit() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS
 			$$ BEGIN PERFORM pg_advisory_xact_lock(640025); RETURN NULL; END $$;
 		CREATE CONSTRAINT TRIGGER hold_commit AFTER INSERT ON `+table+` DEFERRABLE INITIALLY DEFERRED
 			FOR EACH ROW EXECUTE FUNCTION public.hold_commit()`); err != nil {
@@ -1200,7 +1203,9 @@ func (s *pgSite) wantState(f *kernel.Fiber, want kernel.State, when string) {
 // exist with the membership of the runtime login, its schema is applied and a
 // definition-owned namespace holds its grants (ADR-064 decisions 8 and 23).
 func TestSQLDriverWaitsForRolesAndNamespacesOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	s := openSite(t)
 	if err := ApplyBootstrap(t.Context(), s.db.DSN, s.db.RolePrefix); err != nil {
 		t.Fatal(err)
@@ -1325,7 +1330,9 @@ func TestParticipantWithoutSchemaReachesNoTableByNameOnDSN(t *testing.T) {
 // so sql-postgres holds the catalog of this one to what the database has before it serves a
 // view (ADR-064 decisions 20, 21 and 43).
 func TestCatalogOfTheBinaryIsCheckedOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	s := newPGSite(t)
 	type sized struct {
 		ID   string `sql:"id"`

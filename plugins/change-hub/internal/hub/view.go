@@ -229,6 +229,35 @@ func (v view) Report(ctx context.Context, t changes.ChangeToken, o changes.Outco
 	return nil
 }
 
+// Withdraw denies the change first and gives its ticket back once that is committed, as the job of the
+// change does where this process does not come to it.
+func (v view) Withdraw(ctx context.Context, id, by, reason string) error {
+	r := v.r
+	_, leave, err := r.enter(ctx)
+	defer leave()
+	if err != nil {
+		return err
+	}
+	return r.write(ctx, func(u *unit) error {
+		c, err := u.hold(id)
+		switch {
+		case err != nil || c.State == changes.Denied || c.State == changes.Expired:
+			return err
+		case c.State.Wrote():
+			return fmt.Errorf("%w: it is %s, and is not taken back", changes.ErrState, c.State)
+		case c.State != changes.PendingApproval: // the one state that a change is denied from
+			if err := u.move(&c, changes.PendingApproval, "", by); err != nil {
+				return err
+			}
+		}
+		if err := u.later(id); err != nil {
+			return err
+		}
+		c.back = true
+		return u.move(&c, changes.Denied, reason, by)
+	})
+}
+
 func (v view) Get(ctx context.Context, id string) (changes.Change, error) {
 	_, leave, err := v.r.enter(ctx)
 	defer leave()
@@ -237,6 +266,25 @@ func (v view) Get(ctx context.Context, id string) (changes.Change, error) {
 	}
 	c, err := v.r.get(ctx, id)
 	return c.Change, err
+}
+
+func (v view) Told(ctx context.Context, id string) (c changes.Candidate, err error) {
+	_, leave, err := v.r.enter(ctx)
+	defer leave()
+	if err != nil {
+		return c, err
+	}
+	err = v.r.db.InTx(ctx, func(tx sql.Tx) error {
+		x, err := sql.Exec(ctx, tx, getExternal, ofID{id})
+		if errors.Is(err, sql.ErrNotFound) {
+			return fmt.Errorf("%w: %q", changes.ErrUnknown, id)
+		}
+		if err == nil {
+			c, err = x.candidate()
+		}
+		return err
+	})
+	return c, err
 }
 
 // List reads the ids that f names a page at a time, and then each change.

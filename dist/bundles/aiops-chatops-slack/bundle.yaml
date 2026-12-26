@@ -1,0 +1,23 @@
+# aiops-chatops-slack: the optional chat surface for Slack (00-decisions.md sections 2.4 W13 and 4.4;
+# 06-c3-chatops-oncall.md section 1.1). No shipped profile lists it, since the terms of the platform
+# restrict commercial distribution (08-profiles-roadmap-adrs.md L22): aiopsctl plugin install
+# aiops-chatops-slack appends it to the bundles of the profile, its rows off, behind aiops-base, whose rows
+# chat, notifications, approval, change-hub and remediation it waits for. No row is required: a site without
+# its tokens runs, and the boot says in one warning what waits.
+#
+# The customer makes the app in his own workspace, from the manifest that aiopsctl slack manifest prints
+# (aiops-chatops-slack-cli). Its two tokens are secrets of the row chat-surface-slack in the tenant default.
+# A patch binds the channels, and one gives the people of the site the sign-in that approvals ask for:
+#
+#   - {id: chat-surface-slack, config: {channels: [{id: C0123456789, pillar: incident}]}}
+#   - {id: identity-link-slack, config: {publicURL: "https://aiops.example.com", clientID: "...", clientSecret: "${secret:client-secret}",
+#      signIn: {issuer: "https://login.example.com", clientID: "..."}}}
+- insert:
+    - id: chat-surface-slack
+      plugin: aiops/chat-surface-slack
+      roles: [api, worker]
+      config: {mode: socket, appToken: "${secret:app-token}", botToken: "${secret:bot-token}"}
+    - {id: identity-link-slack, plugin: aiops/identity-link-slack, roles: [api, worker]}
+    - {id: chat-commands-slack, plugin: aiops/chat-commands-slack, roles: [worker]}
+    - {id: approval-surface-slack, plugin: aiops/approval-surface-slack, roles: [worker]}
+    - {id: notifier-slack, plugin: aiops/notifier-slack, roles: [worker], config: {receives: [incidents, approvals, digests, pages]}}

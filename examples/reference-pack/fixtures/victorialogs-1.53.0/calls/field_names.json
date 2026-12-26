@@ -1,0 +1,17 @@
+[
+ {
+  "arguments": {
+   "end": "2026-12-20T09:10:00Z",
+   "query": "{host_id=\"4c1f9a7be2d04f1c9a55d2e70b8c6310\"}",
+   "start": "2026-12-20T07:00:00Z"
+  },
+  "answer": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"values\":[{\"value\":\"_msg\",\"hits\":5},{\"value\":\"_stream\",\"hits\":5},{\"value\":\"_stream_id\",\"hits\":5},{\"value\":\"_time\",\"hits\":5},{\"value\":\"host_id\",\"hits\":5},{\"value\":\"host_name\",\"hits\":5},{\"value\":\"source\",\"hits\":5},{\"value\":\"level\",\"hits\":3},{\"value\":\"unit\",\"hits\":3},{\"value\":\"evidence\",\"hits\":2},{\"value\":\"operation\",\"hits\":2},{\"value\":\"outcome\",\"hits\":2},{\"value\":\"target\",\"hits\":2}]}"
+    }
+   ]
+  }
+ }
+]

@@ -36,6 +36,7 @@ import (
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	tenanttrees "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -187,6 +188,16 @@ func (m *manage) handler(do func(call) (any, error)) nethttp.HandlerFunc {
 			// operation as it may be. That goes on, or was never submitted, so nothing is said of it: the end of
 			// the connection has the client ask for it by its id (ADR-062 decision 10).
 			panic(nethttp.ErrAbortHandler)
+		}
+		if errors.Is(err, tenanttrees.ErrNoTree) {
+			if !begun {
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(nethttp.StatusServiceUnavailable)
+			}
+			e := pluginmanager.Failure(err)
+			e.Text = "the rows of the tenant start: try again"
+			_ = out.Encode(pluginmanager.Answer{Error: e})
+			return
 		}
 		a, _ := answer.(pluginmanager.Answer)
 		if a.Error == nil {

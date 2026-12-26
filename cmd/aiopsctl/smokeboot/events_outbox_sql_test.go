@@ -107,6 +107,9 @@ func outboxDenied(err error) bool {
 // The files of version 1 on PostgreSQL, under the roles that ADR-064 decisions 12 and 23
 // give them.
 func TestOutboxSQLOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	outboxDSN(t)
 	ctx := t.Context()
 	const a, b = "tenant-a", "tenant-b"

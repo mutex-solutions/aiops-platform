@@ -17,7 +17,6 @@ import (
 	"slices"
 	"sync"
 
-	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
@@ -36,7 +35,6 @@ type Reload struct {
 	Answers []launch.DrainedAnswer
 
 	mu        sync.Mutex
-	records   []audit.Record
 	results   map[reload.ID]reload.Result
 	changed   chan struct{} // closed and replaced by each Finish
 	subs      []reload.Op
@@ -83,7 +81,7 @@ func (f *Reload) Inventory() []string {
 	return out
 }
 
-// served is what an activation provides: the reload, whose Submit, Drained, Judge and Audit are refused
+// served is what an activation provides: the reload, whose Submit, Drained and Judge are refused
 // with reload.ErrClosed once that activation unloads, as the reload row refuses it.
 type served struct {
 	reload.Reload
@@ -109,31 +107,6 @@ func (s served) Judge(c *kernel.Context, name string, fn reload.JudgeFunc) error
 		return reload.ErrClosed
 	}
 	return s.Reload.Judge(c, name, fn)
-}
-
-func (s served) Audit(ctx context.Context, r audit.Record) error {
-	if s.std.Err() != nil {
-		return reload.ErrClosed
-	}
-	return s.Reload.Audit(ctx, r)
-}
-
-// Audit keeps r, and refuses one that no chain takes.
-func (f *Reload) Audit(_ context.Context, r audit.Record) error {
-	if err := r.Check(); err != nil {
-		return err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.records = append(f.records, r)
-	return nil
-}
-
-// Records lists what Audit kept, oldest first.
-func (f *Reload) Records() []audit.Record {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.records)
 }
 
 // Judge registers fn until c unloads. Submit calls it when Next scripts nothing.

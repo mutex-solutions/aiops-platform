@@ -1,0 +1,1 @@
+[{"argv": ["findings", "push", "--url", "https://example.com/v1/ingest/policyreport", "--cluster", "a", "--scanner", "b", "--format", "openreports"], "delay": "0s"}]

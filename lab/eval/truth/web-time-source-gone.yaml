@@ -1,0 +1,5 @@
+version: 1
+case: web-time-source-gone
+rootCause: host:agent/web-1 # its name in the lab: the grader puts the id of its agent there
+rule: host-clock-drift
+firstAlert: {from: 9m, to: 20m}

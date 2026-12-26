@@ -6,22 +6,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
 	pluginmanager "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
@@ -228,7 +224,7 @@ func (s *session) try(ctx context.Context, method, route string, body *wire.Requ
 		s.r.Why = err.Error()
 		return nil, st, ctx.Err()
 	}
-	at, der, err := admin(s.Home)
+	at, der, err := wire.ReadAdmin(filepath.Join(s.Home, reload.RunDir))
 	if err != nil {
 		return gone(err, away)
 	}
@@ -255,7 +251,7 @@ func (s *session) try(ctx context.Context, method, route string, body *wire.Requ
 		if err != nil {
 			return nil, err
 		}
-		conn := tls.Client(raw, only(der))
+		conn := tls.Client(raw, wire.Only(der))
 		if err := conn.HandshakeContext(ctx); err != nil {
 			_ = raw.Close()
 			return nil, err
@@ -330,34 +326,4 @@ func (s *session) hear(a pluginmanager.Answer) {
 // manager did not hear.
 func unheard(a *pluginmanager.Answer) bool {
 	return a.Change != nil && len(a.Change.IDs) > 0 && a.Result == nil && a.Error.Has(wire.CauseSubmission) && strings.Contains(a.Error.Text, string(Unknown))
-}
-
-// admin reads where the internal listener of the process on home is, and its certificate.
-func admin(home string) (address string, der []byte, err error) {
-	file := filepath.Join(home, reload.RunDir, httpdef.AdminFile)
-	b, err := os.ReadFile(file)
-	var at httpdef.Admin
-	if err == nil {
-		err = json.Unmarshal(b, &at)
-	}
-	if err != nil {
-		return "", nil, err
-	}
-	block, _ := pem.Decode([]byte(at.Certificate))
-	if block == nil || at.Port <= 0 {
-		return "", nil, fmt.Errorf("%s names no port or no certificate", file)
-	}
-	return net.JoinHostPort("127.0.0.1", strconv.Itoa(at.Port)), block.Bytes, nil
-}
-
-// only is the TLS of a client that takes the certificate der and no other: whoever else listens on
-// the port has not its key.
-func only(der []byte) *tls.Config {
-	return &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, // the comparison below is the whole check
-		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
-			if len(raw) == 0 || !bytes.Equal(raw[0], der) {
-				return errors.New("another process listens on the port of the internal listener")
-			}
-			return nil
-		}}
 }

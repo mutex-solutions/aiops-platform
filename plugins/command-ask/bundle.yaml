@@ -1,0 +1,4 @@
+# The row of aiops/command-ask as an artifact carries it: one row, disabled
+# (ADR-060 decision 19).
+- insert:
+    - {id: command-ask, plugin: aiops/command-ask, roles: [api, worker], enabled: false}

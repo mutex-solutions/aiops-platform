@@ -17,7 +17,9 @@ import (
 // TestPIIPseudonymSuiteOnDSN is the suite of pii on the row beside the real rows of secrets, kek,
 // sql and durable.
 func TestPIIPseudonymSuiteOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	conformance.Run(t, func(t *testing.T) *conformance.Env {
 		s := newSecretsSite(t)
 		return &conformance.Env{Root: s.root, Provider: s.mount(piipseudonym.Plugin, nil, moduleOf(t, piipseudonym.Plugin))}
@@ -28,7 +30,9 @@ func TestPIIPseudonymSuiteOnDSN(t *testing.T) {
 // agree on its salt, which is the one secret of the row and no plain text in the table, and a
 // purge of the row takes it.
 func TestPIIPseudonymOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	s := newSecretsSite(t)
 	var views []pii.PII
 	for _, on := range []*secretsSite{s, s.peer(t, kekKey('k'))} {

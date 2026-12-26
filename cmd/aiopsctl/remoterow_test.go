@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 import (
@@ -24,6 +26,9 @@ import (
 // a binary that carries another release key denies the row with check 5 (ADR-020
 // decision 43, reading 5; 08:503).
 func TestARemoteRowWrittenThroughTheCodeOfInstall(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	example := filepath.Join("..", "..", "examples", "echoer-remote")
 	manifest, err := os.ReadFile(filepath.Join(example, "plugin.yaml"))
 	if err != nil {

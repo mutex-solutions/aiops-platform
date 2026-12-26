@@ -1,0 +1,25 @@
+[
+ {
+  "arguments": {
+   "operation": "instant",
+   "query": "node_load1",
+   "at": "2025-12-22T10:42:00Z",
+   "limit": 10
+  },
+  "exchanges": [
+   {
+    "path": "/api/v1/query",
+    "params": {
+     "query": [
+      "node_load1"
+     ],
+     "time": [
+      "1766400120"
+     ]
+    },
+    "status": 200,
+    "body": "{\"status\":\"success\",\"data\":{\"resultType\":\"vector\",\"result\":[{\"metric\":{\"__name__\":\"node_load1\",\"fleet_collector_id\":\"agent-1\",\"host_name\":\"web-1\"},\"value\":[1766400120,\"2\"]},{\"metric\":{\"__name__\":\"node_load1\",\"fleet_collector_id\":\"agent-2\",\"host_name\":\"web-2\"},\"value\":[1766400120,\"4\"]}]}}"
+   }
+  ]
+ }
+]

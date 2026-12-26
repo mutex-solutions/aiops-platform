@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"slices"
 
-	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
@@ -246,9 +245,6 @@ type Reload interface {
 	// bounds its own waits. Once c is unloading fn is not asked, and what it was asked by a
 	// rollback does not count. A name that is empty or taken is refused.
 	Judge(c *kernel.Context, name string, fn JudgeFunc) error
-	// Audit has r, what a person had done beside the queue, such as a purge, written to the audit
-	// chain of the platform, if there is one, and waits a while, as for a verdict (added at 0.4).
-	Audit(ctx context.Context, r audit.Record) error
 }
 
 // Composes reports whether c has an enabled row, under enabled groups alone, whose plugin

@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
-	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
 
@@ -26,11 +25,14 @@ import (
 // from trust.yaml, the row is denied by check 5 (ADR-061 decision 88; ADR-067 decisions 14 to 19;
 // the first half of leg D).
 func TestAnIndexFromItsRepositoryToAProfile(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	work, home := t.TempDir(), filepath.Join(t.TempDir(), "home")
 	if err := os.Mkdir(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	d, err := testdist.Distribution()
+	d, err := tested()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +41,7 @@ func TestAnIndexFromItsRepositoryToAProfile(t *testing.T) {
 		"profiles/cli/profile.yaml": "bundles: [aiops-core, aiops-cli, toys]\n",
 		"bundles/toys/bundle.yaml": "- insert:\n    - {id: spine, plugin: aiops-test/toy-spine, config: {workers: 2}}\n" +
 			"    - {id: store, plugin: aiops-test/toy-provider}\n",
-		"profiles/dev/aiops.patch.yml": "- insert:\n    - {id: spine, plugin: aiops-test/toy-spine, roles: [api], config: {workers: 2}}\n" +
+		"profiles/dev/aiops.patch.yml": noExecutor + "- insert:\n    - {id: spine, plugin: aiops-test/toy-spine, roles: [api], config: {workers: 2}}\n" +
 			"    - {id: store, plugin: aiops-test/toy-provider, roles: [api]}\n    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n",
 	}); err != nil {
 		t.Fatal(err)

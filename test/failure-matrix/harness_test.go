@@ -111,11 +111,11 @@ type deviation struct{ reason, problem string }
 var knownDeviations = map[string]deviation{}
 
 // selected says whether the harness runs the cells of a step: S1, S2b, S3 and S5 (ADR-063
-// decision 20; ADR-064 decision 40; ADR-066, P21). MATRIX_STEP holds a run to the cells of the one step it names: the test
-// job runs the cells of S2b (ADR-063 decision 37), and the s1-suites job every cell.
+// decision 20; ADR-064 decision 40; ADR-066, P21), S3, and S8a (agents_test.go). MATRIX_STEP holds a run to the cells of the one step it
+// names: the test job runs the cells of S2b (ADR-063 decision 37), and the s1-suites job every cell.
 func selected(since string) bool {
 	only := os.Getenv("MATRIX_STEP")
-	return (since == "S1" || since == "S2b" || since == "S3" || since == "S5") && (only == "" || only == since)
+	return (since == "S1" || since == "S2b" || since == "S3" || since == "S5" || since == "S8a") && (only == "" || only == since)
 }
 
 // expectedToFail marks the runs of the harness that are expected to fail (ADR-063
@@ -182,6 +182,9 @@ var rowKeys = []struct{ key, prefix string }{
 	{"remote", "Remote unreachable"},
 	{"disposer", "A tenant-scope disposer"},
 	{"kerndb", "`kernel-db` unreachable"},
+	{"revoked", "A remote instance is disabled"},
+	{"selected", "The harness a pillar"},
+	{"worker", "The worker runs out"},
 }
 
 func rowKey(failure string) string {
@@ -423,6 +426,8 @@ func planFor(row, col, fault string) (plan, bool) {
 			plan{base: base, live: "kerndb.live.yml", outage: true}, plan{base: base, outage: true}), col != colTen
 	case "policy", "listener", "broken": // the cells of S5, which runPolicy runs (policy_test.go)
 		return plan{}, col != colTen
+	case "revoked", "selected", "worker": // the cells of S8a, which runAgents runs (agents_test.go)
+		return plan{}, true
 	}
 	return plan{}, false
 }
@@ -1201,9 +1206,11 @@ func TestFailureMatrix(t *testing.T) {
 					p, ok := planFor(key, c.Column, fault)
 					var res result
 					if !ok {
-						res = result{problems: []string{"the harness has no procedure for this cell: a cell of S1, S2b, S3 or S5 may not be skipped"}}
+						res = result{problems: []string{"the harness has no procedure for this cell: a cell of S1, S2b, S3, S5 or S8a may not be skipped"}}
 					} else if c.Since == "S5" {
 						res = runPolicy(t, bin, key, c.Column, c.Expect)
+					} else if c.Since == "S8a" {
+						res = runAgents(t, key, c.Column, c.Expect)
 					} else if key == "kerndb" {
 						res = runKernelDB(t, bin, c.Expect, p)
 					} else {

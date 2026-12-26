@@ -66,7 +66,8 @@ type Leases interface {
 type Mechanism interface {
 	// Write makes a credential for the one call that c names. ctx carries the tenant handle. It
 	// returns ctx's error once ctx ends, and kernel.ErrInactive once its row is released, with no
-	// credential left behind that End does not end.
+	// credential left behind that End does not end. It refuses c when its Expires has passed, and
+	// the credential ends no later than Expires where that is set.
 	Write(ctx context.Context, c changes.Claims) (Lease, error)
 	// End ends what Write made for c. The change, the action, the target and Rollback are all that
 	// it needs of c: the provider also calls it for a call that never came back, with no more than

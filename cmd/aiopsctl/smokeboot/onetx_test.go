@@ -84,7 +84,9 @@ func (o *auditedTx) session(ctx context.Context) (login bool, tenant, path strin
 // them is there. Each way in which a transaction can end
 // early is tried at every boundary, and leaves the pool usable for the next one.
 func TestOneTransactionOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	o := newAuditedTx(t)
 	none := map[string]int{}
 	for table := range o.rows {

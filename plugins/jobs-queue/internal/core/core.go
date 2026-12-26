@@ -2,9 +2,9 @@
 
 // Package core is the provider behind plugins/jobs-queue: core.go holds the row, its
 // config and the purge, view.go what a consumer gets, client.go the client of River that
-// works the jobs, beat.go the signs of life of the clients, handlers.go the handler table,
-// schedule.go the periodic schedules, bucket.go the token bucket, kinds.go the names and
-// migrate.go the schema.
+// works the jobs, claim.go which of them it takes, beat.go the signs of life of the clients,
+// handlers.go the handler table, schedule.go the periodic schedules, bucket.go the token
+// bucket, kinds.go the names and migrate.go the schema.
 package core
 
 import (
@@ -97,7 +97,6 @@ type row struct {
 	inserts  *river.Client[pgx.Tx]
 	handlers table
 	running  attempts
-	since    time.Time
 	bucket   sync.Mutex // one step of a token bucket at a time in a process
 
 	life  context.Context // of the client, which stop ends once the row unloads
@@ -108,13 +107,14 @@ type row struct {
 	client    *river.Client[pgx.Tx] // the one that works the jobs, once it is made
 	schedules map[scheduleID]*schedule
 	waits     map[waiting]awaited
+	offers    map[int64]offer // by job id
 }
 
 // Apply provides jobs. On the worker role the row also works them; on the edge and api
 // roles it only inserts (03-c3-kernel.md section 9 and A19).
 func Apply(c *kernel.Context, cfg *Config) error {
 	r := &row{act: c, cfg: *cfg, log: kernel.LoggerKey.Of(c).For(c), drv: driver.DriverKey.Of(c), modules: launch.ModuleTableKey.Of(c),
-		mint: tenants.MintKey.Of(c), clk: clock.Key.Of(c), kv: kv.Key.Of(c), schedules: map[scheduleID]*schedule{}, joins: make(chan struct{}, 1), waits: map[waiting]awaited{}, since: time.Now(),
+		mint: tenants.MintKey.Of(c), clk: clock.Key.Of(c), kv: kv.Key.Of(c), schedules: map[scheduleID]*schedule{}, joins: make(chan struct{}, 1), waits: map[waiting]awaited{}, offers: map[int64]offer{},
 		took: metrics.For(c).Histogram("aiops_jobs_run_seconds", "The time of an attempt of a job.",
 			[]float64{.01, .05, .25, 1, 5, 15, 60, 180, 600, 900}, // seconds: a handler may write one row or wait minutes for a model, up to jobTimeout
 			"kind", "outcome")}

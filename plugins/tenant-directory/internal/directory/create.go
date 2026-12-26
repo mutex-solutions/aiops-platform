@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"strconv"
 	"time"
 
@@ -157,7 +156,7 @@ func (r *row) configure(ctx context.Context, w *writes) error {
 		if err != nil {
 			return err
 		}
-		next.Version, same = held[0].Version+1, maps.Equal(doc.JobRates, r.cfg.Limits.JobRates)
+		next.Version, same = held[0].Version+1, doc.same(r.cfg.Limits)
 	}
 	if !same {
 		b, err := json.Marshal(r.cfg.Limits)

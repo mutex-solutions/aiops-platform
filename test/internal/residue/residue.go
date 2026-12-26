@@ -244,14 +244,18 @@ var digests = []string{
 		WHERE m.rolname ^@ $prefix AND g.rolname NOT IN ($plugin, $maintenance) AND m.rolname NOT IN ($plugin, $maintenance)`,
 }
 
-// owners is, for each table whose rows a digest takes, the expression of the scope that a row
-// belongs to, ” for a table of one plugin: its column scope, its column plugin_id, and for
-// an acknowledgement that of its subscription. No scope owns an event, so those of the outbox
-// are apart, by the scope that emitted them, the purged one among them. It leaves out what
-// changes with no purge: the tables of River above and the beats.
+// owners is, for each table whose rows a digest takes, the expression by which its rows are
+// grouped: the scope that a row belongs to (its column scope, its column plugin_id, and for
+// an acknowledgement that of its subscription), the scope and id of a job, the tenant and
+// name of a lease of limiter, ” for a table of one plugin. No scope owns an event, so those
+// of the outbox are apart, by the scope that emitted them, the purged one among them. It
+// leaves out what changes with no purge: the tables of River above and the beats.
 const owners = `SELECT format('%I.%I', nspname, relname) || E'\t' || CASE
 		WHEN nspname = 'events_outbox' AND relname = 'outbox' THEN '''emitted by '' || t.scope'
 		WHEN nspname = 'events_outbox' AND relname = 'ack' THEN '(SELECT scope FROM events_outbox.subscription s WHERE s.id = t.subscription_id)'
+		WHEN nspname = 'jobs_queue' AND relname = 'river_job' THEN 't.scope || '' '' || t.id::text'
+		WHEN nspname = 'limiter' AND relname = 'tenant_lease' THEN 't.tenant_id || ''/'' || t.name'
+		WHEN nspname = 'limiter' AND relname = 'lease_holder' THEN 't.tenant_id || ''/'' || t.name || ''/'' || t.id'
 		WHEN EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = c.oid AND attname = 'scope' AND NOT attisdropped) THEN 't.scope'
 		WHEN EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = c.oid AND attname = 'plugin_id' AND NOT attisdropped) THEN 't.plugin_id'
 		ELSE '''''' END
@@ -262,10 +266,11 @@ const owners = `SELECT format('%I.%I', nspname, relname) || E'\t' || CASE
 
 // Digest returns a hash of each thing that the scopes of the site but except own, and of what
 // they share: every schema with its owner and rights, every table with its constraints,
-// defaults and triggers, every function and policy, the rows of each scope in each table, every role with its memberships, and every object. Two
-// digests are equal when nothing of any other scope changed between them. Of the events it has
-// those emitted after since, a time of PostgreSQL: the sweep of the provider deletes one that is
-// five minutes old.
+// defaults and triggers, every function and policy, the rows of each scope in each table, a
+// job by its id in what the clock does not move and the whole jobs of a scope under clock,
+// every role with its memberships, and every object. Two digests are equal when nothing of
+// any other scope changed between them. Of the events it has those emitted after since, a
+// time of PostgreSQL: the sweep of the provider deletes one that is five minutes old.
 func (p Probe) Digest(ctx context.Context, except, since string) (map[string]string, error) {
 	at, err := p.place(except, "")
 	if err != nil {
@@ -285,14 +290,25 @@ func (p Probe) Digest(ctx context.Context, except, since string) (map[string]str
 		return nil, err
 	}
 	all := slices.Clone(digests)
+	jobs := false
 	for _, l := range tables {
 		table, owner, _ := strings.Cut(l, "\t")
 		of := table + ` t`
 		if table == "events_outbox.outbox" {
 			of += ` WHERE emitted_at > ` + literal(since)
 		}
+		row := "t::text"
+		if table == "jobs_queue.river_job" {
+			jobs = true
+			of += ` WHERE t.scope IS DISTINCT FROM $scope` // the group has the id too
+			row = `concat_ws('|', t.tenant_id, t.scope, t.kind, t.args::text, t.queue, t.priority::text, t.max_attempts::text)`
+		}
 		all = append(all, `SELECT rtrim('rows `+strings.ReplaceAll(table, "'", "''")+` ' || coalesce(o, '')) || E'\t' || md5(string_agg(r, E'\n' ORDER BY r))
-			FROM (SELECT `+owner+` AS o, t::text AS r FROM `+of+`) x WHERE o IS DISTINCT FROM $scope GROUP BY o`)
+			FROM (SELECT `+owner+` AS o, `+row+` AS r FROM `+of+`) x WHERE o IS DISTINCT FROM $scope GROUP BY o`)
+	}
+	if jobs {
+		all = append(all, `SELECT 'rows jobs_queue.river_job ' || t.scope || ' clock' || E'\t' || md5(string_agg(t::text, E'\n' ORDER BY t::text))
+			FROM jobs_queue.river_job t WHERE t.scope IS DISTINCT FROM $scope GROUP BY t.scope`)
 	}
 	out := map[string]string{}
 	for _, q := range all {
@@ -339,3 +355,30 @@ func Changed(before, after map[string]string) []string {
 	slices.Sort(out)
 	return out
 }
+
+// Disturbed returns the items of Changed that a purge has to answer for. Its record on the
+// chain of the platform is its own, as is the lease of its approval in limiter, the row of
+// tenant_lease named after the ticket; a clock moves the whole rows of the scopes that have
+// work on it and starts new jobs there. Nothing that is gone is explained, nor any other row
+// of limiter, nor a changed job in what the clock does not move.
+func Disturbed(changed []string) []string {
+	return slices.DeleteFunc(slices.Clone(changed), func(item string) bool {
+		action, rest, _ := strings.Cut(item, ": ")
+		if action == "gone" {
+			return false
+		}
+		if lease, ok := strings.CutPrefix(rest, "rows limiter.tenant_lease "); ok {
+			_, name, _ := strings.Cut(lease, "/")
+			return strings.HasPrefix(name, "plugin-manager/approval/")
+		}
+		if action == "changed" && strings.HasPrefix(rest, "rows audit_chain.audit_") {
+			return true
+		}
+		job, ok := strings.CutPrefix(rest, "rows jobs_queue.river_job ")
+		scope, of, _ := strings.Cut(job, " ")
+		return ok && (of == "clock" || action == "new") && slices.Contains(periodic, scope)
+	})
+}
+
+// periodic are the scopes whose jobs a clock starts and moves with no purge.
+var periodic = []string{"aiops/audit-chain", "aiops/auth-keys", "aiops/fleet-sweeper", "aiops/paging"}

@@ -1,0 +1,3 @@
+# The row of aiops/tools as an artifact carries it: one row, disabled.
+- insert:
+    - {id: tools, plugin: aiops/tools, roles: [api, worker], enabled: false, config: {}}

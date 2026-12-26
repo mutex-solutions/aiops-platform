@@ -1,8 +1,24 @@
 # aiops-pillars-mvp: the pillars of the first release (00-decisions.md section 4.4; 05-c3-pillars.md
 # section 2). A pillar is a core:group row that holds the rows which it alone uses, and waits for
 # the registry that feeds it: with no provider of signals its rows are PENDING and say so. Each
-# later step adds its row here: pillar-incident comes with the first of its tools, its executor and
-# lease-kubernetes.
+# later step adds its row here.
+#
+# pillar-incident holds its tools, the executor of the actions on a cluster and the mechanism of their
+# leases. The tools of its runs are those that it names, tool-oncall-who of aiops-base among them, which is
+# offered only where the tenant has an on-call provider, and those whose rows name the pillar, as the
+# read tools of a connector pack do. With no config the executor and the leases name no cluster, so no
+# action is offered: a site gives
+# remediation-executor-kubernetes the read credential of each cluster and lease-kubernetes its lease
+# issuer (ADR-019).
+#
+# Its kinds say which rows of aiops-base build the first message of an investigation and read its answer
+# (ADR-030; 05-c3-pillars.md section 2.3); the pillar compliance names the same two for a control that a
+# person has investigated. A question has neither.
+#
+# The persona and the rules of a pillar are files of this bundle, which the row content serves by these
+# names (07-c4-plugin-sdk.md section 7.1). The words of the notices of a loop are here too: no
+# plugin holds a text for a model (ADR-052). A site that wants others writes the config of the row in a patch, with a text
+# or with the name of a file of its own.
 #
 # The rows of the scanners and of the GitOps controllers read a payload in the job of signal-core and
 # state the api role too, since a route is of the row that reads it. compliance answers its routes on
@@ -10,6 +26,32 @@
 # (03-c3-kernel.md section 9). A sender posts to the path of its row, whose id has that of the group
 # before it: /v1/ingest/pillar-compliance:signal-ingest-policyreport.
 - insert:
+    - id: pillar-incident
+      plugin: core:group
+      roles: [api, worker]
+      inject: [tools, signals]
+      config:
+        persona: personas/incident.md
+        operatingRules: rules/incident.md
+        kinds:
+          investigate: {firstMessage: context-pack, answer: rca-contract}
+          ask: {}
+        tools: [tool-change-lookup, tool-runbook-fetch, tool-kubernetes-read, tool-oncall-who]
+        loop:
+          notices:
+            answer-now: "This is the last answer ({why}). Answer with what you have, and say what is missing. Tools that were withdrawn: [{unavailable}]."
+            budget: "The run has used {used} of {limit} of its {cap}."
+            history: "Turns left out at the start of this conversation: {left-out}. Ask for what you need of them."
+            repeat: "{tool} got the same arguments {times} times. Ask something else, or answer."
+            results: "Of what you said and read in this run, {left-out} are left out, the oldest first, since the last request has no room for them. Name what you cannot support any more."
+            withheld: "The result is the one that you have: {tool} got the same arguments {times} times."
+            withdrawn: "{tool} is withdrawn for the rest of the run: {failure}."
+      group:
+        - {id: tool-change-lookup, plugin: aiops/tool-change-lookup, roles: [worker]}
+        - {id: tool-runbook-fetch, plugin: aiops/tool-runbook-fetch, roles: [worker]}
+        - {id: tool-kubernetes-read, plugin: aiops/tool-kubernetes-read, roles: [worker]}
+        - {id: remediation-executor-kubernetes, plugin: aiops/remediation-executor-kubernetes, roles: [worker]}
+        - {id: lease-kubernetes, plugin: aiops/lease-kubernetes, roles: [worker]}
     - id: pillar-change
       plugin: core:group
       roles: [api, worker]
@@ -23,6 +65,22 @@
       roles: [api, worker]
       inject: [signals]
       config:
+        persona: personas/compliance.md
+        operatingRules: rules/incident.md
+        kinds:
+          investigate: {firstMessage: context-pack, answer: rca-contract}
+          ask: {}
+        tools: [tool-kubernetes-read]
+        loop:
+          notices:
+            answer-now: "This is the last answer ({why}). Answer with what you have, and say what is missing. Tools that were withdrawn: [{unavailable}]."
+            budget: "The run has used {used} of {limit} of its {cap}."
+            history: "Turns left out at the start of this conversation: {left-out}. Ask for what you need of them."
+            repeat: "{tool} got the same arguments {times} times. Ask something else, or answer."
+            results: "Of what you said and read in this run, {left-out} are left out, the oldest first, since the last request has no room for them. Name what you cannot support any more."
+            withheld: "The result is the one that you have: {tool} got the same arguments {times} times."
+            withdrawn: "{tool} is withdrawn for the rest of the run: {failure}."
+      group:
         - id: signal-ingest-policyreport
           plugin: aiops/signal-ingest-policyreport
           roles: [api, worker]

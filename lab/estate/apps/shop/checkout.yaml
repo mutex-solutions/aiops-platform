@@ -1,0 +1,30 @@
+# The front of the shop. One copy at a time: a visitor keeps the basket in it.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: checkout, labels: {app: checkout}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  progressDeadlineSeconds: 180
+  selector: {matchLabels: {app: checkout}}
+  template:
+    metadata: {labels: {app: checkout}}
+    spec:
+      containers:
+        - name: checkout
+          image: shop.example/shop:2.4.0
+          args: [front]
+          env:
+            - {name: ORDERS_URL, value: "http://orders:8080"}
+            - {name: OTEL_SERVICE_NAME, value: checkout}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "service.namespace=shop,k8s.cluster.name=shop-east"}
+            - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://aiops-agent-receiver.telemetry:4318"}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /livez, port: http}, periodSeconds: 10, failureThreshold: 3}
+          resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 128Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: checkout, labels: {app: checkout}}
+spec: {selector: {app: checkout}, ports: [{name: http, port: 8080}]}

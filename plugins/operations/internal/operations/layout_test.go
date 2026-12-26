@@ -61,6 +61,7 @@ func layoutImage(t *testing.T, manifest []byte) string {
 // distributions and names the image by its path and digest in image.yaml. A path that
 // is no layout is refused.
 func TestDistSignAndUseOfALayout(t *testing.T) {
+	t.Parallel()
 	l := Library{LockWait: time.Second}
 	home, prefix := siteHome(t, l, t.TempDir())
 	dir := layoutImage(t, []byte("distVersion: 1\n"))
@@ -212,6 +213,7 @@ func (d during) Err() error { return cmp.Or(d.do(), d.Context.Err()) }
 // Wherever a dist use ends, .env and image.yaml name one image: a site that starts another one than
 // verified/current is of may refuse the boot.
 func TestDistUseThatIsInterrupted(t *testing.T) {
+	t.Parallel()
 	l := Library{LockWait: time.Second}
 	home, prefix, env := composeHome(t, l)
 	reg := ocitest.New(t, ocitest.Options{})

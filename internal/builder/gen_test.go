@@ -119,3 +119,27 @@ func TestTheTableHandsOnTheFactoryOfTheRelease(t *testing.T) {
 		t.Errorf("a Python plugin directory in the table = %v, %v; want no package and no error", ps, err)
 	}
 }
+
+// A connector pack is no plugin of the module table: it has a manifest and no code. A manifest beside code
+// that declares no plugin is still refused, whatever it says of its runtimes.
+func TestTheTableHoldsNoPack(t *testing.T) {
+	pack, err := os.ReadFile(filepath.Join("..", "..", "examples", "reference-pack", "plugin.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for version, x := range map[string]struct{ code, want string }{"v0.6.0": {}, "v0.7.0": {"package pack\n", "declares neither var Plugin nor func New()"}} {
+		m, source := module.Version{Path: rootModule, Version: version}, t.TempDir()
+		files := map[string]string{"go.mod": "module " + rootModule + "\n\ngo 1.26.0\n", "pack/plugin.yaml": string(pack), "pack/bundle.yaml": "name: pack\n"}
+		if x.code != "" {
+			files["pack/pack.go"] = x.code
+		}
+		if err := serveModule(m, moduleDir(t, files), source); err != nil {
+			t.Fatal(err)
+		}
+		esc, _ := module.EscapePath(m.Path)
+		ps, err := tablePackages(filepath.Join(source, esc, "@v", version+".zip"), rootModule, version)
+		if len(ps) != 0 || (err == nil) != (x.want == "") || err != nil && !strings.Contains(err.Error(), x.want) {
+			t.Errorf("a pack with the code %q: %v, %v; want no plugin and the error %q", x.code, ps, err, x.want)
+		}
+	}
+}

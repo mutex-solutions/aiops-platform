@@ -19,8 +19,6 @@ estate
 # at case changes, so PostgreSQL reads as Postgre and SQL.
 alertmanager
 kafka
-holmesgpt
-goalert
 tetragon
 nats
 jetstream

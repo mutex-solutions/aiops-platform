@@ -1,0 +1,4 @@
+# The row of aiops/notifier-slack as an artifact carries it: one row, disabled. It takes every class: the
+# notices go to the channel that the row chat-surface-slack binds to their pillar, and a page to one person.
+- insert:
+    - {id: notifier-slack, plugin: aiops/notifier-slack, roles: [worker], enabled: false, config: {receives: [incidents, approvals, digests, pages]}}

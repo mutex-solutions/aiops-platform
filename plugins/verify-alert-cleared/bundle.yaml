@@ -1,0 +1,3 @@
+# The row of aiops/verify-alert-cleared as an artifact carries it: one row, disabled.
+- insert:
+    - {id: verify-alert-cleared, plugin: aiops/verify-alert-cleared, roles: [worker], enabled: false, config: {}}

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 import (
@@ -137,5 +139,33 @@ func TestNamed(t *testing.T) {
 		if strings.Contains(string(out), by) {
 			t.Errorf("the file has %q, which adapter.go writes:\n%s", by, out)
 		}
+	}
+}
+
+// A definition marked both has a service for its contribution and then one for its callbacks: the
+// adapter names the first and has the const Definition, and the callbacks are those of the second
+// (ADR-048 decision 16).
+func TestADefinitionOfBothMarks(t *testing.T) {
+	set, d := notes(t)
+	d.Remote = plugingen.Both
+	if _, err := callback(set.File[0], d); err == nil || !strings.Contains(err.Error(), "declares 1 services") {
+		t.Errorf("both marks with one service: %v", err)
+	}
+	pad := proto.CloneOf(set.File[0].Service[0])
+	pad.Name = proto.String("Pad")
+	set.File[0].Service = append([]*descriptorpb.ServiceDescriptorProto{pad}, set.File[0].Service...)
+	calls, err := callback(set.File[0], d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(calls); strings.Contains(s, "const Definition") || !strings.Contains(s, "func Callbacks(srv NotesServer)") {
+		t.Errorf("the callbacks are not those of the second service, or name the definition again:\n%s", s)
+	}
+	out, err := named(set.File[0], d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(out); !strings.Contains(s, "const Definition = \"notes@0.3\"") || !strings.Contains(s, "RegisterPadServer(r, server{target})") {
+		t.Errorf("the adapter does not serve the first service:\n%s", s)
 	}
 }

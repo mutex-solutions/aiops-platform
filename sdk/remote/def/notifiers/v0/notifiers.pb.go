@@ -237,6 +237,7 @@ type Notification struct {
 	Body              string                 `protobuf:"bytes,12,opt,name=body,proto3" json:"body,omitempty"`
 	Fields            []*Field               `protobuf:"bytes,13,rep,name=fields,proto3" json:"fields,omitempty"`
 	Actions           []*Action              `protobuf:"bytes,14,rep,name=actions,proto3" json:"actions,omitempty"`
+	Folded            []string               `protobuf:"bytes,15,rep,name=folded,proto3" json:"folded,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -365,6 +366,13 @@ func (x *Notification) GetFields() []*Field {
 func (x *Notification) GetActions() []*Action {
 	if x != nil {
 		return x.Actions
+	}
+	return nil
+}
+
+func (x *Notification) GetFolded() []string {
+	if x != nil {
+		return x.Folded
 	}
 	return nil
 }
@@ -670,7 +678,7 @@ const file_sdk_def_notifiers_v0_notifiers_proto_rawDesc = "" +
 	"\bseverity\x18\x02 \x01(\tR\bseverity\x12!\n" +
 	"\fincident_key\x18\x03 \x01(\tR\vincidentKey\"(\n" +
 	"\fPreSendReply\x12\x18\n" +
-	"\averdict\x18\x01 \x01(\tR\averdict\"\xee\x03\n" +
+	"\averdict\x18\x01 \x01(\tR\averdict\"\x86\x04\n" +
 	"\fNotification\x12-\n" +
 	"\x12notification_class\x18\x01 \x01(\tR\x11notificationClass\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x16\n" +
@@ -687,7 +695,8 @@ const file_sdk_def_notifiers_v0_notifiers_proto_rawDesc = "" +
 	"\x05title\x18\v \x01(\tR\x05title\x12\x12\n" +
 	"\x04body\x18\f \x01(\tR\x04body\x125\n" +
 	"\x06fields\x18\r \x03(\v2\x1d.aiops.def.notifiers.v0.FieldR\x06fields\x128\n" +
-	"\aactions\x18\x0e \x03(\v2\x1e.aiops.def.notifiers.v0.ActionR\aactions\"?\n" +
+	"\aactions\x18\x0e \x03(\v2\x1e.aiops.def.notifiers.v0.ActionR\aactions\x12\x16\n" +
+	"\x06folded\x18\x0f \x03(\tR\x06folded\"?\n" +
 	"\tRecipient\x12\x18\n" +
 	"\asubject\x18\x01 \x01(\tR\asubject\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\"1\n" +

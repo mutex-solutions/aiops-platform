@@ -1,0 +1,8 @@
+# The cluster of the shop, of one node. up.sh makes it with the pinned kind and node image (register
+# entry kind). The API server is on the loopback address of the machine alone.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: shop-east
+networking: {apiServerAddress: 127.0.0.1, apiServerPort: 6443}
+nodes:
+  - role: control-plane

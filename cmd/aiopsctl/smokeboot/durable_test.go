@@ -1499,6 +1499,9 @@ func TestLeaderRefusesACatalogWithoutItsColumnOnDSN(t *testing.T) {
 // The registry follows the composition once the database lets it, though the reload that
 // removed the row is over.
 func TestDetachIsTriedAgainAfterAnOutageOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	s := newSite(t)
 	l := s.process(ledger)
 	l.start()
@@ -1896,7 +1899,9 @@ func (l *leader) commit(g composition.Generation) error {
 // TestDurableSuiteOnDSN is the suite of durable on PostgreSQL, where the next leader reads
 // from the database what the last one recorded.
 func TestDurableSuiteOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	conformance.Run(t, func(t *testing.T) *conformance.Site {
 		l := newSite(t).process()
 		mount := func() *kernel.Fiber { l.start(); l.active(l.f); return l.f }
@@ -2329,6 +2334,9 @@ func TestMigrationCannotCommitOnDSN(t *testing.T) {
 // ADR-064 decision 9: the registry in the database holds every namespace, so the next
 // leader knows those of a plugin that is mounted no more, also past one page of rows.
 func TestRegistryKeepsNamespacesOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	s := newSite(t)
 	f, _ := s.lead(
 		module{id: "aiops/scoped", origin: "acme/one", entries: []any{map[string]any{"kind": "kv"}}},

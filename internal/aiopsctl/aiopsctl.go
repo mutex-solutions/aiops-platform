@@ -20,6 +20,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/authoring"
 	"github.com/mutex-solutions/aiops-platform/internal/container"
+	"github.com/mutex-solutions/aiops-platform/internal/serve"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 )
 
@@ -112,6 +113,7 @@ func Run(ctx context.Context, args []string, p Process, d Distribution) int {
 	if o.Tools == nil {
 		t := authoring.New()
 		t.Signed, t.Progress, t.Suites = d.Signed, p.Err, d.Suites // the release that dist build builds on, where it prints
+		t.Server = serve.Distribution{Registry: d.Registry, Signed: d.Signed, Release: d.Release, Limits: d.Limits, Shipped: d.Shipped}
 		o.Tools = tools{t}
 	}
 	o.BuildInfo, _ = debug.ReadBuildInfo()

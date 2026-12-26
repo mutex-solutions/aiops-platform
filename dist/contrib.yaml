@@ -14,3 +14,4 @@
 extends: dist.yaml
 contrib:
   - github.com/mutex-solutions/aiops-platform/contrib/blob-dir
+  - github.com/mutex-solutions/aiops-platform/contrib/signal-ingest-sample

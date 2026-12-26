@@ -183,6 +183,46 @@ that was a choice names its options.
     Taken: (c). A result `error` opens nothing and closes nothing, since nobody knows, and `warn` is a
     failure of a rule that its author does not score, so it opens a finding as `fail` does.
 
+    A resource that passes beside the excepted one must not turn the control green either (addition of
+    2026-12-24):
+
+    | Option | The score after the exception |
+    |---|---|
+    | (a) The excepted finding is no evidence, and what passes beside it counts | The control passes. Nobody signed that, it never expires, and nothing counts it |
+    | (b) It is counted beside the score, as an accepted risk is | The control passes, and a second number says that somebody excepted something |
+    | (c) The control is not evaluated for as long as the exception stands | The control leaves the score |
+
+    Taken: (c). The incident of the control ends, since nothing fails it. The finding stays `skipped`
+    until its resource passes, which makes it `fixed`, or is `gone`. Under the mode `any` a rule with an
+    excepted finding is none that passes. Who wants the control in the score with the finding left out
+    accepts the risk, which is signed and expires. The exception has to leave the scanner first: a risk
+    is accepted on an open finding alone. A decision that was signed before the exception goes on to
+    count beside the score until it expires.
+
+    What tells an exception (addition of 2026-12-24). A skip alone does not: a scanner also skips a rule
+    that does not apply, the name of a pod changes with each rollout, and a first listing may have the
+    exception already.
+
+    | Option | Result |
+    |---|---|
+    | (a) A skip of what was open under the same name | After a rollout the control passes, with the exception still there |
+    | (b) Every skip | A control leaves the score wherever its rule does not apply to something |
+    | (c) What the scanner says | Both say it. Kyverno names the exceptions in `properties.exceptions` of a skip, since 1.13. Kubescape has the control `passed` with the `subStatus` `w/exceptions`, which was read as a fix |
+
+    Taken: (c), and (a) for a skip that says nothing. The parser gives both as a skip with `excepted`,
+    and `compliance` keeps a finding with the reason `skipped` for each, whether or not it ever saw the
+    failure. So a push leaves both fields in its items (decision 3). Not covered: a scanner that skips
+    and does not say why, once the resource has another name or where no listing had the failure, and a
+    resource that a policy itself leaves out, by a precondition or an `exclude`. There the control
+    passes when something else passes it.
+
+    Not covered either: the policies of Kyverno that are written in CEL, such as `ValidatingPolicy`, of
+    which no control of the catalogue names a rule. Read at v1.16.0 to v1.18.0, they give an exception
+    another form. One with `reportResult: pass` is the result `pass` with `properties.exceptions`, and
+    an excepted result has the rule `exception`, where a failure has none, so it is another finding than
+    the failure. Before a control names a rule of such a policy, the parser has to take a pass with
+    `properties.exceptions` for excepted, and the rule `exception` for that of the policy.
+
 16. **What is evidence.** A rule was evaluated in a cluster when a resource passes it there, or an
     open finding fails it whose risk is not accepted. So a control whose only resource is gone, or
     whose only finding is accepted, is not evaluated and leaves the score, and only a pass counts for
@@ -216,8 +256,12 @@ that was a choice names its options.
     the last score of a tenant that waits for a signature, and the log says so at each try.
 
 18. **What is clean** (decision 12). A rule is marked clean when three things hold: its own definition
-    refers to no restricted source, no benchmark file of the scanner lists it, and it names no guide
-    whose terms were not read. The first alone keeps a rule out of the catalogue (decision 11). The
+    refers to no restricted source, no file of the scanner that is made after such a source lists it,
+    and it names no guide whose terms were not read. The table records the second as `listed`, and the
+    build refuses a rule that is listed and clean. The table does not name the file, since it is content
+    itself (decision 14); the licence record does. Such a file gives a rule a name of its own, which
+    the scanner writes in its results. So the parser takes no name of a control from Kubescape at all,
+    and a text that holds the number of a criterion is held back as one that names its source. The first alone keeps a rule out of the catalogue (decision 11). The
     other two make its text silent and leave its evidence. A text that names a restricted source is
     not shown even where the rule is clean, since whoever runs a policy engine may write its messages
     anew. The filter runs before the text is stored, and again when a finding is read, since a later
@@ -254,12 +298,66 @@ that was a choice names its options.
     reads every content directory and every fixture of the repository for the refused names, in the
     name of a file and in its text.
 
+24. **Version 2 of the catalogue** says in three statements what both scanners check and no more:
+    `workload-09` (a limit for memory, and a word on CPU), `workload-10` (one probe at least) and
+    `network-02` (one of the two looks when a workload is created and not again). Dropping the weaker
+    rule was the other option, and would leave each control with one scanner.
+
+25. **An index that is read before the scopes of its run.** The payloads of a run are read in any order.
+    Where a complete index names another scope for the same resources, since the run split a namespace
+    by kind or joined it again, and that scope was not listed since the finding was seen, the finding
+    waits for it. What the new scopes leave out closes with the next index.
+
 **Names of the scanners.** The table knows `kyverno` and `kubescape`. A push that gives its scanner
 another name has findings with no control, which is the quiet default of decision 12. The values file
 of the agent chart has to say so.
 
-**Open.** The command `findings push` of the consequences above, which the chart runs. The draft of a
-change with `source=finding`, which `casefile` writes: a plan of `changes` names an executor, and no
+**Open.** The draft of a change with `source=finding`, which `casefile` writes: a plan of `changes` names an executor, and no
 compliance fix has one. A cluster that is taken down for good keeps the score stale and its findings
 open, since nothing says that it will not come back: a way to retire a source waits for the first
 operator who asks.
+
+## Addition of 2026-12-24 (S8b): the push as built
+
+Status: accepted under the owner's delegation of 2026-12-05. `aiopsctl findings push` is the row
+`command-findings` of `aiops-stack-cli`, the bundle that the Job of the agent chart lists anyway.
+Decisions 1 to 6 are built as they stand. What they left open:
+
+26. **A namespace is one listing.** The command lists the namespaces, then the reports of the cluster
+    and those of one namespace after the other, and gives each payload the time at which its own
+    listing began.
+
+    | Option | For | Against |
+    |---|---|---|
+    | (a) One listing of all namespaces | One request for each 250 reports | The push holds the reports of the whole cluster in the memory of a Job that has 256 MiB |
+    | (b) A listing for each namespace | The memory of the largest namespace; a page that fails spoils one scope | A request for each namespace, every 15 minutes |
+
+    Taken: (b). A version of the store that is gone starts the listing of that namespace again, three
+    times at most, and a page is asked for three times. A listing that fails is sent as far as it came,
+    with `complete: false`, ends the job as failed and leaves the index incomplete.
+    A result `error` is the word of the scanner that it does not know, so its scope is incomplete
+    too (decision 4); the finding itself is sent, and the job does not fail for it.
+
+27. **A scope with nothing in it is sent too**, with no items and `complete: true`. The index names it,
+    so nothing but its own payload could close the findings of a namespace whose last workload went.
+
+28. **A push is of one scanner.** Several write reports of the same kinds. A result belongs to the
+    scanner that its `source` names, in part or whole (`KyvernoValidatingPolicy`), or that the label
+    `app.kubernetes.io/managed-by` of its report names, and one of a report that names nobody belongs
+    to whoever is asked for. The rest is counted on the standard error. The alternative sends all of
+    them, so a finding would have a scanner that never made it. A result on no resource is left out and
+    counted too: the row refuses the payload that has one.
+
+29. **What a scan of Kubescape did not look at.** The file says so in `scanCoverage`. A control that was
+    not evaluated has no result in any namespace, so each scope is incomplete then. A kind that could
+    not be listed does the same, and the index is incomplete too, since a namespace may be missing. A
+    list that failed for one namespace says so of that one. The namespaces that the scan left out by its
+    settings stand in the index, or their findings would close as gone; a scan of some namespaces alone
+    has no complete index. `takenAt` is the time of the scan. A scan of files is refused, since a
+    manifest is no resource of a cluster.
+
+30. **The time of the push.** `--timeout`, 9 minutes, stands below the 10 minutes of the Job. A busy site is
+    asked again when its `Retry-After` says, and one that is away after a pause that grows from 1 to 30
+    seconds. A wait that would pass the end is not begun. An answer to the token or to the address ends
+    the push, and one to a single payload leaves the others their turn, with the index incomplete.
+    `make sender-suite` has the case, in both forms of the reports.

@@ -88,9 +88,6 @@ func TestDurableReloadOnDSN(t *testing.T) {
 	if besideOthers(t) {
 		return
 	}
-	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("requires the PostgreSQL test store")
-	}
 	ctx := t.Context()
 	db, env := durableSite(t)
 	live := filepath.Join(t.TempDir(), "live.yml")
@@ -153,8 +150,8 @@ func TestDurableReloadOnDSN(t *testing.T) {
 // each row that waits: with another rolePrefix than that of the rows that make the roles, and
 // in a process without the durable leader on a database where none has led.
 func TestBootNamesWhatTheDatabaseLacksOnDSN(t *testing.T) {
-	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("requires the PostgreSQL test store")
+	if besideOthers(t) {
+		return
 	}
 	for name, c := range map[string]struct {
 		old, with func(prefix string) string
@@ -321,6 +318,9 @@ func TestRemoveDetachesDisableKeepsOnDSN(t *testing.T) {
 // A second worker of a site finds the lock held, boots and serves the rows whose schemas
 // are applied, although durable is required and its key is withheld (ADR-064 decision 9).
 func TestStandbyBootsAndServesOnDSN(t *testing.T) {
+	if besideOthers(t) {
+		return
+	}
 	s := newLedgerSite(t)
 	s.write(fmt.Sprintf(ledgerRow, true))
 	leader := s.boot()
@@ -354,6 +354,9 @@ func TestDurableFailsBootWhenDatabaseIsDown(t *testing.T) {
 // process boots, durable, which is required, is ACTIVE, and so are the rows behind it, a
 // required one and an optional one. The row follows when its migration is done.
 func TestSlowMigrationDoesNotStopBootOnDSN(t *testing.T) {
+	if besideOthers(t) {
+		return
+	}
 	s := newLedgerSite(t)
 	if err := smokeboot.Exec(t.Context(), s.db, fmt.Sprintf(`CREATE SCHEMA aiops_test__durable_toy AUTHORIZATION %ss_migration_owner`, s.db.RolePrefix)); err != nil {
 		t.Fatal(err)
@@ -390,6 +393,9 @@ func TestSlowMigrationDoesNotStopBootOnDSN(t *testing.T) {
 // database where every row would wait for good, and also where the schemas are made, which
 // one new version would stop.
 func TestSecretRefBehindTheLeaderNamesTheCycleOnDSN(t *testing.T) {
+	if besideOthers(t) {
+		return
+	}
 	s := newLedgerSite(t)
 	toy := kernel.Define(kernel.Plugin{ID: "aiops-test/toy-secrets", Inject: []kernel.Dep{kernel.Need(configrefs.ResolversKey), kernel.Need(kv.Key)},
 		Apply: func(c *kernel.Context, _ any) error {
@@ -514,6 +520,9 @@ func TestReloadWithAWrongDSNIsRolledBackOnDSN(t *testing.T) {
 // The operator reads why a row waits for the leader: in the verdict of the operation that
 // enabled it, and in the status of a process that runs with it.
 func TestRefusedMigrationIsNamedToTheOperatorOnDSN(t *testing.T) {
+	if besideOthers(t) {
+		return
+	}
 	s := newLedgerSite(t)
 	const why = `relation "toy_durable" already exists`
 	if err := smokeboot.Exec(t.Context(), s.db, fmt.Sprintf(`CREATE SCHEMA aiops_test__durable_toy AUTHORIZATION %[1]ss_migration_owner;

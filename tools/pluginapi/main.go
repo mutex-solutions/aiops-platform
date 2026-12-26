@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Command pluginapi is the pluginApi check of ADR-060 decision 8. It lists the
 // exported API of sdk/kernel and sdk/plugin, compares the list with the copy
 // recorded in api.txt beside it, and fails when the API changed and

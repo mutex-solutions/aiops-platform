@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Build docs/architecture/c4-set.html from docs/architecture/diagrams/manifest.json.
 
 The page references the PNG screenshots by relative path, so it stays small and shows

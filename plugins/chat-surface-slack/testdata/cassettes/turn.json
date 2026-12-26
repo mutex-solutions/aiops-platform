@@ -1,0 +1,382 @@
+{
+ "steps": [
+  {
+   "says": "a mention with a pillar, at the first contact",
+   "kind": "events_api",
+   "id": "env-1",
+   "payload": {
+    "token": "deprecated",
+    "team_id": "T0SYNTH",
+    "api_app_id": "A0SYNTH",
+    "type": "event_callback",
+    "event_id": "Ev0001",
+    "event_time": 1760000000,
+    "event_context": "4-synthetic",
+    "is_ext_shared_channel": false,
+    "authorizations": [
+     {
+      "enterprise_id": null,
+      "team_id": "T0SYNTH",
+      "user_id": "U0BOT",
+      "is_bot": true,
+      "is_enterprise_install": false
+     }
+    ],
+    "event": {
+     "type": "app_mention",
+     "user": "UALICE",
+     "text": "<@U0BOT> incident why is checkout slow at 203.0.113.77?",
+     "ts": "1760000000.000100",
+     "channel": "C0OPS",
+     "event_ts": "1760000000.000100",
+     "team": "T0SYNTH"
+    }
+   },
+   "calls": [
+    {
+     "method": "users.info",
+     "with": {
+      "user": "UALICE"
+     }
+    },
+    {
+     "method": "agents.sessions.setStatus",
+     "with": {
+      "status": "processing",
+      "channel_id": "C0OPS",
+      "thread_ts": "1760000000.000100"
+     }
+    },
+    {
+     "method": "agents.sessions.rename",
+     "with": {
+      "title": "~[incident] why is checkout slow",
+      "thread_ts": "1760000000.000100"
+     }
+    },
+    {
+     "method": "chat.postMessage",
+     "with": {
+      "channel": "C0OPS",
+      "thread_ts": "1760000000.000100",
+      "text": "~so far",
+      "blocks": "~\"type\":\"task_card\"",
+      "username": "AIOps incident"
+     }
+    },
+    {
+     "method": "chat.startStream",
+     "with": {
+      "channel": "C0OPS",
+      "thread_ts": "1760000000.000100",
+      "recipient_user_id": "UALICE",
+      "recipient_team_id": "T0SYNTH",
+      "markdown_text": "~because"
+     }
+    },
+    {
+     "method": "chat.stopStream",
+     "with": {
+      "channel": "C0OPS"
+     }
+    },
+    {
+     "method": "agents.sessions.setStatus",
+     "with": {
+      "status": "active",
+      "thread_ts": "1760000000.000100"
+     }
+    }
+   ]
+  },
+  {
+   "says": "Slack sends the same mention again",
+   "kind": "events_api",
+   "id": "env-2",
+   "payload": {
+    "token": "deprecated",
+    "team_id": "T0SYNTH",
+    "api_app_id": "A0SYNTH",
+    "type": "event_callback",
+    "event_id": "Ev0001",
+    "event_time": 1760000000,
+    "event_context": "4-synthetic",
+    "is_ext_shared_channel": false,
+    "authorizations": [
+     {
+      "enterprise_id": null,
+      "team_id": "T0SYNTH",
+      "user_id": "U0BOT",
+      "is_bot": true,
+      "is_enterprise_install": false
+     }
+    ],
+    "event": {
+     "type": "app_mention",
+     "user": "UALICE",
+     "text": "<@U0BOT> incident why is checkout slow at 203.0.113.77?",
+     "ts": "1760000000.000100",
+     "channel": "C0OPS",
+     "event_ts": "1760000000.000100",
+     "team": "T0SYNTH"
+    }
+   },
+   "calls": []
+  },
+  {
+   "says": "a question that follows in the thread",
+   "kind": "events_api",
+   "id": "env-3",
+   "payload": {
+    "token": "deprecated",
+    "team_id": "T0SYNTH",
+    "api_app_id": "A0SYNTH",
+    "type": "event_callback",
+    "event_id": "Ev0002",
+    "event_time": 1760000000,
+    "event_context": "4-synthetic",
+    "is_ext_shared_channel": false,
+    "authorizations": [
+     {
+      "enterprise_id": null,
+      "team_id": "T0SYNTH",
+      "user_id": "U0BOT",
+      "is_bot": true,
+      "is_enterprise_install": false
+     }
+    ],
+    "event": {
+     "type": "app_mention",
+     "user": "UALICE",
+     "text": "<@U0BOT> and since when?",
+     "ts": "1760000000.000300",
+     "thread_ts": "1760000000.000100",
+     "channel": "C0OPS",
+     "event_ts": "1760000000.000300",
+     "team": "T0SYNTH"
+    }
+   },
+   "calls": [
+    {
+     "method": "agents.sessions.setStatus",
+     "with": {
+      "status": "processing",
+      "channel_id": "C0OPS",
+      "thread_ts": "1760000000.000100"
+     }
+    },
+    {
+     "method": "chat.postMessage",
+     "with": {
+      "channel": "C0OPS",
+      "thread_ts": "1760000000.000100",
+      "text": "~so far",
+      "blocks": "~\"type\":\"task_card\"",
+      "username": "AIOps incident"
+     }
+    },
+    {
+     "method": "chat.startStream",
+     "with": {
+      "channel": "C0OPS",
+      "thread_ts": "1760000000.000100",
+      "recipient_user_id": "UALICE",
+      "recipient_team_id": "T0SYNTH",
+      "markdown_text": "~because"
+     }
+    },
+    {
+     "method": "chat.stopStream",
+     "with": {
+      "channel": "C0OPS"
+     }
+    },
+    {
+     "method": "agents.sessions.setStatus",
+     "with": {
+      "status": "active",
+      "thread_ts": "1760000000.000100"
+     }
+    }
+   ]
+  },
+  {
+   "says": "a stop where nothing goes on",
+   "kind": "events_api",
+   "id": "env-4",
+   "payload": {
+    "token": "deprecated",
+    "team_id": "T0SYNTH",
+    "api_app_id": "A0SYNTH",
+    "type": "event_callback",
+    "event_id": "Ev0003",
+    "event_time": 1760000000,
+    "event_context": "4-synthetic",
+    "is_ext_shared_channel": false,
+    "authorizations": [
+     {
+      "enterprise_id": null,
+      "team_id": "T0SYNTH",
+      "user_id": "U0BOT",
+      "is_bot": true,
+      "is_enterprise_install": false
+     }
+    ],
+    "event": {
+     "type": "agent_session_stopped",
+     "user": "UALICE",
+     "channel": "C0OPS",
+     "thread_ts": "1760000000.000100",
+     "streaming_message_ts": [],
+     "event_ts": "1760000000.000400"
+    }
+   },
+   "calls": []
+  },
+  {
+   "says": "the list of the commands",
+   "kind": "slash_commands",
+   "id": "env-5",
+   "payload": {
+    "token": "deprecated",
+    "team_id": "T0SYNTH",
+    "team_domain": "synthetic",
+    "channel_id": "C0OPS",
+    "channel_name": "ops",
+    "user_id": "UALICE",
+    "user_name": "alice",
+    "command": "/aiops",
+    "text": "help",
+    "api_app_id": "A0SYNTH",
+    "is_enterprise_install": "false",
+    "trigger_id": "1.2.3"
+   },
+   "calls": [
+    {
+     "method": "conversations.info",
+     "with": {
+      "channel": "C0OPS"
+     }
+    },
+    {
+     "method": "chat.postEphemeral",
+     "with": {
+      "channel": "C0OPS",
+      "user": "UALICE",
+      "text": "~/aiops investigate &lt;incident&gt;"
+     }
+    }
+   ]
+  },
+  {
+   "says": "a verb that no row has",
+   "kind": "slash_commands",
+   "id": "env-6",
+   "payload": {
+    "token": "deprecated",
+    "team_id": "T0SYNTH",
+    "team_domain": "synthetic",
+    "channel_id": "C0OPS",
+    "channel_name": "ops",
+    "user_id": "UALICE",
+    "user_name": "alice",
+    "command": "/aiops",
+    "text": "oncall who",
+    "api_app_id": "A0SYNTH",
+    "is_enterprise_install": "false",
+    "trigger_id": "1.2.3"
+   },
+   "calls": [
+    {
+     "method": "chat.postEphemeral",
+     "with": {
+      "user": "UALICE",
+      "text": "~not enabled in this profile"
+     }
+    }
+   ]
+  },
+  {
+   "says": "a person whom the site does not know",
+   "kind": "events_api",
+   "id": "env-7",
+   "payload": {
+    "token": "deprecated",
+    "team_id": "T0SYNTH",
+    "api_app_id": "A0SYNTH",
+    "type": "event_callback",
+    "event_id": "Ev0004",
+    "event_time": 1760000000,
+    "event_context": "4-synthetic",
+    "is_ext_shared_channel": false,
+    "authorizations": [
+     {
+      "enterprise_id": null,
+      "team_id": "T0SYNTH",
+      "user_id": "U0BOT",
+      "is_bot": true,
+      "is_enterprise_install": false
+     }
+    ],
+    "event": {
+     "type": "app_mention",
+     "user": "UEVE",
+     "text": "<@U0BOT> why?",
+     "ts": "1760000000.000500",
+     "channel": "C0OPS",
+     "event_ts": "1760000000.000500",
+     "team": "T0SYNTH"
+    }
+   },
+   "calls": [
+    {
+     "method": "users.info",
+     "with": {
+      "user": "UEVE"
+     }
+    },
+    {
+     "method": "chat.postEphemeral",
+     "with": {
+      "user": "UEVE",
+      "text": "~I do not know your account"
+     }
+    }
+   ]
+  },
+  {
+   "says": "what a person looks at, which nobody waits for",
+   "kind": "events_api",
+   "id": "env-8",
+   "payload": {
+    "token": "deprecated",
+    "team_id": "T0SYNTH",
+    "api_app_id": "A0SYNTH",
+    "type": "event_callback",
+    "event_id": "Ev0005",
+    "event_time": 1760000000,
+    "event_context": "4-synthetic",
+    "is_ext_shared_channel": false,
+    "authorizations": [
+     {
+      "enterprise_id": null,
+      "team_id": "T0SYNTH",
+      "user_id": "U0BOT",
+      "is_bot": true,
+      "is_enterprise_install": false
+     }
+    ],
+    "event": {
+     "type": "app_context_changed",
+     "user": "UALICE",
+     "channel": "D0ALICE",
+     "context": {
+      "entities": []
+     },
+     "event_ts": "1760000000.000600"
+    }
+   },
+   "calls": []
+  }
+ ]
+}

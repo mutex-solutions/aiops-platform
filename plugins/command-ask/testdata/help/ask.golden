@@ -1,0 +1,15 @@
+usage: aiopsctl ask [<question>] [--pillar <id>] [--about <reference>] [--follows <run>] [--run <run>] [--quiet]
+
+Ask the agent of a pillar a question, and print its answer with what it cites.
+
+Flags:
+  --pillar <id>        whose agent is asked (default: that of the site)
+  --about <reference>  what the question is about, an entity or an incident
+  --follows <run>      go on from the question and the answer of this run
+  --run <run>          ask nothing, and show this run again, from its start to its end
+  --quiet              say nothing of what the run does
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

@@ -173,8 +173,13 @@ func (p Process) Unchanged(t *testing.T, m *Machine) {
 	}
 }
 
-// Dev returns what the shipped profile dev composes: the plugin of each row and of more, which the
-// caller adds to it, sorted, and the ids of the rows that are shipped disabled.
+// NoFollower is the part of the layer of a site on dev that turns the follower of the layer files off. Beside a
+// command that takes longer than two of its looks it submits a generation of its own (ADR-062 decision 32), and
+// an exit reads the verdict on the last one.
+const NoFollower = "- {id: reload-watch-files, enabled: false}\n"
+
+// Dev returns what the shipped profile dev composes: the plugin of each row, groups among them, and of more,
+// which the caller adds to it, sorted, and the ids of the rows that are disabled, as shipped or by NoFollower.
 func Dev(t *testing.T, more ...string) (plugins, disabled []string) {
 	t.Helper()
 	c, _, err := boot.Compose(boot.Sources{Profile: "dev", Home: dist.Shipped(), Bundles: dist.Shipped()}, boot.Options{Server: true})
@@ -182,12 +187,13 @@ func Dev(t *testing.T, more ...string) (plugins, disabled []string) {
 		t.Fatal(err)
 	}
 	for _, r := range c.Rows {
-		if more = append(more, r.Plugin); !r.Enabled {
+		more = append(more, r.Plugin)
+		if !r.Enabled {
 			disabled = append(disabled, r.ID)
 		}
 	}
 	slices.Sort(more)
-	return more, disabled
+	return more, append(disabled, "reload-watch-files")
 }
 
 // Reachable reports whether aiopsctl on the host reaches the process of s: it is ready, and the rows

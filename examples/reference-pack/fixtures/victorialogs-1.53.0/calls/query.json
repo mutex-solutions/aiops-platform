@@ -1,0 +1,34 @@
+[
+ {
+  "arguments": {
+   "end": "2026-12-20T09:10:00Z",
+   "limit": 100,
+   "query": "{host_id=\"4c1f9a7be2d04f1c9a55d2e70b8c6310\"} evidence:change | sort by (_time)",
+   "start": "2026-12-20T07:00:00Z"
+  },
+  "answer": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"_msg\":\"upgrade postgresql-17:amd64 17.6-1 17.7-1\",\"_stream\":\"{host_id=\\\"4c1f9a7be2d04f1c9a55d2e70b8c6310\\\",source=\\\"package\\\"}\",\"_stream_id\":\"0000000000000000b99ed9324f1838e03d8c2e67af718a4e\",\"_time\":\"2026-12-20T08:31:07Z\",\"evidence\":\"change\",\"host_id\":\"4c1f9a7be2d04f1c9a55d2e70b8c6310\",\"host_name\":\"db-1\",\"operation\":\"upgrade\",\"outcome\":\"succeeded\",\"source\":\"package\",\"target\":\"postgresql-17\"}\n{\"_msg\":\"Restarted postgresql.service\",\"_stream\":\"{host_id=\\\"4c1f9a7be2d04f1c9a55d2e70b8c6310\\\",source=\\\"unit\\\"}\",\"_stream_id\":\"0000000000000000088e6fbdcceea920ff980e530d2835d6\",\"_time\":\"2026-12-20T08:31:12Z\",\"evidence\":\"change\",\"host_id\":\"4c1f9a7be2d04f1c9a55d2e70b8c6310\",\"host_name\":\"db-1\",\"operation\":\"restart\",\"outcome\":\"succeeded\",\"source\":\"unit\",\"target\":\"postgresql.service\"}\n"
+    }
+   ]
+  }
+ },
+ {
+  "arguments": {
+   "end": "2026-12-20T09:10:00Z",
+   "limit": 100,
+   "query": "{host_id=\"4c1f9a7be2d04f1c9a55d2e70b8c6310\"} level:error | sort by (_time)",
+   "start": "2026-12-20T08:30:00Z"
+  },
+  "answer": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"_msg\":\"could not write to file \\\"pg_wal/xlogtemp.4711\\\": No space left on device\",\"_stream\":\"{host_id=\\\"4c1f9a7be2d04f1c9a55d2e70b8c6310\\\",source=\\\"journal\\\"}\",\"_stream_id\":\"0000000000000000be78edb9c555950a856cdddba4056e4e\",\"_time\":\"2026-12-20T08:57:41Z\",\"host_id\":\"4c1f9a7be2d04f1c9a55d2e70b8c6310\",\"host_name\":\"db-1\",\"level\":\"error\",\"source\":\"journal\",\"unit\":\"postgresql.service\"}\n{\"_msg\":\"the database system is shutting down\",\"_stream\":\"{host_id=\\\"4c1f9a7be2d04f1c9a55d2e70b8c6310\\\",source=\\\"journal\\\"}\",\"_stream_id\":\"0000000000000000be78edb9c555950a856cdddba4056e4e\",\"_time\":\"2026-12-20T08:57:43Z\",\"host_id\":\"4c1f9a7be2d04f1c9a55d2e70b8c6310\",\"host_name\":\"db-1\",\"level\":\"error\",\"source\":\"journal\",\"unit\":\"postgresql.service\"}\n"
+    }
+   ]
+  }
+ }
+]

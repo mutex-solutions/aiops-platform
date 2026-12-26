@@ -43,7 +43,7 @@ func TestPythonListensOnTheGatesOfAWrite(t *testing.T) {
 	}
 
 	sunday := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
-	ask := &remoteapproval.GatesRequest{Digest: make([]byte, 32), ActionClass: "rollout-restart", Targets: []string{"workload:eu/ops/deployment/api", "host:ext/ip-abc"}, Requester: "https://i#email-abc"}
+	ask := &remoteapproval.GatesRequest{Digest: make([]byte, 32), ActionClass: "rollout-restart", Targets: []string{"workload:eu/ops/Deployment/api", "host:ext/ip-abc"}, Requester: "https://i#email-abc"}
 	for day, want := range map[int]string{0: "deny", 1: "allow"} {
 		ask.AtUnixNanos = sunday.AddDate(0, 0, day).UnixNano()
 		var reply remoteapproval.GatesReply

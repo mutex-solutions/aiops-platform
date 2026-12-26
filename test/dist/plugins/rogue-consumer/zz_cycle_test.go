@@ -12,6 +12,7 @@ import (
 	jobsfake "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0/fake"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	notifiersfake "github.com/mutex-solutions/aiops-platform/sdk/def/notifiers/v0/fake"
+	secretsfake "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/fake"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
@@ -28,6 +29,7 @@ func TestCycle(t *testing.T) {
 	launchFake, launchPlugin := launchfake.New()
 	launchFake.Flags = map[string]string{"home": t.TempDir()}
 	notifiersFake, notifiersPlugin := notifiersfake.New()
+	secretsFake, secretsPlugin := secretsfake.New()
 	cycle.Run(t, zzplugin.Plugin, nil, []string{"executors"},
 		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
 		cycle.Fake{Plugin: changesPlugin, Inventory: changesFake.Inventory},
@@ -37,5 +39,6 @@ func TestCycle(t *testing.T) {
 		cycle.Fake{Plugin: jobsPlugin, Inventory: jobsFake.Inventory},
 		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
 		cycle.Fake{Plugin: notifiersPlugin, Inventory: notifiersFake.Inventory},
+		cycle.Fake{Plugin: secretsPlugin, Inventory: secretsFake.Inventory},
 	)
 }

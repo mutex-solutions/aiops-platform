@@ -40,15 +40,16 @@ const (
 	PrincipalPlatformRole   = "platform_role"
 	PrincipalPlatformLogin  = "platform_login"
 	PrincipalRuntimeLogin   = "runtime_login"
+	PrincipalReaderLogin    = "reader_login" // of the dashboards, on the views of the plugins alone
 )
 
-// Principal is one of the six principals the bootstrap SQL file creates.
+// Principal is one of the seven principals the bootstrap SQL file creates.
 type Principal struct {
 	Name  string
 	Login bool
 }
 
-// BootstrapPrincipals lists the six principals of ADR-064 decision 23, in the
+// BootstrapPrincipals lists the principals of ADR-064 decision 23 and its reader login, in the
 // order the bootstrap creates them.
 var BootstrapPrincipals = []Principal{
 	{Name: PrincipalMigrationOwner, Login: false},
@@ -57,6 +58,7 @@ var BootstrapPrincipals = []Principal{
 	{Name: PrincipalPlatformRole, Login: false},
 	{Name: PrincipalPlatformLogin, Login: true},
 	{Name: PrincipalRuntimeLogin, Login: true},
+	{Name: PrincipalReaderLogin, Login: true},
 }
 
 // Errors of role-name validation.

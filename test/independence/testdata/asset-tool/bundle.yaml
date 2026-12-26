@@ -1,0 +1,3 @@
+# The row of acme/asset-tool: one, disabled, as the bundle of remote code has it (ADR-047 decision 27).
+- insert:
+    - {id: asset-tool, plugin: acme/asset-tool, roles: [worker], enabled: false}

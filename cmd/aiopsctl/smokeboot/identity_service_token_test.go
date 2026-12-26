@@ -58,7 +58,9 @@ func withBearer(raw string) *http.Request {
 // beside the real auth, and the caller that http-server gets of the real dispatcher: it is not
 // verified, it ends with its token and with its tenant, and it waits while auth is away.
 func TestIdentityServiceTokenOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	t.Run("suite", func(t *testing.T) {
 		conformance.Run(t, func(t *testing.T) (conformance.Subject, *kernel.Root) {
 			s := serviceSite(t)

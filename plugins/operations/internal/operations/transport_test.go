@@ -272,6 +272,7 @@ func held(t *testing.T, home string) {
 // window: it says nowhere where it listens, or what it says does not read, or nobody serves the
 // route there.
 func TestNothingAnswersIsRestartRequired(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	managertest.Status(t, s.home, "running", "dev")
 	held(t, s.home)

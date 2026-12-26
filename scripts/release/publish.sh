@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# Publishes the files that prepare.sh left, once the owner has confirmed it in words, and only then. The job publish
+# of .github/workflows/release.yml runs it with what the owner typed. Without that exact text it does nothing.
+#
+#   publish.sh <version> <repository of the images> <files> <confirmation>
+#
+# The confirmation is: publish <version> to <repository>. The environment has COSIGN, the program, REGISTRY_USER and
+# REGISTRY_PASSWORD, the login of the registry, and GH_TOKEN, which may make a release of this repository. The
+# tag has to be there: this script makes none.
+set -euo pipefail
+export LC_ALL=C
+
+die() { printf 'publish.sh: %s\n' "$*" >&2; exit 1; }
+[ $# -eq 4 ] || die "usage: publish.sh <version> <repository of the images> <files> <confirmation>"
+version=$1 repository=$2 bare=${1#v}
+[ "$4" = "publish $version to $repository" ] || die "not confirmed: the owner's words have to be \"publish $version to $repository\", and nothing is published"
+files=$(cd "$3" && pwd)
+: "${COSIGN:?names the program cosign}"
+
+# What is published is what was prepared: the key signed the sums, the sums are those of the files, and the commit
+# is that of the tag.
+for f in SHA256SUMS provenance.json; do
+  "$COSIGN" verify-blob --key "$files/release.pub" --insecure-ignore-tlog --bundle "$files/$f.sigstore.json" "$files/$f"
+done
+(cd "$files" && sha256sum --quiet -c SHA256SUMS)
+commit=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["predicate"]["buildDefinition"]["resolvedDependencies"][0]["digest"]["gitCommit"])' "$files/provenance.json")
+[ "$commit" = "$(git rev-parse "refs/tags/$version^{commit}")" ] || die "the files are of $commit, and the tag $version is of another commit"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+for name in aiops aiops-contrib; do
+  mkdir "$tmp/$name"
+  tar -C "$tmp/$name" -xzf "$files/$name-image-$bare.tar.gz"
+  go run ./tools/release push "$version" "$tmp/$name/image" "$repository/$name"
+done
+# The charts name the image aiopsctl in a repository of its own.
+go run ./tools/release push "$version" "$tmp/aiops/image:aiopsctl" "$repository/aiopsctl"
+
+pre=()
+case $version in *-rc.*) pre=(--prerelease) ;; esac
+gh release create "$version" --verify-tag --title "$version" --notes-file "$files/release-notes-${bare%-rc.*}.md" "${pre[@]}" "$files"/*
+echo "published: $version of $commit"

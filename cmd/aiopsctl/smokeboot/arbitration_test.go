@@ -241,7 +241,9 @@ func (o *oneTx) counts() map[string]int {
 // the transaction blocks in its function for the first, and in COMMIT itself, on a lock
 // that the test holds in PostgreSQL, for the second.
 func TestArbitrationOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	for name, revoked := range map[string]func(*oneTx) *kernel.Fiber{
 		"caller unload":      func(o *oneTx) *kernel.Fiber { return o.fiber },
 		"pool fiber dispose": func(o *oneTx) *kernel.Fiber { return o.postgres },

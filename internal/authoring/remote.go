@@ -34,6 +34,7 @@ const (
 	runSocket   = "socket/plugin.sock"
 	runReport   = "report.json"
 	runSeed     = "seed.json"
+	runFixtures = "fixtures"
 )
 
 // listenBound is the bound within which the entrypoint opens its socket, fixed with the
@@ -56,7 +57,7 @@ func (f fault) Error() string { return string(f) }
 // decision 33; ADR-061 decisions 47, 50 and 51): step 4 with no definition and step 5 on
 // the definitions of q, each one run of the binary that drives a remote process, against
 // the entrypoint of the manifest in q.Dir started anew for that run, with q.Seed in the
-// fakes. The binary is the embedded one, or inside the root module of the repository the
+// fakes and q.Fixtures in the run directory. The binary is the embedded one, or inside the root module of the repository the
 // overlay compile of its test, judged against the signed manifest at q.Against, the embedded
 // one where empty; elsewhere the answer is launch.ErrNotCarried. A fault of the author's
 // process is the one failure of the report, with its output. For a Go plugin step 4 also
@@ -89,6 +90,12 @@ func (t Tools) remote(ctx context.Context, q launch.SuiteRequest) (launch.SuiteR
 	seed, _ := json.Marshal(q.Seed) // of strings alone
 	err = errors.Join(os.WriteFile(filepath.Join(run, runManifest), kept, 0o600), os.WriteFile(filepath.Join(run, runSigned), signed, 0o600), os.WriteFile(filepath.Join(run, runSeed), seed, 0o600),
 		os.Mkdir(filepath.Dir(filepath.Join(run, runSocket)), 0o700))
+	files, ferr := fixtures(q.Fixtures)
+	err = errors.Join(err, ferr)
+	for name, data := range files {
+		f := filepath.Join(run, filepath.FromSlash(name))
+		err = errors.Join(err, os.MkdirAll(filepath.Dir(f), 0o700), os.WriteFile(f, data, 0o600))
+	}
 	args := strings.Split(m.Entrypoint, " ")
 	if err == nil {
 		err = entry(ctx, q.Dir, run, args)
@@ -132,6 +139,27 @@ func (t Tools) remote(ctx context.Context, q launch.SuiteRequest) (launch.SuiteR
 	r.Failed, r.Skipped = append(r.Failed, own.Definitions[0].Failed...), append(r.Skipped, own.Definitions[0].Skipped...)
 	r.OwnFailed = append(r.OwnFailed, own.Definitions[0].OwnFailed...)
 	return rep, nil
+}
+
+// fixtures reads the files of dir, the fixtures of the plugin or "" for none, by their names in a
+// run directory. A directory that is not there holds none, and a file that is no regular one is an
+// error, so that a run reads nothing outside the plugin.
+func fixtures(dir string) (map[string][]byte, error) {
+	files := map[string][]byte{}
+	if _, err := os.Stat(dir); err != nil {
+		return files, nil
+	}
+	return files, filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
+		if !e.Type().IsRegular() {
+			return fmt.Errorf("%s is no regular file, and the fixtures of a plugin hold no other", p)
+		}
+		rel, _ := filepath.Rel(dir, p)
+		files[runFixtures+"/"+filepath.ToSlash(rel)], err = os.ReadFile(p)
+		return err
+	})
 }
 
 // remoteBinary writes the binary that drives a remote process to out: the one that this

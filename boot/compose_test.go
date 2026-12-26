@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -13,6 +15,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 )
 
@@ -253,6 +256,13 @@ func TestComposeErrors(t *testing.T) {
 		{"patch bad reference", files{bundle: base, l2: "- {id: a, config: {k: '${env:'}}\n"}, RuleReference, "a", 1},
 		{"group config not list", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], config: {a: 1}}]\n"}, RuleGroup, "g", 1},
 		{"group config alias", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], config: &x []}]\n"}, RuleAlias, "g", 1},
+		{"group data with a reference", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], config: {a: \"${env:AIOPS_REF_X}\"}, group: []}]\n"}, RuleReference, "g", 1},
+		{"group data patched with a reference", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], group: []}]\n", l2: "- {id: g, config: {a: \"${env:AIOPS_REF_X}\"}}\n"}, RuleReference, "g", 1},
+		{"group children twice", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], config: [], group: []}]\n"}, RuleGroup, "g", 1},
+		{"group data with an alias", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], config: &x {a: 1}, group: []}]\n"}, RuleAlias, "g", 1},
+		{"group data child bad", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], group: [{id: c}]}]\n"}, RuleType, "c", 1},
+		{"group children of a plugin", files{bundle: "- insert: [{id: g, plugin: o/c, roles: [api], group: []}]\n"}, RuleGroup, "g", 1},
+		{"group children patched", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], group: []}]\n", l2: "- {id: g, group: []}\n"}, RuleGroup, "g", 1},
 		{"group child bad", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], config: [{id: c}]}]\n"}, RuleType, "c", 1},
 		{"group child roles", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], config: [{id: c, plugin: o/c}]}]\n"}, RuleRoles, "c", 1},
 		{"group duplicate child", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], config: [{id: c, plugin: o/c, roles: [api]}, {id: c, plugin: o/c, roles: [api]}]}]\n"}, RuleDuplicateID, "g:c", 1},
@@ -801,6 +811,24 @@ func TestComposeMountsAnInstalledArtifact(t *testing.T) {
 	} {
 		if got := line(compose(tc.base, tc.pack)); got != tc.want {
 			t.Errorf("got  %s\nwant %s", got, tc.want)
+		}
+	}
+}
+
+// A group that lists its children in group holds data in config, which a patch replaces, the generation
+// shows and the loader does not get.
+func TestAGroupWithData(t *testing.T) {
+	g := "- insert: [{id: g, plugin: core:group, roles: [api], config: {harness: x, kinds: {ask: {}}}, group: [{id: c, plugin: o/c, roles: [api]}]}]\n"
+	c, _, err := files{bundle: g, l2: "- {id: g, config: {harness: other}}\n"}.compose(Options{Server: true})
+	if err != nil || len(c.Rows) != 2 || c.Rows[1].ID != "g:c" || c.Rows[1].Parent != "g" || !c.Rows[0].Group {
+		t.Fatal(err, c.Rows)
+	}
+	if got := composition.GroupConfig(c.Rows[0].Plugin, launchRow(c.Rows[0]).Config); len(got) != 1 || got["harness"] != "other" {
+		t.Errorf("the data of the group is %v, want that of the patch", got)
+	}
+	for _, e := range entrySpecs(c) {
+		if e.ID == "g" && e.Config != nil {
+			t.Errorf("the loader gets the config %v for a group", e.Config)
 		}
 	}
 }

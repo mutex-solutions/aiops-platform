@@ -207,6 +207,11 @@ func Caller(tenant, subject string, verified bool) identities.Caller {
 	return internal.New(tenant, identities.Claim{Issuer: Issuer, Subject: subject}.PlatformSubject(), verified, "", "")
 }
 
+// CallerOf returns the caller of any claim, for one whose issuer matters, such as the process of a harness.
+func CallerOf(tenant string, c identities.Claim) identities.Caller {
+	return internal.New(tenant, c.PlatformSubject(), c.Verified, "", "")
+}
+
 // SiteOperator returns the caller that aiops/identity-site-operator makes, of the tenant default,
 // which no request stands behind.
 func SiteOperator() identities.Caller {

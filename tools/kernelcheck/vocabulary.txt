@@ -29,8 +29,6 @@ estate
 # Upstream names, as in vocabulary-boot.txt.
 alertmanager
 kafka
-holmesgpt
-goalert
 tetragon
 nats
 jetstream

@@ -1,0 +1,28 @@
+[[alerts 0db4e5f6b7844dc7]]
+Custom firing since 2027-01-12T09:14:00Z
+description: Something is wrong
+newest cluster: 1 of the alerts started within five minutes of the newest start, the first at 2027-01-12T09:14:00Z
+[[end alerts 0db4e5f6b7844dc7]]
+
+[[group b087ad27543c6cec]]
+alerts of the incident: 1, active: 1, not shown: 0
+[[end group b087ad27543c6cec]]
+
+[[answer 8335701127e51f65]]
+Answer with one JSON object, with no text around it, and with every one of these keys:
+summary: text; what happened and to whom, in one to three sentences.
+cause: text; why it happened and how the evidence shows it. Say so when it is not known.
+rootCause: object with "kind", one of service, workload, host, namespace, cluster, unknown, and "names", a list of {"label", "value"} that name the entity as the alerts spell it; an empty list for unknown.
+evidence: list of {"result", "shows"}; the id of a tool result, such as r7, and what it shows in one sentence.
+suspectChangeId: text; the id of a change of the list that you were given, or empty.
+actionsTaken: list of texts; what you looked at.
+confidence: number from 0 to 1.
+followUps: list of texts; what a person should do or check next.
+[[end answer 8335701127e51f65]]
+
+[[footer b63bd2c85561d31b]]
+no tool is offered for: metrics, logs, traces, profiles
+the ledger holds no change for this key, its hosts or its namespace since 2027-01-11T09:14:00Z
+no runbook matches these labels
+the kernel did not read host change evidence; the lines are in the logs, under evidence=change
+[[end footer b63bd2c85561d31b]]

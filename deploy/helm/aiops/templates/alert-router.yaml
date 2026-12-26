@@ -1,10 +1,11 @@
 {{- if .Values.metricsStore.enabled }}
 {{- $l := dict "root" $ "role" "metrics-store" }}
-{{- $r := .Values.platformHealth.receiver }}
 {{- /* What the alert router does for a tenant that has no configuration of its own: the page path of
 the platform goes to the operator, and nothing else goes anywhere (06-c3-chatops-oncall.md section
 8.3; ADR-021 decisions 5 to 8). It is a file of the router, so it needs neither the kernel nor its
-database. A Secret, since an address may hold a token. */}}
+database. A Secret, since an address may hold a token; one of the site where the receiver names it. */}}
+{{- if not (dig "secret" "" (ternary .Values.platformHealth.receiver dict (kindIs "map" .Values.platformHealth.receiver))) }}
+---
 apiVersion: v1
 kind: Secret
 metadata:
@@ -13,26 +14,8 @@ metadata:
   labels: {{ include "aiops.labels" $l | nindent 4 }}
 stringData:
   alert-router.yaml: |
-    route:
-      receiver: nobody
-      routes:
-        - receiver: {{ ternary "nobody" "platform-health" (eq (toString $r) "none") }}
-          matchers: ['rule_group="platform-page-path"']
-          group_by: [alertname, key]
-          group_wait: 30s
-          group_interval: 5m
-          repeat_interval: 1h
-    receivers:
-      - name: nobody
-      {{- if kindIs "map" $r }}
-      - name: platform-health
-        {{- with $r.webhook }}
-        webhook_configs: [{url: {{ .url | quote }}, send_resolved: true, max_alerts: 50}]
-        {{- end }}
-        {{- with $r.email }}
-        email_configs: [{to: {{ .to | quote }}, from: {{ .from | quote }}, smarthost: {{ .smarthost | quote }}, send_resolved: true{{ if .username }}, auth_username: {{ .username | quote }}, auth_password: {{ .password | quote }}{{ end }}}]
-        {{- end }}
-      {{- end }}
+    {{- include "aiops.alertRouter" . | nindent 4 }}
+{{- end }}
 {{- $watched := and .Values.kernel.telemetryToken (not .Values.kernel.telemetryDisabled) }}
 {{- $files := dict }}
 {{- if .Values.metricsStore.rules }}
@@ -43,7 +26,6 @@ stringData:
 {{- if $watched }}
 {{- $_ := set $files "platform-page-path" (.Files.Get "files/platform-page-path.yaml" | fromYaml) }}
 {{- end }}
-{{- if $files }}
 ---
 # One key for each group, <file>.<group>, as the ruler takes them.
 apiVersion: v1
@@ -52,7 +34,7 @@ metadata:
   name: alert-rules
   namespace: {{ .Release.Namespace }}
   labels: {{ include "aiops.labels" $l | nindent 4 }}
-data:
+data: {{- if not $files }} {}{{ end }}
 {{- range $file, $f := $files }}
 {{- range $f.groups }}
   {{ printf "%s.%s" $file .name }}: |
@@ -62,7 +44,8 @@ data:
 ---
 # It hands the groups to the ruler of the tenant default. It runs among the backends, since nothing
 # but the gateway reaches a backend from outside of them, and needs no token there. A group that the
-# release no longer has goes: each file is a namespace of the ruler, which is made anew.
+# release no longer has goes, and so does a file, for which the script lists what the ruler has. So the
+# job runs with every release, also with one that has no rule.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -86,7 +69,7 @@ spec:
       containers:
         - name: hand-over
           image: {{ .Values.objectStore.image | quote }}
-          command: [sh, /etc/aiops/alert-rules.sh, "http://metrics-store:8080", /etc/aiops/rules{{ range $file := keys $files | sortAlpha }}, {{ $file }}{{ end }}]
+          command: [sh, /etc/aiops/alert-rules.sh, "http://metrics-store:8080", /etc/aiops/rules]
           securityContext: {{ include "aiops.containerSecurity" . | nindent 12 }}
           resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 128Mi}}
           volumeMounts:
@@ -105,5 +88,4 @@ metadata:
 data:
   alert-rules.sh: |
     {{- .Files.Get "files/alert-rules.sh" | nindent 4 }}
-{{- end }}
 {{- end }}

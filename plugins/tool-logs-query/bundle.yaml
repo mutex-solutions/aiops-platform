@@ -1,0 +1,3 @@
+# The row of aiops/tool-logs-query as an artifact carries it: one row, disabled.
+- insert:
+    - {id: tool-logs-query, plugin: aiops/tool-logs-query, roles: [api, worker], enabled: false, config: {pillars: [incident]}}

@@ -76,7 +76,8 @@ between nothing and the whole life, by the moment at which it starts.
    expired, so an endless token would need an endless row. `00` section 5.4 has the service
    token of a self-host "long-lived": it is minted for 365 days unless the operator names
    another time, and `auth` raises the tenant event `service_token.expiring` 30 days before it
-   ends, since the dashboards of a site go blank with it. In hosted it lives 30 days, as `00`
+   ends, since the dashboards of a site go blank with it. `router` makes a notice of it, which names
+   the token and how the next one is made. In hosted it lives 30 days, as `00`
    says. Not chosen: a token without `exp`, and a proxy that accepts one.
 
 5. **An emergency goes through the signing key.** Dropping a key ends every token it signed as

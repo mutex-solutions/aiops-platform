@@ -25,19 +25,25 @@ import (
 	"testing/fstest"
 	"time"
 
+	aiops "github.com/mutex-solutions/aiops-platform"
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/dist"
 	"github.com/mutex-solutions/aiops-platform/examples"
 	"github.com/mutex-solutions/aiops-platform/internal/serve"
+	commandharness "github.com/mutex-solutions/aiops-platform/plugins/command-harness"
+	harnessexternal "github.com/mutex-solutions/aiops-platform/plugins/harness-external"
 	aiopsremote "github.com/mutex-solutions/aiops-platform/plugins/remote"
+	toolsmcpfacade "github.com/mutex-solutions/aiops-platform/plugins/tools-mcp-facade"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/test/dist/def"
+	annotationsprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/annotations-probe"
 	approvalprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/approval-probe"
 	auditprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/audit-probe"
 	audittest "github.com/mutex-solutions/aiops-platform/test/dist/plugins/audit-test"
 	badconfig "github.com/mutex-solutions/aiops-platform/test/dist/plugins/bad-config"
 	blobprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/blob-probe"
 	changesprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/changes-probe"
+	chatprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/chat-probe"
 	complianceprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/compliance-probe"
 	createlistener "github.com/mutex-solutions/aiops-platform/test/dist/plugins/create-listener"
 	dialerprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/dialer-probe"
@@ -53,8 +59,8 @@ import (
 	freezetoy "github.com/mutex-solutions/aiops-platform/test/dist/plugins/freeze-toy"
 	freezetree "github.com/mutex-solutions/aiops-platform/test/dist/plugins/freeze-tree"
 	gatewayprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/gateway-probe"
+	harnesstoy "github.com/mutex-solutions/aiops-platform/test/dist/plugins/harness-toy"
 	httpprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/http-probe"
-	incidentstest "github.com/mutex-solutions/aiops-platform/test/dist/plugins/incidents-test"
 	indexprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/index-probe"
 	inventoryprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/inventory-probe"
 	jobsprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/jobs-probe"
@@ -71,9 +77,11 @@ import (
 	loaddriver "github.com/mutex-solutions/aiops-platform/test/dist/plugins/load-driver"
 	managerprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/manager-probe"
 	notifiersprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/notifiers-probe"
+	pagesprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/pages-probe"
 	panicapply "github.com/mutex-solutions/aiops-platform/test/dist/plugins/panic-apply"
 	probeprovider "github.com/mutex-solutions/aiops-platform/test/dist/plugins/probe-provider"
 	queryprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/query-probe"
+	rogueagent "github.com/mutex-solutions/aiops-platform/test/dist/plugins/rogue-agent"
 	rogueapproval "github.com/mutex-solutions/aiops-platform/test/dist/plugins/rogue-approval"
 	rogueconsumer "github.com/mutex-solutions/aiops-platform/test/dist/plugins/rogue-consumer"
 	rogueprovider "github.com/mutex-solutions/aiops-platform/test/dist/plugins/rogue-provider"
@@ -89,6 +97,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/testsubmit"
 	tokensprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/tokens-probe"
+	toolsprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/tools-probe"
 	toyconsumer "github.com/mutex-solutions/aiops-platform/test/dist/plugins/toy-consumer"
 	toyprovider "github.com/mutex-solutions/aiops-platform/test/dist/plugins/toy-provider"
 	toyspine "github.com/mutex-solutions/aiops-platform/test/dist/plugins/toy-spine"
@@ -151,7 +160,14 @@ func Modules() []dist.Module {
 			}
 		}
 	}
+	// The external harness, which the release does not ship yet (dist.Withheld).
+	held := func(p kernel.Plugin, dir string) dist.Module {
+		return dist.Module{Plugin: p, Manifest: dist.Manifest(aiops.Manifests, "plugins/"+dir)}
+	}
 	mods := append(release,
+		held(harnessexternal.Plugin, "harness-external"),
+		held(toolsmcpfacade.Plugin, "tools-mcp-facade"),
+		held(commandharness.Plugin, "command-harness"),
 		m(durabletoy.Plugin, "durable-toy"),
 		m(tenantprobe.Plugin, "tenant-probe"),
 		m(tenantrogue.Plugin, "tenant-rogue"),
@@ -161,6 +177,7 @@ func Modules() []dist.Module {
 		m(secretsprobe.Plugin, "secrets-probe"),
 		m(limiterprobe.Plugin, "limiter-probe"),
 		m(dialerprobe.Plugin, "dialer-probe"),
+		m(annotationsprobe.Plugin, "annotations-probe"),
 		m(queryprobe.Plugin, "query-probe"),
 		m(telemetryprobe.Plugin, "telemetry-probe"),
 		m(inventoryprobe.Plugin, "inventory-probe"),
@@ -188,10 +205,14 @@ func Modules() []dist.Module {
 		m(tokensprobe.Plugin, "tokens-probe"),
 		m(llmprobe.Plugin, "llm-probe"),
 		m(notifiersprobe.Plugin, "notifiers-probe"),
+		m(harnesstoy.Plugin, "harness-toy"),
+		m(rogueagent.Plugin, "rogue-agent"),
 		m(leasestatic.Plugin, "lease-static"),
 		m(executornoop.Plugin, "executor-noop"),
 		m(complianceprobe.Plugin, "compliance-probe"),
-		m(incidentstest.Plugin, "incidents-test"),
+		m(pagesprobe.Plugin, "pages-probe"),
+		m(toolsprobe.Plugin, "tools-probe"),
+		m(chatprobe.Plugin, "chat-probe"),
 		m(changesprobe.Plugin, "changes-probe"),
 		m(approvalprobe.Plugin, "approval-probe"),
 		m(freezetoy.Plugin, "freeze-toy"),
@@ -274,7 +295,7 @@ func Distribution() (serve.Distribution, error) {
 	}
 	// One file system whose walk lists both, as the launcher's toolbox walks it.
 	files := fstest.MapFS{}
-	for _, fsys := range []fs.FS{dist.Shipped(), shipped} {
+	for _, fsys := range []fs.FS{dist.Shipped(), dist.Withheld(), shipped} {
 		err := fs.WalkDir(fsys, ".", func(p string, e fs.DirEntry, err error) error {
 			if err == nil && !e.IsDir() {
 				f := &fstest.MapFile{}

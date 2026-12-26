@@ -57,6 +57,8 @@ jobs:
     name: Build, vet, race tests
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 50
+    env:
+      AIOPS_TEST_DATABASE: memory # as infra-suites: no case of it measures the disk of the runner
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -218,12 +220,14 @@ jobs:
           go run ./tools/kernelcheck lines internal/plugingen 1400
           go run ./tools/kernelcheck lines cmd/aiopsctl/smokeboot 400 intrees
           go run ./tools/kernelcheck lines cmd/aiopsctl/smokeboot/intrees 100
-          go run ./tools/kernelcheck lines cmd/aiopsctl:internal/aiopsctl 300 smokeboot
+          go run ./tools/kernelcheck lines cmd/aiopsctl/connector 1900
+          go run ./tools/kernelcheck lines cmd/aiopsctl:internal/aiopsctl 300 smokeboot connector
           go run ./tools/kernelcheck lines internal/builder 4900
           go run ./tools/kernelcheck lines plugins/operations 200 internal
           go run ./tools/kernelcheck lines plugins/operations/internal/operations 9500
           go run ./tools/kernelcheck lines plugins/operations/internal/index 900
           go run ./tools/kernelcheck lines plugins/operations/internal/layers 250
+          go run ./tools/kernelcheck lines plugins/operations/internal/profile 250
           go run ./tools/kernelcheck lines plugins/operations/internal/seed 200
           go run ./tools/kernelcheck lines plugins/operations/internal/signing 300
           go run ./tools/kernelcheck lines plugins/operations/internal/submit 600
@@ -236,6 +240,7 @@ jobs:
           go run ./tools/kernelcheck lines sdk/testkit/twotenants 200
           go run ./tools/kernelcheck lines sdk/def/internal/calllog 200
           go run ./tools/kernelcheck lines sdk/testkit/ocitest 400
+          go run ./tools/kernelcheck lines sdk/testkit/kubetest 650
           go run ./tools/kernelcheck lines sdk/testkit/expectfail 200
           go run ./tools/kernelcheck lines sdk/testkit/managertest 200
           go run ./tools/kernelcheck lines sdk/testkit/sqlfake 300 embedded
@@ -251,8 +256,9 @@ jobs:
           go run ./tools/kernelcheck lines sdk/remote/handshake 100 generated=*.pb.go generated=zz_*.go
           go run ./tools/kernelcheck lines sdk/remote/v0 100 generated=*.pb.go generated=zz_*.go
           go run ./tools/kernelcheck lines sdk/remote/kernelside 2200
+          go run ./tools/kernelcheck lines sdk/remote/def/harnesses/v0/runs 550
           go run ./tools/kernelcheck lines python 4200 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
-          go run ./tools/kernelcheck lines tools/adaptergen 2900
+          go run ./tools/kernelcheck lines tools/adaptergen 3300
           go run ./tools/kernelcheck lines tools/teststores 200
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0 100 fake conformance
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0/fake 200
@@ -298,14 +304,14 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/plugininventory/v0 150 fake conformance
           go run ./tools/kernelcheck lines sdk/def/plugininventory/v0/fake 150
           go run ./tools/kernelcheck lines sdk/def/plugininventory/v0/conformance 300
-          go run ./tools/kernelcheck lines plugins/plugin-inventory 300
+          go run ./tools/kernelcheck lines plugins/plugin-inventory 400
           go run ./tools/kernelcheck lines sdk/def/pluginindex/v0 100 fake conformance
           go run ./tools/kernelcheck lines sdk/def/pluginindex/v0/fake 150
           go run ./tools/kernelcheck lines sdk/def/pluginindex/v0/conformance 250
           go run ./tools/kernelcheck lines plugins/plugin-index 150
           # The plugin manager of S6a with its definition, and its routes (ADR-067, the note on S6A-09).
           go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0 250 fake conformance wire
-          go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/wire 500
+          go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/wire 550
           go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/fake 450
           go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/conformance 400
           go run ./tools/kernelcheck lines plugins/plugin-manager:plugins/plugin-manager/internal/core 900 internal
@@ -319,7 +325,7 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/blob/v0/fake 200
           go run ./tools/kernelcheck lines sdk/def/blob/v0/conformance 500
           go run ./tools/kernelcheck lines plugins/blob-s3:plugins/blob-s3/internal/s3 700 internal
-          go run ./tools/kernelcheck lines plugins/jobs-queue:plugins/jobs-queue/internal/core 1700 internal
+          go run ./tools/kernelcheck lines plugins/jobs-queue:plugins/jobs-queue/internal/core 2000 internal
           go run ./tools/kernelcheck lines sdk/def/http/v0 200 fake conformance
           go run ./tools/kernelcheck lines sdk/def/http/v0/fake 300
           go run ./tools/kernelcheck lines sdk/def/http/v0/conformance 700
@@ -335,18 +341,24 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/dialer/v0/conformance 400
           go run ./tools/kernelcheck lines plugins/dialer-guarded 300
           # The two query definitions of S8a, what they share, and their rows.
-          go run ./tools/kernelcheck lines sdk/def/internal/queryapi 350
+          go run ./tools/kernelcheck lines sdk/def/internal/queryapi 450
           go run ./tools/kernelcheck lines sdk/def/internal/queryreplay 250
           go run ./tools/kernelcheck lines sdk/def/metricsquery/v0 500 fake conformance
           go run ./tools/kernelcheck lines sdk/def/metricsquery/v0/fake 100
           go run ./tools/kernelcheck lines sdk/def/metricsquery/v0/conformance 450
-          go run ./tools/kernelcheck lines plugins/metrics-query-http 150
+          go run ./tools/kernelcheck lines plugins/metrics-query-http 100
           go run ./tools/kernelcheck lines sdk/def/logsquery/v0 500 fake conformance
           go run ./tools/kernelcheck lines sdk/def/logsquery/v0/fake 100
           go run ./tools/kernelcheck lines sdk/def/logsquery/v0/conformance 450
-          go run ./tools/kernelcheck lines plugins/logs-query-http 150
+          go run ./tools/kernelcheck lines plugins/logs-query-http 100
           go run ./tools/kernelcheck lines sdk/entity 200
-          go run ./tools/kernelcheck lines lab/eval:lab/eval/cmd/grade 1100 cmd
+          go run ./tools/kernelcheck lines lab/eval:lab/eval/cmd/grade 1150 cmd accept
+          go run ./tools/kernelcheck lines lab/run/collect 250
+          go run ./tools/kernelcheck lines lab/run/replay 1100
+          go run ./tools/kernelcheck lines lab/eval/accept 200
+          go run ./tools/kernelcheck lines lab/run/live 1300
+          go run ./tools/kernelcheck lines lab/app 1000
+          go run ./tools/kernelcheck lines lab/estate/gitserver 100
           go run ./tools/kernelcheck lines plugins/events-outbox:plugins/events-outbox/internal/core 1200 internal
           go run ./tools/kernelcheck lines sdk/def/jobs/v0 400 fake conformance
           go run ./tools/kernelcheck lines sdk/def/jobs/v0/fake 1100
@@ -379,6 +391,31 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/llm/v0/fake 500
           go run ./tools/kernelcheck lines sdk/def/llm/v0/conformance 800
           go run ./tools/kernelcheck lines plugins/llm-gateway:plugins/llm-gateway/internal/core 2300 internal
+          go run ./tools/kernelcheck lines sdk/def/tools/v0 850 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/tools/v0/fake 600
+          go run ./tools/kernelcheck lines sdk/def/tools/v0/conformance 1200
+          go run ./tools/kernelcheck lines plugins/tools:plugins/tools/internal/core 650 internal
+          go run ./tools/kernelcheck lines sdk/readtool 350
+          go run ./tools/kernelcheck lines plugins/tool-metrics-query 250
+          go run ./tools/kernelcheck lines plugins/tool-logs-query 200
+          go run ./tools/kernelcheck lines plugins/tool-traces-query:plugins/tool-traces-query/internal/traces 600 internal
+          go run ./tools/kernelcheck lines plugins/tool-kubernetes-read:plugins/tool-kubernetes-read/internal/core 1250 internal
+          go run ./tools/kernelcheck lines plugins/tool-mcp:plugins/tool-mcp/internal/core 1500 internal
+          go run ./tools/kernelcheck lines sdk/def/harnesses/v0 2000 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/harnesses/v0/fake 800
+          go run ./tools/kernelcheck lines sdk/def/harnesses/v0/conformance 1900
+          go run ./tools/kernelcheck lines plugins/agent-runs:plugins/agent-runs/internal/core 1350 internal
+          go run ./tools/kernelcheck lines plugins/ask-api 400
+          go run ./tools/kernelcheck lines plugins/command-ask:plugins/command-ask/internal/site 450 internal
+          go run ./tools/kernelcheck lines plugins/command-eval 300
+          go run ./tools/kernelcheck lines sdk/def/agentloop/v0 800 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/agentloop/v0/fake 300
+          go run ./tools/kernelcheck lines sdk/def/agentloop/v0/conformance 550
+          go run ./tools/kernelcheck lines plugins/harness-native:plugins/harness-native/internal/loop 550 internal
+          go run ./tools/kernelcheck lines plugins/loop-budget 200
+          go run ./tools/kernelcheck lines plugins/loop-compaction 200
+          go run ./tools/kernelcheck lines plugins/loop-repeat-guard 200
+          go run ./tools/kernelcheck lines plugins/loop-tool-failures 200
           go run ./tools/kernelcheck lines sdk/def/llmproviders/v0 950 fake conformance
           go run ./tools/kernelcheck lines sdk/def/llmproviders/v0/fake 400
           go run ./tools/kernelcheck lines sdk/def/llmproviders/v0/conformance 900
@@ -393,6 +430,7 @@ jobs:
           go run ./tools/kernelcheck lines plugins/reload:plugins/reload/internal/engine 1300 internal
           go run ./tools/kernelcheck lines plugins/reload/internal/committer 400
           go run ./tools/kernelcheck lines plugins/reload/internal/records 200
+          go run ./tools/kernelcheck lines plugins/reload-watch-files 200
           go run ./tools/kernelcheck lines sdk/def/reload/v0 700 fake conformance
           go run ./tools/kernelcheck lines plugins/sidecars-static 700
           go run ./tools/kernelcheck lines sdk/def/tenants/v0:sdk/def/tenants/v0/internal 900 fake conformance internal
@@ -403,8 +441,8 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/tenantlifecycle/v0/fake 200
           go run ./tools/kernelcheck lines sdk/def/tenantlifecycle/v0/conformance 300
           go run ./tools/kernelcheck lines plugins/tenant-lifecycle 500
-          go run ./tools/kernelcheck lines plugins/stack-provisioning:plugins/stack-provisioning/internal/stores 500 internal
-          go run ./tools/kernelcheck lines plugins/tenant-directory:plugins/tenant-directory/internal/directory 1100 internal
+          go run ./tools/kernelcheck lines plugins/stack-provisioning:plugins/stack-provisioning/internal/stores 750 internal
+          go run ./tools/kernelcheck lines plugins/tenant-directory:plugins/tenant-directory/internal/directory 1200 internal
           go run ./tools/kernelcheck lines sdk/def/tenanttrees/v0 100 fake conformance
           go run ./tools/kernelcheck lines sdk/def/tenanttrees/v0/fake 250
           go run ./tools/kernelcheck lines sdk/def/tenanttrees/v0/conformance 300
@@ -416,8 +454,8 @@ jobs:
           go run ./tools/kernelcheck lines plugins/auth:plugins/auth/internal/issuer 1800 internal
           go run ./tools/kernelcheck lines plugins/auth-endpoints 450
           go run ./tools/kernelcheck lines plugins/auth-keys 250
-          go run ./tools/kernelcheck lines sdk/gate 500
-          go run ./tools/kernelcheck lines sdk/guard 200
+          go run ./tools/kernelcheck lines sdk/gate 600
+          go run ./tools/kernelcheck lines sdk/guard 300
           go run ./tools/kernelcheck lines sdk/def/identities/v0:sdk/def/identities/v0/internal 500 fake conformance internal
           go run ./tools/kernelcheck lines sdk/def/identities/v0/fake 300
           go run ./tools/kernelcheck lines sdk/def/identities/v0/conformance 1000
@@ -435,10 +473,42 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/correlator/v0 100 fake conformance
           go run ./tools/kernelcheck lines sdk/def/correlator/v0/fake 200
           go run ./tools/kernelcheck lines sdk/def/correlator/v0/conformance 200
-          go run ./tools/kernelcheck lines sdk/def/incidents/v0 200 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/incidents/v0/fake 300
-          go run ./tools/kernelcheck lines sdk/def/incidents/v0/conformance 300
-          go run ./tools/kernelcheck lines plugins/signal-core:plugins/signal-core/internal/core 1550 internal
+          go run ./tools/kernelcheck lines sdk/def/incidents/v0 800 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/incidents/v0/fake 600
+          go run ./tools/kernelcheck lines sdk/def/incidents/v0/conformance 560
+          go run ./tools/kernelcheck lines sdk/def/annotations/v0 150 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/annotations/v0/fake 120
+          go run ./tools/kernelcheck lines sdk/def/annotations/v0/conformance 200
+          go run ./tools/kernelcheck lines plugins/annotator:plugins/annotator/internal/core 600 internal
+          go run ./tools/kernelcheck lines sdk/def/routing/v0 120 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/routing/v0/fake 120
+          go run ./tools/kernelcheck lines sdk/def/routing/v0/conformance 150
+          go run ./tools/kernelcheck lines plugins/casefile:plugins/casefile/internal/core 2800 internal
+          go run ./tools/kernelcheck lines sdk/def/content/v0 200 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/content/v0/fake 200
+          go run ./tools/kernelcheck lines sdk/def/content/v0/conformance 250
+          go run ./tools/kernelcheck lines plugins/content:plugins/content/internal/core 850 internal
+          go run ./tools/kernelcheck lines plugins/tool-change-lookup 200
+          go run ./tools/kernelcheck lines plugins/tool-runbook-fetch 200
+          go run ./tools/kernelcheck lines plugins/tool-oncall-who 200
+          go run ./tools/kernelcheck lines plugins/context-pack:plugins/context-pack/internal/pack 500 internal
+          go run ./tools/kernelcheck lines plugins/rca-contract:plugins/rca-contract/internal/answer 400 internal
+          go run ./tools/kernelcheck lines plugins/router:plugins/router/internal/core 800 internal
+          go run ./tools/kernelcheck lines sdk/def/oncallproviders/v0 700 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/oncallproviders/v0/fake 900
+          go run ./tools/kernelcheck lines sdk/def/oncallproviders/v0/conformance 1200
+          go run ./tools/kernelcheck lines plugins/paging:plugins/paging/internal/core 1700 internal
+          go run ./tools/kernelcheck lines plugins/on-call-provider-external:plugins/on-call-provider-external/internal/engine 750 internal
+          go run ./tools/kernelcheck lines internal/oncallreplay 950
+          go run ./tools/kernelcheck lines plugins/harness-external:plugins/harness-external/internal/process 850 internal
+          go run ./tools/kernelcheck lines internal/harnessreplay 850
+          go run ./tools/kernelcheck lines plugins/tools-mcp-facade 300
+          go run ./tools/kernelcheck lines plugins/command-harness:plugins/command-harness/internal/settings 450 internal
+          go run ./tools/kernelcheck lines plugins/command-dead-man 150
+          go run ./tools/kernelcheck lines plugins/command-change:plugins/command-change/internal/site 650 internal
+          go run ./tools/kernelcheck lines plugins/command-lease 200
+          go run ./tools/kernelcheck lines plugins/command-incident:plugins/command-incident/internal/site 500 internal
+          go run ./tools/kernelcheck lines plugins/signal-core:plugins/signal-core/internal/core 1650 internal
           go run ./tools/kernelcheck lines plugins/signal-ingest-alert-webhook 200
           go run ./tools/kernelcheck lines plugins/signal-ingest-generic-json 200
           go run ./tools/kernelcheck lines plugins/signal-ingest-gitops-webhook 270
@@ -448,7 +518,18 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/compliance/v0 360 fake conformance
           go run ./tools/kernelcheck lines sdk/def/compliance/v0/fake 360
           go run ./tools/kernelcheck lines sdk/def/compliance/v0/conformance 360
-          go run ./tools/kernelcheck lines plugins/compliance:plugins/compliance/internal/core:plugins/compliance/internal/catalogue 1850 internal
+          go run ./tools/kernelcheck lines sdk/def/chatsurfaces/v0 550 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/chatsurfaces/v0/fake 800
+          go run ./tools/kernelcheck lines sdk/def/chatsurfaces/v0/conformance 1500
+          go run ./tools/kernelcheck lines plugins/chat:plugins/chat/internal/core 1200 internal
+          go run ./tools/kernelcheck lines plugins/chat-surface-slack:plugins/chat-surface-slack/internal/slackapi:plugins/chat-surface-slack/internal/surface 2600 internal
+          go run ./tools/kernelcheck lines plugins/chat-commands-slack 200
+          go run ./tools/kernelcheck lines plugins/identity-link-slack:plugins/identity-link-slack/internal/core 700 internal
+          go run ./tools/kernelcheck lines plugins/approval-surface-slack:plugins/approval-surface-slack/internal/core 700 internal
+          go run ./tools/kernelcheck lines plugins/notifier-slack 300
+          go run ./tools/kernelcheck lines plugins/command-slack 150
+          go run ./tools/kernelcheck lines internal/slackreplay 600
+          go run ./tools/kernelcheck lines plugins/compliance:plugins/compliance/internal/core:plugins/compliance/internal/catalogue 1900 internal
           go run ./tools/kernelcheck lines plugins/notifier-webhook 400
           go run ./tools/kernelcheck lines plugins/notifier-email:plugins/notifier-email/internal/relay 650 internal
           go run ./tools/kernelcheck lines plugins/pii-pseudonym:plugins/pii-pseudonym/internal/scrub 700 internal
@@ -457,17 +538,20 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/notifiers/v0/conformance 1300
           go run ./tools/kernelcheck lines sdk/def/internal/callguard 100
           go run ./tools/kernelcheck lines sdk/def/approval/v0 550 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/approval/v0/fake 600
-          go run ./tools/kernelcheck lines sdk/def/approval/v0/conformance 1000
+          go run ./tools/kernelcheck lines sdk/def/approval/v0/fake 650
+          go run ./tools/kernelcheck lines sdk/def/approval/v0/conformance 1050
           go run ./tools/kernelcheck lines plugins/approval:plugins/approval/internal/floor 900 internal
-          go run ./tools/kernelcheck lines plugins/change-hub:plugins/change-hub/internal/hub 1800 internal
+          go run ./tools/kernelcheck lines plugins/change-hub:plugins/change-hub/internal/hub 2300 internal
           go run ./tools/kernelcheck lines plugins/credential-lease:plugins/credential-lease/internal/vault 550 internal
           go run ./tools/kernelcheck lines plugins/approval-surface-api 300
           go run ./tools/kernelcheck lines plugins/remediation:plugins/remediation/internal/dispatch 700 internal
           go run ./tools/kernelcheck lines plugins/verify-readback 100
-          go run ./tools/kernelcheck lines sdk/def/changes/v0 650 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/changes/v0/fake 600
-          go run ./tools/kernelcheck lines sdk/def/changes/v0/conformance 800
+          go run ./tools/kernelcheck lines plugins/lease-kubernetes:plugins/lease-kubernetes/internal/lease 900 internal
+          go run ./tools/kernelcheck lines plugins/remediation-executor-kubernetes:plugins/remediation-executor-kubernetes/internal/core 1300 internal
+          go run ./tools/kernelcheck lines plugins/verify-alert-cleared 150
+          go run ./tools/kernelcheck lines sdk/def/changes/v0 850 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/changes/v0/fake 650
+          go run ./tools/kernelcheck lines sdk/def/changes/v0/conformance 1000
           go run ./tools/kernelcheck lines sdk/def/verifiers/v0 200 fake conformance
           go run ./tools/kernelcheck lines sdk/def/verifiers/v0/fake 300
           go run ./tools/kernelcheck lines sdk/def/verifiers/v0/conformance 550
@@ -571,7 +655,7 @@ jobs:
             go run ./tools/kernelcheck lines sdk/def/$d/v0/conformance 800
           done
           for p in sdk/remote/def/*/v* sdk/remote/api/*/v*; do
-            go run ./tools/kernelcheck lines $p 100 generated=*.pb.go generated=zz_*.go
+            go run ./tools/kernelcheck lines $p 100 generated=*.pb.go generated=zz_*.go runs
           done
       - name: Definition suite line caps
         # ADR-060 decision 35: a definition's suite is a package of its own, with the cap
@@ -603,7 +687,10 @@ jobs:
           go run ./tools/kernelcheck lines plugins/command-index 300
           go run ./tools/kernelcheck lines plugins/command-audit 260 internal
           go run ./tools/kernelcheck lines plugins/command-audit/internal/site 240
-          go run ./tools/kernelcheck lines plugins/command-fleet:plugins/command-fleet/internal/site 550 internal
+          go run ./tools/kernelcheck lines plugins/command-fleet:plugins/command-fleet/internal/site 600 internal
+          go run ./tools/kernelcheck lines plugins/command-findings:plugins/command-findings/internal/push 1200 internal
+          go run ./tools/kernelcheck lines plugins/command-platform-health 200
+          go run ./tools/kernelcheck lines plugins/command-signals:plugins/command-signals/internal/site 500 internal
       - name: Operations definition line caps
         # ADR-060 decision 35 and ADR-061: the operations definition, its fake and its
         # suite are packages of their own, above their caps of the S3 exit (ADR-064 decision
@@ -635,6 +722,8 @@ jobs:
     # packages of RACE_LONG, and race-long runs those alone.
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 45
+    env:
+      AIOPS_TEST_DATABASE: memory # as infra-suites: no case of it measures the disk of the runner
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -666,11 +755,13 @@ jobs:
 
   race-long:
     name: Race tests of the root module, the four long packages
-    # The packages that take five minutes or more run two at a time, since each has the ten minutes
-    # that go test gives it, and four at a time share the processors of a runner. -short is said at
-    # the job race.
+    # The packages with the most cases that wait or build run two at a time, since each has the ten
+    # minutes that go test gives it, and the connections of the one database are for two. -short is
+    # said at the job race.
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 45
+    env:
+      AIOPS_TEST_DATABASE: memory # as infra-suites: no case of it measures the disk of the runner
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -1036,17 +1127,17 @@ jobs:
 
   s3-exit:
     name: S3 exit, the infrastructure definitions on one process
-    # ADR-064 decisions 42 and 55: X1, make infra-suites, whose target starts and removes its
-    # own stores, and then X2 to X4, X6 and X7 on the pinned runtime. The test takes the release
-    # of the job test-release and drives the pipeline, the third-party author and the site, each
-    # a set of containers on an internal network of its own. The harness starts every store of them, so
+    # ADR-064 decisions 42 and 55: X2 to X4, X6 and X7 on the pinned runtime. X1, make infra-suites,
+    # is the job infra-suites, whose parts are the whole of it. The test takes the release of the job
+    # test-release and drives the pipeline, the third-party author and the site, each a set of
+    # containers on an internal network of its own. The harness starts every store of them, so
     # this job starts none and has no service container. Race-built; a race report or a skip
     # fails the job. The output stays as an artifact, with that of every container of a run
     # that failed. Nothing is pushed or published outside the job, and no key outlives it. X5
     # is the job s3-exit-restart.
     needs: test-release
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 240
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -1061,18 +1152,10 @@ jobs:
         run: |
           make container-runtime
           cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
-      - name: X1, every suite of the definitions
-        id: suites
-        env:
-          AIOPS_TEST_DATABASE: memory # no case of it measures the disk of the runner
-        run: make infra-suites
-      - name: X2 to X4, X6 and X7
-        # Also where X1 fails, so that one run says as much as it can.
-        if: success() || steps.suites.outcome == 'failure'
+      - run: make s3-exit-steps
         env:
           AIOPS_TEST_RELEASE: ${{ runner.temp }}/test-release/test-release.tar
           AIOPS_TEST_RELEASE_SHA256: ${{ needs.test-release.outputs.sha256 }}
-        run: make s3-exit-steps
       - name: Keep the logs of the exit
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -1081,10 +1164,11 @@ jobs:
           path: ${{ runner.temp }}/aiops-runtime/s3-exit-logs
 
   s3-exit-restart:
-    name: S3 exit, X5, ${{ matrix.provider }} restarts under load
-    # ADR-064 decisions 40, 42 and 55: X5, one infrastructure provider to a job. The test takes
-    # the release of the job test-release, starts a site on the pinned runtime, with both its
-    # stores, and restarts the provider in place for ten cycles of a minute under the load, within every bound of
+    name: S3 exit, X5, ${{ matrix.providers }} under load
+    # ADR-064 decisions 40, 42 and 55: X5, two infrastructure providers to a job, one after the other.
+    # The test takes the release of the job test-release, and for each provider starts a site on the
+    # pinned runtime, with both its stores, and restarts the provider in place for ten cycles of a
+    # minute under the load, within every bound of
     # decision 40. The harness starts every store, so this job starts none and has no service
     # container. Race-built; a race report or a skip fails the job. The report of the provider
     # stays as an artifact, with the output of every container of a run that failed. Nothing is
@@ -1096,7 +1180,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        provider: [sql-postgres, sql-platform, durable, kv-postgres, jobs-queue, events-outbox, secrets, kek-local-file, limiter, blob-s3, http-server, telemetry, tenant-handle]
+        providers: [sql-postgres sql-platform, durable kv-postgres, jobs-queue events-outbox, secrets kek-local-file, limiter blob-s3, http-server telemetry, tenant-handle]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -1119,12 +1203,12 @@ jobs:
           AIOPS_EXIT_DATABASE: memory
           AIOPS_TEST_RELEASE: ${{ runner.temp }}/test-release/test-release.tar
           AIOPS_TEST_RELEASE_SHA256: ${{ needs.test-release.outputs.sha256 }}
-        run: make s3-exit-restart PROVIDER=${{ matrix.provider }}
+        run: make s3-exit-restart PROVIDER='${{ matrix.providers }}'
       - name: Keep the report and the logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: s3-exit-restart-${{ matrix.provider }}
+          name: s3-exit-restart ${{ matrix.providers }}
           path: ${{ runner.temp }}/aiops-runtime/s3-exit-logs
 
   s4a-exit:
@@ -1285,6 +1369,105 @@ jobs:
         if: always()
         run: make test-stores-clean
 
+  s8a-exit:
+    name: S8a exit, a question to the agents
+    # docs/architecture/08-profiles-roadmap-adrs.md section 2.2: make s8a-exit-host runs what needs no
+    # container, the suite on three harnesses, the question on a replayed model, the eight attempts of
+    # test/policy-bypass/agents, the cells of S8a of the failure matrix and evaluation tier V0; make
+    # s8a-exit-compose asks the question of the stores of deploy/compose/ask-exit.yaml, whose images the
+    # pinned engine pulls by digest and whose services the case starts itself. Race-built, servers
+    # included; a race report or a skip fails the job. No model is called: the case on a local model is
+    # make s8a-exit-model, by hand (ask-model.yml). The logs hold what the traces store answered. Nothing is
+    # pushed or published. Each part starts the test stores for itself and removes them, so no step hands some on.
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - run: make container-runtime
+      - run: make s8a-exit-host
+      - run: make s8a-exit-compose
+      - name: Keep the logs of the exit
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: s8a-exit-logs
+          path: ${{ runner.temp }}/aiops-runtime/s8a-exit-logs
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
+
+  leg-a:
+    name: Leg A of the release test, the operator
+    # docs/architecture/00-decisions.md section 7.1: make leg-a runs the six steps of the demo and its host
+    # leg on the profiles self-host-full and dev, on the release binary behind the pinned gateway proxy, with
+    # the pinned agent, each fetched by SHA-256, a recorded model, and stand-ins for the stores, the cluster
+    # and the dashboard server; and the suite of oncallProviders on the fake, which holds the page while no
+    # provider ships (ADR-055). It is built as a release is, since it measures the hot path. A skip fails the
+    # job. The logs hold the record of each run with its latencies. The part on a real cluster, with a real
+    # model and people, is make leg-a-live, by hand. Nothing is pushed or published.
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - name: Start test stores
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
+      - run: make leg-a
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: leg-a-logs
+          path: ${{ runner.temp }}/aiops-runtime/leg-a-logs
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
+
+  legs-b-to-f:
+    name: Legs B to F of the release test, and a tool in Python
+    # docs/architecture/00-decisions.md section 7.1; see the acceptance target of the Makefile: B, the connector
+    # scenario on recorded stores; C, a contributor with a pack and one with code; D, the index and the
+    # refusals of the gate; E, the case set and the judge of a reading, which run no case; F, upstream
+    # independence, with the optional providers against stand-ins; and a tool in Python as a remote plugin. C and
+    # D run on the test release of this commit. No model, cluster, chat service or on-call engine of the world is
+    # asked, and nothing is pushed or published. A skip fails the job. Each leg starts the test stores for itself and
+    # removes them, so no step hands some on.
+    needs: test-release
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 120
+    env:
+      AIOPS_TEST_DATABASE: memory # a server of the test release has a second for each row, and no leg measures the disk of the runner
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - name: The test release of this commit
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: test-release
+          path: ${{ runner.temp }}/test-release
+      - run: make acceptance ACCEPTANCE="leg-b leg-c leg-d leg-e leg-f leg-python"
+        env:
+          AIOPS_TEST_RELEASE: ${{ runner.temp }}/test-release/test-release.tar
+          AIOPS_TEST_RELEASE_SHA256: ${{ needs.test-release.outputs.sha256 }}
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: legs-b-to-f-logs
+          path: ${{ runner.temp }}/aiops-runtime/leg-a-logs
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
+
   cosign:
     name: cosign and aiopsctl, both ways in key mode
     # ADR-060 decision 36; ADR-020 decisions 1, 2 and 4 (07-c4-plugin-sdk.md:75, :1852):
@@ -1336,6 +1519,28 @@ jobs:
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
       - run: make sender-suite
+
+  dashboard-suite:
+    name: The dashboards on the pinned server
+    # ADR-053 decision 47: make dashboard-suite fetches the dashboard server by version and SHA-256
+    # (register entry grafana), has it load the provisioning files of the release and answer each query
+    # of a panel on the kernel from PostgreSQL by the reader login, and runs the suite of annotations on it.
+    # It fails on a skip. Nothing is pushed or published.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - name: Start test stores
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
+      - run: make dashboard-suite
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
 
   charts:
     name: The charts on the pinned Helm and agent

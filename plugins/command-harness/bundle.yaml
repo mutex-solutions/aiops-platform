@@ -1,0 +1,4 @@
+# The row of aiops/command-harness as an artifact carries it: one row, disabled. The bundle
+# aiops-harness-external-cli composes it for the profile cli.
+- insert:
+    - {id: command-harness, plugin: aiops/command-harness, roles: [api, worker], enabled: false}

@@ -62,7 +62,7 @@ func (r reader) Committed(scope composition.Scope) (composition.Generation, bool
 		if s.Hooks != nil { // what the manifest says holds for a value that was not built too
 			row.Hooks = s.Hooks
 		}
-		row.Registers, row.Revision = s.Registers, s.Revision
+		row.Registers, row.Revision, row.Config = s.Registers, s.Revision, composition.GroupConfig(s.Plugin, s.Config)
 		if on[s.ID] && !s.Scoped {
 			g.Rows = append(g.Rows, row)
 		} else {

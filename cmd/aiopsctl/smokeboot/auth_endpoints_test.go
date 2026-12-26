@@ -56,7 +56,9 @@ func configured(p kernel.Plugin, config map[string]any) kernel.Plugin {
 // spends no use and is completed by the next one, and of fifty hosts that come at once as many
 // enrol as the token has uses.
 func TestEnrolmentOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	clocks, clockPlugin := clockfake.NewAt(time.Now().UTC().Truncate(time.Second))
 	keks := configured(keklocalfile.Plugin, map[string]any{"key": "the-32-bytes-of-a-key-for-a-test"})
 	l, err := net.Listen("tcp", "127.0.0.3:0") // an address of its own, whose port nobody takes meanwhile

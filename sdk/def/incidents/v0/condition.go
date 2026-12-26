@@ -18,12 +18,12 @@ var ErrOpening = errors.New("incidents: the opening is not valid")
 // opens the incident of a control that fails, and says when it fails no more (05-c3-pillars.md
 // section 7). An alert comes another way, as a signal that the provider of Key reads.
 type Conditions interface {
-	// Open says that the condition of o.Key is there. It joins the open incident on the key, or opens
-	// one, and returns its id: the same call again gives the same id and changes nothing. No
-	// investigation starts by itself on a key-only reference (05-c3-pillars.md section 5.3).
+	// Open says that the condition of o.Key is there. It joins the open incident that has the condition
+	// already, which is another one after a merge, or else the open incident on the key, or opens one,
+	// and returns its id: the same call again gives the same id and changes nothing. No investigation starts by itself on a key-only reference (05-c3-pillars.md section 5.3).
 	Open(ctx context.Context, o Opening) (id string, err error)
-	// Resolve says that the condition of key is over, for the reason that the timeline shows. Where
-	// no incident on the key is open it does nothing.
+	// Resolve says that the condition of key is over, for the reason that the timeline shows. The open
+	// incident that has it ends once nothing else of it goes on. Where none has it, it does nothing.
 	Resolve(ctx context.Context, key entity.Ref, reason string) error
 }
 

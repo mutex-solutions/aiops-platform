@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
@@ -347,10 +348,22 @@ func TestAFailureIsTheStrictest(t *testing.T) {
 	}
 }
 
+// lagging is a context whose deadline passes while its timer has not run yet, as on a busy host.
+type lagging struct {
+	context.Context
+	end time.Time
+}
+
+func (l lagging) Deadline() (time.Time, bool) { return l.end, true }
+
 // A listener that is late, or that ignores its context, does not hold the check, and what it
 // says afterwards changes nothing.
 func TestAMissedDeadlineIsTheStrictest(t *testing.T) {
-	t.Run("honours its context", func(t *testing.T) {
+	// Let the clock run only once the listener waits.
+	timed := func(name string, check func(*testing.T)) {
+		t.Run(name, func(t *testing.T) { synctest.Test(t, check) })
+	}
+	timed("honours its context", func(t *testing.T) {
 		s := newSite(t)
 		s.listen(s.root.Context(), "a", "window", func(ctx context.Context, _ request) (verdict, error) {
 			<-ctx.Done()
@@ -377,6 +390,25 @@ func TestAMissedDeadlineIsTheStrictest(t *testing.T) {
 			if d := s.gates.Check(ctx, s.audience("one"), request{}); d.Verdict != deny {
 				t.Fatalf("an answer after the end of the check counts: %+v", d)
 			}
+		}
+	})
+	timed("answers past the deadline of a context that has not heard of it", func(t *testing.T) {
+		s := newSite(t)
+		s.listen(s.root.Context(), "a", "window", func(ctx context.Context, _ request) (verdict, error) {
+			end, _ := ctx.Deadline()
+			time.Sleep(time.Until(end))
+			return allow, nil
+		})
+		s.listen(s.root.Context(), "b", "window", says(allow))
+		ctx := lagging{tenantsfake.As(t.Context(), "one"), time.Now().Add(20 * time.Millisecond)}
+		d := s.gates.Check(ctx, s.audience("one"), request{})
+		wants(t, d, deny, "a deny: the listener did not answer in time: context deadline exceeded",
+			"b deny: the time ended before the listener was asked: context deadline exceeded")
+		if !errors.Is(errOf(d, 0), context.DeadlineExceeded) || !errors.Is(errOf(d, 0), gate.ErrNoAnswer) {
+			t.Errorf("err = %v", errOf(d, 0))
+		}
+		if ctx.Err() != nil || !errors.Is(errOf(d, 1), gate.ErrNotAsked) {
+			t.Errorf("ctx = %v, second listener = %v", ctx.Err(), errOf(d, 1))
 		}
 	})
 	t.Run("ignores its context", func(t *testing.T) {

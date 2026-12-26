@@ -159,6 +159,9 @@ var listenAllow = map[string][]string{
 	"aiops/sql-postgres":   {"github.com/jackc/pgx/v5/pgxpool.NewWithConfig"},
 	"aiops/sql-platform":   {"github.com/jackc/pgx/v5/pgxpool.NewWithConfig"},
 	"aiops/blob-s3":        {"net.Dialer", "net/http.Client", "net/http.Transport"},
+	// The process harness-sidecar, at the address that sidecars names: a harness may not use dialer
+	// (ADR-051 decision 10).
+	"aiops/harness-external": {"net.Dialer", "net/http.Client", "net/http.Transport"},
 	// The client of an OCI registry, and that of the plugin manager of the site, on the loopback of the
 	// host and by its pinned certificate (ADR-067 decision 10).
 	"aiops/operations": {"net.Dialer", "net/http.Client", "net/http.DefaultTransport", "net/http.Transport"},
@@ -371,29 +374,45 @@ type depUse struct{ where, call, key, text, in string }
 // executors needs (ADR-066, the addition on the routes of change-hub), and that of auth
 // for identity-service-token, which refuses every token without it (ADR-068 decision 38).
 // compliance keeps the findings and the score with no floor, and refuses a decision that nobody
-// could sign (ADR-018 decision 17). plugin-index is a row of aiops-core,
+// could sign (ADR-018 decision 17). chat takes harnesses for its questions alone, which wait where agent-runs
+// is not (ADR-051 decision 5). casefile opens incidents while no agent, no ledger and no listener
+// is there, and router says whose an incident is while no notice can leave (03-c3-kernel.md section
+// 10, A16 and A24), and sends one while no action can be asked for (ADR-066, the addition on the notices of an incident). paging asks for a page while no listener is there (ADR-055, as built). context-pack says in its footer that nobody looked for a change where no ledger is
+// (ADR-030 decision 29). plugin-index is a row of aiops-core,
 // which no profile with a dialer has to list, and refuses to reach an index without one (ADR-067
 // decision 4). plugin-manager is the other, and refuses a purge where nothing can approve it (ADR-067
-// decisions 4 and 12). command-audit takes the dialer for audit export, beside audit verify, which needs none.
+// decisions 4 and 12). command-audit takes the dialer for audit export, beside audit verify, which needs none. content serves
+// the texts of the bundles without the two, and says that it cannot read a repository (ADR-053 decision 41).
 // operations needs the registry of
 // agent compose in the composition of an agent host, which the launcher boots for it on a root
 // of its own. The proxy, aiops/remote, takes what the manifest of its row names, which the gate
 // judges under the plugin of that row, and so does the loader what the row states in inject. tenant-trees
 // reads the process keys as the copy that asks for a bound view, whose inject has them, and never as
-// itself.
+// itself. on-call-provider-external and harness-external wait for sidecars in the When that takes the bound view with the name of the
+// process, as a copy waits for the key below each bound view that its Spec needs (ADR-055, the external provider as built).
 var whenAllow = map[string][]string{
-	"":                             {modPath + "/sdk/def/durable/v0.Key", modPath + "/sdk/def/durable/v0.PurgeKey"},
-	"aiops/reload":                 {modPath + "/sdk/def/sql/v0.PlatformKey", modPath + "/sdk/def/audit/v0.Key"},
-	"aiops/compliance":             {modPath + "/sdk/def/approval/v0.Key"},
-	"aiops/identity-service-token": {modPath + "/sdk/def/tokens/v0.Key"},
-	"aiops/http-server":            {modPath + "/sdk/def/tenants/v0.Key", modPath + "/sdk/def/tenants/v0.AuthzKey"},
-	"aiops/audit-chain":            {modPath + "/sdk/def/http/v0.Key"},
-	"aiops/change-hub":             {modPath + "/sdk/def/http/v0.Key", modPath + "/sdk/def/executors/v0.Key"},
-	"aiops/plugin-manager":         {modPath + "/sdk/def/dialer/v0.Key", modPath + "/sdk/def/approval/v0.Key"},
-	"aiops/tenant-trees":           {modPath + "/sdk/def/audit/v0.Key", modPath + "/sdk/def/blob/v0.Key", modPath + "/sdk/def/kv/v0.Key", modPath + "/sdk/def/secrets/v0.Key", modPath + "/sdk/def/sql/v0.Key"},
-	"aiops/operations":             {modPath + "/sdk/def/fleettemplates/v0.Key"},
-	"aiops/plugin-index":           {modPath + "/sdk/def/dialer/v0.Key"},
-	"aiops/command-audit":          {modPath + "/sdk/def/dialer/v0.Key"},
+	"":                                {modPath + "/sdk/def/durable/v0.Key", modPath + "/sdk/def/durable/v0.PurgeKey"},
+	"aiops/reload":                    {modPath + "/sdk/def/sql/v0.PlatformKey", modPath + "/sdk/def/audit/v0.Key"},
+	"aiops/casefile":                  {modPath + "/sdk/def/harnesses/v0.Key", modPath + "/sdk/def/changes/v0.Key", modPath + "/sdk/def/http/v0.Key"},
+	"aiops/compliance":                {modPath + "/sdk/def/approval/v0.Key"},
+	"aiops/chat":                      {modPath + "/sdk/def/harnesses/v0.Key"},
+	"aiops/context-pack":              {modPath + "/sdk/def/changes/v0.Key"},
+	"aiops/identity-service-token":    {modPath + "/sdk/def/tokens/v0.Key"},
+	"aiops/http-server":               {modPath + "/sdk/def/tenants/v0.Key", modPath + "/sdk/def/tenants/v0.AuthzKey"},
+	"aiops/audit-chain":               {modPath + "/sdk/def/http/v0.Key"},
+	"aiops/change-hub":                {modPath + "/sdk/def/http/v0.Key", modPath + "/sdk/def/executors/v0.Key"},
+	"aiops/plugin-manager":            {modPath + "/sdk/def/dialer/v0.Key", modPath + "/sdk/def/approval/v0.Key"},
+	"aiops/annotator":                 {modPath + "/sdk/def/changes/v0.Key"},
+	"aiops/router":                    {modPath + "/sdk/def/notifiers/v0.Key", modPath + "/sdk/def/executors/v0.Key"},
+	"aiops/paging":                    {modPath + "/sdk/def/http/v0.Key"},
+	"aiops/on-call-provider-external": {modPath + "/sdk/def/sidecars/v0.Key"},
+	"aiops/harness-external":          {modPath + "/sdk/def/sidecars/v0.Key"},
+	"aiops/tenant-trees":              {modPath + "/sdk/def/audit/v0.Key", modPath + "/sdk/def/blob/v0.Key", modPath + "/sdk/def/kv/v0.Key", modPath + "/sdk/def/secrets/v0.Key", modPath + "/sdk/def/sql/v0.Key"},
+	"aiops/operations":                {modPath + "/sdk/def/fleettemplates/v0.Key"},
+	"aiops/plugin-inventory":          {modPath + "/sdk/def/harnesses/v0.Key"},
+	"aiops/plugin-index":              {modPath + "/sdk/def/dialer/v0.Key"},
+	"aiops/command-audit":             {modPath + "/sdk/def/dialer/v0.Key"},
+	"aiops/content":                   {modPath + "/sdk/def/dialer/v0.Key", modPath + "/sdk/def/secrets/v0.Key"},
 }
 
 // unlisted reports each key that the plugin id takes outside the Inject of its Spec, in a When

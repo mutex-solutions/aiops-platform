@@ -1,0 +1,3 @@
+# The row of aiops/harness-native as an artifact carries it: one row, disabled.
+- insert:
+    - {id: harness-native, plugin: aiops/harness-native, roles: [worker], enabled: false}

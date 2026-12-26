@@ -1,0 +1,3 @@
+# The row of aiops/rca-contract as an artifact carries it: one row, disabled.
+- insert:
+    - {id: rca-contract, plugin: aiops/rca-contract, roles: [worker], enabled: false}

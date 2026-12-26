@@ -52,14 +52,23 @@ var hostForms = map[string]int{"agent": 2, "k8s": 3, "ext": 2}
 // HostForms returns the first part of each form that the id of a host has, sorted.
 func HostForms() []string { return slices.Sorted(maps.Keys(hostForms)) }
 
+// MaxRef is the most bytes of a reference as String writes it. It is a key of tables,
+// whose index takes no entry above 2,704 bytes, and a label that a sender chose can have any length (ADR-025).
+const MaxRef = 1 << 10
+
 // Ref is comparable and always canonical. Its only constructors are New and Parse
 // (UnmarshalText calls Parse); the zero value means "no reference".
 type Ref struct{ s string }
 
-// New builds the reference of kind with the identifying parts, each spelled as its label
-// spells it. It refuses an unknown kind, a number of parts that the kind does not have, and
-// an empty part, but for the scope of a service that has neither an environment nor a cluster
-// and the namespace of one that ships none (ADR-025 decision 3).
+// workloads are the kinds that a cluster has for what runs a pod, and for the pod, in its own spelling. Some
+// senders of labels write them in lower case, and one object is one reference (ADR-025).
+var workloads = []string{"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "ReplicationController", "Job", "CronJob", "Pod"}
+
+// New builds the reference of kind with the identifying parts, each spelled as its label spells it, but
+// for the kind of a workload that a cluster has, which is spelled as there. It refuses an unknown kind, a
+// number of parts that the kind does not have, and an empty part, but for the scope of a service that has
+// neither an environment nor a cluster and the namespace of one that ships none (ADR-025 decision 3), and
+// a reference above MaxRef.
 func New(kind Kind, parts ...string) (Ref, error) {
 	want, ok := counts[kind]
 	if !ok {
@@ -73,9 +82,18 @@ func New(kind Kind, parts ...string) (Ref, error) {
 		if p == "" && !(kind == Service && i < 2) {
 			return Ref{}, fmt.Errorf("entity: part %d of the id %q of a %s is empty", i+1, parts, kind)
 		}
+		if kind == Workload && i == 2 {
+			if at := slices.IndexFunc(workloads, func(is string) bool { return strings.EqualFold(is, p) }); at >= 0 {
+				p = workloads[at]
+			}
+		}
 		esc[i] = url.PathEscape(p)
 	}
-	return Ref{string(kind) + ":" + strings.Join(esc, "/")}, nil
+	r := Ref{string(kind) + ":" + strings.Join(esc, "/")}
+	if len(r.s) > MaxRef {
+		return Ref{}, fmt.Errorf("entity: the id of a %s has %d bytes as a reference, and %d are the most", kind, len(r.s), MaxRef)
+	}
+	return r, nil
 }
 
 // Parse reads what String prints and refuses every other spelling of it, so one entity has

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/conformance"
@@ -264,8 +265,8 @@ func TestFourKeysOnDSN(t *testing.T) {
 		t.Fatal(err)
 	}
 	var held bool
-	if err := pool.QueryRow(ctx, "SELECT pg_try_advisory_lock(42)").Scan(&held); err != nil || held {
-		t.Fatalf("lock not held by platformSql on the same database: acquired=%v err=%v", held, err)
+	if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND objid = 42)").Scan(&held); err != nil || !held {
+		t.Fatalf("lock not held by platformSql on the same database: held=%v err=%v", held, err)
 	}
 	guarded := driver.WithLease(ctx, lease)
 	err = migration.MigrationTx(guarded, spec.Name, func(tx pgx.Tx) error {
@@ -424,5 +425,137 @@ func TestAFileReachesTheRowsOfEveryTenantOnDSN(t *testing.T) {
 				t.Errorf("%q, %v; want %q", got, err, c.want)
 			}
 		})
+	}
+}
+
+// The reader login of the bootstrap, by which the dashboards read, sees the views of a plugin schema and
+// the rows of the tenant default in them, and nothing else: no table, no other tenant and no write. The
+// applier grants a view of a later version too (ADR-064, the addition on the reader login).
+func TestAReaderSeesTheViewsAloneOnDSN(t *testing.T) {
+	ctx := t.Context()
+	b := sqlfake.New(t)
+	const view = "CREATE VIEW %s WITH (security_barrier) AS SELECT id FROM entries WHERE tenant_id = 'default'"
+	files := []driver.Migration{
+		{Version: 1, Mark: driver.Expand, Name: "0001_expand_init.sql", SQL: "CREATE TABLE entries (tenant_id text NOT NULL, id text NOT NULL, PRIMARY KEY (tenant_id, id)); " + fmt.Sprintf(view, "entry_view")},
+		{Version: 2, Mark: driver.Expand, Name: "0002_expand_more.sql", SQL: fmt.Sprintf(view, "more_view")},
+	}
+	for n := range files {
+		if _, _, err := b.ProvisionSchema(ctx, sqlfake.SchemaRequest{Name: "ledger", Migrations: files[:n+1]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	admin, err := pgx.Connect(ctx, b.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	if _, err := admin.Exec(ctx, "INSERT INTO ledger.entries VALUES ('default', 'ours'), ('acme', 'theirs')"); err != nil {
+		t.Fatal(err)
+	}
+	login, err := b.BootstrapRole(driver.PrincipalReaderLogin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := pgx.ParseConfig(b.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.User, cfg.Password = login, ""
+	reader, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close(ctx)
+	reads := func(what, query, want string) {
+		t.Helper()
+		var got string
+		if err := reader.QueryRow(ctx, "SELECT coalesce(string_agg(id, ' '), '') FROM ("+query+") q").Scan(&got); err != nil || got != want {
+			t.Errorf("%s: %q, %v, want %q", what, got, err, want)
+		}
+	}
+	reads("the view", "SELECT id FROM ledger.entry_view", "ours")
+	reads("a view of a later version", "SELECT id FROM ledger.more_view", "ours")
+	for _, q := range []string{"SELECT * FROM ledger.entries", "SELECT * FROM ledger._aiops_schema_version", "DELETE FROM ledger.entry_view", "CREATE TABLE ledger.mine ()", "CREATE TEMPORARY TABLE mine ()"} {
+		if _, err := reader.Exec(ctx, q); err == nil {
+			t.Errorf("the reader may %s", q)
+		}
+	}
+	// The locks of the kernel are advisory ones of this database: whoever may take them holds up the leader and
+	// its migrations. No setting of the session, which the reader may change, lets it take one or write.
+	denied := func() {
+		t.Helper()
+		for _, call := range []string{"pg_advisory_lock(42)", "pg_advisory_lock(0, 42)", "pg_advisory_lock_shared(42)", "pg_advisory_xact_lock(42)", "pg_advisory_xact_lock_shared(0, 42)",
+			"pg_try_advisory_lock(42)", "pg_try_advisory_lock_shared(0, 42)", "pg_try_advisory_xact_lock(42)", "pg_try_advisory_xact_lock_shared(42)",
+			"lo_creat(-1)", "lo_create(0)", "lo_from_bytea(0, 'a')", "lo_put(1, 0, 'a')", "lowrite(0, 'a')", "lo_truncate(0, 0)", "lo_truncate64(0, 0)", "lo_unlink(1)"} {
+			_, err := reader.Exec(ctx, "SELECT "+call)
+			if pg := (*pgconn.PgError)(nil); !errors.As(err, &pg) || pg.Code != "42501" {
+				t.Errorf("the reader calls %s: %v, want no right to it", call, err)
+			}
+		}
+	}
+	denied()
+	if _, err := reader.Exec(ctx, "SET default_transaction_read_only = off; SET aiops.tenant = 'acme'"); err != nil {
+		t.Fatal(err)
+	}
+	denied()
+	if _, err := reader.Exec(ctx, "DELETE FROM ledger.entry_view"); err == nil {
+		t.Error("the reader may write once its session is not read-only")
+	}
+	reads("the view of another tenant", "SELECT id FROM ledger.entry_view", "")
+}
+
+// What a view of a plugin says of the tenant is not what keeps the reader to the tenant default: a view with
+// no filter shows it nothing of another one either, whatever it sets. The applier refuses a view of a table
+// that no tenant policy protects, and one that calls a function of the plugin, which may read such a table.
+func TestAPlainViewShowsAReaderNoOtherTenantOnDSN(t *testing.T) {
+	ctx := t.Context()
+	b := sqlfake.New(t)
+	const tables = "CREATE TABLE entries (tenant_id text NOT NULL, id text NOT NULL); CREATE TABLE sites (id text NOT NULL); " +
+		"CREATE FUNCTION all_sites() RETURNS SETOF text LANGUAGE sql SECURITY DEFINER AS 'SELECT id FROM sites'; "
+	schema := func(name, view string) error {
+		_, _, err := b.ProvisionSchema(ctx, sqlfake.SchemaRequest{Name: name, PlatformTables: []string{"sites"}, Migrations: []driver.Migration{{Version: 1, Mark: driver.Expand, SQL: tables + view}}})
+		return err
+	}
+	if err := schema("plain", "CREATE VIEW mine AS SELECT id FROM entries"); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for what, view := range map[string]string{"a platform table": "SELECT id FROM sites", "one beside others": "SELECT e.id FROM entries e JOIN sites USING (id)", "a view of the catalog": "SELECT rolname AS id FROM pg_roles",
+		"a function, which reads what its owner may": "SELECT id FROM all_sites() id"} {
+		n++
+		if err := schema(fmt.Sprint("whole_", n), "CREATE VIEW mine AS "+view); !errors.Is(err, driver.ErrRLS) || !strings.Contains(err.Error(), "mine") {
+			t.Errorf("a view of %s: %v, want ErrRLS with its name", what, err)
+		}
+	}
+	admin, err := pgx.Connect(ctx, b.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	if _, err := admin.Exec(ctx, "INSERT INTO plain.entries VALUES ('default', 'ours'), ('acme', 'theirs')"); err != nil {
+		t.Fatal(err)
+	}
+	login, err := b.BootstrapRole(driver.PrincipalReaderLogin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := pgx.ParseConfig(b.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.User, cfg.Password = login, ""
+	reader, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close(ctx)
+	for tenant, want := range map[string]string{"default": "ours", "acme": "", "": ""} {
+		var got string
+		if _, err := reader.Exec(ctx, "SELECT set_config('aiops.tenant', $1, false)", tenant); err != nil {
+			t.Fatal(err)
+		}
+		if err := reader.QueryRow(ctx, "SELECT coalesce(string_agg(id, ' '), '') FROM plain.mine").Scan(&got); err != nil || got != want {
+			t.Errorf("as %q the reader sees %q, %v, want %q", tenant, got, err, want)
+		}
 	}
 }

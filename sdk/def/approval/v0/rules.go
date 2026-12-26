@@ -31,6 +31,8 @@ func (r Request) Check() error {
 		return bad("there is no tier %d", r.Tier)
 	case !ok || issuer == "" || subject == "" || !text(r.Requester):
 		return bad("the requester is no platform subject")
+	case len(r.Warning) > MaxWarning || !text(r.Warning):
+		return bad("its warning is no line of %d bytes at most", MaxWarning)
 	case len(r.Targets) == 0:
 		return bad("it names no target")
 	}

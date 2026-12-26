@@ -492,7 +492,7 @@ func (b *build) plugin(p module.Version) error {
 
 // tablePackages returns each package of the module zip file of path at version that holds a
 // plugin.yaml outside testdata/, with its accessor and its manifest, and of a contrib module
-// its rows, held to ContribRows. The package that
+// its rows, held to ContribRows. A pack with no code is no package (ADR-047 decision 97). The package that
 // declares aiops/remote in one of the six release modules is the proxy, whose func Proxy
 // is the factory of the table (ADR-044 decision 39): a package of a site module that
 // declares that id is none, and Manifest.Write refuses it.
@@ -511,7 +511,7 @@ func tablePackages(file, path, version string) ([]tablePlugin, error) {
 	var out []tablePlugin
 	for _, dir := range sortedKeys(dirs) {
 		var manifest, bundle []byte
-		accessor, factory, python := "", false, false
+		accessor, factory, python, code := "", false, false, false
 		for _, f := range dirs[dir] { // a plugin.yaml and the Go files, the rest unread
 			name := filepath.Base(f.Name)
 			if name == "plugin.toml" { // the hand-written half of a Python plugin, which no Go package of the release builds (ADR-048 decision 26)
@@ -529,6 +529,7 @@ func tablePackages(file, path, version string) ([]tablePlugin, error) {
 			case name == "bundle.yaml":
 				bundle = data
 			default:
+				code = true
 				if f, err := parser.ParseFile(token.NewFileSet(), "", data, parser.SkipObjectResolution); err == nil {
 					accessor, factory = plugingen.Accessor(accessor, f), factory || plugingen.Factory(f)
 				}
@@ -538,9 +539,11 @@ func tablePackages(file, path, version string) ([]tablePlugin, error) {
 			continue
 		}
 		pkg := strings.TrimSuffix(path+"/"+dir, "/.")
-		m, _ := boot.ReadManifest(pkg+"/plugin.yaml", manifest, boot.ManifestLenient)
+		m, unread := boot.ReadManifest(pkg+"/plugin.yaml", manifest, boot.ManifestLenient)
 		proxy := m.ID == boot.RemoteID && slices.Contains(sdkModules, path)
 		switch {
+		case !code && unread == nil && len(m.Runtimes) == 0:
+			continue
 		case accessor == "":
 			return nil, fmt.Errorf("%s/%s holds a plugin.yaml and declares neither var Plugin nor func New()", path, dir)
 		case proxy && !factory:

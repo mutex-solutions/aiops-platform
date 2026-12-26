@@ -24,6 +24,7 @@ import (
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	remotecredentials "github.com/mutex-solutions/aiops-platform/sdk/remote/def/credentials/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/remote/def/harnesses/v0/runs"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
@@ -73,7 +74,7 @@ func TestTheAdapterTableHoldsEachGeneratedAdapter(t *testing.T) {
 	if err != nil || len(adaptersFound) == 0 {
 		t.Fatalf("no generated adapter under sdk/remote/def: %v", err)
 	}
-	table := adapters()
+	table := adapters(new(runs.Table))
 	for _, file := range adaptersFound {
 		dir := filepath.Dir(file)
 		name, major := filepath.Base(filepath.Dir(dir)), strings.TrimPrefix(filepath.Base(dir), "v")
@@ -103,7 +104,7 @@ func TestEveryCallbackHasAnEntry(t *testing.T) {
 	if err != nil || len(found) == 0 {
 		t.Fatalf("no generated callback under sdk/remote/def: %v", err)
 	}
-	table := callbacks()
+	table := callbacks(new(runs.Table))
 	for _, file := range found {
 		dir := filepath.Dir(file)
 		name, major := filepath.Base(filepath.Dir(dir)), strings.TrimPrefix(filepath.Base(dir), "v")
@@ -195,7 +196,7 @@ func TestTheReleaseServesTheRemoteSideOfS5(t *testing.T) {
 			t.Errorf("uses %s: %v, want a value: %v", uses, err, ok)
 		}
 	}
-	if !slices.ContainsFunc(callbacks(), func(k Callback) bool {
+	if !slices.ContainsFunc(callbacks(new(runs.Table)), func(k Callback) bool {
 		return k.Definition == "credentials" && k.Need.Key() == nil && k.Want.Key() == nil && k.Of != nil
 	}) {
 		t.Error("the release answers no callback of credentials")
@@ -332,5 +333,39 @@ func TestOverDialsThroughItsCaller(t *testing.T) {
 	}
 	if st, _ := f.State(t.Context()); st != kernel.Failed {
 		t.Errorf("the proxy is %s after its dial failed, want FAILED", st)
+	}
+}
+
+// A remote plugin may parse a family of payloads (00-decisions.md section 4.1, the parse half of
+// signals): a manifest that registers with signals builds a value that waits for the registry.
+func TestARemotePluginMayParseSignals(t *testing.T) {
+	v, err := Proxy([]byte(strings.Replace(strings.Replace(kept, "key: echoers", "key: signals", 1), `echoers: ["0.2"]`, `signals: ["0.1"]`, 1)), noRun, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(v.Inject, func(d kernel.Dep) bool { return d.Key().Name() == "signals" && !d.Optional() }) {
+		t.Errorf("the value injects %v, want the need of signals", v.Inject)
+	}
+}
+
+// A remote plugin may be the harness of a run (ADR-051 decision 14): a manifest that registers with
+// harnesses and calls back llm and tools builds a value that waits for the three. It may also bring a
+// tool, whose key is both: a registry to register with and a callback to use (ADR-048 decision 16).
+func TestARemotePluginMayBeAHarnessOrATool(t *testing.T) {
+	for registers, uses := range map[string][]string{"harnesses": {"llm", "tools"}, "tools": nil} {
+		m := strings.Replace(strings.Replace(kept, "key: echoers", "key: "+registers, 1), `echoers: ["0.2"]`, registers+`: ["0.1"]`, 1)
+		if len(uses) > 0 {
+			m = strings.Replace(m, "uses: []", "uses:\n  - {key: "+strings.Join(uses, ", major: 0, as: need}\n  - {key: ")+", major: 0, as: need}", 1)
+		}
+		v, err := Proxy([]byte(m), noRun, nil)
+		if err != nil {
+			t.Errorf("a manifest that registers with %s: %v", registers, err)
+			continue
+		}
+		for _, k := range append(uses, registers) {
+			if !slices.ContainsFunc(v.Inject, func(d kernel.Dep) bool { return d.Key().Name() == k && !d.Optional() }) {
+				t.Errorf("the value of one that registers with %s injects %v, want the need of %s", registers, v.Inject, k)
+			}
+		}
 	}
 }

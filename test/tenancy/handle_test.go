@@ -59,6 +59,10 @@ func schemas(t testing.TB) (out map[string]schema, plugins []string) {
 	return out, plugins
 }
 
+// shared are the tables of the platform that name a tenant by design: which tenants may use a workspace is
+// read before there is a tenant (06-c3-chatops-oncall.md section 4).
+var shared = []string{"chat_surface_slack.installation_grant"}
+
 // N3. The release runs with every plugin that has tables. Each table that holds rows of tenants
 // then has one of acme and a stray one of no tenant, and no role of the site that may read the
 // table sees a row of it in a transaction with no handle. Under the handle of acme the same
@@ -121,7 +125,7 @@ func TestNoHandleSeesZeroRows(t *testing.T) {
 			tenant := len(names(t, tx, "SELECT attname FROM pg_attribute WHERE attrelid = $1::regclass AND attname = 'tenant_id' AND NOT attisdropped", at)) == 1
 			switch {
 			case table == driver.VersionTable || slices.Contains(want[name].platform, table):
-				if tenant {
+				if tenant && !slices.Contains(shared, name+"."+table) {
 					t.Errorf("%s holds the rows of tenants and is declared as one of the platform", at)
 				}
 				continue

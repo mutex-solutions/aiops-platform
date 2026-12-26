@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -49,7 +50,7 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 	},
 	Apply: func(c *kernel.Context, cfg *Config) error {
 		return correlator.Key.Provide(c, view{&row{act: c, incidents: incidents.Key.Of(c), dir: tenants.Key.Of(c), clk: clock.Key.Of(c), hook: correlator.Correlate.Bind(c),
-			unmapped: cfg.OpenUnmapped, said: map[string]*opening{}}})
+			unmapped: cfg.OpenUnmapped, said: map[string]map[entity.Ref]time.Time{}}})
 	},
 })
 
@@ -62,14 +63,7 @@ type row struct {
 	unmapped  int64
 
 	mu   sync.Mutex
-	said map[string]*opening // by tenant
-}
-
-// opening is the unmapped incidents that the row said to open since it counted base open ones.
-type opening struct {
-	base  int
-	said  map[string]bool // by key
-	until time.Time
+	said map[string]map[entity.Ref]time.Time // by tenant: the unmapped incidents that the row said to open, and when
 }
 
 // settle is how long an incident that was to be opened counts before it is seen: the payload has to
@@ -155,8 +149,7 @@ func (r *row) decide(ctx context.Context, at correlator.Placing) (correlator.Pla
 		if n, said := of.Ingest["openUnmapped"]; said {
 			most = n
 		}
-		n, err := r.incidents.CountOpen(ctx, entity.Unmapped)
-		if err != nil || r.room(ctx, at.Key.String(), n, most) {
+		if room, err := r.room(ctx, at.Key, most); err != nil || room {
 			return correlator.Place{Key: at.Key, Rule: correlator.Open}, err
 		}
 		digest, err := entity.New(entity.Storm, string(entity.Unmapped))
@@ -169,24 +162,48 @@ func (r *row) decide(ctx context.Context, at correlator.Placing) (correlator.Pla
 	return correlator.Place{Key: at.Key, Rule: correlator.Join}, err
 }
 
-// room reports whether the tenant of ctx may have one more unmapped incident, on key, when n are open.
-// No incident of a payload is there before the whole of it is placed, so those that the row said to
-// open and that are not in the count yet are added to it.
-func (r *row) room(ctx context.Context, key string, n int, most int64) bool {
+// room reports whether the tenant of ctx may have one more unmapped incident, on key. No incident of
+// a payload is there before the whole of it is placed, so one that the row said to open counts beside
+// those that are open, until it was seen or settle is over. They are looked for once the two
+// together leave no room.
+func (r *row) room(ctx context.Context, key entity.Ref, most int64) (bool, error) {
 	h, _ := tenants.FromContext(ctx)
+	for looked := false; ; looked = true {
+		n, err := r.incidents.CountOpen(ctx, entity.Unmapped)
+		if err != nil {
+			return false, err
+		}
+		waits, ok := r.says(h.Tenant(), key, int(most)-n)
+		if ok || looked || len(waits) == 0 {
+			return ok, nil
+		}
+		for _, k := range waits {
+			if _, err := r.incidents.On(ctx, k); err == nil {
+				r.mu.Lock()
+				delete(r.said[h.Tenant()], k)
+				r.mu.Unlock()
+			} else if !errors.Is(err, incidents.ErrNotFound) {
+				return false, err
+			}
+		}
+	}
+}
+
+// says notes that the row says to open an incident on key, where fewer than room wait to be opened or
+// this one does already. Else it returns those that wait.
+func (r *row) says(tenant string, key entity.Ref, room int) (waits []entity.Ref, ok bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	o, now := r.said[h.Tenant()], r.clk.Now()
-	if o == nil || n >= o.base+len(o.said) || now.After(o.until) {
-		delete(r.said, h.Tenant())
-		o = &opening{base: n, said: map[string]bool{}}
+	if r.said[tenant] == nil {
+		r.said[tenant] = map[entity.Ref]time.Time{}
 	}
-	if !o.said[key] && int64(o.base+len(o.said)) >= most {
-		return false
+	said, now := r.said[tenant], r.clk.Now()
+	maps.DeleteFunc(said, func(_ entity.Ref, at time.Time) bool { return now.Sub(at) > settle })
+	if _, there := said[key]; !there && len(said) >= room {
+		return slices.Collect(maps.Keys(said)), false
 	}
-	o.said[key], o.until = true, now.Add(settle)
-	r.said[h.Tenant()] = o
-	return true
+	said[key] = now
+	return nil, true
 }
 
 // keyOf is the first rung of the ladder that holds: the service that the alert declares, the entity

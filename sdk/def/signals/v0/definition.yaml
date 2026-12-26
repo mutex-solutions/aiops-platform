@@ -1,15 +1,14 @@
 # Layout: 07-c4-plugin-sdk.md section 4.1 (R13), fixed by ADR-060 decision 7.
 # Contract: 00-decisions.md section 2.1 row 5 and section 4.1, 03-c3-kernel.md section 4,
 # 07-c4-plugin-sdk.md sections 4.3, 4.6 and 8.2, ADR-047 decisions 78 to 80 and its addition of
-# 2026-12-24. The definition takes the mark contrib of 00-decisions.md section 4.1, for its parse
-# half alone, with its proto and its remote adapter: the generator refuses a proto beside a
-# definition with no mark. Until then a remote plugin that registers here is refused at the gate,
-# not at its first call.
+# 2026-12-24, the last on the mark contrib, which is for the parse half alone: a remote plugin
+# parses a family, and reads no signal, no token and no map. Its proto, signals.proto, is beside it
+# and its remote adapter in sdk/remote/def/signals/v0.
 key: signals
 version: "0.1"
 stability: preview
 class: {provider: open, consumer: open}
-remote: "no"
+remote: contrib
 suite: 1
 hooks:
   signal/admit: {stages: [default], access: signed, remote: "no"}

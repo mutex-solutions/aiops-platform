@@ -1,0 +1,12 @@
+# Evaluation tier V1 (ADR-027 decisions 9, 10 and 33): the 24 cases of the lab on a site as it is released, three
+# times in each arm. On the machine of the lab, as root and in a checkout of the product that runs there,
+#
+#   aiopsctl eval lab/run/live <a new directory, whose name is that of the reading>
+#
+# reads site.yaml beside this file, which example.yaml explains, prints the smoke baseline and says whether
+# leg E accepts it. It takes some days: lab/README.md has the whole way. No pull request waits for it.
+version: 1
+cases: ../..
+runner: {package: ., args: [run, site.yaml]}
+grader: {package: ../../eval/cmd/grade}
+accept: true

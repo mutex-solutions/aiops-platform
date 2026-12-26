@@ -74,12 +74,12 @@ func TestNoOtherBundleNeedsTheStack(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := map[string][]string{} // the plugins of each bundle
-	dirs, err := shipped.ReadDir("bundles")
+	dirs, err := embedded.ReadDir("bundles")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, d := range dirs {
-		b, err := shipped.ReadFile(path.Join("bundles", d.Name(), "bundle.yaml"))
+		b, err := embedded.ReadFile(path.Join("bundles", d.Name(), "bundle.yaml"))
 		if err != nil {
 			t.Fatal(err)
 		}

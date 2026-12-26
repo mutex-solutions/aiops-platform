@@ -15,7 +15,7 @@ import (
 
 func TestDefinitionFile(t *testing.T) {
 	deftest.Agree(t, deftest.Decl{Keys: []kernel.AnyKey{llm.Key}, Signed: []string{"llm/request", "llm/route"},
-		Hooks:   []deftest.Hook{deftest.Gate(llm.Requests), deftest.Waterfall(llm.Routes)},
+		Hooks:   []deftest.Hook{deftest.Gate(llm.Requests), deftest.Waterfall(llm.Routes.Waterfall)},
 		Provide: func(c *kernel.Context) error { return llm.Key.Provide(c, nil) }})
 }
 

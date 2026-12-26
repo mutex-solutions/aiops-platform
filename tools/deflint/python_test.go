@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 import (
@@ -91,6 +93,20 @@ func TestPythonNames(t *testing.T) {
 		}
 		if !slices.ContainsFunc(problems, func(p string) bool { return strings.HasPrefix(p, d.rel+": ") }) {
 			t.Errorf("%s: %q; want a problem of %s", tc.name, problems, d.rel)
+		}
+	}
+}
+
+// The lint reads the enum Error of a proto as the generator does, and holds its values to the one
+// rule (ADR-041 decision 10).
+func TestPythonErrorNames(t *testing.T) {
+	enum := func(name string) string {
+		return pythonProto("Echo") + "\nenum Other { SOMETHING = 1; }\nenum Error { NONE = 0; " + name + " = 1; }\nmessage LostError {}\n"
+	}
+	for name, want := range map[string]string{"ERROR_KEPT": "", "LOST": "the value LOST of the enum Error", "ERROR_LOST": "LostError"} {
+		problems := pythonNames(pythonFixture(t, enum(name)))
+		if want == "" && len(problems) > 0 || want != "" && !strings.Contains(strings.Join(problems, "\n"), want) {
+			t.Errorf("%s: %q, want %q", name, problems, want)
 		}
 	}
 }

@@ -153,10 +153,16 @@ func newPurgeSite(t *testing.T, more string, install ...func(home string) error)
 const purgeToys = "- insert:\n    - {id: spine, plugin: aiops-test/toy-spine, config: {workers: 2}%[1]s}\n    - {id: store, plugin: aiops-test/toy-provider%[1]s}\n"
 
 // purgeRows is the profile layer: the rows of aiops-base on the database of the case, whose
-// role prefix is the argument, and what a case drives and watches.
+// role prefix is the argument, and what a case drives and watches. The chain of the audit is sealed
+// at each full minute by default, and one between two digests would look like the work of a purge. So
+// would the notice of the approval that a purge waits for, which leaves when its jobs come to it: casefile
+// and router, which bring it to a notifier, are off.
 const purgeRows = `- {id: sql-postgres, config: {dsn: "${file:sql-runtime-dsn}", rolePrefix: %[1]s}}
 - {id: sql-platform, config: {platformDsn: "${file:sql-platform-dsn}", migrationDsn: "${file:sql-migration-dsn}", roleAdminDsn: "${file:sql-role-admin-dsn}", rolePrefix: %[1]s}}
 - {id: durable, config: {rolePrefix: %[1]s}}
+- {id: audit-chain, config: {sealEvery: 20000h}}
+- {id: casefile, enabled: false}
+- {id: router, enabled: false}
 - insert:
     - {id: state, plugin: aiops-test/test-state, roles: [api]}
     - {id: dispatch, plugin: aiops/example-dispatch, roles: [api], config: {deadline: 30s}}
@@ -288,7 +294,7 @@ func (s *purgeSite) ctl(dir string, args ...string) ctlResult {
 	tools.Signed, tools.Progress, tools.Suites = d.Signed, &errOut, packSuites
 	code := aiopsctl.Run(s.t.Context(), args, aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &errOut, Dir: dir, Files: os.DirFS("/"),
 		Environ: []string{"PWD=" + dir, "AIOPS_HOME=" + s.p.Home, "AIOPS_KEY_PASSWORD=test"}},
-		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Release: d.Release, Limits: d.Limits, Shipped: d.Shipped, Suites: packSuites,
+		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Release: d.Release, Limits: boot.DefaultLimits(), Shipped: d.Shipped, Suites: packSuites,
 			Tools: noUnits{tools}})
 	return ctlResult{code, out.String(), errOut.String()}
 }
@@ -713,7 +719,7 @@ func TestPurgeIsolationOnDSN(t *testing.T) {
 	s.refuses("it waits as the approval ", "purge", ledger.ID, "--confirm")
 	s.approves()
 	before, records := s.digests(), recorded()
-	for _, of := range []string{"rows durable.", "rows events_outbox.", "rows jobs_queue.", "rows kv_postgres.", "rows limiter.", "rows secrets.", "rows " + ledgerTwoSchema + ".",
+	for _, of := range []string{"rows durable.", "rows events_outbox.", "rows jobs_queue.", "rows kv_postgres.", "rows limiter.tenant_lease default/other", "rows secrets.", "rows " + ledgerTwoSchema + ".",
 		"rows events_outbox.outbox emitted by " + ledger.ID, "object aiops/default/" + ledgertwo.ID + "/"} {
 		if !slices.ContainsFunc(slices.Collect(maps.Keys(before)), func(item string) bool { return strings.HasPrefix(item, of) }) {
 			t.Errorf("the digest before the purge holds nothing of %q", of)
@@ -732,9 +738,7 @@ func TestPurgeIsolationOnDSN(t *testing.T) {
 	if got, want := recorded(), append(records, "platform plugin.purge "+ledger.ID); !slices.Equal(got, want) {
 		t.Errorf("the chains hold %q after the purge, want %q", got, want)
 	}
-	if changed := slices.DeleteFunc(residue.Changed(before, s.digests()), func(item string) bool {
-		return strings.HasPrefix(item, "changed: rows audit_chain.audit_") || strings.Contains(item, " rows limiter.") || strings.HasSuffix(item, " rows jobs_queue.river_job aiops/audit-chain")
-	}); len(changed) != 0 {
+	if changed := residue.Disturbed(residue.Changed(before, s.digests())); len(changed) != 0 {
 		t.Errorf("the purge of %s changed what it does not own:\n%s", ledger.ID, strings.Join(changed, "\n"))
 	}
 	if got, same := rows(); !slices.Equal(states, got) || !maps.Equal(instances, same) {
@@ -764,8 +768,8 @@ func (s *purgeSite) changes(t *testing.T) {
 	for _, c := range []struct{ sql, item string }{
 		{`UPDATE kv_postgres.entries SET value = 'x'` + of + ` AND key = '00'`, "changed: rows kv_postgres.entries " + ledgertwo.ID},
 		{`DELETE FROM secrets.secret` + of + ` AND name = '00'`, "changed: rows secrets.secret " + ledgertwo.ID},
-		{`UPDATE jobs_queue.river_job SET attempt = attempt + 1` + of, "changed: rows jobs_queue.river_job " + ledgertwo.ID},
-		{`UPDATE jobs_queue.river_job SET attempt = attempt + 1 WHERE scope = 'aiops/events-outbox'`, "changed: rows jobs_queue.river_job aiops/events-outbox"},
+		{`UPDATE jobs_queue.river_job SET attempt = attempt + 1` + of, "changed: rows jobs_queue.river_job " + ledgertwo.ID + " clock"},
+		{`UPDATE jobs_queue.river_job SET attempt = attempt + 1 WHERE scope = 'aiops/events-outbox'`, "changed: rows jobs_queue.river_job aiops/events-outbox clock"},
 		{`UPDATE events_outbox.subscription SET acked_through = 1` + of, "changed: rows events_outbox.subscription " + ledgertwo.ID},
 		{`INSERT INTO events_outbox.ack (subscription_id, tenant_id, seq) SELECT s.id, o.tenant_id, max(o.seq) FROM events_outbox.subscription s JOIN events_outbox.outbox o ON o.topic = s.topic` +
 			` WHERE s.scope = '` + ledgertwo.ID + `' GROUP BY 1, 2`, "new: rows events_outbox.ack " + ledgertwo.ID},

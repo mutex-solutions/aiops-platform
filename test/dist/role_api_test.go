@@ -31,8 +31,8 @@ const roleRows = `- insert:
 // are ACTIVE there, and the dump of the process, which has its digest, lists no
 // sql-platform and no durable row (ADR-064 decisions 8 and 43; 03-c3-kernel.md:547).
 func TestRoleAPIOnAppliedDatabaseOnDSN(t *testing.T) {
-	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("requires the PostgreSQL test store")
+	if besideOthers(t) {
+		return
 	}
 	d := durableDist(t)
 	db, env := durableSite(t)
@@ -73,7 +73,7 @@ func TestRoleAPIOnAppliedDatabaseOnDSN(t *testing.T) {
 			var out, errb buf
 			if code := aiopsctl.Run(t.Context(), []string{"profile", "render", "--profile", "smoke", "--home", p.home, "--patch", patch, "--role", role, "--server", "--dump"},
 				aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &errb, Environ: []string{"AIOPS_HOME=" + p.home}, Dir: "/", Files: os.DirFS("/")},
-				aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: d.Limits, Shipped: d.Shipped}); code != 0 {
+				aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: boot.DefaultLimits(), Shipped: d.Shipped}); code != 0 {
 				t.Fatalf("profile render --role %s: exit %d\n%s", role, code, errb.String())
 			}
 			return out.String()

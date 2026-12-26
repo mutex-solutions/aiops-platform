@@ -73,7 +73,9 @@ if grep -Eq '^bundles:.*[[ ]aiops-stack[],]' dist/profiles/self-host-full/profil
   # The database of the site, which the chart does not bring.
   k create namespace database
   k -n database create configmap bootstrap --from-file=10-bootstrap.sql=/dev/stdin < "$bootstrap"
-  deploy/helm/aiops/secrets.sh --database db.database.svc:5432 --database-tls disable --edge-host gateway.aiops.svc --passwords "$tmp/passwords.sql" > "$tmp/secrets.yaml"
+  # The receiver as the guide has it, in a Secret, at an address that nobody serves.
+  deploy/helm/aiops/secrets.sh --database db.database.svc:5432 --database-tls disable --edge-host gateway.aiops.svc --passwords "$tmp/passwords.sql" \
+    --platform-health https://pager.example.org/x > "$tmp/secrets.yaml"
   { echo "CREATE ROLE dashboard LOGIN; CREATE DATABASE dashboard OWNER dashboard;" && cat "$tmp/passwords.sql"; } |
     k -n database create secret generic passwords --from-file=20-passwords.sql=/dev/stdin
   k apply -f - <<EOF

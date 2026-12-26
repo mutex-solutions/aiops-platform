@@ -1,0 +1,144 @@
+// The wire form of the callbacks of llm (00-decisions.md section 4.1; ADR-012 decisions 1 and 2;
+// ADR-041 decision 13 and its addition of 2026-12-24 on a remote harness): the models of one run, for
+// the harness that serves it in a process of its own. Each callback has the run handle, which the
+// kernel put into the request of the run, as its handle, and nothing here names a run, a tenant, a
+// model or a provider. A handle of no run that this plugin serves now is that of a run that ended.
+//
+// A callback has one answer, and what a model says is a stream of parts. So Stream begins it and
+// returns at once, Next gives the parts as they come, and Stop ends it. The kernel holds few parts
+// that nobody asks for, and an answer ends with its run.
+//
+// Each message with the name of a Go type has the fields of that type. A word of a list, such as a
+// tier, is a string, and a JSON text is a string, "" for none. The file imports nothing and carries no
+// option.
+syntax = "proto3";
+
+package aiops.def.llm.v0;
+
+service Models {
+  // Limits returns the limits of a tier.
+  rpc Limits(LimitsRequest) returns (LimitsReply);
+  // Stream asks the model of a tier. Whatever refuses the request is in the answer of Next.
+  rpc Stream(StreamRequest) returns (StreamReply);
+  // Next waits for a part of an answer, or its end, and returns all parts that are there.
+  rpc Next(NextRequest) returns (NextReply);
+  // Stop ends an answer that its caller gave up, and returns once the model is no longer asked.
+  rpc Stop(StopRequest) returns (StopReply);
+}
+
+message LimitsRequest {
+  string tier = 1;
+}
+
+message LimitsReply {
+  Limits limits = 1;
+  Refusal refusal = 2;
+}
+
+message Limits {
+  string alias = 1;
+  int64 context_tokens = 2;
+  int64 output_tokens = 3;
+}
+
+message StreamRequest {
+  string tier = 1; // fast, standard or deep
+  Request request = 2;
+}
+
+message StreamReply {
+  uint64 answer = 1; // the number of the answer in the run, from 1
+}
+
+message NextRequest {
+  uint64 answer = 1;
+}
+
+message NextReply {
+  repeated Chunk chunks = 1;
+  bool ended = 2;      // there is no more, and the answer is forgotten
+  Refusal refusal = 3; // why it ended, where the model did not end it
+}
+
+message StopRequest {
+  uint64 answer = 1;
+}
+
+message StopReply {}
+
+// Why a request was not served, where the caller can act on it. Of the first three the one that is
+// set says it, and else error is the name: tier, denied, paused, suspended or request. What the model
+// or a listener said of it stays in the kernel, which writes it into the result of the run.
+message Refusal {
+  Cap cap = 1;               // of the run: what is left is the last request, with no tools
+  Budget budget = 2;         // of the tenant for the day: the same
+  Overloaded overloaded = 3; // the model has no room now
+  string error = 4;
+}
+
+message Cap {
+  string name = 1;
+  string limit = 2;
+}
+
+message Budget {
+  string unit = 1; // runs or usd, which is counted in millionths of a dollar
+  int64 amount = 2;
+  int64 needed = 3;
+  string resets = 4; // RFC 3339
+}
+
+message Overloaded {
+  int64 retry_after_nanos = 1; // 0 where the model does not say
+  string reason = 2;           // empty on the wire
+}
+
+message Request {
+  repeated Message messages = 1;
+  repeated ToolSpec tools = 2;
+  string tool_choice = 3; // empty, none or required
+  string answer = 4;      // a JSON Schema
+  int64 max_tokens = 5;
+  optional double temperature = 6;
+  repeated string stop = 7;
+}
+
+message Message {
+  string role = 1; // system, user, assistant or tool
+  string text = 2;
+  repeated ToolCall tool_calls = 3;
+  string tool_call_id = 4;
+}
+
+message ToolCall {
+  string id = 1;
+  string name = 2;
+  string arguments = 3; // as the model wrote it
+}
+
+message ToolSpec {
+  string name = 1;
+  string description = 2;
+  string params = 3; // a JSON Schema
+}
+
+message Chunk {
+  string text = 1;
+  repeated ToolCallChunk tool_calls = 2;
+  string model = 3;
+  string finish = 4; // of the last one alone
+  Usage usage = 5;
+}
+
+message ToolCallChunk {
+  int64 index = 1;
+  string id = 2;
+  string name = 3;
+  string arguments = 4;
+}
+
+message Usage {
+  int64 input_tokens = 1;
+  int64 cached_tokens = 2;
+  int64 output_tokens = 3;
+}

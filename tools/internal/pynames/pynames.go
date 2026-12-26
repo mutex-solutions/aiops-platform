@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Package pynames is the one implementation of the Python name rule of ADR-048 decision
 // 31, which the adapter generator and the definition lint share (G4-D10): the name of a
 // method of a base class, of the object of a key or of a hook, of the module of a
@@ -101,6 +103,32 @@ func Object(name string) string {
 // the object's name in lower case (G4-D12).
 func Attribute(key string) string { return strings.ToLower(Object(key)) }
 
+// Errors returns the names of the errors that the enum Error of the proto of a definition
+// declares, from its values but the one numbered 0, which is every other error: payload for
+// ERROR_PAYLOAD. An error crosses under that name in the trailer aiops-error (ADR-041 decision 10).
+func Errors(values []string) ([]string, error) {
+	var out []string
+	for _, v := range values {
+		name, ok := strings.CutPrefix(v, "ERROR_")
+		if !ok || name == "" || name != strings.ToUpper(name) {
+			return nil, fmt.Errorf("the value %s of the enum Error is not ERROR_ and a name in upper case (ADR-041 decision 10)", v)
+		}
+		out = append(out, strings.ToLower(name))
+	}
+	return out, nil
+}
+
+// ErrorClass returns the name of the exception of an error of Errors: PayloadError for payload.
+func ErrorClass(name string) string {
+	var b strings.Builder
+	for _, w := range strings.Split(name, "_") {
+		if w != "" {
+			b.WriteString(strings.ToUpper(w[:1]) + w[1:])
+		}
+	}
+	return b.String() + "Error"
+}
+
 // ModuleName returns the name of the Python module of a definition at a major:
 // <name>_v<N>, for sdk/def/<name>/v<N>.
 func ModuleName(name string, major int) string { return fmt.Sprintf("%s_v%d", name, major) }
@@ -143,12 +171,14 @@ type Call struct {
 // lint from the source of the proto, so that one check reads both.
 type Definition struct {
 	Module   string   // the name of the module: <name>_v<N>
-	Mark     string   // the remote mark of definition.yaml: contrib, callback or no
+	Mark     string   // the remote mark of definition.yaml: contrib, callback, both or no
 	Service  string   // the service of the proto, which the base class of a contrib definition is named as
 	Messages []string // the message classes that the module re-exports
-	Calls    []Call   // the calls of the service
+	Calls    []Call   // the calls of the service, of one marked both those of the contribution
+	Called   []Call   // of one marked both, the calls of its second service, which a plugin calls back
 	Keys     []string // the keys that definition.yaml declares
 	Hooks    []string // the hooks whose definition.yaml marks remote
+	Errors   []string // the names of the errors that the proto declares (Errors)
 }
 
 // Check returns the refusals that the rule makes of the names of the module that d
@@ -162,6 +192,7 @@ func Check(d Definition) error {
 	m := New(d.Module)
 	// The generated module imports these names into its own namespace: grpc, Definition
 	// and Method always, Key when it declares keys, Hook when it declares remote hooks,
+	// DefinitionError when its proto declares errors,
 	// Contribution for a contrib definition and CallbackEnvelope for a callback one. A
 	// message class or a base class of one of those names shadows the import (ADR-048 decision 31; ADR-063 decision 13).
 	imported := []string{"Definition", "Method", "grpc"}
@@ -171,10 +202,17 @@ func Check(d Definition) error {
 	if len(d.Hooks) > 0 {
 		imported = append(imported, "Hook")
 	}
-	switch d.Mark {
-	case "contrib":
+	if len(d.Errors) > 0 {
+		imported = append(imported, "DefinitionError")
+	}
+	contrib, called := d.Mark == "contrib" || d.Mark == "both", d.Called
+	if contrib {
 		imported = append(imported, "Contribution")
-	case "callback":
+	}
+	if d.Mark == "callback" {
+		called = d.Calls
+	}
+	if callback := d.Mark == "callback" || d.Mark == "both"; callback {
 		imported = append(imported, "CallbackEnvelope")
 	}
 	for _, name := range imported {
@@ -183,7 +221,7 @@ func Check(d Definition) error {
 	for _, msg := range d.Messages {
 		_ = m.Add("the message "+msg, msg)
 	}
-	if d.Mark == "contrib" {
+	if contrib {
 		// All registry keys would use the one service name unchanged for
 		// their base classes (ADR-048 decisions 31 and 44).
 		_ = m.Add("the base class "+d.Service, d.Service)
@@ -194,14 +232,21 @@ func Check(d Definition) error {
 			_ = m.Call("the method "+c.Name, c.Name)
 		}
 	}
-	if d.Mark == "callback" {
+	if d.Mark == "callback" || d.Mark == "both" {
+		client := m
+		if contrib { // the methods of the base class are not those of the client, whose table is a second one
+			client = New(d.Module)
+			_ = m.add("the module's own CALLBACKS", "CALLBACKS")
+		}
 		_ = m.Add("the client of the definition", "Client")
-		for _, c := range d.Calls {
+		for _, c := range called {
 			switch name := Method(c.Name); {
 			case slices.Contains(envelope, name) || strings.HasPrefix(name, "_"):
 				_ = m.refuse(fmt.Errorf("the method %s: %s is a name of the callback envelope, which a method of the client shadows (ADR-041 decision 13)", c.Name, name))
 			default:
-				_ = m.Add("the method "+c.Name, name)
+				if err := client.Add("the method "+c.Name, name); err != nil && client != m {
+					_ = m.refuse(err)
+				}
 			}
 		}
 	}
@@ -212,7 +257,10 @@ func Check(d Definition) error {
 	for _, h := range d.Hooks {
 		_ = m.Add("the hook "+Object(h), Object(h))
 	}
-	for _, c := range d.Calls {
+	for _, e := range d.Errors {
+		_ = m.Add("the error "+e, ErrorClass(e))
+	}
+	for _, c := range append(slices.Clone(d.Calls), d.Called...) {
 		for _, f := range c.Fields {
 			_ = m.Field("the field "+f+" of the call "+c.Name, f)
 		}

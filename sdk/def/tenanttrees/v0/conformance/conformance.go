@@ -121,12 +121,15 @@ func Run(t *testing.T, mount Mount) {
 		})
 		rec.Run(t, "tenanttrees.O2 a row runs once in each tree, under its tenant and its id", func(t *testing.T) {
 			var ran seen
-			visit(t, mount, Row{ID: "each", Plugin: deftest.Plugin("conformance/each", nil, nil, nil, func(c *kernel.Context) error {
+			s := visit(t, mount, Row{ID: "each", Plugin: deftest.Plugin("conformance/each", nil, nil, nil, func(c *kernel.Context) error {
 				h, _ := tenants.Scope.From(c)
 				row, _ := composition.RowOf(c)
 				ran.add(h.Tenant() + " " + row)
 				return nil
 			})})
+			if err := s.Root.Settle(t.Context()); err != nil { // a tree that is mounted says nothing of its copies
+				t.Fatal(err)
+			}
 			if got, want := ours(ran.take(), Acme, Globex, Suspended, " "), map[string]int{"acme @acme/each": 1, "globex @globex/each": 1}; !maps.Equal(got, want) {
 				t.Errorf("the row ran as %v, want %v", got, want)
 			}

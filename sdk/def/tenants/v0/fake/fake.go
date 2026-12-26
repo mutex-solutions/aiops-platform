@@ -65,16 +65,24 @@ func NewFor(p kernel.Plugin) (*Fake, kernel.Plugin) { return provider(p) }
 // NewDirectory is New without tenantMint, for a root in which another plugin mints, as
 // aiops/tenant-handle does beside the directory of a server. It holds a tenant of each of ids
 // as well.
-func NewDirectory(ids ...string) (*Fake, kernel.Plugin) {
-	f, p := provider(kernel.Plugin{Provides: []kernel.AnyKey{tenants.MintKey}})
+func NewDirectory(ids ...string) (*Fake, kernel.Plugin) { return directoryOf(ids) }
+
+// NewDirectoryWithComposition is NewDirectory as NewWithComposition is New.
+func NewDirectoryWithComposition(ids ...string) (*Fake, kernel.Plugin) {
+	return directoryOf(ids, kernel.Need(composition.Key))
+}
+
+func directoryOf(ids []string, comp ...kernel.Dep) (*Fake, kernel.Plugin) {
+	f, p := provider(kernel.Plugin{Provides: []kernel.AnyKey{tenants.MintKey}}, comp...)
 	f.standard(ids...)
 	return f, p
 }
 
 // NewWithComposition is New for a root that has a provider of composition, whose audience of
-// the rows under an installed artifact Tenants.Audience returns, as a real provider does.
-func NewWithComposition() (*Fake, kernel.Plugin) {
-	return provider(kernel.Plugin{}, kernel.Need(composition.Key))
+// the rows under an installed artifact Tenants.Audience returns, as a real provider does. Another
+// plugin of the root provides the keys of the definition in has, as for NewFor.
+func NewWithComposition(has ...kernel.AnyKey) (*Fake, kernel.Plugin) {
+	return provider(kernel.Plugin{Provides: has}, kernel.Need(composition.Key))
 }
 
 func provider(beside kernel.Plugin, comp ...kernel.Dep) (*Fake, kernel.Plugin) {
@@ -127,7 +135,8 @@ func (f *Fake) standard(ids ...string) {
 func (f *Fake) Put(r tenants.Record, l tenants.Limits) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	l.JobRates, l.ModelBudget, l.Ingest = maps.Clone(l.JobRates), maps.Clone(l.ModelBudget), maps.Clone(l.Ingest)
+	l.JobRates, l.ModelBudget = maps.Clone(l.JobRates), maps.Clone(l.ModelBudget)
+	l.Ingest, l.RunBudgets = maps.Clone(l.Ingest), maps.Clone(l.RunBudgets)
 	if t := f.tenants[r.ID]; t != nil {
 		t.record, t.limits = r, l
 		return
@@ -280,7 +289,8 @@ func (d directory) Limits(ctx context.Context) (tenants.Limits, error) {
 		return tenants.Limits{}, err
 	}
 	l := t.limits
-	l.JobRates, l.ModelBudget, l.Ingest = maps.Clone(l.JobRates), maps.Clone(l.ModelBudget), maps.Clone(l.Ingest)
+	l.JobRates, l.ModelBudget = maps.Clone(l.JobRates), maps.Clone(l.ModelBudget)
+	l.Ingest, l.RunBudgets = maps.Clone(l.Ingest), maps.Clone(l.RunBudgets)
 	return l, nil
 }
 

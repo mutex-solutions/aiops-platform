@@ -113,10 +113,17 @@ func (m mechanism) on(ctx context.Context, c changes.Claims, do func(call)) erro
 }
 
 func (m mechanism) Write(ctx context.Context, c changes.Claims) (l credentials.Lease, err error) {
+	if !c.Expires.IsZero() && !time.Now().Before(c.Expires) {
+		return l, changes.ErrToken
+	}
 	err = m.on(ctx, c, func(of call) {
 		value := Prefix + rand.Text()
 		m.i.made[of] = append(m.i.made[of], value)
-		l = credentials.Bare([]byte(value), time.Now().Add(life))
+		ends := time.Now().Add(life)
+		if !c.Expires.IsZero() && c.Expires.Before(ends) {
+			ends = c.Expires
+		}
+		l = credentials.Bare([]byte(value), ends)
 	})
 	return l, err
 }

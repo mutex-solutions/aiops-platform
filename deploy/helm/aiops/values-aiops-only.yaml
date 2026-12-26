@@ -2,7 +2,7 @@
 # backend and no dashboard server of ours; the rows of the default connector pack name the
 # endpoints of the site in kernel.patch (08-profiles-roadmap-adrs.md section 1.3).
 profile: aiops-only
-# The alert router is the one of the site. aiopsctl prints the rules and the routes for it.
+# The alert router is the one of the site. aiopsctl platform-health snippet prints the rules and the routes for it.
 platformHealth: {receiver: none}
 gateway: {enabled: false}
 metricsStore: {enabled: false}

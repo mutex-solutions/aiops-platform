@@ -1,0 +1,4 @@
+[
+  {"argv": ["ingest-token", "list"], "delay": "0s"},
+  {"argv": ["label-map", "show"], "delay": "0s"}
+]

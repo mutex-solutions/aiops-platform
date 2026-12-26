@@ -14,6 +14,7 @@ import (
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
+	tenanttrees "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/entity"
 )
 
@@ -175,6 +176,9 @@ func (r *row) sweep(ctx context.Context, j jobs.Job) error {
 	}
 	defer done()
 	if err := r.finish(ctx, x.Token); err != nil {
+		if errors.Is(err, tenanttrees.ErrNoTree) { // the tree of the tenant is away: the job snoozes, and the attempt does not count
+			return jobs.SnoozeFor(sweepAgain)
+		}
 		return err
 	}
 	if left := x.EndsAt.Sub(r.now()); left > 0 {

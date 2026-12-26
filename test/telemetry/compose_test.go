@@ -88,7 +88,7 @@ func TestS7Exit(t *testing.T) {
 	if t.Run("X2 a machine is in agent list within two minutes", m.install) {
 		t.Run("X3 and X4 the four signals are read back with their stamps", m.readBack)
 	}
-	t.Run("X7 the calls of the dashboards are those of the closed list", s.dashboards)
+	t.Run("X7 the dashboards show an incident, and their calls are those of the closed list", s.dashboards)
 }
 
 func (s *composed) must(errs ...error) {
@@ -298,10 +298,19 @@ func (s *composed) read(t *testing.T, name, path string, values url.Values, body
 	return json.Unmarshal(b, v)
 }
 
-// recording is what the dashboard server asked the gateway.
+// ofKernel stands before the path of a query that a page has the dashboard server make in the database of the kernel.
+const ofKernel = "kernel:"
+
+// recording is what the dashboard server asked the gateway, and the kernel by its database.
 type recording struct {
 	sync.Mutex
 	calls map[string]int // "METHOD /path status" to how often it came
+}
+
+func (r *recording) add(method, path string, status int) {
+	r.Lock()
+	defer r.Unlock()
+	r.calls[fmt.Sprintf("%s %s %d", method, path, status)]++
 }
 
 // since returns how often each call came beyond what before has.
@@ -330,9 +339,7 @@ func (s *composed) record() {
 	proxy := httputil.NewSingleHostReverseProxy(gateway)
 	proxy.Transport = s.client.Transport
 	proxy.ModifyResponse = func(r *http.Response) error {
-		s.seen.Lock()
-		defer s.seen.Unlock()
-		s.seen.calls[fmt.Sprintf("%s %s %d", r.Request.Method, r.Request.URL.Path, r.StatusCode)]++
+		s.seen.add(r.Request.Method, r.Request.URL.Path, r.StatusCode)
 		return nil
 	}
 	server := &http.Server{Handler: proxy, TLSConfig: &tls.Config{Certificates: []tls.Certificate{pair}}}
@@ -353,6 +360,11 @@ func (s *composed) dashboards(t *testing.T) {
 		r.SetURL(target)
 		r.Out.Host = r.In.Host // which the server holds the Origin of a call against
 		r.Out.SetBasicAuth("admin", password)
+	}, ModifyResponse: func(r *http.Response) error { // the server asks the database of the kernel itself, and no gateway sees that
+		if u := r.Request.URL; u.Path == "/api/ds/query" && u.Query().Get("ds_type") == "grafana-postgresql-datasource" {
+			s.seen.add(r.Request.Method, ofKernel+u.Path, r.StatusCode)
+		}
+		return nil
 	}}}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -382,10 +394,11 @@ func (s *composed) dashboards(t *testing.T) {
 		}
 	}
 
+	s.marks(t, ui)
 	pages := map[string]string{}
 	var boards []struct{ UID, URL string }
-	if _, err := get("/api/search?type=dash-db", &boards); err != nil || len(boards) == 0 {
-		t.Fatalf("no provisioned dashboard: %v", err)
+	if _, err := get("/api/search?type=dash-db", &boards); err != nil || len(boards) != 5 {
+		t.Fatalf("the provisioned dashboards are %v, %v, want the five of aiops-dashboards", boards, err)
 	}
 	for _, b := range boards {
 		pages["dashboard-"+b.UID] = b.URL + "?from=now-1h&to=now"
@@ -397,6 +410,7 @@ func (s *composed) dashboards(t *testing.T) {
 		"metrics":  {"prometheus", map[string]any{"expr": "up", "range": true, "instant": true, "exemplar": true}},
 		"logs":     {"loki", map[string]any{"expr": `{fleet_collector_id=~".+"}`, "queryType": "range"}},
 		"traces":   {"tempo", map[string]any{"queryType": "traceql", "query": "{}", "limit": 20}},
+		"kernel":   {"grafana-postgresql-datasource", map[string]any{"rawSql": "SELECT id, title, state FROM casefile.incident_view", "format": "table", "rawQuery": true, "editorMode": "code"}},
 		"profiles": {"grafana-pyroscope-datasource", map[string]any{"queryType": "both", "profileTypeId": "process_cpu:cpu:nanoseconds:cpu:nanoseconds", "labelSelector": "{}", "groupBy": []string{}}},
 	} {
 		of := map[string]string{"type": source.kind, "uid": uid}
@@ -453,12 +467,80 @@ func (s *composed) dashboards(t *testing.T) {
 	}
 }
 
+// marks does what an operator does once, a service account of the dashboards whose token is a secret of the
+// row annotator, and has an alert open an incident: the kernel marks it on the dashboards, and they read
+// it from the view of the database (ADR-053 decisions 43 to 46).
+func (s *composed) marks(t *testing.T, ui string) {
+	t.Helper()
+	call := func(client *http.Client, method, address, token string, body, out any) {
+		t.Helper()
+		b, ok := body.([]byte)
+		if !ok {
+			var err error
+			if b, err = json.Marshal(body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r, err := http.NewRequestWithContext(t.Context(), method, address, bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		res, err := client.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		answer, err := io.ReadAll(res.Body)
+		if err == nil && out != nil {
+			err = json.Unmarshal(answer, out)
+		}
+		if err != nil || res.StatusCode/100 != 2 {
+			t.Fatalf("%s %s: %d, %v", method, r.URL.Path, res.StatusCode, err)
+		}
+	}
+	var account struct{ ID int64 }
+	call(http.DefaultClient, http.MethodPost, ui+"/api/serviceaccounts", "", map[string]string{"name": "aiops-annotations", "role": "Editor"}, &account)
+	var made struct{ Key string }
+	call(http.DefaultClient, http.MethodPost, fmt.Sprintf("%s/api/serviceaccounts/%d/tokens", ui, account.ID), "", map[string]string{"name": "annotator"}, &made)
+	base, internal, _ := harness.Internal(t, s.home)
+	ann := s.o.Token("default", "ann")
+	call(internal, http.MethodPut, base+"/v1/admin/secrets/aiops%2Fannotator/annotation-token", ann, []byte(made.Key), nil)
+	var ingest struct{ Token string }
+	call(internal, http.MethodPost, base+"/v1/admin/signals/tokens", ann, map[string]string{"name": "exit"}, &ingest)
+	call(http.DefaultClient, http.MethodPost, "http://127.0.0.1:8080/v1/ingest/signal-ingest-alert-webhook", ingest.Token, map[string]any{"version": "4", "status": "firing", "groupKey": "exit", "truncatedAlerts": 0,
+		"alerts": []any{map[string]any{"status": "firing", "labels": map[string]string{"alertname": "WorkloadDown", "cluster": "prod", "namespace": "shop", "workload_kind": "Deployment", "workload": "cart", "severity": "critical"},
+			"annotations": map[string]string{"summary": "No replica of cart is ready"}, "startsAt": time.Now().UTC().Format(time.RFC3339), "endsAt": "0001-01-01T00:00:00Z", "fingerprint": "exit"}}}, nil)
+	eventually(t, "the incident on the dashboards", func() error {
+		var marked []struct{ Text string }
+		call(http.DefaultClient, http.MethodGet, ui+"/api/annotations?tags=aiops&tags=incident&tags=cluster:prod", "", nil, &marked)
+		if len(marked) != 1 || !strings.Contains(marked[0].Text, "Opened: P") {
+			return fmt.Errorf("the annotations are %+v", marked)
+		}
+		var read struct {
+			Results map[string]struct {
+				Frames []struct{ Data struct{ Values [][]any } }
+			}
+		}
+		call(http.DefaultClient, http.MethodPost, ui+"/api/ds/query", "", map[string]any{"from": "now-1h", "to": "now", "queries": []any{map[string]any{"refId": "A", "datasource": map[string]string{"uid": "kernel"},
+			"rawSql": "SELECT title FROM casefile.incident_view", "format": "table"}}}, &read)
+		if f := read.Results["A"].Frames; len(f) != 1 || len(f[0].Data.Values) != 1 || len(f[0].Data.Values[0]) != 1 {
+			return fmt.Errorf("the view of the incidents has %+v", f)
+		}
+		return nil
+	})
+}
+
 // queries are the calls by which a page reads its data source, by the end of its name.
 var queries = map[string]*regexp.Regexp{
 	"metrics":  regexp.MustCompile(` /prometheus/api/v1/query(_range)? 200$`),
 	"logs":     regexp.MustCompile(` /loki/api/v1/query(_range)? 200$`),
 	"traces":   regexp.MustCompile(` (/api/search|/api/metrics/query(_range)?) 200$`),
 	"profiles": regexp.MustCompile(` /querier\.v1\.QuerierService/(SelectSeries|SelectMergeStacktraces) 200$`),
+	"kernel":   regexp.MustCompile(` ` + ofKernel + `/api/ds/query 200$`),
 }
 
 // queried reports whether calls hold one by which the page reads its data source, any of them for a
@@ -484,7 +566,7 @@ func judged(pages map[string]map[string]int, list []listed) (problems []string, 
 		for call, n := range pages[name] {
 			f := strings.Fields(call)
 			is := func(r listed) bool { return r.path.MatchString(f[1]) && slices.Contains(r.methods, f[0]) }
-			if !slices.ContainsFunc(list, is) {
+			if f[1] != ofKernel+"/api/ds/query" && !slices.ContainsFunc(list, is) {
 				problems = append(problems, fmt.Sprintf("%s called %s, which is not in the list of ADR-053 (%d times)", name, call, n))
 			}
 			if status, err := strconv.Atoi(f[2]); err != nil || status >= 400 {
@@ -505,7 +587,8 @@ func judged(pages map[string]map[string]int, list []listed) (problems []string, 
 func TestThePagesOfTheDashboardsAreJudged(t *testing.T) {
 	good := func() map[string]map[string]int {
 		return map[string]map[string]int{"dashboard-hosts": {"POST /prometheus/api/v1/query_range 200": 9}, "explore-metrics": {"POST /prometheus/api/v1/query_range 200": 1, "GET /prometheus/api/v1/labels 200": 1},
-			"explore-logs": {"GET /loki/api/v1/query_range 200": 1}, "explore-traces": {"GET /api/search 200": 1}, "explore-profiles": {"POST /querier.v1.QuerierService/SelectSeries 200": 3}}
+			"explore-logs": {"GET /loki/api/v1/query_range 200": 1}, "explore-traces": {"GET /api/search 200": 1}, "explore-profiles": {"POST /querier.v1.QuerierService/SelectSeries 200": 3},
+			"explore-kernel": {"POST kernel:/api/ds/query 200": 1}, "dashboard-incidents": {"POST kernel:/api/ds/query 200": 6}}
 	}
 	list := closedList(t)
 	for name, c := range map[string]struct {
@@ -525,8 +608,10 @@ func TestThePagesOfTheDashboardsAreJudged(t *testing.T) {
 		"a call that is refused": {func(p map[string]map[string]int) {
 			p["explore-profiles"]["POST /querier.v1.QuerierService/SelectSeries 403"] = 3
 		}, "answered POST /querier.v1.QuerierService/SelectSeries 403"},
-		"a gateway with no store": {func(p map[string]map[string]int) { p["dashboard-hosts"]["POST /prometheus/api/v1/query_range 502"] = 9 }, "answered POST /prometheus/api/v1/query_range 502"},
-		"a call outside the list": {func(p map[string]map[string]int) { p["explore-logs"]["GET /loki/api/v1/index/volume 200"] = 1 }, "not in the list of ADR-053"},
+		"a gateway with no store":               {func(p map[string]map[string]int) { p["dashboard-hosts"]["POST /prometheus/api/v1/query_range 502"] = 9 }, "answered POST /prometheus/api/v1/query_range 502"},
+		"a query of the kernel that is refused": {func(p map[string]map[string]int) { p["explore-kernel"]["POST kernel:/api/ds/query 400"] = 1 }, "answered POST kernel:/api/ds/query 400"},
+		"another call of the kernel":            {func(p map[string]map[string]int) { p["explore-kernel"]["GET kernel:/api/admin 200"] = 1 }, "not in the list of ADR-053"},
+		"a call outside the list":               {func(p map[string]map[string]int) { p["explore-logs"]["GET /loki/api/v1/index/volume 200"] = 1 }, "not in the list of ADR-053"},
 	} {
 		pages := good()
 		c.change(pages)

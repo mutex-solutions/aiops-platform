@@ -9,14 +9,17 @@ import (
 	zzplugin "github.com/mutex-solutions/aiops-platform/plugins/plugin-inventory"
 	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
+	metricsfake "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
 )
 
 func TestCycle(t *testing.T) {
 	compositionFake, compositionPlugin := compositionfake.New()
+	metricsFake, metricsPlugin := metricsfake.New()
 	launchFake, launchPlugin := launchfake.New()
 	cycle.Run(t, zzplugin.Plugin, nil, nil,
 		cycle.Fake{Plugin: compositionPlugin, Inventory: compositionFake.Inventory},
+		cycle.Fake{Plugin: metricsPlugin, Inventory: metricsFake.Inventory},
 		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
 	)
 }

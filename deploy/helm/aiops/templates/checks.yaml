@@ -8,10 +8,12 @@
 {{- /* ADR-021 decisions 7 and 8. */}}
 {{- $r := .Values.platformHealth.receiver }}
 {{- if not $r }}
-{{- fail "\nplatformHealth.receiver says who hears that the kernel is dead: {webhook: {url: https://…}} or {email: {to: …, from: …, smarthost: \"host:587\"}}. The alert router tells it with no help of the kernel. Write none for nobody." }}
+{{- fail "\nplatformHealth.receiver says who hears that the kernel is dead: {webhook: {url: https://…}}, {email: {to: …, from: …, smarthost: \"host:587\"}} or {secret: <name>}. The alert router tells it with no help of the kernel. Write none for nobody." }}
 {{- end }}
 {{- if not (kindIs "map" $r) }}
-{{- if ne $r "none" }}{{ fail "\nplatformHealth.receiver is a webhook, an email or none." }}{{ end }}
+{{- if ne $r "none" }}{{ fail "\nplatformHealth.receiver is a webhook, an email, a secret or none." }}{{ end }}
+{{- else if $r.secret }}
+{{- if or $r.webhook $r.email }}{{ fail "\nplatformHealth.receiver.secret holds the whole receiver: give no webhook and no email beside it." }}{{ end }}
 {{- else if $r.webhook }}
 {{- $host := (urlParse $r.webhook.url).host | splitList ":" | first }}
 {{- $own := list "kernel" (printf "kernel.%s" .Values.controlNamespace) (printf "kernel.%s.svc" .Values.controlNamespace) (printf "kernel.%s.svc.cluster.local" .Values.controlNamespace) "gateway" (printf "gateway.%s" .Values.controlNamespace) (printf "gateway.%s.svc" .Values.controlNamespace) (printf "gateway.%s.svc.cluster.local" .Values.controlNamespace) }}
@@ -20,7 +22,18 @@
 {{- fail (printf "\nplatformHealth.receiver.webhook.url %q is an address of the kernel, or none: it has to work when the kernel is gone." $r.webhook.url) }}
 {{- end }}
 {{- else if not (and $r.email $r.email.to $r.email.from $r.email.smarthost) }}
-{{- fail "\nplatformHealth.receiver has a webhook with a url, or an email with to, from and smarthost." }}
+{{- fail "\nplatformHealth.receiver has a webhook with a url, an email with to, from and smarthost, or a secret." }}
+{{- end }}
+{{- with .Values.kernel }}
+{{- if or (and .people.issuer (not .people.admins)) (and .people.admins (not .people.issuer)) }}
+{{- fail "\nkernel.people has the issuer of your people and in admins the claim sub of the first of them: one without the other lets nobody in." }}
+{{- end }}
+{{- if and .people.issuer (not (hasPrefix "https://" .people.issuer)) }}{{ fail (printf "\nkernel.people.issuer %q is no https address." .people.issuer) }}{{ end }}
+{{- if and .model.url (not (and .model.id .model.price.input .model.price.cachedInput .model.price.output)) }}
+{{- fail "\nkernel.model has a url, an id and a price of three numbers in quotes, each \"0\" for a model that costs nothing: a model with no price does not start (ADR-012 decision 7)." }}
+{{- end }}
+{{- if and .authorities (not (contains "-----BEGIN CERTIFICATE-----" .authorities)) }}{{ fail "\nkernel.authorities holds no certificate in PEM: it is the text itself, --set-file kernel.authorities=<file>." }}{{ end }}
+{{- if and .model.id (not .model.url) }}{{ fail "\nkernel.model.id has no kernel.model.url." }}{{ end }}
 {{- end }}
 {{- $stack := list .Values.gateway.enabled .Values.metricsStore.enabled .Values.logsStore.enabled .Values.tracesStore.enabled .Values.profilesStore.enabled .Values.dashboardUi.enabled }}
 {{- if and (eq .Values.profile "self-host-full") (has false $stack) }}
@@ -34,6 +47,10 @@
 {{- end }}
 {{- if and .Values.metricsStore.enabled .Values.networkPolicy.enabled (not .Values.networkPolicy.clusterRanges) }}
 {{- fail "\nnetworkPolicy.clusterRanges names the ranges of the nodes, the pods and the Services of this cluster, which the dashboards and the alert router may not reach (00-decisions.md section 5.7)." }}
+{{- end }}
+{{- $store := .Values.global.objectStore.endpoint | splitList ":" | first }}
+{{- if and .Values.metricsStore.enabled .Values.networkPolicy.enabled (not .Values.objectStore.bundled) (or (hasSuffix ".svc" $store) (hasSuffix ".svc.cluster.local" $store)) (not .Values.networkPolicy.objectStoreEgress) }}
+{{- fail (printf "\nthe object store %s runs in this cluster, whose ranges the fence of metrics-store leaves out: networkPolicy.objectStoreEgress names its pods, such as [{to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: <its namespace>}}}]}]." $store) }}
 {{- end }}
 {{- if and .Values.dashboardUi.enabled (ne .Values.dashboardUi.namespaceOverride .Values.controlNamespace) }}
 {{- fail "\ndashboardUi.namespaceOverride is not controlNamespace." }}

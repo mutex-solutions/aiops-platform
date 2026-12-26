@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,10 +18,13 @@ import (
 	clockfake "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0/fake"
 	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
 	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
+	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
 	llm "github.com/mutex-solutions/aiops-platform/sdk/def/llm/v0"
 	llmproviders "github.com/mutex-solutions/aiops-platform/sdk/def/llmproviders/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
+	tenanttrees "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0"
+	treesfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
@@ -162,8 +166,8 @@ func TestTheSurfaceIsOffByDefault(t *testing.T) {
 		t.Error(err)
 	}
 	on := newSite(t, surface(model(llm.Runs, nil)), nil)
-	if got := on.http.Inventory(); len(got) != 2 || !strings.HasPrefix(got[0], "http:internal ") || !strings.HasPrefix(got[1], "http:internal ") {
-		t.Errorf("the routes are %q, want two on the internal listener", got)
+	if got := on.http.Inventory(); len(got) != 4 || slices.ContainsFunc(got, func(r string) bool { return !strings.HasPrefix(r, "http:internal ") }) {
+		t.Errorf("the routes are %q, want four on the internal listener", got)
 	}
 }
 
@@ -239,6 +243,30 @@ func TestTheWireFormatOfTheSurface(t *testing.T) {
 	s.paused.Store(true)
 	if status, code, _, _ := s.call(t.Context(), key, chat, plain); status != http.StatusForbidden || code != "paused" {
 		t.Errorf("a request while the agents are paused = %d %s, want 403 paused", status, code)
+	}
+}
+
+// A request on the surface while the rows of its tenant start is told to come again, with no text of
+// the error.
+func TestARequestOnTheSurfaceWhileTheTreeStarts(t *testing.T) {
+	trees, tp := treesfake.New()
+	s, k := started(t, surface(model(llm.Runs, nil)))
+	kerneltest.Mount(s.root, tp)
+	if err := s.root.Settle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.identified(t, s)
+	key, err := k.g.MakeKey(acme(t), "harness-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.open(t, forInstance("r-1", 3))
+	trees.Set("acme", false)
+	const plain = `{"model":"fast","messages":[{"role":"user","content":"x"}]}`
+	status, code, text, h := s.call(t.Context(), key, chat, plain)
+	if status != http.StatusServiceUnavailable || h.Get("Retry-After") != "1" || code != "starting" ||
+		!strings.Contains(text, "the rows of the tenant start: try again") || strings.Contains(text, `"acme"`) || strings.Contains(text, tenanttrees.ErrNoTree.Error()) {
+		t.Errorf("a request while the tree starts = %d %s %v; want 503, Retry-After 1 and the words alone", status, text, h)
 	}
 }
 
@@ -424,5 +452,95 @@ func TestTheTotalsOutliveTheKey(t *testing.T) {
 				t.Errorf("Close after %s = %+v, %v; want the two requests", name, got, err)
 			}
 		}
+	}
+}
+
+// An administrator makes the key of an instance and deletes it, and the holder of a key does neither.
+func TestAnAdministratorMakesAndDeletesAKey(t *testing.T) {
+	s, _ := started(t, surface(model(llm.Runs, nil)))
+	s.identified(t, s)
+	const path = "/v1/admin/harness-keys/harness-1"
+	do := func(method, path, bearer string) (int, string) {
+		t.Helper()
+		r := httptest.NewRequestWithContext(t.Context(), method, path, nil)
+		r.Header.Set("Authorization", "Bearer "+bearer)
+		if bearer == "" { // the administrator of acme, by another verifier
+			r = r.WithContext(tenantsfake.As(t.Context(), "acme"))
+		}
+		got := s.http.Do(httpdef.Internal, r)
+		b, _ := io.ReadAll(got.Body)
+		return got.StatusCode, string(b)
+	}
+	s.http.Identify(func(r *http.Request) (context.Context, bool) { return r.Context(), true })
+	s.http.Permit(func(ctx context.Context, p tenants.Permission) bool {
+		h, _ := tenants.FromContext(ctx)
+		return h.Tenant() == "acme" && p == tenants.SecretsWrite
+	})
+	code, text := do(http.MethodPut, path, "")
+	var made struct {
+		Tenant, Instance, Key string
+		Models                map[string]struct{ ContextTokens, OutputTokens int64 }
+	}
+	if err := json.Unmarshal([]byte(text), &made); code != http.StatusOK || err != nil || made.Tenant != "acme" || made.Instance != "harness-1" || !strings.HasPrefix(made.Key, "aiops-vk.acme.") || len(made.Models) != 3 || made.Models["fast"].ContextTokens == 0 {
+		t.Fatalf("PUT = %d %s", code, text)
+	}
+	if code, text := do(http.MethodPut, "/v1/admin/harness-keys/A%23b", ""); code != http.StatusBadRequest {
+		t.Errorf("the key of a name that is none = %d %s", code, text)
+	}
+	s.identified(t, s)
+	if code, _ := do(http.MethodPut, path, made.Key); code != http.StatusForbidden {
+		t.Errorf("the holder of a key makes one = %d", code)
+	}
+	if code, c, _, _ := s.call(t.Context(), made.Key, models, ""); code != http.StatusForbidden || c != "no_run" {
+		t.Errorf("the key that was made = %d %s", code, c)
+	}
+	s.http.Identify(func(r *http.Request) (context.Context, bool) { return r.Context(), true })
+	s.http.Permit(func(context.Context, tenants.Permission) bool { return true })
+	if code, text := do(http.MethodDelete, path, ""); code != http.StatusNoContent {
+		t.Errorf("DELETE = %d %s", code, text)
+	}
+	s.identified(t, s)
+	if code, _, _, _ := s.call(t.Context(), made.Key, models, ""); code != http.StatusUnauthorized {
+		t.Errorf("a key that was deleted = %d", code)
+	}
+}
+
+// A key that is made anew voids the one before it, and the binding of the instance is as it was: the
+// chain of the tenant says of each key who made it and who deleted it, and nothing of the key.
+func TestTheChainHasEachKey(t *testing.T) {
+	s, k := started(t, surface(model(llm.Runs, nil)))
+	ann := identitiesfake.Caller("acme", "ann", true)
+	ctx := identities.With(acme(t), ann)
+	var keys []string
+	for range 2 {
+		key, err := k.g.MakeKey(ctx, "harness-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, key)
+	}
+	for range 2 { // the second one finds none
+		if err := k.g.DropKey(ctx, "harness-1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := s.chain.Export(ctx, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	for _, e := range page.Events {
+		if strings.HasPrefix(e.Action, "llm_key.") {
+			said = append(said, e.Action+" "+e.Object+" by "+e.Actor)
+		}
+		for _, key := range keys {
+			if strings.Contains(fmt.Sprint(e), key[len(key)-20:]) {
+				t.Errorf("the record %+v has a part of a key", e)
+			}
+		}
+	}
+	made, by := "llm_key.made harness-1 by ", ann.Subject()
+	if want := []string{made + by, made + by, "llm_key.deleted harness-1 by " + by}; by == "" || !slices.Equal(said, want) {
+		t.Errorf("the chain has %q, want %q", said, want)
 	}
 }

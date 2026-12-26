@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -57,6 +59,7 @@ func AdmitWith(c Composition, in GateInput, roles []Role) Admission {
 	a.Gate = GateWith(c, in)
 	a.Admitted = a.Gate.Admitted(c)
 	a.Graph, a.Errors, a.Warnings = BuildGraph(a.Admitted, mods, dist, roles)
+	a.Warnings = append(a.Warnings, nobodyPaged(a.Admitted, mods, a.Graph)...)
 	a.Required = RequiredFor(a.Admitted, mods, dist, roles)
 	a.Errors = append(a.Errors, AuditStatic(a.Admitted, mods, dist, a.Graph, roles)...)
 	return a

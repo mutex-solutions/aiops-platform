@@ -318,7 +318,7 @@ type Artifact struct {
 // RemoteRow writes into home, after Write, a remote row of a that no install made,
 // through the code of install, for profile (ADR-020 decisions 32 and 38; G3-D20): a,
 // packed by hand as plugin pack packs remote code into an OCI image layout of tb
-// (remoteLayout); signed with the throwaway key of the process through the operations
+// (RemoteLayout); signed with the throwaway key of the process through the operations
 // row, as plugin sign signs it; and written by operations.RemoteRow, which lists that key
 // in trust.yaml for its id and the runtime remote or, where a.Release, takes it as the
 // release key that Sign gives a test release, which alone signs an id under aiops/ or
@@ -326,16 +326,12 @@ type Artifact struct {
 // caller runs (ADR-041 decision 27).
 func RemoteRow(tb testing.TB, home, profile string, a Artifact) error {
 	tb.Helper()
-	m, err := boot.ReadManifest("plugin.yaml", a.Manifest, boot.ManifestLenient)
-	if err != nil {
-		return err
-	}
 	ops := mount(tb)
 	signer.Lock()
 	key, pub := keys(tb, ops)
 	signer.Unlock()
 	out := filepath.Join(tb.TempDir(), "artifact")
-	if err := remoteLayout(out, m, a); err != nil {
+	if err := RemoteLayout(out, a); err != nil {
 		return err
 	}
 	if _, err := ops.Sign(tb.Context(), def.SignRequest{Caller: caller(), Out: out, Key: key}); err != nil {
@@ -344,14 +340,18 @@ func RemoteRow(tb testing.TB, home, profile string, a Artifact) error {
 	return operations.RemoteRow(tb.Context(), home, profile, out, pub, a.Release)
 }
 
-// remoteLayout writes the OCI image layout out of the remote artifact of a, with the
-// manifest m, as plugin pack writes one (ADR-047 decisions 1 and 23): the artifact of
-// plugin.yaml, bundle.yaml and image.json, which names an image that no registry holds,
-// tagged with its version, and the statement of the definitions of a and the runtimes of
-// m, unsigned, as its referrer.
-func remoteLayout(out string, m boot.Manifest, a Artifact) error {
+// RemoteLayout writes the OCI image layout out of the remote artifact of a as plugin pack
+// writes one (ADR-047 decisions 1 and 23): the artifact of plugin.yaml, bundle.yaml and
+// image.json, which names an image of no file that the layout holds beside it, tagged with its
+// version, and the statement of the definitions of a and the runtimes of its manifest, unsigned, as its
+// referrer.
+func RemoteLayout(out string, a Artifact) error {
+	m, err := boot.ReadManifest("plugin.yaml", a.Manifest, boot.ManifestLenient)
+	if err != nil {
+		return err
+	}
 	blobs := filepath.Join(out, "blobs", "sha256")
-	err := os.MkdirAll(blobs, 0o755)
+	err = os.MkdirAll(blobs, 0o755)
 	put := func(media string, b []byte, more string) string {
 		d := digest(b)
 		if err == nil {
@@ -363,9 +363,11 @@ func remoteLayout(out string, m boot.Manifest, a Artifact) error {
 		return fmt.Sprintf(`, "annotations": {"org.opencontainers.image.title": %q}`, name)
 	}
 	const manifest, artifact, intoto = "application/vnd.oci.image.manifest.v1+json", "application/vnd.aiops.plugin.v1", "application/vnd.in-toto+json"
-	img := digest([]byte("the image of " + m.ID))
-	ref := fmt.Appendf(nil, `{"mediaType":%q,"digest":%q,"size":1024}`, manifest, img)
 	empty := put("application/vnd.oci.empty.v1+json", []byte("{}"), "")
+	image := fmt.Appendf(nil, `{"schemaVersion": 2, "mediaType": %q, "config": %s, "layers": []}`, manifest, put("application/vnd.oci.image.config.v1+json", fmt.Appendf(nil,
+		`{"architecture": "amd64", "os": "linux", "config": {"Labels": {"id": %q}}, "rootfs": {"type": "layers", "diff_ids": []}}`, m.ID), ""))
+	img := digest(image)
+	ref := fmt.Appendf(nil, `{"mediaType":%q,"digest":%q,"size":%d}`, manifest, img, len(image))
 	art := fmt.Appendf(nil, `{"schemaVersion": 2, "mediaType": %q, "artifactType": %q, "config": %s, "layers": [%s, %s, %s]}`,
 		manifest, artifact, empty, put("application/vnd.aiops.plugin.manifest.v1+yaml", a.Manifest, title("plugin.yaml")),
 		put("application/vnd.aiops.plugin.bundle.v1+yaml", a.Bundle, title("bundle.yaml")),
@@ -374,8 +376,8 @@ func remoteLayout(out string, m boot.Manifest, a Artifact) error {
 	st := []byte(statement(m, strings.TrimPrefix(digest(art), "sha256:"), a.Definitions))
 	referrer := fmt.Appendf(nil, `{"schemaVersion": 2, "mediaType": %q, "artifactType": %q, "config": %s, "layers": [%s], "subject": %s}`,
 		manifest, intoto, empty, put(intoto, st, ""), put(manifest, art, fmt.Sprintf(`, "artifactType": %q`, artifact)))
-	index := fmt.Appendf(nil, `{"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": [%s, %s]}`,
-		tagged, put(manifest, referrer, fmt.Sprintf(`, "artifactType": %q`, intoto)))
+	index := fmt.Appendf(nil, `{"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": [%s, %s, %s]}`,
+		put(manifest, image, ""), tagged, put(manifest, referrer, fmt.Sprintf(`, "artifactType": %q`, intoto)))
 	if err == nil {
 		err = write(out, map[string][]byte{"index.json": index, "oci-layout": []byte(`{"imageLayoutVersion": "1.0.0"}`)})
 	}

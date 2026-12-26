@@ -1,0 +1,15 @@
+# What the transcripts share. The persona, the rules, the words of the loop, the tools and the runbooks
+# are those of the product: the runner takes them from the bundles of the checkout, by their directory
+# from where it stands. So a change of one of them is a change of the requests in the cassettes.
+version: 1
+bundles: ../../../dist/bundles
+# Every answer below was written by hand: no output of a model is in a cassette. A result row needs the
+# weights all the same, and these fields say that there are none.
+upstream: ""
+model:
+  repository: aiops-platform/written-by-hand
+  revision: "0000000000000000000000000000000000000000"
+  licence: Apache-2.0
+  quantisation: none
+  server: llm-provider-replay
+  serverVersion: 0.1.0

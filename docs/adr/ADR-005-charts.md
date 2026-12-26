@@ -176,6 +176,8 @@ the pinned Helm 4.3.3, and none was installed until 2026-12-25 (decision 19).
     | The address of a destination | `urlFrom`, from the Secret of the enrolment, so the token address is the one that stands in the values as text, once for each destination | The address as text in every place, which an install with Helm alone would have to repeat five times |
     | The series of the collectors | Each collector ships its own series with `fleet_collector_id`, `namespace` and `pod`. `fleet-sweeper` counts the pods of a cluster by them (ADR-068 decision 37). No telemetry of a node or of a workload has the id, which is what `04` A12 bars; "no pipeline" in decision 8 reads so | The integration of the packaged chart, whose series have no id, so that the number of the enrolment would stand for ever |
     | The rights of the collectors | The preset `linux-host-monitor` of the packaged chart runs a privileged container. The node collector mounts the same three paths read-only and has no capability, and the eBPF collector has the list of `02` section 4.4 | The presets as they are |
+    | The rights of `kube-state-metrics` | The kinds that the packaged chart names, but for `secrets`: `list` on them hands out what is in each, and no rule and no page reads a series of a Secret | The list as it is, by which that account reads every Secret of the cluster |
+    | The rights of the operator | As the packaged chart has them, which it has no value to narrow. **They are those of an administrator of the cluster**: every verb on Secrets, and `bind` and `escalate` on cluster roles, since it makes the account of each collector. The notes of the chart say so | A copy of the chart with fewer rights, which would be modified |
     | The network of the node collector | It is on the network of the node, or its network counters would be those of its pod, and it listens on 12346, since an agent on the host has 12345 | The pod network |
     | `hostLogs.files` | Left out, and the command says so: the agent of a cluster reads the journal and the output of the containers | A refusal, by which one document could not serve hosts and clusters |
     | Which features the tier has | `operations` answers, for each key, the block that holds and whether the configuration has it, from the composer itself | The table of tiers a second time |
@@ -219,9 +221,22 @@ the pinned Helm 4.3.3, and none was installed until 2026-12-25 (decision 19).
     the saga of a tenant writes later has to keep the route (`06` section 8.3), with
     `platformHealth.receiver` as its source.
 
+    What an upgrade needs beside that (addition of 2026-12-24):
+
+    | Point | Taken | Instead of |
+    |---|---|---|
+    | Another receiver | The store reads the file at a start alone, so its pod has the digest of the file in an annotation, and `prepare.sh` of the compose file prints the command that starts it again | A receiver that the notes name and nobody hears |
+    | A rule file that a release drops | Each file is a namespace `aiops-release-<file>` of the ruler. The Job runs with every release, lists what the ruler has, and ends what is of that form and not in the release. The group on the page path leaves with the telemetry of the kernel, or it would fire without end | A list of names in the chart, which knows nothing of the release before |
+    | A receiver with a password or a token | `receiver: {secret: <name>}`, a Secret with the whole configuration, which `secrets.sh --platform-health` writes. The notes warn of a password or a token in the values, which Helm keeps in the cluster and a GitOps site in its repository. They ask of any other address of a webhook too, since many have the token in the path | The inline form alone |
+    | An object store of the site in the same cluster | `networkPolicy.objectStoreEgress`, egress rules that the fence of the metrics store takes, and `databaseEgress` for the dashboards. With an endpoint that ends in `.svc` the chart asks for them, since the ranges of the cluster are left out of the way to the outside | Switching the fences off, which opens the backends too |
+
 17. **`secrets.sh` makes the Secrets of a site**, as `prepare.sh` does for the compose file: a chart
     that generates them would make new ones at each render of a GitOps controller. The certificate of
-    the kernel towards the gateway lives ten years, since the kernel reads it at a start alone.
+    the kernel towards the gateway lives ten years, since the kernel reads it at a start alone. That of
+    the gateway lives a year, and `secrets.sh --renew` makes the next one, with other names if need be,
+    by the authority in the Secret `aiops-authority`, and writes that one Secret alone (addition of
+    2026-12-24). A second run of the first form would replace the key-encryption key and every
+    password, so the script does not write into a file of passwords that is there.
 
 18. **Who reads and writes YAML for the charts.** `command-agent` writes the values file with the YAML
     library of the register, so that a text of several lines and a quoted string are right without a
@@ -249,6 +264,57 @@ the pinned Helm 4.3.3, and none was installed until 2026-12-25 (decision 19).
     of the packaged chart of the logs store with ours one level too high, where `gateway.image` is the text
     of our own gateway. That chart gets nothing of it, and renders no gateway.
 
+20. **What nobody can guess of a site is asked for** (addition of 2026-12-25, under the owner's delegation of
+    2026-12-05): the issuer and the first people, the model with its price, the name of the cluster for approved
+    actions, and the address of the notices. `docs/install/self-host-full.md` goes through both forms.
+
+    | Point | The compose file | The chart |
+    |---|---|---|
+    | People | `prepare.sh --issuer --admin --approver` | `kernel.people` |
+    | The model | `--model-url --model --model-price --model-key` | `kernel.model`; the key by `connect.sh --secrets` |
+    | Clusters | `--cluster <name>=<directory>`, once for each, with the token of a reader and of a lease issuer | The one that it runs in: `kernel.readCluster`, and `kernel.clusterName` with `kernel.leases` |
+    | Notices | `--notices` | `secrets.sh --notices` and `kernel.notices` |
+    | What is not set | The end of each run of `prepare.sh` | The notes |
+
+    None of them stops an install, unlike `platformHealth.receiver`: without them the site runs and does less, and the
+    alternative, to refuse, would have a person type an address that is not there yet. Half of an answer is refused,
+    such as a model with no price, which would not start. The rows are written by the set-up and not by the operator,
+    since a patch replaces the whole config of a row, and one that forgets a field is found at the first use.
+
+21. **`connect.sh` does what needs a running site**: the service tokens of the query rows (ADR-028 decision 2), of the
+    dashboards and of the kernel's own series, and the secrets that the set-up was given. For a chart it reaches the
+    kernel by a port-forward of the operator's `kubectl`. So that it knows the internal listener there, `secrets.sh` makes a
+    certificate for `localhost` by the authority of the site, and the chart gives it to `http-server` as `internalTLS`; on
+    one host `run/admin.json` has the certificate (ADR-067 decision 10). A Job of the chart in its place would need an
+    identity that may write every secret of the tenant and lies in the cluster.
+
+22. **The compose files mount authorities of certificates.** The server image holds none (ADR-044 decision 18), so without
+    them the kernel of a compose site reached no `https` address outside of the site, neither an issuer nor a model.
+    `prepare.sh` copies those of the host, or of `--authorities`, at each run. The chart takes those of the image of the
+    gateway, as before.
+23. **What a reading of the install guide found, and what the chart says to it** (2026-12-25, under the owner's delegation of
+    2026-12-05).
+    - **The receiver of `platformHealth.receiver` is in both namespaces.** The kernel keeps the route in the configuration that it writes for
+      each tenant, and with a Secret of the operator there was none for it, so its pod waited for a Secret that nobody made.
+      `secrets.sh --platform-health` writes it twice: for the alert router as a file of its configuration, and for the kernel under the key
+      `platform-health`. The chart mounts that key alone.
+    - **`kernel.authorities`** is the text of the authorities, in PEM, by which the kernel checks an issuer, a model or a webhook with a
+      certificate of the site's own. They stand beside the public ones, so a site with one internal address
+      does not lose the others. A value with no certificate in it is refused at the render, since a path in place of the text is the
+      likely slip. Alternative: a Secret that the operator makes. An authority is public, and one more object to
+      make by hand is one more to forget.
+    - **The start and the liveness probe ask the public listener.** On the internal one each was a connection that said nothing, and the log
+      had a TLS error at each. Readiness asks `/healthz` as before, and it alone says that each required row is `ACTIVE`.
+    - **The command for `bootstrap.sql`** is in the guide and in what `secrets.sh` prints, with `aiops.bootstrap_role_prefix`: without it the file makes
+      roles by other names than the passwords are for.
+    - `make charts-install` passed with this on 2026-12-25 on a virtual machine of the maintainers, with the receiver in a Secret and with no
+      `kernel.authorities`, whose render alone is tested.
+    - **`prepare.sh` keeps `--authorities`** in the state directory. A later run without it, `connect.sh --renew` among them, took those of the host
+      and cut the site off its issuer. `--authorities none` goes back to the host's.
+    - **`connect.sh --renew` says what `prepare.sh` renewed.** The certificates of the site are as old as its tokens, and a run that made new ones said so to
+      nobody. The gateway is then in the list of what to start again. On a cluster it restarts the kernel itself, which reads the
+      token of its own series at a start alone.
+
 ## What the chart run confirms
 
 | Point | By |
@@ -268,9 +334,10 @@ A reading that disagrees changes this record by a dated note.
 - An install with Helm alone, without `aiopsctl` anywhere, works for the default features with
   the archive's own values and the address of the token endpoint set four times. The notes of
   the chart print the render command instead.
-- The operator of the sub-chart needs rights over its own resources in the cluster, and its
-  resource definitions are cluster-wide. A cluster that already runs one sets
-  `alloy-operator.deploy: false`; the chart checks for it.
+- The operator of the sub-chart needs rights over the whole cluster, not over its own resources alone
+  (corrected on 2026-12-24, decision 12), and its resource definitions are cluster-wide. A cluster that
+  already runs one, or whose owner grants no such account, sets `alloy-operator.deploy: false` and
+  brings the operator itself; the chart checks for it.
 - The release has one more image of ours to sign and to list, `aiopsctl`.
 
 ---

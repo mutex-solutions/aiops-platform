@@ -1,0 +1,72 @@
+# The database of the shop, with the archive beside it. Both write to one small volume in memory, so a
+# restart of the pod begins with an empty shop, and a restart of a container does not. The pod is ready
+# while the database answers and the archive is written.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: shop-db}
+data:
+  # The shop is no superuser, so what PostgreSQL keeps back of its connections is there for the archive.
+  10-role.sh: |
+    psql -v ON_ERROR_STOP=1 -v password="$SHOP_PASSWORD" -d shop <<'EOF'
+    CREATE ROLE shop LOGIN PASSWORD :'password';
+    EOF
+  20-schema.sql: |
+    CREATE TABLE orders (
+      id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      item text NOT NULL,
+      amount integer NOT NULL,
+      taken_at timestamptz NOT NULL DEFAULT now(),
+      sent_at timestamptz
+    );
+    CREATE INDEX orders_waiting ON orders (id) WHERE sent_at IS NULL;
+    CREATE TABLE setting (name text PRIMARY KEY, value text NOT NULL);
+    GRANT SELECT, INSERT, UPDATE ON orders, setting TO shop;
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: shop-db, labels: {app: shop-db}}
+spec:
+  replicas: 1
+  serviceName: shop-db
+  selector: {matchLabels: {app: shop-db}}
+  template:
+    metadata: {labels: {app: shop-db}}
+    spec:
+      securityContext: {fsGroup: 999}
+      containers:
+        - name: postgres
+          image: postgres:16.15-trixie@sha256:43f9275df91e012c3da3d86bea5d7bb5e67a473296cc906c5f9e80b8176b1a37
+          args: [postgres, -c, max_connections=30, -c, shared_buffers=32MB, -c, max_wal_size=64MB, -c, min_wal_size=32MB]
+          env:
+            - {name: POSTGRES_DB, value: shop}
+            - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: shop-db, key: password}}}
+            - {name: SHOP_PASSWORD, valueFrom: {secretKeyRef: {name: shop-db, key: password}}}
+            - {name: PGDATA, value: /data/base}
+          ports: [{name: postgres, containerPort: 5432}]
+          readinessProbe: {exec: {command: [pg_isready, -h, 127.0.0.1, -U, postgres, -d, shop]}, periodSeconds: 5}
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: schema, mountPath: /docker-entrypoint-initdb.d}
+        - name: archive
+          image: shop.example/shop:2.4.0
+          args: [archive, --dir=/data/archive]
+          securityContext: {runAsUser: 999}
+          env:
+            - {name: DATABASE_URL, value: "postgres://postgres@127.0.0.1:5432/shop?sslmode=disable"}
+            - {name: PGPASSWORD, valueFrom: {secretKeyRef: {name: shop-db, key: password}}}
+            - {name: OTEL_SERVICE_NAME, value: archive}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "service.namespace=shop,k8s.cluster.name=shop-east"}
+            - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://aiops-agent-receiver.telemetry:4318"}
+          ports: [{name: probes, containerPort: 8081}]
+          readinessProbe: {httpGet: {path: /readyz, port: probes}, periodSeconds: 5}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 768Mi}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - {name: data, emptyDir: {medium: Memory, sizeLimit: 512Mi}}
+        - {name: schema, configMap: {name: shop-db}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: shop-db, labels: {app: shop-db}}
+spec: {clusterIP: None, selector: {app: shop-db}, ports: [{name: postgres, port: 5432}]}

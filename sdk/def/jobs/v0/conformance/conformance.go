@@ -538,7 +538,7 @@ func cancelWhileOpen(t *testing.T, env *Env) {
 		case "stays":
 			ended.begin()
 		case "snoozes":
-			return jobs.SnoozeFor(time.Second)
+			return jobs.SnoozeFor(past) // the transaction below ends first, which waits for a job beside it
 		}
 		return err
 	})))
@@ -594,7 +594,7 @@ func cancelWhileOpen(t *testing.T, env *Env) {
 		t.Fatal("a job that a transaction cancelled as it waited again holds its key after the commit")
 	}
 	until(t, env, soon, "run under the key of a job that a transaction cancelled", func() bool { return got.count("returns") == 2 })
-	env.Advance(2 * time.Second) // more than the snooze
+	env.Advance(past + time.Second) // more than the snooze
 	if n := got.count("snoozes"); n != 1 {
 		t.Fatalf("a job that waited again at the commit that cancels it had %d attempts, want 1", n)
 	}

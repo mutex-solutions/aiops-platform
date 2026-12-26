@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -112,6 +114,9 @@ const (
 	// RuleSignedClass: gate check 7, a signed key or hook used by an untrusted signer
 	// (ADR-020 decision 7).
 	RuleSignedClass Rule = "signed-class"
+	// RuleReach: gate check 7, a contributor to launch.Fenced that would reach the
+	// network (ADR-051 decision 10).
+	RuleReach Rule = "reach"
 	// RuleFake: gate check 7, a fake or sdk/testkit package in the package graph of a
 	// server binary (ADR-060 decision 58).
 	RuleFake Rule = "fake"

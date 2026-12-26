@@ -207,6 +207,11 @@ func Run(t *testing.T, mount Mount) {
 			if got := u.cat.Signer("conformance/none"); got != "" {
 				t.Errorf("Signer of an id that no artifact has = %q", got)
 			}
+			for i, x := range u.cat.Content() {
+				if _, rows := x.Files["bundle.yaml"]; x.Owner == "" || i > 0 && u.cat.Content()[i-1].Owner >= x.Owner || rows || (x.Err == nil) == (len(x.Files) == 0) {
+					t.Errorf("Content has %q with %d files and the error %v; want the owners in order, each with its files but bundle.yaml or an error", x.Owner, len(x.Files), x.Err)
+				}
+			}
 			for _, n := range names {
 				if k, ok := u.cat.Key(n); !ok || k.Name() != n {
 					t.Errorf("Key(%s) = %v, %v", n, k, ok)

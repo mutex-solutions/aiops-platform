@@ -1,0 +1,190 @@
+// The wire form of the harnesses registry (07-c4-plugin-sdk.md sections 4.3 and 5; ADR-051; ADR-041
+// decision 13 and its addition of 2026-12-24 on a remote harness). A remote harness serves Harness:
+// the kernel makes one call for each turn of a run and reads the steps as a stream. What the harness
+// needs of the run it calls back for, by the run handle of the request: the tools by the service
+// ToolSet of tools, the models by the callbacks of llm. The end of the context of the call is the
+// cancel. The kernel has the descriptor from the registration.
+//
+// Each message with the name of a Go type has the fields of that type, but Request, which has neither
+// the views, which are the callbacks, nor what is for the hooks of the process. A word of a list, such
+// as a kind or a reason, is a string: each side holds it to its own list. A JSON text is a string, ""
+// for none. The file imports nothing and carries no option.
+syntax = "proto3";
+
+package aiops.def.harnesses.v0;
+
+service Harness {
+  // Run does one turn. The first message of the kernel has the request, and each later one answers one
+  // step, in the order of the steps: until the answer comes a step is not written, and the harness makes
+  // no call that the step tells of. The harness ends the call after its answer.
+  rpc Run(stream RunRequest) returns (stream RunReply);
+}
+
+// The errors that a harness tells from every other (ADR-041 decision 10).
+enum Error {
+  ERROR_UNSPECIFIED = 0;
+  ERROR_STEP = 1;  // harnesses.ErrStep: the step is malformed, or names another run
+  ERROR_ENDED = 2; // harnesses.ErrEnded: the run has ended
+}
+
+message RunRequest {
+  Request request = 1;
+  Kept kept = 2;
+}
+
+message RunReply {
+  Step step = 1;
+}
+
+// What became of a step. It is written where failed is empty, and else dropped: failed is the name of
+// an error above, in lower case, or "other" where it could not be written, which ends the run.
+message Kept {
+  string failed = 1;
+  string text = 2;
+}
+
+// The spec of a Register of a harness.
+message RegisterSpec {
+  Descriptor harness = 1;
+}
+
+message Descriptor {
+  string id = 1;
+  string version = 2;
+  string upstream = 3;
+  repeated string kinds = 4;
+  repeated string departures = 5;
+  string instance = 6; // the process whose key opens the models, which a remote harness has none of
+  repeated string reads = 7; // the permissions that the credential of the harness takes
+}
+
+message Task {
+  string kind = 1;
+  string agent = 2;
+  string subject = 3;
+  string question = 4;
+  string trigger = 5; // empty on the wire: it is for the listeners of the process
+  string actor = 6; // empty on the wire: who asked is no matter of a harness
+  string run = 7;
+  string follows = 8;
+  int64 priority = 9; // 0 on the wire: it is for the queue of the dispatcher
+}
+
+message Request {
+  RunHandle run = 1;
+  Task task = 2;
+  string persona = 3;
+  string rules = 4;
+  repeated Block first_message = 5;
+  History history = 6;
+  string answer = 7; // a JSON Schema
+  Budget budget = 8;
+  TierRange tiers = 9;
+  string loop = 10; // a JSON object
+}
+
+message RunHandle {
+  string id = 1;
+  bytes secret = 2; // 32 bytes, for the callbacks of this run, and for no log and no step
+}
+
+message Block {
+  string stage = 1;
+  string name = 2;
+  string text = 3;
+}
+
+message History {
+  repeated Turn turns = 1;
+  bytes opaque = 2;
+  int64 own = 3; // how many of the last turns are of this run itself
+}
+
+message Turn {
+  repeated Block first_message = 1;
+  string answer = 2;
+}
+
+message Budget {
+  int64 steps = 1;
+  int64 tool_calls = 2;
+  int64 input_tokens = 3;
+  int64 output_tokens = 4;
+  int64 deadline_nanos = 5;
+  int64 wrap_up_nanos = 6;
+  optional double usd = 7;
+}
+
+message TierRange {
+  string lowest = 1;
+  string highest = 2;
+}
+
+message Step {
+  string run = 1;
+  ModelCall model_call = 2;
+  ToolCall tool_call = 3;
+  ToolResult tool_result = 4;
+  Message message = 5;
+  Note note = 6;
+  Answer answer = 7;
+}
+
+message ModelCall {
+  int64 request = 1;
+  string tier = 2;
+  string alias = 3; // set by the kernel
+  Usage usage = 4;
+  int64 took_nanos = 5;
+}
+
+message Usage {
+  int64 input_tokens = 1;
+  int64 cached_tokens = 2;
+  int64 output_tokens = 3;
+}
+
+message ToolCall {
+  string id = 1;
+  string name = 2;
+  string args = 3;
+  string result = 4; // set by the kernel
+}
+
+message ToolResult {
+  string call_id = 1;
+  string result = 2; // this and what follows but seen are set by the kernel
+  string tool = 3;
+  string status = 4;
+  string body = 5;
+  string seen = 6;
+  Reference reference = 7;
+  bool cut = 8;
+}
+
+message Reference {
+  string tool = 1;
+  string operation = 2;
+  string query = 3;
+  string from_ = 4; // RFC 3339
+  string to = 5;
+  string link = 6;
+}
+
+message Message {
+  string text = 1;
+}
+
+message Note {
+  string kind = 1;
+  string by = 2;
+  string tool = 3;
+  string text = 4;
+}
+
+message Answer {
+  string text = 1;
+  string json = 2;
+  string stopped_by = 3;
+  bytes opaque = 4; // the conversation in the form of the harness, a text
+}

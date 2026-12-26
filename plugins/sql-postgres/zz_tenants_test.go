@@ -7,15 +7,18 @@ import (
 	"testing"
 
 	zzplugin "github.com/mutex-solutions/aiops-platform/plugins/sql-postgres"
+	healthfake "github.com/mutex-solutions/aiops-platform/sdk/def/health/v0/fake"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	metricsfake "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/twotenants"
 )
 
 func TestTwoTenants(t *testing.T) {
+	healthFake, healthPlugin := healthfake.New()
 	launchFake, launchPlugin := launchfake.New()
 	metricsFake, metricsPlugin := metricsfake.New()
 	twotenants.Run(t, zzplugin.Plugin, map[string]any{"dsn": "postgres://aiops_runtime:pw@localhost:5432/aiops", "rolePrefix": "sitea_"},
+		twotenants.Fake{Plugin: healthPlugin, Fake: healthFake},
 		twotenants.Fake{Plugin: launchPlugin, Fake: launchFake},
 		twotenants.Fake{Plugin: metricsPlugin, Fake: metricsFake},
 	)

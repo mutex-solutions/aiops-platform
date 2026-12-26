@@ -1,0 +1,18 @@
+[
+ {
+  "arguments": {
+   "end": "2026-12-20T09:00:00Z",
+   "query": "{host_id=\"4c1f9a7be2d04f1c9a55d2e70b8c6310\"}",
+   "start": "2026-12-20T08:00:00Z",
+   "step": "30m"
+  },
+  "answer": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"hits\":[{\"fields\":{},\"timestamps\":[\"2026-12-20T08:00:00Z\",\"2026-12-20T08:30:00Z\"],\"values\":[0,5],\"total\":5}]}"
+    }
+   ]
+  }
+ }
+]

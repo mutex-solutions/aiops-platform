@@ -21,6 +21,7 @@ import (
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
+	tenanttrees "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/entity"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -175,6 +176,8 @@ func (m *manager) approved(ctx context.Context, who string, r def.PurgeRequest) 
 	switch {
 	case errors.Is(err, kernel.ErrInactive):
 		return "", nil, err
+	case errors.Is(err, tenanttrees.ErrNoTree):
+		return "", nil, no("%w", err)
 	case err != nil:
 		return "", nil, no("%v", err)
 	case t.State == approval.Open:

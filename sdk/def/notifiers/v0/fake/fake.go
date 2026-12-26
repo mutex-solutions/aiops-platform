@@ -48,6 +48,7 @@ type Fake struct {
 	notifiers map[string]notifiers.Notifier // by name, those that have left included
 	disabled  map[[2]string]bool            // by row and tenant
 	sent      []Sent
+	away      error // that Targets returns
 }
 
 // AskedPreSend is what a check of PreSend may ask, for a test of a listener of another process.
@@ -121,6 +122,13 @@ func (f *Fake) Disable(row, tenant string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.disabled[[2]string{row, tenant}] = true
+}
+
+// Away makes Targets return err beside the names that are there, until Away(nil).
+func (f *Fake) Away(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.away = err
 }
 
 func (f *Fake) current() *activation {
@@ -226,11 +234,11 @@ func (a *activation) ends(s *state) error {
 func digest(folded []notifiers.Notification) *owed {
 	slices.SortStableFunc(folded, func(a, b notifiers.Notification) int { return strings.Compare(a.Severity, b.Severity) })
 	n := folded[0].Clone()
-	n.Kind, n.Title, n.Body, n.Fields, n.Actions, n.Update = "digest", fmt.Sprintf("%d more notices", len(folded)), "", nil, nil, false
+	n.Kind, n.Title, n.Body, n.Fields, n.Actions, n.Update = "digest", fmt.Sprintf("%d more notices", len(folded)), "", nil, notifiers.Steps(folded...), false
 	n.DedupeKey = "digest"
 	var keys []string
 	for _, x := range folded {
-		keys = append(keys, x.DedupeKey)
+		keys, n.Folded = append(keys, x.DedupeKey), append(n.Folded, x.Kind)
 		n.DedupeKey += " " + x.DedupeKey
 		n.Body += x.Severity + " " + x.Title + "\n" + x.Body + "\n"
 		for _, f := range x.Fields {
@@ -342,14 +350,27 @@ func (r registry) Register(c *kernel.Context, name string, o notifiers.Options, 
 
 func (r registry) Inventory() []notifiers.Registration { return r.a.table.Inventory() }
 
-func (r registry) Targets(ctx context.Context, class notifiers.Class) []string {
-	var out []string
+func (r registry) Targets(ctx context.Context, class notifiers.Class) (out []string, err error) {
+	leave, ok := r.a.act.Enter()
+	if !ok {
+		return nil, kernel.ErrInactive
+	}
+	defer leave()
+	h, _ := tenants.FromContext(ctx)
+	if h.Tenant() == "" {
+		return nil, tenants.ErrNoTenant
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	for _, e := range r.a.table.All(ctx) {
 		if e.Value.takes(class) == nil {
 			out = append(out, e.Name)
 		}
 	}
-	return out
+	r.a.f.mu.Lock()
+	defer r.a.f.mu.Unlock()
+	return out, r.a.f.away
 }
 
 func (e entry) takes(class notifiers.Class) error {

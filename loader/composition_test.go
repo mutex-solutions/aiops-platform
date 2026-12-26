@@ -189,3 +189,27 @@ func TestCompositionServesTheMountedRows(t *testing.T) {
 		t.Errorf("Declaring on the tenant scope = %v", got)
 	}
 }
+
+// The generation shows the data of a group, which is for whoever reads it, and the config of no
+// plugin.
+func TestCommittedShowsTheDataOfAGroup(t *testing.T) {
+	p := newProbe().plugin("t/child", nil)
+	roles := row("child", p.ID).Roles
+	x := newFx(t, fxOpt{plugins: plugins(p), rows: []def.EntrySpec{row("child", p.ID)}})
+	c := launch.Composition{Digest: launch.Digest{1}, Rows: []launch.Row{
+		{ID: "group", Plugin: def.GroupPlugin, Enabled: true, Roles: roles, Config: map[string]any{"harness": "x"}},
+		{ID: "plain", Plugin: def.GroupPlugin, Enabled: true, Roles: roles, Config: []any{}},
+		{ID: "child", Plugin: p.ID, Enabled: true, Roles: roles, Config: map[string]any{"token": "SECRET"}},
+	}}
+	x.cat.ComposeFn = func(context.Context) (launch.Composition, error) { return c, nil }
+	if _, err := x.cat.Compose(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.cat.Commit(c); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := x.rd.Committed(composition.ScopeProcess)
+	if len(g.Rows) != 3 || g.Rows[0].Config["harness"] != "x" || g.Rows[1].Config != nil || g.Rows[2].Config != nil {
+		t.Errorf("the generation is %+v, want the data of the first row alone", g.Rows)
+	}
+}

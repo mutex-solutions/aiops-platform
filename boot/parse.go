@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -406,6 +408,7 @@ type fieldBag struct {
 	intercept *[]Field
 	isolate   *[]string
 	group     *bool
+	children  *yaml.Node // a group field that is a list
 	pluginAt  *yaml.Node
 	rolesAt   *yaml.Node
 }
@@ -438,6 +441,10 @@ func (p *parser) bag(prs []pair, row string, depth int) (fieldBag, error) {
 				b.required = &v
 			}
 		case "group":
+			if pr.v.Kind == yaml.SequenceNode {
+				b.children = pr.v
+				break
+			}
 			var v bool
 			if v, err = p.boolean(pr.v, row, "group"); err == nil {
 				b.group = &v
@@ -538,7 +545,7 @@ func (p *parser) insertRow(n *yaml.Node, depth int) (ParsedRow, error) {
 	if b.id == nil || b.plugin == nil {
 		return ParsedRow{}, p.err(n, RuleType, row, "a row states id and plugin")
 	}
-	if p.installed && (b.required != nil || b.inject != nil || b.intercept != nil || b.isolate != nil || b.group != nil) {
+	if p.installed && (b.required != nil || b.inject != nil || b.intercept != nil || b.isolate != nil || b.group != nil || b.children != nil) {
 		return ParsedRow{}, p.err(n, RuleInstalled, row, "a row sets a field other than id, plugin, roles, enabled and config (ADR-047 decision 19)")
 	}
 	if !okID(*b.id, false) {
@@ -573,10 +580,38 @@ func (p *parser) insertRow(n *yaml.Node, depth int) (ParsedRow, error) {
 	if b.isolate != nil {
 		r.Isolate = *b.isolate
 	}
-	if err := p.config(&r, b.config, n, depth); err != nil {
-		return ParsedRow{}, err
+	if b.children != nil {
+		return r, p.data(&r, b, depth)
 	}
-	return r, nil
+	return r, p.config(&r, b.config, n, depth)
+}
+
+// data reads a core:group row that lists its children in group and holds data in config, for
+// who reads the generation (ADR-051, the addition on its definition). No plugin decodes the data, so nothing
+// would resolve a reference in it.
+func (p *parser) data(r *ParsedRow, b fieldBag, depth int) error {
+	if r.Plugin != pluginGroup {
+		return p.err(b.children, RuleGroup, r.ID, "group lists the children of a core:group row alone")
+	}
+	if err := p.config(r, b.children, b.children, depth); err != nil {
+		return err
+	}
+	r.Group = true
+	if b.config == nil {
+		r.Config = Value{Kind: KindMap}
+		return nil
+	}
+	v, err := p.value(b.config, r.ID, depth+1)
+	switch {
+	case err != nil:
+		return err
+	case v.Kind != KindMap:
+		return p.err(b.config, RuleGroup, r.ID, "the config of a core:group row that lists its children in group is a mapping")
+	}
+	if r.Config = v; len(collectRefs(v, "config", nil)) > 0 {
+		return p.err(b.config, RuleReference, r.ID, "the config of a group holds a reference, which nothing resolves")
+	}
+	return nil
 }
 
 // config reads the config of an inserted row: a list of child rows for
@@ -699,6 +734,9 @@ func (p *parser) item(n *yaml.Node) (Item, error) {
 		return Item{}, p.err(b.rolesAt, RuleFixedField, row, "roles are fixed at insert")
 	case !okID(*b.id, true):
 		return Item{}, p.err(n, RuleSyntaxID, row, "id %q is not a row id", *b.id)
+	}
+	if b.children != nil {
+		return Item{}, p.err(b.children, RuleGroup, row, "the children of a group are rows of their own; patch each by its id")
 	}
 	pt := Patch{ID: *b.id, Enabled: b.enabled, Required: b.required, Inject: b.inject,
 		Intercept: b.intercept, Isolate: b.isolate, Group: b.group}

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 import (
@@ -37,6 +39,12 @@ func definitionOf(root string, f *descriptorpb.FileDescriptorProto) (plugingen.D
 	if err != nil {
 		return d, nil, err
 	}
+	files, err := packageOf(dir)
+	return d, files, err
+}
+
+// packageOf reads the Go files of the package in dir.
+func packageOf(dir string) ([]*ast.File, error) {
 	ctx := build.Default
 	for _, flag := range plugingen.BuildFlags {
 		if tags, ok := strings.CutPrefix(flag, "-tags="); ok {
@@ -45,17 +53,17 @@ func definitionOf(root string, f *descriptorpb.FileDescriptorProto) (plugingen.D
 	}
 	p, err := ctx.ImportDir(dir, 0)
 	if err != nil {
-		return d, nil, err
+		return nil, err
 	}
 	var files []*ast.File
 	for _, n := range append(p.GoFiles, p.CgoFiles...) {
 		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, n), nil, parser.SkipObjectResolution)
 		if err != nil {
-			return d, nil, err
+			return nil, err
 		}
 		files = append(files, file)
 	}
-	return d, files, nil
+	return files, nil
 }
 
 // rpc is a method of the contribution interface with the call of the service that
@@ -119,7 +127,7 @@ func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files 
 	dir := path.Dir(f.GetName())
 	pkg := "aiops.def." + path.Base(path.Dir(dir)) + "." + path.Base(dir)
 	switch {
-	case d.Remote != "contrib":
+	case d.Remote != plugingen.Contrib:
 		return nil, fmt.Errorf("%sthe definition is marked remote %q; the generator writes the adapter of a definition marked contrib (ADR-063 decision 13)", where, d.Remote)
 	case f.GetSyntax() != "proto3":
 		return nil, fmt.Errorf("%sis written in %s; the proto of a definition is proto3, the toys' set", where, cmp.Or(f.GetSyntax(), "proto2"))
@@ -216,21 +224,8 @@ func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files 
 
 // interfaceOf finds the interface type name among files.
 func interfaceOf(files []*ast.File, name string) *ast.InterfaceType {
-	for _, f := range files {
-		for _, d := range f.Decls {
-			g, ok := d.(*ast.GenDecl)
-			if !ok {
-				continue
-			}
-			for _, sp := range g.Specs {
-				if t, ok := sp.(*ast.TypeSpec); ok && t.Name.Name == name {
-					it, _ := t.Type.(*ast.InterfaceType)
-					return it
-				}
-			}
-		}
-	}
-	return nil
+	it, _ := typeOf(files, name).(*ast.InterfaceType)
+	return it
 }
 
 // topLevel is the declaration of name at the top level of files, a *ast.FuncDecl or the

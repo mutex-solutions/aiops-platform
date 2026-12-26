@@ -44,17 +44,22 @@ func TestBoot(t *testing.T) {
 	var progress bytes.Buffer
 	home := filepath.Join(t.TempDir(), "home")
 	rows, err := Boot(t.Context(), aiops, manifest, dir, home, &progress)
+	// smoke lists no aiops-selfhost, whose operations the first two wait for (ADR-067 decision 1). The agent
+	// runtime waits for pii, which aiops-base gets with the rows of S5.
+	waiting := map[string][]string{"plugin-index": {"operations"}, "plugin-manager": {"operations", "pluginIndex"},
+		"llm-gateway": {"pii"}, "tools": {"pii"}, "agent-runs": {"llm", "tools"}, "ask-api": {"harnesses"}, "harness-native": {"harnesses"},
+		"loop-budget": {"agentLoop"}, "loop-repeat-guard": {"agentLoop"}, "loop-tool-failures": {"agentLoop"}, "loop-compaction": {"agentLoop"}, "context-pack": {"harnesses"}, "rca-contract": {"harnesses"}, "tool-oncall-who": {"tools"}}
 	ids := slices.Collect(func(yield func(string) bool) {
 		for _, r := range rows {
-			if waits := map[string][]string{"plugin-index": {"operations"}, "plugin-manager": {"operations", "pluginIndex"}}[r.ID]; waits != nil && r.State == kernel.Pending && slices.Equal(r.WaitsFor, waits) {
-				continue // smoke lists no aiops-selfhost, whose operations they wait for (ADR-067 decision 1)
+			if waits := waiting[r.ID]; waits != nil && r.State == kernel.Pending && slices.Equal(r.WaitsFor, waits) {
+				continue
 			}
 			if r.State != kernel.Active || !yield(r.ID) {
 				return
 			}
 		}
 	})
-	if err != nil || !slices.Equal(ids, []string{"admin-api", "approval", "approval-surface-api", "audit-chain", "blob-s3", "change-hub", "clock", "config-refs", "credential-lease", "dialer-guarded", "durable", "events-outbox", "http-server", "identity", "identity-service-token", "jobs-queue", "kek-local-file", "kv-postgres", "limiter", "loader", "log-export", "notifications", "notifier-webhook", "pii-pseudonym", "plugin-inventory", "readiness", "reload", "remediation", "restart-policy", "secrets", "sql-platform", "sql-postgres", "storm-mode", "telemetry", "tenant-directory", "tenant-handle", "tenant-lifecycle", "tenant-trees", "verify-readback"}) {
+	if err != nil || !slices.Equal(ids, []string{"admin-api", "agent-runs", "approval", "approval-surface-api", "ask-api", "audit-chain", "blob-s3", "casefile", "change-hub", "chat", "clock", "config-refs", "content", "context-pack", "correlate", "credential-lease", "dialer-guarded", "durable", "events-outbox", "harness-native", "http-server", "identity", "identity-service-token", "jobs-queue", "kek-local-file", "kv-postgres", "limiter", "llm-gateway", "loader", "log-export", "loop-budget", "loop-compaction", "loop-repeat-guard", "loop-tool-failures", "notifications", "notifier-webhook", "paging", "pii-pseudonym", "plugin-inventory", "rca-contract", "readiness", "reload", "remediation", "restart-policy", "router", "secrets", "signal-core", "signal-ingest-generic-json", "sql-platform", "sql-postgres", "storm-mode", "telemetry", "tenant-directory", "tenant-handle", "tenant-lifecycle", "tenant-trees", "tool-oncall-who", "tools", "verify-alert-cleared", "verify-readback"}) {
 		t.Errorf("Boot of aiops-core = %+v, %v; want each row ACTIVE, but plugin-index and plugin-manager waiting for operations\n%s", rows, err, progress.String())
 	}
 	if _, err := os.Stat(filepath.Join(home, "bundles", "aiops-core")); !errors.Is(err, os.ErrNotExist) {

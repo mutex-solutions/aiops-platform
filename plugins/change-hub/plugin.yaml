@@ -21,6 +21,7 @@ uses:
   - {key: jobs, major: 0, as: need}
   - {key: logger, major: 0, as: need}
   - {key: metrics, major: 0, as: want}
+  - {key: signals, major: 0, as: want}
   - {key: sql, major: 0, as: need}
   - {key: tenantTrees, major: 0, as: want}
   - {key: tenants, major: 0, as: need}
@@ -33,6 +34,10 @@ configSchema:
   $schema: https://json-schema.org/draft/2020-12/schema
   additionalProperties: false
   properties:
+    candidateLookback:
+      default: 24h
+      pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
+      type: string
     guard:
       additionalProperties: false
       properties:
@@ -65,7 +70,7 @@ configSchema:
       type: string
   type: object
 durable:
-  - {catalog: ac7f4d8d392d64a498d0d8b5212eecf2cf0a7e918315ba7952a42ff42b5fc264, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
+  - {catalog: 3f4d43ace4720a479679b7ca49a758411c4b786737cd4a9ba786691bb936aab5, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
   - {class: reconcile, kind: jobKind, name: ask}
   - {class: remediate, kind: jobKind, name: verify}
   - {class: reconcile, kind: jobKind, name: watch}
@@ -80,6 +85,7 @@ requires:
     events: ["0.2"]
     jobs: ["0.2"]
     metrics: ["0.1"]
+    signals: ["0.1"]
     sql: ["0.2"]
     tenants: ["0.2"]
     tenanttrees: ["0.1"]

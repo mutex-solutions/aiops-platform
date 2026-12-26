@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "controls": [
     {
       "id": "workload-01",
@@ -141,7 +141,7 @@
     {
       "id": "workload-09",
       "title": "A workload cannot use up its node",
-      "statement": "Each container says how much CPU and memory it may take.",
+      "statement": "Each container has a limit for its memory, and says how much CPU it needs or may take.",
       "why": "One process that grows without a bound takes the node from its neighbours, whether by a fault or because somebody mines with it.",
       "fix": "Set resources.requests and resources.limits on each container from what it used over a normal week, with room for its peak.",
       "sources": [
@@ -160,7 +160,7 @@
     {
       "id": "workload-10",
       "title": "The cluster can tell whether a workload is well",
-      "statement": "Each long-running container has a probe that says whether it serves and one that says whether it lives.",
+      "statement": "Each long-running container has at least one probe, by which the cluster asks how it is.",
       "why": "Without a probe a container that hangs keeps its traffic, and nothing starts it again.",
       "fix": "Add a readinessProbe on what the clients call and a livenessProbe on something cheaper, so that a slow dependency restarts nothing.",
       "sources": [
@@ -246,7 +246,7 @@
     {
       "id": "network-02",
       "title": "Traffic to each workload is chosen",
-      "statement": "A network policy selects each workload.",
+      "statement": "A network policy selected each workload when it was last looked at, which for some scanners is when it was created.",
       "why": "With none, every pod of the cluster reaches every other, and one break-in finds the databases by itself.",
       "fix": "Start each namespace with a policy that lets nothing in, then allow each caller by its labels.",
       "sources": [

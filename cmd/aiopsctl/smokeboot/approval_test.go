@@ -269,7 +269,9 @@ func TestApprovalOnDSN(t *testing.T) {
 // TestApprovalExpiresOnDSN: nobody touches the queue, the clock or the tables, and a ticket is
 // expired once after its time, with one event.
 func TestApprovalExpiresOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	s, _ := newApprovalWithDirectory(t, "2s")
 	ctx := tenantsfake.As(t.Context(), "acme")
 	k, err := s.floor.Request(ctx, conformance.Request(1, 1))
@@ -299,7 +301,9 @@ func TestApprovalExpiresOnDSN(t *testing.T) {
 // TestApprovalEmitsBeforeItAppendsOnDSN: the directory writes the event of a binding and then its
 // record, and so does approval, so the two never wait for each other in a ring (ADR-045).
 func TestApprovalEmitsBeforeItAppendsOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	s, dir := newApprovalWithDirectory(t, "1h")
 	ctx, stop := context.WithTimeout(tenantsfake.As(t.Context(), "acme"), time.Minute)
 	defer stop()

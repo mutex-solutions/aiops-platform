@@ -355,12 +355,25 @@ type Catalog interface {
 	// one that trust.yaml let in without. It is "" for an id that no artifact has, which the
 	// distribution itself brings (added at 0.9).
 	Signer(id string) string
+	// Content returns the content of each bundle that the committed composition has an enabled row of,
+	// sorted by owner: the files that the bundle carries beside bundle.yaml, and for an installed
+	// artifact those of its content layer, as install unpacked them. It reads them at each call. An
+	// artifact whose kept files are no longer those that install verified has Err in place of files
+	// (added at 0.9; 07-c4-plugin-sdk.md section 7.1, "Bundle content").
+	Content() []Carried
 	// Key returns the key that a row names by string in inject, isolate and
 	// intercept (07-c4-plugin-sdk.md:1244, :1347): the kernel addresses keys by
 	// value and has no lookup by name, so the launcher fills this read-only table
 	// from the definitions of the module table. The name is the key's Name. ok is
 	// false for a name the table does not hold.
 	Key(name string) (kernel.AnyKey, bool)
+}
+
+// Carried is the content of one bundle (Catalog.Content).
+type Carried struct {
+	Owner string            // the name of the bundle, or the plugin id of the installed artifact
+	Files map[string][]byte // by path, with slashes
+	Err   error
 }
 
 // EnvPrefix is the prefix of the only environment names that Cmdline.Env serves:

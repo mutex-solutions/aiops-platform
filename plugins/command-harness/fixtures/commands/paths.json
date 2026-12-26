@@ -1,0 +1,4 @@
+[
+  {"path": "harness revoke", "summary": "Delete the key of the process of an external harness, which ends the run that is open for it."},
+  {"path": "harness setup", "summary": "Make a new key for the process of an external harness, in the place of the one that it had, and write the settings that the process starts with."}
+]

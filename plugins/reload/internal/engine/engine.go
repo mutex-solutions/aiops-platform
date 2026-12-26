@@ -21,7 +21,6 @@ import (
 	"strings"
 	"sync"
 
-	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
@@ -52,8 +51,6 @@ type Deps struct {
 	// Loss writes the losses that the operator of v accepts, and returns once they are on the
 	// audit chain, or why they are not: nothing is lost then (ADR-066 decision 17).
 	Loss func(ctx context.Context, v Verdict) error
-	// Act writes what a person did beside the queue.
-	Act func(ctx context.Context, r audit.Record) error
 }
 
 // Verdict is what the audit chain keeps of one judged generation, or of one restore.
@@ -215,17 +212,6 @@ func (e *Engine) Drained(ctx context.Context) ([]launch.DrainedAnswer, error) {
 		return nil, def.ErrClosed
 	}
 	return e.Profile.Drained(ctx), nil
-}
-
-// Audit has r, of a person, written to the audit chain.
-func (e *Engine) Audit(ctx context.Context, r audit.Record) error {
-	e.mu.Lock()
-	closed := e.closed
-	e.mu.Unlock()
-	if closed {
-		return def.ErrClosed
-	}
-	return e.Act(ctx, r)
 }
 
 // Judge has fn take part in every verdict until c unloads.

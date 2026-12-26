@@ -14,7 +14,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -26,6 +25,7 @@ import (
 	"oras.land/oras-go/v2/content/memory"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/layers"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/profile"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/submit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
@@ -127,6 +127,12 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 	if err != nil {
 		return def.Change{}, err
 	}
+	if files, err := l.bundled(ctx, r.Spec); err != nil || files != nil {
+		if err != nil {
+			return def.Change{}, err
+		}
+		return l.addBundle(ctx, h, r)
+	}
 	var via def.Found
 	if r.Spec != "" || r.Incoming == "" {
 		if via, err = l.named(ctx, def.SpecRequest{Caller: r.Caller, Home: r.Home, Spec: r.Spec, Index: r.Index}, r.Incoming != ""); err != nil {
@@ -203,14 +209,14 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 				return nil, refused("the profiles %s name %s at another digest, and a site holds one digest of a plugin id (ADR-047 decision 7): plugin remove it from them before an install of %s",
 					strings.Join(other, ", "), a.ID, d.Digest)
 			}
-			profile, note, err := l.profile(ctx, h, r.Profile)
+			file, note, err := l.profile(ctx, h, r.Profile)
 			if err != nil {
 				return nil, err
 			}
 			copied = note
 			// A name the profile holds is refused before the gate, whose group clash of
 			// check 8 names neither artifact (ADR-047 decision 17).
-			list, err := withBundles(profile, func(list []string) ([]string, error) {
+			list, err := profile.Bundles(file, func(list []string) ([]string, error) {
 				for _, b := range list {
 					switch {
 					case b == a.ID && keptAt == d.Digest.String():
@@ -619,34 +625,6 @@ func kept(ctx context.Context, src source, d ocispec.Descriptor, a trusted, bund
 	return append(out, Change{Path: "verified/" + strings.Replace(d.Digest.String(), ":", "-", 1), Files: files}), entry, nil
 }
 
-// withBundles returns the profile file b with its bundle list edited.
-func withBundles(b []byte, edit func([]string) ([]string, error)) ([]byte, error) {
-	var doc yaml.Node
-	if err := yaml.Unmarshal(b, &doc); err != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil, refused("profile.yaml is not a mapping: %v", err)
-	}
-	m := doc.Content[0]
-	for i := 0; i+1 < len(m.Content); i += 2 {
-		if m.Content[i].Value != "bundles" {
-			continue
-		}
-		var list []string
-		if err := m.Content[i+1].Decode(&list); err != nil {
-			return nil, refused("bundles of profile.yaml: %v", err)
-		}
-		list, err := edit(list)
-		if err == nil {
-			err = m.Content[i+1].Encode(list)
-		}
-		m.Content[i+1].Style = yaml.FlowStyle
-		if err != nil {
-			return nil, err
-		}
-		return yaml.Marshal(&doc)
-	}
-	return nil, refused("profile.yaml lists no bundles")
-}
-
 // withLock returns plugins.lock of the profile with the entry of id replaced by e, or
 // removed when e is nil, in the form boot reads (ADR-047 decision 8).
 func withLock(h Home, p, id string, e *def.Locked) ([]byte, error) {
@@ -897,7 +875,7 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 	send := submitted(h, r.Caller, r.Profile, command, r.Row, [2]time.Duration{r.ConnectWait, r.Wait}, &ch, &res, &overridden)
 	done, err := h.Write(ctx, Write{Command: command + " " + r.Row,
 		Plan: func() ([]Change, error) {
-			profile, note, err := l.profile(ctx, h, r.Profile)
+			file, note, err := l.profile(ctx, h, r.Profile)
 			if err != nil {
 				return nil, err
 			}
@@ -916,7 +894,7 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 				remote = x.Plugin
 			} else if x == nil { // a lost row, which only an artifact of the profile has
 				var list struct{ Bundles []string }
-				_ = yaml.Unmarshal(profile, &list) // the render has read it
+				_ = yaml.Unmarshal(file, &list) // the render has read it
 				group, _, _ := strings.Cut(r.Row, ":")
 				if i := slices.IndexFunc(list.Bundles, func(b string) bool { return def.Group(b) == group && remoteCode(h, b) }); i >= 0 {
 					remote = list.Bundles[i]
@@ -944,9 +922,9 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 			base, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: r.Profile, Server: r.Profile != "cli", Aside: []string{layer, "aiops.patch.yml"}})
 			var patch []byte
 			if x := rowOf(base, r.Row); err == nil && errorsOf(base.Diagnostics) == "" && x != nil && x.Enabled == on {
-				patch, _, err = withoutEnabled(h.path(layer), func(id string) bool { return id == r.Row })
+				patch, _, err = profile.Forget(h.path(layer), func(id string) bool { return id == r.Row })
 			} else {
-				patch, err = withEnabled(h.path(layer), r.Row, on)
+				patch, err = profile.Enabled(h.path(layer), on, r.Row)
 			}
 			if err == nil && patch == nil {
 				err = stranded(h, r.Profile, rd)
@@ -979,7 +957,7 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 			}
 			changes := []Change{{Path: layer, Data: patch}}
 			if copied = note; note != "" {
-				changes = append([]Change{{Path: "profiles/" + r.Profile + "/profile.yaml", Data: profile}}, changes...)
+				changes = append([]Change{{Path: "profiles/" + r.Profile + "/profile.yaml", Data: file}}, changes...)
 			}
 			// nothing is renamed before boot would admit the change
 			dir, err := view(h, changes)
@@ -1100,62 +1078,15 @@ func rowOf(rd launch.Rendered, id string) *launch.Row {
 	return nil
 }
 
-// view returns a directory that reads as the home h once the files of cs hold their
-// Data, for a render before any rename (ADR-061 decision 17): each directory on the
-// path of a change is a directory of the view, whose other entries are symbolic links
-// into the home. It is under snapshot/, which every home can write, a container with no directory
-// for temporary files too, and holds no list yet, so Home.drop removes it.
+// view returns a directory under snapshot/ that reads as the home h once the files of cs hold their Data, for a
+// render before any rename (ADR-061 decision 17). It holds no list yet, so Home.drop removes it.
 func view(h Home, cs []Change) (string, error) {
-	dir := h.path(snapshotDir + "/view")
-	err := os.MkdirAll(dir, 0o700)
-	if err != nil {
-		return "", err
-	}
-	made := map[string]bool{}
-	var open func(rel string) error
-	open = func(rel string) error {
-		at := filepath.Join(dir, filepath.FromSlash(rel))
-		switch {
-		case made[rel]:
-			return nil
-		case rel != ".":
-			err := open(path.Dir(rel))
-			if err == nil {
-				err = os.Remove(at) // the link to the home's directory
-			}
-			if err == nil || errors.Is(err, fs.ErrNotExist) {
-				err = os.Mkdir(at, 0o700)
-			}
-			if err != nil {
-				return err
-			}
-		}
-		made[rel] = true
-		es, err := os.ReadDir(h.path(rel))
-		for _, e := range es {
-			if err == nil {
-				err = os.Symlink(filepath.Join(h.path(rel), e.Name()), filepath.Join(at, e.Name()))
-			}
-		}
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
+	files := map[string][]byte{}
 	for _, c := range cs {
-		p := filepath.Join(dir, filepath.FromSlash(c.Path))
-		err = open(path.Dir(c.Path))
-		if err == nil {
-			err = os.Remove(p)
-		}
-		if err == nil || errors.Is(err, fs.ErrNotExist) {
-			err = os.WriteFile(p, c.Data, 0o600)
-		}
-		if err != nil {
-			return dir, err
-		}
+		files[c.Path] = c.Data
 	}
-	return dir, nil
+	dir := h.path(snapshotDir + "/view")
+	return dir, profile.View(h.Dir, dir, files)
 }
 
 // composes renders the profile p of the home as boot would, and refuses it when it does
@@ -1166,92 +1097,6 @@ func (l Library) composes(ctx context.Context, h Home, p string) (launch.Rendere
 		err = refused("%s does not compose: %s", p, e)
 	}
 	return rd, err
-}
-
-// withEnabled returns the profile layer at p with the departure {id, enabled: on}: the
-// enabled of an item of the row is set, or such an item is appended.
-func withEnabled(p, id string, on bool) ([]byte, error) {
-	doc, err := itemsOf(p)
-	if err != nil {
-		return nil, err
-	}
-	seq := doc.Content[0]
-	value := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: fmt.Sprint(on)}
-	for _, it := range seq.Content {
-		if v := field(it, "enabled"); v != nil && field(it, "id") != nil && field(it, "id").Value == id {
-			*v = *value
-			return yaml.Marshal(doc)
-		}
-	}
-	seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.MappingNode, Style: yaml.FlowStyle, Content: []*yaml.Node{
-		{Kind: yaml.ScalarNode, Value: "id"}, {Kind: yaml.ScalarNode, Value: id}, {Kind: yaml.ScalarNode, Value: "enabled"}, value}})
-	return yaml.Marshal(doc)
-}
-
-// withoutEnabled returns the profile layer at p with the enabled field of every item of
-// an id that match takes dropped, and an item left with its id alone, nil where
-// nothing changes; and, as JSON, each such item that stays (ADR-047 decision 10).
-func withoutEnabled(p string, match func(id string) bool) ([]byte, []string, error) {
-	doc, err := itemsOf(p)
-	if err != nil {
-		return nil, nil, err
-	}
-	changed, kept := false, []string(nil)
-	doc.Content[0].Content = slices.DeleteFunc(doc.Content[0].Content, func(it *yaml.Node) bool {
-		if id := field(it, "id"); id == nil || !match(id.Value) {
-			return false
-		}
-		for i := 0; i+1 < len(it.Content); i += 2 {
-			if it.Content[i].Value == "enabled" {
-				it.Content, changed = slices.Delete(it.Content, i, i+2), true
-				break
-			}
-		}
-		if len(it.Content) == 2 {
-			changed = true
-			return true
-		}
-		var m map[string]any
-		_ = it.Decode(&m)
-		y, _ := json.Marshal(m)
-		kept = append(kept, string(y))
-		return false
-	})
-	if !changed {
-		return nil, kept, nil
-	}
-	b, err := yaml.Marshal(doc)
-	return b, kept, err
-}
-
-// itemsOf reads the profile layer at p as a list of items, an empty one where it is
-// absent.
-func itemsOf(p string) (*yaml.Node, error) {
-	b, err := os.ReadFile(p)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(b, &doc); err != nil {
-		return nil, refused("%s: %v", p, err)
-	}
-	if len(doc.Content) == 0 {
-		doc = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.SequenceNode}}}
-	}
-	if doc.Content[0].Kind != yaml.SequenceNode {
-		return nil, refused("%s is not a list of items", p)
-	}
-	return &doc, nil
-}
-
-// field returns the value of key in the mapping n, nil for none.
-func field(n *yaml.Node, key string) *yaml.Node {
-	for i := 0; n.Kind == yaml.MappingNode && i+1 < len(n.Content); i += 2 {
-		if n.Content[i].Value == key {
-			return n.Content[i+1]
-		}
-	}
-	return nil
 }
 
 // Remove is plugin remove (ADR-047 decision 10): under the lock it refuses an id the
@@ -1281,6 +1126,12 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 	if err != nil {
 		return def.Change{}, err
 	}
+	if files, err := l.bundled(ctx, r.ID); err != nil || files != nil {
+		if err != nil {
+			return def.Change{}, err
+		}
+		return l.dropBundle(ctx, h, r, files)
+	}
 	var ch def.Change
 	var res error
 	var remote, revoke, left, gone bool
@@ -1290,12 +1141,7 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 		Plan: func() ([]Change, error) {
 			b, _, err := l.profile(ctx, h, r.Profile) // a shipped profile installs nothing
 			if err == nil {
-				b, err = withBundles(b, func(bs []string) ([]string, error) {
-					if i := slices.Index(bs, r.ID); i >= 0 {
-						return slices.Delete(bs, i, i+1), nil
-					}
-					return nil, refused("%s does not install %s", r.Profile, r.ID)
-				})
+				b, err = profile.Without(b, r.Profile, r.ID)
 			}
 			if err != nil {
 				return nil, err
@@ -1314,7 +1160,7 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 				err = def.CannotRemove(rd, r.Profile, r.ID)
 			}
 			lock, werr := withLock(h, r.Profile, r.ID, nil)
-			patch, kept, perr := withoutEnabled(h.path(layer), func(id string) bool { return strings.HasPrefix(id, def.Group(r.ID)+":") })
+			patch, kept, perr := profile.Forget(h.path(layer), func(id string) bool { return strings.HasPrefix(id, def.Group(r.ID)+":") })
 			if err = errors.Join(err, werr, perr); err != nil {
 				return nil, err
 			}

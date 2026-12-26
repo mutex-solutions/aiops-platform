@@ -501,7 +501,7 @@ Scope: the components that change what agents and the gateway receive: the manag
 ![C3 kernel: control path](diagrams/png/04-kernel-control-path.png)
 *Figure 04-kernel-control-path. Source: [diagrams/src/04-kernel-control-path.json](diagrams/src/04-kernel-control-path.json).*
 
-The figure shows the main path, from a key rotation to the listener the gateway loads, and the tables below are complete. It leaves out the provisioned fleet dashboard, which reads `kernel-db` through read-only views (from P2 the optional `aiops-app` has a fleet page too); the `revs` to `compose` call; the sweeper's read through `metricsQuery`; the limits renderers `lren`, which `lrec` calls; the reads and writes of `keys` and `gwr` on `kernel-db` (keys, denylist); and the admin read-back from `lrec` through the gateway (§5.2).
+The figure shows the main path, from a key rotation to the listener the gateway loads, and the tables below are complete. It leaves out the provisioned fleet dashboard, which reads `kernel-db` through read-only views (ADR-064, the addition on the reader login) beside the series of the agents (from P2 the optional `aiops-app` has a fleet page too); the `revs` to `compose` call; the sweeper's read through `metricsQuery`; the limits renderers `lren`, which `lrec` calls; the reads and writes of `keys` and `gwr` on `kernel-db` (keys, denylist); and the admin read-back from `lrec` through the gateway (§5.2).
 
 | ID | Name | Row | Technology | Responsibility |
 |---|---|---|---|---|
@@ -635,7 +635,7 @@ Envoy enforces this table (gap-tenant-gateway §2.3, with A4 and A5 applied).
 | Rules and alerts | `/prometheus/config/v1/rules*`, `/api/v1/alerts`, `/alertmanager/*` | `metrics-store` ruler and Alertmanager | `rules:*`, `alerts:*`: `:read` for GET, `:write` for POST and DELETE | denied | backend limits |
 | Fleet | `/fleet/collector.v1.CollectorService/*` | `kernel-edge` | `fleet`, token forwarded | denied | 8 MiB (gap-remotecfg §1.4) |
 | Auth | `POST /v1/enrol`, `POST /oauth2/token`, `GET /.well-known/jwks.json` | `kernel-edge` | none; `X-Scope-OrgID` removed | n/a | 64 KiB |
-| Admin, internal listener | `/admin/metrics/{compactor/delete_tenant*, ruler/delete_tenant_config, multitenant_alertmanager/delete_tenant_config, runtime_config}`, `/admin/logs/{loki/api/v1/delete, runtime_config}`, `/admin/traces/api/overrides`, `/admin/profiles/runtime_config`; `prefix_rewrite` strips `/admin/<backend>` | the named backend, one route entry per component | `admin`, from the admin-scope issuer only | denied | backend limits |
+| Admin, internal listener | `/admin/metrics/{compactor/delete_tenant*, ruler/delete_tenant_config, multitenant_alertmanager/delete_tenant_config, prometheus/config/v1/rules/watchdog, api/v1/alerts, runtime_config}`, `/admin/logs/{loki/api/v1/delete, runtime_config}`, `/admin/traces/api/overrides`, `/admin/profiles/runtime_config`; `prefix_rewrite` strips `/admin/<backend>` | the named backend, one route entry per component | `admin`, from the admin-scope issuer only | denied | backend limits |
 
 Rules that hold for every route:
 

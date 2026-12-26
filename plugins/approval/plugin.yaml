@@ -62,7 +62,7 @@ configSchema:
       type: string
   type: object
 durable:
-  - {catalog: 4268d2de8d353a1ba98979e1a79d83b4bef7cca48919bd997b2e48c1ac5ba97a, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
+  - {catalog: 8c73950df2fa8141be472943d38c666a3462fa0242e82242c79f71f270e9b9f6, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
   - {class: reconcile, kind: jobKind, name: sweep}
 requires:
   pluginApi: "0.6"

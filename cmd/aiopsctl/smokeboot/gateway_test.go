@@ -203,7 +203,9 @@ func TestGatewayRendererOnDSN(t *testing.T) {
 // a revoked token reaches the listener file through the outbox with no other call, and a row
 // that starts again knows the version of a key from its first render.
 func TestTheGatewayFollowsAuthOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	clocks, clockPlugin := clockfake.NewAt(time.Now().UTC().Truncate(time.Second))
 	keks, decode := keklocalfile.Plugin, keklocalfile.Plugin.Decode
 	keks.Decode = func(any) (any, error) { return decode(map[string]any{"key": "the-32-bytes-of-a-key-for-a-test"}) }

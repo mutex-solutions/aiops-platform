@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	clock "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
@@ -59,7 +60,7 @@ const (
 // Apply provides llm and llmProviders on c, and opens the surface where cfg turns it on.
 func Apply(c *kernel.Context, cfg Config) error {
 	dir, comp, m := tenants.Key.Of(c), composition.Key.Of(c), metrics.For(c)
-	g := &gateway{Config: cfg, act: c, db: sql.Key.Of(c), clk: clock.Key.Of(c), log: kernel.LoggerKey.Of(c).For(c), pii: pii.Key.Of(c),
+	g := &gateway{Config: cfg, act: c, db: sql.Key.Of(c), audit: audit.Key.Of(c), clk: clock.Key.Of(c), log: kernel.LoggerKey.Of(c).For(c), pii: pii.Key.Of(c),
 		leases: limiter.Key.Of(c), switches: launch.KillSwitchesKey.Of(c), tenants: dir,
 		table: tenants.NewTable[llmproviders.Provider](c, llmproviders.Key, dir, comp), trees: tenanttrees.Follow(c),
 		asks: llm.Requests.Bind(c, dir, comp), routes: llm.Routes.Bind(c), wake: make(chan struct{}, 1), open: map[*run]bool{},
@@ -86,6 +87,7 @@ type gateway struct {
 	Config
 	act      *kernel.Context
 	db       sql.DB
+	audit    audit.Audit
 	clk      clock.Clock
 	log      *slog.Logger
 	pii      pii.PII
@@ -168,7 +170,7 @@ func (g *gateway) asked(ctx context.Context, a llm.Asked) (llm.Tier, error) {
 	if err != nil {
 		return "", err
 	}
-	within, cancel := context.WithTimeout(ctx, 5*time.Second)
+	within, cancel := context.WithTimeout(gate.For(ctx, g.tenants), 5*time.Second)
 	defer cancel()
 	d := g.asks.Check(within, aud, a)
 	if d.Verdict != llm.Allow {

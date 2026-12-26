@@ -49,6 +49,7 @@ type secretsSite struct {
 	*pgSite
 	*conformance.Env
 	directory *tenantsfake.Fake
+	rows      *compositionfake.Reader
 	chain     *kernel.Fiber // of the fake of audit, which a test disposes that mounts the real one
 }
 
@@ -58,6 +59,7 @@ func newSecretsSite(t *testing.T, more ...kernel.Plugin) *secretsSite {
 	t.Helper()
 	s := &secretsSite{pgSite: openSite(t)}
 	comp, compPlugin := compositionfake.New()
+	s.rows = comp
 	kerneltest.Mount(s.root, compPlugin)
 	rows := conformance.NewRows(t, s.root)
 	own := s.launcher.TableFn
@@ -117,7 +119,9 @@ func (s *secretsSite) process(t *testing.T, key string) *kernel.Fiber {
 	t.Helper()
 	_, chain := auditfake.New()
 	var directory kernel.Plugin
-	s.directory, directory = tenantsfake.NewDirectory(conformance.Tenants()...)
+	if s.directory, directory = tenantsfake.NewDirectory(conformance.Tenants()...); s.rows != nil { // a site with a composition
+		s.directory, directory = tenantsfake.NewDirectoryWithComposition(conformance.Tenants()...)
+	}
 	kerneltest.Mount(s.root, directory)
 	s.chain = s.root.Plugin(chain, nil)
 	if err := s.chain.Await(t.Context()); err != nil {
@@ -178,7 +182,9 @@ func (s *secretsSite) copyTo(t *testing.T, from, to conformance.At) {
 // TestSecretsSuiteOnDSN is the suite of secrets on the real chain, whose purge goes through
 // durablePurge.
 func TestSecretsSuiteOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	conformance.Run(t, func(t *testing.T) *conformance.Env { return newSecretsSite(t).Env })
 }
 

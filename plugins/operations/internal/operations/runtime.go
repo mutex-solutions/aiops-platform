@@ -183,11 +183,15 @@ func (l Library) verifyRemote(ctx context.Context, r def.SpecRequest, h Home, sr
 func (l Library) remoteSuites(ctx context.Context, image string, src source, a trusted, th Home, ref string, seed launch.Seed) (string, string, error) {
 	dir := filepath.Join(filepath.Dir(th.Dir), "plugin")
 	bundle, err := fetchLayer(ctx, src, a.m, layerBundle)
+	var fixtures []byte
 	if err == nil {
-		err = errors.Join(os.Mkdir(dir, 0o700), os.WriteFile(filepath.Join(dir, "plugin.yaml"), a.file, 0o600), os.WriteFile(filepath.Join(dir, "bundle.yaml"), bundle, 0o600))
+		fixtures, err = fetchLayer(ctx, src, a.m, layerFixtures)
+	}
+	if err == nil {
+		err = errors.Join(os.Mkdir(dir, 0o700), os.WriteFile(filepath.Join(dir, "plugin.yaml"), a.file, 0o600), os.WriteFile(filepath.Join(dir, "bundle.yaml"), bundle, 0o600), unpack(dir, "fixtures", fixtures))
 	}
 	if err != nil {
-		return "fail", fmt.Sprintf("the bundle of %s@%s: %v", a.ID, a.Version, err), nil
+		return "fail", fmt.Sprintf("the bundle and the fixtures of %s@%s: %v", a.ID, a.Version, err), nil
 	}
 	sum, ds, err := l.unpacked(ctx, dir, a.ID)
 	switch {

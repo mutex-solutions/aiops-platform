@@ -1,0 +1,13 @@
+usage: aiopsctl change request <action> --target <entity> [--params <json>] [--executor <name>]
+
+Ask for an action on a target. Somebody else has to approve it before anything is written.
+
+Flags:
+  --target <entity>  what to change, such as workload:prod/shop/Deployment/web
+  --params <json>    the parameters of the action, such as {"replicas": 3}
+  --executor <name>  the executor whose action it is
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

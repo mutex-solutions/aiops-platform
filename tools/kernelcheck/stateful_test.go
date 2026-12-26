@@ -15,17 +15,19 @@ import (
 // outside are the plugins with a schema that lack a need of the convention, and which. A plugin that
 // loses one or gets one is changed here and in 03-c3-kernel.md section 3, where the reason is.
 var outside = map[string][]string{
-	"audit-chain":      {"sql", "tenants", "audit"},
-	"compliance":       {"tenants"},
-	"durable":          {"sql", "tenants", "audit"},
-	"events-outbox":    {"sql", "tenants", "audit"},
-	"fleet":            {"tenants"},
-	"jobs-queue":       {"sql", "tenants", "audit"},
-	"kv-postgres":      {"sql", "tenants", "audit"},
-	"llm-gateway":      {"audit"},
-	"storm-mode":       {"audit"},
-	"tenant-directory": {"tenants"},
-	"tenant-lifecycle": {"sql", "tenants", "audit"},
+	"agent-runs":         {"audit"},
+	"audit-chain":        {"sql", "tenants", "audit"},
+	"chat-surface-slack": {"tenants"},
+	"compliance":         {"tenants"},
+	"durable":            {"sql", "tenants", "audit"},
+	"events-outbox":      {"sql", "tenants", "audit"},
+	"fleet":              {"tenants"},
+	"jobs-queue":         {"sql", "tenants", "audit"},
+	"kv-postgres":        {"sql", "tenants", "audit"},
+	"paging":             {"audit"},
+	"storm-mode":         {"audit"},
+	"tenant-directory":   {"tenants"},
+	"tenant-lifecycle":   {"sql", "tenants", "audit"},
 }
 
 // Every plugin with a schema injects sql, tenants and audit, or 03-c3-kernel.md section 3 names it

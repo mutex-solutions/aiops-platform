@@ -1,0 +1,5 @@
+# The row of aiops/remediation-executor-kubernetes as an artifact carries it: one row, disabled. clusters
+# names each cluster as its alerts do, with the address, the authority and a read credential. An action
+# on a cluster that is not there is refused before anybody is asked to approve it.
+- insert:
+    - {id: remediation-executor-kubernetes, plugin: aiops/remediation-executor-kubernetes, roles: [worker], enabled: false, config: {}}

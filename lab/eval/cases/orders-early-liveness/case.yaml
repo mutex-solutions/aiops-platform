@@ -1,0 +1,11 @@
+# The probe for a hang asks for a path that is not there and forgives nothing, so the node ends each new
+# copy after two seconds.
+version: 1
+id: orders-early-liveness
+target: workload
+needs: [cluster]
+path: git
+inject:   {run: inject.sh, timeout: 2m}
+tookHold: {run: took-hold.sh, timeout: 10m}
+heal:     {run: heal.sh, timeout: 5m}
+healed:   {run: healed.sh, timeout: 15m}

@@ -15,6 +15,8 @@ runtimes: [inproc]
 uses:
   - {key: catalog, major: 0, as: need}
   - {key: composition, major: 0, as: need}
+  - {key: logger, major: 0, as: need}
+  - {key: metrics, major: 0, as: want}
   - {key: profileContext, major: 0, as: need}
   - {key: registry, major: 0, as: need}
 provides:
@@ -26,7 +28,17 @@ hooks:
 configSchema:
   $schema: https://json-schema.org/draft/2020-12/schema
   additionalProperties: false
-  properties: {}
+  properties:
+    every:
+      default: 15s
+      pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
+      type: string
+    keys:
+      items:
+        type: string
+      type: array
+    platformHealth:
+      type: string
   type: object
 durable: []
 requires:
@@ -35,4 +47,5 @@ requires:
     composition: ["0.3"]
     health: ["0.1"]
     launch: ["0.9"]
+    metrics: ["0.1"]
     plugininventory: ["0.1"]

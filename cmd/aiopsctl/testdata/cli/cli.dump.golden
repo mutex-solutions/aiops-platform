@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump
-digest sha256:5b97555761c3f0940df50371c32d1379dd26986b91745f4a26b0621a534cc546
+digest sha256:e56aa739cf175d83d38d1b27c215671907d3407076e7121a8577f55c854adabe
 roles all
 
 ##  (layer 0)
@@ -35,7 +35,7 @@ row plugin-index plugin=aiops/plugin-index enabled=true required=false group=fal
 
 row plugin-manager plugin=aiops/plugin-manager enabled=false required=false group=false roles=worker
   config {}
-  # enabled set by layer 1 (bundle:aiops-cli) bundles/aiops-cli/bundle.yaml:19
+  # enabled set by layer 1 (bundle:aiops-cli) bundles/aiops-cli/bundle.yaml:38
 
 row log-export plugin=aiops/log-export enabled=true required=false group=false roles=api,edge,worker
   config {}
@@ -72,6 +72,27 @@ row command-index plugin=aiops/command-index enabled=true required=false group=f
 row command-audit plugin=aiops/command-audit enabled=true required=false group=false roles=-
   config {}
 
+row command-ask plugin=aiops/command-ask enabled=true required=false group=false roles=-
+  config {}
+
+row command-eval plugin=aiops/command-eval enabled=true required=false group=false roles=-
+  config {}
+
+row command-incident plugin=aiops/command-incident enabled=true required=false group=false roles=-
+  config {}
+
+row command-dead-man plugin=aiops/command-dead-man enabled=true required=false group=false roles=-
+  config {}
+
+row command-change plugin=aiops/command-change enabled=true required=false group=false roles=-
+  config {}
+
+row command-lease plugin=aiops/command-lease enabled=true required=false group=false roles=-
+  config {}
+
+row dialer-guarded plugin=aiops/dialer-guarded enabled=true required=false group=false roles=-
+  config {}
+
 ## required set
 rows cli, loader, readiness, reload, restart-policy
 keys none
@@ -84,6 +105,7 @@ key composition: loader
 key configRefsDryRun: config-refs
 key configRefsReady: config-refs
 key configRefsResolvers: config-refs
+key dialer: dialer-guarded
 key health: plugin-inventory
 key loader: loader
 key logs: log-export
@@ -95,7 +117,7 @@ key reload: reload
 key tracer: telemetry
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:76e1e22433c1176ba93b5792b1caa7d0310da6af50ce3a5b7dc00cc76a16cc97 is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:540b5e478a76debe69763e0be9fc1fd1892b5f4b4e860b78dbe3bdbc467be00d is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)

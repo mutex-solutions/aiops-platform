@@ -38,7 +38,7 @@ func TestShipsSelfHostFull(t *testing.T) {
 			bundles = append(bundles, name)
 		}
 	}
-	if want := []string{"aiops-core", "aiops-base", "aiops-stack", "agent-base", "aiops-selfhost"}; !slices.Equal(bundles, want) {
+	if want := []string{"aiops-core", "aiops-base", "aiops-datasources", "aiops-stack", "aiops-dashboards", "agent-base", "aiops-pillars-mvp", "aiops-selfhost"}; !slices.Equal(bundles, want) {
 		t.Errorf("self-host-full holds the rows of the bundles %v, want %v", bundles, want)
 	}
 }

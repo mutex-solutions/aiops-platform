@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Command mplsources is the MPL-2.0 release check of ADR-044 decision 6
 // (08-profiles-roadmap-adrs.md §5.1 L8): it fails when a module that the release image
 // links under MPL-2.0 has no zip in the archive the release keeps whose h1 hash equals

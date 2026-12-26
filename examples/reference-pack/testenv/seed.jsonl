@@ -1,0 +1,6 @@
+{"_time":"2026-12-20T08:31:07Z","_msg":"upgrade postgresql-17:amd64 17.6-1 17.7-1","host_id":"4c1f9a7be2d04f1c9a55d2e70b8c6310","host_name":"db-1","evidence":"change","source":"package","operation":"upgrade","outcome":"succeeded","target":"postgresql-17"}
+{"_time":"2026-12-20T08:31:12Z","_msg":"Restarted postgresql.service","host_id":"4c1f9a7be2d04f1c9a55d2e70b8c6310","host_name":"db-1","evidence":"change","source":"unit","operation":"restart","outcome":"succeeded","target":"postgresql.service"}
+{"_time":"2026-12-20T08:44:20Z","_msg":"checkpoints are occurring too frequently (9 seconds apart)","host_id":"4c1f9a7be2d04f1c9a55d2e70b8c6310","host_name":"db-1","source":"journal","unit":"postgresql.service","level":"warning"}
+{"_time":"2026-12-20T08:57:41Z","_msg":"could not write to file \"pg_wal/xlogtemp.4711\": No space left on device","host_id":"4c1f9a7be2d04f1c9a55d2e70b8c6310","host_name":"db-1","source":"journal","unit":"postgresql.service","level":"error"}
+{"_time":"2026-12-20T08:57:43Z","_msg":"the database system is shutting down","host_id":"4c1f9a7be2d04f1c9a55d2e70b8c6310","host_name":"db-1","source":"journal","unit":"postgresql.service","level":"error"}
+{"_time":"2026-12-20T08:58:02Z","_msg":"served cart 1000 in 12ms","host_id":"b7e0d4c25f3a4b0c8a1e6d9f02c4a7e8","host_name":"web-1","source":"journal","unit":"shop.service","level":"info"}

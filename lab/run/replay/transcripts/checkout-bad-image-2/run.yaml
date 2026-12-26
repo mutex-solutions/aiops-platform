@@ -1,0 +1,21 @@
+# The metrics store is away: the second failure withdraws the tool, and the answer stands on the logs
+# alone.
+version: 1
+case: checkout-bad-image
+run: 2
+alerts:
+  - {rule: workload-rollout-stuck, after: 2m32s, start: 2027-01-12T09:14:00Z, summary: "1 of 3 replicas of checkout is not available for 2 minutes",
+     labels: {cluster: shop-east, namespace: shop, workload_kind: Deployment, workload: checkout}}
+changes:
+  - {id: chg-41, match: same key, source: shop-deploy, at: 2027-01-12T09:11:28Z, targets: ["workload:shop-east/shop/Deployment/checkout"], summary: checkout image 2.4.0 to 2.4.1}
+signals: [metrics, logs]
+metrics:
+  - query: "kube_deployment_status_replicas_available{namespace=\"shop\"}"
+    away: true
+logs:
+  - query: "{namespace=\"shop\"} |= \"checkout\""
+    streams:
+      - labels: {namespace: "shop", pod: "checkout-6c9d7"}
+        lines:
+          - {at: 2027-01-12T09:15:02Z, text: "Failed to pull image \"registry.shop.example/checkout:2.4.1\": not found"}
+          - {at: 2027-01-12T09:13:41Z, text: "Back-off pulling image \"registry.shop.example/checkout:2.4.1\""}

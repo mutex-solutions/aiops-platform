@@ -1,0 +1,5 @@
+# The row of aiops/annotator as an artifact carries it: one row, disabled. A site names its dashboard
+# server in url, and puts the token of a service account of its organisation into the secret that
+# auth.secret names.
+- insert:
+    - {id: annotator, plugin: aiops/annotator, roles: [worker], enabled: false, config: {url: "http://localhost:3000"}}

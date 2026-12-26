@@ -75,7 +75,9 @@ var everyClass = []any{"incidents", "approvals", "digests", "pages"}
 // TestNotifierWebhookSuiteOnDSN is the suite of a notifier on the row beside the real rows of
 // kv, secrets, sql, durable and dialer.
 func TestNotifierWebhookSuiteOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	conformance.Run(t, func(t *testing.T) (conformance.Subject, *kernel.Root) {
 		s := newNotifiersSite(t)
 		// The suite mounts the registry after the row, so nothing waits for the row here.

@@ -1,0 +1,15 @@
+# Layout: 07-c4-plugin-sdk.md section 4.1 (R13), fixed by ADR-060 decision 7.
+# Contract: 00-decisions.md section 4.1, 05-c3-pillars.md section 5.5, 07-c4-plugin-sdk.md
+# sections 4.3 and 8.2, ADR-053 part 2 and its addition on this definition, ADR-047 decisions
+# 75 and 77, ADR-052 decisions 2 and 11. It is contrib for a remote tool and callback for a remote
+# harness, which is the mark both (ADR-048 decision 16, its note of 2026-12-24): tools.proto has a
+# service for each, and sdk/remote/def/tools/v0 the adapter.
+key: tools
+version: "0.1"
+stability: preview
+class: {provider: bound, consumer: open}
+remote: both
+suite: 1
+hooks:
+  tools/pre-execute: {stages: [default], access: open, remote: "no"}
+  tools/post-execute: {stages: [default], access: signed, remote: "no"}

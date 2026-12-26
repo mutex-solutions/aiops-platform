@@ -1,0 +1,4 @@
+# The row of aiops/reload-watch-files as an artifact carries it: one row, disabled (ADR-060 decision 19).
+# aiops-dev composes it.
+- insert:
+    - {id: reload-watch-files, plugin: aiops/reload-watch-files, roles: [edge, api, worker], enabled: false}

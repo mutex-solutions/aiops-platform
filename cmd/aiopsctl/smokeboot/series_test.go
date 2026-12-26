@@ -37,6 +37,7 @@ import (
 	limiter "github.com/mutex-solutions/aiops-platform/sdk/def/limiter/v0"
 	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	secrets "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0"
+	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
@@ -72,6 +73,7 @@ type workload struct {
 	audit    audit.Audit
 	tenants  tenants.Tenants
 	authz    tenants.Authz
+	signals  signals.Registry
 	row      *kernel.Context
 	gathered atomic.Pointer[metrics.Metrics]
 	refused  atomic.Bool // the subscriber refused one event
@@ -84,14 +86,15 @@ func (w *workload) plugin() kernel.Plugin {
 	return plugin.Define(plugin.Spec[struct{}]{
 		ID: workloadID,
 		Inject: []kernel.Dep{kernel.Need(sql.Key), kernel.Need(jobs.Key), kernel.Need(events.Key), kernel.Need(secrets.Key), kernel.Need(kv.Key),
-			kernel.Need(blob.Key), kernel.Need(limiter.Key), kernel.Need(httpdef.Key), kernel.Need(audit.Key), kernel.Need(tenants.Key), kernel.Need(tenants.AuthzKey), kernel.Want(metrics.Key)},
+			kernel.Need(blob.Key), kernel.Need(limiter.Key), kernel.Need(httpdef.Key), kernel.Need(audit.Key), kernel.Need(tenants.Key), kernel.Need(tenants.AuthzKey), kernel.Need(signals.Key),
+			kernel.Want(metrics.Key)},
 		Durable: durable.Spec{KV: true, Blob: true, Secrets: true,
 			Schema:   &durable.Schema{Version: 1, Migrations: []durable.Migration{{Version: 1, Kind: durable.MigrationExpand, SQL: "CREATE TABLE entries (tenant_id text NOT NULL, id text NOT NULL, PRIMARY KEY (tenant_id, id));"}}},
 			JobKinds: []durable.JobKind{{Name: "ends", Class: durable.QueueReconcile}, {Name: "fails", Class: durable.QueueReconcile}, {Name: "panics", Class: durable.QueueReconcile}, {Name: "snoozes", Class: durable.QueueReconcile}}},
 		Apply: func(c *kernel.Context, _ *struct{}) error {
 			w.row, w.db, w.jobs, w.events, w.secrets = c, sql.Key.Of(c), jobs.Key.Of(c), events.Key.Of(c), secrets.Key.Of(c)
 			w.kv, w.blob, w.limiter, w.audit = kv.Key.Of(c), blob.Key.Of(c), limiter.Key.Of(c), audit.Key.Of(c)
-			w.tenants, w.authz = tenants.Key.Of(c), tenants.AuthzKey.Of(c)
+			w.tenants, w.authz, w.signals = tenants.Key.Of(c), tenants.AuthzKey.Of(c), signals.Key.Of(c)
 			c.When([]kernel.Dep{kernel.Need(metrics.Key)}, func(m *kernel.Context) error {
 				v := metrics.Key.Of(m)
 				w.gathered.Store(&v)
@@ -193,6 +196,36 @@ func (w *workload) run(t *testing.T) {
 	}), nil)
 }
 
+// sends has a sender post an alert, and a payload that is none, to the public listener at the address.
+func (w *workload) sends(t *testing.T, at string) {
+	t.Helper()
+	_, token, err := w.signals.CreateToken(tenantsfake.As(t.Context(), "default"), "seeded sender")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodies := []string{`{"signals": [{"id": "seeded", "startsAt": "2026-01-02T03:04:05Z", "labels": {"service": "seeded", "severity": "warning"}}]}`, `{"signals": 7}`}
+	for end := time.Now().Add(30 * time.Second); len(bodies) > 0; {
+		req, err := nethttp.NewRequestWithContext(t.Context(), nethttp.MethodPost, "http://"+at+signals.Prefix+"signal-ingest-generic-json", strings.NewReader(bodies[0]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		res, err := nethttp.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		// The row of the sender mounts after signals, and the tenant is made after the boot.
+		if (res.StatusCode == nethttp.StatusNotFound || res.StatusCode == nethttp.StatusForbidden) && time.Now().Before(end) {
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		if bodies = bodies[1:]; res.StatusCode != nethttp.StatusOK {
+			t.Errorf("a payload is answered %d, want 200", res.StatusCode)
+		}
+	}
+}
+
 // said is what the process writes.
 type said struct {
 	mu sync.Mutex
@@ -216,7 +249,7 @@ func linked(t *testing.T, p kernel.Plugin) (d serve.Distribution) {
 	}
 	var defs []plugingen.Definition
 	var ran []string
-	for _, name := range []string{"audit", "blob", "durable", "events", "http", "jobs", "kv", "limiter", "metrics", "secrets", "sql", "tenants"} {
+	for _, name := range []string{"audit", "blob", "durable", "events", "http", "jobs", "kv", "limiter", "metrics", "secrets", "signals", "sql", "tenants"} {
 		src, err := os.ReadFile(filepath.Join("..", "..", "..", "sdk", "def", name, "v0", "definition.yaml"))
 		if err != nil {
 			t.Fatal(err)
@@ -337,6 +370,17 @@ func seriesOf(t *testing.T, enough func([]metrics.Series) error) []metrics.Serie
 		t.Fatal("the workload did not mount")
 	}
 	w.run(t)
+	public := regexp.MustCompile(`http listener open.*listener=public.*?(127\.0\.0\.1:\d+)`).FindStringSubmatch(log.String())
+	if public == nil {
+		t.Fatal("the process names no address of the public listener")
+	}
+	// A job makes the tenant of the site after the boot, and until then no payload is taken for it.
+	for end := time.Now().Add(30 * time.Second); !strings.Contains(log.String(), `msg="a tenant is made"`); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the tenant default is not made")
+		}
+	}
+	w.sends(t, public[1])
 	at, client, _ := harness.Internal(t, home)
 	res, err := client.Get(at + routePath)
 	if err != nil {
@@ -387,6 +431,7 @@ plugin=aiops/blob-s3 operation=delete outcome=ok aiops_blob_operation_seconds
 plugin=aiops/blob-s3 operation=get outcome=error aiops_blob_operation_seconds
 plugin=aiops/blob-s3 operation=get outcome=ok aiops_blob_operation_seconds
 plugin=aiops/blob-s3 operation=put outcome=ok aiops_blob_operation_seconds
+plugin=aiops/casefile aiops_correlate_incident_seconds
 plugin=aiops/durable outcome=ok aiops_durable_migration_total
 plugin=aiops/events-outbox outcome=error aiops_events_deliver_total
 plugin=aiops/events-outbox outcome=ok aiops_events_deliver_total
@@ -412,8 +457,12 @@ plugin=aiops/limiter outcome=refused aiops_limiter_lease_total
 plugin=aiops/secrets outcome=error aiops_secrets_read_total
 plugin=aiops/secrets outcome=not_found aiops_secrets_read_total
 plugin=aiops/secrets outcome=ok aiops_secrets_read_total
+plugin=aiops/signal-core row=signal-ingest-generic-json aiops_ingest_ack_seconds
+plugin=aiops/signal-core row=signal-ingest-generic-json aiops_ingest_refused_total
 plugin=aiops/sql-platform outcome=ok aiops_sql_platform_seconds
 plugin=aiops/sql-postgres outcome=error aiops_sql_transaction_seconds
+plugin=aiops/plugin-inventory key=http aiops_inventory_key_up
+plugin=aiops/plugin-inventory key=sql aiops_inventory_key_up
 plugin=aiops/sql-postgres outcome=ok aiops_sql_transaction_seconds
 plugin=aiops/tenant-directory outcome=denied aiops_authz_check_total
 plugin=aiops/tenant-directory outcome=error aiops_authz_check_total
@@ -435,13 +484,23 @@ func lacks(got []metrics.Series) error {
 // http-server counts the requests of identity, its verifiers, admin-api and approval-surface-api; and
 // whoever dials counts the calls through dialer-guarded. approval and remediation have one each, of a
 // ticket that ends and of a write, which their own tests hold, since the release has no executor.
-// The other rows of the policy spine have none, and storm-mode of S8b has none.
+// The other rows of the policy spine have none, and storm-mode and correlate of S8b have none. router measures the
+// first notice of an incident, and the workload has no target for one.
+// signal-core counts the payloads of the rows of senders, paging the pages and chat the envelopes, of which
+// the workload has none. An alert of it opens an incident, whose run fails once it asks for a model: whether the rows
+// of the agent runtime have counted that by then is not certain.
 var silent = []string{"aiops/tenant-handle", "aiops/identity", "aiops/identity-service-token", "aiops/admin-api", "aiops/approval-surface-api", "aiops/dialer-guarded",
-	"aiops/approval", "aiops/remediation", "aiops/pii-pseudonym", "aiops/change-hub", "aiops/credential-lease", "aiops/verify-readback", "aiops/notifications", "aiops/notifier-webhook", "aiops/storm-mode"}
+	"aiops/approval", "aiops/remediation", "aiops/pii-pseudonym", "aiops/change-hub", "aiops/credential-lease", "aiops/verify-readback", "aiops/verify-alert-cleared", "aiops/notifications", "aiops/notifier-webhook", "aiops/storm-mode",
+	"aiops/signal-ingest-generic-json", "aiops/correlate", "aiops/router", "aiops/chat", "aiops/paging", "aiops/content",
+	"aiops/llm-gateway", "aiops/tools", "aiops/tool-oncall-who", "aiops/agent-runs", "aiops/ask-api", "aiops/harness-native", "aiops/loop-budget", "aiops/loop-repeat-guard",
+	"aiops/loop-tool-failures", "aiops/loop-compaction", "aiops/context-pack", "aiops/rca-contract"}
 
 // Each provider of aiops-base records its own series, under its own plugin id, in the boot of
 // the release (ADR-064 decision 18).
 func TestProvidersRecordTheirSeriesOnDSN(t *testing.T) {
+	if smokeboot.InOwnProcess(t) {
+		return
+	}
 	bundle, err := fs.ReadFile(dist.Shipped(), "bundles/aiops-base/bundle.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -460,7 +519,13 @@ func TestProvidersRecordTheirSeriesOnDSN(t *testing.T) {
 // A series is for good and for every reader of the store that holds it, so none names what a
 // plugin stores or asks for: no secret, key, topic, path or text of an error.
 func TestSeriesHoldNoIdentifier(t *testing.T) {
-	labels := []string{metrics.LabelPlugin, metrics.LabelTenant, "code", "kind", "listener", "operation", "outcome"}
+	if smokeboot.InOwnProcess(t) {
+		return
+	}
+	labels := []string{metrics.LabelPlugin, metrics.LabelTenant, "code", "kind", "listener", "operation", "outcome",
+		"state", // of an investigation, one of the states of incidents.RunState
+		"key",   // of aiops_inventory_key_up: the names of definitions that aiops-base lists
+		"row"}   // the names of the rows of senders
 	for _, s := range seriesOf(t, lacks) {
 		for _, l := range s.Labels {
 			if !slices.Contains(labels, l.Key) {

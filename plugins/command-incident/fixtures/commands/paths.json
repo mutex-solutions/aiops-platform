@@ -1,0 +1,10 @@
+[
+  {"path": "incident ack", "summary": "Acknowledge the page of an incident, so that nobody more is asked."},
+  {"path": "incident investigate", "summary": "Have an incident investigated, or investigated again."},
+  {"path": "incident list", "summary": "List the open incidents, the newest first."},
+  {"path": "incident merge", "summary": "End an incident and give its alerts to another one."},
+  {"path": "incident rate", "summary": "Say whether the last answer on an incident helped, what fixed it, or both."},
+  {"path": "incident resolve", "summary": "Resolve an incident."},
+  {"path": "incident show", "summary": "Show an incident with its alerts and its last answer."},
+  {"path": "incident timeline", "summary": "Print the timeline of an incident."}
+]

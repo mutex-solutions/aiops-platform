@@ -86,9 +86,6 @@ func (e envelope) Kind() string { return e.kind }
 type stamp struct {
 	Tenant string `json:"aiops_tenant"` // "" for a job of the platform
 	Scope  string `json:"aiops_scope"`
-	// Unowned is since when the job waits for a handler, in seconds of Unix time, 0 for one
-	// that had a handler at its last attempt.
-	Unowned int64 `json:"aiops_unowned,omitempty"`
 }
 
 func (k kind) stamp(tenant string) []byte {
@@ -267,8 +264,8 @@ func (v *view) find(ctx context.Context, tx pgx.Tx, tenant, id string, fn func(t
 	return fn(tx, n, state)
 }
 
-// Cancel is River's: a job that waits is final at once, and the process that runs one is
-// told to end the context of the attempt, whose result then changes nothing.
+// Cancel is River's: a job that waits is final at once, and the process that runs one reads
+// within two seconds that the context of the attempt has to end, whose result then changes nothing.
 func (v *view) Cancel(ctx context.Context, id string) error {
 	return v.own(ctx, id, v.cancel(ctx))
 }

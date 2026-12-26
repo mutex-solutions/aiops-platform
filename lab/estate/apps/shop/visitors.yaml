@@ -1,0 +1,22 @@
+# The visitors, who order at a steady rate.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: visitors, labels: {app: visitors}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: visitors}}
+  template:
+    metadata: {labels: {app: visitors}}
+    spec:
+      containers:
+        - name: visitors
+          image: shop.example/shop:2.4.0
+          args: [visitors, --rate=2]
+          env:
+            - {name: FRONT_URL, value: "http://checkout:8080"}
+            - {name: OTEL_SERVICE_NAME, value: visitors}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "service.namespace=shop,k8s.cluster.name=shop-east"}
+            - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://aiops-agent-receiver.telemetry:4318"}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 5}
+          resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 128Mi}}

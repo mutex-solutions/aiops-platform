@@ -29,6 +29,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/connector"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -193,6 +194,15 @@ func Suite(t *testing.T, def string, revision int, obligations []string, table m
 			t.Errorf("%s: no recorded case in %s: %v", id, p, orNotJSON(err))
 		}
 	}
+	reports(def, revision, obligations, failed)
+	for _, r := range rows {
+		t.Run(r.ID, func(t *testing.T) { run(t, table[r.Plugin].Plugin, r.Config, fixtures) })
+	}
+}
+
+// reports sets the report of the suite of def: each obligation once that is in failed or of which a row
+// failed the test, and then what is said of why.
+func reports(def string, revision int, obligations []string, failed map[string]bool, why ...string) {
 	setReport(func(names []string) any {
 		for _, n := range names {
 			if parts := strings.Split(n, "/"); len(parts) == 3 {
@@ -205,10 +215,35 @@ func Suite(t *testing.T, def string, revision int, obligations []string, table m
 				r.Failed = append(r.Failed, id)
 			}
 		}
+		r.Failed = append(r.Failed, why...)
 		return r
 	})
+}
+
+// Replayed runs the suite of the registry def, of the revision, on each row of the pack that feeds it, on
+// what the connector scenario replays (ADR-047 decision 97): run mounts the plugin of the row with its
+// config, in which its far end is a server of the recording, and runs the suite. Where the recording does
+// not read, every obligation fails, and the report says why.
+func Replayed(t *testing.T, def string, revision int, obligations []string, table map[string]Instantiable,
+	run func(t *testing.T, p kernel.Plugin, r *connector.Row)) {
+	dir := os.Getenv(PackVar)
+	rows, err := Rows(dir, table, def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := map[string]bool{}
+	tape, faults := connector.Read(dir, def)
+	if len(faults) > 0 {
+		for _, id := range obligations {
+			failed[id] = true
+		}
+		t.Error(strings.Join(faults, "\n"))
+	}
+	reports(def, revision, obligations, failed, faults...)
 	for _, r := range rows {
-		t.Run(r.ID, func(t *testing.T) { run(t, table[r.Plugin].Plugin, r.Config, fixtures) })
+		if len(faults) == 0 {
+			t.Run(r.ID, func(t *testing.T) { run(t, table[r.Plugin].Plugin, tape.Row(t, r.ID)) })
+		}
 	}
 }
 

@@ -6,18 +6,23 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
+	"github.com/mutex-solutions/aiops-platform/dist"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
+	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -60,7 +65,9 @@ const runtimeSwitch = "AIOPS_PLUGIN_CHECK_RUNTIME"
 
 // plugins returns, by slash path from the repository root, each directory under plugins/
 // and examples/ that holds a plugin.yaml: the plugins that standing rule 2 holds to plugin
-// check and to a T3 boot of their row (ADR-060 decision 32).
+// check and to a T3 boot of their row (ADR-060 decision 32). A connector pack has no code: its rows
+// are of other plugins, and test/connector holds it to plugin check, with the suites that a release
+// embeds, and boots its rows in the connector scenario.
 func plugins(t *testing.T, repo string) []string {
 	t.Helper()
 	var out []string
@@ -70,7 +77,17 @@ func plugins(t *testing.T, repo string) []string {
 			t.Fatal(err)
 		}
 		for _, f := range found {
-			out = append(out, tree+"/"+filepath.Base(filepath.Dir(f)))
+			data, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, err := boot.ReadManifest(f, data, boot.ManifestLenient)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(m.Runtimes) > 0 {
+				out = append(out, tree+"/"+filepath.Base(filepath.Dir(f)))
+			}
 		}
 	}
 	return out
@@ -172,9 +189,12 @@ func TestOperationsPluginCheckBoundsNestedRaceTests(t *testing.T) {
 
 // remoteExamples are the examples of remote code, each with the registry whose suite step 5 runs on
 // it: the echoer and the stamper of S2b, and the notifier of S5 in Go and in Python, which listens
-// on the gate notify/pre-send too, so that step 4 asks it (ADR-066 decisions 7 and 12).
+// on the gate notify/pre-send too, so that step 4 asks it (ADR-066 decisions 7 and 12), and the
+// parser of S8b, whose suite reads the payloads of its fixtures. The harness of S8a reaches the model and
+// the tools of the suite by its callbacks alone (ADR-051 decision 14).
 var remoteExamples = map[string]string{"examples/echoer-remote": "echoers", "examples/stamper-remote": "stampers",
-	"examples/notifier-remote": "notifiers", "examples/notifier-remote-python": "notifiers"}
+	"examples/notifier-remote": "notifiers", "examples/notifier-remote-python": "notifiers", "examples/signal-ingest-remote": "signals",
+	"examples/harness-remote": "harnesses"}
 
 // checkOne runs plugin check in the plugin directory dir and holds it to standing rule 2.
 func checkOne(t testing.TB, bin, home, repo, against, dir string) {
@@ -373,15 +393,30 @@ func remoteOne(t testing.TB, dir string, outcomes map[int]string, rep checkRepor
 	}
 }
 
-// checkEach runs check on each plugin directory of dirs, each as a subtest of its own,
-// in parallel. No check writes the tree of the repository: step 7 of every other check zips the module of the repository.
+// checkEach runs check on each plugin directory of dirs, each as a subtest of its own, more at once
+// than there are processors, since a check waits for a third of its time, and the two that take
+// minutes first, so that none of them is left for the end. No check writes the tree of the
+// repository: step 7 of every other check zips the module of the repository.
 func checkEach(t *testing.T, dirs []string, check func(t *testing.T, dir string)) {
-	for _, dir := range dirs {
-		t.Run(dir, func(t *testing.T) {
-			t.Parallel()
-			check(t, dir)
+	long := []string{"plugins/operations", "plugins/jobs-queue"}
+	rest := make(chan string, len(dirs))
+	for _, first := range []bool{true, false} {
+		for _, dir := range dirs {
+			if slices.Contains(long, dir) == first {
+				rest <- dir
+			}
+		}
+	}
+	close(rest)
+	var all sync.WaitGroup
+	for range runtime.GOMAXPROCS(0) * 3 / 2 {
+		all.Go(func() {
+			for dir := range rest {
+				t.Run(dir, func(t *testing.T) { check(t, dir) })
+			}
 		})
 	}
+	all.Wait()
 }
 
 // The T3 boot of each plugin's row (ADR-060 decisions 32 and 36; 07-c4-plugin-sdk.md
@@ -403,25 +438,31 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 	}
 	repo := abs(t, filepath.Join("..", ".."))
 	server := map[string]string{"plugins/clock": "clock", "plugins/config-refs": "refs", "plugins/readiness": "readiness",
-		"plugins/reload": "reload", "plugins/restart-policy": "restart-policy",
+		"plugins/reload": "reload", "plugins/reload-watch-files": "reload-watch-files", "plugins/tools-mcp-facade": "tools-mcp-facade", "plugins/restart-policy": "restart-policy",
 		"plugins/sidecars-static": "sidecars-static", "plugins/identity-site-operator": "identity-site-operator", "plugins/remote": "echo:e1", "examples/dispatch": "dispatch", "examples/echoer": "echoer",
 		"examples/stamper": "stamper", "examples/caller": "caller", "examples/scoped": "scoped", "examples/echoer-remote": "echoer-remote:echoer-remote",
-		"examples/stamper-remote": "stamper-remote:stamper-remote", "examples/notifier-remote": "notifier-remote:notifier-remote", "examples/notifier-remote-python": "notifier-remote-python:notifier-remote-python",
+		"examples/stamper-remote": "stamper-remote:stamper-remote", "examples/notifier-remote": "notifier-remote:notifier-remote", "examples/notifier-remote-python": "notifier-remote-python:notifier-remote-python", "examples/signal-ingest-remote": "signal-ingest-remote:signal-ingest-remote", "examples/harness-remote": "harness-remote:harness-remote",
 		"plugins/sql-postgres": "sql-postgres", "plugins/sql-platform": "sql-platform",
 		"plugins/durable": "durable", "plugins/kv-postgres": "kv-postgres", "plugins/limiter": "limiter", "plugins/telemetry": "telemetry", "plugins/plugin-inventory": "plugin-inventory", "plugins/plugin-index": "plugin-index", "plugins/plugin-manager": "plugin-manager", "plugins/telemetry-otlp": "telemetry-otlp", "plugins/log-export": "log-export", "plugins/kek-local-file": "kek-local-file", "plugins/secrets": "secrets", "plugins/blob-s3": "blob-s3", "plugins/jobs-queue": "jobs-queue", "plugins/http-server": "http-server", "plugins/dialer-guarded": "dialer-guarded", "plugins/events-outbox": "events-outbox", "plugins/tenant-handle": "tenant-handle", "plugins/identity": "identity", "plugins/identity-oidc": "identity-oidc", "plugins/identity-service-token": "identity-service-token", "plugins/fleet": "fleet", "plugins/fleet-agentapi": "fleet-agentapi", "plugins/fleet-sweeper": "fleet-sweeper", "plugins/fleet-composer": "fleet-composer", "plugins/metrics-query-http": "metrics-query-http", "plugins/logs-query-http": "logs-query-http",
 		"plugins/fleet-template-ebpf-profiles": "fleet-template-ebpf-profiles", "plugins/fleet-template-ebpf-traces": "fleet-template-ebpf-traces", "plugins/fleet-template-host-logs": "fleet-template-host-logs", "plugins/fleet-template-host-metrics": "fleet-template-host-metrics", "plugins/fleet-template-otlp-receiver": "fleet-template-otlp-receiver", "plugins/fleet-template-self-monitoring": "fleet-template-self-monitoring",
 		"plugins/llm-gateway": "llm-gateway", "plugins/llm-provider-openai-compatible": "llm-provider-openai-compatible", "plugins/llm-provider-replay": "llm-provider-replay", "plugins/pii-pseudonym": "pii-pseudonym", "plugins/audit-chain": "audit-chain", "plugins/auth": "auth", "plugins/auth-endpoints": "auth-endpoints", "plugins/auth-keys": "auth-keys", "plugins/approval": "approval", "plugins/change-hub": "change-hub", "plugins/credential-lease": "credential-lease", "plugins/approval-surface-api": "approval-surface-api", "plugins/remediation": "remediation", "plugins/verify-readback": "verify-readback", "plugins/gateway-renderer": "gateway-renderer", "plugins/stack-provisioning": "stack-provisioning", "plugins/tenant-lifecycle": "tenant-lifecycle", "plugins/tenant-directory": "tenant-directory", "plugins/tenant-trees": "tenant-trees", "plugins/admin-api": "admin-api",
-		"plugins/notifier-webhook": "notifier-webhook", "plugins/notifier-email": "notifier-email", "plugins/notifications": "notifications", "plugins/signal-core": "signal-core", "plugins/signal-ingest-alert-webhook": "signal-ingest-alert-webhook", "plugins/signal-ingest-generic-json": "signal-ingest-generic-json", "plugins/signal-ingest-gitops-webhook": "signal-ingest-gitops-webhook", "plugins/signal-ingest-policyreport": "signal-ingest-policyreport", "plugins/correlate": "correlate", "plugins/storm-mode": "storm-mode", "plugins/compliance": "compliance"}
-	cli := []string{"plugins/cli", "plugins/operations", "plugins/command-agent", "plugins/command-cluster", "plugins/command-audit", "plugins/command-dist", "plugins/command-fleet", "plugins/command-index", "plugins/command-key", "plugins/command-plugin",
-		"plugins/command-profile", "plugins/command-trust"}
+		"plugins/notifier-webhook": "notifier-webhook", "plugins/notifier-email": "notifier-email", "plugins/notifications": "notifications", "plugins/signal-core": "signal-core", "plugins/signal-ingest-alert-webhook": "signal-ingest-alert-webhook", "plugins/signal-ingest-generic-json": "signal-ingest-generic-json", "plugins/signal-ingest-gitops-webhook": "signal-ingest-gitops-webhook", "plugins/signal-ingest-policyreport": "signal-ingest-policyreport", "plugins/correlate": "correlate", "plugins/storm-mode": "storm-mode", "plugins/compliance": "compliance", "plugins/chat": "chat", "plugins/chat-surface-slack": "chat-surface-slack", "plugins/chat-commands-slack": "chat-commands-slack", "plugins/identity-link-slack": "identity-link-slack", "plugins/approval-surface-slack": "approval-surface-slack", "plugins/notifier-slack": "notifier-slack", "plugins/tools": "tools", "plugins/agent-runs": "agent-runs", "plugins/ask-api": "ask-api", "plugins/casefile": "casefile", "plugins/router": "router", "plugins/annotator": "annotator", "plugins/tool-kubernetes-read": "tool-kubernetes-read", "plugins/lease-kubernetes": "lease-kubernetes", "plugins/remediation-executor-kubernetes": "remediation-executor-kubernetes", "plugins/verify-alert-cleared": "verify-alert-cleared",
+		"plugins/tool-metrics-query": "tool-metrics-query", "plugins/tool-logs-query": "tool-logs-query", "plugins/tool-traces-query": "tool-traces-query", "plugins/tool-mcp": "tool-mcp", "plugins/harness-native": "harness-native", "plugins/loop-budget": "loop-budget", "plugins/loop-compaction": "loop-compaction", "plugins/loop-repeat-guard": "loop-repeat-guard", "plugins/loop-tool-failures": "loop-tool-failures", "plugins/paging": "paging", "plugins/content": "content", "plugins/tool-change-lookup": "tool-change-lookup", "plugins/tool-oncall-who": "tool-oncall-who", "plugins/tool-runbook-fetch": "tool-runbook-fetch", "plugins/context-pack": "context-pack", "plugins/rca-contract": "rca-contract"}
+	cli := []string{"plugins/cli", "plugins/operations", "plugins/command-agent", "plugins/command-ask", "plugins/command-cluster", "plugins/command-audit", "plugins/command-dist", "plugins/command-findings", "plugins/command-fleet", "plugins/command-incident", "plugins/command-index", "plugins/command-key", "plugins/command-platform-health", "plugins/command-signals", "plugins/command-plugin",
+		"plugins/command-profile", "plugins/command-slack", "plugins/command-trust", "plugins/command-dead-man", "plugins/command-eval", "plugins/command-change", "plugins/command-lease"}
+	// A row of tenant scope has no fiber in the process, and the saga of this site, whose gateway is away, ends
+	// with no tenant. TestSmokeOfTheExternalOncallProviderOnDSN has its copies in two trees.
+	// TestTheExternalHarnessOnTheBinary has that of the external harness.
+	scoped := map[string]string{"plugins/on-call-provider-external": "on-call-provider-external", "plugins/harness-external": "harness-external"}
+	held := []string{"plugins/command-harness"} // the aiopsctl of the test distribution alone has it, until the release ships its bundle
 	for _, dir := range plugins(t, repo) {
-		if server[dir] == "" && !slices.Contains(cli, dir) {
+		if server[dir] == "" && scoped[dir] == "" && !slices.Contains(cli, dir) && !slices.Contains(held, dir) {
 			t.Errorf("%s has no row in either T3 boot of this case", dir)
 		}
 	}
 	enable := filepath.Join(t.TempDir(), "enable.yml")
 	if err := os.WriteFile(enable, []byte("- {id: echo:e1, enabled: true}\n- {id: echoer-remote:echoer-remote, enabled: true}\n"+
-		"- {id: stamper-remote:stamper-remote, enabled: true}\n- {id: notifier-remote:notifier-remote, enabled: true}\n- {id: notifier-remote-python:notifier-remote-python, enabled: true}\n"), 0o644); err != nil {
+		"- {id: stamper-remote:stamper-remote, enabled: true}\n- {id: notifier-remote:notifier-remote, enabled: true}\n- {id: notifier-remote-python:notifier-remote-python, enabled: true}\n- {id: signal-ingest-remote:signal-ingest-remote, enabled: true}\n- {id: harness-remote:harness-remote, enabled: true}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	db, refs := storeRefs(t)
@@ -448,6 +489,12 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 		if err := harness.RemoteExample(t, home, "t3", filepath.Join(repo, "examples", "notifier-remote"), notified); err != nil {
 			return err
 		}
+		if err := harness.RemoteExample(t, home, "t3", filepath.Join(repo, "examples", "signal-ingest-remote"), `{"signals": {"version": "0.1", "suite": 1}}`); err != nil {
+			return err
+		}
+		if err := harness.RemoteExample(t, home, "t3", filepath.Join(repo, "examples", "harness-remote"), `{"harnesses": {"version": "0.1", "suite": 1}, "llm": {"version": "0.1"}, "tools": {"version": "0.1"}}`); err != nil {
+			return err
+		}
 		pynotifier, err := os.ReadFile(filepath.Join(repo, "examples", "notifier-remote-python", "bundle.yaml"))
 		if err != nil {
 			return err
@@ -456,7 +503,7 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 			return err
 		}
 		return writeFiles(home, map[string]string{
-			"profiles/t3/profile.yaml": "bundles: [smoke, t3, aiops-test/echo, example/echoer-remote, example/stamper-remote, example/notifier-remote, example/notifier-remote-python]\n",
+			"profiles/t3/profile.yaml": "bundles: [smoke, t3, aiops-test/echo, example/echoer-remote, example/stamper-remote, example/notifier-remote, example/notifier-remote-python, example/signal-ingest-remote, example/harness-remote]\n",
 			"bundles/t3/bundle.yaml": "- insert:\n    - {id: identity-site-operator, plugin: aiops/identity-site-operator, roles: [api]}\n" +
 				"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n    - {id: echoer, plugin: aiops/example-echoer, roles: [api]}\n" +
 				"    - {id: stamper, plugin: aiops/example-stamper, roles: [api]}\n    - {id: caller, plugin: aiops/example-caller, roles: [api]}\n" +
@@ -472,12 +519,25 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 				"    - {id: telemetry, plugin: aiops/telemetry, roles: [api]}\n" +
 				"    - {id: plugin-inventory, plugin: aiops/plugin-inventory, roles: [api]}\n" +
 				"    - {id: operations, plugin: aiops/operations, roles: [api]}\n    - {id: plugin-index, plugin: aiops/plugin-index, roles: [api]}\n    - {id: plugin-manager, plugin: aiops/plugin-manager, roles: [worker]}\n" +
-				"    - {id: log-export, plugin: aiops/log-export, roles: [api]}\n" +
+				"    - {id: log-export, plugin: aiops/log-export, roles: [api]}\n    - {id: reload-watch-files, plugin: aiops/reload-watch-files, roles: [api]}\n" +
 				"    - {id: telemetry-otlp, plugin: aiops/telemetry-otlp, roles: [api], config: {logs: {endpoint: \"http://127.0.0.1:1/v1/logs\"}}}\n" +
 				"    - {id: kek-local-file, plugin: aiops/kek-local-file, roles: [worker], config: {key: \"${file:kek-key}\"}}\n" +
 				"    - {id: secrets, plugin: aiops/secrets, roles: [worker]}\n" +
 				"    - {id: pii-pseudonym, plugin: aiops/pii-pseudonym, roles: [worker]}\n" +
 				"    - {id: notifications, plugin: aiops/notifications, roles: [worker]}\n" +
+				"    - {id: tools, plugin: aiops/tools, roles: [worker]}\n" +
+				"    - {id: tool-kubernetes-read, plugin: aiops/tool-kubernetes-read, roles: [worker], config: {pillars: [incident]}}\n" +
+				"    - {id: content, plugin: aiops/content, roles: [worker]}\n    - {id: tool-change-lookup, plugin: aiops/tool-change-lookup, roles: [worker]}\n" +
+				"    - {id: tool-runbook-fetch, plugin: aiops/tool-runbook-fetch, roles: [worker]}\n    - {id: tool-oncall-who, plugin: aiops/tool-oncall-who, roles: [worker]}\n" +
+				"    - {id: tool-mcp, plugin: aiops/tool-mcp, roles: [worker], config: {endpoint: \"http://127.0.0.1:1/mcp\", allow: [query], effects: read, toolListDigest: \"sha256:" + strings.Repeat("0", 64) + "\"}}\n" +
+				"    - {id: agent-runs, plugin: aiops/agent-runs, roles: [api, worker]}\n" +
+				"    - {id: ask-api, plugin: aiops/ask-api, roles: [api]}\n" +
+				"    - {id: harness-native, plugin: aiops/harness-native, roles: [worker]}\n" +
+				"    - {id: loop-budget, plugin: aiops/loop-budget, roles: [worker]}\n" +
+				"    - {id: loop-compaction, plugin: aiops/loop-compaction, roles: [worker]}\n" +
+				"    - {id: loop-repeat-guard, plugin: aiops/loop-repeat-guard, roles: [worker]}\n" +
+				"    - {id: loop-tool-failures, plugin: aiops/loop-tool-failures, roles: [worker]}\n" +
+				"    - {id: tools-probe, plugin: aiops-test/tools-probe, roles: [worker], config: {pillars: [incident]}}\n" +
 				"    - {id: notifier-webhook, plugin: aiops/notifier-webhook, roles: [worker], config: {receives: [incidents, approvals, digests, pages]}}\n" +
 				"    - {id: notifier-email, plugin: aiops/notifier-email, roles: [worker], config: {host: \"mail.example.com\", from: \"aiops@example.com\", receives: [incidents, approvals, digests, pages]}}\n" +
 				"    - {id: signal-core, plugin: aiops/signal-core, roles: [worker]}\n" +
@@ -485,8 +545,12 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 				"    - {id: signal-ingest-generic-json, plugin: aiops/signal-ingest-generic-json, roles: [worker]}\n" +
 				"    - {id: signal-ingest-gitops-webhook, plugin: aiops/signal-ingest-gitops-webhook, roles: [worker]}\n" +
 				"    - {id: signal-ingest-policyreport, plugin: aiops/signal-ingest-policyreport, roles: [worker]}\n" +
-				"    - {id: incidents-test, plugin: aiops-test/incidents-test, roles: [worker]}\n    - {id: correlate, plugin: aiops/correlate, roles: [worker]}\n    - {id: storm-mode, plugin: aiops/storm-mode, roles: [worker]}\n" +
-				"    - {id: compliance, plugin: aiops/compliance, roles: [worker]}\n" +
+				"    - {id: casefile, plugin: aiops/casefile, roles: [api, worker]}\n    - {id: router, plugin: aiops/router, roles: [worker]}\n    - {id: annotator, plugin: aiops/annotator, roles: [worker], config: {url: \"http://localhost:3000\"}}\n    - {id: paging, plugin: aiops/paging, roles: [api, worker]}\n    - {id: pages-probe, plugin: aiops-test/pages-probe, roles: [worker]}\n    - {id: on-call-provider-external, plugin: aiops/on-call-provider-external, roles: [worker], config: {endpoint: \"http://127.0.0.1:1\"}}\n    - {id: correlate, plugin: aiops/correlate, roles: [worker]}\n    - {id: storm-mode, plugin: aiops/storm-mode, roles: [worker]}\n" +
+				"    - {id: context-pack, plugin: aiops/context-pack, roles: [worker]}\n    - {id: rca-contract, plugin: aiops/rca-contract, roles: [worker]}\n" +
+				"    - {id: compliance, plugin: aiops/compliance, roles: [worker]}\n    - {id: chat, plugin: aiops/chat, roles: [worker]}\n" +
+				"    - {id: chat-surface-slack, plugin: aiops/chat-surface-slack, roles: [worker], config: {appToken: xapp-synthetic, botToken: xoxb-synthetic, url: \"http://127.0.0.1:1\"}}\n" +
+				"    - {id: chat-commands-slack, plugin: aiops/chat-commands-slack, roles: [worker]}\n    - {id: identity-link-slack, plugin: aiops/identity-link-slack, roles: [worker]}\n" +
+				"    - {id: approval-surface-slack, plugin: aiops/approval-surface-slack, roles: [worker]}\n    - {id: notifier-slack, plugin: aiops/notifier-slack, roles: [worker], config: {receives: [incidents]}}\n" +
 				"    - {id: blob-s3, plugin: aiops/blob-s3, roles: [worker], config: {endpoint: \"${file:s3-endpoint}\", bucket: \"${file:s3-bucket}\", accessKey: \"${file:s3-access-key}\", secretKey: \"${file:s3-secret-key}\"}}\n" +
 				"    - {id: jobs-queue, plugin: aiops/jobs-queue, roles: [worker]}\n" +
 				"    - {id: tenant-lifecycle, plugin: aiops/tenant-lifecycle, roles: [worker], config: {tenants: [default]}}\n" +
@@ -508,11 +572,17 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 				"    - {id: approval-surface-api, plugin: aiops/approval-surface-api, roles: [api]}\n" +
 				"    - {id: remediation, plugin: aiops/remediation, roles: [worker]}\n" +
 				"    - {id: verify-readback, plugin: aiops/verify-readback, roles: [worker]}\n" +
+				"    - {id: verify-alert-cleared, plugin: aiops/verify-alert-cleared, roles: [worker]}\n" +
+				"    - {id: lease-kubernetes, plugin: aiops/lease-kubernetes, roles: [worker]}\n" +
+				"    - {id: remediation-executor-kubernetes, plugin: aiops/remediation-executor-kubernetes, roles: [worker]}\n" +
 				"    - {id: executor-noop, plugin: aiops-test/executor-noop, roles: [worker]}\n" +
 				"    - {id: gateway-renderer, plugin: aiops/gateway-renderer, roles: [worker]}\n" +
 				"    - {id: stack-provisioning, plugin: aiops/stack-provisioning, roles: [worker], config: {gateway: \"https://127.0.0.1:1\"}}\n" +
 				"    - {id: metrics-query-http, plugin: aiops/metrics-query-http, roles: [worker], config: {endpoint: \"http://127.0.0.1:9090\"}}\n" +
 				"    - {id: logs-query-http, plugin: aiops/logs-query-http, roles: [worker], config: {endpoint: \"http://127.0.0.1:3100\"}}\n" +
+				"    - {id: tool-metrics-query, plugin: aiops/tool-metrics-query, roles: [worker]}\n" +
+				"    - {id: tool-logs-query, plugin: aiops/tool-logs-query, roles: [worker]}\n" +
+				"    - {id: tool-traces-query, plugin: aiops/tool-traces-query, roles: [worker], config: {endpoint: \"http://127.0.0.1:3200\"}}\n" +
 				"    - {id: fleet, plugin: aiops/fleet, roles: [api]}\n" +
 				"    - {id: fleet-agentapi, plugin: aiops/fleet-agentapi, roles: [api]}\n" +
 				"    - {id: fleet-sweeper, plugin: aiops/fleet-sweeper, roles: [worker]}\n" +
@@ -525,6 +595,7 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 				"    - {id: fleet-template-self-monitoring, plugin: aiops/fleet-template-self-monitoring, roles: [api]}\n" +
 				"    - {id: llm-gateway, plugin: aiops/llm-gateway, roles: [worker], config: {surface: {enabled: true}, models: [{alias: default, provider: replay, model: suite, price: {inputPerMillion: \"0\", cachedInputPerMillion: \"0\", outputPerMillion: \"0\"}, contextTokens: 8192, outputTokens: 1024}]}}\n" +
 				"    - {id: llm-probe, plugin: aiops-test/llm-probe, roles: [worker]}\n" +
+				"    - {id: tools-mcp-facade, plugin: aiops/tools-mcp-facade, roles: [api]}\n    - {id: harness-external, plugin: aiops/harness-external, roles: [worker]}\n" +
 				"    - {id: llm-provider-openai-compatible, plugin: aiops/llm-provider-openai-compatible, roles: [worker], config: {baseURL: \"http://localhost:8000/v1\"}}\n" +
 				fmt.Sprintf("    - {id: llm-provider-replay, plugin: aiops/llm-provider-replay, roles: [worker], config: {cassettes: [%q]}}\n", filepath.Join(repo, "plugins", "llm-provider-replay", "testdata", "transcript.cassette.jsonl")) +
 				// An executor makes the way of a write required, and so what that needs, which a release requires anyway.
@@ -542,36 +613,56 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 				return false
 			}
 		}
+		for _, id := range scoped {
+			if r, _ := s.Row(id); r.Mount != "scoped" {
+				return false
+			}
+		}
 		return s.Running()
 	})
 	if !ok {
 		t.Errorf("aiops-test did not run t3 with a row of each plugin ACTIVE: %+v\n%s", s.State.Rows, p.Output())
 	}
 
+	lists := func(help *exec.Cmd, dirs []string) {
+		t.Helper()
+		out, err := help.Output()
+		if err != nil {
+			t.Fatalf("aiopsctl help: %v\n%s", err, out)
+		}
+		for _, dir := range dirs {
+			var paths []struct{ Path string }
+			if b, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(dir), "fixtures", "commands", "paths.json")); err == nil {
+				if err := json.Unmarshal(b, &paths); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, c := range paths {
+				if !strings.Contains(string(out), c.Path) {
+					t.Errorf("aiopsctl help does not list %s of %s:\n%s", c.Path, dir, out)
+				}
+			}
+		}
+	}
 	bin, home := builtAiopsctl(t, repo)
 	// The companion bundles of command rows, which an operator appends (ADR-061 decision 40).
-	if err := writeFiles(home, map[string]string{"profiles/cli/profile.yaml": "bundles: [aiops-core, aiops-cli, aiops-stack-cli]\n"}); err != nil {
+	if err := writeFiles(home, map[string]string{"profiles/cli/profile.yaml": "bundles: [aiops-core, aiops-cli, aiops-stack-cli, aiops-chatops-slack-cli]\n"}); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(t.Context(), bin, "help")
 	cmd.Env = append(os.Environ(), "AIOPS_HOME="+home)
-	out, err := cmd.Output()
+	lists(cmd, cli)
+
+	home = filepath.Join(t.TempDir(), "home")
+	trusted.Write(t, home, testdist.Signed)
+	bundle, err := fs.ReadFile(dist.Withheld(), "bundles/aiops-harness-external-cli/bundle.yaml")
+	if err == nil {
+		err = writeFiles(home, map[string]string{"profiles/cli/profile.yaml": "bundles: [aiops-core, aiops-cli, held]\n", "bundles/held/bundle.yaml": string(bundle)})
+	}
 	if err != nil {
-		t.Fatalf("aiopsctl help: %v\n%s", err, out)
+		t.Fatal(err)
 	}
-	for _, dir := range cli {
-		var paths []struct{ Path string }
-		if b, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(dir), "fixtures", "commands", "paths.json")); err == nil {
-			if err := json.Unmarshal(b, &paths); err != nil {
-				t.Fatal(err)
-			}
-		}
-		for _, c := range paths {
-			if !strings.Contains(string(out), c.Path) {
-				t.Errorf("aiopsctl help does not list %s of %s:\n%s", c.Path, dir, out)
-			}
-		}
-	}
+	lists(ctl(t, map[string]string{"AIOPS_HOME": home, "PWD": home}, "help"), held)
 }
 
 // TestPythonHome writes the throwaway home that the Python job reads a manifest through

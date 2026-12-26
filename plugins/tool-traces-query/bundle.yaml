@@ -1,0 +1,4 @@
+# The row of aiops/tool-traces-query as an artifact carries it: one row, disabled. A site names its store
+# in endpoint, and in auth.secret the secret that holds the credential for it.
+- insert:
+    - {id: tool-traces-query, plugin: aiops/tool-traces-query, roles: [api, worker], enabled: false, config: {endpoint: "http://localhost:3200", pillars: [incident]}}

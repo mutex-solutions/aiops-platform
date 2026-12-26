@@ -1,0 +1,3 @@
+[
+  {"path": "lease accounts", "summary": "Print the accounts that a cluster needs so that approved actions can be made there, for a site without the chart."}
+]

@@ -27,8 +27,9 @@ The approved root module prefix is `github.com/mutex-solutions/aiops-platform` (
 | `sdk/kernel` | `sdk/kernel`, no `require` line | The context tree (`Extend`, `Isolate`, `Intercept`), the service store with typed keys and their classes, fibers with six states and epochs, `Event` and `Waterfall` hooks, the plugin registry and a `log/slog` front. Four built-in services: `reflect`, `registry`, `hooks`, `logger`. No product word, no policy, no tunable except three deadlines (load, drain, dispose) | The standard library |
 | `sdk/def/<name>/v<N>` | `sdk` | One definition: `definition.yaml` with its own `major.minor` version (section 4.1), its key or keys, its interface and message types, the hooks it declares, `fake/` and `conformance/`; from S3, `sql` alone adds `driver/` (ADR-064 decision 22) and `tenants` alone an `internal/`, which holds the constructor of the handle (ADR-064 decision 7). A definition marked `contrib` also holds its proto; its generated Go, wire types and remote adapter, lives in the module `sdk/remote`, under `sdk/remote/def/<name>/v<N>`, and is written in the same change (ADR-063 decision 44) | `sdk/kernel`, other definitions, `sdk/entity`, whose references the messages hold, and `sdk/gate` to declare a gate (section 3.4); pgx v5 only in `sdk/def/sql/v0/driver`, its fake and its conformance suite, never in `sdk/def/sql/v0` (ADR-064 decisions 8 and 22) |
 | `sdk/plugin` | `sdk` (R1) | `Spec[C]`, `Define`, `FromManifest`, `Volatile[T]`, schema derivation behind a validator interface | `sdk/kernel`, `sdk/def/...` |
-| `sdk/gate` | `sdk` (R1) | `Gate[A, V]`, the owner-side helper for monotonic policy hooks, and `Elsewhere`, by which a listener of a plugin process reaches it | `sdk/kernel`, `sdk/def/...` |
+| `sdk/gate` | `sdk` (R1) | `Gate[A, V]`, the owner-side helper for monotonic policy hooks, `Elsewhere`, by which a listener of a plugin process reaches it, and `Chain[A, R]`, a waterfall for one tenant | `sdk/kernel`, `sdk/def/...` |
 | `sdk/guard` | `sdk` (R1) | `Guard`, the owner-side guard that a dispatcher keeps around each call of a contribution (section 4.1; ADR-065, T04) | The standard library |
+| `sdk/readtool` | `sdk` (R1) | `Tool`, `Answer` and `Link`: what the tools have in common that read a store of things that happened, the bounds of a call, whose fault an error of the store is, and the form of an answer (ADR-053 decision 28). A library: no lifecycle, state or registration | `sdk/kernel`, `sdk/def/...` |
 | `sdk/entity` | `sdk` (R1) | `Ref`, `Kind`, `New`, `Parse`: the entity reference of §8.1. A library: no lifecycle, state or registration (§4.4) | The standard library |
 | `sdk/remote`, `sdk/remotehost` | R2 | The remote protocol; the plugin-side host, which is the kernel module with definitions provided by gRPC callback clients (section 5) | `sdk/kernel`, `sdk/def/...`; from S2b grpc-go and protobuf-go, under the stated exception of the boundary rules below (ADR-063 decision 42). Note of 2026-11-30 (the owner answers of 2026-11-30 on group 1, answer 9; ADR-054 decision 57), with answer 5: `sdk/remotehost` also imports `sdk/remote`, and the tests of the kernel side import `sdk/remotehost`. Outside the two modules only the `main` package of a remote Go plugin imports `sdk/remotehost`, and only the proxy plugin and the check runner of `aiopsctl` import `sdk/remote`, each admitted with its code. Note of 2026-12-01 (the owner answers of 2026-12-01 on group 1; ADR-054 decision 57, its note of that date): outside the two modules, the `main` package of a remote Go plugin in the repository, a remote example, the one that the template writes, a stub of the failure matrix or a test plugin under `test/`, imports `sdk/remotehost` and the generated adapter packages under `sdk/remote/def/<name>/v<N>`, and the wire directory under `test/` (ADR-054 decision 56) also imports the root package of `sdk/remote`, `v0`, `handshake` and `kernelside`. Otherwise those four are imported only by `sdk/remotehost`, the proxy plugin, the check runner of `aiopsctl` and the tests of the kernel side. Each importer is admitted with its code. From S7 `sdk/remote/api/<name>/v<N>` holds the `.proto` file of an API of the server and its generated messages, which any plugin may import: they are none of the remote protocol, and the module is the one that has protobuf-go (ADR-068 decision 35) Note of 2026-12-24 (ADR-066, the addition on P17): the adapters of a definition whose messages hold entity references import `sdk/entity`, as the definition does, and `sdk/remotehost` imports `sdk/gate`, whose `On` it carries over the session |
 | `sdk/testkit` | `sdk/testkit`, a test-only dependency | `kerneltest` (the only constructor of a kernel with both binding maps off), `sqlfake`, goleak | Anything; only `_test.go` files and the `aiopsctl` check runner import it |
@@ -461,7 +462,7 @@ Rules, each deliberate and each different from Cordis:
 
 - **Order.** By declared stage, then plugin id, never by registration, which is not deterministic under parallel activation. `aiopsctl profile render --dump-hooks` prints every chain, kept as a golden file per shipped profile and role.
 - **Ownership.** Only the fiber that provides the owning key dispatches. A plugin declares the hooks it listens on in `Spec.Hooks`, and the kernel module refuses an undeclared `On`. Each hook has an access class the gate checks: `open`, `signed`, or `sealed` to the distribution.
-- **Audience.** Every dispatch names its audience. A listener registered under a scope value receives only dispatches whose audience admits it. A dispatch with `kernel.Unscoped` reaches unscoped listeners only, and there is no global dispatch. The kernel module only evaluates the predicate: `tenants.Audience(ctx)` builds it from the handle and admits that tenant's tree plus the process-scope rows enabled for that tenant. A hook its definition marks as carrying tenant data cannot be dispatched with `Unscoped`: a definition lint and a kernel check both refuse it. A gate is not marked so, because it reaches the process-scope rows with `Unscoped`: `sdk/gate` holds the rule for it. Its kernel event is not exported, so `Check` alone dispatches it; a check with no audience or with no tenant handle is the strictest verdict; and before a listener runs, the gate drops it when it is of another tenant's tree or of a row that is not enabled for the tenant, and asks it once however many audiences reach it (ADR-065 decision 7). This is why one tenant's payload never reaches another tenant's listener.
+- **Audience.** Every dispatch names its audience. A listener registered under a scope value receives only dispatches whose audience admits it. A dispatch with `kernel.Unscoped` reaches unscoped listeners only, and there is no global dispatch. The kernel module only evaluates the predicate: `tenants.Audience(ctx)` builds it from the handle and admits that tenant's tree plus the process-scope rows enabled for that tenant. A hook its definition marks as carrying tenant data cannot be dispatched with `Unscoped`: a definition lint and a kernel check both refuse it. A gate is not marked so, because it reaches the process-scope rows with `Unscoped`: `sdk/gate` holds the rule for it. Its kernel event is not exported, so `Check` alone dispatches it; a check with no audience or with no tenant handle is the strictest verdict; and before a listener runs, the gate drops it when it is of another tenant's tree or of a row that is not enabled for the tenant, and asks it once however many audiences reach it (ADR-065 decision 7). This is why one tenant's payload never reaches another tenant's listener. A waterfall that reaches the rows of the process and of a tenant alike, such as the hooks of a run, is a `gate.Chain`, which drops the same listeners (ADR-065 decision 7).
 - **Expected listeners.** The owner of a gate injects `composition` to know the rows of the committed generation that declare the hook in that scope. If one of them is not ACTIVE, is unloading or is unreachable, the check denies. So it does when a row listens on fewer stages than it declares, when the deadline that every check must have ends first, and before a generation is committed. A row of tenant scope is expected as its copy in the tenant's tree. A row that boot detached, since a check of admission denied it or its module or bundle is missing, is expected too, by the hooks that its manifest names, or on every gate where no manifest of it reads: only an operator who disables the row ends that. The denial names the gate, the row and its state, is logged at error and is counted in `aiops_gate_fault_total` (ADR-066 decision 6). A plugin can add a freeze window; it cannot approve, and it cannot be made to disappear (ADR-046).
 - **The ack path.** A gate on the ack path (`http/request`, `signal/admit`) admits process-scope listeners only, so it never waits for a tenant tree. It is declared with `ProcessOnly`: a listener in a tree is refused, and a row of tenant scope is not expected.
 - **Remote listeners.** Allowed only on the hooks marked remote below, under a deadline, and they receive the scrubbed form of the payload. The proxy scrubs every text of it with `pii`, whichever fields the payload has, so a row that listens needs `pii`, and where nothing scrubs nothing leaves and the gate denies. A hook with a field that crosses as it is has the mark `remote: raw`, which forces the `signed` class on a listener of an artifact that lists the runtime `remote`, while an in-process listener keeps the access of the hook (check 7; ADR-020 decision 44). No product hook has it: only the test definition does. A plugin listens with `On` of the gate in both runtimes, and its manifest lists the hook and no key of the owner (ADR-066, the addition on P17).
@@ -504,7 +505,7 @@ to distinguish a restored candidate from a committed enable (ADR-064 decision 28
 | Choose | When | Examples |
 |---|---|---|
 | `scope: process` (default) | The plugin holds nothing per tenant between calls. Per-tenant config comes from `tenants.ConfigFor`, credentials from `secrets` per call. It is tenant-toggleable only if it registers contributions and hook listeners and nothing else: no route, job handler, subscription or `Provides` | `notifier-webhook`, `notifier-email`, every `tool-*` row, `signal-ingest-*`. `harness-native` and `on-call-provider-builtin` are process scope too, and are not tenant-toggleable, because each owns more than a contribution |
-| `scope: tenant` | It keeps a tenant's client, connection, process or remote instance; or a tenant may toggle it and it owns routes, jobs or subscriptions; or it is a remote plugin in a multi-tenant profile | The optional `harness-holmesgpt` (it needs `sidecars.Bound`) and `on-call-provider-goalert`, every third-party remote row in hosted |
+| `scope: tenant` | It keeps a tenant's client, connection, process or remote instance; or a tenant may toggle it and it owns routes, jobs or subscriptions; or it is a remote plugin in a multi-tenant profile | The optional `harness-holmesgpt` (it needs `sidecars.Bound`) and `on-call-provider-external`, every third-party remote row in hosted |
 
 A `scope: tenant` plugin is mounted by `tenant-trees` once per loaded tenant and reaches data only through bound views. Its `Apply` does no network I/O and starts no goroutine unless its manifest declares one, so that a tenant tree can be a cache. Until S4b `tenant-trees` mounts one pinned tree per tenant of the directory: one at the first community release, two on the test-only profile. From S4b a tree mounts on first use and unloads when idle, and rows on the ack or page path are pinned (§5.1). A plugin is written the same way for both, and its tests already run it in two trees (section 8.1).
 
@@ -557,7 +558,7 @@ key: notifiers
 version: "0.1"            # major.minor; the major is also in the import path, the key and the proto package
 stability: preview
 class: {provider: bound, consumer: open}
-remote: contrib           # contrib | callback | no
+remote: contrib           # contrib | callback | both | no (ADR-048, the note of 2026-12-24)
 # compatibleFrom: "0.1"   # optional, at major 0 only: the oldest minor whose plugins this minor still admits
 # deprecated: {since: <release>, removeNotBefore: <date>, successor: v1}   # set on an old major inside its support window
 # durable: true            # optional, durable-class definition (ADR-064 decision 6)
@@ -619,10 +620,14 @@ type Descriptor struct {
 	Departures  []Departure // from the closed list of ten below; a harness in a shipped profile declares none
 }
 type Task struct { // what a consumer hands to Dispatch
-	Kind    Kind
-	Agent   string // the pillar id
-	Subject string // an entity reference or an incident
-	Trigger string
+	Kind     Kind
+	Agent    string // the pillar id
+	Subject  string // an entity reference or an incident
+	Question string // of a person; it stands at the end of the first message
+	Trigger  string // opaque: kept with the run and handed to the listeners of run/* in this process
+	Actor    string // who asked, for the tools that the run is offered; tools.PlatformActor for nobody
+	Run      string // an id that the consumer chooses, so that a second Dispatch is the same run; "" for a new one
+	Follows  string // the run whose conversation goes on
 }
 type Request struct {
 	Run          RunHandle       // the run id and an opaque handle; the callbacks of a remote harness carry it
@@ -630,44 +635,59 @@ type Request struct {
 	Persona      string          // content the pillar group names
 	Rules        string          // the operating rules, also content, so a loop holds no prose
 	FirstMessage []Block         // built by code on run/first-message; sent on unchanged
-	History      History         // a neutral history, or the harness's own opaque blob
+	History      History         // a neutral history, with how many of its last turns are of the run itself, or the harness's own opaque blob
 	Answer       json.RawMessage // the answer spec, a JSON Schema; empty for free text
 	Tools        ToolSet
 	Model        Model
 	Budget       Budget    // section 4.6
 	Tiers        TierRange // the tiers this run may use
+	Loop         json.RawMessage   // what the pillar group says of the loop: the words of its notices, and what its rows override
+	Audience     []kernel.Audience // whom the hooks of a harness of this process reach
 }
-type ToolSet interface { // read tools only, filtered to the actor's permissions; refuses a tool outside the set and the call after the cap
+type ToolSet interface { // read tools only, filtered to the actor's permissions; refuses a tool outside the set, the call after the cap and one that no ToolCall step announced
 	Specs() []tools.ToolSpec
 	Invoke(ctx context.Context, call *tools.InvokeRequest) (*tools.InvokeResult, error)
 }
 type Model interface { // access by tier, never a provider, a URL or a key
 	Stream(ctx context.Context, tier Tier, req *ModelRequest, out ChunkSink) error // Tier: fast | standard | deep, inside the run's range
-	Limits(tier Tier) ModelLimits
+	Limits(tier Tier) (llm.Limits, error)
 }
 type Sink interface{ Send(*Step) error } // ModelCall, ToolCall, ToolResult, Message, Note, and one terminal Answer with StoppedBy
 
 type Registry interface {
 	Register(c *kernel.Context, name string, h Harness) error
-	Dispatch(ctx context.Context, t *Task) (*Result, error) // the only way to reach a harness: selection, leases, the run row, the hooks, then Run
+	Dispatch(ctx context.Context, t *Task) (*Result, error) // the only way to reach a harness: selection, leases, the run row, the hooks, then Run; *Wait where it may succeed later
+	Get(ctx context.Context, run string) (*Record, error)
+	Follow(ctx context.Context, run string, after int64, out func(*Written) error) (*Record, error) // each step once it is written, until the run has ended
+	Views(ctx context.Context, secret []byte) (*Views, error)                                       // for the proxy of a remote harness, by the secret of the run handle
 	Inventory() []Entry
 }
 
 // sdk/def/agentloop/v0: a singular open key, provided by harness-native, which owns both hooks. Remote: no. Names: R10, R12.
 var (
-	PreStep    = kernel.NewWaterfall[*Plan, *Plan]("loop/pre-step", kernel.OwnedBy(Key))          // before each model request; signed
-	ToolResult = kernel.NewWaterfall[*Outcome, *Outcome]("loop/tool-result", kernel.OwnedBy(Key)) // after each tool call; signed
+	PreStep    = kernel.NewWaterfall[*Round[Plan], struct{}]("loop/pre-step", ...)       // before each model request; signed; stages failures, repeat, budget, compaction
+	ToolResult = kernel.NewWaterfall[*Round[Outcome], struct{}]("loop/tool-result", ...) // after each tool call; signed
 )
-type Plan struct { // what the next request will carry, with the pillar and the kind; a listener may only tighten it
-	Tools     []string       // remove, never add
-	History   HistoryView    // shorten, or pin a block; the first message, the answer keys and the last two steps are never touched
-	Notices   []Notice       // add one; never remove another listener's
-	Directive Directive      // Continue, AnswerNow, Stop: it only moves forward
-	Tier      harnesses.Tier // inside the run's range
+// A Round takes the listeners of a dispatch: the loop asks one after another and compares the plan between two of them.
+func OnPreStep(c *kernel.Context, stage string, fn func(context.Context, *Plan) error)
+func OnToolResult(c *kernel.Context, fn func(context.Context, *Outcome) error)
+
+type Plan struct { // what the next request will carry; a listener may only tighten it
+	Of                            // the run: id, pillar, kind, what the pillar says of the loop, budget, limits of the model; read-only
+	Spent     Spent               // steps, calls and tokens so far; read-only
+	Tools     []string            // remove, never add
+	History   HistoryView         // the first message and the steps with their calls: shorten or pin a result; the first message, the answer keys and the last two steps are never touched
+	Notices   []Notice            // add one; never remove another listener's
+	Directive Directive           // Continue, AnswerNow, Stop: it only moves forward
+	Why       harnesses.StoppedBy // the reason of a directive
+	Tier      harnesses.Tier      // inside the run's range
 }
 type Outcome struct {
+	Of
+	Steps  []Past              // of the run, with the calls before this one
+	Call   Call                // the call
 	Stored *tools.InvokeResult // what agent-runs stored: read-only
-	Seen   *tools.InvokeResult // what the model sees of it: a listener may replace this
+	Seen   *tools.InvokeResult // what the model sees of it: a listener may replace its text behind the id
 }
 type Loop interface {
 	// No method at S8a. FastCall, one fast-tier call on behalf of a listener, joins in a minor with the second stage of the
@@ -675,18 +695,34 @@ type Loop interface {
 }
 
 // sdk/def/tools/v0: registry of tools, the vendor-neutral read seam of every harness. Provider-bound. Remote: P1 (S8a).
-type Tool interface {
-	Describe(ctx context.Context) (*ToolSpec, error)
+type Tool interface { // every field and what a dispatcher does with it: ADR-053 part 3
+	Describe(ctx context.Context) (*ToolSpec, error)                       // asked for a tenant only where it has prerequisites: ErrPrerequisite where one is missing
 	Invoke(ctx context.Context, req *InvokeRequest) (*InvokeResult, error) // called by the kernel, with the kernel's own read credential
 }
 type ToolSpec struct {
 	Name, Description string
-	Params            json.RawMessage // JSON Schema
-	Effects           string          // read | write
+	Params            json.RawMessage    // JSON Schema, in the keywords of ADR-052 decision 2
+	Operations        []Operation        // Operation{Name, Needs}: the fields that one value of the parameter "operation" needs
+	Effects           Effects            // read | write
+	Permission        tenants.Permission // what the actor of the run has to hold; incidents.view where it is empty
 	Prerequisites     []string
-	Signal            string // metrics | logs | traces | profiles | platform: an attribute, not a key, so several tools may share one
+	Signal            Signal // metrics | logs | traces | profiles | platform: an attribute, not a key, so several tools may share one
 	Dialect           string // the query dialect the model writes on this tool: display text for the first-message footer, never parsed
 	ScopeNote         string // one line on what the tool covers: display text for the same footer
+	Runbook           string // the host runbook of the pack that the tool is of
+}
+type InvokeResult struct {
+	Status    Status     // ok | refused | unavailable | timeout | failed; the last three count against the tool
+	Body      string     // raw from a tool; from the registry scrubbed, and cut to what the model may see
+	Notes     []string   // lines of the tool that a cut leaves alone; the registry puts them into Body
+	Reference *Reference // Reference{Tool, Operation, Query, From, To, Link}
+	Whole     string     // the whole text where Body is cut, for whoever keeps the run and never for a harness
+}
+type Registry interface {
+	Register(c *kernel.Context, name string, o Options, t Tool) error // Options{Pillars}, from the config of the row
+	Specs(ctx context.Context, r Run) ([]ToolSpec, error)             // Run{ID, Pillar, Kind, Actor, Tools}: what the run is offered now
+	Invoke(ctx context.Context, r Run, req *InvokeRequest) (*InvokeResult, error)
+	Inventory() []Registration
 }
 
 // sdk/def/changes/v0: the ledger, provider-bound to change-hub. It calls no executor (03 A16). Every field: ADR-066, the addition on P07.
@@ -743,7 +779,7 @@ type Provider interface {
 	Page(ctx context.Context, req *PageRequest) (*PageRef, error)      // idempotent on incident id
 	Ack(ctx context.Context, req *PageAction) error
 	Resolve(ctx context.Context, req *PageAction) error
-	Status(ctx context.Context, ref *PageRef) (*PageStatus, error) // open, acked or resolved; read by the page reconcile job
+	Status(ctx context.Context, ref *PageRef) (*PageStatus, error) // open, acked or resolved, and whether nobody is asked any more; read by the page reconcile job
 }
 type Heartbeater interface { // optional
 	// Beats the provider's end-to-end monitor; paging calls it from the Watchdog alert. Where the provider returns
@@ -753,13 +789,30 @@ type Heartbeater interface { // optional
 // Schedules and Overrides do not enter this registry: a provider administers its own, the first-party one
 // through an applied file, the API and aiopsctl oncall (harness record §8.4).
 
-// sdk/def/chatsurfaces/v0: registry of chat. Open key. No remote form.
+// sdk/def/chatsurfaces/v0: the registries chatSurfaces and chatCommands of chat. Open keys. No remote form. Every type: ADR-066, the addition on chat.
 type Surface interface {
-	Serve(ctx context.Context, in EnvelopeSink) error // started by chat with c.Go on the contributing fiber, so it ends when that fiber unloads
+	Serve(ctx context.Context, out EnvelopeSink) error // started by chat with c.Go on the contributing fiber, so it ends when that fiber unloads
+	ResolveTenant(ctx context.Context, in *InboundEnvelope, as As) (tenant string, err error) // As makes the handle of a candidate, for this call
 	Post(ctx context.Context, m *OutboundMessage) (*MessageRef, error)
 	UpdateMessage(ctx context.Context, ref *MessageRef, m *OutboundMessage) error // edits a posted message in place
+	Session(ctx context.Context, at Place, person string) (*Session, error)
+	SetSession(ctx context.Context, at Place, person string, t Thread) error // state, pillar, incident, last run, title
+	Record(ctx context.Context, i *Interaction) error                        // the interaction log, with no text of a person
 }
-type EnvelopeSink interface{ Send(*InboundEnvelope) error }
+type EnvelopeSink interface { // nil once in is durable: only then does a surface acknowledge it
+	Send(ctx context.Context, in *InboundEnvelope) error
+}
+type Links interface { // in the Options of a registration, for the one row that the config of the surface names
+	Link(ctx context.Context, installation, person string) (*Link, error)
+	SetLink(ctx context.Context, installation, person string, l Link) error
+	Mail(ctx context.Context, installation, person string) (string, error)
+}
+type Command struct { // a contribution to chatCommands: Register(c, x). A typed verb and a click are one command.
+	Verb, Args, Summary string
+	Permission          tenants.Permission // which chat checks before Run
+	Verified            bool               // the person decides, so the link has to be verified too
+	Run                 func(ctx context.Context, inv *Invocation) (*Reply, error)
+}
 
 // sdk/def/llmproviders/v0: registry of llm-gateway. Open key. Remote: P1.
 type Provider interface {
@@ -830,14 +883,14 @@ type Querier interface {
 
 // sdk/def/annotations/v0: a singular open key, optional, in no required set. Remote: no.
 type Annotations interface {
-	Write(ctx context.Context, a Annotation) (ref string, err error) // Annotation{At, Until, Text, Tags, Entities []entity.Ref, Link}
+	Write(ctx context.Context, a Annotation) (ref string, err error) // Annotation{Key, At, Until, Text, Tags, Entities []entity.Ref, Link}
 }
 ```
 
 - **`tools` as the read seam.** Which tool serves which signal is a `tools` contribution with a `Signal`, a `Dialect` and a `ScopeNote`, the same for a first-party read tool, a tool from a connector pack and a `tool-mcp` row. `context-pack` reads the inventory to list each bound signal in the footer of the first message. The product owns its read tools, so every call gets the actor filter, the effects gate, the cap, the scrub and an audit row whichever harness runs (§2.1 row 2). A harness that reads with toolsets of its own declares the departure `native-reads` and loses those fences, which boot prints.
 - **`evidenceSources` (P2).** `change-hub` reads change evidence at incident open and again when the answer arrives. The first contribution, `evidence-source-logs` in `aiops-datasources`, holds the query text and injects `logsQuery`; `change-hub` itself holds none (§2.1 row 19; ADR-028).
-- **`metricsQuery`, `logsQuery`.** Dialect contracts with fixture-response fakes, both at P1 (S8a), injected only by dialect-specific rows of a connector pack or a stack bundle: `tool-metrics-query` and `tool-logs-query` in `aiops-datasources` and `fleet-sweeper` in `aiops-stack` at P1, `estate-source-series` and `evidence-source-logs` in `aiops-datasources` at P2. A store that speaks the dialect is reached by repointing the endpoint of `metrics-query-http` or `logs-query-http`. A store that does not provides nothing under the key, and the rows that need it stay PENDING. There is no dialect negotiation, no translating provider and no remote adapter. The conformance corpus is limited to the queries first-party readers send. The logs tool parses no query on its side, because the query parser of the default logs store is AGPL-3.0-only; it relies on its bounds (harness record §5.2). A harness never holds these keys: it is offered the tools that do. The methods, the endpoint and the credential are ADR-028: `metricsQuery` also has `LabelNames`, `LabelValues` and `Series` over a `Selection{Match, From, To, Limit}`; `logsQuery` also has `LabelNames`, `LabelValues` and `Patterns` over its `Range`, which gains `Forward` for the direction. A list and a result say when they are at their limit, and a call without a time range and a limit is refused. Each definition holds the client of its dialect, so a provider and the fake differ in how a call reaches the store alone, and the suite replays its corpus to the letter. A query row takes `endpoint`, `auth.secret`, `timeout` and `maxBytes` from its config. `auth.secret` is the name of a secret and no `${secret:}` reference: the row reads it from `secrets` for each call, in its own scope and for the tenant of the call (00-decisions §5.4), while `config-refs` would resolve a reference once, for the tenant `default` (ADR-064 decision 38). The token is sent as a bearer token. A row with no `auth.secret` sends none and serves the tenant `default` alone, since a store that is asked with no credential cannot tell tenants apart. Alternatives: the reference of the samples, which a rotation does not reach before a reload; and an `X-Scope-OrgID` header from the row, which the gateway sets from the token
-- **`annotations`.** Provided by `annotator` in `aiops-dashboards` at P1 and by `dashboard-sync` from P2. No row needs it, so a profile with no provider, such as `aiops-only` composed without that bundle, writes no annotation and loses nothing else. An annotation names a time or a range, text, tags, entity references and a link back to the incident or the ledger row. It carries no dashboard, organisation or panel id, so a provider for another dashboard server is an in-process plugin that provides the same key.
+- **`metricsQuery`, `logsQuery`.** Dialect contracts with fixture-response fakes, both at P1 (S8a), injected only by dialect-specific rows of a connector pack or a stack bundle: `tool-metrics-query` and `tool-logs-query` in `aiops-datasources` and `fleet-sweeper` in `aiops-stack` at P1, `estate-source-series` and `evidence-source-logs` in `aiops-datasources` at P2. A store that speaks the dialect is reached by repointing the endpoint of `metrics-query-http` or `logs-query-http`. A store that does not provides nothing under the key, and the rows that need it stay PENDING. There is no dialect negotiation, no translating provider and no remote adapter. The conformance corpus is limited to the queries first-party readers send. The logs tool parses no query on its side, because the query parser of the default logs store is AGPL-3.0-only; it relies on its bounds (harness record §5.2). A harness never holds these keys: it is offered the tools that do. The methods, the endpoint and the credential are ADR-028: `metricsQuery` also has `LabelNames`, `LabelValues` and `Series` over a `Selection{Match, From, To, Limit}`; `logsQuery` also has `LabelNames`, `LabelValues` and `Patterns` over its `Range`, which gains `Forward` for the direction. A list and a result say when they are at their limit, and a call without a time range and a limit is refused. Each definition holds the client of its dialect, so a provider and the fake differ in how a call reaches the store alone, and the suite replays its corpus to the letter. A query row takes `endpoint`, `auth.secret`, `auth.scheme`, `ca`, `timeout` and `maxBytes` from its config, and `tool-traces-query` the same. `auth.secret` is the name of a secret and no `${secret:}` reference: the row reads it from `secrets` for each call, in its own scope and for the tenant of the call (00-decisions §5.4), while `config-refs` would resolve a reference once, for the tenant `default` (ADR-064 decision 38). It is sent as a bearer token, or as HTTP Basic where `auth.scheme` is `basic`. A row with no `auth.secret` sends none and serves the tenant `default` alone, since a store that is asked with no credential cannot tell tenants apart. Alternatives: the reference of the samples, which a rotation does not reach before a reload; and an `X-Scope-OrgID` header from the row, which the gateway sets from the token
+- **`annotations`.** Provided by `annotator` in `aiops-dashboards` at P1 and by `dashboard-sync` from P2. No row needs it, so a profile with no provider, such as `aiops-only` composed without that bundle, writes no annotation and loses nothing else. An annotation has a key of its own, under which a second write takes the place of the first, since an event may come twice and a change gets its verdict after its write (ADR-053 decision 42). It names a time or a range, text, tags, entity references and a link back to the incident or the ledger row. It carries no dashboard, organisation or panel id, so a provider for another dashboard server is an in-process plugin that provides the same key.
 
 **What the dispatcher does around a contribution.** This is the guard half of each suite (section 8.2). Common to all: a deadline, a concurrency cap and a breaker per (tenant, row); the lookup through `tenants.Table`; for a remote contribution, the dispatcher commits state, event and audit, because a remote contribution joins no transaction.
 
@@ -845,7 +898,7 @@ type Annotations interface {
 |---|---|---|
 | `signals` | `signal-core` | Bearer token (the path form only for senders that cannot set headers) and the dashboard-alerting HMAC with a 5 min window. The `signal/admit` gate: the per-replica bucket, counted in requests and bytes, before any write. An empty bucket answers the busy reply of the sender family and writes nothing: `429` with `Retry-After` by default, `503` for a family whose route entry says its sender retries only 5xx. Shed deliveries are counted per row for every family. Dedupe on `(tenant, row, sha256(body))`; the raw-group insert before the ack; `signal.received` in the same transaction. After `Parse`, a change target that is key-only is refused, `Truncated` is added to the storm counter, the `signal/normalize` waterfall applies the family's default label map and then the tenant's maps and lifts `signal_type`, and `correlate` computes the correlation key (section 4.6) |
 | `harnesses` | `agent-runs` | Selection: the tenant's `harnessFor.<pillar>` (from S4b, only a row an operator marked tenant-selectable), then the pillar group's `harness` field, then `defaultHarness`; a selected harness that is not ACTIVE falls back to the default, and the timeline names both. `agents-paused` is read before every run. A slot lease and a budget lease are taken before the run, and the job snoozes when one is refused. The first message is built on `run/first-message` and the answer checked on `run/answer`. Caps are enforced at the two views the harness holds, never from the stream it reports: the tool set holds read tools only, filtered to the actor's permissions, and refuses a tool outside the offered set and the call after the cap; the model view refuses a request after the step ceiling, a request with tools at the ceiling, tokens past the cap and a tier outside the range. Every step is written to `agent_runs.run_step` before it is forwarded, so a compliance or FinOps run needs no incident and `casefile` keeps a run id. With no answer at the deadline the dispatcher builds the digest from the step rows. A crash restarts the run from the first message, which is safe because every tool is a read. For each departure a harness declares, the fallback of the table below |
-| `tools` | `tools` | A tool is offered only where the actor holds its permission. The `tools/pre-execute` gate classifies effects from `Describe`; write tools are never offered to a harness or chat. The output cap on `tools/post-execute`, then the scrub through `pii`, and an audit row per call. Concurrent reads per run and per tenant come from a `limiter` lease. A `tool-mcp` row fails when the live tool list of its server hashes differently from the digest the pack recorded |
+| `tools` | `tools` | A tool is offered only where the actor holds its permission. The `tools/pre-execute` gate classifies effects from `Describe`; write tools are never offered to a harness or chat. The scrub through `pii`, then the output cap that `tools/post-execute` gives, and an audit row per call (ADR-053 decisions 22 and 23). Concurrent reads per run and per tenant come from a `limiter` lease. A `tool-mcp` row fails when the live tool list of its server hashes differently from the digest the pack recorded |
 | `executors` | `remediation` | `Apply` and `Rollback` are refused without a valid `ChangeToken` or with a changed digest. The target must be an entity reference of a kind the action declares. The lease comes from `credentials.Write(token)` and from nowhere else (R4). A lost call marks the change `uncertain` with the reason `executor_lost` |
 | `notifiers` | `notifications` | The scrub; for a notice the `notify/pre-send` gate, the digest window and pacing; then `Send`. A notification of class `page` is scrubbed and sent to its `Recipient` through a contribution whose `Capabilities` state `Direct`, and is never gated, digested or paced. Tenant-supplied webhook URLs go through `dialer` (§5.7) |
 | `oncallProviders` | `paging` | Page once per incident, reconcile, the 60 s `WhoIsOnCall` cache; `Heartbeat` on the bound provider from the `Watchdog` alert. A tenant with no provider or no bound policy pages no one, and the incident says so. No hook: nothing a plugin registers can withhold a page |
@@ -878,7 +931,7 @@ A harness that calls a vendor-hosted model itself is not admitted in this editio
 
 **Tool rows.** P1 ships seven. The kernel-data tools are `tool-change-lookup` and `tool-runbook-fetch` in `pillar-incident`, and `tool-oncall-who` in `aiops-base`, offered only where a provider is registered for the tenant. The telemetry read tools are `tool-metrics-query`, `tool-logs-query` and `tool-traces-query` in `aiops-datasources`, and `tool-kubernetes-read` in `pillar-incident`. `tool-profiles-query` joins at S9a, and `tool-estate-lookup` in P2: one read tool over the `estate` key, with a `question` parameter (section 4.7). A read tool has closed operations, refuses a call without a time range and a limit, bounds the response bytes it reads and returns a compact typed result with a reference (query, range, deep link). The kernel calls it with its own read credential, so no harness holds one. A row id names the signal, never a store; the Kubernetes API and MCP are protocols, and naming a protocol is not naming an upstream (harness record §5; ADR-053). A tool is a typed free read. Anything that creates an object or starts a process on a target is a typed plan that a person starts through `remediation`, so there is no host-read tool and no tool that opens a shell (§1 out of scope, §2.1 row 19). Host state reaches a harness as series and logs, through the read tools. A tool row may state the pillars it joins (`pillars: [incident]`). A pillar group's tool set is its defaults plus the enabled tool rows that name it, so a contributed tool needs no edit of a first-party group (§2.1 row 12).
 
-**`tool-mcp`.** One instantiable first-party plugin, `aiops/tool-mcp`, in the module table with no row in any first-party bundle: a pack inserts rows of it (section 8.4). A row is one MCP server over Streamable HTTP, dialled through `dialer` and never over stdio, and each allow-listed tool of that server becomes a `tools` contribution whose display fields come from the row config. Sampling, elicitation and roots are not offered. The row carries a digest of the recorded tool list and fails when the live list hashes differently. Its effects class is asserted by the pack, not proven by the recording sandbox, and model-written arguments leave the kernel, so boot prints every enabled `tool-mcp` row (§6.2; harness record §2.3, §5.3). The MCP Go SDK is linked only inside this plugin and `tools-mcp-facade`, never in `sdk/kernel`, under an exception recorded by name in the in-process allow-list: its licence file is a composite of Apache-2.0, MIT and CC-BY-4.0, and its dependencies at the tag we pin are UNVERIFIED (licence record §2.1; section 9; LAWYER Q7).
+**`tool-mcp`.** One instantiable first-party plugin, `aiops/tool-mcp`, in the module table with no row in any first-party bundle: a pack inserts rows of it (section 8.4). A row is one MCP server over Streamable HTTP, dialled through `dialer` and never over stdio, and each allow-listed tool of that server becomes a `tools` contribution whose display fields come from the row config. Sampling, elicitation and roots are not offered. The row carries a digest of the recorded tool list and fails when the live list hashes differently. Its effects class is asserted by the pack, not proven by the recording sandbox, and model-written arguments leave the kernel, so boot prints every enabled `tool-mcp` row (§6.2; harness record §2.3, §5.3). The MCP Go SDK is linked only inside this plugin and `tools-mcp-facade`, never in `sdk/kernel`, under an exception recorded by name in the in-process allow-list: its licence file is a composite of Apache-2.0, MIT and CC-BY-4.0, read with its dependencies at the pin v1.9.1 (licence record §2.1; LAWYER Q7).
 
 **Executor rows.** `remediation-executor-kubernetes` (P1) is the five-action catalogue of §2.2, with `lease-kubernetes` as the lease row. Its actions accept `workload` targets and, for cordon, a `host:k8s/` target (R6). P1 has no executor for a `host:agent/` target, so a host incident offers no action button (§7.1, host leg). `remediation-executor-gitops-pr` (P2) is the registry's second contribution: its write is a pull request that a person merges (§2.1 row 19). It is designed only after ADR-031 fixes the credential per Git forge. A host executor waits for its §7.3 trigger and its own ADR.
 
@@ -935,7 +988,7 @@ err := sql.Key.Of(c).InTx(ctx, func(tx sql.Tx) error {
 | 3 | `events` is durable in the caller's transaction. Every provider writes the same outbox table and differs only in the relay, which is what replacing the `events` provider means. The outbox is a namespace of the `events` definition, which ships its SQL; the `durable` leader creates it, and no plugin owns it (ADR-064 decision 12) |
 | 4 | A cross-tenant or tenant-less enqueue, emit or fan-out needs the platform transaction, `platformSql`, which is consumer-bound. `EnqueueTx`, `EmitTx` and `AppendTx` take its transaction, in which `As` enters the participant's role for the rows of the reserved id `platform` (from S4a; ADR-065 decision 10): the job has no tenant and runs with no handle on `platform.<class>`, the event is delivered with no handle, and the record goes to the platform chain. A transaction of `sql` that carries no tenant stays refused, and so does a periodic schedule registered with no handle by a plugin that does not inject `platformSql`; one of a plugin that does makes jobs of the platform, from which a handler fans out under the handle of each tenant. The sweep and the relay that a participant runs on its own namespace, under its maintenance role, are no enqueue, emit or fan-out of a caller (ADR-064 decisions 8 and 11) |
 | 5 | A remote contribution joins no transaction. It returns a result and its dispatcher commits state, event and audit in one transaction. A remote plugin's own `kv` write and audit append are separate commits |
-| 6 | Schema migration is a durable effect run by the `durable` leader under the owner role. The `sql` view is available to a caller only when that plugin's declared schema version is applied, so a consumer whose schema is behind is PENDING. Anything applied before a generation commits is expand-only. The plugin's migrations are SQL files, each marked expand or contract and applied in a transaction of its own, after which the applier, and not the file, forces row-level security on every tenant table and writes its policy; a provider of `jobs` may carry the migrator of its library instead (ADR-064 decision 27) |
+| 6 | Schema migration is a durable effect run by the `durable` leader under the owner role. The `sql` view is available to a caller only when that plugin's declared schema version is applied, so a consumer whose schema is behind is PENDING. Anything applied before a generation commits is expand-only. The plugin's migrations are SQL files, each marked expand or contract and applied in a transaction of its own, after which the applier, and not the file, forces row-level security on every tenant table and writes its policy; a provider of `jobs` may carry the migrator of its library instead (ADR-064 decision 27). A view in the schema is published: the login of the dashboards may read each one, and no role of the kernel may. It shows the rows of the tenant `default` alone, whatever the view says, and a view that reads a table with no tenant policy, or calls a function that is not of PostgreSQL, is refused (ADR-064, the addition on the reader login) |
 
 The `sql` fake is the same engine: `sdk/testkit/sqlfake` gives each instance a throwaway database and a role prefix of its own on the server that `AIOPS_TEST_DSN` names, or on an embedded PostgreSQL where the variable is unset (S3, group 5; ADR-064 decision 37). `aiopsctl` and CI start that server in a container where a runtime is there. A stateful plugin therefore needs PostgreSQL even for its solo test (§2.1 row 9).
 
@@ -1063,20 +1116,18 @@ type Route struct { // one entry of the RouteList that Routes returns (names: R1
 The budget is keyed by pillar and kind: `TenantLimits` holds one `Budget` per (pillar, kind) and one default, and `agent-runs` puts the one for the task into the request (§5.5). An incident investigation and a chat question therefore run under different caps on the same harness.
 
 ```go
-// sdk/def/harnesses/v0 (field names and the key shape: R7)
-type Budget struct {
-	Steps        int           // model requests in the run
-	ToolCalls    int           // tool calls in the run, those of child agents included
-	InputTokens  int
-	OutputTokens int
-	Deadline     time.Duration // the wall-clock limit of the run
-	WrapUp       time.Duration // at Deadline minus WrapUp a conforming harness sends one last request without tools
-	USD          *float64      // information only; nil where the model's price is an explicit zero
+// sdk/def/tenants/v0 (field names: R7), which harnesses reads; Limits.RunBudgets holds one by "<pillar>/<kind>", and by "" the default
+type RunBudget struct {
+	Steps, ToolCalls          int           // model requests, and tool calls, those of child agents included
+	InputTokens, OutputTokens int64         // over the run
+	Deadline                  time.Duration // the wall-clock limit of the run
+	WrapUp                    time.Duration // at Deadline minus WrapUp a conforming harness sends one last request without tools
 }
 
-type BudgetKey struct { // the key under which TenantLimits holds a Budget; the zero value is the default
-	Pillar string
-	Kind   Kind
+// sdk/def/harnesses/v0
+type Budget struct {
+	tenants.RunBudget
+	USD *float64 // information only; nil where nobody states it
 }
 ```
 
@@ -1235,7 +1286,7 @@ The figure shows the main path of one instance served by two replicas, the form 
 | `ProxyA` | `RemoteHost` | After `Open` and `Identify`, the first messages of the session, and an admitting verdict of the gate: `Activate{activation, generation, config}`, which the plugin answers with `Activated`. A volatile config change follows as `UpdateConfig`, and `Bye` is the kernel's last message when it ends a session (ADR-041 decision 8). An activation id is (replica id, epoch): the replica id is a random value that the process draws at boot, and the epoch is the proxy's own count of its activations in that process (ADR-063 decision 63). |
 | `RemoteHost` | `ProxyA` | `Register{activation, effect_id, definition, spec}`, where the definition is named `name@major.minor`. A registration from a superseded activation is refused, which is `ErrInactiveEffect` across the process boundary. `Unregister{activation, effect_id}` says that the plugin disposed that effect (ADR-041 decision 8). |
 | `ProxyB` | `RemoteHost` | From S4b. A second replica is a second connection and a second activation, so replicas on different generations are each served their own config. |
-| `Dispatcher` | `ProxyA` | A contribution call. The dispatcher has already applied its invariants; the payload a remote listener receives is scrubbed. Each call is a call of the service of its definition on the same connection, and its metadata `aiops-activation` and `aiops-effect` name the registration it is for (ADR-041 decisions 4 and 9). |
+| `Dispatcher` | `ProxyA` | A contribution call. The dispatcher has already applied its invariants; the payload a remote listener receives is scrubbed. Each call is a call of the service of its definition on the same connection, unary but for a run of a harness, which is a stream, and its metadata `aiops-activation` and `aiops-effect` name the registration it is for (ADR-041 decisions 4 and 9). |
 | `Instance` | `ProxyA` | Callbacks ride the proxy's own stream, never a load-balanced listener, and are accepted only by the replica that holds that ACTIVE activation. |
 | `ProxyA` | `RemoteHost` | `Deactivate{activation}` ends that connection's registrations only. One replica's idle unload does not touch another's contributions. |
 | `Leaders` | `Instance` | On disable, remove and quarantine the leader revokes the certificate and the virtual key first, then deletes the pod. From that moment every replica refuses the stream. |
@@ -1268,7 +1319,7 @@ Rules of the boundary:
 - **One tenant per instance, where there are many tenants.** In a multi-tenant profile a remote row must be `scope: tenant`, and a remote manifest that declares anything outside the contribution set is refused. This is gate check 9. Hosted runs one pod per (tenant, remote plugin), from S4b; the cost model is ADR-036. The first community release runs one shared instance per plugin on a self-host, for the tenant `default`.
 - **Lifetime.** The instance, its certificate (one day, rotated), its virtual key and its secret scope are durable effects of the leaders, never of a fiber (§5.4). On one VM the leader can revoke the issued certificate, from S4b, but cannot stop a unit, so `aiopsctl plugin disable` run on the host also stops it, and the inventory flags an instance that still answers after revocation. On a single-tenant self-host the credential is the pinned key pair: `plugin disable` and `plugin remove` revoke it by deleting the pin, and no leader is needed (§5.4; ADR-063 decision 55; ADR-041 decision 26). Where several profiles of a site name one plugin, `disable` revokes the credential and stops the unit only when no enabled row of any profile of the site names the plugin; while another profile's enabled row names it, `disable` unloads the proxy of its own profile and leaves the instance. `remove` deletes the files that install rendered, the credential among them, when no profile names the id (ADR-063 decision 68).
 - **Loss.** A remote plugin provides no key, so its loss never changes another fiber's epoch. A short disconnect marks its contributions unavailable and calls fail fast behind the breaker; the dispatcher falls back and the timeline says so. An exhausted reconnect budget, 30 s, unloads the proxy and every registration is unwound: the proxy reports the instance to `sidecars`, the row is PENDING and returns when the endpoint is offered again, and a denial at the handshake leaves the row FAILED for `restart-policy` (ADR-041 decisions 18 and 42). A proxy disposer never waits on the remote beyond a bound shorter than the dispose deadline.
-- **Runs.** A harness contribution is a server stream of steps that ends in one `Answer`. There is no approval step. A follow-up is a new call that carries the neutral history, or the harness's own opaque blob where it declares `opaque-history`. A remote harness declares no network capability and reaches a model and tools only through the two callbacks.
+- **Runs.** A harness contribution is one call that streams its steps and ends in one `Answer`; the kernel answers each step once it is written (ADR-041 decision 35, the addition of 2026-12-24 on a remote harness). There is no approval step. A follow-up is a new call that carries the neutral history, or the harness's own opaque blob where it declares `opaque-history`. A remote harness declares no network capability and reaches a model and tools only through the two callbacks.
 - **One plugin, either runtime.** `sdk/remotehost` is the kernel module with definitions provided by gRPC callback clients. A Go plugin whose `Inject` is within the callback set, beyond the registries it registers with (ADR-048 decision 46), and that registers only `contrib` registries and remote-capable hooks is one `Plugin` value that passes the same suite in both runtimes. Note of 2026-11-30 (the owner answers of 2026-11-30 on group 1, answer 8): the config of a remote row can be refused after the admission, unlike in process. The kernel process checks it against the `configSchema` of the kept manifest, and the plugin's `Validate` runs in the instance after the kernel process has retained it; a config that the instance refuses fails the proxy at its next `Activate`, so the row is FAILED and `restart-policy` retries (08 §1.6; ADR-041 decisions 9 and 16). Note of 2026-12-01 (the owner answers of 2026-12-01 on group 1; ADR-041 decision 35, its addition of that date; ADR-063 decision 8): such a plugin listens on a remote-capable hook through the key of the definition that owns the hook, which offers a listen method on its key. In the plugin process the method sends the registration of a listener over the session; in the kernel process it calls `On`, and the kernel does not change. The plugin needs (or wants) that key, which its `Inject` then holds, so in process a restart of the owner restarts its listeners.
 - **Adapters ship with definitions.** The proto of a `contrib` definition is written by hand with it, and its remote adapter is generated and tested with it (ADR-063 decisions 44 and 45), from the step or phase §4.1 shows: the two toy registries at S2b, `notifiers` at S5, `tools` (the second product registry with one) and `harnesses` at S8a, `signals` (the parse half), `oncallProviders` and `llmProviders` in P1, `executors`, `estateSources`, `evidenceSources` and `auditSinks` in P2, and `limitsRenderers` and `reportRenderers` with their definitions. The dialect keys `metricsQuery` and `logsQuery` and the keys `annotations` and `agentLoop` have no remote form: a loop row is in-process and signed. A `contrib` definition is promoted to `v1` only after its suite has passed through the remote adapter (section 4.1).
 
@@ -1296,7 +1347,7 @@ from aiops_sdk.defs import tools_v0 as tools
 @contributes(tools, needs=[secrets.SECRETS])   # the callback that invoke calls; becomes a uses entry
 class TicketLookup(tools.Tool):
     def describe(self, ctx):
-        return tools.ToolSpec(name="ticket-lookup", effects="read", params=PARAMS_SCHEMA)
+        return tools.ToolSpec(name="ticket-lookup", description="Reads one ticket by its id.", effects="read", params=PARAMS_SCHEMA)
 
     def invoke(self, ctx, req):
         token = ctx.secrets.get("api-token")   # callback: this tenant, this plugin, read-only
@@ -1324,7 +1375,7 @@ Its conformance is the Go suite run through the adapter, so there is one suite p
 
 ### 7.1 Row format and patch semantics
 
-The layer order and the per-layer rules are §6.1. A row is `{id, plugin, config, enabled, required, roles, inject, intercept, isolate, group}`. Every layer file is a YAML list. An item with `id` patches a row. An item with `insert` adds rows. The nesting of a group's children follows cordis-plugin-loader 1.1.0 and is fixed by the golden dumps of S1; the example shows the intent.
+The layer order and the per-layer rules are §6.1. A row is `{id, plugin, config, enabled, required, roles, inject, intercept, isolate, group}`. A group has its children in one of two places: as the list `config`, or as the list `group`, and then its `config` is a map of data for whoever reads the committed generation, such as what a pillar says of its runs (05-c3-pillars.md §2.3). `composition` shows that map and the config of no plugin. A patch replaces it and restarts nothing, and it holds no reference, since nothing decodes it (ADR-051, the addition of 2026-12-24). Every layer file is a YAML list. An item with `id` patches a row. An item with `insert` adds rows. The nesting of a group's children follows cordis-plugin-loader 1.1.0 and is fixed by the golden dumps of S1; the example shows the intent.
 
 ```yaml
 # bundle aiops-pillars-mvp (layer 1, embedded in the binary)
@@ -1339,18 +1390,18 @@ The layer order and the per-layer rules are §6.1. A row is `{id, plugin, config
           plugin: aiops/remediation-executor-kubernetes
           roles: [worker]
           config:
-            actions: [rollout-restart, scale, rollback-replicaset, delete-pod, cordon-node]
+            actions: [rollout-restart, scale, rollback-replicaset, delete-pod, cordon-node]   # all of them where it names none
 ---
 # bundle aiops-datasources (layer 1): the default connector pack; one dialect provider and the read tool over it (config keys: R14)
 - insert:
     - id: logs-query-http
       plugin: aiops/logs-query-http    # provides logsQuery; the endpoint is row config, by default a gateway query route
       roles: [api, worker]
-      config: {endpoint: "${flag:gateway-read-url}", auth: {secret: service-token}}   # a name, read per call
+      config: {endpoint: "${file:logs-query-url}", auth: {secret: service-token}}   # a name, read per call
     - id: tool-logs-query
       plugin: aiops/tool-logs-query    # a tools contribution that injects logsQuery; every harness is offered it
       roles: [api, worker]
-      config: {maxLines: 500, maxBytes: 262144}   # the bounds of one read; placeholder values
+      config: {pillars: [incident]}    # the pillars it joins; the bounds of one read are in its code (ADR-053 decision 9)
 ---
 # bundle aiops-hosted (layer 1, later in the bundle order): hosted
 - id: kek-local-file
@@ -1637,7 +1688,7 @@ Writing a plugin is meant to be easy: an SDK, a solo test kit, a template and on
 | `IndexPR` | `Use` | Install by `<id>@<version>` through a configured index, or by digest. A remote plugin or a pack with no code needs no rebuild. |
 | `ContribPR` | `Use` | The row ships disabled in the next `aiops-contrib` image; a data pack is published by release CI as a signed artifact. |
 
-**The templates.** `aiopsctl plugin new <registry> --lang go|python` writes a plugin skeleton for one registry, and for Go the flag `--runtime remote`, with `inproc` the default, writes the same plugin package with a `main` that serves it through `sdk/remotehost`, a manifest with `runtimes: [remote]` and the file from which its image is built (ADR-063 decision 60); `aiopsctl plugin new connector` writes a pack skeleton with no code; each fails conformance until its obligations are written (`Scaffold` above). The templates are compiled into `aiopsctl`; their source is `templates/`. The Python template arrives with the Python SDK at S2b. The remote Go form and the Python template exist for each registry marked `contrib`, at S2b `echoers` and `stampers`. `--lang` defaults to `go`, and `--runtime` to `inproc` for Go and to `remote` for Python, its one runtime; `plugin new connector` reads neither flag (ADR-061 decision 50).
+**The templates.** `aiopsctl plugin new <registry> --lang go|python` writes a plugin skeleton for one registry, and for Go the flag `--runtime remote`, with `inproc` the default, writes the same plugin package with a `main` that serves it through `sdk/remotehost`, a manifest with `runtimes: [remote]` and the file from which its image is built (ADR-063 decision 60); `aiopsctl plugin new connector` writes a pack skeleton with no code; each fails conformance until its obligations are written (`Scaffold` above). The templates are compiled into `aiopsctl`; their source is `templates/`. The Python template arrives with the Python SDK at S2b. The remote Go form and the Python template exist for each registry marked `contrib`, at S2b `echoers` and `stampers`, and `signals` with the connector template (ADR-047 decision 97). `--lang` defaults to `go`, and `--runtime` to `inproc` for Go and to `remote` for Python, its one runtime; `plugin new connector` reads neither flag (ADR-061 decision 50).
 
 | File of the Go template | Content |
 |---|---|
@@ -1657,7 +1708,7 @@ CI of this repository generates a plugin from the template for every registry, a
 |---|---|---|
 | 1 | Manifest | Schema 1.0 or the id rules: an unknown `manifestVersion` major or an unknown field, a `publisher.id` that differs from the owner segment of `id`, a reserved owner outside the release pipeline, a missing or non-SPDX `license`, an unknown key, hook or stage. The name lint: a deny-listed mark in an id, a title or a content path (§8.1), or, for a third-party plugin that names an external system, a name outside the forms of section 8.4. For a plugin that registers with `harnesses`: `dialer` in its `uses`, a `network` capability on a remote manifest, or a `secrets` entry that its declared departures do not explain (section 2) |
 | 2 | Manifest parity | The generated half, `requires` included, differs from what `plugingen`, `aiops-sdk manifest` or, for a pack with no code, `plugin check --write` produces now |
-| 3 | T0 static | An import of another plugin or of a `fake` outside tests; a plugin vet finding; a config example in `testdata/config/*.json` that does not validate against the derived schema. For a pack, the content lint: a rule in a rule pack that lacks `rule_id`, `rule_pack`, `signal_type` or the identity labels of exactly one entity; a `tool-mcp` row with no digest of the recorded tool list, or one that allow-lists a tool whose recorded name or annotations indicate a write; recorded tool text from a server whose licence is not open (licence record §7.4); an artifact that contains a plugin for the dashboard server (licence record §7.6) |
+| 3 | T0 static | An import of another plugin or of a `fake` outside tests; a plugin vet finding; a config example in `testdata/config/*.json` that does not validate against the derived schema. For a pack, the content lint: a rule in a rule pack that lacks `rule_id`, `rule_pack` or `signal_type`, or whose static labels name more than one entity; the labels that come out of an expression are proven by the scenario on the recorded alert, which has to be of a rule of the pack, and a rule that no recorded alert is of is a warning; a `tool-mcp` row with no digest of the recorded tool list, or one that allow-lists a tool whose recorded name or annotations indicate a write; recorded tool text from a server whose licence is not open (licence record §7.4), or with no text of that licence beside it; an artifact that contains a plugin for the dashboard server (licence record §7.6) |
 | 4 | T1 alone | The generated cycle test or two-tenant test fails, or any test of the plugin under `-race`. For a non-Go plugin the runner starts the `entrypoint` as a local process and drives it over a Unix socket. A pack with no code has no T1 of its own: its rows are rows of first-party plugins |
 | 5 | T2 conformance | The suite of a definition the plugin provides or contributes to, or for a pack of a registry its rows feed, fails in any runtime the manifest lists |
 | 6 | Effects | A `tools` or `executors` contribution performs an undeclared write in the recording sandbox (§2.2). The effects class of a `tool-mcp` row is asserted by the pack and is not proven by this step (§6.2) |
@@ -1736,7 +1787,7 @@ The default stack is first-party and the default; it is not a contract (§1). A 
 | Annotation write | `annotations`, singular and optional; `annotator` in `aiops-dashboards` | Optional: an in-process provider |
 | Agent and fleet, tenant gateway, limits, backend provisioning, the dead-man rule and route, provisioned dashboards, the shipped rule files, the lab | `aiops-stack`, `aiops-dashboards`, `agent-base` | Nothing in this edition: these stay specific to the default stack, and the release notes say so (§6.2) |
 
-**The worked example: a data pack for a logs store outside the default stack.** This is the reference pack of §7.1 leg C1, kept green in CI (§2.4 W6): rows of `tool-mcp` for the store's own MCP server (§2.4 W9). The system proposed for it is VictoriaLogs; which system the reference pack targets is still open for the owner, and the store's licence is checked under 08 §5.1 L13 first (community record §9 O3; W6 decides that the pack exists, not its target). The candidate server is `mcp-victorialogs`. Read on 2026-11-11 at `https://github.com/VictoriaMetrics/mcp-victorialogs`, branch `main`, commit `b2d6cb663a`: the GitHub licence API reports Apache-2.0 for its `LICENSE` file (blob `ab88bcce6d`), and its README lists 13 tools, each described as a query, a list or a search, and a Streamable HTTP mode on `/mcp`. The project has no pinned release in this plan yet, so the tool list at the version the fixtures record is UNVERIFIED, and so is the trademark page of the store's owner (licence record §9). If the tools do not fit at that version, C1 becomes a read connector and needs the SDK. The pack is written here as a third party would publish it, under the publisher id `acme`. File names and field layout are sketches (R14).
+**The worked example: a data pack for a logs store outside the default stack.** This is the reference pack of §7.1 leg C1, kept green in CI (§2.4 W6): rows of `tool-mcp` for the store's own MCP server (§2.4 W9). It is `examples/reference-pack`, for VictoriaLogs (ADR-047 decision 97 closes O3 of community record §9; licence record §18). Its server is `mcp-victorialogs`. Read on 2026-11-11 at `https://github.com/VictoriaMetrics/mcp-victorialogs`, branch `main`, commit `b2d6cb663a`: the GitHub licence API reports Apache-2.0 for its `LICENSE` file (blob `ab88bcce6d`), and its README lists 13 tools, each described as a query, a list or a search, and a Streamable HTTP mode on `/mcp`. The fixtures were recorded from its release v1.11.0, which lists the same 13. The trademark page of the store's owner is UNVERIFIED (licence record §9). The pack is written here as a third party would publish it, under the publisher id `acme`; the one of the repository has the owner `example`. The files of `fixtures/` are those of ADR-047 decisions 84 and 97.
 
 ```
 connector-victorialogs/
@@ -1822,7 +1873,7 @@ $ aiopsctl plugin check ./ --write          # the output below is illustrative
 | Tools | The default harness, on model turns replayed by `llm-provider-replay` and with the tool endpoints repointed to a fixture server that replays the recorded responses, makes one successful call on each tool the pack offers |
 | Resolve | The recorded resolve yields `cleared`. No annotation is asserted |
 
-The scenario is one script. It runs in `aiopsctl` with `AIOPS_SNAPSHOT=replay` enforced and needs no container runtime, so `plugin check`, `contrib/` and the project index all run the whole of it, and the attestation records the scenario version. Only recording needs more: a model endpoint, and the store with its MCP server from `testenv/compose.yml`.
+The scenario is one script. It boots the profile in `aiopsctl` itself, replays whatever `AIOPS_SNAPSHOT` says, behind a dialer that reaches this host alone (ADR-047 decision 97), and needs no container runtime, so `plugin check`, `contrib/` and the project index all run the whole of it, and the attestation records the scenario version. Only recording needs more: the store with its MCP server from `testenv/compose.yml`, and a model endpoint where the turns of the model are not written by hand.
 
 **Installing it.** No rebuild and no third-party code runs (section 9).
 
@@ -1832,9 +1883,9 @@ $ aiopsctl plugin install oci://<registry>/acme/connector-victorialogs@sha256:<d
 $ aiopsctl plugin enable connector-victorialogs:logs
 ```
 
-The operator supplies the endpoint and the token the row refers to, disables the default logs rows in the profile layer (section 7.1), and `aiopsctl profile render --dump` prints which capability is covered by which row, derived from the composition. There is no coverage descriptor to keep in step. Boot prints the enabled `tool-mcp` row, because its effects class is asserted and model-written arguments leave the kernel (§6.2).
+The operator supplies the endpoint and the token the row refers to, disables the default logs rows in the profile layer (section 7.1), and `aiopsctl profile render --dump` prints, under `capability coverage`, which capability is covered by which row, derived from the composition (08 §1.5). There is no coverage descriptor to keep in step. Boot prints the enabled `tool-mcp` row, because its effects class is asserted and model-written arguments leave the kernel (§6.2).
 
-**When the system needs code: a read connector.** A system with an alert payload of its own adds one plugin to the pack. The example is the sample sender of §7.1 leg C2: a sender family that retries only 5xx, so a `429` from an empty bucket would lose the delivery. The template comes from `aiopsctl plugin new signals --lang go`.
+**When the system needs code: a read connector.** A system with an alert payload of its own adds one plugin to the pack. The example is the sample sender of §7.1 leg C2: a sender family that retries only 5xx, so a `429` from an empty bucket would lose the delivery. The template comes from `aiopsctl plugin new signals --lang go`. As built, it is `contrib/signal-ingest-sample`, from whose files leg C2 makes the plugin of a contributor; what follows shows its shape.
 
 ```go
 package sample // a read connector's one plugin: process scope, registers one contribution and nothing else
@@ -1966,12 +2017,12 @@ Install is not enable and runs no third-party code. The detail of each command i
 | Where | In-process plugins | Remote plugins and packs with no code | Bound keys |
 |---|---|---|---|
 | Hosted (follows S9b; not part of the first community release) | The release distribution only | Third-party plugins on hosted are deferred to the enterprise edition (§7.3). The mechanism, built at S4b, is one instance per tenant, as contributions only (owner decision W4, §2.4) | The release bindings; exemptions denied; `allowUnsigned` empty |
-| Self-host, nothing to build | The `aiops` image, whose module table also holds the first-party plugins of the optional bundles (`aiops-chatops-slack`, `aiops-harness-holmesgpt`, `aiops-oncall-goalert` and, from P2, `aiops-dashboard-app`), turned on with `plugin install` and `plugin enable`; or `aiops-contrib`, with the in-process plugins under `contrib/`, whose suites run in our CI and whose rows are disabled by default. Neither takes a licence acceptance | Any signer the site trusts; one shared instance per remote plugin | The release bindings |
+| Self-host, nothing to build | The `aiops` image, whose module table also holds the first-party plugins of the optional bundles (`aiops-chatops-slack`, `aiops-harness-holmesgpt`, `aiops-oncall-external` and, from P2, `aiops-dashboard-app`), turned on with `plugin install` and `plugin enable`; or `aiops-contrib`, with the in-process plugins under `contrib/`, whose suites run in our CI and whose rows are disabled by default. Neither takes a licence acceptance | Any signer the site trusts; one shared instance per remote plugin | The release bindings |
 | Self-host, self-built distribution | Any module the operator lists in `dist.yaml` | The same | The operator may add entries to either binding map and may raise, never lower, the required set (owner decision W3, §2.4), and may add listeners on a sealed hook; the site lists its listeners and its raise in `bindings` (ADR-044 decision 22). Boot prints every departure from the release bindings, each site entry and each module raised by `--allow-bump` beside the release's version among them (ADR-044 decisions 10 and 13), `aiopsctl profile verify` reports them, and each generation's digest and signer set is written to the audit chain |
 
 W3 and W4 (§2.4) are owner decisions of 2026-11-11 under ADR-033; an ADR that changes either one reopens this table.
 
-**Optional bundles and the processes they drive.** A first-party plugin that wraps an optional upstream is compiled into the release image and sits in a bundle that no shipped profile lists, so `plugin install` appends that bundle with its rows disabled and `plugin enable` turns a row on, with no rebuild (§6.3; owner decision W8, §2.4). `harness-holmesgpt` links nothing of its upstream: it is a client of the upstream's own HTTP API. `on-call-provider-goalert` calls an engine over the network. The chart or compose file renders the upstream process (`harness-sidecar`, `oncall-engine`) only when the operator sets its value, and names the upstream image by digest, so the site pulls it from the upstream registry. No image, mirror or offline bundle of ours contains it; an air-gapped site copies the pinned digests itself, with a script we ship (licence record §5; whether a chart that pins a digest is outside conveying is LAWYER Q12). The leave-one-out render (U4) proves that every shipped profile renders without each upstream bundle it lists.
+**Optional bundles and the processes they drive.** A first-party plugin that wraps an optional upstream is compiled into the release image and sits in a bundle that no shipped profile lists, so `plugin install` appends that bundle with its rows disabled and `plugin enable` turns a row on, with no rebuild (§6.3; owner decision W8, §2.4). `harness-holmesgpt` links nothing of its upstream: it is a client of the upstream's own HTTP API. `on-call-provider-external` calls an engine over the network. The chart or compose file renders the upstream process (`harness-sidecar`, `oncall-engine`) only when the operator sets its value, and names the upstream image by digest, so the site pulls it from the upstream registry. No image, mirror or offline bundle of ours contains it; an air-gapped site copies the pinned digests itself, with a script we ship (licence record §5; whether a chart that pins a digest is outside conveying is LAWYER Q12). The leave-one-out render (U4) proves that every shipped profile renders without each upstream bundle it lists.
 
 **The compatibility gate.** The ten checks, every clause of each, where each entry point evaluates them, what a denial does and the exemptions are one text: [08-profiles-roadmap-adrs.md §1.6](08-profiles-roadmap-adrs.md#16-failure-policy-and-compatibility-gate) (ADR-060 decision 16). The gate is `boot` library code that reads manifests with what install and `dist use` recorded beside each digest, and it verifies no signature itself: `boot/` imports neither cosign nor sigstore-go (ADR-020; R17).
 

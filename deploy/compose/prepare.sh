@@ -17,7 +17,7 @@ umask 077
 
 usage() {
   cat <<'EOF'
-usage: prepare.sh --home <dir> --state <dir> [--bootstrap <file>] [--image <ref>] [--edge-host <name>]... [--new-authority]
+usage: prepare.sh --home <dir> --state <dir> [--bootstrap <file>] [--image <ref>] [--edge-host <name>]... [--authorities <file>] [--new-authority]
 
   --home <dir>         the site home, which aiopsctl keeps
   --state <dir>        the directory to write, which holds every secret of the site
@@ -27,6 +27,10 @@ usage: prepare.sh --home <dir> --state <dir> [--bootstrap <file>] [--image <ref>
                        its certificate; localhost and 127.0.0.1 are always in it. An
                        enrolment gives agents the first one. Given again on a later run, the
                        names of that run replace all earlier ones
+  --authorities <file> the authorities, in PEM, by which the kernel checks what it calls outside of the
+                       site, such as the issuer, a model and a webhook; the default is that of this
+                       host. Its image holds none. A later run keeps the file that was given, and none
+                       takes that of the host again. Each run copies the one of the host anew
   --new-authority      make a new authority, for a state that lost the key of the one that the
                        hosts trust: each host has to trust the new one then
 
@@ -47,7 +51,7 @@ refuse() {
 # is VALUE PATTERN: VALUE is one line that the extended pattern matches whole.
 is() { [ "$(printf '%s\n' "$1" | grep -Ec "^($2)\$")" = 1 ] && [ "$(printf '%s\n' "$1" | grep -c '')" = 1 ]; }
 
-home= state= bootstrap= image= hosts= anew=
+home= state= bootstrap= image= hosts= roots= given= anew=
 while [ $# -gt 0 ]; do
   case $1 in
   -h | --help)
@@ -59,7 +63,7 @@ while [ $# -gt 0 ]; do
     shift
     continue
     ;;
-  --home | --state | --bootstrap | --image | --edge-host) [ $# -gt 1 ] || refuse "$1 needs a value" ;;
+  --home | --state | --bootstrap | --image | --edge-host | --authorities) [ $# -gt 1 ] || refuse "$1 needs a value" ;;
   *) refuse "unknown argument $1" ;;
   esac
   case $1 in
@@ -67,6 +71,7 @@ while [ $# -gt 0 ]; do
   --state) state=${2%"${2##*[!/]}"} ;;
   --bootstrap) bootstrap=$2 ;;
   --image) image=$2 ;;
+  --authorities) roots=$2 ;;
   --edge-host)
     if is "$2" '[0-9.]+|[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*'; then
       hosts=$hosts,IP:$2
@@ -93,6 +98,21 @@ case $0 in */*) here=${0%/*} ;; esac
 if [ -z "$image" ] && [ -r "$home/image.yaml" ]; then image=$(sed -n 's/^image: //p' "$home/image.yaml"); fi
 is "$image" '[a-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}' ||
   die "the server image is \"$image\", not a registry reference by digest: run aiopsctl dist use, or give --image"
+own=$state/site/authorities.pem # what an earlier run was given
+if [ "$roots" = none ]; then
+  rm -f "$own"
+  roots=
+elif [ -z "$roots" ] && [ -s "$own" ]; then
+  roots=$own
+elif [ -n "$roots" ]; then
+  given=yes
+fi
+if [ -z "$roots" ]; then
+  for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/ssl/cert.pem; do
+    if [ -s "$f" ]; then roots=$f && break; fi
+  done
+fi
+[ -z "$roots" ] || grep -q 'BEGIN CERTIFICATE' "$roots" || die "--authorities $roots holds no certificate in PEM"
 # kept VARIABLE DEFAULT: what an earlier run wrote of it into .env.
 kept() {
   was=
@@ -240,6 +260,13 @@ if [ ! -d "$state" ]; then
     printf "ALTER ROLE aiops_s_%s PASSWORD '%s';\n" "${login%%:*}" "$password" >> "$new/db/passwords.sql"
   done
 
+  # The dashboards read the views of the kernel by a login of their own.
+  password=$(hex 24)
+  printf "ALTER ROLE aiops_s_reader_login PASSWORD '%s';\n" "$password" >> "$new/db/passwords.sql"
+  printf %s "$password" | file dashboard-ui/kernel-db-password
+  printf 'kernel-db:5432' | file dashboard-ui/kernel-db-address
+  printf disable | file dashboard-ui/kernel-db-sslmode
+
   head -c 32 /dev/urandom | file refs/kek-key
   key=$(hex 10) secret=$(hex 24)
   printf 'http://object-store:8333' | file refs/s3-endpoint
@@ -269,6 +296,14 @@ else
   edge_good "$state" || edge_certificate "$state"
 fi
 
+if [ -n "$given" ]; then
+  mkdir -p "$state/site"
+  cat "$roots" > "$own.new"
+  mv -f "$own.new" "$own"
+fi
+if [ -n "$roots" ]; then cat "$roots"; fi > "$state/authorities.pem.new"
+mv -f "$state/authorities.pem.new" "$state/authorities.pem"
+
 # The address that an enrolment gives an agent: the first host of --edge-host, or this machine,
 # at the port that the compose file publishes, which .env names.
 edge=${hosts#,*:}
@@ -277,6 +312,13 @@ case $edge in *:*) edge="[$edge]" ;; esac
 edge=https://${edge:-localhost}:$port
 printf %s "$edge" > "$state/refs/edge-url.new"
 mv -f "$state/refs/edge-url.new" "$state/refs/edge-url"
+
+# Where the rows of aiops-datasources read: the public listener of the gateway, which takes a service
+# token with the read scope of the signal (ADR-028 decisions 1 and 2).
+for one in metrics-query-url:/prometheus logs-query-url: traces-query-url:; do
+  printf 'https://gateway:8443%s' "${one#*:}" > "$state/refs/${one%%:*}.new"
+  mv -f "$state/refs/${one%%:*}.new" "$state/refs/${one%%:*}"
+done
 
 cp "$here/config/kernel.patch.yml" "$state/patch/aiops.patch.yml.new"
 mv -f "$state/patch/aiops.patch.yml.new" "$state/patch/aiops.patch.yml"
@@ -295,8 +337,11 @@ mv -f "$home/.compose.env.new" "$home/compose.env"
 cat <<EOF
 Start:      docker compose --env-file $state/.env -f $here/dev.yaml up --detach
 Dashboards: http://127.0.0.1:3000, the user admin, the password in $state/dashboard-ui/admin-password
+Annotations: until the secret annotation-token of the row annotator has the token of a service account of the
+            dashboards with the role Editor, no incident and no change is marked on them (PUT /v1/admin/secrets/aiops%2Fannotator/annotation-token)
 Agents:     trust $state/tls/ca.pem on a host before it enrols at $edge
 EOF
+[ -s "$state/authorities.pem" ] || echo "            This host has no file of authorities that this script knows: until --authorities names one, the kernel reaches no https address outside of the site"
 case $address in 127.* | '[::1]') echo "            The gateway is published on $address, so to this machine alone: give AIOPS_EDGE_ADDRESS for agents on other hosts" ;; esac
 if [ -e "$state/tls/ca-untold" ]; then
   cat <<EOF

@@ -768,7 +768,7 @@ API.
     |---|---|---|
     | The contract | A `.proto` file of our own, `sdk/remote/api/fleet/v1/fleet.proto`, whose Go the adapter generator writes as it writes that of the remote protocol. So the messages have a binary form and a JSON form, and a client in any language is generated from the file | Go structs with a JSON codec, which leaves the contract in the code of the server; the management messages of the agent's vendor, of which gap-remotecfg section 1.6 found no published file |
     | The routes | One route of `http` for each method, `POST /aiops.fleet.v1.FleetService/<method>`, with its own permission, so `http-server` refuses a caller before a handler runs and names the method in its access rules | One route for the service, whose handler would check permissions a second time |
-    | The permissions | `fleet.view` for `ListAgents`, `GetAgent` and `ListPipelines`: every role that sees incidents has it, and `tenant-admin`. `fleet.write` for the other methods: `tenant-admin` alone. A features document names the files that an agent ships, which it reads as root, and a token is a credential, so both are of who may write the secrets of a tenant (ADR-065 decision 13) | `fleet.write` for `operator`; a permission for each method, of which no role would have one without the other |
+    | The permissions | `fleet.view` for `ListAgents`, `GetAgent`, `ListPipelines` and, from S8b, `ListRevisions`: every role that sees incidents has it, and `tenant-admin`. `fleet.write` for the other methods: `tenant-admin` alone. A features document names the files that an agent ships, which it reads as root, and a token is a credential, so both are of who may write the secrets of a tenant (ADR-065 decision 13) | `fleet.write` for `operator`; a permission for each method, of which no role would have one without the other |
     | The listener | Public, as the operations of `03` section 8.8 that have a command. No tenant is named: it is that of the caller | Internal, which `aiopsctl` on another host does not reach |
     | The tokens of services | Two more methods, `CreateServiceToken` and `RevokeServiceToken`, since decision 28 has a command for each and `fleet` is the row of the api role that may ask `tokens` (decision 6) | A service of its own in `auth`, whose row would then need `http` on every role |
     | A revocation | `fleet` first and `auth` after it, in two transactions. No enrolment matches a revoked agent, and `auth` marks an id that has no secret yet, so an install that is under way gets none. A call that ends between the two is made again: each half does nothing the second time. With `line` it ends one line of secrets, or with `older` the older secret of the line, and the agent stays (ADR-001 decision 5) | One transaction over two schemas (`00` section 4.3) |
@@ -796,6 +796,8 @@ API.
       read. It goes over `https`, or over `http` to a loopback address.
     - A command that makes a token prints it alone on the standard output, once, and what it is on
       the standard error.
+    - From S8b `agent features history` lists the revisions of a pipeline, over `ListRevisions`, and
+      `agent features restore` publishes an older one again, over `RestoreRevision`, checked as a new one.
     - `agent features apply` reads YAML by a reader of its own, some thirty lines that are also in
       `operations` for `agent render`: neither plugin can import the other, and no definition may
       import a YAML library.

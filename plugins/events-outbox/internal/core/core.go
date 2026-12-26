@@ -65,12 +65,13 @@ type row struct {
 	mint    tenants.Mint
 	jobs    jobs.Jobs
 	wake    chan struct{} // holds at most one request for a pass of the relay
-	since   time.Time     // when the row started, from which it counts the rounds of offers
 	done    metrics.Instrument
 
 	mu   sync.Mutex
 	live map[liveKey]*subscriber // and what they hold
 	last map[string]string       // by subscription, the job of the last attempt that ended here
+	// By job, since when this process leaves it to one that has the subscriber.
+	offers map[string]time.Time
 }
 
 // topicKey is what a subscription is keyed by beside its tenant.
@@ -87,7 +88,7 @@ type liveKey struct {
 // provider of jobs works them, on the worker role (03-c3-kernel.md section 9).
 func Apply(c *kernel.Context, cfg *Config) error {
 	r := &row{act: c, cfg: *cfg, log: kernel.LoggerKey.Of(c).For(c), drv: driver.DriverKey.Of(c), modules: launch.ModuleTableKey.Of(c),
-		mint: tenants.MintKey.Of(c), jobs: jobs.Key.Of(c), wake: make(chan struct{}, 1), since: time.Now(), live: map[liveKey]*subscriber{}, last: map[string]string{},
+		mint: tenants.MintKey.Of(c), jobs: jobs.Key.Of(c), wake: make(chan struct{}, 1), live: map[liveKey]*subscriber{}, last: map[string]string{}, offers: map[string]time.Time{},
 		done: metrics.For(c).Counter("aiops_events_deliver_total", "The deliveries of an event to a subscriber.", "outcome")}
 	if err := events.Key.ProvideFor(c, func(caller *kernel.Context) events.Events { return &view{r, caller} }); err != nil {
 		return err

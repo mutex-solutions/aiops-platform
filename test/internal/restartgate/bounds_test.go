@@ -33,7 +33,7 @@ func load(cfg Config, n int, change func(*Ledger, map[string]Row)) (Cycle, []Op,
 		l.Attempt(id)
 		served := due
 		if !due.Before(requested) && due.Before(back) {
-			l.Fail(id, "connection-refused")
+			l.Fail(id, Failure{At: due, Part: "request", Class: "connection-refused"})
 			l.Attempt(id)
 			served = back
 		}
@@ -300,7 +300,7 @@ func TestBound4CatchesNewWorkThatIsNotServed(t *testing.T) {
 	}
 	catches(t, 4, map[string]fault{
 		"a second attempt": {want: "of 1000 ids, 1000 were scheduled after the recovery, 999 acknowledged at the first attempt and 1000 completed", ledger: func(l *Ledger, _ map[string]Row) {
-			l.Fail("op-700", "503")
+			l.Fail("op-700", Failure{At: due(700), Part: "request", Class: "503"})
 			l.Attempt("op-700")
 		}},
 		"a second attempt after no failure": {want: "999 acknowledged at the first attempt and 1000", ledger: func(l *Ledger, _ map[string]Row) { l.Attempt("op-700") }},
@@ -318,8 +318,37 @@ func TestBound4CatchesNewWorkThatIsNotServed(t *testing.T) {
 		}},
 	}, 3)
 	t.Run("a request with a second attempt", func(t *testing.T) {
-		failsAlone(t, shortConfig(HTTPServer), 4, fault{want: "999 acknowledged at the first attempt", ledger: func(l *Ledger, _ map[string]Row) { l.Fail("op-700", "eof") }})
+		failsAlone(t, shortConfig(HTTPServer), 4, fault{want: "999 acknowledged at the first attempt", ledger: func(l *Ledger, _ map[string]Row) { l.Fail("op-700", Failure{Class: "eof"}) }})
 	})
+}
+
+func TestBound4NamesEachFailedAttemptOfNewWork(t *testing.T) {
+	cfg := shortConfig("events-outbox")
+	back := t0.Add(2*time.Minute + 6500*time.Millisecond)
+	cycles := run(cfg, func(l *Ledger, _ map[string]Row) {
+		l.Fail("op-651", Failure{At: back.Add(12 * time.Millisecond), Part: "do", Class: "other", Error: "load: transaction: events.outbox: closed"})
+		l.Attempt("op-651")
+		l.Fail("op-651", Failure{At: back.Add(115 * time.Millisecond), Part: "request", Class: "eof", Error: `Post "http://example.test:9999/a/b": read tcp 127.0.0.1:4567->[::1]:9999: EOF`})
+		l.Attempt("op-651")
+		l.Ack("op-651", back.Add(220*time.Millisecond))
+	}, nil)
+	text, err := json.Marshal(cycles)
+	var got []Cycle
+	if err != nil || json.Unmarshal(text, &got) != nil {
+		t.Fatal("the cycles did not round trip")
+	}
+	b := Evaluate(cfg, got, owned(1))[4]
+	for _, want := range []string{"cycle 2:", "999 acknowledged", "op-651 scheduled +10ms",
+		"+12ms do (other): load: transaction: events.outbox: closed", `+115ms request (eof): Post "<address>": read tcp <address>-><address>: EOF`} {
+		if b.Pass || !strings.Contains(b.Observed, want) {
+			t.Errorf("bound 4 lacks %q: %+v", want, b)
+		}
+	}
+	for _, address := range []string{"example.test", "/a/b", "127.0.0.1", "4567", "::1", "9999"} {
+		if strings.Contains(string(text), address) || strings.Contains(b.Observed, address) {
+			t.Errorf("the cycle or bound 4 names %q", address)
+		}
+	}
 }
 
 func TestBound5CatchesAnUncleanUnload(t *testing.T) {

@@ -19,8 +19,11 @@ import (
 	changes "github.com/mutex-solutions/aiops-platform/sdk/def/changes/v0"
 	credentials "github.com/mutex-solutions/aiops-platform/sdk/def/credentials/v0"
 	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
+	jobsfake "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0/fake"
+	treesfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/entity"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
 func TestConfigIsChecked(t *testing.T) {
@@ -171,6 +174,38 @@ func TestALeaseOutlivesTheProcessInTheTableAlone(t *testing.T) {
 	s.runDue()
 	if issuer.holds(l) {
 		t.Error("a minute after the end of its token the credential still holds")
+	}
+}
+
+func TestTheSweepSnoozesOnNoTree(t *testing.T) {
+	s := newSite(t)
+	trees, tp := treesfake.New()
+	kerneltest.Mount(s.root, tp)
+	issuer := &issuer{live: map[string]string{}}
+	s.serves(issuer)
+	_, token := s.token("acme")
+	l, err := s.leases.Write(s.as("acme"), token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trees.Set("acme", false)
+	s.clock.skip(10 * time.Minute)
+	s.runDue()
+	held := s.jobs.Held()
+	if len(held) != 1 || held[0].Job.Kind != "sweep" {
+		t.Fatal("want one sweep job")
+	}
+	if j := held[0]; j.State != jobsfake.Waiting || j.Attempts != 0 {
+		t.Fatalf("the sweep is %s with %d attempts, want waiting with none", j.State, j.Attempts)
+	}
+	if !issuer.holds(l) {
+		t.Fatal("the sweep ended the lease while the tree was away")
+	}
+	trees.Set("acme", true)
+	s.clock.skip(6 * time.Second)
+	s.runDue()
+	if issuer.holds(l) || s.rows("acme") != "" {
+		t.Error("with the tree back the sweep left the credential or its row behind")
 	}
 }
 

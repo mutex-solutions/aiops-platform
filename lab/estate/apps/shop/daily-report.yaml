@@ -1,0 +1,28 @@
+# The report of the day so far. A job that fails is not tried again: the next one counts anew.
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: daily-report, labels: {app: daily-report}}
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 240
+      template:
+        metadata: {labels: {app: daily-report}}
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: daily-report
+              image: shop.example/shop:2.4.0
+              args: [report, --table=orders]
+              env:
+                - {name: DATABASE_URL, value: "postgres://shop@shop-db:5432/shop?sslmode=disable"}
+                - {name: PGPASSWORD, valueFrom: {secretKeyRef: {name: shop-db, key: password}}}
+                - {name: OTEL_SERVICE_NAME, value: daily-report}
+                - {name: OTEL_RESOURCE_ATTRIBUTES, value: "service.namespace=shop,k8s.cluster.name=shop-east"}
+                - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://aiops-agent-receiver.telemetry:4318"}
+              resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 128Mi}}

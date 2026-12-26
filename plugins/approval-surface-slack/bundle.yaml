@@ -1,0 +1,3 @@
+# The row of aiops/approval-surface-slack as an artifact carries it: one row, disabled.
+- insert:
+    - {id: approval-surface-slack, plugin: aiops/approval-surface-slack, roles: [worker], enabled: false, config: {pillar: incident}}

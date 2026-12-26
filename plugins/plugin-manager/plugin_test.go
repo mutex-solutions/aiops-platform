@@ -21,6 +21,7 @@ import (
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
+	tenanttrees "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
@@ -193,6 +194,29 @@ func TestAPurgeNeedsAnIssuer(t *testing.T) {
 	s = newSite(t, "approval")
 	if _, err := s.manager().Purge(as(t.Context(), "ann"), def.PurgeRequest{Scope: conformance.Scope}); !errors.Is(err, def.ErrApproval) || !strings.Contains(err.Error(), "serves approval") {
 		t.Errorf("Purge with no approval = %v", err)
+	}
+}
+
+// A purge while the rows of the tenant start is not approved: nothing was dropped, the stores
+// keep their rows, and the chain says that nobody approved it.
+func TestAPurgeWhileTheRowsOfTheTenantStart(t *testing.T) {
+	s := newSite(t)
+	s.floor.Break(tenanttrees.ErrNoTree)
+	m, ctx := s.manager(), as(t.Context(), "ann")
+	if _, err := m.Purge(ctx, def.PurgeRequest{Scope: conformance.Scope}); !errors.Is(err, def.ErrApproval) || !errors.Is(err, tenanttrees.ErrNoTree) {
+		t.Errorf("Purge while the rows start = %v; want ErrApproval and ErrNoTree", err)
+	}
+	if got := s.outcomes(); !slices.Equal(got, []string{"plugin.purge " + conformance.Scope + " not-approved"}) {
+		t.Errorf("the chain holds %q", got)
+	}
+	s.floor.Break(nil)
+	if _, err := m.Purge(ctx, def.PurgeRequest{Scope: conformance.Scope}); !errors.Is(err, def.ErrApproval) {
+		t.Fatalf("Purge after the rows start = %v; want ErrApproval", err)
+	}
+	s.approve()
+	p, err := m.Purge(ctx, def.PurgeRequest{Scope: conformance.Scope})
+	if err != nil || !slices.ContainsFunc(p.Namespaces, func(n wire.Namespace) bool { return n.Kind == "kv" && n.Name == conformance.Scope }) {
+		t.Errorf("Purge once approved = %+v, %v; want the rows that the stores kept", p, err)
 	}
 }
 

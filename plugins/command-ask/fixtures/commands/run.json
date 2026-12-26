@@ -1,0 +1,8 @@
+[
+  {"argv": ["ask", "why is it down?"], "outcome": "ok", "stdout": "The disk is full [r1], see [r9].\n\n[r1] tool-metrics-query, node_filesystem_avail_bytes == 0, 2026-01-02T03:00:00Z to 2026-01-02T04:00:00Z, https://dash.example/1\n", "stderr": "tool-metrics-query {\"operation\":\"instant\"}\nrun run-1\n"},
+  {"argv": ["ask", "why is it down?", "--quiet"], "outcome": "ok", "stdout": "The disk is full [r1], see [r9].\n\n[r1] tool-metrics-query, node_filesystem_avail_bytes == 0, 2026-01-02T03:00:00Z to 2026-01-02T04:00:00Z, https://dash.example/1\n", "stderr": ""},
+  {"argv": ["ask", "--run", "run-1", "--quiet"], "outcome": "ok", "stdout": "The disk is full [r1], see [r9].\n\n[r1] tool-metrics-query, node_filesystem_avail_bytes == 0, 2026-01-02T03:00:00Z to 2026-01-02T04:00:00Z, https://dash.example/1\n", "stderr": ""},
+  {"argv": ["ask"], "outcome": "usage", "stdout": "", "stderr": "takes a question"},
+  {"argv": ["ask", "why", "is", "it"], "outcome": "usage", "stdout": "", "stderr": "ask takes"},
+  {"argv": ["ask", "why?", "--run", "run-1"], "outcome": "usage", "stdout": "", "stderr": "takes no question"}
+]

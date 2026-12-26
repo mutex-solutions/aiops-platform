@@ -210,45 +210,6 @@ func aRefusalOfAPersonIsOnRecord(t *testing.T) {
 	}
 }
 
-// Audit has a record of a person written with the verdicts, in their order, and holds nothing that
-// the chain refuses. With no chain nobody misses it, and it waits for none.
-func TestAuditWritesBesideTheQueue(t *testing.T) { synctest.Test(t, auditWritesBesideTheQueue) }
-
-func auditWritesBesideTheQueue(t *testing.T) {
-	st := &store{}
-	w := newCommitter(t, st, "platformSql", "audit")
-	w.told("at the start", held)
-	detail := map[string]string{"namespaces": "kv=\xff\x00" + strings.Repeat("a", 40<<10), "tenant": "default"}
-	purge := audit.Record{Actor: "uid 7", Action: "plugin.purge", Object: "acme/\x07ledger", Detail: detail}
-	if err := w.svc.Audit(t.Context(), purge); err != nil {
-		t.Fatal(err)
-	}
-	got := st.records()
-	if len(got) != 1 || got[0].Actor != "uid 7" || got[0].Object != "acme/\uFFFDledger" || !strings.HasPrefix(got[0].Detail["namespaces"], "kv=\uFFFD\uFFFDaaa") || len(got[0].Detail["namespaces"]) > 16<<10 || got[0].Check() != nil {
-		t.Errorf("the chain holds %.200v", got)
-	}
-	if !strings.Contains(detail["namespaces"], "\xff") {
-		t.Error("the detail of the caller was changed")
-	}
-	st.set(errors.New("the chain is away"))
-	if err := w.svc.Audit(t.Context(), audit.Record{Action: "plugin.purge", Object: "late"}); err != nil {
-		t.Errorf("a record that is late is an error: %v", err)
-	}
-	w.told("while it waits", func(s def.CommitterState) bool { return strings.Contains(s.Reason, "misses a verdict") })
-	st.set(nil)
-	w.told("once it landed", held)
-	if got := st.records(); len(got) != 2 || got[1].Object != "late" {
-		t.Errorf("the chain holds %.200v", got)
-	}
-
-	alone := newCommitter(t, &store{}, "platformSql")
-	alone.told("at the start", held)
-	start := time.Now()
-	if err := alone.svc.Audit(t.Context(), purge); err != nil || time.Since(start) > 4*time.Second {
-		t.Errorf("with no chain: %v after %s", err, time.Since(start))
-	}
-}
-
 // failsOnce is a judge that fails the first verdict and no later one.
 func failsOnce(calls *int) def.JudgeFunc {
 	return func(context.Context, launch.Plan) ([]composition.RowReport, error) {

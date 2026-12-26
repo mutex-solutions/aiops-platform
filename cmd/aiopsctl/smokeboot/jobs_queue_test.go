@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/clock"
 	"github.com/mutex-solutions/aiops-platform/plugins/durable"
@@ -57,8 +58,9 @@ type jobsSite struct {
 	mounted map[string]launch.MountedModule
 }
 
-// jobsSites bounds the sites that run at once on the one server and its 100 connections.
-var jobsSites = make(chan struct{}, 4)
+// jobsSites bounds the sites that run at once. With slots, and with those of test/dist beside them, the
+// most that was open at once was 276 of the 400 connections of the one server.
+var jobsSites = make(chan struct{}, 8)
 
 func newJobsSite(t *testing.T, cfg map[string]any, linked ...launch.ModuleInfo) *jobsSite {
 	t.Helper()
@@ -520,6 +522,68 @@ func TestJobsQueueCancelsWithTheCommitOnDSN(t *testing.T) {
 	}
 }
 
+// TestJobsQueueTakesNoCommandOfAReaderOnDSN: any login of the database may write to any channel, so the
+// queue listens to none. While the reader login of the dashboards sends each command that River has for one,
+// a job that runs goes on to its end, another one starts, and the leader stays (ADR-064, the reader login).
+func TestJobsQueueTakesNoCommandOfAReaderOnDSN(t *testing.T) {
+	t.Parallel()
+	s := newJobsSite(t, nil)
+	c := s.env.Consumer(t, jobsCaller, jobKinds("work")...)
+	started, release := make(chan string, 2), make(chan struct{})
+	if err := c.Jobs.Handle(c.Context, "work", func(ctx context.Context, j jobs.Job) error {
+		started <- j.ID
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := pgxpool.ParseConfig(s.dsn(t, driver.PrincipalReaderLogin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := pgx.ConnectConfig(t.Context(), cfg.ConnConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close(context.Background())
+	command := func() {
+		for _, q := range []string{
+			`SELECT pg_notify('jobs_queue.river_control', json_build_object('action', 'cancel', 'job_id', i, 'queue', 'stable_reconcile')::text) FROM generate_series(1, 50) i`,
+			`SELECT pg_notify('jobs_queue.river_control', '{"action": "pause", "queue": "*"}')`,
+			`SELECT pg_notify('jobs_queue.river_leadership', '{"action": "request_resign"}')`,
+		} {
+			if _, err := reader.Exec(t.Context(), q); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	eventually(t, 30*time.Second, "a leader", func() bool { ok, err := c.Jobs.Leader(t.Context()); return err == nil && ok })
+	const leader = "SELECT leader_id || ' ' || elected_at FROM jobs_queue.river_leader"
+	leads := s.column(leader)
+	first := enqueueJobs(t, c.Jobs, "acme", 1, jobs.Job{Kind: "work", MaxAttempts: 5})[0]
+	<-started
+	command()
+	time.Sleep(time.Second) // a command is obeyed at once
+	next := enqueueJobs(t, c.Jobs, "acme", 1, jobs.Job{Kind: "work"})[0]
+	for deadline, now := time.After(10*time.Second), ""; now != next; {
+		command()
+		select {
+		case now = <-started:
+		case <-time.After(time.Second):
+		case <-deadline:
+			t.Fatal("no job starts while the reader pauses the queues")
+		}
+	}
+	close(release)
+	eventually(t, 10*time.Second, "both jobs final", func() bool { return s.count(jobsTable+" WHERE finalized_at IS NOT NULL") == 2 })
+	s.same("the job that ran as the reader cancelled it", s.column("SELECT state || ' ' || attempt FROM "+jobsTable+" WHERE id = $1::text::bigint", first), "completed 1")
+	s.same("the leader", s.column(leader), leads...)
+}
+
 // TestJobsQueueCancelsInOneOrderOnDSN: two transactions that cancel the same running jobs, each
 // in the reverse order of the other, both commit. Another session holds the job in the middle
 // until both commits wait, so each would have a job that the other needs next.
@@ -627,7 +691,7 @@ func TestJobsQueueUnloadsInAnOutageOnDSN(t *testing.T) {
 // TestJobsQueueUnloadsAsItsClientStartsOnDSN: the same of a client that has not started every
 // queue. They start one after the other, each with a write, and the first run jobs by then. On a slow
 // disk an outage comes between two of them. Here the write after that of the queue of the job waits
-// for a lock of the test, and fails.
+// for a lock of the test, and fails. The trigger is of the owner, since no role of a plugin takes such a lock.
 func TestJobsQueueUnloadsAsItsClientStartsOnDSN(t *testing.T) {
 	t.Parallel()
 	s := newJobsSite(t, nil)
@@ -635,7 +699,7 @@ func TestJobsQueueUnloadsAsItsClientStartsOnDSN(t *testing.T) {
 	// River takes the queues that it starts in any order. A start that comes to that of the job last
 	// fails, and the next one has another order.
 	s.exec("DELETE FROM jobs_queue.river_queue")
-	s.exec(`CREATE FUNCTION jobs_queue.hold_the_start() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+	s.exec(`CREATE FUNCTION jobs_queue.hold_the_start() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
 		IF NEW.name <> 'stable_reconcile' AND EXISTS (SELECT FROM jobs_queue.river_queue WHERE name = 'stable_reconcile') THEN
 			PERFORM pg_advisory_xact_lock(1);
 			RAISE 'an outage';
@@ -692,30 +756,62 @@ func (s *jobsSite) unloadInAnOutage(t *testing.T, lock pgx.Tx) {
 	}
 }
 
-// TestJobsQueueIdleKindOnDSN: the jobs of a plugin that has been disabled for long are
-// offered less and less often, since each round writes every one of them.
+// TestJobsQueueIdleKindOnDSN: a plugin runs in the tree of one tenant and is disabled in that of
+// another, whose jobs the process takes too, since they are of one kind. It offers such a job
+// to the other processes, withholds it when none takes it, and runs it soon once it can.
 func TestJobsQueueIdleKindOnDSN(t *testing.T) {
 	t.Parallel()
 	s := newJobsSite(t, nil)
-	c := s.env.Consumer(t, jobsCaller, jobKinds("idle", "hold")...)
-	soon := enqueueJobs(t, c.Jobs, "acme", 1, jobs.Job{Kind: "idle", RunAt: time.Now().Add(time.Hour)})
-	s.exec("UPDATE "+jobsTable+" SET metadata = metadata || jsonb_build_object('aiops_unowned', extract(epoch FROM now())::bigint - 3600), scheduled_at = now(), state = 'available' WHERE id = $1::text::bigint", soon[0])
-	eventually(t, 45*time.Second, "a job of an hour ago withheld for most of half a minute", func() bool {
-		return s.count(jobsTable+" WHERE state = 'scheduled' AND scheduled_at > now() + interval '15 s'") == 1
-	})
-	enqueueJobs(t, c.Jobs, "acme", 1, jobs.Job{Kind: "hold"})
-	unowned := func() []string {
-		return s.column("SELECT coalesce(metadata->>'aiops_unowned', '0') FROM "+jobsTable+" WHERE id <> $1::text::bigint", soon[0])
+	c := s.env.Consumer(t, jobsCaller, jobKinds("hold")...)
+	ends := func(context.Context, jobs.Job) error { return nil }
+	globex, acme := c.Copy(t, "globex"), c.Copy(t, "acme")
+	if err := globex.Jobs.Handle(globex.Context, "hold", ends); err != nil {
+		t.Fatal(err)
 	}
-	var since []string
-	eventually(t, 10*time.Second, "a job that holds since when it waits", func() bool { since = unowned(); return since[0] != "0" })
-	time.Sleep(5 * time.Second) // more than one round
-	s.same("since when it waits", unowned(), since...)
-	if err := c.Jobs.Handle(c.Context, "hold", func(context.Context, jobs.Job) error { return nil }); err != nil {
+	enqueueJobs(t, c.Jobs, "acme", 1, jobs.Job{Kind: "hold"})
+	for range 2 { // rounds
+		eventually(t, 10*time.Second, "the job withheld", func() bool {
+			return s.count(jobsTable+" WHERE attempt = 0 AND scheduled_at > now() + interval '1 s'") == 1
+		})
+		eventually(t, 10*time.Second, "the job on offer", func() bool {
+			return s.count(jobsTable+" WHERE attempt = 0 AND state = 'available' AND scheduled_at <= now()") == 1
+		})
+	}
+	if err := acme.Jobs.Handle(acme.Context, "hold", ends); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, 15*time.Second, "that job run", func() bool { return s.count(jobsTable+" WHERE state = 'completed'") == 1 })
-	s.same("since when it waits, once it had a handler", unowned(), "0")
+}
+
+// TestJobsQueueIdleJobsHoldNobodyUpOnDSN: many jobs that a process takes and cannot run, at a raised
+// priority, are passed over and withheld, and the jobs behind them in the class run on.
+func TestJobsQueueIdleJobsHoldNobodyUpOnDSN(t *testing.T) {
+	t.Parallel()
+	s := newJobsSite(t, nil)
+	c := s.env.Consumer(t, jobsCaller, jobKinds("hold", "work")...)
+	globex := c.Copy(t, "globex")
+	var got jobInbox
+	if err := errors.Join(globex.Jobs.Handle(globex.Context, "hold", func(context.Context, jobs.Job) error { return nil }),
+		c.Jobs.Handle(c.Context, "work", func(_ context.Context, j jobs.Job) error { got.add(j.ID); return nil })); err != nil {
+		t.Fatal(err)
+	}
+	enqueueJobs(t, c.Jobs, "acme", 1000, jobs.Job{Kind: "hold", Priority: 3, RunAt: time.Now().Add(time.Hour)})
+	s.exec("UPDATE " + jobsTable + " SET scheduled_at = now(), state = 'available'")
+	time.Sleep(5 * time.Second) // each of them was taken once
+	const n = 50
+	var longest time.Duration
+	for i := range n {
+		began := time.Now()
+		enqueueJobs(t, c.Jobs, "globex", 1, jobs.Job{Kind: "work"})
+		for got.len() <= i && time.Since(began) < 10*time.Second {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if longest = max(longest, time.Since(began)); got.len() <= i {
+			t.Fatalf("the job %d behind them does not run within 10 s", i)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Logf("%d jobs behind them waited for %s at the most", n, longest)
 }
 
 // TestJobsQueueOldJobIsNotHeldBackOnDSN: jobs that were written long before they are due

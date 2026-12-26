@@ -28,12 +28,14 @@ import (
 
 // Kept is an incident as the fake keeps it.
 type Kept struct {
-	incidents.Incident
-	Policy, Priority string
-	Fingerprints     []string // of its alerts, in the order in which they came
-	Resolved         bool
-	Opening          incidents.Opening // of one that Open made
-	Reason           string            // that Resolve was given
+	incidents.Record
+	Fingerprints []string          // of its alerts, in the order in which they came
+	Resolved     bool              // it has ended
+	Opening      incidents.Opening // of one that Open made
+	Reason       string            // that Resolve was given
+	Lines        []incidents.Entry
+	changes      []string          // of Tie
+	behind       []incidents.Alert // of the changes
 }
 
 // Fake keeps incidents, over every activation.
@@ -87,14 +89,50 @@ func (f *Fake) Apply(tenant string, p signals.Placement) Kept {
 		in = f.find(tenant, func(k *Kept) bool { return k.Key == p.Key })
 	}
 	if in == nil {
-		in = &Kept{Incident: incidents.Incident{ID: fmt.Sprintf("%s-%d", tenant, len(f.kept[tenant])+1), Key: p.Key}, Policy: p.Policy}
-		f.kept[tenant] = append(f.kept[tenant], in)
+		in = f.opens(tenant, incidents.Record{Incident: incidents.Incident{Key: p.Key}, Title: "Alerts on " + p.Key.String(), Pillar: "incident", Basis: p.Basis, Policy: p.Policy}, p.Rule)
 	}
 	if !slices.Contains(in.Fingerprints, p.Fingerprint) {
-		in.Fingerprints = append(in.Fingerprints, p.Fingerprint)
+		in.joins(incidents.Alert{Fingerprint: p.Fingerprint, Name: p.Fingerprint, Firing: true, Joined: time.Now(), Seen: time.Now()})
 	}
 	in.Priority = correlator.Higher(in.Priority, p.Priority)
 	return *in
+}
+
+// opens adds an open incident of the tenant. The caller holds the lock.
+func (f *Fake) opens(tenant string, r incidents.Record, rule string) *Kept {
+	r.ID, r.State, r.Opened, r.Updated = fmt.Sprintf("%s-%d", tenant, len(f.kept[tenant])+1), incidents.Open, time.Now(), time.Now()
+	in := &Kept{Record: r}
+	in.line(incidents.TopicOpened, "", rule, "The incident opens")
+	f.kept[tenant] = append(f.kept[tenant], in)
+	return in
+}
+
+func (k *Kept) joins(a incidents.Alert) {
+	k.Fingerprints, k.Members = append(k.Fingerprints, a.Fingerprint), append(k.Members, a)
+	k.Total++
+	k.Firing++
+	if len(k.Runs) > 0 && !k.Runs[0].Started.IsZero() {
+		k.Runs[0].AlertsAfter++
+	}
+}
+
+func (k *Kept) line(kind, actor, rule, text string) {
+	l := incidents.Entry{Seq: len(k.Lines) + 1, At: time.Now(), Kind: kind, Actor: actor, Rule: rule, Text: text}
+	if e, tells := k.Tells(l); tells {
+		if len(k.Runs) > 0 && (kind == incidents.TopicCompleted || kind == incidents.TopicJoined) {
+			e.Run, e.Uncovered = k.Runs[0].ID, k.Runs[0].Uncovered() != ""
+		}
+		l.Detail = e.Marks(nil)
+	}
+	k.Lines = append(k.Lines, l)
+}
+
+func (k *Kept) ends(state incidents.State, kind, actor, text string) {
+	k.State, k.Resolved, k.Closed = state, true, time.Now()
+	if len(k.Runs) > 0 && !k.Runs[0].Over() {
+		k.Runs[0].State = incidents.RunCancelled
+	}
+	k.line(kind, actor, "", text)
 }
 
 // Resolve ends the incident of the tenant.
@@ -102,7 +140,35 @@ func (f *Fake) Resolve(tenant, id string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if in := f.find(tenant, func(k *Kept) bool { return k.ID == id }); in != nil {
-		in.Resolved = true
+		in.ends(incidents.Resolved, incidents.TopicResolved, "", "Every alert has cleared")
+	}
+}
+
+// Finish ends the last run of the incident as r says, whose start is now where it has none: what
+// joins later is not covered by it.
+func (f *Fake) Finish(tenant, id string, r incidents.Run) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	in := f.find(tenant, func(k *Kept) bool { return k.ID == id })
+	if in == nil || len(in.Runs) == 0 {
+		return
+	}
+	r.ID, r.By, r.Asked = in.Runs[0].ID, in.Runs[0].By, in.Runs[0].Asked
+	if r.Started.IsZero() {
+		r.Started = time.Now()
+	}
+	in.Runs[0], in.State = r, incidents.Open
+	in.line(incidents.TopicCompleted, "", "", "The investigation ends")
+}
+
+// Tie makes the change one of the incident of the tenant, with alerts as the ones that it has now.
+func (f *Fake) Tie(tenant, id, changeID string, alerts ...incidents.Alert) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, k := range f.kept[tenant] {
+		if k.ID == id {
+			k.changes, k.behind = append(k.changes, changeID), alerts
+		}
 	}
 }
 
@@ -148,7 +214,8 @@ func (f *Fake) Drive(ctx context.Context) error {
 	return err
 }
 
-// reader is the composition of the root, and with none a generation of no row.
+// reader is the composition of the root, and with none, or before its first commit, a generation of no
+// row.
 type reader struct {
 	composition.Reader
 	f *Fake
@@ -156,7 +223,9 @@ type reader struct {
 
 func (r reader) Committed(s composition.Scope) (composition.Generation, bool) {
 	if c := r.f.comp.Get(); c != nil {
-		return (*c).Committed(s)
+		if g, ok := (*c).Committed(s); ok {
+			return g, true
+		}
 	}
 	return composition.Generation{Scope: s}, true
 }
@@ -226,4 +295,20 @@ func (v view) CountOpen(ctx context.Context, kind entity.Kind) (n int, err error
 		return nil
 	})
 	return n, err
+}
+
+func (v view) Behind(ctx context.Context, changeID string) (out []incidents.Alert, err error) {
+	err = v.ask(ctx, "Behind", changeID, func(tenant string) error {
+		for _, k := range v.f.kept[tenant] {
+			if slices.Contains(k.changes, changeID) {
+				for out = slices.Clone(k.behind); k.Into != ""; { // which has the alerts of k beside its own
+					k = v.f.kept[tenant][slices.IndexFunc(v.f.kept[tenant], func(o *Kept) bool { return o.ID == k.Into })]
+					out = append(out, k.behind...)
+				}
+				return nil
+			}
+		}
+		return incidents.ErrNotFound
+	})
+	return out, err
 }

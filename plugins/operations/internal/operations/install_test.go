@@ -47,7 +47,7 @@ func signedPack(t *testing.T, l Library, home string, files map[string]string, o
 	if _, err := l.Pack(t.Context(), def.PackRequest{Caller: caller(), Dir: pluginDir(t, files), Out: out}); err != nil {
 		t.Fatal(err)
 	}
-	prefix := generate(t, l, t.TempDir(), "author")
+	prefix := generate(t, t.TempDir(), "author")
 	if _, err := l.AddTrust(t.Context(), def.TrustRequest{Caller: caller(), Home: home, KeyFile: prefix + ".pub", IDs: []string{owner + "/*"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +86,7 @@ func (b *removeBox) Render(_ context.Context, q launch.RenderRequest) (launch.Re
 // of the same name under another owner is refused and writes nothing (ADR-047
 // decision 17).
 func TestInstallKeepsAPack(t *testing.T) {
+	t.Parallel()
 	box := &packBox{sum: packSummary()}
 	l := Library{Box: installBox{box}, LockWait: time.Second}
 	home := filepath.Join(t.TempDir(), "home")
@@ -141,7 +142,7 @@ func handPack(t *testing.T, l Library, home string, layers ...blob) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prefix := generate(t, l, t.TempDir(), "author")
+	prefix := generate(t, t.TempDir(), "author")
 	if _, err := l.AddTrust(t.Context(), def.TrustRequest{Caller: caller(), Home: home, KeyFile: prefix + ".pub", IDs: []string{"acme/*"}, Runtimes: []string{"inproc"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -688,6 +689,7 @@ func TestARefusalCopiesNothing(t *testing.T) {
 // files. Remove deletes them once no profile names the id, and an install removes a
 // leftover that no profile names, and says so (decision 10).
 func TestInstallKeepsOneDigestPerID(t *testing.T) {
+	t.Parallel()
 	l := Library{Box: installBox{&packBox{sum: packSummary()}}, LockWait: time.Second}
 	home := filepath.Join(t.TempDir(), "home")
 	h := Home{Dir: home}

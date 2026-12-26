@@ -13,6 +13,9 @@
   {"argv": ["agent", "features", "apply", "-f", "-"], "stdin": "apiVersion: aiops/v1\nkind: AgentFeatures\nmetadata: {name: base}\nfeatures: {}\n", "outcome": "ok", "stdout": "base is at revision 4, which composes for 2 configurations\n"},
   {"argv": ["agent", "features", "apply"], "outcome": "usage", "stdout": "", "stderr": "-f is required"},
   {"argv": ["agent", "features", "apply", "-f", "absent.yaml"], "outcome": "error", "stdout": "", "stderr": "no such file"},
+  {"argv": ["agent", "features", "history", "base"], "outcome": "ok", "stdout": "REVISION  OPERATION  ENABLED  AUTHOR  PUBLISHED\n2         restore    true     ann     -\n1         create     true     -       -\n"},
+  {"argv": ["agent", "features", "restore", "base", "3"], "outcome": "ok", "stdout": "base is at revision 4, which composes for 2 configurations\n"},
+  {"argv": ["agent", "features", "restore", "base", "0"], "outcome": "usage", "stdout": "", "stderr": "is no number of a revision"},
   {"argv": ["service-token", "create", "--name", "dashboards", "--scope", "metrics:read"], "outcome": "ok", "stdout": "a-service-token\n", "stderr": "the service token st-1 of dashboards lives until 2026-01-02T03:04:05Z, and is shown this once\n"},
   {"argv": ["service-token", "create", "--name", "dashboards"], "outcome": "usage", "stdout": "", "stderr": "--scope is required"},
   {"argv": ["service-token", "revoke", "st-1"], "outcome": "ok", "stdout": "", "stderr": "the service token st-1 has ended"}

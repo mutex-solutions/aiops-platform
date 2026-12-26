@@ -1,0 +1,21 @@
+// Package payload is the parser of {{.ID}}: one stub, which returns ErrNotImplemented until it is
+// written.
+package payload
+
+import (
+	"errors"
+
+	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
+)
+
+// ErrNotImplemented is the answer of a stub.
+var ErrNotImplemented = errors.New("not implemented")
+
+// Parse returns what raw says: for each alert its State, the SourceID that a firing payload and its
+// resolve share, its Labels as the sender spelled them, and its times; and in Truncated how many alerts
+// the sender left out. Decode reads the body. A payload that is none of this family is an error that
+// matches signals.ErrPayload and says nothing of what the payload holds. It returns the same for the same
+// payload, and calls nothing.
+func Parse(raw *signals.RawGroup) (*signals.Parsed, error) {
+	return nil, ErrNotImplemented
+}

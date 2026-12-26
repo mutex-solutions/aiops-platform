@@ -133,10 +133,12 @@ func (r *row) push(ctx context.Context, tx sql.Tx, p push) error {
 // resources pass each rule of a control.
 func (r *row) scope(ctx context.Context, tx sql.Tx, p push, taken time.Time) (map[string]int, error) {
 	base, _, _ := strings.Cut(p.Scope, "/")
-	open := map[string]findingRow{}
-	if err := every(ctx, tx, openInBase, inBase{isOpen, p.Cluster, p.Scanner, base, ""}, func(l findingRow) inBase { return inBase{isOpen, p.Cluster, p.Scanner, base, l.ID} },
-		func(f findingRow) error { open[f.ID] = f; return nil }); err != nil {
-		return nil, err
+	open := map[string]findingRow{} // and what is excepted
+	for _, state := range []string{isOpen, isExcepted} {
+		if err := every(ctx, tx, openInBase, inBase{state, p.Cluster, p.Scanner, base, ""}, func(l findingRow) inBase { return inBase{state, p.Cluster, p.Scanner, base, l.ID} },
+			func(f findingRow) error { open[f.ID] = f; return nil }); err != nil {
+			return nil, err
+		}
 	}
 	passed, there := map[string]int{}, map[string]bool{}
 	for _, s := range p.found {
@@ -155,21 +157,28 @@ func (r *row) scope(ctx context.Context, tx sql.Tx, p push, taken time.Time) (ma
 		if was && taken.Before(f.Seen) {
 			continue
 		}
-		switch x.Result {
+		result := x.Result
+		if result == "skip" && x.Excepted && !was {
+			result = "excepted" // the scanner names the exception, and nobody has to have seen a failure
+		}
+		switch result {
 		case "pass", "skip":
-			if was {
+			if was && (x.Result == "pass" || f.State == isOpen) {
 				reason := map[string]compliance.Reason{"pass": compliance.Fixed, "skip": compliance.Skipped}[x.Result]
+				f.Scope = p.Scope
 				if err := r.close(ctx, tx, f, reason, taken); err != nil {
 					return nil, err
 				}
 			}
-			continue
+			if !was || x.Result == "pass" || f.State == isOpen {
+				continue
+			}
 		case "error": // nobody knows: what was open stays, and nothing opens
 			if !was {
 				continue
 			}
 		default:
-			if !was {
+			if !was || f.State != isOpen {
 				before, err := sql.Exec(ctx, tx, getFinding, ofID{id})
 				if err != nil && !errors.Is(err, sql.ErrNotFound) {
 					return nil, err
@@ -180,6 +189,9 @@ func (r *row) scope(ctx context.Context, tx sql.Tx, p push, taken time.Time) (ma
 				f = findingRow{ID: id, Cluster: p.Cluster, Scanner: p.Scanner, Rule: x.Rule, Resource: x.Resource, Entity: about(p.Cluster, x.Resource), State: isOpen, Opened: taken}
 			}
 			f.Says, f.Severity = r.cat.Text(p.Scanner, x.Rule, x.Message), severity(x.Severity)
+			if result == "excepted" {
+				f.State, f.Reason, f.Closed = isExcepted, string(compliance.Skipped), &taken
+			}
 		}
 		f.Control, f.Base, f.Scope, f.Seen = r.cat.Of(p.Scanner, x.Rule), base, p.Scope, taken
 		if _, err := sql.Exec(ctx, tx, putFinding, f); err != nil {
@@ -200,36 +212,46 @@ func (r *row) scope(ctx context.Context, tx sql.Tx, p push, taken time.Time) (ma
 }
 
 // index closes the findings of the scopes that a complete index does not name, and forgets those
-// scopes (ADR-018 decision 5). What a later push said stays.
+// scopes (ADR-018 decision 5). What a later push said stays. The payloads of one run are read in any
+// order: where the index names another scope for the same resources, the whole of a part or a part of
+// the whole, and that one was not listed since, its push is on its way and says what became of them.
 func (r *row) index(ctx context.Context, tx sql.Tx, p push, taken time.Time) error {
 	named := map[string]bool{signals.IndexScope: true}
+	of := map[string][]string{} // the scopes by what they are a part of
 	for _, s := range p.Scopes {
 		named[s] = true
-	}
-	var left []findingRow
-	if err := every(ctx, tx, openOfSource, ofScanner{isOpen, p.Cluster, p.Scanner, ""}, func(l findingRow) ofScanner { return ofScanner{isOpen, p.Cluster, p.Scanner, l.ID} },
-		func(f findingRow) error {
-			if !named[f.Scope] && !taken.Before(f.Seen) {
-				left = append(left, f)
-			}
-			return nil
-		}); err != nil {
-		return err
-	}
-	for _, f := range left {
-		if err := r.close(ctx, tx, f, compliance.Gone, taken); err != nil {
-			return err
-		}
+		base, _, _ := strings.Cut(s, "/")
+		of[base] = append(of[base], s)
 	}
 	var over []ofScope
+	listed := map[string]time.Time{}
 	if err := every(ctx, tx, ofOneSource, ofSource{p.Cluster, p.Scanner, ""}, func(l listingRow) ofSource { return ofSource{p.Cluster, p.Scanner, l.Scope} },
 		func(l listingRow) error {
+			listed[l.Scope] = l.Taken
 			if !named[l.Scope] && !taken.Before(l.Taken) {
 				over = append(over, ofScope{l.Cluster, l.Scanner, l.Scope})
 			}
 			return nil
 		}); err != nil {
 		return err
+	}
+	var left []findingRow
+	for _, state := range []string{isOpen, isExcepted} {
+		if err := every(ctx, tx, openOfSource, ofScanner{state, p.Cluster, p.Scanner, ""}, func(l findingRow) ofScanner { return ofScanner{state, p.Cluster, p.Scanner, l.ID} },
+			func(f findingRow) error {
+				coming := slices.ContainsFunc(of[f.Base], func(s string) bool { return !listed[s].After(f.Seen) })
+				if !named[f.Scope] && !taken.Before(f.Seen) && !coming {
+					left = append(left, f)
+				}
+				return nil
+			}); err != nil {
+			return err
+		}
+	}
+	for _, f := range left {
+		if err := r.close(ctx, tx, f, compliance.Gone, taken); err != nil {
+			return err
+		}
 	}
 	for _, s := range over {
 		if _, err := sql.Exec(ctx, tx, dropListing, s); err != nil {
@@ -241,6 +263,9 @@ func (r *row) index(ctx context.Context, tx sql.Tx, p push, taken time.Time) err
 
 func (r *row) close(ctx context.Context, tx sql.Tx, f findingRow, why compliance.Reason, at time.Time) error {
 	f.State, f.Reason, f.Closed, f.Seen = isClosed, string(why), &at, at
+	if why == compliance.Skipped {
+		f.State = isExcepted
+	}
 	_, err := sql.Exec(ctx, tx, putFinding, f)
 	return err
 }

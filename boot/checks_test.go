@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -313,6 +315,12 @@ func TestGateS2aChecksAtBoot(t *testing.T) {
 			fx.signedEchoer()
 			fx.trust.Signers[0].Signed = nil
 		}, []string{"7 echoer:e2 signed-class stop=false"}},
+		{"a contributor to harnesses that dials", func(fx *gateFix) {
+			fx.dist.add(manifestText("o/user", "registers: [{key: harnesses, major: 0}]", "uses: [{key: dialer, major: 0, as: need}]"), "")
+		}, []string{"7 user reach stop=false"}},
+		{"a contributor to another registry that dials", func(fx *gateFix) {
+			fx.dist.add(manifestText("o/user", "registers: [{key: tools, major: 0}]", "uses: [{key: dialer, major: 0, as: need}]"), "")
+		}, nil},
 		// Check 8.
 		{"a patch in an installed bundle", func(fx *gateFix) {
 			fx.art("acme/pack", func(a *Artifact) {
@@ -1060,6 +1068,23 @@ func TestRemoteRowOutsideItsGroupIsRefused(t *testing.T) {
 			if f, _ := g.Denial("stray"); !strings.Contains(f.Reason, `row "stray"`) || !strings.Contains(f.Reason, "acme/echo") || !strings.Contains(f.Reason, `group "echo"`) {
 				t.Errorf("at %s: the denial %q does not name the row, the plugin and the group", entry, f.Reason)
 			}
+		}
+	}
+}
+
+// A remote contributor to harnesses declares no network either, and one that lists no way out passes.
+func TestReaches(t *testing.T) {
+	registers, network := []ManifestKey{{launch.Fenced, 0}}, &ManifestCapabilities{Network: []string{"api.example.com"}}
+	for _, c := range []struct {
+		m    Manifest
+		want int
+	}{
+		{Manifest{Registers: registers, Runtimes: []string{"inproc"}}, 0}, {Manifest{Registers: registers, Runtimes: []string{"remote"}, Capabilities: network}, 1},
+		{Manifest{Registers: registers, Runtimes: []string{"inproc"}, Capabilities: network}, 0}, {Manifest{Runtimes: []string{"remote"}, Capabilities: network}, 0},
+		{Manifest{Registers: registers, Runtimes: []string{"inproc", "remote"}, Capabilities: network, Uses: []ManifestUse{{Key: "dialer", As: "want"}}}, 2},
+	} {
+		if got := reaches(c.m); len(got) != c.want {
+			t.Errorf("reaches(%+v) = %q, want %d reasons", c.m, got, c.want)
 		}
 	}
 }

@@ -79,6 +79,7 @@ CREATE TABLE llm_virtual_key (
 	output_cap bigint NOT NULL,
 	cost_micro_usd bigint NOT NULL,
 	reserve bigint NOT NULL,
+	first_request text NOT NULL,
 	PRIMARY KEY (tenant_id, instance),
 	UNIQUE (tenant_id, hash)
 );`
@@ -151,6 +152,7 @@ type (
 		OutputCap int64     `sql:"output_cap"`
 		Cost      int64     `sql:"cost_micro_usd"`
 		Reserve   int64     `sql:"reserve"`
+		First     string    `sql:"first_request"` // the digest of the first request
 	}
 	instanceKey struct {
 		Instance string `sql:"instance"`
@@ -227,7 +229,7 @@ func (s state) cleared() state {
 }
 
 func (s *state) totals() llm.Totals {
-	return llm.Totals{Requests: int(s.Requests), InputTokens: s.Input, CachedTokens: s.Cached, OutputTokens: s.Output, MicroUSD: s.Cost}
+	return llm.Totals{Requests: int(s.Requests), InputTokens: s.Input, CachedTokens: s.Cached, OutputTokens: s.Output, MicroUSD: s.Cost, FirstRequest: s.First}
 }
 
 // changeKey changes the row of instance with nothing between the read and the write of it. An

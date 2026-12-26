@@ -428,6 +428,13 @@ var guards = append(guarded(), []check{
 						Change: &signals.ChangeDetail{Outcome: signals.Synced}, Targets: []entity.Ref{unmapped}}}}, nil
 				})
 			}
+			if i%4 == 3 { // a time that no store writes
+				s.does(func(context.Context, *signals.RawGroup) (*signals.Parsed, error) {
+					late := alert("good", signals.Firing, nil)
+					late.EndsAt = time.Date(9999, 12, 31, 23, 59, 59, 0, time.FixedZone("", -3600))
+					return &signals.Parsed{Signals: []signals.Signal{late}}, nil
+				})
+			}
 			id, _ := e.takes("a", token, fmt.Sprint("p", i))
 			for range 2 {
 				if err := e.s.site.Work(e.as("acme"), id); err != nil {
@@ -544,6 +551,24 @@ var guards = append(guarded(), []check{
 			if !errors.Is(err, signals.ErrUnknown) {
 				e.fail("%s of a signal of acme for globex: %v, want ErrUnknown", what, err)
 			}
+		}
+	}},
+	{"signals/guard-ended", func(e *env) {
+		// The jobs of two payloads run in any order: an alert whose end was read first is over.
+		s, _ := e.adds("a", plain(), nil)
+		s.does(func(_ context.Context, raw *signals.RawGroup) (*signals.Parsed, error) {
+			return &signals.Parsed{Signals: []signals.Signal{alert("disk", signals.State(raw.Body), nil)}}, nil
+		})
+		token := e.token("acme")
+		on, _ := e.takes("a", token, string(signals.Firing))
+		time.Sleep(20 * time.Millisecond) // so that the end comes later by the clock of the dispatcher
+		off, _ := e.takes("a", token, string(signals.Resolved))
+		e.reads("acme", off)
+		if g := e.reads("acme", on); len(g.Signals) != 1 || g.Signals[0].State != signals.Firing || g.Signals[0].Placement.Rule != "ended" {
+			e.fail("an alert whose end was read before it is %+v, want it firing and placed as one that is over", g.Signals)
+		}
+		if last, err := e.reg.Latest(e.as("acme"), "a", "disk"); err != nil || last.State != signals.Resolved {
+			e.fail("the last signal of an alert whose end was read first is %+v, %v", last, err)
 		}
 	}},
 	{"signals/guard-snapshot", func(e *env) {

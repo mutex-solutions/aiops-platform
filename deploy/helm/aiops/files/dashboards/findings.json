@@ -1,0 +1,1163 @@
+{
+  "uid": "aiops-findings",
+  "title": "Controls and findings",
+  "description": "The controls of the first-party catalogue, their score, and the open findings of the scanners. The score makes no claim about any other framework.",
+  "tags": [
+    "aiops"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "refresh": "1m",
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "control",
+        "label": "Control",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "kernel"
+        },
+        "query": "SELECT 'all' AS __value, 'All' AS __text UNION ALL (SELECT control_id, control_id || ' ' || coalesce(title, '') FROM compliance.control_view ORDER BY control_id)",
+        "definition": "SELECT 'all' AS __value, 'All' AS __text UNION ALL (SELECT control_id, control_id || ' ' || coalesce(title, '') FROM compliance.control_view ORDER BY control_id)",
+        "refresh": 2,
+        "sort": 0,
+        "multi": false,
+        "includeAll": false
+      }
+    ]
+  },
+  "annotations": {
+    "list": [
+      {
+        "name": "Incidents",
+        "enable": true,
+        "hide": false,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "iconColor": "red",
+        "target": {
+          "type": "tags",
+          "tags": [
+            "aiops",
+            "incident"
+          ],
+          "matchAny": false,
+          "limit": 100
+        }
+      },
+      {
+        "name": "Changes",
+        "enable": true,
+        "hide": false,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "iconColor": "blue",
+        "target": {
+          "type": "tags",
+          "tags": [
+            "aiops",
+            "change"
+          ],
+          "matchAny": false,
+          "limit": 100
+        }
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "AIOps",
+      "type": "dashboards",
+      "tags": [
+        "aiops"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": false,
+      "icon": "external link",
+      "targetBlank": false
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Score",
+      "description": "Passed over evaluated controls, of the last day.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no control evaluated",
+          "unit": "percent",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT 100 * passed::float8 / nullif(evaluated, 0) AS score FROM compliance.posture_view ORDER BY day DESC LIMIT 1"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Controls that fail",
+      "description": "Now.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT count(*) AS failed FROM compliance.control_view WHERE state = 'failed'"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Open findings",
+      "description": "Now, with no accepted one.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT count(*) AS open FROM compliance.finding_view WHERE state = 'open'"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Accepted findings",
+      "description": "A person took the risk until a day. They are not in the score.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT coalesce(sum(accepted), 0) AS accepted FROM compliance.control_view"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Score by day",
+      "description": "One point for each day.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "always",
+            "pointSize": 8
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "hidden",
+          "placement": "bottom",
+          "calcs": [],
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT day::timestamp AT TIME ZONE 'UTC' AS time, 100 * passed::float8 / nullif(evaluated, 0) AS \"Score\" FROM compliance.posture_view WHERE $__timeFilter(day::timestamp AT TIME ZONE 'UTC') ORDER BY 1"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Controls",
+      "description": "Those that fail first.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 24,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": ""
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Incident"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open",
+                    "url": "/d/aiops-incident?var-incident=${__value.raw:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Control"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open",
+                    "url": "/d/aiops-findings?var-control=${__value.raw:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "failed": {
+                        "text": "failed",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "uncertain": {
+                        "text": "uncertain",
+                        "color": "red",
+                        "index": 1
+                      },
+                      "escalated": {
+                        "text": "escalated",
+                        "color": "red",
+                        "index": 2
+                      },
+                      "degraded": {
+                        "text": "degraded",
+                        "color": "red",
+                        "index": 3
+                      },
+                      "deaf": {
+                        "text": "deaf",
+                        "color": "red",
+                        "index": 4
+                      },
+                      "awaiting_approval": {
+                        "text": "awaiting_approval",
+                        "color": "orange",
+                        "index": 5
+                      },
+                      "pending_approval": {
+                        "text": "pending_approval",
+                        "color": "orange",
+                        "index": 6
+                      },
+                      "remediating": {
+                        "text": "remediating",
+                        "color": "orange",
+                        "index": 7
+                      },
+                      "applying": {
+                        "text": "applying",
+                        "color": "orange",
+                        "index": 8
+                      },
+                      "verifying": {
+                        "text": "verifying",
+                        "color": "orange",
+                        "index": 9
+                      },
+                      "rolling_back": {
+                        "text": "rolling_back",
+                        "color": "orange",
+                        "index": 10
+                      },
+                      "lapsed": {
+                        "text": "lapsed",
+                        "color": "orange",
+                        "index": 11
+                      },
+                      "open": {
+                        "text": "open",
+                        "color": "blue",
+                        "index": 12
+                      },
+                      "investigating": {
+                        "text": "investigating",
+                        "color": "blue",
+                        "index": 13
+                      },
+                      "running": {
+                        "text": "running",
+                        "color": "blue",
+                        "index": 14
+                      },
+                      "waiting": {
+                        "text": "waiting",
+                        "color": "blue",
+                        "index": 15
+                      },
+                      "planned": {
+                        "text": "planned",
+                        "color": "blue",
+                        "index": 16
+                      },
+                      "approved": {
+                        "text": "approved",
+                        "color": "blue",
+                        "index": 17
+                      },
+                      "applied": {
+                        "text": "applied",
+                        "color": "blue",
+                        "index": 18
+                      },
+                      "new": {
+                        "text": "new",
+                        "color": "blue",
+                        "index": 19
+                      },
+                      "resolved": {
+                        "text": "resolved",
+                        "color": "green",
+                        "index": 20
+                      },
+                      "completed": {
+                        "text": "completed",
+                        "color": "green",
+                        "index": 21
+                      },
+                      "rolled_back": {
+                        "text": "rolled_back",
+                        "color": "green",
+                        "index": 22
+                      },
+                      "synced": {
+                        "text": "synced",
+                        "color": "green",
+                        "index": 23
+                      },
+                      "passed": {
+                        "text": "passed",
+                        "color": "green",
+                        "index": 24
+                      },
+                      "closed": {
+                        "text": "closed",
+                        "color": "green",
+                        "index": 25
+                      },
+                      "polling": {
+                        "text": "polling",
+                        "color": "green",
+                        "index": 26
+                      },
+                      "complete": {
+                        "text": "complete",
+                        "color": "green",
+                        "index": 27
+                      },
+                      "merged": {
+                        "text": "merged",
+                        "color": "text",
+                        "index": 28
+                      },
+                      "denied": {
+                        "text": "denied",
+                        "color": "text",
+                        "index": 29
+                      },
+                      "expired": {
+                        "text": "expired",
+                        "color": "text",
+                        "index": 30
+                      },
+                      "not_evaluated": {
+                        "text": "not_evaluated",
+                        "color": "text",
+                        "index": 31
+                      },
+                      "excepted": {
+                        "text": "excepted",
+                        "color": "text",
+                        "index": 32
+                      },
+                      "revoked": {
+                        "text": "revoked",
+                        "color": "text",
+                        "index": 33
+                      },
+                      "cancelled": {
+                        "text": "cancelled",
+                        "color": "text",
+                        "index": 34
+                      },
+                      "incomplete": {
+                        "text": "incomplete",
+                        "color": "text",
+                        "index": 35
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Control"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Open"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Accepted"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Since"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Evaluated"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Incident"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Title"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "What it asks for"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Why"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Fix"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT control_id AS \"Control\", title AS \"Title\", state AS \"State\", open AS \"Open\", accepted AS \"Accepted\", since AS \"Since\", evaluated_at AS \"Evaluated\", incident_id AS \"Incident\", statement AS \"What it asks for\", why AS \"Why\", fix AS \"Fix\" FROM compliance.control_view WHERE (${control:sqlstring} = 'all' OR control_id = ${control:sqlstring}) ORDER BY state <> 'failed', open DESC, control_id"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Findings",
+      "description": "Those that are open, and those that closed in the range with the reason.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 24,
+        "h": 13
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": ""
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "failed": {
+                        "text": "failed",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "uncertain": {
+                        "text": "uncertain",
+                        "color": "red",
+                        "index": 1
+                      },
+                      "escalated": {
+                        "text": "escalated",
+                        "color": "red",
+                        "index": 2
+                      },
+                      "degraded": {
+                        "text": "degraded",
+                        "color": "red",
+                        "index": 3
+                      },
+                      "deaf": {
+                        "text": "deaf",
+                        "color": "red",
+                        "index": 4
+                      },
+                      "awaiting_approval": {
+                        "text": "awaiting_approval",
+                        "color": "orange",
+                        "index": 5
+                      },
+                      "pending_approval": {
+                        "text": "pending_approval",
+                        "color": "orange",
+                        "index": 6
+                      },
+                      "remediating": {
+                        "text": "remediating",
+                        "color": "orange",
+                        "index": 7
+                      },
+                      "applying": {
+                        "text": "applying",
+                        "color": "orange",
+                        "index": 8
+                      },
+                      "verifying": {
+                        "text": "verifying",
+                        "color": "orange",
+                        "index": 9
+                      },
+                      "rolling_back": {
+                        "text": "rolling_back",
+                        "color": "orange",
+                        "index": 10
+                      },
+                      "lapsed": {
+                        "text": "lapsed",
+                        "color": "orange",
+                        "index": 11
+                      },
+                      "open": {
+                        "text": "open",
+                        "color": "blue",
+                        "index": 12
+                      },
+                      "investigating": {
+                        "text": "investigating",
+                        "color": "blue",
+                        "index": 13
+                      },
+                      "running": {
+                        "text": "running",
+                        "color": "blue",
+                        "index": 14
+                      },
+                      "waiting": {
+                        "text": "waiting",
+                        "color": "blue",
+                        "index": 15
+                      },
+                      "planned": {
+                        "text": "planned",
+                        "color": "blue",
+                        "index": 16
+                      },
+                      "approved": {
+                        "text": "approved",
+                        "color": "blue",
+                        "index": 17
+                      },
+                      "applied": {
+                        "text": "applied",
+                        "color": "blue",
+                        "index": 18
+                      },
+                      "new": {
+                        "text": "new",
+                        "color": "blue",
+                        "index": 19
+                      },
+                      "resolved": {
+                        "text": "resolved",
+                        "color": "green",
+                        "index": 20
+                      },
+                      "completed": {
+                        "text": "completed",
+                        "color": "green",
+                        "index": 21
+                      },
+                      "rolled_back": {
+                        "text": "rolled_back",
+                        "color": "green",
+                        "index": 22
+                      },
+                      "synced": {
+                        "text": "synced",
+                        "color": "green",
+                        "index": 23
+                      },
+                      "passed": {
+                        "text": "passed",
+                        "color": "green",
+                        "index": 24
+                      },
+                      "closed": {
+                        "text": "closed",
+                        "color": "green",
+                        "index": 25
+                      },
+                      "polling": {
+                        "text": "polling",
+                        "color": "green",
+                        "index": 26
+                      },
+                      "complete": {
+                        "text": "complete",
+                        "color": "green",
+                        "index": 27
+                      },
+                      "merged": {
+                        "text": "merged",
+                        "color": "text",
+                        "index": 28
+                      },
+                      "denied": {
+                        "text": "denied",
+                        "color": "text",
+                        "index": 29
+                      },
+                      "expired": {
+                        "text": "expired",
+                        "color": "text",
+                        "index": 30
+                      },
+                      "not_evaluated": {
+                        "text": "not_evaluated",
+                        "color": "text",
+                        "index": 31
+                      },
+                      "excepted": {
+                        "text": "excepted",
+                        "color": "text",
+                        "index": 32
+                      },
+                      "revoked": {
+                        "text": "revoked",
+                        "color": "text",
+                        "index": 33
+                      },
+                      "cancelled": {
+                        "text": "cancelled",
+                        "color": "text",
+                        "index": 34
+                      },
+                      "incomplete": {
+                        "text": "incomplete",
+                        "color": "text",
+                        "index": 35
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Severity"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Control"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cluster"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Scanner"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Closed as"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Opened"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Closed"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "What"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Resource"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT severity AS \"Severity\", state AS \"State\", control_id AS \"Control\", says AS \"What\", resource AS \"Resource\", cluster AS \"Cluster\", scanner AS \"Scanner\", rule AS \"Rule\", close_reason AS \"Closed as\", opened_at AS \"Opened\", closed_at AS \"Closed\" FROM compliance.finding_view WHERE (${control:sqlstring} = 'all' OR control_id = ${control:sqlstring}) AND (state <> 'closed' OR $__timeFilter(closed_at)) ORDER BY state = 'closed', opened_at DESC LIMIT 1000"
+        }
+      ]
+    }
+  ]
+}

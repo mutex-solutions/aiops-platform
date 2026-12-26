@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	stackprovisioning "github.com/mutex-solutions/aiops-platform/plugins/stack-provisioning"
+	clockfake "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0/fake"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	dialerfake "github.com/mutex-solutions/aiops-platform/sdk/def/dialer/v0/fake"
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
@@ -51,7 +52,7 @@ func TestStackProvisioningOnDSN(t *testing.T) {
 	}))
 	defer stores.Close()
 	const host = "gateway.example.com:8444"
-	var ps [4]kernel.Plugin
+	var ps [5]kernel.Plugin
 	_, ps[0] = gatewayfake.New()
 	tk, p := tokensfake.New()
 	tk.Ready(tokens.Admins)
@@ -60,6 +61,7 @@ func TestStackProvisioningOnDSN(t *testing.T) {
 	dialer.Route(host, stores.Listener.Addr().String())
 	ps[2] = p
 	_, ps[3] = kvfake.New()
+	_, ps[4] = clockfake.New()
 	kerneltest.Mount(l.root, ps[:]...)
 	var create kernel.EventDispatcher[lifecycle.Step]
 	kerneltest.Mount(l.root, kernel.Define(kernel.Plugin{ID: "test/sagas", Provides: []kernel.AnyKey{lifecycle.Key},

@@ -32,7 +32,6 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
-	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
@@ -469,7 +468,7 @@ func (w *unitWorld) try(dir string, args ...string) result {
 	for k, v := range map[string]string{"PWD": dir, "AIOPS_HOME": w.home, "AIOPS_KEY_PASSWORD": "test"} {
 		environ = append(environ, k+"="+v)
 	}
-	d, err := testdist.Distribution()
+	d, err := tested()
 	if err != nil {
 		w.t.Fatal(err)
 	}

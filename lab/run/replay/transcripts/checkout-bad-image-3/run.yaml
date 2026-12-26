@@ -1,0 +1,17 @@
+# The model asks the same thing again and again: it is told at the third call, the fifth result is
+# withheld, and four steps with nothing new end the run. Its answer names a part of the workload
+# alone, so code builds no reference.
+version: 1
+case: checkout-bad-image
+run: 3
+alerts:
+  - {rule: workload-rollout-stuck, after: 2m32s, start: 2027-01-12T09:14:00Z, summary: "1 of 3 replicas of checkout is not available for 2 minutes",
+     labels: {cluster: shop-east, namespace: shop, workload_kind: Deployment, workload: checkout}}
+changes:
+  - {id: chg-41, match: same key, source: shop-deploy, at: 2027-01-12T09:11:28Z, targets: ["workload:shop-east/shop/Deployment/checkout"], summary: checkout image 2.4.0 to 2.4.1}
+signals: [metrics, logs]
+metrics:
+  - query: "kube_deployment_status_replicas_available{namespace=\"shop\"}"
+    series:
+      - {labels: {deployment: "checkout"}, value: 2}
+      - {labels: {deployment: "orders"}, value: 2}

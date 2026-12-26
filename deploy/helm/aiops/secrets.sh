@@ -11,6 +11,7 @@ umask 077
 usage() {
   cat <<'EOF'
 usage: secrets.sh --database <host:port> [options] > secrets.yaml
+       secrets.sh --renew <file|-> --edge-host <name>... [--namespace <name>]
 
   --database <host:port>   the PostgreSQL server of the site, with the databases aiops and dashboard
   --database-tls <mode>    sslmode of the connections (default: verify-full)
@@ -21,8 +22,20 @@ usage: secrets.sh --database <host:port> [options] > secrets.yaml
   --s3-endpoint <url>      an S3-compatible store of the site (default: the bundled one)
   --s3-access-key <file>   its access key, and
   --s3-secret-key <file>   its secret key, each read from a file
-  --passwords <file>       write the statements that set the passwords of the four logins of
-                           bootstrap.sql and of the login dashboard into this file
+  --passwords <file>       write the statements that set the passwords of the five logins of
+                           bootstrap.sql and of the login dashboard into this file, a new one
+  --platform-health <v>    who hears that the kernel is dead: the https address of a webhook, or a file
+                           with the fields of a receiver of the alert router in YAML, such as
+                           email_configs. It writes the Secret aiops-alert-router for
+                           platformHealth.receiver: {secret: aiops-alert-router}, once for the alert
+                           router and once for the kernel
+  --notices <url|file>     the web address to which the notices of incidents, approvals and digests are
+                           posted, or a file that holds it: the key of the Secret for kernel.notices: true
+
+  --renew <file|->         write the Secret aiops-gateway-tls alone, with a new certificate for the
+                           gateway by the authority of the site, and change nothing else. The file
+                           has the Secret aiops-authority: the output of a first run, or of
+                           kubectl get secret aiops-authority -o yaml. Name every --edge-host again
 EOF
 }
 die() {
@@ -30,7 +43,7 @@ die() {
   exit 1
 }
 
-db= mode=verify-full hosts= edge= control=aiops backends= endpoint= access= secret= passwords=
+db= mode=verify-full hosts= edge= control=aiops backends= endpoint= access= secret= passwords= health= notices= renew=
 while [ $# -gt 0 ]; do
   case $1 in
   -h | --help) usage; exit 0 ;;
@@ -53,10 +66,18 @@ while [ $# -gt 0 ]; do
   --s3-access-key) access=$(cat "$2") ;;
   --s3-secret-key) secret=$(cat "$2") ;;
   --passwords) passwords=$2 ;;
+  --platform-health) health=$2 ;;
+  --notices) notices=$2 ;;
+  --renew) renew=$2 ;;
   *) usage >&2; exit 2 ;;
   esac
   shift 2
 done
+if [ -n "$renew" ]; then
+  [ -z "$db$backends$endpoint$access$secret$passwords$health$notices" ] || die "--renew makes a certificate and nothing else: it goes with --edge-host and --namespace alone"
+  [ -n "$hosts" ] || die "--renew needs each --edge-host again: a name that is left out is not in the certificate"
+  db=none:0 passwords=none
+fi
 case $db in *[!A-Za-z0-9.:-]* | '' | :*) die "--database is the host:port of the PostgreSQL server" ;; *:*) ;; *) die "--database is the host:port of the PostgreSQL server" ;; esac
 case $mode in disable | allow | prefer | require | verify-ca | verify-full) ;; *) die "--database-tls $mode is no sslmode" ;; esac
 backends=${backends:-$control-backends}
@@ -66,6 +87,18 @@ done
 [ "$control" != "$backends" ] || die "the backends have a namespace of their own"
 [ -z "$endpoint" ] || { [ -n "$access" ] && [ -n "$secret" ]; } || die "--s3-endpoint needs --s3-access-key and --s3-secret-key"
 [ -n "$passwords" ] || die "--passwords is required: the statements in it make the passwords of this file those of the database"
+[ -n "$renew" ] || [ ! -e "$passwords" ] || die "$passwords is there: a run for a site that exists would replace its passwords and the key that opens its database. For the certificate of the gateway see --renew"
+case $health in
+'') ;;
+https://kernel | https://kernel[.:/]* | https://gateway | https://gateway[.:/]*) die "--platform-health $health is an address of the kernel, which cannot say that it is dead" ;;
+https://*) case $health in *[!A-Za-z0-9._~:/?#@!\&\'\(\)*+,\;=%-]*) die "--platform-health $health is no address" ;; esac ;;
+*) [ -r "$health" ] || die "--platform-health $health is no https address and no file that can be read" ;;
+esac
+case $notices in
+'' | http://* | https://*) ;;
+*) [ -s "$notices" ] || die "--notices is no address and no file that holds one"; notices=$(tr -d ' \r\n' < "$notices") ;;
+esac
+case $notices in '' | http://?* | https://?*) ;; *) die "--notices says no http or https address" ;; esac
 command -v openssl > /dev/null || die "openssl is not installed: it makes the certificates of the site"
 
 tmp=$(mktemp -d)
@@ -81,21 +114,43 @@ signed() { # signed NAME SUBJECT ALTNAMES DAYS
     openssl x509 -req -in "$tmp/request" -CA "$tmp/ca.pem" -CAkey "$tmp/ca.key" -set_serial "0x$(hex 16)" -days "$4" -extfile "$tmp/names" -out "$tmp/$1.pem"; } 2> "$tmp/log" || die "$(cat "$tmp/log")"
 }
 
-# The authority of the site, which each agent trusts once. Its key is in the manifests under a Secret
-# that no pod mounts, for the next certificate.
-key "$tmp/ca.key"
-openssl req -x509 -new -key "$tmp/ca.key" -days 3650 -subj "/CN=aiops authority" -addext basicConstraints=critical,CA:TRUE,pathlen:0 \
-  -addext keyUsage=critical,keyCertSign -out "$tmp/ca.pem" 2> "$tmp/log" || die "$(cat "$tmp/log")"
-in_cluster() { printf 'DNS:%s,DNS:%s.%s,DNS:%s.%s.svc,DNS:%s.%s.svc.cluster.local' "$1" "$1" "$control" "$1" "$control" "$1" "$control"; }
-signed gateway "aiops gateway" "$(in_cluster gateway),$(in_cluster gateway-replicas)$hosts" 365
-# The kernel reads its certificate at a start alone and the gateway checks it, so it lives as long as
-# the authority.
-signed edge "aiops kernel" "$(in_cluster kernel-edge)" 3650
-
 item() { printf '  %s: "%s"\n' "$1" "$(b64)"; } # quoted: an empty one is a key, and nothing is none
 head_of() { # head_of NAME NAMESPACE
   printf -- '---\napiVersion: v1\nkind: Secret\nmetadata: {name: %s, namespace: %s}\ntype: Opaque\ndata:\n' "$1" "$2"
 }
+in_cluster() { printf 'DNS:%s,DNS:%s.%s,DNS:%s.%s.svc,DNS:%s.%s.svc.cluster.local' "$1" "$1" "$control" "$1" "$control" "$1" "$control"; }
+gateway() { # its certificate and its Secret
+  signed gateway "aiops gateway" "$(in_cluster gateway),$(in_cluster gateway-replicas)$hosts" 365
+  head_of aiops-gateway-tls "$control" > "$tmp/gateway.yaml"
+  { item cert.pem < "$tmp/gateway.pem" && item key.pem < "$tmp/gateway.key" && item edge-ca.pem < "$tmp/ca.pem"; } >> "$tmp/gateway.yaml"
+}
+
+if [ -n "$renew" ]; then
+  if [ "$renew" = - ]; then cat; else cat -- "$renew"; fi > "$tmp/from" || die "cannot read $renew"
+  for n in ca.pem ca.key; do
+    sed -n "s/^.*[^-a-z]${n%.*}\\.${n#*.}\"\\{0,1\\}: *\"\\{0,1\\}\\([A-Za-z0-9+\\/=]\\{40,\\}\\).*\$/\\1/p" "$tmp/from" | head -n 1 | base64 -d > "$tmp/$n" 2> "$tmp/log" || :
+    [ -s "$tmp/$n" ] || die "$renew has no Secret aiops-authority with the key $n"
+  done
+  [ "$(openssl x509 -in "$tmp/ca.pem" -noout -pubkey 2> "$tmp/log")" = "$(openssl pkey -in "$tmp/ca.key" -pubout 2> "$tmp/log")" ] || die "the certificate and the key of the authority in $renew are no pair"
+  openssl x509 -in "$tmp/ca.pem" -noout -checkend 31536000 > /dev/null 2>&1 || die "the authority itself ends within a year: the site needs a new one, which each agent has to trust"
+  gateway
+  cat "$tmp/gateway.yaml"
+  printf 'secrets.sh: a certificate for the gateway in the cluster and%s, which ends on %s\n' "$(printf %s "$hosts" | sed 's/,[A-Z]*:/ /g')" "$(openssl x509 -in "$tmp/gateway.pem" -noout -enddate | cut -d= -f2)" >&2
+  exit
+fi
+
+# The authority of the site, which each agent trusts once. Its key is in the manifests under a Secret
+# that no pod mounts, for the next certificate (--renew).
+key "$tmp/ca.key"
+openssl req -x509 -new -key "$tmp/ca.key" -days 3650 -subj "/CN=aiops authority" -addext basicConstraints=critical,CA:TRUE,pathlen:0 \
+  -addext keyUsage=critical,keyCertSign -out "$tmp/ca.pem" 2> "$tmp/log" || die "$(cat "$tmp/log")"
+gateway
+# The kernel reads its certificate at a start alone and the gateway checks it, so it lives as long as
+# the authority.
+signed edge "aiops kernel" "$(in_cluster kernel-edge)" 3650
+# The one of the internal listener, which connect.sh reaches as localhost.
+signed internal "aiops internal listener" DNS:localhost,IP:127.0.0.1 3650
+
 : > "$passwords"
 login() { # login NAME REFERENCE
   password=$(hex 24)
@@ -121,12 +176,15 @@ printf %s "$secret" | item s3-secret-key
 item gateway-ca < "$tmp/ca.pem"
 item edge-cert < "$tmp/edge.pem"
 item edge-key < "$tmp/edge.key"
+item internal-cert < "$tmp/internal.pem"
+item internal-key < "$tmp/internal.key"
+[ -z "$notices" ] || printf %s "$notices" | item notices-url
 printf 'https://%s:8443' "${edge:-gateway.$control.svc}" | item edge-url
+printf 'https://gateway:8443/prometheus' | item metrics-query-url
+printf 'https://gateway:8443' | item logs-query-url
+printf 'https://gateway:8443' | item traces-query-url
 
-head_of aiops-gateway-tls "$control"
-item cert.pem < "$tmp/gateway.pem"
-item key.pem < "$tmp/gateway.key"
-item edge-ca.pem < "$tmp/ca.pem"
+cat "$tmp/gateway.yaml"
 
 head_of aiops-authority "$control"
 item ca.pem < "$tmp/ca.pem"
@@ -138,6 +196,22 @@ for n in "$control" "$backends"; do
   printf %s "$secret" | item AWS_SECRET_ACCESS_KEY
 done
 
+if [ -n "$health" ]; then
+  head_of aiops-alert-router "$backends"
+  {
+    printf 'route:\n  receiver: nobody\n  routes:\n    - receiver: platform-health\n'
+    printf '      matchers: [%s]\n' "'rule_group=\"platform-page-path\"'"
+    printf '      group_by: [alertname, key]\n      group_wait: 30s\n      group_interval: 5m\n      repeat_interval: 1h\nreceivers:\n  - name: nobody\n  - name: platform-health\n'
+    case $health in
+    https://*) printf '    webhook_configs: [{url: "%s", send_resolved: true, max_alerts: 50}]\n' "$health" ;;
+    *) sed 's/^/    /' "$health" ;;
+    esac
+  } | item alert-router.yaml
+  # The kernel keeps the route in the configuration of each tenant, and makes no tenant without it.
+  head_of aiops-alert-router "$control"
+  case $health in https://*) printf %s "$health" ;; *) cat "$health" ;; esac | item platform-health
+fi
+
 password=$(hex 24)
 printf "ALTER ROLE dashboard PASSWORD '%s';\n" "$password" >> "$passwords"
 head_of aiops-dashboard-ui "$control"
@@ -146,4 +220,12 @@ hex 12 | item admin-password
 printf 'postgres://dashboard:%s@%s/dashboard?sslmode=%s' "$password" "$db" "$mode" | item GF_DATABASE_URL
 printf '' | item service-token
 item ca.pem < "$tmp/ca.pem"
-printf 'secrets.sh: wrote the statements of the passwords to %s. Run bootstrap.sql of the release and then them, as an administrator of the database.\n' "$passwords" >&2
+password=$(hex 24)
+printf "ALTER ROLE aiops_s_reader_login PASSWORD '%s';\n" "$password" >> "$passwords"
+printf %s "$password" | item kernel-db-password
+printf %s "$db" | item kernel-db-address
+printf %s "$mode" | item kernel-db-sslmode
+{
+  printf 'secrets.sh: wrote the statements of the passwords to %s. Run bootstrap.sql of the release and then them, as an administrator of the server:\n' "$passwords"
+  printf "  PGOPTIONS='-c aiops.bootstrap_role_prefix=aiops_' psql -v ON_ERROR_STOP=1 -h %s -p %s -U <administrator> -d aiops -f bootstrap.sql -f %s\n" "${db%:*}" "${db##*:}" "$passwords"
+} >&2

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -430,10 +432,12 @@ func (c *composer) patch(pt Patch, l Layer, line int) error {
 	}
 	if pt.Config != nil {
 		switch {
-		case r.Plugin == pluginGroup || r.Plugin == pluginInclude:
+		case r.Plugin == pluginInclude || r.Plugin == pluginGroup && r.Config.Kind != KindMap:
 			return fail(RuleGroup, "the config of %s is its children; patch the child rows by id", r.Plugin)
 		case pt.Config.Kind != KindMap:
 			return fail(RuleType, "config must be a mapping")
+		case r.Plugin == pluginGroup && len(collectRefs(*pt.Config, "config", nil)) > 0:
+			return fail(RuleReference, "the config of a group holds a reference, which nothing resolves")
 		}
 		r.Config = *pt.Config
 		cr.origin[iConfig] = o

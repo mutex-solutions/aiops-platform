@@ -184,7 +184,7 @@ entry, and cosign is pinned as a CI tool with its entry (ADR-060 decisions 23 an
    | `evidence` | Each reading: the source (a URL, or `module@version` and the file read), the date read and the version, tag or commit read | unless `unverified` | `08:1332`; ADR-060 decision 34 |
    | `mark` | Decision 4; `needs-approval` while no mark policy of the owner is read | always | licence:231; `08:1357` T1 |
    | `contains` | The modules or packages of other projects that the upstream brings in, and the nested charts and image layers of a chart or image, each with its pin and licence | for modules and packages, with question Q2 (b); for nested charts and layers, mode `ship` | `08:1332`; `08:1334` L5 |
-   | `default` | `true` when a shipped profile composes it, or when the release image, chart or compose file uses it with no action of the operator | always | `08:1332`; `08:1351` L22 |
+   | `default` | `true` when a shipped profile composes it, or when the release image, chart or compose file uses it with no action of the operator; held by U7 (addition of 2026-12-25) | always | `08:1332`; `08:1351` L22 |
    | `sbom`, `source` | Where the SBOM of the artifact that holds it is written, and the route for the notices and the corresponding source of its copyleft parts | mode `ship` | `08:1332`; `08:1334` L5 |
    | `importers` | With question Q1 (a) only: the directories outside its plugins where its modules may be imported and its names may appear, each with the accepted decision that put them there | when one exists | question Q1 |
 
@@ -2659,8 +2659,9 @@ the code it permits.
   `.proto`, which would bring its licence text and a `NOTICE` line into the tree (`04`, the
   table of upstreams). Each entry lands with its licence row, read at the pin, in the commit
   that first imports the module.
-- **The plugins inside the image of the dashboard server.** The image bundles the four data
-  source plugins that the compose file uses, by the build files of the server at v13.3.1, which
+- **The plugins inside the image of the dashboard server.** The image bundles the five data
+  source plugins that the compose file uses, that of PostgreSQL for the views of the kernel since S8b
+  (ADR-053 decision 46), by the build files of the server at v13.3.1, which
   pin no version of them. They are part of the image that is pulled by digest and are no entry
   of their own while nothing of ours ships them. Their versions are read from the image in the
   exit of S7 and written into the evidence of the entry `grafana` (ADR-053 decision 7).
@@ -2711,3 +2712,104 @@ The entries hold the pins, the digests and the evidence.
 ADR-063 has the choice of the three OTLP entries in its addition of 2026-12-23 on the require
 lists, and the licence record a row for each of the four. All of them wait for the approval of
 the owner, as their mark `needs-approval` says.
+
+## Addition of 2026-12-24 (S8a): the client of the Kubernetes API
+
+Status: decided under the owner's delegation of 2026-12-05, with the commit that adds the entry
+`client-go`.
+
+- **One entry has the two modules**, `k8s.io/client-go` and `k8s.io/apimachinery` at v0.35.6, which
+  are released together, and its `contains` the 25 modules that their packages link here. Only
+  `rest` and `tools/clientcmd` are imported with what they need: the typed clients, the informers and
+  `k8s.io/api` stay out of every package graph, and with them `gnostic-models` and `go-restful`.
+- **The version is held.** v0.35.8 to v0.37.x require a pre-release of protobuf-go above our pin,
+  and v0.38.0 needs a later Go than ours.
+- **A file named `client.go` is no use of the name** (decision 14). U1 reads a path as words, and
+  `client.go` has the two of `client-go`. An item of `exceptions` names the two files under
+  `sdk/def/` that have it. The alternatives are to rename them, and to leave the name out of the
+  entry, after which nothing would refuse it in a definition.
+- **`x.Tools` is no use of `x-tools`** (decision 14; S8a, note of 2026-12-24 on a remote harness). The
+  generated code of a message with a field `tools` reads it so, and U1 reads the two words. An item of
+  `exceptions` names the one file under `sdk/remote/def/` that has it.
+- **`sdk/testkit/kubetest` speaks the protocol** (S8b). It is the API server that the tests of the
+  executor and of the lease mechanism of a cluster share, it answers with the names of the API, and
+  no plugin links it. An item of `exceptions` names the directory for the tokens `kubernetes` and
+  `k8s`. The alternative is a copy of it in the tests of each of the two plugins.
+- **The dumps of `dev` and `self-host-full` name the three rows of `pillar-incident`** (S8b), which
+  `aiops-pillars-mvp` holds: the ids say the protocol, as decision 19 lets an id do. An item of the
+  exceptions has the two directories.
+- **`remediation-executor-kubernetes` is the second importer** (S8b), for its requests and their
+  errors (ADR-019, the addition of 2026-12-24). `lease-kubernetes` links nothing of it.
+
+## Addition of 2026-12-25 (S8b; decisions 3, 10, 11, 12 and 14): upstream independence
+
+Status: dated addition under the owner's delegation of 2026-12-05, accepted with the commit that adds
+`test/independence`. It builds what the table of decision 11 leaves to the first community release, and three
+clauses that decisions 12 and 14 have as text alone.
+
+- **U4 is `TestEachProfileWithoutEachUpstreamBundle` of `test/independence`**, a test of every commit that needs
+  no store. It admits each shipped profile without one bundle that it lists, as `aiopsctl profile render` does,
+  and fails when a layer speaks of what is gone, when the profile does not boot, when a required key or row is
+  lost or required no more, and when a row waits that the golden file does not list. A row waits also for a
+  provider that waits, which the warning of the render does not say. The golden files are
+  `test/independence/testdata/<profile>.yaml`, and name the keys that go with a bundle too. Upstreams design
+  §1.6 has them in `test/leave-one-out/`; one directory for all of S8b's checks of this kind is taken in its place.
+  `TestTheReleaseBootsWithoutEachUpstreamBundleOnDSN` boots `self-host-full` so on the release binary.
+- **An upstream bundle is each bundle that a profile lists but for those of the edition itself**: `aiops-core`,
+  `aiops-base`, `aiops-pillars-mvp`, `aiops-selfhost`, `aiops-dev` and `aiops-cli`. So U4 leaves out the stack
+  bundles of decision 9, and `aiops-dashboards` and `aiops-datasources`, whose rows each work with one product or
+  dialect. Options: (a) this closed list, by which a new bundle counts as an upstream one until somebody decides
+  otherwise; (b) the bundles that a register entry names, which leaves out the default stack, since no row of it
+  has an entry; (c) a key `upstream` in each bundle, which a bundle would have to say of itself. Taken: (a).
+- **U7 holds the allow-list to its entries** (decision 10; the addition of 2026-12-19 had the clause as text).
+  pgx names its three providers in `plugins`. Three rows had no entry, since they are a client of our own on the
+  standard library: `s3`, `openai` and `smtp` are entries of form `contract`, with `names` empty, as decision 3
+  has it for the contracts of an item of `exceptions`, and `licence: NONE`.
+- **`default` is held to the profiles.** The entry of an upstream that a plugin wraps, or imports outside its
+  tests, says `true` when a shipped profile composes a row of that plugin, whether the row is on or off. 18 entries of
+  linked libraries said `false`, protobuf-go among them: `telemetry-otlp` links its messages since S3, which
+  decision 27 could not know. grpc-go stays `false`. No verdict changes, and none of the 18 has one that a
+  default may not have. So an upstream rated `optional-plugin-only` that gets into a profile fails (L22).
+- **`bundle` is held to `dist/bundles`**: it is one that holds each row of the plugins of the entry, but for the
+  commands, which a companion `<bundle>-cli` holds, or the one that a plugin is published with,
+  `aiops-<plugin>`, as River has it.
+- **U7 reads what is deployed** (decision 12): each image by digest and each packaged chart that a file under
+  `deploy/` or `agent/` names has an entry. An image goes by its digest, since a file may name its registry or not.
+- **U1 reads the names of a deployment** (decision 14): the container ids of `00` §3.2, the services, networks,
+  volumes, configs and secrets of each compose file, the keys of the values of a chart and the alias of each packaged one, the
+  databases, the metrics of the plugins and `test/acceptance/`, whole, from its first file. It found two names.
+  Leg A came with the same wave: its scripts name none, and an item of `exceptions` has the names in the provider
+  maps, where `00` §7.1 puts them, and in the replay, whose stand-ins speak the protocols of what they stand in for.
+  The map of leg F3 for the chat surface has an item of its own, since the bundle and the rows that it names carry
+  the name of the service, and so has the far end of that replay.
+  The metric `aiops_slack_calls_total` is `aiops_chat_surface_calls_total` from this commit; no rule, panel or document
+  named it.
+- **The key `k8s-monitoring` of the values of `aiops-agent` stays**, as an item of `exceptions` for that one file.
+  Helm takes the name of a packaged chart as the key of its values. An alias would give a role name, as the
+  chart `aiops` does for its three. A chart also sees its alias as its own name, so the names of the objects
+  in the cluster may change with it, and the rendering that ADR-005 holds to golden files, and the installs
+  of `make charts-install`. Options: (a) the item; (b) the alias, with every golden file of the chart and a
+  run on a cluster. Taken: (a), until the chart moves to its next version.
+- **The check of a release is `go run ./tools/register -release .`** (decision 11): U1, U3 and U7, then a blocker
+  that stands against use 1, the community release, of an upstream that the release links, ships, copies or
+  pulls, or, from the review of the release on 2026-12-25, that it only speaks to and has a plugin, a default or an example pack for: the
+  marks of `s3`, `openai` and `reference-logs-store` stand in ids and were not printed. It prints for the owner each mark that needs an approval and each licence recorded by name, the list
+  that the notes of 2026-12-11 promise at the release. `scripts/release/prepare.sh` runs it
+  first, and the release job keeps what it prints beside the sums (ADR-044, the addition of 2026-12-25).
+- **Golden dumps per role.** `cmd/aiopsctl/testdata/<profile>/` has the dump and the hook dump of each server
+  profile for `api`, `edge` and `worker` beside those of the process with every role, and U1 reads them all.
+- **What the review of the release added to the checks** (2026-12-25, decided under the owner's delegation of 2026-12-05).
+  - *Clauses L1 and T3 of `08` sections 5.1 and 5.2 had no check.* Two tests of `test/adr` are it now: every source file has its licence line, and
+    every document that names a mark has the statement. 157 files got the line and two documents the statement. Left out by L1 are what a generator of ours
+    writes and test data; `sdk/kernel/doc.go` waits for the next change of the kernel. Options for the generated files: (a) left out; (b) the generators
+    write the line, which changes some 500 files and says nothing that their first line does not. Taken: (a).
+  - *A chart has the notices of its rules.* The archive of `aiops` holds the two rule files that start from upstream rules and had not the notices to which
+    they point. `rules-NOTICE` beside the licences of the chart is written from `NOTICE`, and a test holds it.
+  - *`NOTICE` has the licence of the techniques of MITRE ATT&CK word for word*, since that licence asks a copy to reproduce it. A test compares
+    its digest with that of the entry.
+  - *The mirror list leaves out an upstream whose plugin the release holds back* (`dist.Withheld`), so no site copies the image of an external harness that
+    nothing in 0.1.0 drives (ADR-003 decision 11).
+
+---
+
+The Grafana Labs Marks are trademarks of Grafana Labs, and are used with Grafana Labs' permission. We are not affiliated with, endorsed or sponsored by Grafana Labs or its affiliates.

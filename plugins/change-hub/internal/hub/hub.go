@@ -2,7 +2,8 @@
 
 // Package hub is the provider behind plugins/change-hub: hub.go holds the row and its config,
 // store.go its schema, ledger.go the moves of a change, view.go what a consumer of changes calls,
-// token.go the tokens and their key, checks.go the verifiers and the jobs, and routes.go /v1/changes.
+// token.go the tokens and their key, checks.go the verifiers and the jobs, routes.go /v1/changes, and
+// candidates.go what changed on what an incident is about.
 package hub
 
 import (
@@ -21,6 +22,8 @@ import (
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
+	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
+	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenanttrees "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0"
@@ -39,7 +42,9 @@ type Config struct {
 	// VerifyWindow is how long the checks after a write go on, where the catalogue of the executor
 	// names no window of the action.
 	VerifyWindow time.Duration `json:"verifyWindow" default:"5m"`
-	Guard        Guard         `json:"guard"`
+	// CandidateLookback is how long before the first alert of an incident a change is a candidate.
+	CandidateLookback time.Duration `json:"candidateLookback" default:"24h"`
+	Guard             Guard         `json:"guard"`
 }
 
 // Guard bounds the calls of a verifier for each row and tenant.
@@ -61,15 +66,19 @@ const (
 	askFor  = time.Hour        // that a change waits for an approval that cannot even be asked for
 )
 
+const maxTokenTTL = time.Hour
+
 // Validate refuses a config under which a token would outlive its key or a check never end.
 func Validate(cfg *Config) error {
 	switch {
-	case cfg.TokenTTL < time.Second || cfg.TokenTTL > time.Hour:
+	case cfg.TokenTTL < time.Second || cfg.TokenTTL > maxTokenTTL:
 		return errors.New("tokenTTL must be from 1s to 1h")
 	case cfg.RotateEvery < cfg.TokenTTL+longest:
 		return fmt.Errorf("rotateEvery must be %s more than tokenTTL at least, the longest call that may still report", longest)
 	case cfg.VerifyWindow < time.Second || cfg.VerifyWindow > 24*time.Hour:
 		return errors.New("verifyWindow must be from 1s to 24h")
+	case cfg.CandidateLookback < time.Minute || cfg.CandidateLookback > 30*24*time.Hour:
+		return errors.New("candidateLookback must be from 1m to 720h")
 	case cfg.Guard.Deadline <= 0 || cfg.Guard.Rest <= 0 || cfg.Guard.InFlight < 1 || cfg.Guard.BreakAfter < 1:
 		return errors.New("deadline, inFlight, breakAfter and rest of guard must be positive")
 	}
@@ -92,6 +101,7 @@ type row struct {
 	gate     gate.Checker[changes.GateRequest, changes.Ruling]
 	table    *tenants.Table[check]
 	guard    *guard.Guard
+	checked  metrics.Instrument
 	keys     ring
 	open     *Memory
 }
@@ -102,7 +112,8 @@ func (m *Memory) Apply(c *kernel.Context, cfg *Config) error {
 	dir, comp, clk, log := tenants.Key.Of(c), composition.Key.Of(c), clock.Key.Of(c), kernel.LoggerKey.Of(c).For(c)
 	r := &row{open: m, act: c, cfg: cfg, log: log, db: sql.Key.Of(c), audit: audit.Key.Of(c), events: events.Key.Of(c), jobs: jobs.Key.Of(c), clock: clk,
 		approval: approval.Key.Of(c), dir: dir, trees: tenanttrees.Follow(c), gate: changes.PreDispatch.Bind(c, dir, comp), table: tenants.NewTable[check](c, verifiers.Key, dir, comp),
-		guard: guard.New(guard.Limits{Deadline: cfg.Guard.Deadline, InFlight: cfg.Guard.InFlight, BreakAfter: cfg.Guard.BreakAfter, Rest: cfg.Guard.Rest}, clk.Now, log.With("registry", verifiers.Key.Name()))}
+		guard:   guard.New(guard.Limits{Deadline: cfg.Guard.Deadline, InFlight: cfg.Guard.InFlight, BreakAfter: cfg.Guard.BreakAfter, Rest: cfg.Guard.Rest}, clk.Now, log.With("registry", verifiers.Key.Name())),
+		checked: metrics.For(c).Counter("aiops_verify_checks_total", "The checks after a write, by what each asks and what it found.", "question", "finding")}
 	if err := r.keys.rotate(r.now(), cfg.RotateEvery); err != nil {
 		return err
 	}
@@ -114,6 +125,7 @@ func (m *Memory) Apply(c *kernel.Context, cfg *Config) error {
 	if err := r.events.Subscribe(c, approval.TopicDecided, r.decided); err != nil {
 		return err
 	}
+	c.When([]kernel.Dep{kernel.Need(signals.Key)}, r.harvests)
 	c.Defer("open calls", func(context.Context) error { m.leave(r); return nil })
 	for nonce, o := range m.of(nil) {
 		if err := r.gone(tenants.With(c.Std(), o.handle), o.change, nonce); err != nil {

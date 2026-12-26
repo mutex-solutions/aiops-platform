@@ -140,7 +140,7 @@ func TestSuiteThroughTheAdapter(t *testing.T) {
 func TestEveryFieldCrosses(t *testing.T) {
 	full := def.Notification{Class: def.Page, Kind: "a", Target: "b", Recipient: &def.Recipient{Subject: "c", Address: "d"}, Pillar: "e", IncidentKey: "f", Severity: "g",
 		DedupeKey: "h", ReplyTo: "i", Update: true, Title: "j", Body: "k", Fields: []def.Field{{Name: "l", Value: "m"}, {Name: "n", Value: "o"}},
-		Actions: []def.Action{{Kind: def.Ack, Ref: "p"}, {Kind: def.Catalogue, Name: "q", Ref: "r"}}}
+		Actions: []def.Action{{Kind: def.Ack, Ref: "p"}, {Kind: def.Catalogue, Name: "q", Ref: "r"}}, Folded: []string{"s", "t"}}
 	for v, i := reflect.ValueOf(full), 0; i < v.NumField(); i++ {
 		if v.Field(i).IsZero() {
 			t.Fatalf("the case leaves the field %s empty", v.Type().Field(i).Name)
@@ -194,7 +194,10 @@ func TestRefusals(t *testing.T) {
 	if err := (registry{w}).Register(nil, "x", def.Options{}, nil); !errors.Is(err, def.ErrOptions) {
 		t.Errorf("Register of nothing = %v, want ErrOptions", err)
 	}
-	if _, err := (registry{w}).Notify(t.Context(), def.Notification{}); !errors.Is(err, remote.ErrNotOffered) || (registry{w}).Targets(t.Context(), def.Page) != nil {
+	if _, err := (registry{w}).Notify(t.Context(), def.Notification{}); !errors.Is(err, remote.ErrNotOffered) {
 		t.Errorf("Notify in a plugin process = %v, want ErrNotOffered", err)
+	}
+	if got, err := (registry{w}).Targets(t.Context(), def.Page); !errors.Is(err, remote.ErrNotOffered) || got != nil {
+		t.Errorf("Targets in a plugin process = %v, %v, want ErrNotOffered", got, err)
 	}
 }

@@ -1,0 +1,9 @@
+[
+  {"path": "approvals approve", "summary": "Approve a plan. Who asked for it has no vote."},
+  {"path": "approvals deny", "summary": "Deny a plan, which ends its approval."},
+  {"path": "approvals list", "summary": "List the approvals that wait for a vote, the newest first."},
+  {"path": "approvals show", "summary": "Show what an approval is for: its plan, its warning and the votes."},
+  {"path": "change list", "summary": "List the changes, the newest first."},
+  {"path": "change request", "summary": "Ask for an action on a target. Somebody else has to approve it before anything is written."},
+  {"path": "change show", "summary": "Show a change with its plan and what became of it."}
+]

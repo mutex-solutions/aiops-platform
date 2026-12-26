@@ -1035,7 +1035,7 @@ points that questions Q16 and Q19 put to the owner:
   loader the function that builds them, which stays with the loader alone (ADR-063
   decisions 10, 12, 22 and 41).
 - `serves` gains `remoteProtocol`, the majors the binary speaks, and per served
-  definition its `remote` mark, `contrib`, `callback` or `no`. The reader and the
+  definition its `remote` mark, `contrib`, `callback`, `both` (from 2026-12-24) or `no`. The reader and the
   builder change in one commit, and `distVersion` stays 1 (ADR-063 decision 46). The
   majors clause of check 3 and the contribution-set clause of check 9 read the two
   fields at every entry point but `dist build` (ADR-063 decision 16). A `uses` entry of
@@ -1513,6 +1513,18 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
       as `Unit` takes the same two inputs. Not chosen: `Dir` reused for the throwaway
       home, with the id read from its kept manifest, while `Dir` names a plugin
       directory in every other form; and no field, which leaves the copy unbuilt.
+    - Note of 2026-12-24 on a remote harness, decided under the owner's delegation of 2026-12-05
+      (decision 32): the suite of `harnesses` brings the directory of tenants and the models itself,
+      so the file names those definitions, and step 5 leaves their fakes out for that suite alone. The
+      callbacks of `llm` and `tools` have no wire form in the file: the entry of the release stands,
+      which answers them from the runs that the proxy serves. A definition marked `both` has the fake
+      of its registry, which is its one provider, and no second one.
+    - Note of 2026-12-24, decided under the owner's delegation of 2026-12-05: the run
+      directory also holds `fixtures/`, a copy of the regular files of the plugin's own
+      directory of that name. "No suite of a `contrib` registry of S2b takes a fixtures
+      directory" holds for S2b; the suite of `signals`, `contrib` from S8b, reads
+      `fixtures/signals/` (ADR-047 decision 95). For a run with `Image` set the files are
+      those of the fixtures layer of the artifact.
 34. **Which `aiopsctl` carries the binary, and what the binary adds to the reports.**
     - A release build embeds the binary. An `aiopsctl` built in the repository, or by
       a site's build, embeds no suite binary (ADR-060 decision 46). For the runtime
@@ -1541,7 +1553,7 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
     `boot/distribution.go:241-289` gains the same two in the same commit (ADR-063
     decision 46).
     - **`remote`**, in each served major of each definition: the mark of that major's
-      `definition.yaml`, `contrib`, `callback` or `no` (`tools/deflint/main.go:335`),
+      `definition.yaml`, `contrib`, `callback`, `both` (ADR-048, the note of 2026-12-24) or `no` (`tools/deflint/main.go`),
       which the writer parses today and drops. The reader requires it in every served
       major and refuses any other value.
     - **`remoteProtocol`**, beside `pluginApi`: the protocol majors the binary speaks, a
@@ -2612,3 +2624,62 @@ of 2026-12-23 left open.
   that passes over an absent plugin of `contrib/`, which weakens a check for a spelling; and a
   provider that works out the scope by itself and registers no `Drained()`, which could then never
   be replaced, since boot takes a provider with none for one that is not drained.
+
+## Addition of 2026-12-24 (S8a): `go-spew` in a server binary
+
+Status: decided under the owner's delegation of 2026-12-05, with the entry `client-go` of the
+register (ADR-054, the addition of that day).
+
+- **The Consequences keep the scan out of a server binary, and `go-spew` is no part of the scan.**
+  They name `licenseclassifier/v2` with `go-spew` and `go-diff`, and say that none enters a server
+  binary. The package `rest` of client-go links `go-spew` to print a key of a cache, so
+  `tool-kubernetes-read` brings it into `cmd/aiops`, under the version that this record names. The
+  closure check goes on refusing the classifier, `go-diff` and `golang.org/x/tools`, by which the
+  scan and the call graph are told. The alternatives are a client of our own in place of client-go,
+  which `05` section 5.5 names, and a patched copy of it.
+
+## Addition of 2026-12-25 (S8b, the release job)
+
+Status: **accepted 2026-12-25 under the owner's delegation of 2026-12-05**, but for what it leaves to the
+owner: the key, the words that publish, and where the images stand (`docs/design/release-0.1.0-owner.md`).
+ADR-020 decisions 12 and 13 have the two phases with a signature between them, and until now only tests ran
+them. This says who runs them for a release, and how nothing is published by the way.
+
+- **One script does the work, and a job of CI is one caller of it.** `scripts/release/prepare.sh`, by `make
+  release-prepare`, builds `aiops` and `aiops-contrib` from the modules of the checkout in the two phases
+  (`tools/release`), has cosign sign each manifest between them and check it, signs the digest of each server image,
+  and takes both with `dist use` and `profile verify` of the `aiopsctl` that it built, as a site does. It fails on the
+  register check of a release, on a module that no `go.sum` of the repository vouches for, on a missing notice, SBOM or
+  licence text, on an MPL-2.0 module without its source and on a private key in a file. What it leaves is one directory
+  of files with their sums and an in-toto statement of the SLSA provenance type, both signed. `make release-rehearsal`
+  is the same with a key that it makes and throws away. Alternatives: the steps in the workflow, which nobody could then
+  run or test elsewhere; and an action that attests builds, which writes to a public log, as ADR-020 decision 2 refuses.
+- **`aiopsctl dist sign` signs the image, and cosign the manifests.** ADR-020 decision 12 has the pipeline sign the image
+  with cosign, which signs what stands in a registry. The job has the image in a directory until somebody publishes it, and
+  a registry inside the job would be a program more for the same bytes: `dist sign` writes the form that cosign writes,
+  which `make cosign` compares. A signature of the public half is made nowhere else.
+- **It is started by hand for a tag, in two runs, and publishes on the words of the owner alone.** `release.yml` has the
+  event `workflow_dispatch` and no other. The first run has no confirmation: the job `prepare`, which may write nothing,
+  runs the script. The second one has the input `confirmation`, which has to be `publish <tag> to <images>`, and the id of
+  the first: the job `publish` takes the files of that run, checks their signature, their sums and that their commit is that
+  of the tag, copies the images by digest and makes the release page. A tag of an image that is there with another digest is
+  refused. A signature is not the same twice, so a second build has other digests: with one run that builds and publishes,
+  the owner would confirm files that nobody had looked at. `TestTheReleaseJobPublishesOnTheOwnersWordAlone` holds the
+  workflow to this, and `TestNothingIsPublishedWithoutTheWords` the script.
+- **What the first run keeps is encrypted.** Whoever is logged in can load the artifact of a run of a public repository,
+  so an artifact in the clear is a publication (ADR-064, the note of 2026-12-25 on the proposals). The files are encrypted
+  with the password of the release key. The sums, the provenance, the names of the images and the report of the register lie
+  beside them in the clear: they are digests and names of a public commit. Alternatives: to keep nothing, by which nobody
+  could read the files before they are out; and a private registry, which is an account more.
+- **The key** is in the environment `release` of the repository, for which the owner approves each run. Both jobs run on
+  `ubuntu-24.04` and never on a runner of a variable, with no cache of another job. Only `prepare` has the private half, as a
+  file that ends with the step.
+- **The Go modules of the release are a file**, in the layout of a module proxy, as decision 7 has every module source.
+  A tag gives nobody a module that builds, since the `go.mod` files of the repository name each other through `replace`.
+  Whether a later release publishes the served copies is a point of the owner's list.
+- **The archive `deploy-<version>.tar.gz` is what a site is set up from** (added 2026-12-26, after the second review of the release).
+  It has the directories of the repository with each file that the Compose files, their scripts and the install page name: the scripts
+  and files of the chart, the installer of the agent, the rules and the dashboards. Until then it had `deploy/compose`, `deploy/mirror` and
+  `docs/install` alone, and no site starts from these: the service `alert-rules` mounts a script of the chart. The Compose file of a test
+  stays out. `TestTheDeployArchiveIsWhole` packs it as the script does and looks for each name.
+- **Not verified:** no run of the workflow. It needs the default branch, a tag and the key.

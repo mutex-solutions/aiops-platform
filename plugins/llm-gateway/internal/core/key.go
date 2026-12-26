@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
 	llm "github.com/mutex-solutions/aiops-platform/sdk/def/llm/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
@@ -32,7 +33,7 @@ const (
 
 	keyPrefix = "aiops-vk."
 	// issuer names the subjects of the keys, whose name at it is the instance.
-	issuer = "llm-gateway"
+	issuer = llm.KeyIssuer
 )
 
 func hashOf(key string) string {
@@ -62,11 +63,24 @@ func (v view) MakeKey(ctx context.Context, instance string) (string, error) {
 	if err := v.g.tenants.PutBinding(ctx, bindingOf(instance)); err != nil {
 		return "", err
 	}
-	if _, err := exec(ctx, v.g, putKey, state{Instance: instance, Hash: hashOf(key), Created: v.g.clk.Now()}); err != nil {
+	if err := keyed(ctx, v.g, "llm_key.made", instance, putKey, state{Instance: instance, Hash: hashOf(key), Created: v.g.clk.Now()}); err != nil {
 		return "", err
 	}
 	v.g.poke()
 	return key, nil
+}
+
+// keyed writes or deletes the key of an instance with its record in the chain of the tenant. A key that is
+// made anew voids the one before it while the binding of the instance stays as it is, so the record of
+// that says nothing of it (ADR-012 decision 10).
+func keyed[In, Out any](ctx context.Context, g *gateway, action, instance string, op sql.Operation[In, Out], in In) error {
+	by, _ := identities.FromContext(ctx)
+	return g.db.InTx(ctx, func(tx sql.Tx) error {
+		if _, err := sql.Exec(ctx, tx, op, in); err != nil {
+			return err
+		}
+		return g.audit.AppendTx(tx, audit.Record{Actor: by.Subject(), Action: action, Object: instance})
+	})
 }
 
 func (v view) DropKey(ctx context.Context, instance string) error {
@@ -75,11 +89,45 @@ func (v view) DropKey(ctx context.Context, instance string) error {
 		return err
 	}
 	defer leave()
-	if _, err := exec(ctx, v.g, dropKey, instanceKey{instance}); err != nil && !errors.Is(err, sql.ErrNotFound) {
+	if err := keyed(ctx, v.g, "llm_key.deleted", instance, dropKey, instanceKey{instance}); err != nil && !errors.Is(err, sql.ErrNotFound) {
 		return err
 	}
 	v.g.poke()
 	return v.g.tenants.DeleteBinding(ctx, bindingOf(instance))
+}
+
+// makeKey answers an administrator with a new key for an instance of his tenant, in the place of the one
+// that it had, and with what its process has to know of the models. The key is shown here alone.
+func (g *gateway) makeKey(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	key, err := view{g}.MakeKey(r.Context(), r.PathValue("instance"))
+	if err != nil {
+		g.refuse(w, r, err)
+		return
+	}
+	h, _ := tenants.FromContext(r.Context())
+	models := map[llm.Tier]any{}
+	for t, e := range g.Serves {
+		models[t] = map[string]int64{"contextTokens": e.ContextTokens, "outputTokens": e.OutputTokens}
+	}
+	answer(w, http.StatusOK, map[string]any{"tenant": h.Tenant(), "instance": r.PathValue("instance"), "key": key, "models": models})
+}
+
+func (g *gateway) dropKey(w http.ResponseWriter, r *http.Request) {
+	if err := (view{g}).DropKey(r.Context(), r.PathValue("instance")); err != nil {
+		g.refuse(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (g *gateway) refuse(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, llm.ErrRun) {
+		(&fault{http.StatusBadRequest, "instance", err.Error(), 0}).write(w)
+		return
+	}
+	g.log.WarnContext(r.Context(), "a key of an instance was neither made nor deleted", "error", err)
+	(&fault{http.StatusInternalServerError, "failed", "the request failed", 0}).write(w)
 }
 
 // free takes the run off the row of its instance and off the list of those that are renewed, and

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	llmproviders "github.com/mutex-solutions/aiops-platform/sdk/def/llmproviders/v0"
@@ -81,6 +82,14 @@ func CheckInstance(name string) error {
 	return nil
 }
 
+// KeyIssuer is the issuer of the subjects of the keys that MakeKey makes, by which identities knows the
+// process of a harness.
+const KeyIssuer = "llm-gateway"
+
+// InstanceOf returns the instance whose key a caller has, by the subject of the caller
+// (identities.Caller.Subject), and whether it is one.
+func InstanceOf(subject string) (string, bool) { return strings.CutPrefix(subject, KeyIssuer+"#") }
+
 // Check returns an error that matches ErrRun for a run that no provider opens.
 func (r Run) Check() error {
 	switch {
@@ -96,8 +105,12 @@ func (r Run) Check() error {
 	return nil
 }
 
-// Limits are those of the model that serves a tier.
-type Limits struct{ ContextTokens, OutputTokens int64 }
+// Limits are those of the model that serves a tier, with the alias of its entry: the name by which a
+// transcript says what answered, and no id at an upstream.
+type Limits struct {
+	Alias                       string
+	ContextTokens, OutputTokens int64
+}
 
 // Totals is what a run has used: the requests that reached a model, their tokens, and what they
 // cost in millionths of a dollar, 0 for a model whose price is zero.
@@ -105,6 +118,9 @@ type Totals struct {
 	Requests                                int
 	InputTokens, CachedTokens, OutputTokens int64
 	MicroUSD                                int64
+	// FirstRequest is "sha256:" and the digest of the first request that a model got, as it left the
+	// gateway (Request.Digest), "" where none did.
+	FirstRequest string
 }
 
 // Gateway is what Key serves. The tenant of a call is that of the handle in ctx. Once the provider
@@ -235,5 +251,5 @@ var (
 	// Routes then chooses the tier that serves the request. next returns the one that the request
 	// asked for. A tier outside the range of the run is ErrTier, and another tier than the one asked
 	// for passes the caps and the budget of its own model.
-	Routes = kernel.NewWaterfall[Asked, Tier]("llm/route", kernel.OwnedBy(Key))
+	Routes = gate.Chain[Asked, Tier]{Waterfall: kernel.NewWaterfall[Asked, Tier]("llm/route", kernel.OwnedBy(Key))}
 )

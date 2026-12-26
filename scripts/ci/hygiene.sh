@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # Fails when tracked files carry machine-local or private details.
 # HYGIENE_DENYLIST (optional, extended regex) adds project-private terms
 # without writing them into the repository.

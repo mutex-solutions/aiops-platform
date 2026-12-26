@@ -53,6 +53,9 @@ durable:
 // an artifact with more kinds to a process that runs: only remote code changes its
 // declaration with no restart.
 func TestRemoteDurableOnDSN(t *testing.T) {
+	if besideOthers(t) {
+		return
+	}
 	s := newLedgerSite(t)
 	home, d := t.TempDir(), durableDist(t)
 	trusted.Write(t, home, d.Signed)

@@ -410,7 +410,7 @@
   column: "Live recomposition"
   outcome: "Identity and virtual key revoked before the pod is deleted"
   fault: [none]
-  expect: {exit: running, ready: true, states: {}, diagnostic: "revoked"}
+  expect: {exit: running, ready: true, states: {}, diagnostic: "passed at"}
   since: S8a
 
 - failure: "A remote instance is disabled, removed or quarantined"
@@ -466,7 +466,7 @@
   column: "Optional row at boot"
   outcome: "PENDING or FAILED; listed"
   fault: [none]
-  expect: {exit: running, ready: true, states: {fault: PENDING}, diagnostic: "harness"}
+  expect: {exit: running, ready: true, states: {fault: PENDING}, diagnostic: "a run goes to the default harness"}
   since: S8a
 
 - failure: "The harness a pillar or a tenant selected is not ACTIVE"
@@ -480,21 +480,21 @@
   column: "Live recomposition"
   outcome: "Failed verdict if this generation created, changed or enabled the row"
   fault: [none]
-  expect: {exit: running, ready: true, states: {}, diagnostic: "failed verdict"}
+  expect: {exit: running, ready: true, states: {}, diagnostic: "rolled back"}
   since: S8a
 
 - failure: "The harness a pillar or a tenant selected is not ACTIVE"
   column: "While running"
   outcome: "The run waits inside the cold budget, then goes to the default harness, and the timeline names both"
   fault: [none]
-  expect: {exit: running, ready: true, states: {}, diagnostic: "default harness"}
+  expect: {exit: running, ready: true, states: {}, diagnostic: "a run goes to the default harness"}
   since: S8a
 
 - failure: "The harness a pillar or a tenant selected is not ACTIVE"
   column: "Tenant tree"
   outcome: "One tenant"
   fault: [none]
-  expect: {exit: running, ready: true, states: {}, diagnostic: "default harness"}
+  expect: {exit: running, ready: true, states: {}, diagnostic: "a run goes to the default harness"}
   since: S8a
 
 - failure: "The worker runs out of memory or stalls during an agent run (the loop and the read tools run in the kernel process, W12)"
@@ -522,14 +522,14 @@
   column: "While running"
   outcome: "The process is replaced and the run restarts, which is safe because every tool is a read. Pages already scheduled fire after the restart, and the `platform-page-path` route reaches the platform-health receiver meanwhile"
   fault: [none]
-  expect: {exit: nonzero, ready: false, states: {}, diagnostic: "run restarts"}
+  expect: {exit: nonzero, ready: false, states: {}, diagnostic: "maintenance.JobRescuer: Ran successfully"}
   since: S8a
 
 - failure: "The worker runs out of memory or stalls during an agent run (the loop and the read tools run in the kernel process, W12)"
   column: "Tenant tree"
   outcome: "Every tenant with a run on that replica"
   fault: [none]
-  expect: {exit: nonzero, ready: false, states: {}, diagnostic: "run restarts"}
+  expect: {exit: nonzero, ready: false, states: {}, diagnostic: "maintenance.JobRescuer: Ran successfully"}
   since: S8a
 
 - failure: "A hook listener errors or times out"

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Command register runs the checks of ADR-054 that read the names of the upstream
 // register: the name lint U1 (decisions 14 and 22) and suite neutrality U3 (decision
 // 15), in names.go and, for its clause on cassettes, in cassettes.go, and the register
@@ -35,9 +37,11 @@
 // requires images of an entry with mode pull and of
 // an upstream image with mode ship; an image the project builds itself, the builder
 // image with role builder and evidence that names dist/builder/image.yaml, is exempt
-// (ADR-054 decision 3, its note of 2026-12-15, and decision 12). The clause on the base
-// provider allow-list has no case before the first row of aiops-base (S3) and lands
-// with it (08-profiles-roadmap-adrs.md:678).
+// (ADR-054 decision 3, its note of 2026-12-15, and decision 12). The clauses on the base
+// provider allow-list, on what a shipped profile composes and on each image and chart that a
+// file of a deployment names are in deployed.go. With -release the check is that of a
+// release (decision 11): it fails on a blocker of the community release too, and prints what
+// the register leaves to the owner.
 package main
 
 import (
@@ -79,17 +83,21 @@ func modulesOf(root string) []string {
 }
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: register <repository root>")
+	args, release := os.Args[1:], false
+	if len(args) > 0 && args[0] == "-release" {
+		args, release = args[1:], true
+	}
+	if len(args) != 1 {
+		fmt.Fprintln(os.Stderr, "usage: register [-release] <repository root>")
 		os.Exit(2)
 	}
-	if err := runCheck(os.Args[1]); err != nil {
+	if err := runCheck(args[0], release); err != nil {
 		fmt.Fprintln(os.Stderr, "register:", err)
 		os.Exit(1)
 	}
 }
 
-func runCheck(root string) error {
+func runCheck(root string, release bool) error {
 	data, err := os.ReadFile(filepath.Join(root, registerFile))
 	if err != nil {
 		return err
@@ -116,6 +124,13 @@ func runCheck(root string) error {
 	}
 	if bad := append(lint(r, ps), lintCassettes(r, cs)...); len(bad) > 0 {
 		fails = append(fails, "U1 or U3 fails (ADR-054 decisions 14, 15 and 22):\n"+strings.Join(bad, "\n"))
+	}
+	if release {
+		says, bad := review(r)
+		if len(bad) > 0 {
+			fails = append(fails, "U7 fails at a release (ADR-054 decision 11):\n"+strings.Join(bad, "\n"))
+		}
+		fmt.Println("register: for the owner at the release:\n" + strings.Join(says, "\n"))
 	}
 	if len(fails) > 0 {
 		return errors.New(strings.Join(fails, "\n"))
@@ -331,6 +346,9 @@ type inputs struct {
 	embedded     []string            // the embedded data sets of the shipped binaries that hold third-party data
 	elsewhere    []string            // each module that a build takes from elsewhere than its pin or its own directory, as a finding
 	pins         []pinFile           // each pin file of python/, with the packages it holds
+	composed     composition         // the profiles and the bundles of dist/
+	images       []deployed          // each image that a file of a deployment names by digest
+	charts       []deployed          // each chart that one of ours packages
 }
 
 // baked is one item that an image definition bakes in: the register entry and the
@@ -576,6 +594,8 @@ func check(r register, in inputs) []string {
 		}
 	}
 	bad = append(bad, checkPins(r, in)...)
+	bad = append(bad, checkComposition(r, in.composed)...)
+	bad = append(bad, checkDeployed(r, in.images, in.charts)...)
 	slices.Sort(bad)
 	return slices.Compact(bad)
 }
@@ -1150,6 +1170,12 @@ func gather(root string) (inputs, error) {
 	}
 	in.embedded, err = readEmbedded(abs)
 	if err != nil {
+		return in, err
+	}
+	if in.composed, err = readComposition(root); err != nil {
+		return in, err
+	}
+	if in.images, in.charts, err = readDeployed(root); err != nil {
 		return in, err
 	}
 	if len(in.sec32) == 0 || len(in.agplBoundary) == 0 {

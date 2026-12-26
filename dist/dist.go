@@ -24,6 +24,8 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
+	"strings"
+	"sync"
 	"testing/fstest"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
@@ -40,14 +42,43 @@ var signed []byte
 //go:embed limits.yaml
 var limitsYAML []byte
 
-// shipped holds the bundles and the profiles of the release: aiops-core, aiops-cli, from
+// embedded holds the bundles and the profiles of the release: aiops-core, aiops-cli, from
 // S2b aiops-selfhost, from S3 aiops-base, and the profiles dev and cli (ADR-060 decision 27;
 // ADR-061 decision 29; ADR-063 decision 39); from S6a self-host-full (ADR-067); from S7 aiops-stack
 // (ADR-068 decision 39), and agent-base and agent-host with the agent profile agent-host (ADR-061
-// decision 89); and from S8b agent-k8s (ADR-005 decision 5).
+// decision 89); from S8a aiops-datasources; and from S8b agent-k8s (ADR-005 decision 5).
 //
 //go:embed all:bundles all:profiles
-var shipped embed.FS
+var embedded embed.FS
+
+// withheld are the bundles whose plugins are built and that the release does not ship: the external harness,
+// until a recording of its upstream shows that every model call goes to the one address that it is given
+// (ADR-003 decision 4, point 4). They come into the release with the modules of their rows in dist.yaml, and
+// TestTheReleaseWaitsForTheReadingOfTheExternalHarness holds the two together.
+var withheld = []string{"aiops-harness-external", "aiops-harness-external-cli"}
+
+// files returns the embedded files, those of the withheld bundles or the others.
+func files(held bool) fs.FS {
+	out := fstest.MapFS{}
+	if err := fs.WalkDir(embedded, ".", func(name string, e fs.DirEntry, err error) error {
+		of, in := strings.CutPrefix(name, "bundles/")
+		of, _, _ = strings.Cut(of, "/")
+		if err != nil || e.IsDir() || (in && slices.Contains(withheld, of)) != held {
+			return err
+		}
+		b, err := embedded.ReadFile(name)
+		out[name] = &fstest.MapFile{Data: b, Mode: 0o444}
+		return err
+	}); err != nil {
+		panic(fmt.Errorf("dist: the embedded files: %w", err)) // of the binary itself
+	}
+	return out
+}
+
+var shipped = sync.OnceValue(func() fs.FS { return files(false) })
+
+// Withheld returns the bundles that the release does not ship, for the test distribution.
+func Withheld() fs.FS { return files(true) }
 
 // Module is one plugin of the module table: its value and its manifest, plugin.yaml
 // (07-c4-plugin-sdk.md:1344).
@@ -138,9 +169,9 @@ func Shipped(mods ...Module) fs.FS {
 		}
 	}
 	if rows == nil {
-		return shipped
+		return shipped()
 	}
-	return withRows{shipped, rows}
+	return withRows{shipped(), rows}
 }
 
 // withRows is the shipped files with rows, the text of layer items, at the end of the two

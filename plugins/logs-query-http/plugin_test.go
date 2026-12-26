@@ -4,6 +4,8 @@ package logsqueryhttp_test
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -46,9 +48,13 @@ type site struct {
 // host is the store by the name that the endpoint of the row has.
 const host = "store.example.com:80"
 
-func open(t *testing.T, cfg map[string]any) *site {
+func open(t *testing.T, cfg map[string]any) *site { return openAt(t, cfg, httptest.NewServer, host) }
+
+// openAt opens the row on a store that listen starts and that has the name at, whose port says
+// whether it speaks TLS.
+func openAt(t *testing.T, cfg map[string]any, listen func(http.Handler) *httptest.Server, at string) *site {
 	s := &site{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := listen(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.stalls.Load() {
 			<-r.Context().Done()
 			return
@@ -66,9 +72,9 @@ func open(t *testing.T, cfg map[string]any) *site {
 	s.secrets.Modules(func(kernel.Entry, string) (launch.ModuleInfo, bool) {
 		return launch.ModuleInfo{Scope: logsqueryhttp.ID}, true
 	})
-	s.dialer.Route(host, srv.Listener.Addr().String())
+	s.dialer.Route(at, srv.Listener.Addr().String())
 	kerneltest.Mount(root, dp, sp)
-	cfg["endpoint"] = "http://store.example.com/gw/"
+	cfg["endpoint"] = map[bool]string{false: "http", true: "https"}[strings.HasSuffix(at, ":443")] + "://store.example.com/gw/"
 	s.row = root.Plugin(logsqueryhttp.Plugin, cfg)
 	if err := s.row.Await(t.Context()); err != nil {
 		t.Fatal(err)
@@ -186,6 +192,39 @@ func TestTheConnectionsCloseWithTheRow(t *testing.T) {
 	}
 }
 
+// With the scheme basic the secret is a user and a password, and the store gets them as HTTP Basic
+// (ADR-028 decision 3). A secret that is no such pair reaches no store.
+func TestTheSchemeIsThatOfTheRow(t *testing.T) {
+	s := open(t, map[string]any{"auth": map[string]any{"secret": "store-token", "scheme": "basic"}})
+	s.secrets.Seed("acme", logsqueryhttp.ID, "", "store-token", []byte("reader:a pass:word\n"))
+	if err := s.ask(t.Context(), "acme"); err != nil {
+		t.Error(err)
+	}
+	if got, want := s.requests(), []string{"/gw/loki/api/v1/query_range Basic " + base64.StdEncoding.EncodeToString([]byte("reader:a pass:word"))}; !slices.Equal(got, want) {
+		t.Errorf("the store was asked %q, want %q", got, want)
+	}
+	s.secrets.Seed("globex", logsqueryhttp.ID, "", "store-token", []byte("a-token"))
+	if err := s.ask(t.Context(), "globex"); !errors.Is(err, logsquery.ErrDenied) || strings.Contains(err.Error(), "a-token") || len(s.requests()) != 1 {
+		t.Errorf("a secret with no user: %v and %d requests, want ErrDenied and none", err, len(s.requests()))
+	}
+}
+
+// The row trusts the authorities of ca in place of those of the system (ADR-028 decision 4).
+func TestTheAuthoritiesAreThoseOfTheRow(t *testing.T) {
+	const tls = "store.example.com:443"
+	if err := openAt(t, map[string]any{}, httptest.NewTLSServer, tls).ask(t.Context(), "default"); !errors.Is(err, logsquery.ErrUnavailable) {
+		t.Errorf("a store whose certificate no authority of the system signed: %v, want ErrUnavailable", err)
+	}
+	srv := httptest.NewUnstartedServer(nil)
+	srv.StartTLS()
+	srv.Close()
+	ca := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})) // that of every such server
+	s := openAt(t, map[string]any{"ca": ca}, httptest.NewTLSServer, tls)
+	if err := s.ask(t.Context(), "default"); err != nil || len(s.requests()) != 1 {
+		t.Errorf("a store whose certificate ca signed: %v and %d requests", err, len(s.requests()))
+	}
+}
+
 func TestRefusedConfigs(t *testing.T) {
 	for _, c := range []struct {
 		field string
@@ -195,6 +234,8 @@ func TestRefusedConfigs(t *testing.T) {
 		{"endpoint", map[string]any{"endpoint": "file:///etc"}},
 		{"endpoint", map[string]any{"endpoint": "http://me:hidden@store"}},
 		{"auth.secret", map[string]any{"endpoint": "http://store", "auth": map[string]any{"secret": "hidden\nhidden"}}},
+		{"auth.scheme", map[string]any{"endpoint": "http://store", "auth": map[string]any{"scheme": "basic"}}},
+		{"ca must be", map[string]any{"endpoint": "http://store", "ca": "hidden"}},
 		{"timeout", map[string]any{"endpoint": "http://store", "timeout": "0s"}},
 		{"maxBytes must be", map[string]any{"endpoint": "http://store", "maxBytes": int64(0)}},
 		{"maxBytes must be", map[string]any{"endpoint": "http://store", "maxBytes": int64(256<<20 + 1)}},

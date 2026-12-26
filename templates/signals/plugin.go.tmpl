@@ -1,0 +1,60 @@
+// Package {{.Package}} is the plugin {{.ID}}: the parser of the alerts of one family of
+// senders, a contribution to the signals registry (sdk/def/signals/v0). The parser itself is in
+// internal/payload.{{if .Remote}} Its main, cmd/{{.Name}}, serves Plugin over the remote protocol.{{end}}
+package {{.Package}}
+
+import (
+{{- if .Remote}}
+	_ "embed"
+{{end}}
+	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
+
+	"{{.Module}}/internal/payload"
+)
+
+// ID is the plugin id.
+const ID = "{{.ID}}"
+{{- if .Remote}}
+
+// Manifest is plugin.yaml, which the main passes to sdk/remotehost, so that the
+// handshake names its digest.
+//
+//go:embed plugin.yaml
+//kernelcheck:allow-var the bytes of plugin.yaml, embedded at build time and never written
+var Manifest []byte
+{{- end}}
+
+// Config is the row config; plugin check --write derives its schema.
+type Config struct {
+	// Name is the name the parser registers under, which is also in the path of its route:
+	// /v1/ingest/<the id of the row>.
+	Name string `default:"{{.Name}}"`
+}
+
+// routes are the routes that the platform opens for the senders of the family. The platform says
+// whose a request is, by the bearer token of the tenant, and keeps the payload before Parse sees it.
+func routes() *signals.RouteList {
+	return &signals.RouteList{Routes: []signals.Route{{"{{"}}
+		Family: "{{.Name}}",
+		Auth:   signals.Bearer(),
+		// Busy is the answer while the platform takes no more: Busy503 for a sender that tries again
+		// after a 5xx alone, and Busy429 for one that reads Retry-After.
+		Busy: signals.Busy503,
+		// DefaultLabelMap says which label of the sender is which of the platform. The map of a tenant
+		// comes after it.
+		DefaultLabelMap: signals.SameNames(),
+	{{"}}"}}}
+}
+
+// Plugin is the plugin: it registers one parser under the name of its config.
+var Plugin = plugin.Define(plugin.Spec[Config]{
+	ID:        ID,
+	Inject:    []kernel.Dep{kernel.Need(signals.Key)},
+	Registers: []kernel.AnyKey{signals.Key},
+	Validate:  func(*Config) error { return routes().Check() },
+	Apply: func(c *kernel.Context, cfg *Config) error {
+		return signals.Key.Of(c).Register(c, cfg.Name, signals.Reader(c, routes(), payload.Parse))
+	},
+})

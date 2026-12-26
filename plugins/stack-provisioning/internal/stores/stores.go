@@ -112,10 +112,11 @@ func (a Admin) Purge(ctx context.Context, token, name string, before []string) e
 // purgeMetrics drops the rules and the routing of the tenant and asks for the deletion of its
 // blocks. Each answers 200 also where there was nothing.
 func (a Admin) purgeMetrics(ctx context.Context, token string) error {
-	for _, path := range []string{"/ruler/delete_tenant_config", "/multitenant_alertmanager/delete_tenant_config", "/compactor/delete_tenant"} {
-		if _, _, err := a.call(ctx, token, http.MethodPost, metricsAdmin+path, ""); err != nil {
-			return err
-		}
+	if err := a.Unwatch(ctx, token); err != nil {
+		return err
+	}
+	if _, _, err := a.call(ctx, token, http.MethodPost, metricsAdmin+"/compactor/delete_tenant", ""); err != nil {
+		return err
 	}
 	body, _, err := a.call(ctx, token, http.MethodGet, deleted, "")
 	if err != nil {
@@ -129,6 +130,30 @@ func (a Admin) purgeMetrics(ctx context.Context, token string) error {
 	}
 	if !status.Deleted {
 		return fmt.Errorf("%w: blocks are left", ErrWaits)
+	}
+	return nil
+}
+
+// Watch gives the tenant the rule group of the beat, in its namespace of the ruler, and the configuration
+// of its alert router, each in place of the one before.
+func (a Admin) Watch(ctx context.Context, token, namespace, rule, router string) error {
+	if _, _, err := a.send(ctx, token, http.MethodPost, metricsAdmin+"/prometheus/config/v1/rules/"+namespace, "", rule); err != nil {
+		return err
+	}
+	in, err := json.Marshal(map[string]string{"alertmanager_config": router}) // which is YAML too
+	if err != nil {
+		return err
+	}
+	_, _, err = a.send(ctx, token, http.MethodPost, metricsAdmin+"/api/v1/alerts", "", string(in))
+	return err
+}
+
+// Unwatch takes both back. Each answers 200 also where there was nothing.
+func (a Admin) Unwatch(ctx context.Context, token string) error {
+	for _, path := range []string{"/ruler/delete_tenant_config", "/multitenant_alertmanager/delete_tenant_config"} {
+		if _, _, err := a.call(ctx, token, http.MethodPost, metricsAdmin+path, ""); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -208,13 +233,21 @@ func (a Admin) dropOverrides(ctx context.Context, token string) error {
 // An answer that is neither of 2xx nor of also is an error. match is the version that the call
 // is for.
 func (a Admin) call(ctx context.Context, token, method, path, match string, also ...int) (body []byte, version string, err error) {
-	req, err := http.NewRequestWithContext(ctx, method, a.base+path, nil)
+	return a.send(ctx, token, method, path, match, "", also...)
+}
+
+// send is call with a body in YAML.
+func (a Admin) send(ctx context.Context, token, method, path, match, in string, also ...int) (body []byte, version string, err error) {
+	req, err := http.NewRequestWithContext(ctx, method, a.base+path, strings.NewReader(in))
 	if err != nil {
 		return nil, "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	if match != "" {
 		req.Header.Set("If-Match", match)
+	}
+	if in != "" {
+		req.Header.Set("Content-Type", "application/yaml")
 	}
 	resp, err := a.client.Do(req)
 	if err != nil {

@@ -7,6 +7,7 @@
 package fake
 
 import (
+	"context"
 	"slices"
 	"sync"
 
@@ -117,6 +118,17 @@ func (f *Reader) Under(id string) (*kernel.Context, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return origin.With(f.provider, id)
+}
+
+// UnderIn returns a context below tree, the one of the tree of a tenant, that stands for that of the
+// copy of a row under the artifact id there: it has both scopes, as the loader leaves them (ADR-065
+// decision 7).
+func UnderIn(ctx context.Context, tree *kernel.Context, id string) (*kernel.Context, error) {
+	f, p := New()
+	if err := tree.Isolate(composition.Key).Plugin(p, nil).Await(ctx); err != nil {
+		return nil, err
+	}
+	return f.Under(id)
 }
 
 // Artifacts returns the audience of the listeners mounted from a context of Under. It is

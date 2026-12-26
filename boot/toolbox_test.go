@@ -629,6 +629,30 @@ func TestToolboxReadManifestLints(t *testing.T) {
 	}
 }
 
+// Step 1 refuses a contributor to harnesses that would reach the network or that holds a secret, and none
+// to another registry (ADR-051 decisions 10 and 11).
+func TestToolboxReadManifestLintsAHarness(t *testing.T) {
+	b := newBox(t)
+	b.extra["m/go.mod"] = &fstest.MapFile{Data: []byte("module example.com/acme\n")}
+	for _, key := range []string{launch.Fenced, "tools"} {
+		b.extra["m/"+key+"/plugin.yaml"] = &fstest.MapFile{Data: []byte(manifestText("acme/reach", "registers: [{key: "+key+", major: 0}]", "runtimes: [remote]", "requires: {remoteProtocol: [0], definitions: {}}",
+			"capabilities: {network: [\"api.example.com\"], secrets: [token]}", "uses: [{key: dialer, major: 0, as: need}]"))}
+	}
+	tb := b.start(t, nil)
+	for key, want := range map[string][]string{launch.Fenced: {"uses dialer", "declares capabilities.network", "declares capabilities.secrets"}, "tools": nil} {
+		_, ds, err := tb.ReadManifest(t.Context(), launch.ManifestRequest{Dir: "/x/m/" + key})
+		if err != nil || len(ds) != len(want) {
+			t.Errorf("a contributor to %s: %+v, %v; want %d findings", key, ds, err, len(want))
+			continue
+		}
+		for i, w := range want {
+			if ds[i].Check != "1" || !strings.Contains(ds[i].Text, w) {
+				t.Errorf("a contributor to %s: the finding %d is %+v, want %q", key, i+1, ds[i], w)
+			}
+		}
+	}
+}
+
 // packManifestOf is a pack with no code under id.
 func packManifestOf(id string) string {
 	owner, _, _ := strings.Cut(id, "/")

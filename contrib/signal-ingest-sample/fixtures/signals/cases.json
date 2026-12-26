@@ -1,0 +1,10 @@
+[
+  {
+    "suffix": "",
+    "firing": "raised.json",
+    "resolved": "cleared.json",
+    "truncated": "suppressed.json",
+    "omitted": 3,
+    "foreign": ["alert-router.json", "acknowledged.json"]
+  }
+]

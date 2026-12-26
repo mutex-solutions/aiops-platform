@@ -19,31 +19,52 @@
 modules:
   - github.com/mutex-solutions/aiops-platform/loader
   - github.com/mutex-solutions/aiops-platform/plugins/admin-api
+  - github.com/mutex-solutions/aiops-platform/plugins/agent-runs
+  - github.com/mutex-solutions/aiops-platform/plugins/annotator
   - github.com/mutex-solutions/aiops-platform/plugins/approval
   - github.com/mutex-solutions/aiops-platform/plugins/approval-surface-api
+  - github.com/mutex-solutions/aiops-platform/plugins/approval-surface-slack
+  - github.com/mutex-solutions/aiops-platform/plugins/ask-api
   - github.com/mutex-solutions/aiops-platform/plugins/audit-chain
   - github.com/mutex-solutions/aiops-platform/plugins/auth
   - github.com/mutex-solutions/aiops-platform/plugins/auth-endpoints
   - github.com/mutex-solutions/aiops-platform/plugins/auth-keys
+  - github.com/mutex-solutions/aiops-platform/plugins/casefile
+  - github.com/mutex-solutions/aiops-platform/plugins/chat
+  - github.com/mutex-solutions/aiops-platform/plugins/chat-commands-slack
+  - github.com/mutex-solutions/aiops-platform/plugins/chat-surface-slack
   - github.com/mutex-solutions/aiops-platform/plugins/cli
   - github.com/mutex-solutions/aiops-platform/plugins/change-hub
   - github.com/mutex-solutions/aiops-platform/plugins/clock
   - github.com/mutex-solutions/aiops-platform/plugins/command-agent
   - github.com/mutex-solutions/aiops-platform/plugins/command-audit
+  - github.com/mutex-solutions/aiops-platform/plugins/command-change
   - github.com/mutex-solutions/aiops-platform/plugins/command-cluster
+  - github.com/mutex-solutions/aiops-platform/plugins/command-ask
+  - github.com/mutex-solutions/aiops-platform/plugins/command-dead-man
   - github.com/mutex-solutions/aiops-platform/plugins/command-dist
+  - github.com/mutex-solutions/aiops-platform/plugins/command-eval
+  - github.com/mutex-solutions/aiops-platform/plugins/command-findings
   - github.com/mutex-solutions/aiops-platform/plugins/command-fleet
+  - github.com/mutex-solutions/aiops-platform/plugins/command-incident
   - github.com/mutex-solutions/aiops-platform/plugins/command-index
   - github.com/mutex-solutions/aiops-platform/plugins/command-key
+  - github.com/mutex-solutions/aiops-platform/plugins/command-lease
+  - github.com/mutex-solutions/aiops-platform/plugins/command-platform-health
   - github.com/mutex-solutions/aiops-platform/plugins/command-plugin
   - github.com/mutex-solutions/aiops-platform/plugins/command-profile
+  - github.com/mutex-solutions/aiops-platform/plugins/command-signals
+  - github.com/mutex-solutions/aiops-platform/plugins/command-slack
   - github.com/mutex-solutions/aiops-platform/plugins/command-trust
   - github.com/mutex-solutions/aiops-platform/plugins/compliance
   - github.com/mutex-solutions/aiops-platform/plugins/config-refs
+  - github.com/mutex-solutions/aiops-platform/plugins/content
+  - github.com/mutex-solutions/aiops-platform/plugins/context-pack
   - github.com/mutex-solutions/aiops-platform/plugins/credential-lease
   - github.com/mutex-solutions/aiops-platform/plugins/durable
   - github.com/mutex-solutions/aiops-platform/plugins/kek-local-file
   - github.com/mutex-solutions/aiops-platform/plugins/kv-postgres
+  - github.com/mutex-solutions/aiops-platform/plugins/lease-kubernetes
   - github.com/mutex-solutions/aiops-platform/plugins/limiter
   - github.com/mutex-solutions/aiops-platform/plugins/blob-s3
   - github.com/mutex-solutions/aiops-platform/plugins/jobs-queue
@@ -63,27 +84,40 @@ modules:
   - github.com/mutex-solutions/aiops-platform/plugins/llm-gateway
   - github.com/mutex-solutions/aiops-platform/plugins/llm-provider-openai-compatible
   - github.com/mutex-solutions/aiops-platform/plugins/llm-provider-replay
+  - github.com/mutex-solutions/aiops-platform/plugins/harness-native
   - github.com/mutex-solutions/aiops-platform/plugins/http-server
   - github.com/mutex-solutions/aiops-platform/plugins/identity
   - github.com/mutex-solutions/aiops-platform/plugins/identity-oidc
   - github.com/mutex-solutions/aiops-platform/plugins/identity-service-token
+  - github.com/mutex-solutions/aiops-platform/plugins/identity-link-slack
   - github.com/mutex-solutions/aiops-platform/plugins/identity-site-operator
   - github.com/mutex-solutions/aiops-platform/plugins/log-export
   - github.com/mutex-solutions/aiops-platform/plugins/logs-query-http
+  - github.com/mutex-solutions/aiops-platform/plugins/loop-budget
+  - github.com/mutex-solutions/aiops-platform/plugins/loop-compaction
+  - github.com/mutex-solutions/aiops-platform/plugins/loop-repeat-guard
+  - github.com/mutex-solutions/aiops-platform/plugins/loop-tool-failures
   - github.com/mutex-solutions/aiops-platform/plugins/metrics-query-http
   - github.com/mutex-solutions/aiops-platform/plugins/notifications
   - github.com/mutex-solutions/aiops-platform/plugins/notifier-email
+  - github.com/mutex-solutions/aiops-platform/plugins/notifier-slack
   - github.com/mutex-solutions/aiops-platform/plugins/notifier-webhook
+  - github.com/mutex-solutions/aiops-platform/plugins/on-call-provider-external
   - github.com/mutex-solutions/aiops-platform/plugins/operations
+  - github.com/mutex-solutions/aiops-platform/plugins/paging
   - github.com/mutex-solutions/aiops-platform/plugins/pii-pseudonym
   - github.com/mutex-solutions/aiops-platform/plugins/plugin-index
   - github.com/mutex-solutions/aiops-platform/plugins/plugin-inventory
   - github.com/mutex-solutions/aiops-platform/plugins/plugin-manager
+  - github.com/mutex-solutions/aiops-platform/plugins/rca-contract
   - github.com/mutex-solutions/aiops-platform/plugins/readiness
   - github.com/mutex-solutions/aiops-platform/plugins/reload
+  - github.com/mutex-solutions/aiops-platform/plugins/reload-watch-files
   - github.com/mutex-solutions/aiops-platform/plugins/remediation
+  - github.com/mutex-solutions/aiops-platform/plugins/remediation-executor-kubernetes
   - github.com/mutex-solutions/aiops-platform/plugins/remote
   - github.com/mutex-solutions/aiops-platform/plugins/restart-policy
+  - github.com/mutex-solutions/aiops-platform/plugins/router
   - github.com/mutex-solutions/aiops-platform/plugins/secrets
   - github.com/mutex-solutions/aiops-platform/plugins/sidecars-static
   - github.com/mutex-solutions/aiops-platform/plugins/signal-core
@@ -102,7 +136,17 @@ modules:
   - github.com/mutex-solutions/aiops-platform/plugins/tenant-handle
   - github.com/mutex-solutions/aiops-platform/plugins/tenant-lifecycle
   - github.com/mutex-solutions/aiops-platform/plugins/tenant-trees
+  - github.com/mutex-solutions/aiops-platform/plugins/verify-alert-cleared
   - github.com/mutex-solutions/aiops-platform/plugins/verify-readback
+  - github.com/mutex-solutions/aiops-platform/plugins/tool-kubernetes-read
+  - github.com/mutex-solutions/aiops-platform/plugins/tool-logs-query
+  - github.com/mutex-solutions/aiops-platform/plugins/tool-mcp
+  - github.com/mutex-solutions/aiops-platform/plugins/tool-change-lookup
+  - github.com/mutex-solutions/aiops-platform/plugins/tool-metrics-query
+  - github.com/mutex-solutions/aiops-platform/plugins/tool-oncall-who
+  - github.com/mutex-solutions/aiops-platform/plugins/tool-runbook-fetch
+  - github.com/mutex-solutions/aiops-platform/plugins/tool-traces-query
+  - github.com/mutex-solutions/aiops-platform/plugins/tools
   # The toy plugins of the test release, its control row, the provider of probe and the
   # rows of the swap of events.
   - github.com/mutex-solutions/aiops-platform/examples/caller
@@ -160,6 +204,8 @@ providers:
   pii: [aiops/pii-pseudonym]
   llm: [aiops/llm-gateway]
   notifiers: [aiops/notifications]
+  tools: [aiops/tools]
+  harnesses: [aiops/agent-runs]
   dialer: [aiops/dialer-guarded]
   tokens: [aiops/auth]
 consumers:
@@ -169,9 +215,9 @@ consumers:
   # the results of the reload queue, and test-submit submits to it. load-driver restarts each
   # infrastructure provider through the loader (ADR-064 decision 40).
   loader: [aiops/reload, aiops/tenant-trees, aiops-test/test-state, aiops-test/load-driver]
-  profileContext: [aiops/loader, aiops/reload, aiops/readiness, aiops/operations, aiops/plugin-inventory, aiops-test/test-state]
+  profileContext: [aiops/loader, aiops/reload, aiops/reload-watch-files, aiops/readiness, aiops/operations, aiops/plugin-inventory, aiops-test/test-state]
   tenantRoots: [aiops/tenant-trees]
-  reload: [aiops/tenant-trees, aiops/plugin-manager, aiops-test/test-submit, aiops-test/test-state]
+  reload: [aiops/tenant-trees, aiops/plugin-manager, aiops/reload-watch-files, aiops-test/test-submit, aiops-test/test-state]
   durablePurge: [aiops/plugin-manager]
   operations: [aiops/command-profile, aiops/command-plugin, aiops/command-dist, aiops/command-trust, aiops/command-key, aiops/command-agent, aiops/command-index, aiops/plugin-index, aiops/plugin-manager]
   pluginManager: [aiops/admin-api]
@@ -180,7 +226,7 @@ consumers:
   moduleTable: [aiops/sql-postgres, aiops/sql-platform, aiops/durable, aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops/audit-chain, aiops/telemetry, aiops/http-server, aiops-test/events-poll, aiops-test/kv-test, aiops/secrets, aiops/blob-s3, contrib/blob-dir]
   moduleSchemas: [aiops/durable]
   configRefsResolvers: [aiops/secrets]
-  kek: [aiops/secrets, aiops/auth, aiops-test/load]
+  kek: [aiops/chat-surface-slack, aiops/secrets, aiops/auth, aiops-test/load]
   secretsAdmin: [aiops/admin-api]
   availabilityRecheck: [aiops/sql-postgres, aiops/durable, aiops/config-refs]
   gateway: [aiops/stack-provisioning, aiops/auth-keys]
@@ -192,14 +238,14 @@ consumers:
   logTap: [aiops/log-export]
   logs: [aiops/telemetry-otlp]
   migrationSql: [aiops/durable]
-  platformSql: [aiops/durable, aiops/reload, aiops/tenant-lifecycle, aiops/auth, aiops/gateway-renderer, aiops/fleet-sweeper, aiops/auth-keys, aiops/plugin-manager]
-  tenantMint: [aiops/signal-core, aiops/fleet-sweeper, aiops/durable, aiops/jobs-queue, aiops/events-outbox, aiops-test/events-poll, aiops-test/ledger, aiops-test/ledger-two, aiops-test/load, aiops/secrets, aiops/remote, aiops/example-scoped, aiops/tenant-lifecycle, aiops/tenant-directory, aiops/tenant-trees, aiops/example-caller, aiops/http-server, aiops/llm-gateway, aiops/auth, aiops/fleet-agentapi]
-  identities: [aiops/http-server, aiops/identity-oidc, aiops/identity-service-token, aiops/identity-site-operator, aiops/llm-gateway, aiops/approval, aiops/auth-endpoints]
+  platformSql: [aiops/durable, aiops/reload, aiops/tenant-lifecycle, aiops/auth, aiops/gateway-renderer, aiops/fleet-sweeper, aiops/auth-keys, aiops/plugin-manager, aiops/chat-surface-slack]
+  tenantMint: [aiops/chat-surface-slack, aiops/identity-link-slack, aiops/chat, aiops/signal-core, aiops/paging, aiops/stack-provisioning, aiops/fleet-sweeper, aiops/durable, aiops/jobs-queue, aiops/events-outbox, aiops-test/events-poll, aiops-test/ledger, aiops-test/ledger-two, aiops-test/load, aiops/secrets, aiops/remote, aiops/example-scoped, aiops/tenant-lifecycle, aiops/tenant-directory, aiops/tenant-trees, aiops/example-caller, aiops/http-server, aiops/llm-gateway, aiops/auth, aiops/fleet-agentapi, aiops/tool-mcp]
+  identities: [aiops/identity-link-slack, aiops/http-server, aiops/chat, aiops/identity-oidc, aiops/identity-service-token, aiops/identity-site-operator, aiops/llm-gateway, aiops/approval, aiops/auth-endpoints]
   # A signed key: the ledger asks, the dispatcher of executors works only beside it (03-c3-kernel.md
   # section 8.3, rule 7), the surfaces hand on what a verified caller decides, and
   # authorise nothing, the plugin manager asks for the approval of a purge (ADR-042
   # decision 9), and compliance for that of a risk that somebody accepts (ADR-018 decision 17).
-  approval: [aiops/change-hub, aiops/remediation, aiops/approval-surface-api, aiops/plugin-manager, aiops/compliance]
+  approval: [aiops/approval-surface-slack, aiops/change-hub, aiops/remediation, aiops/approval-surface-api, aiops/plugin-manager, aiops/compliance]
   # A write credential goes to the dispatcher of executors alone (00-decisions.md section 2.2).
   credentials: [aiops/remediation]
 sealedHooks:

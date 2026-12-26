@@ -341,6 +341,7 @@ func TestInstallReadsWhatAiopsctlLeft(t *testing.T) {
 // A pull holds no lock of the home, however slowly the registry answers, and ends within its bound: the
 // other operations of the site go on meanwhile.
 func TestAPullHoldsUpNoOtherOperation(t *testing.T) {
+	t.Parallel()
 	m, reg := newMarket(t), ocitest.New(t, ocitest.Options{})
 	host, asked := drips(t, reg)
 	spec := strings.Replace(m.packed(reg, "0.1.0", pack).Versions[0].Artifact, reg.Host, host, 1)

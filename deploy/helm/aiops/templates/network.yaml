@@ -36,6 +36,9 @@ spec:
           podSelector: {matchLabels: {app.kubernetes.io/name: object-store}}
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $ns }}}}
           podSelector: {matchLabels: {app.kubernetes.io/name: kernel}}
+    {{- with .Values.networkPolicy.objectStoreEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
     {{- include "aiops.outside" . | nindent 4 }}
 ---
 {{- end }}
@@ -56,6 +59,11 @@ spec:
     {{- if .Values.gateway.enabled }}
     - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: gateway}}}]
       ports: [{port: edge}]
+    {{- end }}
+    {{- if .Values.harnessSidecar.image }}
+    # The process of an external harness, which has a key for its two routes there (ADR-003 decision 7).
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: harness-sidecar}}}]
+      ports: [{port: internal}]
     {{- end }}
 {{- if .Values.gateway.enabled }}
 ---
@@ -113,6 +121,9 @@ spec:
     {{- include "aiops.dns" . | nindent 4 }}
     - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: gateway}}}]
     - ports: [{port: 5432}]
+    {{- with .Values.networkPolicy.databaseEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
     {{- include "aiops.outside" . | nindent 4 }}
 {{- end }}
 {{- end }}

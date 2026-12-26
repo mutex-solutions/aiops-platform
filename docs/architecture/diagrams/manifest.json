@@ -18,7 +18,7 @@
  ],
  "headline": [
   "Goal: an open-source community edition first. A plugin marketplace is the end goal and a later enterprise feature; nothing of it is built now.",
-  "An upstream is a plugin, never the product: no core row, required key, default container or release gate names one upstream. HolmesGPT is `harness-holmesgpt` and GoAlert is `on-call-provider-goalert`, both optional.",
+  "An upstream is a plugin, never the product: no core row, required key, default container or release gate names one upstream. HolmesGPT is behind `harness-holmesgpt` and GoAlert behind `on-call-provider-external`, both optional.",
   "The agent layer is built new: the first-party `harness-native`, decomposed into small plugins in the DeepSeek Harness manner, with first-party read tools for metrics, logs, traces and Kubernetes.",
   "The plugin system follows DeepSeek Harness strictly: `08` section 1.1 lists every dsh property as carried, adapted or not carried.",
   "Contributors can add another observability backend as a connector pack. The default stack stays first and is not hard-wired.",

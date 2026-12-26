@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -145,6 +147,39 @@ func TestHandshakeRegistersAndCallbacks(t *testing.T) {
 		err := h.Callback(c.definition)
 		if c.check == 0 && err != nil || c.check != 0 && !denies(err, c.check, c.want) {
 			t.Errorf("a callback of %s: %v, want check %d with %q", c.definition, err, c.check, c.want)
+		}
+	}
+}
+
+// A definition marked both is a registry and a callback at once (ADR-048 decision 16): a plugin
+// registers with it where registers lists its key, and calls it back where uses does, and neither
+// entry stands for the other.
+func TestHandshakeOfADefinitionOfBothMarks(t *testing.T) {
+	d := newTestDist()
+	d.definitions = strings.Replace(handshakeServes, "{toy:", `{twice: [{version: "0.1", suite: 1, remote: both, classes: {twice: {provider: bound, consumer: open}}}],
+  toy:`, 1)
+	dist, err := ReadDistribution("distribution.yaml", d.text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const key = "[{key: twice, major: 0}]"
+	for _, c := range []struct {
+		fields                []string
+		contributes, callback bool
+	}{
+		{[]string{"registers: " + key}, true, false},
+		{[]string{"uses: [{key: twice, major: 0, as: need}]"}, false, true},
+		{[]string{"registers: " + key, "uses: [{key: twice, major: 0, as: need}]"}, true, true},
+	} {
+		h, err := NewHandshake(dist, []byte(remoteText("acme/echo", append(c.fields, `requires: {remoteProtocol: [0], definitions: {twice: ["0.1"]}}`)...)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.Register("twice@0.1", "", ""); (err == nil) != c.contributes || err != nil && !denies(err, CheckRemoteScope, "registers lists no key of twice") {
+			t.Errorf("%v: a registration = %v, want it admitted: %v", c.fields, err, c.contributes)
+		}
+		if err := h.Callback("twice@0.1"); (err == nil) != c.callback || err != nil && !denies(err, CheckRemoteScope, "uses lists no key of twice") {
+			t.Errorf("%v: a callback = %v, want it admitted: %v", c.fields, err, c.callback)
 		}
 	}
 }

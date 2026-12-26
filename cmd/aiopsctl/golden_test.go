@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 import (
@@ -40,7 +42,7 @@ var update = flag.Bool("update", false, "rewrite the golden files")
 // profile, the bundle and the records by which the home trusts signed.
 func testDistFS(t *testing.T, signed []byte) fstest.MapFS {
 	t.Helper()
-	d, err := testdist.Distribution()
+	d, err := tested()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +68,9 @@ func testDistFS(t *testing.T, signed []byte) fstest.MapFS {
 }
 
 func TestGoldenDumpsOfTheTestDistribution(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	w := testDistFS(t, testdist.Signed)
 	env := map[string]string{"PWD": "/"}
 	for _, role := range []string{"", "api"} {
@@ -89,29 +94,45 @@ func TestGoldenDumpsOfTheTestDistribution(t *testing.T) {
 	}
 }
 
-// The goldens of the shipped profiles, cli, dev, self-host-full and agent-host (ADR-061 decisions 27 and 31;
+// The goldens of the shipped profiles, aiops-only, cli, dev, self-host-full and agent-host (ADR-061 decisions 27 and 31;
 // ADR-062 decision 18; ADR-060 decision 27; ADR-054 decision 14): the dump and the hook
 // dump of `aiopsctl profile render --profile <p>`, as a release aiopsctl with no home
 // composes each profile from the files it ships, with the module table of the release:
 // cli, aiops-core then aiops-cli, with plugin-manager disabled by aiops-cli; dev,
-// aiops-core, with plugin-manager enabled, and so self-host-full from S6a (ADR-067); agent-host, agent-base then agent-host, which no
-// process boots (ADR-061 decision 89), with no such row. The files are in testdata/<p>, where the name
+// aiops-core, with plugin-manager enabled, and so self-host-full from S6a (ADR-067) and aiops-only from S8b; agent-host, agent-base then agent-host, which no
+// process boots (ADR-061 decision 89), with no such row. Of each server profile there are the two dumps of
+// each role beside those of the process that runs them all, since the split of a process is a property of
+// them alone (03-c3-kernel.md section 9; 00-decisions.md section 4.5, tier T3). The files are in testdata/<p>, where the name
 // lint U1 reads them, and `go test -update` rewrites them; a change to a shipped
 // bundle, a row's config or a hook of a shipped profile is a change of these files.
 func TestGoldenDumpsOfTheShippedProfiles(t *testing.T) {
-	manager := map[string]string{"cli": "enabled=false", "dev": "enabled=true", "self-host-full": "enabled=true"}
-	for _, p := range []string{"agent-host", "agent-k8s", "cli", "dev", "self-host-full"} {
-		for _, dump := range []struct{ flag, ext string }{{"--dump", "dump"}, {"--dump-hooks", "hooks"}} {
-			t.Run(p+"."+dump.ext, func(t *testing.T) {
-				r := do(t, fstest.MapFS{}, nil, "profile", "render", "--profile", p, dump.flag)
-				if r.code != 0 {
-					t.Fatalf("exit %d; stderr:\n%s", r.code, r.errOut)
+	if apart(t) {
+		return
+	}
+	manager := map[string]string{"aiops-only": "enabled=true", "cli": "enabled=false", "dev": "enabled=true", "self-host-full": "enabled=true"}
+	for _, p := range []string{"agent-host", "agent-k8s", "aiops-only", "cli", "dev", "self-host-full"} {
+		roles := []string{""} // the process that runs them all
+		if manager[p] == "enabled=true" {
+			roles = append(roles, "api", "edge", "worker")
+		}
+		for _, role := range roles {
+			for _, dump := range []struct{ flag, ext string }{{"--dump", "dump"}, {"--dump-hooks", "hooks"}} {
+				name, args := p, []string{"profile", "render", "--profile", p, dump.flag}
+				if role != "" {
+					name, args = p+"-"+role, append(args, "--role", role)
 				}
-				if want := "row plugin-manager plugin=aiops/plugin-manager " + manager[p] + " "; dump.ext == "dump" && strings.Contains(r.out, want) != (manager[p] != "") {
-					t.Errorf("the dump of %s and %q:\n%s", p, want, r.out)
-				}
-				golden(t, filepath.Join("testdata", p, p+"."+dump.ext+".golden"), r.out)
-			})
+				t.Run(name+"."+dump.ext, func(t *testing.T) {
+					r := do(t, fstest.MapFS{}, nil, args...)
+					if r.code != 0 {
+						t.Fatalf("exit %d; stderr:\n%s", r.code, r.errOut)
+					}
+					want, has := "row plugin-manager plugin=aiops/plugin-manager "+manager[p]+" ", manager[p] != "" && (role == "" || role == "worker")
+					if dump.ext == "dump" && strings.Contains(r.out, want) != has {
+						t.Errorf("the dump of %s and %q:\n%s", name, want, r.out)
+					}
+					golden(t, filepath.Join("testdata", p, name+"."+dump.ext+".golden"), r.out)
+				})
+			}
 		}
 	}
 }
@@ -162,13 +183,16 @@ func firstDiff(want, got string) string {
 // the manifest drop a binding of a key that a definition binds, so only the definition
 // says that the key is bound.
 func TestRenderDetachesWhatTheServerDetaches(t *testing.T) {
-	d, err := testdist.Distribution()
+	if apart(t) {
+		return
+	}
+	d, err := tested()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, drop := range [][]string{
-		{"    reload:\n      - aiops-test/test-state\n      - aiops-test/test-submit\n      - aiops/plugin-manager\n"},
-		{"    reload:\n      - aiops-test/test-state\n      - aiops-test/test-submit\n      - aiops/plugin-manager\n", "    toy.policy:\n      - aiops-test/toy-provider\n"},
+		{"    reload:\n      - aiops-test/test-state\n      - aiops-test/test-submit\n      - aiops/plugin-manager\n      - aiops/reload-watch-files\n      - aiops/tenant-trees\n"},
+		{"    reload:\n      - aiops-test/test-state\n      - aiops-test/test-submit\n      - aiops/plugin-manager\n      - aiops/reload-watch-files\n      - aiops/tenant-trees\n", "    toy.policy:\n      - aiops-test/toy-provider\n"},
 	} {
 		signed := string(testdist.Signed)
 		for _, b := range drop {

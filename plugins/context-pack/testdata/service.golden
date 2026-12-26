@@ -1,0 +1,46 @@
+[[alerts d3c9e4499545b7cb]]
+LatencyHigh firing since 2027-01-12T09:14:00Z
+cluster=prod namespace=shop service=cart severity=critical
+summary: The 99th percentile is 4 s
+HighErrorRate firing since 2027-01-12T09:12:00Z
+cluster=prod namespace=shop service=cart severity=critical
+summary: 5 % of the requests of cart fail
+description: More than 2 % for five minutes.
+PodRestarts resolved since 2027-01-12T06:14:00Z
+cluster=prod namespace=shop workload=cart workload_kind=Deployment
+newest cluster: 2 of the alerts started within five minutes of the newest start, the first at 2027-01-12T09:12:00Z
+[[end alerts d3c9e4499545b7cb]]
+
+[[group 506b74c4d7499297]]
+alerts of the incident: 3, active: 2, not shown: 0
+[[end group 506b74c4d7499297]]
+
+[[changes c1261b9c7b3e3994]]
+ext-0f3a: same key, by argocd (automation) at 2027-01-12T09:04:00Z, synced, on service:prod/shop/cart; cart at the revision 1.8.2: a new image
+0004d2change: same entity, by remediation-executor-kubernetes (platform) at 2027-01-12T05:14:00Z, completed as cleared, on workload:prod/shop/Deployment/cart; scale
+[[end changes c1261b9c7b3e3994]]
+
+[[runbooks 34298b2872f47634]]
+base/runbooks/cart.md: What the cart needs
+[[end runbooks 34298b2872f47634]]
+
+[[answer 8335701127e51f65]]
+Answer with one JSON object, with no text around it, and with every one of these keys:
+summary: text; what happened and to whom, in one to three sentences.
+cause: text; why it happened and how the evidence shows it. Say so when it is not known.
+rootCause: object with "kind", one of service, workload, host, namespace, cluster, unknown, and "names", a list of {"label", "value"} that name the entity as the alerts spell it; an empty list for unknown.
+evidence: list of {"result", "shows"}; the id of a tool result, such as r7, and what it shows in one sentence.
+suspectChangeId: text; the id of a change of the list that you were given, or empty.
+actionsTaken: list of texts; what you looked at.
+confidence: number from 0 to 1.
+followUps: list of texts; what a person should do or check next.
+[[end answer 8335701127e51f65]]
+
+[[footer e570c6eab7bf4b89]]
+signal logs: tool-logs-query, LogQL, the logs of every cluster and host
+signal metrics: tool-metrics-query, PromQL, 15 days
+signal platform: tool-kubernetes-read, no Secret and no value of a ConfigMap
+read a runbook by its name with tool-runbook-fetch
+no tool is offered for: traces, profiles
+the kernel did not read host change evidence; the lines are in the logs, under evidence=change
+[[end footer e570c6eab7bf4b89]]

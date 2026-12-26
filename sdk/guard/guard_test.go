@@ -273,6 +273,79 @@ func TestAnOpenBreakerLetsOneTrialThroughEachRest(t *testing.T) {
 	}
 }
 
+// Rests says of a call that Do would withhold when it would not, and takes nothing.
+func TestRestsIsThatOfTheOpenBreaker(t *testing.T) {
+	now := time.Unix(0, 0)
+	g := guard.New(guard.Limits{Deadline: time.Second, InFlight: 1, BreakAfter: 2, Rest: time.Minute}, func() time.Time { return now }, slog.New(slog.DiscardHandler))
+	fail := func() error {
+		return g.Do(t.Context(), "one", "row", held, func(context.Context) error { return errors.New("down") })
+	}
+	for i, want := range []time.Duration{0, 0, time.Minute} {
+		if got := g.Rests("one", "row"); got != want {
+			t.Errorf("after %d failures the row rests for %s, want %s", i, got, want)
+		}
+		if i < 2 {
+			_ = fail()
+		}
+	}
+	if got := g.Rests("two", "row"); got != 0 {
+		t.Errorf("the row rests for %s for another tenant", got)
+	}
+	now = now.Add(20 * time.Second)
+	if got := g.Rests("one", "row"); got != 40*time.Second {
+		t.Errorf("20 seconds later the row rests for %s", got)
+	}
+	now = now.Add(40 * time.Second)
+	if got := g.Rests("one", "row"); got != 0 || errors.Is(fail(), guard.ErrOpen) {
+		t.Errorf("after the rest it is %s, and the trial is withheld", got)
+	}
+}
+
+// The place of a call that is made later is one of the cap and the trial of an open breaker from the time
+// that it is taken. One that is given back with no call leaves both to the next, once.
+func TestAPlaceIsTakenBeforeItsCall(t *testing.T) {
+	now := time.Unix(0, 0)
+	g := guard.New(guard.Limits{Deadline: time.Second, InFlight: 2, BreakAfter: 1, Rest: time.Minute}, func() time.Time { return now }, slog.New(slog.DiscardHandler))
+	take := func(want error) *guard.Place {
+		t.Helper()
+		p, err := g.Take("one", "row")
+		if err != want {
+			t.Errorf("Take = %v, want %v", err, want)
+		}
+		return p
+	}
+	answers := func(err error) func(context.Context) error { return func(context.Context) error { return err } }
+	a, b := take(nil), take(nil)
+	take(guard.ErrBusy)
+	a.Leave()
+	a.Leave()
+	c := take(nil)
+	take(guard.ErrBusy)
+	c.Leave()
+	down := errors.New("down")
+	if err := b.Do(t.Context(), held, answers(down)); err != down {
+		t.Errorf("Do = %v, want the error of the call", err)
+	}
+	take(guard.ErrOpen)
+	now = now.Add(time.Minute)
+	trial := take(nil)
+	take(guard.ErrOpen)
+	trial.Leave()
+	late := take(nil)
+	now = now.Add(time.Minute) // the call of that place is still to be made, and the next trial fails
+	if err := take(nil).Do(t.Context(), held, answers(down)); err != down {
+		t.Errorf("the trial = %v", err)
+	}
+	late.Leave()
+	take(guard.ErrOpen) // it did not cut the rest short
+	now = now.Add(time.Minute)
+	if err := take(nil).Do(t.Context(), held, answers(nil)); err != nil {
+		t.Errorf("the trial = %v", err)
+	}
+	take(nil).Leave()
+	take(nil).Leave()
+}
+
 // Only the trial call of an open breaker closes it. A call that was admitted before the
 // breaker opened and that succeeds after says nothing of the row as it is now: the
 // breaker stays open for its rest, and the log does not say that it closed.
@@ -343,8 +416,8 @@ func TestABreakerOfOneTenantDoesNotOpenAnother(t *testing.T) {
 		t.Errorf("with a call of acme at the cap, Do for globex = %v", err)
 	}
 	close(release)
-	if err := <-done; err != nil {
-		t.Error(err)
+	if err := errors.Join(<-done, do("acme", "page", nil)); err != nil {
+		t.Errorf("the call and the one after it = %v", err)
 	}
 }
 

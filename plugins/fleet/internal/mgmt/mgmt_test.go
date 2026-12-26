@@ -157,7 +157,7 @@ func (s *site) secret(tenant, id string) string {
 // role lacks the permission 403, and nothing else is served.
 func TestEachMethodHasItsPermission(t *testing.T) {
 	s := newSite(t)
-	reads := []string{"ListAgents", "GetAgent", "ListPipelines"}
+	reads := []string{"ListAgents", "GetAgent", "ListPipelines", "ListRevisions"}
 	var routes []string
 	methods := fleetv1.File_sdk_remote_api_fleet_v1_fleet_proto.Services().ByName("FleetService").Methods()
 	for i := range methods.Len() {
@@ -320,6 +320,28 @@ func TestAPipelineIsPublishedAndListed(t *testing.T) {
 	all := list()
 	if len(all) != 1 || all[0].GetRevision() != 2 || !all[0].GetDisabled() || !json.Valid([]byte(all[0].GetDocument())) || all[0].GetPublishedAt() == "" {
 		t.Errorf("the pipelines are %v", all)
+	}
+	restore := func(n int32) (*fleetv1.Pipeline, error) {
+		got, err := call[fleetv1.RestoreRevisionRequest, fleetv1.RestoreRevisionReply](s, admin, fleetv1.FleetService_RestoreRevision_FullMethodName, &fleetv1.RestoreRevisionRequest{Name: "base", Revision: n})
+		if err != nil {
+			return nil, err
+		}
+		return got.Msg.GetPipeline(), nil
+	}
+	if p, err := restore(1); err != nil || p.GetRevision() != 3 || p.GetDisabled() || p.GetOperation() != "restore" {
+		t.Errorf("the restore of revision 1: %v, %v", p, err)
+	}
+	if _, err := restore(9); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("the restore of a revision that is not there: %v", err)
+	}
+	history := func(r *fleetv1.ListRevisionsRequest) (out []int32) {
+		for _, p := range ok[fleetv1.ListRevisionsRequest, fleetv1.ListRevisionsReply](s, viewer, fleetv1.FleetService_ListRevisions_FullMethodName, r).GetRevisions() {
+			out = append(out, p.GetRevision())
+		}
+		return out
+	}
+	if all, page := history(&fleetv1.ListRevisionsRequest{Name: "base"}), history(&fleetv1.ListRevisionsRequest{Name: "base", Before: 3, PageSize: 1}); !slices.Equal(all, []int32{3, 2, 1}) || !slices.Equal(page, []int32{2}) {
+		t.Errorf("the revisions are %v, and one before the third %v", all, page)
 	}
 	for text, code := range map[string]connect.Code{
 		`{}`: connect.CodeInvalidArgument, `no JSON`: connect.CodeInvalidArgument,

@@ -1,0 +1,62 @@
+# aiopsctl profile render --dump-hooks
+digest sha256:d91915f20b49bf31a1c6d250d01254ebe2e6570ae66be76d7055971fbf27f2a4
+roles worker
+
+hook composition/applied
+  1. stage 0 (default) plugin aiops/readiness row readiness
+
+hook incident/correlate
+  1. stage 0 (storm) plugin aiops/storm-mode row storm-mode
+
+hook incident/investigate
+  1. stage 0 (default) plugin aiops/storm-mode row storm-mode
+
+hook internal/config sealed to aiops/config-refs
+  1. stage 0 (default) plugin aiops/config-refs row config-refs
+
+hook internal/status sealed to aiops/plugin-inventory, aiops/readiness, aiops/restart-policy
+  1. stage 0 (default) plugin aiops/plugin-inventory row plugin-inventory
+  2. stage 0 (default) plugin aiops/readiness row readiness
+  3. stage 0 (default) plugin aiops/restart-policy row restart-policy
+
+hook loader/entry-init sealed to aiops/durable
+  1. stage 0 (default) plugin aiops/durable row durable
+
+hook loader/patch-context sealed to aiops/tenant-trees
+  1. stage 0 (default) plugin aiops/tenant-trees row tenant-trees
+
+hook loop/pre-step
+  1. stage 0 (failures) plugin aiops/loop-tool-failures row loop-tool-failures
+  2. stage 1 (repeat) plugin aiops/loop-repeat-guard row loop-repeat-guard
+  3. stage 2 (budget) plugin aiops/loop-budget row loop-budget
+  4. stage 3 (compaction) plugin aiops/loop-compaction row loop-compaction
+
+hook loop/tool-result
+  1. stage 0 (default) plugin aiops/loop-repeat-guard row loop-repeat-guard
+
+hook reload/committer
+  1. stage 0 (default) plugin aiops/readiness row readiness
+
+hook reload/operation
+  1. stage 0 (default) plugin aiops/durable row durable
+  2. stage 0 (default) plugin aiops/readiness row readiness
+  3. stage 0 (default) plugin aiops/restart-policy row restart-policy
+  4. stage 0 (default) plugin aiops/tenant-trees row tenant-trees
+
+hook run/answer
+  1. stage 0 (default) plugin aiops/rca-contract row rca-contract
+
+hook run/first-message
+  1. stage 0 (alerts) plugin aiops/context-pack row context-pack
+  2. stage 1 (changes) plugin aiops/context-pack row context-pack
+  3. stage 2 (runbooks) plugin aiops/context-pack row context-pack
+  4. stage 4 (answer) plugin aiops/context-pack row context-pack
+  5. stage 5 (footer) plugin aiops/context-pack row context-pack
+
+hook tenant/create
+  1. stage 0 (default) plugin aiops/stack-provisioning row stack-provisioning
+  2. stage 0 (default) plugin aiops/tenant-directory row tenant-directory
+  3. stage 0 (default) plugin aiops/tenant-trees row tenant-trees
+
+hook tenant/purge
+  1. stage 0 (default) plugin aiops/stack-provisioning row stack-provisioning

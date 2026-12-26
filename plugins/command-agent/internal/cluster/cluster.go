@@ -145,7 +145,7 @@ func (in Input) upstream() object {
 		"collectors":   collectors,
 
 		"clusterMetrics":    object{"enabled": true, "collector": "metrics"},
-		"telemetryServices": object{"kube-state-metrics": object{"deploy": true, "image": object{"sha": stateImage}}},
+		"telemetryServices": object{"kube-state-metrics": object{"deploy": true, "image": object{"sha": stateImage}, "collectors": states()}},
 		"collectorCommon":   object{"alloy": object{"image": object{"digest": agentImage}, "configReloader": object{"image": object{"digest": reloaderImage}}}},
 		"alloy-operator":    object{"image": object{"digest": operatorImage}, "waitForAlloyRemoval": object{"image": object{"digest": hookImage}}},
 		"hostMetrics": object{"enabled": in.on(hostMetrics), "collector": "node", "linuxHosts": object{"enabled": in.on(hostMetrics), "source": "alloy",
@@ -156,6 +156,18 @@ func (in Input) upstream() object {
 			"receivers": object{"otlp": object{"grpc": object{"enabled": true}, "http": object{"enabled": true}}}},
 		"profiling": object{"enabled": in.on(ebpfProfiles), "collector": "privileged", "ebpf": object{"enabled": true, "targetingScheme": "all"}},
 	}
+}
+
+// states are the kinds whose state the cluster ships: those of the packaged chart but for the Secrets,
+// since a list of them, with what is in each, is no price for a series that nothing reads (ADR-005
+// decision 12).
+func states() (out list) {
+	for _, kind := range strings.Fields(`certificatesigningrequests configmaps cronjobs daemonsets deployments endpointslices horizontalpodautoscalers ingresses jobs leases limitranges
+		mutatingwebhookconfigurations namespaces networkpolicies nodes persistentvolumeclaims persistentvolumes poddisruptionbudgets pods replicasets replicationcontrollers resourcequotas
+		services statefulsets storageclasses validatingwebhookconfigurations volumeattachments`) {
+		out = append(out, kind)
+	}
+	return out
 }
 
 // The images that the values start, each by its digest in the upstream register, which the mirror

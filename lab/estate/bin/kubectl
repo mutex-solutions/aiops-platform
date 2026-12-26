@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# kubectl of the node of the cluster, so the machine of the lab needs none of its own.
+exec docker exec -i shop-east-control-plane kubectl --kubeconfig /etc/kubernetes/admin.conf "$@"

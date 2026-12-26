@@ -31,6 +31,15 @@ import (
 // ponytail: the three registries of S2a at major 0; a registry joins with its suite.
 var registries = map[string]string{"commands": ", fixtures", "echoers": "", "stampers": ""}
 
+// replayed are the registries that the rows of a connector pack feed, whose suites run on what the connector
+// scenario replays (ADR-047 decision 97), each with what the Contribution of its suite takes after the
+// fiber.
+var replayed = map[string]string{
+	"notifiers": "",
+	"signals":   ", conformance.Family{Firing: r.Firing, Resolved: r.Resolved}",
+	"tools":     ", conformance.World{Calls: r.Calls, Break: r.Break}",
+}
+
 // echoScenario is the binary of the echo scenario (ADR-060 decision 49).
 const echoScenario = "scenario-echo"
 
@@ -38,7 +47,7 @@ const echoScenario = "scenario-echo"
 // each <name>.test: the suite of each registry, then the echo scenario (ADR-060 decision
 // 46), then the binary that drives a remote process (ADR-044 decision 31).
 func SuiteBinaries() []string {
-	return append(sortedKeys(registries), echoScenario, RemoteBinary)
+	return append(append(sortedKeys(registries), sortedKeys(replayed)...), echoScenario, RemoteBinary)
 }
 
 // SuitePlugin is a first-party instantiable plugin that the suite binaries run a pack's
@@ -125,6 +134,50 @@ func TestPack(t *testing.T) {
 }
 `, reg, rootModule, imports+fakes, revisions[reg], values, args, mounts)
 	}
+	for reg, args := range replayed {
+		out["suites/"+reg+"/suite_test.go"] = fmt.Appendf(nil, head+`// The suite binary of %[1]s: the obligations of its suite on the rows of a connector pack, whose far end is
+// the recording of the pack (ADR-060 decision 46; ADR-047 decision 97).
+package suite
+
+import (
+	"os"
+	"testing"
+
+	"%[2]s/cmd/aiopsctl/connector"
+	"%[2]s/internal/packsuite"
+	dialer "%[2]s/sdk/def/dialer/v0/fake"
+	kv "%[2]s/sdk/def/kv/v0/fake"
+	launch "%[2]s/sdk/def/launch/v0"
+	secrets "%[2]s/sdk/def/secrets/v0/fake"
+	"%[2]s/sdk/def/%[1]s/v0/conformance"
+	tenants "%[2]s/sdk/def/tenants/v0/fake"
+	"%[2]s/sdk/kernel"
+	"%[2]s/sdk/testkit/kerneltest"
+%[3]s)
+
+func TestMain(m *testing.M) { os.Exit(packsuite.Main(m)) }
+
+func TestPack(t *testing.T) {
+	packsuite.Replayed(t, %[1]q, %[4]d, conformance.Obligations, packsuite.Table(%[5]s), func(t *testing.T, p kernel.Plugin, r *connector.Row) {
+		conformance.Run(t, func(t *testing.T) (conformance.Subject, *kernel.Root) {
+			root, r := kerneltest.New(t), r.Again(t)
+			scope := func(kernel.Entry, string) (launch.ModuleInfo, bool) { return launch.ModuleInfo{Scope: p.ID}, true }
+			_, fd := dialer.New()
+			held, fk := kv.New()
+			held.Modules(scope)
+			kept, fs := secrets.New()
+			kept.Modules(scope)
+			for _, tenant := range []string{"acme", "globex"} {
+				kept.Seed(tenant, p.ID, "", r.Secret, []byte(connector.Credential))
+			}
+			_, ft := tenants.New()
+			kerneltest.Mount(root, fd, fk, fs, ft)
+			return conformance.Contribution(root.Plugin(p, r.Config)%[6]s), root
+		})
+	})
+}
+`, reg, rootModule, imports, revisions[reg], values, args)
+	}
 	fakes, mounts := beside("echoers")
 	out["suites/"+echoScenario+"/scenario_test.go"] = fmt.Appendf(nil, head+`// The binary of the echo scenario: each row of a pack called through the echoers
 // dispatcher, replayed from its fixtures (ADR-060 decision 49).
@@ -166,7 +219,7 @@ func (b *build) suites() (map[string][]byte, error) {
 	}
 	defer z.Close()
 	revisions := map[string]int{}
-	for reg := range registries {
+	for _, reg := range append(sortedKeys(registries), sortedKeys(replayed)...) {
 		name := sdk.String() + "/def/" + reg + "/v0/definition.yaml"
 		i := slices.IndexFunc(z.File, func(f *zip.File) bool { return f.Name == name })
 		if i < 0 {
@@ -322,6 +375,9 @@ func suitesRan(ctx context.Context, g Go, w io.Writer, why string, pkgs []Packag
 		}
 	}
 	paths := slices.Sorted(maps.Values(dirs))
+	if len(paths) == 0 {
+		return Ran{}, nil // go test with no package takes that of the directory
+	}
 	fmt.Fprintf(w, "suites: go test %s, %s\n", strings.Join(paths, " "), why)
 	rec, err := os.MkdirTemp("", "aiopsctl-suites-")
 	if err != nil {

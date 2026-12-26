@@ -43,6 +43,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	crand "crypto/rand"
 	"encoding/json"
@@ -233,6 +234,7 @@ type entry struct {
 	conn   *kernelside.Conn
 	effect uint64
 	epoch  uint64
+	spec   []byte // of the Register that made it
 }
 
 // unwind ends the registration of e, its scope and its child fiber, within ctx.
@@ -623,7 +625,8 @@ func unknown(msg string) error {
 // register judges a Register of s on the gate and registers a contribution with the
 // dispatcher of its served version through the table of the adapters, as a child fiber of
 // the proxy, unless an earlier activation holds an entry of its definition and name,
-// which the activation of s takes over (ADR-041 decisions 9 and 18). An entry of that
+// which the activation of s takes over where the spec is the same (ADR-041 decisions 9 and
+// 18): one with another spec leaves the dispatcher as below. An entry of that
 // definition and name that the activation of s did not take over by Activated leaves the
 // dispatcher first, so that its name, which it holds until its child fiber is disposed,
 // does not refuse the new one.
@@ -632,7 +635,7 @@ func (r *row) register(s *session, reg *remotev0.Register) error {
 	if err := r.gate.Register(reg.Definition, l.GetHook(), l.GetStage()); err != nil {
 		return gateStatus(err)
 	}
-	e := &entry{r: r, conn: s.conn, effect: reg.EffectId, epoch: s.id.Epoch}
+	e := &entry{r: r, conn: s.conn, effect: reg.EffectId, epoch: s.id.Epoch, spec: reg.GetContribution().GetSpec()}
 	name, label, p, err := r.holder(reg, e)
 	if err != nil {
 		return err
@@ -641,13 +644,16 @@ func (r *row) register(s *session, reg *remotev0.Register) error {
 	p.Apply = func(c *kernel.Context, cfg any) error { e.held.Store(c); return apply(c, cfg) }
 	key := reg.Definition + " " + name
 	r.mu.Lock()
-	held := r.entries[key]
+	held, old := r.entries[key], r.unwound[key]
+	delete(r.unwound, key)
 	taken := held != nil && held.epoch != s.id.Epoch
-	if taken {
+	switch {
+	case taken && !bytes.Equal(held.spec, e.spec): // the dispatcher read the spec before, and no longer holds what this one says
+		held, old, taken = nil, held, false
+		delete(r.entries, key)
+	case taken:
 		held.conn, held.effect, held.epoch = s.conn, reg.EffectId, s.id.Epoch
 	}
-	old := r.unwound[key]
-	delete(r.unwound, key)
 	r.mu.Unlock()
 	switch {
 	case taken:
@@ -788,6 +794,19 @@ func (r *row) handover(s *session) {
 // hold it now, UNAVAILABLE at once while no session does (ADR-041 decision 18), and a call
 // that the proxy cancels at its unload (decision 17).
 func (e *entry) Invoke(ctx context.Context, _ uint64, method string, in, out any) error {
+	return e.call(ctx, func(ctx context.Context, conn *kernelside.Conn, effect uint64) error {
+		return conn.Invoke(ctx, effect, method, in, out)
+	})
+}
+
+// Stream is Invoke for a call that is a stream (kernelside.Conn.Stream).
+func (e *entry) Stream(ctx context.Context, _ uint64, method string, do func(send, recv func(any) error) error) error {
+	return e.call(ctx, func(ctx context.Context, conn *kernelside.Conn, effect uint64) error {
+		return conn.Stream(ctx, effect, method, do)
+	})
+}
+
+func (e *entry) call(ctx context.Context, do func(context.Context, *kernelside.Conn, uint64) error) error {
 	r := e.r
 	if c := e.held.Load(); c == nil || !live(c) {
 		return kernel.ErrInactive
@@ -806,7 +825,7 @@ func (e *entry) Invoke(ctx context.Context, _ uint64, method string, in, out any
 		r.mu.Unlock()
 		cancel()
 	}()
-	return conn.Invoke(ctx, effect, method, in, out)
+	return do(ctx, conn, effect)
 }
 
 // live says whether the activation of c has not ended.

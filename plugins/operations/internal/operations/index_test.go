@@ -91,7 +91,7 @@ func (m *market) count(name string) int {
 // index adds an index called name of the ids to the home and returns the prefix of its key.
 func (m *market) index(name string, ids ...string) string {
 	m.t.Helper()
-	prefix := generate(m.t, m.l, m.t.TempDir(), name)
+	prefix := generate(m.t, m.t.TempDir(), name)
 	if _, err := m.l.AddIndex(m.t.Context(), def.IndexRequest{Caller: caller(), Home: m.home, Name: name, URL: m.url + "/" + name + ".json", KeyFile: prefix + ".pub", IDs: ids}); err != nil {
 		m.t.Fatal(err)
 	}
@@ -157,6 +157,7 @@ func (m *market) search(l Library, name string) ([]def.Found, error) {
 // none give an error of the signature, and the parser is not called. The same document, signed
 // with the key of the index, then is (ADR-067 decision 14; the first half of leg D).
 func TestSearchVerifiesBeforeItParses(t *testing.T) {
+	t.Parallel()
 	m := newMarket(t)
 	key := m.index("project", "acme/*")
 	good := bytesOf(t, document("project", 1, listed("acme/connector-x", "0.1.0")))
@@ -175,7 +176,7 @@ func TestSearchVerifiesBeforeItParses(t *testing.T) {
 			t.Errorf("%s: the home keeps a document: %v, %v", name, es, err)
 		}
 	}
-	other := generate(t, m.l, t.TempDir(), "other")
+	other := generate(t, t.TempDir(), "other")
 	m.publish("project", other, good)
 	refusal("a document that another key signed", "the signature of")
 	m.publish("project", other, []byte("no document"))
@@ -198,6 +199,7 @@ func TestSearchVerifiesBeforeItParses(t *testing.T) {
 // A document that verifies can still be one that no client reads: of another index, expired, or in
 // another form. And what a server says is bounded.
 func TestADocumentIsHeldToWhatAClientReads(t *testing.T) {
+	t.Parallel()
 	m := newMarket(t)
 	key := m.index("project", "acme/*")
 	old := document("project", 1)
@@ -284,6 +286,7 @@ func TestAnIndexIsNotFetchedFromAnywhere(t *testing.T) {
 // second process too, and the last stays. The same document again writes nothing, so it waits for
 // no lock. A kept document that does not read is no reason to accept any (ADR-067 decision 14).
 func TestIndexSerialIsRemembered(t *testing.T) {
+	t.Parallel()
 	m := newMarket(t)
 	key := m.index("project", "acme/*")
 	five := bytesOf(t, document("project", 5, listed("acme/connector-x", "0.2.0")))
@@ -338,6 +341,7 @@ func TestIndexSerialIsRemembered(t *testing.T) {
 // With two indexes that may list one id the request names one, whatever the two list now; and an
 // index without a pattern of the id is not asked (ADR-067 decision 14; 08 section 2.5).
 func TestTwoIndexesNeedTheFlag(t *testing.T) {
+	t.Parallel()
 	m := newMarket(t)
 	a, b := m.index("project", "acme/*", "beta/*"), m.index("site", "acme/connector-x")
 	m.publish("project", a, bytesOf(t, document("project", 1, listed("acme/connector-x", "0.1.0"), listed("beta/hours", "0.3.0"))))
@@ -386,6 +390,7 @@ func TestTwoIndexesNeedTheFlag(t *testing.T) {
 // may list it too, and does, is not used, with the flag or without it (00 section 3.3; ADR-067
 // decision 14).
 func TestAPrivateIndexNeverFallsThrough(t *testing.T) {
+	t.Parallel()
 	m := newMarket(t)
 	private, public := m.index("private", "acme/*"), m.index("public", "acme/*")
 	m.publish("private", private, bytesOf(t, document("private", 1, listed("acme/hours", "0.1.0"))))
@@ -435,7 +440,7 @@ func (m *market) entry(version string, own map[string]string, prefix, attestatio
 func (m *market) packed(reg *ocitest.Registry, version string, files map[string]string) index.Plugin {
 	m.t.Helper()
 	if m.author == "" {
-		m.author = generate(m.t, m.l, m.t.TempDir(), "author")
+		m.author = generate(m.t, m.t.TempDir(), "author")
 		if _, err := m.l.AddTrust(m.t.Context(), def.TrustRequest{Caller: caller(), Home: m.home, KeyFile: m.author + ".pub", IDs: []string{"acme/*"}}); err != nil {
 			m.t.Fatal(err)
 		}
@@ -470,6 +475,7 @@ func (m *market) packed(reg *ocitest.Registry, version string, files map[string]
 // followed and said, to an id that the index may list; and an artifact that is not what the index
 // lists is refused with nothing written (ADR-067 decisions 14 and 19).
 func TestInstallByIndexLocksTheDigest(t *testing.T) {
+	t.Parallel()
 	m, reg := newMarket(t), ocitest.New(t, ocitest.Options{})
 	key := m.index("project", "acme/*")
 	one, two := m.packed(reg, "0.1.0", pack), m.packed(reg, "0.2.0", pack)
@@ -570,9 +576,10 @@ func TestAnIndexMayHaveAnyName(t *testing.T) {
 // signer: install and verify by its name refuse one without it, and one that nobody signed, whose
 // statement vouches for nothing. By its reference the same artifact passes (ADR-067 decision 18).
 func TestAnIndexRequiresAttestations(t *testing.T) {
+	t.Parallel()
 	for name, types := range map[string][]string{"a review": {reviewType}, "the suites, of what nobody signed": {attestationURI}} {
 		m, reg := newMarket(t), ocitest.New(t, ocitest.Options{})
-		key := generate(t, m.l, t.TempDir(), "index")
+		key := generate(t, t.TempDir(), "index")
 		if _, err := m.l.AddIndex(t.Context(), def.IndexRequest{Caller: caller(), Home: m.home, Name: "project", URL: m.url + "/project.json", KeyFile: key + ".pub",
 			IDs: []string{"acme/*"}, RequireAttestations: types}); err != nil {
 			t.Fatal(err)
@@ -612,12 +619,12 @@ func TestAnIndexRequiresAttestations(t *testing.T) {
 // (ADR-067 decision 17).
 func TestAddIndexKeepsTheFile(t *testing.T) {
 	m := newMarket(t)
-	pub, _ := os.ReadFile(generate(t, m.l, t.TempDir(), "acme") + ".pub")
+	pub, _ := os.ReadFile(generate(t, t.TempDir(), "acme") + ".pub")
 	file := filepath.Join(m.home, "trust.yaml")
 	if err := os.MkdirAll(m.home, 0o700); err != nil || os.WriteFile(file, []byte(siteTrust(string(pub))), 0o600) != nil {
 		t.Fatal(err)
 	}
-	key := generate(t, m.l, t.TempDir(), "index")
+	key := generate(t, t.TempDir(), "index")
 	good := def.IndexRequest{Caller: caller(), Home: m.home, Name: "true", URL: "https://plugins.example.org/index.json", KeyFile: key + ".pub",
 		IDs: []string{"beta/x", "acme/*", "beta/x"}, RequireAttestations: []string{reviewType}}
 	ch, err := m.l.AddIndex(t.Context(), good)
@@ -672,7 +679,7 @@ func TestAddIndexKeepsTheFile(t *testing.T) {
 // release binary alone (ADR-067 decision 17).
 func TestTheReleaseKeySignsTheProjectIndex(t *testing.T) {
 	m := newMarket(t)
-	key := generate(t, m.l, t.TempDir(), "release")
+	key := generate(t, t.TempDir(), "release")
 	if _, err := m.l.AddIndex(t.Context(), def.IndexRequest{Caller: caller(), Home: m.home, Name: "project", URL: m.url + "/project.json", KeyFile: def.Release, IDs: []string{"contrib/*"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -715,7 +722,7 @@ func yamlEntry(t testing.TB, p index.Plugin) string {
 func TestComposeIndexReadsTheArtifacts(t *testing.T) {
 	t.Parallel()
 	m, reg := newMarket(t), ocitest.New(t, ocitest.Options{})
-	key := generate(t, m.l, t.TempDir(), "index")
+	key := generate(t, t.TempDir(), "index")
 	repo, dir := t.TempDir(), t.TempDir()
 	out, release := filepath.Join(dir, "index.json"), filepath.Join(dir, "dist.yaml")
 	entry := "plugins/acme/connector-x.yaml"
@@ -846,8 +853,9 @@ func TestComposeIndexReadsTheArtifacts(t *testing.T) {
 // index sign signs what a client reads and nothing else, and index verify reads what it signed: on
 // disk and served, by the name asked for, and not with another key.
 func TestSignAndVerifyIndex(t *testing.T) {
+	t.Parallel()
 	m := newMarket(t)
-	key, other := generate(t, m.l, t.TempDir(), "index"), generate(t, m.l, t.TempDir(), "other")
+	key, other := generate(t, t.TempDir(), "index"), generate(t, t.TempDir(), "other")
 	doc := filepath.Join(t.TempDir(), "index.json")
 	sign := func(b []byte) error {
 		if err := os.WriteFile(doc, b, 0o600); err != nil {

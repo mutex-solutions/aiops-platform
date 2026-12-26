@@ -1,0 +1,2 @@
+# The row config that the generated cycle test mounts the row with. The row calls nothing by itself.
+endpoint: http://localhost:8081

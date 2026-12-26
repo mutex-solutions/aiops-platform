@@ -876,7 +876,7 @@ Reading the sources against each other and against the code at `bbfd839` shows:
   resolves a row in the module table or in `plugins.lock` (ADR-063 decision 12), and a
   site holds one digest per plugin id (ADR-047 decision 7). No exit step uses such a
   manifest (ADR-063 decision 34), and no manifest of the repository lists `remote`.
-- **The marks check 9 reads.** A definition carries `remote: contrib`, `callback` or `no`,
+- **The marks check 9 reads.** A definition carries `remote: contrib`, `callback`, `both` (from 2026-12-24) or `no`,
   one value for the whole definition (`07:538`; `tools/deflint/main.go:335`), which
   `serves` gains per served definition (ADR-063 decision 46). A hook carries `remote: yes`
   or `no`, which `serves` holds since S2a (`tools/deflint/main.go:395`;
@@ -1588,7 +1588,8 @@ Reading the sources against each other and against the code at `bbfd839` shows:
       the case. The step that first marks one definition both ways, S8a at the latest with
       `tools`, settles the form of the mark, a value per key or a fourth value, by an
       addition to this ADR before that definition is marked; `serves`, the definition lint
-      and this clause change with it (decision 42).
+      and this clause change with it (decision 42). The note of 2026-12-24 at the end of the
+      S3 part settles it: a fourth value, `both`.
     - **`instantiable`** belongs to check 8, and this addition adds one rule of the schema
       to it: `instantiable: true` is valid only on a manifest whose `runtimes` holds
       `inproc`. Check 8 reads the field from a manifest of the module table only
@@ -2343,6 +2344,33 @@ declarer is `stack-provisioning`, with one entry for each store of the stack. No
 the kind: the plugin performs the step and records it, so check 1 has nothing more to read than
 the shape. Three refusals stand: a `sidecar` entry until `sidecars-kubernetes`, an `external`
 entry of an instantiable plugin (check 1), and one of remote code (check 9).
+
+Note of 2026-12-24 on a definition that is `contrib` and `callback` at once (S8a; decision 39, "One
+mark for a definition that is both"; decided under the owner's delegation of 2026-12-05). `tools` is
+the first: a remote tool registers with it, and a remote harness calls it back for the tools of its
+run. The mark has a fourth value, `both`.
+
+| Option | What it costs |
+|---|---|
+| (a) A fourth value, `both` | Each reader of the mark asks one of two questions, may a plugin register and may it call back |
+| (b) A mark for each key | `tools` has one key, which is registered with and called back, so its key would still need both marks |
+| (c) A list, `[contrib, callback]` | A second form of one field in `definition.yaml`, in `serves` and in every reader, for the same two answers |
+
+Taken: (a).
+
+- **The clause** (the table of decision 39) reads `both` as `contrib` for an entry of `registers` and
+  as `callback` for one of `uses`. The handshake reads it in the same way, for a `Register` and for a
+  `Callback`: it admits each by the entry of the manifest that asks for it, and neither stands for the
+  other. The manifest of a Go tool has `tools` in `uses` too, since a Go plugin injects its registry
+  (decision 46), and so its callback passes check 9. It reaches nothing: the callbacks of `tools` and
+  `llm` are answered for a run handle alone, which only a harness is given (ADR-051 decision 9).
+- **The proto** of such a definition has two services, that of the contribution and then that of the
+  callbacks. The definition lint and the generator refuse any other number, and more than one for a
+  definition of another mark.
+- **The generator** writes both files, `zz_adapter.go` for the first service and `zz_callback.go` for
+  the second. The module of the definition in Python has the base class and the class `Client`, with
+  the calls of the second service in `CALLBACKS`.
+- **`credentials`** keeps the mark `callback`. No other definition served today needs `both`.
 
 ## Addition of 2026-12-23: the S6a part, index format 1.0
 

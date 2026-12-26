@@ -391,9 +391,31 @@ k8s-monitoring:
         target_label  = "identifier"
       }
 
+      // A program names itself in the identifier. What names the kernel and did not come from it says so.
+      rule {
+        source_labels = ["identifier"]
+        regex         = "kernel"
+        target_label  = "identifier"
+        replacement   = "not-the-kernel"
+      }
+
+      rule {
+        source_labels = ["__journal__transport", "__journal_syslog_identifier"]
+        regex         = "kernel;kernel"
+        target_label  = "identifier"
+        replacement   = "kernel"
+      }
+
       rule {
         source_labels = ["__journal_priority_keyword"]
         target_label  = "level"
+      }
+
+      // The account of the process that wrote the entry, as the journal itself saw it. A stage below
+      // asks for it, and no line keeps it.
+      rule {
+        source_labels = ["__journal__uid"]
+        target_label  = "writer_uid"
       }
 
       // Change evidence: a job of a service unit that ended, by the fields that process 1, the
@@ -458,12 +480,14 @@ k8s-monitoring:
       }
 
       // A command that the privilege tool let run or refused: the reason of a refusal stands before
-      // the first field.
+      // the first field. The tool cuts a long entry at a space, and a long working directory moves the
+      // command into a continuation, which says nothing of the outcome. No name of an account has a
+      // colon and no reason begins with a bracket, so a continuation is never read as another line.
       stage.match {
-        selector = "{identifier=\"sudo\"} |~ \"^\\\\s*(?P<actor>\\\\S.*?) : +(?P<refused>(?:[^;=]+ ; )*)(?:[A-Z]+=.*? )?COMMAND=(?P<target>.+)$\""
+        selector = "{identifier=\"sudo\"} |~ \"^\\\\s*(?P<actor>[^\\\\s:][^:]*?) : +(?:(?P<continued>\\\\(command continued\\\\)) (?:; |.*? ; )?|(?P<refused>(?:[^(;=][^;=]* ; )*)(?:[A-Z]+=.*? )?)COMMAND=(?P<target>.+)$\""
 
         stage.regex {
-          expression = "^\\s*(?P<actor>\\S.*?) : +(?P<refused>(?:[^;=]+ ; )*)(?:[A-Z]+=.*? )?COMMAND=(?P<target>.+)$"
+          expression = "^\\s*(?P<actor>[^\\s:][^:]*?) : +(?:(?P<continued>\\(command continued\\)) (?:; |.*? ; )?|(?P<refused>(?:[^(;=][^;=]* ; )*)(?:[A-Z]+=.*? )?)COMMAND=(?P<target>.+)$"
         }
 
         stage.template {
@@ -473,7 +497,7 @@ k8s-monitoring:
 
         stage.template {
           source   = "outcome"
-          template = "{{`{{`}} if .refused }}failed{{`{{`}} else }}succeeded{{`{{`}} end }}"
+          template = "{{`{{`}} if .refused }}failed{{`{{`}} else if not .continued }}succeeded{{`{{`}} end }}"
         }
 
         stage.static_labels {
@@ -482,9 +506,10 @@ k8s-monitoring:
       }
 
       // The link by which another unit starts a service unit. The control tool of the service manager
-      // says so on its output, which is in the journal where a service ran it.
+      // says so on its output, which is in the journal where a service ran it. Only root makes such a
+      // link, so the same words of another account are none.
       stage.match {
-        selector = "{identifier=~\".+\"} |~ \"^(?P<action>Created|Removed)(?: symlink)?(?: from)? ['\\\"‘]?/\\\\S*\\\\.(?:wants|requires|upholds)/(?P<target>[^\\\\s/'\\\"’]+\\\\.service)['\\\"’.\\\\s]\""
+        selector = "{identifier=~\".+\", writer_uid=\"0\"} |~ \"^(?P<action>Created|Removed)(?: symlink)?(?: from)? ['\\\"‘]?/\\\\S*\\\\.(?:wants|requires|upholds)/(?P<target>[^\\\\s/'\\\"’]+\\\\.service)['\\\"’.\\\\s]\""
 
         stage.regex {
           expression = "^(?P<action>Created|Removed)(?: symlink)?(?: from)? ['\"‘]?/\\S*\\.(?:wants|requires|upholds)/(?P<target>[^\\s/'\"’]+\\.service)['\"’.\\s]"
@@ -505,6 +530,10 @@ k8s-monitoring:
         }
       }
 
+      stage.label_drop {
+        values = ["writer_uid"]
+      }
+
       // Metadata of the line and no labels: a host has a unit for each session, and a stream for each
       // would multiply streams, as one for each actor and each target would.
       stage.structured_metadata {
@@ -521,6 +550,34 @@ k8s-monitoring:
     enabled: false
   telemetryServices:
     kube-state-metrics:
+      collectors:
+        - certificatesigningrequests
+        - configmaps
+        - cronjobs
+        - daemonsets
+        - deployments
+        - endpointslices
+        - horizontalpodautoscalers
+        - ingresses
+        - jobs
+        - leases
+        - limitranges
+        - mutatingwebhookconfigurations
+        - namespaces
+        - networkpolicies
+        - nodes
+        - persistentvolumeclaims
+        - persistentvolumes
+        - poddisruptionbudgets
+        - pods
+        - replicasets
+        - replicationcontrollers
+        - resourcequotas
+        - services
+        - statefulsets
+        - storageclasses
+        - validatingwebhookconfigurations
+        - volumeattachments
       deploy: true
       image:
         sha: sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b

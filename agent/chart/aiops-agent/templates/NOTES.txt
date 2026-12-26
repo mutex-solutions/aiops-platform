@@ -6,6 +6,12 @@ The cluster {{ (index .Values "k8s-monitoring").cluster.name }} is enrolled at {
                               helm upgrade {{ .Release.Name }} <chart> -n {{ .Release.Namespace }} -f values.yaml
   Send OTLP from a workload:  {{ .Release.Name }}-receiver.{{ .Release.Namespace }}.svc:4317 (gRPC) or :4318 (HTTP), where otlpReceiver is on
   Rotate the client secret:   helm upgrade with another enrol.rotation; no collector restarts
+{{- if ((index .Values "k8s-monitoring") | dig "alloy-operator" "deploy" true) }}
+
+The operator that makes the collectors has the rights of an administrator of this cluster: it reads and
+writes every Secret, and may bind and escalate any role. A site that grants no such account runs the
+operator itself and sets k8s-monitoring.alloy-operator.deploy to false.
+{{- end }}
 
 The client of the cluster is in the Secret aiops-agent-client, which Helm does not own. helm uninstall
 leaves it, so that an install that follows keeps the agent id. To remove the cluster for good:

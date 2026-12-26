@@ -1,0 +1,10 @@
+# A backup makes the data volume of the web host read-only for its snapshot and never gives it back.
+version: 1
+id: web-data-read-only
+target: host
+needs: [host]
+path: host
+inject:   {run: inject.sh, timeout: 2m}
+tookHold: {run: took-hold.sh, timeout: 10m}
+heal:     {run: heal.sh, timeout: 5m}
+healed:   {run: healed.sh, timeout: 15m}

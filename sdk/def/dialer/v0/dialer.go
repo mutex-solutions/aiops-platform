@@ -70,9 +70,10 @@ func Check(ip netip.Addr, ranges []netip.Prefix) error {
 
 // Trust has c, a client that Client returned and that made no call yet, trust the authorities
 // of roots in place of those of the system.
-func Trust(c *http.Client, roots *x509.CertPool) {
-	c.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: roots}
-}
+func Trust(c *http.Client, roots *x509.CertPool) { TLS(c, &tls.Config{RootCAs: roots}) }
+
+// TLS has such a client take conf, for a caller that knows the one certificate of the site.
+func TLS(c *http.Client, conf *tls.Config) { c.Transport.(*http.Transport).TLSClientConfig = conf }
 
 // maxRedirects is the bound of net/http.
 const maxRedirects = 10

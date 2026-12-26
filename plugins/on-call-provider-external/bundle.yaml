@@ -1,0 +1,4 @@
+# The row of aiops/on-call-provider-external as an artifact carries it: one row, disabled. It names the
+# engine of the site in endpoint, and with none it waits for the process oncall-engine.
+- insert:
+    - {id: on-call-provider-external, plugin: aiops/on-call-provider-external, roles: [worker], enabled: false}

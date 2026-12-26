@@ -39,6 +39,7 @@ var scrubbed = strings.NewReplacer(Seed, Scrubbed, Word, "ip-4m1x")
 // The limits of the one model. In the unit USD a token in costs a millionth of a dollar, a cached
 // one a tenth of that and a token out two.
 const (
+	Alias         = "default"
 	ContextTokens = 1000
 	OutputTokens  = 100
 )
@@ -274,7 +275,7 @@ func (v *view) Limits(t llm.Tier) (llm.Limits, error) {
 	if !slices.Contains(llm.Between(v.run.Lowest, v.run.Highest), t) {
 		return llm.Limits{}, llm.ErrTier
 	}
-	return llm.Limits{ContextTokens: ContextTokens, OutputTokens: OutputTokens}, nil
+	return llm.Limits{Alias: Alias, ContextTokens: ContextTokens, OutputTokens: OutputTokens}, nil
 }
 
 // call is a request that was admitted.
@@ -335,7 +336,7 @@ func (v *view) settle(c *call, u *llmproviders.Usage, guess llmproviders.Usage) 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	defer v.flying.Done()
-	none := u == nil
+	none := !u.Counted()
 	if none {
 		u = &guess
 	}
@@ -379,6 +380,9 @@ func (v *view) Stream(ctx context.Context, t llm.Tier, r *llm.Request, out llmpr
 	c, err := v.admit(t, r)
 	if err != nil {
 		return err
+	}
+	if c.n == 1 {
+		v.g.f.set(func() { v.totals.FirstRequest = clean.Digest() })
 	}
 	req := clean.For(c.model)
 	req.MaxTokens = int(c.out)

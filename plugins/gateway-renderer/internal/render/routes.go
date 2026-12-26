@@ -110,8 +110,10 @@ func Table() []Route {
 		add(Route{Group: "admin", Kind: Admin, Upstream: upstream, Scope: "admin"}, paths...)
 	}
 	admin(MetricsAdmin, "/admin/metrics/compactor/delete_tenant", "/admin/metrics/compactor/delete_tenant_status")
-	admin(MetricsRules, "/admin/metrics/ruler/delete_tenant_config")
-	admin(Alerts, "/admin/metrics/multitenant_alertmanager/delete_tenant_config")
+	// The rule of the beat and the configuration of a tenant's alert router (ADR-021). The namespace is
+	// the one of the beat alone, so a token of an administrator writes no other rule.
+	admin(MetricsRules, "/admin/metrics/ruler/delete_tenant_config", "/admin/metrics/prometheus/config/v1/rules/watchdog")
+	admin(Alerts, "/admin/metrics/multitenant_alertmanager/delete_tenant_config", "/admin/metrics/api/v1/alerts")
 	admin(MetricsWrite, "/admin/metrics/runtime_config")
 	admin(LogsAdmin, "/admin/logs/loki/api/v1/delete")
 	admin(LogsWrite, "/admin/logs/runtime_config")

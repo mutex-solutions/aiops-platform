@@ -147,6 +147,30 @@ func TestEachCheckFinds(t *testing.T) {
 	}
 }
 
+// No alert of a host is one of the collectors of a cluster, which have the client id of their cluster
+// as fleet_collector_id on the series of themselves (ADR-005 decision 12): a rule of a host that reads
+// such a series leaves them out by a label that the chart gives to them alone.
+func TestNoRuleOfAHostReadsACollectorOfACluster(t *testing.T) {
+	values := string(mustRead(t, "agent/chart/aiops-agent/values.yaml"))
+	_, self, _ := strings.Cut(values, `prometheus.relabel "aiops_agent" {`)
+	self, _, _ = strings.Cut(self, "includeDestinations")
+	given := regexp.MustCompile(`target_label = "([a-z_]+)"`).FindAllStringSubmatch(self, -1)
+	if len(given) != 4 || !strings.Contains(self, `target_label = "collector"`) {
+		t.Fatalf("the chart gives the series of a collector the labels %q", given)
+	}
+	n := 0
+	for _, file := range []string{rulesDir + "/host-basics.yaml", "dist/bundles/aiops-datasources/runbooks/host.md"} {
+		for _, m := range regexp.MustCompile(`alloy_[a-z_]+\{(fleet_collector_id!=[^}]*)\}`).FindAllStringSubmatch(string(mustRead(t, file)), -1) {
+			if n++; !strings.Contains(m[1], `collector=""`) || strings.Count(m[1], "=") != 2 {
+				t.Errorf("%s reads the collectors of a cluster too: %s", file, m[0])
+			}
+		}
+	}
+	if n < 4 {
+		t.Errorf("%d selectors are read", n)
+	}
+}
+
 // The digest is that of the file without the digests in it: an edit asks for another, and writing
 // it twice changes nothing.
 func TestTheDigestIsOfTheFile(t *testing.T) {

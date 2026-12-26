@@ -6,19 +6,25 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
 
 // The full run has a turn for each provider in the Makefile and a job for each in its workflow,
-// and step X5 of the exit has a job for each in ci.yml.
+// and step X5 of the exit has a job in ci.yml for each two that follow each other, on one build of the
+// test release.
 func TestCIMatrixIsTheProviderList(t *testing.T) {
 	list, workflows := strings.Join(Providers(), " "), filepath.Join("..", "..", ".github", "workflows")
+	var jobs []string
+	for two := range slices.Chunk(Providers(), 2) {
+		jobs = append(jobs, strings.Join(two, " "))
+	}
 	matrix := "\n        provider: [" + strings.ReplaceAll(list, " ", ", ") + "]\n"
 	for _, c := range []struct{ file, job, want string }{
 		{filepath.Join("..", "..", "Makefile"), "", "\nS3_PROVIDERS := " + list + "\n"},
 		{filepath.Join(workflows, "restart-full.yml"), "providers", matrix},
-		{filepath.Join(workflows, "ci.yml"), "s3-exit-restart", matrix},
+		{filepath.Join(workflows, "ci.yml"), "s3-exit-restart", "\n        providers: [" + strings.Join(jobs, ", ") + "]\n"},
 	} {
 		data, err := os.ReadFile(c.file)
 		if err != nil {
@@ -37,6 +43,21 @@ func TestCIMatrixIsTheProviderList(t *testing.T) {
 		if !strings.Contains(text, c.want) {
 			t.Errorf("%s has no line %q in %q", c.file, strings.TrimSpace(c.want), c.job)
 		}
+	}
+}
+
+// A run takes one provider, some that it is given, one after the other, or each of them, and none
+// that is no provider.
+func TestTheProvidersOfARestartRun(t *testing.T) {
+	for given, want := range map[string][]string{"": Providers(), "limiter": {"limiter"}, "limiter blob-s3": {"limiter", "blob-s3"}} {
+		if _, got, err := restartsOf(func(name string) string {
+			return map[string]string{"AIOPS_RESTART_PROVIDER": given}[name]
+		}); err != nil || !slices.Equal(got, want) {
+			t.Errorf("AIOPS_RESTART_PROVIDER=%q runs %q, %v; want %q", given, got, err, want)
+		}
+	}
+	if _, got, err := restartsOf(func(string) string { return "limiter nobody" }); err == nil {
+		t.Errorf("a run takes %q", got)
 	}
 }
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 import (
@@ -161,7 +163,7 @@ func depsRepo(t testing.TB, register, pins, record string) string {
 func depsFindings(t testing.TB, register, pins, record string) string {
 	t.Helper()
 	t.Setenv("GOWORK", "")
-	if err := runCheck(depsRepo(t, register, pins, record)); err != nil {
+	if err := runCheck(depsRepo(t, register, pins, record), false); err != nil {
 		return err.Error()
 	}
 	return ""

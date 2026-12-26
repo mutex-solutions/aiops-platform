@@ -86,6 +86,23 @@ func TestOneChange(t *testing.T) {
 	}
 }
 
+// One revision that goes to one environment after the other is a change in each, also when the pipeline
+// names no cluster.
+func TestARevisionInTwoEnvironments(t *testing.T) {
+	f, _ := site(t)
+	ids := map[string]string{}
+	for _, env := range []string{"staging", "prod"} {
+		g, err := f.Deliver(tenantsfake.As(t.Context(), "acme"), "gitops-webhook", []byte(`{"schema":"change/1","source":"ci","app":"cart","revision":"r1","outcome":"synced","service":"cart","env":"`+env+`"}`))
+		if err != nil || len(g.Signals) != 1 || g.Signals[0].Canonical["env"] != env || len(g.Signals[0].Targets) != 1 {
+			t.Fatalf("the change in %s is %+v, %v", env, g.Signals, err)
+		}
+		ids[g.Signals[0].ID] = env
+	}
+	if len(ids) != 2 {
+		t.Errorf("the changes are %v, want one in each environment", ids)
+	}
+}
+
 func texts(refs []entity.Ref) (out []string) {
 	for _, r := range refs {
 		out = append(out, r.String())

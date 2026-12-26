@@ -257,9 +257,6 @@ func (v platformView) PlatformTx(ctx context.Context, fn func(sql.Tx) error) err
 
 func (v platformView) run(ctx context.Context, cross bool, call func(sql.Tx) error) error {
 	fn := func(t sql.Tx) error {
-		if err := driver.Guard(ctx, t.(*tx).raw, v.act); err != nil {
-			return err
-		}
 		if err := call(t); err != nil {
 			return err
 		}

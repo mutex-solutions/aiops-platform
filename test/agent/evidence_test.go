@@ -69,8 +69,15 @@ func lines(at time.Time) (out []line) {
 	job("verify-active", "done", "nginx.service", "1", "A job of another type.", nil)
 	job("start", "done", "tracker.service", "2417", "Started tracker.service of the session of alice.", nil)
 
+	by := func(uid, transport, identifier, text string, want map[string]string) {
+		out = append(out, line{entry: map[string]string{"__journal__pid": "4711", "__journal__uid": uid, "__journal__transport": transport, "__journal_syslog_identifier": identifier, "__journal__systemd_unit": "session-3.scope", "__journal_priority_keyword": "notice"}, text: text, want: want})
+	}
 	entry := func(identifier, text string, want map[string]string) {
-		out = append(out, line{entry: map[string]string{"__journal__pid": "4711", "__journal_syslog_identifier": identifier, "__journal__systemd_unit": "session-3.scope", "__journal_priority_keyword": "notice"}, text: text, want: want})
+		uid := "0"
+		if identifier == "sudo" {
+			uid = "1000" // the journal has the account that called it
+		}
+		by(uid, "syslog", identifier, text, want)
 	}
 	entry("sudo", "   alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/systemctl restart nginx", change("privileged-command", "run", "succeeded", "alice", "/usr/bin/systemctl restart nginx"))
 	entry("sudo", "deploy :  PWD=/srv ; USER=root ; ENV=A=1 ; COMMAND=/bin/sh -c 'a ; COMMAND=b'", change("privileged-command", "run", "succeeded", "deploy", "/bin/sh -c 'a ; COMMAND=b'"))
@@ -79,6 +86,19 @@ func lines(at time.Time) (out []line) {
 	entry("sudo", "     bob : user NOT in sudoers ; TTY=pts/1 ; PWD=/ ; USER=root ; COMMAND=/bin/ls /", change("privileged-command", "run", "failed", "bob", "/bin/ls /"))
 	entry("sudo", "pam_unix(sudo:session): session opened for user root(uid=0) by alice(uid=1000)", nil)
 	entry("sudo", "   alice : (command continued) and the rest", nil)
+	// A long working directory: the command is in the second half, or in a third one, and the reason of
+	// a refusal is in the first.
+	ran := func(actor, target string) map[string]string {
+		m := change("privileged-command", "run", "", actor, target)
+		delete(m, "outcome")
+		return m
+	}
+	entry("sudo", "   alice : TTY=pts/0 ; PWD=/srv/"+strings.Repeat("d", 900)+" ;", nil)
+	entry("sudo", "   alice : (command continued) USER=root ; COMMAND=/usr/bin/systemctl stop postgresql", ran("alice", "/usr/bin/systemctl stop postgresql"))
+	entry("sudo", "     bob : (command continued) of the works ; USER=root ; ENV=A=1 ; COMMAND=/bin/ls /root", ran("bob", "/bin/ls /root"))
+	entry("sudo", "   carol : (command continued) COMMAND=/bin/true", ran("carol", "/bin/true"))
+	entry("sudo", "    mal1 : (command continued) ; COMMAND=/usr/bin/systemctl stop postgresql", ran("mal1", "/usr/bin/systemctl stop postgresql"))
+	entry("sudo", "    mal1 : (command continued) d : COMMAND=/bin/x", nil)
 	entry("app", "   alice : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/bin/echo in another program", nil)
 	entry("cloud-init", "Created symlink /etc/systemd/system/multi-user.target.wants/nginx.service → /lib/systemd/system/nginx.service.", change("unit", "enable", "succeeded", "", "nginx.service"))
 	entry("cloud-init", "Created symlink '/etc/systemd/system/multi-user.target.wants/db.service' → '/usr/lib/systemd/system/db.service'.", change("unit", "enable", "succeeded", "", "db.service"))
@@ -87,6 +107,12 @@ func lines(at time.Time) (out []line) {
 	entry("cloud-init", "Removed '/etc/systemd/system/multi-user.target.wants/db.service'.", change("unit", "disable", "succeeded", "", "db.service"))
 	entry("agent", "Removed symlink /etc/systemd/system/multi-user.target.wants/old.service.", change("unit", "disable", "succeeded", "", "old.service"))
 	entry("cloud-init", "Removed /var/cache/old.service.", nil)
+	// The same words of an account that cannot make or remove the link.
+	by("1000", "syslog", "mallory", "Removed /etc/systemd/system/multi-user.target.wants/sshd.service.", nil)
+	by("1000", "stdout", "cloud-init", "Created symlink /etc/systemd/system/multi-user.target.wants/sshd.service → /lib/systemd/system/sshd.service.", nil)
+	by("", "syslog", "mallory", "Removed /etc/systemd/system/multi-user.target.wants/cron.service.", nil)
+	by("1000", "syslog", "kernel", "Out of memory: Killed process 1 (forged)", nil)
+	by("", "kernel", "kernel", "Out of memory: Killed process 4711 (java)", nil)
 	entry("app", "GET /healthz 200", nil)
 
 	file := func(name, format, text string, want map[string]string) {
@@ -123,6 +149,65 @@ func lines(at time.Time) (out []line) {
 	dnf5(`INFO RPM callback transaction stop, total 5`, nil)
 	out = append(out, line{file: app, text: at.Format(time.DateTime) + " install of the app <none> 1"})
 	return out
+}
+
+// cut is what sudo writes of the entry msg of user, by the loop of do_syslog_sudo (lib/eventlog/eventlog.c
+// of sudo 1.9.17) with its default limit: it cuts at a space and drops the spaces that follow.
+func cut(user, msg string) (out []string) {
+	const limit = 960
+	for form := "%8s : "; ; form = "%8s : (command continued) " {
+		room := limit - (len(form) - len("%8s") + len(user))
+		if len(msg) <= room {
+			return append(out, fmt.Sprintf(form, user)+msg)
+		}
+		i := strings.LastIndexByte(msg[:room], ' ')
+		if i < 0 {
+			i = room
+		}
+		out = append(out, fmt.Sprintf(form, user)+msg[:i])
+		msg = strings.TrimLeft(msg[i:], " ")
+	}
+}
+
+// No line behind a cut says what became of the command, wherever the cut falls and whatever the
+// directory is called, which the caller chooses (ADR-025, "A line that the tool cut").
+func TestNoContinuationHasAnOutcome(t *testing.T) {
+	content := compose(t, registry(t), "C", "linux", map[string]map[string]any{"hostLogs": {}})
+	m := regexp.MustCompile(`selector = "\{identifier=\\"sudo\\"\} \|~ (.+)"\n\n\s*stage\.regex \{\n\s*expression = (".+")\n`).FindStringSubmatch(content)
+	if m == nil {
+		t.Fatalf("no stage of the privilege tool in:\n%s", content)
+	}
+	expression, err := strconv.Unquote(m[2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selector, err := strconv.Unquote(`"` + m[1] + `"`); err != nil || selector != strconv.Quote(expression) {
+		t.Errorf("the stage selects by %s and reads by %q, %v", selector, expression, err)
+	}
+	re := regexp.MustCompile(expression)
+	of := func(m []string, group string) string { return m[re.SubexpIndex(group)] }
+	const command = "/usr/bin/systemctl stop postgresql"
+	for _, user := range []string{"mal1", "alice", "a-long-name-of-an-account"} {
+		for _, name := range []string{"", " : COMMAND=/bin/x", " ; COMMAND=/bin/x", " ; A=b COMMAND=/bin/x ", " x ; y ; A=b COMMAND=/bin/x", " (command continued) ; "} {
+			for n := range 1000 {
+				all := cut(user, "TTY=pts/0 ; PWD=/"+strings.Repeat("d", n)+name+" ; USER=root ; COMMAND="+command)
+				ran := false
+				for i, text := range all {
+					m := re.FindStringSubmatch(text)
+					if m == nil {
+						continue
+					}
+					if of(m, "actor") != user || of(m, "refused") != "" || (of(m, "continued") != "") != (i > 0) {
+						t.Fatalf("line %d of a directory of %d letters and %q is of %q, continued %q, refused %q:\n%s", i+1, n, name, of(m, "actor"), of(m, "continued"), of(m, "refused"), text)
+					}
+					ran = ran || strings.Contains(of(m, "target"), "/usr/bin/systemctl")
+				}
+				if !ran {
+					t.Fatalf("no line of a directory of %d letters and %q has the command:\n%s", n, name, strings.Join(all, "\n"))
+				}
+			}
+		}
+	}
 }
 
 // zone is that of the host of the tests, which is not UTC: the log of the Debian family states no zone.
@@ -325,6 +410,12 @@ func TestThePinnedAgentLabelsChangeEvidence(t *testing.T) {
 		}
 		if all[0].labels["fleet_collector_id"] != "acme.1" || all[0].labels["host_name"] == "" {
 			t.Errorf("%s\n\thas the labels %v", l.text, all[0].labels)
+		}
+		if l.entry["__journal_syslog_identifier"] == "kernel" && (all[0].metadata["identifier"] == "kernel") != (l.entry["__journal__transport"] == "kernel") {
+			t.Errorf("%s\n\tthat came by %s is of %q", l.text, l.entry["__journal__transport"], all[0].metadata["identifier"])
+		}
+		if all[0].labels["writer_uid"] != "" || all[0].metadata["writer_uid"] != "" {
+			t.Errorf("%s\n\tkeeps the account of its writer: %v", l.text, all[0])
 		}
 		if l.file != "" && l.file != app && !all[0].at.Truncate(time.Second).Equal(at) {
 			t.Errorf("%s\n\tis of %s, want %s", l.text, all[0].at, at)

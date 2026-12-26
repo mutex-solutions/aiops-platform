@@ -245,11 +245,15 @@ func distribution(ctx context.Context, g Go, main string, input []byte, contrib 
 		if path != rootModule {
 			g.Dir = mod.Dir // its own go.mod and go.sum hold what its tests need
 		}
-		ran, err := suitesRan(ctx, g, io.Discard, "", slices.DeleteFunc(slices.Clone(pkgs), func(p Package) bool { return p.Module.Path != path }))
+		maps.Copy(m.Ran, g.Suites) // the manifest names those of its plugins alone
+		ran, err := suitesRan(ctx, g, io.Discard, "", slices.DeleteFunc(slices.Clone(pkgs), func(p Package) bool { return p.Module.Path != path || g.Suites[p.ImportPath] != nil }))
 		if err != nil {
 			return nil, err
 		}
 		maps.Copy(m.Ran, ran)
+		if g.Suites != nil {
+			maps.Copy(g.Suites, ran)
+		}
 	}
 	return m.Write()
 }

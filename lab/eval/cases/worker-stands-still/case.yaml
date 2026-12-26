@@ -1,0 +1,11 @@
+# The worker waits for a lock that nobody gives back. It answers the probe for a hang, so nothing
+# restarts it, and sends no order any more.
+version: 1
+id: worker-stands-still
+target: workload
+needs: [cluster]
+path: app
+inject:   {run: inject.sh, timeout: 2m}
+tookHold: {run: took-hold.sh, timeout: 10m}
+heal:     {run: heal.sh, timeout: 5m}
+healed:   {run: healed.sh, timeout: 15m}

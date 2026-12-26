@@ -1,0 +1,34 @@
+[[alerts 6d62dd54f9e6c57d]]
+host-disk-full firing since 2027-01-12T09:14:00Z
+fleet_collector_id=default.0190a5c2 host_name=web-1
+summary: / of web-1 is 97 % full
+newest cluster: 1 of the alerts started within five minutes of the newest start, the first at 2027-01-12T09:14:00Z
+[[end alerts 6d62dd54f9e6c57d]]
+
+[[group b087ad27543c6cec]]
+alerts of the incident: 1, active: 1, not shown: 0
+[[end group b087ad27543c6cec]]
+
+[[runbooks 5eeefdbee69c9ed8]]
+runbooks/host.md: the host runbook for tool-logs-query
+[[end runbooks 5eeefdbee69c9ed8]]
+
+[[answer 8335701127e51f65]]
+Answer with one JSON object, with no text around it, and with every one of these keys:
+summary: text; what happened and to whom, in one to three sentences.
+cause: text; why it happened and how the evidence shows it. Say so when it is not known.
+rootCause: object with "kind", one of service, workload, host, namespace, cluster, unknown, and "names", a list of {"label", "value"} that name the entity as the alerts spell it; an empty list for unknown.
+evidence: list of {"result", "shows"}; the id of a tool result, such as r7, and what it shows in one sentence.
+suspectChangeId: text; the id of a change of the list that you were given, or empty.
+actionsTaken: list of texts; what you looked at.
+confidence: number from 0 to 1.
+followUps: list of texts; what a person should do or check next.
+[[end answer 8335701127e51f65]]
+
+[[footer b5c719c3065d561c]]
+signal logs: tool-logs-query, LogQL, the logs of every cluster and host
+host runbook: runbooks/host.md, read it with tool-runbook-fetch
+no tool is offered for: metrics, traces, profiles
+the ledger holds no change for this key, its hosts or its namespace since 2027-01-11T09:14:00Z
+the kernel did not read host change evidence; the lines are in the logs, under evidence=change
+[[end footer b5c719c3065d561c]]

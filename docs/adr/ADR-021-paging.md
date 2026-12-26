@@ -132,6 +132,56 @@ every minute.
     profiles say it in one sentence, and name the cure: a receiver or a monitor outside that
     machine, such as an external provider with a heartbeat target of its own.
 
+## As built, 2026-12-24
+
+Decided under the owner's delegation of 2026-12-05.
+
+12. **The beat comes to `paging` by the event `signal.received`**, which `signal-core` writes with the
+    group of the payload. So a beat proves the ingest, its job and the outbox. One that waited in a
+    queue for longer than the timeout ends no silence.
+
+13. **`stack-provisioning` writes the alert router of a tenant**, in the saga `tenant/create`: the rule
+    of the beat into the namespace `watchdog` of the ruler, and the whole configuration, since a
+    tenant's own takes the place of the fallback file that holds the page path (ADR-005 decision 16).
+    Every alert goes to the ingest; the page path goes to the receiver of the operator, which the
+    config of the row repeats; the beat has a route of its own, and a second one before it where the
+    provider returned a target. Once a minute the row compares what each tenant should have with the
+    digest of what it wrote, so a new receiver, a new target or a tenant that was there before comes by
+    itself. It joins the consumers of `tenantMint` for that. Each write makes a new ingest token of the
+    name `alert-router` and ends the one before, so nobody keeps the text of one.
+
+    While the dispatcher of `oncallProviders` restarts, or at the start of a process, the row read no target and wrote
+    a configuration without one: the monitor of the provider missed its beats until the next minute put the route back.
+    Decided under the owner's delegation of 2026-12-05 (2026-12-25), as ADR-068 decision 8 has it for the sweep: (a) the
+    row asks the committed composition, and while a provider of the key is to run here and is not `ACTIVE`, or admission
+    alone keeps it out, a tenant keeps what was written for it, and one with nothing yet gets a configuration with no
+    target, which the next look corrects; (b) nothing is written meanwhile, so a dispatcher that stays down holds up
+    the first tenant of a site; (c) the last target is kept in the row's own store, a second truth beside that of
+    `paging`. Taken: (a).
+
+14. **The internal listener of the gateway gains two paths** for a token of the administrators:
+    `/admin/metrics/prometheus/config/v1/rules/watchdog`, one namespace and no other, and
+    `/admin/metrics/api/v1/alerts` (`04` section 4.1).
+
+15. **In the compose file the alerts go by `alert-path`**, a proxy of the pinned image of the gateway
+    that passes the one prefix `/v1/ingest/` from the network of the backends to the kernel. A network
+    that both are on would let the kernel reach a store with any tenant in the header (`00` section
+    5.7). In the chart a network policy has a direction, so there is no such service.
+
+16. **`watchdog: expected` is set where the route is**: in the patch of `self-host-full` and of the
+    chart, beside `alertRouter` of `stack-provisioning`. A profile that set it on its own would report
+    a silence on every site that no alert router can reach. `dev` has neither: its replay posts to the
+    ingest itself, and the row says at its start that no alert router sends there.
+
+17. **`aiopsctl platform-health snippet`** prints the rules, the routes and the config of `paging` for a
+    site with its own ruler, with the timeout that goes with the intervals. It is a row of `aiops-cli`, so
+    each `aiopsctl` has it, that of `aiops-only` too. `TestTheSnippetForAiopsOnly` of `cmd/aiopsctl` runs it on the
+    commands of a release and has the profile `aiops-only` take the patch that it prints (2026-12-25).
+
+18. **Boot warns on stderr where `AIOPS_TELEMETRY_DISABLED` is set** (decision 6): one line that names the
+    switch and the rule group, whether or not the site has one, which boot cannot know. `aiopsctl`, which
+    exports nothing, prints none.
+
 ## Proof
 
 | Case | Where |
@@ -151,3 +201,48 @@ every minute.
 - `paging` emits two events, and `router` maps them.
 - The first release has both watchers in every profile that composes a metrics store, with no
   on-call provider.
+
+## Addition of 2026-12-24 (S8b): the gauge, the notice and the test alert as built
+
+Status: accepted under the owner's delegation of 2026-12-05.
+
+11. **The gauge.** `plugin-inventory` takes a sample every 15 seconds, by the time of the system and
+    not by `clock`, which would bring the row into the restart closure of a row that it watches.
+    - The list is `keys` of its row. `aiops-base` sets the nine of decision 5. A config replaces the
+      whole one before it, so a bundle that adds a key writes the list again, and a test holds the
+      nine in each server profile.
+    - **A process says nothing of a key whose providers are composed for another role alone.** By the
+      letter of decision 5 the edge process of a split site would write 0 for `notifiers`, and
+      `PagePathBroken`, which takes the least value of a key, would fire for ever. Where no role
+      composes a provider, the value is 0.
+    - The rule fires until `signals`, `notifiers`, `pii` and `oncallProviders` have their rows in the
+      profile. That is what it is for: no page can leave such a site. `aiops-base` has the four, so
+      each key reads 1 on `dev` and `self-host-full` as they are shipped, with no on-call provider
+      too, since `paging` provides the registry of them (`TestTheShippedProfilesAreWhole`, which turns
+      `stack-provisioning` off: it waits for a gateway and is on no way of a page).
+
+12. **The notice of a receiver that is `none`** (decision 8) is a warning that `plugin-inventory` logs at
+    each start of the row, by `platformHealth: none` in its config. The chart and `prepare.sh` write
+    it with the list of keys. Options: (a) as stated; (b) a variable of the environment that `boot`
+    reads, one more switch of the launcher for one line of text. Taken: (a). In `aiops-only` the chart
+    writes no such row, since the router there is the customer's and may well have a receiver.
+
+13. **`aiopsctl platform-health test`** is the row `command-platform-health` of `aiops-stack-cli`. The
+    alert router has no route from outside the backends, and the command goes to it and not through
+    the kernel, so `--url` names it: from beside the backends, or a forwarded port. The notes of the
+    chart and `prepare.sh` print the whole line. The alert has the labels of the group and a key of its
+    own, by which a second test is not held back for the hour of `repeat_interval`, and it ends by
+    itself after 5 minutes. Then the command asks the router who gets the alert, and fails where that is
+    nobody.
+
+14. **What the review of the release changed** (2026-12-25, decided under the owner's delegation of 2026-12-05).
+    - *An old beat reaches no provider.* Decision 12 of the part above, that a beat which waited in a queue for longer than the timeout ends no silence, held for the watch
+      of `paging` alone. The monitor of a provider got it all the same, and so did a beat that the outbox brought twice.
+    - *`GET /v1/oncall` answers without the address of the monitor.* An engine may ask for no key there, so whoever knows the address
+      can keep the monitor quiet while the alert router is down, and each viewer read it. `Watch` of the key keeps it for `stack-provisioning`,
+      which writes it into the configuration of the router.
+    - *The job of a page reads the incident again once the row of the page is there*, and asks nobody where it has ended. An end that came
+      between the first read and the row had found no page, and the provider went on to escalate. One that comes later finds the row.
+    - *The snippet for a site with its own alert router asks for the metrics address.* `aiopsctl platform-health snippet` wrote a patch that
+      gave the exporter of the kernel no destination, so the rule that watches its series fired for good, or watched nothing. `--metrics` names the
+      address that takes OTLP over HTTP. Without it the rules on the page path are left out, and the text says so.

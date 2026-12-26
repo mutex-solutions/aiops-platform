@@ -1,0 +1,70 @@
+// The wire form of the oncallProviders registry (06-c3-chatops-oncall.md section 8;
+// 07-c4-plugin-sdk.md section 4.6): the contribution interface Provider with its five calls, and the
+// optional call of Heartbeater, which a registration says that it has. Every field of the Go types is
+// here, under its name in snake case. A word of a list, such as a state, is a string: each side holds
+// it to its own list. The file imports nothing and carries no option.
+syntax = "proto3";
+
+package aiops.def.oncallproviders.v0;
+
+service Provider {
+  rpc WhoIsOnCall(WhoRequest) returns (OnCall);
+  rpc Page(PageRequest) returns (PageRef);
+  rpc Ack(PageAction) returns (Done);
+  rpc Resolve(PageAction) returns (Done);
+  rpc Status(PageRef) returns (PageStatus);
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatTarget);
+}
+
+message WhoRequest {
+  string policy = 1; // the provider's own reference
+}
+
+message OnCall {
+  repeated Responder responders = 1; // whoever is asked first at the front
+}
+
+message Responder {
+  string subject = 1;
+  string name = 2;
+}
+
+message PageRequest {
+  string incident_id = 1; // the provider's dedup key: one page for each
+  string policy = 2;
+  string key = 3; // the correlation key of the incident
+  string priority = 4; // P1 to P4
+  string title = 5;
+  string url = 6;
+}
+
+message PageRef {
+  string incident_id = 1;
+  string ref = 2; // the provider's own id of the page
+}
+
+message PageAction {
+  PageRef page = 1; // with no ref where the answer that said it was lost
+  string policy = 2;
+  string by = 3;
+  string via = 4; // link, api, chat or provider
+}
+
+message PageStatus {
+  string state = 1; // open, acked or resolved
+  string by = 2;
+  bool unanswered = 3;
+}
+
+message HeartbeatRequest {}
+
+message HeartbeatTarget {
+  string url = 1;
+}
+
+message Done {}
+
+// The spec of a Register of a provider.
+message RegisterSpec {
+  bool heartbeat = 1; // it has the call Heartbeat
+}

@@ -72,7 +72,8 @@ func (p *postureProcess) push(t *testing.T, token, scanner, scope, format string
 }
 
 // report is a report of the first family of payloads for one workload, and scan the result of the
-// second one for it. Both have the ids of the scanner and a text of ours.
+// second one for it. Both have the ids of the scanner and a text of ours, and one severity: the priority
+// of an incident is that of what was read when it opened, which may be the push of either scanner.
 func report(name string, results ...string) string {
 	var list []string
 	for _, r := range results {
@@ -87,7 +88,7 @@ func scan(name string, results ...string) string {
 	var list []string
 	for _, r := range results {
 		id, status, _ := strings.Cut(r, " ")
-		list = append(list, fmt.Sprintf(`{"controlID":%q,"name":"synthetic name of %s","status":{"status":%q}}`, id, id, status))
+		list = append(list, fmt.Sprintf(`{"controlID":%q,"name":"synthetic name of %s","severity":"high","status":{"status":%q}}`, id, id, status))
 	}
 	return fmt.Sprintf(`{"resourceID":"apps/v1/shop/Deployment/%s","controls":[%s]}`, name, strings.Join(list, ","))
 }
@@ -145,7 +146,7 @@ func TestComplianceTwoReplicasOnDSN(t *testing.T) {
 		return strings.Join(out, ", ")
 	}
 	one.until("the incidents", func() bool {
-		return open("acme") == "control:workload-03 P4, control:workload-04 P3" && open("globex") == "control:workload-03 P4, control:workload-04 P4"
+		return open("acme") == "control:workload-03 P3, control:workload-04 P3" && open("globex") == open("acme")
 	})
 	if a, b := len(x.cases.Kept("acme")), len(x.cases.Kept("globex")); a != 2 || b != 2 {
 		t.Errorf("there are %d and %d incidents, want one for each control that fails", a, b)
@@ -155,7 +156,7 @@ func TestComplianceTwoReplicasOnDSN(t *testing.T) {
 		t.Fatalf("the findings are %+v, %v; want 6", found, err)
 	}
 	for _, f := range found {
-		clean := strings.HasPrefix(f.Rule, "disallow-host-path/") || f.Rule == "C-0048"
+		clean := strings.HasPrefix(f.Rule, "disallow-host-path/")
 		if (f.Text != "") != clean || f.Title == "" {
 			t.Errorf("a finding is shown as %+v", f)
 		}
@@ -166,7 +167,7 @@ func TestComplianceTwoReplicasOnDSN(t *testing.T) {
 			t.Fatalf("%s: %d rows, %v", query, len(rows), err)
 		}
 		for _, row := range rows {
-			if strings.Contains(row, "synthetic name of C-0041") || strings.Contains(row, "synthetic name of C-0013") || strings.Contains(row, "synthetic text of team") {
+			if strings.Contains(row, "synthetic name of") || strings.Contains(row, "synthetic text of team") {
 				t.Errorf("the text of a rule that is not clean is stored: %s", row)
 			}
 		}
@@ -179,7 +180,7 @@ func TestComplianceTwoReplicasOnDSN(t *testing.T) {
 	two.push(t, tokens["acme"], "kyverno", "shop", "openreports", later, report("web", "disallow-host-path/autogen-host-path pass", "disallow-host-ports/autogen-host-ports-none pass"))
 	two.push(t, tokens["acme"], "kubescape", "shop", "kubescape", later, scan("web", "C-0048 passed", "C-0041 failed", "C-0044 passed"))
 	two.until("the score after a fix", is(two, "acme", 2, 3, 0))
-	two.until("the end of an incident", func() bool { return open("acme") == "control:workload-03 P4" })
+	two.until("the end of an incident", func() bool { return open("acme") == "control:workload-03 P3" })
 	reasons := map[string]string{}
 	all, err := two.c.Findings(acme, compliance.Filter{Control: "workload-04"})
 	for _, f := range all {

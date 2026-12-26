@@ -20,7 +20,10 @@ import (
 // released is the digest of the catalogue of each version. A score is compared with one of the same
 // version alone, so a change of a control or of its rules is a new version, and a line here (ADR-018
 // decision 9).
-var released = map[int]string{1: "dadc0b2d237d77995e98db7590f5580b6230b35526d9c04fbad0b632469196e1"}
+var released = map[int]string{
+	1: "dadc0b2d237d77995e98db7590f5580b6230b35526d9c04fbad0b632469196e1",
+	2: "05ebca60d12da93ef2366cfe6c3eb17ee5f97c2dbba9a1c981779393b8dadda3",
+}
 
 func shipped(t *testing.T) *Catalogue {
 	t.Helper()
@@ -95,8 +98,31 @@ func TestTheBuildRefuses(t *testing.T) {
 	if _, err := Build([]byte(twice), []byte(table)); err == nil || !strings.Contains(err.Error(), "evidence for") {
 		t.Errorf("one rule for two controls: %v", err)
 	}
-	if _, err := Build([]byte(good), []byte(strings.Replace(table, `"references":["CIS 5.2.1"],"clean":false`, `"references":["CIS 5.2.1"],"clean":true`, 1))); err == nil || !strings.Contains(err.Error(), "marked clean") {
-		t.Errorf("a restricted rule that is marked clean: %v", err)
+	for what, x := range map[string][2]string{
+		"a restricted rule":                          {`"references":["CIS 5.2.1"],"clean":false`, `"references":["CIS 5.2.1"],"clean":true`},
+		"a rule that a file of a framework may name": {`"references":["Pod Security Standards"],`, `"references":["Pod Security Standards"],"listed":true,`},
+	} {
+		if _, err := Build([]byte(good), []byte(strings.Replace(table, x[0], x[1], 1))); err == nil || !strings.Contains(err.Error(), "marked clean") {
+			t.Errorf("%s that is marked clean: %v", what, err)
+		}
+	}
+}
+
+// The scanner writes the name that the framework of its scan gives to a rule. The files of three
+// frameworks of which nothing may ship list these rules at the commit of the table, with a name of
+// their own or with the numbers of their criteria behind it (licence record section 14).
+func TestNoTextOfARuleThatAFrameworkNames(t *testing.T) {
+	c := shipped(t)
+	for _, id := range strings.Fields("C-0013 C-0016 C-0017 C-0035 C-0038 C-0041 C-0044 C-0046 C-0048 C-0057 C-0078 C-0260 C-0262 C-0263") {
+		if got := c.Text("kubescape", id, "a title that is not ours"); got != "" {
+			t.Errorf("%s shows %q", id, got)
+		}
+	}
+	// By its number alone a criterion is known in any text.
+	for text, want := range map[string]bool{"a synthetic title (CC6.1 ,CC6.2)": true, "a synthetic title (ISM-1246)": true, "0xCC61": false, "prism-1 of the lab": false} {
+		if got := c.Text("kubescape", "C-0074", text) == ""; got != want {
+			t.Errorf("the text %q is held back: %v, want %v", text, got, want)
+		}
 	}
 }
 
@@ -153,7 +179,7 @@ func TestNoContentNamesABenchmark(t *testing.T) {
 	// Content is what ships as it is, and a fixture is what a test reads. The texts of licences and
 	// the code are neither.
 	content := regexp.MustCompile(`(^|/)(testdata|fixtures|cassettes|personas|rules|runbooks|playbooks|dashboards|content)/|^(dist/(bundles|profiles)|deploy|agent|lab|examples|contrib)/|^plugins/compliance/internal/catalogue/.*\.json$`)
-	seen, names := 0, regexp.MustCompile(restricted)
+	seen, names, date := 0, regexp.MustCompile(restricted), []byte("iso8601") // a norm of dates, by which a package is named in an SBOM
 	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -183,7 +209,7 @@ func TestNoContentNamesABenchmark(t *testing.T) {
 		if bytes.IndexByte(raw[:min(len(raw), 8000)], 0) >= 0 {
 			return nil // no text
 		}
-		if found := names.Find(raw); found != nil {
+		if found := names.Find(bytes.ReplaceAll(raw, date, nil)); found != nil {
 			t.Errorf("%s names %q", at, found)
 		}
 		return nil
@@ -192,5 +218,27 @@ func TestNoContentNamesABenchmark(t *testing.T) {
 	}
 	if seen < 50 {
 		t.Errorf("%d files were read, which is not the content of the repository", seen)
+	}
+}
+
+// MITRE lets a copy be made that reproduces its designation and its licence: NOTICE has the file as it was read,
+// whose digest the register holds.
+func TestTheNoticeHoldsTheLicenceOfTheTechniques(t *testing.T) {
+	const root = "../../../../"
+	notice, err := os.ReadFile(root + "NOTICE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	register, err := os.ReadFile(root + "tools/upstream-components.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := "\n" + strings.Repeat("-", 70) + "\n"
+	_, text, _ := strings.Cut(string(notice), "\nMITRE ATT&CK v20.2\n")
+	_, text, _ = strings.Cut(text, line)
+	text, _, _ = strings.Cut(text, line)
+	sum := sha256.Sum256([]byte(text + "\n"))
+	if !strings.Contains(string(register), "/v20.2/LICENSE.txt, SHA-256 "+hex.EncodeToString(sum[:])) {
+		t.Errorf("NOTICE does not hold LICENSE.txt of attack-stix-data v20.2 word for word, but %q", text)
 	}
 }

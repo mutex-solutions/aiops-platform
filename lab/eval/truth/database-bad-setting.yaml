@@ -1,0 +1,6 @@
+# The jobs of the report fail too, a few minutes earlier: their incident is another one, with another rule.
+version: 1
+case: database-bad-setting
+rootCause: workload:shop-east/shop/StatefulSet/shop-db
+rule: workload-down
+firstAlert: {from: 2m, to: 14m}

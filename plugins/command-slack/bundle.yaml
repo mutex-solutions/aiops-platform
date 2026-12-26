@@ -1,0 +1,4 @@
+# The row of aiops/command-slack as an artifact carries it: one row, disabled. The bundle
+# aiops-chatops-slack-cli composes it for the profile cli.
+- insert:
+    - {id: command-slack, plugin: aiops/command-slack, roles: [api, worker], enabled: false}

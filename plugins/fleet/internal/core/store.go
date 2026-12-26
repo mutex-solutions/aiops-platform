@@ -13,7 +13,8 @@ import (
 // schema is version 1. Each table is one of the tenant of the handle. agent and agent_status have
 // a row for each agent, made and deleted together: the first changes with an enrolment, and the
 // second holds all that a poll reads of an agent and writes. There is no table rollout, whose
-// rows exist in hosted alone (ADR-068 decision 1).
+// rows exist in hosted alone (ADR-068 decision 1). agent_view is what the dashboards read, of the
+// tenant default alone (ADR-064, the addition on the reader login).
 const schema = `CREATE TABLE agent (
 	tenant_id text NOT NULL,
 	id text NOT NULL,
@@ -87,7 +88,9 @@ CREATE TABLE served_config (
 	templates text NOT NULL,
 	computed_at timestamptz NOT NULL,
 	PRIMARY KEY (tenant_id, composition_key)
-);`
+);
+CREATE VIEW agent_view WITH (security_barrier) AS SELECT a.id, a.name, a.kind, s.state, s.last_seen, s.stopped, s.agent_version, s.remote_config_status, s.error_message, s.withheld, a.enrolled_at, a.last_enrolled_at
+	FROM agent a JOIN agent_status s ON s.tenant_id = a.tenant_id AND s.agent_id = a.id WHERE a.tenant_id = 'default';`
 
 // The values of agent.status.
 const active, revoked = "active", "revoked"

@@ -1,0 +1,18 @@
+# The manifest of acme/asset-tool, a tool in Python that a site installs as a remote plugin. aiops-sdk
+# manifest writes the whole of plugin.yaml from this file and the decorators of the package.
+manifestVersion = "1.0"
+id = "acme/asset-tool"
+version = "0.1.0"
+title = "Asset tool"
+description = "A tool that says where a host stands and who looks after it, from the list of its row."
+license = "Apache-2.0"
+publisher = {id = "acme"}
+source = "https://example.com/acme/asset-tool"
+support = {url = "https://example.com/acme/asset-tool/issues"}
+stability = "experimental"
+scope = ["process"]
+runtimes = ["remote"]
+entrypoint = "python -m acme_asset_tool"
+
+[python]
+module = "acme_asset_tool"

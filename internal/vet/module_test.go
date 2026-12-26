@@ -53,7 +53,7 @@ import (
 
 func init() {}
 `,
-		"echo/extra.go":                  "package echo\n\nimport _ \"" + sdk + "/sdk/gate\"\nimport _ \"" + sdk + "/sdk/guard\"\nimport _ \"" + sdk + "/sdk/entity\"\n",
+		"echo/extra.go":                  "package echo\n\nimport _ \"" + sdk + "/sdk/gate\"\nimport _ \"" + sdk + "/sdk/guard\"\nimport _ \"" + sdk + "/sdk/readtool\"\nimport _ \"" + sdk + "/sdk/entity\"\n",
 		"echo/internal/client/client.go": "package client\n\nfunc start(f func()) { go f() }\n",
 		"echo/plugin_test.go":            "package echo_test\n\nimport _ \"" + sdk + "/sdk/def/echoers/v0/fake\"\n",
 		"echo/testdata/x/x.go":           "package x\n\nfunc init() {}\n",

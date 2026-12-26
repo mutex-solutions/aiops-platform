@@ -1,0 +1,11 @@
+{
+  "metadata": {"clusterContextMetadata": {}, "targetMetadata": {"clusterContextMetadata": {"namespaceToNumberOfResources": {"shop": 1}}}, "scanMetadata": {"scanningTarget": 0}},
+  "results": [
+    {"resourceID": "apps/v1/shop/Deployment/web", "controls": [
+      {"controlID": "C-0048", "name": "synthetic text of the second family", "severity": "high", "status": {"status": "failed"}},
+      {"controlID": "C-0041", "name": "synthetic text of the second family", "severity": "high", "status": {"status": "failed"}},
+      {"controlID": "C-0044", "name": "synthetic text of the second family", "severity": "high", "status": {"status": "passed"}},
+      {"controlID": "C-0013", "name": "synthetic text of the second family", "severity": "high", "status": {"status": "failed"}}
+    ]}
+  ]
+}

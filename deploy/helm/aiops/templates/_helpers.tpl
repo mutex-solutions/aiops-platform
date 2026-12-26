@@ -64,3 +64,30 @@ resources: {requests: {storage: {{ .size }}}}
 {{- else if hasSuffix "Mi" $q }}{{ mulf (trimSuffix "Mi" $q | float64) 1024 | int64 }}
 {{- else }}0{{ end }}
 {{- end }}
+
+{{/* The configuration of the alert router for a tenant that has none of its own: the page path of the
+platform goes to the operator, and nothing else goes anywhere. A receiver that names a Secret has the
+whole of it there. */}}
+{{- define "aiops.alertRouter" -}}
+{{- $r := .Values.platformHealth.receiver -}}
+route:
+  receiver: nobody
+  routes:
+    - receiver: {{ ternary "nobody" "platform-health" (eq (toString $r) "none") }}
+      matchers: ['rule_group="platform-page-path"']
+      group_by: [alertname, key]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 1h
+receivers:
+  - name: nobody
+  {{- if kindIs "map" $r }}
+  - name: platform-health
+    {{- with $r.webhook }}
+    webhook_configs: [{url: {{ .url | quote }}, send_resolved: true, max_alerts: 50}]
+    {{- end }}
+    {{- with $r.email }}
+    email_configs: [{to: {{ .to | quote }}, from: {{ .from | quote }}, smarthost: {{ .smarthost | quote }}, send_resolved: true{{ if .username }}, auth_username: {{ .username | quote }}, auth_password: {{ .password | quote }}{{ end }}}]
+    {{- end }}
+  {{- end }}
+{{- end }}

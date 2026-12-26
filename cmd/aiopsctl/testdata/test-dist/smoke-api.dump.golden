@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump
-digest sha256:79116df09ed1570f7c2e4b7616cee7230df95df5613b4471b278c3de76a310ff
+digest sha256:2e8e7d65872c62e0ccab2ef383b2c8cdad8098aa8a4a8498c57b1540b1c56f99
 roles api
 
 ##  (layer 0)

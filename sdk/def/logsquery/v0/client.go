@@ -25,10 +25,11 @@ type Ask = queryapi.Ask
 // Server is a store that a provider reaches over HTTP. Its Ask is an Ask.
 type Server = queryapi.Server
 
-// BaseURL returns the base of the API below prefix at endpoint. The provider names prefix,
-// which the dialect fixes. It refuses an endpoint that is no http or https URL or that holds
-// a user, a query or a fragment.
-func BaseURL(endpoint, prefix string) (string, error) { return queryapi.BaseURL(endpoint, prefix) }
+// Config is the config of a row that reads a store over HTTP, and its Open gives the Server of the row.
+type Config = queryapi.Config
+
+// Auth is the credential in it.
+type Auth = queryapi.Auth
 
 // Client returns the Querier that speaks the dialect with the store behind ask: it checks a
 // request, writes it as a call and reads the answer. A provider and the fake differ in ask
@@ -149,6 +150,9 @@ func streams(data json.RawMessage) ([]Stream, error) {
 	}
 	if err := json.Unmarshal(data, &in); err != nil {
 		return nil, err
+	}
+	if slices.Contains([]string{"matrix", "vector", "scalar"}, in.ResultType) {
+		return nil, ErrNumbers
 	}
 	if in.ResultType != "streams" {
 		return nil, fmt.Errorf("the result type %.40q holds no lines", in.ResultType)

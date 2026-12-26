@@ -1,0 +1,12 @@
+usage: aiopsctl label-map show [--kind <kind>] [--row <row>]
+
+Print a map of the tenant, in the form that label-map apply reads.
+
+Flags:
+  --kind <kind>  label, severity or criticality
+  --row <row>    the label map for the signals of this row alone (default: the one for all)
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

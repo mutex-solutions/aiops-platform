@@ -12,5 +12,11 @@
 # authority that prepare.sh makes.
 - {id: gateway-renderer, config: {ca: "${file:gateway-ca}"}}
 - {id: stack-provisioning, config: {gateway: "https://gateway:8444", ca: "${file:gateway-ca}"}}
+# The rows of aiops-datasources that read the stores through the gateway check it by the same authority.
+# Each asks for a tenant once that has its secret service-token, with the read scope of the one signal,
+# which connect.sh of the chart makes, with --state for a compose site (ADR-028 decision 2).
+- {id: metrics-query-http, config: {endpoint: "${file:metrics-query-url}", auth: {secret: service-token}, ca: "${file:gateway-ca}"}}
+- {id: logs-query-http, config: {endpoint: "${file:logs-query-url}", auth: {secret: service-token}, ca: "${file:gateway-ca}"}}
+- {id: tool-traces-query, config: {endpoint: "${file:traces-query-url}", auth: {secret: service-token}, ca: "${file:gateway-ca}", pillars: [incident]}}
 # What an enrolment answers as the address of the gateway, by the first --edge-host of prepare.sh.
 - {id: auth-endpoints, config: {edgeUrl: "${file:edge-url}"}}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	zzplugin "github.com/mutex-solutions/aiops-platform/plugins/llm-gateway"
+	auditfake "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0/fake"
 	clockfake "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0/fake"
 	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
 	httpfake "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0/fake"
@@ -22,10 +23,11 @@ import (
 )
 
 func TestTwoTenants(t *testing.T) {
-	clockFake, clockPlugin := clockfake.New()
 	compositionFake, compositionPlugin := compositionfake.New()
 	tenantsFake, tenantsPlugin := tenantsfake.New()
 	sqlFake := sqlfake.For(t, zzplugin.Plugin)
+	auditFake, auditPlugin := auditfake.New()
+	clockFake, clockPlugin := clockfake.New()
 	metricsFake, metricsPlugin := metricsfake.New()
 	httpFake, httpPlugin := httpfake.New()
 	identitiesFake, identitiesPlugin := identitiesfake.New()
@@ -34,10 +36,11 @@ func TestTwoTenants(t *testing.T) {
 	piiFake, piiPlugin := piifake.New()
 	tenanttreesFake, tenanttreesPlugin := tenanttreesfake.New()
 	twotenants.Run(t, zzplugin.Plugin, map[string]any{"models": []any{map[string]any{"alias": "default", "contextTokens": int64(32768), "model": "suite", "outputTokens": int64(4096), "price": map[string]any{"cachedInputPerMillion": "0", "inputPerMillion": "0", "outputPerMillion": "0"}, "provider": "probe"}}, "surface": map[string]any{"enabled": true}},
-		twotenants.Fake{Plugin: clockPlugin, Fake: clockFake},
 		twotenants.Fake{Plugin: compositionPlugin, Fake: compositionFake},
 		twotenants.Fake{Plugin: tenantsPlugin, Fake: tenantsFake},
 		twotenants.Fake{Plugin: sqlFake.Plugin, Fake: sqlFake.Fake},
+		twotenants.Fake{Plugin: auditPlugin, Fake: auditFake},
+		twotenants.Fake{Plugin: clockPlugin, Fake: clockFake},
 		twotenants.Fake{Plugin: metricsPlugin, Fake: metricsFake},
 		twotenants.Fake{Plugin: httpPlugin, Fake: httpFake},
 		twotenants.Fake{Plugin: identitiesPlugin, Fake: identitiesFake},

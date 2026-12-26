@@ -145,6 +145,71 @@ func TestTheTokenOfACall(t *testing.T) {
 	}
 }
 
+func TestTheUserAndPasswordOfACall(t *testing.T) {
+	var got atomic.Value
+	_, _, s := serve(t, func(_ http.ResponseWriter, r *http.Request) {
+		user, password, _ := r.BasicAuth()
+		got.Store(user + "|" + password)
+	})
+	var secret string
+	s.Token, s.Basic = func(context.Context) ([]byte, error) { return []byte(secret), nil }, true
+	for in, want := range map[string]string{"u:p\r\n": "u|p", "u: a b:c \n": "u| a b:c ", "key:": "key|", "u:p\u00e9": "u|p\u00e9"} {
+		secret = in
+		if _, _, err := s.Ask(ofSite(t.Context()), call); err != nil || got.Load() != want {
+			t.Errorf("%q arrives as %q, %v; want %q", in, got.Load(), err, want)
+		}
+	}
+	got.Store("")
+	for _, secret = range []string{"", "\n", "qxz-alone", "qxz:a\nb", "qxz:\xff"} {
+		if err := fails(t, s, queryapi.ErrDenied); strings.Contains(err.Error(), "qxz") {
+			t.Errorf("the error repeats the secret: %v", err)
+		}
+	}
+	if got.Load() != "" {
+		t.Error("a call with no user and password reached the store")
+	}
+}
+
+// A store, or a proxy before it, may write a password that it decoded into the text of a refusal, or
+// the pair as it was sent.
+func TestNoErrorHoldsThePassword(t *testing.T) {
+	const password = `abc"d\u00e9f<jkl\mno`
+	_, _, s := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		user, got, _ := r.BasicAuth()
+		w.WriteHeader(http.StatusBadGateway)
+		text, _ := json.Marshal(got)
+		fmt.Fprintf(w, "no such user %s with %s, %q or %+q in %s", user, text, got, got, r.Header.Get("Authorization"))
+	})
+	s.Token, s.Basic = func(context.Context) ([]byte, error) { return []byte("reader:" + password), nil }, true
+	_, _, err := queryapi.Do(tenantsfake.As(t.Context(), "acme"), s.Ask, call)
+	if want := `no such user reader with \"[credential]\", \"[credential]\" or \"[credential]\" in Basic [credential]`; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("a refusal that repeats the password: %v, want %s", err, want)
+	}
+}
+
+// Check refuses what a call would only find out, by the name of the field.
+func TestRefusedConfigs(t *testing.T) {
+	ok := queryapi.Config{Endpoint: "https://store/x/", Auth: queryapi.Auth{Secret: "s", Scheme: "basic"}, Timeout: time.Second, MaxBytes: 1}
+	if base, err := ok.Check("/api/"); base != "https://store/x/api/" || err != nil {
+		t.Errorf("Check = %q, %v", base, err)
+	}
+	for field, change := range map[string]func(*queryapi.Config){
+		"endpoint":    func(c *queryapi.Config) { c.Endpoint = "store" },
+		"auth.secret": func(c *queryapi.Config) { c.Auth.Secret = "hidden\n" },
+		"auth.scheme": func(c *queryapi.Config) { c.Auth.Scheme = "hidden" },
+		"auth.scheme must be bearer, or basic beside": func(c *queryapi.Config) { c.Auth.Secret = "" },
+		"ca":       func(c *queryapi.Config) { c.CA = "hidden" },
+		"timeout":  func(c *queryapi.Config) { c.Timeout = 0 },
+		"maxBytes": func(c *queryapi.Config) { c.MaxBytes = 256<<20 + 1 },
+	} {
+		c := ok
+		change(&c)
+		if _, err := c.Check("/api/"); err == nil || !strings.HasPrefix(err.Error(), field) || strings.Contains(err.Error(), "hidden") {
+			t.Errorf("a wrong %s: %v", field, err)
+		}
+	}
+}
+
 // A store, or a proxy before it, may write the credential into the text of any refusal, as it is
 // or as JSON escapes it, and the text goes on to who asked.
 func TestNoErrorHoldsTheToken(t *testing.T) {
@@ -170,7 +235,7 @@ func TestNoErrorHoldsTheToken(t *testing.T) {
 			if err == nil || strings.Contains(err.Error(), "abc") || strings.Contains(err.Error(), "mno") {
 				t.Errorf("a %d that repeats the token, %s: %v, want an error without it", code, form, err)
 			}
-			if code != 401 && code != 403 && !strings.Contains(err.Error(), "Bearer [token]") {
+			if code != 401 && code != 403 && !strings.Contains(err.Error(), "Bearer [credential]") {
 				t.Errorf("a %d, %s: %v, want the rest of the text", code, form, err)
 			}
 		}

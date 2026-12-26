@@ -9,6 +9,20 @@
     listen: {public: "0.0.0.0:8080", internal: "kernel-admin:8081", edge: "0.0.0.0:8082"}
     tls: {cert: "${file:edge-cert}", key: "${file:edge-key}"}
 - {id: gateway-renderer, config: {ca: "${file:gateway-ca}"}}
-- {id: stack-provisioning, config: {gateway: "https://gateway:8444", ca: "${file:gateway-ca}"}}
+# The alert router of each tenant sends its alerts to the kernel by alert-path, with the beat of the
+# dead-man watch, which paging then expects, and keeps the page path for who prepare.sh was told by
+# --platform-health (ADR-021).
+- id: stack-provisioning
+  config:
+    gateway: "https://gateway:8444"
+    ca: "${file:gateway-ca}"
+    alertRouter: {ingest: "http://alert-path:8080/v1/ingest/signal-ingest-alert-webhook", platformHealth: "${file:platform-health}"}
+- {id: paging, config: {watchdog: expected}}
+# The rows of aiops-datasources that read the stores through the gateway check it by the same authority.
+# Each asks for a tenant once that has its secret service-token, with the read scope of the one signal,
+# which connect.sh of the chart makes, with --state for a compose site (ADR-028 decision 2).
+- {id: metrics-query-http, config: {endpoint: "${file:metrics-query-url}", auth: {secret: service-token}, ca: "${file:gateway-ca}"}}
+- {id: logs-query-http, config: {endpoint: "${file:logs-query-url}", auth: {secret: service-token}, ca: "${file:gateway-ca}"}}
+- {id: tool-traces-query, config: {endpoint: "${file:traces-query-url}", auth: {secret: service-token}, ca: "${file:gateway-ca}", pillars: [incident]}}
 # As in ../config/kernel.patch.yml: the address of the gateway that an enrolment answers.
 - {id: auth-endpoints, config: {edgeUrl: "${file:edge-url}"}}

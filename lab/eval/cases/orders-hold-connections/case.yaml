@@ -1,0 +1,11 @@
+# One copy of the service of the orders opens connections to the database and gives none back. It works on
+# those that it has. The report of the day gets none, and it is the report that alerts.
+version: 1
+id: orders-hold-connections
+target: workload
+needs: [cluster]
+path: app
+inject:   {run: inject.sh, timeout: 2m}
+tookHold: {run: took-hold.sh, timeout: 10m}
+heal:     {run: heal.sh, timeout: 5m}
+healed:   {run: healed.sh, timeout: 15m}

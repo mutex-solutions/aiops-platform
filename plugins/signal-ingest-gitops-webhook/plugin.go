@@ -137,8 +137,9 @@ func (c change) signal(received time.Time) signals.Signal {
 		at = received
 	}
 	// The controllers send again what they sent, so what makes a change one is what was changed to
-	// what with which outcome (05-c3-pillars.md section 6.1).
-	id := strings.Join([]string{c.Source, c.Cluster, c.App}, "/")
+	// what with which outcome, and where (05-c3-pillars.md section 6.1): one revision goes to one
+	// environment after the other, and not every pipeline names a cluster.
+	id := strings.Join([]string{c.Source, c.Cluster, c.Env, c.App}, "/")
 	sum := sha256.Sum256([]byte(id + "\x00" + c.Revision + "\x00" + string(c.Outcome)))
 	return signals.Signal{Kind: signals.Change, State: signals.Firing, SourceID: id, IdempotencyKey: hex.EncodeToString(sum[:16]), Labels: labels, StartsAt: at.UTC(), URL: c.URL, Targets: c.targets(),
 		Change: &signals.ChangeDetail{Source: c.Source, App: c.App, Revision: c.Revision, Outcome: c.Outcome, Actor: c.Actor, Summary: c.Message}}

@@ -1,0 +1,11 @@
+usage: aiopsctl approvals approve <approval> --plan <digest>
+
+Approve a plan. Who asked for it has no vote.
+
+Flags:
+  --plan <digest>  the first 12 characters or more of the digest that approvals show prints, so that the vote is on the plan that you read
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

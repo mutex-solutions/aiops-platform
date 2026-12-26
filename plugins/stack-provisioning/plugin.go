@@ -4,27 +4,38 @@
 // worker role alone (03-c3-kernel.md section 3; 00-decisions.md section 5.6; ADR-068 decision
 // 30). It performs the step of the four stores in the sagas of a tenant: in tenant/create it
 // proves that each store answers behind the gateway, since these stores make a tenant at its
-// first write, and in tenant/purge it has them delete what they hold of the tenant. Each store
+// first write, and gives the alert router of the tenant its way to the platform with the two routes of
+// the dead-man contract (ADR-021; 06-c3-chatops-oncall.md section 8.3); and in tenant/purge it has them delete what they hold of the tenant. Each store
 // is an external namespace of the row, so the registry of durable knows what is left outside
 // when the row is gone (ADR-042 decision 11).
 package stackprovisioning
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/stack-provisioning/internal/stores"
+	clock "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0"
+	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	dialer "github.com/mutex-solutions/aiops-platform/sdk/def/dialer/v0"
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	gateway "github.com/mutex-solutions/aiops-platform/sdk/def/gateway/v0"
 	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	oncallproviders "github.com/mutex-solutions/aiops-platform/sdk/def/oncallproviders/v0"
+	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
 	lifecycle "github.com/mutex-solutions/aiops-platform/sdk/def/tenantlifecycle/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tokens "github.com/mutex-solutions/aiops-platform/sdk/def/tokens/v0"
@@ -48,6 +59,29 @@ type Config struct {
 	CA string `json:"ca"`
 	// Timeout bounds one call to a store.
 	Timeout time.Duration `json:"timeout" default:"10s"`
+	// AlertRouter is what the alert router of each tenant is told. With no ingest a tenant keeps the
+	// configuration that the site gives every tenant, and nothing sends its alerts to the platform.
+	AlertRouter AlertRouter `json:"alertRouter"`
+}
+
+// AlertRouter is the part of the site in the configuration of a tenant's alert router (ADR-021).
+type AlertRouter struct {
+	// Ingest is the address of the route signal-ingest-alert-webhook as the alert router reaches it, and
+	// CA the PEM text of its authority where that is not one of the system.
+	Ingest string `json:"ingest" default:""`
+	CA     string `json:"ca" default:""`
+	// PlatformHealth is who hears that the kernel is dead, as the operator gave it to the store for the
+	// tenants with no configuration of their own: an https address, the fields of a receiver in YAML, or
+	// none. The configuration of a tenant has to keep that route.
+	PlatformHealth string `json:"platformHealth" default:""`
+	// GroupInterval and RepeatInterval are those of the route of the beat. The watchdogRoute of paging
+	// has the same ones.
+	GroupInterval  time.Duration `json:"groupInterval" default:"1m"`
+	RepeatInterval time.Duration `json:"repeatInterval" default:"30s"`
+}
+
+func (a AlertRouter) with(token, target string) (string, error) {
+	return oncallproviders.AlertRouter{Ingest: a.Ingest, Token: token, CA: a.CA, PlatformHealth: a.PlatformHealth, Target: target, Group: a.GroupInterval, Repeat: a.RepeatInterval}.Render()
 }
 
 func (c *Config) check() error {
@@ -59,6 +93,13 @@ func (c *Config) check() error {
 		return errors.New("ca holds no certificate in PEM")
 	case c.Timeout <= 0:
 		return errors.New("timeout must be more than 0")
+	case c.AlertRouter.CA != "" && !x509.NewCertPool().AppendCertsFromPEM([]byte(c.AlertRouter.CA)):
+		return errors.New("alertRouter.ca holds no certificate in PEM")
+	}
+	if c.AlertRouter.Ingest != "" {
+		if _, err := c.AlertRouter.with("token", ""); err != nil {
+			return fmt.Errorf("alertRouter: %w", err)
+		}
 	}
 	return nil
 }
@@ -68,7 +109,7 @@ func (c *Config) check() error {
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID: ID,
 	Inject: []kernel.Dep{kernel.Need(lifecycle.Key), kernel.Need(durable.Key), kernel.Need(gateway.Key), kernel.Need(tokens.Key),
-		kernel.Need(dialer.Key), kernel.Need(kv.Key), kernel.Need(kernel.LoggerKey)},
+		kernel.Need(dialer.Key), kernel.Need(kv.Key), kernel.Need(clock.Key), kernel.Need(tenants.Key), kernel.Need(tenants.MintKey), kernel.Need(composition.Key), kernel.Need(launch.CatalogKey), kernel.Need(kernel.LoggerKey), kernel.Want(signals.Key), kernel.Want(oncallproviders.Key)},
 	Hooks:    []kernel.HookUse{lifecycle.Create.Use(kernel.DefaultStage), lifecycle.Purge.Use(kernel.DefaultStage)},
 	Durable:  durable.Spec{KV: true, External: external()},
 	Validate: (*Config).check,
@@ -89,6 +130,14 @@ type row struct {
 	gateway gateway.Gateway
 	tokens  tokens.Tokens
 	admin   stores.Admin
+	clk     clock.Clock
+	router  AlertRouter
+	turn    sync.Mutex                       // of watch: of two tokens one would end the other's
+	senders atomic.Pointer[signals.Registry] // nil while the key has no provider, as the next
+	oncall  atomic.Pointer[oncallproviders.Registry]
+	pages   *kernel.Fiber // it takes oncallProviders up
+	rows    composition.Reader
+	catalog launch.Catalog
 }
 
 func apply(c *kernel.Context, cfg *Config) error {
@@ -100,25 +149,30 @@ func apply(c *kernel.Context, cfg *Config) error {
 	}
 	c.Defer("connections to the gateway", func(context.Context) error { client.CloseIdleConnections(); return nil })
 	r := &row{log: kernel.LoggerKey.Of(c).For(c), durable: durable.Key.Of(c), kv: kv.Key.Of(c), gateway: gateway.Key.Of(c), tokens: tokens.Key.Of(c),
-		admin: stores.New(client, strings.TrimRight(cfg.Gateway, "/"))}
+		admin: stores.New(client, strings.TrimRight(cfg.Gateway, "/")), clk: clock.Key.Of(c), router: cfg.AlertRouter, rows: composition.Key.Of(c), catalog: launch.CatalogKey.Of(c)}
+	r.watches(c, tenants.Key.Of(c), tenants.MintKey.Of(c))
 	lifecycle.Listen(c, lifecycle.Create, r.create)
 	lifecycle.Listen(c, lifecycle.Purge, r.purge)
 	return nil
 }
 
-// create proves that each store answers and records its namespace for the tenant. Its undo has
-// nothing to take back outside, where nothing was made. It leaves the record: a purge that
+// create proves that each store answers, tells the alert router and the ruler of the tenant where its
+// alerts go, and records the namespaces for the tenant. Its undo takes the second back. It leaves the
+// record: a purge that
 // waits for a store that turns out empty costs a look, and one that does not wait for a store
 // that somebody wrote to meanwhile loses sight of the data. On a fresh site the first key signs
 // minutes after the gateway serves it, so without a key or a gateway the step waits, and fails only
 // by a store.
 func (r *row) create(ctx context.Context, s lifecycle.Step) error {
 	if s.Undo {
-		return nil
+		return r.unwatch(ctx)
 	}
 	if err := r.each(ctx, r.admin.Probe); errors.Is(err, tokens.ErrNoKey) || errors.Is(err, stores.ErrGateway) {
 		return fmt.Errorf("%w: %w", lifecycle.ErrNotYet, err)
 	} else if err != nil {
+		return err
+	}
+	if err := r.watch(ctx); err != nil {
 		return err
 	}
 	return r.durable.Performed(ctx, durable.OpCreate, stores.Names()...)
@@ -126,11 +180,11 @@ func (r *row) create(ctx context.Context, s lifecycle.Step) error {
 
 // purge has each store delete what it holds of the tenant and records those that hold nothing
 // any more. It fails until all four do, and is asked again: a store takes hours. Nothing takes
-// a deletion back. Its undo says that the tenant lives on, so the stores have its data again, and a
-// later purge begins anew.
+// a deletion back. Its undo says that the tenant lives on, so the stores have its data again, its alert
+// router gets its configuration anew, and a later purge begins anew.
 func (r *row) purge(ctx context.Context, s lifecycle.Step) error {
 	if s.Undo {
-		return errors.Join(r.kv.Delete(ctx, begun), r.durable.Performed(ctx, durable.OpCreate, stores.Names()...))
+		return errors.Join(r.kv.Delete(ctx, begun), r.kv.Delete(ctx, written), r.durable.Performed(ctx, durable.OpCreate, stores.Names()...))
 	}
 	return r.each(ctx, func(ctx context.Context, token, name string) error {
 		var before []string
@@ -194,4 +248,164 @@ func (r *row) each(ctx context.Context, do func(ctx context.Context, token, name
 		}
 	}
 	return errors.Join(errs...)
+}
+
+const (
+	// sender is the name of the ingest token that the alert router of a tenant has.
+	sender = "alert-router"
+	// written is the entry of a tenant whose alert router has its configuration: the digest of what the
+	// site and the provider say in it, without the token.
+	written = "alert-router/digest"
+	// look is how often the configuration of each tenant is compared with that.
+	look = time.Minute
+)
+
+// watches follows the two keys that the configuration of an alert router needs, and compares that of each
+// tenant once a minute: a site may name another receiver for a dead kernel, and a provider another target
+// for the beat, long after the saga of the tenant.
+func (r *row) watches(c *kernel.Context, dir tenants.Tenants, mint tenants.Mint) {
+	c.When([]kernel.Dep{kernel.Need(signals.Key)}, func(w *kernel.Context) error { return hold(w, &r.senders, signals.Key.Of(w)) })
+	r.pages = c.When([]kernel.Dep{kernel.Need(oncallproviders.Key)}, func(w *kernel.Context) error { return hold(w, &r.oncall, oncallproviders.Key.Of(w)) })
+	if r.router.Ingest == "" {
+		r.log.Warn("alertRouter.ingest is not set: the alerts of no tenant reach the platform, and nobody watches that they would")
+		return
+	}
+	c.Go("alert routers", func(ctx context.Context) error {
+		for {
+			t, err := r.clk.After(c, look)
+			if err != nil {
+				return nil // the row unloads
+			}
+			select {
+			case <-t.C():
+			case <-ctx.Done():
+				return nil
+			}
+			ids, err := dir.List(ctx)
+			for _, id := range ids {
+				h, failed := mint.Mint(id)
+				if failed == nil {
+					failed = r.watch(tenants.With(ctx, h))
+				}
+				if failed != nil {
+					err = errors.Join(err, fmt.Errorf("the tenant %s: %w", id, failed))
+				}
+			}
+			if err != nil && ctx.Err() == nil {
+				r.log.WarnContext(ctx, "an alert router has not its configuration yet", "tried again in", look, "error", err)
+			}
+		}
+	})
+}
+
+// hold keeps v in at while w lives.
+func hold[T any](w *kernel.Context, at *atomic.Pointer[T], v T) error {
+	return w.Effect("alert routers", func() (kernel.Disposer, error) {
+		at.Store(&v)
+		return func(context.Context) error { at.Store(nil); return nil }, nil
+	})
+}
+
+// away reports whether the committed composition has a provider of oncallProviders that is to run here and
+// is not ACTIVE, or that admission alone keeps out. With no generation yet nobody can tell, and it is true, as
+// it is of a row that nothing describes.
+func (r *row) away() bool {
+	g, ok := r.rows.Committed(composition.ScopeProcess)
+	is := func(x composition.Row) bool {
+		e, known := r.catalog.Lookup(x.Plugin)
+		return slices.Contains(e.Provides, oncallproviders.Key.Name()) || x.Denied && !known
+	}
+	return !ok || slices.ContainsFunc(g.Rows, func(x composition.Row) bool { return x.State != kernel.Active && is(x) }) ||
+		slices.ContainsFunc(g.Unmounted, func(x composition.Row) bool { return x.Denied && is(x) })
+}
+
+// watch gives the alert router and the ruler of the tenant what they should have, where they have
+// something else. While the dispatcher of on-call providers is away nobody can say that the tenant has no
+// target any more, so what stands stays, and a tenant with nothing yet gets a configuration with none. Each time the alert router gets a token of its own, and the one before ends once the
+// new one is in place, so nobody has to keep the text of one.
+func (r *row) watch(ctx context.Context) error {
+	if r.router.Ingest == "" {
+		return nil
+	}
+	reg := r.senders.Load()
+	if reg == nil {
+		return errors.New("the ingest of the platform is not there to make a token for the alert router")
+	}
+	r.turn.Lock()
+	defer r.turn.Unlock()
+	away := r.away()
+	if err := r.pages.Await(ctx); err != nil {
+		return err
+	}
+	target, o := "", r.oncall.Load()
+	away = o == nil && (away || r.away())
+	if o != nil {
+		w, err := (*o).Watch(ctx)
+		if err != nil {
+			return err
+		}
+		target = w.Target
+	}
+	plain, err := r.router.with("token", target)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256([]byte(oncallproviders.BeatRule + plain))
+	want := hex.EncodeToString(sum[:])
+	if has, there, err := r.kv.Get(ctx, written); err != nil || there && (away || string(has) == want) {
+		return err
+	}
+	made, text, err := (*reg).CreateToken(ctx, sender)
+	if err != nil {
+		return fmt.Errorf("a token for the alert router: %w", err)
+	}
+	router, err := r.router.with(text, target)
+	if err == nil {
+		err = r.asks(ctx, func(token string) error {
+			return r.admin.Watch(ctx, token, oncallproviders.RuleNamespace, oncallproviders.BeatRule, router)
+		})
+	}
+	if err != nil {
+		return errors.Join(err, (*reg).RevokeToken(ctx, made.ID))
+	}
+	if err := r.revokes(ctx, *reg, made.ID); err != nil {
+		return err
+	}
+	return r.kv.Set(ctx, written, []byte(want), 0)
+}
+
+// revokes ends every token of the alert router of the tenant but the one of the id keep.
+func (r *row) revokes(ctx context.Context, reg signals.Registry, keep string) error {
+	list, err := reg.Tokens(ctx)
+	for _, t := range list {
+		if t.Name == sender && t.ID != keep {
+			err = errors.Join(err, reg.RevokeToken(ctx, t.ID))
+		}
+	}
+	return err
+}
+
+// unwatch takes back what watch did for a tenant whose saga is undone.
+func (r *row) unwatch(ctx context.Context) error {
+	if _, there, err := r.kv.Get(ctx, written); err != nil || !there {
+		return err
+	}
+	if err := r.asks(ctx, func(token string) error { return r.admin.Unwatch(ctx, token) }); err != nil {
+		return err
+	}
+	if reg := r.senders.Load(); reg != nil {
+		if err := r.revokes(ctx, *reg, ""); err != nil {
+			return err
+		}
+	}
+	return r.kv.Delete(ctx, written)
+}
+
+// asks runs do with a token of the administrators for the tenant of ctx.
+func (r *row) asks(ctx context.Context, do func(token string) error) error {
+	token, err := r.tokens.MintAdmin(ctx, tokenLife)
+	if err != nil {
+		return fmt.Errorf("a token for the internal listener of the gateway: %w", err)
+	}
+	return do(token)
 }

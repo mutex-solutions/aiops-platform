@@ -1,0 +1,38 @@
+# The account by which the runs of an agent read a cluster that the kernel does not run in: the fixed list
+# of kinds of tool-kubernetes-read, no Secret and no write (ADR-053 decision 12; 00-decisions.md section
+# 5.4). It is the one of the chart, with a token that lasts until the Secret is deleted. After kubectl
+# apply -f, its token for the file read-token of --cluster is
+#
+#   kubectl -n aiops-reader get secret aiops-reader -o jsonpath={.data.token} | base64 -d
+apiVersion: v1
+kind: Namespace
+metadata: {name: aiops-reader}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: aiops-reader, namespace: aiops-reader}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Secret
+type: kubernetes.io/service-account-token
+metadata: {name: aiops-reader, namespace: aiops-reader, annotations: {kubernetes.io/service-account.name: aiops-reader}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: aiops-reader}
+rules:
+  - {apiGroups: [""], resources: [pods, pods/log, nodes, namespaces, services, events, configmaps, persistentvolumeclaims, persistentvolumes, resourcequotas, limitranges], verbs: [get, list]}
+  - {apiGroups: [storage.k8s.io], resources: [storageclasses], verbs: [get, list]}
+  - {apiGroups: [apps], resources: [deployments, replicasets, statefulsets, daemonsets], verbs: [get, list]}
+  - {apiGroups: [batch], resources: [jobs, cronjobs], verbs: [get, list]}
+  - {apiGroups: [autoscaling], resources: [horizontalpodautoscalers], verbs: [get, list]}
+  - {apiGroups: [policy], resources: [poddisruptionbudgets], verbs: [get, list]}
+  - {apiGroups: [discovery.k8s.io], resources: [endpointslices], verbs: [get, list]}
+  - {apiGroups: [networking.k8s.io], resources: [ingresses, networkpolicies], verbs: [get, list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: aiops-reader}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: aiops-reader}
+subjects: [{kind: ServiceAccount, name: aiops-reader, namespace: aiops-reader}]

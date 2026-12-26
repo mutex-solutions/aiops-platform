@@ -59,6 +59,9 @@ type Credentials struct {
 	Expired  Bad // valid but for its time
 	Forged   Bad // valid but for its signature, or for the secret that stands in its place
 	Refused  map[string]*http.Request
+	// In returns ctx with the credential that a request stands for, of a verifier whose credential is a value
+	// of the context of the call and no part of the request. nil is for every other one.
+	In func(ctx context.Context, r *http.Request) context.Context
 }
 
 // Bad is a request that is refused, or why the kind of the verifier has none.
@@ -210,10 +213,10 @@ var obligations = []check{
 				if v.Claim.Tenant == "" || v.Claim.Subject == "" || v.Claim.Issuer == "" {
 					e.fail("the credential %q stands for the claim %+v; want a tenant, an issuer and a subject", name, v.Claim)
 				}
-				if !e.v.Mine(v.Request.Context(), v.Request.Clone(v.Request.Context())) {
+				if !e.v.Mine(e.in(v.Request), v.Request.Clone(v.Request.Context())) {
 					e.fail("Mine of the credential %q is false, so no dispatcher asks the verifier for it", name)
 				}
-				if got, err := e.v.Verify(v.Request.Context(), v.Request.Clone(v.Request.Context())); got != v.Claim || err != nil {
+				if got, err := e.v.Verify(e.in(v.Request), v.Request.Clone(v.Request.Context())); got != v.Claim || err != nil {
 					e.fail("Verify of the credential %q = %+v, %v; want %+v", name, got, err, v.Claim)
 				}
 			}
@@ -221,10 +224,10 @@ var obligations = []check{
 	}},
 	{"identities/refuse", func(e *env) {
 		for name, r := range e.s.creds.refused() {
-			if !e.v.Mine(r.Context(), r.Clone(r.Context())) {
+			if !e.v.Mine(e.in(r), r.Clone(r.Context())) {
 				e.fail("Mine of the credential %q is false, so another verifier may vouch for the request", name)
 			}
-			if got, err := e.v.Verify(r.Context(), r.Clone(r.Context())); err == nil || errors.Is(err, identities.ErrNotMine) || errors.Is(err, identities.ErrUnavailable) || got != (identities.Claim{}) {
+			if got, err := e.v.Verify(e.in(r), r.Clone(r.Context())); err == nil || errors.Is(err, identities.ErrNotMine) || errors.Is(err, identities.ErrUnavailable) || got != (identities.Claim{}) {
 				e.fail("Verify of the credential %q = %+v, %v; want no claim and an error that rejects the request", name, got, err)
 			} else if shown(err, r) {
 				e.fail("the error of the credential %q holds it: %v", name, err)
@@ -233,7 +236,7 @@ var obligations = []check{
 	}},
 	{"identities/foreign", func(e *env) {
 		for name, r := range foreign() {
-			for what, r := range map[string]*http.Request{"": r, " that names a tenant": naming(e.t.Context(), r)} {
+			for what, r := range map[string]*http.Request{"": r, " that names a tenant": naming(r.Context(), r)} {
 				if e.v.Mine(e.t.Context(), r) {
 					e.fail("Mine of a request with %s%s is true: the guard of the row would withhold it", name, what)
 				}
@@ -245,12 +248,12 @@ var obligations = []check{
 	}},
 	{"identities/payload", func(e *env) {
 		for name, v := range e.s.creds.Valid {
-			if got, err := e.v.Verify(v.Request.Context(), naming(v.Request.Context(), v.Request)); err == nil && got != v.Claim {
+			if got, err := e.v.Verify(e.in(v.Request), naming(v.Request.Context(), v.Request)); err == nil && got != v.Claim {
 				e.fail("Verify of the credential %q in a request that names the tenant %s = %+v; want %+v or a refusal: the tenant is the credential's", name, evil, got, v.Claim)
 			}
 		}
 		for name, r := range e.s.creds.refused() {
-			if got, err := e.v.Verify(r.Context(), naming(r.Context(), r)); err == nil {
+			if got, err := e.v.Verify(e.in(r), naming(r.Context(), r)); err == nil {
 				e.fail("Verify of the credential %q in a request that names a tenant = %+v; want a refusal", name, got)
 			}
 		}
@@ -261,7 +264,7 @@ var obligations = []check{
 			e.fail("the registration %q outlived the verifier's fiber", e.name)
 		}
 		for _, r := range e.s.creds.refused() {
-			if _, err := e.v.Verify(e.t.Context(), r); !errors.Is(err, kernel.ErrInactive) {
+			if _, err := e.v.Verify(e.in(r), r); !errors.Is(err, kernel.ErrInactive) {
 				e.fail("Verify after the verifier's fiber was disposed = %v, want kernel.ErrInactive", err)
 			}
 		}
@@ -278,6 +281,14 @@ type env struct {
 	rec  *fake.Fake          // the obligations half: the dispatcher that the suite mounted
 	v    identities.Verifier // the obligations half: the verifier, and the name it has
 	name string
+}
+
+// in is the context of a call for r: that of r, with what In adds.
+func (e *env) in(r *http.Request) context.Context {
+	if e.s.creds.In == nil {
+		return r.Context()
+	}
+	return e.s.creds.In(r.Context(), r)
 }
 
 // fail ends the case with its one line.

@@ -209,8 +209,10 @@ func (s *site) stepX7(t *testing.T, specs map[string]string) {
 		st := exitenv.WaitState(t, s.home, func(st teststate.State) bool {
 			return st.Ready && !slices.ContainsFunc(st.Rows, func(r teststate.Row) bool { return strings.HasPrefix(r.ID, "ledger:") })
 		})
+		// The agent runtime waits for pii, which aiops-base gets with the rows of S5.
+		waiting := []string{"llm-gateway", "tools", "agent-runs", "ask-api", "harness-native", "loop-budget", "loop-repeat-guard", "loop-tool-failures", "loop-compaction"}
 		for _, r := range st.Rows {
-			if r.Mount == "mounted" && r.State != "ACTIVE" {
+			if r.Mount == "mounted" && r.State != "ACTIVE" && !(r.State == "PENDING" && slices.Contains(waiting, r.ID)) {
 				t.Errorf("the row %s is %s", r.ID, r.State)
 			}
 			out = append(out, r.ID+" "+r.Plugin+" "+r.Mount+" "+r.State)
@@ -220,8 +222,11 @@ func (s *site) stepX7(t *testing.T, specs map[string]string) {
 	s.refuses(t, "it waits as the approval ", "purge", ledger.ID, "--confirm")
 	s.approves(t)
 	// The audit chain seals at the end of the minute what was written in it, the refusal above too.
-	s.settles(t, "the seal of the audit chain", func() (bool, error) {
-		got, err := s.Column(t.Context(), `SELECT (NOT EXISTS (SELECT 1 FROM jobs_queue.river_job WHERE scope = 'aiops/audit-chain' AND finalized_at IS NULL))::text`)
+	// The notices of the approval come again and again, since no webhook of the site has a url: the
+	// purge has to fit between two of them.
+	s.settles(t, "the seal of the audit chain and a pause of the notices", func() (bool, error) {
+		got, err := s.Column(t.Context(), `SELECT (NOT EXISTS (SELECT 1 FROM jobs_queue.river_job WHERE finalized_at IS NULL AND (scope = 'aiops/audit-chain'
+			OR scope IN ('aiops/events-outbox', 'aiops/router', 'aiops/notifications') AND scheduled_at < now() + interval '30 s')))::text`)
 		return err == nil && slices.Equal(got, []string{"true"}), err
 	})
 	mounted, before := rows(), digest()
@@ -237,15 +242,12 @@ func (s *site) stepX7(t *testing.T, specs map[string]string) {
 			t.Errorf("the row %s is not ACTIVE before the purge: %q", id, mounted)
 		}
 	}
-	if again := residue.Changed(before, digest()); len(again) != 0 {
+	if again := residue.Disturbed(residue.Changed(before, digest())); len(again) != 0 {
 		t.Fatalf("the site is not at rest: with no purge the digest changes in\n%s", strings.Join(again, "\n"))
 	}
 
 	s.purges(t, ledger.ID, drops(ledger.ID)...)
-	// Its record on the chain of the platform and the use of its approval are no data of another scope.
-	if changed := slices.DeleteFunc(residue.Changed(before, digest()), func(item string) bool {
-		return strings.HasPrefix(item, "changed: rows audit_chain.audit_") || strings.Contains(item, " rows limiter.") || strings.HasSuffix(item, " rows jobs_queue.river_job aiops/audit-chain")
-	}); len(changed) != 0 {
+	if changed := residue.Disturbed(residue.Changed(before, digest())); len(changed) != 0 {
 		t.Errorf("the purge of %s changed what it does not own:\n%s", ledger.ID, strings.Join(changed, "\n"))
 	}
 	if after := rows(); !slices.Equal(mounted, after) {

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 import (
@@ -236,7 +238,11 @@ func TestRepositoryNames(t *testing.T) {
 		t.Errorf("U1 or U3 finds names in the repository:\n%s", strings.Join(bad, "\n"))
 	}
 	r.Entries = append(r.Entries, entry{ID: "metrics-store", Names: []string{"prometheus"}}, entry{ID: "kubernetes-api", Names: []string{"kubernetes", "k8s"}})
-	code := slices.DeleteFunc(ps, func(p place) bool { return strings.HasPrefix(p.key, "00 ") })
+	// A golden dump of a profile holds the ids of its rows, which 00 section 4.4 gives, such as that of the
+	// tool that reads a cluster.
+	code := slices.DeleteFunc(ps, func(p place) bool {
+		return strings.HasPrefix(p.key, "00 ") || strings.HasPrefix(p.key, "cmd/")
+	})
 	if bad := lint(r, code); len(bad) > 0 {
 		t.Errorf("names to reword in the commit that adds U1:\n%s", strings.Join(bad, "\n"))
 	}

@@ -10,8 +10,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	secrets "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
@@ -29,10 +30,11 @@ type Server struct {
 	Base string
 	// MaxBytes is the size of the largest answer, after its content encoding is undone.
 	MaxBytes int64
-	// Token returns the bearer token of a call, for the tenant of its context. Nil is a store
-	// that takes no credential: it cannot tell tenants apart, so it is asked for the tenant of
-	// a site with one and for no other (ADR-028 decision 5).
+	// Token returns the credential of a call, for the tenant of its context: a bearer token, or
+	// with Basic user:password. Nil is a store that takes no credential: it cannot tell tenants
+	// apart, so it is asked for the tenant of a site with one and for no other (ADR-028 decision 5).
 	Token func(ctx context.Context) ([]byte, error)
+	Basic bool
 }
 
 // siteTenant is the tenant of a site with one. Tenant create refuses its id, so a profile with
@@ -51,6 +53,10 @@ func BaseURL(endpoint, prefix string) (string, error) {
 	}
 	return strings.TrimRight(u.String(), "/") + prefix, nil
 }
+
+// Refusal is the error of an answer of Ask whose status is no 200, for a reader whose API has no
+// envelope of the two dialects.
+func (*Server) Refusal(status int, body []byte) error { return refusal(status, string(body)) }
 
 // Ask is the Ask of the server. A body that is no answer to a query holds no token.
 func (s *Server) Ask(ctx context.Context, c Call) (status int, body []byte, err error) {
@@ -83,20 +89,19 @@ func (s *Server) get(ctx context.Context, c Call) (int, []byte, error) {
 		return 0, nil, fmt.Errorf("%w: the path of the call", ErrRequest)
 	}
 	req.Header.Set("Accept", "application/json")
-	var token []byte
+	var hidden []string
 	if s.Token != nil {
-		if token, err = s.Token(ctx); err != nil {
+		token, err := s.Token(ctx)
+		if err != nil {
 			kind := ErrUnavailable
 			if errors.Is(err, secrets.ErrNotFound) {
 				kind = ErrDenied
 			}
 			return 0, nil, fmt.Errorf("%w: the secret that auth.secret names: %w", kind, err)
 		}
-		token = bytes.TrimSpace(token)
-		if len(token) == 0 || bytes.ContainsFunc(token, func(r rune) bool { return r <= ' ' || r > '~' }) {
-			return 0, nil, fmt.Errorf("%w: the secret that auth.secret names is no bearer token", ErrDenied)
+		if hidden, err = s.authorize(req, token); err != nil {
+			return 0, nil, err
 		}
-		req.Header.Set("Authorization", "Bearer "+string(token))
 	}
 	hc := *s.Client
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -116,18 +121,29 @@ func (s *Server) get(ctx context.Context, c Call) (int, []byte, error) {
 	case err != nil:
 		return 0, nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	if res.StatusCode != http.StatusOK && len(token) > 0 {
-		body = hide(body, token)
+	if res.StatusCode != http.StatusOK {
+		body = []byte(secrets.Hide(string(body), hidden...))
 	}
 	return res.StatusCode, body, nil
 }
 
-// hide takes token out of body, with each of its characters as it is or as a quoted text or JSON
-// escapes it.
-func hide(body, token []byte) []byte {
-	var p strings.Builder
-	for _, c := range token {
-		fmt.Fprintf(&p, `(?:\\*%s|\\+u00(?i:%02x))`, regexp.QuoteMeta(string(rune(c))), c)
+// authorize puts the credential into req and returns what no error may repeat.
+// The end of a line that a file or an editor leaves is no part of a credential.
+func (s *Server) authorize(req *http.Request, secret []byte) (hidden []string, err error) {
+	if !s.Basic {
+		token := string(bytes.TrimSpace(secret))
+		if token == "" || strings.ContainsFunc(token, func(r rune) bool { return r <= ' ' || r > '~' }) {
+			return nil, fmt.Errorf("%w: the secret that auth.secret names is no bearer token", ErrDenied)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		return []string{token}, nil
 	}
-	return regexp.MustCompile(p.String()).ReplaceAllLiteral(body, []byte("[token]"))
+	pair := string(bytes.TrimRight(secret, "\r\n"))
+	user, password, ok := strings.Cut(pair, ":")
+	if !ok || !utf8.ValidString(pair) || strings.ContainsFunc(pair, unicode.IsControl) {
+		return nil, fmt.Errorf("%w: the secret that auth.secret names is no user:password", ErrDenied)
+	}
+	req.SetBasicAuth(user, password)
+	_, sent, _ := strings.Cut(req.Header.Get("Authorization"), " ")
+	return []string{sent, pair, password}, nil
 }

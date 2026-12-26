@@ -17,6 +17,8 @@
 #         else, since a backend believes the tenant header that it is sent (00-decisions.md
 #         §5.7), so the kernel and the dashboards read through the gateway
 # routed  the kernel's listeners and dials, the gateway's public listener, the dashboards
+# dashboards  the dashboards and the database, whose views they read by a login of their own: no
+#         route out
 name: aiops-dev
 
 services:
@@ -46,6 +48,8 @@ services:
       - ${AIOPS_STATE}/refs:${AIOPS_STATE}/refs:ro
       - ${AIOPS_STATE}/patch:${AIOPS_STATE}/patch:ro
       - ${AIOPS_STATE}/gateway:/etc/gateway
+      # The image holds no authorities of certificates (ADR-044 decision 17). prepare.sh copies them.
+      - ${AIOPS_STATE}/authorities.pem:/etc/ssl/certs/ca-certificates.crt:ro
     networks:
       store: {}
       routed: {aliases: [kernel-admin]}
@@ -66,13 +70,13 @@ services:
     environment:
       POSTGRES_DB: aiops
       POSTGRES_PASSWORD_FILE: /run/aiops/superuser-password
-    # The first start runs the bootstrap file of the release and sets the four passwords
+    # The first start runs the bootstrap file of the release and sets the five passwords
     # (ADR-064 decision 23).
     volumes:
       - ${AIOPS_STATE}/data/kernel-db:/var/lib/postgresql/data
       - ${AIOPS_STATE}/db:/run/aiops:ro
       - ./config/kernel-db-init.sh:/docker-entrypoint-initdb.d/10-bootstrap.sh:ro
-    networks: [store]
+    networks: [store, dashboards]
     # Over TCP, which the server of the first start's init does not serve.
     healthcheck:
       test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, aiops]
@@ -199,7 +203,7 @@ services:
       GF_PATHS_PROVISIONING: /etc/aiops/provisioning
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/aiops/admin-password
       # Nothing is reported to its vendor and nothing is fetched at a start: the image
-      # brings the plugins of the four data sources.
+      # brings the plugins of the data sources.
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
@@ -207,14 +211,14 @@ services:
       GF_PLUGINS_PREINSTALL_DISABLED: "true"
     volumes:
       - ./config/dashboard-ui:/etc/aiops/provisioning:ro
-      - ../dashboards:/etc/aiops/dashboards:ro
+      - ../../dist/bundles/aiops-dashboards/dashboards:/etc/aiops/dashboards:ro
       - ${AIOPS_STATE}/dashboard-ui:/run/aiops:ro
       - ${AIOPS_STATE}/tls/ca.pem:/run/aiops-tls/ca.pem:ro
       - ${AIOPS_STATE}/data/dashboard-ui:/var/lib/grafana
-    networks: [routed]
+    networks: [routed, dashboards]
     ports:
       - 127.0.0.1:${AIOPS_DASHBOARD_PORT:-3000}:3000
-    depends_on: [gateway]
+    depends_on: [gateway, kernel-db]
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
 
@@ -224,3 +228,5 @@ networks:
   stack:
     internal: true
   routed: {}
+  dashboards:
+    internal: true

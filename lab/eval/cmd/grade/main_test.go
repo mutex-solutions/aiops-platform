@@ -4,10 +4,13 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/lab/eval/accept"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
@@ -50,6 +53,11 @@ func TestFromRecordsToAReading(t *testing.T) {
 	}
 	if want := read("table.golden.md"); table != want {
 		t.Errorf("the table is\n%swant\n%s", table, want)
+	}
+	// Three cases are no reading of a release, and the refusal comes with its reasons.
+	out.Reset()
+	if err := run([]string{"accept", lab}, strings.NewReader(rows), &out); !errors.Is(err, accept.ErrNot) || !strings.Contains(out.String(), "- NOT MET: the case set has at least") {
+		t.Errorf("accept: %v, and it wrote %s", err, out.String())
 	}
 }
 

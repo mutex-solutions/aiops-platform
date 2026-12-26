@@ -15,6 +15,9 @@ import (
 // same id at the same digest it says that the profile already installs it, and at
 // another digest that it installs it at another digest. None writes anything.
 func TestInstallOfANameTheProfileHolds(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	env, layout := installable(t)
 	if r := doTest(t, env, standIns, "plugin", "install", layout, "--profile", "dev"); r.code != 0 {
 		t.Fatalf("the first install: exit %d\n%s", r.code, r.errOut)

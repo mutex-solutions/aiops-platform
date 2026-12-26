@@ -392,7 +392,11 @@ a sentence above says otherwise, these decisions win.
     detail. From ADR-061 (decision 21) it also carries `rows`, each row's state and what
     it waits for, written at settle and at every committed generation; the field is
     additive. The probe that an orchestrator reads is decided when the `http` definition
-    exists.
+    exists. Note of 2026-12-24, under the owner's delegation of 2026-12-05: while a row that
+    the file shows is on its way (LOADING, UNLOADING, FAILED, or PENDING with nothing that it
+    waits for), it is written again at each change of a state. Before that, a group that a
+    loaded host held past its load deadline stood there as LOADING until the next generation,
+    although it had come up a moment later.
 
 32. **`conformance.Run(t, Mount)` is the pattern of every definition suite from S2a**
     (item 10). `Mount` returns the implementation under test and the `*kernel.Root` it

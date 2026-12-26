@@ -1,5 +1,7 @@
 [
   {"path": "agent features apply", "summary": "Publish features documents, each as the next revision of the pipeline that it names."},
+  {"path": "agent features history", "summary": "List the revisions of a pipeline, the newest first."},
+  {"path": "agent features restore", "summary": "Publish an older revision of a pipeline again, as its next one."},
   {"path": "agent list", "summary": "List the agents of the fleet, or show one with the lines of its secrets."},
   {"path": "agent revoke", "summary": "End an agent and every secret of it for good, or one line of its secrets."},
   {"path": "agent token create", "summary": "Make a bootstrap token, with which hosts enrol, and print it once."},

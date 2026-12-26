@@ -1,0 +1,10 @@
+# A new rule of the packet filter drops what the web host sends to the gateway. The host is well.
+version: 1
+id: web-outbound-blocked
+target: host
+needs: [host]
+path: host
+inject:   {run: inject.sh, timeout: 2m}
+tookHold: {run: took-hold.sh, timeout: 10m}
+heal:     {run: heal.sh, timeout: 5m}
+healed:   {run: healed.sh, timeout: 15m}

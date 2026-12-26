@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n$sdk/def/notifiers/v0/notifiers.proto\x12\x16\x61iops.def.notifiers.v0\"I\n\x0bSendRequest\x12:\n\x0cnotification\x18\x01 \x01(\x0b\x32$.aiops.def.notifiers.v0.Notification\"\x17\n\tSendReply\x12\n\n\x02id\x18\x01 \x01(\t\"H\n\x0ePreSendRequest\x12\x0e\n\x06target\x18\x01 \x01(\t\x12\x10\n\x08severity\x18\x02 \x01(\t\x12\x14\n\x0cincident_key\x18\x03 \x01(\t\"\x1f\n\x0cPreSendReply\x12\x0f\n\x07verdict\x18\x01 \x01(\t\"\xe9\x02\n\x0cNotification\x12\x1a\n\x12notification_class\x18\x01 \x01(\t\x12\x0c\n\x04kind\x18\x02 \x01(\t\x12\x0e\n\x06target\x18\x03 \x01(\t\x12\x34\n\trecipient\x18\x04 \x01(\x0b\x32!.aiops.def.notifiers.v0.Recipient\x12\x0e\n\x06pillar\x18\x05 \x01(\t\x12\x14\n\x0cincident_key\x18\x06 \x01(\t\x12\x10\n\x08severity\x18\x07 \x01(\t\x12\x12\n\ndedupe_key\x18\x08 \x01(\t\x12\x10\n\x08reply_to\x18\t \x01(\t\x12\x0e\n\x06update\x18\n \x01(\x08\x12\r\n\x05title\x18\x0b \x01(\t\x12\x0c\n\x04\x62ody\x18\x0c \x01(\t\x12-\n\x06\x66ields\x18\r \x03(\x0b\x32\x1d.aiops.def.notifiers.v0.Field\x12/\n\x07\x61\x63tions\x18\x0e \x03(\x0b\x32\x1e.aiops.def.notifiers.v0.Action\"-\n\tRecipient\x12\x0f\n\x07subject\x18\x01 \x01(\t\x12\x0f\n\x07\x61\x64\x64ress\x18\x02 \x01(\t\"$\n\x05\x46ield\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t\"1\n\x06\x41\x63tion\x12\x0c\n\x04kind\x18\x01 \x01(\t\x12\x0c\n\x04name\x18\x02 \x01(\t\x12\x0b\n\x03ref\x18\x03 \x01(\t\"Q\n\x0c\x43\x61pabilities\x12\x0f\n\x07threads\x18\x01 \x01(\x08\x12\x0f\n\x07updates\x18\x02 \x01(\x08\x12\x0f\n\x07\x61\x63tions\x18\x03 \x01(\x08\x12\x0e\n\x06\x64irect\x18\x04 \x01(\x08\"\\\n\x0cRegisterSpec\x12\x10\n\x08receives\x18\x01 \x03(\t\x12:\n\x0c\x63\x61pabilities\x18\x02 \x01(\x0b\x32$.aiops.def.notifiers.v0.Capabilities2\xb3\x01\n\x08Notifier\x12N\n\x04Send\x12#.aiops.def.notifiers.v0.SendRequest\x1a!.aiops.def.notifiers.v0.SendReply\x12W\n\x07PreSend\x12&.aiops.def.notifiers.v0.PreSendRequest\x1a$.aiops.def.notifiers.v0.PreSendReplyb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n$sdk/def/notifiers/v0/notifiers.proto\x12\x16\x61iops.def.notifiers.v0\"I\n\x0bSendRequest\x12:\n\x0cnotification\x18\x01 \x01(\x0b\x32$.aiops.def.notifiers.v0.Notification\"\x17\n\tSendReply\x12\n\n\x02id\x18\x01 \x01(\t\"H\n\x0ePreSendRequest\x12\x0e\n\x06target\x18\x01 \x01(\t\x12\x10\n\x08severity\x18\x02 \x01(\t\x12\x14\n\x0cincident_key\x18\x03 \x01(\t\"\x1f\n\x0cPreSendReply\x12\x0f\n\x07verdict\x18\x01 \x01(\t\"\xf9\x02\n\x0cNotification\x12\x1a\n\x12notification_class\x18\x01 \x01(\t\x12\x0c\n\x04kind\x18\x02 \x01(\t\x12\x0e\n\x06target\x18\x03 \x01(\t\x12\x34\n\trecipient\x18\x04 \x01(\x0b\x32!.aiops.def.notifiers.v0.Recipient\x12\x0e\n\x06pillar\x18\x05 \x01(\t\x12\x14\n\x0cincident_key\x18\x06 \x01(\t\x12\x10\n\x08severity\x18\x07 \x01(\t\x12\x12\n\ndedupe_key\x18\x08 \x01(\t\x12\x10\n\x08reply_to\x18\t \x01(\t\x12\x0e\n\x06update\x18\n \x01(\x08\x12\r\n\x05title\x18\x0b \x01(\t\x12\x0c\n\x04\x62ody\x18\x0c \x01(\t\x12-\n\x06\x66ields\x18\r \x03(\x0b\x32\x1d.aiops.def.notifiers.v0.Field\x12/\n\x07\x61\x63tions\x18\x0e \x03(\x0b\x32\x1e.aiops.def.notifiers.v0.Action\x12\x0e\n\x06\x66olded\x18\x0f \x03(\t\"-\n\tRecipient\x12\x0f\n\x07subject\x18\x01 \x01(\t\x12\x0f\n\x07\x61\x64\x64ress\x18\x02 \x01(\t\"$\n\x05\x46ield\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t\"1\n\x06\x41\x63tion\x12\x0c\n\x04kind\x18\x01 \x01(\t\x12\x0c\n\x04name\x18\x02 \x01(\t\x12\x0b\n\x03ref\x18\x03 \x01(\t\"Q\n\x0c\x43\x61pabilities\x12\x0f\n\x07threads\x18\x01 \x01(\x08\x12\x0f\n\x07updates\x18\x02 \x01(\x08\x12\x0f\n\x07\x61\x63tions\x18\x03 \x01(\x08\x12\x0e\n\x06\x64irect\x18\x04 \x01(\x08\"\\\n\x0cRegisterSpec\x12\x10\n\x08receives\x18\x01 \x03(\t\x12:\n\x0c\x63\x61pabilities\x18\x02 \x01(\x0b\x32$.aiops.def.notifiers.v0.Capabilities2\xb3\x01\n\x08Notifier\x12N\n\x04Send\x12#.aiops.def.notifiers.v0.SendRequest\x1a!.aiops.def.notifiers.v0.SendReply\x12W\n\x07PreSend\x12&.aiops.def.notifiers.v0.PreSendRequest\x1a$.aiops.def.notifiers.v0.PreSendReplyb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -40,17 +40,17 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_PRESENDREPLY']._serialized_start=238
   _globals['_PRESENDREPLY']._serialized_end=269
   _globals['_NOTIFICATION']._serialized_start=272
-  _globals['_NOTIFICATION']._serialized_end=633
-  _globals['_RECIPIENT']._serialized_start=635
-  _globals['_RECIPIENT']._serialized_end=680
-  _globals['_FIELD']._serialized_start=682
-  _globals['_FIELD']._serialized_end=718
-  _globals['_ACTION']._serialized_start=720
-  _globals['_ACTION']._serialized_end=769
-  _globals['_CAPABILITIES']._serialized_start=771
-  _globals['_CAPABILITIES']._serialized_end=852
-  _globals['_REGISTERSPEC']._serialized_start=854
-  _globals['_REGISTERSPEC']._serialized_end=946
-  _globals['_NOTIFIER']._serialized_start=949
-  _globals['_NOTIFIER']._serialized_end=1128
+  _globals['_NOTIFICATION']._serialized_end=649
+  _globals['_RECIPIENT']._serialized_start=651
+  _globals['_RECIPIENT']._serialized_end=696
+  _globals['_FIELD']._serialized_start=698
+  _globals['_FIELD']._serialized_end=734
+  _globals['_ACTION']._serialized_start=736
+  _globals['_ACTION']._serialized_end=785
+  _globals['_CAPABILITIES']._serialized_start=787
+  _globals['_CAPABILITIES']._serialized_end=868
+  _globals['_REGISTERSPEC']._serialized_start=870
+  _globals['_REGISTERSPEC']._serialized_end=962
+  _globals['_NOTIFIER']._serialized_start=965
+  _globals['_NOTIFIER']._serialized_end=1144
 # @@protoc_insertion_point(module_scope)

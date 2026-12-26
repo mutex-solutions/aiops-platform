@@ -116,6 +116,60 @@ on 2026-12-23: `server.py`, `holmes/core/tool_calling_llm.py`, `holmes/core/llm.
     Leg F3 replays the steps that it serves. A new tag of the upstream is a new recording of
     all six, and the plugin keeps the old pin until they are read.
 
+## As built, 2026-12-25 (S8b)
+
+Decided under the owner's delegation of 2026-12-05. `plugins/harness-external` and `plugins/command-harness` are built, with
+the bundles `aiops-harness-external` and `aiops-harness-external-cli`. **No cassette of the six points exists**: the image was
+read and never run, so each point counts as answered by no (decision 4), and what follows from a yes is not built.
+
+11. **The release holds the plugins back** (decision 4, point 4). `dist.yaml` has none of the three modules, and
+    `dist.Shipped` leaves the two bundles out. The test distribution has all of them. A test of `dist` holds the release to
+    the verdict of point 4 in `plugins/harness-external/testdata/readings`, both ways: whoever adds the recording has to
+    add the modules, and nobody can add them without it. (a) As stated; (b) in the release and off, as `00` section 2.4 W8 has an
+    optional plugin, which decision 4 rules out for this one. Taken: (a).
+
+12. **What each no comes to.**
+    - Point 1: the first call in the order of the model is made. Each other one gets a text that says to ask again, and a
+      `Note` in the transcript, since it was never about to be made. The source puts several results behind
+      the call message with the last one first, so the check of `CRITERIA.md`, which wants them in the order of the calls, will
+      probably say no.
+    - Points 2, 3 and 6: `no-answer-schema`, `best-effort-cancel` and `wrapped-prompt` are declared in every mode.
+    - Point 5: one run at a time for an instance. How `Open` picks the free one of several keys (ADR-012 decision 14) has no case yet.
+
+13. **The name of an entry of the model list has the tenant and the tier**: `aiops-<tenant>-<tier>`. The process serves a request
+    for a name that it does not know with another entry, and so with another key. The check of decision 8 therefore also asks for exactly
+    this one entry, and it is made before every run, not only after a reconnect. A tenant needs a process of its own.
+
+14. **The settings are rendered by a command.** `aiopsctl harness setup` has the gateway make the key and writes `config.yaml`,
+    `model_list.yaml` and `harness.env`; `aiopsctl harness revoke` deletes the key. `PUT` and `DELETE
+    /v1/admin/harness-keys/{instance}` of `llm-gateway` are behind them, for `secrets.write`, and exist where the surface is on. (a) As
+    stated; (b) a row that writes them into a volume of the process, which on one machine only the operator can mount. Taken: (a).
+    Three settings are there for the gateway, which refuses a field that it does not know (ADR-012 decision 13): no strict mode of tools, and
+    four fields stripped from each message. That they are enough is read from the source, and the recording has to show it.
+
+15. **The adapter dials by itself.** ADR-051 decision 10 bars `dialer`, so plugin vet has an exception for `aiops/harness-external`
+    (ADR-062 decision 30). Its transport goes to the address that `sidecars` names, whatever a request says.
+
+16. **Where the loop of the process runs on by itself**, in the native mode and with `tools: facade`, there is no last request without
+    tools: the history of the run is known here only where the process stops. The run ends at the ceiling of the gateway or at its
+    deadline, with the digest, as `advisory-steps` has it. The native mode sends the tools of the run too.
+
+17. **A call of a tool that nobody recorded** ends the run with a failure and withdraws the registration until the row is loaded again. The runs
+    after it go to the default harness, so no breaker has to open. No part of the platform keeps a quarantine over a
+    restart before S6b, so a new process checks its upstream and starts.
+
+18. **Proof.** The suite of `harnesses` runs for both values of `tools` from `testdata/suite-*.cassette.jsonl`, request by request. The same suite
+    runs on a loop in memory, `internal/harnessreplay`, written from the source, and writes them. The case of the wrap-up
+    runs on that loop alone, since how often a slow model is asked before a moment is no recording. `test/agentrun` runs
+    the bundle on the built binary. This is the level `replay` against a stand-in, and no departure is proven truthful by it.
+
+19. **The SBOM** of both platforms of the pinned digest is in the plugin. `scripts/image-sbom.py` reads the layers from the registry, with the
+    digest of each checked, and runs nothing. Of 319 packages none is `litellm-enterprise` or `litellm-proxy-extras`, and the lock file
+    of the tag names neither (`08` L21).
+
+For the owner: the recording, which needs the image to run in a test harness; the mark (LAWYER Q4); and with the first cassette its
+attribution line, the licence text and the entry in `NOTICE`, which no text of the upstream asks for yet.
+
 ## Consequences
 
 - 0.1.0 does not wait for this plugin. If point 4 fails, or if the spike does not run, the

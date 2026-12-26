@@ -1,6 +1,6 @@
 usage: aiopsctl plugin install <spec> [--profile <p>] [--connect-wait <duration>] [--wait <duration>] [--accept-loss <definition>]... [--index <name>]
 
-Install an artifact into a profile of the home.
+Install an artifact, or a bundle of the release with its rows off, into a profile of the home.
 
 Flags:
   --profile <p>               the profile to change (default: the one that run/status.json of the home names)

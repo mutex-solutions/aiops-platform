@@ -128,7 +128,9 @@ func (s *writeSite) story(tenant string, names ...string) string {
 // read-back finds the write. Nothing at S5 knows of the condition, so the change ends uncertain with
 // no_data, and nothing rolls back. The chain of the tenant holds each step in its order.
 func TestRemediationOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	s := newWriteSite(t, map[string]any{"window": "1s"})
 	c := s.proposes("acme", executornoop.Mark, `{"mark":"a"}`)
 	k := s.ticket("acme", c.ID)
@@ -168,7 +170,9 @@ func TestRemediationOnDSN(t *testing.T) {
 // ledger asks for the rollback, which is a change that a person approves, and the dispatcher undoes
 // what was written. A write that its target does not show fails in the read-back.
 func TestAFailedWriteIsUndoneOnceApprovedOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	s := newWriteSite(t, map[string]any{"window": "3s"})
 	rollback := func(id string) changes.Change {
 		t.Helper()
@@ -222,7 +226,9 @@ func TestAFailedWriteIsUndoneOnceApprovedOnDSN(t *testing.T) {
 // TestApplyTwiceIsOneWriteOnDSN: the queue runs the job of each change again and again, before the call
 // has ended and after it, and each change is written once.
 func TestApplyTwiceIsOneWriteOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	s := newWriteSite(t, map[string]any{"window": "1m"})
 	release := s.far.Hang("acme")
 	defer release()
@@ -262,7 +268,9 @@ func TestApplyTwiceIsOneWriteOnDSN(t *testing.T) {
 // tenant, whatever its context says, costs that tenant its change, which ends uncertain with
 // executor_lost and has no lease any more. The change of the next tenant is applied meanwhile.
 func TestAHungExecutorIsLostAndTheNextTenantStillRunsOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	s := newWriteSite(t, map[string]any{"window": "1m", "deadline": "5s"})
 	release := s.far.Hang("acme")
 	defer release()
@@ -289,7 +297,9 @@ func TestAHungExecutorIsLostAndTheNextTenantStillRunsOnDSN(t *testing.T) {
 // TestARestartOfTheDispatcherLosesItsCallOnDSN: the row restarts while an executor is at work that takes
 // longer than an unload may. The change does not stay applying, and the queue does not apply it again.
 func TestARestartOfTheDispatcherLosesItsCallOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	s := newWriteSite(t, map[string]any{"window": "1m"})
 	c := s.proposes("acme", executornoop.Mark, `{"mark":"a"}`)
 	next := s.proposes("acme", executornoop.Mark, `{"mark":"b"}`)
@@ -321,7 +331,9 @@ func TestARestartOfTheDispatcherLosesItsCallOnDSN(t *testing.T) {
 // TestAVoteThatIsHeardOfLateIsNotWrittenOnDSN: the ledger is down when a person approves, and hears of
 // it a day later. The change goes back for approval, and the executor is not called.
 func TestAVoteThatIsHeardOfLateIsNotWrittenOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	s := newWriteSite(t, map[string]any{"window": "1s"})
 	c := s.proposes("acme", executornoop.Mark, `{"mark":"a"}`)
 	k := s.ticket("acme", c.ID)

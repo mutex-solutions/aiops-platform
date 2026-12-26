@@ -1,0 +1,1 @@
+[{"path": "findings push", "summary": "Send what a policy or posture scanner found in a cluster to the ingest route of the tenant."}]
