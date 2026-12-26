@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/aiopsctl"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
@@ -102,7 +103,7 @@ func TestWhatComesInOnTheBinaryOnDSN(t *testing.T) {
 		var out, errOut bytes.Buffer
 		got := aiopsctl.Run(t.Context(), args, aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &errOut, Dir: dir, Files: os.DirFS("/"),
 			Environ: []string{"AIOPS_HOME=" + p.Home, "PWD=" + dir, "AIOPS_API_TOKEN=" + token}},
-			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: d.Limits, Shipped: d.Shipped, Suites: packSuites})
+			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: boot.DefaultLimits(), Shipped: d.Shipped, Suites: packSuites})
 		if got != code || !regexp.MustCompile("^(?:"+stdout+")$").MatchString(out.String()) || !strings.Contains(errOut.String(), stderr) {
 			t.Fatalf("aiopsctl %q: exit %d, %q, %q; want %d, %s, %q", args, got, out.String(), errOut.String(), code, stdout, stderr)
 		}

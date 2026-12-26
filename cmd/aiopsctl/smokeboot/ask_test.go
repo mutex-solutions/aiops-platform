@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
 	"github.com/mutex-solutions/aiops-platform/internal/aiopsctl"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
@@ -32,7 +33,7 @@ func TestAskOnDSN(t *testing.T) {
 		var out, said bytes.Buffer
 		code := aiopsctl.Run(t.Context(), argv, aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &said, Dir: home, Files: os.DirFS("/"),
 			Environ: []string{"AIOPS_HOME=" + home, "PWD=" + home, "AIOPS_API_URL=" + url, "AIOPS_API_TOKEN=" + token}},
-			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: d.Limits, Shipped: d.Shipped, Suites: packSuites})
+			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: boot.DefaultLimits(), Shipped: d.Shipped, Suites: packSuites})
 		return code, out.String(), said.String()
 	}
 	code, out, said := ask("alice", "ask", "why is it down?")

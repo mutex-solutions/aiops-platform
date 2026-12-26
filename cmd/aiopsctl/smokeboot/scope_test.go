@@ -21,6 +21,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
 	"github.com/mutex-solutions/aiops-platform/examples/caller"
 	"github.com/mutex-solutions/aiops-platform/examples/scoped"
@@ -206,7 +207,7 @@ func (s *packSite) try(args ...string) (int, ctlResult) {
 	}
 	var out, errOut bytes.Buffer
 	code := aiopsctl.Run(s.t.Context(), args, aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &errOut, Environ: environ, Dir: s.env["PWD"], Files: os.DirFS("/")},
-		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: d.Limits, Shipped: d.Shipped, Suites: packSuites})
+		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: boot.DefaultLimits(), Shipped: d.Shipped, Suites: packSuites})
 	return code, ctlResult{out.String(), errOut.String()}
 }
 

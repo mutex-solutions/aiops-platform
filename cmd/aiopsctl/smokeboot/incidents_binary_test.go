@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
 	"github.com/mutex-solutions/aiops-platform/internal/aiopsctl"
 	incidents "github.com/mutex-solutions/aiops-platform/sdk/def/incidents/v0"
@@ -229,7 +230,7 @@ func TestIncidentsOnTheBinary(t *testing.T) {
 		var out, said bytes.Buffer
 		if code := aiopsctl.Run(t.Context(), append([]string{"incident"}, argv...), aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &said, Dir: home, Files: os.DirFS("/"),
 			Environ: []string{"AIOPS_HOME=" + home, "PWD=" + home, "AIOPS_API_URL=" + url, "AIOPS_API_TOKEN=" + token}},
-			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: d.Limits, Shipped: d.Shipped, Suites: packSuites}); code != 0 {
+			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: boot.DefaultLimits(), Shipped: d.Shipped, Suites: packSuites}); code != 0 {
 			t.Errorf("aiopsctl incident %q: exit %d, %s", argv, code, said.String())
 		}
 		return out.String()

@@ -529,10 +529,20 @@ func (x *leg) offersNothing(t *testing.T, r incidents.Record) {
 func (x *leg) scores(t *testing.T) string {
 	x.scans(t)
 	var s compliance.Score
-	x.await(t, "a score from two scanners", 5*time.Minute, func() (bool, any) {
-		s = compliance.Score{}
+	var page struct {
+		Findings []compliance.Finding
+		Controls []compliance.Result
+	}
+	// The index of a scanner may be read before the scopes that it names, so its findings are waited for too.
+	x.await(t, "a score and the findings from two scanners", 5*time.Minute, func() (bool, any) {
+		s, page.Findings = compliance.Score{}, nil
+		x.get(t, operator, "/v1/findings?open=true&limit=1000", &page)
+		by := map[string]bool{}
+		for _, f := range page.Findings {
+			by[f.Scanner] = true
+		}
 		x.get(t, operator, "/v1/findings/score", &s)
-		return s.Evaluated > 0 && len(s.Sources) >= len(x.m.Scanners), s
+		return s.Evaluated > 0 && len(s.Sources) >= len(x.m.Scanners) && len(by) >= len(x.m.Scanners), s
 	})
 	if s.Name != compliance.NameOf(s.Version) {
 		t.Errorf("the score is named %q, want %q", s.Name, compliance.NameOf(s.Version))
@@ -542,11 +552,6 @@ func (x *leg) scores(t *testing.T) string {
 			t.Errorf("the score has the sources %+v, and none is a whole listing of %s", s.Sources, want.Name)
 		}
 	}
-	var page struct {
-		Findings []compliance.Finding
-		Controls []compliance.Result
-	}
-	x.get(t, operator, "/v1/findings?open=true&limit=1000", &page)
 	x.get(t, operator, "/v1/findings/controls", &page)
 	of := map[string]int{}
 	for _, f := range page.Findings {

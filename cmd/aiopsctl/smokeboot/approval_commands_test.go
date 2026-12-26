@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/aiopsctl"
 	incidents "github.com/mutex-solutions/aiops-platform/sdk/def/incidents/v0"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
@@ -68,7 +69,7 @@ func TestAskAndDecideWithAiopsctlOnDSN(t *testing.T) {
 		var out, said bytes.Buffer
 		code = aiopsctl.Run(t.Context(), argv, aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &said, Dir: home, Files: os.DirFS("/"),
 			Environ: []string{"AIOPS_HOME=" + home, "PWD=" + home, "AIOPS_API_URL=" + url, "AIOPS_API_TOKEN=" + o.Token("default", who)}},
-			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: d.Limits, Shipped: d.Shipped, Suites: packSuites})
+			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: boot.DefaultLimits(), Shipped: d.Shipped, Suites: packSuites})
 		return code, out.String(), said.String()
 	}
 	// wants runs a command that has to end so, and returns what it prints.

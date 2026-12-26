@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/aiopsctl"
 	"github.com/mutex-solutions/aiops-platform/lab/eval"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
@@ -33,7 +34,7 @@ func TestTheCommandMakesTheReading(t *testing.T) {
 		t.Helper()
 		var out, said bytes.Buffer
 		code := aiopsctl.Run(t.Context(), argv, aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &said, Dir: here, Files: os.DirFS("/"), Environ: []string{"AIOPS_HOME=" + home, "PWD=" + here}},
-			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: d.Limits, Shipped: d.Shipped})
+			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: boot.DefaultLimits(), Shipped: d.Shipped})
 		return code, out.String(), said.String()
 	}
 	code, table, said := ctl("eval", at, "v0")

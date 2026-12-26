@@ -294,7 +294,7 @@ func (s *purgeSite) ctl(dir string, args ...string) ctlResult {
 	tools.Signed, tools.Progress, tools.Suites = d.Signed, &errOut, packSuites
 	code := aiopsctl.Run(s.t.Context(), args, aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &errOut, Dir: dir, Files: os.DirFS("/"),
 		Environ: []string{"PWD=" + dir, "AIOPS_HOME=" + s.p.Home, "AIOPS_KEY_PASSWORD=test"}},
-		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Release: d.Release, Limits: d.Limits, Shipped: d.Shipped, Suites: packSuites,
+		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Release: d.Release, Limits: boot.DefaultLimits(), Shipped: d.Shipped, Suites: packSuites,
 			Tools: noUnits{tools}})
 	return ctlResult{code, out.String(), errOut.String()}
 }

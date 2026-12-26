@@ -16,6 +16,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/aiopsctl"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/internal/charts"
@@ -55,7 +56,7 @@ func TestTheLeaseAccountsWithoutTheChart(t *testing.T) {
 	prints := func(args ...string) (int, string, string) {
 		var out, said bytes.Buffer
 		code := aiopsctl.Run(t.Context(), append([]string{"lease", "accounts"}, args...), aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &said, Dir: home, Files: os.DirFS("/"), Environ: []string{"AIOPS_HOME=" + home, "PWD=" + home}},
-			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: d.Limits, Shipped: d.Shipped})
+			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: boot.DefaultLimits(), Shipped: d.Shipped})
 		return code, out.String(), said.String()
 	}
 	chart, err := template.New("leases").Funcs(template.FuncMap{

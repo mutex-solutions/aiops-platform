@@ -104,7 +104,7 @@ func (p *proc) render(d serve.Distribution, patch string) (int, string) {
 	var out, errb buf
 	code := aiopsctl.Run(p.t.Context(), []string{"profile", "render", "--profile", "smoke", "--home", p.home, "--patch", patch, "--server"},
 		aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &errb, Environ: []string{"AIOPS_HOME=" + p.home}, Dir: "/", Files: os.DirFS("/")},
-		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Release: d.Release, Limits: d.Limits, Shipped: d.Shipped})
+		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Release: d.Release, Limits: boot.DefaultLimits(), Shipped: d.Shipped})
 	return code, errb.String()
 }
 

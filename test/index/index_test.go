@@ -79,7 +79,7 @@ func aiopsctlRun(ctx context.Context, args, environ []string, dir string, stdout
 		"suites/scenario-echo.test": &fstest.MapFile{Mode: 0o755, Data: []byte("#!/bin/sh\nfails='[]'\ncase $AIOPS_PACK in *aiops-index-*) [ -f \"$AIOPS_PACK/content/broken.md\" ] && fails='[\"the pack is broken\"]' ;; esac\n" +
 			`printf '{"Name":"echo","Version":"1","Halves":["kernel"],"Failures":%s}' "$fails" > "$AIOPS_REPORT"` + "\n")}}}
 	return aiopsctl.Run(ctx, args, aiopsctl.Process{In: strings.NewReader(""), Out: stdout, Err: stderr, Environ: environ, Dir: dir, Files: os.DirFS("/")},
-		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Release: release, Limits: d.Limits, Shipped: d.Shipped, Tools: tools})
+		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Release: release, Limits: boot.DefaultLimits(), Shipped: d.Shipped, Tools: tools})
 }
 
 // result is what a run of aiopsctl said.

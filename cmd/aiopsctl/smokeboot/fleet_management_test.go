@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/aiopsctl"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
@@ -61,7 +62,7 @@ func TestTheFleetOnTheBinary(t *testing.T) {
 		var out, errOut bytes.Buffer
 		code := aiopsctl.Run(t.Context(), args, aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &errOut, Dir: dir, Files: os.DirFS("/"),
 			Environ: []string{"AIOPS_HOME=" + p.Home, "PWD=" + dir, "AIOPS_API_URL=http://" + public[1], "AIOPS_API_TOKEN=" + token}},
-			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: d.Limits, Shipped: d.Shipped, Suites: packSuites})
+			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: boot.DefaultLimits(), Shipped: d.Shipped, Suites: packSuites})
 		return code, out.String(), errOut.String()
 	}
 	wants := func(token string, code int, stdout, stderr string, args ...string) string {

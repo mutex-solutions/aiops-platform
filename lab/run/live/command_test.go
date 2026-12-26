@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/aiopsctl"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
@@ -32,7 +33,7 @@ func TestTheCommandStartsAReading(t *testing.T) {
 	}
 	var out, said bytes.Buffer
 	code := aiopsctl.Run(t.Context(), []string{"eval", at, "r1"}, aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &said, Dir: here, Files: os.DirFS("/"), Environ: []string{"AIOPS_HOME=" + home, "PWD=" + here}},
-		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: d.Limits, Shipped: d.Shipped})
+		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: boot.DefaultLimits(), Shipped: d.Shipped})
 	if code != 1 || out.Len() > 0 || !strings.Contains(said.String(), "24 cases, case set ") || !strings.Contains(said.String(), "live: open site.yaml: no such file") {
 		t.Errorf("eval: exit %d, stdout %q, stderr %q", code, &out, &said)
 	}

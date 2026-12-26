@@ -89,7 +89,7 @@ func TestVaultPacksPassTheSuitesOfARelease(t *testing.T) {
 		var out, errOut bytes.Buffer
 		if code := aiopsctl.Run(t.Context(), args, aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &errOut, Dir: dir, Files: os.DirFS("/"),
 			Environ: []string{"PWD=" + dir, "AIOPS_HOME=" + home, "AIOPS_KEY_PASSWORD=test"}},
-			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Release: d.Release, Limits: d.Limits, Shipped: d.Shipped, Suites: suites}); code != 0 {
+			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Release: d.Release, Limits: boot.DefaultLimits(), Shipped: d.Shipped, Suites: suites}); code != 0 {
 			t.Fatalf("aiopsctl %q: exit %d\n%s", args, code, errOut.String())
 		}
 		return strings.TrimSpace(out.String())
