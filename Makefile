@@ -277,6 +277,8 @@ s2b-exit: runtime-files python-env
 # within the 120 minutes of its CI job, or for all of them in turn. The harness starts every
 # store of an environment, so neither reads stores.env, and a store that is given is left out.
 # AIOPS_EXIT_DATABASE=memory keeps the database of X5 in memory, as in CI (test/infra/x5_test.go).
+# The test is built first and then run, since go test keeps more than a gigabyte of its build for as long as it runs,
+# which the second distribution of the site has no room for on a runner.
 # The test binary is race-built, GORACE writes every race report of a race-built process to a
 # file, and any report fails the target, as a skip does. Each run keeps a directory of its own
 # in S3_EXIT_LOGS: the output, which is written there as it comes, so that a job that ends for
@@ -293,7 +295,7 @@ define S3_EXIT
 	d=$$(mktemp -d "$(abspath $(S3_EXIT_LOGS))/$@.XXXXXXXX") || exit 1; s=0; \
 	{ env -u AIOPS_TEST_DSN -u AIOPS_TEST_S3 AIOPS_RUNTIME_DIR="$(abspath $(RUNTIME_DIR))" AIOPS_EXIT_LOGS="$$d" \
 		$(if $(PROVIDER),AIOPS_RESTART_PROVIDER=$(PROVIDER)) GOFLAGS='$(GOFLAGS) -race' GORACE="log_path=$$d/race" \
-		go test -count=1 -v -timeout $(2) -run '^$(1)$$' ./test/infra 2>&1; echo $$? > "$$d/status"; } | tee "$$d/output"; \
+		sh -c 'go test -c -o "$$0" ./test/infra && cd test/infra && exec "$$0" -test.count=1 -test.v -test.timeout=$(2) -test.run=$(1)\$$' "$(abspath $(RUNTIME_DIR))/infra.test" 2>&1; echo $$? > "$$d/status"; } | tee "$$d/output"; \
 	if [ "$$(cat "$$d/status")" != 0 ] || grep -q -- '--- SKIP' "$$d/output" || ! grep -q '^--- PASS: $(1) (' "$$d/output"; then \
 		echo '$@: the exit did not pass in full'; s=1; fi; \
 	if ls "$$d"/race.* >/dev/null 2>&1; then cat "$$d"/race.*; echo '$@: a race-built process reported a data race'; s=1; fi; \

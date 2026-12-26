@@ -219,6 +219,11 @@ func (e *exit) pipeline(t *testing.T) map[string]string {
 			t.Fatalf("the artifact of %s is %q", id, specs[id])
 		}
 	}
+	// What the pipeline built is in the registry by now. The site builds two distributions after it, each on a
+	// container runtime of its own, and a runner has 28 GB for everything.
+	if err := os.RemoveAll(filepath.Join(e.Root, "pipeline-cache")); err != nil {
+		t.Fatal(err)
+	}
 	return specs
 }
 
@@ -598,7 +603,7 @@ func TestS3ExitJob(t *testing.T) {
 func TestS3ExitTargets(t *testing.T) {
 	const pass = "--- PASS: TestS3Exit (1.00s)\n"
 	for name, c := range map[string]struct {
-		does string // what the go command does in place of the test
+		does string // what the test does that the go command builds
 		ok   bool
 	}{
 		"passes":        {"printf %b '%s'", true},
@@ -609,8 +614,9 @@ func TestS3ExitTargets(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			exitenv.Write(t, filepath.Join(dir, "bin", "go"), "#!/bin/sh\n[ \"$1\" = test ] || exit 0\necho \"stores=$AIOPS_TEST_DSN$AIOPS_TEST_S3 runtime=$AIOPS_RUNTIME_DIR $*\"\n"+
+			exitenv.Write(t, filepath.Join(dir, "built"), "#!/bin/sh\necho \"stores=$AIOPS_TEST_DSN$AIOPS_TEST_S3 runtime=$AIOPS_RUNTIME_DIR in=${PWD##*/} $*\"\n"+
 				strings.Replace(c.does, "%s", strings.ReplaceAll(pass, "\n", `\n`), 1)+"\n")
+			exitenv.Write(t, filepath.Join(dir, "bin", "go"), "#!/bin/sh\n[ \"$1\" = test ] || exit 0\n[ \"$2 $3 $5\" = '-c -o ./test/infra' ] && cp '"+filepath.Join(dir, "built")+"' \"$4\" && chmod 0755 \"$4\"\n")
 			if err := os.Chmod(filepath.Join(dir, "bin", "go"), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -625,7 +631,7 @@ func TestS3ExitTargets(t *testing.T) {
 			if len(kept) != 1 {
 				t.Fatalf("the outputs of the run are %q:\n%s", kept, out)
 			}
-			if want := "stores= runtime=" + dir + " test -count=1 -v -timeout 170m -run ^TestS3Exit$ ./test/infra\n"; !strings.HasPrefix(exitenv.Read(t, kept[0]), want) {
+			if want := "stores= runtime=" + dir + " in=infra -test.count=1 -test.v -test.timeout=170m -test.run=TestS3Exit$\n"; !strings.HasPrefix(exitenv.Read(t, kept[0]), want) {
 				t.Errorf("the output begins otherwise than with %q:\n%s", want, exitenv.Read(t, kept[0]))
 			}
 		})
