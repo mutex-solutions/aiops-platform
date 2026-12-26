@@ -215,10 +215,14 @@ var errFull = errors.New("signal-core: the tenant has stored what it may in a da
 // keep writes the payload with its job, in one transaction. One that is there already is a repeat
 // of the same delivery, for which nothing is written, or after Config.Repeat the sender's word that
 // nothing has changed, which is read again. It returns how long to wait where too much is there.
+//
+// A group that waits has a job that will see it. One that was not read yet has it, and a job that is
+// about to end finds at its end that the payload came again (endGroup). One that was read gets a new
+// job with no key, since the queue may count the last one as running after its end was committed.
 func (r *row) keep(ctx context.Context, l Limits, g groupRow) (out taken, wait time.Duration, err error) {
 	sum := sha256.Sum256(g.Body)
 	g.Sum, g.Received, g.Status = hex.EncodeToString(sum[:]), r.clk.Now(), waiting
-	g.ID = digest(g.Row, g.Sum)
+	g.ID = digest(g.Row, g.Suffix, g.Sum)
 	out.ID = g.ID
 	err = r.db.InTx(ctx, func(tx sql.Tx) error {
 		old, err := sql.Exec(ctx, tx, headGroup, ofID{g.ID})
@@ -238,15 +242,21 @@ func (r *row) keep(ctx context.Context, l Limits, g groupRow) (out taken, wait t
 			wait = later
 			return nil
 		}
+		job := jobs.Job{Kind: kindIngest, Payload: []byte(g.ID), Unique: g.ID, MaxAttempts: jobTries} // one, however often it comes
 		if there {
+			var was groupWaits
 			if err = r.spend(ctx, tx, l, g.Received, 0); err == nil {
-				_, err = sql.Exec(ctx, tx, againGroup, groupAgain{g.ID, g.Received, waiting})
+				was, err = sql.Exec(ctx, tx, againGroup, groupAgain{g.ID, g.Name, g.Family, g.Received})
+			}
+			if was.Status != waiting && err == nil {
+				job.Unique = "" // a group that was read gets a new job of its own
+				_, err = sql.Exec(ctx, tx, waitGroup, groupWaits{g.ID, waiting})
 			}
 		} else if err = r.spend(ctx, tx, l, g.Received, len(g.Body)); err == nil {
 			_, err = sql.Exec(ctx, tx, putGroup, g)
 		}
 		if err == nil {
-			_, err = r.jobs.EnqueueTx(tx, jobs.Job{Kind: kindIngest, Payload: []byte(g.ID), Unique: g.ID, MaxAttempts: jobTries})
+			_, err = r.jobs.EnqueueTx(tx, job)
 		}
 		return err
 	})

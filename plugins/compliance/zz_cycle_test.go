@@ -28,9 +28,9 @@ func TestCycle(t *testing.T) {
 	clockFake, clockPlugin := clockfake.New()
 	eventsFake, eventsPlugin := eventsfake.New()
 	httpFake, httpPlugin := httpfake.New()
+	signalsFake, signalsPlugin := signalsfake.New()
 	incidentsFake, incidentsPlugin := incidentsfake.New()
 	jobsFake, jobsPlugin := jobsfake.New()
-	signalsFake, signalsPlugin := signalsfake.New()
 	cycle.Run(t, zzplugin.Plugin, nil, nil,
 		cycle.Fake{Plugin: compositionPlugin, Inventory: compositionFake.Inventory},
 		cycle.Fake{Plugin: metricsPlugin, Inventory: metricsFake.Inventory},
@@ -39,8 +39,8 @@ func TestCycle(t *testing.T) {
 		cycle.Fake{Plugin: clockPlugin, Inventory: clockFake.Inventory},
 		cycle.Fake{Plugin: eventsPlugin, Inventory: eventsFake.Inventory},
 		cycle.Fake{Plugin: httpPlugin, Inventory: httpFake.Inventory},
+		cycle.Fake{Plugin: signalsPlugin, Inventory: signalsFake.Inventory},
 		cycle.Fake{Plugin: incidentsPlugin, Inventory: incidentsFake.Inventory},
 		cycle.Fake{Plugin: jobsPlugin, Inventory: jobsFake.Inventory},
-		cycle.Fake{Plugin: signalsPlugin, Inventory: signalsFake.Inventory},
 	)
 }

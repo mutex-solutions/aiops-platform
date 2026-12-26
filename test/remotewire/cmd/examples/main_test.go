@@ -4,21 +4,33 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	echoersconformance "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
 	echoersfake "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/fake"
+	harnesses "github.com/mutex-solutions/aiops-platform/sdk/def/harnesses/v0"
+	harnessesconformance "github.com/mutex-solutions/aiops-platform/sdk/def/harnesses/v0/conformance"
+	harnessesfake "github.com/mutex-solutions/aiops-platform/sdk/def/harnesses/v0/fake"
+	llmproviders "github.com/mutex-solutions/aiops-platform/sdk/def/llmproviders/v0"
 	notifiers "github.com/mutex-solutions/aiops-platform/sdk/def/notifiers/v0"
 	notifiersconformance "github.com/mutex-solutions/aiops-platform/sdk/def/notifiers/v0/conformance"
 	notifiersfake "github.com/mutex-solutions/aiops-platform/sdk/def/notifiers/v0/fake"
 	piifake "github.com/mutex-solutions/aiops-platform/sdk/def/pii/v0/fake"
+	signalsconformance "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0/conformance"
 	stampersconformance "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
+	tools "github.com/mutex-solutions/aiops-platform/sdk/def/tools/v0"
+	toolsconformance "github.com/mutex-solutions/aiops-platform/sdk/def/tools/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
+	toolsprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/tools-probe"
 	"github.com/mutex-solutions/aiops-platform/test/remotewire/proxytest"
 )
 
@@ -91,6 +103,103 @@ func TestTheObligationsOfNotifiersOnTheProxyFiber(t *testing.T) {
 		if said := k.Logs()[before:]; strings.Contains(said, "a gate counts a listener") {
 			t.Errorf("the gate denied for the listener:\n%s", said)
 		}
+	})
+}
+
+// The obligations half of the suite of signals runs through its remote adapter on the proxy fiber,
+// with the process of examples/signal-ingest-remote and the payloads of its fixtures.
+func TestTheObligationsOfSignalsOnTheProxyFiber(t *testing.T) {
+	h, _, m := home(t, "parser")
+	families := signalsconformance.Fixtures(t, filepath.Join("..", "..", "..", "..", "examples", "signal-ingest-remote", "fixtures", "signals"))
+	signalsconformance.Run(t, func(t *testing.T) (signalsconformance.Subject, *kernel.Root) {
+		k := h.Kernel(t)
+		return signalsconformance.Contribution(k.Root.Plugin(proxytest.Suite(t, m), map[string]any{"name": "remote"}), families...), k.Root
+	})
+}
+
+// The obligations half of the suite of harnesses runs through its remote adapter on the proxy fiber, with the
+// process of examples/harness-remote (ADR-051 decision 14): it reaches the model and the tools of each run by
+// the callbacks of llm and tools alone. The suite brings the directory of tenants, beside the mint that the
+// proxy takes the tenant of its connection from.
+func TestTheObligationsOfHarnessesOnTheProxyFiber(t *testing.T) {
+	h, _, m := home(t, "harness")
+	harnessesconformance.Run(t, func(t *testing.T) (harnessesconformance.Subject, *kernel.Root) {
+		_, mint := tenantsfake.NewFor(kernel.Plugin{Provides: []kernel.AnyKey{tenants.Key, tenants.AuthzKey, tenants.RootsKey}})
+		k := h.KernelWith(t, mint)
+		return harnessesconformance.Contribution(k.Root.Plugin(proxytest.Suite(t, m), map[string]any{"name": "remote"}), tenants.MintKey), k.Root
+	})
+}
+
+// A run whose harness is lost ends at once, with why, and the model is no longer asked: where the row unloads, and
+// where the process no longer answers (ADR-041 decisions 10 and 17). Once the process answers again the proxy has it
+// back, and the same task runs from its first message.
+func TestARunEndsWithItsHarness(t *testing.T) {
+	h, id, m := home(t, "harness")
+	_, mint := tenantsfake.NewFor(kernel.Plugin{Provides: []kernel.AnyKey{tenants.Key, tenants.AuthzKey, tenants.RootsKey}})
+	k := h.KernelWith(t, mint)
+	w := harnessesconformance.Around(t, k.Root, tenants.MintKey)
+	_, dispatcher := harnessesfake.NewOnSite()
+	var reg harnesses.Registry
+	kerneltest.Mount(k.Root, dispatcher, kernel.Define(kernel.Plugin{ID: "test/reader", Inject: []kernel.Dep{kernel.Need(harnesses.Key)},
+		Apply: func(c *kernel.Context, _ any) error { reg = harnesses.Key.Of(c); return nil }}))
+	f := k.Root.Plugin(proxytest.Value(t, m, proxytest.Short), map[string]any{"name": harnessesfake.Default})
+	k.Want(f, kernel.Active)
+	asked, left := make(chan struct{}, 1), make(chan struct{}, 1)
+	hang := func(ctx context.Context, _ *llmproviders.CompletionRequest, _ llmproviders.ChunkSink) error {
+		asked <- struct{}{}
+		<-ctx.Done()
+		left <- struct{}{}
+		return ctx.Err()
+	}
+	task := func(run string) *harnesses.Task {
+		return &harnesses.Task{Kind: harnesses.Ask, Agent: "incident", Question: "why?", Actor: harnessesconformance.Alice, Run: run}
+	}
+	lost := func(what, run string, lose func()) {
+		t.Helper()
+		w.Models.Answer(hang)
+		ended := make(chan *harnesses.Result, 1)
+		go func() { r, _ := reg.Dispatch(tenantsfake.As(t.Context(), "default"), task(run)); ended <- r }()
+		<-asked
+		lose()
+		at := time.Now()
+		select {
+		case r := <-ended:
+			if r == nil || r.StoppedBy != harnesses.Failed || r.Failure == "" || r.Answer != nil {
+				t.Errorf("%s: the run = %+v, want it failed with why", what, r)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s: the run goes on after %s", what, time.Since(at))
+		}
+		select {
+		case <-left:
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: the model is still asked", what)
+		}
+	}
+	lost("a process that does not answer", "run-lost-0001", func() { h.Signal(id, syscall.SIGSTOP) })
+	h.Signal(id, syscall.SIGCONT)
+	w.Models.Answer(func(_ context.Context, r *llmproviders.CompletionRequest, out llmproviders.ChunkSink) error {
+		return out.Send(&llmproviders.Chunk{Model: r.Model, Text: "because", Finish: llmproviders.FinishStop})
+	})
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		r, err := reg.Dispatch(tenantsfake.As(t.Context(), "default"), task("run-lost-0001"))
+		if err == nil && r.StoppedBy == harnesses.Done && r.Answer.Text == "because" {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("the run does not start again: %+v, %v", r, err)
+		}
+	}
+	lost("a row that unloads", "run-lost-0002", func() { _ = f.Dispose(context.Background()) })
+}
+
+// The same half of the suite of tools, with a tool of the test distribution in a process of its own.
+func TestTheObligationsOfToolsOnTheProxyFiber(t *testing.T) {
+	h, _, m := home(t, "tool")
+	toolsconformance.Run(t, func(t *testing.T) (toolsconformance.Subject, *kernel.Root) {
+		k := h.Kernel(t)
+		f := k.Root.Plugin(proxytest.Suite(t, m), map[string]any{"pillars": []any{"incident"}})
+		return toolsconformance.Contribution(f, toolsconformance.World{Calls: []tools.InvokeRequest{{Name: toolsprobe.Name, Args: json.RawMessage(`{"text":"up"}`)}}}), k.Root
 	})
 }
 

@@ -103,7 +103,7 @@ var checks = []check{
 		r := e.run("r", 1)
 		r.Lowest, r.Highest = llm.Standard, llm.Standard
 		v := e.opened(Tenant, r)
-		if l, err := v.Limits(llm.Standard); err != nil || l != (llm.Limits{ContextTokens: ContextTokens, OutputTokens: OutputTokens}) {
+		if l, err := v.Limits(llm.Standard); err != nil || l.Alias == "" || l != (llm.Limits{Alias: l.Alias, ContextTokens: ContextTokens, OutputTokens: OutputTokens}) {
 			e.fail("Limits = %+v, %v; want those of the model", l, err)
 		}
 		if _, err := v.Limits(llm.Deep); !errors.Is(err, llm.ErrTier) {
@@ -131,7 +131,8 @@ var checks = []check{
 		if text := asJSON(seen); strings.Contains(text, Tenant) || strings.Contains(text, "r-of-the-run") || strings.Contains(text, "incident") {
 			e.fail("a request names the tenant or the run: %s", text)
 		}
-		want := llm.Totals{Requests: 2, InputTokens: 2 * used.InputTokens, CachedTokens: 2 * used.CachedTokens, OutputTokens: 2 * used.OutputTokens, MicroUSD: 2 * cost}
+		want := llm.Totals{Requests: 2, InputTokens: 2 * used.InputTokens, CachedTokens: 2 * used.CachedTokens, OutputTokens: 2 * used.OutputTokens, MicroUSD: 2 * cost,
+			FirstRequest: (&llm.Request{Messages: seen[0].Messages, Tools: seen[0].Tools}).Digest()}
 		if got := e.closed(v); got != want {
 			e.fail("Close = %+v, want %+v", got, want)
 		}
@@ -430,7 +431,7 @@ var checks = []check{
 		if err := e.stream(v, ask("why")); !errors.Is(err, away) {
 			e.fail("Stream of a request that no model took = %v, want the error of the provider", err)
 		}
-		if got := e.closed(v); got != (llm.Totals{Requests: 1}) {
+		if got := e.closed(v); got != (llm.Totals{Requests: 1, FirstRequest: got.FirstRequest}) {
 			e.fail("Close = %+v, want one request that used nothing", got)
 		}
 	}},
@@ -477,21 +478,25 @@ var checks = []check{
 		if err := e.stream(v, ask(strings.Repeat("x", 30))); err != nil {
 			e.fail("Stream = %v", err)
 		}
+		e.usage(&llmproviders.Usage{}) // a request has a token at least, so this is no count either
+		if err := e.stream(v, ask(strings.Repeat("x", 30))); err != nil {
+			e.fail("Stream = %v", err)
+		}
 		ctx := e.ctx(Tenant)
-		// The model counted the first, and the second has the estimate: 10 tokens in and 3 out.
+		// The model counted the first, and the others have the estimate: 10 tokens in and 3 out.
 		for n, u := range []llmproviders.Usage{{InputTokens: 900, OutputTokens: 90}, {InputTokens: 1, OutputTokens: 50}} {
 			if err := v.Report(ctx, n+1, u); err != nil {
 				e.fail("Report of the request %d = %v", n+1, err)
 			}
 		}
-		if err := v.Report(ctx, 3, llmproviders.Usage{}); !errors.Is(err, llm.ErrNoRequest) {
+		if err := v.Report(ctx, 4, llmproviders.Usage{}); !errors.Is(err, llm.ErrNoRequest) {
 			e.fail("Report of a request that was not made = %v, want ErrNoRequest", err)
 		}
 		// The highest price of the second stays charged, which no report passes.
 		got := e.closed(v)
-		want := llm.Totals{Requests: 2, InputTokens: used.InputTokens + 10, CachedTokens: used.CachedTokens, OutputTokens: used.OutputTokens + 50, MicroUSD: got.MicroUSD}
-		if got != want || got.MicroUSD < cost+30+2*OutputTokens || got.MicroUSD > cost+LastRequest {
-			e.fail("Close = %+v, want %+v: the count of the model stands, a report counts above the estimate alone, and the second costs its highest price", got, want)
+		want := llm.Totals{Requests: 3, InputTokens: used.InputTokens + 20, CachedTokens: used.CachedTokens, OutputTokens: used.OutputTokens + 53, MicroUSD: got.MicroUSD, FirstRequest: got.FirstRequest}
+		if got != want || got.MicroUSD < cost+2*(30+2*OutputTokens) || got.MicroUSD > cost+2*LastRequest {
+			e.fail("Close = %+v, want %+v: the count of the model stands, a report counts above the estimate alone, and each of the others costs its highest price", got, want)
 		}
 	}},
 	{"llm/instance", llm.Runs, func(e *env) {

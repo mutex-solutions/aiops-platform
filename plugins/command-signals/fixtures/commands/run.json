@@ -1,0 +1,14 @@
+[
+  {"argv": ["ingest-token", "create", "--name", "alert router"], "outcome": "ok", "stdout": "aiops-in.acme.a-secret\n", "stderr": "the token 00112233445566aa of alert router holds until it is revoked, and is shown this once\n"},
+  {"argv": ["ingest-token", "create"], "outcome": "usage", "stdout": "", "stderr": "--name is required"},
+  {"argv": ["ingest-token", "list"], "outcome": "ok", "stdout": "ID                NAME          MADE BY  MADE AT\n00112233445566aa  alert router  i#ann    2026-01-02T03:04:05Z\n", "stderr": ""},
+  {"argv": ["ingest-token", "revoke", "00112233445566aa"], "outcome": "ok", "stdout": "", "stderr": "the token 00112233445566aa has ended\n"},
+  {"argv": ["ingest-token", "revoke"], "outcome": "usage", "stdout": "", "stderr": "ingest-token revoke takes 1 arguments, not 0"},
+  {"argv": ["label-map", "show", "--row", "a"], "outcome": "ok", "stdout": "kind: label\nrow: a\nversion: 3\nlabels:\n  - kind: host\n    from: [instance]\n    stripPort: true\n", "stderr": ""},
+  {"argv": ["label-map", "show", "--kind", "colour"], "outcome": "usage", "stdout": "", "stderr": "is no kind of map"},
+  {"argv": ["label-map", "show", "--kind", "severity", "--row", "a"], "outcome": "usage", "stdout": "", "stderr": "is for every row"},
+  {"argv": ["label-map", "apply", "-f", "-"], "stdin": "kind: severity\nversion: 2\nwords: {P1: critical}\n", "outcome": "ok", "stdout": "the severity map is at version 3, which holds for new signals\n", "stderr": ""},
+  {"argv": ["label-map", "apply", "-f", "-"], "stdin": "kind: label\nversion: 0\nlabel: []\n", "outcome": "error", "stdout": "", "stderr": "field label not found"},
+  {"argv": ["label-map", "apply", "-f", "absent.yaml"], "outcome": "error", "stdout": "", "stderr": "no such file"},
+  {"argv": ["label-map", "apply"], "outcome": "usage", "stdout": "", "stderr": "-f is required"}
+]

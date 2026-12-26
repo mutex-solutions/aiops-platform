@@ -145,6 +145,9 @@ func newSite(t testing.TB, more string, late time.Duration) *site {
 	}
 	files, err := smokeboot.Refs(s.db.DSN, s.db.RolePrefix, s3)
 	s.must(err)
+	for _, store := range []string{"metrics-query-url", "logs-query-url", "traces-query-url"} {
+		delete(files, store) // prepare.sh wrote them, for the gateway
+	}
 	authority := conformance.NewAuthority(t)
 	pair := authority.Issue(t, "127.0.0.1", 24*time.Hour)
 	key, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)

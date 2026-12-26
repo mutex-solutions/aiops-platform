@@ -268,7 +268,7 @@ func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.Tran
 		lis.Close()
 		return nil
 	}
-	opts := []grpc.ServerOption{grpc.StatsHandler(connStats{log: h.log}), grpc.WaitForHandlers(true), grpc.UnaryInterceptor(h.answer),
+	opts := []grpc.ServerOption{grpc.StatsHandler(connStats{log: h.log}), grpc.WaitForHandlers(true), grpc.UnaryInterceptor(h.answer), grpc.StreamInterceptor(h.stream),
 		grpc.ForceServerCodecV2(helloCodec{encoding.GetCodecV2("proto")}),
 		grpc.UnknownServiceHandler(unknown), grpc.MaxRecvMsgSize(remote.MessageBytes), grpc.MaxSendMsgSize(remote.MessageBytes)}
 	if creds != nil {
@@ -314,32 +314,55 @@ func unknown(_ any, s grpc.ServerStream) error {
 // handler that has not returned stays behind, as a commit of update does (the doc of
 // Serve).
 func (h *host) answer(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-	type answered struct {
-		resp any
-		err  error
-	}
-	done := make(chan answered, 1)
-	go func() {
-		var resp any
-		err := h.guard("the contribution of "+info.FullMethod, func() (err error) { resp, err = handler(ctx, req); return err })
-		if _, ok := err.(panicked); ok {
-			err = status.Error(codes.Internal, "the contribution panicked")
-		}
-		done <- answered{resp, err}
-	}()
+	answered := make(chan any, 1)
+	err := h.contribution(ctx, info.FullMethod, func() error {
+		resp, err := handler(ctx, req)
+		answered <- resp
+		return err
+	})
 	var resp any
-	var err error
 	select {
-	case a := <-done:
-		resp, err = a.resp, a.err
-	case <-ctx.Done():
-		return nil, refusal(ctx, remote.ContributionStatus(ctx, ctx.Err()))
+	case resp = <-answered:
+	default: // it panicked, or has not returned
 	}
 	if m, ok := resp.(proto.Message); ok && err == nil && proto.Size(m) > remote.MessageBytes {
 		return nil, refusal(ctx, bound("a reply of %d bytes, over the bound of %d", proto.Size(m), remote.MessageBytes))
 	}
-	if _, ok := status.FromError(err); ok {
-		return resp, err
+	if err != nil {
+		return nil, err
 	}
-	return nil, refusal(ctx, remote.StatusOf(err))
+	return resp, nil
+}
+
+// contribution runs f, the code of a contribution that the call method asks for, under guard and no longer
+// than ctx, and returns its error as the status that answer says.
+func (h *host) contribution(ctx context.Context, method string, f func() error) error {
+	done := make(chan error, 1)
+	go func() {
+		err := h.guard("the contribution of "+method, f)
+		if _, ok := err.(panicked); ok {
+			err = status.Error(codes.Internal, "the contribution panicked")
+		}
+		done <- err
+	}()
+	var err error
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		return refusal(ctx, remote.ContributionStatus(ctx, ctx.Err()))
+	}
+	if _, ok := status.FromError(err); ok {
+		return err
+	}
+	return refusal(ctx, remote.StatusOf(err))
+}
+
+// stream is answer for a call of a definition's service that is a stream, whose messages have the bounds
+// of the transport (ADR-041 decision 35, the addition of 2026-12-24 on a remote harness). The session is
+// none of those.
+func (h *host) stream(srv any, s grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+	if info.FullMethod == remotev0.Remote_Session_FullMethodName {
+		return handler(srv, s)
+	}
+	return h.contribution(s.Context(), info.FullMethod, func() error { return handler(srv, s) })
 }

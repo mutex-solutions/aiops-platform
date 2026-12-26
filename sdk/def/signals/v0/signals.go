@@ -100,6 +100,14 @@ func (p *Parsed) Check() error {
 	if p.Truncated < 0 || p.CompleteSnapshot && p.Snapshot == nil {
 		return fmt.Errorf("%w: truncated is below 0, or a complete snapshot says not of what", ErrPayload)
 	}
+	years := func(all ...time.Time) bool { // that JSON has, in UTC and as they stand
+		return !slices.ContainsFunc(all, func(t time.Time) bool {
+			return min(t.Year(), t.UTC().Year()) < 0 || max(t.Year(), t.UTC().Year()) > 9999
+		})
+	}
+	if p.Snapshot != nil && !years(p.Snapshot.TakenAt) {
+		return fmt.Errorf("%w: its snapshot is of no year from 0 to 9999", ErrPayload)
+	}
 	id := func(s string) bool {
 		return s != "" && len(s) <= maxID && utf8.ValidString(s) && !strings.ContainsFunc(s, unicode.IsControl)
 	}
@@ -112,6 +120,8 @@ func (p *Parsed) Check() error {
 			return bad("has no state of its kind")
 		case !id(s.SourceID) || !id(s.IdempotencyKey):
 			return bad("has no id or no idempotency key, or one that is no id")
+		case !years(s.StartsAt, s.EndsAt):
+			return bad("starts or ends in no year from 0 to 9999")
 		case (s.Kind == Change) != (s.Change != nil) || (s.Kind == Finding) != (s.Finding != nil):
 			return bad("has not the detail of its kind")
 		case s.Change != nil && !slices.Contains([]Outcome{Synced, Degraded, Failed}, s.Change.Outcome):
@@ -191,6 +201,9 @@ type FindingDetail struct {
 	Severity string `json:"severity,omitempty"`
 	Resource string `json:"resource"` // "<namespace>/<kind>/<name>", with no namespace "/<kind>/<name>"
 	Message  string `json:"message,omitempty"`
+	// Excepted says of a skip that somebody excepted the resource from the rule in the scanner. Where
+	// it is false the rule does not apply, or the scanner does not say why it skips.
+	Excepted bool `json:"excepted,omitempty"`
 }
 
 // Ingest is the contribution. Its methods may be called at once.
@@ -298,7 +311,8 @@ type Registry interface {
 	// Latest returns the signal of the source id that the row saw last: whether an alert is well
 	// again is its State. It needs no question to the sender.
 	Latest(ctx context.Context, row, sourceID string) (Stored, error)
-	// Group returns what one payload said. A group is kept for 30 days.
+	// Group returns what one payload said when it was read last, also while it waits to be read
+	// again. A group is kept for 30 days.
 	Group(ctx context.Context, id string) (Group, error)
 
 	// CreateToken makes a token that lets a sender in for the tenant, and returns it this once:
@@ -348,6 +362,8 @@ type Stored struct {
 	Group  string `json:"group"` // the last one that had it
 	// Seen is when that group came.
 	Seen time.Time `json:"seen"`
+	// FirstResolved is when this alert's resolution was first heard. Until a repeat, Seen says it.
+	FirstResolved time.Time `json:"firstResolved,omitzero"`
 	// NoResolve is that of the route: no resolved signal follows this one.
 	NoResolve bool `json:"noResolve,omitempty"`
 
@@ -370,16 +386,43 @@ type Stored struct {
 	Placement Placement `json:"placement"` // of an alert
 }
 
+// Joined keeps what the later payload says of the same signal, whichever was read last.
+// A repeat cannot move the end of an alert past a write. Only a firing in between
+// starts another occurrence where the sender reuses the key (ADR-066 decisions 10 and 11).
+// Two notices of one change may each name a part of what it landed on.
+func Joined(old, s Stored, firing time.Time) Stored {
+	if old.Seen.After(s.Seen) {
+		old, s = s, old
+	}
+	if s.Kind == Alert && s.State == Resolved {
+		first := s.Seen
+		for _, at := range []time.Time{old.Seen, old.FirstResolved, s.FirstResolved} {
+			if !at.IsZero() && at.Before(first) && !(at.Before(firing) && firing.Before(s.Seen)) {
+				first = at
+			}
+		}
+		s.FirstResolved = first
+	}
+	for _, t := range old.Targets {
+		if !slices.Contains(s.Targets, t) {
+			s.Targets = append(slices.Clone(s.Targets), t)
+		}
+	}
+	return s
+}
+
 // Placement is where correlate puts an alert (09-c3-estate-and-troubleshooting.md section 3.1).
 type Placement struct {
 	// Key is the correlation key. An alert with none belongs to no incident, as the beat of the
 	// dead-man watch does.
 	Key         entity.Ref `json:"key,omitzero"`
 	Fingerprint string     `json:"fingerprint,omitempty"`
-	Rule        string     `json:"rule,omitempty"` // refresh, join or open, and what a listener adds
-	Priority    string     `json:"priority,omitempty"`
-	Basis       string     `json:"basis,omitempty"`  // of the priority, for the timeline
-	Policy      string     `json:"policy,omitempty"` // whether an investigation starts by itself
+	// Rule is refresh, join or open, and what a listener adds. A firing alert whose end came later and
+	// was read first is placed as that end is, so its rule says that it is over and its state does not.
+	Rule     string `json:"rule,omitempty"`
+	Priority string `json:"priority,omitempty"`
+	Basis    string `json:"basis,omitempty"`  // of the priority, for the timeline
+	Policy   string `json:"policy,omitempty"` // whether an investigation starts by itself
 }
 
 // TopicReceived is the topic of the event that is written with the signals of a group. It comes

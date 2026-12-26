@@ -1,0 +1,50 @@
+# The provider map of leg F3 for the optional chat surface: the default map with the bundle that an operator
+# appends to the profile and the row that carries a thread (00-decisions.md section 7.1; W13 of section 2.4).
+# The workspace is a stand-in. Nobody is paged, as in the default map.
+name: chat
+bundles: [aiops-chatops-slack]
+rows:
+  people: identity-oidc
+  alerts: signal-ingest-alert-webhook
+  deployments: pillar-change:signal-ingest-gitops-webhook
+  findings: pillar-compliance:signal-ingest-policyreport
+  model: llm-provider-openai-compatible
+  harness: harness-native
+  logs: tool-logs-query
+  runbooks: pillar-incident:tool-runbook-fetch
+  cluster: pillar-incident:tool-kubernetes-read
+  executor: pillar-incident:remediation-executor-kubernetes
+  leases: pillar-incident:lease-kubernetes
+  notices: notifier-webhook
+  annotations: annotator
+  onCall: ""
+  chat: chat-surface-slack
+
+# What the default map writes, and the channel of the pillar. A user of the workspace is the person of the site
+# whose name in the realm is his address.
+layer: |
+  - {id: identity-oidc, enabled: true, config: {issuer: {{json .Issuer}}, audience: aiops, tenant: default}}
+  - {id: tenant-directory, config: {admins: [{subject: {{json (.Subject "amy")}}, role: tenant-admin}, {subject: {{json (.Subject "ann")}}, role: operator}, {subject: {{json (.Subject "bob")}}, role: approver}, {subject: {{json (.Subject "ann@example.com")}}, role: operator}, {subject: {{json (.Subject "bob@example.com")}}, role: approver}]}}
+  - {id: llm-provider-openai-compatible, enabled: true, config: {baseURL: {{json .Model}}}}
+  - id: llm-gateway
+    config:
+      models: [{alias: default, provider: openai-compatible, model: recorded, price: {inputPerMillion: "0", cachedInputPerMillion: "0", outputPerMillion: "0"}, contextTokens: 32768, outputTokens: 4096}]
+  - {id: "pillar-incident:tool-kubernetes-read", config: {kubeconfig: cluster}}
+  - {id: "pillar-incident:remediation-executor-kubernetes", config: {clusters: {prod: {address: {{json .Cluster}}, authority: {{json .Authority}}, credential: token}}}}
+  - {id: "pillar-incident:lease-kubernetes", config: {clusters: {prod: {address: {{json .Cluster}}, authority: {{json .Authority}}, issuer: token}}}}
+  - {id: notifier-webhook, config: {receives: [incidents, approvals, digests, pages], url: {{json .Inbox}}}}
+  - {id: annotator, config: {url: {{json .Dashboards}}}}
+  - {id: chat-surface-slack, config: {appToken: "${secret:app-token}", botToken: "${secret:bot-token}", url: {{json .Far.address}}, channels: [{id: {{json .Far.channel}}, pillar: incident}]}}
+
+secrets:
+  - {scope: aiops/metrics-query-http, name: service-token, token: "metrics:read"}
+  - {scope: aiops/logs-query-http, name: service-token, token: "logs:read"}
+  - {scope: aiops/tool-traces-query, name: service-token, token: "traces:read"}
+  - {scope: aiops/tool-kubernetes-read, name: cluster, value: "{{.Kubeconfig}}"}
+  - {scope: aiops/remediation-executor-kubernetes, name: token, value: "{{.Reader}}"}
+  - {scope: aiops/lease-kubernetes, name: token, value: "{{.LeaseIssuer}}"}
+  - {scope: aiops/annotator, name: annotation-token, value: "{{.DashboardToken}}"}
+  - {scope: aiops/chat-surface-slack, name: app-token, value: "{{.Far.app}}"}
+  - {scope: aiops/chat-surface-slack, name: bot-token, value: "{{.Far.bot}}"}
+
+recordings: ../testdata/leg-a

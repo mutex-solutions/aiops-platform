@@ -31,10 +31,12 @@ const (
 )
 
 // Go runs a go command: Bin, "go" for the one on the PATH, in Dir with Env, the
-// caller's environment when nil.
+// caller's environment when nil. Suites, where it is not nil, keeps what ran on each first-party
+// plugin of the tree from one Distribution to the next, which runs its suites on none of them again.
 type Go struct {
 	Bin, Dir string
 	Env      []string
+	Suites   Ran
 }
 
 // Run runs go with args and returns its standard output, on a failure too.

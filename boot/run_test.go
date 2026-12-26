@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -104,6 +106,30 @@ func bindLaunch(f *fixture, ids ...string) {
 		}
 	}
 	f.dist.Consumers = append(f.dist.Consumers, Binding{Key: "appExit", Plugins: ids})
+}
+
+// With the switch on nothing is exported, so the rule group that listens for the kernel would fire for
+// ever. Boot says so in the line that reports the switch (ADR-021 decision 6). aiopsctl exports nothing
+// anyway, and says nothing.
+func TestTheTelemetrySwitchIsReported(t *testing.T) {
+	for _, c := range []struct {
+		set           string
+		command, says bool
+	}{{"1", false, true}, {"", false, false}, {"1", true, false}} {
+		f := commandFixture(t, ExitOK)
+		f.opt.Command = c.command
+		f.opt.Env = func(n string) string { return map[string]string{EnvTelemetryDisabled: c.set}[n] }
+		f.run(t.Context())
+		line := ""
+		for l := range strings.Lines(f.errb.String()) {
+			if strings.Contains(l, EnvTelemetryDisabled) {
+				line += l
+			}
+		}
+		if (line != "") != c.says || c.says && (strings.Count(line, "\n") != 1 || !strings.Contains(line, "platform-page-path") || !strings.Contains(line, "for ever")) {
+			t.Errorf("with the switch %q, as a command %t: stderr says %q of it", c.set, c.command, line)
+		}
+	}
 }
 
 func TestLaunchServices(t *testing.T) {

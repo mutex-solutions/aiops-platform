@@ -28,9 +28,9 @@ func TestTwoTenants(t *testing.T) {
 	clockFake, clockPlugin := clockfake.New()
 	eventsFake, eventsPlugin := eventsfake.New()
 	httpFake, httpPlugin := httpfake.New()
+	signalsFake, signalsPlugin := signalsfake.New()
 	incidentsFake, incidentsPlugin := incidentsfake.New()
 	jobsFake, jobsPlugin := jobsfake.New()
-	signalsFake, signalsPlugin := signalsfake.New()
 	twotenants.Run(t, zzplugin.Plugin, nil,
 		twotenants.Fake{Plugin: compositionPlugin, Fake: compositionFake},
 		twotenants.Fake{Plugin: metricsPlugin, Fake: metricsFake},
@@ -39,8 +39,8 @@ func TestTwoTenants(t *testing.T) {
 		twotenants.Fake{Plugin: clockPlugin, Fake: clockFake},
 		twotenants.Fake{Plugin: eventsPlugin, Fake: eventsFake},
 		twotenants.Fake{Plugin: httpPlugin, Fake: httpFake},
+		twotenants.Fake{Plugin: signalsPlugin, Fake: signalsFake},
 		twotenants.Fake{Plugin: incidentsPlugin, Fake: incidentsFake},
 		twotenants.Fake{Plugin: jobsPlugin, Fake: jobsFake},
-		twotenants.Fake{Plugin: signalsPlugin, Fake: signalsFake},
 	)
 }

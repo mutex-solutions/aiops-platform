@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -28,15 +29,17 @@ func TestConfigIsChecked(t *testing.T) {
 		raw  map[string]any
 		want string // "" for a config that is good
 	}{
-		"none":            {nil, ""},
-		"all":             {map[string]any{"admins": []any{ann, admin("i#root", "platform-admin")}, "limits": map[string]any{"jobRates": map[string]any{"ingest": int64(0)}}}, ""},
-		"no issuer":       {map[string]any{"admins": []any{admin("ann", "viewer")}}, "is not <issuer>#<subject>"},
-		"an empty issuer": {map[string]any{"admins": []any{admin("#ann", "viewer")}}, "is not <issuer>#<subject>"},
-		"no subject":      {map[string]any{"admins": []any{admin("i#", "viewer")}}, "is not <issuer>#<subject>"},
-		"no role":         {map[string]any{"admins": []any{admin("i#ann", "owner")}}, "is no role"},
-		"twice":           {map[string]any{"admins": []any{ann, ann}}, "twice"},
-		"no class":        {map[string]any{"limits": map[string]any{"jobRates": map[string]any{"fast": int64(1)}}}, "fast"},
-		"below zero":      {map[string]any{"limits": map[string]any{"jobRates": map[string]any{"ingest": int64(-1)}}}, "a rate of -1"},
+		"none":                {nil, ""},
+		"all":                 {map[string]any{"admins": []any{ann, admin("i#root", "platform-admin")}, "limits": map[string]any{"jobRates": map[string]any{"ingest": int64(0)}}}, ""},
+		"no issuer":           {map[string]any{"admins": []any{admin("ann", "viewer")}}, "is not <issuer>#<subject>"},
+		"an empty issuer":     {map[string]any{"admins": []any{admin("#ann", "viewer")}}, "is not <issuer>#<subject>"},
+		"no subject":          {map[string]any{"admins": []any{admin("i#", "viewer")}}, "is not <issuer>#<subject>"},
+		"no role":             {map[string]any{"admins": []any{admin("i#ann", "owner")}}, "is no role"},
+		"twice":               {map[string]any{"admins": []any{ann, ann}}, "twice"},
+		"no class":            {map[string]any{"limits": map[string]any{"jobRates": map[string]any{"fast": int64(1)}}}, "fast"},
+		"below zero":          {map[string]any{"limits": map[string]any{"jobRates": map[string]any{"ingest": int64(-1)}}}, "a rate of -1"},
+		"a budget of nothing": {map[string]any{"limits": map[string]any{"runBudgets": map[string]any{"incident": map[string]any{}}}}, "is not <pillar>/<kind>"},
+		"a negative cap":      {map[string]any{"limits": map[string]any{"runBudgets": map[string]any{"default": map[string]any{"steps": int64(-1)}}}}, "is negative"},
 	} {
 		if _, err := tenantdirectory.Plugin.Decode(tc.raw); (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
@@ -114,6 +117,9 @@ func TestLimitsAreTheConfigOfTheRow(t *testing.T) {
 		}
 	}
 	is(1, map[string]int{"ingest": 30, "notify": 0})
+	if l, err := s.dir.Limits(s.as("acme")); err != nil || l.RunBudgets != nil {
+		t.Errorf("the budgets of a run are %+v, %v; want none", l.RunBudgets, err)
+	}
 	again := func(config map[string]any, version, notify int) {
 		t.Helper()
 		if err := s.row.Dispose(t.Context()); err != nil {
@@ -346,5 +352,83 @@ func TestNoBindingOfATenantThatIsRemoved(t *testing.T) {
 		if got := s.held("acme", "SELECT subject FROM tenant_binding"); len(got) != 0 || len(s.actions("acme")) != said {
 			t.Errorf("%s behind the undo of its tenant leaves the bindings %q and the chain %q", name, got, s.actions("acme"))
 		}
+	}
+}
+
+// The caps of a run are limits as the rates are: those of the config, by pillar and kind, with those of
+// every other run under "".
+func TestTheBudgetsOfRunsAreLimits(t *testing.T) {
+	s := newSite(t, map[string]any{"limits": map[string]any{"runBudgets": map[string]any{"default": map[string]any{"steps": int64(9)}, "incident/ask": map[string]any{"toolCalls": int64(3), "deadline": "90s"}}}})
+	s.made("acme")
+	want := map[string]tenants.RunBudget{"": {Steps: 9}, "incident/ask": {ToolCalls: 3, Deadline: 90 * time.Second}}
+	l, err := s.dir.Limits(s.as("acme"))
+	if err != nil || l.Version != 1 || !maps.Equal(l.RunBudgets, want) {
+		t.Fatalf("the limits are %+v, %v; want the version 1 with %+v", l, err, want)
+	}
+	if err := s.row.Dispose(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.mount(map[string]any{"limits": map[string]any{"runBudgets": map[string]any{"default": map[string]any{"steps": int64(8)}}}})
+	s.until("the next version, with the budgets of the config", func() bool {
+		l, err := s.dir.Limits(s.as("acme"))
+		return err == nil && l.Version == 2 && maps.Equal(l.RunBudgets, map[string]tenants.RunBudget{"": {Steps: 8}})
+	})
+}
+
+// TestTheBudgetAndTheIngestAreLimitsToo: what a tenant may spend on models in a day and what it may
+// send of signals are part of the version, reach each reader as Limits, and an edit of either is
+// the next version. A name that the config leaves out is absent, so its reader takes its own.
+func TestTheBudgetAndTheIngestAreLimitsToo(t *testing.T) {
+	config := func(limits map[string]any) map[string]any { return map[string]any{"limits": limits} }
+	first := config(map[string]any{"modelBudget": map[string]any{"usd": int64(5_000_000)}, "ingest": map[string]any{"perSecond": int64(9), "openUnmapped": int64(5)}})
+	for name, tc := range map[string]struct {
+		raw  map[string]any
+		want string
+	}{
+		"good":                     {first, ""},
+		"a budget of nothing":      {config(map[string]any{"modelBudget": map[string]any{"runs": int64(0)}}), ""},
+		"no unit":                  {config(map[string]any{"modelBudget": map[string]any{"euro": int64(1)}}), "euro"},
+		"a budget below zero":      {config(map[string]any{"modelBudget": map[string]any{"runs": int64(-1)}}), "-1"},
+		"no limit of signals":      {config(map[string]any{"ingest": map[string]any{"persecond": int64(1)}}), "persecond"},
+		"no payload a second":      {config(map[string]any{"ingest": map[string]any{"perSecond": int64(0)}}), "perSecond"},
+		"less than one payload":    {config(map[string]any{"ingest": map[string]any{"bytesBurst": int64(1024)}}), "bytesBurst"},
+		"no open incident":         {config(map[string]any{"ingest": map[string]any{"openUnmapped": int64(0)}}), "openUnmapped"},
+		"more than a limiter has":  {config(map[string]any{"ingest": map[string]any{"burst": int64(math.MaxInt64)}}), "burst"},
+		"a budget of more than so": {config(map[string]any{"modelBudget": map[string]any{"usd": int64(math.MaxInt64)}}), "usd"},
+	} {
+		if _, err := tenantdirectory.Plugin.Decode(tc.raw); (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+	if t.Failed() {
+		return
+	}
+	s := newSite(t, first)
+	s.made("acme")
+	is := func(version int, budget, ingest map[string]int64) bool {
+		l, err := s.dir.Limits(s.as("acme"))
+		return err == nil && l.Version == version && maps.Equal(l.ModelBudget, budget) && maps.Equal(l.Ingest, ingest) && len(l.JobRates) == 0
+	}
+	if !is(1, map[string]int64{"usd": 5_000_000}, map[string]int64{"perSecond": 9, "openUnmapped": 5}) {
+		l, err := s.dir.Limits(s.as("acme"))
+		t.Fatalf("the limits are %+v, %v", l, err)
+	}
+	for n, c := range []struct{ budget, ingest map[string]any }{
+		{map[string]any{"usd": int64(6_000_000)}, map[string]any{"perSecond": int64(9), "openUnmapped": int64(5)}},
+		{map[string]any{"usd": int64(6_000_000)}, map[string]any{"alertsPerMinute": int64(700)}},
+		{map[string]any{"usd": int64(6_000_000)}, map[string]any{"alertsPerMinute": int64(700)}}, // no edit
+	} {
+		if err := s.row.Dispose(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		s.mount(config(map[string]any{"modelBudget": c.budget, "ingest": c.ingest}))
+		amounts := func(of map[string]any) map[string]int64 {
+			out := map[string]int64{}
+			for name, n := range of {
+				out[name] = n.(int64)
+			}
+			return out
+		}
+		s.until(fmt.Sprintf("the edit %d", n+1), func() bool { return is(min(n+2, 3), amounts(c.budget), amounts(c.ingest)) })
 	}
 }

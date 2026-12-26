@@ -1,0 +1,29 @@
+# The cap on calls ends the run after a notice, and the last answer is no object: it is kept as text
+# and marked.
+version: 1
+case: web-root-full
+run: 3
+alerts:
+  - {rule: host-filesystem-space, after: 1m4s, start: 2027-01-12T11:02:00Z, summary: "/ of web-1 is 97 % full",
+     labels: {fleet_collector_id: default.0190a5c2-7d1e-7c3b-9f44-2b6d1c8e5a07, host_name: web-1, mountpoint: /}}
+agents: {web-1: default.0190a5c2-7d1e-7c3b-9f44-2b6d1c8e5a07}
+signals: [metrics, logs]
+budget: {steps: 8, toolCalls: 5}
+metrics:
+  - query: "node_filesystem_avail_bytes{host_name=\"web-1\"}"
+    series:
+      - {labels: {host_name: "web-1", mountpoint: "/"}, value: 612368384}
+      - {labels: {host_name: "web-1", mountpoint: "/boot"}, value: 801243136}
+  - query: "node_filesystem_files_free{host_name=\"web-1\"}"
+    series:
+      - {labels: {host_name: "web-1", mountpoint: "/"}, value: 1210044}
+  - query: "node_filesystem_readonly{host_name=\"web-1\"}"
+    series:
+      - {labels: {host_name: "web-1", mountpoint: "/"}, value: 0}
+logs:
+  - query: "{host_name=\"web-1\"} |= \"no space left\""
+    streams:
+      - labels: {host_name: "web-1", unit: "web.service"}
+        lines:
+          - {at: 2027-01-12T11:03:12Z, text: "write /var/log/access-archive.log: no space left on device"}
+  - query: "{host_name=\"web-1\", unit=\"cron.service\"}"

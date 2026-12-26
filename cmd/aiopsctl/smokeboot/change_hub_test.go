@@ -19,14 +19,18 @@ import (
 	changehub "github.com/mutex-solutions/aiops-platform/plugins/change-hub"
 	credentiallease "github.com/mutex-solutions/aiops-platform/plugins/credential-lease"
 	remediation "github.com/mutex-solutions/aiops-platform/plugins/remediation"
+	signalcore "github.com/mutex-solutions/aiops-platform/plugins/signal-core"
 	approval "github.com/mutex-solutions/aiops-platform/sdk/def/approval/v0"
 	approvalsuite "github.com/mutex-solutions/aiops-platform/sdk/def/approval/v0/conformance"
 	changes "github.com/mutex-solutions/aiops-platform/sdk/def/changes/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/changes/v0/conformance"
 	credentials "github.com/mutex-solutions/aiops-platform/sdk/def/credentials/v0"
+	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	executors "github.com/mutex-solutions/aiops-platform/sdk/def/executors/v0"
 	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
 	secretsfake "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/fake"
+	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
+	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
@@ -151,6 +155,61 @@ func (s *hubSite) due(plugin string) {
 	s.sql("UPDATE jobs_queue.river_job SET state = 'available', scheduled_at = now() WHERE state = 'scheduled' AND scope = $1", plugin)
 }
 
+// sender stands for signal-core, whose schema it has: it keeps the changes of senders that a test
+// stores, and tells of them through the outbox.
+type sender struct {
+	signals.Registry
+	db     sql.DB
+	events events.Events
+	groups sync.Map // by tenant and id
+	n      atomic.Int64
+}
+
+func (s *sender) Group(ctx context.Context, id string) (signals.Group, error) {
+	h, _ := tenants.FromContext(ctx)
+	g, ok := s.groups.Load(h.Tenant() + " " + id)
+	if !ok {
+		return signals.Group{}, signals.ErrUnknown
+	}
+	return g.(signals.Group), nil
+}
+
+func (s *hubSite) sender() *sender {
+	out := &sender{}
+	p := signalcore.Plugin
+	p.Inject, p.Provides = []kernel.Dep{kernel.Need(sql.Key), kernel.Need(events.Key)}, []kernel.AnyKey{signals.Key}
+	p.Apply = func(c *kernel.Context, _ any) error {
+		out.db, out.events = sql.Key.Of(c), events.Key.Of(c)
+		return signals.Key.Provide(c, signals.Registry(out))
+	}
+	s.mount(p, nil, moduleOf(s.T, signalcore.Plugin))
+	return out
+}
+
+// lands has the sender tell the tenant of a change, and waits for the ledger to have it.
+func (s *hubSite) lands(from *sender, tenant string, x conformance.Landed) {
+	s.T.Helper()
+	at := time.Now()
+	g := signals.Group{ID: fmt.Sprint("g", from.n.Add(1)), Row: "sender", Family: "generic-json", Received: at}
+	g.Signals = []signals.Stored{{Signal: signals.Signal{Kind: signals.Change, State: signals.Firing, SourceID: x.App, IdempotencyKey: x.App, StartsAt: x.Start, Targets: x.Targets,
+		Change: &signals.ChangeDetail{Source: "pipeline", App: x.App, Revision: x.Revision, Outcome: signals.Synced}}, ID: x.App + "/" + x.Revision, Row: g.Row, Family: g.Family, Group: g.ID, Seen: at}}
+	from.groups.Store(tenant+" "+g.ID, g)
+	payload, err := json.Marshal(signals.Received{Group: g.ID, Row: g.Row, Changes: 1})
+	if err == nil {
+		err = from.db.InTx(s.as(tenant), func(tx sql.Tx) error {
+			return from.events.EmitTx(tx, events.Event{Topic: signals.TopicReceived, Payload: payload})
+		})
+	}
+	if err != nil {
+		s.T.Fatal(err)
+	}
+	s.until("the change of a sender", func() bool {
+		var n int
+		err := s.admin.QueryRow(s.T.Context(), "SELECT count(*) FROM change_hub.external_change WHERE tenant_id = $1 AND app = $2 AND revision = $3", tenant, x.App, x.Revision).Scan(&n)
+		return err == nil && n == 1
+	})
+}
+
 // TestChangeHubSuiteOnDSN is the suite of changes on the row: people vote on the tickets of the real
 // approval, whose event the outbox delivers, and the jobs of the row run in the queue.
 func TestChangeHubSuiteOnDSN(t *testing.T) {
@@ -158,8 +217,10 @@ func TestChangeHubSuiteOnDSN(t *testing.T) {
 		return
 	}
 	conformance.Run(t, func(t *testing.T) (conformance.Subject, *kernel.Root) {
-		s := newHubSite(t)
+		s := newHubSite(t, signalcore.Plugin)
+		from := s.sender()
 		return conformance.Provider(s.hub, conformance.Site{Approve: s.votes(approval.VoteApprove), Deny: s.votes(approval.VoteDeny),
+			Land: func(_ *testing.T, tenant string, x conformance.Landed) { s.lands(from, tenant, x) },
 			Lapse: func(t *testing.T, tenant, id string) {
 				s.sql("UPDATE approval.approval_request SET expires_at = now() - interval '1 second' WHERE tenant_id = $1 AND id = $2", tenant, s.ticket(tenant, id).ID)
 				s.due("aiops/approval")
@@ -196,7 +257,12 @@ func (s *hubSite) concludes(t *testing.T, id string, v changes.Verdict, reason s
 	finds := map[string][2]verifiers.Finding{"cleared": {verifiers.Cleared, verifiers.Written}, "still_present": {verifiers.NotYet, verifiers.Written}, "failed": {verifiers.NotYet, verifiers.NotWritten},
 		"uncertain " + changes.NoData: {verifiers.Unreadable, verifiers.Written}, "uncertain " + changes.Unreadable: {verifiers.NotYet, verifiers.Unreadable}}
 	s.finds.Store(id, finds[strings.TrimSpace(string(v)+" "+reason)])
-	s.sql("UPDATE change_hub.change_receipt SET at = at - interval '1 hour' WHERE change_id = $1", id)
+	// Those before it too, or each of them were a later write to the same target.
+	// A failed or lost call ended at its last move, with no receipt.
+	s.sql("UPDATE change_hub.change_record SET updated_at = updated_at - interval '1 hour' WHERE state IN ('failed', 'uncertain') AND updated_at <= (SELECT at FROM change_hub.change_receipt WHERE change_id = $1)", id)
+	for _, table := range []string{"change_hub.change_target", "change_hub.change_receipt"} {
+		s.sql("UPDATE "+table+" SET at = at - interval '1 hour' WHERE at <= (SELECT max(at) FROM "+table+" WHERE change_id = $1)", id)
+	}
 	for end := time.Now().Add(30 * time.Second); s.count("change_hub.verification WHERE change_id = '"+id+"'") == 0; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("no verdict in 30 s")
@@ -240,7 +306,9 @@ func (s *hubSite) approvedChange(tenant string, p changes.Plan) changes.Change {
 // approves the rollback, and that completes. Each move is in the chain of the tenant and the events
 // are in the outbox in the same order. The tables show a tenant its own and nobody else anything.
 func TestChangeHubOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	s := newHubSite(t)
 	p := hubPlan(3)
 	p.Tier, p.Window = 3, 2*time.Second
@@ -327,7 +395,9 @@ func TestChangeHubOnDSN(t *testing.T) {
 // TestDispatchesAtOnceOnDSN: more dispatches than the pool has connections go for the same changes at
 // once, and each change has one token, one receipt and one verdict.
 func TestDispatchesAtOnceOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	s := newHubSite(t)
 	const n, each = 6, 6
 	var all sync.WaitGroup
@@ -447,7 +517,9 @@ func TestAnOpenCallShowsSignsOfLifeOnDSN(t *testing.T) {
 // the mechanism of the test distribution. A token that the ledger signed has one lease, which ends with
 // the call or, where nobody ends it, by a job of the queue; and nothing that a row wrote holds either.
 func TestALeaseForATokenOfTheLedgerOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	s := newHubSite(t, credentiallease.Plugin)
 	_, sp := secretsfake.New()
 	issuer, mechanism := leasestatic.New()
@@ -552,7 +624,9 @@ func (p planner) Verify(context.Context, *executors.ReadbackRequest) (*executors
 // that they hold is a token. What the plan says of the window is what the ledger keeps. The one lease
 // is that of the call, which the job of the dispatcher makes once the change is approved.
 func TestPlanAndVerifyGetNoLeaseOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	s := newHubSite(t, credentiallease.Plugin, remediation.Plugin)
 	_, sp := secretsfake.New()
 	_, mechanism := leasestatic.New()

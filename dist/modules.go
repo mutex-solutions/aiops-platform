@@ -6,90 +6,134 @@ import (
 	aiops "github.com/mutex-solutions/aiops-platform"
 	p0 "github.com/mutex-solutions/aiops-platform/loader"
 	p1 "github.com/mutex-solutions/aiops-platform/plugins/admin-api"
-	p2 "github.com/mutex-solutions/aiops-platform/plugins/approval"
-	p3 "github.com/mutex-solutions/aiops-platform/plugins/approval-surface-api"
-	p4 "github.com/mutex-solutions/aiops-platform/plugins/audit-chain"
-	p5 "github.com/mutex-solutions/aiops-platform/plugins/auth"
-	p6 "github.com/mutex-solutions/aiops-platform/plugins/auth-endpoints"
-	p7 "github.com/mutex-solutions/aiops-platform/plugins/auth-keys"
-	p8 "github.com/mutex-solutions/aiops-platform/plugins/blob-s3"
-	p9 "github.com/mutex-solutions/aiops-platform/plugins/change-hub"
-	p10 "github.com/mutex-solutions/aiops-platform/plugins/cli"
-	p11 "github.com/mutex-solutions/aiops-platform/plugins/clock"
-	p12 "github.com/mutex-solutions/aiops-platform/plugins/command-agent"
-	p13 "github.com/mutex-solutions/aiops-platform/plugins/command-audit"
-	p14 "github.com/mutex-solutions/aiops-platform/plugins/command-cluster"
-	p15 "github.com/mutex-solutions/aiops-platform/plugins/command-dist"
-	p16 "github.com/mutex-solutions/aiops-platform/plugins/command-fleet"
-	p17 "github.com/mutex-solutions/aiops-platform/plugins/command-index"
-	p18 "github.com/mutex-solutions/aiops-platform/plugins/command-key"
-	p19 "github.com/mutex-solutions/aiops-platform/plugins/command-plugin"
-	p20 "github.com/mutex-solutions/aiops-platform/plugins/command-profile"
-	p21 "github.com/mutex-solutions/aiops-platform/plugins/command-trust"
-	p22 "github.com/mutex-solutions/aiops-platform/plugins/compliance"
-	p23 "github.com/mutex-solutions/aiops-platform/plugins/config-refs"
-	p24 "github.com/mutex-solutions/aiops-platform/plugins/correlate"
-	p25 "github.com/mutex-solutions/aiops-platform/plugins/credential-lease"
-	p26 "github.com/mutex-solutions/aiops-platform/plugins/dialer-guarded"
-	p27 "github.com/mutex-solutions/aiops-platform/plugins/durable"
-	p28 "github.com/mutex-solutions/aiops-platform/plugins/events-outbox"
-	p29 "github.com/mutex-solutions/aiops-platform/plugins/fleet"
-	p30 "github.com/mutex-solutions/aiops-platform/plugins/fleet-agentapi"
-	p31 "github.com/mutex-solutions/aiops-platform/plugins/fleet-composer"
-	p32 "github.com/mutex-solutions/aiops-platform/plugins/fleet-sweeper"
-	p33 "github.com/mutex-solutions/aiops-platform/plugins/fleet-template-ebpf-profiles"
-	p34 "github.com/mutex-solutions/aiops-platform/plugins/fleet-template-ebpf-traces"
-	p35 "github.com/mutex-solutions/aiops-platform/plugins/fleet-template-host-logs"
-	p36 "github.com/mutex-solutions/aiops-platform/plugins/fleet-template-host-metrics"
-	p37 "github.com/mutex-solutions/aiops-platform/plugins/fleet-template-otlp-receiver"
-	p38 "github.com/mutex-solutions/aiops-platform/plugins/fleet-template-self-monitoring"
-	p39 "github.com/mutex-solutions/aiops-platform/plugins/gateway-renderer"
-	p40 "github.com/mutex-solutions/aiops-platform/plugins/http-server"
-	p41 "github.com/mutex-solutions/aiops-platform/plugins/identity"
-	p42 "github.com/mutex-solutions/aiops-platform/plugins/identity-oidc"
-	p43 "github.com/mutex-solutions/aiops-platform/plugins/identity-service-token"
-	p44 "github.com/mutex-solutions/aiops-platform/plugins/identity-site-operator"
-	p45 "github.com/mutex-solutions/aiops-platform/plugins/jobs-queue"
-	p46 "github.com/mutex-solutions/aiops-platform/plugins/kek-local-file"
-	p47 "github.com/mutex-solutions/aiops-platform/plugins/kv-postgres"
-	p48 "github.com/mutex-solutions/aiops-platform/plugins/limiter"
-	p49 "github.com/mutex-solutions/aiops-platform/plugins/llm-gateway"
-	p50 "github.com/mutex-solutions/aiops-platform/plugins/llm-provider-openai-compatible"
-	p51 "github.com/mutex-solutions/aiops-platform/plugins/llm-provider-replay"
-	p52 "github.com/mutex-solutions/aiops-platform/plugins/log-export"
-	p53 "github.com/mutex-solutions/aiops-platform/plugins/logs-query-http"
-	p54 "github.com/mutex-solutions/aiops-platform/plugins/metrics-query-http"
-	p55 "github.com/mutex-solutions/aiops-platform/plugins/notifications"
-	p56 "github.com/mutex-solutions/aiops-platform/plugins/notifier-email"
-	p57 "github.com/mutex-solutions/aiops-platform/plugins/notifier-webhook"
-	p58 "github.com/mutex-solutions/aiops-platform/plugins/operations"
-	p59 "github.com/mutex-solutions/aiops-platform/plugins/pii-pseudonym"
-	p60 "github.com/mutex-solutions/aiops-platform/plugins/plugin-index"
-	p61 "github.com/mutex-solutions/aiops-platform/plugins/plugin-inventory"
-	p62 "github.com/mutex-solutions/aiops-platform/plugins/plugin-manager"
-	p63 "github.com/mutex-solutions/aiops-platform/plugins/readiness"
-	p64 "github.com/mutex-solutions/aiops-platform/plugins/reload"
-	p65 "github.com/mutex-solutions/aiops-platform/plugins/remediation"
-	p66 "github.com/mutex-solutions/aiops-platform/plugins/remote"
-	p67 "github.com/mutex-solutions/aiops-platform/plugins/restart-policy"
-	p68 "github.com/mutex-solutions/aiops-platform/plugins/secrets"
-	p69 "github.com/mutex-solutions/aiops-platform/plugins/sidecars-static"
-	p70 "github.com/mutex-solutions/aiops-platform/plugins/signal-core"
-	p71 "github.com/mutex-solutions/aiops-platform/plugins/signal-ingest-alert-webhook"
-	p72 "github.com/mutex-solutions/aiops-platform/plugins/signal-ingest-generic-json"
-	p73 "github.com/mutex-solutions/aiops-platform/plugins/signal-ingest-gitops-webhook"
-	p74 "github.com/mutex-solutions/aiops-platform/plugins/signal-ingest-policyreport"
-	p75 "github.com/mutex-solutions/aiops-platform/plugins/sql-platform"
-	p76 "github.com/mutex-solutions/aiops-platform/plugins/sql-postgres"
-	p77 "github.com/mutex-solutions/aiops-platform/plugins/stack-provisioning"
-	p78 "github.com/mutex-solutions/aiops-platform/plugins/storm-mode"
-	p79 "github.com/mutex-solutions/aiops-platform/plugins/telemetry"
-	p80 "github.com/mutex-solutions/aiops-platform/plugins/telemetry-otlp"
-	p81 "github.com/mutex-solutions/aiops-platform/plugins/tenant-directory"
-	p82 "github.com/mutex-solutions/aiops-platform/plugins/tenant-handle"
-	p83 "github.com/mutex-solutions/aiops-platform/plugins/tenant-lifecycle"
-	p84 "github.com/mutex-solutions/aiops-platform/plugins/tenant-trees"
-	p85 "github.com/mutex-solutions/aiops-platform/plugins/verify-readback"
+	p2 "github.com/mutex-solutions/aiops-platform/plugins/agent-runs"
+	p3 "github.com/mutex-solutions/aiops-platform/plugins/annotator"
+	p4 "github.com/mutex-solutions/aiops-platform/plugins/approval"
+	p5 "github.com/mutex-solutions/aiops-platform/plugins/approval-surface-api"
+	p6 "github.com/mutex-solutions/aiops-platform/plugins/approval-surface-slack"
+	p7 "github.com/mutex-solutions/aiops-platform/plugins/ask-api"
+	p8 "github.com/mutex-solutions/aiops-platform/plugins/audit-chain"
+	p9 "github.com/mutex-solutions/aiops-platform/plugins/auth"
+	p10 "github.com/mutex-solutions/aiops-platform/plugins/auth-endpoints"
+	p11 "github.com/mutex-solutions/aiops-platform/plugins/auth-keys"
+	p12 "github.com/mutex-solutions/aiops-platform/plugins/blob-s3"
+	p13 "github.com/mutex-solutions/aiops-platform/plugins/casefile"
+	p14 "github.com/mutex-solutions/aiops-platform/plugins/change-hub"
+	p15 "github.com/mutex-solutions/aiops-platform/plugins/chat"
+	p16 "github.com/mutex-solutions/aiops-platform/plugins/chat-commands-slack"
+	p17 "github.com/mutex-solutions/aiops-platform/plugins/chat-surface-slack"
+	p18 "github.com/mutex-solutions/aiops-platform/plugins/cli"
+	p19 "github.com/mutex-solutions/aiops-platform/plugins/clock"
+	p20 "github.com/mutex-solutions/aiops-platform/plugins/command-agent"
+	p21 "github.com/mutex-solutions/aiops-platform/plugins/command-ask"
+	p22 "github.com/mutex-solutions/aiops-platform/plugins/command-audit"
+	p23 "github.com/mutex-solutions/aiops-platform/plugins/command-change"
+	p24 "github.com/mutex-solutions/aiops-platform/plugins/command-cluster"
+	p25 "github.com/mutex-solutions/aiops-platform/plugins/command-dead-man"
+	p26 "github.com/mutex-solutions/aiops-platform/plugins/command-dist"
+	p27 "github.com/mutex-solutions/aiops-platform/plugins/command-eval"
+	p28 "github.com/mutex-solutions/aiops-platform/plugins/command-findings"
+	p29 "github.com/mutex-solutions/aiops-platform/plugins/command-fleet"
+	p30 "github.com/mutex-solutions/aiops-platform/plugins/command-incident"
+	p31 "github.com/mutex-solutions/aiops-platform/plugins/command-index"
+	p32 "github.com/mutex-solutions/aiops-platform/plugins/command-key"
+	p33 "github.com/mutex-solutions/aiops-platform/plugins/command-lease"
+	p34 "github.com/mutex-solutions/aiops-platform/plugins/command-platform-health"
+	p35 "github.com/mutex-solutions/aiops-platform/plugins/command-plugin"
+	p36 "github.com/mutex-solutions/aiops-platform/plugins/command-profile"
+	p37 "github.com/mutex-solutions/aiops-platform/plugins/command-signals"
+	p38 "github.com/mutex-solutions/aiops-platform/plugins/command-slack"
+	p39 "github.com/mutex-solutions/aiops-platform/plugins/command-trust"
+	p40 "github.com/mutex-solutions/aiops-platform/plugins/compliance"
+	p41 "github.com/mutex-solutions/aiops-platform/plugins/config-refs"
+	p42 "github.com/mutex-solutions/aiops-platform/plugins/content"
+	p43 "github.com/mutex-solutions/aiops-platform/plugins/context-pack"
+	p44 "github.com/mutex-solutions/aiops-platform/plugins/correlate"
+	p45 "github.com/mutex-solutions/aiops-platform/plugins/credential-lease"
+	p46 "github.com/mutex-solutions/aiops-platform/plugins/dialer-guarded"
+	p47 "github.com/mutex-solutions/aiops-platform/plugins/durable"
+	p48 "github.com/mutex-solutions/aiops-platform/plugins/events-outbox"
+	p49 "github.com/mutex-solutions/aiops-platform/plugins/fleet"
+	p50 "github.com/mutex-solutions/aiops-platform/plugins/fleet-agentapi"
+	p51 "github.com/mutex-solutions/aiops-platform/plugins/fleet-composer"
+	p52 "github.com/mutex-solutions/aiops-platform/plugins/fleet-sweeper"
+	p53 "github.com/mutex-solutions/aiops-platform/plugins/fleet-template-ebpf-profiles"
+	p54 "github.com/mutex-solutions/aiops-platform/plugins/fleet-template-ebpf-traces"
+	p55 "github.com/mutex-solutions/aiops-platform/plugins/fleet-template-host-logs"
+	p56 "github.com/mutex-solutions/aiops-platform/plugins/fleet-template-host-metrics"
+	p57 "github.com/mutex-solutions/aiops-platform/plugins/fleet-template-otlp-receiver"
+	p58 "github.com/mutex-solutions/aiops-platform/plugins/fleet-template-self-monitoring"
+	p59 "github.com/mutex-solutions/aiops-platform/plugins/gateway-renderer"
+	p60 "github.com/mutex-solutions/aiops-platform/plugins/harness-native"
+	p61 "github.com/mutex-solutions/aiops-platform/plugins/http-server"
+	p62 "github.com/mutex-solutions/aiops-platform/plugins/identity"
+	p63 "github.com/mutex-solutions/aiops-platform/plugins/identity-link-slack"
+	p64 "github.com/mutex-solutions/aiops-platform/plugins/identity-oidc"
+	p65 "github.com/mutex-solutions/aiops-platform/plugins/identity-service-token"
+	p66 "github.com/mutex-solutions/aiops-platform/plugins/identity-site-operator"
+	p67 "github.com/mutex-solutions/aiops-platform/plugins/jobs-queue"
+	p68 "github.com/mutex-solutions/aiops-platform/plugins/kek-local-file"
+	p69 "github.com/mutex-solutions/aiops-platform/plugins/kv-postgres"
+	p70 "github.com/mutex-solutions/aiops-platform/plugins/lease-kubernetes"
+	p71 "github.com/mutex-solutions/aiops-platform/plugins/limiter"
+	p72 "github.com/mutex-solutions/aiops-platform/plugins/llm-gateway"
+	p73 "github.com/mutex-solutions/aiops-platform/plugins/llm-provider-openai-compatible"
+	p74 "github.com/mutex-solutions/aiops-platform/plugins/llm-provider-replay"
+	p75 "github.com/mutex-solutions/aiops-platform/plugins/log-export"
+	p76 "github.com/mutex-solutions/aiops-platform/plugins/logs-query-http"
+	p77 "github.com/mutex-solutions/aiops-platform/plugins/loop-budget"
+	p78 "github.com/mutex-solutions/aiops-platform/plugins/loop-compaction"
+	p79 "github.com/mutex-solutions/aiops-platform/plugins/loop-repeat-guard"
+	p80 "github.com/mutex-solutions/aiops-platform/plugins/loop-tool-failures"
+	p81 "github.com/mutex-solutions/aiops-platform/plugins/metrics-query-http"
+	p82 "github.com/mutex-solutions/aiops-platform/plugins/notifications"
+	p83 "github.com/mutex-solutions/aiops-platform/plugins/notifier-email"
+	p84 "github.com/mutex-solutions/aiops-platform/plugins/notifier-slack"
+	p85 "github.com/mutex-solutions/aiops-platform/plugins/notifier-webhook"
+	p86 "github.com/mutex-solutions/aiops-platform/plugins/on-call-provider-external"
+	p87 "github.com/mutex-solutions/aiops-platform/plugins/operations"
+	p88 "github.com/mutex-solutions/aiops-platform/plugins/paging"
+	p89 "github.com/mutex-solutions/aiops-platform/plugins/pii-pseudonym"
+	p90 "github.com/mutex-solutions/aiops-platform/plugins/plugin-index"
+	p91 "github.com/mutex-solutions/aiops-platform/plugins/plugin-inventory"
+	p92 "github.com/mutex-solutions/aiops-platform/plugins/plugin-manager"
+	p93 "github.com/mutex-solutions/aiops-platform/plugins/rca-contract"
+	p94 "github.com/mutex-solutions/aiops-platform/plugins/readiness"
+	p95 "github.com/mutex-solutions/aiops-platform/plugins/reload"
+	p96 "github.com/mutex-solutions/aiops-platform/plugins/reload-watch-files"
+	p97 "github.com/mutex-solutions/aiops-platform/plugins/remediation"
+	p98 "github.com/mutex-solutions/aiops-platform/plugins/remediation-executor-kubernetes"
+	p99 "github.com/mutex-solutions/aiops-platform/plugins/remote"
+	p100 "github.com/mutex-solutions/aiops-platform/plugins/restart-policy"
+	p101 "github.com/mutex-solutions/aiops-platform/plugins/router"
+	p102 "github.com/mutex-solutions/aiops-platform/plugins/secrets"
+	p103 "github.com/mutex-solutions/aiops-platform/plugins/sidecars-static"
+	p104 "github.com/mutex-solutions/aiops-platform/plugins/signal-core"
+	p105 "github.com/mutex-solutions/aiops-platform/plugins/signal-ingest-alert-webhook"
+	p106 "github.com/mutex-solutions/aiops-platform/plugins/signal-ingest-generic-json"
+	p107 "github.com/mutex-solutions/aiops-platform/plugins/signal-ingest-gitops-webhook"
+	p108 "github.com/mutex-solutions/aiops-platform/plugins/signal-ingest-policyreport"
+	p109 "github.com/mutex-solutions/aiops-platform/plugins/sql-platform"
+	p110 "github.com/mutex-solutions/aiops-platform/plugins/sql-postgres"
+	p111 "github.com/mutex-solutions/aiops-platform/plugins/stack-provisioning"
+	p112 "github.com/mutex-solutions/aiops-platform/plugins/storm-mode"
+	p113 "github.com/mutex-solutions/aiops-platform/plugins/telemetry"
+	p114 "github.com/mutex-solutions/aiops-platform/plugins/telemetry-otlp"
+	p115 "github.com/mutex-solutions/aiops-platform/plugins/tenant-directory"
+	p116 "github.com/mutex-solutions/aiops-platform/plugins/tenant-handle"
+	p117 "github.com/mutex-solutions/aiops-platform/plugins/tenant-lifecycle"
+	p118 "github.com/mutex-solutions/aiops-platform/plugins/tenant-trees"
+	p119 "github.com/mutex-solutions/aiops-platform/plugins/tool-change-lookup"
+	p120 "github.com/mutex-solutions/aiops-platform/plugins/tool-kubernetes-read"
+	p121 "github.com/mutex-solutions/aiops-platform/plugins/tool-logs-query"
+	p122 "github.com/mutex-solutions/aiops-platform/plugins/tool-mcp"
+	p123 "github.com/mutex-solutions/aiops-platform/plugins/tool-metrics-query"
+	p124 "github.com/mutex-solutions/aiops-platform/plugins/tool-oncall-who"
+	p125 "github.com/mutex-solutions/aiops-platform/plugins/tool-runbook-fetch"
+	p126 "github.com/mutex-solutions/aiops-platform/plugins/tool-traces-query"
+	p127 "github.com/mutex-solutions/aiops-platform/plugins/tools"
+	p128 "github.com/mutex-solutions/aiops-platform/plugins/verify-alert-cleared"
+	p129 "github.com/mutex-solutions/aiops-platform/plugins/verify-readback"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -101,90 +145,134 @@ func Modules() []Module {
 	return []Module{
 		{Plugin: p0.New(), Manifest: Manifest(aiops.Manifests, "loader")},
 		{Plugin: p1.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/admin-api")},
-		{Plugin: p2.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/approval")},
-		{Plugin: p3.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/approval-surface-api")},
-		{Plugin: p4.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/audit-chain")},
-		{Plugin: p5.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/auth")},
-		{Plugin: p6.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/auth-endpoints")},
-		{Plugin: p7.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/auth-keys")},
-		{Plugin: p8.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/blob-s3")},
-		{Plugin: p9.New(), Manifest: Manifest(aiops.Manifests, "plugins/change-hub")},
-		{Plugin: p10.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/cli")},
-		{Plugin: p11.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/clock")},
-		{Plugin: p12.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-agent")},
-		{Plugin: p13.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-audit")},
-		{Plugin: p14.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-cluster")},
-		{Plugin: p15.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-dist")},
-		{Plugin: p16.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-fleet")},
-		{Plugin: p17.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-index")},
-		{Plugin: p18.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-key")},
-		{Plugin: p19.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-plugin")},
-		{Plugin: p20.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-profile")},
-		{Plugin: p21.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-trust")},
-		{Plugin: p22.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/compliance")},
-		{Plugin: p23.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/config-refs")},
-		{Plugin: p24.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/correlate")},
-		{Plugin: p25.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/credential-lease")},
-		{Plugin: p26.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/dialer-guarded")},
-		{Plugin: p27.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/durable")},
-		{Plugin: p28.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/events-outbox")},
-		{Plugin: p29.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet")},
-		{Plugin: p30.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet-agentapi")},
-		{Plugin: p31.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet-composer")},
-		{Plugin: p32.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet-sweeper")},
-		{Plugin: p33.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet-template-ebpf-profiles")},
-		{Plugin: p34.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet-template-ebpf-traces")},
-		{Plugin: p35.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet-template-host-logs")},
-		{Plugin: p36.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet-template-host-metrics")},
-		{Plugin: p37.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet-template-otlp-receiver")},
-		{Plugin: p38.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet-template-self-monitoring")},
-		{Plugin: p39.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/gateway-renderer")},
-		{Plugin: p40.New(), Manifest: Manifest(aiops.Manifests, "plugins/http-server")},
-		{Plugin: p41.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/identity")},
-		{Plugin: p42.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/identity-oidc")},
-		{Plugin: p43.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/identity-service-token")},
-		{Plugin: p44.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/identity-site-operator")},
-		{Plugin: p45.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/jobs-queue")},
-		{Plugin: p46.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/kek-local-file")},
-		{Plugin: p47.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/kv-postgres")},
-		{Plugin: p48.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/limiter")},
-		{Plugin: p49.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/llm-gateway")},
-		{Plugin: p50.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/llm-provider-openai-compatible")},
-		{Plugin: p51.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/llm-provider-replay")},
-		{Plugin: p52.New(), Manifest: Manifest(aiops.Manifests, "plugins/log-export")},
-		{Plugin: p53.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/logs-query-http")},
-		{Plugin: p54.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/metrics-query-http")},
-		{Plugin: p55.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/notifications")},
-		{Plugin: p56.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/notifier-email")},
-		{Plugin: p57.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/notifier-webhook")},
-		{Plugin: p58.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/operations")},
-		{Plugin: p59.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/pii-pseudonym")},
-		{Plugin: p60.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/plugin-index")},
-		{Plugin: p61.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/plugin-inventory")},
-		{Plugin: p62.New(), Manifest: Manifest(aiops.Manifests, "plugins/plugin-manager")},
-		{Plugin: p63.New(), Manifest: Manifest(aiops.Manifests, "plugins/readiness")},
-		{Plugin: p64.New(), Manifest: Manifest(aiops.Manifests, "plugins/reload")},
-		{Plugin: p65.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/remediation")},
-		{Plugin: p66.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/remote")},
-		{Plugin: p67.New(), Manifest: Manifest(aiops.Manifests, "plugins/restart-policy")},
-		{Plugin: p68.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/secrets")},
-		{Plugin: p69.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/sidecars-static")},
-		{Plugin: p70.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/signal-core")},
-		{Plugin: p71.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/signal-ingest-alert-webhook")},
-		{Plugin: p72.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/signal-ingest-generic-json")},
-		{Plugin: p73.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/signal-ingest-gitops-webhook")},
-		{Plugin: p74.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/signal-ingest-policyreport")},
-		{Plugin: p75.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/sql-platform")},
-		{Plugin: p76.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/sql-postgres")},
-		{Plugin: p77.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/stack-provisioning")},
-		{Plugin: p78.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/storm-mode")},
-		{Plugin: p79.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/telemetry")},
-		{Plugin: p80.New(), Manifest: Manifest(aiops.Manifests, "plugins/telemetry-otlp")},
-		{Plugin: p81.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tenant-directory")},
-		{Plugin: p82.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tenant-handle")},
-		{Plugin: p83.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tenant-lifecycle")},
-		{Plugin: p84.New(), Manifest: Manifest(aiops.Manifests, "plugins/tenant-trees")},
-		{Plugin: p85.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/verify-readback")},
+		{Plugin: p2.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/agent-runs")},
+		{Plugin: p3.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/annotator")},
+		{Plugin: p4.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/approval")},
+		{Plugin: p5.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/approval-surface-api")},
+		{Plugin: p6.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/approval-surface-slack")},
+		{Plugin: p7.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/ask-api")},
+		{Plugin: p8.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/audit-chain")},
+		{Plugin: p9.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/auth")},
+		{Plugin: p10.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/auth-endpoints")},
+		{Plugin: p11.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/auth-keys")},
+		{Plugin: p12.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/blob-s3")},
+		{Plugin: p13.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/casefile")},
+		{Plugin: p14.New(), Manifest: Manifest(aiops.Manifests, "plugins/change-hub")},
+		{Plugin: p15.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/chat")},
+		{Plugin: p16.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/chat-commands-slack")},
+		{Plugin: p17.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/chat-surface-slack")},
+		{Plugin: p18.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/cli")},
+		{Plugin: p19.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/clock")},
+		{Plugin: p20.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-agent")},
+		{Plugin: p21.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-ask")},
+		{Plugin: p22.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-audit")},
+		{Plugin: p23.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-change")},
+		{Plugin: p24.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-cluster")},
+		{Plugin: p25.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-dead-man")},
+		{Plugin: p26.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-dist")},
+		{Plugin: p27.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-eval")},
+		{Plugin: p28.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-findings")},
+		{Plugin: p29.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-fleet")},
+		{Plugin: p30.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-incident")},
+		{Plugin: p31.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-index")},
+		{Plugin: p32.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-key")},
+		{Plugin: p33.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-lease")},
+		{Plugin: p34.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-platform-health")},
+		{Plugin: p35.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-plugin")},
+		{Plugin: p36.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-profile")},
+		{Plugin: p37.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-signals")},
+		{Plugin: p38.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-slack")},
+		{Plugin: p39.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-trust")},
+		{Plugin: p40.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/compliance")},
+		{Plugin: p41.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/config-refs")},
+		{Plugin: p42.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/content")},
+		{Plugin: p43.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/context-pack")},
+		{Plugin: p44.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/correlate")},
+		{Plugin: p45.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/credential-lease")},
+		{Plugin: p46.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/dialer-guarded")},
+		{Plugin: p47.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/durable")},
+		{Plugin: p48.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/events-outbox")},
+		{Plugin: p49.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet")},
+		{Plugin: p50.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet-agentapi")},
+		{Plugin: p51.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet-composer")},
+		{Plugin: p52.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet-sweeper")},
+		{Plugin: p53.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet-template-ebpf-profiles")},
+		{Plugin: p54.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet-template-ebpf-traces")},
+		{Plugin: p55.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet-template-host-logs")},
+		{Plugin: p56.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet-template-host-metrics")},
+		{Plugin: p57.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet-template-otlp-receiver")},
+		{Plugin: p58.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/fleet-template-self-monitoring")},
+		{Plugin: p59.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/gateway-renderer")},
+		{Plugin: p60.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/harness-native")},
+		{Plugin: p61.New(), Manifest: Manifest(aiops.Manifests, "plugins/http-server")},
+		{Plugin: p62.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/identity")},
+		{Plugin: p63.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/identity-link-slack")},
+		{Plugin: p64.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/identity-oidc")},
+		{Plugin: p65.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/identity-service-token")},
+		{Plugin: p66.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/identity-site-operator")},
+		{Plugin: p67.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/jobs-queue")},
+		{Plugin: p68.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/kek-local-file")},
+		{Plugin: p69.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/kv-postgres")},
+		{Plugin: p70.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/lease-kubernetes")},
+		{Plugin: p71.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/limiter")},
+		{Plugin: p72.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/llm-gateway")},
+		{Plugin: p73.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/llm-provider-openai-compatible")},
+		{Plugin: p74.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/llm-provider-replay")},
+		{Plugin: p75.New(), Manifest: Manifest(aiops.Manifests, "plugins/log-export")},
+		{Plugin: p76.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/logs-query-http")},
+		{Plugin: p77.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/loop-budget")},
+		{Plugin: p78.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/loop-compaction")},
+		{Plugin: p79.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/loop-repeat-guard")},
+		{Plugin: p80.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/loop-tool-failures")},
+		{Plugin: p81.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/metrics-query-http")},
+		{Plugin: p82.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/notifications")},
+		{Plugin: p83.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/notifier-email")},
+		{Plugin: p84.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/notifier-slack")},
+		{Plugin: p85.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/notifier-webhook")},
+		{Plugin: p86.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/on-call-provider-external")},
+		{Plugin: p87.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/operations")},
+		{Plugin: p88.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/paging")},
+		{Plugin: p89.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/pii-pseudonym")},
+		{Plugin: p90.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/plugin-index")},
+		{Plugin: p91.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/plugin-inventory")},
+		{Plugin: p92.New(), Manifest: Manifest(aiops.Manifests, "plugins/plugin-manager")},
+		{Plugin: p93.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/rca-contract")},
+		{Plugin: p94.New(), Manifest: Manifest(aiops.Manifests, "plugins/readiness")},
+		{Plugin: p95.New(), Manifest: Manifest(aiops.Manifests, "plugins/reload")},
+		{Plugin: p96.New(), Manifest: Manifest(aiops.Manifests, "plugins/reload-watch-files")},
+		{Plugin: p97.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/remediation")},
+		{Plugin: p98.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/remediation-executor-kubernetes")},
+		{Plugin: p99.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/remote")},
+		{Plugin: p100.New(), Manifest: Manifest(aiops.Manifests, "plugins/restart-policy")},
+		{Plugin: p101.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/router")},
+		{Plugin: p102.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/secrets")},
+		{Plugin: p103.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/sidecars-static")},
+		{Plugin: p104.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/signal-core")},
+		{Plugin: p105.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/signal-ingest-alert-webhook")},
+		{Plugin: p106.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/signal-ingest-generic-json")},
+		{Plugin: p107.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/signal-ingest-gitops-webhook")},
+		{Plugin: p108.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/signal-ingest-policyreport")},
+		{Plugin: p109.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/sql-platform")},
+		{Plugin: p110.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/sql-postgres")},
+		{Plugin: p111.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/stack-provisioning")},
+		{Plugin: p112.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/storm-mode")},
+		{Plugin: p113.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/telemetry")},
+		{Plugin: p114.New(), Manifest: Manifest(aiops.Manifests, "plugins/telemetry-otlp")},
+		{Plugin: p115.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tenant-directory")},
+		{Plugin: p116.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tenant-handle")},
+		{Plugin: p117.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tenant-lifecycle")},
+		{Plugin: p118.New(), Manifest: Manifest(aiops.Manifests, "plugins/tenant-trees")},
+		{Plugin: p119.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tool-change-lookup")},
+		{Plugin: p120.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tool-kubernetes-read")},
+		{Plugin: p121.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tool-logs-query")},
+		{Plugin: p122.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tool-mcp")},
+		{Plugin: p123.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tool-metrics-query")},
+		{Plugin: p124.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tool-oncall-who")},
+		{Plugin: p125.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tool-runbook-fetch")},
+		{Plugin: p126.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tool-traces-query")},
+		{Plugin: p127.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tools")},
+		{Plugin: p128.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/verify-alert-cleared")},
+		{Plugin: p129.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/verify-readback")},
 	}
 }
 
@@ -192,5 +280,5 @@ func Modules() []Module {
 // remote plugin into its plugin value: Proxy of the package that declares aiops/remote, or
 // nil for a table that holds none (ADR-044 decision 39).
 func Remote() func(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error) {
-	return p66.Proxy
+	return p99.Proxy
 }

@@ -295,9 +295,10 @@ type request struct {
 	last    bool   // it is paid with what the run holds for its last one
 	reserve int64  // which was that much
 
-	n       int64     // its number, 0 until it reached a model
-	started time.Time // then
-	owes    bool      // the model may have counted tokens that nobody told
+	says    *llm.Request // as it leaves
+	n       int64        // its number, 0 until it reached a model
+	started time.Time    // then
+	owes    bool         // the model may have counted tokens that nobody told
 }
 
 func capped(name string, limit int64) error { return &llm.Cap{Name: name, Limit: fmt.Sprint(limit)} }
@@ -373,7 +374,13 @@ func (r *run) giveBack(ctx context.Context, q *request) {
 // flight with the most that the request may cost, as the lease of its price stays charged.
 func (r *run) reach(ctx context.Context, q *request) error {
 	n := int64(0)
-	if err := r.change(ctx, func(s *state) error { s.Requests++; n = s.Requests; return nil }); err != nil {
+	if err := r.change(ctx, func(s *state) error {
+		if s.Requests++; s.Requests == 1 {
+			s.First = q.says.Digest()
+		}
+		n = s.Requests
+		return nil
+	}); err != nil {
 		return err
 	}
 	q.started = r.g.clk.Now()
@@ -411,7 +418,7 @@ func (r *run) settle(ctx context.Context, q *request, tap *tap, err error) {
 		return
 	}
 	g, u, by, model := r.g, llmproviders.Usage{}, "none", cmp.Or(tap.model, q.e.Model)
-	if usable(tap.used) {
+	if tap.used.Counted() {
 		u, by = *tap.used, "provider"
 	} else if q.owes {
 		u, by = llmproviders.Usage{InputTokens: q.in, OutputTokens: llm.Estimate(tap.bytes)}, "estimate"
@@ -518,6 +525,7 @@ func (r *run) answer(ctx context.Context, t llm.Tier, req *llm.Request, out llmp
 			return err
 		}
 	}
+	q.says = clean
 	return r.send(ctx, q, clean, tap)
 }
 
@@ -664,7 +672,7 @@ func (o opened) Limits(t llm.Tier) (llm.Limits, error) {
 		return llm.Limits{}, fmt.Errorf("%w: %q", llm.ErrTier, t)
 	}
 	e := o.r.g.Serves[t]
-	return llm.Limits{ContextTokens: e.ContextTokens, OutputTokens: e.OutputTokens}, nil
+	return llm.Limits{Alias: e.Alias, ContextTokens: e.ContextTokens, OutputTokens: e.OutputTokens}, nil
 }
 
 func (o opened) Report(ctx context.Context, n int, u llmproviders.Usage) error {
@@ -681,7 +689,7 @@ func (o opened) Report(ctx context.Context, n int, u llmproviders.Usage) error {
 	if errors.Is(err, sql.ErrNotFound) {
 		return fmt.Errorf("%w: %d", llm.ErrNoRequest, n)
 	}
-	if err != nil || was.CountedBy != "estimate" && was.CountedBy != "harness" || was.Ended == "in flight" || !usable(&u) {
+	if err != nil || was.CountedBy != "estimate" && was.CountedBy != "harness" || was.Ended == "in flight" || !u.Counted() {
 		return err // the figure of the provider stands, and so does what is still open
 	}
 	is := was

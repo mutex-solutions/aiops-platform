@@ -4,8 +4,7 @@
 // 43): the one declaration of the majors that the module speaks, the statuses of ADR-041 decision
 // 10 in both directions, the names of the call metadata, the form of the activation id and the
 // bounds of ADR-041 decision 19, which the kernel side, sdk/remotehost and the generated adapters
-// share, and the contract of a generated adapter. It writes no trailer aiops-error: no contrib
-// definition declares errors of its own yet (ADR-041 decisions 10 and 36).
+// share, and the contract of a generated adapter.
 package remote
 
 import (
@@ -33,11 +32,13 @@ func Majors() []uint32 { return []uint32{0} }
 
 // The names of the call metadata (ADR-041 decisions 9 and 10): on each call of a
 // definition's service the activation id and the effect_id, in decimal, of the
-// registration that the call is for; and the trailer that carries the reason of a status.
+// registration that the call is for; the trailer that carries the reason of a status; and
+// that of the name of an error that the enum Error of the definition's proto declares.
 const (
 	MetadataActivation = "aiops-activation"
 	MetadataEffect     = "aiops-effect"
 	MetadataReason     = "aiops-reason"
+	MetadataError      = "aiops-error"
 )
 
 // The reasons of the closed list of ADR-041 decision 10. The list grows by addition, and a

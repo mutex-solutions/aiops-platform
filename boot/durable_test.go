@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -231,7 +233,7 @@ func TestDurableCheck7DistributionClauses(t *testing.T) {
 	}
 	d := &Distribution{}
 	add(d, "acme/migrating", src)
-	g := &gate{in: GateInput{Dist: d}, provider: map[string][]string{"jobs": {"other/jobs"}}}
+	g := &gate{in: GateInput{Dist: d}, provider: map[string][]string{"jobs": {"other/jobs"}}, subjects: map[string]*subject{}}
 	if fs := g.binaryFaults(); len(fs) == 0 || fs[0].check != CheckKeyHookClass || fs[0].rule != RuleMigrator {
 		t.Fatalf("unlisted migrator: %+v", fs)
 	}

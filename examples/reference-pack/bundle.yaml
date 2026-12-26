@@ -1,0 +1,18 @@
+# The one row of the pack: the MCP server of a VictoriaLogs store, whose seven tools for reading logs it
+# offers to the runs of the pillar incident. The row is disabled, as each row of a pack is, and has no
+# endpoint: the site says where its server is, in the profile layer, where a patch restates the whole config.
+- insert:
+    - id: logs
+      plugin: aiops/tool-mcp
+      roles: [api, worker]
+      enabled: false
+      config:
+        auth: {secret: logs-token}
+        signal: logs
+        dialect: LogsQL
+        scopeNote: "Logs in VictoriaLogs, read through its MCP server"
+        pillars: [incident]
+        allow: [query, hits, field_names, field_values, stream_field_names, stream_field_values, streams]
+        toolListDigest: "sha256:38f303221621f873465f44b416e95852df22643e710d1abb0e7761fe72b735f3"
+        effects: read
+        runbook: runbooks/host.md

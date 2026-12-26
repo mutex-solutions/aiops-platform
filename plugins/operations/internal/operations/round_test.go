@@ -34,6 +34,7 @@ func TestTheImageNameIsTheRegistryOfTheArtifact(t *testing.T) {
 // image.json is one object of exactly the three members mediaType, digest and size, by
 // those names in that case, each once (ADR-047 decision 23).
 func TestImageJSONHoldsItsMembersOnce(t *testing.T) {
+	t.Parallel()
 	d := "sha256:" + strings.Repeat("ab", 32)
 	for name, body := range map[string]string{
 		"keys in another case": fmt.Sprintf(`{"MEDIATYPE":"application/vnd.oci.image.manifest.v1+json","Digest":"%s","SIZE":1244}`, d),

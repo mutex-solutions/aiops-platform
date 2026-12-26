@@ -685,6 +685,11 @@ list against the code and the texts at `bbfd839` shows these facts:
       one: the session ends with `INVALID_ARGUMENT` and `protocol`, with no `Bye`, and
       the proxy fails (decision 18).
 
+    Note of 2026-12-24 (the addition of that date under decision 35 on `signals`): the row
+    of the contribution's own error has the name of the error in the trailer `aiops-error`
+    where the definition declares it, and the enum `Error` of its proto is that
+    declaration.
+
     Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (the twelfth
     addition under decision 35): the proxy acts on the code alone where an instance
     that `Dial` authenticated refuses its `Hello`, or its session, with no reason that
@@ -1085,6 +1090,10 @@ list against the code and the texts at `bbfd839` shows these facts:
     - A second `Hello` on one connection is refused by `sdk/remotehost` with `protocol`
       before it is read, so one over a bound of the first row of the table gets
       `protocol` and not `bound` (answer 10).
+
+    Note of 2026-12-24 (the addition of that date under decision 35 on `signals`): the
+    reply of a call of a definition's service holds at most 65,536 messages, and the text
+    of its status 4 KiB.
 
     Note of 2026-12-23 (the addition of that date under decision 35): the ceiling on the
     rate of messages stands for every frame but `Logs` and the exports of `metrics` and
@@ -3533,6 +3542,96 @@ list against the code and the texts at `bbfd839` shows these facts:
       refused by the kernel process, and a remote row in a profile of many tenants is refused at
       boot. All of it is on one replica; several are S4b.
 
+    **Addition of 2026-12-24: the parse half of `signals`, and errors with a name** (decisions 8,
+    10, 19 and 31; `00:231`; ADR-047 decision 94; each point decided under the owner's delegation
+    of 2026-12-05).
+
+    - **The layout.** The service is `Ingest` with the one call `Parse`, from `raw` to `parsed`.
+      `Routes` is no call: a contribution has the same routes for the life of its registration, so
+      they cross once, in the spec of the `Register`, and no request waits for an instance. The
+      proxy holds the spec to 64 KiB and its routes to `RouteList.Check`, and answers a `Register`
+      that fails either with `UNKNOWN` and the text.
+    - **The types.** A time is a text of RFC 3339, empty for none, since a payload may name a year
+      that no count of nanoseconds holds. A reference of an entity is its text. Each message that is
+      a Go type of the definition has the name of the type and one field for each field of it, in
+      its order, in snake case, with `_` after a keyword of Python. The generator writes both ways
+      of each such message, `zz_messages.go`, beside an adapter written by hand, and fails where the
+      type and the message differ. (a) As stated; (b) a mapping by hand, as for `notifiers`. Taken:
+      (a), which ADR-066 left for a later definition: nine messages do not fit the 100 lines of an
+      adapter, and a field that a mapping by hand forgets is lost without a word.
+    - **The names of errors**, the form that decision 10 left to the first definition that needs
+      it. The proto declares the enum `Error`, whose value 0 is every other error, and a value
+      `ERROR_<NAME>` for each error that its callers tell from another; `ERROR_PAYLOAD` is
+      `signals.ErrPayload`. The host writes `<name>`, in lower case, into the trailer
+      `aiops-error` beside `UNKNOWN` and the text, and the kernel half gives an error that matches
+      the value of the definition. A name that it does not know, one of another definition and one
+      on any other status are no name. In Go the value is `Err<Name>` of the definition; in Python
+      the module has the class `<Name>Error`, and a class of the plugin below it counts as it. The
+      definition lint and the generator hold the values to one rule.
+    - **Two bounds of decision 19 on what a call of a contribution answers.** A reply stands for
+      at most 65,536 messages, counted before it is decoded: 4 MiB may hold two million empty ones,
+      which take the kernel some hundred times that in memory. Above it the call ends with `bound`,
+      and the session stays. The text of a status is cut at 4 KiB, and a NUL and bytes that are not
+      UTF-8 become U+FFFD in it, since a dispatcher logs and stores it. (a) As stated; (b) a bound
+      on the memory of a decoded reply, which the library does not offer.
+    - **A handover reads the spec** (decision 18). A `Register` of a new activation takes over
+      the entry of its definition and name where its spec is the same bytes. With another spec the
+      entry leaves the dispatcher and the new one registers, since the dispatcher read the routes
+      of a parser, or the options of a notifier, from the spec before. Not chosen: the entry kept
+      as it is, which serves what the instance no longer says until the row restarts.
+    - **What a hostile instance reaches.** An answer that is too large, late or not in the form is
+      an error of the row: the breaker of the dispatcher counts it, the payload stays, and it is
+      read again. Only a refusal by its name gives a payload up. An answer in the form is held to
+      `Parsed.Check`, as one of code in process is, which from this date refuses a time whose year
+      JSON does not have. What it refuses of an instance is an error of the row too, where the same
+      from code in process refuses the payload: an answer with no kind or no id, or with a word that
+      this kernel does not know, is a fault that a restart or an update may mend. No message names a tenant, neither the request nor the answer: the
+      dispatcher keeps what an answer says for the tenant whose payload it sent, and a field that
+      the proto does not have is read by nobody.
+    - **Every other method stays in process.** A plugin process has `Register` and `Inventory`;
+      the signals, the tokens and the maps of a tenant answer `remote.ErrNotOffered`. The hooks
+      `signal/admit` and `signal/normalize` have no remote listener.
+
+    **Addition of 2026-12-24: a remote harness, with the callbacks of `llm` and `tools`** (decisions 4,
+    8, 9, 13 and 19, the two rows of S8a; ADR-051 decisions 9 and 14; ADR-012 decision 1; ADR-048, the note
+    of 2026-12-24 on the mark `both`; each point decided under the owner's delegation of 2026-12-05).
+
+    - **A call may be a stream.** `Harness.Run` is one call of the service of its definition with the
+      metadata of any call, and a stream in both directions. The kernel sends the request, the plugin
+      a step, and the kernel answers each step before the plugin sends the next. The plugin ends the
+      call after its answer, and the end of the context of the call is the cancel.
+
+      | Option | The order of a step and of the callback that it tells of |
+      |---|---|
+      | (a) A stream in both directions, each step answered | Held: `Send` returns once the step is written, as it does in process, with the error of one that is refused |
+      | (b) A server stream, as `07` §5 has it | Lost: the stream and the session are two streams of the connection, so a tool may be called before the kernel reads the step that names it, and a refused step is told to nobody |
+      | (c) A server stream, and a callback of `harnesses` that waits for a step | Held, with a second mark for the definition and a callback for each step |
+
+      Taken: (a). `07` §5 is edited. The statuses, the names of errors, the guard of a panic and
+      the two bounds of decision 19 are those of a unary call, and each message has the bounds of
+      a request or a reply. Any other call of a definition stays unary.
+    - **The generator** writes both ends of such a call beside an adapter written by hand:
+      the type that sends the replies in the plugin process, and the function that makes the call and
+      hands each reply on. The request of it has two fields, what the call is about and the answer to a
+      reply, a message of `failed` and `text`. `failed` is the name of an error of the enum `Error`, or
+      `other`, whose text stays in the kernel process. In Python the method is a generator: it
+      `yield`s each reply, and one that the kernel did not take is raised there.
+    - **A message may stand for a type of another definition** that the definition imports, as `Usage`
+      of `llmProviders`, and has the fields of a struct that its type embeds. A field of an interface
+      of the definition, or of a type of the kernel, has none: a view of a run is a callback. A time that
+      is zero is an empty text, as its reader already had it.
+    - **The callbacks.** `tools` has `Specs` and `Invoke`, and `llm` has `Limits`, `Stream`, `Next` and
+      `Stop` (ADR-012, its addition of this date, has why a stream of a model is pulled). Each has the
+      run handle in `handle`. The proxy keeps the digest of a handle for as long as the call of the
+      harness with it lasts, asks `Views` of `harnesses` for the two views, and calls them for the
+      tenant of the run. A handle that it does not know is `inactive`, as for `credentials`. Both keys
+      are `need` alone in `uses`, and a manifest that lists neither gets `gate-check-9`.
+    - **The Go of both ends** is the package `runs` below `sdk/remote/def/harnesses/v0`, with a cap of
+      its own, 550 lines (463 used), provisional as in ADR-064 decision 54. (a) As stated; (b) in the
+      adapters of `llm`, `tools` and `harnesses`, each of which would pass the 100 lines that hold for it.
+      Taken: (a).
+    - **The run of `plugin check`** answers the two callbacks as a server does, from the runs of the suite.
+
 36. **Not fixed by this ADR.**
 
     | Part | Where | Why |
@@ -3547,7 +3646,7 @@ list against the code and the texts at `bbfd839` shows these facts:
     | The command forms and the refusal texts of `plugin start`, `plugin enable`, `plugin verify` and `plugin smoke`, and the command of question Q4 (b) | The S2b parts of ADR-061 and ADR-020 | ADR-063 decision 34 |
     | Every `plugin.toml` key, how a decorator names a key and how a Python config type marks a volatile field | The S2b part of ADR-048 | ADR-063 decision 34 |
     | The register entries, the import boundary over the remote modules and `python/` | The S2b part of ADR-054 | ADR-063 decisions 34 and 42 |
-    | A rate bound on session messages other than telemetry, which the addition of 2026-12-23 bounds; coroutine contributions; a file or key that sets the timings of decision 16; the trailer `aiops-error` in the generator | An addition to this ADR, when a consumer needs it | Decisions 10, 16, 19 and 31 |
+    | A rate bound on session messages other than telemetry, which the addition of 2026-12-23 bounds; coroutine contributions; a file or key that sets the timings of decision 16. The trailer `aiops-error` in the generator came with `signals`, by the addition of 2026-12-24 | An addition to this ADR, when a consumer needs it | Decisions 10, 16, 19 and 31 |
 
 ### The tests
 

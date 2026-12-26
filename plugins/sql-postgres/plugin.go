@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	health "github.com/mutex-solutions/aiops-platform/sdk/def/health/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
@@ -54,7 +55,7 @@ type Config struct {
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID: ID,
 	Inject: []kernel.Dep{kernel.Need(launch.ModuleTableKey), kernel.Need(launch.AvailabilityRecheckKey), kernel.Need(kernel.LoggerKey),
-		kernel.Want(metrics.Key)},
+		kernel.Want(metrics.Key), kernel.Want(health.Key)},
 	Provides: []kernel.AnyKey{sql.Key, driver.DriverKey},
 	Validate: validate,
 	Apply: func(c *kernel.Context, cfg *Config) error {
@@ -345,6 +346,7 @@ func (r *row) apply() error {
 	}, kernel.Available(r.available("sqlDriver", servesDriver))); err != nil {
 		return err
 	}
+	health.For(c).Probe("database", r.answers)
 	c.Go("sql-postgres version listener", r.watchVersions)
 	c.Go("sql-postgres availability retry", r.askAgain)
 	c.Go("sql-postgres transactions", r.endLeft)
@@ -532,9 +534,26 @@ const grantedQuery = `SELECT has_schema_privilege($2, n.oid, 'USAGE') AND has_sc
 // callers, which may all be in use. They run as the runtime login.
 const checksPool, checksConns = "checks", 4
 
+func (r *row) checks(ctx context.Context) (*pgxpool.Pool, error) {
+	return r.pool(ctx, checksPool, func(cfg *pgxpool.Config) { cfg.MaxConns, cfg.MaxConnIdleTime = checksConns, time.Minute })
+}
+
+// answers is the health probe of the row, which an outage leaves ACTIVE: one question, within the
+// second of health.Deadline (ADR-021 decision 5). Why there was no answer is in the log of the row.
+func (r *row) answers(ctx context.Context) (health.Status, string) {
+	p, err := r.checks(ctx)
+	if err == nil {
+		err = p.Ping(ctx)
+	}
+	if err != nil {
+		return health.Failed, "the database gives no answer"
+	}
+	return health.OK, ""
+}
+
 // readFacts asks the database for the facts of n. An error says that it gave no answer.
 func (r *row) readFacts(ctx context.Context, n need) (f facts, err error) {
-	p, err := r.pool(ctx, checksPool, func(cfg *pgxpool.Config) { cfg.MaxConns, cfg.MaxConnIdleTime = checksConns, time.Minute })
+	p, err := r.checks(ctx)
 	if err != nil {
 		return facts{}, err
 	}

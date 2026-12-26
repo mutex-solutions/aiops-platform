@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
 	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
@@ -120,5 +121,35 @@ func TestDeliver(t *testing.T) {
 	}
 	if got := f.Inventory(); !slices.Equal(got, []string{"ticker"}) {
 		t.Errorf("Inventory = %v", got)
+	}
+}
+
+// A group that was read says what it said while the payload, which came again, waits to be read, and a
+// payload that came by another route is a group of its own.
+func TestAGroupThatWaitsAgain(t *testing.T) {
+	root := kerneltest.New(t)
+	f, p := fake.New()
+	kerneltest.Mount(root, p, plugin)
+	_, _, reg := deftest.Consume(t, root, signals.Key)
+	ctx := tenantsfake.As(t.Context(), "acme")
+	body := []byte(`{"v":1,"id":"a","on":"host:ext/a"}`)
+	first, err := f.Deliver(ctx, "ticker", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other, err := f.Deliver(ctx, "ticker/changes", body); err != nil || other.ID == first.ID || other.Family != "changes" {
+		t.Errorf("by the other route the group is %+v, %v", other, err)
+	}
+	_, token, err := reg.CreateToken(ctx, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Advance(2 * time.Minute)
+	r := httptest.NewRequest("POST", "/v1/ingest/ticker/"+token, strings.NewReader(string(body)))
+	if w := f.Do(r); w.Code != 200 || !strings.Contains(w.Body.String(), `"duplicate":false`) {
+		t.Fatalf("the payload that comes again is answered %d %s", w.Code, w.Body)
+	}
+	if g, err := reg.Group(ctx, first.ID); err != nil || len(g.Signals) != 1 {
+		t.Errorf("the group that waits again is %+v, %v; want what it said", g, err)
 	}
 }

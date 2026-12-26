@@ -7,10 +7,6 @@
 package metricsqueryhttp
 
 import (
-	"context"
-	"errors"
-	"time"
-
 	dialer "github.com/mutex-solutions/aiops-platform/sdk/def/dialer/v0"
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	metricsquery "github.com/mutex-solutions/aiops-platform/sdk/def/metricsquery/v0"
@@ -22,45 +18,11 @@ import (
 // ID is the plugin id.
 const ID = "aiops/metrics-query-http"
 
-// maxCap is the highest byte cap. An answer is held in memory whole, and its samples take
-// more than their text.
-const maxCap = 256 << 20
+// api is the base of the API of the dialect.
+const api = "/api/v1/"
 
-// Config is the row config.
-type Config struct {
-	// Endpoint is the URL that stands before /api/v1: that of the store itself, or of the
-	// read route of the gateway with its prefix.
-	Endpoint string `json:"endpoint"`
-	Auth     Auth   `json:"auth"`
-	// Timeout bounds one call, the body included.
-	Timeout time.Duration `json:"timeout" default:"30s"`
-	// MaxBytes is the size of the largest answer.
-	MaxBytes int64 `json:"maxBytes" default:"8388608"`
-}
-
-// Auth is the credential for the store.
-type Auth struct {
-	// Secret is the name of the secret that holds a bearer token: the secret of the tenant
-	// of the call in the scope of this row, read for each call. It is a name and no
-	// ${secret:...} reference, which would be resolved once, for one tenant. With none a call
-	// carries no credential, and the row serves the tenant of a site with one and no other.
-	Secret string `json:"secret"`
-}
-
-func (c *Config) check() (base string, err error) {
-	base, err = metricsquery.BaseURL(c.Endpoint)
-	switch {
-	case err != nil:
-		return "", err
-	case c.Auth.Secret != "" && secrets.CheckName(c.Auth.Secret) != nil:
-		return "", errors.New("auth.secret must be the name of a secret")
-	case c.Timeout <= 0:
-		return "", errors.New("timeout must be more than 0")
-	case c.MaxBytes < 1 || c.MaxBytes > maxCap:
-		return "", errors.New("maxBytes must be from 1 to 268435456")
-	}
-	return base, nil
-}
+// Config is the row config, whose endpoint is the URL that stands before the path of the API.
+type Config = metricsquery.Config
 
 // Plugin is the row.
 var Plugin = plugin.Define(plugin.Spec[Config]{
@@ -68,17 +30,11 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 	Inject:   []kernel.Dep{kernel.Need(dialer.Key), kernel.Need(secrets.Key)},
 	Durable:  sd.Spec{Secrets: true},
 	Provides: []kernel.AnyKey{metricsquery.Key},
-	Validate: func(cfg *Config) error { _, err := cfg.check(); return err },
+	Validate: func(cfg *Config) error { _, err := cfg.Check(api); return err },
 	Apply: func(c *kernel.Context, cfg *Config) error {
-		base, err := cfg.check()
+		store, err := cfg.Open(c, dialer.Key.Of(c), secrets.Key.Of(c), api)
 		if err != nil {
 			return err
-		}
-		hc := dialer.Client(dialer.Key.Of(c), cfg.Timeout)
-		c.Defer("connections to the store", func(context.Context) error { hc.CloseIdleConnections(); return nil })
-		store := &metricsquery.Server{Act: c, Client: hc, Base: base, MaxBytes: cfg.MaxBytes}
-		if held, name := secrets.Key.Of(c), cfg.Auth.Secret; name != "" {
-			store.Token = func(ctx context.Context) ([]byte, error) { return held.Get(ctx, name) }
 		}
 		return metricsquery.Key.Provide(c, metricsquery.Client(store.Ask))
 	},

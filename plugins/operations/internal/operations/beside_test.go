@@ -75,6 +75,7 @@ func incomingOf(t *testing.T, home string) (out []string) {
 // command ends, and so is what an earlier command left; one that another command uses stays (ADR-067
 // decision 4).
 func TestInstallBesideAProcess(t *testing.T) {
+	t.Parallel()
 	l := Library{Box: installBox{&packBox{sum: packSummary()}}, LockWait: lockPoll}
 	home := filepath.Join(t.TempDir(), "home")
 	out, reg := signedPack(t, l, home, pack, "acme"), ocitest.New(t, ocitest.Options{})
@@ -133,6 +134,7 @@ func TestInstallBesideAProcess(t *testing.T) {
 // resolves the same request in that document, with no dialer, and names the index in the record
 // (ADR-067 decisions 14 and 19).
 func TestInstallByIndexBesideAProcess(t *testing.T) {
+	t.Parallel()
 	m, reg := newMarket(t), ocitest.New(t, ocitest.Options{})
 	key := m.index("project", "acme/*")
 	e := m.packed(reg, "0.1.0", pack)
@@ -158,6 +160,7 @@ func TestInstallByIndexBesideAProcess(t *testing.T) {
 // revoked, and removes its files once the removal has no unit any more (ADR-067 decision 5). A stop
 // that fails is said with its command, as with no process.
 func TestAiopsctlStopsTheUnit(t *testing.T) {
+	t.Parallel()
 	const row = "echo-remote:echo"
 	enabled := []launch.Row{{ID: row, Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
 	for _, c := range []struct {

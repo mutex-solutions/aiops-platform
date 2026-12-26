@@ -199,7 +199,8 @@ func (f *fakeSession) Policies(context.Context, string) ([]driver.PolicyState, e
 	return append([]driver.PolicyState(nil), f.policies...), nil
 }
 
-func (f *fakeSession) Functions(context.Context, string) (bool, error) { return f.functions, nil }
+func (f *fakeSession) Functions(context.Context, string) (bool, error)         { return f.functions, nil }
+func (f *fakeSession) Views(context.Context, string, string) ([]string, error) { return nil, nil }
 
 func TestApplyMigrationsWritesRLSAndVersion(t *testing.T) {
 	spec := driver.SchemaSpec{Name: "kv_postgres", Role: "plugin_role", MaintenanceRoles: []string{"maint_role"}}

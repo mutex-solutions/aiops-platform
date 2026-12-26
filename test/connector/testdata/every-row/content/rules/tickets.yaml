@@ -1,0 +1,6 @@
+groups:
+  - name: tickets
+    rules:
+      - alert: TicketsPile
+        expr: tickets_open > 100
+        labels: {rule_id: tickets-pile, rule_pack: tickets, signal_type: saturated}

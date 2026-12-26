@@ -1,0 +1,3 @@
+# The row of aiops/router as an artifact carries it: one row, disabled.
+- insert:
+    - {id: router, plugin: aiops/router, roles: [worker], enabled: false, config: {}}

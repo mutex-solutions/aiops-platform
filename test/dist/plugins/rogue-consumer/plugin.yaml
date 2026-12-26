@@ -23,6 +23,7 @@ uses:
   - {key: killSwitches, major: 0, as: need}
   - {key: logger, major: 0, as: need}
   - {key: notifiers, major: 0, as: need}
+  - {key: secrets, major: 0, as: need}
   - {key: sql, major: 0, as: need}
   - {key: tenantMint, major: 0, as: need}
 provides: []
@@ -33,6 +34,8 @@ configSchema:
   $schema: https://json-schema.org/draft/2020-12/schema
   additionalProperties: false
   properties:
+    cluster:
+      type: boolean
     deadline:
       default: 1m
       pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
@@ -47,6 +50,7 @@ configSchema:
 durable:
   - {catalog: 68dfa58f803aed26e704958cfccce4ed782c6be689cd1c1d3bc41d1dc8e44626, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
   - {class: reconcile, kind: jobKind, name: work}
+  - {kind: secretScope}
 requires:
   pluginApi: "0.6"
   definitions:
@@ -56,5 +60,6 @@ requires:
     jobs: ["0.2"]
     launch: ["0.9"]
     notifiers: ["0.1"]
+    secrets: ["0.2"]
     sql: ["0.2"]
     tenants: ["0.2"]

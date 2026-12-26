@@ -2,7 +2,7 @@
 
 // Package commandfleet is the row command-fleet of aiops-stack-cli, the commands of an operator
 // of the fleet (ADR-068 decisions 28 and 36): agent token create and revoke, agent list, agent
-// revoke, agent features apply, and service-token create and revoke. Each calls the management
+// revoke, agent features apply, history and restore, and service-token create and revoke. Each calls the management
 // API of a site, aiops.fleet.v1, as the caller that its token names. A token that a command makes
 // is all that it prints on stdout, once.
 //
@@ -104,6 +104,10 @@ func specs() []entry {
 			{Name: "validate-only", Kind: commands.Bool, Usage: "check the documents against the fleet and publish nothing"},
 			{Name: "disabled", Kind: commands.Bool, Usage: "publish the documents switched off, so that they select no agent"},
 		}}, apply},
+		{commands.Spec{Path: []string{"agent", "features", "history"}, Summary: "List the revisions of a pipeline, the newest first.", Args: []string{"<pipeline>"}, Min: 1, Max: 1}, history},
+		{commands.Spec{Path: []string{"agent", "features", "restore"}, Summary: "Publish an older revision of a pipeline again, as its next one.", Args: []string{"<pipeline>", "<revision>"}, Min: 2, Max: 2, Flags: []commands.Flag{
+			{Name: "validate-only", Kind: commands.Bool, Usage: "check the revision against the fleet and publish nothing"},
+		}}, restore},
 		{commands.Spec{Path: []string{"service-token", "create"}, Summary: "Make a service token, with which a program reads telemetry, and print it once.", Flags: []commands.Flag{
 			required(text("name", "<name>", "the name of the program, which is the subject of the token")),
 			required(commands.Flag{Name: "scope", Kind: commands.List, Value: "<scope>", Usage: "what the token may do: read scopes such as metrics:read, or metrics:write alone"}),
@@ -292,13 +296,52 @@ func apply(ctx context.Context, c site.Client, inv commands.Invocation) error {
 		if err := c.Call(ctx, inv, fleetv1.FleetService_PutPipeline_FullMethodName, r, &made); err != nil {
 			return fmt.Errorf("the features document %s: %w", name, err)
 		}
-		p, verb := made.GetPipeline(), "is"
-		if r.ValidateOnly {
-			verb = "would be"
+		if err := said(inv, made.GetPipeline(), r.ValidateOnly); err != nil {
+			return err
 		}
-		fmt.Fprintf(inv.Out, "%s %s at revision %d, which composes for %d configurations\n", plain(p.GetName()), verb, p.GetRevision(), p.GetParsed())
 	}
 	return nil
+}
+
+func history(ctx context.Context, c site.Client, inv commands.Invocation) error {
+	w := tabwriter.NewWriter(inv.Out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "REVISION\tOPERATION\tENABLED\tAUTHOR\tPUBLISHED")
+	for r := (&fleetv1.ListRevisionsRequest{Name: inv.Args[0], PageSize: 100}); ; {
+		var page fleetv1.ListRevisionsReply
+		if err := c.Call(ctx, inv, fleetv1.FleetService_ListRevisions_FullMethodName, r, &page); err != nil {
+			return err
+		}
+		for _, p := range page.GetRevisions() {
+			fmt.Fprintf(w, "%d\t%s\t%t\t%s\t%s\n", p.GetRevision(), plain(p.GetOperation()), !p.GetDisabled(), plain(p.GetAuthor()), plain(p.GetPublishedAt()))
+			r.Before = p.GetRevision()
+		}
+		if len(page.GetRevisions()) < int(r.PageSize) {
+			return w.Flush()
+		}
+	}
+}
+
+func restore(ctx context.Context, c site.Client, inv commands.Invocation) error {
+	n, err := strconv.ParseInt(inv.Args[1], 10, 32)
+	if err != nil || n < 1 {
+		return usage("%q is no number of a revision", inv.Args[1])
+	}
+	var made fleetv1.RestoreRevisionReply
+	r := &fleetv1.RestoreRevisionRequest{Name: inv.Args[0], Revision: int32(n), ValidateOnly: inv.Bool("validate-only")}
+	if err := c.Call(ctx, inv, fleetv1.FleetService_RestoreRevision_FullMethodName, r, &made); err != nil {
+		return err
+	}
+	return said(inv, made.GetPipeline(), r.ValidateOnly)
+}
+
+// said prints what a publication did, or would do.
+func said(inv commands.Invocation, p *fleetv1.Pipeline, only bool) error {
+	verb := "is"
+	if only {
+		verb = "would be"
+	}
+	_, err := fmt.Fprintf(inv.Out, "%s %s at revision %d, which composes for %d configurations\n", plain(p.GetName()), verb, p.GetRevision(), p.GetParsed())
+	return err
 }
 
 // read returns the file name, or stdin for "-", up to one byte past the size of the largest

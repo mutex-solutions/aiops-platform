@@ -535,6 +535,23 @@ func TestDisableAndRemoveStopTheUnit(t *testing.T) {
 		t.Errorf("Remove = %+v, %v, calls %q, the home %+v; want the unit stopped with no lock, then its files gone", ch, err, b5.calls, r)
 	}
 
+	// A host with no container runtime ends Disable and Remove each with ErrNotStopped and
+	// the words "no container runtime" (ADR-061 decision 49).
+	b7 := newUnitBox()
+	b7.rows = enabled
+	l7, home7 := site(t, b7)
+	enable(l7, home7)
+	b7.none, b7.rows = true, disabled
+	if ch, err = l7.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home7, Profile: "dev", Row: "echo-remote:echo"}); !errors.Is(err, def.ErrNotStopped) || ch.Unit.Outcome != def.UnitNotStopped || !strings.Contains(err.Error(), "no container runtime") {
+		t.Errorf("Disable on a host with no container runtime: %+v, %v; want ErrNotStopped and the words of the runtime", ch, err)
+	}
+	b8 := newUnitBox()
+	l8, home8 := site(t, b8)
+	b8.none = true
+	if ch, err = l8.Remove(t.Context(), def.RemoveRequest{Caller: caller(), Home: home8, Profile: "dev", ID: "acme/echo-remote"}); !errors.Is(err, def.ErrNotStopped) || ch.Unit.Outcome != def.UnitNotStopped || !strings.Contains(err.Error(), "no container runtime") {
+		t.Errorf("Remove on a host with no container runtime: %+v, %v; want ErrNotStopped and the words of the runtime", ch, err)
+	}
+
 	// A remove from dev while ops installs the plugin, and no enabled row of either names
 	// it, revokes the credential and keeps the rest, which ops names.
 	l6 := Library{Box: newUnitBox(), LockWait: time.Second}
@@ -607,6 +624,7 @@ func (b *lostUnit) Render(_ context.Context, q launch.RenderRequest) (launch.Ren
 // unit, as that of a composed row does, unless another profile enables such a row (ADR-061
 // decision 49; ADR-066 decision 6).
 func TestDisableOfALostRemoteRowStopsTheUnit(t *testing.T) {
+	t.Parallel()
 	for want, ops := range map[string][]string{def.UnitStopped: nil, def.UnitLeft: {"echo-remote:echo"}} {
 		b := newUnitBox()
 		l, home := site(t, b)
@@ -628,6 +646,7 @@ func TestDisableOfALostRemoteRowStopsTheUnit(t *testing.T) {
 // enabled; the render error of another profile is named as well (§4 (cb); ADR-061
 // decision 49; ADR-063 decision 68).
 func TestDisableWithoutAWriteLeavesTheUnit(t *testing.T) {
+	t.Parallel()
 	disabled := []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote"}}
 	enabled := []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
 	cases := []struct {
@@ -695,6 +714,7 @@ func TestDisableWithoutAWriteLeavesTheUnit(t *testing.T) {
 // both errors: the one of the submission, and the not-stopped one in the words of ADR-061
 // decision 49, which matches ErrNotStopped and names the stop to run.
 func TestDisableAndRemoveWithNoAnswerAndAStopThatFails(t *testing.T) {
+	t.Parallel()
 	enabled := []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
 	name := unit.Name("acme/echo-remote")
 	for _, method := range []string{"Disable", "Remove"} {
@@ -863,6 +883,7 @@ func TestStartRefusesRootfulPodmanFirst(t *testing.T) {
 // files of the unit, and RenewKernel gives not-running (ADR-047 decisions 33, 37 and 46;
 // ADR-061 decisions 49 and 73).
 func TestTheInstanceOfAnotherHomeIsNoUnitOfThisHome(t *testing.T) {
+	t.Parallel()
 	enabled := []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
 	for _, method := range []string{"Disable", "Remove", "RenewKernel"} {
 		b := newUnitBox()
@@ -1030,6 +1051,7 @@ func TestStartRefusesAFragmentThatDoesNotRead(t *testing.T) {
 // instance holds the old key until it restarts, and names the restart of its target, as
 // plugin renew-kernel does (ADR-061 decisions 45 and 73).
 func TestStartWhoseStopFailsAfterANewPair(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"compose", "systemd"} {
 		b := newUnitBox()
 		b.target = target
@@ -1055,6 +1077,7 @@ func TestStartWhoseStopFailsAfterANewPair(t *testing.T) {
 // whose new kernel.pem the restore replaced, since only the closed directories and the
 // restore stand (§4 (bw) N3; ADR-061 decision 17; ADR-061 decision 70).
 func TestRenewKernelDropsAppliedLabelNotesOfARestoredWrite(t *testing.T) {
+	t.Parallel()
 	l := Library{Box: newUnitBox(), LockWait: time.Second}
 	p := newPublisher(t, l, "remote")
 	home := filepath.Join(t.TempDir(), "home")

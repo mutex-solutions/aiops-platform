@@ -1,0 +1,17 @@
+usage: aiopsctl findings push --url <url> --cluster <name> --scanner <name> --format <format> [--file <file>] [--token-file <file>] [--timeout <duration>]
+
+Send what a policy or posture scanner found in a cluster to the ingest route of the tenant.
+
+Flags:
+  --url <url>           the ingest route of the tenant for findings, such as https://aiops.example.com/v1/ingest/pillar-compliance:signal-ingest-policyreport
+  --cluster <name>      the name of the cluster, the same at each push
+  --scanner <name>      the scanner whose results are sent: the control catalogue knows kyverno and kubescape
+  --format <format>     wgpolicy or openreports for the reports in this cluster, or kubescape for the file of a scan
+  --file <file>         the scan, from kubescape scan --format json; - is stdin
+  --token-file <file>   the signal-ingest token (default: AIOPS_INGEST_TOKEN)
+  --timeout <duration>  how long the push may take, with the time that it waits while the site is busy
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

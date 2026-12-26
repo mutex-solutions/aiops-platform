@@ -1,0 +1,3 @@
+# What the profile is without each upstream bundle that it lists: the keys that nobody provides then, and the
+# rows that wait, with what for (check U4). go test ./test/independence -run TestEachProfile -update writes it.
+{}

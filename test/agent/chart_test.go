@@ -236,10 +236,55 @@ func TestTheAgentChart(t *testing.T) {
 	if charts.Named(all, "CronJob", "aiops-agent-findings") == nil {
 		t.Error("a scanner is named and nothing pushes")
 	}
+	const patch, trusts = "aiops.patch.yml", "caFile: /etc/aiops/ca.pem"
+	files := func(all []charts.Resource) string {
+		return fmt.Sprint(charts.At(charts.Named(all, "ConfigMap", "aiops-agent-findings"), "data"), charts.At(charts.Named(all, "CronJob", "aiops-agent-findings"), "spec"))
+	}
+	if got := files(all); strings.Contains(got, trusts) || strings.Contains(got, "ca.pem") || !strings.Contains(got, patch) {
+		t.Errorf("with no authority of the site the push has %s", got)
+	}
+	all, err = h.Render(t, "aiops-agent", "telemetry", clusterValues(t, nil).out, "--set", "ctl.image="+ctlImage, "--set", "findings.scanner=kyverno,findings.url=https://aiops.example.com/v1/ingest/policyreport,findings.tokenSecret=ingest,findings.ca=the-authority")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := files(all); !strings.Contains(got, trusts) || !strings.Contains(got, "ca.pem:the-authority") || !strings.Contains(got, "key:ca.pem path:ca.pem") {
+		t.Errorf("with the authority of the site the push has %s", got)
+	}
 	for _, rule := range charts.At(charts.Named(all, "ClusterRole", "aiops-agent-findings-telemetry"), "rules").([]any) {
 		if fmt.Sprint(charts.At(rule, "verbs")) != "[list]" || strings.Contains(fmt.Sprint(rule), "secret") {
 			t.Errorf("the push may %v", rule)
 		}
+	}
+}
+
+// Which accounts of the chart reach a Secret, or every resource: the operator of the packaged chart
+// alone, which ADR-005 decision 12 and the notes name. The enrolment has a Role for its own Secret.
+func TestWhoReadsTheSecretsOfTheCluster(t *testing.T) {
+	h := charts.New(t, agentChart, "k8s-monitoring-4.6.0.tgz")
+	all, err := h.Render(t, "aiops-agent", "telemetry", clusterValues(t, &clusterPoint{31, "A"}).out, "--set", "ctl.image="+ctlImage,
+		"--set", "findings.scanner=kyverno,findings.url=https://aiops.example.com/v1/ingest/policyreport,findings.tokenSecret=ingest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen, wide := 0, map[string]bool{}
+	for _, r := range all {
+		if r["kind"] != "ClusterRole" {
+			continue
+		}
+		seen++
+		rules, _ := charts.At(r, "rules").([]any)
+		for _, rule := range rules {
+			what := fmt.Sprint(charts.At(rule, "resources"), charts.At(rule, "verbs"), charts.At(rule, "apiGroups"))
+			if strings.Contains(what, "secrets") || strings.Contains(what, "*") || strings.Contains(what, "escalate") || strings.Contains(what, "bind ") || strings.Contains(what, "impersonate") {
+				wide[fmt.Sprint(charts.At(r, "metadata", "name"))] = true
+			}
+		}
+	}
+	if got := slices.Sorted(maps.Keys(wide)); seen < 4 || !slices.Equal(got, []string{"aiops-agent-alloy-operator"}) {
+		t.Errorf("of %d cluster roles %q reach a Secret or more, want that of the operator alone", seen, got)
+	}
+	if !strings.Contains(text(t, agentChart+"/templates/NOTES.txt"), "administrator of this cluster") {
+		t.Error("the notes do not say what the operator may")
 	}
 }
 

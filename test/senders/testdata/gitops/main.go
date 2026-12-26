@@ -63,7 +63,7 @@ func template(config, application, url, token string) error {
 		return err
 	}
 	// The one thing that a site changes in the file.
-	cm.Data["service.webhook.aiops"] = strings.Replace(cm.Data["service.webhook.aiops"], "https://aiops.example.com/v1/ingest/signal-ingest-gitops-webhook", url, 1)
+	cm.Data["service.webhook.aiops"] = strings.Replace(cm.Data["service.webhook.aiops"], "https://aiops.example.com/v1/ingest/pillar-change:signal-ingest-gitops-webhook", url, 1)
 	cfg, err := api.ParseConfig(&cm, &corev1.Secret{Data: map[string][]byte{"aiops-ingest-token": []byte(token)}})
 	if err != nil {
 		return err

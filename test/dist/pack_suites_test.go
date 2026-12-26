@@ -68,6 +68,9 @@ func realSuites(t *testing.T) fs.FS {
 // the suites of a release, which mount the plugin of their row with a fake of each
 // definition that it needs (ADR-060 decision 46; ADR-064 decisions 33 and 42).
 func TestVaultPacksPassTheSuitesOfARelease(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	d, err := Distribution()
 	if err != nil {
 		t.Fatal(err)

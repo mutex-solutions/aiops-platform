@@ -163,7 +163,9 @@ func TestKVPostgresSuiteOnDSN(t *testing.T) {
 // security, a sweep of more rows than one batch, one that passes over a row that a writer
 // holds, and one that failed and runs again.
 func TestKVPostgresOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	exec := func(s *kvSite, q string, args ...any) {
 		t.Helper()
 		if _, err := s.admin.Exec(t.Context(), q, args...); err != nil {

@@ -7,27 +7,45 @@ import (
 	"testing"
 
 	zzplugin "github.com/mutex-solutions/aiops-platform/plugins/stack-provisioning"
+	clockfake "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0/fake"
+	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
 	dialerfake "github.com/mutex-solutions/aiops-platform/sdk/def/dialer/v0/fake"
 	durablefake "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0/fake"
 	gatewayfake "github.com/mutex-solutions/aiops-platform/sdk/def/gateway/v0/fake"
 	kvfake "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0/fake"
+	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
+	oncallprovidersfake "github.com/mutex-solutions/aiops-platform/sdk/def/oncallproviders/v0/fake"
+	signalsfake "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0/fake"
 	tenantlifecyclefake "github.com/mutex-solutions/aiops-platform/sdk/def/tenantlifecycle/v0/fake"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	tokensfake "github.com/mutex-solutions/aiops-platform/sdk/def/tokens/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
 )
 
 func TestCycle(t *testing.T) {
+	clockFake, clockPlugin := clockfake.New()
+	compositionFake, compositionPlugin := compositionfake.New()
 	dialerFake, dialerPlugin := dialerfake.New()
+	tenantsFake, tenantsPlugin := tenantsfake.New()
 	durableFake, durablePlugin := durablefake.New()
 	gatewayFake, gatewayPlugin := gatewayfake.New()
 	kvFake, kvPlugin := kvfake.New()
+	launchFake, launchPlugin := launchfake.New()
+	signalsFake, signalsPlugin := signalsfake.New()
+	oncallprovidersFake, oncallprovidersPlugin := oncallprovidersfake.New()
 	tenantlifecycleFake, tenantlifecyclePlugin := tenantlifecyclefake.New()
 	tokensFake, tokensPlugin := tokensfake.New()
 	cycle.Run(t, zzplugin.Plugin, map[string]any{"gateway": "https://gateway.example.com:8444"}, nil,
+		cycle.Fake{Plugin: clockPlugin, Inventory: clockFake.Inventory},
+		cycle.Fake{Plugin: compositionPlugin, Inventory: compositionFake.Inventory},
 		cycle.Fake{Plugin: dialerPlugin, Inventory: dialerFake.Inventory},
+		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
 		cycle.Fake{Plugin: durablePlugin, Inventory: durableFake.Inventory},
 		cycle.Fake{Plugin: gatewayPlugin, Inventory: gatewayFake.Inventory},
 		cycle.Fake{Plugin: kvPlugin, Inventory: kvFake.Inventory},
+		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
+		cycle.Fake{Plugin: signalsPlugin, Inventory: signalsFake.Inventory},
+		cycle.Fake{Plugin: oncallprovidersPlugin, Inventory: oncallprovidersFake.Inventory},
 		cycle.Fake{Plugin: tenantlifecyclePlugin, Inventory: tenantlifecycleFake.Inventory},
 		cycle.Fake{Plugin: tokensPlugin, Inventory: tokensFake.Inventory},
 	)

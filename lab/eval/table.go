@@ -33,7 +33,7 @@ func Table(set *Set, rows []Result) (string, error) {
 	first, void := rows[0], 0
 	seen, arms := map[key]bool{}, map[string][]Result{}
 	for _, r := range rows {
-		if err := r.Run.check(); err != nil {
+		if err := r.Run.Check(); err != nil {
 			add(r, "%v", err)
 		}
 		if !slices.Contains(outcomes, r.Outcome) {
@@ -85,19 +85,32 @@ func Table(set *Set, rows []Result) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Smoke baseline, reading %s. It shows no difference below roughly 20 points.\n\n", first.Reading)
 	fmt.Fprintf(&b, "Case set %s, grader %s, product %s (%s).\n\n", first.CaseSet, first.Grader, first.Product.Commit, first.Product.Digest)
+	echoed, asked := 0, 0
+	for id := range set.Cases {
+		if asked++; set.Truth[id].Echoed() {
+			echoed++
+		}
+	}
+	fmt.Fprintf(&b, "An answer that reads nothing and names what alerts is right in %d of the %d cases (%.0f %%).\n\n", echoed, asked, 100*float64(echoed)/float64(asked))
 	b.WriteString("| Arm | Rate |")
 	for _, o := range outcomes {
 		fmt.Fprintf(&b, " %s |", o)
 	}
-	b.WriteString(" void by a leak | Wrong with no doubt signal | Not right after a missed read |\n|" + strings.Repeat("---|", len(outcomes)+5) + "\n")
+	b.WriteString(" Right where that is not the answer | void by a leak | Wrong with no doubt signal | Not right after a missed read |\n|" + strings.Repeat("---|", len(outcomes)+6) + "\n")
 	names := slices.Sorted(maps.Keys(arms))
 	for _, arm := range names {
 		n := map[Outcome]int{}
 		silent, missed, leaked := 0, 0, 0
+		found, hard := 0, 0 // of the cases in which what alerts is not the answer
 		for _, r := range arms[arm] {
 			n[r.Outcome]++
 			if r.Outcome == Void && strings.HasPrefix(r.Reason, "leak: ") {
 				leaked++
+			}
+			if !set.Truth[r.Case].Echoed() && (r.Outcome == Right || r.Outcome.notRight()) {
+				if hard++; r.Outcome == Right {
+					found++
+				}
 			}
 			if r.Outcome == Wrong && len(r.Doubt) == 0 {
 				silent++
@@ -111,7 +124,7 @@ func Table(set *Set, rows []Result) (string, error) {
 		for _, o := range outcomes {
 			fmt.Fprintf(&b, " %d |", n[o])
 		}
-		fmt.Fprintf(&b, " %d | %s | %s |\n", leaked, share(silent, n[Wrong]), share(missed, not))
+		fmt.Fprintf(&b, " %s | %d | %s | %s |\n", share(found, hard), leaked, share(silent, n[Wrong]), share(missed, not))
 	}
 	b.WriteString("\n")
 	for _, arm := range names {

@@ -1,0 +1,15 @@
+# Layout: 07-c4-plugin-sdk.md section 4.1 (R13), fixed by ADR-060 decision 7.
+# Contract: ADR-051 part one and its addition on this definition, 07-c4-plugin-sdk.md sections
+# 4.3, 4.6 and 8.2, 05-c3-pillars.md sections 2.5 and 5.4, ADR-030 decisions 1 to 4, ADR-052
+# decisions 4, 9 and 12. It is contrib for a remote harness, whose adapter, in
+# sdk/remote/def/harnesses/v0, carries the steps of a run as a stream (ADR-041 decision 35, the
+# addition of 2026-12-24 on a remote harness). run/first-message has no remote listener.
+key: harnesses
+version: "0.1"
+stability: preview
+class: {provider: bound, consumer: open}
+remote: contrib
+suite: 1
+hooks:
+  run/first-message: {stages: [alerts, changes, runbooks, extra, answer, footer], access: open, remote: "no"}
+  run/answer: {stages: [default], access: signed, remote: "no"}

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -77,6 +79,28 @@ func TestAnExecutorRowRequiresTheWayOfAWrite(t *testing.T) {
 	}
 	if got := strings.Join(said, "; "); got != "required-key changes; required-key credentials; required-key executors" {
 		t.Errorf("an executor with no way of a write: %s", got)
+	}
+}
+
+// What the ledger, the leases and the dispatcher need is required with them, also where the manifest of a
+// distribution does not list it: boot asks for the three keys, so it does not refuse the site over what
+// they stand on. A key whose provider is inside already joins under no second name.
+func TestAnExecutorRowRequiresWhatItsWayStandsOn(t *testing.T) {
+	mods := mustMods(t, reqMods)
+	for id, m := range map[string]ModuleEntry{"o/ledger": {Provides: []string{"changes"}, Needs: []string{"svc", "loader", "logger"}}, "o/leases": {Provides: []string{"credentials", "leases"}, Needs: []string{"sql"}},
+		"o/dispatch": {Provides: []string{"executors"}, Needs: []string{"changes", "leases"}}, "o/restarts": {Registers: []string{"executors"}, Needs: []string{"extra"}}} {
+		m.ID = id
+		mods[id] = m
+	}
+	dist := mustDist(t, "requiredRows: [loader]\nrequiredKeys: [sql]")
+	c := comp(t, rows("id: loader, plugin: o/loader", "id: sql, plugin: o/sql", "id: vault, plugin: o/vault", "id: auth, plugin: o/auth", "id: svc, plugin: o/svc", "id: extra, plugin: o/extra", "id: ledger, plugin: o/ledger",
+		"id: leases, plugin: o/leases", "id: dispatch, plugin: o/dispatch", "id: ex, plugin: o/restarts"))
+	if got := strings.Join(RequiredFor(c, mods, dist, nil).Keys, ","); got != "auth,changes,credentials,executors,sql,svc,vault" {
+		t.Errorf("the keys are %s", got)
+	}
+	g, _, _ := BuildGraph(c, mods, dist, nil)
+	for _, e := range AuditStatic(c, mods, dist, g, nil) {
+		t.Errorf("refused: %s", e.Msg)
 	}
 }
 

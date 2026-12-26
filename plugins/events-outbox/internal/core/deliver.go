@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -45,15 +46,15 @@ const (
 	// and of one whose subscription is still at work, here or on another process.
 	again = time.Second
 	// moment is how long a job has to run on another process to be taken for an attempt: a
-	// process without the handler holds a job too, until the provider of jobs has written that
+	// process without the subscriber holds a job too, until the provider of jobs has written that
 	// it gives it back, a quarter of a second or more on a slow disk.
 	moment = 500 * time.Millisecond
 	// A process with no live subscriber gives a job back at once for longer than the interval
-	// at which another process looks for jobs, and then keeps it back, at first for twice as
-	// long. A wait of any other length would leave the job to whichever process looks first
-	// after it, which may be this one each time.
-	offered  = 1200 * time.Millisecond
-	withheld = 2 * offered
+	// at which another process looks for jobs, for which jobs-queue leaves it to the others, and
+	// then keeps it back. A wait of any other length would leave the job to whichever process
+	// looks first after it, which may be this one each time.
+	offered  = 2 * time.Second
+	withheld = 2400 * time.Millisecond
 	longest  = 30 * time.Second
 )
 
@@ -116,7 +117,10 @@ func (r *row) deliver(ctx context.Context, j jobs.Job) (failed error) {
 		return fmt.Errorf("events-outbox: the argument of a deliver job: %w", err)
 	}
 	var due []item
-	if err := r.drv.InTx(ctx, func(tx sql.Tx) (err error) { due, err = r.next(ctx, tx, w.Subscription, 1); return err }); err != nil {
+	look := func(ctx context.Context) error {
+		return r.drv.InTx(ctx, func(tx sql.Tx) (err error) { due, err = r.next(ctx, tx, w.Subscription, 1); return err })
+	}
+	if err := look(ctx); err != nil {
 		return err
 	}
 	if len(due) == 0 || due[0].event.Seq != w.Seq {
@@ -132,6 +136,14 @@ func (r *row) deliver(ctx context.Context, j jobs.Job) (failed error) {
 			return err
 		} else if on {
 			return jobs.SnoozeFor(again)
+		}
+	}
+	if len(w.After) > 0 { // the attempt before may have taken the event between the look and its end
+		if err := look(own); err != nil {
+			return err
+		}
+		if len(due) == 0 || due[0].event.Seq != w.Seq {
+			return nil
 		}
 	}
 	leaves := func() bool { return s.c.Std().Err() != nil }
@@ -257,7 +269,7 @@ func (r *row) begin(ctx context.Context, w work, id string, k topicKey) (s *subs
 		leave, ok = s.c.Enter()
 	}
 	if !ok {
-		return nil, ctx, nil, nil, elsewhere(time.Since(r.since), time.Since(w.Made))
+		return nil, ctx, nil, nil, r.elsewhere(time.Now(), id, w.Made)
 	}
 	own, stop := context.WithCancelCause(ctx)
 	s.hold(&stop)
@@ -281,20 +293,27 @@ func (r *row) begin(ctx context.Context, w work, id string, k topicKey) (s *subs
 	}, 0
 }
 
-// elsewhere is how long a job waits whose subscriber lives on another process, or on none,
-// given how long this row runs and how old the job is: nothing while the row offers such
-// jobs, and otherwise until it does again. An old job is offered less often, since each round
-// writes it several times.
-func elsewhere(runs, age time.Duration) time.Duration {
+// elsewhere is how long the job id waits whose subscriber lives on another process, or on none:
+// nothing while this process offers it, from when it first comes, and then until it offers it
+// anew. One that comes long after an offer, or that a relay brought forward since it was kept
+// back, is offered anew. An old job, given when it was made, is offered less often, since each
+// round writes it several times. The mutex of the row is held.
+func (r *row) elsewhere(now time.Time, id string, made time.Time) time.Duration {
+	maps.DeleteFunc(r.offers, func(_ string, since time.Time) bool { return now.Sub(since) > 3*offered })
+	since, again := r.offers[id]
+	switch {
+	case !again:
+		r.offers[id] = now
+		return 0
+	case now.Sub(since) < offered:
+		return 0
+	}
+	delete(r.offers, id)
 	off := withheld
-	for off < longest && age > 10*off {
+	for age := now.Sub(made); off < longest && age > 10*off; {
 		off *= 2
 	}
-	off = min(off, longest)
-	if at := runs % (offered + off); at >= offered {
-		return offered + off - at
-	}
-	return 0
+	return min(off, longest)
 }
 
 // call runs the handler of a subscriber. A panic is a failed delivery.

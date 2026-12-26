@@ -38,11 +38,14 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/connector"
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	"github.com/mutex-solutions/aiops-platform/internal/container"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	"github.com/mutex-solutions/aiops-platform/internal/serve"
 	"github.com/mutex-solutions/aiops-platform/internal/vet"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
@@ -64,6 +67,9 @@ type Tools struct {
 	Suites   fs.FS     // the embedded binaries, suites/<definition>.test and suites/scenario-<name>.test; nil for none
 	Signed   []byte    // the signed manifest this binary embeds, the release dist build builds on
 	Progress io.Writer // where dist build prints, stderr in aiopsctl; nil drops it
+	// Server is the server of the distribution of this binary, whose module table aiopsctl has too: the
+	// connector scenario boots it (ADR-047 decision 97). With no Registry the scenario is not carried.
+	Server serve.Distribution
 	// Runtime is the container runtime of Unit, Image, Boot and the runner container of
 	// Suite: the one at hand, the zero value, or the seam of a test.
 	Runtime container.Runtime
@@ -279,7 +285,7 @@ func lines(check string, err error) []launch.Diagnostic {
 // adds those of the tests (ADR-060 decision 30, step A1 as edited on 2026-11-25). The
 // packages are those of ./..., so that the main of a remote Go plugin brings
 // sdk/remote, whose majors the driver of plugingen prints (ADR-048 decision 37).
-func (Tools) Generate(ctx context.Context, q launch.GenerateRequest) ([]launch.Diagnostic, error) {
+func (t Tools) Generate(ctx context.Context, q launch.GenerateRequest) ([]launch.Diagnostic, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -293,7 +299,7 @@ func (Tools) Generate(ctx context.Context, q launch.GenerateRequest) ([]launch.D
 		// step 1's finding; a manifest that reads and claims a runtime is a plugin of
 		// code, whose failed resolution below still says so.
 		if !hasGo(q.Dir) && isPack(q.Dir) {
-			return nil, nil
+			return t.record(ctx, q.Dir)
 		}
 		cmd := exec.CommandContext(ctx, "go", "list", "-mod=mod", "-deps", "./...")
 		cmd.Dir = q.Dir
@@ -303,6 +309,37 @@ func (Tools) Generate(ctx context.Context, q launch.GenerateRequest) ([]launch.D
 		return lines("2", plugingen.Write(q.Dir)), nil
 	}
 	return lines("2", plugingen.Check(q.Dir)), nil
+}
+
+// The environment by which plugin check --write records the fixtures of a pack before it writes requires:
+// AIOPS_SNAPSHOT=record, the endpoint of the MCP server that the author runs, and the token that it asks
+// for, if any. With any other value of the first nothing is recorded, and the scenario replays always
+// (00-decisions.md section 4.5, T4).
+const (
+	snapshotVar      = "AIOPS_SNAPSHOT"
+	recordVar        = "AIOPS_RECORD_ENDPOINT"
+	recordSecretsVar = "AIOPS_RECORD_TOKEN"
+)
+
+// record records the fixtures of the pack in dir where the environment asks for it.
+func (t Tools) record(ctx context.Context, dir string) ([]launch.Diagnostic, error) {
+	switch mode := os.Getenv(snapshotVar); mode {
+	case "", "replay":
+		return nil, nil
+	case "record":
+	default:
+		return nil, fmt.Errorf("%s is replay or record, not %q", snapshotVar, mode)
+	}
+	endpoint := os.Getenv(recordVar)
+	if endpoint == "" {
+		return nil, fmt.Errorf("%s=record needs %s, the URL of the MCP server to record", snapshotVar, recordVar)
+	}
+	digest, err := connector.Record(ctx, dir, endpoint, os.Getenv(recordSecretsVar), time.Now())
+	if err != nil {
+		return lines("2", err), nil
+	}
+	t.say("recorded: the digest of the tool list, toolListDigest of the row, is %s", digest)
+	return nil, nil
 }
 
 // hasGo reports whether dir holds a Go file outside testdata.
@@ -550,6 +587,8 @@ func (Tools) Vet(ctx context.Context, dir string) ([]launch.Diagnostic, error) {
 	}
 	if hasGo(dir) || python {
 		out = append(out, examples(dir)...)
+	} else {
+		out = append(out, connector.Lint(dir)...)
 	}
 	err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
 		if err == nil && !e.IsDir() && e.Name() == "plugin.json" {
@@ -890,11 +929,29 @@ func (t Tools) Suite(ctx context.Context, q launch.SuiteRequest) (launch.SuiteRe
 
 // Scenario runs the scenario q.Name on the pack in q.Dir, replayed from its fixtures,
 // from the binary that the release build embeds (ADR-060 decision 49).
+//
+// The connector scenario is no such binary: it boots the server that this aiopsctl is, on the PostgreSQL of
+// AIOPS_TEST_DSN, of the container runtime or of sqlfake (cmd/aiopsctl/connector). It replays, whatever
+// AIOPS_SNAPSHOT says: record is for plugin check --write.
 func (t Tools) Scenario(ctx context.Context, q launch.ScenarioRequest) (launch.ScenarioReport, error) {
+	if q.Name == connector.Name {
+		if t.Server.Registry.Modules == nil {
+			return launch.ScenarioReport{}, fmt.Errorf("%w: the connector scenario: this binary has no server to boot", launch.ErrNotCarried)
+		}
+		in, stop, err := t.testStores(ctx, builder.Needs{DSN: "the connector scenario"}, stores{}, false)
+		if err != nil {
+			return launch.ScenarioReport{}, err
+		}
+		defer stop()
+		return connector.Run(ctx, connector.Request{Dir: q.Dir, DSN: in.dsn, Site: t.Server, Progress: t.Progress})
+	}
 	var r launch.ScenarioReport
 	err := t.embedded(ctx, "scenario-"+q.Name+".test", q.Dir, filepath.Join(q.Dir, "fixtures"), &r)
 	return r, err
 }
+
+// failed matches a line that a test of a binary logged, with its file and line.
+var failed = regexp.MustCompile(`(?m)^\s+\S+\.go:\d+: .*$`)
 
 // embedded runs the binary suites/name with the pack dir and its fixtures as input, as a
 // child process, and decodes the JSON report it writes into out (ADR-060 decision 46).
@@ -921,6 +978,10 @@ func (t Tools) embedded(ctx context.Context, name, dir, fixtures string, out any
 	cmd.Env = append(os.Environ(), "AIOPS_PACK="+dir, "AIOPS_FIXTURES="+fixtures, "AIOPS_REPORT="+report)
 	if o, err := cmd.CombinedOutput(); err != nil && len(o) > 0 && !fileExists(report) {
 		return fmt.Errorf("%s: %v: %s", name, err, strings.TrimSpace(string(o)))
+	} else if err != nil { // the report names what failed, and these lines say why
+		for _, line := range failed.FindAllString(string(o), -1) {
+			t.say("%s: %s", strings.TrimSuffix(name, ".test"), strings.TrimSpace(line))
+		}
 	}
 	b, err := os.ReadFile(report)
 	if err != nil {

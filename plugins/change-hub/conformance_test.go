@@ -30,6 +30,7 @@ import (
 	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
 	jobsfake "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0/fake"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
@@ -65,6 +66,10 @@ func MountChanges(t *testing.T) (conformance.Subject, *kernel.Root) {
 			if got := s.get(tenant, id); got.Verdict != v {
 				t.Fatalf("the checks gave the verdict %q for the reason %q, want %s", got.Verdict, got.Reason, v)
 			}
+		}, Land: func(t *testing.T, tenant string, x conformance.Landed) {
+			t.Helper()
+			s.lands(tenant, "generic-json", signals.Signal{Kind: signals.Change, State: signals.Firing, SourceID: x.App, IdempotencyKey: x.App + "@" + x.Revision, StartsAt: x.Start, Targets: x.Targets,
+				Change: &signals.ChangeDetail{Source: "pipeline", App: x.App, Revision: x.Revision, Outcome: signals.Synced}})
 		}}), s.root
 }
 
@@ -97,7 +102,10 @@ func MountVerifiers(t *testing.T) (verifierssuite.Subject, *kernel.Root) {
 			return c, err
 		}
 		if last {
-			s.exec(tenant, "UPDATE change_receipt SET at = at - interval '1 hour' WHERE change_id = $1", c.ID)
+			// Those before it too, or each of them were a later write to the same target.
+			for _, table := range []string{"change_target", "change_receipt"} {
+				s.exec(tenant, "UPDATE "+table+" SET at = at - interval '1 hour' WHERE at <= (SELECT max(at) FROM "+table+" WHERE change_id = $1)", c.ID)
+			}
 		}
 		for { // another call may be running the job of this one
 			if _, err := s.jobs.RunDue(ctx); err != nil {
@@ -109,6 +117,48 @@ func MountVerifiers(t *testing.T) (verifierssuite.Subject, *kernel.Root) {
 			time.Sleep(time.Millisecond)
 		}
 	}}), s.root
+}
+
+// board is the provider of signals of these tests: it has the groups that a test stores.
+type board struct {
+	signals.Registry
+	mu     sync.Mutex
+	groups map[string]signals.Group // by tenant and id
+}
+
+func (b *board) Group(ctx context.Context, id string) (signals.Group, error) {
+	h, _ := tenants.FromContext(ctx)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	g, ok := b.groups[h.Tenant()+" "+id]
+	if !ok {
+		return g, signals.ErrUnknown
+	}
+	return g, nil
+}
+
+// lands stores a payload of a sender of the family and has the event of it delivered.
+func (s *site) lands(tenant, family string, list ...signals.Signal) {
+	s.Helper()
+	s.board.mu.Lock()
+	g := signals.Group{ID: fmt.Sprint("g", len(s.board.groups)+1), Row: "sender", Family: family, Received: s.clock.Now()}
+	for _, x := range list {
+		g.Signals = append(g.Signals, signals.Stored{Signal: x, ID: x.IdempotencyKey + "/" + string(x.State), Row: g.Row, Family: family, Group: g.ID, Seen: g.Received})
+	}
+	s.board.groups[tenant+" "+g.ID] = g
+	s.board.mu.Unlock()
+	payload, err := json.Marshal(signals.Received{Group: g.ID, Row: g.Row, Changes: len(list)})
+	if err == nil {
+		err = s.driver.InTx(s.as(tenant), func(tx sql.Tx) error {
+			return s.emit.EmitTx(tx, events.Event{Topic: signals.TopicReceived, Payload: payload})
+		})
+	}
+	if err == nil {
+		_, err = s.outbox.RunDue(s.Context())
+	}
+	if err != nil {
+		s.Fatal(err)
+	}
 }
 
 // The times of the config of the site, and the longest call of an executor.
@@ -162,6 +212,7 @@ type site struct {
 	comp    *compositionfake.Reader
 	jobs    *jobsfake.Fake
 	outbox  *eventsfake.Fake
+	board   *board
 	chain   audit.Audit
 	emit    events.Events
 	hub     changes.Changes
@@ -213,7 +264,7 @@ func (s *site) writes(what string) { s.mu.Lock(); defer s.mu.Unlock(); s.wrote =
 
 func newSite(t *testing.T, config map[string]any) *site {
 	t.Helper()
-	s := &site{T: t, root: kerneltest.New(t), clock: &ticks{}, heard: map[string][]events.Event{}}
+	s := &site{T: t, root: kerneltest.New(t), clock: &ticks{}, board: &board{groups: map[string]signals.Group{}}, heard: map[string][]events.Event{}}
 	s.broken.Store("")
 	db := sqlfake.For(t, changehub.New())
 	comp, compPlugin := compositionfake.New()
@@ -233,7 +284,7 @@ func newSite(t *testing.T, config map[string]any) *site {
 		Apply: func(c *kernel.Context, _ any) error {
 			s.chain, s.emit = audit.Key.Of(c), events.Key.Of(c)
 			var errs []error
-			for _, topic := range []string{changes.TopicApproved, changes.TopicApplied, changes.TopicVerdict, changes.TopicReturned} {
+			for _, topic := range []string{changes.TopicApproved, changes.TopicApplied, changes.TopicVerdict, changes.TopicReturned, changes.TopicTold} {
 				errs = append(errs, s.emit.Subscribe(c, topic, func(ctx context.Context, e events.Event) error {
 					h, _ := tenants.FromContext(ctx)
 					s.mu.Lock()
@@ -244,6 +295,8 @@ func newSite(t *testing.T, config map[string]any) *site {
 			}
 			return errors.Join(errs...)
 		}}))
+	kerneltest.Mount(s.root, kernel.Define(kernel.Plugin{ID: "test/board", Provides: []kernel.AnyKey{signals.Key},
+		Apply: func(c *kernel.Context, _ any) error { return signals.Key.Provide(c, signals.Registry(s.board)) }}))
 	kerneltest.Mount(s.root, db.Plugin, dir, compPlugin, queue, floor, kernel.Define(kernel.Plugin{ID: "test/site", Provides: []kernel.AnyKey{audit.Key, events.Key, clock.Key},
 		Inject: []kernel.Dep{kernel.Need(driver.DriverKey)}, Apply: func(c *kernel.Context, _ any) error {
 			s.driver = driver.DriverKey.Of(c)

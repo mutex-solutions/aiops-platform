@@ -3,7 +3,7 @@
 # namespace that its Kustomizations and Helm releases land on. An event names the object that was
 # reconciled and not where it landed, so eventMetadata says it, spelled as the labels of your alerts
 # spell it. The controller signs the body with token, which is also the secret
-# signing-key.signal-ingest-gitops-webhook.signed of the tenant in the scope aiops/signal-core.
+# signing-key.pillar-change:signal-ingest-gitops-webhook.signed of the tenant in the scope aiops/signal-core.
 apiVersion: v1
 kind: Secret
 metadata:
@@ -21,7 +21,7 @@ metadata:
   namespace: flux-system
 spec:
   type: generic-hmac
-  address: https://aiops.example.com/v1/ingest/signal-ingest-gitops-webhook/signed
+  address: https://aiops.example.com/v1/ingest/pillar-change:signal-ingest-gitops-webhook/signed
   secretRef:
     name: aiops
 ---

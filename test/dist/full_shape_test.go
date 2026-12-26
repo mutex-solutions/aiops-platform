@@ -38,6 +38,11 @@ import (
 // fullShape is the profile of the restart suite and of the exit (ADR-064 decision 34).
 const fullShape = "self-host-full-shape"
 
+// agentRuntime are the rows of S8a in aiops-base. The load has no run of an agent.
+//
+//kernelcheck:allow-var a list that nothing writes
+var agentRuntime = []string{"llm-gateway", "llm-provider-openai-compatible", "tools", "agent-runs", "ask-api", "harness-native", "loop-budget", "loop-repeat-guard", "loop-tool-failures", "loop-compaction", "context-pack", "rca-contract", "tool-oncall-who"}
+
 // memoryBlobID is the plugin of memoryBlob, linked into no binary.
 const memoryBlobID = "aiops-test/memory-blob"
 
@@ -123,8 +128,8 @@ func startFull(t *testing.T, d serve.Distribution, patch string, files ...string
 // binary with the toy rows that its own set asks for. Every row is ACTIVE but the two that a
 // swap enables.
 func TestSelfHostFullShapeBoots(t *testing.T) {
-	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("requires the PostgreSQL test store")
+	if besideOthers(t) {
+		return
 	}
 	input, err := os.ReadFile(filepath.Join("..", "..", "dist", "dist.yaml"))
 	if err != nil {
@@ -153,14 +158,22 @@ func TestSelfHostFullShapeBoots(t *testing.T) {
 			}
 			p := startFull(t, d, "", c.files...)
 			want := append(loaddriver.Providers(), "load", "load-driver", "state", "submit", "ledger", "ledger-two")
-			poll(t, "every row ACTIVE", func() bool {
-				return !slices.ContainsFunc(want, func(id string) bool { return p.rowStatus(id).State != "ACTIVE" })
-			})
-			for _, r := range p.readStatus().Rows {
-				if off := r.ID == "events-poll" || r.ID == "kv-test"; r.State != "ACTIVE" && !off || r.State == "ACTIVE" && off {
-					t.Errorf("the row %s is %s, waiting for %q", r.ID, r.State, r.WaitsFor)
+			var wrong []string
+			defer func() {
+				if t.Failed() {
+					t.Logf("last seen: %s", strings.Join(wrong, "; "))
 				}
-			}
+			}()
+			// The rows of the way of a write and of the agents come after those of want.
+			poll(t, "every row ACTIVE but the two", func() bool {
+				wrong = nil
+				for _, r := range p.readStatus().Rows {
+					if off := r.ID == "events-poll" || r.ID == "kv-test"; r.State != "ACTIVE" && !off || r.State == "ACTIVE" && off {
+						wrong = append(wrong, fmt.Sprintf("the row %s is %s, waiting for %q", r.ID, r.State, r.WaitsFor))
+					}
+				}
+				return len(wrong) == 0 && !slices.ContainsFunc(want, func(id string) bool { return p.rowStatus(id).State != "ACTIVE" })
+			})
 			if strings.Contains(p.errb.String(), string(boot.RuleRequiredClosure)) {
 				t.Error("a provider of the closure is outside the required set")
 			}
@@ -186,8 +199,8 @@ func TestProvidersAreTheRowsOfAiopsBase(t *testing.T) {
 		"tenant-lifecycle", "tenant-trees", // of S4a too: they make the tenants and their trees, and the load has neither
 		"admin-api",                                           // and this one, routes with no store of their own
 		"identity", "identity-oidc", "identity-service-token", // of S5: a dispatcher and its verifiers, of the group tenancy and identity (00-decisions.md:279)
-		"dialer-guarded", "pii-pseudonym", "approval", "approval-surface-api", "change-hub", "credential-lease", "remediation", "verify-readback", "notifications", "notifier-webhook", "notifier-email", // and the policy spine: the load asks for no write and sends no notice
-		"storm-mode",             // of S8b: it provides no key and waits for alerts, which the load has none of
+		"dialer-guarded", "pii-pseudonym", "approval", "approval-surface-api", "change-hub", "credential-lease", "remediation", "verify-readback", "verify-alert-cleared", "notifications", "notifier-webhook", "notifier-email", // and the policy spine: the load asks for no write and sends no
+		"signal-core", "signal-ingest-generic-json", "storm-mode", "correlate", "casefile", "router", "chat", "paging", "content", // of S8b: they wait for alerts and for people, and the load has neither
 		"identity-site-operator"} // of S6a: a verifier that reads one file of the home (ADR-067 decision 9)
 	c, _, err := boot.Compose(boot.Sources{Profile: fullShape, Bundles: d.Shipped, Home: d.Shipped}, boot.Options{})
 	if err != nil {
@@ -195,7 +208,7 @@ func TestProvidersAreTheRowsOfAiopsBase(t *testing.T) {
 	}
 	var got []string
 	for _, r := range c.Rows {
-		if !slices.Contains(others, r.ID) {
+		if !slices.Contains(others, r.ID) && !slices.Contains(agentRuntime, r.ID) {
 			got = append(got, r.ID)
 		}
 	}

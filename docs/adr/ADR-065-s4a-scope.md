@@ -100,7 +100,7 @@ Six facts of the code drive the decisions:
      the process-scope rows are reached with it. `07` section 3.4 has a definition lint and a kernel check refuse an
      `Unscoped` dispatch of a hook that carries tenant data. For a gate `sdk/gate` holds that rule: its hook cannot be
      dispatched but through it, and it refuses an empty audience and a context with no handle. Any other hook with tenant data
-     keeps `Scoped()` and both refusals. `07` section 3.4 says so with `sdk/gate`.
+     keeps `Scoped()` and both refusals, or is a `gate.Chain` (note of 2026-12-24). `07` section 3.4 says so with `sdk/gate`.
    What (a) would keep and (b) moves is the refusal in the kernel for gates alone; callers are the same under both.
 8. **A row's id [D].** The loader attaches `composition.RowInfo` to each row's context as an intercept of the
    open key `composition`; `composition.RowOf(c)` reads the nearest one. `Table`, `Enabled` and gates use it. A scope value
@@ -301,6 +301,24 @@ N5 a second process on the same database is not ready and names `composer`.
   `tenant-trees` is a third reader, which mounted a copy of a row that nobody could read the switch of. It asks `Switch` as well: a copy that stands stays, or comes back with a rollback, no other comes, and the pass is tried again.
   Decided under the owner's delegation of 2026-12-05: (a) that; (b) `Lookup` reads `Record` after `Enabled`, a second transaction for each lookup, and one read
   that fails before one that succeeds goes unseen; (c) `Enabled` with an error in the place of what it has, which each gate would then have to remember for itself. Taken: (a).
+  S8a brought three more readers of `Enabled` for which true is the loose answer, and they ask `Switch` too (2026-12-25): `harnesses.KindRows.On`, by which
+  a run of a pillar that the tenant had turned off would begin; `tool-mcp`, which would open a session with the credential of a tenant; and
+  `tools-mcp-facade`, which would list tools for a harness that is off. Each fails, or passes the tenant over, and is asked again. A chain of listeners (below) goes on
+  hearing a row that nobody could read the switch of, as a gate does: the checker of an answer is such a listener, and one that is left out checks nothing.
+- **2026-12-24: hooks of a tenant that are no gate (decision 7).** `run/first-message`, `run/answer`, `loop/pre-step`, `loop/tool-result`,
+  `llm/route` and `tools/post-execute` are waterfalls over the audiences of `Tenants.Audience` and dropped nobody, so the copy of an
+  artifact's row in the tree of another tenant heard a run, could write into its prompt and stop it. Decided under the owner's
+  delegation of 2026-12-05:
+
+  | Option | |
+  |---|---|
+  | (a) `gate.Chain`, a waterfall with the rule of a gate on the side of the listener | One rule in one library for each hook that names more than one audience; a listener registers as before |
+  | (b) `kernel.Scoped()` on each of them | Refuses `Unscoped`, by which the rows of process scope are reached, as for a gate |
+  | (c) An audience of the rows of artifacts without the copies | The scope of an origin is its id alone, which the stores of a row read, so the loader would write another value for a copy; the row that is off is left |
+
+  Taken: (a). The owner gives each round a context of `gate.For`, which knows which rows are off for the tenant. The two hooks of the
+  loop gather their listeners by themselves and ask `gate.Concerns`. The suites of `harnesses` and `agentloop` hold their providers to
+  it, on a fake of tenants whose artifact audience is a real one. The provisional cap of `sdk/gate` is 600 lines in place of 500 (512).
 - **2026-12-23: rule 4 in its platform form, and the rate of a tenant (T06; decisions 3, 10 and 15).** `jobs`, `events` and `sql`
   are at 0.2, each with suite revision 2. Decided in it under the owner's delegation of 2026-12-05:
   - The interface that both providers' transactions implement is `driver.Participant`. It adds one method to `sql.Tx`,
@@ -424,7 +442,9 @@ N5 a second process on the same database is not ready and names `composer`.
     guard of their own, so that the suite judges two implementations.
   - The error of a contribution that panics names the type of the value and its place in the code, as `identities` does, and not the value: it reaches the
     caller and the log, and may hold what a tenant gave.
-  - Caps: `sdk/guard` 200 lines (170 used), provisional, as in ADR-064 decision 54.
+  - Caps: `sdk/guard` 200 lines (170 used), provisional, as in ADR-064 decision 54. 300 since 2026-12-24 (253 used), with
+    `While`, which ends a call behind the unload of a fiber, and `Take`: a dispatcher that takes something for a call before it
+    makes it has the place of the call first, so that of the runs that wait for a breaker one alone is the trial (ADR-051).
 - **2026-12-23: `audit-chain` (T07; decision 1; ADR-066 decision 18).** The row is in `aiops-base`, enabled, in every role; its seals are worked on the
   worker role. With it the committer keeps its records in every profile that composes `aiops-base`. Decided in it under the owner's delegation of 2026-12-05:
   - **`audit_chain` is a namespace that the definition of `audit` owns**, `audit.Chains`, as the outbox is one of `events`: `durable` makes it with the three steps of ADR-064
@@ -499,6 +519,9 @@ N5 a second process on the same database is not ready and names `composer`.
     and its event, and hands the rates to `jobs`. (a) As stated; (b) the config is the limits of a new tenant alone, so an operator who edits it changes nothing and is not told. Taken: (a). At S4a the config is
     the one place where an operator edits `TenantLimits`; the operator actions of S4b bring limits of one tenant, and then say which of the two holds. A bucket of `jobs` holds the jobs of one minute, so
     the `Burst` of a rate is its `PerMinute`.
+  - **2026-12-24 (S8b): `limits.modelBudget` and `limits.ingest`** stand beside `limits.jobRates` and are part of the same version: what a tenant may spend on models in a day, by the unit of ADR-012, and what it
+    may send of signals, by the names of ADR-047 decision 91 and ADR-026 decision 18. A name that no row reads is refused, and so is an amount that its row would refuse, since `signal-core` answers 503 to every payload
+    of a tenant whose limits it cannot take. The list of names is therefore in `tenant-directory` too. The alternative, any name with any amount, makes an edit with a typing error do nothing, in silence.
   - **The first administrators are written at create**, as decision 12 says, and also at a start of the row whose config names one for the first time. Otherwise a site whose first boot named none, or named one wrongly, could never have
     one, since each route to a binding asks for `bindings.write`. A pair with the role `platform-admin` is a platform user. The rule was until the review of 2026-12-24 that the config counts while the tenant has no binding, which the note of that review replaces.
   - `Check` denies a permission in a tenant to a handle of the reserved id, which is no tenant, also where somebody wrote a binding under it.
@@ -644,10 +667,19 @@ allowed `plugins/http-server` 1,500 lines for 913. Taken: (a). The cap of `sdk/r
 S2b, does not rise, and holds the errors of S3 and the handle of S5 in 499 of its 500 lines, with
 its comments set at a wider measure.
 
+Note of 2026-12-24, by the same rule: `tools/adaptergen` is measured again with the messages and the
+errors of `signals` (ADR-041 decision 35, the addition of that date), 2,936 lines for 2,613, so its
+cap is 3,300 for 2,900.
+
+Note of 2026-12-25, by the same rule: `plugins/jobs-queue` is measured with the claim of jobs by kind
+and the queues that join its client one after the other, which came from two lines (ADR-064, the notes
+of 2026-12-24 and 2026-12-25), 1,752 lines, so its cap is 2,000 for 1,700.
+
 | Package | Measured | Cap |
 |---|---|---|
 | `internal/vet` | 1,667 | 1,900 |
 | `plugins/http-server:plugins/http-server/internal/core` | 913 | 1,100 |
+| `plugins/jobs-queue:plugins/jobs-queue/internal/core` | 1,752 | 2,000 |
 | `plugins/operations/internal/operations` | 8,561 | 9,500 |
 | `plugins/reload-socket/internal/socket` | 203 | 300 |
 | `plugins/reload:plugins/reload/internal/engine` | 1,154 | 1,300 |
@@ -668,7 +700,7 @@ its comments set at a wider measure.
 | `sdk/def/tenants/v0/conformance` | 761 | 900 |
 | `sdk/def/tenants/v0/fake` | 456 | 600 |
 | `sdk/def/tenants/v0:sdk/def/tenants/v0/internal` | 803 | 900 |
-| `tools/adaptergen` | 2,613 | 2,900 |
+| `tools/adaptergen` | 2,936 | 3,300 |
 
 ## Consequences
 

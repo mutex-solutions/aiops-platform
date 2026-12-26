@@ -207,6 +207,7 @@ func TestAStormOnDSN(t *testing.T) {
 	}
 	one := newPlacingSite(t)
 	two := one.replica(t)
+	one.clk.Advance(two.clk.Now().Sub(one.clk.Now())) // else a minute may end between the two, and each has a rate
 	for _, p := range []*signalProcess{one.signalProcess, two} {
 		p.directory.Put(tenants.Record{ID: "initech", Status: tenants.StatusActive}, tenants.Limits{})
 	}
@@ -270,7 +271,8 @@ func TestAStormOnDSN(t *testing.T) {
 	if kept := one.inc.Kept("initech"); len(kept) != 5 || kept[0].Policy != "automatic" {
 		t.Errorf("the calm tenant has %+v", kept)
 	}
-	// The alert comes again, in a payload with one more.
+	// The alert comes again, in a payload with one more, after the first by the clock of its process too.
+	one.clk.Advance(two.clk.Now().Sub(one.clk.Now()) + time.Second)
 	posts(one.signalProcess, "globex", alertsPayload("cut", 0, append(cut, map[string]string{"service": "late"})...))
 	one.until("the alert to come again", func() bool { return len(one.inc.Kept("globex")[0].Fingerprints) == 6 })
 	if s, err := one.reg.Latest(globex, "alert-webhook", "cut-0"); err != nil || s.Placement.Rule != "refresh" || s.Placement.Priority != "P1" || s.Criticality != "critical" || s.Placement.Key != kept[0].Key {

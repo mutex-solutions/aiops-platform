@@ -136,6 +136,7 @@ func TestReferrersAreBoundedBeforeTrust(t *testing.T) {
 // each with a link to the next, is refused within a few pages, before any trust
 // decision, not after it served them all, nor never.
 func TestReferrersAreBoundedAcrossPages(t *testing.T) {
+	t.Parallel()
 	for _, typ := range []string{signing.BundleType, "application/vnd.example.other"} {
 		var pages atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

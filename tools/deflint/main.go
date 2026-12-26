@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Command deflint is the definition lint of the standing rule 1 of S2a (ADR-060
 // decision 32; 08-profiles-roadmap-adrs.md:676): no definition merges without its
 // fake, its suite, its definition.yaml, a provider and a consumer. For every
@@ -383,8 +385,8 @@ func layout(d *definition) []string {
 	if !oneOf(f.Stability, "experimental", "preview", "ga") {
 		bad("stability %q is not experimental, preview or ga", f.Stability)
 	}
-	if !oneOf(f.Remote, "contrib", "callback", "no") {
-		bad("remote %q is not contrib, callback or no", f.Remote)
+	if !oneOf(f.Remote, "contrib", "callback", "both", "no") {
+		bad("remote %q is not contrib, callback, both or no", f.Remote)
 	}
 	if f.Key == "" {
 		bad("no key")
@@ -536,13 +538,13 @@ func roles(defs []*definition, plugins []plugin) []string {
 }
 
 // contrib is the rule of 08-profiles-roadmap-adrs.md:645 for a definition that
-// definition.yaml marks remote: contrib (ADR-063 decisions 13 and 44): its proto is
+// definition.yaml marks remote: contrib, or both (ADR-063 decisions 13 and 44): its proto is
 // beside the definition, sdk/def/<name>/v<N>/<name>.proto, and its generated remote
 // adapter is a Go file of sdk/remote/def/<name>/v<N> under root, which the adapter
 // generator writes. This rule checks only contrib. For callbacks and remote hooks,
 // pythonNames checks the proto needed by the Python module (ADR-048 decision 31).
 func contrib(root string, d *definition) []string {
-	if mark(d) != "contrib" {
+	if !oneOf(mark(d), "contrib", "both") {
 		return nil
 	}
 	var out []string
@@ -556,11 +558,11 @@ func contrib(root string, d *definition) []string {
 	return out
 }
 
-// callback is the rule for a definition that definition.yaml marks remote: callback
+// callback is the rule for a definition that definition.yaml marks remote: callback, or both
 // (ADR-041 decision 13; ADR-064 decision 39): the adapter generator writes its callbacks to
 // zz_callback.go of sdk/remote/def/<name>/v<N> under root.
 func callback(root string, d *definition) []string {
-	if mark(d) != "callback" {
+	if !oneOf(mark(d), "callback", "both") {
 		return nil
 	}
 	file := "sdk/remote/def/" + d.name + "/v" + strconv.Itoa(d.major) + "/zz_callback.go"

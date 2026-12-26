@@ -58,9 +58,9 @@ func TestATableIsOneReading(t *testing.T) {
 	for _, want := range []string{
 		"Smoke baseline, reading r1.", "roughly 20 points",
 		"Case set " + rows[0].CaseSet + ", grader " + eval.GraderVersion + ", product " + rows[0].Product.Commit,
-		"| Arm | Rate | right | wrong | unresolved | unread | no-answer | no-alert | skipped | void | void by a leak | Wrong with no doubt signal | Not right after a missed read |",
-		"| default | 5 of 9 (56 %) | 5 | 2 | 1 | 1 | 0 | 0 | 0 | 1 | 1 | 1 of 2 (50 %) | 2 of 4 (50 %) |",
-		"| open | none | 0 | 0 | 0 | 0 | 0 | 3 | 6 | 0 | 0 | none | none |",
+		"| Arm | Rate | right | wrong | unresolved | unread | no-answer | no-alert | skipped | void | Right where that is not the answer | void by a leak | Wrong with no doubt signal | Not right after a missed read |",
+		"| default | 5 of 9 (56 %) | 5 | 2 | 1 | 1 | 0 | 0 | 0 | 1 | 0 of 3 (0 %) | 1 | 1 of 2 (50 %) | 2 of 4 (50 %) |",
+		"| open | none | 0 | 0 | 0 | 0 | 0 | 3 | 6 | 0 | none | 0 | none | none |",
 		"- default: example-publisher/example-27b at " + rows[0].Model.Revision + ", Apache-2.0, quantisation none, on example-server 1.0.0; harness aiops/harness-native 0.1.0.",
 		"- open: another-publisher/example-31b at ",
 	} {
@@ -119,5 +119,22 @@ func TestReadRefusesAKeyThatItDoesNotKnow(t *testing.T) {
 	}
 	if _, err := eval.Read[eval.Alert](strings.NewReader("{\"rule\":\"a\"}\n{\"rule\":\"b\",\"score\":1}\n")); err == nil || !strings.Contains(err.Error(), `line 2: json: unknown field "score"`) {
 		t.Errorf("Read = %v", err)
+	}
+}
+
+// Most cases alert where their cause is, so an answer that reads nothing and repeats the entity of the alert is
+// right in them. The table says how often, and gives the rate of the other cases apart (decision 31).
+func TestTheTableShowsWhatNamingTheAlertIsWorth(t *testing.T) {
+	got, err := eval.Table(load(t), reading(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"An answer that reads nothing and names what alerts is right in 2 of the 3 cases (67 %).",
+		"| Right where that is not the answer |", "| 0 of 3 (0 %) |",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the table holds no %q:\n%s", want, got)
+		}
 	}
 }

@@ -354,6 +354,26 @@ func TestSuitesNameTheFailureOfTheProxy(t *testing.T) {
 	}
 }
 
+// A suite that needs payloads of the sender, as that of signals, reads those of the plugin's own
+// directory fixtures/ in the runtime remote too, and a plugin that has none fails its obligations
+// with a line that says where they are read (ADR-044 decision 33, its note of 2026-12-24).
+func TestTheSuiteOfAParserReadsItsFixtures(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the case starts the process of the example")
+	}
+	raw, err := os.ReadFile(repoFile(t, "test/dist/distribution.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := repoFile(t, "examples/signal-ingest-remote")
+	for fixtures, ok := range map[string]bool{filepath.Join(dir, "fixtures"): true, filepath.Join(t.TempDir(), "none"): false} {
+		rep, err := Tools{Signed: raw}.Suite(t.Context(), launch.SuiteRequest{Dir: dir, Runtime: "remote", Fixtures: fixtures, Definitions: map[string]string{"signals": "0.1"}, Halves: []string{"obligations"}})
+		if err != nil || len(rep.Definitions) != 1 || rep.Definitions[0].Name != "signals" || (len(rep.Definitions[0].Failed) == 0) != ok || ok && !slices.Equal(rep.Definitions[0].Halves, []string{"obligations"}) {
+			t.Errorf("the suite with the fixtures of %s: %+v, %v; want it passed: %v", fixtures, rep, err, ok)
+		}
+	}
+}
+
 // The fixture acme/prober embeds a copy of its plugin.yaml in its main, so that the
 // handshake names the digest of the file that the run keeps.
 func TestTheProberEmbedsItsManifest(t *testing.T) {

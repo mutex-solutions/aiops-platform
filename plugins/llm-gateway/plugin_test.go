@@ -13,6 +13,7 @@ import (
 	"time"
 
 	llmgateway "github.com/mutex-solutions/aiops-platform/plugins/llm-gateway"
+	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	llm "github.com/mutex-solutions/aiops-platform/sdk/def/llm/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/llm/v0/conformance"
 	llmproviders "github.com/mutex-solutions/aiops-platform/sdk/def/llmproviders/v0"
@@ -322,8 +323,15 @@ func TestTheHooksOfARequest(t *testing.T) {
 			t.Errorf("a request that no listener changes = %v with the calls %v", err, seen)
 		}
 	})
+	// A row that is off for the tenant sends none of its requests elsewhere.
+	s.tenants.Disable("off", "acme")
+	seen = nil
+	off := s.root.Context().Intercept(composition.Key, composition.RowInfo{ID: "off"}).Plugin(listener("test/off", llm.Allow, llm.Deep), nil)
+	if err := errors.Join(off.Await(t.Context()), stream()); err != nil || !slices.Equal(seen, []string{"small 100"}) {
+		t.Errorf("beside a row that is off for the tenant a request = %v with the calls %v", err, seen)
+	}
 	got, err := v.Close(acme(t))
-	if want := (llm.Totals{Requests: 2, InputTokens: 4, OutputTokens: 6, MicroUSD: 2*(6+3*16) + 2*50 + 6 + 3*16 + 2*100}); err != nil || got != want {
+	if want := (llm.Totals{Requests: 3, InputTokens: 6, OutputTokens: 9, MicroUSD: 2*(6+3*16) + 2*50 + 2*(6+3*16+2*100), FirstRequest: got.FirstRequest}); err != nil || got != want {
 		t.Errorf("Close = %+v, %v; want %+v: each at the highest price of its own model, and the refused ones free", got, err, want)
 	}
 }
@@ -531,3 +539,27 @@ func TestARunEndsWithAFiberWhoseEffectsWait(t *testing.T) {
 type deaf struct{ err error }
 
 func (d deaf) Send(*llmproviders.Chunk) error { return d.err }
+
+// A model is asked only once the row of the request is there, so no call goes unrecorded when the
+// database is away.
+func TestNoModelIsAskedWithoutItsRow(t *testing.T) {
+	s, k := started(t, config(model(llm.Runs, nil)))
+	v := k.open(t, wide("r-1"))
+	asked := 0
+	s.upstream.set(func(ctx context.Context, r *llmproviders.CompletionRequest, out llmproviders.ChunkSink) error {
+		asked++
+		return says("because", nil)(ctx, r, out)
+	})
+	ask := func(want int, refused bool) {
+		t.Helper()
+		if err := v.Stream(acme(t), llm.Fast, ask("why"), &llmproviders.Collector{}); (err != nil) != refused || asked != want {
+			t.Errorf("a request = %v, and the model was asked %d times; want %d, refused %v", err, asked, want, refused)
+		}
+	}
+	ask(1, false)
+	// The place of the next row is taken, so its insert fails.
+	s.query(t, `INSERT INTO llm_usage SELECT r.* FROM llm_usage u, jsonb_populate_record(NULL::llm_usage, to_jsonb(u) || '{"request": 2}') r RETURNING 1`,
+		func(rows) error { return nil })
+	ask(1, true)
+	ask(2, false)
+}

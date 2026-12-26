@@ -279,16 +279,19 @@ func sameButContrib(t *testing.T, aiops, contrib image) {
 		return d
 	}
 	a, c := read(aiops.manifest), read(contrib.manifest)
+	ours := []string{"contrib/blob-dir", "contrib/signal-ingest-sample"}
 	for id, p := range c.Plugins {
 		if own, ok := a.Plugins[id]; ok && (own.Package != p.Package || !bytes.Equal(own.Manifest, p.Manifest) || !bytes.Equal(own.Attestation, p.Attestation)) {
 			t.Errorf("%s differs in aiops-contrib", id)
-		} else if !ok && id != "contrib/blob-dir" {
+		} else if !ok && !slices.Contains(ours, id) {
 			t.Errorf("aiops-contrib adds %s", id)
 		}
 	}
-	st, err := boot.ReadAttestation("contrib/blob-dir", c.Plugins["contrib/blob-dir"].Attestation)
-	if err != nil || !strings.Contains(string(c.Plugins["contrib/blob-dir"].Attestation), `"halves":["obligations","guard"]`) {
-		t.Errorf("the statement of contrib/blob-dir: %+v, %v", st, err)
+	for id, halves := range map[string]string{"contrib/blob-dir": `"halves":["obligations","guard"]`, "contrib/signal-ingest-sample": `"halves":["obligations"]`} {
+		st, err := boot.ReadAttestation(id, c.Plugins[id].Attestation)
+		if err != nil || !strings.Contains(string(c.Plugins[id].Attestation), halves) {
+			t.Errorf("the statement of %s: %+v, %v", id, st, err)
+		}
 	}
 	for _, b := range c.Release.Consumers { // what dist.yaml binds of contrib/
 		b.Plugins = slices.DeleteFunc(slices.Clone(b.Plugins), func(id string) bool { return id == "contrib/blob-dir" })
@@ -299,7 +302,7 @@ func sameButContrib(t *testing.T, aiops, contrib image) {
 	}
 	consumers := len(a.Release.Consumers) == len(c.Release.Consumers)
 	a.Release.Consumers, c.Release.Consumers = nil, nil
-	if !consumers || len(c.Plugins) != len(a.Plugins)+1 || !reflect.DeepEqual(a.Release, c.Release) || !reflect.DeepEqual(a.Serves, c.Serves) || len(a.AcceptLicenses)+len(c.AcceptLicenses) > 0 {
+	if !consumers || len(c.Plugins) != len(a.Plugins)+len(ours) || !reflect.DeepEqual(a.Release, c.Release) || !reflect.DeepEqual(a.Serves, c.Serves) || len(a.AcceptLicenses)+len(c.AcceptLicenses) > 0 {
 		t.Errorf("aiops-contrib has %d plugins beside %d, or another binding, required set or definition, or accepts a licence", len(c.Plugins), len(a.Plugins))
 	}
 	for _, p := range a.Pins {
@@ -308,8 +311,10 @@ func sameButContrib(t *testing.T, aiops, contrib image) {
 		}
 	}
 	for name, img := range map[string]image{"aiops": aiops, "aiops-contrib": contrib} {
-		if got := strings.Contains(img.sbom, "aiops-platform/contrib/blob-dir"); got != (name == "aiops-contrib") {
-			t.Errorf("the SBOM of %s names contrib/blob-dir: %t", name, got)
+		for _, id := range ours {
+			if got := strings.Contains(img.sbom, "aiops-platform/"+id); got != (name == "aiops-contrib") {
+				t.Errorf("the SBOM of %s names %s: %t", name, id, got)
+			}
 		}
 	}
 }

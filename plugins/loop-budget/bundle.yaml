@@ -1,0 +1,3 @@
+# The row of aiops/loop-budget as an artifact carries it: one row, disabled.
+- insert:
+    - {id: loop-budget, plugin: aiops/loop-budget, roles: [worker], enabled: false}

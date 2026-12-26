@@ -38,6 +38,8 @@ func TestConformance(t *testing.T) {
 				if err := f.Conclude(tenant, id, v, reason); err != nil {
 					t.Fatal(err)
 				}
+			}, Land: func(_ *testing.T, tenant string, x conformance.Landed) {
+				f.Land(tenant, changes.Candidate{ID: "ext-" + x.App, Source: "pipeline", Actor: changes.Unknown, Start: x.Start, Outcome: "synced", Targets: x.Targets, Summary: x.App})
 			}}), root
 	})
 }

@@ -356,7 +356,7 @@ func TestBootstrapFileOnDSN(t *testing.T) {
 	if err := run(setting + db.RolePrefix); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Errorf("a second run of the bootstrap: %v", err)
 	}
-	roles("6")
+	roles("7")
 	login, err := BootstrapDSN(db.DSN, db.RolePrefix, driver.PrincipalRuntimeLogin)
 	if err != nil {
 		t.Fatal(err)

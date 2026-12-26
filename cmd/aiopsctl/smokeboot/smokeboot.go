@@ -187,7 +187,8 @@ func BootWithDSN(ctx context.Context, aiops string, manifest []byte, dir, home, 
 // Refs returns the files that the rows of aiops-base name through ${file:}, by name: the
 // DSN of each login of the site bootstrapped under prefix on the database of dsn, a random
 // key of kek-local-file, and what blob-s3 needs of s3, the object test store as the URL
-// http://<key id>:<secret>@<host>:<port>/<bucket> (ADR-064 decisions 23, 34 and 36).
+// http://<key id>:<secret>@<host>:<port>/<bucket> (ADR-064 decisions 23, 34 and 36). Those of
+// aiops-datasources name stores that nobody serves.
 func Refs(dsn, prefix, s3 string) (map[string][]byte, error) {
 	u, err := url.Parse(s3)
 	if err != nil || u.Host == "" || u.User == nil || len(u.Path) < 2 { // without its text, which holds a key
@@ -198,6 +199,9 @@ func Refs(dsn, prefix, s3 string) (map[string][]byte, error) {
 	_, _ = rand.Read(kek) // it never fails
 	refs := map[string][]byte{"kek-key": kek, "s3-endpoint": []byte(u.Scheme + "://" + u.Host), "s3-bucket": []byte(u.Path[1:]),
 		"s3-access-key": []byte(u.User.Username()), "s3-secret-key": []byte(secret)}
+	for _, store := range []string{"metrics-query-url", "logs-query-url", "traces-query-url"} {
+		refs[store] = []byte("http://127.0.0.1:9")
+	}
 	for name, principal := range map[string]string{"sql-runtime-dsn": driver.PrincipalRuntimeLogin, "sql-platform-dsn": driver.PrincipalPlatformLogin,
 		"sql-migration-dsn": driver.PrincipalMigrationLogin, "sql-role-admin-dsn": driver.PrincipalRoleAdmin} {
 		login, err := BootstrapDSN(dsn, prefix, principal)

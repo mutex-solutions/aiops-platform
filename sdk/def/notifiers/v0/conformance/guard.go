@@ -220,6 +220,7 @@ var guards = append(guarded(), []check{
 		}
 		low, high := notice("a", "low"), notice("a", "high")
 		low.Severity, high.Severity = "P3", "P2"
+		low.Actions = append(low.Actions, notifiers.Action{Kind: notifiers.Investigate, Ref: "i-1"})
 		e.holdsBack("in an open digest window", low)
 		e.holdsBack("in an open digest window", high)
 		e.holdsBack("that is folded and comes again", low)
@@ -242,6 +243,9 @@ var guards = append(guarded(), []check{
 		l, h := strings.Index(text, low.Title), strings.Index(text, high.Title)
 		if got.tenant != "acme" || got.n.Target != "a" || got.n.IncidentKey != low.IncidentKey || got.n.ReplyTo != first || h < 0 || l < h || strings.Count(text, low.Title) != 1 {
 			e.fail("the end of the window gives %+v for %s; want one message under %q with both notices once, the higher priority first", got.n, got.tenant, first)
+		}
+		if want := notifiers.Steps(high, low); len(want) != 3 || !slices.Equal(got.n.Actions, want) {
+			e.fail("the end of the window gives the actions %+v; want those of both notices once, %+v", got.n.Actions, want)
 		}
 		e.got(b, 1)
 	}},
@@ -382,8 +386,8 @@ var guards = append(guarded(), []check{
 		for class, want := range map[notifiers.Class][]string{
 			notifiers.Incident: {"blunt", "notices"}, notifiers.Approval: {"blunt", "notices"}, notifiers.Digest: {"blunt"}, notifiers.Page: {"pages"}, "pages": nil,
 		} {
-			if got := e.reg.Targets(as(e.t, "acme"), class); !slices.Equal(got, want) {
-				e.fail("Targets(%s) = %v, want %v", class, got, want)
+			if got, err := e.reg.Targets(as(e.t, "acme"), class); err != nil || !slices.Equal(got, want) {
+				e.fail("Targets(%s) = %v, %v, want %v", class, got, err, want)
 			}
 		}
 		digest := notice("notices", "k1")
@@ -448,8 +452,16 @@ var guards = append(guarded(), []check{
 	}},
 	{"notifiers/guard-tenants", func(e *env) {
 		_, s := e.adds("a", all, every)
-		if _, err := e.reg.Notify(e.t.Context(), notice("a", "k1")); !errors.Is(err, tenants.ErrNoTenant) || len(e.reg.Targets(e.t.Context(), notifiers.Incident)) != 0 {
-			e.fail("Notify under no handle = %v, want tenants.ErrNoTenant and no target", err)
+		if none, err := e.reg.Targets(e.t.Context(), notifiers.Incident); !errors.Is(err, tenants.ErrNoTenant) || len(none) != 0 {
+			e.fail("the targets under no handle are %v, %v; want none and tenants.ErrNoTenant", none, err)
+		}
+		ended, cancel := context.WithCancel(as(e.t, "acme"))
+		cancel()
+		if _, err := e.reg.Targets(ended, notifiers.Incident); !errors.Is(err, context.Canceled) {
+			e.fail("the targets under a context that has ended: %v, want its error", err)
+		}
+		if _, err := e.reg.Notify(e.t.Context(), notice("a", "k1")); !errors.Is(err, tenants.ErrNoTenant) {
+			e.fail("Notify under no handle = %v, want tenants.ErrNoTenant", err)
 		}
 		e.s.site.Tenants.Disable("", "globex")
 		for _, n := range []notifiers.Notification{notice("a", "k1"), page("a", "p1", alice)} {
@@ -457,8 +469,8 @@ var guards = append(guarded(), []check{
 				e.fail("Notify for a tenant that the row is disabled for = %q, %v; want tenants.ErrDisabled", id, err)
 			}
 		}
-		if got := e.reg.Targets(as(e.t, "globex"), notifiers.Incident); len(got) != 0 {
-			e.fail("the targets of a tenant that the row is disabled for are %v", got)
+		if got, err := e.reg.Targets(as(e.t, "globex"), notifiers.Incident); err != nil || len(got) != 0 {
+			e.fail("the targets of a tenant that the row is disabled for are %v, %v", got, err)
 		}
 		e.got(s, 0)
 		e.notifies("acme", notice("a", "k1"))
@@ -566,8 +578,9 @@ var guards = append(guarded(), []check{
 		inactive := func(when string) {
 			id, err := old.Notify(as(e.t, "acme"), page("a", "p1", alice))
 			reg := old.Register(live, "x", every, &sink{})
-			if !errors.Is(err, kernel.ErrInactive) || id != "" || !errors.Is(reg, kernel.ErrInactive) || len(old.Inventory()) != 0 || len(old.Targets(as(e.t, "acme"), notifiers.Page)) != 0 {
-				e.fail("%s: Notify = %q, %v, Register = %v, Inventory = %v; want kernel.ErrInactive twice and nothing", when, id, err, reg, old.Inventory())
+			none, away := old.Targets(as(e.t, "acme"), notifiers.Page)
+			if !errors.Is(err, kernel.ErrInactive) || id != "" || !errors.Is(reg, kernel.ErrInactive) || len(old.Inventory()) != 0 || len(none) != 0 || !errors.Is(away, kernel.ErrInactive) {
+				e.fail("%s: Notify = %q, %v, Register = %v, Inventory = %v; want kernel.ErrInactive, from Targets too, and nothing", when, id, err, reg, old.Inventory())
 			}
 		}
 		if err := e.s.fiber.Update(e.t.Context(), nil); err != nil {

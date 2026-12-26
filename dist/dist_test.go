@@ -60,8 +60,8 @@ func TestTheKeysOfTheDatabaseHaveTheirConsumersAlone(t *testing.T) {
 	}
 	for key, want := range map[string][]string{
 		"sqlDriver": {"aiops/audit-chain", "aiops/events-outbox", "aiops/jobs-queue", "aiops/kv-postgres"},
-		"tenantMint": {"aiops/auth", "aiops/durable", "aiops/events-outbox", "aiops/fleet-agentapi", "aiops/fleet-sweeper", "aiops/http-server", "aiops/jobs-queue", "aiops/llm-gateway",
-			"aiops/remote", "aiops/secrets", "aiops/signal-core", "aiops/tenant-directory", "aiops/tenant-lifecycle", "aiops/tenant-trees"},
+		"tenantMint": {"aiops/auth", "aiops/chat", "aiops/chat-surface-slack", "aiops/durable", "aiops/events-outbox", "aiops/fleet-agentapi", "aiops/fleet-sweeper", "aiops/http-server", "aiops/identity-link-slack", "aiops/jobs-queue", "aiops/llm-gateway", "aiops/paging",
+			"aiops/remote", "aiops/secrets", "aiops/signal-core", "aiops/stack-provisioning", "aiops/tenant-directory", "aiops/tenant-lifecycle", "aiops/tenant-trees", "aiops/tool-mcp"},
 	} {
 		if got := of(bindings(t, signed), key); !slices.Equal(got, want) {
 			t.Errorf("the consumers of %s are %v, want %v", key, got, want)
@@ -88,16 +88,17 @@ func TestLoadHoldsTheCoreRowsAndTheirBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	man := bindings(t, signed)
-	for _, id := range []string{"aiops/loader", "aiops/clock", "aiops/config-refs", "aiops/readiness", "aiops/reload", "aiops/restart-policy",
-		"aiops/cli", "aiops/command-profile", "aiops/command-plugin", "aiops/command-trust", "aiops/command-dist", "aiops/command-key", "aiops/command-agent", "aiops/command-index", "aiops/command-audit", "aiops/command-fleet", "aiops/command-cluster",
+	for _, id := range []string{"aiops/loader", "aiops/clock", "aiops/config-refs", "aiops/readiness", "aiops/reload", "aiops/reload-watch-files", "aiops/restart-policy",
+		"aiops/cli", "aiops/command-profile", "aiops/command-plugin", "aiops/command-trust", "aiops/command-dist", "aiops/command-key", "aiops/command-agent", "aiops/command-index", "aiops/command-audit", "aiops/command-ask", "aiops/command-eval", "aiops/command-incident", "aiops/command-dead-man", "aiops/command-change", "aiops/command-lease", "aiops/command-fleet", "aiops/command-findings", "aiops/command-platform-health", "aiops/command-signals", "aiops/command-cluster",
 		"aiops/operations", "aiops/remote", "aiops/sidecars-static",
+		"aiops/chat-surface-slack", "aiops/chat-commands-slack", "aiops/identity-link-slack", "aiops/approval-surface-slack", "aiops/notifier-slack", "aiops/command-slack", "aiops/on-call-provider-external",
 		"aiops/sql-postgres", "aiops/sql-platform", "aiops/durable", "aiops/tenant-handle", "aiops/kek-local-file", "aiops/secrets", "aiops/kv-postgres", "aiops/jobs-queue", "aiops/http-server", "aiops/identity", "aiops/identity-oidc", "aiops/identity-service-token", "aiops/identity-site-operator", "aiops/dialer-guarded", "aiops/events-outbox", "aiops/fleet", "aiops/fleet-agentapi", "aiops/fleet-sweeper", "aiops/fleet-composer", "aiops/log-export", "aiops/telemetry-otlp", "aiops/metrics-query-http", "aiops/logs-query-http",
-		"aiops/llm-gateway", "aiops/llm-provider-openai-compatible", "aiops/llm-provider-replay", "aiops/plugin-index", "aiops/plugin-inventory", "aiops/plugin-manager", "aiops/pii-pseudonym", "aiops/audit-chain", "aiops/auth", "aiops/auth-endpoints", "aiops/auth-keys", "aiops/approval", "aiops/change-hub", "aiops/credential-lease", "aiops/approval-surface-api", "aiops/remediation", "aiops/verify-readback", "aiops/gateway-renderer", "aiops/stack-provisioning", "aiops/tenant-lifecycle", "aiops/tenant-directory", "aiops/tenant-trees", "aiops/admin-api", "aiops/notifications", "aiops/notifier-webhook", "aiops/notifier-email", "aiops/signal-core", "aiops/signal-ingest-alert-webhook", "aiops/signal-ingest-generic-json", "aiops/signal-ingest-gitops-webhook", "aiops/signal-ingest-policyreport", "aiops/correlate", "aiops/storm-mode", "aiops/compliance"} {
+		"aiops/llm-gateway", "aiops/llm-provider-openai-compatible", "aiops/llm-provider-replay", "aiops/plugin-index", "aiops/plugin-inventory", "aiops/plugin-manager", "aiops/pii-pseudonym", "aiops/audit-chain", "aiops/auth", "aiops/auth-endpoints", "aiops/auth-keys", "aiops/approval", "aiops/change-hub", "aiops/credential-lease", "aiops/approval-surface-api", "aiops/remediation", "aiops/verify-readback", "aiops/gateway-renderer", "aiops/stack-provisioning", "aiops/tenant-lifecycle", "aiops/tenant-directory", "aiops/tenant-trees", "aiops/admin-api", "aiops/notifications", "aiops/notifier-webhook", "aiops/notifier-email", "aiops/signal-core", "aiops/signal-ingest-alert-webhook", "aiops/signal-ingest-generic-json", "aiops/signal-ingest-gitops-webhook", "aiops/signal-ingest-policyreport", "aiops/correlate", "aiops/storm-mode", "aiops/compliance", "aiops/tools", "aiops/agent-runs", "aiops/ask-api", "aiops/casefile", "aiops/router", "aiops/chat", "aiops/tool-kubernetes-read", "aiops/lease-kubernetes", "aiops/remediation-executor-kubernetes", "aiops/verify-alert-cleared", "aiops/paging", "aiops/tool-metrics-query", "aiops/tool-logs-query", "aiops/tool-traces-query", "aiops/tool-mcp", "aiops/harness-native", "aiops/loop-budget", "aiops/loop-compaction", "aiops/loop-repeat-guard", "aiops/loop-tool-failures", "aiops/context-pack", "aiops/rca-contract", "aiops/content", "aiops/tool-change-lookup", "aiops/tool-oncall-who", "aiops/tool-runbook-fetch"} {
 		if _, ok := reg.Modules[id]; !ok {
 			t.Errorf("%s is missing from the module table", id)
 		}
 	}
-	if len(reg.Modules) != 86 || reg.LoaderConfig == nil || len(reg.Hooks) != 3 {
+	if len(reg.Modules) != 130 || reg.LoaderConfig == nil || len(reg.Hooks) != 3 {
 		t.Fatalf("%d modules, %d hooks", len(reg.Modules), len(reg.Hooks))
 	}
 	if !slices.Equal(man.RequiredRows, []string{"loader", "readiness", "reload", "restart-policy"}) ||
@@ -107,9 +108,10 @@ func TestLoadHoldsTheCoreRowsAndTheirBindings(t *testing.T) {
 	if lim.LoadDeadline == 0 || lim.ShutdownBound == 0 {
 		t.Fatalf("limits %+v", lim)
 	}
-	// plugin-manager alone submits to reload (ADR-067 decisions 2 and 11), and tenant-trees takes part
+	// plugin-manager alone submits to reload (ADR-067 decisions 2 and 11), beside the follower of the layer files that dev
+	// has (ADR-062 decision 32), and tenant-trees takes part
 	// in its verdicts (ADR-065 decision 6).
-	if i := slices.IndexFunc(man.Consumers, func(b boot.Binding) bool { return b.Key == "reload" }); i < 0 || !slices.Equal(man.Consumers[i].Plugins, []string{"aiops/plugin-manager", "aiops/tenant-trees"}) {
+	if i := slices.IndexFunc(man.Consumers, func(b boot.Binding) bool { return b.Key == "reload" }); i < 0 || !slices.Equal(man.Consumers[i].Plugins, []string{"aiops/plugin-manager", "aiops/reload-watch-files", "aiops/tenant-trees"}) {
 		t.Fatalf("consumers %+v", man.Consumers)
 	}
 	listeners := map[string][]string{}
@@ -138,7 +140,7 @@ func TestLoadHoldsTheCoreRowsAndTheirBindings(t *testing.T) {
 	// and no command row does (ADR-061 decisions 20 and 33); plugin-inventory reads the
 	// committed composition through it (ADR-059 decision 55).
 	if i := slices.IndexFunc(man.Consumers, func(b boot.Binding) bool { return b.Key == "profileContext" }); i < 0 ||
-		!slices.Equal(man.Consumers[i].Plugins, []string{"aiops/loader", "aiops/operations", "aiops/plugin-inventory", "aiops/readiness", "aiops/reload"}) {
+		!slices.Equal(man.Consumers[i].Plugins, []string{"aiops/loader", "aiops/operations", "aiops/plugin-inventory", "aiops/readiness", "aiops/reload", "aiops/reload-watch-files"}) {
 		t.Fatalf("consumers %+v", man.Consumers)
 	}
 }
@@ -167,7 +169,7 @@ func TestShipsTheCLIProfile(t *testing.T) {
 		}
 	}
 	want := []string{"clock", "config-refs", "restart-policy", "reload", "readiness", "telemetry", "plugin-inventory", "plugin-index", "plugin-manager", "log-export",
-		"cli", "operations", "command-profile", "command-plugin", "command-trust", "command-dist", "command-key", "command-agent", "command-index", "command-audit"}
+		"cli", "operations", "command-profile", "command-plugin", "command-trust", "command-dist", "command-key", "command-agent", "command-index", "command-audit", "command-ask", "command-eval", "command-incident", "command-dead-man", "command-change", "command-lease", "dialer-guarded"}
 	if !slices.Equal(ids, want) {
 		t.Fatalf("rows %v, want %v", ids, want)
 	}
@@ -203,7 +205,7 @@ func TestAiopsCoreHoldsTheManagerAndAiopsCLIDisablesIt(t *testing.T) {
 	}
 	var ids []string
 	for _, r := range core.Rows {
-		if ids = append(ids, r.ID); r.Enabled == (r.ID == "telemetry-otlp" || r.ID == "notifier-email") { // its receivers and its relay are the site's
+		if ids = append(ids, r.ID); r.Enabled == slices.Contains([]string{"telemetry-otlp", "notifier-email", "llm-provider-replay"}, r.ID) { // its receivers, its relay and its recordings are the site's
 			t.Errorf("row %s of dev is enabled: %v", r.ID, r.Enabled)
 		}
 	}
@@ -259,12 +261,20 @@ func TestDevListsAiopsSelfhost(t *testing.T) {
 	}
 	want := []string{"clock", "config-refs", "restart-policy", "reload", "readiness", "telemetry", "plugin-inventory", "plugin-index", "plugin-manager", "log-export",
 		"sql-postgres", "sql-platform", "durable", "tenant-handle", "kek-local-file", "secrets", "kv-postgres", "jobs-queue", "identity", "identity-oidc", "identity-service-token", "http-server", "events-outbox", "audit-chain", "tenant-directory", "tenant-lifecycle", "tenant-trees", "admin-api",
-		"pii-pseudonym", "approval", "approval-surface-api", "change-hub", "credential-lease", "remediation", "verify-readback", "notifications", "notifier-webhook", "notifier-email", "storm-mode", "limiter", "dialer-guarded", "blob-s3", "telemetry-otlp",
-		"auth", "auth-endpoints", "auth-keys", "gateway-renderer", "fleet", "fleet-agentapi", "fleet-sweeper", "stack-provisioning",
+		"pii-pseudonym", "approval", "approval-surface-api", "change-hub", "credential-lease", "remediation", "verify-readback", "verify-alert-cleared", "notifications", "notifier-webhook", "notifier-email", "storm-mode", "signal-core", "signal-ingest-generic-json", "correlate", "casefile", "router", "chat", "paging", "content", "limiter", "dialer-guarded", "blob-s3", "telemetry-otlp",
+		"llm-gateway", "llm-provider-openai-compatible", "tools", "tool-oncall-who", "agent-runs", "ask-api", "harness-native", "loop-budget", "loop-repeat-guard", "loop-tool-failures", "loop-compaction", "context-pack", "rca-contract",
+		"metrics-query-http", "logs-query-http", "tool-metrics-query", "tool-logs-query", "tool-traces-query", "signal-ingest-alert-webhook",
+		"auth", "auth-endpoints", "auth-keys", "gateway-renderer", "fleet", "fleet-agentapi", "fleet-sweeper", "stack-provisioning", "annotator",
 		"fleet-composer", "fleet-template-host-metrics", "fleet-template-host-logs", "fleet-template-otlp-receiver", "fleet-template-self-monitoring", "fleet-template-ebpf-traces", "fleet-template-ebpf-profiles",
-		"sidecars-static", "operations", "identity-site-operator"} // aiops-dev, behind them, patches a row and holds none
+		"pillar-incident", "pillar-incident:tool-change-lookup", "pillar-incident:tool-runbook-fetch", "pillar-incident:tool-kubernetes-read", "pillar-incident:remediation-executor-kubernetes", "pillar-incident:lease-kubernetes", "pillar-change", "pillar-change:signal-ingest-gitops-webhook", "pillar-compliance", "pillar-compliance:signal-ingest-policyreport", "pillar-compliance:compliance",
+		"sidecars-static", "operations", "identity-site-operator", "llm-provider-replay", "reload-watch-files"} // the last two are of aiops-dev
 	if got := ids("dev", s); !slices.Equal(got, want) {
 		t.Errorf("dev composes %v, want %v", got, want)
+	}
+	for _, profile := range []string{"cli", "self-host-full", "aiops-only"} { // there a change goes through aiopsctl
+		if got := ids(profile, s); slices.Contains(got, "reload-watch-files") {
+			t.Errorf("%s follows its layer files", profile)
+		}
 	}
 	if got := ids("cli", s); slices.Contains(got, "sidecars-static") {
 		t.Errorf("the cli profile composes %v, with the row of aiops-selfhost", got)
@@ -274,7 +284,8 @@ func TestDevListsAiopsSelfhost(t *testing.T) {
 // The shipped dev profile carries aiops-base after aiops-core and admits under the server
 // rule: each required key of the release has its provider among the rows, and the need
 // closure of the set holds no provider outside it, which would be a required-closure error
-// (ADR-064 decision 35). limiter and blob are in no required set.
+// (ADR-064 decision 35). Its executor makes the keys of a write required too. limiter and blob are in no
+// required set.
 func TestDevPassesTheRequiredSetUnderTheServerRule(t *testing.T) {
 	reg, signed, _, err := Load()
 	if err != nil {
@@ -291,7 +302,7 @@ func TestDevPassesTheRequiredSetUnderTheServerRule(t *testing.T) {
 		t.Fatalf("dev refused:\n%s", strings.Join(a.Diagnostics(), "\n"))
 	}
 	keys := slices.Sorted(slices.Values(a.Required.Keys))
-	if want := []string{"approval", "audit", "clock", "configRefsReady", "configRefsResolvers", "durable", "events", "http", "identities", "jobs", "kek", "kv", "migrationSql", "pii", "platformSql", "secrets", "sql", "tenantMint", "tenants"}; !slices.Equal(keys, want) {
+	if want := []string{"approval", "audit", "changes", "clock", "configRefsReady", "configRefsResolvers", "credentials", "durable", "events", "executors", "http", "identities", "jobs", "kek", "kv", "migrationSql", "pii", "platformSql", "secrets", "sql", "tenantMint", "tenants"}; !slices.Equal(keys, want) {
 		t.Errorf("required keys %v, want %v", keys, want)
 	}
 }
@@ -661,7 +672,8 @@ func TestEntryKeepsExplicitDurable(t *testing.T) {
 // binding check 7 of the gate and the kernel hold every other row to: the statements on roles and
 // schemas, the transactions of the platform, the migrations of every module, the purge, the keys of
 // the tenants' data and the registry of secret references (ADR-064 decisions 3, 8, 9, 14, 32, 38
-// and 43; ADR-065 decisions 9 to 11; ADR-067 decisions 6 and 8; ADR-068 decisions 3 and 36).
+// and 43; ADR-065 decisions 9 to 11; ADR-066, the addition on the Slack bundle; ADR-067 decisions 6
+// and 8; ADR-068 decisions 3 and 36).
 func TestThePrivilegedKeysHaveOneConsumer(t *testing.T) {
 	_, signed, _, err := Load()
 	if err != nil {
@@ -673,11 +685,39 @@ func TestThePrivilegedKeysHaveOneConsumer(t *testing.T) {
 	}
 	for key, want := range map[string][]string{
 		"migrationSql": {"aiops/durable"}, "moduleSchemas": {"aiops/durable"}, "configRefsResolvers": {"aiops/secrets"},
-		"platformSql":  {"aiops/auth", "aiops/auth-keys", "aiops/durable", "aiops/fleet-sweeper", "aiops/gateway-renderer", "aiops/plugin-manager", "aiops/reload", "aiops/tenant-lifecycle"},
-		"durablePurge": {"aiops/plugin-manager"}, "kek": {"aiops/auth", "aiops/secrets"},
+		"platformSql":  {"aiops/auth", "aiops/auth-keys", "aiops/chat-surface-slack", "aiops/durable", "aiops/fleet-sweeper", "aiops/gateway-renderer", "aiops/plugin-manager", "aiops/reload", "aiops/tenant-lifecycle"},
+		"durablePurge": {"aiops/plugin-manager"}, "kek": {"aiops/auth", "aiops/chat-surface-slack", "aiops/secrets"},
 	} {
 		if !slices.Equal(bound[key], want) {
 			t.Errorf("%s has the consumers %q, want %s alone", key, bound[key], want)
+		}
+	}
+}
+
+// The keys on the way of a page are those of ADR-021 decision 5, in each server profile. A bundle may
+// add one and removes none, and a config replaces the whole one before it.
+func TestTheKeysOnThePagePathAreWatched(t *testing.T) {
+	s := Shipped()
+	for _, profile := range []string{"aiops-only", "dev", "self-host-full"} {
+		c, _, err := boot.Compose(boot.Sources{Profile: profile, Home: s, Bundles: s}, boot.Options{Server: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range c.Rows {
+			if r.ID != "plugin-inventory" {
+				continue
+			}
+			var keys []string
+			for _, f := range r.Config.Map {
+				for _, k := range f.Value.List {
+					keys = append(keys, k.Str)
+				}
+			}
+			for _, k := range []string{"http", "sql", "jobs", "events", "signals", "notifiers", "pii", "audit", "oncallProviders"} {
+				if !slices.Contains(keys, k) {
+					t.Errorf("%s: plugin-inventory watches %q, without %s", profile, keys, k)
+				}
+			}
 		}
 	}
 }

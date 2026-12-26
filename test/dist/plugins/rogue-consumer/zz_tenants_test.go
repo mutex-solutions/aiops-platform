@@ -12,6 +12,7 @@ import (
 	jobsfake "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0/fake"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	notifiersfake "github.com/mutex-solutions/aiops-platform/sdk/def/notifiers/v0/fake"
+	secretsfake "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/fake"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/twotenants"
@@ -28,6 +29,7 @@ func TestTwoTenants(t *testing.T) {
 	launchFake, launchPlugin := launchfake.New()
 	launchFake.Flags = map[string]string{"home": t.TempDir()}
 	notifiersFake, notifiersPlugin := notifiersfake.New()
+	secretsFake, secretsPlugin := secretsfake.New()
 	twotenants.Run(t, zzplugin.Plugin, nil,
 		twotenants.Fake{Plugin: tenantsPlugin, Fake: tenantsFake},
 		twotenants.Fake{Plugin: changesPlugin, Fake: changesFake},
@@ -37,5 +39,6 @@ func TestTwoTenants(t *testing.T) {
 		twotenants.Fake{Plugin: jobsPlugin, Fake: jobsFake},
 		twotenants.Fake{Plugin: launchPlugin, Fake: launchFake},
 		twotenants.Fake{Plugin: notifiersPlugin, Fake: notifiersFake},
+		twotenants.Fake{Plugin: secretsPlugin, Fake: secretsFake},
 	)
 }

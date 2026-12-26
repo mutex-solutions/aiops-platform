@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The declarations and the program of {{.ID}}: the parser of the alerts of one family of
+senders, a contribution to the registry signals (ADR-048 decisions 31 and 47; ADR-061
+decision 51).
+
+`python -m {{.PyPackage}}` runs this module, and `aiops-sdk manifest` imports it without
+starting the plugin. The parser is a stub that raises NotImplementedError until it is
+written. The obligations of the signals suite name what it must do, and plugin check prints
+them one to a line, which is the work list.
+"""
+
+from dataclasses import dataclass
+
+from aiops_sdk import contributes
+from aiops_sdk.defs import signals_v0
+
+# The labels of the platform. Each rule of the route says which labels of the sender give one
+# of them, the first that the payload has; the map of a tenant comes after these.
+CANONICAL = (
+    "service", "workload", "workload_kind", "node", "fleet_collector_id", "host_name", "host_id",
+    "cluster", "namespace", "env", "component", "resource", "severity",
+)
+
+
+@dataclass
+class Config:
+    """Config is the row config: the name the parser registers under."""
+
+    name: str = "{{.Name}}"
+
+
+@contributes(signals_v0.DEFINITION, config=Config)
+class Ingest(signals_v0.Ingest):
+    """Ingest reads what one family of senders posts.
+
+    The platform says whose a request is, by the bearer token of the tenant, and keeps the
+    payload before parse sees it.
+    """
+
+    def registration_name(self, config):
+        """registration_name returns the name that the parser registers under."""
+        return config.name
+
+    def registration_spec(self, config):
+        """registration_spec is the route of the family, /v1/ingest/<the id of the row>.
+
+        busy is the answer while the platform takes no more: 503 for a sender that tries
+        again after a 5xx alone, and 429 for one that reads Retry-After.
+        """
+        return signals_v0.RegisterSpec(
+            routes=[
+                signals_v0.Route(
+                    family="{{.Name}}",
+                    auth=signals_v0.Auth(kind="bearer"),
+                    busy=503,
+                    default_label_map=[signals_v0.Rule(to=name, from_=[name]) for name in CANONICAL],
+                )
+            ]
+        )
+
+    def parse(self, ctx, raw):
+        """Parse returns a signals_v0.Parsed: what raw.body says.
+
+        For each alert that is its state, the source_id that a firing payload and its resolve
+        share, its labels as the sender spelled them, and its times; and in truncated how many
+        alerts the sender left out. A payload that is none of this family raises
+        signals_v0.PayloadError, whose text says nothing of what the payload holds. It returns
+        the same for the same payload, and calls nothing.
+        """
+        raise NotImplementedError("not implemented")
+
+
+if __name__ == "__main__":
+    from aiops_sdk import serve
+
+    serve()

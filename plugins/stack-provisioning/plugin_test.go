@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -17,12 +18,16 @@ import (
 	"time"
 
 	stackprovisioning "github.com/mutex-solutions/aiops-platform/plugins/stack-provisioning"
+	clockfake "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0/fake"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
+	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
 	dialerfake "github.com/mutex-solutions/aiops-platform/sdk/def/dialer/v0/fake"
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	durablefake "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0/fake"
 	gatewayfake "github.com/mutex-solutions/aiops-platform/sdk/def/gateway/v0/fake"
 	kvfake "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0/fake"
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	lifecycle "github.com/mutex-solutions/aiops-platform/sdk/def/tenantlifecycle/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	tokens "github.com/mutex-solutions/aiops-platform/sdk/def/tokens/v0"
@@ -59,10 +64,15 @@ type site struct {
 	purge   durable.Purge
 	hooks   map[*kernel.Event[lifecycle.Step]]kernel.EventDispatcher[lifecycle.Step]
 	row     *kernel.Fiber
+	rows    *compositionfake.Reader
+	pages   *kernel.Fiber // of the dispatcher of on-call providers
+	clk     *clockfake.Clock
+	router  map[string]any
 	server  *httptest.Server
 
 	mu      sync.Mutex
 	answers map[string]answer // by "<method> <path>"
+	bodies  map[string]string // the last of each call that had one
 	calls   []string          // "<tenant> <method> <path and query>", with what If-Match says
 }
 
@@ -83,7 +93,7 @@ func (s *site) rowOf() durablefake.Row {
 
 func newSite(t testing.TB) *site { t.Helper(); return newSiteWith(t, true) }
 
-func newSiteWith(t testing.TB, key bool) *site {
+func newSiteWith(t testing.TB, key bool, router ...map[string]any) *site {
 	t.Helper()
 	s := &site{TB: t, root: kerneltest.New(t), hooks: map[*kernel.Event[lifecycle.Step]]kernel.EventDispatcher[lifecycle.Step]{}, answers: map[string]answer{
 		"GET /admin/logs/loki/api/v1/delete":                {status: 200, body: "[]"},
@@ -91,10 +101,20 @@ func newSiteWith(t testing.TB, key bool) *site {
 		"GET /admin/profiles/runtime_config":                {status: 404, body: "404 page not found\n"},
 		"GET /admin/traces/api/overrides":                   {status: 404},
 	}}
+	if len(router) > 0 {
+		s.router = router[0]
+	}
 	s.server = httptest.NewUnstartedServer(http.HandlerFunc(s.serve))
 	s.server.StartTLS()
 	t.Cleanup(s.server.Close)
-	var ps [5]kernel.Plugin
+	var ps [9]kernel.Plugin
+	s.rows, ps[7] = compositionfake.New()
+	s.commits()
+	table, launcher := launchfake.New()
+	table.Modules = []launch.CatalogEntry{{ID: "test/paging", Provides: []string{"oncallProviders"}}}
+	ps[8] = launcher
+	_, ps[6] = tenantsfake.New()
+	s.clk, ps[5] = clockfake.New()
 	_, ps[4] = kvfake.New()
 	s.durable, ps[0] = durablefake.New()
 	s.gateway, ps[1] = gatewayfake.New()
@@ -118,11 +138,16 @@ func newSiteWith(t testing.TB, key bool) *site {
 	return s
 }
 
+// commits makes rows the committed composition.
+func (s *site) commits(rows ...composition.Row) {
+	s.rows.Commit(composition.Generation{Scope: composition.ScopeProcess, Rows: rows})
+}
+
 func (s *site) mount() {
 	s.Helper()
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.server.Certificate().Raw})
 	s.row = s.root.Context().Intercept(composition.Key, composition.RowInfo{ID: id}).Plugin(stackprovisioning.Plugin,
-		map[string]any{"gateway": "https://" + host, "ca": string(ca), "timeout": "2s"})
+		map[string]any{"gateway": "https://" + host, "ca": string(ca), "timeout": "2s", "alertRouter": s.router})
 	if err := s.row.Await(s.Context()); err != nil {
 		s.Fatal(err)
 	}
@@ -153,6 +178,12 @@ func (s *site) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	call := claims.Tenant + " " + r.Method + " " + r.URL.Path
+	if b, err := io.ReadAll(r.Body); err == nil && len(b) > 0 {
+		if s.bodies == nil {
+			s.bodies = map[string]string{}
+		}
+		s.bodies[call] = string(b)
+	}
 	if q := r.URL.Query(); len(q) != 0 {
 		call += " " + q.Get("query") + " since " + q.Get("start")
 	}

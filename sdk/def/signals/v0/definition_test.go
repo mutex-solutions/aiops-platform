@@ -259,6 +259,27 @@ func TestParsedCheck(t *testing.T) {
 	}
 }
 
+// A time that no JSON holds cannot be stored, also where it is one only in UTC.
+func TestATimeThatNothingStores(t *testing.T) {
+	last := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+	if err := (&signals.Parsed{Signals: []signals.Signal{{Kind: signals.Alert, State: signals.Firing, SourceID: "a", IdempotencyKey: "a", StartsAt: time.Unix(0, 0), EndsAt: last}}, Snapshot: &signals.Snapshot{}}).Check(); err != nil {
+		t.Errorf("the last time that there is: %v", err)
+	}
+	{
+		for name, year := range map[string]time.Time{"after the last year": time.Date(9999, 12, 31, 23, 59, 59, 0, time.FixedZone("", -3600)), "before the first": time.Date(0, 1, 1, 0, 0, 0, 0, time.FixedZone("", 3600))} {
+			for field, p := range map[string]*signals.Parsed{
+				"startsAt": {Signals: []signals.Signal{{Kind: signals.Alert, State: signals.Firing, SourceID: "a", IdempotencyKey: "a", StartsAt: year}}},
+				"endsAt":   {Signals: []signals.Signal{{Kind: signals.Alert, State: signals.Resolved, SourceID: "a", IdempotencyKey: "a", EndsAt: year}}},
+				"takenAt":  {Snapshot: &signals.Snapshot{TakenAt: year}},
+			} {
+				if err := p.Check(); !errors.Is(err, signals.ErrPayload) {
+					t.Errorf("%s %s: %v, want ErrPayload", field, name, err)
+				}
+			}
+		}
+	}
+}
+
 // The vectors come from another implementation of HMAC: the first is the hex form of the HMAC-SHA-256 of
 // "<time>:<body>", as the senders document it.
 func TestSignature(t *testing.T) {

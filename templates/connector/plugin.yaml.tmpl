@@ -14,3 +14,8 @@ support: {url: https://example.com/{{.Owner}}/{{.Name}}/issues}
 stability: experimental
 scope: [process]
 runtimes: []
+# For a row of aiops/tool-mcp, whose endpoint the site sets and whose credential is a secret of this
+# pack, and for the system that the pack connects to:
+# capabilities: {network: ["config:/endpoint"], secrets: [logs-token]}
+# integrates:
+#   - {system: <system>, versions: "<range>", tested: ["<recorded version>"], credential: read-only, license: <of its server>}

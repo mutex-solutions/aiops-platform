@@ -1,0 +1,4 @@
+# The row of aiops/chat-surface-slack as an artifact carries it: one row, disabled. The two tokens are those
+# of an app that the customer made from the manifest of aiopsctl slack manifest, each in a secret of the row.
+- insert:
+    - {id: chat-surface-slack, plugin: aiops/chat-surface-slack, roles: [api, worker], enabled: false, config: {mode: socket, appToken: "${secret:app-token}", botToken: "${secret:bot-token}"}}

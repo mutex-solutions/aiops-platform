@@ -1,0 +1,11 @@
+# The archive beside the database keeps every file, until the volume that they share is full. Neither can
+# write then. Nobody deployed anything.
+version: 1
+id: database-volume-full
+target: workload
+needs: [cluster]
+path: app
+inject:   {run: inject.sh, timeout: 2m}
+tookHold: {run: took-hold.sh, timeout: 15m}
+heal:     {run: heal.sh, timeout: 5m}
+healed:   {run: healed.sh, timeout: 15m}

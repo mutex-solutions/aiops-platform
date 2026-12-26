@@ -1,0 +1,34 @@
+# The way of an alert to the kernel, and no other: the alert router is in metrics-store, on the network
+# of the backends, which the kernel is not on, since a backend takes the tenant of whoever reaches it
+# (00-decisions.md section 5.7). This proxy is on both networks and passes one prefix on, from the
+# backends to the public listener of the kernel. Nothing goes back.
+static_resources:
+  listeners:
+    - name: ingest
+      address: {socket_address: {address: 0.0.0.0, port_value: 8080}}
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: ingest
+                normalize_path: true
+                merge_slashes: true
+                path_with_escaped_slashes_action: REJECT_REQUEST
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config: {"@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router}
+                route_config:
+                  virtual_hosts:
+                    - name: kernel
+                      domains: ["*"]
+                      routes:
+                        - match: {prefix: /v1/ingest/}
+                          route: {cluster: kernel, timeout: 30s}
+  clusters:
+    - name: kernel
+      type: STRICT_DNS
+      connect_timeout: 5s
+      load_assignment:
+        cluster_name: kernel
+        endpoints: [{lb_endpoints: [{endpoint: {address: {socket_address: {address: kernel, port_value: 8080}}}}]}]

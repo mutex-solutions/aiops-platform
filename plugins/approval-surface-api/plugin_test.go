@@ -162,10 +162,10 @@ func says(vote approval.Vote, digest [32]byte) string {
 
 // ticket is the contract of an answer: a client reads these names.
 type ticket struct {
-	ID, Digest, ActionClass, Requester, State, Reason string
-	Targets                                           []string
-	Asked, Tier, Quorum                               int
-	Decisions                                         []struct {
+	ID, Digest, ActionClass, Requester, State, Reason, Warning string
+	Targets                                                    []string
+	Asked, Tier, Quorum                                        int
+	Decisions                                                  []struct {
 		Subject, Vote, Source string
 		Void                  bool
 		At                    time.Time
@@ -192,6 +192,16 @@ func TestTwoPeopleApproveThroughTheRoutes(t *testing.T) {
 	if seen.ID != k.ID || seen.Digest != hex.EncodeToString(k.Digest[:]) || seen.ActionClass != k.ActionClass || len(seen.Targets) != len(k.Targets) || seen.Targets[0] != k.Targets[0].String() ||
 		seen.Requester != k.Requester || seen.Asked != 3 || seen.Tier != 3 || seen.Quorum != 2 || seen.State != "open" || !seen.Created.Equal(k.Created) || !seen.Expires.Equal(k.Expires) || seen.Decisions == nil {
 		t.Errorf("the ticket %+v reads %+v", k, seen)
+	}
+	// Who decides reads what the ledger warns of.
+	warned := conformance.Request(9, 1)
+	warned.Warning = "A GitOps controller owns the target"
+	w, err := s.floor.Request(tenantsfake.As(s.Context(), "globex"), warned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := answer[ticket](s, "globex ann", "GET /v1/approvals/"+w.ID, ""); got.Warning != warned.Warning || seen.Warning != "" {
+		t.Errorf("the warnings read %q and %q", got.Warning, seen.Warning)
 	}
 	if got := answer[ticket](s, "acme ann", votes(k), says("approve", k.Digest)); got.State != "open" || len(got.Decisions) != 1 {
 		t.Errorf("the first vote gives %+v", got)
@@ -332,6 +342,9 @@ func (b broken) Decide(context.Context, string, identities.Caller, approval.Vote
 	return approval.Ticket{}, b.err
 }
 func (b broken) Recheck(context.Context, string) (approval.Ticket, error) {
+	return approval.Ticket{}, b.err
+}
+func (b broken) Withdraw(context.Context, string) (approval.Ticket, error) {
 	return approval.Ticket{}, b.err
 }
 func (b broken) Get(context.Context, string) (approval.Ticket, error) {

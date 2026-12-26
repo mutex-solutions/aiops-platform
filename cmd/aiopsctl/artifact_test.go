@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 import (
@@ -96,6 +98,9 @@ func kept(t *testing.T, dir, id string) (fstest.MapFS, string) {
 // aiopsctl embeds. sign, push to a registry inside the test, inspect and verify then
 // answer through the cli profile.
 func TestPackWritesWhatBootReads(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	dir, home := t.TempDir(), t.TempDir()
 	for name, data := range packFiles {
 		p := filepath.Join(dir, filepath.FromSlash(name))

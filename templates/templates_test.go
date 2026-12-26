@@ -27,6 +27,7 @@ import (
 // the generated half and the two generated tests.
 var goFiles = map[string][]string{
 	"echoers":  {"internal/echo/echo.go", "fixtures/echoers/README.md"},
+	"signals":  {"internal/payload/payload.go", "fixtures/signals/README.md", "fixtures/signals/cases.json", "fixtures/signals/firing.json", "fixtures/signals/resolved.json"},
 	"stampers": {"internal/stamp/stamp.go", "fixtures/stampers/README.md"},
 	"commands": {"internal/command/command.go", "fixtures/commands/README.md", "fixtures/commands/run.json", "fixtures/commands/cancel.json"},
 }
@@ -34,8 +35,8 @@ var goFiles = map[string][]string{
 var common = []string{"plugin.go", "plugin_test.go", "plugin.yaml", "bundle.yaml", "README.md", "LICENSE", "go.mod", ".github/workflows/check.yml"}
 
 func TestGoTemplates(t *testing.T) {
-	if !slices.Equal(templates.Registries, []string{"commands", "echoers", "stampers"}) {
-		t.Errorf("Registries = %v, want a Go template for each registry of S2a", templates.Registries)
+	if !slices.Equal(templates.Registries, []string{"commands", "echoers", "signals", "stampers"}) {
+		t.Errorf("Registries = %v, want a Go template for each registry of S2a, and for signals", templates.Registries)
 	}
 	for reg, own := range goFiles {
 		d, err := templates.NewData("acme/echo-loud", "v0.3.0", false)
@@ -160,7 +161,7 @@ func TestRemoteGoForm(t *testing.T) {
 		t.Run(reg, func(t *testing.T) {
 			files, err := templates.Render(reg, remoteData(t, "acme/echo-loud", false))
 			if !contrib {
-				if err == nil || !strings.Contains(err.Error(), "echoers and stampers") {
+				if err == nil || !strings.Contains(err.Error(), "echoers, signals and stampers") {
 					t.Errorf("%s, with no remote contribution: %d files, %v; want an error that names the remote forms", reg, len(files), err)
 				}
 				return

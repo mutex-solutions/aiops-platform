@@ -304,6 +304,13 @@ const load = 10 * time.Second
 // signed manifest of the test distribution and whose sidecarsRecheck notifies sidecars.
 func (h *Home) Kernel(t testing.TB, more ...kernel.Plugin) *Kernel {
 	t.Helper()
+	return h.KernelWith(t, tenantsfake.Plugin, more...)
+}
+
+// KernelWith is Kernel with directory in place of the fake of tenants, for a suite that mounts one of its
+// own beside it.
+func (h *Home) KernelWith(t testing.TB, directory kernel.Plugin, more ...kernel.Plugin) *Kernel {
+	t.Helper()
 	k := &Kernel{t: t, logs: &logs{}}
 	k.Root = kerneltest.New(t, kerneltest.WithConfig(func(c *kernel.Config) {
 		c.LoadDeadline = load
@@ -317,7 +324,7 @@ func (h *Home) Kernel(t testing.TB, more ...kernel.Plugin) *Kernel {
 	l.RecheckFn = func() error { return k.Root.Notify(context.Background(), sidecars.Key) }
 	var cp kernel.Plugin
 	k.Clock, cp = clockfake.New()
-	kerneltest.Mount(k.Root, append([]kernel.Plugin{lp, cp, sidecarsstatic.Plugin, tenantsfake.Plugin}, more...)...)
+	kerneltest.Mount(k.Root, append([]kernel.Plugin{lp, cp, sidecarsstatic.Plugin, directory}, more...)...)
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("the log of the kernel:\n%s", k.logs)

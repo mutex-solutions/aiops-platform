@@ -1,0 +1,10 @@
+# The worker gets a flag that its release does not know, says so and ends. There is one copy of it.
+version: 1
+id: worker-unknown-flag
+target: workload
+needs: [cluster]
+path: git
+inject:   {run: inject.sh, timeout: 2m}
+tookHold: {run: took-hold.sh, timeout: 10m}
+heal:     {run: heal.sh, timeout: 5m}
+healed:   {run: healed.sh, timeout: 15m}

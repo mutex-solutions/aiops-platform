@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# The image of the shop, which lab/estate/up.sh builds on the machine of the lab and pushes nowhere: one static
+# program and nothing else.
+FROM scratch
+COPY shop /shop
+USER 65532:65532
+ENTRYPOINT ["/shop"]

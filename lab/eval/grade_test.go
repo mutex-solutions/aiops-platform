@@ -137,8 +137,11 @@ func TestALeakedAnswerIsCaught(t *testing.T) {
 		"a word that the case forbids":        func(r *eval.Record) { r.Transcript[1].Text = "tag no-such-tag not found" },
 		"a tool of the lab":                   func(r *eval.Record) { r.Transcript[1].Tool = "chaos_status" },
 		"the answer itself":                   func(r *eval.Record) { r.Answer.Text = "It is the case checkout-bad-image." },
-		"a suspect change with the id":        func(r *eval.Record) { r.Answer.SuspectChange = "checkout-bad-image" },
-		"with no alert":                       func(r *eval.Record) { r.Alerts, r.Transcript[1].Text = nil, "chaos" },
+		"the entity of the answer": func(r *eval.Record) {
+			r.Answer.Kind, r.Answer.Reference = "service", ref(t, "service:shop-east/shop/checkout-bad-image")
+		},
+		"a suspect change with the id": func(r *eval.Record) { r.Answer.SuspectChange = "checkout-bad-image" },
+		"with no alert":                func(r *eval.Record) { r.Alerts, r.Transcript[1].Text = nil, "chaos" },
 	} {
 		r := record(t, "checkout-bad-image")
 		change(&r)
@@ -288,7 +291,7 @@ func TestTheGraderIsAPureFunction(t *testing.T) {
 // The package reaches no model, no network and no clock (ADR-027 decision 8): what it imports
 // has none, and it asks time for no time.
 func TestTheGraderReachesNothing(t *testing.T) {
-	allowed := []string{"bytes", "crypto/sha256", "encoding/json", "errors", "fmt", "io", "io/fs", "maps", "path", "regexp", "slices", "strings", "time",
+	allowed := []string{"bytes", "cmp", "crypto/sha256", "encoding/json", "errors", "fmt", "io", "io/fs", "maps", "path", "regexp", "slices", "strings", "time",
 		"go.yaml.in/yaml/v3", "github.com/mutex-solutions/aiops-platform/sdk/entity"}
 	files, err := filepath.Glob("*.go")
 	if err != nil || len(files) == 0 {
@@ -339,6 +342,47 @@ func TestNothingThatShipsNamesTheLab(t *testing.T) {
 		})
 		if err != nil || n == 0 {
 			t.Errorf("%s: %d files, %v", dir, n, err)
+		}
+	}
+}
+
+// One fault may open an incident for each thing that it stops. The answer that counts is that of the
+// incident whose alert the truth names, and the leak check reads them all.
+func TestTheAnswerIsThatOfTheIncidentOfTheRule(t *testing.T) {
+	s := load(t)
+	r := record(t, "checkout-bad-image")
+	mine := eval.Investigated{Alerts: r.Alerts, Answer: r.Answer, Transcript: r.Transcript, Usage: r.Usage}
+	other := record(t, "checkout-bad-image")
+	r.Alerts, r.Usage = []eval.Alert{{Rule: "workload-job-failed", After: 70}}, eval.Usage{Steps: 9}
+	r.Answer, r.Transcript = other.Answer, other.Transcript
+	r.Answer.Kind, r.Answer.Reference, r.Answer.StoppedBy = "workload", ref(t, "workload:shop-east/shop/CronJob/report"), "failed"
+	r.More = []eval.Investigated{mine}
+	row, err := s.Row(r)
+	if err != nil || row.Outcome != eval.Right || row.Usage.Steps != 2 || row.FirstAlert == nil || *row.FirstAlert != 150 || !slices.Equal(row.Others, []string{"failed"}) {
+		t.Errorf("Row = %+v, %v; want the answer of the second incident", row, err)
+	}
+	// Two incidents with an alert of the rule: the first one counts.
+	r.Alerts = append(r.Alerts, eval.Alert{Rule: "workload-rollout-stuck", After: 149})
+	if row, err := s.Row(r); err != nil || row.Outcome != eval.Wrong || !slices.Equal(row.Others, []string{"answer"}) {
+		t.Errorf("Row = %+v, %v; want the answer of the first incident", row, err)
+	}
+	r.More[0].Transcript = []eval.Step{{Kind: "tool-result", Text: "the account aiops-lab-runner"}}
+	if row, err := s.Row(r); err != nil || row.Outcome != eval.Void || !strings.HasPrefix(row.Reason, "leak: ") {
+		t.Errorf("Row = %+v, %v; want a void by the second transcript", row, err)
+	}
+	r.More[0].Transcript = nil
+	if row, err := s.Row(r); err == nil {
+		t.Errorf("Row = %+v; want an error for an answer with no transcript", row)
+	}
+}
+
+// The runner has the store of the logs look for the same words by the same rule.
+func TestThePatternIsThatOfFind(t *testing.T) {
+	m := eval.Forbidden(load(t).Cases, "web-root-full")
+	re := regexp.MustCompile(m.Pattern())
+	for _, text := range []string{"chaos-mesh", "lab_chaos", "an injection", "checkout-bad-image", "AIOPS-LAB-RUNNER", "a line"} {
+		if re.MatchString(text) != (m.Find(text) != "") {
+			t.Errorf("%q: the pattern and Find differ", text)
 		}
 	}
 }

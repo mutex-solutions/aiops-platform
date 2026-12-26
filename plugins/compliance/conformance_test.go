@@ -131,7 +131,8 @@ func (s *site) unload(id string) {
 
 func (s *site) as(tenant string) context.Context { return tenantsfake.As(s.Context(), tenant) }
 
-// result is what a scanner says of a resource.
+// result is what a scanner says of a resource: a result of the list, or "excepted" for a skip that it
+// calls an exception.
 type result struct{ rule, resource, result, message string }
 
 // pushes sends one payload of a scope, as the job in the cluster of the customer does, and has it
@@ -148,11 +149,15 @@ func (s *site) pushes(tenant, scanner, scope string, complete bool, at time.Time
 	for _, r := range results {
 		id := scanner + r.rule + r.resource
 		state := signals.Firing
+		excepted := r.result == "excepted"
+		if excepted {
+			r.result = "skip"
+		}
 		if r.result == "pass" || r.result == "skip" {
 			state = signals.Resolved
 		}
 		p.Signals = append(p.Signals, signals.Signal{Kind: signals.Finding, State: state, SourceID: id, IdempotencyKey: id,
-			Finding: &signals.FindingDetail{Rule: r.rule, Result: r.result, Severity: "medium", Resource: r.resource, Message: r.message}})
+			Finding: &signals.FindingDetail{Rule: r.rule, Result: r.result, Severity: "medium", Resource: r.resource, Message: r.message, Excepted: excepted}})
 	}
 	s.delivers(tenant, p)
 }

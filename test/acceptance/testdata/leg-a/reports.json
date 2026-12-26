@@ -1,0 +1,11 @@
+{
+  "/api/v1/namespaces/shop": {"kind": "Namespace", "apiVersion": "v1", "metadata": {"name": "shop"}},
+  "/apis/openreports.io/v1alpha1/namespaces/shop/reports/web": {
+    "kind": "Report", "apiVersion": "openreports.io/v1alpha1", "metadata": {"name": "web", "namespace": "shop"},
+    "scope": {"kind": "Deployment", "namespace": "shop", "name": "web"},
+    "results": [
+      {"source": "kyverno", "policy": "disallow-host-path", "rule": "autogen-host-path", "result": "fail", "severity": "high", "message": "synthetic text of the first family"},
+      {"source": "kyverno", "policy": "disallow-host-ports", "rule": "autogen-host-ports-none", "result": "pass", "severity": "high", "message": "synthetic text of the first family"}
+    ]
+  }
+}

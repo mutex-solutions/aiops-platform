@@ -147,6 +147,7 @@ func TestDirectoryRestartRemountsTrees(t *testing.T) {
 	s := newSite(t, []kernel.Plugin{p}, each("each", "test/each"))
 	s.trees("acme", "globex")
 	s.is("@acme/each", kernel.Active)
+	s.is("@globex/each", kernel.Active) // a copy that has not run yet runs once less than the count below
 	entries := s.entries()
 	for n := 2; n <= 3; n++ {
 		if _, err := s.root.Batch(t.Context(), kernel.UpdateOp(s.fibers["directory"])); err != nil {

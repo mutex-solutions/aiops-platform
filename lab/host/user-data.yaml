@@ -1,0 +1,93 @@
+#cloud-config
+# The first boot of the web host web-1. machine.sh puts the values between two @ in.
+#
+# The runner of the lab enters by a login service of its own. What this unit and its children log goes to a
+# journal that the agent does not read, it opens no login session, and the service manager writes no line on
+# it (ADR-027 decision 3). The account and the service are here before the agent is, and the journal of this
+# boot is removed at its end. Nothing else of the lab is on the host.
+hostname: web-1
+ssh_pwauth: false
+disable_root: true
+users:
+  # A password that nothing matches, since an account that is locked may not enter by a key either.
+  - {name: aiops-lab-runner, shell: /bin/sh, lock_passwd: false, hashed_passwd: "*", ssh_authorized_keys: ["@RUNNER_KEY@"]}
+fs_setup:
+  - {label: srv, filesystem: ext4, device: /dev/disk/by-id/virtio-srv, overwrite: false}
+mounts:
+  - [LABEL=srv, /srv, ext4, defaults, "0", "2"]
+write_files:
+  - path: /etc/systemd/system/aiops-lab-login.service
+    content: |
+      [Unit]
+      Description=Login service of the site
+      After=network.target
+      [Service]
+      ExecStart=/usr/sbin/sshd -D -e -f /etc/ssh/site_login
+      LogNamespace=aiops-lab-login
+      LogLevelMax=emerg
+      # machine.sh sees by it that this service answers, and not the one that the image has on its first boot.
+      RuntimeDirectory=site-login
+      Restart=always
+      [Install]
+      WantedBy=multi-user.target
+  - path: /etc/systemd/system/systemd-journald@aiops-lab-login.service.d/quiet.conf
+    content: "[Service]\nLogLevelMax=emerg\n"
+  - path: /etc/systemd/system/systemd-journald@aiops-lab-login.socket.d/quiet.conf
+    content: "[Socket]\nLogLevelMax=emerg\n"
+  - path: /etc/systemd/system/systemd-journald-varlink@aiops-lab-login.socket.d/quiet.conf
+    content: "[Socket]\nLogLevelMax=emerg\n"
+  - path: /etc/ssh/site_login
+    content: |
+      Port 22
+      HostKey /etc/ssh/ssh_host_ed25519_key
+      PidFile none
+      UsePAM no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+      AllowUsers aiops-lab-runner
+      PrintLastLog no
+      PrintMotd no
+  - path: /etc/sudoers.d/site
+    permissions: "0440"
+    content: |
+      Defaults:aiops-lab-runner !syslog, !pam_session, !pam_setcred, !requiretty
+      aiops-lab-runner ALL=(root) NOPASSWD: ALL
+  # The audit of the kernel would name the account at each login and each command.
+  - path: /etc/systemd/journald.conf.d/site.conf
+    content: "[Journal]\nAudit=no\nStorage=persistent\n"
+  # The clock comes from the machine that carries this one, so the host needs no time server.
+  - path: /etc/modules-load.d/clock.conf
+    content: "ptp_kvm\n"
+  - path: /etc/chrony.conf
+    content: |
+      refclock PHC /dev/ptp0 poll 2
+      driftfile /var/lib/chrony/drift
+      makestep 1.0 3
+  - path: /etc/pki/ca-trust/source/anchors/site.pem
+    encoding: b64
+    content: "@EDGE_CA@"
+  # What a web host does: it hands out the pictures of the catalogue.
+  - path: /etc/systemd/system/catalogue.service
+    content: |
+      [Unit]
+      Description=The pictures of the catalogue
+      After=srv.mount network.target
+      [Service]
+      ExecStart=/usr/bin/python3 -m http.server --directory /srv/www 8080
+      DynamicUser=yes
+      Restart=always
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - [sh, -c, "update-ca-trust; mkdir -p /srv/www; echo catalogue > /srv/www/index.html"]
+  - [sh, -c, "[ -z '@EDGE_ADDRESS@' ] || echo '@EDGE_ADDRESS@ @EDGE_HOST@' >> /etc/hosts"]
+  - [systemctl, mask, --now, systemd-journald-audit.socket, sshd.socket, sshd.service]
+  - [modprobe, ptp_kvm]
+  - [systemctl, daemon-reload]
+  - [systemctl, restart, chronyd.service]
+  - [systemctl, enable, --now, catalogue.service]
+  - [systemctl, enable, aiops-lab-login.service]
+  # The lines of this boot name the account, so they go, and the host starts anew.
+  - [sh, -c, "systemctl stop systemd-journald.socket systemd-journald-dev-log.socket systemd-journald.service; rm -rf /var/log/journal/* /run/log/journal/* /var/log/secure* /var/log/messages* /var/log/cloud-init*"]
+power_state: {mode: reboot, timeout: 60}

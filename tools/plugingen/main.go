@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Command plugingen runs internal/plugingen in this repository: the manifest parity
 // check of CI (ADR-060 decisions 11 and 36), and with -write the generator. Each
 // argument is a directory searched for plugin.yaml files, outside testdata and
@@ -29,6 +31,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
@@ -79,9 +83,10 @@ func run(args []string, stdout io.Writer) error {
 			}
 			errs = append(errs, err)
 			var aiops []byte // the manifest of aiops, which that of aiops-contrib extends
+			g := builder.Go{Dir: root, Suites: builder.Ran{}}
 			for _, d := range distributions() {
 				n++
-				want, err := distribution(root, d[0], d[1], aiops, *write)
+				want, err := distribution(g, d[0], d[1], aiops, *write)
 				if errs = append(errs, err); d[1] == "dist" {
 					aiops = want
 				}
@@ -105,11 +110,11 @@ func distributions() [][2]string {
 
 // distribution checks, or writes, dir/distribution.yaml, the manifest of main, and returns
 // what the builder writes. That of aiops-contrib is written on aiops, the manifest of the
-// release.
-func distribution(root, main, dir string, aiops []byte, write bool) ([]byte, error) {
+// release. g is the go of the repository at its Dir.
+func distribution(g builder.Go, main, dir string, aiops []byte, write bool) ([]byte, error) {
 	var want []byte
 	var err error
-	g := builder.Go{Dir: root}
+	root := g.Dir
 	if dir == "dist/contrib" {
 		var input, contrib []byte
 		input, err = os.ReadFile(filepath.Join(root, "dist", "dist.yaml"))
@@ -304,7 +309,9 @@ func servesOnlySDK(root string, manifest []byte) error {
 // pluginDirs returns each directory under roots that holds a plugin.yaml. A directory
 // that holds a plugin.toml is a plugin of another language: its plugin.yaml is written by
 // aiops-sdk manifest from plugin.toml and the decorators, not from a Go value, so the
-// directory and what it holds are skipped (ADR-048 decision 26; G4-D46).
+// directory and what it holds are skipped (ADR-048 decision 26; G4-D46). A connector pack has
+// no code, which its manifest says with runtimes: [], and is left too: plugin check writes
+// its generated half from its rows (07-c4-plugin-sdk.md section 8.4).
 func pluginDirs(roots []string) ([]string, error) {
 	var dirs []string
 	for _, root := range roots {
@@ -317,7 +324,14 @@ func pluginDirs(roots []string) ([]string, error) {
 			case !d.IsDir() && d.Name() == "plugin.toml":
 				return filepath.SkipDir
 			case !d.IsDir() && d.Name() == "plugin.yaml":
-				dirs = append(dirs, filepath.Dir(p))
+				src, err := os.ReadFile(p)
+				if err != nil {
+					return err
+				}
+				m := struct{ Runtimes []string }{}
+				if yaml.Unmarshal(src, &m) != nil || m.Runtimes == nil || len(m.Runtimes) > 0 { // what does not parse is reported with its directory
+					dirs = append(dirs, filepath.Dir(p))
+				}
 			}
 			return nil
 		})

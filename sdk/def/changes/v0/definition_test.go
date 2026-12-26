@@ -40,6 +40,19 @@ func plan(t *testing.T) changes.Plan {
 		Resolved: json.RawMessage(`{"uid":"u-1"}`), PreState: json.RawMessage(`{"replicas":2}`), Blast: []entity.Ref{ref(t, "service:prod/shop/web"), ref(t, "cluster:prod")}, Tier: 1, Rollback: "scale back"}
 }
 
+// Undoing the action writes the original template, not the one the action chose.
+func TestWhatARollbackToAReplicaSetWrites(t *testing.T) {
+	p := changes.Plan{Action: "rollback-replicaset", Params: json.RawMessage(`{}`), Rollback: "roll forward",
+		Resolved: json.RawMessage(`{"to":{"replicaSet":"api-old","revision":7,"template":"digest"}}`), PreState: json.RawMessage(`{"from":{"replicaSet":"api-now","revision":8}}`)}
+	if got, want := p.Says(), [][2]string{{"parameters", ""}, {"ReplicaSet", "api-old"}, {"revision", "7"}, {"undo", "roll forward"}}; !slices.Equal(got, want) {
+		t.Errorf("the action says %v, want %v", got, want)
+	}
+	p.RollbackOf = "c-1"
+	if got, want := p.Says(), [][2]string{{"undoes", "c-1"}, {"writes back", string(p.PreState)}}; !slices.Equal(got, want) {
+		t.Errorf("the rollback says %v, want %v", got, want)
+	}
+}
+
 func TestDigest(t *testing.T) {
 	p := plan(t)
 	// The value is fixed: a ledger holds the digests of the release before.
@@ -148,6 +161,7 @@ func TestCheckOfAPlan(t *testing.T) {
 		"no rollback":               func(p *changes.Plan) { p.Rollback = "" }, "a rollback of two lines": func(p *changes.Plan) { p.Rollback = "a\nb" }, "a rollback of no change": func(p *changes.Plan) { p.RollbackOf = "a b" },
 		"a list": func(p *changes.Plan) { p.Params = json.RawMessage(`["SECRET"]`) }, "two objects": func(p *changes.Plan) { p.Resolved = json.RawMessage(`{}{}`) },
 		"a key twice": func(p *changes.Plan) { p.Params = json.RawMessage(`{"a":{"SECRET":1,"SECRET":2}}`) }, "half a pair": func(p *changes.Plan) { p.Params = json.RawMessage(`{"a":"\ud800"}`) },
+		"a zero character": func(p *changes.Plan) { p.Resolved = json.RawMessage(`{"managedBy":"SECRET\u0000"}`) }, "one in a key": func(p *changes.Plan) { p.Params = json.RawMessage(`{"SECRET\u0000":1}`) },
 		"no UTF-8": func(p *changes.Plan) { p.PreState = json.RawMessage("{\"a\":\"\xff\"}") }, "a deep one": func(p *changes.Plan) { p.Params = json.RawMessage(strings.Repeat(`{"a":`, 20000)) },
 	} {
 		p := plan(t)

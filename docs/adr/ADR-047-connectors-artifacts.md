@@ -181,7 +181,7 @@ gaps:
    | The bundle | `bundle.yaml` | `application/vnd.aiops.plugin.bundle.v1+yaml` | Every artifact |
    | The module | `module.json` | `application/vnd.aiops.plugin.module.v1+json` | In-process code |
    | The content | `content.tar` | `application/vnd.aiops.plugin.content.v1.tar` | An artifact with a `content/` directory |
-   | The fixtures | `fixtures.tar` | `application/vnd.aiops.plugin.fixtures.v1.tar` | A pack |
+   | The fixtures | `fixtures.tar` | `application/vnd.aiops.plugin.fixtures.v1.tar` | A pack, and remote code with a `fixtures/` directory (note of 2026-12-24) |
    | The SBOM | `sbom.spdx.json` | `application/spdx+json` | Every artifact |
    | The attestation | as ADR-020 fixes | as ADR-020 fixes | Every artifact, as a layer or an OCI referrer (ADR-060 decision 18) |
 
@@ -311,6 +311,10 @@ gaps:
      staging directory to that path, which no tree occupies then: decision 7 never
      replaces a tree that a profile names, and install removes a leftover one first
      (decision 10). A reader sees no tree or the whole one.
+   - Note of 2026-12-24, decided under the owner's delegation of 2026-12-05: remote code has
+     the layer too. The suite of `signals` reads payloads of the sender, and `plugin verify`
+     has no plugin directory, the case that ADR-020 decision 34 names. The digest of the
+     artifact covers it, as it does that of a pack.
    - The fixtures layer has the same form; nothing unpacks it into the home. The name lint
      of `plugin check` step 1 already covers content paths (`07:1567`).
 
@@ -6061,8 +6065,9 @@ are built with their definition at S8b, and the rest at S8a.
     | `signal`, `dialect`, `scopeNote`, `pillars` | Decision 75 |
     | `allow` | The names of the tools that are offered. None other is, whatever the server lists |
     | `describe` | For each name a description of the publisher's own, which the model sees in place of the server's. Needed where the server's licence is not open |
-    | `toolListDigest` | Below |
+    | `toolListDigest`, `toolDigests` | Below, and decision 96 |
     | `effects` | `read`, the one value. It says that the pack asserts it, and boot prints it |
+    | `reads` | The names of `allow` that only read though their name or annotations say otherwise (decision 85). Boot prints them |
     | `runbook` | The host runbook of the pack, by its path in the content |
 
     Text parts of an answer are passed on. A picture, a sound or an embedded resource is left out
@@ -6168,10 +6173,100 @@ are built with their definition at S8b, and the rest at S8a.
     The scenario fails when a file holds a credential by the patterns of the content lint, or when a
     call that the harness makes has no recorded answer.
 
+The next decision was made on the same day as those on `signals` below, which have 85 to 95.
+
+96. **What building `tool-mcp` settled** (2026-12-24, decided under the owner's delegation of
+    2026-12-05).
+
+    - **Whose credential reads the list.** The row is of process scope, and the secret of its
+      `auth.secret` is of a tenant. So the row connects as the tenants of the site, one after the other,
+      until one has a session, and `tenantMint` lists `aiops/tool-mcp`. With no secret named it connects
+      as `default`.
+
+      | Option | |
+      |---|---|
+      | (a) As above | The digest says that the list is the recorded one, whoever read it, so one session is enough to register the tools for all |
+      | (b) At the first call of a tenant | No run is offered a tool that is not registered, so there is no first call |
+      | (c) With no credential | Fails at each server that asks for one |
+
+      Taken: (a). Each tenant has a session of its own for its calls, and each is compared before its
+      first call. A tenant with no credential lacks a prerequisite of the tools and is not offered
+      them.
+    - **A server that is away is no failure of the row.** The activation waits four seconds for the
+      first session. After that the row is ACTIVE and offers nothing, says so in the log and tries again
+      after one second, and then ever less often up to once a minute. FAILED is for what no later try
+      mends: another list, a name of `allow` that the list has not, a tool whose name or annotations say
+      that it writes, and a name that another row has taken.
+    - **The verbs of change** (extended 2026-12-25, after the review of the release) have those of alerting, incident and cluster servers beside those of files and
+      issues: `acknowledge`, `resolve`, `mute`, `snooze`, `rollback`, `drain`, `cordon`, `evict`, `reboot`, `run`, `sync`, `edit`, `grant` and their like. For a server
+      whose licence is not open the name is the only check that needs nobody's word. A read that has one of them, such as `get_run`, is named
+      in `reads`, and the boot warns of it. A `readOnlyHint` that a server writes down as `false` looks like one that is absent in what the library
+      decodes, so it counts for nothing by itself.
+    - **A list that differs for one tenant** (added after the review of 2026-12-24). A server may list
+      tools by what a token allows, and the row is of process scope: failing it for the token of one
+      tenant takes its tools from all. One tenant speaks for the row, the first whose session had the
+      recorded list. Where its list differs, the others are compared at once, however new their sessions
+      are, and the next one with the recorded list speaks for the row. The row is FAILED when each tenant
+      with a credential was reached and none gets the recorded list, at boot as later. While one of them is
+      not reached, for which a refused credential counts too, nobody knows what it would get: the row stays
+      ACTIVE and tries again. A tenant whose list differs is answered `unavailable`, with no call sent, the
+      log names it with the tools that differ, and it is compared again at its next call. The first
+      time that a tenant gets a new list, the one that speaks for the row is compared at once, and every other
+      tenant before its next call.
+
+      | Option | |
+      |---|---|
+      | (a) As above | A narrow token harms its own tenant alone, whichever that is. A real change fails the row within seconds where every tenant is reached; where one is not, no call is sent by the other list, and the row fails once that one is reached or has no credential any more |
+      | (b) Any list that differs fails the row, as it was built | One tenant can switch a pack off for the site |
+      | (c) The allowed tools alone are compared for a tenant | Decision 76 took the whole list, for reasons that hold for each session |
+      | (d) The list of the tenant that speaks for the row fails it, as it was built at first | That tenant can switch a pack off for the site, and so can any one whose list is the only one read at boot |
+
+      Taken: (a).
+    - **What says that a tool writes.** `readOnlyHint` false with a `destructiveHint` of either value or
+      an `idempotentHint`, which by the protocol have a meaning for a tool that writes alone; and any
+      word of its name that is a verb of change, not only the first. That refuses some tools that read,
+      such as `get_last_update`: `reads` names them, and boot prints the names, since it is the word of
+      the publisher as `effects` is.
+    - **No text of the server holds the credential.** An error, a refusal and an answer pass through
+      `secrets.Hide` with every form of what was sent: the token, and for `basic` the pair, the password
+      and their base64. In an answer that is data a credential of fewer than eight characters stays, since
+      cutting such a word out of each line would show it.
+    - **When it compares.** At each new session, when the server says that its list changed, and before the
+      next call once the stream on which it would say so has ended. A session is used for ten minutes at most, so a server that
+      tells nobody, or that has no sessions, is compared at least that often while the row is up. A
+      session that the server forgot is opened again, once for a call.
+    - **`toolDigests`**, a new and optional key: the digest of each tool of the recorded list by its name.
+      `toolListDigest` alone says that a list differs and not where, and the row has to name the tools.
+      Without the key it names them by the list that matched last, and where there was none it says
+      that it cannot. The row writes both values of a list that it refuses to its log, which is where a
+      publisher or a site takes them from. The other option, the list that matched last kept in `kv`,
+      says nothing at the first start, which is when a pack most often meets another version of its
+      server.
+    - **The text under the digest.** Each tool is an object with `name`, `title`, `description`,
+      `inputSchema`, `outputSchema` and `annotations`, each where the server gives it and is not empty. In
+      `annotations` a hint that is absent is written with the default of the protocol (`readOnlyHint` and
+      `idempotentHint` false, `destructiveHint` and `openWorldHint` true). A tool of the list that the
+      library leaves out for its own reasons is in the text all the same. The digest of one tool is over
+      its object.
+    - **The parameters.** A tool of the platform is refused with a keyword that nobody checks (ADR-052
+      decision 2), and servers use more. A `$ref` is replaced by what it refers to, `const` by an `enum`,
+      and an alternative with `null` by its other side. Every other rule goes into the description of the
+      value that it is about, as "the server also holds it to": the model reads it, and the server
+      checks it. A reference to a schema that it stands in ends there with a sentence that says so, and a
+      tool whose parameters are longer than 32 KiB is refused by its name, since each request carries them. The alternatives are to refuse such a tool, which most servers have, and to drop the
+      rule unsaid.
+    - **The name** that the model sees has an underscore for each character that a model server does not
+      take in a function, such as a dot. `allow`, `describe` and `toolDigests` have the name of the server.
+    - **How a call ends** (ADR-053 decision 19). An answer that the server marks as an error is `failed`,
+      as decision 76 has it. An error of the protocol for invalid parameters is `refused`, since the call
+      is at fault. A reference holds the arguments as its query.
+    - **A redirect is not followed**, the row has no other transport and no other endpoint, and the client
+      says to the server that it has neither sampling nor elicitation nor roots.
+
 **Still open, by name.** The naming rules of the vendors that publish none, and a lawyer's reading of
 a plugin id as a technical identifier (T7 of `08` section 5.2): both are due before the first pack of
-such a vendor is listed, and neither holds a definition back. The composite licence of the MCP SDK is
-read at its pin in the commit that links it (L13).
+such a vendor is listed, and neither holds a definition back. The composite licence of the MCP SDK was
+read at its pin, v1.9.1, on 2026-12-24 (L13).
 
 **What it changes elsewhere.** `07` section 8.4 has the name of a secret in its sample row, and `07`
 R12, R14 and R15 and `09` A11, A12 and A13 point here.
@@ -6199,6 +6294,25 @@ came up in the building; each that was a choice names its options.
     signal has the id of its row, its idempotency key and its state, so what is read again is the
     same signal with a new time, and the event says so again. A subscriber is idempotent on that id.
 
+    What this asks of the row (addition of 2026-12-24):
+
+    - **The key has the route**: `(tenant, row, suffix, sha256(body))`, where `00` section 2.1 row 5 has
+      the row alone. A sender that was pointed at the wrong route sends the same bytes to the right one
+      once it is mended, and by the row alone they were a repeat of what was refused.
+    - **A group that waits has a job that will see it.** One that was not read yet has its job. One
+      that was read gets a new job with no key, since a queue may count the last one as running after
+      its end was committed, and an enqueue under its key then inserts nothing. A job ends its group
+      only for the time that it read; when the payload came again meanwhile, it runs once more.
+    - **What a group said stays readable** while it waits to be read again, since the event of the last
+      reading may still be on its way.
+    - **The later payload counts, whichever is read last.** A job holds the row of each signal and joins
+      what it read with what is stored: the time, the group and the texts are of the payload that came
+      later, and the targets of a change are those of every notice of it.
+
+    A note of 2026-12-26, decided under the owner's delegation of 2026-12-05, records the repairs at the review: the job of a new
+    group is unique on its id while the group waits to be read, and one payload that lists a change twice unions the targets of
+    both items before it is stored, as two jobs do.
+
 86. **The event `signal.received` is one for each group**, with the id of the group and how many
     alerts, changes and findings it has. The consumer reads the group. One for each signal was the
     other option: a listing of findings may have thousands, and one that is empty has none, though
@@ -6224,7 +6338,8 @@ came up in the building; each that was a choice names its options.
 90. **`correlator` is asked for alerts alone**, one at a time, and answers a `Placement`: the key,
     the fingerprint, the rule, the priority with its basis, and the policy. It gets the criticalities
     of the tenant as a function, since the priority needs that of the key, which it alone knows.
-    The count of a cut payload goes with the first alert of the group. A placement with no key says
+    The count of a cut payload goes with the first alert of the group that is no `Watchdog`, since that
+    one is not shown to the storm. A placement with no key says
     that the alert belongs to no incident, which is what `Watchdog` gets.
 
 91. **What bounds a tenant beside the bucket** is in the config of the row where
@@ -6252,15 +6367,187 @@ came up in the building; each that was a choice names its options.
 
 So no shipped family loses a delivery to one busy answer, and none needs 503. The two GitOps senders
 give up after their last try, so a tenant whose bucket stays empty for minutes loses a change, and
-the count shows it. The row of findings has a sender of ours, `aiopsctl findings push`, which tries
-again within its job (ADR-018 decision 5), and whoever writes the generic JSON decides for himself.
+the count shows it. The row of findings has a sender of ours, `aiopsctl findings push`, which waits as
+`Retry-After` says and tries again within its job (ADR-018 decision 30); the suite runs it as
+its row registers it. Whoever writes the generic JSON decides for himself.
 
-**Open.** The mark `contrib` of `signals` with its proto and its remote adapter, for the parse half:
-the generator refuses a proto beside a definition with no mark, and the adapter is of the remote
-protocol. Until then a remote plugin that registers here is refused at the gate. The commands of
-`aiopsctl` for the tokens and the maps, over the routes of decision 88.
+94. **`signals` is `contrib` for its parse half, and a remote parser is held to what one in process
+    is.** The layout is in the addition of 2026-12-24 to ADR-041 on `signals`. The dispatcher does
+    not know which of the two it calls. A remote one refuses a payload for good only by the name of
+    `ErrPayload`; whatever else goes wrong between the two processes leaves the payload waiting.
+
+    | Option for an answer that is not in the form | A parser with a fault | A parser that lies |
+    |---|---|---|
+    | (a) An error of the row: the payload is read again until it is too old | Its payloads are read once it is repaired | It delays the payloads of its own family |
+    | (b) The payload is refused | Alerts are lost to a fault that a restart mends | The same, and each payload is lost |
+
+    Taken: (a). An answer that decodes and that `Parsed.Check` refuses is one that is not in the form.
+
+    A parser that answers nothing holds a worker of the class `ingest` for its whole deadline, and the
+    guard counts for each tenant by itself. So `signal-core` counts each row over all tenants beside it.
+    The calls of a row in flight in a process have the one cap `guard.inFlight`, 8, which leaves two of
+    the ten workers to the other rows. Once the deadline ended calls of `guard.breakAfter` tenants, two at
+    the least, with no answer of the row between them, the row is asked once for each `guard.rest`. The
+    tenants that wait then take turns: the one whose last call is the longest ago has the next. A tenant
+    that finds no place free is remembered for as long as its job looks again, 15 s, and the next free
+    place is kept for it from each tenant with more calls in flight. So where a part of the payloads of one
+    tenant hangs, whose own breaker never opens since others of them are read in between, that tenant does
+    not hold all eight.
+    (a) As stated; (b) the breaker counts each error over all tenants, by which the payloads of one tenant
+    would withhold those of another; (c) it counts each deadline, once two tenants had one. Then a tenant
+    with many payloads that hang shuts the row with the first deadline of another tenant, and has nearly
+    every trial after that. Taken: (a). What hangs for the payloads of one tenant alone withholds nothing
+    from the others. It makes them wait where it has every place, for a deadline and the 5 s after which a
+    job looks again. For the places: (d) a cap for each tenant below that of the row, which two such
+    tenants fill; (e) no cap over the tenants, by which they fill the workers of every row. In
+    `TestSignalsAParserThatHangsOnDSN`, 20 tenants with 8 payloads each for a row that hangs, an alert of
+    another row waited for 1.1 s at the most, where the first was not read within 10 s.
+
+    `example/signal-ingest-remote` is the example, and it reads a sample family whose
+    sender tries again after a 5xx alone (`00` section 7.1, leg C).
+
+95. **The payloads of a parser that runs elsewhere are in `fixtures/signals/`**, as the sender sent
+    them, with `cases.json`, which says for each route which file is the firing one, the resolved
+    one, the cut one with its count, the changes with their outcome and targets, the complete and the
+    partial listing, and those of other families. The suite of `signals` reads them with
+    `conformance.Fixtures`, in process and in the runtime remote, where no Go of the plugin can hand
+    them over. The names are of the obligations and not of one file each, since one payload serves
+    several.
+
+**The commands over the routes of decision 88** are the row `command-signals` of `aiops-stack-cli`:
+`ingest-token create`, `list` and `revoke`, and `label-map show` and `apply`, for the maps of all three
+kinds. `show` prints a map in the form that `apply` reads, with its version, so an edit of a map that
+somebody changed meanwhile is refused. The routes are on the internal listener, so `AIOPS_API_URL`
+names that one, and `caFile` of the row the authority of its certificate. With no address the site is
+the one that runs on the home of the command: `run/admin.json` there names the port and the one
+certificate that is taken, as for the commands of plugins (ADR-067 decision 10). The token is that of a
+person at the site's issuer in both cases, since the site operator has the plugin operations and no
+other permission (ADR-067 decision 9).
 
 **What it changes elsewhere.** `03` sections 8.8 and 10 (A11) and `00` section 2.1 row 5 point here.
+
+## Addition of 2026-12-25 (S8b): the connector scenario as built
+
+Status: accepted under the owner's delegation of 2026-12-05. It closes ADR-060 decision 49, whose second
+scenario this is, and the reading that decision 84 left to the build.
+
+97. **What building the connector scenario settled.**
+
+    - **It boots the server that `aiopsctl` is.** `aiopsctl` and `aiops` have one module table (ADR-061
+      decision 24), so step 8 boots the shipped profile `aiops-only` in its own process, on a throwaway home
+      and database, as `plugin smoke` boots a server beside it (`cmd/aiopsctl/connector`).
+
+      | Option | |
+      |---|---|
+      | (a) As above | Every `aiopsctl` has the scenario, that of a site's distribution with the site's own plugins, and it grows by the three suites of step 5 alone. One that is built in the repository has no suite of a registry (ADR-060 decision 46), so its `plugin check` still ends at step 5 |
+      | (b) One more test binary under `suites/`, as the echo scenario | A second copy of the whole server inside `aiopsctl`, and none in the `aiopsctl` of a site |
+      | (c) The rows of the script on a kernel of the test kit, with fakes | Proves the fakes. The profile, the gate, the group of the pack and its secret scope are not in it |
+
+      Taken: (a).
+    - **The pack is in the home as `install` keeps it**: its files, its lock and its content under its digests,
+      admitted by `allowUnsigned`, with a statement of the suites that step 5 ran and of the scenario itself.
+      So its rows mount in the group of the pack, and their secrets and their runbook are the pack's. The rows
+      are enabled with their own config, the default rows that read a store are off, and what the scenario
+      sets is the endpoint of a `tool-mcp` row and the URL of a `notifier-webhook` row.
+    - **Replay is held by the dialer.** `dialer-guarded` of the site refuses every address that is not of this
+      host, whatever a config names, so no run of a scenario asks a live system. The database is that of
+      `AIOPS_TEST_DSN`, else one that the toolbox starts, else the embedded engine. The object store is an
+      address that nobody serves, since no step of the script keeps an object.
+    - **Which scenario a pack runs.** A pack whose rows feed `tools`, `signals` or `notifiers` runs the
+      connector scenario, and every other one the echo scenario, which stays for the toy plugins. The report
+      names `connector`, version 1, with one half, `kernel`: `00` section 6.2 made one of the two that the
+      community record had. The version rises with a change of what the script asks for.
+    - **`cleared`** is read from the incident: each of its alerts is over by the recorded resolve, the
+      timeline says that they cleared, and the incident is resolved. The verdict of that name is about a change,
+      and a pack makes none: `verify-alert-cleared` reads the same signals for one.
+    - **The fixtures** of decision 84 are read as follows.
+
+      | File | Reading |
+      |---|---|
+      | `scenario.yaml` | `alert: {family}` with `alert-router` or `generic-json`, or `alert: {path}` for the route of another sender; `entity`; `signals`, which are all that the footer may list; `calls`, for each tool the arguments of one call or more, which the recorder makes |
+      | `tool-list.json` | `{attribution, tools}` for a server under an open licence, whose licence text stands beside it as `LICENSE`, or `{names}`. For names alone the replaying server lists the tools with the texts of `describe`, and the site takes the digest of that list, since what the live one says is not in the pack |
+      | `calls/<tool>.json` | A list of `{arguments, answer}` with the result of the MCP server as it was, or `{arguments, exchanges}` for a tool of the default pack, whose far end is a query API |
+      | `model.cassette.jsonl` | Turns with no request, which answer whatever the release asks: a new text of a persona makes no recording old |
+
+      A pack has one such directory. A second system is a second pack.
+    - **The suites of `tools`, `signals` and `notifiers` on the rows of a pack** (step 5) run on the same
+      recording: each case mounts the plugin of the row with a replaying server of its own. A payload of the
+      generic form is read from the two alert files. A pack with no recording fails with one line for each
+      obligation and one that says what is missing, which is the work list of a fresh pack.
+    - **Step 3 for a pack**: the digest of a `tool-mcp` row and that of the recorded list are one, `allow` names
+      tools of the list, none of which says that it writes but those of `reads`, recorded texts need an open
+      licence under `integrates`, the rules under `content/rules/` have `rule_id`, `rule_pack` and a
+      `signal_type` of ADR-026, and no file of `content/` or `fixtures/` has the form of a credential that a
+      service issues. Since 2026-12-25 recorded texts need the text of the licence beside them too, `LICENSE`, here and in the index; the static
+      labels of a rule name one entity at the most; and a file of `content/rules/` in which no rule is read is a warning. What
+      an expression names no lint reads: that a rule names one entity is what the scenario proves, on the alert that it emits. So
+      where a pack has rules, the recorded alert carries the `rule_id` and the `rule_pack` of one of them, or the scenario fails, and step 3 warns of each rule
+      that no recorded alert is of. A rule may be of a type that pages nobody, so the scenario asks for the line that nobody is paged only from the priority on at which somebody would be. (a) As stated; (b) one recorded alert for each rule, which asks an author to break a system in each way that he
+      watches for. Taken: (a), decided under the owner's delegation of 2026-12-05.
+    - **The recorder** is `aiopsctl plugin check --write` with `AIOPS_SNAPSHOT=record`. It asks the MCP server of
+      `AIOPS_RECORD_ENDPOINT` for its list and for each call of `scenario.yaml`, with the bearer token of
+      `AIOPS_RECORD_TOKEN`, writes the files without it, and prints the digest. Where the author has no turns
+      of a model it writes them by hand, so a recording needs no model: as many calls in a turn as have 48 KiB of answers, since a model gets
+      all the answers of a turn at once, and it writes these again with each recording. The calls of a tool that is allowed no more go. The two payloads come from the author's
+      own sender. A flag of the command was the other option: `07` section 8.3 has the variable, and a flag
+      would have made a check that reaches a live system look like any other.
+    - **The index** runs the scenario of a pack on the files of its artifact, as a refusal with the rule
+      `scenario`; an `aiopsctl` that does not carry it says so. The attestation of the author names the
+      scenario too, and the index does not take his word.
+    - **The reference pack** is `example/connector-victorialogs` in `examples/reference-pack`. Which system it
+      targets was open (community record section 9, O3), with one candidate; it is that one, recorded from
+      release v1.53.0 of the store and v1.11.0 of its MCP server, commit `cce7f0b6`, which lists the 13 tools that
+      `07` section 8.4 counted, each with `readOnlyHint`. `make infra-suites` runs it and the default pack on
+      each commit (`test/connector`).
+      It lies in the module that a release is built of, and a release took each directory with a `plugin.yaml`
+      for a plugin, so no release could be built with it (found on 2026-12-25, when the test release was built
+      with S8b). The module table passes over a manifest that names no runtime and has no Go file beside it.
+    - **The sample sender** of leg C2 is the family of `example/signal-ingest-remote`; `test/senders` has the
+      sender, which tries again after a 5xx alone, and shows that a 429 would lose its alarm. `aiopsctl plugin
+      new signals` writes such a contribution, in Go in process or remote, or in Python.
+
+    **Not here.** Templates for `tools`, `notifiers` and `harnesses`.
+## Addition of 2026-12-25 (S8b): a bundle of the release by its name
+
+Status: accepted under the owner's delegation of 2026-12-05. It adds one form of the argument to `plugin install`
+and to `plugin remove`; decisions 1 to 10 hold as written for an artifact.
+
+98. **`plugin install <bundle>` takes a bundle that the release ships.** `00` sections 2.4 (W8, W13) and 4.4, and
+    `07` section 14.2, have an optional bundle turned on "with `plugin install` and `plugin enable`". The command knew an artifact and a
+    directory, so the one way was to edit `profile.yaml` and the profile layer by hand.
+
+    - **What the name is.** One word with no `/`, `:`, `@` or `.` that names a bundle of `dist/bundles` of the running
+      release (`operations.BundleName`). An artifact goes by a reference by digest, and a directory by a path, so no argument
+      has two meanings. A running process refuses a path from the network (ADR-062); a bundle name is none and passes.
+    - **What it writes.** The name at the end of the list of the profile, and `{id, enabled: false}` for each row that it brings, in the profile
+      layer: the rows are off, as those of an artifact are, and `plugin enable <row>` turns one on. A
+      row that stands in a group counts, and the group does not. Which rows they are is read by composing the profile with and without the
+      bundle. A list that does not compose is refused, and nothing is written.
+    - **What it does not write.** No lock entry, no blob and no signature check: the binary has the bundle and its modules, and the
+      signature of the release covers both.
+    - **`plugin remove <bundle>`** takes the name off the list and drops the `enabled` of its rows from the profile layer. Any other departure
+      of such a row stays and is named in a note. It refuses what the profile is shipped with, and, as for an artifact, a
+      bundle on which a row that is on depends.
+    - A bundle that the release holds back, such as `aiops-harness-external` (ADR-003 decision 11), is unknown to the command.
+    - Alternatives: (a) as stated; (b) shipped profiles that list the optional bundles with their rows off, against W8 and W13, by which no
+      shipped profile lists one; (c) each optional bundle as an artifact in a registry, which an air-gapped site would have to fetch although its
+      binary has it. Taken: (a).
+    - Proof: `TestAnOptionalBundleIsInstalledByItsName` of `test/connector`, on the shipped table.
+
+99. **The address of a contribution to `signals` has the group of its row**, where the row stands in one:
+    `/v1/ingest/<group>:<row>/<binding>`, since the id of a composed row has it. The two examples of the GitOps senders, the help of
+    `aiopsctl findings push` left the group out, and each address was a 404 on the shipped profiles. `test/senders` holds every
+    address that a file for a sender or a help names against the rows of `self-host-full`.
+
+100. **The host runbook of a pack is proven too** (the review of the release, 2026-12-25). A row of `aiops/tool-mcp` could name a runbook that the
+    pack does not hold: `context-pack` leaves such a one out, and check and scenario passed. Step 3 of `plugin check` now wants the file under `content/`,
+    and the scenario, where the entity is a host and the signal of the row is logs, wants the line `host runbook:` in the first message. `plugin verify` runs that scenario on an artifact
+    and had left out its content layer, which decision 2 has it fetch, so it proved a pack without its runbook: it unpacks the layer now. The version of the
+    scenario stays 1, since no release has served it yet.
+
+101. **`tool-mcp` writes into no error of its library** (2026-12-25). It took a credential out of what a server said by changing the error in
+    place. Some errors of the library are one value for the whole process, so two sessions raced for its text, and what was hidden for one
+    row stayed changed for all. The row hands on a copy.
 
 ---
 

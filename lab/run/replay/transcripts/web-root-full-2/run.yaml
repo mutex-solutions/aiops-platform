@@ -1,0 +1,77 @@
+# Long results and a small context: the oldest results give way to one line each, and the answer
+# still cites one.
+version: 1
+case: web-root-full
+run: 2
+alerts:
+  - {rule: host-filesystem-space, after: 1m4s, start: 2027-01-12T11:02:00Z, summary: "/ of web-1 is 97 % full",
+     labels: {fleet_collector_id: default.0190a5c2-7d1e-7c3b-9f44-2b6d1c8e5a07, host_name: web-1, mountpoint: /}}
+agents: {web-1: default.0190a5c2-7d1e-7c3b-9f44-2b6d1c8e5a07}
+signals: [metrics, logs]
+model: {contextTokens: 8200, outputTokens: 1000}
+metrics:
+  - query: "node_filesystem_avail_bytes{host_name=\"web-1\"}"
+    series:
+      - {labels: {host_name: "web-1", mountpoint: "/"}, value: 612368384}
+      - {labels: {host_name: "web-1", mountpoint: "/boot"}, value: 801243136}
+  - query: "node_filesystem_size_bytes{host_name=\"web-1\"}"
+    series:
+      - {labels: {host_name: "web-1", mountpoint: "/"}, value: 21003583488}
+logs:
+  - query: "{host_name=\"web-1\"}"
+    streams:
+      - labels: {host_name: "web-1", unit: "web.service"}
+        lines:
+          - {at: 2027-01-12T11:00:00Z, text: "web-1 GET /catalogue/item/0 200 0 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:00:15Z, text: "web-1 GET /catalogue/item/105 200 165 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:00:30Z, text: "web-1 GET /catalogue/item/210 200 330 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:00:45Z, text: "web-1 GET /catalogue/item/315 200 495 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:01:00Z, text: "web-1 GET /catalogue/item/61 200 37 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:01:15Z, text: "web-1 GET /catalogue/item/166 200 202 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:01:30Z, text: "web-1 GET /catalogue/item/271 200 367 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:01:45Z, text: "web-1 GET /catalogue/item/376 200 532 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:02:00Z, text: "web-1 GET /catalogue/item/122 200 74 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:02:15Z, text: "web-1 GET /catalogue/item/227 200 239 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:02:30Z, text: "web-1 GET /catalogue/item/332 200 404 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:02:45Z, text: "web-1 GET /catalogue/item/437 200 569 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:03:00Z, text: "web-1 GET /catalogue/item/183 200 111 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:03:15Z, text: "web-1 GET /catalogue/item/288 200 276 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:03:30Z, text: "web-1 GET /catalogue/item/393 200 441 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:03:45Z, text: "web-1 GET /catalogue/item/498 200 606 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:04:00Z, text: "web-1 GET /catalogue/item/244 200 148 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:04:15Z, text: "web-1 GET /catalogue/item/349 200 313 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:04:30Z, text: "web-1 GET /catalogue/item/454 200 478 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:04:45Z, text: "web-1 GET /catalogue/item/559 200 643 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:05:00Z, text: "web-1 GET /catalogue/item/305 200 185 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:05:15Z, text: "web-1 GET /catalogue/item/410 200 350 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:05:30Z, text: "web-1 GET /catalogue/item/515 200 515 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:05:45Z, text: "web-1 GET /catalogue/item/620 200 680 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:06:00Z, text: "web-1 GET /catalogue/item/366 200 222 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:06:15Z, text: "web-1 GET /catalogue/item/471 200 387 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:06:30Z, text: "web-1 GET /catalogue/item/576 200 552 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:06:45Z, text: "web-1 GET /catalogue/item/681 200 717 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:07:00Z, text: "web-1 GET /catalogue/item/427 200 259 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:07:15Z, text: "web-1 GET /catalogue/item/532 200 424 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:07:30Z, text: "web-1 GET /catalogue/item/637 200 589 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:07:45Z, text: "web-1 GET /catalogue/item/742 200 754 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:08:00Z, text: "web-1 GET /catalogue/item/488 200 296 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:08:15Z, text: "web-1 GET /catalogue/item/593 200 461 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:08:30Z, text: "web-1 GET /catalogue/item/698 200 626 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:08:45Z, text: "web-1 GET /catalogue/item/803 200 791 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:09:00Z, text: "web-1 GET /catalogue/item/549 200 333 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:09:15Z, text: "web-1 GET /catalogue/item/654 200 498 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:09:30Z, text: "web-1 GET /catalogue/item/759 200 663 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:09:45Z, text: "web-1 GET /catalogue/item/864 200 828 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:10:00Z, text: "web-1 GET /catalogue/item/610 200 370 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:10:15Z, text: "web-1 GET /catalogue/item/715 200 535 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:10:30Z, text: "web-1 GET /catalogue/item/820 200 700 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:10:45Z, text: "web-1 GET /catalogue/item/925 200 865 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:11:00Z, text: "web-1 GET /catalogue/item/671 200 407 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:11:15Z, text: "web-1 GET /catalogue/item/776 200 572 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:11:30Z, text: "web-1 GET /catalogue/item/881 200 737 bytes written to /var/log/access-archive.log"}
+          - {at: 2027-01-12T11:11:45Z, text: "web-1 GET /catalogue/item/986 200 902 bytes written to /var/log/access-archive.log"}
+  - query: "{host_name=\"web-1\"} |= \"no space left\""
+    streams:
+      - labels: {host_name: "web-1", unit: "web.service"}
+        lines:
+          - {at: 2027-01-12T11:03:12Z, text: "write /var/log/access-archive.log: no space left on device"}

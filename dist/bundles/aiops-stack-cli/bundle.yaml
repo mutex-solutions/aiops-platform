@@ -1,14 +1,22 @@
 # aiops-stack-cli: the companion bundle of aiops-stack for aiopsctl (ADR-068 decisions 28 and
-# 36; ADR-061 decision 40). command-fleet calls the management API of a site, and the cli
-# profile composes no dialer, so the bundle brings the row. No shipped profile lists it: an operator
+# 36; ADR-061 decision 40). command-fleet calls the management API of a site, by the row
+# dialer-guarded of aiops-cli. No shipped profile lists it: an operator
 # of a site with aiops-stack appends it to the bundles of the profile cli of the home, and names
 # the site in AIOPS_API_URL and AIOPS_API_TOKEN, or in a patch of the row:
 #
 #   - {id: command-fleet, config: {url: "https://aiops.example.com", tokenFile: /run/aiops/token}}
 #
 # command-cluster is what the enrol Job of the chart aiops-agent runs, with a home that lists this
-# bundle (ADR-005 decisions 3 and 10).
+# bundle (ADR-005 decisions 3 and 10), and command-findings what its CronJob runs (ADR-018 decision 1).
+#
+# The rest is for a site of any profile, aiops-only too. command-signals makes the tokens of the
+# senders and writes the maps of a tenant, over the routes of signal-core, which are on the internal
+# listener of the site (ADR-047 decision 88), so AIOPS_API_URL names that one. command-platform-health
+# tests the way to whoever hears that the kernel is dead (ADR-021 decision 9), and asks the alert
+# router alone.
 - insert:
-    - {id: dialer-guarded, plugin: aiops/dialer-guarded}
     - {id: command-fleet, plugin: aiops/command-fleet}
     - {id: command-cluster, plugin: aiops/command-cluster}
+    - {id: command-findings, plugin: aiops/command-findings}
+    - {id: command-signals, plugin: aiops/command-signals}
+    - {id: command-platform-health, plugin: aiops/command-platform-health}

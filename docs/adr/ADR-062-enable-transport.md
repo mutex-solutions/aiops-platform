@@ -415,7 +415,9 @@
     and says to edit the profile layer and restart the process. `enable reload-socket`
     while the row is disabled finds no socket and answers `restart-required` (decision 9),
     which is true. `remove` takes the id of an installed artifact (ADR-047 decision 10), so
-    it reaches neither row.
+    it reaches neither row. (2026-12-25: or the name of a bundle of the release that the
+    profile is not shipped with, ADR-047 decision 98, and both rows are in one that it is
+    shipped with.)
 
 ### Plugin vet
 
@@ -1123,7 +1125,7 @@ exception is an entry of the one list by plugin id.
     and `log/syslog`; and `Connect` of `syscall` and `unix`. It refuses with them the connects of pgx and the `Dial` of the
     kernel side of the remote protocol, a dial under the rule by ADR-041 decision 28. The
     type `*http.Client` is not refused, since `dialer.Client` returns it.
-    - Six plugins are named beside the provider, `aiops/dialer-guarded`, each with the
+    - Seven plugins are named beside the provider, `aiops/dialer-guarded`, each with the
       names that it uses and no other:
 
       | Plugin | What it dials | Names |
@@ -1133,6 +1135,7 @@ exception is an entry of the one list by plugin id.
       | `aiops/operations` | the socket of decision 3 (decision 22) | `net.DialUnix` |
       | `aiops/operations` | an OCI registry | `net.Dialer`, `http.Client`, `http.Transport`, `http.DefaultTransport` |
       | `aiops/remote` | a remote instance (ADR-041 decision 45) | `kernelside.Dial` |
+      | `aiops/harness-external` (added 2026-12-25; ADR-003 decision 15) | the process that `sidecars` names, since a harness may not use `dialer` (ADR-051 decision 10) | `net.Dialer`, `http.Client`, `http.Transport` |
 
     - Each of them dials what the operator names, in a row, a site file or a command, and
       none dials what a tenant supplies, which is what `dialer` exists for (`00` §5.7). Mail
@@ -1210,3 +1213,30 @@ written.
 
 The golden file of decision 18 gains the line of a submission with a loss accepted. No line that it holds
 changes.
+
+## Addition of 2026-12-25 (S8b, the follower `reload-watch-files`; `00` section 4.4; `03` sections 3 and 9)
+
+Status: dated addition of 2026-12-25 under the owner's delegation of 2026-12-05. It builds the row that the
+context above names and no step had built. No earlier decision changes.
+
+32. **`reload-watch-files` is a row of `aiops-dev`**, in every role, and of no other bundle: on a server a change
+    goes through `aiopsctl` or `plugin-manager` (`08` section 1.3). The distribution lists it as a consumer of
+    `reload` and of `profileContext`.
+    - **What it watches.** Once a second (`interval`) it has the launcher compose the layers and compares the digest
+      with that of the composition that runs. Options: (a) as stated; (b) the notices of the file system for each
+      layer file; (c) the size and the time of each file that `Layers()` names. Taken: (a). (b) needs a module of a
+      third party, and a directory that a container mounts may give no notice. (c) misses a file that is not a layer
+      yet, such as the first `aiops.patch.yml` of a profile. (a) sees each file that is a layer, by the code that reads
+      it, and a change that says the same is none.
+    - **When it submits.** At the second look in a row that sees the same, so a file that is being written is
+      left to its writer. Files that do not compose are submitted as well: `reload` rejects them, and its result, which
+      the row logs, is where the outcome of every other change is.
+    - **How often.** One state of the files is submitted once. The row remembers it beyond its activation, since
+      a generation that restarts the row and is rolled back would otherwise be submitted by each activation again. An
+      operation that `reload` abandoned is submitted again, as its definition asks of a submitter, and one that the
+      queue refused at the next look.
+    - **Beside a command.** The consequence above, that a command in `dev` makes two generations, holds only where the
+      first one takes longer than two looks: files that say what runs are submitted by nobody, those that a command
+      restored among them.
+    - Proof: `plugins/reload-watch-files`, `TestALayerFileThatChangesIsApplied` of `test/loader-smoke` on a real process, and
+      `TestDevListsAiopsSelfhost` of `dist`, by which no other shipped profile has the row.

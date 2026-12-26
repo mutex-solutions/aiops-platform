@@ -27,9 +27,14 @@ configSchema:
     auth:
       additionalProperties: false
       properties:
+        scheme:
+          default: bearer
+          type: string
         secret:
           type: string
       type: object
+    ca:
+      type: string
     endpoint:
       type: string
     maxBytes:

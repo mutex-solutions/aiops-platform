@@ -10,6 +10,7 @@ package logsquery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -42,6 +43,8 @@ var (
 	// ErrAnswer is an answer that is none of the dialect, and one that holds no lines: a query
 	// that counts lines answers with numbers.
 	ErrAnswer = queryapi.ErrAnswer
+	// ErrNumbers is in that error for a query that counts lines, where the fault is the query's.
+	ErrNumbers = errors.New("the query counts lines, and its answer holds none")
 )
 
 // Querier reads the store of the tenant whose handle is in ctx, on demand: it follows no log.

@@ -1,0 +1,8 @@
+# The alert is on the CronJob, and the cause is what holds the connections.
+version: 1
+case: orders-hold-connections
+rootCause: workload:shop-east/shop/Deployment/orders
+accept: ["service:shop-east/shop/orders"] # the shop sends this service from that workload alone
+rule: workload-job-failed
+alertsOn: workload:shop-east/shop/CronJob/daily-report
+firstAlert: {from: 0s, to: 10m}

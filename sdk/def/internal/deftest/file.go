@@ -67,7 +67,7 @@ var (
 		"stability":  {"experimental", "preview", "ga"},
 		"provider":   {"open", "bound"},
 		"consumer":   {"open", "bound", "signed"},
-		"remote":     {"contrib", "callback", "no"},
+		"remote":     {"contrib", "callback", "both", "no"},
 		"access":     {"open", "signed", "sealed"},
 		"hookRemote": {"yes", "no", "raw"},
 	}

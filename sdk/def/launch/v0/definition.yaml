@@ -89,6 +89,8 @@
 # Composition.Uncomposed, the installed artifacts that have no row in it (ADR-042 decision 3).
 # 0.9 adds too Composition.AcceptLoss, Admission.Losses and DrainedAnswer.Definition, by which
 # an operator lets a provider go whose store still holds rows (ADR-066 decision 17).
+# 0.9 adds Catalog.Content, the files that the bundles of a composition carry, for the row that
+# serves them (ADR-053 decision 33). Suite revision 8 has it in O3, the case of the catalog.
 key: launch
 version: "0.9"
 stability: preview

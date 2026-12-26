@@ -15,6 +15,8 @@ const (
 	FleetService_RevokeAgent_FullMethodName          = "/aiops.fleet.v1.FleetService/RevokeAgent"
 	FleetService_PutPipeline_FullMethodName          = "/aiops.fleet.v1.FleetService/PutPipeline"
 	FleetService_ListPipelines_FullMethodName        = "/aiops.fleet.v1.FleetService/ListPipelines"
+	FleetService_ListRevisions_FullMethodName        = "/aiops.fleet.v1.FleetService/ListRevisions"
+	FleetService_RestoreRevision_FullMethodName      = "/aiops.fleet.v1.FleetService/RestoreRevision"
 	FleetService_CreateBootstrapToken_FullMethodName = "/aiops.fleet.v1.FleetService/CreateBootstrapToken"
 	FleetService_RevokeBootstrapToken_FullMethodName = "/aiops.fleet.v1.FleetService/RevokeBootstrapToken"
 	FleetService_CreateServiceToken_FullMethodName   = "/aiops.fleet.v1.FleetService/CreateServiceToken"
@@ -28,6 +30,8 @@ type FleetServiceClient interface {
 	RevokeAgent(ctx context.Context, in *RevokeAgentRequest, opts ...grpc.CallOption) (*RevokeAgentReply, error)
 	PutPipeline(ctx context.Context, in *PutPipelineRequest, opts ...grpc.CallOption) (*PutPipelineReply, error)
 	ListPipelines(ctx context.Context, in *ListPipelinesRequest, opts ...grpc.CallOption) (*ListPipelinesReply, error)
+	ListRevisions(ctx context.Context, in *ListRevisionsRequest, opts ...grpc.CallOption) (*ListRevisionsReply, error)
+	RestoreRevision(ctx context.Context, in *RestoreRevisionRequest, opts ...grpc.CallOption) (*RestoreRevisionReply, error)
 	CreateBootstrapToken(ctx context.Context, in *CreateBootstrapTokenRequest, opts ...grpc.CallOption) (*CreateBootstrapTokenReply, error)
 	RevokeBootstrapToken(ctx context.Context, in *RevokeBootstrapTokenRequest, opts ...grpc.CallOption) (*RevokeBootstrapTokenReply, error)
 	CreateServiceToken(ctx context.Context, in *CreateServiceTokenRequest, opts ...grpc.CallOption) (*CreateServiceTokenReply, error)
@@ -81,6 +85,22 @@ func (c fleetServiceClient) ListPipelines(ctx context.Context, in *ListPipelines
 	return out, nil
 }
 
+func (c fleetServiceClient) ListRevisions(ctx context.Context, in *ListRevisionsRequest, opts ...grpc.CallOption) (*ListRevisionsReply, error) {
+	out := new(ListRevisionsReply)
+	if err := c.cc.Invoke(ctx, FleetService_ListRevisions_FullMethodName, in, out, opts...); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c fleetServiceClient) RestoreRevision(ctx context.Context, in *RestoreRevisionRequest, opts ...grpc.CallOption) (*RestoreRevisionReply, error) {
+	out := new(RestoreRevisionReply)
+	if err := c.cc.Invoke(ctx, FleetService_RestoreRevision_FullMethodName, in, out, opts...); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c fleetServiceClient) CreateBootstrapToken(ctx context.Context, in *CreateBootstrapTokenRequest, opts ...grpc.CallOption) (*CreateBootstrapTokenReply, error) {
 	out := new(CreateBootstrapTokenReply)
 	if err := c.cc.Invoke(ctx, FleetService_CreateBootstrapToken_FullMethodName, in, out, opts...); err != nil {
@@ -120,6 +140,8 @@ type FleetServiceServer interface {
 	RevokeAgent(context.Context, *RevokeAgentRequest) (*RevokeAgentReply, error)
 	PutPipeline(context.Context, *PutPipelineRequest) (*PutPipelineReply, error)
 	ListPipelines(context.Context, *ListPipelinesRequest) (*ListPipelinesReply, error)
+	ListRevisions(context.Context, *ListRevisionsRequest) (*ListRevisionsReply, error)
+	RestoreRevision(context.Context, *RestoreRevisionRequest) (*RestoreRevisionReply, error)
 	CreateBootstrapToken(context.Context, *CreateBootstrapTokenRequest) (*CreateBootstrapTokenReply, error)
 	RevokeBootstrapToken(context.Context, *RevokeBootstrapTokenRequest) (*RevokeBootstrapTokenReply, error)
 	CreateServiceToken(context.Context, *CreateServiceTokenRequest) (*CreateServiceTokenReply, error)
@@ -141,6 +163,8 @@ var FleetService_ServiceDesc = grpc.ServiceDesc{
 		{MethodName: "RevokeAgent", Handler: _FleetService_RevokeAgent_Handler},
 		{MethodName: "PutPipeline", Handler: _FleetService_PutPipeline_Handler},
 		{MethodName: "ListPipelines", Handler: _FleetService_ListPipelines_Handler},
+		{MethodName: "ListRevisions", Handler: _FleetService_ListRevisions_Handler},
+		{MethodName: "RestoreRevision", Handler: _FleetService_RestoreRevision_Handler},
 		{MethodName: "CreateBootstrapToken", Handler: _FleetService_CreateBootstrapToken_Handler},
 		{MethodName: "RevokeBootstrapToken", Handler: _FleetService_RevokeBootstrapToken_Handler},
 		{MethodName: "CreateServiceToken", Handler: _FleetService_CreateServiceToken_Handler},
@@ -221,6 +245,36 @@ func _FleetService_ListPipelines_Handler(srv any, ctx context.Context, dec func(
 	info := &grpc.UnaryServerInfo{Server: srv, FullMethod: FleetService_ListPipelines_FullMethodName}
 	handler := func(ctx context.Context, req any) (any, error) {
 		return srv.(FleetServiceServer).ListPipelines(ctx, req.(*ListPipelinesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FleetService_ListRevisions_Handler(srv any, ctx context.Context, dec func(any) error, interceptor grpc.UnaryServerInterceptor) (any, error) {
+	in := new(ListRevisionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FleetServiceServer).ListRevisions(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{Server: srv, FullMethod: FleetService_ListRevisions_FullMethodName}
+	handler := func(ctx context.Context, req any) (any, error) {
+		return srv.(FleetServiceServer).ListRevisions(ctx, req.(*ListRevisionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FleetService_RestoreRevision_Handler(srv any, ctx context.Context, dec func(any) error, interceptor grpc.UnaryServerInterceptor) (any, error) {
+	in := new(RestoreRevisionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FleetServiceServer).RestoreRevision(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{Server: srv, FullMethod: FleetService_RestoreRevision_FullMethodName}
+	handler := func(ctx context.Context, req any) (any, error) {
+		return srv.(FleetServiceServer).RestoreRevision(ctx, req.(*RestoreRevisionRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }

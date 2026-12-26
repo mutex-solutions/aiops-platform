@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,6 +49,7 @@ var signalStateful = []kernel.Plugin{kvpostgres.Plugin, jobsqueue.Plugin, events
 type signalProcess struct {
 	*secretsSite
 	web    *httpfake.Fake
+	clk    *clockfake.Clock
 	placer *correlatorfake.Fake
 	reg    signals.Registry
 
@@ -60,8 +62,8 @@ type signalProcess struct {
 func newSignalProcess(t *testing.T, s *secretsSite, sender kernel.Plugin, placing ...kernel.Plugin) *signalProcess {
 	t.Helper()
 	p := &signalProcess{secretsSite: s}
-	_, clk := clockfake.NewAt(time.Now())
-	var web, placer kernel.Plugin
+	var clk, web, placer kernel.Plugin
+	p.clk, clk = clockfake.NewAt(time.Now())
 	p.web, web = httpfake.New()
 	p.placer, placer = correlatorfake.New()
 	kerneltest.Mount(s.root, clk, web)
@@ -69,7 +71,7 @@ func newSignalProcess(t *testing.T, s *secretsSite, sender kernel.Plugin, placin
 		kerneltest.Mount(s.root, placer)
 	}
 	s.launcher.ModulesFn = func() (linked []launch.ModuleInfo) { // whose kinds jobs-queue works
-		for _, p := range signalStateful {
+		for _, p := range slices.Concat(signalStateful, placing) {
 			linked = append(linked, moduleOf(t, p))
 		}
 		return linked
@@ -133,7 +135,12 @@ func (p *signalProcess) events() []string {
 // posts sends a payload and returns the code and the acknowledgement.
 func (p *signalProcess) posts(t *testing.T, token string, body []byte) (int, string, bool) {
 	t.Helper()
-	r := httptest.NewRequest(http.MethodPost, "/v1/ingest/alert-webhook", bytes.NewReader(body))
+	return p.postsTo(t, "alert-webhook", token, body)
+}
+
+func (p *signalProcess) postsTo(t *testing.T, row, token string, body []byte) (int, string, bool) {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodPost, "/v1/ingest/"+row, bytes.NewReader(body))
 	r.Header.Set("Authorization", "Bearer "+token)
 	res := p.web.Do(httpdef.Public, r)
 	defer res.Body.Close()
@@ -238,6 +245,70 @@ func TestSignalsTwoReplicasOnDSN(t *testing.T) {
 	}
 }
 
+// TestAPayloadThatComesAgainAsItsJobEndsOnDSN: the same payload comes at each moment around the end of
+// its job, with the time of a repeat over. The queue counts a job as one that runs for a moment after
+// what it wrote is there. Whatever the moment, the payload is read again, the subscriber can read the
+// group of each event, and nothing is left waiting.
+func TestAPayloadThatComesAgainAsItsJobEndsOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
+	p := newSignalSite(t, alertwebhook.Plugin)
+	var unread atomic.Int32
+	p.mount(kernel.Define(kernel.Plugin{ID: "aiops-test/subscriber", Inject: []kernel.Dep{kernel.Need(events.Key), kernel.Need(signals.Key)}, Apply: func(c *kernel.Context, _ any) error {
+		reg := signals.Key.Of(c)
+		return events.Key.Of(c).Subscribe(c, signals.TopicReceived, func(ctx context.Context, e events.Event) error {
+			var r signals.Received
+			if err := json.Unmarshal(e.Payload, &r); err != nil {
+				return err
+			}
+			if _, err := reg.Group(ctx, r.Group); err != nil {
+				unread.Add(1)
+			}
+			return nil
+		})
+	}}), nil, launch.ModuleInfo{ID: "aiops-test/subscriber", Scope: "aiops-test/subscriber"})
+	token := p.token(t, "acme")
+	count := func(query string) (n int) {
+		t.Helper()
+		if err := p.admin.QueryRow(t.Context(), query).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	const rounds = 12
+	for i := range rounds {
+		body := routerPayload(fmt.Sprint("again", i), 1)
+		if code, _, _ := p.posts(t, token, body); code != http.StatusOK {
+			t.Fatalf("the payload is answered %d", code)
+		}
+		p.until("the payload to be read", func() bool {
+			return count(`SELECT count(*) FROM signal_core.raw_group WHERE status = 'read'`) > i
+		})
+		p.clk.Advance(31 * time.Second)
+		time.Sleep(time.Duration(i%4) * 5 * time.Millisecond)
+		if code, _, repeat := p.posts(t, token, body); code != http.StatusOK || repeat {
+			t.Fatalf("the payload that comes again is answered %d, a repeat: %v", code, repeat)
+		}
+		if n := count(`SELECT count(*) FROM signal_core.raw_group WHERE status = 'waiting'`); n > 0 {
+			end := time.Now().Add(10 * time.Second)
+			for n > 0 && time.Now().Before(end) {
+				time.Sleep(20 * time.Millisecond)
+				n = count(`SELECT count(*) FROM signal_core.raw_group WHERE status = 'waiting'`)
+			}
+			if n > 0 {
+				t.Fatalf("in round %d the payload is acknowledged and nobody reads it: %d jobs are not over", i, count(`SELECT count(*) FROM `+jobsTable+` WHERE kind = 'signal_core.ingest' AND state <> 'completed'`))
+			}
+		}
+	}
+	p.until("the events", func() bool {
+		return count(`SELECT count(*) FROM events_outbox.outbox WHERE topic = 'signal.received'`) == 2*rounds
+	})
+	if n := unread.Load(); n != 0 {
+		t.Errorf("of %d events the group of %d could not be read", 2*rounds, n)
+	}
+}
+
 // stuck is a sender whose parser gives no answer while it is asked to.
 type stuck struct {
 	c       *kernel.Context
@@ -293,6 +364,177 @@ func TestSignalsAProcessThatLeavesOnDSN(t *testing.T) {
 	if err := two.admin.QueryRow(t.Context(), `SELECT count(*) FROM events_outbox.outbox WHERE topic = 'signal.received'`).Scan(&n); err != nil || n != 1 {
 		t.Errorf("the group has %d events, %v; want 1", n, err)
 	}
+}
+
+// choosy is a sender whose parser gives no answer to a payload that has one of the words, and reads any
+// other one. A word counts for as many payloads as it says.
+type choosy struct {
+	stuck
+	mu    *sync.Mutex
+	words map[string]int
+}
+
+func (c choosy) Parse(ctx context.Context, g *signals.RawGroup) (*signals.Parsed, error) {
+	c.mu.Lock()
+	hangs := false
+	for word, n := range c.words {
+		if n > 0 && strings.Contains(string(g.Body), word) {
+			c.words[word], hangs = n-1, true
+		}
+	}
+	c.mu.Unlock()
+	if hangs {
+		return c.stuck.Parse(ctx, g)
+	}
+	return &signals.Parsed{}, nil
+}
+
+// TestSignalsAParserThatHangsOnDSN: a parser of another process whose session stands and that answers
+// nothing holds a worker for the whole of its deadline. It does so for more tenants than there are
+// workers, and the alerts of another tenant, of another row, are read all the same. One that hangs for the
+// payloads of one tenant alone reads those of the others, one that timed out once too, and also where it
+// answers that tenant in between (ADR-047 decision 94).
+func TestSignalsAParserThatHangsOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
+	site := func(t *testing.T, parser func(*kernel.Context) signals.Ingest) (*signalProcess, func(tenant string) string) {
+		p := newSignalSite(t, alertwebhook.Plugin)
+		kerneltest.Mount(p.root, kernel.Define(kernel.Plugin{ID: "aiops-test/hung", Inject: []kernel.Dep{kernel.Need(signals.Key)},
+			Apply: func(c *kernel.Context, _ any) error { return signals.Key.Of(c).Register(c, "hung", parser(c)) }}))
+		done := make(chan struct{})
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(func() { cancel(); <-done })
+		go func() { // the clock runs with the real one, for the breakers
+			defer close(done)
+			for last := time.Now(); ctx.Err() == nil; time.Sleep(10 * time.Millisecond) {
+				now := time.Now()
+				p.clk.Advance(now.Sub(last))
+				last = now
+			}
+		}()
+		return p, func(tenant string) string {
+			p.directory.Put(tenants.Record{ID: tenant, Status: tenants.StatusActive}, tenants.Limits{Version: 1})
+			return p.token(t, tenant)
+		}
+	}
+	t.Run("for every tenant", func(t *testing.T) {
+		p, admits := site(t, func(c *kernel.Context) signals.Ingest { return stuck{c, nil} })
+		for i := range 20 {
+			token := admits(fmt.Sprint("tenant-", i))
+			for n := range 8 {
+				if code, _, _ := p.postsTo(t, "hung", token, routerPayload(fmt.Sprint("h", n), 1)); code != http.StatusOK {
+					t.Fatalf("a payload for the row that hangs is answered %d", code)
+				}
+			}
+		}
+		token, acme, longest := p.token(t, "acme"), tenantsfake.As(t.Context(), "acme"), time.Duration(0)
+		for n := range 15 { // for longer than the deadline and the rest of the guard
+			began := time.Now()
+			code, id, _ := p.posts(t, token, routerPayload(fmt.Sprint("g", n), 1))
+			if code != http.StatusOK {
+				t.Fatalf("a payload is answered %d", code)
+			}
+			for {
+				if _, err := p.reg.Group(acme, id); err == nil {
+					break
+				}
+				if time.Since(began) > 10*time.Second {
+					t.Fatalf("the alert %d of another tenant is not read within 10 s", n)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			longest = max(longest, time.Since(began))
+			time.Sleep(2 * time.Second)
+		}
+		t.Logf("an alert of another tenant waited for %s at the most", longest)
+	})
+	t.Run("for one tenant", func(t *testing.T) {
+		entered := make(chan struct{}, 40)
+		mu, words := &sync.Mutex{}, map[string]int{"hostile": 1 << 30, "good-0": 1}
+		left := func() bool { mu.Lock(); defer mu.Unlock(); return words["good-0"] > 0 }
+		p, admits := site(t, func(c *kernel.Context) signals.Ingest { return choosy{stuck{c, entered}, mu, words} })
+		evil, good := admits("evil"), admits("good")
+		for n := range 40 {
+			if code, _, _ := p.postsTo(t, "hung", evil, routerPayload(fmt.Sprint("hostile-", n), 1)); code != http.StatusOK {
+				t.Fatalf("a payload that hangs is answered %d", code)
+			}
+		}
+		for range 5 { // as many as open its own breaker
+			<-entered
+		}
+		began := time.Now()
+		var ids []string
+		for n := range 3 {
+			code, id, _ := p.postsTo(t, "hung", good, routerPayload(fmt.Sprint("good-", n), 1))
+			if code != http.StatusOK {
+				t.Fatalf("a payload is answered %d", code)
+			}
+			ids = append(ids, id)
+			for n == 0 && left() { // the first one takes its time once, and no answer of the row comes meanwhile
+				time.Sleep(10 * time.Millisecond)
+			}
+			if n == 0 {
+				time.Sleep(11 * time.Second) // the deadline of the guard, and a second
+			}
+		}
+		for n, id := range ids {
+			for {
+				if _, err := p.reg.Group(tenantsfake.As(t.Context(), "good"), id); err == nil {
+					break
+				}
+				if time.Since(began) > 90*time.Second {
+					t.Fatalf("the payload %d of another tenant is not read within 90 s", n)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		t.Logf("the payloads of another tenant were read after %s", time.Since(began))
+	})
+	// Its own breaker never opens, since the row answers it in between.
+	t.Run("for a part of what one tenant sends", func(t *testing.T) {
+		p, admits := site(t, func(c *kernel.Context) signals.Ingest {
+			return choosy{stuck{c, nil}, &sync.Mutex{}, map[string]int{"hostile": 1 << 30}}
+		})
+		mixed, good := admits("mixed"), admits("good")
+		ctx, cancel := context.WithCancel(t.Context())
+		var wg sync.WaitGroup
+		defer wg.Wait()
+		defer cancel()
+		wg.Go(func() {
+			for n := 0; ctx.Err() == nil; n++ {
+				name := "well-"
+				if n%4 == 0 {
+					name = "hostile-"
+				}
+				if code, _, _ := p.postsTo(t, "hung", mixed, routerPayload(fmt.Sprint(name, n), 1)); code != http.StatusOK {
+					t.Errorf("a payload that hangs in part is answered %d", code)
+					return
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		})
+		time.Sleep(5 * time.Second) // the row is full
+		longest := time.Duration(0)
+		for n := range 5 {
+			began := time.Now()
+			code, id, _ := p.postsTo(t, "hung", good, routerPayload(fmt.Sprint("good-", n), 1))
+			if code != http.StatusOK {
+				t.Fatalf("a payload is answered %d", code)
+			}
+			for {
+				if _, err := p.reg.Group(tenantsfake.As(t.Context(), "good"), id); err == nil {
+					break
+				}
+				if time.Since(began) > 45*time.Second { // a place is free after a deadline of 10 s, and is kept for a job that looks each 5 s
+					t.Fatalf("the payload %d of another tenant is not read within 45 s", n)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			longest = max(longest, time.Since(began))
+		}
+		t.Logf("a payload of another tenant waited for %s at the most", longest)
+	})
 }
 
 // TestSignalsAcknowledgementOnDSN measures the acknowledgement of a payload of 100 alerts, from

@@ -84,7 +84,7 @@ func (q *queue) EnqueueTx(tx sql.Tx, j jobs.Job) (string, error) {
 	tx.AfterCommit(func() {
 		q.mu.Lock()
 		defer q.mu.Unlock()
-		if !slices.ContainsFunc(q.held, func(o held) bool { return o.tenant == h.tenant && o.Kind == j.Kind && o.Unique == j.Unique }) {
+		if j.Unique == "" || !slices.ContainsFunc(q.held, func(o held) bool { return o.tenant == h.tenant && o.Kind == j.Kind && o.Unique == j.Unique }) {
 			q.held = append(q.held, h)
 		}
 	})
@@ -92,6 +92,14 @@ func (q *queue) EnqueueTx(tx sql.Tx, j jobs.Job) (string, error) {
 }
 
 func (q *queue) fail(err error) { q.mu.Lock(); defer q.mu.Unlock(); q.down = err }
+
+// runs puts the job of a group that was read back among those that are not final: a queue may count a
+// job as one that runs for a moment after what it wrote is there.
+func (q *queue) runs(tenant, id string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.held = append(q.held, held{tenant, jobs.Job{Kind: "ingest", Payload: []byte(id), Unique: id}})
+}
 
 func (q *queue) waiting(kind string) (out []held) {
 	q.mu.Lock()

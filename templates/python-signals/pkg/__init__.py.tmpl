@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The package of {{.ID}}, whose declarations live in its __main__ (ADR-061 decision 51).
+
+`python -m {{.PyPackage}}` runs that module, and `aiops-sdk manifest` imports it to read
+the decorators without starting the plugin (ADR-048 decision 26).
+"""

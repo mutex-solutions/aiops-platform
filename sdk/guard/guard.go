@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -79,13 +80,51 @@ func New(l Limits, now func() time.Time, log *slog.Logger) *Guard {
 // Leaving such a call at the deadline needs a goroutine per call that the kernel tracks: add
 // it when a row may run code that breaks that contract.
 func (g *Guard) Do(ctx context.Context, tenant, row string, enter func() (leave func(), ok bool), call func(context.Context) error, attrs ...any) (err error) {
-	k := key{tenant, row}
-	w, admitted, err := g.admit(k)
+	p, err := g.Take(tenant, row)
 	if err != nil {
 		return err
 	}
-	counts := false
-	defer func() { g.settle(k, w, admitted, err, counts, attrs) }()
+	return p.Do(ctx, enter, call, attrs...)
+}
+
+// Place is that of one call which Take admitted: Do or Leave gives it back.
+type Place struct {
+	g      *Guard
+	k      key
+	w      *row
+	opened int         // how often the breaker had opened then
+	trial  time.Time   // of an open breaker: until when it withholds the next one
+	once   atomic.Bool // it is given back
+}
+
+// Take takes the place of a call that is made later, for a dispatcher that takes something for the call
+// before it: whether the call is made, and the place, are one step. It is refused as Do is.
+func (g *Guard) Take(tenant, row string) (*Place, error) {
+	p := &Place{g: g, k: key{tenant, row}}
+	return p, g.admit(p)
+}
+
+// Leave gives the place of a call back that was not made, and is nothing after Do. A trial is left to
+// the next call.
+func (p *Place) Leave() {
+	if p.once.Swap(true) {
+		return
+	}
+	p.g.mu.Lock()
+	if !p.trial.IsZero() && p.w.until.Equal(p.trial) {
+		p.w.until = p.g.now()
+	}
+	p.g.mu.Unlock()
+	p.g.settle(p, nil, false, nil)
+}
+
+// Do is Guard.Do with the place, once.
+func (p *Place) Do(ctx context.Context, enter func() (leave func(), ok bool), call func(context.Context) error, attrs ...any) (err error) {
+	if p.once.Swap(true) {
+		return p.g.Do(ctx, p.k.tenant, p.k.row, enter, call, attrs...)
+	}
+	g, counts := p.g, false
+	defer func() { g.settle(p, err, counts, attrs) }()
 	leave, ok := enter()
 	if !ok {
 		return ErrLeaving
@@ -128,30 +167,44 @@ func While(ctx context.Context, fibers ...context.Context) (_ context.Context, s
 	}
 }
 
-// admit takes a place for one call and reports how often the breaker had opened then.
-func (g *Guard) admit(k key) (w *row, opened int, err error) {
+// Rests returns how long the open breaker of the row for the tenant withholds every call from now on, 0
+// where Take would admit one.
+func (g *Guard) Rests(tenant, row string) time.Duration {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.rows[k] == nil {
-		g.rows[k] = &row{}
+	if w := g.rows[key{tenant, row}]; w != nil && w.failed >= g.lim.BreakAfter {
+		return max(w.until.Sub(g.now()), 0)
 	}
-	w = g.rows[k]
+	return 0
+}
+
+// admit takes the place of p.
+func (g *Guard) admit(p *Place) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.rows[p.k] == nil {
+		g.rows[p.k] = &row{}
+	}
+	w := g.rows[p.k]
 	if w.flying >= g.lim.InFlight {
-		return nil, 0, ErrBusy
+		return ErrBusy
 	}
 	if w.failed >= g.lim.BreakAfter {
 		now := g.now()
 		if now.Before(w.until) {
-			return nil, 0, ErrOpen
+			return ErrOpen
 		}
-		w.until = now.Add(g.lim.Rest)
+		p.trial = now.Add(g.lim.Rest)
+		w.until = p.trial
 	}
 	w.flying++
-	return w, w.opened, nil
+	p.w, p.opened = w, w.opened
+	return nil
 }
 
 // settle gives back the place of a call and, where it counts, its outcome.
-func (g *Guard) settle(k key, w *row, admitted int, err error, counts bool, attrs []any) {
+func (g *Guard) settle(p *Place, err error, counts bool, attrs []any) {
+	k, w := p.k, p.w
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	w.flying--
@@ -159,7 +212,7 @@ func (g *Guard) settle(k key, w *row, admitted int, err error, counts bool, attr
 		g.log.Log(context.Background(), level, msg, slices.Concat([]any{"tenant", k.tenant, "row", k.row}, attrs, more)...)
 	}
 	switch {
-	case !counts || admitted != w.opened:
+	case !counts || p.opened != w.opened:
 	case err == nil:
 		if w.failed >= g.lim.BreakAfter {
 			say(slog.LevelInfo, "the breaker of a row closed: a trial call succeeded")

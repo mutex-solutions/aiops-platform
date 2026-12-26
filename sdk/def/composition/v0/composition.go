@@ -77,6 +77,20 @@ type Row struct {
 	// registered under one revision is no answer for the next, so a row of Mounted has the
 	// one that it was mounted with, which is that of loader.EntrySpec (added at 0.3).
 	Revision string
+	// Config is, in a Generation, the data that a core:group row holds beside its children,
+	// such as what a pillar says of its runs, and nil on every other row: the config of a
+	// plugin is its own. It holds no reference, and who gets it changes nothing in it (added
+	// at 0.3; ADR-051, the addition on this definition).
+	Config map[string]any
+}
+
+// GroupConfig returns the Config of the row of plugin whose committed config is config.
+func GroupConfig(plugin string, config any) map[string]any {
+	if plugin != "core:group" {
+		return nil
+	}
+	data, _ := config.(map[string]any)
+	return data
 }
 
 // Generation is one committed generation of one scope: its rows. The documents

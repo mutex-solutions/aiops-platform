@@ -4,7 +4,9 @@ package driver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -79,6 +81,20 @@ func (s pgxSession) Policies(ctx context.Context, schema string) ([]PolicyState,
 func (s pgxSession) Functions(ctx context.Context, schema string) (has bool, err error) {
 	err = s.tx.QueryRow(ctx, CatalogFunctionsQuery, schema).Scan(&has)
 	return has, err
+}
+
+func (s pgxSession) Views(ctx context.Context, schema, reader string) (names []string, err error) {
+	if err = s.tx.QueryRow(ctx, CatalogViewsQuery, schema, reader).Scan(&names); err != nil || len(names) == 0 {
+		return nil, err
+	}
+	var open []string
+	if err := s.tx.QueryRow(ctx, CatalogOpenViewsQuery, schema).Scan(&open); err != nil {
+		return nil, err
+	}
+	if len(open) > 0 {
+		return nil, fmt.Errorf("%w: the dashboards read each view of a schema, and %s reads a table that no tenant policy protects, or calls a function that is not of PostgreSQL", ErrRLS, strings.Join(open, ", "))
+	}
+	return names, nil
 }
 
 // staticTx lends a migration transaction to a static migrator as the sql.Tx that it takes:

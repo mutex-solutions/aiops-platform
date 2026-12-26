@@ -1,0 +1,105 @@
+// The wire form of the tools registry (07-c4-plugin-sdk.md sections 4.3 and 5; ADR-041 decision
+// 13; ADR-053, the addition on this definition). It has two services, since the definition is both
+// what a remote tool contributes to and what a remote harness calls back: Tool is the contribution
+// interface, and ToolSet the tools of one run, answered by the kernel for the run handle that the
+// session message Callback carries. Every field of the Go types is here, under its name.
+//
+// A word of a list, such as a status, is a string: each side holds it to its own list. The params
+// and the arguments are the text of a JSON object, and a time is RFC 3339, "" for none. The first
+// service is that of the contribution, and the second that of the callbacks (ADR-048 decision 16).
+// The file imports nothing and carries no option.
+syntax = "proto3";
+
+package aiops.def.tools.v0;
+
+// What a plugin serves for each tool that it registers.
+service Tool {
+  // Describe is asked for the tenant of the instance, of a tool with prerequisites. The kernel has
+  // the spec from the registration and does not ask for it again.
+  rpc Describe(DescribeRequest) returns (DescribeReply);
+  rpc Invoke(InvokeRequest) returns (InvokeReply);
+}
+
+// What the kernel serves for a harness. A handle of no run that goes on here is refused as that of
+// a run that has ended, and Invoke of a tool that Specs does not list is a refused result.
+service ToolSet {
+  rpc Specs(SpecsRequest) returns (SpecsReply);
+  rpc Invoke(InvokeRequest) returns (InvokeReply);
+}
+
+// The error that the kernel tells from every other of a tool (ADR-041 decision 10).
+enum Error {
+  ERROR_UNSPECIFIED = 0;
+  ERROR_UNAVAILABLE = 1; // tools.ErrUnavailable: what the tool reads cannot be reached
+}
+
+message DescribeRequest {}
+
+message DescribeReply {
+  bool lacks = 1; // the tenant lacks a prerequisite of the tool
+}
+
+message SpecsRequest {}
+
+message SpecsReply {
+  repeated ToolSpec specs = 1;
+}
+
+message ToolSpec {
+  string name = 1;
+  string description = 2;
+  string params = 3; // a JSON Schema
+  repeated Operation operations = 4;
+  string effects = 5; // read or write
+  string permission = 6;
+  repeated string prerequisites = 7;
+  string signal = 8;
+  string dialect = 9;
+  string scope_note = 10;
+  string runbook = 11;
+}
+
+message Operation {
+  string name = 1;
+  repeated string needs = 2;
+}
+
+message InvokeRequest {
+  string id = 1;
+  string name = 2;
+  string args = 3; // a JSON object
+  string subject = 4; // of the run, set by the registry for the tool
+}
+
+message InvokeReply {
+  InvokeResult result = 1;
+}
+
+message InvokeResult {
+  string status = 1; // ok, refused, unavailable, timeout or failed
+  string body = 2;
+  repeated string notes = 3;
+  Reference reference = 4;
+  // The whole text where the body is a part of it. It never goes to a harness: the kernel stores it
+  // with the run and leaves this field empty.
+  string whole = 5;
+}
+
+message Reference {
+  string tool = 1;
+  string operation = 2;
+  string query = 3;
+  string from_ = 4;
+  string to = 5;
+  string link = 6;
+}
+
+message Options {
+  repeated string pillars = 1;
+}
+
+// The spec of a Register of a tool.
+message RegisterSpec {
+  ToolSpec tool = 1;
+  Options options = 2;
+}

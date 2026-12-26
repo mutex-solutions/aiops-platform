@@ -21,7 +21,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/plugins/reload/internal/committer"
 	"github.com/mutex-solutions/aiops-platform/plugins/reload/internal/engine"
-	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
@@ -74,7 +73,7 @@ func apply(c *kernel.Context, conf Config, m *engine.Memory, records *committer.
 		},
 		Self:   id,
 		Go:     func(label string, run func(context.Context) error) error { return engine.Track(c, label, run) },
-		Refuse: k.Refuse, Hold: k.Hold, Record: k.Record, Loss: k.Loss, Act: k.Act,
+		Refuse: k.Refuse, Hold: k.Hold, Record: k.Record, Loss: k.Loss,
 	}, m, conf.Queue, conf.History)
 	k.Mount(c)
 	c.Go("reload", e.Run)
@@ -126,8 +125,6 @@ func (s served) Await(ctx context.Context, id def.ID) (def.Result, error) {
 func (s served) Drained(ctx context.Context) ([]launch.DrainedAnswer, error) {
 	return s.e.Drained(ctx)
 }
-
-func (s served) Audit(ctx context.Context, r audit.Record) error { return s.e.Audit(ctx, r) }
 
 func (s served) Judge(c *kernel.Context, name string, fn def.JudgeFunc) error {
 	return s.e.Judge(c, name, fn)

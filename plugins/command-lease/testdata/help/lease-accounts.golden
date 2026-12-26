@@ -1,0 +1,13 @@
+usage: aiopsctl lease accounts [--namespace <namespace>]... [--all-namespaces] [--kernel-namespace <namespace>]
+
+Print the accounts that a cluster needs so that approved actions can be made there, for a site without the chart.
+
+Flags:
+  --namespace <namespace>         a namespace whose workloads an approved action may change; repeat it for more
+  --all-namespaces                let an approved action change the workloads of every namespace
+  --kernel-namespace <namespace>  where the lease issuer is: the namespace of the kernel, where that runs in this cluster
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

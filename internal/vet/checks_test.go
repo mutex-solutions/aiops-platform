@@ -112,6 +112,10 @@ func TestImports(t *testing.T) {
 		{"sdk/guard kernel", "sdk/guard/a.go", imp(mp + "/sdk/kernel"), "sdk/guard imports the standard library only"},
 		{"sdk/guard test testkit", "sdk/guard/a_test.go", imp(mp + "/sdk/testkit/expectfail"), ""},
 		{"sdk/guard non-test testkit", "sdk/guard/a.go", imp(mp + "/sdk/testkit/expectfail"), "sdk/guard imports the standard library only"},
+		{"a read tool", "plugins/tool-metrics-query/plugin.go", imp(mp + "/sdk/readtool"), ""},
+		{"sdk/readtool allowed", "sdk/readtool/a.go", imp("fmt", mp+"/sdk/kernel", mp+"/sdk/def/tools/v0"), ""},
+		{"sdk/readtool sdk/plugin", "sdk/readtool/a.go", imp(mp + "/sdk/plugin"), "sdk/readtool imports the standard library, sdk/kernel and sdk/def only"},
+		{"def readtool", "sdk/def/tools/v0/a.go", imp(mp + "/sdk/readtool"), "sdk/def imports"},
 		{"def guard", "sdk/def/echoers/v0/fake/a.go", imp(mp + "/sdk/guard"), "sdk/def imports"},
 		{"loader guard", "loader/a.go", imp(mp + "/sdk/guard"), "loader imports"},
 		{"boot gate", "boot/a.go", imp(mp + "/sdk/gate"), "boot imports"},
@@ -141,6 +145,15 @@ func TestImports(t *testing.T) {
 		{"the mount of the sql suite", "internal/sqlsite/sqlsite.go", imp(mp+"/plugins/sql-postgres", mp+"/plugins/sql-platform", mp+"/sdk/testkit/sqlfake"), ""},
 		{"a sql provider's test on that mount", "plugins/sql-postgres/conformance_test.go", imp(mp + "/internal/sqlsite"), ""},
 		{"a sql provider on that mount", "plugins/sql-platform/plugin.go", imp(mp + "/internal/sqlsite"), "a plugin imports"},
+		{"the tests of the Slack surface on its far end", "plugins/chat-surface-slack/plugin_test.go", imp(mp + "/internal/slackreplay"), ""},
+		{"the Slack surface on its far end", "plugins/chat-surface-slack/plugin.go", imp(mp + "/internal/slackreplay"), "only a test imports"},
+		{"another plugin's test on the far end of Slack", "plugins/notifier-slack/plugin_test.go", imp(mp + "/internal/slackreplay"), "a plugin imports"},
+		{"the tests of the external on-call provider on its far end", "plugins/on-call-provider-external/plugin_test.go", imp(mp + "/internal/oncallreplay"), ""},
+		{"the external on-call provider on its far end", "plugins/on-call-provider-external/plugin.go", imp(mp + "/internal/oncallreplay"), "only a test imports"},
+		{"the tests of the external harness on its far end", "plugins/harness-external/plugin_test.go", imp(mp + "/internal/harnessreplay"), ""},
+		{"the external harness on its far end", "plugins/harness-external/plugin.go", imp(mp + "/internal/harnessreplay"), "only a test imports"},
+		{"another plugin's test on the far end of the external harness", "plugins/agent-runs/plugin_test.go", imp(mp + "/internal/harnessreplay"), "a plugin imports"},
+		{"another plugin's test on the far end of the on-call engine", "plugins/paging/plugin_test.go", imp(mp + "/internal/oncallreplay"), "a plugin imports"},
 		{"another plugin's test on that mount", "plugins/a/plugin_test.go", imp(mp + "/internal/sqlsite"), "a plugin imports"},
 		{"a command on that mount", "cmd/aiopsctl/x.go", imp(mp + "/internal/sqlsite"), "only a test imports internal/sqlsite"},
 		{"plugin exported package", "plugins/a/api/api.go", imp("fmt"), "under internal/"},
@@ -462,8 +475,9 @@ func TestImportsServerClosureLinksNoToolbox(t *testing.T) {
 			t.Errorf("aiops links %s: %v", leak, err)
 		}
 	}
-	if err := Imports(d, testRegister, closure(map[string][]string{"./cmd/aiops": {mp + "/internal/vetx", mp + "/templatesx"}})); err != nil {
-		t.Errorf("a look-alike path: %v", err)
+	// The printer of the classifier is no part of it: the client of the Kubernetes API links it too.
+	if err := Imports(d, testRegister, closure(map[string][]string{"./cmd/aiops": {mp + "/internal/vetx", mp + "/templatesx", "github.com/davecgh/go-spew/spew"}})); err != nil {
+		t.Errorf("a look-alike path, or go-spew: %v", err)
 	}
 }
 
@@ -785,13 +799,14 @@ func TestPluginVetReadsTheIDAtThePluginRoot(t *testing.T) {
 // decision 11), and the named exceptions of the dial rule (ADR-062 decisions 13 and 14).
 func TestPluginVetListenList(t *testing.T) {
 	want := map[string][]string{
-		"aiops/http-server":    {"net.Listen"},
-		"aiops/dialer-guarded": {"net.Dialer"},
-		"aiops/sql-postgres":   {"github.com/jackc/pgx/v5/pgxpool.NewWithConfig"},
-		"aiops/sql-platform":   {"github.com/jackc/pgx/v5/pgxpool.NewWithConfig"},
-		"aiops/blob-s3":        {"net.Dialer", "net/http.Client", "net/http.Transport"},
-		"aiops/operations":     {"net.Dialer", "net/http.Client", "net/http.DefaultTransport", "net/http.Transport"},
-		"aiops/remote":         {"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside.Dial"},
+		"aiops/http-server":      {"net.Listen"},
+		"aiops/dialer-guarded":   {"net.Dialer"},
+		"aiops/sql-postgres":     {"github.com/jackc/pgx/v5/pgxpool.NewWithConfig"},
+		"aiops/sql-platform":     {"github.com/jackc/pgx/v5/pgxpool.NewWithConfig"},
+		"aiops/blob-s3":          {"net.Dialer", "net/http.Client", "net/http.Transport"},
+		"aiops/harness-external": {"net.Dialer", "net/http.Client", "net/http.Transport"},
+		"aiops/operations":       {"net.Dialer", "net/http.Client", "net/http.DefaultTransport", "net/http.Transport"},
+		"aiops/remote":           {"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside.Dial"},
 	}
 	if !reflect.DeepEqual(listenAllow, want) {
 		t.Fatalf("list = %v, want %v", listenAllow, want)

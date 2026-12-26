@@ -1,0 +1,5 @@
+version: 1
+case: report-shop-closed
+rootCause: none
+rule: workload-job-failed
+firstAlert: {from: 0s, to: 10m}

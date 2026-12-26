@@ -1,0 +1,6 @@
+# aiops-harness-external-cli: the companion bundle of aiops-harness-external for aiopsctl (ADR-061 decision
+# 40; ADR-003 decision 7). Without it aiopsctl has no command group harness. No shipped profile lists it, and 0.1.0 holds
+# it back with its companion (ADR-003 decision 11): in a release that has it, aiopsctl
+# plugin install aiops-harness-external-cli --profile cli appends it, its rows off.
+- insert:
+    - {id: command-harness, plugin: aiops/command-harness}

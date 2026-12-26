@@ -222,8 +222,8 @@ func (e imageError) Error() string {
 func (e imageError) Unwrap() []error { return []error{def.ErrRefused, e.err} }
 
 // layers reads the layers of the plugin directory: plugin.yaml and bundle.yaml, the
-// module of in-process code, for a pack the content and the fixtures as canonical tars,
-// and the SBOM. In-process code with a content/ directory is refused.
+// module of in-process code, for a pack the content as a canonical tar, for a pack and for
+// remote code the fixtures as another, and the SBOM. In-process code with a content/ directory is refused.
 func (l Library) layers(ctx context.Context, dir string, sum launch.ManifestSummary) (packed, error) {
 	var p packed
 	var err error
@@ -274,7 +274,7 @@ func (l Library) layers(ctx context.Context, dir string, sum launch.ManifestSumm
 	for _, t := range []struct {
 		dir, mediaType string
 		on             bool
-	}{{"content", layerContent, true}, {"fixtures", layerFixtures, len(sum.Runtimes) == 0}} {
+	}{{"content", layerContent, true}, {"fixtures", layerFixtures, len(sum.Runtimes) == 0 || slices.Contains(sum.Runtimes, "remote")}} {
 		files, err := layers.Files(filepath.Join(dir, t.dir))
 		switch {
 		case err != nil:
@@ -965,8 +965,20 @@ func (l Library) unpacked(ctx context.Context, dir, id string) (launch.ManifestS
 	return l.Box.ReadManifest(ctx, launch.ManifestRequest{Dir: dir})
 }
 
+// unpack writes the files of the layer b, that of fixtures or of content, none where it is nil, below dir/of as
+// they stood in the directory of the plugin.
+func unpack(dir, of string, b []byte) error {
+	if b == nil {
+		return nil
+	}
+	return layers.Untar(b, func(name string, data []byte) error {
+		f := filepath.Join(dir, of, filepath.FromSlash(name))
+		return errors.Join(os.MkdirAll(filepath.Dir(f), 0o700), os.WriteFile(f, data, 0o600))
+	})
+}
+
 // verifySuites is the step suites of plugin verify: the suites of plugin check, run as
-// plugin check runs them on the pack that the artifact carries, its manifest, bundle
+// plugin check runs them on the pack that the artifact carries, its manifest, bundle, content
 // and fixtures unpacked into a directory of its own (ADR-060 decisions 46 and 49). It
 // fails where boot's strict reader refuses that manifest, or reads it as another plugin
 // than pm, the one that the signature and the attestation name. In-process code is
@@ -1008,16 +1020,13 @@ func (l Library) verifySuites(ctx context.Context, r def.SpecRequest, src source
 	for _, d := range m.Layers {
 		// No other layer is fetched: not the SBOM, which install never fetches either, nor
 		// a type this reader does not know (ADR-047 decisions 1 and 2).
-		name := map[string]string{layerManifest: "plugin.yaml", layerBundle: "bundle.yaml", layerFixtures: "fixtures"}[d.MediaType]
+		name := map[string]string{layerManifest: "plugin.yaml", layerBundle: "bundle.yaml", layerContent: "content", layerFixtures: "fixtures"}[d.MediaType]
 		if name == "" {
 			continue
 		}
 		b, err := fetch(ctx, src, d)
-		if err == nil && name == "fixtures" {
-			err = layers.Untar(b, func(name string, data []byte) error {
-				f := filepath.Join(dir, "fixtures", filepath.FromSlash(name))
-				return errors.Join(os.MkdirAll(filepath.Dir(f), 0o700), os.WriteFile(f, data, 0o600))
-			})
+		if err == nil && (name == "fixtures" || name == "content") {
+			err = unpack(dir, name, b)
 		} else if err == nil {
 			err = os.WriteFile(filepath.Join(dir, name), b, 0o600)
 		}
@@ -1044,7 +1053,7 @@ func (l Library) verifySuites(ctx context.Context, r def.SpecRequest, src source
 	case !ran:
 		st.Reason = notCarried
 	default:
-		st.Outcome, st.Reason = "pass", "step 5 and the echo scenario of plugin check"
+		st.Outcome, st.Reason = "pass", "step 5 and the "+scenarioOf(sum.Definitions)+" scenario of plugin check"
 	}
 	return st, err
 }

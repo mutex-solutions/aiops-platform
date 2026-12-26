@@ -30,18 +30,47 @@
 # identity-service-token takes the tokens of auth, and refuses every one where aiops-stack is not
 # composed. pii-pseudonym scrubs what leaves. approval is the floor under every write, change-hub
 # the ledger, credential-lease the one way to a write credential and remediation the dispatcher of
-# executors, which has none before S8b; verify-readback asks an executor whether its write is
-# there, and approval-surface-api has the routes of whoever approves. approval and pii are required
+# executors, whose first one is of the pillar incident; verify-readback asks an executor whether its write
+# is there, and approval-surface-api has the routes of whoever approves. approval and pii are required
 # keys of a release, and so are changes, credentials and executors once a profile has an executor
 # (08-profiles-roadmap-adrs.md section 1.6). notifications sends the notices: notifier-webhook to the
 # URL that each tenant sets, and none fails to start for want of one; notifier-email is disabled until
 # a site names its relay in host and the sender in from.
 #
 # S8b adds storm-mode, which counts the alerts of a tenant by the minute on the worker role
-# (05-c3-pillars.md section 5.2). signal-core, the row
-# signal-ingest-generic-json beside it and correlate come together with casefile: correlate waits for
-# the incidents that casefile keeps, and a payload that signal-core took would wait for correlate. No
-# later-group row is listed here.
+# (05-c3-pillars.md section 5.2); signal-core, which takes the payloads
+# of the senders on the api role and reads them on the worker role, with the row for generic JSON beside
+# it; correlate, which says on the worker role which incident an alert belongs to; casefile, which keeps
+# the incidents, answers for them on the api role, and applies the alerts and works the investigations
+# on the worker role; and router, which says whose an incident is and sends its notices, on the worker
+# role. verify-alert-cleared is the other check after a write: whether the alerts of the incident are over
+# (ADR-019), without which an applied change ends with nobody knowing whether it helped. chat runs the
+# conversations of the surfaces that an operator enables, and with none has nothing to do
+# (06-c3-chatops-oncall.md section 1). Where no row of a profile provides harnesses or notifiers, the
+# investigations and the notices wait, and incidents open all the same (03-c3-kernel.md section 10, A16
+# and A24).
+#
+# S8a adds the agent runtime (00-decisions.md section 4.4; 05-c3-pillars.md section 9). tools
+# dispatches the read tools and agent-runs the harnesses, both on the api role too, where ask-api has
+# the route of a question. harness-native, the default harness, works a run on the worker role, with
+# the four rows of its loop: loop-budget, loop-repeat-guard, loop-tool-failures and loop-compaction.
+# llm-gateway is the one way to a model. Its config here is a stand-in, with which the row starts and
+# no run reaches a model, since no row registers a provider of the name unset. A site names its model in
+# a patch, which replaces the whole config and so states the price too, or the row does not start
+# (ADR-012 decision 7 and the addition of 2026-12-24). llm-provider-openai-compatible is disabled until
+# the same patch gives it the address of the server in baseURL. context-pack builds the first message of
+# an investigation, and rca-contract says what its answer is to be and reads it, for the pillars that name
+# them (ADR-030).
+# content serves the texts that the bundles and the packs carry and the runbooks that a tenant keeps in
+# Git, for which its config names the repositories (ADR-053 part 5): a site writes sources, and puts the
+# credential of a private one into a secret of the row. tool-oncall-who is offered to a run only
+# where the tenant has an on-call provider.
+# No later-group row is listed here.
+#
+# The patch of plugin-inventory, a row of aiops-core, names the keys on the way of a page, for each of
+# which that row writes aiops_inventory_key_up (ADR-021 decision 5). The rule PagePathBroken fires for
+# one that nobody provides. A bundle that adds a key writes the whole list again.
+- {id: plugin-inventory, config: {keys: [http, sql, jobs, events, signals, notifiers, pii, audit, oncallProviders]}}
 - insert:
     - id: sql-postgres
       plugin: aiops/sql-postgres
@@ -130,6 +159,9 @@
     - id: verify-readback
       plugin: aiops/verify-readback
       roles: [worker]
+    - id: verify-alert-cleared
+      plugin: aiops/verify-alert-cleared
+      roles: [worker]
     - id: notifications
       plugin: aiops/notifications
       roles: [worker]
@@ -144,6 +176,30 @@
     - id: storm-mode
       plugin: aiops/storm-mode
       roles: [worker]
+    - id: signal-core
+      plugin: aiops/signal-core
+      roles: [api, worker]
+    - id: signal-ingest-generic-json
+      plugin: aiops/signal-ingest-generic-json
+      roles: [api, worker]
+    - id: correlate
+      plugin: aiops/correlate
+      roles: [worker]
+    - id: casefile
+      plugin: aiops/casefile
+      roles: [api, worker]
+    - id: router
+      plugin: aiops/router
+      roles: [worker]
+    - id: chat
+      plugin: aiops/chat
+      roles: [api, worker]
+    - id: paging
+      plugin: aiops/paging
+      roles: [api, worker]
+    - id: content
+      plugin: aiops/content
+      roles: [api, worker]
     - id: limiter
       plugin: aiops/limiter
       roles: [edge, api, worker]
@@ -162,3 +218,51 @@
         metrics: {endpoint: "http://localhost:4318/v1/metrics"}
         traces: {endpoint: "http://localhost:4318/v1/traces"}
         logs: {endpoint: "http://localhost:4318/v1/logs"}
+    - id: llm-gateway
+      plugin: aiops/llm-gateway
+      roles: [api, worker]
+      config:
+        models:
+          - alias: default
+            provider: unset
+            model: unset
+            price: {inputPerMillion: "0", cachedInputPerMillion: "0", outputPerMillion: "0"}
+            contextTokens: 32768
+            outputTokens: 4096
+    - id: llm-provider-openai-compatible
+      plugin: aiops/llm-provider-openai-compatible
+      roles: [api, worker]
+      enabled: false
+    - id: tools
+      plugin: aiops/tools
+      roles: [api, worker]
+    - id: tool-oncall-who
+      plugin: aiops/tool-oncall-who
+      roles: [worker]
+    - id: agent-runs
+      plugin: aiops/agent-runs
+      roles: [api, worker]
+    - id: ask-api
+      plugin: aiops/ask-api
+      roles: [api]
+    - id: harness-native
+      plugin: aiops/harness-native
+      roles: [worker]
+    - id: loop-budget
+      plugin: aiops/loop-budget
+      roles: [worker]
+    - id: loop-repeat-guard
+      plugin: aiops/loop-repeat-guard
+      roles: [worker]
+    - id: loop-tool-failures
+      plugin: aiops/loop-tool-failures
+      roles: [worker]
+    - id: loop-compaction
+      plugin: aiops/loop-compaction
+      roles: [worker]
+    - id: context-pack
+      plugin: aiops/context-pack
+      roles: [worker]
+    - id: rca-contract
+      plugin: aiops/rca-contract
+      roles: [worker]

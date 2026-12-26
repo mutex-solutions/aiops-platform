@@ -131,7 +131,9 @@ func limiterEnv(t *testing.T, db *sqlfake.Bundle) *conformance.Env {
 // TestLimiterSuiteOnDSN is the suite of limiter on the real chain: durable makes the schema
 // and the role of the row, and sql-postgres serves both replicas.
 func TestLimiterSuiteOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	conformance.Run(t, func(t *testing.T) *conformance.Env { return limiterEnv(t, limiterSite(t).db) })
 }
 

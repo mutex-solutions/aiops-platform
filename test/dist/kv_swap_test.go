@@ -23,8 +23,8 @@ import (
 // once. The last Drained() of kv-postgres then reads its store through a row that takes no
 // other call, and an empty store lets the swap pass (ADR-064 decision 30).
 func TestKVSwapThatRestartsItsDatabaseOnDSN(t *testing.T) {
-	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("requires the PostgreSQL test store")
+	if besideOthers(t) {
+		return
 	}
 	db, env := durableSite(t)
 	sep := "?"
@@ -87,9 +87,6 @@ func TestKVSwapThatRestartsItsDatabaseOnDSN(t *testing.T) {
 func TestKVSwapOfAStoppedSiteOnDSN(t *testing.T) {
 	if besideOthers(t) {
 		return
-	}
-	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("requires the PostgreSQL test store")
 	}
 	const old, next = "aiops/kv-postgres", "aiops-test/kv-test"
 	db, env := durableSite(t)

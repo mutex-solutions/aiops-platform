@@ -1,0 +1,19 @@
+# The aiops-only profile: the server beside the observability systems that a site has already, on one
+# tenant and in one process that runs every role (00-decisions.md section 6.3; 08-profiles-roadmap-adrs.md
+# section 1.2). It has no aiops-stack and no agent-base, so no gateway, no fleet and no row that mints a
+# token of a service: a person comes from the issuer of the site, and a sender has a token of signal-core.
+# No row of it needs a key that only a row of aiops-stack provides.
+#
+# The profile layer of the site points the rows of aiops-datasources, the default connector pack, at its own
+# stores, each with the secret of a credential that only reads:
+#
+#   - {id: metrics-query-http, config: {endpoint: "https://prometheus.example.internal", auth: {secret: metrics-token}}}
+#
+# A store of another kind is read through its connector pack: plugin install appends the bundle of the pack
+# behind these, plugin enable turns its rows on, and the layer turns the default rows of that signal off. A
+# site that has a dashboard server lists aiops-dashboards behind aiops-datasources. blob-s3 needs an
+# S3-compatible endpoint of the site. The rule files of the release are for the ruler of the site.
+# aiopsctl platform-health snippet prints the rules and the routes by which its alert router and the platform
+# watch each other, and the patch of paging and telemetry-otlp that goes with them: the rules read a series that
+# the kernel writes to the store of the site, and telemetry-otlp is off until it has an address there.
+bundles: [aiops-core, aiops-base, aiops-datasources, aiops-pillars-mvp, aiops-selfhost]

@@ -40,6 +40,10 @@ in which the requests ended, and `verdicts.json`. A cassette holds text of the u
 that adds one adds its attribution line, the licence text and the entry in `NOTICE` (licence section
 2.2) as well. The time box is one day of work; what is open after it stays a no.
 
+Since 2026-12-25 `plugins/harness-external` is built on the answer no to each point. The recording is then copied to
+`plugins/harness-external/testdata/readings/`, and a test of `dist` asks for the plugin in the release exactly where point 4
+agrees (ADR-003 decision 11).
+
 ## The command
 
 On a machine with a container engine that may pull the image. `192.0.2.0/24` is a range for

@@ -32,15 +32,19 @@ import (
 	blob "github.com/mutex-solutions/aiops-platform/sdk/def/blob/v0"
 	changes "github.com/mutex-solutions/aiops-platform/sdk/def/changes/v0"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0"
+	harnesses "github.com/mutex-solutions/aiops-platform/sdk/def/harnesses/v0"
 	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	llm "github.com/mutex-solutions/aiops-platform/sdk/def/llm/v0"
 	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
 	notifiers "github.com/mutex-solutions/aiops-platform/sdk/def/notifiers/v0"
 	pii "github.com/mutex-solutions/aiops-platform/sdk/def/pii/v0"
 	secrets "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0"
 	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
+	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	tools "github.com/mutex-solutions/aiops-platform/sdk/def/tools/v0"
 	tracer "github.com/mutex-solutions/aiops-platform/sdk/def/tracer/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
@@ -51,11 +55,15 @@ import (
 	remotechanges "github.com/mutex-solutions/aiops-platform/sdk/remote/def/changes/v0"
 	remotecredentials "github.com/mutex-solutions/aiops-platform/sdk/remote/def/credentials/v0"
 	remoteechoers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/echoers/v0"
+	remoteharnesses "github.com/mutex-solutions/aiops-platform/sdk/remote/def/harnesses/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/remote/def/harnesses/v0/runs"
 	remotekv "github.com/mutex-solutions/aiops-platform/sdk/remote/def/kv/v0"
 	remotenotifiers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/notifiers/v0"
 	remotesecrets "github.com/mutex-solutions/aiops-platform/sdk/remote/def/secrets/v0"
+	remotesignals "github.com/mutex-solutions/aiops-platform/sdk/remote/def/signals/v0"
 	remotestampers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/stampers/v0"
 	remotetenants "github.com/mutex-solutions/aiops-platform/sdk/remote/def/tenants/v0"
+	remotetools "github.com/mutex-solutions/aiops-platform/sdk/remote/def/tools/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 )
 
@@ -140,11 +148,12 @@ func build(manifest []byte, limits launch.RemoteLimits, report func(string), dia
 		return kernel.Plugin{}, fmt.Errorf("%s: the kept plugin.yaml: %w", ID, err)
 	}
 	var set plugin.ContributionSet
-	table := adapters()
+	known := new(runs.Table) // what the harness of this plugin serves now, for its callbacks
+	table := adapters(known)
 	for _, a := range table {
 		set.Registries = append(set.Registries, a.Key)
 	}
-	calls := append(callbacks(), listeners()...)
+	calls := append(callbacks(known), listeners()...)
 	for _, k := range served {
 		calls = append(slices.DeleteFunc(calls, func(c Callback) bool { return c.Definition == k.Definition }), k)
 	}
@@ -177,8 +186,8 @@ func release() string {
 // entry for each sdk/remote/def/<name>/v<N>, the registry key of its definition, the
 // constructor of its kernel half, through which the proxy registers each contribution
 // of a remote plugin with the dispatcher of its served version, and the label of that
-// registration.
-func adapters() []proxy.Adapter {
+// registration. A harness opens each of its runs in known, by which its callbacks find them.
+func adapters(known *runs.Table) []proxy.Adapter {
 	return []proxy.Adapter{
 		{Definition: remoteechoers.Definition, Key: echoers.Key, Label: echoers.Label,
 			Register: func(c *kernel.Context, name string, _ []byte, call remote.Invoker, effect uint64) error {
@@ -196,6 +205,31 @@ func adapters() []proxy.Adapter {
 				}
 				return notifiers.Key.Of(c).Register(c, name, o, n)
 			}},
+		{Definition: remotesignals.Definition, Key: signals.Key, Label: signals.Label,
+			Register: func(c *kernel.Context, name string, spec []byte, call remote.Invoker, effect uint64) error {
+				i, err := remotesignals.NewIngest(call, effect, spec)
+				if err != nil {
+					return err
+				}
+				return signals.Key.Of(c).Register(c, name, i)
+			}},
+		{Definition: remotetools.Definition, Key: tools.Key, Label: tools.Label,
+			Register: func(c *kernel.Context, name string, spec []byte, call remote.Invoker, effect uint64) error {
+				o, t, err := remotetools.NewTool(call, effect, spec)
+				if err != nil {
+					return err
+				}
+				return tools.Key.Of(c).Register(c, name, o, t)
+			}},
+		{Definition: remoteharnesses.Definition, Key: harnesses.Key, Label: harnesses.Label,
+			Register: func(c *kernel.Context, name string, spec []byte, call remote.Invoker, effect uint64) error {
+				reg := harnesses.Key.Of(c)
+				h, err := remoteharnesses.NewHarness(call, effect, spec, known, reg.Views)
+				if err != nil {
+					return err
+				}
+				return reg.Register(c, name, h)
+			}},
 	}
 }
 
@@ -205,8 +239,11 @@ func adapters() []proxy.Adapter {
 // metrics and tracer are never a need, so an instance never waits for its telemetry. credentials
 // is neither, since its key is bound to the dispatcher of executors: its callback gives the lease
 // of a call in flight of the row, which the kernel half of a remote executor opens (P2), so until
-// then it answers each handle as one of a call that ended (ADR-066 decision 11).
-func callbacks() []Callback {
+// then it answers each handle as one of a call that ended (ADR-066 decision 11). llm and tools are a
+// need, so a harness waits for both, and their callbacks are answered by the views of the runs in known
+// and not by the values of the keys: a plugin that serves no run gets nothing by either (ADR-051
+// decision 9).
+func callbacks(known *runs.Table) []Callback {
 	lent := new(remotecredentials.Calls)
 	return []Callback{
 		{Definition: "kv", Need: kernel.Need(kv.Key), Want: kernel.Want(kv.Key),
@@ -219,6 +256,8 @@ func callbacks() []Callback {
 			Of: func(c *kernel.Context) any { return remotetenants.Serve(tenants.Key.Of(c)) }},
 		{Definition: "audit", Need: kernel.Need(audit.Key),
 			Of: func(c *kernel.Context) any { return remoteaudit.Serve(audit.Key.Of(c)) }},
+		{Definition: "llm", Need: kernel.Need(llm.Key), Of: func(*kernel.Context) any { return known.Models() }},
+		{Definition: "tools", Need: kernel.Need(tools.Key), Of: func(*kernel.Context) any { return known.Tools() }},
 		{Definition: "credentials", Of: func(*kernel.Context) any { return lent.Serve() }},
 		{Definition: "metrics", Want: kernel.Want(metrics.Key)},
 		{Definition: "tracer", Want: kernel.Want(tracer.Key)},

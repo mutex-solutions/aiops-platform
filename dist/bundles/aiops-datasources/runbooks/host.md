@@ -69,8 +69,13 @@ the actor and the target stand in the text of the line. Search the text then, wi
 Say in the answer which of these applies. An empty result means that no evidence was found, never that
 nothing changed.
 
-- **A line is a lead and no proof.** Any account of the host can write a line that looks like one of
-  the privilege tool.
+- **A line is a lead and no proof.** Any account of the host can write a line that looks like one of the
+  privilege tool, so a line with `source="privileged-command"` alone proves nothing. A line of a unit is
+  the word of the service manager, or of a program of root where its `operation` is `enable` or
+  `disable`. The logs of the packages are files that only root writes.
+- **A command from a long working directory** is cut into two or more lines. The one that has the
+  command says `(command continued)` and has no `outcome`. Whether the tool refused it stands in the
+  line right before, among the ordinary ones, and a host that ships no ordinary lines does not have it.
 - **`succeeded` of a command** says that it was allowed to run. How it ended is on no line. A refused
   one is `failed`.
 - **Packages on Debian and its relatives.** The line is written before the work, so look for
@@ -103,7 +108,7 @@ The lines of one service:
 {fleet_collector_id="HOST"} | unit="NAME.service"
 ```
 
-What the kernel said:
+What the kernel said. A program that calls itself the kernel has the identifier `not-the-kernel`:
 
 ```logql
 {fleet_collector_id="HOST"} | identifier="kernel"
@@ -132,17 +137,26 @@ max_over_time(timestamp(alloy_build_info{fleet_collector_id="HOST"})[1d:1m])
 changes(node_boot_time_seconds{fleet_collector_id="HOST"}[1d])
 ```
 
-A stop of the agent's own service just before the silence means that somebody stopped the agent, and the
+A command that stopped the agent just before the silence means that somebody did so on purpose, and the
 host may be well:
 
 ```logql
-{evidence="change", source="unit", fleet_collector_id="HOST"} | target="alloy.service"
+{evidence="change", source="privileged-command", fleet_collector_id="HOST"} | target=~".*(stop|disable|mask|remove|purge|erase).*alloy.*"
 ```
+
+The last lines of the agent itself say whether it was told to end:
+
+```logql
+{fleet_collector_id="HOST"} | unit="alloy.service"
+```
+
+The line of the service manager that says that `alloy.service` has stopped is written after the agent has
+ended. It is here only once the agent is back, so its absence says nothing.
 
 If other hosts fell silent at the same minute, look for what they share and not at this host:
 
 ```promql
-count(max by (fleet_collector_id) (last_over_time(alloy_build_info{fleet_collector_id!=""}[1d])) unless max by (fleet_collector_id) (last_over_time(alloy_build_info{fleet_collector_id!=""}[5m])))
+count(max by (fleet_collector_id) (last_over_time(alloy_build_info{fleet_collector_id!="", collector=""}[1d])) unless max by (fleet_collector_id) (last_over_time(alloy_build_info{fleet_collector_id!="", collector=""}[5m])))
 ```
 
 This alert ends a day after the host fell silent, repaired or not. That is no sign of recovery.

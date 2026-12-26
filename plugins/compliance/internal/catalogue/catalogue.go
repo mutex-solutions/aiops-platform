@@ -65,8 +65,12 @@ type Rule struct {
 	ID         string   `json:"id"`
 	References []string `json:"references"` // the open sources that its definition names
 	Restricted bool     `json:"restricted"` // it refers to one that we do not take from
-	// Clean says that what the scanner writes with the rule may be shown. It is false for a
-	// restricted rule, and for one that a benchmark file of the scanner lists.
+	// Listed says that a framework file of the scanner lists the rule that is made after a source of
+	// which nothing may ship. Such a file may give the rule another name, which the scanner then
+	// writes. No name of one is here, since this file is content too.
+	Listed bool `json:"listed,omitempty"`
+	// Clean says that what the scanner writes with the rule may be shown. It is false for a rule
+	// that is Restricted or Listed.
 	Clean bool `json:"clean"`
 }
 
@@ -86,9 +90,10 @@ func Shipped() (*Catalogue, error) { return Build(controls, rules) }
 // source is what a control may name: an open source, by number alone.
 const source = `^(NIST SP 800-53 [A-Z]{2}-[1-9][0-9]?(\([1-9][0-9]?\))?|ATT&CK T[0-9]{4}(\.[0-9]{3})?)$`
 
-// restricted finds the name of a source of which nothing may ship (licence record section 7.4),
-// and of the guidance whose notice is not read yet (ADR-018 decision 11).
-const restricted = `(?i:\bCIS\b|cisecurity|\bSOC[ -]?2\b|\bISO[ -]?(/IEC )?[0-9]|\bPCI\b|PCI[-_ ]?DSS|\bNSA\b|\bCISA\b)|\bISO\b`
+// restricted finds the name of a source of which nothing may ship (licence record section 7.4), a
+// criterion of one by its number alone, and the guidance whose notice is not read yet (ADR-018
+// decision 11).
+const restricted = `(?i:\bCIS\b|cisecurity|\bSOC[ -]?2\b|\bISO[ -]?(/IEC )?[0-9]|\bPCI\b|PCI[-_ ]?DSS|\bNSA\b|\bCISA\b)|\bISO\b|\bCC[1-9]\.[1-9]\b|\bISM-[0-9]`
 
 // Build reads the two files and refuses a catalogue that may not ship (ADR-018 decisions 9 to 11).
 func Build(controls, rules []byte) (*Catalogue, error) {
@@ -125,8 +130,8 @@ func Build(controls, rules []byte) (*Catalogue, error) {
 				fail("the rule %q has no id, or is there twice", at)
 			}
 			r.Restricted = r.Restricted || c.Restricted(strings.Join(r.References, "\n"))
-			if r.Restricted && r.Clean {
-				fail("the rule %q is marked clean and refers to a restricted source", at)
+			if r.Clean && (r.Restricted || r.Listed) {
+				fail("the rule %q is marked clean and refers to a restricted source, or a file that is made after one lists it", at)
 			}
 			c.rules[at] = r
 		}

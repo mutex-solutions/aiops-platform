@@ -1,0 +1,5 @@
+# The row of aiops/lease-kubernetes as an artifact carries it: one row, disabled. clusters names each
+# cluster as its alerts do, with the address, the authority and the lease issuer. A row that names
+# none makes no lease, and then no action on a cluster is planned.
+- insert:
+    - {id: lease-kubernetes, plugin: aiops/lease-kubernetes, roles: [worker], enabled: false, config: {}}

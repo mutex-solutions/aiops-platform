@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -22,10 +24,8 @@ import (
 // each row, with the origin artifact of a row that an installed
 // artifact's bundle inserted, the mark of a row of tenant scope and a comment naming
 // every later layer that set a field of it; the gate result of a row the gate denied; the required set
-// with the static closure of its needs; and which row provides each key. The
-// capability coverage by signal and read tool needs descriptors that no S1
-// plugin declares, so the dump shows the provider of each key instead
-// (08-profiles-roadmap-adrs.md:362, 07-c4-plugin-sdk.md:1315). The lines boot prints
+// with the static closure of its needs; which row provides each key; and which row covers
+// which capability (writeCoverage). The lines boot prints
 // at every boot follow: the trust of the distribution, allowUnsigned, the accepted
 // licences, each departure from the release bindings and each broader credential
 // (08-profiles-roadmap-adrs.md:403).
@@ -55,6 +55,7 @@ func RenderDump(a Admission) string {
 		}
 		fmt.Fprintf(&b, "key %s%s: %s\n", p.Key, realm, strings.Join(p.Rows, ", "))
 	}
+	writeCoverage(&b, a)
 	if len(a.Prints) > 0 {
 		fmt.Fprintf(&b, "\n## distribution\n%s\n", strings.Join(a.Prints, "\n"))
 	}

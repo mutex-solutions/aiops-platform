@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"maps"
 	"math"
+	"regexp"
 	"slices"
 	"sync"
 	"time"
@@ -16,12 +17,20 @@ type Op struct {
 	ID                 string
 	Scheduled, Started time.Time
 	Attempts           int
-	Failures           map[string]int // attempts that failed, by class
+	Failures           []Failure
 	TimedOut           bool
 	Acked              time.Time // the acknowledgement reached the load; zero for none
 	Completed          time.Time // the last of its results was seen; zero while one is missing
 
 	seen map[string]bool
+}
+
+// Failure records when an attempt failed and why.
+type Failure struct {
+	At    time.Time `json:"at"`
+	Part  string    `json:"part"` // do or request
+	Class string    `json:"class"`
+	Error string    `json:"error"` // includes the part named by load
 }
 
 // Ledger is what the load knows by itself about each operation: when it was due, whether it
@@ -53,14 +62,24 @@ func (l *Ledger) with(id string, do func(*Op)) {
 func (l *Ledger) Start(id string, scheduled, started time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.ops[id] = &Op{ID: id, Scheduled: scheduled, Started: started, Failures: map[string]int{}, seen: map[string]bool{}}
+	l.ops[id] = &Op{ID: id, Scheduled: scheduled, Started: started, seen: map[string]bool{}}
 }
 
 // Attempt records that id is tried once more.
 func (l *Ledger) Attempt(id string) { l.with(id, func(op *Op) { op.Attempts++ }) }
 
-// Fail records that an attempt of id failed, by class.
-func (l *Ledger) Fail(id, class string) { l.with(id, func(op *Op) { op.Failures[class]++ }) }
+// A request may name its URL and both ends of the connection. A database dial
+// may add the original host in parentheses or name a Unix socket.
+var endpoint = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"]+|` +
+	`(\[[\w:.%-]+\](:\d+)?|([a-f\d]{0,4}:){2,7}[a-f\d.]+(%[\w.-]+)?|` +
+	`\b[\w.-]+:\d+\b|\b\d{1,3}(\.\d{1,3}){3}\b)( \([\w.:%-]+\))?|` +
+	`\blookup [\w.-]+|/[\w.@+~-]+(/[\w.@+~-]+)+`)
+
+// Fail keeps the error without its addresses, before either report can name them.
+func (l *Ledger) Fail(id string, f Failure) {
+	f.Error = endpoint.ReplaceAllString(f.Error, "<address>")
+	l.with(id, func(op *Op) { op.Failures = append(op.Failures, f) })
+}
 
 // TimeOut records that id is given up at its timeout. It is never taken out of the count.
 func (l *Ledger) TimeOut(id string) { l.with(id, func(op *Op) { op.TimedOut = true }) }
@@ -182,6 +201,14 @@ type Recovery struct {
 	Completed int           `json:"completed"` // within the limit of bound 3 of their acknowledgement
 	Late      int           `json:"late"`      // started more than 50 ms after their moment
 	Span      time.Duration `json:"span"`      // from the first scheduled moment to the last acknowledgement
+	Retried   []Retry       `json:"retried,omitempty"`
+}
+
+// Retry names a new operation that needed another attempt.
+type Retry struct {
+	ID             string        `json:"id"`
+	ScheduledAfter time.Duration `json:"scheduledAfter"` // from the recovery
+	Failures       []Failure     `json:"failures"`
 }
 
 // Reconcile accounts for the operations of one cycle, as Cut returns them, against the rows
@@ -195,8 +222,8 @@ func Reconcile(cfg Config, ops []Op, rows map[string]Row, requested, recovered t
 		out.Late += one(op.late())
 		out.TimedOut += one(op.TimedOut)
 		out.Retries += max(op.Attempts-1, 0)
-		for class, n := range op.Failures {
-			out.Failures[class] += n
+		for _, f := range op.Failures {
+			out.Failures[f.Class]++
 		}
 		twice := row.Written > 1
 		for _, r := range row.Results {
@@ -287,6 +314,9 @@ func recovery(cfg Config, ops []Op, recovered time.Time) (r Recovery) {
 		}
 		r.IDs++
 		r.Late += one(op.late())
+		if op.Attempts > 1 && len(r.Retried) < 5 {
+			r.Retried = append(r.Retried, Retry{op.ID, op.Scheduled.Sub(recovered), op.Failures})
+		}
 		if op.Acked.IsZero() {
 			continue
 		}

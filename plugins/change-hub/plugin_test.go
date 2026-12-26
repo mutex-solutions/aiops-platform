@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -23,8 +25,162 @@ import (
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
 	jobsfake "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0/fake"
+	metricsfake "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0/fake"
+	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/entity"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
+
+// The plan says which GitOps controller owns the target. A write that such a controller undoes at its next
+// reconcile is offered with that warning, on the ticket that people decide on and in the ledger
+// (05-c3-pillars.md section 6.2).
+func TestAWriteThatGitOpsUndoesIsShownAsOne(t *testing.T) {
+	s := newSite(t, nil)
+	const owner = "kustomize.toolkit.fluxcd.io/name=shop"
+	mine, theirs := plan(1), plan(2)
+	theirs.Resolved = json.RawMessage(`{"uid":"u-2","managedBy":"` + owner + `"}`)
+	s.propose("acme", mine)
+	s.propose("acme", theirs)
+	tickets := s.floor.Tickets("acme")
+	if len(tickets) != 2 || strings.Contains(fmt.Sprintf("%+v", tickets[0]), "GitOps") || !strings.Contains(fmt.Sprintf("%+v", tickets[1]), "GitOps") || !strings.Contains(fmt.Sprintf("%+v", tickets[1]), owner) {
+		t.Errorf("the tickets are %+v, want the warning with its owner on the second alone", tickets)
+	}
+	// What somebody wrote on the object is one line of a bounded length, whatever it holds.
+	odd, err := json.Marshal(map[string]string{"managedBy": strings.Repeat("\n\x1b\"\U0001F6A2", 500)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs.Resolved = odd
+	if c := s.propose("acme", theirs); c.State != changes.PendingApproval || strings.ContainsAny(c.Plan.Warning(), "\n\x1b") || len(c.Plan.Warning()) > approval.MaxWarning {
+		t.Errorf("with an odd annotation the change is %s, with the warning %q", c.State, c.Plan.Warning())
+	}
+}
+
+// Each check on a change is counted, by what it asks and what it finds (03-c3-kernel.md section 6). One that
+// could not look is unreadable, and a round that does not ask a question counts none.
+func TestTheChecksAreCounted(t *testing.T) {
+	s := newSite(t, nil)
+	s.verifies()
+	series, m := metricsfake.New()
+	kerneltest.Mount(s.root, m)
+	if err := s.root.Settle(t.Context()); err != nil { // the child of the row that binds its metrics
+		t.Fatal(err)
+	}
+	c := s.approved("acme", plan(1))
+	s.report("acme", s.dispatch("acme", c.ID, plan(1)), applied)
+	s.runDue() // too early for the condition, and the write is not looked at yet
+	s.finds.Store(c.ID, findings(changes.VerdictStillPresent, ""))
+	s.clock.skip(window)
+	s.runDue()
+	got := map[string]float64{}
+	for _, x := range series.Series() {
+		if x.Name == "aiops_verify_checks_total" {
+			said := map[string]string{}
+			for _, l := range x.Labels {
+				said[l.Key] = l.Value
+			}
+			got[said["question"]+" "+said["finding"]] += x.Value
+		}
+	}
+	if want := map[string]float64{"condition not_yet": 2, "write written": 1}; !maps.Equal(got, want) {
+		t.Errorf("the checks are counted as %v, want %v", got, want)
+	}
+}
+
+// A change that is taken back is denied with its reason and by whom, and its ticket ends with it. Another
+// change of the plan that waits on the ticket keeps it, with the votes that it has.
+func TestAChangeThatIsTakenBackEndsItsTicket(t *testing.T) {
+	s := newSite(t, nil)
+	one, other := s.propose("acme", plan(1)), s.propose("acme", plan(1))
+	ticket := s.ticket("acme", one.ID)
+	if s.ticket("acme", other.ID) != ticket {
+		t.Fatal("two changes of one plan have a ticket each")
+	}
+	withdraw := func(id string) {
+		t.Helper()
+		if err := s.hub.Withdraw(s.as("acme"), id, "fake#amy", "the incident ended"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func() string {
+		for _, x := range s.floor.Tickets("acme") {
+			if x.ID == ticket {
+				return strings.TrimSpace(string(x.State) + " " + x.Reason)
+			}
+		}
+		return ""
+	}
+	withdraw(one.ID)
+	if got := state(); got != "open" {
+		t.Errorf("another change waits on the ticket, and it is %s", got)
+	}
+	if got, want := s.told("acme", one.ID), []string{"change.verdict denied  the incident ended"}; !slices.Equal(got, want) {
+		t.Errorf("the outbox holds %q, want %q", got, want)
+	}
+	if all := s.records("acme", one.ID); all[len(all)-1].Actor != "fake#amy" || all[len(all)-1].Action != "change.denied" || all[len(all)-1].Detail["approval"] != ticket {
+		t.Errorf("the chain ends with %+v", all[len(all)-1])
+	}
+	withdraw(other.ID)
+	if got, want := state(), "denied "+approval.ReasonWithdrawn; got != want {
+		t.Errorf("with nobody left the ticket is %q, want %q", got, want)
+	}
+	if err := s.tell("acme", ticket); err != nil { // and its event changes nothing
+		t.Fatal(err)
+	}
+	if got := s.get("acme", other.ID); got.State != changes.Denied || got.Reason != "the incident ended" {
+		t.Errorf("behind the event of its ticket the change is %s, %q", got.State, got.Reason)
+	}
+}
+
+// A process that ends between the two leaves the ticket to the job of the change. One that came to the
+// ticket meanwhile asks for another.
+func TestATicketThatNobodyGaveBackEndsByTheJob(t *testing.T) {
+	s := newSite(t, nil)
+	c := s.propose("acme", plan(1))
+	ticket := s.ticket("acme", c.ID)
+	s.exec("acme", "UPDATE change_record SET state = 'denied' WHERE id = $1", c.ID) // the job of the proposal is there still
+	s.clock.skip(time.Minute)
+	s.runDue()
+	if got := s.floor.Tickets("acme")[0]; got.State != approval.Denied || got.Reason != approval.ReasonWithdrawn {
+		t.Errorf("the ticket is %s, %q", got.State, got.Reason)
+	}
+	late := s.propose("acme", plan(1))
+	s.exec("acme", "UPDATE change_record SET approval_id = $2 WHERE id = $1", late.ID, ticket) // it got the ticket just before
+	if err := s.tell("acme", ticket); err != nil {
+		t.Fatal(err)
+	}
+	if got, now := s.get("acme", late.ID), s.ticket("acme", late.ID); got.State != changes.PendingApproval || now == ticket {
+		t.Errorf("a change that came to a ticket which was taken back is %s on the ticket %s", got.State, now)
+	}
+}
+
+// The ticket of a change goes with the change also where the ledger never had its id: the write of it failed, or
+// the process ended there, and the change was taken back before its job came to it.
+func TestATicketThatTheLedgerNeverHadEndsWithTheChange(t *testing.T) {
+	s := newSite(t, nil)
+	s.appends.Store(func(r audit.Record) error {
+		if r.Action == "change.pending_approval" {
+			return errBroken
+		}
+		return nil
+	})
+	c, err := s.hub.Propose(s.as("acme"), identitiesfake.Caller("acme", "alice", true), plan(1))
+	if all := s.floor.Tickets("acme"); err != nil || c.State != changes.Planned || len(all) != 1 || all[0].State != approval.Open {
+		t.Fatalf("the change is %s, %v, and the tickets are %+v; want one that the change does not know", c.State, err, all)
+	}
+	s.appends.Store(func(audit.Record) error { return nil })
+	if err := s.hub.Withdraw(s.as("acme"), c.ID, "fake#amy", "the incident ended"); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		s.clock.skip(time.Minute)
+		s.runDue()
+	}
+	if got, all := s.get("acme", c.ID), s.floor.Tickets("acme"); got.State != changes.Denied || len(all) != 1 || all[0].State != approval.Denied || all[0].Reason != approval.ReasonWithdrawn {
+		t.Errorf("the change is %s, and the tickets are %+v, want the one taken back with it", got.State, all)
+	}
+}
 
 func TestConfigIsChecked(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -37,6 +193,7 @@ func TestConfigIsChecked(t *testing.T) {
 		"a key under its tokens":    {map[string]any{"tokenTTL": "5m", "rotateEvery": "9m"}, "rotateEvery"},
 		"a key above its tokens":    {map[string]any{"tokenTTL": "5m", "rotateEvery": "10m"}, ""},
 		"no window":                 {map[string]any{"verifyWindow": "0s"}, "verifyWindow"},
+		"no lookback":               {map[string]any{"candidateLookback": "1s"}, "candidateLookback"},
 		"no deadline of a verifier": {map[string]any{"guard": map[string]any{"deadline": "0s"}}, "guard"},
 		"an unknown field":          {map[string]any{"ttl": "5m"}, "unknown field"},
 	} {
@@ -480,6 +637,77 @@ func TestTheRollbackPolicy(t *testing.T) {
 	}
 }
 
+// A second step of the same incident may write to the object of the first one inside its window. The object
+// then shows the later write: the first change did not fail, nobody is asked to go back to before both, and a
+// person looks. A write that no change of the ledger replaced has failed as ever.
+func TestALaterChangeOnTheSameTarget(t *testing.T) {
+	for _, second := range []bool{true, false} {
+		s := newSite(t, map[string]any{"verifyWindow": "1m"})
+		s.verifies()
+		a := s.approved("acme", plan(5))
+		s.finds.Store(a.ID, findings(changes.VerdictFailed, ""))
+		s.report("acme", s.dispatch("acme", a.ID, plan(5)), applied)
+		s.clock.skip(20 * time.Second)
+		if second {
+			b := s.approved("acme", plan(9))
+			s.finds.Store(b.ID, findings(changes.VerdictCleared, ""))
+			s.report("acme", s.dispatch("acme", b.ID, plan(9)), applied)
+		}
+		s.clock.skip(2 * time.Minute)
+		s.runDue()
+		got := s.get("acme", a.ID)
+		undo, err := s.hub.List(s.as("acme"), changes.Filter{RollbackOf: a.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if second && (got.State != changes.Uncertain || got.Verdict != changes.VerdictUncertain || got.Reason != "superseded" || len(undo) != 0) ||
+			!second && (got.State != changes.Failed || len(undo) != 1) {
+			t.Errorf("with a later change %v the first is %s with the verdict %s, for the reason %q, and has the rollbacks %+v", second, got.State, got.Verdict, got.Reason, undo)
+		}
+	}
+}
+
+// Neither the order of the calls nor that of their receipts says which write took last.
+func TestOverlappingWritesAskForNoRollback(t *testing.T) {
+	for _, order := range []string{"later", "earlier", "still open", "finished before"} {
+		s := newSite(t, map[string]any{"verifyWindow": "1m"})
+		s.verifies()
+		a, b := s.approved("acme", plan(5)), s.approved("acme", plan(9))
+		s.finds.Store(a.ID, findings(changes.VerdictFailed, ""))
+		s.finds.Store(b.ID, findings(changes.VerdictCleared, ""))
+		var other changes.ChangeToken
+		if order != "later" {
+			other = s.dispatch("acme", b.ID, b.Plan)
+			if order == "finished before" {
+				s.report("acme", other, applied)
+			}
+			s.clock.skip(time.Second)
+		}
+		call := s.dispatch("acme", a.ID, a.Plan)
+		if order == "later" {
+			s.clock.skip(time.Second)
+			other = s.dispatch("acme", b.ID, b.Plan)
+		}
+		s.clock.skip(time.Second)
+		s.report("acme", call, applied)
+		if order == "later" || order == "earlier" {
+			s.clock.skip(time.Second)
+			s.report("acme", other, applied)
+		}
+		s.clock.skip(2 * time.Minute)
+		s.runDue()
+		got := s.get("acme", a.ID)
+		undo, err := s.hub.List(s.as("acme"), changes.Filter{RollbackOf: a.ID})
+		if order == "finished before" {
+			if err != nil || got.State != changes.Failed || len(undo) != 1 {
+				t.Errorf("an earlier write: %s, rollbacks %+v, %v", got.State, undo, err)
+			}
+		} else if err != nil || got.State != changes.Uncertain || got.Verdict != changes.VerdictUncertain || got.Reason != changes.Superseded || len(undo) != 0 {
+			t.Errorf("other call %s: %s, %s for %q, rollbacks %+v, %v", order, got.State, got.Verdict, got.Reason, undo, err)
+		}
+	}
+}
+
 // A key is rotated while a token of it is open: that one still opens the way, takes its report, and
 // so does the next.
 func TestRotationKeepsTheLiveToken(t *testing.T) {
@@ -596,7 +824,7 @@ func TestAListIsLongerThanAPage(t *testing.T) {
 	for i := 1; i < n; i++ {
 		s.exec("acme", `INSERT INTO change_record SELECT tenant_id, id || $2, $3, reason, verdict, approval_id || $2, rollback_of, requester, tier, digest, token_id, token_ends, seen_at, held_at, created_at, updated_at
 			FROM change_record WHERE id = $1`, c.ID, fmt.Sprintf("%03d", i), string([]changes.State{changes.Denied, changes.PendingApproval}[i%2]))
-		s.exec("acme", "INSERT INTO change_plan SELECT tenant_id, change_id || $2, digest, doc, pre_state FROM change_plan WHERE change_id = $1", c.ID, fmt.Sprintf("%03d", i))
+		s.exec("acme", "INSERT INTO change_plan SELECT tenant_id, change_id || $2, digest, doc, pre_state, executor, action, target FROM change_plan WHERE change_id = $1", c.ID, fmt.Sprintf("%03d", i))
 	}
 	list := func(f changes.Filter) (ids []string) {
 		t.Helper()
@@ -622,6 +850,77 @@ func TestAListIsLongerThanAPage(t *testing.T) {
 	}
 	if _, err := s.hub.List(s.as("acme"), changes.Filter{After: "no"}); !errors.Is(err, changes.ErrUnknown) {
 		t.Errorf("a page behind no change = %v", err)
+	}
+}
+
+// What the ledger says of a change that a sender told of: the family of the payload says whether
+// automation made it, and never what the payload claims; a clock ahead does not make it newer than the
+// moment in which it was heard of; a second notice adds what it landed on; and the lookback is the one
+// of the config.
+func TestTheChangesOfTheSenders(t *testing.T) {
+	s := newSite(t, map[string]any{"candidateLookback": "2h", "guard": map[string]any{"deadline": "2s", "rest": "50ms"}})
+	ref := func(x string) entity.Ref {
+		r, err := entity.Parse(x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	web, node := ref("workload:prod/shop/Deployment/web"), ref("host:k8s/prod/n-1")
+	change := func(app string, start time.Time, on ...entity.Ref) signals.Signal {
+		return signals.Signal{Kind: signals.Change, State: signals.Firing, SourceID: app, IdempotencyKey: app, StartsAt: start, Targets: on,
+			Change: &signals.ChangeDetail{Source: "argocd\n", App: app, Revision: "r-1", Outcome: signals.Degraded, Actor: "platform", Summary: "a\x00 line\nand another"}}
+	}
+	began := s.clock.Now()
+	s.lands("acme", "gitops-signed", change("synced", began.Add(-time.Hour), web))
+	s.lands("acme", "gitops-signed", change("synced", began.Add(-time.Hour), node))
+	s.lands("acme", "generic-json", change("claims", began.Add(48*time.Hour), web), change("old", began.Add(-3*time.Hour), web))
+	s.lands("acme", "generic-json", signals.Signal{Kind: signals.Finding, State: signals.Firing, SourceID: "f", IdempotencyKey: "f", Finding: &signals.FindingDetail{Rule: "r"}})
+	got, err := s.hub.Candidates(s.as("acme"), changes.Scope{Key: web, Entities: []entity.Ref{node}, Began: began})
+	if err != nil || len(got.List) != 2 || !got.Since.Equal(began.Add(-2*time.Hour).UTC().Truncate(time.Microsecond)) {
+		t.Fatalf("the candidates are %+v, %v; want two since two hours before %s", got, err, began)
+	}
+	if c := got.List[0]; c.Actor != changes.Unknown || c.Start.After(s.clock.Now()) || !strings.HasPrefix(c.Summary, "claims ") {
+		t.Errorf("a change by its own word is %+v", c)
+	}
+	if c := got.List[1]; c.Actor != changes.Automation || c.Source != "argocd" || c.Outcome != "degraded" || c.Summary != "synced at the revision r-1: a\uFFFD line and another" || !strings.HasPrefix(c.ID, "ext-") {
+		t.Errorf("the change of the automation is %+v", c)
+	}
+	got, err = s.hub.Candidates(s.as("acme"), changes.Scope{Key: node, Began: began})
+	if err != nil || len(got.List) != 1 || got.List[0].Match != changes.MatchKey {
+		t.Errorf("on the host that the second notice names are %+v, %v", got.List, err)
+	}
+}
+
+// Each time that a sender tells of a change the outbox does too, with the id that the ledger has for it
+// and as the ledger has it, in the transaction that writes it there.
+func TestTheOutboxTellsOfTheChangesOfTheSenders(t *testing.T) {
+	s := newSite(t, nil)
+	web, err := entity.Parse("workload:prod/shop/Deployment/web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	began := s.clock.Now().Add(-time.Hour).UTC().Truncate(time.Microsecond)
+	for i, outcome := range []signals.Outcome{signals.Synced, signals.Degraded} {
+		s.lands("acme", "gitops", signals.Signal{Kind: signals.Change, State: signals.Firing, SourceID: "shop", IdempotencyKey: "shop", StartsAt: began, Targets: []entity.Ref{web},
+			Change: &signals.ChangeDetail{Source: "argocd", App: "shop", Revision: "r-1", Outcome: outcome}})
+		if _, err := s.outbox.RunDue(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		s.mu.Lock()
+		all := slices.Clone(s.heard["acme"])
+		s.mu.Unlock()
+		if len(all) != i+1 || all[i].Topic != changes.TopicTold {
+			t.Fatalf("the outbox holds %+v, want %d of %s", all, i+1, changes.TopicTold)
+		}
+		var told changes.Candidate
+		if err := json.Unmarshal(all[i].Payload, &told); err != nil {
+			t.Fatal(err)
+		}
+		has, err := s.hub.Landed(s.as("acme"), changes.Window{On: web, From: began, To: began, Limit: 10})
+		if err != nil || len(has.List) != 1 || !reflect.DeepEqual(has.List[0], told) || told.Outcome != string(outcome) {
+			t.Errorf("the outbox tells of %+v, and the ledger has %+v, %v", told, has, err)
+		}
 	}
 }
 
@@ -792,7 +1091,7 @@ func TestADispatchHoldsWhatItChecked(t *testing.T) {
 				t.Fatal(err)
 			}
 			digest := other.Digest()
-			s.exec("acme", "INSERT INTO change_plan (tenant_id, change_id, digest, doc, pre_state) VALUES ('acme', $1, $2, $3, '')", c.ID, digest[:], string(doc))
+			s.exec("acme", "INSERT INTO change_plan (tenant_id, change_id, digest, doc, pre_state, executor, action, target) VALUES ('acme', $1, $2, $3, '', $4, $5, $6)", c.ID, digest[:], string(doc), other.Executor, other.Action, other.Target.String())
 		}
 		var once sync.Once
 		do := func() {

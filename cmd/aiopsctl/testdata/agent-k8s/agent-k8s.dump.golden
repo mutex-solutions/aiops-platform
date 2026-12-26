@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump
-digest sha256:4b72e36555a7b20e1e62b7c56442d9483e4f1e69dcb75cc75591db950ddfa006
+digest sha256:217890c6fb977149c14ad92b911e9c8fbff8ec96cd6e508ada6afdc435076a4e
 roles all
 
 ##  (layer 0)
@@ -41,7 +41,7 @@ key fleetTemplates: fleet-composer
 key loader: loader
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:76e1e22433c1176ba93b5792b1caa7d0310da6af50ce3a5b7dc00cc76a16cc97 is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:c0f3c4821d4f219bdaf54399b445015af621e6cd67199a14ff1c907fe665afe5 is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)

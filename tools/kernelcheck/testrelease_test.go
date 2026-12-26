@@ -51,7 +51,7 @@ func TestWhoTakesTheTestRelease(t *testing.T) {
 	}
 
 	takes := map[string]string{"s2a-exit": "make s2a-exit ", "s2a-exit-local": "make s2a-exit ", "s2b-exit": "make s2b-exit", "s3-exit": "make s3-exit-steps",
-		"s3-exit-restart": "make s3-exit-restart ", "remote-runtime": "make remote-runtime", "systemd-units": "make systemd-units"}
+		"s3-exit-restart": "make s3-exit-restart ", "remote-runtime": "make remote-runtime", "systemd-units": "make systemd-units", "legs-b-to-f": "make acceptance "}
 	for _, name := range slices.Sorted(maps.Keys(ci.Jobs)) {
 		job, target := ci.Jobs[name], takes[name]
 		if target == "" {

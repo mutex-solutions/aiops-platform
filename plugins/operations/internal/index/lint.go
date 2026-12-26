@@ -78,21 +78,18 @@ func (r Rules) Lint(p Plugin) []Finding {
 		if is, ok := open(v.License); ok && (!is || strings.Contains(v.License, "Ref-")) {
 			soft(RuleLicence, "%s is under %s, which is not an open licence by ids of the SPDX License List", v.Version, v.License)
 		}
-		opened := len(v.Integrates) > 0 // whether each process that it drives states an open licence
 		for _, in := range v.Integrates {
 			if in.Credential == "broader" {
 				soft(RuleCredit, "%s declares credential: broader for %s", v.Version, in.System)
 			}
-			is, ok := open(in.License)
-			opened = opened && is
-			if ok && !is {
+			if is, ok := open(in.License); ok && !is {
 				soft(RuleDriven, "%s drives %s, which is under %s and not under an open licence", v.Version, in.System, in.License)
 			}
 			if !slices.Contains(systems, in.System) {
 				systems = append(systems, in.System)
 			}
 		}
-		if len(v.ToolText) > 0 && !opened {
+		if len(v.ToolText) > 0 && !Driven(v.Integrates) {
 			soft(RuleToolText, "%s records in %s what a server says of its tools, and integrates does not state an open licence for that server: state it, or describe the tools in your own words", v.Version, strings.Join(v.ToolText, ", "))
 		}
 		for _, c := range v.Content {
@@ -123,6 +120,17 @@ func (r Rules) Lint(p Plugin) []Finding {
 		}
 	}
 	return out
+}
+
+// Driven reports whether a plugin that integrates in may carry recorded texts of what it drives: it names
+// one process at least, and each under an open licence.
+func Driven(in []Integration) bool {
+	for _, x := range in {
+		if is, _ := open(x.License); !is {
+			return false
+		}
+	}
+	return len(in) > 0
 }
 
 // open reports whether the SPDX license expression e lets its user take an open licence:

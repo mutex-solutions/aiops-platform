@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,13 +17,17 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 )
 
@@ -147,51 +152,171 @@ func TestWaitsAreSpread(t *testing.T) {
 			t.Errorf("%d jobs of 8 busy tenants come back in second %d, and 50 may", n, at)
 		}
 	}
-	// A process with no handler leaves its jobs to the others for longer than they need to
-	// look, once in each round.
-	if offered <= river.FetchPollIntervalDefault*11/10 {
-		t.Errorf("a job is offered for %s, and a poll takes up to %s", offered, river.FetchPollIntervalDefault*11/10)
+}
+
+// A process that cannot run a job leaves it to the others for longer than they need to look for
+// jobs, whenever it comes anew, and withholds an old one for longer.
+func TestUnownedJobsAreOffered(t *testing.T) {
+	if offeredFor < river.FetchPollIntervalDefault*3/2 {
+		t.Errorf("a job is offered for %s, and a poll takes up to %s and a commit some more", offeredFor, river.FetchPollIntervalDefault*11/10)
 	}
-	at := func(age, round time.Duration) time.Duration {
-		r.waits, r.since = map[waiting]awaited{}, time.Now().Add(-round)
-		return r.unowned("q", "c", time.Now().Add(-age))
-	}
-	for _, age := range []time.Duration{0, time.Hour} {
-		if d := at(age, 0); d != 0 {
-			t.Errorf("a job of %s is withheld for %s at the start of a round", age, d)
+	r := &row{cfg: Config{Workers: 2}, waits: map[waiting]awaited{}, offers: map[int64]offer{}}
+	passes := func(d time.Duration) {
+		r.waits = map[waiting]awaited{}
+		for id, o := range r.offers {
+			r.offers[id] = offer{o.queue, o.first.Add(-d), o.since.Add(-d)}
 		}
 	}
-	if d := at(0, offered+withheld/2); d < withheld/4 || d > withheld {
-		t.Errorf("a job is withheld for %s in the middle of a pause of %s", d, withheld)
+	job := func(id int64) *river.Job[envelope] {
+		return &river.Job[envelope]{JobRow: &rivertype.JobRow{ID: id, Queue: "q", Kind: "c"}}
 	}
-	// Each round costs two writes of each such job, for as long as its plugin is disabled.
-	if d := at(time.Hour, offered+time.Second); d < longest-2*time.Second || d > longest {
-		t.Errorf("a job that has waited for an hour is withheld for %s, want about %s", d, longest)
+	withholds := func(what string, want time.Duration) {
+		t.Helper()
+		if d := r.lacks(job(1), false); d < want-100*time.Millisecond || d > want {
+			t.Errorf("%s the job waits %s, want %s", what, d, want)
+		}
+	}
+	withholds("anew", 0)
+	withholds("on offer", 0)
+	if ids := r.offered("q"); !slices.Equal(ids, []int64{1}) || len(r.offered("other")) > 0 {
+		t.Errorf("on offer are %v, want the job", ids)
+	}
+	passes(offeredFor)
+	if ids := r.offered("q"); len(ids) > 0 {
+		t.Errorf("%v are on offer after %s", ids, offeredFor)
+	}
+	withholds("once nobody took it", withheld)
+	withholds("brought forward since", 0) // and from then on
+	passes(offeredFor)
+	if d := r.lacks(job(1), true); d != 0 || len(r.offered("q")) != 1 {
+		t.Errorf("a job that its handler has just given back waits %s", d)
+	}
+	passes(2 * offeredFor)
+	withholds("once another process may have had it", 0)
+	passes(offeredFor + 30*time.Second)
+	withholds("half a minute later", 0)
+	passes(offeredFor)
+	withholds("half a minute later, once nobody took it", 2*withheld)
+	r.offers[1] = offer{"q", time.Now().Add(-time.Hour), time.Now().Add(-offeredFor)}
+	withholds("an hour later", longest)
+	passes(2 * longest)
+	for id := range int64(5) {
+		r.lacks(job(id+2), true)
+	}
+	if ids := r.offered("q"); len(ids) != 2 || len(r.offers) != 5 {
+		t.Errorf("a look passes over %d jobs, want no more than the workers; %d of 5 are kept", len(ids), len(r.offers))
 	}
 }
 
-// Two leaders that both make the run of one minute make one job (ADR-064 decision 11).
-func TestARunIsUniqueInItsMinuteOnDSN(t *testing.T) {
+// migrated is a pool on a schema of River that this provider made.
+func migrated(t *testing.T) *pgxpool.Pool {
+	t.Helper()
 	if os.Getenv("AIOPS_TEST_DSN") == "" {
 		t.Skip("AIOPS_TEST_DSN is unset")
 	}
 	ctx := t.Context()
-	conn, err := pgx.Connect(ctx, sqlfake.New(t).DSN)
+	cfg, err := pgxpool.ParseConfig(sqlfake.New(t).DSN)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close(context.Background())
-	if _, err := conn.Exec(ctx, "CREATE SCHEMA "+schema+"; SET search_path TO "+schema); err != nil {
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if _, err := pool.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
 	}
 	for v := range lineVersion {
-		if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 			return migrate(ctx, postgres{raw: tx}, sd.MigrationStep{Schema: schema, Role: "postgres", Version: v + 1})
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	tx, err := conn.Begin(ctx)
+	return pool
+}
+
+// A client takes jobs of the kinds alone that have a handler here, from the moment at which that
+// comes and until it begins to leave, and leaves a job that this process offers to the others
+// as it is. River itself reads its kinds once.
+func TestAClientTakesWhatItCanRunOnDSN(t *testing.T) {
+	pool := migrated(t)
+	ctx := t.Context()
+	inserts, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: schema})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const queue = "stable_deliver"
+	insert := func(name string, priority int) int64 {
+		k := kind{name: name, river: "one." + name, class: sd.QueueDeliver, plugin: "aiops/one"}
+		res, err := inserts.Insert(ctx, envelope{kind: k.river}, &river.InsertOpts{Queue: queue, Priority: priority, Metadata: k.stamp("acme")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Job.ID
+	}
+	idle, first, second, third := insert("idle", 1), insert("work", 2), insert("work", 3), insert("work", 4)
+	r := &row{cfg: Config{Workers: 10}, offers: map[int64]offer{}}
+	client := claims{riverpgxv5.New(pool), r}.GetExecutor()
+	takes := func(what string, n int, want ...int64) {
+		t.Helper()
+		res, err := client.JobGetAvailable(ctx, &riverdriver.JobGetAvailableParams{ClientID: "this", Kind: []string{"one.idle", "one.work"},
+			MaxAttemptedBy: 100, MaxToLock: n, Queue: queue, Schema: schema})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []int64
+		for _, j := range res.Jobs {
+			got = append(got, j.ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: a look takes %v, want %v", what, got, want)
+		}
+	}
+	waits := func(what string, id int64) {
+		t.Helper()
+		var as string
+		if err := pool.QueryRow(ctx, "SELECT concat_ws(' ', state, attempt, coalesce(cardinality(attempted_by), 0)) FROM river_job WHERE id = $1", id).Scan(&as); err != nil || as != "available 0 0" {
+			t.Errorf("%s: the job is %q, %v; want it as it was", what, as, err)
+		}
+	}
+	takes("with no handler", 5)
+	root := kerneltest.New(t)
+	fiber := root.Plugin(kernel.Define(kernel.Plugin{ID: "aiops-test/one", Apply: func(c *kernel.Context, _ any) error {
+		return r.handlers.add(c, owned{"", "one.work"}, "work", func(context.Context, jobs.Job) error { return nil })
+	}}), nil)
+	if err := fiber.Await(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.offers[first] = offer{queue: queue, since: time.Now()}
+	takes("beside a job on offer", 1, second)
+	waits("a job on offer", first)
+	waits("a job behind the last that was asked for", third)
+	r.offers[third] = offer{queue: "platform_deliver", since: time.Now()} // a job of another queue
+	takes("the last one", 5, third)
+	waits("a job on offer", first)
+	takes("the job on offer alone", 5)
+	waits("a job on offer", first)
+	r.offers[first] = offer{queue: queue, since: time.Now().Add(-offeredFor)}
+	takes("once the offer is over", 5, first)
+	last := insert("work", 1)
+	if err := fiber.Dispose(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := fiber.Await(ctx); err != nil {
+		t.Fatal(err)
+	}
+	takes("once the handler has left", 5)
+	waits("a job whose handler has left", last)
+	waits("a job with no handler", idle)
+}
+
+// Two leaders that both make the run of one minute make one job (ADR-064 decision 11).
+func TestARunIsUniqueInItsMinuteOnDSN(t *testing.T) {
+	ctx := t.Context()
+	tx, err := migrated(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

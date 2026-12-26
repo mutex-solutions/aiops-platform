@@ -1,11 +1,13 @@
 # The profile self-host-full on one VM (02-c2-containers.md section 4.2): the services of dev.yaml with
 # the same images, configurations and networks, and what a site needs beside them. It is one
 # process of each and one disk: the loss of the machine is the loss of the site, so back up the
-# state directory, the database and the object store. Start:
+# state directory, the database and the object store. docs/install/self-host-full.md goes through it, with the
+# options for the people, the model, the clusters and the notices of the site. Start:
 #
 #   self-host-full/prepare.sh --home <site home> --state <directory> --bootstrap <release>/bootstrap.sql \
 #     --edge-host <name> --platform-health <url>
 #   docker compose --env-file <directory>/.env -f self-host-full.yaml up --detach
+#   ../helm/aiops/connect.sh --state <directory>
 #
 # Beside dev: the kernel runs the profile self-host-full; the alert router has the platform-health
 # receiver, without which nothing starts (ADR-021 decision 8); alert-rules hands the rule files of
@@ -13,9 +15,8 @@
 # database `dashboard` of kernel-db (08-profiles-roadmap-adrs.md section 4.1). harness-sidecar and
 # oncall-engine run only for an operator who names their image and starts their compose profile.
 #
-# The networks are those of dev.yaml and three more: dashboards, from the dashboards to their
-# database, and optional, from the kernel to a process of an optional upstream, both with no route
-# out; and outbound, by which the alert router in the metrics store, and nothing else, reaches the
+# The networks are those of dev.yaml and two more: optional, from the kernel to a process of an
+# optional upstream, with no route out; and outbound, by which the alert router in the metrics store, and nothing else, reaches the
 # platform-health receiver with no help of the kernel.
 name: aiops-self-host-full
 
@@ -45,6 +46,8 @@ services:
       - ${AIOPS_STATE}/refs:${AIOPS_STATE}/refs:ro
       - ${AIOPS_STATE}/patch:${AIOPS_STATE}/patch:ro
       - ${AIOPS_STATE}/gateway:/etc/gateway
+      # The image holds no authorities of certificates (ADR-044 decision 17). prepare.sh copies them.
+      - ${AIOPS_STATE}/authorities.pem:/etc/ssl/certs/ca-certificates.crt:ro
     networks:
       store: {}
       routed: {aliases: [kernel-admin]}
@@ -66,7 +69,7 @@ services:
     environment:
       POSTGRES_DB: aiops
       POSTGRES_PASSWORD_FILE: /run/aiops/superuser-password
-    # The first start runs the bootstrap file of the release and sets the four passwords
+    # The first start runs the bootstrap file of the release and sets the five passwords
     # (ADR-064 decision 23).
     volumes:
       - ${AIOPS_STATE}/data/kernel-db:/var/lib/postgresql/data
@@ -136,6 +139,19 @@ services:
     depends_on: [kernel, metrics-store, logs-store, traces-store, profiles-store]
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
+
+  # The way of an alert from the alert router to the kernel (self-host-full/alert-path.yaml). It passes on
+  # the ingest alone.
+  alert-path:
+    image: envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
+    user: ${AIOPS_UID}:${AIOPS_GID}
+    command: [-c, /etc/alert-path/alert-path.yaml, --use-dynamic-base-id]
+    volumes: ["./self-host-full/alert-path.yaml:/etc/alert-path/alert-path.yaml:ro"]
+    networks: [stack, routed]
+    depends_on: [kernel]
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
 
   metrics-store:
     image: grafana/mimir:3.2.4@sha256:e4ff85d922c7c0a5131576d2659a1b98b3abfd73c92448dccf8ad3a6049a7ed8
@@ -215,7 +231,7 @@ services:
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/aiops/admin-password
       GF_DATABASE_URL__FILE: /run/aiops/database-url
       # Nothing is reported to its vendor and nothing is fetched at a start: the image
-      # brings the plugins of the four data sources.
+      # brings the plugins of the data sources.
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
@@ -223,7 +239,7 @@ services:
       GF_PLUGINS_PREINSTALL_DISABLED: "true"
     volumes:
       - ./config/dashboard-ui:/etc/aiops/provisioning:ro
-      - ../dashboards:/etc/aiops/dashboards:ro
+      - ../../dist/bundles/aiops-dashboards/dashboards:/etc/aiops/dashboards:ro
       - ${AIOPS_STATE}/dashboard-ui:/run/aiops:ro
       - ${AIOPS_STATE}/tls/ca.pem:/run/aiops-tls/ca.pem:ro
       - ${AIOPS_STATE}/data/dashboard-ui:/var/lib/grafana
@@ -237,10 +253,17 @@ services:
   # The processes of an optional upstream (00-decisions.md section 3.2). Neither is part of an install:
   # an operator who enabled the plugin puts AIOPS_HARNESS_SIDECAR_IMAGE or AIOPS_ONCALL_ENGINE_IMAGE,
   # a reference by digest at the registry of its project, into the environment, and starts it with
-  # --profile harness-sidecar or --profile oncall-engine. The kernel alone reaches it.
+  # --profile harness-sidecar or --profile oncall-engine. The kernel alone reaches it. No plugin of 0.1.0 drives
+  # a harness-sidecar: the external harness is held back from it (ADR-003 decision 11).
   harness-sidecar:
     profiles: [harness-sidecar]
     image: ${AIOPS_HARNESS_SIDECAR_IMAGE:-set-AIOPS_HARNESS_SIDECAR_IMAGE}
+    # What aiopsctl harness setup wrote.
+    entrypoint: [python, -u, server.py]
+    env_file: ["${AIOPS_HARNESS_SIDECAR_DIR:-set-AIOPS_HARNESS_SIDECAR_DIR}/harness.env"]
+    volumes: ["${AIOPS_HARNESS_SIDECAR_DIR:-/set-AIOPS_HARNESS_SIDECAR_DIR}:/etc/aiops-harness:ro"]
+    read_only: true
+    tmpfs: [/tmp]
     networks: [optional]
     restart: unless-stopped
     security_opt: [no-new-privileges:true]

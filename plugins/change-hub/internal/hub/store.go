@@ -16,7 +16,10 @@ import (
 
 // schema is version 1. Each table is one of the tenant of the handle. change_plan has every plan
 // that a change had, of which digest names the one of now. The index on approval_id is what keeps
-// one ticket from letting two changes through.
+// one ticket from letting two changes through. external_change has what senders told of, and
+// change_target every change that wrote, by each thing that it is on. change_view is what the dashboards
+// read, the changes of both kinds of the tenant default (ADR-064, the addition on the reader login): it
+// reads columns and no plan, since one document that PostgreSQL does not read would fail it for all.
 const schema = `CREATE TABLE change_record (
 	tenant_id text NOT NULL,
 	id text NOT NULL,
@@ -46,6 +49,9 @@ CREATE TABLE change_plan (
 	digest bytea NOT NULL,
 	doc text NOT NULL,
 	pre_state text NOT NULL,
+	executor text NOT NULL,
+	action text NOT NULL,
+	target text NOT NULL,
 	PRIMARY KEY (tenant_id, change_id, digest)
 );
 CREATE TABLE change_receipt (
@@ -63,7 +69,35 @@ CREATE TABLE verification (
 	reason text NOT NULL,
 	at timestamptz NOT NULL,
 	PRIMARY KEY (tenant_id, change_id)
-);`
+);
+CREATE TABLE external_change (
+	tenant_id text NOT NULL,
+	id text NOT NULL,
+	source text NOT NULL,
+	app text NOT NULL,
+	revision text NOT NULL,
+	outcome text NOT NULL,
+	actor_kind text NOT NULL,
+	summary text NOT NULL,
+	targets text NOT NULL,
+	at timestamptz NOT NULL,
+	PRIMARY KEY (tenant_id, id)
+);
+CREATE TABLE change_target (
+	tenant_id text NOT NULL,
+	entity text NOT NULL,
+	change_id text NOT NULL,
+	external boolean NOT NULL,
+	at timestamptz NOT NULL,
+	PRIMARY KEY (tenant_id, entity, change_id)
+);
+CREATE INDEX change_target_at ON change_target (tenant_id, entity, at DESC, change_id);
+CREATE VIEW change_view WITH (security_barrier) AS SELECT x.*, coalesce(applied_at, created_at) AS at FROM (
+	SELECT r.id, 'platform' AS source, p.executor AS actor, p.action AS summary, p.target AS targets, r.state, r.verdict, r.reason,
+		r.requester, r.tier, r.approval_id, r.rollback_of, r.created_at, (SELECT min(w.at) FROM change_receipt w WHERE w.tenant_id = r.tenant_id AND w.change_id = r.id) AS applied_at, r.updated_at
+	FROM change_record r LEFT JOIN change_plan p ON p.tenant_id = r.tenant_id AND p.change_id = r.id AND p.digest = r.digest WHERE r.tenant_id = 'default'
+	UNION ALL SELECT id, source, actor_kind, btrim(concat_ws(' ', app, revision, summary)), (SELECT string_agg(t, ' ') FROM json_array_elements_text(CASE WHEN targets = 'null' THEN '[]' ELSE targets END::json) t), outcome, '', '',
+		'', NULL, '', '', at, at, at FROM external_change WHERE tenant_id = 'default') x;`
 
 type (
 	none   struct{}
@@ -120,6 +154,9 @@ type (
 		Digest   []byte `sql:"digest"`
 		Doc      string `sql:"doc"`       // the plan without its pre-state
 		PreState string `sql:"pre_state"` // of the last dispatch, "" for none
+		Executor string `sql:"executor"`
+		Action   string `sql:"action"`
+		Target   string `sql:"target"`
 	}
 	ofChange struct {
 		ChangeID string `sql:"change_id"`
@@ -179,7 +216,7 @@ func Durable() durable.Spec {
 			Version:    1,
 			Migrations: []durable.Migration{{Version: 1, Kind: durable.MigrationExpand, SQL: schema}},
 			Catalog: sql.Catalog{Operations: []sql.OperationDecl{addChange, getChange, holdChange, setChange, seeCall, listChanges, listInState, listRollbacks, listOnTicket,
-				putPlan, getPlan, addReceipt, getReceipt, addVerdict}},
+				putPlan, getPlan, addReceipt, getReceipt, addVerdict, putExternal, getExternal, putTarget, dropTarget, listTargets, listLanded}},
 		},
 	}
 }
@@ -187,11 +224,11 @@ func Durable() durable.Spec {
 // held is a change with what the ledger alone knows of it.
 type held struct {
 	changes.Change
-	ticket  string    // of its approval, "" for one that is still to be asked for
-	token   string    // the nonce of the open token, "" for none
-	ends    time.Time // of that token
-	seen    time.Time // the last sign of life of the process that signed it
-	applied time.Time // when the receipt came
+	ticket string    // of its approval, "" for one that is still to be asked for
+	token  string    // the nonce of the open token, "" for none
+	ends   time.Time // of that token
+	seen   time.Time // the last sign of life of the process that signed it
+	back   bool      // it is taken back now, of which no ticket tells
 }
 
 func read(ctx context.Context, tx sql.Tx, id string, x record, err error) (c held, _ error) {
@@ -218,7 +255,7 @@ func read(ctx context.Context, tx sql.Tx, id string, x record, err error) (c hel
 	}
 	got, err := sql.ExecList(ctx, tx, getReceipt, ofChange{x.ID})
 	if err == nil && len(got) > 0 {
-		c.applied, c.Receipt = got[0].At.UTC(), &changes.Receipt{}
+		c.Applied, c.Receipt = got[0].At.UTC(), &changes.Receipt{}
 		err = json.Unmarshal([]byte(got[0].Doc), c.Receipt)
 	}
 	return c, err
@@ -240,7 +277,7 @@ func (c *held) write(ctx context.Context, tx sql.Tx) (record, error) {
 	p.PreState = nil
 	doc, err := json.Marshal(p)
 	if err == nil {
-		_, err = sql.Exec(ctx, tx, putPlan, planRow{c.ID, digest[:], string(doc), string(c.Plan.PreState)})
+		_, err = sql.Exec(ctx, tx, putPlan, planRow{c.ID, digest[:], string(doc), string(c.Plan.PreState), p.Executor, p.Action, p.Target.String()})
 	}
 	return record{ID: c.ID, State: string(c.State), Reason: c.Reason, Verdict: string(c.Verdict), ApprovalID: c.ticket, RollbackOf: c.Plan.RollbackOf, Requester: c.Requester,
 		Tier: int32(c.Tier), Digest: digest[:], TokenID: c.token, TokenEnds: c.ends, SeenAt: c.seen, HeldAt: c.Updated, CreatedAt: c.Created, UpdatedAt: c.Updated}, err

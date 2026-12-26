@@ -195,18 +195,28 @@ func (r registry) Register(c *kernel.Context, name string, o notifiers.Options, 
 
 func (r registry) Inventory() []notifiers.Registration { return r.d.table.Inventory() }
 
-func (r registry) Targets(ctx context.Context, class notifiers.Class) (out []string) {
-	if err := r.d.trees(ctx); err != nil {
-		// The rows of a tree that is not there are not known, and neither is what they stand for.
-		r.d.log.Warn("the targets of a tenant are not known: its tree cannot be made", "tenant", tenantOf(ctx), "class", class, "error", err)
-		return nil
+func (r registry) Targets(ctx context.Context, class notifiers.Class) (out []string, err error) {
+	leave, ok := r.d.act.Enter()
+	if !ok {
+		return nil, fmt.Errorf("notifications after release: %w", kernel.ErrInactive)
 	}
+	defer leave()
+	if tenantOf(ctx) == "" {
+		return nil, tenants.ErrNoTenant
+	}
+	if err := cmp.Or(ctx.Err(), r.d.trees(ctx)); err != nil { // the rows of a tree that is not there are not known
+		return nil, err
+	}
+	away := r.d.table.Away(ctx) // before the names are read: a row that comes meanwhile is asked for once too often
 	for _, e := range r.d.table.All(ctx) {
 		if e.Value.takes(class) == nil {
 			out = append(out, e.Name)
 		}
 	}
-	return out
+	if away != "" {
+		err = fmt.Errorf("%w: %s", notifiers.ErrAway, away)
+	}
+	return out, err
 }
 
 func (r registry) Notify(ctx context.Context, n notifiers.Notification) (string, error) {

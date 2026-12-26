@@ -19,6 +19,10 @@ service FleetService {
   rpc PutPipeline(PutPipelineRequest) returns (PutPipelineReply);
   // ListPipelines lists the current revision of each pipeline, by name.
   rpc ListPipelines(ListPipelinesRequest) returns (ListPipelinesReply);
+  // ListRevisions lists the revisions of one pipeline, the newest first, page by page.
+  rpc ListRevisions(ListRevisionsRequest) returns (ListRevisionsReply);
+  // RestoreRevision publishes an older revision of a pipeline again, as its next one.
+  rpc RestoreRevision(RestoreRevisionRequest) returns (RestoreRevisionReply);
   // CreateBootstrapToken makes a token with which agents enrol. Its text is in this answer alone.
   rpc CreateBootstrapToken(CreateBootstrapTokenRequest) returns (CreateBootstrapTokenReply);
   // RevokeBootstrapToken ends a bootstrap token. The agents that enrolled with it stay.
@@ -106,6 +110,7 @@ message Pipeline {
   string published_at = 5;
   int32 parsed = 6;    // the configurations that were composed and parsed for the revision
   string document = 7; // JSON, with every default
+  string operation = 8; // create, update or restore: what made the revision
 }
 
 message PutPipelineRequest {
@@ -122,6 +127,26 @@ message ListPipelinesRequest {}
 
 message ListPipelinesReply {
   repeated Pipeline pipelines = 1;
+}
+
+message ListRevisionsRequest {
+  string name = 1;
+  int32 before = 2;    // the revisions below this number; 0 for all
+  int32 page_size = 3; // 0 for 20, at most 100
+}
+
+message ListRevisionsReply {
+  repeated Pipeline revisions = 1; // before is the number of the last one for the next page
+}
+
+message RestoreRevisionRequest {
+  string name = 1;
+  int32 revision = 2;
+  bool validate_only = 3;
+}
+
+message RestoreRevisionReply {
+  Pipeline pipeline = 1; // as published, or as it would be
 }
 
 message CreateBootstrapTokenRequest {

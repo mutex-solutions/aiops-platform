@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kubetest"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
@@ -53,16 +54,17 @@ const nothing = "[]\n"
 // approvers ann and bob.
 type spine struct {
 	*harness.Proc
-	db     *sqlfake.Bundle
-	refs   string
-	people *harness.Operators
-	hook   *hook
-	layers map[string]string // what the files of the layers hold between two attempts
-	fail   string            // while it exists, approval fails
-	far    string            // has a line for each write at the far end of an executor
-	ops    uint64
-	seq    int
-	wrote  int // the writes that were approved
+	db       *sqlfake.Bundle
+	refs     string
+	people   *harness.Operators
+	hook     *hook
+	layers   map[string]string  // what the files of the layers hold between two attempts
+	fail     string             // while it exists, approval fails
+	far      string             // has a line for each write at the far end of an executor
+	clusters []*kubetest.Server // the clusters, which are far ends too
+	ops      uint64
+	seq      int
+	wrote    int // the writes that were approved
 }
 
 // hook is the far end of the webhook.
@@ -229,7 +231,12 @@ func (s *spine) noCall(t *testing.T) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Error(err)
 	}
-	if n, far := s.calls(t), strings.Count(string(b), "\n"); n != s.wrote || far != s.wrote {
+	n, far := s.calls(t), strings.Count(string(b), "\n")
+	for _, cluster := range s.clusters {
+		_, writes := cluster.Traffic()
+		far += writes
+	}
+	if n != s.wrote || far != s.wrote {
 		t.Errorf("an executor was called %d times, %d writes reached a far end, and %d were approved", n, far, s.wrote)
 	}
 }
@@ -261,15 +268,17 @@ func (s *spine) over(layer, lines string) map[string]string {
 // with applies the profile layer with lines behind it, which has to pass, and takes them back when t ends.
 func (s *spine) with(t *testing.T, lines string) {
 	t.Helper()
-	apply := func(lines string) {
-		t.Helper()
-		s.submits(t, s.over(profileLayer, lines))
-		if op := s.applied(t); op.Status != "passed" {
-			t.Fatalf("the lines %q: %+v", lines, op)
-		}
+	s.applies(t, lines)
+	t.Cleanup(func() { s.applies(t, "") })
+}
+
+// applies has the process run on the profile layer with lines behind it.
+func (s *spine) applies(t *testing.T, lines string) {
+	t.Helper()
+	s.submits(t, s.over(profileLayer, lines))
+	if op := s.applied(t); op.Status != "passed" {
+		t.Fatalf("the lines %q: %+v", lines, op)
 	}
-	apply(lines)
-	t.Cleanup(func() { apply("") })
 }
 
 // rejected has the running process apply files, which it must reject, and returns what it says. The
@@ -365,8 +374,14 @@ const asked = `{"executor": %q, "action": "mark", "target": "workload:prod/shop/
 func (s *spine) asks(t *testing.T, tenant, executor string) change {
 	t.Helper()
 	s.seq++
+	return s.asksFor(t, tenant, fmt.Sprintf(asked, executor, s.seq))
+}
+
+// asksFor is asks with the body of the request.
+func (s *spine) asksFor(t *testing.T, tenant, body string) change {
+	t.Helper()
 	c := change{}
-	s.says(t, tenant, "cat", "POST /v1/changes", fmt.Sprintf(asked, executor, s.seq), &c)
+	s.says(t, tenant, "cat", "POST /v1/changes", body, &c)
 	c.tenant = tenant
 	if c.ticket = s.ticket(t, c, "open"); c.State != "pending_approval" || c.ticket == "" {
 		t.Fatalf("a new change is %+v", c)

@@ -654,7 +654,7 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 		}
 		// The rows of the toy dispatcher, the toy caller and teststate of the test release
 		// enter dev through the profile layer of the home (ADR-060 decision 38).
-		exitenv.Write(t, filepath.Join(home, "profiles", "dev", "aiops.patch.yml"), exitenv.AdminLayer+"- insert:\n"+
+		exitenv.Write(t, filepath.Join(home, "profiles", "dev", "aiops.patch.yml"), exitenv.AdminLayer+exitenv.NoFollower+"- insert:\n"+
 			"    - {id: state, plugin: aiops-test/test-state, roles: [api]}\n"+
 			"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api, worker]}\n"+
 			"    - {id: caller, plugin: aiops/example-caller, roles: [api, worker]}\n")
@@ -666,7 +666,7 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, want := exitenv.Read(t, filepath.Join(home, "profiles", "dev", "profile.yaml")), strings.Replace(string(dev), "bundles: [aiops-core, aiops-base, aiops-stack, agent-base, aiops-selfhost, aiops-dev]\n", "bundles: [aiops-core, aiops-base, aiops-stack, agent-base, aiops-selfhost, aiops-dev, acme/echo]\n", 1); got != want {
+		if got, want := exitenv.Read(t, filepath.Join(home, "profiles", "dev", "profile.yaml")), strings.Replace(string(dev), "bundles: [aiops-core, aiops-base, aiops-datasources, aiops-stack, aiops-dashboards, agent-base, aiops-pillars-mvp, aiops-selfhost, aiops-dev]\n", "bundles: [aiops-core, aiops-base, aiops-datasources, aiops-stack, aiops-dashboards, agent-base, aiops-pillars-mvp, aiops-selfhost, aiops-dev, acme/echo]\n", 1); got != want {
 			t.Errorf("profiles/dev/profile.yaml of the home is %q; want %q", got, want)
 		}
 		if b := exitenv.Read(t, filepath.Join(home, "bundles", "acme", "echo", "bundle.yaml")); !strings.Contains(b, "enabled: false") {
@@ -745,7 +745,7 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 		if got := exitenv.Read(t, filepath.Join(home, "content", "globex", "connector-echo", "README.md")); got != exitenv.Read(t, filepath.Join("testdata", "pack", "content", "README.md")) {
 			t.Errorf("the content install unpacked is %q", got)
 		}
-		if got := exitenv.Read(t, filepath.Join(home, "profiles", "dev", "profile.yaml")); !strings.Contains(got, "bundles: [aiops-core, aiops-base, aiops-stack, agent-base, aiops-selfhost, aiops-dev, acme/echo, "+packID+"]\n") {
+		if got := exitenv.Read(t, filepath.Join(home, "profiles", "dev", "profile.yaml")); !strings.Contains(got, "bundles: [aiops-core, aiops-base, aiops-datasources, aiops-stack, aiops-dashboards, agent-base, aiops-pillars-mvp, aiops-selfhost, aiops-dev, acme/echo, "+packID+"]\n") {
 			t.Errorf("profiles/dev/profile.yaml is %q; want the pack's bundle appended", got)
 		}
 		if b := exitenv.Read(t, filepath.Join(home, "bundles", "globex", "connector-echo", "bundle.yaml")); strings.Contains(b, "enabled: true") || !strings.Contains(b, "enabled: false") {
@@ -776,7 +776,7 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 		_, disabled := exitenv.Dev(t)
 		for _, r := range s.Rows {
 			if (r.State == "ACTIVE") == slices.Contains(disabled, r.ID) {
-				t.Errorf("the row %s of the composition is %s %q, and dev ships %v alone disabled", r.ID, r.Mount, r.State, disabled)
+				t.Errorf("the row %s of the composition is %s %q, and %v alone are disabled", r.ID, r.Mount, r.State, disabled)
 			}
 		}
 	})
@@ -808,8 +808,9 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 	})
 	// C6: the composition holds what the profile says and no more: its rows are those of
 	// the bundles of the shipped dev, of the site's profile layer and of the two
-	// artifacts, and each plugin's manifest in the signed
-	// manifest of the site has the scope process alone.
+	// artifacts, groups included. Each installed artifact mounts under a group row, and
+	// neither artifact's bundle inserts another group. Each plugin's manifest in the
+	// signed manifest of the site has the scope process alone.
 	t.Run("C6", func(t *testing.T) {
 		m.T = t
 		s := state(t, func(s teststate.State) bool { return true })
@@ -819,16 +820,16 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 		}
 		var plugins []string
 		for _, r := range s.Rows {
-			if r.Plugin == "core:group" {
+			plugins = append(plugins, r.Plugin)
+			if r.Plugin == "core:group" { // no manifest to check for process scope
 				continue
 			}
-			plugins = append(plugins, r.Plugin)
 			if man, err := boot.ReadManifest(r.Plugin, d.Plugins[r.Plugin].Manifest, boot.ManifestLenient); err != nil || !slices.Equal(man.Scope, []string{"process"}) {
 				t.Errorf("the row %s of %s has the scope %v, %v; want process alone", r.ID, r.Plugin, man.Scope, err)
 			}
 		}
 		slices.Sort(plugins)
-		want, _ := exitenv.Dev(t, "acme/echo", "aiops-test/test-state", "aiops/example-caller", "aiops/example-dispatch", "aiops/example-echoer")
+		want, _ := exitenv.Dev(t, "core:group", "core:group", "acme/echo", "aiops-test/test-state", "aiops/example-caller", "aiops/example-dispatch", "aiops/example-echoer")
 		if !slices.Equal(plugins, want) {
 			t.Errorf("the composition's rows are of %v; want %v", plugins, want)
 		}

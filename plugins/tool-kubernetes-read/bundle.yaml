@@ -1,0 +1,5 @@
+# The row of aiops/tool-kubernetes-read as an artifact carries it: one row, disabled. In a cluster it
+# reads that one with the ServiceAccount of its pod. A site elsewhere names in kubeconfig the secret that
+# holds a read-only kubeconfig.
+- insert:
+    - {id: tool-kubernetes-read, plugin: aiops/tool-kubernetes-read, roles: [worker], enabled: false, config: {}}

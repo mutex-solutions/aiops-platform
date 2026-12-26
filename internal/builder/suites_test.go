@@ -34,7 +34,8 @@ func TestSuiteBinaries(t *testing.T) {
 	files := SuitesGo(map[string]int{"commands": 1, "echoers": 1, "stampers": 1},
 		[]SuitePlugin{{Package: rootModule + "/examples/echoer", Accessor: "Plugin", Registers: []string{"echoers"}},
 			{Package: rootModule + "/examples/stamper", Accessor: "Plugin", Registers: []string{"stampers"}}})
-	if got := slices.Sorted(maps.Keys(files)); !slices.Equal(got, []string{"suites/commands/suite_test.go", "suites/echoers/suite_test.go", "suites/scenario-echo/scenario_test.go", "suites/stampers/suite_test.go"}) {
+	if got := slices.Sorted(maps.Keys(files)); !slices.Equal(got, []string{"suites/commands/suite_test.go", "suites/echoers/suite_test.go", "suites/notifiers/suite_test.go",
+		"suites/scenario-echo/scenario_test.go", "suites/signals/suite_test.go", "suites/stampers/suite_test.go", "suites/tools/suite_test.go"}) {
 		t.Fatalf("the test files %v", got)
 	}
 	tmp := t.TempDir()

@@ -1,0 +1,6 @@
+# The rule counts from the last sample of the agent, which is up to a minute before the link went.
+version: 1
+case: web-link-down
+rootCause: host:agent/web-1 # its name in the lab: the grader puts the id of its agent there
+rule: host-down
+firstAlert: {from: 9m, to: 20m}

@@ -41,42 +41,42 @@ func caller() def.Caller {
 	return def.Caller{Env: func(n string) (string, bool) { return "pw", n == def.KeyPasswordVar }}
 }
 
-// pairs are the key pairs that the tests share: the password of a private key is stretched with
-// scrypt, which takes seconds under the race detector. They have the least work that a reader of
-// such a key takes, which halves each signature. asked counts the pairs of each test.
-var pairs = struct {
+// pairs are the key pairs of the test process, which one test after the other gets in the same order:
+// no two of one test are the same. To encrypt a key and to read it again stretches its password with
+// scrypt, which takes seconds under the race detector and was most of the time of this package, so
+// each is made once and has the parameters of the older keys of cosign, which are the smallest that a
+// reader takes. TestGenerateKeyWritesCosignFiles has a pair of key generate.
+var pairs struct {
 	sync.Mutex
-	made  [][2][]byte
-	asked map[string]int
-}{asked: map[string]int{}}
+	made [][2][]byte    // the PEM blocks of the private key and of the public one
+	used map[string]int // by the name of a test, how many it has
+}
 
-// generate writes a key pair under dir, another one at each call of a test, and returns its prefix.
-func generate(t testing.TB, _ Library, dir, name string) string {
+// generate writes a key pair under dir and returns its prefix.
+func generate(t testing.TB, dir, name string) string {
 	t.Helper()
 	pairs.Lock()
 	defer pairs.Unlock()
 	test, _, _ := strings.Cut(t.Name(), "/")
-	n := pairs.asked[test]
-	pairs.asked[test]++
+	n := pairs.used[test]
 	if n == len(pairs.made) {
 		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
 		der, err := x509.MarshalPKCS8PrivateKey(k)
-		if err != nil {
+		pub, perr := x509.MarshalPKIXPublicKey(&k.PublicKey)
+		enc, eerr := encrypted.EncryptWithCustomKDFParameters(der, []byte("pw"), encrypted.Legacy)
+		if err := errors.Join(err, perr, eerr); err != nil {
 			t.Fatal(err)
 		}
-		sealed, err := encrypted.EncryptWithCustomKDFParameters(der, []byte("pw"), encrypted.Legacy)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pub, err := x509.MarshalPKIXPublicKey(&k.PublicKey)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pairs.made = append(pairs.made, [2][]byte{pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED SIGSTORE PRIVATE KEY", Bytes: sealed}), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pub})})
+		pairs.made = append(pairs.made, [2][]byte{pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED SIGSTORE PRIVATE KEY", Bytes: enc}),
+			pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pub})})
 	}
+	if pairs.used == nil {
+		pairs.used = map[string]int{}
+	}
+	pairs.used[test]++
 	prefix := filepath.Join(dir, name)
 	if err := errors.Join(os.WriteFile(prefix+".key", pairs.made[n][0], 0o600), os.WriteFile(prefix+".pub", pairs.made[n][1], 0o644)); err != nil {
 		t.Fatal(err)
@@ -87,7 +87,9 @@ func generate(t testing.TB, _ Library, dir, name string) string {
 // key generate writes the private key with mode 0600 and the public key with mode
 // 0644, as cosign does, in its format and with the password of the environment.
 func TestGenerateKeyWritesCosignFiles(t *testing.T) {
-	l, prefix := Library{LockWait: time.Second}, filepath.Join(t.TempDir(), "author")
+	t.Parallel()
+	l := Library{LockWait: time.Second}
+	prefix := filepath.Join(t.TempDir(), "author")
 	if _, err := l.GenerateKey(t.Context(), def.KeyRequest{Caller: caller(), Prefix: prefix}); err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +145,7 @@ func TestAddTrustKeepsTheFileAndAnswersByStatus(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		pub := generate(t, l, dir, "k"+strconv.Itoa(i)) + ".pub"
+		pub := generate(t, dir, "k"+strconv.Itoa(i)) + ".pub"
 		ch, err := l.AddTrust(t.Context(), def.TrustRequest{Caller: caller(), Home: home, KeyFile: pub, IDs: []string{"acme/*"}})
 		if err != nil || ch.Outcome != c.outcome || ch.Reason != c.reason {
 			t.Errorf("status %q: %+v, %v; want %s %s", c.status, ch, err, c.outcome, c.reason)
@@ -197,7 +199,7 @@ func distImage(reg *ocitest.Registry, manifest []byte) ocitest.Descriptor {
 // distribution root, and returns the home and the prefix of the pair.
 func siteHome(t *testing.T, l Library, dir string) (string, string) {
 	t.Helper()
-	home, prefix := filepath.Join(t.TempDir(), "home"), generate(t, l, dir, "site")
+	home, prefix := filepath.Join(t.TempDir(), "home"), generate(t, dir, "site")
 	if _, err := l.AddTrust(t.Context(), def.TrustRequest{Caller: caller(), Home: home, KeyFile: prefix + ".pub", Distribution: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +325,7 @@ func (b releaseBox) Release(context.Context, string) (launch.Release, error) {
 // binary that carries no key, the same image is refused (ADR-020 decision 13).
 func TestDistUseVerifiesTheReleaseRoot(t *testing.T) {
 	dir := t.TempDir()
-	prefix := generate(t, Library{LockWait: time.Second}, dir, "release")
+	prefix := generate(t, dir, "release")
 	pub, err := os.ReadFile(prefix + ".pub")
 	if err != nil {
 		t.Fatal(err)
@@ -368,6 +370,7 @@ func must[T any](v T, err error) T {
 // manifest than the one beside it, and an image whose referrers hold no distribution
 // manifest; dist sign refuses an image whose referrers hold two (ADR-020 decision 12).
 func TestDistUseRefusesWhatDoesNotVerify(t *testing.T) {
+	t.Parallel()
 	l := Library{LockWait: time.Second}
 	home, prefix := siteHome(t, l, t.TempDir())
 	reg := ocitest.New(t, ocitest.Options{})
@@ -450,7 +453,7 @@ func TestDistUseRefusesAnImageNoKeySigned(t *testing.T) {
 func TestAddTrustRefusesTextBeforeTheBlock(t *testing.T) {
 	l := Library{LockWait: time.Second}
 	dir, home := t.TempDir(), filepath.Join(t.TempDir(), "home")
-	pub, err := os.ReadFile(generate(t, l, dir, "site") + ".pub")
+	pub, err := os.ReadFile(generate(t, dir, "site") + ".pub")
 	if err != nil {
 		t.Fatal(err)
 	}

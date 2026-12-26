@@ -14,7 +14,7 @@ data:
     cluster: prod
     ui: https://cd.example.com
   service.webhook.aiops: |
-    url: https://aiops.example.com/v1/ingest/signal-ingest-gitops-webhook
+    url: https://aiops.example.com/v1/ingest/pillar-change:signal-ingest-gitops-webhook
     headers:
       - name: Authorization
         value: Bearer $aiops-ingest-token

@@ -31,8 +31,8 @@ const roleRows = `- insert:
 // are ACTIVE there, and the dump of the process, which has its digest, lists no
 // sql-platform and no durable row (ADR-064 decisions 8 and 43; 03-c3-kernel.md:547).
 func TestRoleAPIOnAppliedDatabaseOnDSN(t *testing.T) {
-	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("requires the PostgreSQL test store")
+	if besideOthers(t) {
+		return
 	}
 	d := durableDist(t)
 	db, env := durableSite(t)

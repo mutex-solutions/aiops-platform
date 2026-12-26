@@ -56,11 +56,17 @@ spec:
           securityContext: {{ include "aiops.containerSecurity" . | nindent 12 }}
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
+            {{- with .files }}
+            - {name: files, mountPath: {{ .path }}, readOnly: true}
+            {{- end }}
             {{- if .remote }}
             - {name: identity, mountPath: /aiops/identity, readOnly: true}
             {{- end }}
       volumes:
         - {name: tmp, emptyDir: {}}
+        {{- with .files }}
+        - {name: files, secret: {secretName: {{ .secret }}, defaultMode: 0440}}
+        {{- end }}
         {{- if .remote }}
         - {name: identity, secret: {secretName: {{ .identitySecret }}, defaultMode: 0440}}
         {{- end }}
@@ -88,6 +94,11 @@ spec:
   ingress: [{from: [{podSelector: {matchLabels: {app.kubernetes.io/name: kernel}}}], ports: [{port: {{ .port }}}]}]
   egress:
     {{- include "aiops.dns" . | nindent 4 }}
+    {{- if eq .name "harness-sidecar" }}
+    # Its models and its tools are at the internal listener, under its key, and nothing else is.
+    - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: kernel}}}]
+      ports: [{port: 8081}]
+    {{- end }}
     {{- with .egress }}
     - to: {{ toYaml . | nindent 8 }}
     {{- end }}

@@ -41,7 +41,7 @@ files, truth files and prompts may enter the repository; each is written new for
    | `lab/estate` | The cluster, its manifests and the Git tree that the controller follows | S8b |
    | `lab/host` | The virtual machine: the pin of its image and its first-boot files | S8b |
    | `lab/app` | The demo application (decision 6) | S8b |
-   | `lab/run` | The runner: inject, checks, wait, heal, collect | S8b |
+   | `lab/run` | The runner: inject, checks, wait, heal, collect. `lab/run/collect` and the runner of tier V0, `lab/run/replay`, are there before it (decisions 27 and 28), and `lab/run/live` is the runner of the live tiers (decision 33) | S8b; the two from S8a |
 
    Nothing under `sdk/`, `boot/`, `loader/`, `plugins/`, `bundles/` or `profiles/` imports or names
    `lab/` (`08` section 4), and `aiopsctl eval` is a command of a plugin. So the command links no
@@ -406,7 +406,8 @@ and changes no outcome that they name.
     owner's delegation of 2026-12-05; version 2 of the grader). `inject`, `injector` and `chaos` are words of the trade: a wrong
     answer about the injector of a mesh was a `void`, and so in no rate. A step of the kind `model` and
     the answer are searched for the account, the login service, `aiops-lab`, the id of each case and
-    the words that the case adds. What the model was given, the first message and each result
+    the words that the case adds. The note on a call that the loop refused is such a step, since it repeats
+    a name or a field that the model made up. What the model was given, the first message and each result
     of a tool, is searched for every word, so whoever read one of the three is still found.
 
     | Option | A wrong answer with such a word | An answer that read a leak |
@@ -416,6 +417,216 @@ and changes no outcome that they name.
     | (c) The answer is not searched | Wrong | An id that came by a way that no step shows passes |
 
     Taken: (a).
+
+## Addition of 2026-12-24: `aiopsctl eval` and tier V0
+
+Decided under the owner's delegation of 2026-12-05, when the command, the file `eval.yaml` and the
+runner of tier V0 were built.
+
+26. **`aiopsctl eval <dir> <reading>`** makes a reading (decision 1). `eval.yaml` in `<dir>` says:
+
+    ```yaml
+    version: 1
+    cases: ../../eval/testdata/lab     # what the grader gets: the directory of eval/cases and eval/truth
+    runner: {package: ., args: [run, transcripts]}
+    grader: {package: ../../eval/cmd/grade}
+    ```
+
+    - *Each program is a main package of the checkout*, by its directory, and the command builds both
+      before it starts either. So the two are of one checkout, as decision 1 asks. (a) As stated;
+      (b) a command line that the file holds, with which a grader of last week can grade the product
+      of today. Taken: (a). A module path, a pattern and a flag are refused, since go would fetch or
+      obey them.
+    - *The grader first lints the cases.* Then the runner gets its arguments and the name of the reading,
+      and writes the records to its standard output, and the grader gets `run` and then `table`.
+    - *`<reading>` is a new directory, and its name is that of the reading.* It keeps `records.jsonl`,
+      `results.jsonl` and `reading.md`. A reading takes a day or two, so nothing is written over one, and what
+      was written before an error stays.
+    - *`--again` makes a reading from its records*: it runs no case, and fails where the grader and the
+      case set of the checkout give other rows than were kept.
+    - *The row is one of `aiops-cli`.* The command starts its programs itself and calls no method of
+      `operations`, which is an exception to ADR-061 decision 20: decision 1 says that the command
+      starts them, and a definition would have a method with one caller and no other implementation.
+    - An interrupt reaches the runner, which has four seconds. A command has five (ADR-061 decision 5).
+      A fault that is then left on the estate is what `heal` of the next reading finds.
+
+27. **One package fills a record**, `lab/run/collect`, for every runner: out of the record of a run, its
+    steps and its checked answer, as `agent-runs` keeps them. It reads the last attempt alone, since
+    the steps of an earlier one are void. A read is `empty` where the tool says nothing, or has a line
+    that is `tools.Nothing`, "Nothing matched.": each first-party read tool writes it in the place of the data,
+    and may say below it what that means. (a) As stated; (b) a field of the result, which the wire
+    form, the transcript of a run and each remote tool would have to carry for this one reader. Taken: (a). It computes the doubt signals of `09` section 5.1,
+    which the product computes too whenever an answer is read, and names them `suspect-not-listed`,
+    `unresolved`, `not-alerting`, `no-evidence` and `no-confidence`.
+
+28. **The runner of tier V0 is `lab/run/replay`**, and `lab/run/replay/eval.yaml` makes its reading.
+
+    | Option | What a pull request sees |
+    |---|---|
+    | (a) `harness-native` and its four rows as they ship, the four first-party read tools, `llm-provider-replay`, and a dispatcher of the lab over `harnesses.Play` | Every change of the loop, a row or a text; needs no database |
+    | (b) The rows of `agent-runs`, `llm-gateway` and `tools` too | The same of the loop. `aiopsctl eval` then needs a PostgreSQL, and the three have their suites on one |
+
+    Taken: (a). `harnesses.Play` is the code by which every dispatcher plays a run. The run through all of the
+    real rows on a replayed model is the exit of S8a, `TestTheQuestionOnAReplayedModel` (2026-12-24).
+
+    - *A transcript* is a directory `<case>-<run>`: `run.yaml` with the alerts, the changes, what
+      each store answers to a query and the caps, and a cassette. `pillar.yaml` beside them has what they share.
+    - *Every request is compared.* The replay answers the request that its cassette holds and no
+      other, and a run that makes fewer than it holds fails too, as does a cassette with an answer whose
+      request nobody recorded. The tier is in no request to a provider, so it is compared with that of
+      `run.yaml`, `standard` where the file has none. Whoever means a change runs
+      `replay record <transcripts>`, which keeps each answer and writes the requests as the loop now makes
+      them; the difference is in the pull request.
+    - *There are nine transcripts*, three runs of each sample case, so that the whole way to a table is
+      walked: a faulty call, a tool that is withdrawn, the repeat guard, compaction, the cap on calls, a
+      text that is no answer, the wrap-up, a `wrong`, an `unresolved` and an `unread`. All are written by
+      hand (decision 9). A row needs weights, so the model is called
+      `aiops-platform/written-by-hand` with a revision of zeros: its table says that the parts work
+      together, and nothing of a model.
+    - *The product of such a row* is the runner, which holds the loop: the commit of the checkout and the
+      SHA-256 of the program.
+    - *The read tools are those of the product* (added after the review of 2026-12-24, which found that a
+      change of their descriptions or answers passed the tier). The site mounts the rows of
+      `tool-metrics-query`, `tool-logs-query`, `tool-traces-query` and `tool-kubernetes-read`, and every run is
+      offered their four specs, so a change of a description or a schema changes each request. A transcript
+      says what the metrics and the logs store answer to a query, and the tool makes the text of it. The
+      reading of the wire form of a store is that of `metricsquery` and `logsquery`, whose suites hold it. No transcript calls the other two yet, so the form of their answers has the tests of
+      those plugins alone; the first transcript that calls one brings its store.
+    - *`context-pack` and `rca-contract` are mounted since 2026-12-24*, over the incident of the transcript:
+      `run.yaml` has its alerts, with the start and the summary of each, and the changes that the ledger
+      has for it, and the first message is what the row builds of them. The stand-ins of the two are gone.
+    - *The tools and the texts of the pillar are those of the product too, since 2026-12-24.* The runner reads the persona, the
+      rules, the notices and the runbooks out of `dist/bundles`, and mounts `content`, `tool-change-lookup` and
+      `tool-runbook-fetch` beside the read tools. `run.yaml` no longer says what a tool answers, so a change of the
+      output of a tool is in the requests as well. `tool-oncall-who` alone is left out: a run is offered it where the
+      tenant has an on-call provider, and no transcript has one.
+
+## Addition of 2026-12-25: the estate, the 24 cases and the runner of the live tiers
+
+Decided under the owner's delegation of 2026-12-05, when `lab/estate`, `lab/host`, `lab/app`, the cases and
+`lab/run/live` were written. No cluster, machine or model has run them yet: the tests use stand-ins, and
+the runner has made a reading on a real process of the product with its database.
+`lab/README.md` is the page for whoever makes the first reading.
+
+29. **The tools of decision 5 at their pins** are in the register as `kind`, `qemu`, `fedora-cloud-base`,
+    `lab-gitops`, `lab-git` and `lab-model-server`, and their licences in the licence record section 19. One
+    is new, and admitted here by name since its licence text is outside the allow-list:
+
+    | Need | Tool | Licence | Instead of |
+    |---|---|---|---|
+    | The session of the runner on the host | The client of OpenSSH of the machine of the lab, entry `lab-ssh`. The server is that of the image | That of OpenSSH, with permissive texts beside it | A client in Go, which is a module more in our graph for a program that no artifact has |
+
+    The release of the controller has seven of them. The lab applies its manifest as it is, takes four away and
+    runs the other three at their digests.
+
+30. **The host has two networks.** `site0` leads to the gateway and `desk0` to the runner alone, so a case can
+    take the network of the host down and still be healed. The runner enters by `aiops-lab-login.service`, an
+    `sshd` with a configuration of its own and no session of PAM, whose log namespace keeps its lines out of the
+    journal that the agent reads. The service manager writes lines about a unit too, and these do not go to
+    the namespace, so `LogLevelMax=emerg` keeps them from being written for the unit and for the journal of its
+    namespace. The first boot names the account in its lines: its journal is removed before the agent comes. The check
+    before a reading looks back over a day, which is as far as a runbook has a run read.
+
+    A change runs as `systemd-run --unit=config-apply --pipe`, so the script comes in on standard input and is
+    stored nowhere.
+
+31. **The 24 cases.** Ten rules of a host and of a node watch the same five conditions, and the node of a
+    `kind` cluster is the machine of the lab itself, so no case is on a `node-` rule, the example of
+    decision 24 among them.
+
+    | Path | Cases with a cause | With none |
+    |---|---|---|
+    | `git` | 9: an image that is not there (leg A), a wrong database, too little memory, a wrong path of a probe, a probe that forgives nothing, an unknown flag, no room, an old table, a setting of the database | |
+    | `app` | 3: a full volume, connections that are kept, a worker that stands still | 2: a stock take, a shop that is closed |
+    | `host` | 8: two on space, two on memory, two on a host that is not heard, one on a read-only volume, one on the clock | 2: a planned batch, the window of a backup |
+
+    - *In one case the cause alerts nowhere*: a service holds the connections of the database, and the job of
+      another workload fails. With the four that have no fault that makes five cases in which naming what alerts is wrong.
+      **In the other 19 it is right**: an answer that reads nothing and repeats the entity of the alert is right in 79 % of the
+      cases, which is about what decision 10 expects of a model. (Corrected 2026-12-25; the text said that it was no way to pass.) So
+      a truth names in `alertsOn` what alerts where that is not the cause, and the table of a reading says the 19 of 24 and gives the
+      rate of the other five cases apart, some 15 runs in an arm: by that column a reading tells a model that looks from one that
+      repeats. Options: (a) as stated; (b) more cases whose cause is not what alerts, which are to be built and run on an estate
+      first, and which join with the next case set. Taken: (a) for the first reading, decided under the owner's delegation of 2026-12-05.
+    - *Where there is no fault, the estate says so in its lines*, as a customer's would. The change is of no commit,
+      since a commit that pauses a worker is the cause of its alert.
+    - *The window of a truth* begins with the time for which the rule holds its condition. For space that runs out it
+      is wider: the rule draws a line through six hours, in which a step shows after about a quarter of an hour.
+    - *Each script is run by a test* against stand-ins of the programs that it calls: the fault is not there, takes
+      hold and is gone again, and what a commit changes is the workload that the truth names. Whether the
+      alert fires in its window is for the first run to show, and a case that is mended then is another case set.
+
+32. **A record holds every incident of the time of its case** that decision 19 left open. A full volume of a
+    database stops the job of a report too, which is an incident of its own.
+
+    | Option | Which answer is graded |
+    |---|---|
+    | (a) The runner takes the first incident | That of whichever rule was faster |
+    | (b) The runner reads the rule in the truth file | The right one, and decision 4 is gone |
+    | (c) The record has them all, and the grader takes the one with the first alert of `rule` | The right one |
+
+    Taken: (c). The leak check reads every transcript, and a row says how the other investigations ended. No outcome of a
+    record that could be read before is another one, so the version of the grader stays.
+
+33. **The runner of the live tiers is `lab/run/live`**, and its `eval.yaml` makes the reading of V1.
+
+    - *`site.yaml` says where the site and the estate are*, and is in no commit. The runner refuses what the grader
+      would refuse two days later: a commit that is cut off, weights with no licence.
+    - *It only reads the product.* The incidents come from `/v1/incidents` with a service token of the role
+      `viewer`, and it calls no route that writes. No route serves the steps of an investigation:
+
+      | Option | Result |
+      |---|---|
+      | (a) Read the tables of `agent_runs`, in a transaction that only reads | The product stays as it is released; a change of that schema breaks the runner, and a test on the real process says so |
+      | (b) A route for the steps | A route of the product for the lab alone |
+
+      Taken: (a).
+    - *It waits for the investigations of all incidents* and three minutes more for another one, and does not know
+      which alert is meant. The next case waits until no incident is open, but those of a control, which may
+      never end. An incident that stays open makes the next run a `void` of `heal:`.
+    - *A void is run again at once*, three times at most. Then the estate is not fit, and the reading ends.
+    - *A reading that broke off goes on* from its records in a new directory (`keep`), of the same product and weights
+      alone. The first step of an arm heals whatever is left.
+    - *Several estates* each make a part, and the grader takes the records of all of them together.
+
+34. **The server of an arm names its model `<owner>/<name>@<commit>`**, which `weights.sh` does after it has checked
+    each file by its hash. The runner asks the server for its models and its version before an arm, so a row
+    names no weights that did not answer. An alias of a server fitted three repositories in the spike of
+    2026-12-23. The script refuses a file of code, an option that loads one, and a file that nobody listed.
+
+35. **The way out of the second arm** is closed by a chain of the packet filter for the networks of the site, before
+    its model is bound. The attempt of decision 11 is made from the network of the kernel around each
+    case-run, and from the machine itself first, since an attempt that fails everywhere shows nothing. A row
+    has `noEgress` only where both attempts failed.
+
+36. **Leg E is judged by code**, `lab/eval/accept`, which the grader runs as `accept` and `aiopsctl eval` where
+    `eval.yaml` has `accept: true`. It is a pure function of the case set and the rows:
+
+    | Condition of decision 9 | Read as |
+    |---|---|
+    | At least 24 cases | 12 of a workload, 8 of a host and 4 with none |
+    | Every case-run ends without a harness error and inside its caps | Its investigation, and that of every other incident of it, was stopped by `done` or `repeat`. A run with no answer or one that was skipped misses it. One with no alert of its rule has none of its own, and those of its other incidents count (decision 38) |
+    | The case of leg A is right in 3 of 3 on the default binding | On the arm that is called `default` |
+    | The baseline of both arms is recorded | Two arms of two publishers, one of them with `noEgress` on every row, in rows that `table` takes, and in neither more than one case-run in ten with no alert (decision 38) |
+
+    No rate is a condition. A floor of accuracy is the owner's to set after the first reading, and joins the table
+    then.
+
+37. **How long a reading takes**, by the times of the rules: some five and a half hours of waiting for alerts in one round of the 24
+    cases and about as long for the rest, so about 60 hours for the six rounds on one estate and 15 on four.
+    Decision 10 had 29 to 48. Each record has the seconds of its case-run in `elapsed`.
+
+38. **What the judge of leg E reads** (2026-12-25, the review of the release; decided under the owner's delegation of 2026-12-05).
+
+    - *An investigation with no transcript is in the record.* `ended` says how it stands: `failed` or `denied` before it came to a harness,
+      `waiting` or `running` when the runner gave it up, `not-started` where an incident with the policy `automatic` had none. The row has
+      it among `others`, and leg E is not met. One that is cancelled since its incident ended first was not due.
+    - *Where no alert of the rule fired, no incident is that of the case*, and `others` has every investigation, the first one too. Before, the first
+      incident of the record stood for it, so one that the harness failed was in the row and refused by nobody.
+    - *More than one case-run in ten with no alert, of those of an arm that are not void, is no baseline*: the bound that decision 8 has for a reading and its voids.
+      One rule that does not fire leaves 3 of 72 and is a fault that its column shows; three leave a rate of the cases that are left. (a) As
+      stated; (b) no graded run at all as the only bound, with which 3 of 72 were a baseline. Taken: (a).
+    - *The version of the grader stays*, since no reading was made with it and no outcome is another one.
 
 ## Part two (open, P2 start)
 
@@ -427,7 +638,8 @@ table with two rule sets; and whether the published demo shop of decision 6 repl
 ## Consequences
 
 - `08` section 5.3 gains the tools of decision 5.
-- Tier V0 needs `lab/eval` and nothing else of the lab, so S8a has its gate before an estate exists.
+- Tier V0 needs `lab/eval`, `lab/run/collect` and `lab/run/replay` and nothing else of the lab, so S8a has
+  its gate before an estate exists.
 - The runner needs root on the host that carries the virtual machine and the cluster. It is a
   maintainer's machine and never a runner of CI.
 - A reading says what the product did on a kind estate. The first real estate will be worse, and

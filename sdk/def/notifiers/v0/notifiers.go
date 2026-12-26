@@ -35,6 +35,8 @@ var (
 	ErrNotReceived = errors.New("notifiers: the target does not receive this class")
 	// ErrNotDirect refuses a page to a target that cannot deliver to one person.
 	ErrNotDirect = errors.New("notifiers: the target does not deliver to one person")
+	// ErrAway is in the error of Registry.Targets where a notifier may be missing from the answer.
+	ErrAway = errors.New("notifiers: a row that contributes a notifier is not active")
 	// ErrAddress is in the error of Notifier.Send where the notifier is well and one address does
 	// not take the message, now or at all: that of the recipient of a page, or one of those that a
 	// notice goes to, of which the others may have it. The message comes again as after any error.
@@ -161,10 +163,12 @@ type Registry interface {
 	// once and gets the same id.
 	Notify(ctx context.Context, n Notification) (id string, err error)
 	// Targets returns, sorted, the names that receive class for the tenant of the handle in ctx:
-	// what is registered, ACTIVE and enabled for it. For Page they also deliver to one person. None may
-	// also mean that the provider cannot tell, as while the tree of the tenant cannot be made, which it
-	// logs: who has a notice to send and gets none looks again, and does not take it for sent.
-	Targets(ctx context.Context, class Class) []string
+	// what is registered, ACTIVE and enabled for it. For Page they also deliver to one person. An
+	// error says that there may be more than these: ErrAway where a row that contributes here is
+	// enabled and away, tenants.ErrNoTenant, kernel.ErrInactive, or that of a tree that cannot be
+	// made. So no name and no error is a tenant that has no such notifier, and who has a notice to
+	// send sends it to those that are there and looks again after an error.
+	Targets(ctx context.Context, class Class) ([]string, error)
 	// Inventory returns every registration, of every tenant, sorted by name, then tenant.
 	Inventory() []Registration
 }
@@ -221,6 +225,19 @@ func (n Notification) Check() error {
 		}
 	}
 	return nil
+}
+
+// Steps returns the actions of the notices of a digest, each once: what a person can start from a notice is not
+// lost where that is folded.
+func Steps(notices ...Notification) (out []Action) {
+	for _, n := range notices {
+		for _, a := range n.Actions {
+			if !slices.Contains(out, a) {
+				out = append(out, a)
+			}
+		}
+	}
+	return out
 }
 
 // Clone returns a copy of n that shares nothing with it.

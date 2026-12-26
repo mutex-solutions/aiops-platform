@@ -1,0 +1,1341 @@
+{
+  "uid": "aiops-incident",
+  "title": "Incident",
+  "description": "One incident: where it stands, its analysis, its timeline and the changes on what it is about.",
+  "tags": [
+    "aiops"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "refresh": "1m",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "incident",
+        "label": "Incident",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "kernel"
+        },
+        "query": "SELECT id AS __value, priority || ' ' || title || ' (' || to_char(opened_at, 'YYYY-MM-DD HH24:MI') || ')' AS __text FROM casefile.incident_view ORDER BY opened_at DESC LIMIT 1000",
+        "definition": "SELECT id AS __value, priority || ' ' || title || ' (' || to_char(opened_at, 'YYYY-MM-DD HH24:MI') || ')' AS __text FROM casefile.incident_view ORDER BY opened_at DESC LIMIT 1000",
+        "refresh": 2,
+        "sort": 0,
+        "multi": false,
+        "includeAll": false
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "AIOps",
+      "type": "dashboards",
+      "tags": [
+        "aiops"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": false,
+      "icon": "external link",
+      "targetBlank": false
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "State",
+      "description": "Where the incident stands.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "none",
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "failed": {
+                  "text": "failed",
+                  "color": "red",
+                  "index": 0
+                },
+                "uncertain": {
+                  "text": "uncertain",
+                  "color": "red",
+                  "index": 1
+                },
+                "escalated": {
+                  "text": "escalated",
+                  "color": "red",
+                  "index": 2
+                },
+                "degraded": {
+                  "text": "degraded",
+                  "color": "red",
+                  "index": 3
+                },
+                "deaf": {
+                  "text": "deaf",
+                  "color": "red",
+                  "index": 4
+                },
+                "awaiting_approval": {
+                  "text": "awaiting_approval",
+                  "color": "orange",
+                  "index": 5
+                },
+                "pending_approval": {
+                  "text": "pending_approval",
+                  "color": "orange",
+                  "index": 6
+                },
+                "remediating": {
+                  "text": "remediating",
+                  "color": "orange",
+                  "index": 7
+                },
+                "applying": {
+                  "text": "applying",
+                  "color": "orange",
+                  "index": 8
+                },
+                "verifying": {
+                  "text": "verifying",
+                  "color": "orange",
+                  "index": 9
+                },
+                "rolling_back": {
+                  "text": "rolling_back",
+                  "color": "orange",
+                  "index": 10
+                },
+                "lapsed": {
+                  "text": "lapsed",
+                  "color": "orange",
+                  "index": 11
+                },
+                "open": {
+                  "text": "open",
+                  "color": "blue",
+                  "index": 12
+                },
+                "investigating": {
+                  "text": "investigating",
+                  "color": "blue",
+                  "index": 13
+                },
+                "running": {
+                  "text": "running",
+                  "color": "blue",
+                  "index": 14
+                },
+                "waiting": {
+                  "text": "waiting",
+                  "color": "blue",
+                  "index": 15
+                },
+                "planned": {
+                  "text": "planned",
+                  "color": "blue",
+                  "index": 16
+                },
+                "approved": {
+                  "text": "approved",
+                  "color": "blue",
+                  "index": 17
+                },
+                "applied": {
+                  "text": "applied",
+                  "color": "blue",
+                  "index": 18
+                },
+                "new": {
+                  "text": "new",
+                  "color": "blue",
+                  "index": 19
+                },
+                "resolved": {
+                  "text": "resolved",
+                  "color": "green",
+                  "index": 20
+                },
+                "completed": {
+                  "text": "completed",
+                  "color": "green",
+                  "index": 21
+                },
+                "rolled_back": {
+                  "text": "rolled_back",
+                  "color": "green",
+                  "index": 22
+                },
+                "synced": {
+                  "text": "synced",
+                  "color": "green",
+                  "index": 23
+                },
+                "passed": {
+                  "text": "passed",
+                  "color": "green",
+                  "index": 24
+                },
+                "closed": {
+                  "text": "closed",
+                  "color": "green",
+                  "index": 25
+                },
+                "polling": {
+                  "text": "polling",
+                  "color": "green",
+                  "index": 26
+                },
+                "complete": {
+                  "text": "complete",
+                  "color": "green",
+                  "index": 27
+                },
+                "merged": {
+                  "text": "merged",
+                  "color": "text",
+                  "index": 28
+                },
+                "denied": {
+                  "text": "denied",
+                  "color": "text",
+                  "index": 29
+                },
+                "expired": {
+                  "text": "expired",
+                  "color": "text",
+                  "index": 30
+                },
+                "not_evaluated": {
+                  "text": "not_evaluated",
+                  "color": "text",
+                  "index": 31
+                },
+                "excepted": {
+                  "text": "excepted",
+                  "color": "text",
+                  "index": 32
+                },
+                "revoked": {
+                  "text": "revoked",
+                  "color": "text",
+                  "index": 33
+                },
+                "cancelled": {
+                  "text": "cancelled",
+                  "color": "text",
+                  "index": 34
+                },
+                "incomplete": {
+                  "text": "incomplete",
+                  "color": "text",
+                  "index": 35
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT state FROM casefile.incident_view WHERE id = ${incident:sqlstring}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Priority",
+      "description": "It only rises.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "none",
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "P1": {
+                  "text": "P1",
+                  "color": "red",
+                  "index": 0
+                },
+                "P2": {
+                  "text": "P2",
+                  "color": "orange",
+                  "index": 1
+                },
+                "P3": {
+                  "text": "P3",
+                  "color": "yellow",
+                  "index": 2
+                },
+                "P4": {
+                  "text": "P4",
+                  "color": "blue",
+                  "index": 3
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT priority FROM casefile.incident_view WHERE id = ${incident:sqlstring}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Alerts firing",
+      "description": "Of all the alerts of the incident.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 7,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "none",
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT firing || ' of ' || alerts AS firing FROM casefile.incident_view WHERE id = ${incident:sqlstring}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Open for",
+      "description": "Until now, or until it ended.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "none",
+          "unit": "s",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT extract(epoch FROM coalesce(closed_at, now()) - opened_at) AS age FROM casefile.incident_view WHERE id = ${incident:sqlstring}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "What it is about",
+      "description": "The title, the key and what gave the priority.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 0,
+        "w": 10,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": ""
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Merged into"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open",
+                    "url": "/d/aiops-incident?var-incident=${__value.raw:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Title"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "On"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT title AS \"Title\", correlation_key AS \"On\", basis AS \"Priority by\", merged_into_id AS \"Merged into\" FROM casefile.incident_view WHERE id = ${incident:sqlstring}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Analysis",
+      "description": "Each investigation, the last one first. What came after it began is not in its answer.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": ""
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "failed": {
+                        "text": "failed",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "uncertain": {
+                        "text": "uncertain",
+                        "color": "red",
+                        "index": 1
+                      },
+                      "escalated": {
+                        "text": "escalated",
+                        "color": "red",
+                        "index": 2
+                      },
+                      "degraded": {
+                        "text": "degraded",
+                        "color": "red",
+                        "index": 3
+                      },
+                      "deaf": {
+                        "text": "deaf",
+                        "color": "red",
+                        "index": 4
+                      },
+                      "awaiting_approval": {
+                        "text": "awaiting_approval",
+                        "color": "orange",
+                        "index": 5
+                      },
+                      "pending_approval": {
+                        "text": "pending_approval",
+                        "color": "orange",
+                        "index": 6
+                      },
+                      "remediating": {
+                        "text": "remediating",
+                        "color": "orange",
+                        "index": 7
+                      },
+                      "applying": {
+                        "text": "applying",
+                        "color": "orange",
+                        "index": 8
+                      },
+                      "verifying": {
+                        "text": "verifying",
+                        "color": "orange",
+                        "index": 9
+                      },
+                      "rolling_back": {
+                        "text": "rolling_back",
+                        "color": "orange",
+                        "index": 10
+                      },
+                      "lapsed": {
+                        "text": "lapsed",
+                        "color": "orange",
+                        "index": 11
+                      },
+                      "open": {
+                        "text": "open",
+                        "color": "blue",
+                        "index": 12
+                      },
+                      "investigating": {
+                        "text": "investigating",
+                        "color": "blue",
+                        "index": 13
+                      },
+                      "running": {
+                        "text": "running",
+                        "color": "blue",
+                        "index": 14
+                      },
+                      "waiting": {
+                        "text": "waiting",
+                        "color": "blue",
+                        "index": 15
+                      },
+                      "planned": {
+                        "text": "planned",
+                        "color": "blue",
+                        "index": 16
+                      },
+                      "approved": {
+                        "text": "approved",
+                        "color": "blue",
+                        "index": 17
+                      },
+                      "applied": {
+                        "text": "applied",
+                        "color": "blue",
+                        "index": 18
+                      },
+                      "new": {
+                        "text": "new",
+                        "color": "blue",
+                        "index": 19
+                      },
+                      "resolved": {
+                        "text": "resolved",
+                        "color": "green",
+                        "index": 20
+                      },
+                      "completed": {
+                        "text": "completed",
+                        "color": "green",
+                        "index": 21
+                      },
+                      "rolled_back": {
+                        "text": "rolled_back",
+                        "color": "green",
+                        "index": 22
+                      },
+                      "synced": {
+                        "text": "synced",
+                        "color": "green",
+                        "index": 23
+                      },
+                      "passed": {
+                        "text": "passed",
+                        "color": "green",
+                        "index": 24
+                      },
+                      "closed": {
+                        "text": "closed",
+                        "color": "green",
+                        "index": 25
+                      },
+                      "polling": {
+                        "text": "polling",
+                        "color": "green",
+                        "index": 26
+                      },
+                      "complete": {
+                        "text": "complete",
+                        "color": "green",
+                        "index": 27
+                      },
+                      "merged": {
+                        "text": "merged",
+                        "color": "text",
+                        "index": 28
+                      },
+                      "denied": {
+                        "text": "denied",
+                        "color": "text",
+                        "index": 29
+                      },
+                      "expired": {
+                        "text": "expired",
+                        "color": "text",
+                        "index": 30
+                      },
+                      "not_evaluated": {
+                        "text": "not_evaluated",
+                        "color": "text",
+                        "index": 31
+                      },
+                      "excepted": {
+                        "text": "excepted",
+                        "color": "text",
+                        "index": 32
+                      },
+                      "revoked": {
+                        "text": "revoked",
+                        "color": "text",
+                        "index": 33
+                      },
+                      "cancelled": {
+                        "text": "cancelled",
+                        "color": "text",
+                        "index": 34
+                      },
+                      "incomplete": {
+                        "text": "incomplete",
+                        "color": "text",
+                        "index": 35
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "No"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 50
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Came after"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ended"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Harness"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Run"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Summary"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cause"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Next"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT n AS \"No\", state AS \"State\", coalesce(summary, text) AS \"Summary\", cause AS \"Cause\", follow_ups AS \"Next\", flags AS \"Marks\", alerts_after + changes_after AS \"Came after\", ended_at AS \"Ended\", harness AS \"Harness\", run_id AS \"Run\" FROM casefile.investigation_view WHERE incident_id = ${incident:sqlstring} ORDER BY n DESC"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Timeline",
+      "description": "Every line of the incident, the last one first, with who was paged and what was decided.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 14,
+        "h": 14
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": ""
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "At"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "By"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Kind"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 180
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "What"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT at AS \"At\", text AS \"What\", actor AS \"By\", kind AS \"Kind\" FROM casefile.incident_event_view WHERE incident_id = ${incident:sqlstring} ORDER BY seq DESC LIMIT 1000"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Changes",
+      "description": "Changes on what the incident is about: of this platform and of the senders of the site.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 13,
+        "w": 10,
+        "h": 14
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": ""
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Change"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open",
+                    "url": "/d/aiops-changes?var-change=${__value.raw:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "failed": {
+                        "text": "failed",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "uncertain": {
+                        "text": "uncertain",
+                        "color": "red",
+                        "index": 1
+                      },
+                      "escalated": {
+                        "text": "escalated",
+                        "color": "red",
+                        "index": 2
+                      },
+                      "degraded": {
+                        "text": "degraded",
+                        "color": "red",
+                        "index": 3
+                      },
+                      "deaf": {
+                        "text": "deaf",
+                        "color": "red",
+                        "index": 4
+                      },
+                      "awaiting_approval": {
+                        "text": "awaiting_approval",
+                        "color": "orange",
+                        "index": 5
+                      },
+                      "pending_approval": {
+                        "text": "pending_approval",
+                        "color": "orange",
+                        "index": 6
+                      },
+                      "remediating": {
+                        "text": "remediating",
+                        "color": "orange",
+                        "index": 7
+                      },
+                      "applying": {
+                        "text": "applying",
+                        "color": "orange",
+                        "index": 8
+                      },
+                      "verifying": {
+                        "text": "verifying",
+                        "color": "orange",
+                        "index": 9
+                      },
+                      "rolling_back": {
+                        "text": "rolling_back",
+                        "color": "orange",
+                        "index": 10
+                      },
+                      "lapsed": {
+                        "text": "lapsed",
+                        "color": "orange",
+                        "index": 11
+                      },
+                      "open": {
+                        "text": "open",
+                        "color": "blue",
+                        "index": 12
+                      },
+                      "investigating": {
+                        "text": "investigating",
+                        "color": "blue",
+                        "index": 13
+                      },
+                      "running": {
+                        "text": "running",
+                        "color": "blue",
+                        "index": 14
+                      },
+                      "waiting": {
+                        "text": "waiting",
+                        "color": "blue",
+                        "index": 15
+                      },
+                      "planned": {
+                        "text": "planned",
+                        "color": "blue",
+                        "index": 16
+                      },
+                      "approved": {
+                        "text": "approved",
+                        "color": "blue",
+                        "index": 17
+                      },
+                      "applied": {
+                        "text": "applied",
+                        "color": "blue",
+                        "index": 18
+                      },
+                      "new": {
+                        "text": "new",
+                        "color": "blue",
+                        "index": 19
+                      },
+                      "resolved": {
+                        "text": "resolved",
+                        "color": "green",
+                        "index": 20
+                      },
+                      "completed": {
+                        "text": "completed",
+                        "color": "green",
+                        "index": 21
+                      },
+                      "rolled_back": {
+                        "text": "rolled_back",
+                        "color": "green",
+                        "index": 22
+                      },
+                      "synced": {
+                        "text": "synced",
+                        "color": "green",
+                        "index": 23
+                      },
+                      "passed": {
+                        "text": "passed",
+                        "color": "green",
+                        "index": 24
+                      },
+                      "closed": {
+                        "text": "closed",
+                        "color": "green",
+                        "index": 25
+                      },
+                      "polling": {
+                        "text": "polling",
+                        "color": "green",
+                        "index": 26
+                      },
+                      "complete": {
+                        "text": "complete",
+                        "color": "green",
+                        "index": 27
+                      },
+                      "merged": {
+                        "text": "merged",
+                        "color": "text",
+                        "index": 28
+                      },
+                      "denied": {
+                        "text": "denied",
+                        "color": "text",
+                        "index": 29
+                      },
+                      "expired": {
+                        "text": "expired",
+                        "color": "text",
+                        "index": 30
+                      },
+                      "not_evaluated": {
+                        "text": "not_evaluated",
+                        "color": "text",
+                        "index": 31
+                      },
+                      "excepted": {
+                        "text": "excepted",
+                        "color": "text",
+                        "index": 32
+                      },
+                      "revoked": {
+                        "text": "revoked",
+                        "color": "text",
+                        "index": 33
+                      },
+                      "cancelled": {
+                        "text": "cancelled",
+                        "color": "text",
+                        "index": 34
+                      },
+                      "incomplete": {
+                        "text": "incomplete",
+                        "color": "text",
+                        "index": 35
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Verdict"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Source"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "At"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "What"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT i.change_id AS \"Change\", c.state AS \"State\", c.verdict AS \"Verdict\", c.summary AS \"What\", c.source AS \"Source\", c.approval_id AS \"Approval\", coalesce(c.at, i.at) AS \"At\" FROM casefile.incident_change_view i LEFT JOIN change_hub.change_view c ON c.id = i.change_id WHERE i.incident_id = ${incident:sqlstring} ORDER BY 7 DESC LIMIT 200"
+        }
+      ]
+    }
+  ]
+}

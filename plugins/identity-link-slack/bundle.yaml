@@ -1,0 +1,8 @@
+# The row of aiops/identity-link-slack as an artifact carries it: one row, disabled. As it stands a link
+# rests on the address that Slack has for a user, which lets a person ask and act. For approvals from Slack a
+# site adds its address and two clients, that of the Slack app and one of its identity provider:
+#
+#   - {id: identity-link-slack, config: {publicURL: "https://aiops.example.com", clientID: "...", clientSecret: "${secret:client-secret}",
+#      signIn: {issuer: "https://login.example.com", clientID: "...", clientSecret: "${secret:sign-in-secret}"}}}
+- insert:
+    - {id: identity-link-slack, plugin: aiops/identity-link-slack, roles: [api, worker], enabled: false}

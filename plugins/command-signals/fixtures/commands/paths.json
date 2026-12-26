@@ -1,0 +1,7 @@
+[
+  {"path": "ingest-token create", "summary": "Make a token with which one sender posts its signals, and print it once."},
+  {"path": "ingest-token list", "summary": "List the tokens of the senders, without their texts."},
+  {"path": "ingest-token revoke", "summary": "End the token of a sender."},
+  {"path": "label-map apply", "summary": "Write a map as the version that follows the one in the file; it holds for new signals."},
+  {"path": "label-map show", "summary": "Print a map of the tenant, in the form that label-map apply reads."}
+]

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Command kernelcheck enforces structural rules on the kernel module. Its imports and
 // pluginvet commands run the package internal/vet, which aiopsctl plugin check shares
 // (ADR-060 decision 23).

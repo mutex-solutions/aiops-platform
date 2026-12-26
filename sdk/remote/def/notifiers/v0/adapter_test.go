@@ -194,7 +194,10 @@ func TestRefusals(t *testing.T) {
 	if err := (registry{w}).Register(nil, "x", def.Options{}, nil); !errors.Is(err, def.ErrOptions) {
 		t.Errorf("Register of nothing = %v, want ErrOptions", err)
 	}
-	if _, err := (registry{w}).Notify(t.Context(), def.Notification{}); !errors.Is(err, remote.ErrNotOffered) || (registry{w}).Targets(t.Context(), def.Page) != nil {
+	if _, err := (registry{w}).Notify(t.Context(), def.Notification{}); !errors.Is(err, remote.ErrNotOffered) {
 		t.Errorf("Notify in a plugin process = %v, want ErrNotOffered", err)
+	}
+	if got, err := (registry{w}).Targets(t.Context(), def.Page); !errors.Is(err, remote.ErrNotOffered) || got != nil {
+		t.Errorf("Targets in a plugin process = %v, %v, want ErrNotOffered", got, err)
 	}
 }

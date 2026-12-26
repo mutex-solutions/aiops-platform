@@ -3,16 +3,37 @@
 `{{.ID}}` is a connector pack: rows of instantiable plugins of the release, their
 config, and the fixtures that prove them, with no code. `aiopsctl plugin new connector
 {{.ID}}` wrote it, with one row per instantiable plugin of the release it ran against.
+Delete the rows that the system does not need.
 
-State here what the pack connects to, and the versions of that system the fixtures were
-recorded against.
+State here what the pack connects to, the versions of that system the fixtures were
+recorded against, the permissions that its credential needs there, which are to read and
+nothing else, and that you are not affiliated with the owner of its name.
+
+## What to write
+
+1. The rows of `bundle.yaml`. A row of `aiops/tool-mcp` offers the read tools of one MCP
+   server over Streamable HTTP: name them in `allow`, say in `signal` and `dialect` what they
+   read, and `pillars: [incident]` for the runs that get them. Leave `endpoint` out, since the
+   address is the site's. `aiops/signal-ingest-generic-json` takes alerts that the system can
+   send in its shape, and `aiops/notifier-webhook` posts notices to it. A system that sends
+   through an alert router needs no row for that.
+2. `plugin.yaml`: `integrates` with the system, the versions and its credential,
+   `capabilities` with the hosts and the secrets, and a title of the form
+   `<your name> connector for <System>`.
+3. `content/`, which is optional: `runbooks/host.md` with the queries of the system for what
+   changed on a host, which `runbook` of the row names, and `rules/` with alert rules.
+4. The recording, as `fixtures/README` says.
 
 ## Checking it
 
 `aiopsctl plugin check ./` runs, for each registry the rows feed, that registry's suite
-on the rows, each obligation replayed from its recorded case under `fixtures/`, and the
-echo scenario. A fresh pack fails with one line per obligation; that list is the work
-list. The check needs `aiopsctl` alone: no Go toolchain and no container runtime.
+on the rows, replayed from the recorded cases under `fixtures/`, and the scenario of the
+pack. For a connector pack that is the connector scenario: the server of the release boots
+the profile `aiops-only` with the pack, the recorded alert becomes one incident on the entity
+that you expect, the agent makes one call on each tool, and the recorded resolve clears it.
+A fresh pack fails with one line per obligation; that list is the work list. The check needs
+`aiopsctl` alone: no Go toolchain and no container runtime. The scenario runs on the
+PostgreSQL of `AIOPS_TEST_DSN`, or on one that `aiopsctl` starts for it.
 
 ## The rows
 
@@ -22,3 +43,6 @@ since a patch replaces the whole config and the bundle holds no `${env:}` or `${
 reference:
 
     - {id: {{.Name}}:<row>, config: {...}}
+
+The secret that a row names is one of the pack's own scope, which a tenant's admin sets with
+`PUT /v1/admin/secrets/<{{.ID}}, with its slash as %2F>/<name>`.

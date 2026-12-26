@@ -38,7 +38,7 @@ func (r *row) evaluate(ctx context.Context, _ jobs.Job) error {
 }
 
 // tally is what one cluster says of one rule.
-type tally struct{ passed, open int }
+type tally struct{ passed, open, excepted int }
 
 // count reads the findings against the catalogue, and writes the result of each control and the
 // score of the day.
@@ -98,6 +98,19 @@ func (r *row) count(ctx context.Context) error {
 		}); err != nil {
 			return err
 		}
+		if err := every(ctx, tx, openFindings, inState{isExcepted, ""}, func(l findingRow) inState { return inState{isExcepted, l.ID} }, func(f findingRow) error {
+			control := r.cat.Of(f.Scanner, f.Rule)
+			if taken[f.ID] { // the decision was signed before, and still holds
+				out++
+				beside[control]++
+			} else if control != "" {
+				rule, _ := r.cat.Rule(f.Scanner, f.Rule)
+				of(control, f.Cluster, rule).excepted++
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
 		if len(listings) == 0 && out == 0 && len(open) == 0 {
 			return nil // nobody has pushed yet, or all is gone: the last score stays
 		}
@@ -133,24 +146,38 @@ func (r *row) count(ctx context.Context) error {
 }
 
 // judge says what a control came to: failed when it fails in one cluster. In a cluster each rule
-// that gave evidence has to have no open finding, or one of them where the mode is any. A control
-// that nothing gave evidence for is not evaluated, and neither is one that has left the catalogue.
+// that gave evidence has to have no open finding, or one of them where the mode is any. A finding that
+// somebody excepted in the scanner is no fix, so its rule passes nothing for as long as that stands:
+// a control that nothing else holds back is not evaluated. Neither is one that nothing gave evidence
+// for, or that has left the catalogue.
 func judge(c catalogue.Control, clusters map[string]map[string]*tally) compliance.State {
 	if len(clusters) == 0 || c.Retired > 0 {
 		return compliance.NotEvaluated
 	}
+	out := compliance.Passed
 	for _, rules := range clusters {
-		failing := 0
+		failing, excepted, clean := 0, 0, 0
 		for _, t := range rules {
-			if t.open > 0 {
+			switch {
+			case t.open > 0:
 				failing++
+			case t.excepted > 0:
+				excepted++
+			default:
+				clean++
 			}
 		}
-		if c.Mode == catalogue.Any && failing == len(rules) || c.Mode == catalogue.All && failing > 0 {
+		if c.Mode == catalogue.Any && clean > 0 {
+			continue
+		}
+		if failing > 0 {
 			return compliance.Failed
 		}
+		if excepted > 0 {
+			out = compliance.NotEvaluated
+		}
 	}
-	return compliance.Passed
+	return out
 }
 
 // load writes the catalogue into the table control, once for each version, for who reads the tables.

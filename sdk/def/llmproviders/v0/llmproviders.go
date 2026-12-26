@@ -123,6 +123,13 @@ type Usage struct {
 	OutputTokens int64 `json:"outputTokens,omitempty"`
 }
 
+// Counted reports whether u is a count, by which a request is charged and not by its estimate: it is there,
+// none of it is negative or absurd, and a request has a token at least.
+func (u *Usage) Counted() bool {
+	const absurd = 1 << 40
+	return u != nil && u.CachedTokens >= 0 && u.InputTokens > 0 && u.InputTokens >= u.CachedTokens && u.OutputTokens >= 0 && u.InputTokens < absurd && u.OutputTokens < absurd
+}
+
 // CompletionResponse is a whole answer.
 type CompletionResponse struct {
 	Model   string  `json:"model"`   // the model that answered, by the name the upstream gives it

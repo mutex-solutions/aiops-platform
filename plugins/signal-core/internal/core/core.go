@@ -60,7 +60,8 @@ type Limits struct {
 	BytesPerDay int64 `json:"bytesPerDay" default:"4294967296"`
 }
 
-// Guard bounds the calls of a contribution for each row and tenant.
+// Guard bounds the calls of a contribution for each row and tenant. InFlight holds for a row over all
+// tenants too: one below the workers of a class leaves some of them for the other rows.
 type Guard struct {
 	Deadline   time.Duration `json:"deadline" default:"10s"`
 	InFlight   int           `json:"inFlight" default:"8"`
@@ -119,6 +120,7 @@ type row struct {
 	gate    gate.Checker[signals.Admission, signals.Verdict]
 	normal  kernel.WaterfallDispatcher[signals.Stored, signals.Stored]
 	guard   *guard.Guard
+	hung    *hung
 	turns   chan struct{} // of the transactions of the jobs
 
 	shed, refused, acked metrics.Instrument
@@ -132,6 +134,7 @@ func Apply(c *kernel.Context, cfg *Config) error {
 		limiter: limiter.Key.Of(c), routes: httpdef.Key.Of(c), mint: tenants.MintKey.Of(c), dir: dir, clk: clk,
 		table: tenants.NewTable[sender](c, signals.Key, dir, comp), gate: signals.Admit.Bind(c, dir, comp), normal: signals.Normalize.Bind(c),
 		guard:   guard.New(guard.Limits{Deadline: cfg.Guard.Deadline, InFlight: cfg.Guard.InFlight, BreakAfter: cfg.Guard.BreakAfter, Rest: cfg.Guard.Rest}, clk.Now, log.With("registry", signals.Key.Name())),
+		hung:    &hung{lim: cfg.Guard, now: clk.Now, log: log, rows: map[string]*hangs{}},
 		turns:   make(chan struct{}, 2),
 		shed:    m.Counter("aiops_ingest_shed_total", "The requests that got the busy answer, by the row that they were for.", "row"),
 		refused: m.Counter("aiops_ingest_refused_total", "The payloads that were taken and are none of their family, by row.", "row"),
@@ -161,10 +164,7 @@ func (v registry) Register(c *kernel.Context, name string, i signals.Ingest) err
 		return fmt.Errorf("%w: %q has no contribution", signals.ErrRoute, name)
 	}
 	list, err := i.Routes(c.Std())
-	if err == nil {
-		err = list.Check()
-	}
-	if err != nil {
+	if err = cmp.Or(err, list.Check()); err != nil {
 		return err
 	}
 	entry, _ := composition.RowOf(c)
@@ -238,9 +238,6 @@ func (v registry) Latest(ctx context.Context, row, sourceID string) (s signals.S
 func (v registry) Group(ctx context.Context, id string) (g signals.Group, err error) {
 	err = v.r.in(ctx, func(tx sql.Tx) error {
 		h, err := sql.Exec(ctx, tx, headGroup, ofID{id})
-		if err == nil && h.Status != read {
-			err = signals.ErrUnknown
-		}
 		if err != nil {
 			return known(err)
 		}
@@ -248,13 +245,14 @@ func (v registry) Group(ctx context.Context, id string) (g signals.Group, err er
 		if err := json.Unmarshal([]byte(h.Doc), &doc); err != nil {
 			return err
 		}
+		if !doc.Read {
+			return signals.ErrUnknown
+		}
 		g = signals.Group{ID: h.ID, Row: h.Row, Family: h.Family, Received: h.Received, Truncated: doc.Truncated, CompleteSnapshot: doc.Complete, Snapshot: doc.Snapshot}
 		for _, id := range doc.Signals {
-			s, found, err := find(ctx, tx, id)
-			if err != nil {
+			if s, found, err := find(ctx, tx, id); err != nil {
 				return err
-			}
-			if found {
+			} else if found {
 				g.Signals = append(g.Signals, s)
 			}
 		}

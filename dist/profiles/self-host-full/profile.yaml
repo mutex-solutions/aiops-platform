@@ -1,9 +1,9 @@
 # The self-host-full profile: a customer's site on compose or Helm, one tenant and one process
 # that runs every role (00-decisions.md section 6.3; 08-profiles-roadmap-adrs.md section 1.2). Its
 # bundles stand in the order of that table as far as the release has them: the core, the
-# infrastructure, the default telemetry stack, whose row fleet takes the templates of agent-base, and
-# the rows of a self-host. aiops-datasources and aiops-pillars-mvp follow with signal-core, for which
-# their rows wait. The
+# infrastructure, whose row signal-core takes the senders of the two bundles aiops-datasources, the
+# default connector pack, and aiops-pillars-mvp, the pillars; the default telemetry stack, whose row
+# fleet takes the templates of agent-base; what the platform puts on the dashboards; and the rows of a self-host. The
 # image aiops-contrib boots the same profile, with the rows of the plugins under contrib/, each
 # disabled, behind those of aiops-selfhost.
-bundles: [aiops-core, aiops-base, aiops-stack, agent-base, aiops-selfhost]
+bundles: [aiops-core, aiops-base, aiops-datasources, aiops-stack, aiops-dashboards, agent-base, aiops-pillars-mvp, aiops-selfhost]

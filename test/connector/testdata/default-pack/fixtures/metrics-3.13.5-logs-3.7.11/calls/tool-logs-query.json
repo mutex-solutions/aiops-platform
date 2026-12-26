@@ -1,0 +1,35 @@
+[
+ {
+  "arguments": {
+   "operation": "lines",
+   "query": "{evidence=\"change\"}",
+   "from": "2026-12-23T07:24:00Z",
+   "to": "2026-12-23T07:25:00Z",
+   "limit": 10
+  },
+  "exchanges": [
+   {
+    "path": "/loki/api/v1/query_range",
+    "params": {
+     "direction": [
+      "backward"
+     ],
+     "end": [
+      "1798010700000000000"
+     ],
+     "limit": [
+      "10"
+     ],
+     "query": [
+      "{evidence=\"change\"}"
+     ],
+     "start": [
+      "1798010640000000000"
+     ]
+    },
+    "status": 200,
+    "body": "{\"status\":\"success\",\"data\":{\"resultType\":\"streams\",\"result\":[{\"stream\":{\"detected_level\":\"unknown\",\"evidence\":\"change\",\"host_name\":\"web-1\",\"operation\":\"restarted\",\"outcome\":\"succeeded\",\"service_name\":\"unknown_service\",\"source\":\"unit\",\"target\":\"nginx.service\"},\"values\":[[\"1798010643000000000\",\"Restarted nginx.service\"]]},{\"stream\":{\"detected_level\":\"unknown\",\"evidence\":\"change\",\"host_name\":\"web-1\",\"operation\":\"upgrade\",\"outcome\":\"succeeded\",\"service_name\":\"unknown_service\",\"source\":\"package\",\"target\":\"curl\"},\"values\":[[\"1798010642000000000\",\"upgrade curl:amd64 8.14.1-1 8.14.1-2\"]]},{\"stream\":{\"detected_level\":\"unknown\",\"evidence\":\"change\",\"host_name\":\"web-1\",\"operation\":\"upgrade\",\"outcome\":\"succeeded\",\"service_name\":\"unknown_service\",\"source\":\"package\",\"target\":\"openssl\"},\"values\":[[\"1798010641000000000\",\"upgrade openssl:amd64 3.0.15-1 3.0.17-1\"]]}],\"stats\":{\"summary\":{\"bytesProcessedPerSecond\":38252,\"linesProcessedPerSecond\":268,\"totalBytesProcessed\":856,\"totalLinesProcessed\":6,\"execTime\":0.022378,\"queueTime\":0.000157,\"subqueries\":0,\"totalEntriesReturned\":3,\"splits\":0,\"shards\":1,\"totalPostFilterLines\":6,\"totalStructuredMetadataBytesProcessed\":540},\"querier\":{\"store\":{\"totalChunksRef\":0,\"totalChunksDownloaded\":0,\"chunksDownloadTime\":0,\"queryReferencedStructuredMetadata\":false,\"queryUsedV2Engine\":false,\"chunk\":{\"headChunkBytes\":0,\"headChunkLines\":0,\"decompressedBytes\":0,\"decompressedLines\":0,\"compressedBytes\":0,\"totalDuplicates\":0,\"postFilterLines\":0,\"headChunkStructuredMetadataBytes\":0,\"decompressedStructuredMetadataBytes\":0},\"chunkRefsFetchTime\":0,\"congestionControlLatency\":0,\"pipelineWrapperFilteredLines\":0,\"dataobj\":{\"prePredicateDecompressedRows\":0,\"prePredicateDecompressedBytes\":0,\"prePredicateDecompressedStructuredMetadataBytes\":0,\"postPredicateRows\":0,\"postPredicateDecompressedBytes\":0,\"postPredicateStructuredMetadataBytes\":0,\"postFilterRows\":0,\"pagesScanned\":0,\"pagesDownloaded\":0,\"pagesDownloadedBytes\":0,\"pageBatches\":0,\"totalRowsAvailable\":0,\"totalPageDownloadTime\":0}},\"querierExecTime\":0.017653},\"ingester\":{\"totalReached\":1,\"totalChunksMatched\":2,\"totalBatches\":2,\"totalLinesSent\":3,\"store\":{\"totalChunksRef\":2,\"totalChunksDownloaded\":2,\"chunksDownloadTime\":508105,\"queryReferencedStructuredMetadata\":false,\"queryUsedV2Engine\":false,\"chunk\":{\"headChunkBytes\":0,\"headChunkLines\":0,\"decompressedBytes\":856,\"decompressedLines\":6,\"compressedBytes\":416,\"totalDuplicates\":3,\"postFilterLines\":6,\"headChunkStructuredMetadataBytes\":0,\"decompressedStructuredMetadataBytes\":540},\"chunkRefsFetchTime\":457651,\"congestionControlLatency\":0,\"pipelineWrapperFilteredLines\":0,\"dataobj\":{\"prePredicateDecompressedRows\":0,\"prePredicateDecompressedBytes\":0,\"prePredicateDecompressedStructuredMetadataBytes\":0,\"postPredicateRows\":0,\"postPredicateDecompressedBytes\":0,\"postPredicateStructuredMetadataBytes\":0,\"postFilterRows\":0,\"pagesScanned\":0,\"pagesDownloaded\":0,\"pagesDownloadedBytes\":0,\"pageBatches\":0,\"totalRowsAvailable\":0,\"totalPageDownloadTime\":0}},\"recvWaitTime\":0.003847},\"cache\":{\"chunk\":{\"entriesFound\":0,\"entriesRequested\":0,\"entriesStored\":0,\"bytesReceived\":0,\"bytesSent\":0,\"requests\":0,\"downloadTime\":0,\"queryLengthServed\":0},\"index\":{\"entriesFound\":0,\"entriesRequested\":0,\"entriesStored\":0,\"bytesReceived\":0,\"bytesSent\":0,\"requests\":0,\"downloadTime\":0,\"queryLengthServed\":0},\"result\":{\"entriesFound\":0,\"entriesRequested\":0,\"entriesStored\":0,\"bytesReceived\":0,\"bytesSent\":0,\"requests\":0,\"downloadTime\":0,\"queryLengthServed\":0},\"statsResult\":{\"entriesFound\":0,\"entriesRequested\":1,\"entriesStored\":1,\"bytesReceived\":0,\"bytesSent\":0,\"requests\":2,\"downloadTime\":75185,\"queryLengthServed\":0},\"volumeResult\":{\"entriesFound\":0,\"entriesRequested\":0,\"entriesStored\":0,\"bytesReceived\":0,\"bytesSent\":0,\"requests\":0,\"downloadTime\":0,\"queryLengthServed\":0},\"seriesResult\":{\"entriesFound\":0,\"entriesRequested\":0,\"entriesStored\":0,\"bytesReceived\":0,\"bytesSent\":0,\"requests\":0,\"downloadTime\":0,\"queryLengthServed\":0},\"labelResult\":{\"entriesFound\":0,\"entriesRequested\":0,\"entriesStored\":0,\"bytesReceived\":0,\"bytesSent\":0,\"requests\":0,\"downloadTime\":0,\"queryLengthServed\":0},\"instantMetricResult\":{\"entriesFound\":0,\"entriesRequested\":0,\"entriesStored\":0,\"bytesReceived\":0,\"bytesSent\":0,\"requests\":0,\"downloadTime\":0,\"queryLengthServed\":0}},\"index\":{\"totalChunks\":0,\"postFilterChunks\":0,\"shardsDuration\":0,\"usedBloomFilters\":false,\"totalStreams\":0,\"chunkRefsLookupTime\":0,\"bloomFilterTime\":0}}}}\n"
+   }
+  ]
+ }
+]

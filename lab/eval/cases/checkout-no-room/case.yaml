@@ -1,0 +1,10 @@
+# The front asks for more processors than any node has, so its one copy waits for a place.
+version: 1
+id: checkout-no-room
+target: workload
+needs: [cluster]
+path: git
+inject:   {run: inject.sh, timeout: 2m}
+tookHold: {run: took-hold.sh, timeout: 10m}
+heal:     {run: heal.sh, timeout: 5m}
+healed:   {run: healed.sh, timeout: 15m}

@@ -1,0 +1,22 @@
+# What the connector scenario replays of this recording (ADR-047 decision 84). The store held the lines of
+# testenv/seed.jsonl and nothing else, and the alert came through an alert router. aiopsctl plugin check
+# writes calls/ and tool-list.json again out of this file, where it is asked to record.
+alert: {family: alert-router}
+entity: host:ext/4c1f9a7be2d04f1c9a55d2e70b8c6310
+signals: [logs]
+calls:
+  query:
+    - {query: '{host_id="4c1f9a7be2d04f1c9a55d2e70b8c6310"} evidence:change | sort by (_time)', start: "2026-12-20T07:00:00Z", end: "2026-12-20T09:10:00Z", limit: 100}
+    - {query: '{host_id="4c1f9a7be2d04f1c9a55d2e70b8c6310"} level:error | sort by (_time)', start: "2026-12-20T08:30:00Z", end: "2026-12-20T09:10:00Z", limit: 100}
+  hits:
+    - {query: '{host_id="4c1f9a7be2d04f1c9a55d2e70b8c6310"}', start: "2026-12-20T08:00:00Z", end: "2026-12-20T09:00:00Z", step: 30m}
+  field_names:
+    - {query: '{host_id="4c1f9a7be2d04f1c9a55d2e70b8c6310"}', start: "2026-12-20T07:00:00Z", end: "2026-12-20T09:10:00Z"}
+  field_values:
+    - {query: '{host_id="4c1f9a7be2d04f1c9a55d2e70b8c6310"} evidence:change', field: target, start: "2026-12-20T07:00:00Z", end: "2026-12-20T09:10:00Z"}
+  stream_field_names:
+    - {query: "*", start: "2026-12-20T07:00:00Z", end: "2026-12-20T09:10:00Z"}
+  stream_field_values:
+    - {query: "*", field: host_id, start: "2026-12-20T07:00:00Z", end: "2026-12-20T09:10:00Z"}
+  streams:
+    - {query: '{host_id="4c1f9a7be2d04f1c9a55d2e70b8c6310"}', start: "2026-12-20T07:00:00Z", end: "2026-12-20T09:10:00Z"}

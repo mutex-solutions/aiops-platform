@@ -54,9 +54,14 @@ type Truth struct {
 	RootCause  string       `yaml:"rootCause"` // a reference, or none
 	Accept     []entity.Ref `yaml:"accept"`    // a second right name of the same thing
 	Rule       string       `yaml:"rule"`      // the rule_id that has to fire
+	AlertsOn   entity.Ref   `yaml:"alertsOn"`  // what the alert of the rule names, where that is not the cause
 	FirstAlert Window       `yaml:"firstAlert"`
 	cause      entity.Ref   // RootCause parsed, the zero value for none
 }
+
+// Echoed reports whether an answer is right that reads nothing and names what alerts. Where there is no
+// fault it is wrong, as every reference is.
+func (t Truth) Echoed() bool { return t.RootCause != none && t.AlertsOn == entity.Ref{} }
 
 // Window is a time after tookHold.
 type Window struct {
@@ -272,6 +277,9 @@ func (t *Truth) lint(c Case) error {
 		if len(t.Accept) > 0 {
 			add("accept: a case with no cause accepts no reference")
 		}
+		if t.AlertsOn != (entity.Ref{}) {
+			add("alertsOn: a case with no cause has none that alerts elsewhere")
+		}
 	} else {
 		var err error
 		if t.cause, err = entity.Parse(t.RootCause); err != nil {
@@ -282,6 +290,9 @@ func (t *Truth) lint(c Case) error {
 		for _, r := range append([]entity.Ref{t.cause}, t.Accept...) {
 			if err == nil && !slices.Contains(causes, r.Kind()) {
 				add("%q: no answer names a reference of the kind %q", r, r.Kind())
+			}
+			if r == t.AlertsOn && r != (entity.Ref{}) {
+				add("alertsOn %s is the cause, which goes without saying", r)
 			}
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -74,6 +75,19 @@ func (t *table) get(tenant, river string) *handler {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return cmp.Or(t.m[owned{tenant, river}], t.m[owned{"", river}])
+}
+
+// here returns those of kinds that have a handler which does not unload, in whichever tree.
+func (t *table) here(kinds []string) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	live := map[string]bool{cancelKind: true}
+	for of, h := range t.m {
+		if h.c.Std().Err() == nil {
+			live[of.kind] = true
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(kinds), func(kind string) bool { return !live[kind] })
 }
 
 // call runs h under a lease on its registrant, whose unload ends ctx and then waits for h.

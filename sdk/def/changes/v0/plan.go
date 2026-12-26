@@ -51,6 +51,43 @@ type Plan struct {
 	RollbackOf string `json:"rollbackOf,omitempty"`
 }
 
+// Name is the action of p for a person. The plan of a rollback has that of the change which it undoes, and
+// does the opposite.
+func (p *Plan) Name() string {
+	if p.RollbackOf != "" {
+		return "the rollback of " + p.Action
+	}
+	return p.Action
+}
+
+// Says is what p writes, as names with their values, for each surface on which a person votes on it. A rollback
+// writes back its PreState, and not the parameters that it has from the change which it undoes.
+func (p *Plan) Says() [][2]string {
+	if p.RollbackOf != "" {
+		return [][2]string{{"undoes", p.RollbackOf}, {"writes back", string(p.PreState)}}
+	}
+	params, undo := string(p.Params), p.Rollback
+	if params == "{}" {
+		params = ""
+	}
+	if undo == Noop {
+		undo = "nothing undoes it"
+	}
+	out := [][2]string{{"parameters", params}}
+	if p.Action == "rollback-replicaset" { // the executor chooses the revision, not the requester (ADR-019)
+		var found struct {
+			To struct {
+				ReplicaSet string `json:"replicaSet"`
+				Revision   int64  `json:"revision"`
+			} `json:"to"`
+		}
+		if json.Unmarshal(p.Resolved, &found) == nil && found.To.ReplicaSet != "" && found.To.Revision > 0 {
+			out = append(out, [2]string{"ReplicaSet", found.To.ReplicaSet}, [2]string{"revision", fmt.Sprint(found.To.Revision)})
+		}
+	}
+	return append(out, [2]string{"undo", undo})
+}
+
 // Digest is the SHA-256 of the canonical JSON of every field but PreState, which only that of a
 // rollback has: the keys of each object in byte order, no space, each number as it was written, and
 // the blast radius sorted. Plans that differ only in the order of keys, in space or, for an action,
@@ -124,6 +161,26 @@ func (p Plan) Remakes(before Plan) bool {
 		p.Resolved, p.Blast, p.Tier, p.Rollback, p.Window = before.Resolved, before.Blast, before.Tier, before.Rollback, before.Window
 	}
 	return p.Digest() == before.Digest()
+}
+
+// Warning is what whoever decides on p has to know beside it, on one line, "" for nothing: that a GitOps
+// controller owns the target, so that it undoes the write (05-c3-pillars.md section 6.2). An executor
+// says so with the label or the annotation of the owner in managedBy of Resolved, for each action that such a
+// controller undoes.
+func (p Plan) Warning() string {
+	var found struct {
+		ManagedBy string `json:"managedBy"`
+	}
+	if _ = json.Unmarshal(p.Resolved, &found); found.ManagedBy == "" { // Check has read it as an object
+		return ""
+	}
+	owner := []rune(strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return utf8.RuneError
+	}, found.ManagedBy)) // which somebody wrote on an object of the cluster
+	return fmt.Sprintf("A GitOps controller owns the target (%q) and undoes this write at its next reconcile, unless the source says the same", string(owner[:min(len(owner), 200)]))
 }
 
 // Clone returns a copy of p that shares nothing with it.
@@ -202,8 +259,8 @@ func value(d *json.Decoder) (any, error) {
 		_, err = d.Token()
 		return a, err
 	}
-	if s, ok := t.(string); ok && strings.ContainsRune(s, utf8.RuneError) {
-		return nil, errors.New("a text holds a character that is none") // each of which reads as one and the same
+	if s, ok := t.(string); ok && strings.ContainsAny(s, "\x00\uFFFD") {
+		return nil, errors.New("a text holds a character that is none") // each U+FFFD reads as one and the same, and the database makes no text of U+0000
 	}
 	return t, nil
 }

@@ -1,0 +1,1 @@
+{endpoint: "http://127.0.0.1:1/mcp", allow: [query, field.names], pillars: [incident], effects: read, toolListDigest: "sha256:c93a94fa2c2c93478e71561bacd5b7209eff12f446364a1969048377fcf70783"}

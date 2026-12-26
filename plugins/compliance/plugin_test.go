@@ -92,6 +92,169 @@ func TestTheScoreCountsNoAbsence(t *testing.T) {
 	}
 }
 
+// An exception that somebody writes into the scanner is no fix: the control that failed leaves the
+// score with its incident ended, and passes nothing until the resource passes or is gone (ADR-018
+// decision 15).
+func TestASkipRaisesNoScore(t *testing.T) {
+	s := newSite(t, nil)
+	at := s.clk.Now().Add(ago)
+	is := func(what string, passed, evaluated int, state compliance.State, web string) {
+		t.Helper()
+		s.evaluates()
+		c, err := s.c.Control(s.as("acme"), "workload-04")
+		if got := s.score("acme"); err != nil || got.Passed != passed || got.Evaluated != evaluated || c.State != state {
+			t.Errorf("%s the score is %d of %d and the control %s, %v; want %d of %d and %s", what, got.Passed, got.Evaluated, c.State, err, passed, evaluated, state)
+		}
+		if got := s.states(); got != known+" shop/Deployment/web "+web {
+			t.Errorf("%s the findings are %q, want that of web %s", what, got, web)
+		}
+	}
+	push := func(minute int, scope string, results ...result) {
+		s.pushes("acme", reports, scope, true, at.Add(time.Duration(minute)*time.Minute), append(results, result{known, db, "pass", ""})...)
+	}
+	push(0, "shop", result{known, web, "fail", "m"})
+	is("with a failure", 0, 1, compliance.Failed, "open")
+	push(1, "shop", result{known, web, "skip", ""})
+	is("with an exception", 0, 0, compliance.NotEvaluated, "skipped")
+	if got := s.cases.Kept("acme"); len(got) != 1 || !got[0].Resolved {
+		t.Errorf("with an exception the incidents are %+v", got)
+	}
+	push(2, "shop", result{known, web, "skip", ""})
+	push(3, "shop", result{known, web, "error", ""})
+	is("with the exception still there", 0, 0, compliance.NotEvaluated, "skipped")
+	s.pushes("acme", scans, "shop", true, at, result{"C-0048", db, "pass", ""})
+	is("with another scanner that passes", 0, 0, compliance.NotEvaluated, "skipped")
+	push(4, "shop", result{known, web, "fail", "m"})
+	is("once it fails again", 0, 1, compliance.Failed, "open")
+	if got := s.findings(compliance.Filter{Open: true}); len(got) != 1 || !got[0].Opened.Equal(at.Add(4*time.Minute)) || !got[0].Closed.IsZero() {
+		t.Errorf("the finding that is back is %+v", got)
+	}
+	push(5, "shop", result{known, web, "skip", ""})
+	push(6, "shop", result{known, web, "pass", ""})
+	is("once it is mended", 1, 1, compliance.Passed, "fixed")
+	push(7, "shop", result{known, web, "fail", "m"})
+	push(8, "shop", result{known, web, "skip", ""})
+	push(9, "shop")
+	is("once the resource is gone", 1, 1, compliance.Passed, "gone")
+	push(10, "shop", result{known, web, "fail", "m"})
+	push(11, "shop", result{known, web, "skip", ""})
+	s.pushes("acme", reports, "pay", true, at.Add(12*time.Minute), result{known, "pay/Deployment/api", "pass", ""})
+	s.pushes("acme", reports, signals.IndexScope, true, at.Add(12*time.Minute), result{resource: "pay"})
+	is("once its scope is gone", 1, 1, compliance.Passed, "gone")
+}
+
+// An exception holds its control out of the score by what the scanner says of it, whatever its
+// resource is called now and whether or not a listing had the failure before (ADR-018 decision 15).
+func TestAnExceptionHoldsUnderAnotherName(t *testing.T) {
+	s := newSite(t, nil)
+	at := s.clk.Now().Add(ago)
+	minute := 0
+	is := func(what string, passed, evaluated int, state compliance.State, findings []string, results ...result) {
+		t.Helper()
+		minute++
+		s.pushes("acme", reports, "shop", true, at.Add(time.Duration(minute)*time.Minute), append(results, result{known, db, "pass", ""})...)
+		s.evaluates()
+		c, err := s.c.Control(s.as("acme"), "workload-04")
+		if got := s.score("acme"); err != nil || got.Passed != passed || got.Evaluated != evaluated || c.State != state {
+			t.Errorf("%s the score is %d of %d and the control %s, %v; want %d of %d and %s", what, got.Passed, got.Evaluated, c.State, err, passed, evaluated, state)
+		}
+		for i := range findings {
+			findings[i] = known + " shop/Pod/" + findings[i]
+		}
+		if got, want := s.states(), sorted(findings); got != want {
+			t.Errorf("%s the findings are\n%s\nwant\n%s", what, got, want)
+		}
+	}
+	of := func(name, what string) result { return result{known, "shop/Pod/" + name, what, "m"} }
+	is("with an exception in the first listing", 0, 0, compliance.NotEvaluated, []string{"web-1 skipped"}, of("web-1", "excepted"))
+	is("without it", 0, 1, compliance.Failed, []string{"web-1 open"}, of("web-1", "fail"))
+	is("with it again", 0, 0, compliance.NotEvaluated, []string{"web-1 skipped"}, of("web-1", "excepted"))
+	is("while a rollout goes on", 0, 0, compliance.NotEvaluated, []string{"web-1 skipped", "web-2 skipped"}, of("web-1", "excepted"), of("web-2", "excepted"))
+	is("after it", 0, 0, compliance.NotEvaluated, []string{"web-1 gone", "web-2 skipped"}, of("web-2", "excepted"))
+	is("after another one", 0, 0, compliance.NotEvaluated, []string{"web-1 gone", "web-2 gone", "web-3 skipped"}, of("web-3", "excepted"))
+	is("once it is mended", 1, 1, compliance.Passed, []string{"web-1 gone", "web-2 gone", "web-3 fixed"}, of("web-3", "pass"))
+	is("with a rule that does not apply", 1, 1, compliance.Passed, []string{"web-1 gone", "web-2 gone", "web-3 fixed"}, of("web-3", "pass"), of("web-4", "skip"))
+}
+
+// A decision that somebody signed counts beside the score for as long as it holds, also where the
+// scanner excepts the resource afterwards. One on a finding that is excepted already is refused.
+func TestAnAcceptedRiskThatIsExceptedLater(t *testing.T) {
+	s := newSite(t, nil)
+	is := func(what string, passed, evaluated, accepted int, web string) {
+		t.Helper()
+		s.pushes("acme", reports, "shop", true, s.clk.Now(), result{known, "shop/Deployment/web", web, "m"}, result{known, db, "pass", ""})
+		s.evaluates()
+		if got := s.score("acme"); got.Passed != passed || got.Evaluated != evaluated || got.Accepted != accepted {
+			t.Errorf("%s the score is %+v, want %d of %d and %d accepted", what, got, passed, evaluated, accepted)
+		}
+	}
+	is("with a failure", 0, 1, 0, "fail")
+	q := compliance.RiskRequest{Finding: s.findings(compliance.Filter{})[0].ID, Risk: compliance.Accept, Reason: "it goes", Expires: s.clk.Now().Add(time.Hour)}
+	ann := identitiesfake.Caller("acme", "ann", true)
+	if _, err := s.c.Request(s.as("acme"), ann, q); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.floor.Approve("acme", s.floor.Tickets("acme")[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	is("with the risk accepted", 1, 1, 1, "fail")
+	is("with an exception too", 1, 1, 1, "excepted")
+	s.clk.Advance(time.Hour)
+	is("once the decision expired", 0, 0, 0, "excepted")
+	q.Expires = s.clk.Now().Add(time.Hour)
+	if _, err := s.c.Request(s.as("acme"), ann, q); !errors.Is(err, compliance.ErrRequest) {
+		t.Errorf("a decision on an excepted finding: %v, want ErrRequest", err)
+	}
+}
+
+// The payloads of a run are read in any order. An index that is read before the scopes that its run
+// split or joined closes nothing that they still say, and what they leave out goes with the next one.
+func TestAnIndexThatIsReadBeforeItsScopes(t *testing.T) {
+	for name, c := range map[string]struct{ before, after []string }{"split": {[]string{"shop"}, []string{"shop/Deployment", "shop/StatefulSet"}}, "joined": {[]string{"shop/Deployment", "shop/StatefulSet"}, []string{"shop"}}} {
+		t.Run(name, func(t *testing.T) {
+			s := newSite(t, nil)
+			at := s.clk.Now().Add(ago)
+			run := func(minute int, scopes []string, indexFirst bool, resources ...string) {
+				taken := at.Add(time.Duration(minute) * time.Minute)
+				index := func() {
+					var named []result
+					for _, scope := range scopes {
+						named = append(named, result{resource: scope})
+					}
+					s.pushes("acme", reports, signals.IndexScope, true, taken.Add(time.Second), named...)
+				}
+				if indexFirst {
+					index()
+					if got := s.states(); minute == 15 && strings.Contains(got, "gone") {
+						t.Errorf("before its scopes are read the index leaves\n%s", got)
+					}
+				}
+				for _, scope := range scopes {
+					var found []result
+					for _, r := range resources {
+						if strings.HasPrefix(r, scope+"/") {
+							found = append(found, result{known, r, "fail", "m"})
+						}
+					}
+					s.pushes("acme", reports, scope, true, taken, found...)
+				}
+				if !indexFirst {
+					index()
+				}
+			}
+			run(0, c.before, false, web, db)
+			run(15, c.after, true, web)
+			if got := s.findings(compliance.Filter{Open: true}); len(got) == 0 || !slices.ContainsFunc(got, func(f compliance.Finding) bool { return f.Resource == web && f.Opened.Equal(at) }) {
+				t.Errorf("what still fails is %+v", got)
+			}
+			run(30, c.after, true, web)
+			if got, want := s.states(), sorted([]string{known + " " + web + " open", known + " " + db + " gone"}); got != want {
+				t.Errorf("after the next run the findings are\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
+
 // An older push changes nothing and is counted, whatever scope it is of (ADR-018 decision 6).
 func TestAnOlderPushChangesNothing(t *testing.T) {
 	s := newSite(t, nil)
@@ -185,7 +348,7 @@ func TestNoTextOfARuleThatIsNotClean(t *testing.T) {
 	const held = "wording-that-is-not-ours"
 	s.pushes("acme", reports, "shop", true, s.clk.Now(), result{known, web, "fail", "the volume data is a host path"}, result{quiet, web, "fail", held}, result{foreign, web, "fail", held},
 		result{"disallow-host-ports/autogen-host-ports-none", web, "fail", "port 80"}, result{"disallow-privileged-containers/privileged-containers", web, "fail", held + " as CIS 5.2.1 asks"})
-	s.pushes("acme", scans, "shop", true, s.clk.Now(), result{"C-0013", web, "fail", held}, result{"C-0041", web, "fail", held}, result{"C-9999", web, "fail", held}, result{"C-0057", web, "fail", "Privileged container"})
+	s.pushes("acme", scans, "shop", true, s.clk.Now(), result{"C-0013", web, "fail", held}, result{"C-0041", web, "fail", held}, result{"C-9999", web, "fail", held}, result{"C-0057", web, "fail", held}, result{"C-0074", web, "fail", "the socket of the engine"})
 	s.pushes("acme", "another", "shop", true, s.clk.Now(), result{"C-0057", web, "fail", held})
 	type view struct{ control, title, text string }
 	want := map[string]view{
@@ -197,7 +360,8 @@ func TestNoTextOfARuleThatIsNotClean(t *testing.T) {
 		"C-0013":       {"", compliance.NoControl, ""},
 		"C-0041":       {"workload-03", "Workloads stay out of the namespaces of the node", ""},
 		"C-9999":       {"", compliance.NoControl, ""},
-		"C-0057":       {"workload-02", "No container runs privileged", "Privileged container"},
+		"C-0057":       {"workload-02", "No container runs privileged", ""},
+		"C-0074":       {"workload-06", "The container engine is out of reach of workloads", "the socket of the engine"},
 		"other C-0057": {"", compliance.NoControl, ""},
 	}
 	got := map[string]view{}
@@ -491,7 +655,7 @@ func TestTheTrendHasADayEach(t *testing.T) {
 	if got, err := s.c.Trend(s.as("acme"), 1); err != nil || len(got) != 1 {
 		t.Errorf("the trend of a day is %+v, %v", got, err)
 	}
-	if name := s.score("acme").Name; name != "aiops baseline, version 1" {
+	if name := s.score("acme").Name; name != "aiops baseline, version 2" {
 		t.Errorf("the score is named %q", name)
 	}
 }

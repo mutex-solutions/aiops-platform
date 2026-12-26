@@ -4,7 +4,19 @@
 # stops the boot of aiopsctl with a reason. operations provides the operations library
 # to the command rows (ADR-061 decisions 14 and 20; ADR-060 decision 41). No row states
 # roles: the cli profile is no server profile. The patch below disables plugin-manager of
-# aiops-core, which works for a process that runs a profile (ADR-067 decision 1).
+# aiops-core, which works for a process that runs a profile (ADR-067 decision 1). command-ask calls the route of
+# ask-api, a row of every server profile, so its command is one of every aiopsctl (ADR-051, the
+# addition on its definition). It dials by dialer-guarded, and names the site in AIOPS_API_URL and
+# AIOPS_API_TOKEN, or in a patch of the row. command-incident calls the routes of casefile, a row of
+# every server profile, in the same way (09-c3-estate-and-troubleshooting.md section 9.3).
+# command-eval needs a checkout and no site: it runs the cases of an evaluation and grades them
+# (ADR-027 decision 26).
+# command-dead-man prints what a site with an alert router of its own applies to it (06-c3-chatops-oncall.md
+# section 8.3). It calls no site.
+# command-change calls the routes of change-hub and approval-surface-api, as command-incident does: with it a
+# person asks for a change and decides on one where no chat is (09-c3-estate-and-troubleshooting.md section 9.3).
+# command-lease prints the accounts that a cluster needs for the leases, for a site without the chart (ADR-019
+# decision 2). It calls no site either.
 - insert:
     - {id: cli, plugin: aiops/cli, required: true}
     - {id: operations, plugin: aiops/operations}
@@ -16,4 +28,11 @@
     - {id: command-agent, plugin: aiops/command-agent}
     - {id: command-index, plugin: aiops/command-index}
     - {id: command-audit, plugin: aiops/command-audit}
+    - {id: command-ask, plugin: aiops/command-ask}
+    - {id: command-eval, plugin: aiops/command-eval}
+    - {id: command-incident, plugin: aiops/command-incident}
+    - {id: command-dead-man, plugin: aiops/command-dead-man}
+    - {id: command-change, plugin: aiops/command-change}
+    - {id: command-lease, plugin: aiops/command-lease}
+    - {id: dialer-guarded, plugin: aiops/dialer-guarded}
 - {id: plugin-manager, enabled: false}

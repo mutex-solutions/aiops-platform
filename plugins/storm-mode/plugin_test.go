@@ -243,6 +243,9 @@ func TestTheGate(t *testing.T) {
 	inc, ip := incidentsfake.New()
 	db := sqlfake.For(t, stormmode.Plugin)
 	kerneltest.Mount(root, dir, rows, ip, db.Plugin)
+	if err := root.Settle(t.Context()); err != nil { // the fake of incidents reads the composition from then on
+		t.Fatal(err)
+	}
 	row := composition.Row{ID: "storm-mode", Plugin: stormmode.ID, State: kernel.Failed, Hooks: []string{correlator.Correlate.Name(), incidents.Investigate.Name()}}
 	comp.Commit(composition.Generation{Scope: composition.ScopeProcess, Rows: []composition.Row{row}})
 	ask := func(key string) incidents.Verdict {

@@ -75,7 +75,9 @@ func aiopsctlRun(ctx context.Context, args, environ []string, dir string, stdout
 		return &fstest.MapFile{Data: []byte("#!/bin/sh\nprintf '%s' '" + text + "' > \"$AIOPS_REPORT\"\n"), Mode: 0o755}
 	}
 	tools := authoring.Tools{Suites: fstest.MapFS{"suites/echoers.test": report(`{"Name":"echoers","Revision":6,"Halves":["obligations"]}`),
-		"suites/scenario-echo.test": report(`{"Name":"echo","Version":"1","Halves":["kernel"]}`)}}
+		// The scenario passes but for a pack that says of itself that it is broken, where an index reads it.
+		"suites/scenario-echo.test": &fstest.MapFile{Mode: 0o755, Data: []byte("#!/bin/sh\nfails='[]'\ncase $AIOPS_PACK in *aiops-index-*) [ -f \"$AIOPS_PACK/content/broken.md\" ] && fails='[\"the pack is broken\"]' ;; esac\n" +
+			`printf '{"Name":"echo","Version":"1","Halves":["kernel"],"Failures":%s}' "$fails" > "$AIOPS_REPORT"` + "\n")}}}
 	return aiopsctl.Run(ctx, args, aiopsctl.Process{In: strings.NewReader(""), Out: stdout, Err: stderr, Environ: environ, Dir: dir, Files: os.DirFS("/")},
 		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Release: release, Limits: d.Limits, Shipped: d.Shipped, Tools: tools})
 }
@@ -113,7 +115,8 @@ func newMarket(t testing.TB) *market {
 		"profiles/cli/profile.yaml": "bundles: [aiops-core, aiops-cli, toys]\n",
 		"bundles/toys/bundle.yaml": "- insert:\n    - {id: spine, plugin: aiops-test/toy-spine, config: {workers: 2}}\n" +
 			"    - {id: store, plugin: aiops-test/toy-provider}\n",
-		"profiles/dev/aiops.patch.yml": "- insert:\n    - {id: spine, plugin: aiops-test/toy-spine, roles: [api], config: {workers: 2}}\n" +
+		// An executor makes keys required whose needs this distribution does not list.
+		"profiles/dev/aiops.patch.yml": "- {id: \"pillar-incident:remediation-executor-kubernetes\", enabled: false}\n- insert:\n    - {id: spine, plugin: aiops-test/toy-spine, roles: [api], config: {workers: 2}}\n" +
 			"    - {id: store, plugin: aiops-test/toy-provider, roles: [api]}\n    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n",
 	})
 	for _, k := range []string{"author", "index", "other"} {
@@ -374,6 +377,7 @@ func TestPullRequestChecks(t *testing.T) {
 		"recorded tool text of a server with no licence": {rule: "tool-text",
 			entries: packed(pack(", license: MIT", ""), map[string]string{"fixtures/x-1.4.0/tools.json": tools})},
 		"recorded tool text under an open licence": {entries: packed(pack(), map[string]string{"fixtures/x-1.4.0/tools.json": tools})},
+		"a scenario that fails":                    {rule: "scenario", entries: packed(pack(), map[string]string{"content/broken.md": "# Broken\n"})},
 		"a definition that no release serves":      {rule: "gate", entries: edited(func(entry) {}), args: []string{"--against", "0.2.0=" + changed}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -394,10 +398,8 @@ func TestPullRequestChecks(t *testing.T) {
 				if r.code != 0 || len(refused) != 0 {
 					t.Errorf("exit %d, findings %q; stderr:\n%s", r.code, r.out, r.errOut)
 				}
-				for _, w := range []string{"the connector scenario is not evaluated", "S8b", "the previous minor release is not evaluated: none"} {
-					if !strings.Contains(r.errOut, w) {
-						t.Errorf("stderr says no %q:\n%s", w, r.errOut)
-					}
+				if w := "the previous minor release is not evaluated: none"; !strings.Contains(r.errOut, w) {
+					t.Errorf("stderr says no %q:\n%s", w, r.errOut)
 				}
 				return
 			}

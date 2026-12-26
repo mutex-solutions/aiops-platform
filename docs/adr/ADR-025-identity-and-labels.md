@@ -27,7 +27,12 @@ of which is settled here.
 1. **The grammar is that of `00` section 8.1 and `07` section 4.6**, unchanged: `<kind>:<id>`,
    the kind up to the first colon, the parts joined by `/`, each part percent-encoded by
    `url.PathEscape`. `Parse` takes only what `String` prints, so one entity has one string. No
-   case is folded and nothing is trimmed.
+   case is folded and nothing is trimmed, but for the kind of a workload (added 2026-12-25): `New` writes the kinds that
+   Kubernetes has for what runs a pod, and `Pod`, as Kubernetes does, whatever case a label or a person gives, and `Parse` refuses
+   the others with the right one. The shipped rules write `Deployment` and other senders `deployment`, and the executor took both for the same
+   object: so one Deployment had two tickets at once, and a change that no incident knew and that was no candidate. (a) As stated; (b) the executor refuses
+   the other spelling, which leaves the incident of such a sender with a target that nothing takes; (c) lower case for every kind, which changes each
+   reference of the shipped rules. Taken: (a), decided under the owner's delegation of 2026-12-05. A kind that Kubernetes does not have stays as it is written.
 
 2. **The kinds and their parts.** An empty part is refused where the table does not say
    otherwise.
@@ -86,6 +91,13 @@ of which is settled here.
    the workload, the namespace, the cluster and the host, as many of them as the sender's
    payload states. None is derived from another, and an empty set is a change on nothing known,
    which the row says.
+
+**Added 2026-12-25: a reference has 1,024 bytes at most**, in the form that is stored (`entity.MaxRef`), and a longer one is refused as one with an
+empty part is. A label has any length, a Chinese character is nine bytes of a reference, and the reference is a
+key of tables: PostgreSQL takes no index entry above 2,704 bytes, and the events of a tenant come one after another. So one alert with a
+long service name stopped every later incident and page of its tenant. An alert with such a label falls to the next rung of
+the ladder of ADR-026 decision 2, and at last to `unmapped:`. (a) As stated; (b) a hash in place of a long id, which nobody can read and which names
+no entity to a tool; (c) a bound on the labels at the ingest, which loses the alert. Taken: (a), decided under the owner's delegation of 2026-12-05.
 
 ## Part 2. Which agent an enrolment gives
 
@@ -237,7 +249,11 @@ point is decided under the owner's delegation of 2026-12-05.
 | Unit lines | The fields that process 1 gives the entry: the unit, the type of the job and its result. Units of the type service alone | A text differs between versions and may lack the name of the unit. The manager of a user's session writes the same text, and is another process |
 | `restart` | An entry whose job is of the type `restart`; the start behind it is a `start` | It is what the line says |
 | `enable`, `disable` | The line of the control tool on the link in a `.wants` directory | The service manager writes no line of its own. The line is in the journal only where a service ran the tool; where a person did, the command is a `privileged-command` |
+| Who wrote that line | The account by the field `_UID`, which the journal takes from the kernel: 0 alone. Any account can write the words, and only root makes the link | The identifier is what a program calls itself. Without the account a user without rights could report any service as disabled |
 | The privilege tool | `sudo`, in both implementations. A reason before the first field is `failed` | The one that the distributions of both families install |
+| A line that the tool cut | The tool cuts an entry at a space, by default near 1,000 bytes, and writes the rest behind `(command continued)`. The line that has the command is the evidence, **with no `outcome`**, wherever the cut falls, since the reason of a refusal stands in the line before | A long working directory would else hide a command, and `succeeded` would be a guess |
+| Who wrote a line of the tool | Not judged. The runbook says that such a line proves nothing | The journal has the account that called the tool, and the program only while it still runs, so the refusal of a tool that ended at once would be lost |
+| The identifier `kernel` | Kept where the journal got the entry from the kernel (`_TRANSPORT`), else `not-the-kernel` | The runbook asks for it as the word of the kernel |
 | The Debian family | `/var/log/dpkg.log`. The same version on both sides is `reinstall`. **A downgrade is logged as `upgrade`, and has that value** | The log has one word for both, and the agent cannot compare versions. The line has both versions |
 | The RPM family | `/var/log/dnf.rpm.log`, and `/var/log/dnf5.log`, which has an upgrade as `install` and `remove` | The words of each log. `dnf5` states no upgrade |
 | `target` of a package | Its name, without version and architecture | One value for one package in both families |

@@ -1,0 +1,29 @@
+# aiopsctl profile render --dump-hooks
+digest sha256:d91915f20b49bf31a1c6d250d01254ebe2e6570ae66be76d7055971fbf27f2a4
+roles edge
+
+hook composition/applied
+  1. stage 0 (default) plugin aiops/readiness row readiness
+
+hook internal/config sealed to aiops/config-refs
+  1. stage 0 (default) plugin aiops/config-refs row config-refs
+
+hook internal/status sealed to aiops/plugin-inventory, aiops/readiness, aiops/restart-policy
+  1. stage 0 (default) plugin aiops/plugin-inventory row plugin-inventory
+  2. stage 0 (default) plugin aiops/readiness row readiness
+  3. stage 0 (default) plugin aiops/restart-policy row restart-policy
+
+hook loader/patch-context sealed to aiops/tenant-trees
+  1. stage 0 (default) plugin aiops/tenant-trees row tenant-trees
+
+hook reload/committer
+  1. stage 0 (default) plugin aiops/readiness row readiness
+
+hook reload/operation
+  1. stage 0 (default) plugin aiops/readiness row readiness
+  2. stage 0 (default) plugin aiops/restart-policy row restart-policy
+  3. stage 0 (default) plugin aiops/tenant-trees row tenant-trees
+
+hook tenant/create
+  1. stage 0 (default) plugin aiops/tenant-directory row tenant-directory
+  2. stage 0 (default) plugin aiops/tenant-trees row tenant-trees

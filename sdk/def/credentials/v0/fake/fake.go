@@ -404,6 +404,9 @@ func (m mechanism) do(ctx context.Context, c changes.Claims, what func(credentia
 }
 
 func (m mechanism) Write(ctx context.Context, c changes.Claims) (l credentials.Lease, err error) {
+	if !c.Expires.IsZero() && !time.Now().Before(c.Expires) {
+		return l, changes.ErrToken
+	}
 	err = m.do(ctx, c, func(credential string) {
 		m.k.open.Store(credential, true)
 		l = credentials.Bare([]byte(credential), c.Expires)

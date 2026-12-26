@@ -38,6 +38,7 @@ import (
 const (
 	root    = "../.."
 	compose = root + "/deploy/compose"
+	boards  = root + "/dist/bundles/aiops-dashboards/dashboards" // content of the bundle, held to its data by test/dashboards
 )
 
 func read(t testing.TB, file string) string {
@@ -193,7 +194,7 @@ func TestNoNameIsThatOfAnUpstream(t *testing.T) {
 		m, _ := doc[k].(map[string]any)
 		names = append(names, slices.Collect(maps.Keys(m))...)
 	}
-	for _, d := range []string{compose, root + "/deploy/dashboards"} {
+	for _, d := range []string{compose, boards} {
 		err := filepath.WalkDir(d, func(p string, de fs.DirEntry, err error) error {
 			if err == nil && !strings.Contains(p, "THIRD_PARTY_LICENSES") {
 				names = append(names, de.Name())
@@ -258,14 +259,14 @@ func TestOnlyTheGatewayReachesABackend(t *testing.T) {
 	want := map[string][]string{
 		"store":  {"kernel", "kernel-db", "object-store"},
 		"stack":  append([]string{"gateway"}, append(slices.Clone(backends[:2]), "object-store", "profiles-store", "traces-store")...),
-		"routed": {"dashboard-ui", "gateway", "kernel"},
+		"routed": {"dashboard-ui", "gateway", "kernel"}, "dashboards": {"dashboard-ui", "kernel-db"},
 	}
 	want["stack"] = slices.Sorted(slices.Values(want["stack"]))
 	if !maps.EqualFunc(on, want, slices.Equal) {
 		t.Errorf("the networks hold %v, want %v", on, want)
 	}
-	if !inside("store") || !inside("stack") || inside("routed") {
-		t.Error("the networks with no route out are not store and stack")
+	if !inside("store") || !inside("stack") || !inside("dashboards") || inside("routed") {
+		t.Error("the networks with no route out are not store, stack and dashboards")
 	}
 	for name := range s {
 		ports := texts(s[name]["ports"])
@@ -485,23 +486,29 @@ func TestTheKernelMountsWhatTheManagerWrites(t *testing.T) {
 	}
 }
 
-// Each data source reads through the gateway with the service token, and a dashboard names
-// a data source that is there.
+// Each data source of a signal reads through the gateway with the service token, the one of the kernel
+// reads the database by the reader login, and a dashboard names a data source that is there.
 func TestTheDashboardsReadThroughTheGateway(t *testing.T) {
 	uids := map[string]bool{}
 	for _, d := range mapping(t, compose+"/config/dashboard-ui/datasources/datasources.yaml")["datasources"].([]any) {
 		m := d.(map[string]any)
 		uids[m["uid"].(string)] = true
 		secure, _ := m["secureJsonData"].(map[string]any)
+		if m["uid"] == "kernel" {
+			if m["url"] != "§__file{/run/aiops/kernel-db-address}" || m["user"] != "aiops_s_"+driver.PrincipalReaderLogin || m["editable"] != false || secure["password"] != "§__file{/run/aiops/kernel-db-password}" {
+				t.Errorf("the data source of the kernel is %v", m)
+			}
+			continue
+		}
 		if u, err := url.Parse(m["url"].(string)); err != nil || u.Scheme != "https" || u.Host != "gateway:8443" || m["editable"] != false ||
 			secure["httpHeaderValue1"] != "Bearer §__file{/run/aiops/service-token}" {
 			t.Errorf("the data source %v is %v", m["uid"], m)
 		}
 	}
-	if len(uids) != 4 {
-		t.Errorf("the data sources are %v, want one for each signal", uids)
+	if len(uids) != 5 {
+		t.Errorf("the data sources are %v, want one for each signal and one for the kernel", uids)
 	}
-	files, _ := filepath.Glob(root + "/deploy/dashboards/*.json")
+	files, _ := filepath.Glob(boards + "/*.json")
 	if len(files) == 0 {
 		t.Error("no dashboard")
 	}
@@ -516,6 +523,7 @@ func TestTheDashboardsReadThroughTheGateway(t *testing.T) {
 				Datasource struct{ UID string }
 				Targets    []struct {
 					Expr       string
+					RawSQL     string `json:"rawSql"`
 					Datasource struct{ UID string }
 				}
 			}
@@ -530,7 +538,7 @@ func TestTheDashboardsReadThroughTheGateway(t *testing.T) {
 			}
 			seen[p.ID] = true
 			for _, q := range p.Targets {
-				if q.Expr == "" || q.Datasource.UID != p.Datasource.UID {
+				if (q.Expr == "") == (p.Datasource.UID != "kernel") || (q.RawSQL == "") == (p.Datasource.UID == "kernel") || q.Datasource.UID != p.Datasource.UID {
 					t.Errorf("%s: the panel %q has a target %+v", f, p.Title, q)
 				}
 			}
@@ -652,6 +660,15 @@ const bootstrapFile = root + "/sdk/def/sql/v0/driver/bootstrap.sql"
 // prepare.sh writes each reference of the bundles of the profile dev, one password on both
 // sides of each login, the variables of the compose file and the certificate of the gateway,
 // all for the user alone, and a second run keeps every secret.
+// references are the names of the ${file:} references in the rows of a file of YAML, and not those in
+// its comments.
+func references(text string) (out []string) {
+	for _, m := range regexp.MustCompile(`\$\{file:([^}]+)\}`).FindAllStringSubmatch(regexp.MustCompile(`(?m)^\s*#.*$`).ReplaceAllString(text, ""), -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
 func TestPrepareWritesTheSite(t *testing.T) {
 	home, state, prepare := site(t)
 	if out, err := prepare("--home", home, "--state", state, "--bootstrap", bootstrapFile, "--edge-host", "edge.example", "--edge-host", "192.0.2.7"); err != nil {
@@ -666,8 +683,8 @@ func TestPrepareWritesTheSite(t *testing.T) {
 		rows = append(rows, root+"/dist/bundles/"+b+"/bundle.yaml")
 	}
 	for _, f := range rows {
-		for _, m := range regexp.MustCompile(`\$\{file:([^}]+)\}`).FindAllStringSubmatch(read(t, f), -1) {
-			refs[m[1]] = true
+		for _, ref := range references(read(t, f)) {
+			refs[ref] = true
 		}
 	}
 	files, err := os.ReadDir(filepath.Join(state, "refs"))
@@ -706,6 +723,11 @@ func TestPrepareWritesTheSite(t *testing.T) {
 		}
 		delete(passwords, role)
 	}
+	reader, _ := driver.BootstrapRole("aiops_", driver.PrincipalReaderLogin)
+	if g := ref("dashboard-ui/kernel-db-password"); g == "" || g != passwords[reader] || ref("dashboard-ui/kernel-db-address") != "kernel-db:5432" || ref("dashboard-ui/kernel-db-sslmode") != "disable" {
+		t.Error("the dashboards have no way to the views of the kernel")
+	}
+	delete(passwords, reader)
 	if g := ref("refs/edge-url"); g != "https://edge.example:8443" {
 		t.Errorf("an enrolment answers the address %q, want that of the first --edge-host", g)
 	}
@@ -818,6 +840,28 @@ func TestPrepareWritesTheSite(t *testing.T) {
 	})
 	if len(before) > 0 {
 		t.Errorf("a second run removed %v", slices.Sorted(maps.Keys(before)))
+	}
+}
+
+// The authorities that a run was given are an answer like any other: a run without the option keeps them, and
+// none takes those of the host again.
+func TestPrepareKeepsTheAuthorities(t *testing.T) {
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl is not installed")
+	}
+	home, state, prepare := site(t)
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	const pem = "-----BEGIN CERTIFICATE-----\nof the site\n-----END CERTIFICATE-----\n"
+	if err := os.WriteFile(ca, []byte(pem), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i, more := range [][]string{{"--bootstrap", bootstrapFile, "--authorities", ca}, nil, {"--edge-host", "aiops.example.com"}, {"--authorities", "none"}, nil} {
+		if out, err := prepare(append([]string{"--home", home, "--state", state}, more...)...); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if got := read(t, state+"/authorities.pem"); (got == pem) != (i < 3) {
+			t.Errorf("after the run %d with %v the kernel has the authorities %.60q", i+1, more, got)
+		}
 	}
 }
 
@@ -1319,10 +1363,28 @@ func rendersTheGateway(t *testing.T, profile, patch string) {
 			t.Errorf("the row %s is %+v", id, r)
 		}
 	}
-	for id, want := range map[string]map[string]string{"gateway-renderer": {"ca": "gateway-ca"}, "auth-endpoints": {"edgeUrl": "edge-url"}, "stack-provisioning": {"ca": "gateway-ca", "gateway": "https://gateway:8444"}} {
+	for id, want := range map[string]map[string]string{"gateway-renderer": {"ca": "gateway-ca"}, "auth-endpoints": {"edgeUrl": "edge-url"}, "stack-provisioning": {"ca": "gateway-ca", "gateway": "https://gateway:8444"},
+		"metrics-query-http": {"ca": "gateway-ca", "endpoint": "metrics-query-url", "auth": "service-token"}, "logs-query-http": {"ca": "gateway-ca", "endpoint": "logs-query-url", "auth": "service-token"},
+		"tool-traces-query": {"ca": "gateway-ca", "endpoint": "traces-query-url", "auth": "service-token", "pillars": "incident"}} {
 		got := map[string]string{}
 		for _, f := range rows[id].Config.Map {
+			if f.Key == "alertRouter" { // of the site with an alert router
+				said := map[string]string{}
+				for _, x := range f.Value.Map {
+					said[x.Key] = x.Value.Str + x.Value.Ref.Name
+				}
+				if profile != "self-host-full" || !maps.Equal(said, map[string]string{"ingest": "http://alert-path:8080/v1/ingest/signal-ingest-alert-webhook", "platformHealth": "platform-health"}) {
+					t.Errorf("the alert router of a tenant is told %v", said)
+				}
+				continue
+			}
 			got[f.Key] = f.Value.Str + f.Value.Ref.Name
+			for _, x := range f.Value.Map {
+				got[f.Key] += x.Value.Str
+			}
+			for _, x := range f.Value.List {
+				got[f.Key] += x.Str
+			}
 		}
 		if !maps.Equal(got, want) {
 			t.Errorf("the config of %s is %v, want %v", id, got, want)

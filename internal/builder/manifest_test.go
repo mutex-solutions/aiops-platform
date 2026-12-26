@@ -36,11 +36,15 @@ func TestDistributionOfTheTestBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	out, err := Distribution(ctx, Go{Dir: root}, "./test/dist/cmd/aiops-test", input)
-	if err != nil || !bytes.Equal(out, testdist.Signed) {
-		t.Fatalf("%v: test/dist/distribution.yaml is not what the builder writes", err)
+	// Under -short the step go run ./tools/plugingen . of make check and of CI makes this comparison,
+	// with the same call on the same tree, and runs the suites of each plugin once for all manifests.
+	if !testing.Short() {
+		out, err := Distribution(ctx, Go{Dir: root}, "./test/dist/cmd/aiops-test", input)
+		if err != nil || !bytes.Equal(out, testdist.Signed) {
+			t.Fatalf("%v: test/dist/distribution.yaml is not what the builder writes", err)
+		}
 	}
-	d, err := boot.ReadDistribution("distribution.yaml", out)
+	d, err := boot.ReadDistribution("distribution.yaml", testdist.Signed)
 	if err != nil {
 		t.Fatal(err)
 	}

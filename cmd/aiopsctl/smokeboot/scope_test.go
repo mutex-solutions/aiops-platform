@@ -124,6 +124,7 @@ func newPackSite(t *testing.T, s3 string) *packSite {
 - {id: durable, config: {rolePrefix: %[1]s}}
 `, s.db.RolePrefix) + smokeboot.AnyPorts + harness.NewOperators(t).PeopleRows() +
 				"- {id: stack-provisioning, enabled: false}\n" + // no gateway proves the stores of the tenant here
+				"- {id: casefile, enabled: false}\n- {id: router, enabled: false}\n" + // the notice of the approval of a purge would leave entries of its own
 				fmt.Sprintf(toys, ", roles: [api]") + `    - {id: state, plugin: aiops-test/test-state, roles: [api]}
     - {id: dispatch, plugin: aiops/example-dispatch, roles: [api], config: {deadline: 30s}}
     - {id: caller, plugin: aiops/example-caller, roles: [api]}

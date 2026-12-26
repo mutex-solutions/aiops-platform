@@ -60,8 +60,9 @@ func withContrib() (serve.Distribution, error) {
 		return d, err
 	}
 	d.Registry.Keys = keys
+	defs := map[string]string{"contrib/blob-dir": `{"blob": {"version": "0.2", "suite": 1}, "launch": {"version": "0.9"}}`, "contrib/signal-ingest-sample": `{"signals": {"version": "0.1", "suite": 1}}`}
 	for _, m := range contribModules() {
-		if d.Signed, err = trusted.With(d.Signed, dist.ModulePath+"/"+m.Plugin.ID, m.Manifest, `{"blob": {"version": "0.2", "suite": 1}, "launch": {"version": "0.9"}}`); err != nil {
+		if d.Signed, err = trusted.With(d.Signed, dist.ModulePath+"/"+m.Plugin.ID, m.Manifest, defs[m.Plugin.ID]); err != nil {
 			return d, err
 		}
 	}
@@ -74,6 +75,10 @@ func withContrib() (serve.Distribution, error) {
 		signed = strings.Replace(signed, list, list+"      - contrib/blob-dir\n", 1) // a sorted set
 	}
 	d.Signed = []byte(signed)
+	// The site holds durable, for whose first start the second of the test distribution is too short on a busy host.
+	if _, _, d.Limits, err = dist.Load(); err != nil {
+		return d, err
+	}
 	// The profile and the bundles are those of the image.
 	d.Shipped = contrib.Shipped()
 	return d, nil
@@ -125,6 +130,7 @@ func TestARowKeepsItsObjectInTheDirectoryOnDSN(t *testing.T) {
 	}
 	s.append(t, fmt.Sprintf(`- {id: blob-s3, enabled: false}
 - {id: blob-dir, enabled: true, config: {dir: %q}}
+- {id: "pillar-incident:remediation-executor-kubernetes", enabled: false} # it makes keys required that this distribution does not list
 - insert:
     - {id: dispatch, plugin: aiops/example-dispatch, roles: [api], config: {deadline: 30s}}
     - {id: caller, plugin: %s, roles: [api]}

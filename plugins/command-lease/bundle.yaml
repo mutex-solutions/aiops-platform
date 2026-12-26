@@ -1,0 +1,4 @@
+# The row of aiops/command-lease as an artifact carries it: one row, disabled
+# (ADR-060 decision 19).
+- insert:
+    - {id: command-lease, plugin: aiops/command-lease, roles: [api, worker], enabled: false}

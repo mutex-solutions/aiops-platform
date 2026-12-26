@@ -45,9 +45,37 @@ configSchema:
     limits:
       additionalProperties: false
       properties:
+        ingest:
+          additionalProperties:
+            type: integer
+          type: object
         jobRates:
           additionalProperties:
             type: integer
+          type: object
+        modelBudget:
+          additionalProperties:
+            type: integer
+          type: object
+        runBudgets:
+          additionalProperties:
+            additionalProperties: false
+            properties:
+              deadline:
+                pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
+                type: string
+              inputTokens:
+                type: integer
+              outputTokens:
+                type: integer
+              steps:
+                type: integer
+              toolCalls:
+                type: integer
+              wrapUp:
+                pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
+                type: string
+            type: object
           type: object
       type: object
   type: object

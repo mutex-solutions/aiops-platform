@@ -14,6 +14,8 @@ import (
 	"time"
 
 	llmgateway "github.com/mutex-solutions/aiops-platform/plugins/llm-gateway"
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
+	auditfake "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0/fake"
 	clockfake "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0/fake"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
@@ -61,6 +63,7 @@ type site struct {
 	rows     *compositionfake.Reader
 	paused   atomic.Bool
 	upstream upstream
+	chain    audit.Audit
 }
 
 type switches struct{ s *site }
@@ -99,6 +102,9 @@ func newProcess(t *testing.T, cfg map[string]any, peer *site, identified bool, r
 	s.ids, ids = identitiesfake.New()
 	s.http, routes = httpfake.New()
 	s.rows, rows = compositionfake.New()
+	_, chain := auditfake.New()
+	kerneltest.Mount(s.root, chain, kernel.Define(kernel.Plugin{ID: "test/auditor", Inject: []kernel.Dep{kernel.Need(audit.Key)},
+		Apply: func(c *kernel.Context, _ any) error { s.chain = audit.Key.Of(c); return nil }}))
 	if identified {
 		kerneltest.Mount(s.root, ids)
 	}

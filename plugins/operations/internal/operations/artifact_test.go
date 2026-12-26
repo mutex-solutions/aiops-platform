@@ -458,6 +458,7 @@ const echoSum = "h1:Ryl9hfaUbtcrXqV18lzBbPaztAz29w8OPhu5dRdlIXM="
 // builds nothing and is not built; a build that fails is a step that fails with its
 // reason, and one that the toolbox does not carry is not built.
 func TestVerifyBuildsInProcessCode(t *testing.T) {
+	t.Parallel()
 	sum := packSummary()
 	sum.Runtimes, sum.Registers = []string{"inproc"}, []string{"echoers"}
 	b := &packBox{sum: sum, mod: launch.Module{Path: "example.test/echo", Sum: echoSum},
@@ -469,7 +470,7 @@ func TestVerifyBuildsInProcessCode(t *testing.T) {
 	if _, err := l.Pack(t.Context(), def.PackRequest{Caller: caller(), Dir: dir, Out: out}); err != nil {
 		t.Fatal(err)
 	}
-	home, prefix := filepath.Join(t.TempDir(), "home"), generate(t, l, t.TempDir(), "author")
+	home, prefix := filepath.Join(t.TempDir(), "home"), generate(t, t.TempDir(), "author")
 	if _, err := l.AddTrust(t.Context(), def.TrustRequest{Caller: caller(), Home: home, KeyFile: prefix + ".pub", IDs: []string{"acme/*"}, Runtimes: []string{"inproc"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -613,7 +614,7 @@ func signed(t *testing.T) (Library, string, string, string) {
 	if _, err := l.Pack(t.Context(), def.PackRequest{Caller: caller(), Dir: pluginDir(t, pack), Out: out}); err != nil {
 		t.Fatal(err)
 	}
-	home, prefix := filepath.Join(t.TempDir(), "home"), generate(t, l, t.TempDir(), "author")
+	home, prefix := filepath.Join(t.TempDir(), "home"), generate(t, t.TempDir(), "author")
 	if _, err := l.AddTrust(t.Context(), def.TrustRequest{Caller: caller(), Home: home, KeyFile: prefix + ".pub", IDs: []string{"acme/*"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -658,8 +659,9 @@ func TestSignWritesTheReferrersOfCosign(t *testing.T) {
 // is the digest of the OCI manifest, named <id>@<version> of its plugin.yaml (ADR-020
 // decisions 9 and 24).
 func TestSignRefusesAnotherSubject(t *testing.T) {
+	t.Parallel()
 	l := Library{Box: &packBox{sum: packSummary()}}
-	prefix := generate(t, l, t.TempDir(), "author")
+	prefix := generate(t, t.TempDir(), "author")
 	other := ocitest.Digest([]byte("another artifact"))
 	for _, st := range []struct{ name, version, digest string }{{"evil/other", "9.9.9", other}, {"evil/other", "9.9.9", ""}, {"acme/connector-x", "0.1.0", other}} {
 		out := filepath.Join(t.TempDir(), "artifact")
@@ -709,6 +711,7 @@ func TestPushAndVerifyWithoutReferrersAPI(t *testing.T) {
 // inspect fetches the manifest and the bundle of an artifact, and no other blob of it
 // (ADR-060 decision 58, reading 2; ADR-047 decision 2).
 func TestInspectFetchesTheManifestAndTheBundleOnly(t *testing.T) {
+	t.Parallel()
 	l, out, _, _ := signed(t)
 	_, m, _ := layout(t, out)
 	reg := ocitest.New(t, ocitest.Options{})
@@ -736,6 +739,7 @@ func TestInspectFetchesTheManifestAndTheBundleOnly(t *testing.T) {
 // and the fixtures, and never the SBOM, which install never fetches either, nor a layer
 // type it does not know (ADR-047 decisions 1 and 2).
 func TestVerifyFetchesNoSBOM(t *testing.T) {
+	t.Parallel()
 	l, out, home, _ := signed(t)
 	_, m, _ := layout(t, out)
 	reg := ocitest.New(t, ocitest.Options{})
@@ -759,6 +763,7 @@ func TestVerifyFetchesNoSBOM(t *testing.T) {
 // verify refuses an attestation that verifies with the signer's key over the digest
 // and names another subject, by check 10 (ADR-020 decision 14).
 func TestVerifyRefusesAnotherSubject(t *testing.T) {
+	t.Parallel()
 	l, out, home, prefix := signed(t)
 	desc, _, _ := layout(t, out)
 	priv, _ := os.ReadFile(prefix + ".key")
@@ -800,6 +805,7 @@ func TestVerifyRefusesAnotherSubject(t *testing.T) {
 // whose one subject has the artifact's digest and no name, so the signer of an artifact
 // that cosign signed is the key that verifies it (ADR-020 decision 2).
 func TestVerifyTakesTheSignatureOfCosign(t *testing.T) {
+	t.Parallel()
 	l, out, home, prefix := signed(t)
 	desc, _, _ := layout(t, out)
 	priv, _ := os.ReadFile(prefix + ".key")
@@ -917,6 +923,7 @@ func TestVerifyRunsTheSuitesOfPluginCheck(t *testing.T) {
 // with a field it does not know, and where what it reads is another plugin than the one
 // the signature and the attestation name (ADR-048 decision 15; ADR-060 decision 46).
 func TestVerifyFailsWhatTheStrictReaderRefuses(t *testing.T) {
+	t.Parallel()
 	l, out, home, _ := signed(t)
 	b := l.Box.(*packBox)
 	b.suite = &launch.SuiteReport{Definitions: []launch.SuiteResult{{Name: "echoers", Revision: 1, Failed: []string{"echoers/reply"}}}}
@@ -1027,6 +1034,7 @@ func TestPackRefusesAVersionNoRegistryTagHolds(t *testing.T) {
 // tool wrote fails there with the refusal of this code and not with the raw error of the
 // registry (ADR-047 decision 1, its note of 2026-12-10).
 func TestPushRefusesAVersionNoRegistryTagHolds(t *testing.T) {
+	t.Parallel()
 	l, out, _, _ := signed(t)
 	desc, _, _ := layout(t, out)
 	s, err := oci.NewWithContext(t.Context(), out)

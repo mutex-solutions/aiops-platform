@@ -6,7 +6,6 @@ import (
 	"context"
 	crand "crypto/rand"
 	"encoding/json"
-	"errors"
 	"maps"
 	"math/rand/v2"
 	"strconv"
@@ -26,10 +25,9 @@ import (
 const schema = "jobs_queue"
 
 // cancelKind is a kind that no plugin can declare. The insert of one of its jobs cancels the job
-// that it names as the transaction commits (migrate.go), and its attempt tells the process that
-// runs that one to end the context, for CancelTx. River starts no client without a worker, so a site whose plugins declare no kind
-// still has a leader and a cleaner. The queue is one of its own, since the job to cancel may
-// hold the last worker of its class.
+// that it names as the transaction commits (migrate.go), for CancelTx, and its attempt does nothing:
+// the process that runs that one reads the mark. River starts no client without a worker, so a site
+// whose plugins declare no kind still has a leader and a cleaner.
 const (
 	cancelKind  = schema + ".-"
 	cancelClass = "cancel"
@@ -131,15 +129,19 @@ func (r *row) join(pool *pgxpool.Pool, workers *river.Workers) (*river.Client[pg
 	// has here one after the other, and the first run jobs while it starts the last. Where that one
 	// fails, its start waits for the results of those jobs, and the unload of the row for the start.
 	queues := map[string]river.QueueConfig{queueOf(cancelClass, cohort): {MaxWorkers: r.cfg.Workers}}
-	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
+	client, err := river.NewClient(claims{riverpgxv5.New(pool), r}, &river.Config{
 		ID: "aiops-" + crand.Text(), Schema: schema, Logger: r.log, Queues: queues, Workers: workers, FetchOnlyKnownKinds: true,
+		// Every login of the database may write to a channel, the reader login of the dashboards too, and
+		// River obeys what comes on its own: to cancel a job, to pause the queues, to give up the lead. So
+		// the client listens to none, and reads all of that in its tables (ADR-064, the reader login).
+		PollOnly:   true,
 		JobTimeout: r.cfg.JobTimeout, RescueStuckJobsAfter: r.cfg.RescueAfter, SoftStopTimeout: r.cfg.SoftStop,
 		CompletedJobRetentionPeriod: r.cfg.KeepCompleted, CancelledJobRetentionPeriod: r.cfg.KeepCancelled,
 		DiscardedJobRetentionPeriod: r.cfg.KeepDiscarded,
 		FetchCooldown:               fetchCooldown,
 		// Each client looks for jobs at a pace of its own. Two that keep one pace look one just
 		// behind the other for as long as they run, and the second never finds a job that the
-		// first takes and gives back, since it has no handler or no subscriber for it.
+		// first takes and gives back.
 		FetchPollInterval: time.Second - rand.N(time.Second/2),
 		// To reindex needs the ownership of the indexes, which the jobs role must not have.
 		ReindexerIndexNames: []string{},
@@ -180,54 +182,29 @@ func (bare) Value(any) any { return nil }
 // Work runs one attempt. An attempt that ends as a snooze is not counted by River.
 func (w *worker) Work(ctx context.Context, job *river.Job[envelope]) error {
 	r := w.r
-	switch {
-	case job.Kind == cancelKind:
-		id, err := strconv.ParseInt(string(job.Args.Payload), 10, 64)
-		if err != nil {
-			return err
-		}
-		if _, err = river.ClientFromContext[pgx.Tx](ctx).JobCancel(ctx, id); errors.Is(err, river.ErrNotFound) {
-			return nil // purged
-		}
-		return err
-	case w.name == "": // left by a plugin that is not linked here, until its purge
-		return river.JobSnooze(r.wait(job.Queue, job.Kind, 0, time.Minute))
+	if job.Kind == cancelKind {
+		return nil
 	}
 	var by stamp // the columns of the row, which the database derives from the metadata
 	if err := json.Unmarshal(job.Metadata, &by); err != nil {
 		return err
 	}
 	h := r.handlers.get(by.Tenant, job.Kind)
-	lacking := func() error {
-		if by.Unowned == 0 {
-			by.Unowned = time.Now().Unix()
-			if err := river.MetadataSet(ctx, unownedSince, by.Unowned); err != nil {
-				return err
-			}
-		}
-		return river.JobSnooze(r.unowned(job.Queue, job.Kind, time.Unix(by.Unowned, 0)))
-	}
 	if h == nil {
-		return lacking()
-	}
-	if by.Unowned != 0 {
-		if err := river.MetadataSet(ctx, unownedSince, 0); err != nil {
-			return err
-		}
-		by.Unowned = 0
+		return river.JobSnooze(r.lacks(job, false))
 	}
 	var run context.Context = bare{ctx}
 	if by.Tenant != "" { // the platform has no handle and no bucket
 		tenant, err := r.mint.Mint(by.Tenant)
 		if err != nil {
 			r.log.Warn("no handle for the tenant of a job, which waits", "job", job.ID, "error", err)
-			return river.JobSnooze(r.wait(job.Queue, job.Kind, 0, offered+withheld))
+			return river.JobSnooze(r.wait(job.Queue, job.Kind, 0, offeredFor+withheld))
 		}
 		run = tenants.With(run, tenant)
 		switch wait, rate, err := r.take(run, by.Tenant, w.class, job.Kind); {
 		case err != nil:
 			r.log.Warn("the token bucket of a job was not read, and the job waits", "job", job.ID, "error", err)
-			return river.JobSnooze(r.wait(job.Queue, job.Kind, 0, offered+withheld))
+			return river.JobSnooze(r.wait(job.Queue, job.Kind, 0, offeredFor+withheld))
 		case wait > 0:
 			return river.JobSnooze(r.wait(job.Queue, job.Kind+" of "+by.Tenant, rate, wait))
 		}
@@ -246,9 +223,12 @@ func (w *worker) Work(ctx context.Context, job *river.Job[envelope]) error {
 	case until != nil:
 		return river.JobSnooze(max(0, time.Until(*until)))
 	case snoozed:
+		if after == 0 { // another process may have what the handler lacks
+			r.lacks(job, true)
+		}
 		return river.JobSnooze(after)
 	case !counted:
-		return lacking()
+		return river.JobSnooze(r.lacks(job, false))
 	case err != nil && r.act.Std().Err() != nil: // the row unloads, so the failure may be its own
 		return river.JobSnooze(0)
 	}
@@ -263,38 +243,6 @@ func (r *row) attempt(ctx context.Context, id int64, h *handler, j jobs.Job) (co
 	defer func() { snoozed = r.running.end(id) }()
 	counted, err = h.call(ctx, j)
 	return counted, err, nil
-}
-
-// A process that has no handler for a job cannot keep its client from fetching it, since
-// River takes the kinds of a client once. It offers such jobs back at once for longer than
-// the interval at which any other process looks for jobs, so that one that has the handler
-// finds them, and then withholds them for twice as long, in which its workers are free for
-// the jobs behind them. Each round writes every such job twice, so a job that has waited for
-// a handler for long, as one of a disabled plugin has, is withheld for longer: a tenth of
-// that time. The job holds since when, as every process that lacks the handler gives it back
-// and a process may start anew.
-const (
-	offered  = 1200 * time.Millisecond // over River's poll of a second and its jitter
-	withheld = 2 * offered
-	longest  = 30 * time.Second // of a job that has waited for over three minutes
-)
-
-// unownedSince is the name of stamp.Unowned in the metadata of a job.
-const unownedSince = "aiops_unowned"
-
-// unowned is how long a job that this process cannot run now waits, given since when no
-// process that fetched it could.
-func (r *row) unowned(queue, kind string, since time.Time) time.Duration {
-	off := withheld
-	for age := time.Since(since); off < longest && age > 10*off; {
-		off *= 2
-	}
-	off = min(off, longest)
-	at := time.Since(r.since) % (offered + off)
-	if at < offered {
-		return 0
-	}
-	return r.wait(queue, kind, 0, offered+off-at)
 }
 
 // waiting is what jobs of a queue wait for: a handler of their kind, or the budget of their tenant

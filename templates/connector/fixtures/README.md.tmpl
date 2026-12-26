@@ -1,7 +1,51 @@
-The recorded cases of {{.ID}} (ADR-047 decision 12). For each registry its rows feed,
-step 5 of plugin check runs that registry's suite on the rows, and each obligation takes
-its case from <registry>/<obligation>.json beside this file: echoers/register.json,
+The recording of {{.ID}} (ADR-047 decisions 12 and 84). There is none yet, so step 5 of plugin
+check fails with one line per obligation of each registry that the rows feed: that is the
+work list.
+
+For rows of aiops/tool-mcp, aiops/signal-ingest-generic-json and aiops/notifier-webhook it is
+one directory, <system>-<version>/, which the suites of step 5 and the connector scenario of
+step 8 read. In it:
+
+  scenario.yaml         the alert, the entity, the signals and the calls, as below
+  alert-firing.json     what the sender posted when the alert fired, byte for byte
+  alert-resolved.json   what it posted when the same alert was over
+  tool-list.json        the tool list of the MCP server, for rows of aiops/tool-mcp
+  calls/<tool>.json     each call with its answer
+  model.cassette.jsonl  the turns of the model
+  LICENSE               the text of the licence of the server, where tool-list.json has its texts; you put it there
+
+An example of scenario.yaml, for one row that allows the tool query:
+
+  alert: {family: alert-router}    # or generic-json, or path: /v1/ingest/<row> of another sender
+  entity: host:ext/db-1            # what the one incident of the alert is about
+  signals: [logs]                  # what the first message has to list as bound, and no other
+  calls:                           # one call or more for each tool that the rows allow
+    query:
+      - {query: "error", limit: 10}
+
+Where the pack has rules under content/rules/, the alert is of one of them: it carries its labels rule_id and
+rule_pack. plugin check warns of each rule that no recorded alert is of.
+
+A run of the scenario makes at most 50 calls in 20 turns, and a model takes 32768 tokens at once, so record
+answers of the size that an investigation asks for: some 40 kB is what one turn may read.
+
+You write scenario.yaml, keep the two payloads from your own sender, and run the system with its
+MCP server. Then
+
+  AIOPS_SNAPSHOT=record AIOPS_RECORD_ENDPOINT=http://localhost:8081/mcp aiopsctl plugin check ./ --write
+
+asks the server for its tool list and for each call of scenario.yaml, writes the files, and prints
+the digest for toolListDigest in bundle.yaml. AIOPS_RECORD_TOKEN is the bearer token of the server,
+where it asks for one; no file gets it. Where there is no model.cassette.jsonl it writes the turns by
+hand, so no model is needed. It writes those again with each recording, and never the turns of your own. Without AIOPS_SNAPSHOT=record nothing is asked and all is replayed.
+
+The texts of a tool list belong to the server. Where its licence is not an open one that
+plugin.yaml states under integrates, write tool-list.json yourself, with the names alone,
+{"names": ["query"]}, and describe each tool in your own words under describe in bundle.yaml.
+
+For rows of echoers it is instead <registry>/<obligation>.json beside this file, echoers/register.json,
 echoers/reply.json, echoers/stable.json, echoers/cancel.json, echoers/release.json,
-echoers/two-tenants.json and echoers/disabled-for-tenant.json for echoers. An obligation
-whose case is missing fails with its id and the path it read. The echo scenario reads
-scenario/echo.json. There is none yet.
+echoers/two-tenants.json and echoers/disabled-for-tenant.json, and scenario/echo.json for the echo
+scenario. An obligation whose case is missing fails with its id and the path it read.
+
+No recording holds a credential or the data of a person. plugin check refuses what looks like one.

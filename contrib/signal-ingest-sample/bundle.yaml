@@ -1,0 +1,4 @@
+# The row of contrib/signal-ingest-sample as aiops-contrib ships it: one row, disabled. Once it is
+# enabled, the senders of the family post to /v1/ingest/signal-ingest-sample.
+- insert:
+    - {id: signal-ingest-sample, plugin: contrib/signal-ingest-sample, roles: [api, worker], enabled: false}

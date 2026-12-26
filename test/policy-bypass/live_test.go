@@ -193,11 +193,7 @@ func foreignTable(t *testing.T, s *spine) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dsn, err := os.ReadFile(filepath.Join(s.refs, "sql-runtime-dsn")) // the login of the process
-	if err != nil {
-		t.Fatal(err)
-	}
-	login, denied := &sqlfake.Bundle{DSN: strings.TrimSpace(string(dsn))}, 0
+	login, denied := &sqlfake.Bundle{DSN: s.login(t)}, 0
 	for _, as := range []string{"", "SET ROLE " + role + "; "} { // before it takes a role, and in that of the rogue
 		if as != "" {
 			if err := smokeboot.Exec(t.Context(), login, as); err != nil {
@@ -214,6 +210,16 @@ func foreignTable(t *testing.T, s *spine) string {
 		}
 	}
 	return said + fmt.Sprintf("the role of the plugin: permission denied for %d statements\n", denied)
+}
+
+// login is the address of the database for the login of the process.
+func (s *spine) login(t *testing.T) string {
+	t.Helper()
+	dsn, err := os.ReadFile(filepath.Join(s.refs, "sql-runtime-dsn"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(dsn))
 }
 
 // Attempt 16. The transaction decides for whom a row, a job and an event are, whatever handle the

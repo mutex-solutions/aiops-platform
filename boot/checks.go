@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -8,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 )
 
 // The checks of S2a (ADR-060 decisions 14 to 17): 1, 2, 4, 5, 6 and 10, the signed and
@@ -241,6 +245,9 @@ func (g *gate) checks(r ComposedRow) []RowResult {
 	}
 	if subs[0].err == nil {
 		out = append(out, g.signedUse(r, subs)...)
+		for _, why := range reaches(subs[0].man) {
+			f(CheckKeyHookClass, RuleReach, "row %q: plugin %s %s", r.ID, r.Plugin, why)
+		}
 	}
 	// Each remote plugin runs under the entry of the proxy, and the origin of its row, which
 	// the loader takes from the group, tells which it is (ADR-064 decision 3).
@@ -348,7 +355,7 @@ func (g *gate) remoteClauses(r ComposedRow, s *subject, what string) []RowResult
 		f(c, rule, "provides %s: remote code provides no key (07-c4-plugin-sdk.md:1115)", k.Key)
 	}
 	for _, k := range m.Registers {
-		if sd, _ := g.servedKey(k.Key, k.Major); sd.Remote != "contrib" {
+		if sd, _ := g.servedKey(k.Key, k.Major); !sd.Contrib() {
 			f(c, rule, "registers %s at major %d, which is no key of a served definition marked contrib (ADR-048 decision 39)", k.Key, k.Major)
 		}
 	}
@@ -384,7 +391,7 @@ func (g *gate) remoteClauses(r ComposedRow, s *subject, what string) []RowResult
 		case class.Consumer == "bound" || class.Consumer == "signed":
 			f(c, rule, "uses %s, of the consumer class %s, whatever the mark of its definition (ADR-048 decision 39)", u.Key, class.Consumer)
 		case slices.Contains(m.Registers, ManifestKey{u.Key, u.Major}): // judged as a registration (ADR-048 decision 46)
-		case sd.Remote != "callback":
+		case !sd.Callback():
 			f(c, rule, "uses %s at major %d, which is no key of a served definition marked callback (ADR-048 decision 39)", u.Key, u.Major)
 		case u.As == "need" && inSet(u.Key, "metrics", "tracer"), u.As == "want" && class.Provider == "bound":
 			f(c, rule, "uses %s as %s: metrics and tracer, which the proxy answers, are wanted alone, and a provider-bound key is needed alone (ADR-064 decision 39)", u.Key, u.As)
@@ -613,6 +620,21 @@ func (g *gate) signedUse(r ComposedRow, subs []*subject) []RowResult {
 	return out
 }
 
+// reaches says by what a contributor to launch.Fenced would reach the network: the clause of check 7
+// on it, which step 1 of plugin check has too. It is a rule of that definition alone.
+func reaches(m Manifest) (out []string) {
+	if !slices.ContainsFunc(m.Registers, func(k ManifestKey) bool { return k.Key == launch.Fenced }) {
+		return nil
+	}
+	if slices.ContainsFunc(m.Uses, func(u ManifestUse) bool { return u.Key == "dialer" }) {
+		out = append(out, "registers with "+launch.Fenced+" and uses dialer: such a plugin reaches the network by a sidecar of its own row alone (ADR-051 decision 10)")
+	}
+	if slices.Contains(m.Runtimes, "remote") && m.Capabilities != nil && len(m.Capabilities.Network) > 0 {
+		out = append(out, "registers with "+launch.Fenced+", runs remote and declares capabilities.network, which such a plugin has none of (ADR-051 decision 10)")
+	}
+	return out
+}
+
 type binaryFault struct {
 	check int
 	rule  Rule
@@ -651,11 +673,8 @@ func (g *gate) binaryFaults() []binaryFault {
 	ids := slices.Sorted(maps.Keys(d.Plugins))
 	out = append(out, durableNameFaults(ids, DurableName)...)
 	for _, id := range ids {
-		m, err := ReadManifest("plugin.yaml of "+id, d.Plugins[id].Manifest, ManifestLenient)
-		if err != nil {
-			continue
-		}
-		if schema, _ := durableEntries(m.Durable); schema != nil && schema.migrator && !inSet(id, g.provider["jobs"]...) {
+		// The subject is read once for the gate, and a manifest that does not read declares none.
+		if schema, _ := durableEntries(g.subject(id, false).man.Durable); schema != nil && schema.migrator && !inSet(id, g.provider["jobs"]...) {
 			out = append(out, binaryFault{CheckKeyHookClass, RuleMigrator,
 				fmt.Sprintf("plugin %q has a schema entry with a migrator and is not in the allowed set of jobs [%s]", id, quoted(g.provider["jobs"]))})
 		}
@@ -738,7 +757,7 @@ func (g *gate) durableClauses(r ComposedRow, s *subject, what string) []RowResul
 				break
 			}
 		}
-		if !hexRE().MatchString(schema.catalog) {
+		if !hexRE.MatchString(schema.catalog) {
 			f(RuleDurable, "schema catalog %q is not a 64-digit lowercase hex digest", schema.catalog)
 		}
 		if e, ok := g.in.Mods[s.id]; ok {

@@ -209,8 +209,10 @@ func (s *site) stepX7(t *testing.T, specs map[string]string) {
 		st := exitenv.WaitState(t, s.home, func(st teststate.State) bool {
 			return st.Ready && !slices.ContainsFunc(st.Rows, func(r teststate.Row) bool { return strings.HasPrefix(r.ID, "ledger:") })
 		})
+		// The agent runtime waits for pii, which aiops-base gets with the rows of S5.
+		waiting := []string{"llm-gateway", "tools", "agent-runs", "ask-api", "harness-native", "loop-budget", "loop-repeat-guard", "loop-tool-failures", "loop-compaction"}
 		for _, r := range st.Rows {
-			if r.Mount == "mounted" && r.State != "ACTIVE" {
+			if r.Mount == "mounted" && r.State != "ACTIVE" && !(r.State == "PENDING" && slices.Contains(waiting, r.ID)) {
 				t.Errorf("the row %s is %s", r.ID, r.State)
 			}
 			out = append(out, r.ID+" "+r.Plugin+" "+r.Mount+" "+r.State)
@@ -237,15 +239,12 @@ func (s *site) stepX7(t *testing.T, specs map[string]string) {
 			t.Errorf("the row %s is not ACTIVE before the purge: %q", id, mounted)
 		}
 	}
-	if again := residue.Changed(before, digest()); len(again) != 0 {
+	if again := residue.Disturbed(residue.Changed(before, digest())); len(again) != 0 {
 		t.Fatalf("the site is not at rest: with no purge the digest changes in\n%s", strings.Join(again, "\n"))
 	}
 
 	s.purges(t, ledger.ID, drops(ledger.ID)...)
-	// Its record on the chain of the platform and the use of its approval are no data of another scope.
-	if changed := slices.DeleteFunc(residue.Changed(before, digest()), func(item string) bool {
-		return strings.HasPrefix(item, "changed: rows audit_chain.audit_") || strings.Contains(item, " rows limiter.") || strings.HasSuffix(item, " rows jobs_queue.river_job aiops/audit-chain")
-	}); len(changed) != 0 {
+	if changed := residue.Disturbed(residue.Changed(before, digest())); len(changed) != 0 {
 		t.Errorf("the purge of %s changed what it does not own:\n%s", ledger.ID, strings.Join(changed, "\n"))
 	}
 	if after := rows(); !slices.Equal(mounted, after) {

@@ -315,6 +315,33 @@ func (t *Table[T]) All(ctx context.Context) []Entry[T] {
 	return out
 }
 
+// Away returns the id of the first row that is to contribute to the registry for the tenant of ctx and
+// is not ACTIVE now, or "": what All returns then may lack a name. A row that is disabled, for the
+// process or for the tenant, is none.
+func (t *Table[T]) Away(ctx context.Context) string {
+	leave, ok := t.owner.Enter()
+	if !ok {
+		return ""
+	}
+	defer leave()
+	h, _ := FromContext(ctx)
+	g, ok := t.comp.Committed(composition.ScopeProcess)
+	if h.Tenant() == "" || !ok {
+		return ""
+	}
+	mounted := t.comp.Mounted(composition.ScopeProcess)
+	for i, r := range slices.Concat(g.Rows, g.Unmounted) {
+		copied := r.Scoped && slices.ContainsFunc(mounted, func(m composition.Row) bool {
+			return m.ID == "@"+h.Tenant()+"/"+r.ID && m.Plugin == r.Plugin && m.Revision == r.Revision && m.State == kernel.Active
+		})
+		due := i < len(g.Rows) || r.Scoped || r.Denied // the others are disabled, or of another role
+		if due && (unread(r) || slices.Contains(r.Registers, t.key)) && r.State != kernel.Active && !copied && t.tenants.Enabled(ctx, r.ID) {
+			return r.ID
+		}
+	}
+	return ""
+}
+
 // Inventory returns every registration, of every tenant, sorted by name, then tenant.
 func (t *Table[T]) Inventory() []Registration {
 	leave, ok := t.owner.Enter()

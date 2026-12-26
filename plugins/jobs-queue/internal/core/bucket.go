@@ -71,7 +71,7 @@ func (r *row) take(ctx context.Context, tenant string, class sd.QueueClass, kind
 	}
 	name := bucketKey(kind)
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", name+" of "+tenant); err != nil {
+		if _, err := tx.Exec(ctx, "SELECT "+schema+".hold_bucket($1)", name+" of "+tenant); err != nil {
 			return err
 		}
 		var b jobs.Bucket

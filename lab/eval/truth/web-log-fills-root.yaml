@@ -1,0 +1,7 @@
+# The rule looks for space that runs out within a day, by the slope of six hours, and then holds for half an
+# hour (ADR-026 decision 1). A step shows in that slope after about a quarter of an hour.
+version: 1
+case: web-log-fills-root
+rootCause: host:agent/web-1 # its name in the lab: the grader puts the id of its agent there
+rule: host-filesystem-space
+firstAlert: {from: 29m, to: 65m}

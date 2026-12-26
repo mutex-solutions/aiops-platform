@@ -61,7 +61,11 @@ func verifyHome(t *testing.T) (string, string) {
 // what the binary reads, and the runner runs on the network of the unit.
 func TestSuiteOfPluginVerify(t *testing.T) {
 	home, dir := verifyHome(t)
-	q := launch.SuiteRequest{Dir: dir, Definitions: map[string]string{"echoers": "0.2"}, Halves: []string{"obligations"}, Runtime: "remote",
+	fixtures := filepath.Join(dir, "fixtures")
+	if err := errors.Join(os.MkdirAll(filepath.Join(fixtures, "echoers"), 0o700), os.WriteFile(filepath.Join(fixtures, "echoers", "a.json"), []byte("{}"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	q := launch.SuiteRequest{Dir: dir, Fixtures: fixtures, Definitions: map[string]string{"echoers": "0.2"}, Halves: []string{"obligations"}, Runtime: "remote",
 		Seed:  launch.Seed{Secrets: map[string]string{"api-token": "a value"}},
 		Image: "registry.test/acme/echo-remote@sha256:" + strings.Repeat("ab", 32), RunnerImage: "registry.test/site/aiops@sha256:" + strings.Repeat("cd", 32), Home: home, ID: "acme/echo-remote"}
 	if _, err := (Tools{Signed: []byte("signed")}).Suite(t.Context(), q); !errors.Is(err, launch.ErrNotCarried) {
@@ -97,7 +101,8 @@ func TestSuiteOfPluginVerify(t *testing.T) {
 		t.Fatalf("Suite of plugin verify = %+v, %v", rep, err)
 	}
 	want := map[string]string{"plugin.yaml": "id: acme/echo-remote\n", "distribution.yaml": "signed", "address": verifyUnit + ":7443\n",
-		"kernel/key.pem": "kernel key", "kernel/cert.pem": "kernel cert", "pin/cert.pem": "the pin", "seed.json": `{"secrets":{"api-token":"a value"}}`}
+		"kernel/key.pem": "kernel key", "kernel/cert.pem": "kernel cert", "pin/cert.pem": "the pin", "seed.json": `{"secrets":{"api-token":"a value"}}`,
+		"fixtures/echoers/a.json": "{}"}
 	if network != verifyUnit || test != "^TestSuites$/^(echoers)$" || len(files) != len(want) {
 		t.Errorf("the run: network %q, tests %q, files %q", network, test, files)
 	}

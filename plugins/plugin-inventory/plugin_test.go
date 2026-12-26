@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	harnesses "github.com/mutex-solutions/aiops-platform/sdk/def/harnesses/v0"
+	harnessesfake "github.com/mutex-solutions/aiops-platform/sdk/def/harnesses/v0/fake"
 	health "github.com/mutex-solutions/aiops-platform/sdk/def/health/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	plugininventory "github.com/mutex-solutions/aiops-platform/sdk/def/plugininventory/v0"
@@ -189,5 +191,31 @@ func TestARefusedProbeFailsItsFiber(t *testing.T) {
 		if err := f.Await(t.Context()); !errors.Is(err, health.ErrProbe) {
 			t.Errorf("%s: the fiber ended with %v; want ErrProbe", name, err)
 		}
+	}
+}
+
+// What a harness departs from is a fact of its row, for as long as its registry is there.
+func TestTheDeparturesOfAHarness(t *testing.T) {
+	s := newSite(t)
+	s.launch.Modules = []launch.CatalogEntry{{ID: "test/harness", Needs: []string{"harnesses"}}}
+	_, runs := harnessesfake.New()
+	registry := s.root.Plugin(runs, nil)
+	if err := registry.Await(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	loop := harnessesfake.NewLoop()
+	loop.Is.Departures = []harnesses.Departure{harnesses.AdvisorySteps, harnesses.NoModelSteps}
+	s.add(launch.Row{ID: "own-loop", Plugin: "test/harness"}, "", kernel.Plugin{ID: "test/harness", Inject: []kernel.Dep{kernel.Need(harnesses.Key)},
+		Apply: func(c *kernel.Context, _ any) error { return harnesses.Key.Of(c).Register(c, "own-loop", loop) }})
+	s.provide(t)
+	inv := s.reader(t)
+	if got := s.row(t, inv, "own-loop"); !slices.Equal(got.Departures, []string{"advisory-steps", "no-model-steps"}) {
+		t.Errorf("the row departs from %q", got.Departures)
+	}
+	if err := registry.Dispose(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.row(t, inv, "own-loop"); len(got.Departures) != 0 {
+		t.Errorf("with no registry the row departs from %q", got.Departures)
 	}
 }

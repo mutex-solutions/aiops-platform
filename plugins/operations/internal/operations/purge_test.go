@@ -44,6 +44,7 @@ func files(t *testing.T, home string) []string {
 // purged, from an outcome that it does not know, after which the purge can be run again. It
 // writes nothing (ADR-061 decision 86; ADR-062 decision 29).
 func TestPurgeAsksTheManagerOnce(t *testing.T) {
+	t.Parallel()
 	l := ops.Library{LockWait: 50 * time.Millisecond}
 	request := def.PurgeRequest{Profile: "dev", Scope: "acme/ledger", Confirm: true, ConnectWait: 300 * time.Millisecond, Wait: 10 * time.Second}
 	purge := func(ctx context.Context, home string) (def.Purged, error) {

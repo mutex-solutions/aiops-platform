@@ -1,0 +1,14 @@
+# The row of aiops/tool-mcp as an artifact carries it: one row, disabled. No first-party bundle has
+# one: a connector pack inserts a row for the MCP server that it is written for. A site names the
+# server in endpoint, and the pack the tools that it allows and the digest of the list that it
+# recorded, which here is that of no list.
+- insert:
+    - id: tool-mcp
+      plugin: aiops/tool-mcp
+      roles: [api, worker]
+      enabled: false
+      config:
+        endpoint: "http://localhost:8080/mcp"
+        allow: [query]
+        toolListDigest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+        effects: read

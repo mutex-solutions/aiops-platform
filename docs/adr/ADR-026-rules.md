@@ -211,6 +211,22 @@ options.
     and the rule `ended`. It opens nothing. It is not placed nowhere, since the incident of its
     firing half may be on its way: the writer looks for the fingerprint again.
 
+    The jobs of a row that was away run in any order, so the end of an alert may also be read before
+    its beginning (addition of 2026-12-24). `signal-core` looks for that end, of the same row and
+    idempotency key and seen later, before it asks for the place and again as it writes. Such an alert
+    is asked about as one that is over and gets the rule `ended`, while the signal stays firing, as it
+    was sent.
+
+    | Option | What a late beginning does |
+    |---|---|
+    | (a) Nothing in `signal-core`; who opens the incident asks for the last state | Every writer has to know it, and `correlate` still counts the alert toward the caps |
+    | (b) The end is looked for where the alert is placed | Opens nothing |
+
+    Taken: (b), and (a) for what is left. Two jobs that write at the same moment see nothing of each
+    other, and an alert that an open incident has keeps the rule `refresh`. So `casefile` takes the state
+    of an alert from `signals.Latest` when it opens an incident for it or refreshes one, and never from
+    the order of the events.
+
 15. **A storm takes new alerts alone.** `05` section 5.2 puts the storm before the fingerprint and
     says "all new signals". An alert that an open incident has stays there in a storm, firing or
     over. The other reading would move it to the storm incident, and the incident from before the
@@ -236,7 +252,8 @@ options.
 
 18. **The two bounds are of the row config, and a tenant's own go before them**: `openUnmapped` (50)
     of `correlate` and `alertsPerMinute` (500) of `storm-mode`, by these names in
-    `tenants.Limits.Ingest`. `tenant-directory` hands out none until the operator actions of S4b.
+    `tenants.Limits.Ingest`. `tenant-directory` keeps them, from `limits.ingest` of its row (ADR-065,
+    the addition of 2026-12-24).
 
 19. **A listener of `incident/correlate` chooses the key and the rule and nothing else.** The
     fingerprint, the priority and the policy are of `correlate`, and an answer with no key fails the
@@ -250,7 +267,8 @@ options.
 
 21. **What `correlate` said to open counts toward the cap before it is there.** The incidents of a payload
     open when the whole of it is stored, so a count of open ones alone would let 200 unmapped alerts
-    of one payload open 200. Each process adds what it said and does not see yet, for 30 seconds. Two
+    of one payload open 200. Each process adds what it said and does not see yet, each incident for 30
+    seconds of its own, so one that was opened and resolved meanwhile counts no longer than that. Two
     processes may still pass the bound by a few, as `03` section 8.2 has it.
 
 **What it changes elsewhere.** `storm-mode` owns the schema `storm_mode`, which `09` section 1.1 had as
@@ -291,6 +309,7 @@ Each point is decided under the owner's delegation of 2026-12-05.
     | `workload-job-failed` | On a CronJob it ends with the next job that ends well | While a failed job exists, which is until a later one fails, so a repaired CronJob would alert for ever |
     | `node-down` | Not for a node that is cordoned, as upstream has it | A page for each node under maintenance |
     | `host-down` | The series `alloy_build_info`, which each agent has of itself | `node_uname_info`, which stops when `hostMetrics` is switched off and would call the host down |
+    | `host-down` | Without the collectors of a cluster, whose series have the label `collector`, though they have the id of a client too (ADR-005 decision 12) | A page for a host that does not exist when a cluster is taken away. Nothing alerts on a cluster that falls silent yet: that is a rule of its own, on `cluster:<name>` |
     | `*-filesystem-space` | "Runs out" is less than 1 % left. So a filesystem that is full already, and grows no more, is reported | Zero left, which a full one that stands at a few kilobytes never reaches |
     | `*-filesystem-space`, `*-filesystem-read-only` | Without filesystems in memory and of servers elsewhere | An alert of each host for one full server |
 

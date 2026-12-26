@@ -1,0 +1,657 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package deploy_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/dist"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/test/internal/charts"
+)
+
+// answers is a directory with what an operator gives prepare.sh for a site, and the arguments that name it.
+func answers(t *testing.T) (dir, home, state string, all []string) {
+	t.Helper()
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl is not installed")
+	}
+	dir = t.TempDir()
+	home, state = dir+"/home", dir+"/state"
+	authority := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("no certificate, which nobody reads here")}))
+	for name, text := range map[string]string{home + "/image.yaml": "image: registry.example.com/aiops@sha256:" + strings.Repeat("2", 64) + "\n", dir + "/bootstrap.sql": "SELECT 1;\n",
+		dir + "/authorities.pem": authority, dir + "/model.key": "key-of-the-model\n", dir + "/notices": "https://hooks.example.org/aiops?token=of-the-hook\n",
+		dir + "/prod/server": "https://prod.example.com:6443\n", dir + "/prod/ca.crt": authority, dir + "/prod/read-token": "reads.prod\n", dir + "/prod/issuer-token": "issues.prod\n",
+		dir + "/lab/server": "https://lab.example.com:6443", dir + "/lab/ca.crt": authority, dir + "/lab/read-token": "reads.lab"} {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(name), 0o700), os.WriteFile(name, []byte(text), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir, home, state, []string{"--bootstrap", dir + "/bootstrap.sql", "--platform-health", "none", "--authorities", dir + "/authorities.pem",
+		"--issuer", "https://login.example.org/realms/it", "--admin", "ann", "--admin", "auth0|7", "--approver", "bob",
+		"--model-url", "https://models.example.com/v1", "--model", "org/model-1", "--model-price", "0.5,0.05,1.5", "--model-key", dir + "/model.key", "--model-tokens", "65536,8192",
+		"--cluster", "prod=" + dir + "/prod", "--cluster", "lab=" + dir + "/lab", "--notices", dir + "/notices"}
+}
+
+// configs composes the profile self-host-full with a patch, has each row that the patch changes read its
+// config, with what the references name in refs, and returns these configs as text by row.
+func configs(t *testing.T, patch string, refs func(name string) string) map[string]string {
+	t.Helper()
+	reg, _, _, err := dist.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, warnings, err := boot.Compose(boot.Sources{Profile: "self-host-full", Home: dist.Shipped(), Bundles: dist.Shipped(),
+		Patches: []boot.File{{FS: os.DirFS(filepath.Dir(patch)), Path: filepath.Base(patch)}}}, boot.Options{Server: true, Modules: reg.Modules})
+	if err != nil || len(warnings) > 0 {
+		t.Fatalf("the profile takes %s with %v %v", patch, err, warnings)
+	}
+	on := map[string]bool{}
+	for _, r := range c.Rows {
+		on[r.ID] = r.Enabled
+	}
+	var rows []map[string]any
+	if err := yaml.Unmarshal([]byte(read(t, patch)), &rows); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, r := range rows {
+		id := fmt.Sprint(r["id"])
+		text, _ := json.Marshal(r["config"])
+		out[id] = fmt.Sprintf("enabled %t %s", on[id], text)
+		if !slices.Contains([]string{"identity-oidc", "tenant-directory", "llm-provider-openai-compatible", "llm-gateway", "notifier-webhook",
+			"pillar-incident:tool-kubernetes-read", "pillar-incident:remediation-executor-kubernetes", "pillar-incident:lease-kubernetes"}, id) {
+			continue // the others are of the deployment, and have tests of their own
+		}
+		text = regexp.MustCompile(`\$\{file:([a-z-]+)\}`).ReplaceAllFunc(text, func(b []byte) []byte { return []byte(refs(string(b[len("${file:") : len(b)-1]))) })
+		cfg, err := boot.ParseConfig(id, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reg.Modules["aiops/"+id[strings.Index(id, ":")+1:]].Plugin.(kernel.Plugin).Decode(cfg); err != nil {
+			t.Errorf("the row %s refuses %s: %v", id, text, err)
+		}
+	}
+	return out
+}
+
+// What nobody can guess of a site is an option of prepare.sh: the people, the model, the clusters and where
+// the notices go. The rows take what it writes, no secret is in the patch or in what it says, and a later
+// run keeps each answer until it is given again or taken back. What is not set is named with what stands
+// still without it.
+func TestPrepareAsksForWhatNobodyCanGuess(t *testing.T) {
+	_, home, state, all := answers(t)
+	out, err := prepared(t, home, state, all...)
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	patch := state + "/patch/aiops.patch.yml"
+	ref := func(name string) string { return strings.TrimSpace(read(t, state+"/refs/"+name)) }
+	got := configs(t, patch, ref)
+	for id, want := range map[string][]string{
+		"identity-oidc": {"enabled true", `"issuer":"https://login.example.org/realms/it"`, `"audience":"aiops"`, `"tenant":"default"`},
+		"tenant-directory": {`{"role":"tenant-admin","subject":"https://login.example.org/realms/it#ann"}`, `{"role":"operator","subject":"https://login.example.org/realms/it#ann"}`,
+			`{"role":"tenant-admin","subject":"https://login.example.org/realms/it#auth0|7"}`, `{"role":"approver","subject":"https://login.example.org/realms/it#bob"}`},
+		"llm-provider-openai-compatible":                  {"enabled true", `"baseURL":"https://models.example.com/v1"`},
+		"llm-gateway":                                     {`"provider":"openai-compatible"`, `"model":"org/model-1"`, `"cachedInputPerMillion":"0.05"`, `"inputPerMillion":"0.5"`, `"outputPerMillion":"1.5"`, `"contextTokens":65536`, `"outputTokens":8192`},
+		"notifier-webhook":                                {`"url":"${file:notices-url}"`, `"receives":["incidents","approvals","digests","pages"]`},
+		"pillar-incident:tool-kubernetes-read":            {`{"kubeconfig":"cluster"}`},
+		"pillar-incident:remediation-executor-kubernetes": {`{"clusters":{"prod":{"account":"` + state + `/refs/clusters/prod/read","address":"https://prod.example.com:6443"}}}`},
+		"pillar-incident:lease-kubernetes":                {`{"clusters":{"prod":{"account":"` + state + `/refs/clusters/prod/issuer","address":"https://prod.example.com:6443"}}}`},
+	} {
+		for _, w := range want {
+			if !strings.Contains(got[id], w) {
+				t.Errorf("the row %s has %s, want %s", id, got[id], w)
+			}
+		}
+	}
+	files := map[string]string{"refs/notices-url": "https://hooks.example.org/aiops?token=of-the-hook", "refs/clusters/prod/read/token": "reads.prod", "refs/clusters/prod/issuer/token": "issues.prod",
+		"refs/clusters/lab/read/token": "reads.lab", "secrets/llm-provider-openai-compatible/api-key": "key-of-the-model"}
+	for name, want := range files {
+		if text := read(t, state+"/"+name); text != want {
+			t.Errorf("%s holds %q, want %q", name, text, want)
+		}
+	}
+	if ca := read(t, state+"/refs/clusters/prod/issuer/ca.crt"); !strings.Contains(ca, "BEGIN CERTIFICATE") || read(t, state+"/authorities.pem") != ca {
+		t.Error("the certificate of a cluster or the authorities of the host are not there")
+	}
+	var kube struct {
+		Clusters []struct{ Cluster map[string]string }
+		Users    []struct{ User map[string]string }
+	}
+	if err := yaml.Unmarshal([]byte(read(t, state+"/secrets/tool-kubernetes-read/cluster")), &kube); err != nil || kube.Clusters[0].Cluster["server"] != "https://prod.example.com:6443" || kube.Users[0].User["token"] != "reads.prod" {
+		t.Errorf("the kubeconfig of the read tool is %+v, %v", kube, err)
+	}
+	for _, secret := range []string{"key-of-the-model", "of-the-hook", "reads.prod", "issues.prod"} {
+		if strings.Contains(read(t, patch)+out, secret) {
+			t.Errorf("the patch or the output holds the secret %s", secret)
+		}
+	}
+	if strings.Contains(out, "NOT SET YET") || !strings.Contains(out, "connect.sh --state "+state) {
+		t.Errorf("with every answer it says\n%s", out)
+	}
+	err = filepath.WalkDir(state, func(at string, e fs.DirEntry, err error) error {
+		if err == nil && e.Type().IsRegular() {
+			var i fs.FileInfo
+			if i, err = e.Info(); err == nil && i.Mode().Perm()&0o077 != 0 {
+				t.Errorf("%s is open to others: %v", at, i.Mode())
+			}
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	before := read(t, patch)
+	if out, err := prepared(t, home, state); err != nil || read(t, patch) != before || strings.Contains(out, "force-recreate kernel\n") {
+		t.Errorf("a later run with no option: %v, another patch: %t\n%s", err, read(t, patch) != before, out)
+	}
+	out, err = prepared(t, home, state, "--model-url", "none", "--notices", "none", "--cluster", "none", "--issuer", "none")
+	if err != nil || !strings.Contains(out, "force-recreate kernel\n") {
+		t.Errorf("a run that takes all back: %v\n%s", err, out)
+	}
+	for _, option := range []string{"--issuer, --admin", "--model-url, --model, --model-price", "--cluster ", "--notices "} {
+		if _, lacks, _ := strings.Cut(out, "NOT SET YET"); !strings.Contains(lacks, "\n  "+option) {
+			t.Errorf("without %s it says\n%s", option, out)
+		}
+	}
+	got = configs(t, patch, ref)
+	for _, id := range []string{"identity-oidc", "tenant-directory", "llm-gateway", "notifier-webhook", "pillar-incident:lease-kubernetes"} {
+		if got[id] != "" {
+			t.Errorf("the row %s keeps %s", id, got[id])
+		}
+	}
+	for name := range files {
+		if _, err := os.Stat(state + "/" + name); err == nil {
+			t.Errorf("%s is there still", name)
+		}
+	}
+}
+
+// An answer that is half of one, or that could write a line of the patch, is refused before anything is written.
+func TestPrepareRefusesHalfAnAnswer(t *testing.T) {
+	dir, home, state, all := answers(t)
+	for name, c := range map[string]struct {
+		args []string
+		says string
+	}{
+		"an issuer with nobody":          {[]string{"--issuer", "https://login.example.org"}, "--admin"},
+		"a person with no issuer":        {[]string{"--admin", "ann"}, "--issuer"},
+		"an issuer in clear":             {[]string{"--issuer", "http://login.example.org", "--admin", "ann"}, "https"},
+		"a person that is YAML":          {[]string{"--issuer", "https://login.example.org", "--admin", `a", role: x`}, "--admin"},
+		"a model with no price":          {[]string{"--model-url", "https://models.example.com/v1", "--model", "m"}, "--model-price"},
+		"a price of two numbers":         {[]string{"--model-url", "https://models.example.com/v1", "--model", "m", "--model-price", "1,2"}, "--model-price"},
+		"a model that is a reference":    {[]string{"--model-url", "https://models.example.com/v1", "--model", "${file:kek-key}", "--model-price", "0,0,0"}, "--model"},
+		"an address with a line end":     {[]string{"--model-url", "https://models.example.com/v1\n- x", "--model", "m", "--model-price", "0,0,0"}, "--model-url"},
+		"a key that is not there":        {[]string{"--model-url", "https://models.example.com/v1", "--model", "m", "--model-price", "0,0,0", "--model-key", dir + "/none"}, "key"},
+		"a cluster with no directory":    {[]string{"--cluster", "prod"}, "--cluster"},
+		"a cluster twice":                {[]string{"--cluster", "prod=" + dir + "/prod", "--cluster", "prod=" + dir + "/lab"}, "twice"},
+		"a cluster with no token":        {[]string{"--cluster", "prod=" + home}, "server"},
+		"a cluster of a strange name":    {[]string{"--cluster", "../prod=" + dir + "/prod"}, "--cluster"},
+		"notices to a file that is none": {[]string{"--notices", dir + "/none"}, "--notices"},
+		"authorities that are none":      {[]string{"--authorities", dir + "/notices"}, "--authorities"},
+	} {
+		out, err := prepared(t, home, state, append([]string{"--bootstrap", dir + "/bootstrap.sql", "--platform-health", "none"}, c.args...)...)
+		if err == nil || !strings.Contains(out, "prepare.sh: ") || !strings.Contains(out, c.says) {
+			t.Errorf("%s: %v\n%s", name, err, out)
+		}
+		if _, err := os.Stat(state); err == nil {
+			t.Fatalf("%s left a state", name)
+		}
+	}
+	if out, err := prepared(t, home, state, all...); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// The account that reads a cluster beside a compose site is the one of the chart.
+func TestTheReaderOfAClusterIsThatOfTheChart(t *testing.T) {
+	rules := func(text string) (out []string) {
+		for _, l := range strings.Split(text, "\n") {
+			if strings.HasPrefix(l, "  - {apiGroups:") {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+	if got, want := rules(read(t, selfHost+"/cluster-reader.yaml")), rules(read(t, serverChart+"/templates/kernel.yaml")); len(want) != 8 || !slices.Equal(got, want) {
+		t.Errorf("cluster-reader.yaml has the rules\n%s\nand the chart\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// aSite answers as the two listeners of a running site do, as far as connect.sh asks them.
+type aSite struct {
+	*testing.T
+	api, admin *httptest.Server
+	mu         sync.Mutex
+	secrets    map[string]string // by plugin and name
+	scopes     map[string]string // of each token, by its text
+	made       int
+	early      int // calls that a site which is just starting refuses
+}
+
+func newSite(t *testing.T) *aSite {
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("curl is not installed")
+	}
+	s := &aSite{T: t, secrets: map[string]string{}, scopes: map[string]string{}, early: 1}
+	s.api, s.admin = httptest.NewServer(http.HandlerFunc(s.answer)), httptest.NewTLSServer(http.HandlerFunc(s.answer))
+	t.Cleanup(func() { s.api.Close(); s.admin.Close() })
+	return s
+}
+
+func (s *aSite) answer(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.Header.Get("Authorization") != "Bearer of.a.person" {
+		s.Errorf("%s has the authorization %q", r.URL, r.Header.Get("Authorization"))
+	}
+	body, _ := io.ReadAll(r.Body)
+	scope, name, one := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/v1/admin/secrets/aiops%2F"), "/")
+	switch {
+	case s.early > 0: // the tenant is not there yet, so nobody has a role in it
+		s.early--
+		http.Error(w, "forbidden", http.StatusForbidden)
+	case r.URL.Path == "/aiops.fleet.v1.FleetService/CreateServiceToken" && r.TLS == nil:
+		var q struct {
+			Name   string
+			Scopes []string
+		}
+		if err := json.Unmarshal(body, &q); err != nil || r.Header.Get("Content-Type") != "application/json" {
+			s.Errorf("a token is asked for with %s, %v", body, err)
+		}
+		if s.made++; s.made == 1 { // no key signs yet
+			http.Error(w, `{"code":"unavailable","message":"no signing key"}`, http.StatusServiceUnavailable)
+			return
+		}
+		text := fmt.Sprintf("token.%d-_x", s.made)
+		s.scopes[text] = q.Name + " " + strings.Join(q.Scopes, " ")
+		fmt.Fprintf(w, `{"id":"id-%d","token":"%s","expiresAt":"2027-12-25T00:00:00Z"}`, s.made, text)
+	case r.TLS != nil && r.Method == http.MethodPut && one:
+		name, _ = url.PathUnescape(name)
+		s.secrets[scope+"/"+name] = string(body)
+		w.WriteHeader(http.StatusNoContent)
+	case r.TLS != nil && r.Method == http.MethodGet && !one:
+		names := []string{}
+		for _, k := range slices.Sorted(maps.Keys(s.secrets)) {
+			if in, name, _ := strings.Cut(k, "/"); in == scope {
+				names = append(names, name)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"names": names})
+	default:
+		s.Errorf("the site is asked %s %s, over TLS: %t", r.Method, r.URL, r.TLS != nil)
+		http.Error(w, "not found", http.StatusNotFound)
+	}
+}
+
+func (s *aSite) certificate() string {
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.admin.Certificate().Raw}))
+}
+
+func port(t *testing.T, server *httptest.Server) string {
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.Port()
+}
+
+func (s *aSite) connect(env []string, args ...string) string {
+	s.Helper()
+	cmd := exec.CommandContext(s.Context(), "sh", append([]string{serverChart + "/connect.sh"}, args...)...)
+	cmd.Env = append(append(os.Environ(), "AIOPS_API_TOKEN=of.a.person"), env...)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Run(); err != nil {
+		s.Fatalf("connect.sh %v: %v\n%s", args, err, out.String())
+	}
+	return out.String()
+}
+
+// has returns a copy of what the site has: its secrets, the scopes of each token, and how many it was asked for.
+func (s *aSite) has() (secrets, scopes map[string]string, made int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.secrets), maps.Clone(s.scopes), s.made
+}
+
+// tokens returns what each secret that is a service token may do, and checks that no two are one.
+func (s *aSite) tokens() map[string]string {
+	secrets, scopes, _ := s.has()
+	out := map[string]string{}
+	for k, v := range secrets {
+		if strings.HasSuffix(k, "/service-token") {
+			out[k] = scopes[v]
+		}
+	}
+	return out
+}
+
+var queryRows = map[string]string{"metrics-query-http/service-token": "metrics-query-http metrics:read", "logs-query-http/service-token": "logs-query-http logs:read", "tool-traces-query/service-token": "tool-traces-query traces:read"}
+
+// connect.sh makes the service-token secret of each query row, each with the read scope of its signal, the
+// token of the dashboards and that of the kernel, and hands over the secrets that prepare.sh put aside. It
+// waits for a site that is just starting, and a second run makes nothing that is there.
+func TestConnectMakesTheTokensOfASite(t *testing.T) {
+	_, home, state, all := answers(t)
+	if out, err := prepared(t, home, state, all...); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	s := newSite(t)
+	at, err := json.Marshal(map[string]any{"port": json.Number(port(t, s.admin)), "certificate": s.certificate()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.MkdirAll(home+"/run", 0o700), os.WriteFile(home+"/run/admin.json", append(at, '\n'), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"AIOPS_API_PORT=" + port(t, s.api)}
+	out := s.connect(env, "--state", state)
+	if got := s.tokens(); !maps.Equal(got, queryRows) {
+		t.Errorf("the query rows have the tokens %v, want %v", got, queryRows)
+	}
+	secrets, scopes, made := s.has()
+	if secrets["llm-provider-openai-compatible/api-key"] != "key-of-the-model" || !strings.Contains(secrets["tool-kubernetes-read/cluster"], "reads.prod") {
+		t.Errorf("the secrets of the site are %v", slices.Collect(maps.Keys(secrets)))
+	}
+	if left, _ := filepath.Glob(state + "/secrets/*/*"); len(left) > 0 {
+		t.Errorf("the secrets %v are handed over and lie on the disk still", left)
+	}
+	if got := scopes[read(t, state+"/dashboard-ui/service-token")]; got != "dashboards metrics:read logs:read traces:read profiles:read" {
+		t.Errorf("the token of the dashboards is %q", got)
+	}
+	if got := scopes[strings.TrimPrefix(read(t, state+"/refs/telemetry-authorization"), "Bearer ")]; got != "kernel-telemetry metrics:write" || !strings.Contains(read(t, state+"/patch/aiops.patch.yml"), "telemetry-otlp") {
+		t.Errorf("the token of the kernel is %q", got)
+	}
+	if !strings.Contains(out, "waiting for") || !strings.Contains(out, "--force-recreate dashboard-ui kernel alert-rules") {
+		t.Errorf("it says\n%s", out)
+	}
+	for text := range scopes {
+		if strings.Contains(out, text) {
+			t.Errorf("it prints a token:\n%s", out)
+		}
+	}
+	out = s.connect(env, "--state", state)
+	if _, _, now := s.has(); now != made || out != "" {
+		t.Errorf("a second run makes %d tokens and says %q", now-made, out)
+	}
+	s.connect(env, "--state", state, "--renew")
+	if _, _, now := s.has(); now != made+5 {
+		t.Errorf("--renew makes %d tokens, want 5", now-made)
+	}
+}
+
+// The tokens and the two certificates of a site are as old, so whoever renews the tokens in time renews the
+// certificates in the same run: that says so, and names the gateway too, which refuses the kernel until it has
+// read the new one.
+func TestConnectTellsOfANewCertificate(t *testing.T) {
+	_, home, state, all := answers(t)
+	if out, err := prepared(t, home, state, all...); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	s := newSite(t)
+	at, err := json.Marshal(map[string]any{"port": json.Number(port(t, s.admin)), "certificate": s.certificate()})
+	if err == nil {
+		err = errors.Join(os.MkdirAll(home+"/run", 0o700), os.WriteFile(home+"/run/admin.json", append(at, '\n'), 0o600))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"AIOPS_API_PORT=" + port(t, s.api)}
+	if out := s.connect(env, "--state", state); strings.Contains(out, "gateway") {
+		t.Errorf("with no new certificate it says\n%s", out)
+	}
+	selfSigned(t, state+"/refs/edge-key", state+"/refs/edge-cert", "10", "DNS:kernel")
+	out := s.connect(env, "--state", state, "--renew")
+	if !strings.Contains(out, "The certificate of the kernel is a new one") || !strings.Contains(out, "--force-recreate dashboard-ui kernel alert-rules gateway\n") {
+		t.Errorf("with a certificate near its end it says\n%s", out)
+	}
+}
+
+func TestConnectNeedsATokenOfAPerson(t *testing.T) {
+	for name, token := range map[string]string{"none": "", "two lines": "a\nHost: elsewhere"} {
+		cmd := exec.CommandContext(t.Context(), "sh", serverChart+"/connect.sh", "--state", t.TempDir())
+		cmd.Env = append(os.Environ(), "AIOPS_API_TOKEN="+token)
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "AIOPS_API_TOKEN") {
+			t.Errorf("%s: %v\n%s", name, err, out)
+		}
+	}
+}
+
+// cluster is a kubectl that answers for the site, with the environment for connect.sh and its directory.
+func (s *aSite) cluster() (env []string, dir string) {
+	s.Helper()
+	dir = s.TempDir()
+	const kubectl = `#!/bin/sh
+[ "$1 $2" = "-n control" ] || exit 9
+shift 2
+echo "$*" >> "$KUBE/calls"
+case "$*" in
+"get secret aiops-kernel -o jsonpath={.data.gateway-ca}") base64 < "$KUBE/ca.pem" ;;
+"port-forward --address 127.0.0.1 deployment/kernel :8080 :8081")
+  echo "Forwarding from 127.0.0.1:$API -> 8080"
+  echo "Forwarding from 127.0.0.1:$ADMIN -> 8081"
+  exec sleep 60 ;;
+"get secret "*) cat "$KUBE/$3" 2> /dev/null || : ;;
+"patch secret "*) cat "$7" > "$KUBE/$3" ;;
+"rollout restart deployment "*) ;;
+*) exit 9 ;;
+esac
+`
+	for name, text := range map[string]string{"bin/kubectl": kubectl, "kube/ca.pem": s.certificate(), "secrets/llm-provider-openai-compatible/api-key": "key-of-the-model"} {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(dir+"/"+name), 0o700), os.WriteFile(dir+"/"+name, []byte(text), 0o700)); err != nil {
+			s.Fatal(err)
+		}
+	}
+	return []string{"PATH=" + dir + "/bin:" + os.Getenv("PATH"), "KUBE=" + dir + "/kube", "API=" + port(s.T, s.api), "ADMIN=" + port(s.T, s.admin)}, dir
+}
+
+// On a cluster the same script reaches the site by a port-forward of kubectl, and writes the tokens of the
+// dashboards and of the kernel into their Secrets.
+func TestConnectOnACluster(t *testing.T) {
+	s := newSite(t)
+	env, dir := s.cluster()
+	out := s.connect(env, "--chart", "control", "--secrets", dir+"/secrets")
+	secrets, scopes, made := s.has()
+	if got := s.tokens(); !maps.Equal(got, queryRows) || secrets["llm-provider-openai-compatible/api-key"] != "key-of-the-model" {
+		t.Errorf("the query rows have the tokens %v, and the site the secrets %v", got, slices.Collect(maps.Keys(secrets)))
+	}
+	for secret, want := range map[string]string{"aiops-dashboard-ui": "service-token dashboards metrics:read logs:read traces:read profiles:read", "aiops-kernel": "telemetry-authorization kernel-telemetry metrics:write"} {
+		var patch struct{ Data map[string][]byte }
+		if err := json.Unmarshal([]byte(read(t, dir+"/kube/"+secret)), &patch); err != nil {
+			t.Fatal(err)
+		}
+		for key, v := range patch.Data {
+			if got := key + " " + scopes[strings.TrimPrefix(string(v), "Bearer ")]; got != want || (secret == "aiops-kernel") != strings.HasPrefix(string(v), "Bearer ") {
+				t.Errorf("the Secret %s has %s, want %s", secret, got, want)
+			}
+		}
+	}
+	if !strings.Contains(read(t, dir+"/kube/calls"), "rollout restart deployment dashboard-ui") || !strings.Contains(out, "kernel.telemetryToken=true") {
+		t.Errorf("it says\n%s", out)
+	}
+	s.connect(env, "--chart", "control")
+	if _, _, now := s.has(); now != made {
+		t.Errorf("a second run makes %d tokens", now-made)
+	}
+}
+
+// A new token of the kernel is of no use before the kernel starts again, which an upgrade with the values that
+// the release has already does not do.
+func TestARenewalOnAClusterStartsTheKernel(t *testing.T) {
+	s := newSite(t)
+	env, dir := s.cluster()
+	if out := s.connect(env, "--chart", "control"); !strings.Contains(out, "kernel.telemetryToken=true") || strings.Contains(read(t, dir+"/kube/calls"), "deployment kernel") {
+		t.Errorf("the first run says\n%s", out)
+	}
+	if out := s.connect(env, "--chart", "control", "--renew"); strings.Contains(out, "telemetryToken") || !strings.Contains(read(t, dir+"/kube/calls"), "rollout restart deployment kernel\n") {
+		t.Errorf("--renew says\n%s\nand asks\n%s", out, read(t, dir+"/kube/calls"))
+	}
+}
+
+// The chart has the same answers as values, and its notes name each that is not set.
+func TestTheChartAsksForWhatNobodyCanGuess(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	const site = webhook + `kernel:
+  people: {issuer: "https://login.example.org", admins: [ann], approvers: [bob]}
+  model: {url: "https://models.example.com/v1", id: "org/model-1", price: {input: "0", cachedInput: "0", output: "0"}}
+  notices: true
+  clusterName: prod
+  leases: {enabled: true, namespaces: [shop]}
+`
+	file := t.TempDir() + "/chart.patch.yml"
+	text, _ := charts.At(charts.Named(render(t, h, site), "ConfigMap", "kernel-patch"), "data", "chart.patch.yml").(string)
+	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := configs(t, file, func(string) string { return "https://hooks.example.org/x" })
+	for id, want := range map[string]string{
+		"identity-oidc":                                   `enabled true {"audience":"aiops","issuer":"https://login.example.org","tenant":"default"}`,
+		"tenant-directory":                                `enabled true {"admins":[{"role":"tenant-admin","subject":"https://login.example.org#ann"},{"role":"operator","subject":"https://login.example.org#ann"},{"role":"approver","subject":"https://login.example.org#bob"}]}`,
+		"llm-provider-openai-compatible":                  `enabled true {"baseURL":"https://models.example.com/v1"}`,
+		"notifier-webhook":                                `enabled true {"receives":["incidents","approvals","digests","pages"],"url":"${file:notices-url}"}`,
+		"pillar-incident:remediation-executor-kubernetes": `enabled true {"clusters":{"prod":{"account":"/var/run/secrets/kubernetes.io/serviceaccount"}}}`,
+		"pillar-incident:lease-kubernetes":                `enabled true {"clusters":{"prod":{"account":"/etc/aiops/lease-issuer"}}}`,
+	} {
+		if got[id] != want {
+			t.Errorf("the row %s has %s, want %s", id, got[id], want)
+		}
+	}
+	if !strings.Contains(got["llm-gateway"], `"model":"org/model-1"`) || !strings.Contains(got["llm-gateway"], `"contextTokens":32768`) {
+		t.Errorf("the model is %s", got["llm-gateway"])
+	}
+	notes := func(values string, more ...string) string {
+		t.Helper()
+		in := t.TempDir() + "/values.yaml"
+		if err := os.WriteFile(in, []byte(values), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := h.Run(t, append([]string{"install", "aiops", h.Chart, "-n", "aiops-backends", "--dry-run=client", "-f", in, "--set", "kernel.image=" + serverImage}, more...)...)
+		if err != nil {
+			t.Fatal(err, out)
+		}
+		_, out, _ = strings.Cut(out, "\nNOTES:")
+		return out
+	}
+	if out := notes(site); strings.Contains(out, "NOT SET YET") || !strings.Contains(out, "sh connect.sh --chart aiops --secrets secrets") {
+		t.Errorf("with every answer the notes are\n%s", out)
+	}
+	out := notes(webhook)
+	for _, v := range []string{"kernel.people ", "kernel.model ", "kernel.notices ", "kernel.leases "} {
+		if !strings.Contains(out, "\n  "+v) {
+			t.Errorf("without %s the notes are\n%s", v, out)
+		}
+	}
+	for name, set := range map[string]string{"an issuer with nobody": "kernel.people.issuer=https://login.example.org", "an issuer in clear": "kernel.people.issuer=http://x,kernel.people.admins={ann}",
+		"a model with no price": "kernel.model.url=https://models.example.com/v1,kernel.model.id=m"} {
+		if _, err := h.Render(t, "aiops", "aiops-backends", webhook, "--set", "kernel.image="+serverImage, "--set", set); err == nil {
+			t.Errorf("the chart renders with %s", name)
+		}
+	}
+}
+
+// The page that an operator follows names files, options and commands that there are.
+func TestTheInstallPageNamesWhatThereIs(t *testing.T) {
+	page := read(t, root+"/docs/install/self-host-full.md")
+	help := func(script string) string {
+		out, err := exec.CommandContext(t.Context(), "sh", root+"/"+script, "--help").CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v", script, err)
+		}
+		return string(out)
+	}
+	texts := map[string]string{"prepare.sh": help("deploy/compose/self-host-full/prepare.sh"), "connect.sh": help("deploy/helm/aiops/connect.sh"), "secrets.sh": help("deploy/helm/aiops/secrets.sh"),
+		"install.sh": help("agent/install/install.sh")}
+	seen := map[string]bool{}
+	// A command goes on behind a backslash.
+	for _, line := range strings.Split(strings.ReplaceAll(page, "\\\n", " "), "\n") {
+		for script, text := range texts {
+			_, args, ok := strings.Cut(line, script)
+			if !ok || strings.HasPrefix(line, "**") {
+				continue
+			}
+			seen[script] = true
+			for _, option := range regexp.MustCompile(`--[a-z-]+[a-z]`).FindAllString(strings.Split(strings.Split(args, "`")[0], " > ")[0], -1) {
+				if !strings.Contains(text, option+" ") && !strings.Contains(text, option+"]") {
+					t.Errorf("%s has no option %s: %s", script, option, line)
+				}
+			}
+		}
+	}
+	if len(seen) != len(texts) {
+		t.Errorf("the page runs the scripts %v", slices.Collect(maps.Keys(seen)))
+	}
+	for _, m := range regexp.MustCompile("(?m)(?:^|`| )aiopsctl ((?:[a-z]+-?[a-z]*)(?: [a-z]+(?:-[a-z]+)*)*)").FindAllStringSubmatch(page, -1) {
+		words := strings.Fields(m[1])
+		found := false
+		for n := len(words); n > 0 && !found; n-- {
+			files, _ := filepath.Glob(root + "/plugins/command-*/testdata/help/" + strings.Join(words[:n], "-") + ".golden")
+			found = len(files) == 1
+		}
+		if !found && strings.Contains(page, "`aiopsctl "+m[1]) || !found && strings.Contains(page, "\naiopsctl "+m[1]) {
+			t.Errorf("there is no command aiopsctl %s", m[1])
+		}
+	}
+	for _, file := range []string{"deploy/compose/self-host-full/cluster-reader.yaml", "deploy/compose/self-host-full/prepare.sh", "deploy/compose/self-host-full.yaml", "deploy/helm/aiops/connect.sh", "agent/install/install.sh"} {
+		if _, err := os.Stat(root + "/" + file); err != nil || !strings.Contains(page, file) {
+			t.Errorf("the page does not name %s, or it is gone: %v", file, err)
+		}
+	}
+	// The values of part B and those for a site with stores of its own render.
+	h := charts.New(t, serverChart, packaged...)
+	for _, part := range []string{"platformHealth: {receiver: {secret", "  patch: |"} {
+		for _, block := range regexp.MustCompile("(?s)```yaml\n(.*?)```").FindAllStringSubmatch(page, -1) {
+			if !strings.Contains(block[1], part) {
+				continue
+			}
+			values := strings.NewReplacer("<nodes>, <pods>, <services>", "192.0.2.0/24", "<sub of the first administrator>", "ann", "<sub of another person>", "bob", "<id>", "m").Replace(block[1])
+			var more []string
+			if strings.Contains(block[1], "patch: |") {
+				more = []string{"-f", serverChart + "/values-aiops-only.yaml"}
+			}
+			render(t, h, values, more...)
+		}
+	}
+}
+
+// What a new machine and a new database need before the first command of each part works.
+func TestTheInstallPageCanBeFollowed(t *testing.T) {
+	page := read(t, root+"/docs/install/self-host-full.md")
+	// Without the prefix bootstrap.sql stops, and psql then ends well with nothing made.
+	for name, text := range map[string]string{"the page": page, "secrets.sh": read(t, serverChart+"/secrets.sh")} {
+		if !strings.Contains(text, "aiops.bootstrap_role_prefix=aiops_") || !strings.Contains(text, "ON_ERROR_STOP=1") {
+			t.Errorf("%s does not say how bootstrap.sql is run", name)
+		}
+	}
+	if !strings.Contains(page, "sudo install -d") {
+		t.Error("the user of the site makes a directory below one of root")
+	}
+	for _, name := range []string{"kernel.authorities", "--metrics "} {
+		if !strings.Contains(page, name) {
+			t.Errorf("the page does not name %s", name)
+		}
+	}
+}

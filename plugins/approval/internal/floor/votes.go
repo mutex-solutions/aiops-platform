@@ -92,7 +92,7 @@ func (v view) Request(ctx context.Context, q approval.Request) (approval.Ticket,
 		return approval.Ticket{}, err
 	}
 	now := r.now()
-	t := approval.Ticket{ID: strings.ToLower(rand.Text()), Digest: q.Digest, ActionClass: q.ActionClass, Targets: slices.Clone(q.Targets), Requester: q.Requester, Asked: q.Tier, State: approval.Open, Created: now}
+	t := approval.Ticket{ID: strings.ToLower(rand.Text()), Digest: q.Digest, ActionClass: q.ActionClass, Targets: slices.Clone(q.Targets), Requester: q.Requester, Warning: q.Warning, Asked: q.Tier, State: approval.Open, Created: now}
 	verdict, reason, err := r.ask(ctx, t)
 	if err != nil {
 		return approval.Ticket{}, err
@@ -369,6 +369,29 @@ func (r *row) recheck(ctx context.Context, table approval.Table, t approval.Tick
 		return r.waits(ctx, tx, "", at, void...)
 	})
 	return t, err
+}
+
+func (v view) Withdraw(ctx context.Context, id string) (t approval.Ticket, err error) {
+	r := v.r
+	_, leave, err := r.enter(ctx)
+	if err != nil {
+		return t, err
+	}
+	defer leave()
+	err = r.db.InTx(ctx, func(tx sql.Tx) (err error) {
+		if t, err = hold(ctx, tx, id, approval.Open, r.now()); errors.Is(err, approval.ErrClosed) {
+			t, err = load(ctx, tx, id) // it ended before, or there is none
+			return err
+		}
+		if err == nil {
+			t, err = r.ends(ctx, tx, "", t, approval.Denied, approval.ReasonWithdrawn)
+		}
+		return err
+	})
+	if err != nil {
+		return approval.Ticket{}, err
+	}
+	return t, nil
 }
 
 func (v view) get(ctx context.Context, id string) (t approval.Ticket, err error) {

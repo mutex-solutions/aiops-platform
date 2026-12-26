@@ -255,8 +255,8 @@ func (d *dispatcher) end(ctx context.Context, j jobs.Job) error {
 			return d.retry(ctx, "the drop of a digest", at.Target, failed)
 		}
 	}
-	// Behind a digest that left partly the notices still fold.
-	open := errors.Is(err, notifiers.ErrAddress)
+	// Behind a digest that left partly, or one that failed with its batch still due, notices fold.
+	open := errors.Is(err, notifiers.ErrAddress) || len(w.Batch) > 0 && !expired
 	if failed := d.lock(ctx, at.Target, func(tx sql.Tx) error { return d.settle(ctx, tx, at, w.Batch, expired, open) }); failed != nil {
 		err = errors.Join(err, failed)
 	} else if expired {
@@ -306,8 +306,9 @@ func (d *dispatcher) retry(ctx context.Context, what, name string, err error) er
 	return jobs.SnoozeFor(d.digest)
 }
 
-// compose returns the message that stands for the notices of a batch. One notice is sent as it is. The most urgent of several come first, each with all that
-// it says, until the message is as long as a chat service takes; of the others it has the number.
+// compose returns the message that stands for the notices of a batch. One notice is sent as it is. The most
+// urgent of several come first, each with all that it says and with its actions, until the message is as long
+// as a chat service takes; of the others it has the number.
 func (d *dispatcher) compose(ctx context.Context, at place, batch []string) (notifiers.Notification, error) {
 	n := notifiers.Notification{Target: at.Target} // which a record of its drop names, whatever fails here
 	var all []held
@@ -330,9 +331,11 @@ func (d *dispatcher) compose(ctx context.Context, at place, batch []string) (not
 	}
 	n.Kind, n.Title, n.Fields, n.Actions, n.Update = string(notifiers.Digest), fmt.Sprintf("%d more notices", len(all)), nil, nil, false
 	var body strings.Builder
+	var notices []notifiers.Notification
 	keys, left := []string{string(notifiers.Digest)}, 0
 	for i, m := range all {
 		keys = append(keys, m.N.DedupeKey)
+		notices = append(notices, m.N)
 		text := strings.TrimSpace(m.N.Severity+" "+m.N.Title) + "\n"
 		if m.N.Body != "" {
 			text += m.N.Body + "\n"
@@ -349,6 +352,7 @@ func (d *dispatcher) compose(ctx context.Context, at place, batch []string) (not
 	if left > 0 {
 		fmt.Fprintf(&body, "and %d more, of the same or a lower priority\n", left)
 	}
+	n.Actions = notifiers.Steps(notices...)
 	n.Body, n.DedupeKey = strings.TrimSpace(body.String()), string(notifiers.Digest)+"-"+mark(keys...)
 	return n, nil
 }

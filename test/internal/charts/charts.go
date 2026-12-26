@@ -137,12 +137,11 @@ var refused = regexp.MustCompile(`(?i)enterprise|minio|bitnami`)
 // CheckImages holds every image of all to a digest of the register, but for those of ours.
 func CheckImages(t *testing.T, all []Resource, ours ...string) {
 	t.Helper()
-	register, seen := text(t, root+"/tools/upstream-components.yaml"), map[string]bool{}
-	look := func(image string) {
-		if seen[image] || slices.Contains(ours, image) {
-			return
+	register, images := text(t, root+"/tools/upstream-components.yaml"), Images(all)
+	for _, image := range images {
+		if slices.Contains(ours, image) {
+			continue
 		}
-		seen[image] = true
 		if _, digest, ok := strings.Cut(image, "@"); !ok || !strings.Contains(register, digest) {
 			t.Errorf("the image %s is no digest of the register", image)
 		}
@@ -150,15 +149,24 @@ func CheckImages(t *testing.T, all []Resource, ours ...string) {
 			t.Errorf("the image %s is refused", image)
 		}
 	}
+	if len(images) == 0 {
+		t.Error("no image")
+	}
+}
+
+// Images returns every image that all names, once, sorted.
+func Images(all []Resource) (out []string) {
 	var walk func(v any)
 	walk = func(v any) {
 		switch x := v.(type) {
 		case map[string]any:
 			for k, e := range x {
 				if s, ok := e.(string); ok && k == "image" {
-					look(s)
+					out = append(out, s)
 				} else if m, ok := e.(map[string]any); ok && k == "image" { // of a custom resource
-					look(fmt.Sprintf("%v@%v", m["repository"], m["digest"]))
+					if m["digest"] != nil || m["registry"] == nil { // else it is the registry of them all
+						out = append(out, fmt.Sprintf("%v@%v", m["repository"], m["digest"]))
+					}
 				} else {
 					walk(e)
 				}
@@ -172,9 +180,8 @@ func CheckImages(t *testing.T, all []Resource, ours ...string) {
 	for _, r := range all {
 		walk(r)
 	}
-	if len(seen) == 0 {
-		t.Error("no image")
-	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // CheckPackaged holds each chart in the archives of chart, the nested and the disabled ones too, to a

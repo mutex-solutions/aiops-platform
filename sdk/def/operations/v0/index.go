@@ -178,6 +178,10 @@ var (
 	predicateType = regexp.MustCompile(`^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/?=%@+-]*)?$`)
 )
 
+// BundleName reports whether s may be the name of a bundle that a release ships: one word, which neither an id
+// of an artifact nor a reference nor an absolute path is.
+func BundleName(s string) bool { return kebab.MatchString(s) }
+
 // PredicateType reports whether s is a predicate type as requireAttestations and a record state it.
 func PredicateType(s string) bool { return len(s) <= 512 && predicateType.MatchString(s) }
 

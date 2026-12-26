@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	nethttp "net/http"
@@ -255,5 +256,34 @@ func TestA503OfAnOwnerThatIsThereCompletesNothing(t *testing.T) {
 	cycles[0].Ops.Late, cycles[0].After.Late = 0, 0
 	if b := restartgate.Evaluate(cmd.Config, cycles, baseline)[4]; b.Pass || cycles[0].Ops.Failures["503"] == 0 {
 		t.Errorf("bound %d, %s: pass %t: %s; the failures are %v", b.ID, b.Name, b.Pass, b.Observed, cycles[0].Ops.Failures)
+	}
+	if got := cycles[0].After.Retried; len(got) != 5 || len(got[0].Failures) < 2 || got[0].Failures[1].Part != "request" || got[0].Failures[1].Class != "503" {
+		t.Errorf("the requests that got no answer: %+v", got)
+	}
+}
+
+func TestDriverKeepsThePartOfLoadThatFailed(t *testing.T) {
+	cmd := command()
+	cmd.Cycles = 1
+	_, cycles := drive(t, 0, func(f *loadfake.Fake) {
+		f.Take = func(id string, attempt int) error {
+			if attempt == 1 && strings.Contains(id, "-op-") {
+				return fmt.Errorf("load: blob: read tcp 127.0.0.1:4567: %w", io.ErrUnexpectedEOF)
+			}
+			return nil
+		}
+	}, cmd, nil)
+	c := cycles[0]
+	if c.After.Completed != cmd.RecoveryIDs || len(c.After.Retried) != 5 {
+		t.Fatalf("the new operations: %+v", c.After)
+	}
+	for _, op := range c.After.Retried {
+		if len(op.Failures) != 1 {
+			t.Fatalf("want one failed attempt: %+v", op)
+		}
+		f := op.Failures[0]
+		if f.At.Before(c.Recovered().Add(op.ScheduledAfter)) || f.Part != "do" || f.Class != "eof" || f.Error != "load: blob: read tcp <address>: unexpected EOF" {
+			t.Errorf("the failed attempt: %+v", op)
+		}
 	}
 }
