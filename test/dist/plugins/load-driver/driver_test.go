@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime/pprof"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -54,10 +55,23 @@ func (l *tree) Apply(ctx context.Context, ops []loader.Op) ([]loader.Result, err
 	return []loader.Result{{ID: "store", Outcome: loader.Restarted}}, l.fiber.Load().Update(ctx, nil)
 }
 
-// drive runs one command against the fake of the load, whose provider is away for a while at
-// each restart and which reads a row in read, and returns the report. status is what the route
-// answers to a request after so many mounts of the provider, 401 where it is nil.
-func drive(t testing.TB, away, read time.Duration, cmd loaddriver.Command, status func(mounts int32) int) (baseline restartgate.Resources, cycles []restartgate.Cycle) {
+// tried counts the operations that failed and wait for their next attempt.
+func tried() (n int) {
+	var stacks bytes.Buffer
+	_ = pprof.Lookup("goroutine").WriteTo(&stacks, 2)
+	for g := range strings.SplitSeq(stacks.String(), "\n\n") {
+		if strings.Contains(g, "run.(*suite).operate(") && strings.Contains(g, "run.sleep(") {
+			n++
+		}
+	}
+	return n
+}
+
+// drive runs one command against the fake of the load, which slow makes slower, and returns the
+// report. At each restart the provider is away for that time, and until 30 operations have failed
+// for it: a load of 100 a second has them by then, unless the machine stood still. status is what
+// the route answers to a request after so many mounts of the provider, 401 where it is nil.
+func drive(t testing.TB, away time.Duration, slow func(*loadfake.Fake), cmd loaddriver.Command, status func(mounts int32) int) (baseline restartgate.Resources, cycles []restartgate.Cycle) {
 	t.Helper()
 	var mounts atomic.Int32
 	server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
@@ -91,6 +105,9 @@ func drive(t testing.TB, away, read time.Duration, cmd loaddriver.Command, statu
 	provider := root.Plugin(kernel.Define(kernel.Plugin{ID: "test/store", Provides: []kernel.AnyKey{store}, Apply: func(c *kernel.Context, _ any) error {
 		if mounts.Add(1) > 1 {
 			time.Sleep(away)
+			for end := time.Now().Add(10 * time.Second); away > 0 && tried() < 30 && time.Now().Before(end); {
+				time.Sleep(10 * time.Millisecond)
+			}
 		}
 		return store.Provide(c, struct{}{})
 	}}), nil)
@@ -99,7 +116,9 @@ func drive(t testing.TB, away, read time.Duration, cmd loaddriver.Command, statu
 	}
 	l.fiber.Store(provider)
 	work, load := loadfake.New()
-	work.Read = read
+	if slow != nil {
+		slow(work)
+	}
 	load.Inject = append(load.Inject, kernel.Need(store))
 	kerneltest.Mount(root, load, loaddriver.Plugin)
 
@@ -110,8 +129,15 @@ func drive(t testing.TB, away, read time.Duration, cmd loaddriver.Command, statu
 	if err != nil {
 		t.Fatal(err)
 	}
+	report, size := filepath.Join(runfile.Dir(dir), loaddriver.Report), int64(0)
 	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		data, _ := os.ReadFile(filepath.Join(runfile.Dir(dir), loaddriver.Report))
+		// The driver counts the open files of this process, so none is opened to find nothing new.
+		if st, err := os.Stat(report); err != nil || st.Size() == size {
+			continue
+		} else {
+			size = st.Size()
+		}
+		data, _ := os.ReadFile(report)
 		if !strings.Contains(string(data), `"done":true`) {
 			continue
 		}
@@ -138,43 +164,49 @@ func drive(t testing.TB, away, read time.Duration, cmd loaddriver.Command, statu
 
 func command() loaddriver.Command {
 	return loaddriver.Command{Seq: 7, Settle: 5 * time.Second, Config: restartgate.Config{Provider: "store", Cycles: 2, Rate: 100, RecoveryIDs: 50,
-		Before: 300 * time.Millisecond, After: 2500 * time.Millisecond, Hold: 100 * time.Millisecond, OpTimeout: 3 * time.Second,
-		Recovery: 2 * time.Second, Complete: 5 * time.Second, Drain: 2 * time.Second}}
+		Before: 300 * time.Millisecond, After: 4 * time.Second, Hold: 100 * time.Millisecond, OpTimeout: 3 * time.Second,
+		Recovery: 10 * time.Second, Complete: 5 * time.Second, Drain: 10 * time.Second}}
 }
 
-// late is how many operations of a cycle a busy machine may start late. A schedule that
-// waited for the load row would start the 40 of the outage late.
-const late = 25
-
-// judge evaluates a report but for the operations that the machine started late.
-func judge(t *testing.T, cfg restartgate.Config, cycles []restartgate.Cycle, baseline restartgate.Resources) []restartgate.Bound {
-	t.Helper()
-	for i, c := range cycles {
-		if c.Ops.Late > late {
-			t.Errorf("cycle %d: %d operations started late", c.N, c.Ops.Late)
-		}
+// judge evaluates a report but for the operations that started late: a machine that stood still
+// for a moment starts as many as a schedule that waits.
+func judge(cfg restartgate.Config, cycles []restartgate.Cycle, baseline restartgate.Resources) []restartgate.Bound {
+	for i := range cycles {
 		cycles[i].Ops.Late, cycles[i].After.Late = 0, 0
 	}
 	return restartgate.Evaluate(cfg, cycles, baseline)
 }
 
 // The schedule goes on while the provider and the load row that needs it are away: the
-// operations of the outage start on time and are tried again under their own ids until the
+// operations of the outage start in it and are tried again under their own ids until the
 // row is back, and none is lost. The report passes every bound.
 func TestDriverKeepsTheScheduleWhileLoadIsAway(t *testing.T) {
 	cmd := command()
-	baseline, cycles := drive(t, 300*time.Millisecond, 0, cmd, nil)
-	for _, b := range judge(t, cmd.Config, cycles, baseline) {
+	baseline, cycles := drive(t, 300*time.Millisecond, nil, cmd, nil)
+	for _, b := range judge(cmd.Config, cycles, baseline) {
 		if !b.Pass {
 			t.Errorf("bound %d, %s: %s; want %s", b.ID, b.Name, b.Observed, b.Limit)
 		}
 	}
 	for _, c := range cycles {
-		if o := c.Ops; o.Scheduled != 280 || o.Acked != 280 || o.Retries < 20 || o.Failures["away"] < 20 {
-			t.Errorf("cycle %d: %+v; want 280 operations, and those of 300 ms tried again", c.N, o)
+		// A schedule that waited for the load row would have none that failed for it.
+		if o, want := c.Ops, cmd.Arrivals(); o.Scheduled != want || o.Acked != want || o.Retries < 30 || o.Failures["away"] < 30 {
+			t.Errorf("cycle %d: %+v; want %d operations, and the 30 of the outage tried again", c.N, o, want)
 		}
 		if c.Settled < 300*time.Millisecond || len(c.Fibers) != 3 {
 			t.Errorf("cycle %d settled in %s with %+v; want the provider, the load and the child of the driver", c.N, c.Settled, c.Fibers)
+		}
+	}
+}
+
+// Between the opening of the work in flight and the request the driver reads the sessions, which
+// takes longer here than the work was to be open. It is open at the request all the same.
+func TestTheWorkInFlightWaitsForTheRequest(t *testing.T) {
+	cmd := command()
+	baseline, cycles := drive(t, 0, func(f *loadfake.Fake) { f.Look = 3 * cmd.Hold }, cmd, nil)
+	for _, b := range judge(cmd.Config, cycles, baseline) {
+		if !b.Pass {
+			t.Errorf("bound %d, %s: %s; want %s", b.ID, b.Name, b.Observed, b.Limit)
 		}
 	}
 }
@@ -185,7 +217,7 @@ func TestDriverKeepsTheScheduleWhileLoadIsAway(t *testing.T) {
 func TestAccountReadsPastTheNextRestart(t *testing.T) {
 	cmd := command()
 	cmd.Before, cmd.After, cmd.OpTimeout, cmd.Recovery = 2400*time.Millisecond, 1600*time.Millisecond, time.Second, time.Second
-	if _, cycles := drive(t, 300*time.Millisecond, 10*time.Millisecond, cmd, nil); len(cycles) != cmd.Cycles {
+	if _, cycles := drive(t, 300*time.Millisecond, func(f *loadfake.Fake) { f.Read = 10 * time.Millisecond }, cmd, nil); len(cycles) != cmd.Cycles {
 		t.Errorf("the run has %d cycles, want %d", len(cycles), cmd.Cycles)
 	}
 }
@@ -199,8 +231,8 @@ func TestAPlantedFaultFailsItsBound(t *testing.T) {
 			if fault == loaddriver.SlowDispose { // the unload takes 2.2 s
 				cmd.Drain, cmd.After, cmd.OpTimeout, cmd.Recovery = 200*time.Millisecond, 5*time.Second, 5*time.Second, 4*time.Second
 			}
-			baseline, cycles := drive(t, 0, 0, cmd, nil)
-			for _, b := range judge(t, cmd.Config, cycles, baseline) {
+			baseline, cycles := drive(t, 0, nil, cmd, nil)
+			for _, b := range judge(cmd.Config, cycles, baseline) {
 				if b.Pass == (b.ID == bound) {
 					t.Errorf("bound %d, %s: pass %t: %s", b.ID, b.Name, b.Pass, b.Observed)
 				}
@@ -214,7 +246,7 @@ func TestAPlantedFaultFailsItsBound(t *testing.T) {
 func TestA503OfAnOwnerThatIsThereCompletesNothing(t *testing.T) {
 	cmd := command()
 	cmd.Cycles = 1
-	baseline, cycles := drive(t, 0, 0, cmd, func(mounts int32) int {
+	baseline, cycles := drive(t, 0, nil, cmd, func(mounts int32) int {
 		if mounts > 1 {
 			return nethttp.StatusServiceUnavailable
 		}

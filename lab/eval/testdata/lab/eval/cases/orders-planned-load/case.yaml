@@ -1,0 +1,10 @@
+# The load client sends more orders for ten minutes, as announced. Nothing is broken.
+version: 1
+id: orders-planned-load
+target: none
+needs: [cluster]
+path: app
+inject:   {run: inject.sh, timeout: 1m}
+tookHold: {run: took-hold.sh, timeout: 3m}
+heal:     {run: heal.sh, timeout: 1m}
+healed:   {run: healed.sh, timeout: 5m}

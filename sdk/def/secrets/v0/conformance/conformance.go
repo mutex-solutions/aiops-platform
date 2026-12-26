@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package conformance is the suite of the secrets definition: a secret opens for the row it
-// was written for and for no other, unchanged or not at all, and a purge drops those of one
-// scope of one tenant (ADR-064 decisions 3, 13 and 26; 07-c4-plugin-sdk.md:1501, :1502).
+// was written for and for no other, unchanged or not at all, a purge drops those of one scope
+// of one tenant, and the operator writes in the scope that the call names (ADR-064 decisions
+// 3, 13 and 26; ADR-065 decision 14; 07-c4-plugin-sdk.md:1501, :1502).
 // Each case mounts a provider of its own.
 package conformance
 
@@ -54,8 +55,15 @@ const (
 	artifactB        = "acme/b"
 )
 
+// Tenants are the tenants of the cases. The directory of a provider that asks one holds them.
+func Tenants() []string { return []string{tenantA, tenantB} }
+
 // Rows mounts the rows that use a provider, in the scopes that a site has.
 type Rows struct {
+	// View, when set, is laid over the view of each row. A test of a bound view runs the
+	// suite through it.
+	View func(secrets.Secrets) secrets.Secrets
+
 	scopes  *scopetest.Scopes
 	plugins map[string]kernel.Plugin
 }
@@ -79,7 +87,11 @@ func (r *Rows) Entry(plugin string) kernel.Entry { return r.scopes.Entry(r.plugi
 
 // Mount mounts a row of One, Two or Pack, under the artifact origin or alone.
 func (r *Rows) Mount(plugin, origin string) (*kernel.Context, secrets.Secrets) {
-	return scopetest.Mount(r.scopes, secrets.Key, r.plugins[plugin], origin)
+	c, v := scopetest.Mount(r.scopes, secrets.Key, r.plugins[plugin], origin)
+	if r.View != nil {
+		v = r.View(v)
+	}
+	return c, v
 }
 
 // Run runs the suite on the provider that mount mounts.
@@ -99,16 +111,22 @@ func Run(t *testing.T, mount Mount) {
 			{"secrets.O7 a call needs a tenant handle and a name", refusals},
 			{"secrets.O8 a tenant cannot read the secret of another tenant", otherTenant},
 			{"secrets.O9 a purge drops the secrets of one scope and tenant", residue},
+			{"secrets.O10 the operator writes in the scope and the tenant that the call names", operatorWrites},
+			{"secrets.O11 the operator sees the names of a scope of the tenant", operatorLists},
+			{"secrets.O12 the operator names a scope, a name and a tenant", operatorRefused},
 		} {
 			rec.Run(t, c.name, func(t *testing.T) { c.run(t, mount(t)) })
 		}
 	})
 	rec.Run(t, "guard", func(t *testing.T) {
 		rec.Run(t, "secrets.G1 after release the key and calls fail with ErrInactive", func(t *testing.T) { released(t, mount(t)) })
+		rec.Run(t, "secrets.G3 after release the operator's calls fail with ErrInactive", func(t *testing.T) { operatorReleased(t, mount(t)) })
 		rec.Run(t, "secrets.G2 no side door", func(t *testing.T) {
-			_, v := mount(t).Rows.Mount(One, "")
-			if doors := deftest.SideDoors[secrets.Secrets](v); len(doors) > 0 {
-				t.Fatalf("provided value methods outside secrets.Secrets: %v", doors)
+			env := mount(t)
+			_, v := env.Rows.Mount(One, "")
+			_, a := adminOf(t, env)
+			if doors := append(deftest.SideDoors[secrets.Secrets](v), deftest.SideDoors[secrets.Admin](a)...); len(doors) > 0 {
+				t.Fatalf("provided value methods outside the definition: %v", doors)
 			}
 		})
 	})

@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump
-digest sha256:1b2e93e257a00dda604c51bbb980ef8affbb86a5679592a1487f9c2d6a9653df
+digest sha256:5b97555761c3f0940df50371c32d1379dd26986b91745f4a26b0621a534cc546
 roles all
 
 ##  (layer 0)
@@ -21,14 +21,23 @@ row restart-policy plugin=aiops/restart-policy enabled=true required=false group
 row reload plugin=aiops/reload enabled=true required=false group=false roles=api,edge,worker
   config {history: int(32), queue: int(8)}
 
-row reload-socket plugin=aiops/reload-socket enabled=false required=false group=false roles=api,edge,worker
-  config {}
-  # enabled set by layer 1 (bundle:aiops-cli) bundles/aiops-cli/bundle.yaml:16
-
 row readiness plugin=aiops/readiness enabled=true required=false group=false roles=api,edge,worker
   config {}
 
 row telemetry plugin=aiops/telemetry enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row plugin-inventory plugin=aiops/plugin-inventory enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row plugin-index plugin=aiops/plugin-index enabled=true required=false group=false roles=worker
+  config {}
+
+row plugin-manager plugin=aiops/plugin-manager enabled=false required=false group=false roles=worker
+  config {}
+  # enabled set by layer 1 (bundle:aiops-cli) bundles/aiops-cli/bundle.yaml:19
+
+row log-export plugin=aiops/log-export enabled=true required=false group=false roles=api,edge,worker
   config {}
 
 ## bundle:aiops-cli (layer 1)
@@ -54,6 +63,15 @@ row command-dist plugin=aiops/command-dist enabled=true required=false group=fal
 row command-key plugin=aiops/command-key enabled=true required=false group=false roles=-
   config {}
 
+row command-agent plugin=aiops/command-agent enabled=true required=false group=false roles=-
+  config {}
+
+row command-index plugin=aiops/command-index enabled=true required=false group=false roles=-
+  config {}
+
+row command-audit plugin=aiops/command-audit enabled=true required=false group=false roles=-
+  config {}
+
 ## required set
 rows cli, loader, readiness, reload, restart-policy
 keys none
@@ -66,25 +84,29 @@ key composition: loader
 key configRefsDryRun: config-refs
 key configRefsReady: config-refs
 key configRefsResolvers: config-refs
+key health: plugin-inventory
 key loader: loader
+key logs: log-export
 key metrics: telemetry
 key operations: operations
+key pluginIndex: plugin-index
+key pluginInventory: plugin-inventory
 key reload: reload
 key tracer: telemetry
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:9ff20b02b52c3f3e21222802f421be672dde6d2ef59d1926017c3f119cd9608e is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:76e1e22433c1176ba93b5792b1caa7d0310da6af50ce3a5b7dc00cc76a16cc97 is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)
 check 2 Definition versions: pass (later: exemptions (compatibility.yaml) are S6b)
 check 3 Remote protocol: pass (not evaluated: digest: no connection: aiopsctl dials no instance (ADR-063 decision 59); registrations: no connection: aiopsctl dials no instance (ADR-063 decision 59))
 check 4 Stability: pass (later: exemptions (compatibility.yaml) are S6b)
-check 5 Trust: pass (later: the index clause is S6a)
+check 5 Trust: pass
 check 6 Licence: pass
 check 7 Key and hook classes: pass
-check 8 Layer rules: pass (later: the tenant overlay is S4b, the scope: tenant clause S4a)
-check 9 Remote scope: pass (not evaluated: profile: no profile holds tenants before S4a (ADR-063 decision 47))
+check 8 Layer rules: pass (later: the tenant overlay is S4b)
+check 9 Remote scope: pass (not evaluated: profile: the composition holds no row of remote code)
 check 10 Attestation: pass
 
 ## diagnostics

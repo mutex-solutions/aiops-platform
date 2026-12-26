@@ -85,6 +85,9 @@ func TestKVSwapThatRestartsItsDatabaseOnDSN(t *testing.T) {
 // its database at the verdict of the boot is in the record from when it starts (ADR-064 decision
 // 30).
 func TestKVSwapOfAStoppedSiteOnDSN(t *testing.T) {
+	if besideOthers(t) {
+		return
+	}
 	if os.Getenv("AIOPS_TEST_DSN") == "" {
 		t.Skip("requires the PostgreSQL test store")
 	}
@@ -178,6 +181,9 @@ func kvRows(provider, load string) string {
 // entry lands between the check and the quiesce, and admitted after the sweep. A purge of
 // the scope of the load after it leaves nothing of that scope in either store.
 func TestKVSwapOnDSN(t *testing.T) {
+	if besideOthers(t) {
+		return
+	}
 	const (
 		old, next     = "aiops/kv-postgres, config: {sweepEvery: 1h}", "aiops-test/kv-test"
 		swept         = "aiops/kv-postgres, config: {sweepEvery: 200ms}"
@@ -194,7 +200,7 @@ func TestKVSwapOnDSN(t *testing.T) {
 
 	s.apply("stop the intake", kvRows(old, paused), "passed", "")
 	s.until("expired entries alone", "SELECT count(*) > 0 AND count(*) FILTER (WHERE expires_at IS NULL OR expires_at > now()) = 0 FROM "+entries)
-	if op := s.apply("swap with expired entries", kvRows(next, paused), "rejected", held); op.Stage != "admit" || !strings.Contains(op.Error, "--accept-loss kv is unavailable") {
+	if op := s.apply("swap with expired entries", kvRows(next, paused), "rejected", held); op.Stage != "admit" || !strings.Contains(op.Error, "--accept-loss kv, which is audited") {
 		t.Errorf("the refused swap: %+v; want it at admit, with the flag that is unavailable", op)
 	}
 	s.runs(oldRow)

@@ -357,8 +357,8 @@ func (s *suite) settled(ctx context.Context, baseline *restartgate.Resources) (n
 	s.polling.Lock()
 	defer s.polling.Unlock()
 	open := map[string]time.Time{} // the transactions, by the first time that they were seen
-	seen, most, all := map[string]int{}, 0, []restartgate.Resources(nil)
-	often, begun := restartgate.Resources{}, time.Now()
+	var all []restartgate.Resources
+	begun := time.Now()
 	poll(ctx, 50*time.Millisecond, time.Now().Add(wait), func() bool {
 		time.Sleep(rand.N(200 * time.Millisecond)) // no even pace, which those may have too
 		s.client.CloseIdleConnections()
@@ -385,16 +385,11 @@ func (s *suite) settled(ctx context.Context, baseline *restartgate.Resources) (n
 			return len(restartgate.Leaks(*baseline, now)) == 0
 		}
 		all = append(all, now)
-		alike := now
-		alike.Heap = 0
-		key := fmt.Sprint(alike)
-		if seen[key]++; seen[key] >= most {
-			most, often = seen[key], now
-		}
-		return most >= 5 && time.Since(begun) > 2*time.Second
+		_, times := restartgate.Usual(all)
+		return times >= 5 && time.Since(begun) > 2*time.Second
 	})
-	if baseline == nil && most > 0 {
-		now = often
+	if len(all) > 0 {
+		now, _ = restartgate.Usual(all)
 		now.Varied = restartgate.Varied(all)
 	}
 	if err == nil {

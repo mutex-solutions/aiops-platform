@@ -3,8 +3,8 @@
 # decisions 29 and 30; 00-decisions.md:277). cli is required, so a cli that is not ACTIVE
 # stops the boot of aiopsctl with a reason. operations provides the operations library
 # to the command rows (ADR-061 decisions 14 and 20; ADR-060 decision 41). No row states
-# roles: the cli profile is no server profile. The patch below disables reload-socket of
-# aiops-core, so aiopsctl never listens (ADR-062 decision 2).
+# roles: the cli profile is no server profile. The patch below disables plugin-manager of
+# aiops-core, which works for a process that runs a profile (ADR-067 decision 1).
 - insert:
     - {id: cli, plugin: aiops/cli, required: true}
     - {id: operations, plugin: aiops/operations}
@@ -13,4 +13,7 @@
     - {id: command-trust, plugin: aiops/command-trust}
     - {id: command-dist, plugin: aiops/command-dist}
     - {id: command-key, plugin: aiops/command-key}
-- {id: reload-socket, enabled: false}
+    - {id: command-agent, plugin: aiops/command-agent}
+    - {id: command-index, plugin: aiops/command-index}
+    - {id: command-audit, plugin: aiops/command-audit}
+- {id: plugin-manager, enabled: false}

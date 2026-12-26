@@ -1,0 +1,3 @@
+# The row of aiops/pii-pseudonym as an artifact carries it: one row, disabled.
+- insert:
+    - {id: pii-pseudonym, plugin: aiops/pii-pseudonym, roles: [api, worker], enabled: false, config: {}}

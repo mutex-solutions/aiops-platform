@@ -13,10 +13,12 @@
 # a failed call gives back its place, a success ends a run of failures, a trial that
 # fails keeps the breaker open, and a caller's later deadline does not lift the
 # dispatcher's. Suite revision 5 holds it also to a run of failures that a call that its
-# caller cancelled does not end.
+# caller cancelled does not end. Suite revision 6 has the case of two tenants and that of
+# a row that is disabled for one in both halves, and holds the cap and the breaker to one
+# tenant (ADR-060 decision 43; ADR-065 decision 16).
 key: echoers
 version: "0.2"
 stability: experimental
 class: {provider: open, consumer: open}
 remote: contrib
-suite: 5
+suite: 6

@@ -22,7 +22,7 @@ func TestProviderBindingRefusesTheToyPlugin(t *testing.T) {
 	cfg := kernel.Config{
 		LoadDeadline: 10 * time.Second, DrainDeadline: 10 * time.Second, DisposeDeadline: 10 * time.Second,
 		ArchiveLimit: 64, EventWindow: 64, ObserverQueue: 64, OwnerInbox: 64, TerminalLimit: 64,
-		Providers: kernel.Bindings{tenants.Key: {tenanthandle.Plugin}},
+		Providers: kernel.Bindings{tenants.MintKey: {tenanthandle.Plugin}},
 	}
 	root, err := kernel.New(cfg)
 	if err != nil {

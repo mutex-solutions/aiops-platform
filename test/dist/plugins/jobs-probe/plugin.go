@@ -30,10 +30,10 @@ type Config struct{}
 // Plugin is the test consumer.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID:      ID,
-	Inject:  []kernel.Dep{kernel.Need(jobs.Key), kernel.Need(kv.Key), kernel.Need(tenants.Key)},
+	Inject:  []kernel.Dep{kernel.Need(jobs.Key), kernel.Need(kv.Key), kernel.Need(tenants.MintKey)},
 	Durable: durable.Spec{KV: true, JobKinds: []durable.JobKind{{Name: Kind, Class: durable.QueueReconcile}}},
 	Apply: func(c *kernel.Context, _ *Config) error {
-		h, err := tenants.Key.Of(c).Mint("default")
+		h, err := tenants.MintKey.Of(c).Mint("default")
 		if err != nil {
 			return err
 		}

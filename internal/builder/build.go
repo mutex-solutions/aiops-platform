@@ -47,10 +47,11 @@ import (
 
 // Request is one build. A site build names its dist.yaml and the release's signed
 // manifest, and links in one phase. A release build names the release input in the
-// form of dist/dist.yaml and the version of the root module, and runs in two phases
-// (ADR-020 decision 13): the first writes the manifest and stops; the second, given it
-// back as Signed, links the release binaries with it. A build of plugin smoke names, for
-// dist.yaml, the plugin directory and the release artifact by digest.
+// form of dist/dist.yaml, for aiops-contrib the contrib input beside it too, and the
+// version of the root module, and runs in two phases (ADR-020 decision 13): the first
+// writes the manifest and stops; the second, given it back as Signed, links the release
+// binaries with it. A build of plugin smoke names, for dist.yaml, the plugin directory and
+// the release artifact by digest.
 type Request struct {
 	Signed    *Signed           // a release build's second phase
 	DistYAML  string            // the site's dist.yaml
@@ -59,6 +60,7 @@ type Request struct {
 	Against   string            // plugin smoke: the release artifact, as dist.yaml names it
 	Release   []byte            // the release's signed manifest: the one this aiopsctl embeds
 	Input     []byte            // a release build: the release input
+	Contrib   []byte            // a release build of aiops-contrib: dist/contrib.yaml, which extends Input
 	Root      string            // a release build: the version of the root module
 	ModCache  string            // the module source, in the download layout of the module proxy protocol
 	Mirrors   map[string]string // --mirror
@@ -106,6 +108,7 @@ type build struct {
 	release  *boot.Distribution
 	site     Site
 	input    boot.DistManifest
+	contrib  []string // the contrib modules of the release: those of its contrib input, or that its signed manifest records
 	g        Go
 	goroot   string
 	keyID    string // the release key's id, for a release's second phase
@@ -113,18 +116,19 @@ type build struct {
 	recorded map[string]string // go.sum line key ("<path> <version>[/go.mod]") to hash
 	from     map[string]string // the source that recorded each hash of recorded first, which a refusal names
 	served   map[string]string // a release build: the go.sum lines of the modules it serves
-	own      map[string]string // a release build: the hashes of the six modules it serves (ADR-044 decision 40)
+	own      map[string]string // a release build: the hashes of the modules it serves (ADR-044 decision 40)
 	base     []tablePlugin     // a site build: the release's module table
 	plugins  []tablePlugin     // what the build builds: the site's plugins, or the release's table
 	progress io.Writer
 }
 
-// tablePlugin is a plugin of the module table: package, accessor and manifest, and
-// whether it is the release's aiops/remote, whose Proxy is the factory of the table
+// tablePlugin is a plugin of the module table: package, accessor and manifest, the
+// bundle.yaml of a contrib plugin, whose rows the distribution ships, and whether it is the release's aiops/remote, whose Proxy is the factory of the table
 // (ADR-044 decision 39).
 type tablePlugin struct {
 	pkg, accessor string
 	manifest      []byte
+	bundle        []byte
 	proxy         bool
 }
 
@@ -175,7 +179,7 @@ func Build(ctx context.Context, q Request) (Result, error) {
 	for _, f := range findings {
 		ferr = errors.Join(ferr, fmt.Errorf("init deny-list: %s (ADR-044 decision 11)", f))
 	}
-	m := Manifest{Graph: pkgs, Licences: l.Modules, Pins: pins, Release: b.input, Site: b.site.Bindings, Accept: b.site.AcceptLicenses}
+	m := Manifest{Graph: pkgs, Licences: l.Modules, Pins: pins, Release: b.input, Site: b.site.Bindings, Accept: b.site.AcceptLicenses, Contrib: b.contrib}
 	var merr, aerr error
 	switch {
 	case q.Smoke != "" || q.Verify:
@@ -191,7 +195,7 @@ func Build(ctx context.Context, q Request) (Result, error) {
 	}
 	res.Manifest, merr = m.Write()
 	if err = errors.Join(b.passed("versions: the strict-version check", err), lerr, rerr, b.passed("init: the deny-list scan", ferr), aerr, b.passed("licences: the licence scan of aiops",
-		CheckLicences(l, b.site.AcceptLicenses)), b.passed("manifest: the module table and the ids of its plugins", merr), b.passed("graph: no fake, sdk/testkit or testdata package", fakes(pkgs))); err != nil {
+		CheckLicences(l, b.site.AcceptLicenses)), b.passed("manifest: the module table and the ids of its plugins", merr), b.passed("graph: no fake, sdk/testkit or testdata package", NoFakes(pkgs))); err != nil {
 		return res, err
 	}
 	switch {
@@ -231,8 +235,13 @@ func (b *build) inputs(ctx context.Context) error {
 		case len(b.input.Modules) == 0:
 			return errors.New("the release input lists no module: a release names its module table (ADR-060 decision 20)")
 		}
+		if q.Contrib != nil {
+			if b.contrib, err = ReadContrib(q.Contrib); err != nil {
+				return err
+			}
+		}
 		var errs []error
-		for _, m := range sdkModules {
+		for _, m := range b.released() {
 			errs = append(errs, b.goSum(module.Version{Path: m, Version: q.Root}))
 		}
 		b.served, b.recorded = b.recorded, map[string]string{} // checked as go writes them (resolve)
@@ -266,11 +275,19 @@ func (b *build) inputs(ctx context.Context) error {
 		return err
 	}
 	b.release, b.input = &d, d.Release
+	for _, m := range d.Modules {
+		if strings.HasPrefix(m.Path, contribModules) {
+			b.contrib = append(b.contrib, m.Path)
+		}
+	}
 	if v := b.releaseVersion(rootModule); v == "" {
 		return errors.New("the release's signed manifest names the root module at no version: it was built in the repository, not from served modules, and a site builds only on a release (ADR-060 decision 21)")
 	}
 	return b.sameRelease(ctx)
 }
+
+// released returns the modules of the release: the six, then its contrib modules.
+func (b *build) released() []string { return slices.Concat(sdkModules, b.contrib) }
 
 // releaseVersion returns the version at which the release's signed manifest records
 // the module path, "" for none.
@@ -325,9 +342,11 @@ func (b *build) module(ctx context.Context) error {
 	}
 	f := &modfile.File{}
 	_ = f.AddModuleStmt(scratchModule)
-	_ = f.AddGoStmt("1.26.0")
+	_ = f.AddGoStmt("1.26.7") // no lower than the go line of the root module, which it requires
 	if b.release == nil {
-		_ = f.AddRequire(rootModule, b.q.Root)
+		for _, m := range append([]string{rootModule}, b.contrib...) {
+			_ = f.AddRequire(m, b.q.Root)
+		}
 	} else {
 		const signed = "the release's signed manifest"
 		for _, p := range b.release.Pins {
@@ -381,6 +400,9 @@ func (b *build) module(ctx context.Context) error {
 		"cmd/aiopsctl/suites/README": suitesReadme}
 	for i, p := range table {
 		files[fmt.Sprintf("site/manifests/%d.yaml", i)] = p.manifest
+		if p.bundle != nil {
+			files[fmt.Sprintf("site/bundles/%d.yaml", i)] = p.bundle
+		}
 	}
 	var more map[string][]byte
 	switch {
@@ -402,13 +424,13 @@ func (b *build) module(ctx context.Context) error {
 	return nil
 }
 
-// ownSums returns the go.sum lines of the six modules that the release pipeline builds,
+// ownSums returns the go.sum lines of the modules that the release pipeline builds,
 // at version, as the module source serves them: the hash of the zip and of the go.mod
 // of each (ADR-044 decision 40). A file that the source does not hold is left out,
 // unless all is set, where it fails.
 func (b *build) ownSums(version string, all bool) (map[string]string, error) {
 	out := map[string]string{}
-	for _, m := range sdkModules {
+	for _, m := range b.released() {
 		zip := b.zip(module.Version{Path: m, Version: version})
 		mod := strings.TrimSuffix(zip, ".zip") + ".mod"
 		var err, merr error
@@ -469,7 +491,8 @@ func (b *build) plugin(p module.Version) error {
 }
 
 // tablePackages returns each package of the module zip file of path at version that holds a
-// plugin.yaml outside testdata/, with its accessor and its manifest. The package that
+// plugin.yaml outside testdata/, with its accessor and its manifest, and of a contrib module
+// its rows, held to ContribRows. The package that
 // declares aiops/remote in one of the six release modules is the proxy, whose func Proxy
 // is the factory of the table (ADR-044 decision 39): a package of a site module that
 // declares that id is none, and Manifest.Write refuses it.
@@ -487,7 +510,7 @@ func tablePackages(file, path, version string) ([]tablePlugin, error) {
 	}
 	var out []tablePlugin
 	for _, dir := range sortedKeys(dirs) {
-		var manifest []byte
+		var manifest, bundle []byte
 		accessor, factory, python := "", false, false
 		for _, f := range dirs[dir] { // a plugin.yaml and the Go files, the rest unread
 			name := filepath.Base(f.Name)
@@ -495,7 +518,7 @@ func tablePackages(file, path, version string) ([]tablePlugin, error) {
 				python = true
 				continue
 			}
-			if name != "plugin.yaml" && (!strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go")) {
+			if name != "plugin.yaml" && name != "bundle.yaml" && (!strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go")) {
 				continue
 			}
 			switch data, err := readZip(f); {
@@ -503,6 +526,8 @@ func tablePackages(file, path, version string) ([]tablePlugin, error) {
 				return nil, err
 			case name == "plugin.yaml":
 				manifest = data
+			case name == "bundle.yaml":
+				bundle = data
 			default:
 				if f, err := parser.ParseFile(token.NewFileSet(), "", data, parser.SkipObjectResolution); err == nil {
 					accessor, factory = plugingen.Accessor(accessor, f), factory || plugingen.Factory(f)
@@ -521,20 +546,28 @@ func tablePackages(file, path, version string) ([]tablePlugin, error) {
 		case proxy && !factory:
 			return nil, fmt.Errorf("%s declares %s and no func Proxy, the factory of the module table (ADR-044 decision 39)", pkg, boot.RemoteID)
 		}
-		out = append(out, tablePlugin{pkg: pkg, accessor: accessor, manifest: manifest, proxy: proxy})
+		if !strings.HasPrefix(path, contribModules) {
+			bundle = nil // of a first-party plugin or a site's, which plugin pack reads
+		} else if err := ContribRows(m.ID, bundle); err != nil {
+			return nil, err
+		}
+		out = append(out, tablePlugin{pkg: pkg, accessor: accessor, manifest: manifest, bundle: bundle, proxy: proxy})
 	}
 	return out, nil
 }
 
 // table reads the release's module table from the zip of the root module (ADR-060
 // decision 20): what a release builds, the packages its input lists, or the start of a
-// site's, those its release records. ponytail: contrib modules (S6a) add their zips.
+// site's, those its release records; then the plugins of each contrib module of the
+// release from its zip, at the same version.
 func (b *build) table() error {
 	pkgs, version, out := b.input.Modules, b.q.Root, &b.plugins
 	if b.release != nil {
 		pkgs, version, out = nil, b.releaseVersion(rootModule), &b.base
 		for _, p := range b.release.Plugins {
-			pkgs = append(pkgs, p.Package)
+			if !strings.HasPrefix(p.Package, contribModules) {
+				pkgs = append(pkgs, p.Package)
+			}
 		}
 	}
 	all, err := tablePackages(b.zip(module.Version{Path: rootModule, Version: version}), rootModule, version)
@@ -543,6 +576,13 @@ func (b *build) table() error {
 		if !slices.ContainsFunc(*out, func(p tablePlugin) bool { return p.pkg == pkg }) && err == nil {
 			err = fmt.Errorf("the module table lists %s, which declares no plugin in %s %s", pkg, rootModule, version)
 		}
+	}
+	for _, m := range b.contrib {
+		ps, cerr := tablePackages(b.zip(module.Version{Path: m, Version: version}), m, version)
+		if cerr == nil && len(ps) == 0 {
+			cerr = fmt.Errorf("the contrib module %s %s declares no plugin: a data pack has no module and no line in the contrib input", m, version)
+		}
+		*out, err = append(*out, ps...), errors.Join(err, cerr)
 	}
 	return err
 }
@@ -632,7 +672,7 @@ func (b *build) record(key, hash, source string) error {
 // 8), but in a release build that of a module it serves, its own source. A release
 // build writes no line before go runs and checks each that go writes against the go.sum
 // of the modules it serves, before anything compiles, so its pins are the lines of its
-// own build, with the hashes of the zip and the go.mod of each of the six modules it
+// own build, with the hashes of the zip and the go.mod of each of the modules it
 // serves, compiled or not (ADR-044 decision 40). go completes the scratch go.mod with
 // the requirements of the modules that give packages, whose versions the strict-version
 // check then holds to the release.
@@ -655,7 +695,7 @@ func (b *build) resolve(ctx context.Context) ([]string, error) {
 			if served && have != fs[2] {
 				return nil, fmt.Errorf("%s@%s: checksum mismatch: the module source serves %s, and the go.sum of a module the release serves records %s (ADR-044 decision 8)", fs[0], fs[1], fs[2], have)
 			}
-			own := b.release == nil && slices.Contains(sdkModules, fs[0]) && strings.TrimSuffix(fs[1], "/go.mod") == b.q.Root
+			own := b.release == nil && ofRelease(fs[0]) && strings.TrimSuffix(fs[1], "/go.mod") == b.q.Root
 			if _, ok := b.recorded[fs[0]+" "+fs[1]]; !ok && !served && !own {
 				out = append(out, l)
 			}
@@ -685,7 +725,9 @@ func (b *build) buildList(ctx context.Context) (map[string]string, error) {
 // release pins keeps its version unless --allow-bump names it, the raise keeps the
 // major, and the module is none the release pipeline builds; a flag that names an
 // unchanged module fails. It returns the pins of the build: each go.sum line, with the
-// release's version beside a raised one and the unchecked ones marked.
+// release's version beside a raised one and the unchecked ones marked. A release has no
+// earlier pin to hold, but the contrib modules of aiops-contrib raise none of aiops
+// (unraised).
 func (b *build) versions(ctx context.Context, list map[string]string, unchecked []string) ([]boot.DistPin, []string, error) {
 	pins := map[string]*boot.DistPin{}
 	for _, k := range sortedKeys(b.recorded) {
@@ -718,11 +760,39 @@ func (b *build) versions(ctx context.Context, list map[string]string, unchecked 
 			}
 		}
 	}
+	if b.release == nil && len(b.contrib) > 0 {
+		err = b.unraised(ctx, list)
+	}
 	var out []boot.DistPin
 	for _, k := range sortedKeys(pins) {
 		out = append(out, *pins[k])
 	}
 	return append(out, boot.DistPin{Path: Toolchain, Version: ToolchainVersion, Sum: b.toolchainSum()}), bumps, err
+}
+
+// unraised holds the build list of aiops-contrib to the versions that the go.mod of the
+// served root module names, which is every module that a package of aiops is in, at the
+// version that a build of aiops selects: a contrib module changes no release pin, and
+// --allow-bump never applies to a release (08-profiles-roadmap-adrs.md L16).
+func (b *build) unraised(ctx context.Context, list map[string]string) error {
+	file := strings.TrimSuffix(b.zip(module.Version{Path: rootModule, Version: b.q.Root}), ".zip") + ".mod"
+	data, err := os.ReadFile(file)
+	var f *modfile.File
+	if err == nil {
+		f, err = modfile.Parse(file, data, nil)
+	}
+	graph, gerr := b.g.Run(ctx, "mod", "graph")
+	if err = errors.Join(err, gerr); err != nil {
+		return err
+	}
+	var errs []error
+	for _, r := range f.Require {
+		if got := list[r.Mod.Path]; got != "" && got != r.Mod.Version {
+			errs = append(errs, fmt.Errorf("%s, pinned by the release at %s, is %s in this build, required by %s: a contrib module changes no release pin, and --allow-bump never applies to a release (08 L16; ADR-044 decision 10)",
+				r.Mod.Path, r.Mod.Version, got, requirers(string(graph), r.Mod.Path+"@"+got)))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // strict compares the selected version of each module of list with the pins of the
@@ -755,7 +825,7 @@ func strict(release []boot.DistPin, list map[string]string, allow []string, grap
 		raised[rp.Path] = true
 		why := fmt.Sprintf("%s, pinned by the release at %s, is %s in this build, required by %s", rp.Path, rp.Version, got, requirers(graph, rp.Path+"@"+got))
 		switch {
-		case slices.Contains(sdkModules, rp.Path):
+		case ofRelease(rp.Path):
 			errs = append(errs, fmt.Errorf("%s: the release pipeline builds this module, which --allow-bump never names; require the SDK version of the release (ADR-044 decision 20)", why))
 		case semver.Major(got) != semver.Major(rp.Version) || strings.HasSuffix(got, "+incompatible") != strings.HasSuffix(rp.Version, "+incompatible"):
 			errs = append(errs, fmt.Errorf("%s: a raise that changes the major fails with or without --allow-bump (ADR-044 decision 10)", why))
@@ -805,12 +875,12 @@ func requirers(graph, target string) string {
 	return strings.Join(out, ", ")
 }
 
-// fakes refuses a fake or sdk/testkit package in the package graph of the server
+// NoFakes refuses a fake or sdk/testkit package in the package graph of the server
 // (07:47; ADR-060 decisions 22 and 58), a package under testdata/, which go builds
 // once a package imports it and which neither the module table nor plugin vet reads, and
 // internal/remotesuite, whose Unix dial no server holds: Go admits an import of an
 // internal package by path from the scratch module (ADR-044 decisions 32 and 45).
-func fakes(pkgs []Package) error {
+func NoFakes(pkgs []Package) error {
 	var errs []error
 	for _, p := range pkgs {
 		switch elems := strings.Split(p.ImportPath, "/"); {
@@ -859,10 +929,14 @@ func (b *build) passed(what string, err error) error {
 	return err
 }
 
-// moduleDir returns the directory of the package pkg of a site plugin in the scratch
-// module cache.
+// moduleDir returns the directory of the package pkg of a site plugin, or of a contrib
+// module of a release build, in the scratch module cache.
 func (b *build) moduleDir(pkg string) string {
-	for _, p := range b.site.Plugins {
+	mods := slices.Clone(b.site.Plugins)
+	for _, m := range b.contrib {
+		mods = append(mods, module.Version{Path: m, Version: b.q.Root})
+	}
+	for _, p := range mods {
 		if pkg == p.Path || strings.HasPrefix(pkg, p.Path+"/") {
 			esc, _ := module.EscapePath(p.Path)
 			return filepath.Join(b.scratch, "mod", esc+"@"+p.Version, strings.TrimPrefix(strings.TrimPrefix(pkg, p.Path), "/"))
@@ -874,27 +948,28 @@ func (b *build) moduleDir(pkg string) string {
 // source runs on the source of what the build builds what the build runs there (ADR-060
 // decision 22), without -race, since the builder has cgo off: on each package of a
 // release's table, the import boundary of the repository, their suites and generated
-// tests having run for the manifest; on each site plugin's package, the import boundary
-// and plugin vet of internal/vet, and the tests of each site module, the suites among
-// them. With a raise that --allow-bump admitted, a site build runs the tests of the
+// tests having run for the manifest; on each package of a contrib module, whose tests ran
+// so too, and on each site plugin's package, the import boundary and plugin vet of
+// internal/vet; and the tests of each site module, the suites among them. With a raise that --allow-bump admitted, a site build runs the tests of the
 // first-party plugins of pkgs on the raised build list, so that their suites run against
 // what the binary links (ADR-044 decision 10).
 func (b *build) source(ctx context.Context, pkgs []Package, bumped bool) error {
-	if b.release == nil {
-		var dirs []string
-		for _, p := range b.plugins {
-			fmt.Fprintf(b.progress, "boundary: the import boundary of %s\n", p.pkg)
-			dirs = append(dirs, strings.TrimPrefix(p.pkg, rootModule+"/"))
-		}
-		return vet.Boundary(filepath.Join(b.scratch, "mod", rootModule+"@"+b.q.Root), dirs) // its path needs no escape
-	}
+	var dirs []string
 	var errs []error
 	for _, p := range b.plugins {
+		if b.release == nil && !strings.HasPrefix(p.pkg, contribModules) {
+			fmt.Fprintf(b.progress, "boundary: the import boundary of %s\n", p.pkg)
+			dirs = append(dirs, strings.TrimPrefix(p.pkg, rootModule+"/"))
+			continue
+		}
 		fs, err := vet.Module(b.moduleDir(p.pkg), vet.Std{Go: b.g.Bin, Env: b.g.Env, Dir: b.g.Dir})
 		for _, f := range fs {
 			err = errors.Join(err, fmt.Errorf("import boundary of %s: %s", p.pkg, f))
 		}
 		errs = append(errs, b.passed("boundary: the import boundary and plugin vet of "+p.pkg, err))
+	}
+	if b.release == nil {
+		return errors.Join(append(errs, vet.Boundary(filepath.Join(b.scratch, "mod", rootModule+"@"+b.q.Root), dirs))...) // its path needs no escape
 	}
 	for _, p := range b.site.Plugins {
 		if _, err := b.g.Run(ctx, "test", "-count=1", "-tags=grpcnotrace", p.Path+"/..."); b.passed("suites: go test "+p.Path+"/...", err) != nil {

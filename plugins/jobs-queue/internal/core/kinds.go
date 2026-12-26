@@ -13,24 +13,31 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
-// cohort is the one cohort of a site of one process.
-const cohort = "stable"
+// cohort is the one cohort of a site of one process, and platform stands in its place for
+// the jobs of the platform, which have no tenant and so no cohort.
+const cohort, platform = "stable", "platform"
 
 // classes are the queue classes of 03-c3-kernel.md section 8.2, one queue of the cohort
-// each. The queue <cohort>.<class> is <cohort>_<class> in River, which refuses a dot: a
-// cohort is kebab-case and a class one word, so the name can be read back.
+// and of the platform each. The queue <cohort>.<class> is <cohort>_<class> in River, which
+// refuses a dot: a cohort is kebab-case and a class one word, so the name can be read back.
 func classes() []sd.QueueClass {
 	return []sd.QueueClass{sd.QueueIngest, sd.QueueNotify, sd.QueueInvestigate, sd.QueueRemediate,
 		sd.QueueReconcile, sd.QueueCompliance, sd.QueueDeliver, sd.QueueReport}
 }
 
-func queueOf(class sd.QueueClass) string { return cohort + "_" + string(class) }
+// queueOf is the queue of a class for the jobs of a tenant, "" for those of the platform.
+func queueOf(class sd.QueueClass, tenant string) string {
+	if tenant == "" {
+		return platform + "_" + string(class)
+	}
+	return cohort + "_" + string(class)
+}
 
 // kind is a job kind of a plugin as River stores it.
 type kind struct {
 	name   string // the bare name
 	river  string // <derived name of the plugin>.<name>
-	queue  string
+	class  sd.QueueClass
 	plugin string // the scope of its jobs: a job kind is the plugin's, not an artifact's
 }
 
@@ -48,7 +55,7 @@ func kindsOf(info launch.ModuleInfo) (map[string]kind, error) {
 		}
 		name, _ := m["name"].(string)
 		class, _ := m["class"].(string)
-		out[name] = kind{name, prefix + "." + name, queueOf(sd.QueueClass(class)), info.ID}
+		out[name] = kind{name, prefix + "." + name, sd.QueueClass(class), info.ID}
 	}
 	return out, nil
 }

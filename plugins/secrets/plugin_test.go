@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,13 +15,19 @@ import (
 	"time"
 
 	secrets "github.com/mutex-solutions/aiops-platform/plugins/secrets"
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
+	auditfake "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0/fake"
 	configrefs "github.com/mutex-solutions/aiops-platform/sdk/def/configrefs/v0"
+	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
+	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
 	kek "github.com/mutex-solutions/aiops-platform/sdk/def/kek/v0"
 	kekfake "github.com/mutex-solutions/aiops-platform/sdk/def/kek/v0/fake"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/conformance"
+	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
@@ -98,8 +105,9 @@ func text(v string) func(any) error {
 	}
 }
 
-// The resolver answers for the scope of the row that a reference names and for the tenant
-// default, whatever tenant its caller acts for, and no error of it shows a value.
+// The resolver answers for the scope of the row that a reference names and for the tenant that it
+// names, which is default for a row of process scope, whatever tenant its caller acts for, and
+// no error of it shows a value.
 func TestResolver(t *testing.T) {
 	_, kp := kekfake.New()
 	s := replica(t, provision(t), kp)
@@ -123,11 +131,16 @@ func TestResolver(t *testing.T) {
 	ref := func(entry kernel.Entry, origin, name string) launch.Ref {
 		return launch.Ref{Scheme: "secret", Name: name, Entry: entry, Origin: origin}
 	}
+	inTree := func(r launch.Ref) launch.Ref { // as tenant-trees has it in a copy for acme
+		r.Tenant, _ = tenants.FromContext(as(t, "acme"))
+		return r
+	}
 	for what, c := range map[string]struct {
 		ref  launch.Ref
 		want string
-	}{"the own scope": {ref(one, "", "k"), "of one"}, "the scope of the artifact": {ref(pack, "acme/a", "k"), "of a"}} {
-		for _, ctx := range []context.Context{t.Context(), as(t, "acme")} {
+	}{"the own scope": {ref(one, "", "k"), "of one"}, "the scope of the artifact": {ref(pack, "acme/a", "k"), "of a"},
+		"the tree of a tenant": {inTree(ref(one, "", "k")), "of acme"}} {
+		for _, ctx := range []context.Context{t.Context(), as(t, "acme"), as(t, "globex")} {
 			if err := s.refs.Check(ctx, c.ref, text(c.want)); err != nil {
 				t.Errorf("a reference in %s: %v", what, err)
 			}
@@ -141,6 +154,7 @@ func TestResolver(t *testing.T) {
 		"to the secret of another plugin":   {ref(one, "", "other"), "holds no secret of that name"},
 		"to the secret of another artifact": {ref(pack, "acme/a", "only-b"), "holds no secret of that name"},
 		"to the secret of another tenant":   {ref(one, "", "tenant"), "holds no secret of that name"},
+		"in a tree to one of default":       {inTree(ref(one, "", "damaged")), "holds no secret of that name"},
 		"to a secret that does not open":    {ref(one, "", "damaged"), "the secret store failed: " + def.ErrDamaged.Error()},
 	} {
 		err := s.refs.Check(t.Context(), c.ref, nil)
@@ -183,12 +197,13 @@ func TestTheResolverAnswersFromItsRegistration(t *testing.T) {
 	}
 	launcher, lp := launchfake.New()
 	_, tp := tenantsfake.New()
+	_, ap := auditfake.New()
 	root := kerneltest.New(t)
 	rows := conformance.NewRows(t, root)
 	launcher.TableFn = rows.Table(secrets.ID)
 	entry := rows.Entry(conformance.One)
 	e := &eager{ref: func() launch.Ref { return launch.Ref{Scheme: "secret", Name: "k", Entry: entry} }}
-	kerneltest.Mount(root, lp, tp, kekPlugin(key), db.Plugin, kernel.Define(kernel.Plugin{ID: "aiops-test/refs",
+	kerneltest.Mount(root, lp, tp, ap, kekPlugin(key), db.Plugin, kernel.Define(kernel.Plugin{ID: "aiops-test/refs",
 		Provides: []kernel.AnyKey{configrefs.ResolversKey},
 		Apply:    func(c *kernel.Context, _ any) error { return configrefs.ResolversKey.Provide(c, e) }}))
 	if err := root.Plugin(secrets.Plugin, nil).Await(t.Context()); err != nil {
@@ -324,5 +339,140 @@ func TestAKeptContextReadsAsItsRow(t *testing.T) {
 	}
 	if got, err := def.Key.Of(d.kept[0]).Get(ctx, "k"); err != nil || string(got) != "of the registrant" {
 		t.Errorf("the view of the kept context = %d bytes, %v; want the secret of the registrant", len(got), err)
+	}
+}
+
+// stored counts those of the names that the store holds in the scope.
+func (s *site) stored(t *testing.T, tenant, scope string, names ...string) (n int) {
+	t.Helper()
+	for _, name := range names {
+		if _, err := secrets.Stored(as(t, tenant), s.db, scope, name); err == nil {
+			n++
+		}
+	}
+	return n
+}
+
+// events are the records of the tenant on chain.
+func events(t *testing.T, chain audit.Audit, tenant string) []audit.Event {
+	t.Helper()
+	page, err := chain.Export(as(t, tenant), 0, audit.MaxPage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return page.Events
+}
+
+// view is the value that p provides under k, on a root of its own.
+func view[T any](t *testing.T, p kernel.Plugin, k kernel.Key[T]) (v T) {
+	t.Helper()
+	kerneltest.Mount(kerneltest.New(t), p, kernel.Define(kernel.Plugin{ID: "aiops-test/view", Inject: []kernel.Dep{kernel.Need(k)},
+		Apply: func(c *kernel.Context, _ any) error { v = k.Of(c); return nil }}))
+	return v
+}
+
+func (s *site) admin(t *testing.T) (a def.Admin) {
+	t.Helper()
+	kerneltest.Mount(s.Root, kernel.Define(kernel.Plugin{ID: "aiops-test/operator", Inject: []kernel.Dep{kernel.Need(def.AdminKey)},
+		Apply: func(c *kernel.Context, _ any) error { a = def.AdminKey.Of(c); return nil }}))
+	if a == nil {
+		t.Fatal("the row serves no secretsAdmin")
+	}
+	return a
+}
+
+// Each write of a secret is on the chain of its tenant with who asked for it, the name and the
+// scope, by whichever key it came, and with nothing of the value. What changes nothing, what is
+// refused and what only reads is not there.
+func TestPutIsAuditedWithoutTheValue(t *testing.T) {
+	_, kp := kekfake.New()
+	_, cp := auditfake.New()
+	s, chain := replicaWith(t, provision(t), kp, cp), view(t, cp, audit.Key)
+	_, v := s.Rows.Mount(conformance.One, "")
+	_, packed := s.Rows.Mount(conformance.Pack, "acme/a")
+	a := s.admin(t)
+	const value = "the value that no record shows"
+	ctx := as(t, "acme")
+	ann := identities.With(ctx, identitiesfake.Caller("acme", "ann", true))
+	for _, step := range []func() error{
+		func() error { return v.Put(ctx, "own", []byte(value)) },
+		func() error { return v.Put(ann, "asked", []byte(value)) },
+		func() error { return packed.Put(ctx, "own", []byte(value)) },
+		func() error { return a.Put(ann, conformance.Two, "token", []byte(value)) },
+		func() error { return a.Put(ann, conformance.Two, "token", []byte(value+value)) },
+		func() error { _, err := a.Names(ann, conformance.Two); return err },
+		func() error { _, err := v.Get(ann, "own"); return err },
+		func() error { return a.Delete(ann, conformance.Two, "token") },
+		func() error { return a.Delete(ann, conformance.Two, "token") }, // which is gone
+		func() error { return v.Delete(ctx, "own") },
+		func() error { return v.Delete(ctx, "missing") },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.Put(ann, "no scope", "token", []byte(value)); err == nil {
+		t.Error("a scope with a space is taken")
+	}
+	var got []string
+	for _, e := range events(t, chain, "acme") {
+		if len(e.Detail) != 1 {
+			t.Errorf("the record %s of %s has the detail %q, want the scope alone", e.Action, e.Object, e.Detail)
+		}
+		got = append(got, strings.Join([]string{e.Action, e.Object, e.Detail["scope"], e.Actor}, " "))
+	}
+	const who = " fake#ann"
+	want := []string{"secret.put own conformance/one ", "secret.put asked conformance/one" + who, "secret.put own acme/a ",
+		"secret.put token conformance/two" + who, "secret.put token conformance/two" + who, "secret.deleted token conformance/two" + who, "secret.deleted own conformance/one "}
+	if !slices.Equal(got, want) {
+		t.Errorf("the chain of the tenant holds\n%q, want\n%q", got, want)
+	}
+	if left := events(t, chain, "default"); len(left) != 0 {
+		t.Errorf("the chain of another tenant holds %d records", len(left))
+	}
+}
+
+// deaf is a chain that takes no record.
+type deaf struct{ audit.Audit }
+
+var errDeaf = errors.New("the chain takes no record")
+
+func (deaf) AppendTx(sql.Tx, audit.Record) error { return errDeaf }
+
+// A write and its record commit together: with no record there is no write.
+func TestAWriteWithNoRecordIsNone(t *testing.T) {
+	key := kekView(t)
+	db := provision(t)
+	first := replica(t, db, kekPlugin(key))
+	_, v := first.Rows.Mount(conformance.One, "")
+	if err := v.Put(as(t, "acme"), "held", []byte("v")); err != nil {
+		t.Fatal(err)
+	}
+	s := replicaWith(t, db, kekPlugin(key), kernel.Define(kernel.Plugin{ID: "aiops-test/deaf", Provides: []kernel.AnyKey{audit.Key},
+		Apply: func(c *kernel.Context, _ any) error { return audit.Key.Provide(c, deaf{}) }}))
+	_, v = s.Rows.Mount(conformance.One, "")
+	a, ctx := s.admin(t), as(t, "acme")
+	for what, err := range map[string]error{"Put": v.Put(ctx, "new", []byte("v")), "Put over another": v.Put(ctx, "held", []byte("w")), "Delete": v.Delete(ctx, "held"),
+		"the operator's Put": a.Put(ctx, conformance.One, "newer", []byte("v")), "the operator's Delete": a.Delete(ctx, conformance.One, "held")} {
+		if !errors.Is(err, errDeaf) {
+			t.Errorf("%s with no record = %v", what, err)
+		}
+	}
+	if got, err := v.Get(ctx, "held"); err != nil || string(got) != "v" || s.stored(t, "acme", conformance.One, "new", "newer") != 0 {
+		t.Errorf("the writes with no record are there: %v", err)
+	}
+}
+
+// The operator's write is for a tenant of the site: one for any other is refused, and makes no
+// data key.
+func TestTheOperatorWritesForATenantOfTheSite(t *testing.T) {
+	_, kp := kekfake.New()
+	s := replica(t, provision(t), kp)
+	a, ctx := s.admin(t), as(t, "nobody")
+	if err := a.Put(ctx, conformance.One, "k", []byte("v")); !errors.Is(err, tenants.ErrNotFound) {
+		t.Errorf("Put for a tenant that the directory does not hold = %v", err)
+	}
+	if id, _, err := secrets.StoredKey(ctx, s.db); err != nil || id != "" {
+		t.Errorf("the refused Put left the data key %q, %v", id, err)
 	}
 }

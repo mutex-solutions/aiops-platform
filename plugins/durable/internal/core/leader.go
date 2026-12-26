@@ -2,9 +2,9 @@
 
 // Package core is the durable leader behind plugins/durable: leader.go holds the
 // activation and its leadership, expand.go what a mounted row adds, registry.go the tables
-// and memory.go the ledger over them, settle.go the end of an operation, purge.go the
-// reconcilers and the purge, owned.go the namespaces that belong to a definition, and
-// declarations.go and names.go what a manifest declares and derives.
+// of the ledger, settle.go the end of an operation, purge.go the reconcilers and the purge,
+// external.go the steps that a plugin performs outside the platform, owned.go the namespaces that belong to a definition, and declarations.go what a manifest
+// declares.
 package core
 
 import (
@@ -172,6 +172,10 @@ func (v durableView) Declare(c *kernel.Context, kind sd.Kind, r sd.Reconciler) e
 	return v.a.declare(c, v.entry, v.origin, kind, r)
 }
 
+func (v durableView) Performed(ctx context.Context, op sd.Operation, names ...string) error {
+	return v.a.performed(ctx, v.entry, v.origin, op, names)
+}
+
 // purgeView exposes only durable.Purge (no side door).
 type purgeView struct{ a *activation }
 
@@ -179,6 +183,10 @@ var _ sd.Purge = purgeView{}
 
 func (v purgeView) Purge(ctx context.Context, scope, tenant string) ([]sd.Dropped, error) {
 	return v.a.Purge(ctx, scope, tenant)
+}
+
+func (v purgeView) Cleared(ctx context.Context, scope, tenant, by string, names ...string) error {
+	return v.a.cleared(ctx, scope, tenant, by, names)
 }
 
 // Apply provides durable and durablePurge on c, which are available while this process
@@ -191,7 +199,7 @@ func Apply(c *kernel.Context, rolePrefix string, wait time.Duration, mem *Memory
 	a := &activation{act: c, prefix: rolePrefix, log: kernel.LoggerKey.Of(c).For(c),
 		platform: sql.PlatformKey.Of(c), migration: driver.MigrationKey.Of(c),
 		modules: launch.ModuleTableKey.Of(c), schemas: launch.ModuleSchemasKey.Of(c), recheck: launch.AvailabilityRecheckKey.Of(c),
-		mint: tenants.Key.Of(c), comp: composition.Key.Of(c), memory: mem,
+		mint: tenants.MintKey.Of(c), comp: composition.Key.Of(c), memory: mem,
 		runs: metrics.For(c).Counter("aiops_durable_migration_total", "The runs of the migrations of a schema or of the namespace of a definition, by how they ended.", "outcome"),
 		wait: wait, until: time.Now().Add(wait),
 		wake: make(chan struct{}, 1), terms: make(chan *term), reconcile: make(chan struct{}, 1),

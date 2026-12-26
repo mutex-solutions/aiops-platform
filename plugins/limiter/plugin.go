@@ -5,6 +5,9 @@
 // of decision 20, so no two callers of any replica take the last unit. The row says until
 // when it lives, and the replica that granted it renews it, so the lease of a process that was
 // killed is given back. The buckets of a rate are in the memory of the replica.
+//
+// An amount that stays charged though nobody said what of it was used is on the audit chain of
+// the tenant, in the commit that ends its lease.
 package limiter
 
 import (
@@ -13,10 +16,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/limiter/internal/bucket"
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	clock "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0"
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	limiter "github.com/mutex-solutions/aiops-platform/sdk/def/limiter/v0"
@@ -116,8 +121,11 @@ var (
 
 // Plugin is the row.
 var Plugin = plugin.Define(plugin.Spec[Config]{
-	ID:       ID,
-	Inject:   []kernel.Dep{kernel.Need(sql.Key), kernel.Need(clock.Key), kernel.Need(kernel.LoggerKey), kernel.Want(metrics.Key)},
+	ID: ID,
+	// tenants by the convention of every stateful row (03-c3-kernel.md section 1): what a tenant
+	// may have is in the request, so the row asks the directory nothing.
+	Inject: []kernel.Dep{kernel.Need(sql.Key), kernel.Need(tenants.Key), kernel.Need(audit.Key), kernel.Need(clock.Key),
+		kernel.Need(kernel.LoggerKey), kernel.Want(metrics.Key)},
 	Provides: []kernel.AnyKey{limiter.Key},
 	Durable: sd.Spec{Schema: &sd.Schema{
 		Version:    1,
@@ -134,7 +142,7 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 		return nil
 	},
 	Apply: func(c *kernel.Context, cfg *Config) error {
-		r := &row{act: c, db: sql.Key.Of(c), clk: clock.Key.Of(c), log: kernel.LoggerKey.Of(c).For(c), term: cfg.Term,
+		r := &row{act: c, db: sql.Key.Of(c), audit: audit.Key.Of(c), clk: clock.Key.Of(c), log: kernel.LoggerKey.Of(c).For(c), term: cfg.Term,
 			buckets: &bucket.Set{Replicas: cfg.Replicas}, wake: make(chan struct{}, 1), live: map[string]*lease{},
 			leases: metrics.For(c).Counter("aiops_limiter_lease_total", "The leases that were asked for.", "outcome")}
 		c.Go("limiter leases", r.run)
@@ -145,6 +153,7 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 type row struct {
 	act     *kernel.Context
 	db      sql.DB
+	audit   audit.Audit
 	clk     clock.Clock
 	log     *slog.Logger
 	term    time.Duration
@@ -272,21 +281,21 @@ func (r *row) grant(ctx context.Context, l *lease) error {
 // next pass of the worker. An end that runs meanwhile waits for the row of the name, which
 // grant holds, and then finds no holder.
 func (r *row) giveAsked(ctx context.Context, tx sql.Tx, l *lease) error {
-	asked := map[*lease]int64{}
+	asked := map[*lease]ending{}
 	r.mu.Lock()
 	for _, o := range r.live {
 		if o.used != nil && o.req.Name == l.req.Name && o.tenant.Tenant() == l.tenant.Tenant() {
-			asked[o] = *o.used - o.req.Amount
+			asked[o] = o.ending()
 		}
 	}
 	r.mu.Unlock()
-	for o, back := range asked {
+	for o, e := range asked {
 		_, err := sql.Exec(ctx, tx, drop, holderID{o.id})
 		if errors.Is(err, sql.ErrNotFound) {
 			continue // it ended meanwhile, or another replica reaped it
 		}
 		if err == nil {
-			_, err = sql.Exec(ctx, tx, give, charge{o.req.Name, back})
+			err = e.give(ctx, tx, o)
 		}
 		if err != nil {
 			return err
@@ -323,7 +332,9 @@ func (r *row) reapExpired(ctx context.Context, tx sql.Tx, name string, now time.
 			if errors.Is(err, sql.ErrNotFound) {
 				continue // its replica renewed it since the read
 			}
-			if err == nil && !h.Keep {
+			if err == nil && h.Keep {
+				err = r.charged(tx, h.ID, name, h.Amount)
+			} else if err == nil {
 				_, err = sql.Exec(ctx, tx, give, charge{name, -h.Amount})
 			}
 			if err != nil {
@@ -334,6 +345,29 @@ func (r *row) reapExpired(ctx context.Context, tx sql.Tx, name string, now time.
 			return nil
 		}
 	}
+}
+
+// charged appends the record of an amount that stays charged for nobody.
+func (r *row) charged(tx sql.Tx, id, name string, amount int64) error {
+	return r.audit.AppendTx(tx, audit.Record{Action: "lease.charged", Object: name,
+		Detail: map[string]string{"lease": id, "amount": strconv.FormatInt(amount, 10)}})
+}
+
+// ending is how a lease ends: what is given back, below 0, and whether its holder left with no
+// word of what a kept amount was used for.
+type ending struct {
+	back int64
+	lost bool
+}
+
+// ending is that of a lease whose end was asked for. r.mu is held.
+func (l *lease) ending() ending { return ending{*l.used - l.req.Amount, l.lost} }
+
+func (e ending) give(ctx context.Context, tx sql.Tx, l *lease) error {
+	if _, err := sql.Exec(ctx, tx, give, charge{l.req.Name, e.back}); err != nil || !e.lost {
+		return err
+	}
+	return l.r.charged(tx, l.id, l.req.Name, l.req.Amount)
 }
 
 // lease is a granted lease of this activation.
@@ -348,6 +382,7 @@ type lease struct {
 	// Under r.mu.
 	scope *kernel.EffectHandle
 	used  *int64 // what stays charged, once the end is asked for
+	lost  bool   // nobody released it, and the whole of a kept amount stays charged
 	given bool   // a request has ended it, or is about to commit that
 	err   error  // of a Release once the lease is over
 }
@@ -362,7 +397,7 @@ func (l *lease) Release(ctx context.Context, used int64) error {
 		return fmt.Errorf("%w: %d used of %d", limiter.ErrRequest, used, l.req.Amount)
 	}
 	l.r.mu.Lock()
-	l.used = &used
+	l.used, l.lost = &used, false
 	l.r.mu.Unlock()
 	err := l.end(ctx)
 	if err != nil && !errors.Is(err, limiter.ErrEnded) {
@@ -386,7 +421,7 @@ func (r *row) poke() {
 func (l *lease) leave(ctx context.Context) error {
 	l.r.mu.Lock()
 	if l.used == nil {
-		l.used = l.unused()
+		l.abandon()
 	}
 	l.r.mu.Unlock()
 	l.r.poke()
@@ -403,12 +438,12 @@ func (l *lease) leave(ctx context.Context) error {
 	return nil
 }
 
-// unused is what stays charged when nobody releases the lease.
-func (l *lease) unused() *int64 {
+// abandon asks for the end of a lease that nobody released. r.mu is held.
+func (l *lease) abandon() {
+	l.used, l.lost = new(int64), l.req.Keep
 	if l.req.Keep {
-		return &l.req.Amount
+		l.used = &l.req.Amount
 	}
-	return new(int64)
 }
 
 // end ends the lease with what stays charged. It locks the row of the name first, as grant
@@ -427,7 +462,7 @@ func (l *lease) end(ctx context.Context) error {
 	default:
 	}
 	l.r.mu.Lock()
-	back := *l.used - l.req.Amount
+	e := l.ending()
 	l.r.mu.Unlock()
 	err := l.r.db.InTx(tenants.With(ctx, l.tenant), func(tx sql.Tx) error {
 		if _, err := sql.Exec(ctx, tx, give, charge{l.req.Name, 0}); err != nil {
@@ -436,8 +471,7 @@ func (l *lease) end(ctx context.Context) error {
 		if _, err := sql.Exec(ctx, tx, drop, holderID{l.id}); err != nil {
 			return err
 		}
-		_, err := sql.Exec(ctx, tx, give, charge{l.req.Name, back})
-		return err
+		return e.give(ctx, tx, l)
 	})
 	if errors.Is(err, sql.ErrNotFound) || errors.Is(err, sql.ErrGuardNotHeld) {
 		err = limiter.ErrEnded
@@ -502,7 +536,7 @@ func (r *row) pass(ctx context.Context, due bool) {
 	r.mu.Lock()
 	for _, l := range r.live {
 		if due && l.used == nil && l.scope != nil && sealed(l.scope) {
-			l.used = l.unused()
+			l.abandon()
 		}
 		if l.used != nil {
 			ending = append(ending, l)

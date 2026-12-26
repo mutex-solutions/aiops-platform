@@ -4,18 +4,22 @@ package operations
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -30,6 +34,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/credentials"
 	"oras.land/oras-go/v2/registry/remote/retry"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
 
@@ -84,7 +89,7 @@ func remoteRepo(c def.Caller, ref string) (*remote.Repository, error) {
 			return nil, refused("the registry credentials: %v", err)
 		}
 	}
-	r.Client = &auth.Client{Client: registryClient(registryWait), Cache: auth.NewCache(), Credential: credentials.Credential(store)}
+	r.Client = &auth.Client{Client: clientOf(c), Cache: auth.NewCache(), Credential: credentials.Credential(store)}
 	r.ReferrerListMaxPages, r.MaxMetadataBytes = maxReferrers, maxFile // what referrers lists before a trust decision
 	host, _, err := net.SplitHostPort(r.Reference.Registry)
 	if err != nil {
@@ -118,6 +123,44 @@ func registryClient(wait time.Duration) *http.Client {
 		return retry.DefaultPredicate(resp, err)
 	}
 	return &http.Client{Transport: &retry.Transport{Base: base, Policy: func() retry.Policy { return &p }}}
+}
+
+// artifactWait is how long the reading of one artifact may take: registryClient bounds each read, and a
+// registry that sends a byte now and then would be read for ever.
+const artifactWait = 5 * time.Minute
+
+// bounded is ctx for the reading of one artifact. ended releases it, and says of an error that the time
+// was over where it was.
+func (l Library) bounded(ctx context.Context) (within context.Context, ended func(error) error) {
+	wait := cmp.Or(l.pull, artifactWait)
+	within, cancel := context.WithTimeout(ctx, wait)
+	return within, func(err error) error {
+		defer cancel()
+		if err != nil && within.Err() != nil && ctx.Err() == nil {
+			err = fmt.Errorf("the artifact was not read within %s: %w", wait, err)
+		}
+		return err
+	}
+}
+
+// clientOf is the client with which the library reaches a registry or an index for c: over the dial
+// that c hands over, with no proxy, which would dial an address that c's dialer refuses.
+func clientOf(c def.Caller) *http.Client {
+	hc := registryClient(registryWait)
+	if c.Dial != nil {
+		base := hc.Transport.(*retry.Transport).Base.(*http.Transport)
+		base.Proxy = nil
+		base.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			ctx, cancel := context.WithTimeout(ctx, registryWait)
+			defer cancel()
+			conn, err := c.Dial(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			return idle{conn, registryWait}, nil
+		}
+	}
+	return hc
 }
 
 // idle is a connection whose each read fails when no byte arrives within wait.
@@ -162,7 +205,7 @@ func resolve(ctx context.Context, r *remote.Repository) (ocispec.Descriptor, err
 // digest that the signed manifest records.
 func fetch(ctx context.Context, src content.Fetcher, d ocispec.Descriptor) ([]byte, error) {
 	limit := int64(maxBlob)
-	if slices.Contains([]string{layerManifest, layerBundle, layerImage, bundleType, def.DistributionLayer, ocispec.MediaTypeImageManifest}, d.MediaType) {
+	if slices.Contains([]string{layerManifest, layerBundle, layerImage, signing.BundleType, def.DistributionLayer, ocispec.MediaTypeImageManifest}, d.MediaType) {
 		limit = maxFile
 	}
 	if d.Size > limit {
@@ -355,7 +398,7 @@ func distributions(ctx context.Context, r source, name string, img ocispec.Descr
 		if l := layer(m.Manifest, def.DistributionLayer); l != nil {
 			d.manifest, err = fetch(ctx, r, *l)
 		}
-		if l := layer(m.Manifest, bundleType); l != nil && err == nil {
+		if l := layer(m.Manifest, signing.BundleType); l != nil && err == nil {
 			d.bundle, err = fetch(ctx, r, *l)
 		}
 		if err != nil {
@@ -397,15 +440,15 @@ func (l Library) SignDist(ctx context.Context, r def.SignDistRequest) (def.Writt
 			return def.Written{}, refused("the referrers of %s hold two distribution manifests", r.Image)
 		}
 	}
-	b, err := SignBlob(k, manifest)
+	b, err := signing.SignBlob(k, manifest)
 	if err != nil {
 		return def.Written{}, err
 	}
 	d, err := pushArtifact(ctx, repo, def.DistributionType, &img, nil, blob{mediaType: def.DistributionLayer, data: manifest},
-		blob{mediaType: bundleType, data: b})
+		blob{mediaType: signing.BundleType, data: b})
 	var sig ocispec.Descriptor
 	if err == nil {
-		b, err = SignStatement(k, signatureOf(name, img.Digest.Encoded()))
+		b, err = signing.SignStatement(k, signatureOf(name, img.Digest.Encoded()))
 	}
 	if err == nil {
 		sig, err = pushBundle(ctx, repo, &img, signURI, b)
@@ -431,7 +474,7 @@ func privateKey(c def.Caller, p string) (*ecdsa.PrivateKey, error) {
 	if err != nil {
 		return nil, refused("read the private key: %v", err)
 	}
-	k, err := LoadPrivateKey(keyPEM, pw)
+	k, err := signing.LoadPrivateKey(keyPEM, pw)
 	if err != nil {
 		return nil, refused("%s: %v", p, err)
 	}
@@ -464,14 +507,22 @@ func (l Library) UseDist(ctx context.Context, r def.UseRequest) (def.Change, err
 	}
 	signs := func(k *ecdsa.PublicKey) bool {
 		return slices.ContainsFunc(sigs, func(b []byte) bool {
-			st, err := VerifyStatement(k, b, mustDecode(img.Digest.Encoded()))
+			st, err := signing.VerifyStatement(k, b, mustDecode(img.Digest.Encoded()))
 			_, pt := statementOf(st)
 			return err == nil && pt == signURI
 		})
 	}
+	ref := fmt.Sprintf("%s@%s", name, img.Digest)
+	var compose composeFile
+	var late error
 	done, err := h.Write(ctx, Write{
 		Command: "dist use " + r.Image,
 		Plan: func() ([]Change, error) {
+			f, err := h.composes(name, ref)
+			if err != nil {
+				return nil, err
+			}
+			compose = f
 			t, err := readTrust(h.path("trust.yaml"))
 			if err != nil {
 				return nil, err
@@ -481,7 +532,7 @@ func (l Library) UseDist(ctx context.Context, r def.UseRequest) (def.Change, err
 			}
 			for _, d := range dists {
 				i := slices.IndexFunc(t.distKeys, func(k trustKey) bool {
-					return d.bundle != nil && VerifyBlob(k.pub, d.bundle, d.manifest) == nil && signs(k.pub)
+					return d.bundle != nil && signing.VerifyBlob(k.pub, d.bundle, d.manifest) == nil && signs(k.pub)
 				})
 				if i < 0 {
 					continue
@@ -492,16 +543,99 @@ func (l Library) UseDist(ctx context.Context, r def.UseRequest) (def.Change, err
 					{Path: "verified/sha256-" + hex.EncodeToString(sum[:]), Files: map[string][]byte{
 						"record.yaml": recordYAML("distribution", dg, t.distKeys[i].id), "manifest": d.manifest, bundleFile: d.bundle}},
 					{Path: "verified/current", Data: []byte(dg + "\n")},
-					{Path: "image.yaml", Data: fmt.Appendf(nil, "image: %s@%s\n", name, img.Digest)},
+					{Path: "image.yaml", Data: fmt.Appendf(nil, "image: %s\n", ref)},
 				}, nil
 			}
 			return nil, refused("no key of distributions in trust.yaml verifies both a distribution manifest of %s and a signature of the image %s (ADR-020 decision 12)", r.Image, img.Digest)
 		},
+		// The .env is no file of the home, and no restore puts it back. So it is written beside its place
+		// while a failure restores the home, and gets there by one rename once the home is kept.
+		Applied: func(*Done) error { return compose.write() },
+		After:   func(d *Done) { late = compose.move(d) },
 	})
 	if err != nil {
+		compose.drop()
 		return def.Change{Notes: done.Notes}, err
 	}
-	return def.Change{Written: done.Written, Notes: done.Notes, Outcome: def.RestartRequired, Reason: def.ReasonImage}, nil
+	return def.Change{Written: done.Written, Notes: done.Notes, Outcome: def.RestartRequired, Reason: def.ReasonImage}, late
+}
+
+// composeEnv is the file of the home in which prepare.sh leaves the path of the .env of the compose
+// file, in the state directory of the site. A site that runs otherwise has none.
+const composeEnv = "compose.env"
+
+// composeFile is the .env of the compose file of a site, whose line AIOPS_IMAGE is the image that starts,
+// and its text with that of a dist use: nil where there is no such file to write.
+type composeFile struct {
+	env, line string
+	text      []byte
+}
+
+// composes reads the .env of the site and has its line name ref, the image name by digest; the other
+// lines stay (ADR-060 decision 22). It writes nothing. The path of a layout is refused: a runtime starts
+// an image of a registry alone, and the site would go on with the image before, which this home may not trust any more.
+func (h Home) composes(name, ref string) (composeFile, error) {
+	b, err := os.ReadFile(h.path(composeEnv))
+	if errors.Is(err, fs.ErrNotExist) {
+		return composeFile{}, nil
+	}
+	f := composeFile{env: strings.TrimSpace(string(b)), line: "AIOPS_IMAGE=" + ref}
+	if err != nil {
+		return f, err
+	}
+	if !filepath.IsAbs(f.env) {
+		return f, refused("%s of the home names %q, which is no absolute path: run prepare.sh again", composeEnv, f.env)
+	}
+	old, err := os.ReadFile(f.env)
+	if errors.Is(err, fs.ErrNotExist) {
+		return f, nil
+	}
+	if err != nil {
+		return f, err
+	}
+	if filepath.IsAbs(name) {
+		return f, refused("the site runs by a compose file (%s), which starts an image of a registry alone: push the layout %s with its referrers and run dist use on the reference there", f.env, name)
+	}
+	line := regexp.MustCompile(`(?m)^AIOPS_IMAGE=.*$`)
+	if !line.Match(old) {
+		return f, refused("%s names no AIOPS_IMAGE: run prepare.sh again", f.env)
+	}
+	f.text = line.ReplaceAllLiteral(old, []byte(f.line))
+	return f, nil
+}
+
+// write writes the text beside .env, and drop removes that.
+func (f composeFile) write() error {
+	if f.text == nil {
+		return nil
+	}
+	return writeFile(f.env+".new", f.text)
+}
+
+func (f composeFile) drop() {
+	if f.text != nil {
+		_ = os.Remove(f.env + ".new")
+	}
+}
+
+// move puts what write wrote into the place of .env, and tells d.
+func (f composeFile) move(d *Done) error {
+	if f.text == nil {
+		if f.env != "" {
+			d.Notes = append(d.Notes, fmt.Sprintf("%s is gone, so no compose file starts the image: prepare.sh writes one", f.env))
+		}
+		return nil
+	}
+	err := os.Rename(f.env+".new", f.env)
+	if err == nil {
+		err = syncDir(filepath.Dir(f.env))
+	}
+	if err != nil {
+		return fmt.Errorf("the home names the image, and %s may not: see that it has the line %s before the next start: %w", f.env, f.line, err)
+	}
+	d.Written = append(d.Written, f.env)
+	d.Notes = append(d.Notes, fmt.Sprintf("the next docker compose --env-file %s up starts the image", f.env))
+	return nil
 }
 
 // releaseKey returns the default release root, the key that this binary carries if it
@@ -511,9 +645,20 @@ func (l Library) releaseKey(ctx context.Context) []trustKey {
 		return nil
 	}
 	r, err := l.Box.Release(ctx, "")
-	pub, _, kerr := LoadPublicKey(r.Key)
+	pub, _, kerr := signing.LoadPublicKey(r.Key)
 	if err != nil || r.Key == nil || kerr != nil {
 		return nil
 	}
 	return []trustKey{{id: def.Release, pub: pub}}
+}
+
+// releaseSigner is releaseKey as the signer of an artifact, by the id of the key, which the record
+// states and boot compares (ADR-067 decision 20).
+func (l Library) releaseSigner(ctx context.Context) []trustKey {
+	ks := l.releaseKey(ctx)
+	for i := range ks {
+		der, _ := x509.MarshalPKIXPublicKey(ks[i].pub) // a key that LoadPublicKey read
+		ks[i].id = signing.KeyID(der)
+	}
+	return ks
 }

@@ -66,10 +66,10 @@ type wait struct {
 // "" while none is made.
 type due struct{ Tenant, ID string }
 
-// Pull looks at the outbox and calls h with the events of the topic until ctx ends, which is
-// that of the subscriber's fiber: its unload ends a statement and the context of the handler
-// alike. No failure ends Pull.
-func (r *Relay) Pull(ctx context.Context, scope, topic string, h events.Handler) error {
+// Pull looks at the outbox and calls h with the events of the topic, those of the tenant tree
+// alone where that is not "", until ctx ends, which is that of the subscriber's fiber: its unload
+// ends a statement and the context of the handler alike. No failure ends Pull.
+func (r *Relay) Pull(ctx context.Context, tree, scope, topic string, h events.Handler) error {
 	p := &puller{r, scope, topic, h, map[string]wait{}}
 	tick := time.NewTicker(p.Every)
 	defer tick.Stop()
@@ -82,6 +82,9 @@ func (r *Relay) Pull(ctx context.Context, scope, topic string, h events.Handler)
 		var found []due
 		p.try(ctx, "", func() (err error) { found, err = p.look(ctx); return err })
 		for _, d := range found {
+			if tree != "" && d.Tenant != tree {
+				continue
+			}
 			p.try(ctx, d.Tenant, func() error {
 				h, err := p.Mint.Mint(d.Tenant)
 				if err != nil {
@@ -129,7 +132,8 @@ func (p *puller) look(ctx context.Context) (found []due, err error) {
 }
 
 // deliver calls the handler with the events of the subscription id, one after the other in
-// the order of seq, and acknowledges each. ctx carries the handle of the tenant.
+// the order of seq, and acknowledges each. ctx carries the handle of the tenant, or that of
+// the platform, whose events have none (events.Delivered).
 func (p *puller) deliver(ctx context.Context, id string) error {
 	if id == "" {
 		made := (*string)(nil) // stays nil where a purge came between
@@ -150,7 +154,7 @@ func (p *puller) deliver(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
-		if err := call(ctx, p.h, e); err != nil {
+		if err := call(events.Delivered(ctx), p.h, e); err != nil {
 			return fmt.Errorf("event %s: %w", e.ID, err)
 		}
 		// What the handler took stays taken when its subscriber unloads meanwhile: one that

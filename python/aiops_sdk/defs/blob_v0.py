@@ -15,7 +15,7 @@ from ._blob_v0_pb2 import DeleteReply, DeleteRequest, GetReply, GetRequest, PutR
 
 
 #: The definition of this module, as Identify and the manifest name it.
-DEFINITION = Definition(name="blob", major=0, minor=1, mark="callback")
+DEFINITION = Definition(name="blob", major=0, minor=2, mark="callback")
 
 #: The keys that a plugin calls through the call context.
 BLOB = Key(name="blob", major=0, attribute="blob")

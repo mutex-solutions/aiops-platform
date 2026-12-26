@@ -1,0 +1,4 @@
+# The row of aiops/identity-oidc as an artifact carries it: one row, disabled, since a site
+# names its own issuer, audience and tenant (ADR-066 decision 3).
+- insert:
+    - {id: identity-oidc, plugin: aiops/identity-oidc, roles: [edge, api, worker], enabled: false, config: {issuer: "https://idp.example.com", audience: aiops, tenant: default}}

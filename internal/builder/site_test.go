@@ -45,6 +45,7 @@ func TestReadSite(t *testing.T) {
 		release + "plugins:\n  - {module: example.test/echo, version: v0.1.0, sum: " + sum + "}\n  - {module: example.test/echo, version: v0.2.0, sum: " + sum + "}\n",
 		release + "bindings:\n  consumers: {operations: [not an id]}\n",
 		release + "acceptLicenses: [MIT AND GPL-2.0-only]\n",
+		release + "---\nacceptLicenses: [MPL-2.0]\n",
 	} {
 		if _, err := ReadSite([]byte(bad)); err == nil {
 			t.Errorf("ReadSite took %q", bad)

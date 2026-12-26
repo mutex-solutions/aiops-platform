@@ -153,22 +153,29 @@ func TestLoaderFailsWhenAKeyIsTaken(t *testing.T) {
 
 // The loader records the origin artifact of each entry, as the launcher gives it, at a
 // create and at an update that changes nothing else, so the row's secret scope and
-// purge key can be the artifact's (03-c3-kernel.md:64; ADR-060 decision 19).
+// purge key can be the artifact's (03-c3-kernel.md:64; ADR-060 decision 19). So it does the
+// revision, which a reader of composition has with the mounted row (ADR-065 decision 5).
 func TestTheLoaderRecordsTheOriginArtifact(t *testing.T) {
 	p := newProbe()
 	e := row("e", "t/e")
-	e.Origin = "acme/pack"
+	e.Origin, e.Revision = "acme/pack", "1"
 	x := newFx(t, fxOpt{plugins: plugins(p.plugin("t/e", nil)), rows: []def.EntrySpec{e}})
 	x.want("e", kernel.Active)
+	if m := x.rd.Mounted(composition.ScopeProcess); m[0].Revision != "1" {
+		t.Errorf("the mounted row has the revision %q", m[0].Revision)
+	}
 	if got, _ := x.ld.Locate("e"); got.Spec.Origin != "acme/pack" {
 		t.Errorf("origin %q", got.Spec.Origin)
 	}
-	e.Origin = "acme/other"
+	e.Origin, e.Revision = "acme/other", "2"
 	if res := x.apply(update(e)); len(res) != 1 || res[0].Outcome != def.Unchanged {
 		t.Errorf("an update of the origin alone: %+v", res)
 	}
 	if got, _ := x.ld.Locate("e"); got.Spec.Origin != "acme/other" {
 		t.Errorf("origin after the update %q", got.Spec.Origin)
+	}
+	if m := x.rd.Mounted(composition.ScopeProcess); m[0].Revision != "2" {
+		t.Errorf("the mounted row has the revision %q after the update", m[0].Revision)
 	}
 }
 

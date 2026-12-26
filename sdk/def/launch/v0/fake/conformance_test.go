@@ -16,7 +16,7 @@ import (
 )
 
 // The fake passes the suite that the launcher passes. Its catalog holds the
-// consumer, the twelve launch keys and sidecars, Compose returns one composition, and
+// consumer, the thirteen launch keys and sidecars, Compose returns one composition, and
 // the recheck notifies sidecars on the root, as boot's does.
 func TestConformance(t *testing.T) {
 	conformance.Run(t, func(t *testing.T, s conformance.Setup) (*kernel.Root, func()) {
@@ -31,13 +31,13 @@ func TestConformance(t *testing.T) {
 		l.Keys = map[string]kernel.AnyKey{s.Sidecars.Name(): s.Sidecars}
 		for _, k := range []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey,
 			launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey,
-			launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey} {
+			launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey, launch.LogTapKey} {
 			l.Keys[k.Name()] = k
 		}
 		l.Box = fake.Box{Summary: conformance.ManifestRead}
 		c := launch.Composition{Rows: []launch.Row{{ID: "a", Plugin: s.Consumer.ID, Enabled: true}}, Digest: launch.Digest{1}}
 		l.ComposeFn = func(context.Context) (launch.Composition, error) { return c, nil }
-		root := kerneltest.New(t)
+		root := kerneltest.New(t, kerneltest.WithConfig(func(cfg *kernel.Config) { cfg.LogHandler = l.LogHandler() }))
 		l.RecheckFn = func() error { return root.Notify(context.Background(), s.Sidecars) }
 		l.TableFn = func(entry kernel.Entry, origin string) (launch.ModuleInfo, bool) {
 			if entry == (kernel.Entry{}) {

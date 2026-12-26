@@ -1,0 +1,22 @@
+id: beta/night-hours
+publisher:
+  id: beta
+  name: Beta
+  keys:
+    - |
+      -----BEGIN PUBLIC KEY-----
+      MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDPUA/g3IPqH6QTcfQ0jRwcMFM0tN
+      7yQPBey7pje6bz/JcApeDVyUU/8pRp2KZLPoQlYINAMey7QYvuqN7/5CSg==
+      -----END PUBLIC KEY-----
+title: Night hours
+source: https://example.com/beta/night-hours
+support: {email: help@example.com}
+renamedTo: beta/quiet-hours
+versions:
+  - version: 1.1.0
+    artifact: oci://registry.example.com/beta/night-hours@sha256:8b5cc4df7eec7d32a7814eca4af047ae33b2d52342667715682e19c25b0b9faa
+    manifestDigest: sha256:ac0f09c0f8bf5e7a4b063d863255f16d8ce9abe600e288d934cf313bcbff63eb
+    runtimes: [remote]
+    license: MIT
+    requires: {remoteProtocol: [0], definitions: {notifiers: ["0.1"]}}
+    attestations: []

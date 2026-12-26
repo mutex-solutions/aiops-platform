@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -154,7 +155,7 @@ func TestModulesOfTheRepository(t *testing.T) {
 		case d.IsDir() && p != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata"):
 			return filepath.SkipDir
 		case d.Name() == "go.mod":
-			if dir, _ := filepath.Rel(root, filepath.Dir(p)); !slices.Contains(modules, filepath.ToSlash(dir)) {
+			if dir, _ := filepath.Rel(root, filepath.Dir(p)); !slices.Contains(modulesOf(root), filepath.ToSlash(dir)) {
 				t.Errorf("U7 reads no module graph of %s, which holds a go.mod", dir)
 			}
 		}
@@ -172,7 +173,7 @@ func TestModulesOfTheRepository(t *testing.T) {
 // kernelcheck modfile holds the four modules that it reads to this, and this test holds
 // all six, the root module and sdk/testkit among them.
 func TestGoModDirectives(t *testing.T) {
-	for _, m := range modules {
+	for _, m := range modulesOf(filepath.Join("..", "..")) {
 		out, err := exec.Command("go", "mod", "edit", "-json", filepath.Join("..", "..", m, "go.mod")).Output()
 		if err != nil {
 			t.Fatalf("%s/go.mod: %v", m, err)
@@ -598,6 +599,44 @@ func TestNestedModuleEmbeddedFileIsClassified(t *testing.T) {
 	}
 	if err := runCheck(root); err == nil || !strings.Contains(err.Error(), "sdk/remote/data.txt") {
 		t.Errorf("U7 on a nested module that embeds an unclassified file: %v, want a finding naming sdk/remote/data.txt", err)
+	}
+}
+
+// A module under contrib/ is a module of the repository: a file that it embeds is in
+// aiops-contrib and needs an entry, its own manifest aside, and U7 holds each module that
+// its tests alone build to the register too (ADR-054 decisions 5, 12 and 28; ADR-044,
+// addition of 2026-12-23 for S6a).
+func TestContribModuleIsRead(t *testing.T) {
+	t.Setenv("GOWORK", "")
+	root := depsRepo(t, base, "", depsRecord)
+	const hello = modPath + "/contrib/hello"
+	for name, body := range map[string]string{
+		"go.mod":                              "module " + modPath + "\n\ngo 1.26.0\n\nrequire " + hello + " v0.0.0\n\nreplace " + hello + " => ./contrib/hello\n",
+		"cmd/aiops-contrib/main.go":           "package main\n\nimport _ \"" + hello + "\"\n\nfunc main() {}\n",
+		"contrib/hello/go.mod":                "module " + hello + "\n\ngo 1.26.0\n\nrequire example.org/extra v0.1.0\n\nreplace example.org/extra => ./testdata/extra\n",
+		"contrib/hello/plugin.go":             "package hello\n\nimport _ \"embed\"\n\n//go:embed data.txt\nvar data string\n\n//go:embed plugin.yaml\nvar manifest string\n",
+		"contrib/hello/plugin_test.go":        "package hello\n\nimport _ \"example.org/extra\"\n",
+		"contrib/hello/plugin.yaml":           "id: contrib/hello\n",
+		"contrib/hello/data.txt":              "a data set of another project\n",
+		"contrib/hello/testdata/extra/go.mod": "module example.org/extra\n\ngo 1.26.0\n",
+		"contrib/hello/testdata/extra/x.go":   "package extra\n",
+	} {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte(body), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := runCheck(root)
+	if err == nil {
+		t.Fatal("U7 passes a contrib module with an embedded data set and a test dependency of no entry")
+	}
+	for _, want := range []string{"contrib/hello/data.txt: no entry names this embedded data set", "example.org/extra v0.1.0: no entry has it"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("U7 finds\n%v\nwant %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "contrib/hello/plugin.yaml: no entry") {
+		t.Errorf("U7 wants an entry for the manifest of a contrib plugin: %v", err)
 	}
 }
 

@@ -66,26 +66,23 @@ func (t *tree) restore(s snapshot) {
 	}
 }
 
-// Apply applies a plan of reload: remove, update and create, in one kernel batch
-// (03-c3-kernel.md:84, :379). The operations are checked, in order, against the tree
-// as the earlier ones leave it, and a refused one refuses the plan before anything
-// is committed (the tree is put back). The kernel batch holds every dispose, every
-// update with its config and every mount that may be created at once; it is
-// refused whole or committed whole.
+// Apply applies a plan of reload: remove, update and create, in one kernel batch (03-c3-kernel.md:84, :379).
+// The operations are checked, in order, against the tree as the earlier ones leave it, and a refused one
+// refuses the plan before anything is committed (the tree is put back). The kernel batch holds every dispose,
+// every update with its config and every mount that may be created at once; it is refused whole or committed
+// whole.
 //
-// The loader never creates an entry for an id whose previous fiber is not DISPOSED
-// (07-c4-plugin-sdk.md:341; plugin-system-2026-11.md §9, step 4: "dsh recomposeProfile
-// waits for disposal"), and a batch commits its desired state before any fiber
-// unloads, so a mount of an id that was removed or replaced, in this plan or in an
-// earlier one, goes in a second batch after the wait for that disposal (ADR-059
-// decision 43). So does a mount of a provider of a key that such a fiber, or one a
-// group activation that ended gave up, provides in the same realm (stage). A wait cut
-// short leaves the first batch committed and the entry in the tree with no fiber, and
-// returns the error (ADR-059 decision 47).
+// The loader never creates an entry for an id whose previous fiber is not DISPOSED (07-c4-plugin-sdk.md:341;
+// plugin-system-2026-11.md §9, step 4: "dsh recomposeProfile waits for disposal"), and a batch commits its
+// desired state before any fiber unloads, so a mount of an id that was removed or replaced, in this plan or in
+// an earlier one, goes in a second batch after the wait for that disposal (ADR-059 decision 43). So does a
+// mount of a provider of a key that such a fiber, or one a group activation that ended gave up, provides in the
+// same realm (stage). A wait cut short leaves the first batch committed and the entry in the tree with no
+// fiber, and returns the error (ADR-059 decision 47).
 //
-// A group activation that mounts its children waits while a plan is staged and its
-// first batch runs, and the plan waits for it, so a refused plan is put back exactly
-// and no activation mounts a child of a plan that is then refused.
+// A group activation that mounts its children waits while a plan is staged and its first batch runs, and the
+// plan waits for it, so a refused plan is put back exactly and no activation mounts a child of a plan that is
+// then refused.
 func (t *tree) Apply(ctx context.Context, ops []def.Op) ([]def.Result, error) {
 	if t.batch == nil {
 		return nil, def.ErrUnsupported
@@ -376,29 +373,23 @@ func (t *tree) stageOne(ctx context.Context, p *plan, op def.Op) (def.Result, er
 	return r, nil
 }
 
-// stageUpdate decides what a new spec of an existing entry does (07-c4-plugin-sdk.md:1374,
-// :1375). A change of the plugin, inject, isolate or intercept replaces the fiber,
-// because a fiber's needs and context are fixed when it is mounted (stage vets the new
-// config on the fiber it disposes); an entry under a group that the plan replaces is
-// mounted by the group's next activation, so a change of its config restarts it; a change of
-// config restarts it with the new config, unless only volatile paths changed
-// (def.VolatileOnly) and the fiber is ACTIVE, as in the oracle: a FAILED or PENDING
-// fiber has no activation to take values in place; a change of config of a row whose
-// fiber is a stand-in that a restart mounts again (entry.rebuild) mounts it again. An
-// update that changes nothing leaves the fiber as it is, FAILED or not: def.OpRestart
-// restarts it. A volatile
-// commit is the tree's new config, the same config retained by the kernel with kernel.CommitOp in the
-// plan's batch, and a loader/volatile-update event once the batch is committed. The
-// two records change
-// together or not at all: a plan whose batch the kernel refuses, for a config that
-// internal/config, Decode or internal/commit refuses as for any other, puts the tree
-// back and the kernel's retained config is put back with the batch, and the error is
-// returned. The running activation is not restarted and its Apply is not called
-// again: the kernel stores the committed values in its Volatile fields when the
-// batch is admitted (ADR-034 G13), the consumer of the event learns of them, and a
-// restart that the kernel starts later (a provider's epoch change, a retry) applies
-// the committed config. The vets of stage hand nothing off: their batch disposes the
-// fiber or its group.
+// stageUpdate decides what a new spec of an existing entry does (07-c4-plugin-sdk.md:1374, :1375). A change of
+// the plugin, inject, isolate or intercept replaces the fiber, because a fiber's needs and context are fixed
+// when it is mounted (stage vets the new config on the fiber it disposes); an entry under a group that the plan
+// replaces is mounted by the group's next activation, so a change of its config restarts it; a change of config
+// restarts it with the new config, unless only volatile paths changed (def.VolatileOnly) and the fiber is
+// ACTIVE, as in the oracle: a FAILED or PENDING fiber has no activation to take values in place; a change of
+// config of a row whose fiber is a stand-in that a restart mounts again (entry.rebuild) mounts it again. An
+// update that changes nothing leaves the fiber as it is, FAILED or not: def.OpRestart restarts it. A volatile
+// commit is the tree's new config, the same config retained by the kernel with kernel.CommitOp in the plan's
+// batch, and a loader/volatile-update event once the batch is committed. The two records change together or not
+// at all: a plan whose batch the kernel refuses, for a config that internal/config, Decode or internal/commit
+// refuses as for any other, puts the tree back and the kernel's retained config is put back with the batch, and
+// the error is returned. The running activation is not restarted and its Apply is not called again: the kernel
+// stores the committed values in its Volatile fields when the batch is admitted (ADR-034 G13), the consumer of
+// the event learns of them, and a restart that the kernel starts later (a provider's epoch change, a retry)
+// applies the committed config. The vets of stage hand nothing off: their batch disposes the fiber or its
+// group.
 func (t *tree) stageUpdate(ctx context.Context, p *plan, cur *entry, e def.EntrySpec) def.Outcome {
 	old, was := cur.spec, t.mount(cur)
 	cur.spec = e

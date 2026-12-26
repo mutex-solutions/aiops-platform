@@ -8,31 +8,40 @@
 // returns kernel.ErrInactive (07-c4-plugin-sdk.md:516-519). It needs no policy key: the
 // toy registries carry no tenant data and no effect (08-profiles-roadmap-adrs.md:694).
 //
-// Each call of a contribution runs under the owner-side guard of its row
-// (07-c4-plugin-sdk.md:520, M2; ADR-063 decision 14): a cap on the row's calls in
-// flight, a breaker, a lease on the row's fiber and a deadline, whose limits are the
-// Config. A call that the cap or the open breaker withholds is not made and answers the
-// fallback its definition fixes; a breaker that opens or closes is in the log, the
-// timeline of 07-c4-plugin-sdk.md:1200 until a later step has one. A contribution that
-// panics fails its call, with an error and no panic for the caller. Only the trial call
-// of an open breaker closes it: a call that was admitted before the breaker opened says
-// nothing of the row since. The one tenant is default, so the key of a guard is the row:
-// the activation of the context that registered a name, which every node of it shares
-// (kernel.Context.Std), the one identity of a fiber that a registry holds.
+// Both registries keep their contributions in tenants.Table (07-c4-plugin-sdk.md section 4.1).
+// A call with the handle of a tenant reaches the contribution in that tenant's tree, or else
+// the one of process scope, and none of a row that is not enabled for the tenant. The
+// definitions carry no tenant data and admit a call with no handle, which reaches the
+// contributions of process scope alone. A call for a tenant first asks tenantTrees, where the
+// composition has it, for the tenant's tree, and is refused while there is none. The row needs a provider of tenants all the same: which
+// calls it serves does not depend on what else a composition has.
+//
+// Each call of a contribution runs under the owner-side guard of sdk/guard, per tenant and
+// row (07-c4-plugin-sdk.md section 4.1, M2; ADR-063 decision 14): a cap on the calls in
+// flight, a breaker, a lease on the contribution's fiber and a deadline, whose limits are the
+// Config, and an end soon after that fiber or this one begins to unload (guard.While). A call that the cap or the open breaker withholds is not made and answers the
+// fallback its definition fixes; a breaker that opens or closes is in the log, the timeline
+// of 07-c4-plugin-sdk.md:1200 until a later step has one. A contribution that panics fails
+// its call, with an error and no panic for the caller. The row is the one that the loader
+// names (composition.RowOf), or where no loader mounted the contribution, the activation of
+// the context that registered it, which every node of it shares (kernel.Context.Std).
 package dispatch
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"slices"
-	"sync"
 	"time"
 
+	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0"
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	tenanttrees "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/guard"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 )
@@ -40,7 +49,7 @@ import (
 // ID is the plugin id.
 const ID = "aiops/example-dispatch"
 
-// Config is the row config: the limits of the guard, each per row and positive.
+// Config is the row config: the limits of the guard, each per tenant and row and positive.
 type Config struct {
 	// Deadline is how long one call of a contribution may take: its context ends then.
 	Deadline time.Duration `default:"2s"`
@@ -56,7 +65,7 @@ type Config struct {
 // Plugin is the dispatcher.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID:       ID,
-	Inject:   []kernel.Dep{kernel.Need(kernel.LoggerKey)},
+	Inject:   []kernel.Dep{kernel.Need(kernel.LoggerKey), kernel.Need(composition.Key), kernel.Need(tenants.Key), kernel.Want(tenanttrees.Key)},
 	Provides: []kernel.AnyKey{echoers.Key, stampers.Key},
 	Validate: func(cfg *Config) error {
 		switch {
@@ -72,90 +81,31 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 		return nil
 	},
 	Apply: func(c *kernel.Context, cfg *Config) error {
-		log := kernel.LoggerKey.Of(c).For(c)
+		log, trees := kernel.LoggerKey.Of(c).For(c), tenanttrees.Follow(c)
 		return errors.Join(
-			echoers.Key.Provide(c, echoRegistry{newTable[echoers.Echoer](c, cfg, log.With("registry", echoers.Key.Name()), echoers.Label, echoers.ErrName, echoers.ErrUnknown)}),
-			stampers.Key.Provide(c, stampRegistry{newTable[stampers.Stamper](c, cfg, log.With("registry", stampers.Key.Name()), stampers.Label, stampers.ErrName, stampers.ErrUnknown)}))
+			echoers.Key.Provide(c, echoRegistry{newTable[echoers.Echoer](c, echoers.Key, cfg, trees, log.With("registry", echoers.Key.Name()), echoers.Label, echoers.ErrName, echoers.ErrUnknown)}),
+			stampers.Key.Provide(c, stampRegistry{newTable[stampers.Stamper](c, stampers.Key, cfg, trees, log.With("registry", stampers.Key.Name()), stampers.Label, stampers.ErrName, stampers.ErrUnknown)}))
 	},
 })
 
-// table holds the registrations of one registry for one activation of the dispatcher.
+// table is one registry for one activation of the dispatcher.
 type table[C any] struct {
 	act                 *kernel.Context
-	cfg                 *Config
-	log                 *slog.Logger
+	regs                *tenants.Table[contribution[C]]
+	trees               func(context.Context) error // tenanttrees.Trees.Ensure
+	guard               *guard.Guard
 	label               func(name string) string
 	errName, errUnknown error
-
-	mu   sync.Mutex
-	regs map[string]*registration[C]
 }
 
-type registration[C any] struct {
-	c    *kernel.Context
+type contribution[C any] struct {
 	impl C
-	g    *guard // of the row: the names that the activation of c registered share it
+	act  string // the activation that registered it: its row where no loader mounted it
 }
 
-func newTable[C any](act *kernel.Context, cfg *Config, log *slog.Logger, label func(string) string, errName, errUnknown error) *table[C] {
-	return &table[C]{act: act, cfg: cfg, log: log, label: label, errName: errName, errUnknown: errUnknown, regs: map[string]*registration[C]{}}
-}
-
-// guard is the cap and the breaker of one row.
-type guard struct {
-	places chan struct{} // one per call in flight
-
-	mu     sync.Mutex
-	failed int       // the calls that failed in a row
-	until  time.Time // with the breaker open: when it lets the next trial through
-	opened int       // how often the breaker opened: what a call was admitted under
-}
-
-// admit takes a place for one call and reports how often the breaker had opened then,
-// which settle takes back. At the cap, and while the breaker is open, it takes no place
-// and reports false; an open breaker admits one call as a trial each rest.
-func (g *guard) admit(cfg *Config) (opened int, ok bool) {
-	select {
-	case g.places <- struct{}{}:
-	default:
-		return 0, false
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.failed >= cfg.BreakAfter {
-		now := time.Now()
-		if now.Before(g.until) {
-			<-g.places
-			return 0, false
-		}
-		g.until = now.Add(cfg.Rest)
-	}
-	return g.opened, true
-}
-
-// settle counts the outcome of a call that was made, admitted when the breaker had
-// opened admitted times. The breaker has opened since for a call from before: its
-// outcome says nothing of the row as it is now and is not counted, so only a trial
-// closes the breaker. settle reports whether this failure opened the breaker and
-// whether this success closed it.
-func (g *guard) settle(cfg *Config, admitted int, failed bool) (opened, closed bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if admitted != g.opened {
-		return false, false
-	}
-	if !failed {
-		closed, g.failed = g.failed >= cfg.BreakAfter, 0
-		return false, closed
-	}
-	if g.failed++; g.failed >= cfg.BreakAfter {
-		g.until = time.Now().Add(cfg.Rest)
-	}
-	if g.failed == cfg.BreakAfter {
-		g.opened++
-		return true, false
-	}
-	return false, false
+func newTable[C any](act *kernel.Context, registry kernel.AnyKey, cfg *Config, trees func(context.Context) error, log *slog.Logger, label func(string) string, errName, errUnknown error) *table[C] {
+	return &table[C]{act: act, regs: tenants.NewTable[contribution[C]](act, registry, tenants.Key.Of(act), composition.Key.Of(act)), trees: trees,
+		guard: guard.New(guard.Limits(*cfg), time.Now, log), label: label, errName: errName, errUnknown: errUnknown}
 }
 
 // register adds impl under name as an effect of c's fiber, which removes it when that
@@ -166,103 +116,57 @@ func (t *table[C]) register(c *kernel.Context, name string, impl C) error {
 		return kernel.ErrInactive
 	}
 	defer leave()
-	if name == "" {
-		return t.errName
-	}
-	r := &registration[C]{c: c, impl: impl}
 	return c.Effect(t.label(name), func() (kernel.Disposer, error) {
-		t.mu.Lock()
-		defer t.mu.Unlock()
-		if t.regs[name] != nil {
-			return nil, t.errName
+		d, err := t.regs.Add(c, name, contribution[C]{impl: impl, act: fmt.Sprintf("%p", c.Std())})
+		if errors.Is(err, tenants.ErrName) {
+			err = fmt.Errorf("%w: %w", t.errName, err)
 		}
-		for _, other := range t.regs {
-			if other.c.Std() == c.Std() { // one activation: c, Extend, Isolate and Intercept share it
-				r.g = other.g
-			}
-		}
-		if r.g == nil {
-			r.g = &guard{places: make(chan struct{}, t.cfg.InFlight)}
-		}
-		t.regs[name] = r
-		return func(context.Context) error {
-			t.mu.Lock()
-			defer t.mu.Unlock()
-			if t.regs[name] == r {
-				delete(t.regs, name)
-			}
-			return nil
-		}, nil
+		return d, err
 	})
 }
 
-// call runs fn on the contribution registered under name, under the guard of its row:
-// a place under the cap and a closed breaker, or else fallback and no call; then a
-// lease on the row's fiber and the deadline.
-//
-// ponytail: the deadline reaches the contribution as the end of its context, and a
-// contribution owes the context's error when its context is done (echoers.Echoer,
-// stampers.Stamper). One that does not holds its caller and a place of its row, so
-// the cap contains it. Leaving such a call at the deadline needs a goroutine per call
-// that the kernel tracks: add it when a row may run code that breaks that contract.
-func (t *table[C]) call(ctx context.Context, name, fallback string, fn func(context.Context, C) (string, error)) (string, error) {
+// call runs fn on the contribution that name has for the tenant of ctx, under the guard of
+// its row, or answers fallback for a call that the guard withholds.
+func (t *table[C]) call(ctx context.Context, name, fallback string, fn func(context.Context, C) (string, error)) (out string, err error) {
 	leave, ok := t.act.Enter()
 	if !ok {
 		return "", kernel.ErrInactive
 	}
 	defer leave()
-	t.mu.Lock()
-	r := t.regs[name]
-	t.mu.Unlock()
-	if r == nil {
+	h, _ := tenants.FromContext(ctx)
+	var e tenants.Entry[contribution[C]]
+	if h.Tenant() == "" {
+		e, err = t.regs.LookupProcess(name)
+	} else if err = t.trees(ctx); err == nil {
+		e, err = t.regs.Lookup(ctx, name)
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", t.errUnknown, err)
+	}
+	made := false
+	held, stop := guard.While(ctx, e.Std, t.act.Std())
+	defer stop()
+	err = t.guard.Do(held, h.Tenant(), cmp.Or(e.Row, e.Value.act), e.Enter, func(ctx context.Context) error {
+		made = true
+		var err error
+		out, err = fn(ctx, e.Value.impl)
+		return err
+	}, "name", name)
+	switch {
+	case made:
+		return out, err
+	case errors.Is(err, guard.ErrLeaving):
 		return "", t.errUnknown
 	}
-	admitted, ok := r.g.admit(t.cfg)
-	if !ok {
-		return fallback, nil
-	}
-	defer func() { <-r.g.places }()
-	done, ok := r.c.Enter()
-	if !ok {
-		return "", t.errUnknown
-	}
-	defer done()
-	within, cancel := context.WithTimeout(ctx, t.cfg.Deadline)
-	defer cancel()
-	out, err := contained(name, func() (string, error) { return fn(within, r.impl) })
-	if err != nil && ctx.Err() != nil {
-		return out, err // the caller's own context ended: the call says nothing of the row
-	}
-	switch opened, closed := r.g.settle(t.cfg, admitted, err != nil); {
-	case opened:
-		t.log.Warn("the breaker of a row opened: its calls answer the fallback until a trial call succeeds", "name", name, "error", err)
-	case closed:
-		t.log.Info("the breaker of a row closed: a trial call succeeded", "name", name)
-	}
-	return out, err
-}
-
-// contained runs the call of the contribution registered under name. A panic of the
-// contribution ends there: it is the error of the call, which fails the row as any
-// error does.
-func contained(name string, call func() (string, error)) (out string, err error) {
-	defer func() {
-		if p := recover(); p != nil {
-			out, err = "", fmt.Errorf("the contribution %q panicked: %v", name, p)
-		}
-	}()
-	return call()
+	return fallback, nil
 }
 
 func (t *table[C]) names() []string {
-	leave, ok := t.act.Enter()
-	if !ok {
-		return nil
+	var out []string
+	for _, r := range t.regs.Inventory() { // sorted by name
+		out = append(out, r.Name)
 	}
-	defer leave()
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return slices.Sorted(maps.Keys(t.regs))
+	return slices.Compact(out)
 }
 
 // echoRegistry and stampRegistry are the values provided: each method set is exactly

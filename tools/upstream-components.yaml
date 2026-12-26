@@ -127,11 +127,18 @@ entries:
       - {dir: tools, decision: ADR-059 decision 6}
       - {dir: internal/plugingen, decision: ADR-060 decision 41}
       - {dir: internal/vet, decision: "ADR-060 decision 41, owner answer of 2026-11-25: the import analyzer and plugin vet that tools/kernelcheck and aiopsctl share (decision 23) read the register"}
+      - {dir: plugins/command-agent, decision: "ADR-005 decision 18: agent render writes the values of the agent chart in YAML"}
+      - {dir: test/deploy, decision: "ADR-005 decision 18: the cases of the server chart read what Helm renders"}
+      - {dir: test/internal/charts, decision: "ADR-005 decision 18: the documents that Helm renders for a case of either chart"}
+      - {dir: plugins/command-fleet, decision: "ADR-068 decisions 20 and 36: agent features apply makes JSON of a features document in YAML, so that no such reader enters the server"}
       - {dir: plugins/operations, decision: ADR-060 decision 41}
       - {dir: plugins/remote, decision: "ADR-044 decision 39; answer G2-Q15 of the owner answers of 2026-12-05 on group 2 (ADR-041 decision 35): Proxy decodes the kept plugin.yaml into the manifest of FromManifest"}
       - {dir: internal/builder, decision: "ADR-060 decision 41: the builder reads the site's dist.yaml and writes the signed distribution manifest"}
+      - {dir: lab/eval, decision: "ADR-027 decision 1: the reader and the lint of the case files"}
       - {dir: internal/packsuite, decision: "ADR-060 decision 41, owner answer of 2026-11-25: the suite binaries that aiopsctl embeds (decision 46) read the rows of a pack's bundle.yaml"}
       - {dir: cmd/aiopsctl, tests: true, decision: "ADR-060 decision 41, owner answer of 2026-11-25: the test files of cmd/aiopsctl, never its other files"}
+      - {dir: test/index, tests: true, decision: "ADR-067, note of 2026-12-23 on the index repository: its tests write entries, derive a release from the test manifest and run the steps of the workflows"}
+      - {dir: test/policy-bypass, tests: true, decision: "ADR-066, the addition of 2026-12-24 on the attempts to go around the policy: its table is a file"}
     default: true
 
   - id: river
@@ -185,12 +192,14 @@ entries:
       - {dir: plugins/durable, decision: "ADR-064 decisions 9 and 26: the durable leader's platform transactions and its test doubles"}
       - {dir: plugins/kv-postgres, decision: "ADR-064 decision 10: the PostgreSQL key-value provider"}
       - {dir: plugins/events-outbox, decision: "ADR-064 decision 12: the PostgreSQL outbox provider"}
+      - {dir: plugins/audit-chain, decision: "ADR-066 decision 18: the PostgreSQL provider of audit, a participant of sqlDriver"}
       - {dir: test/dist/plugins/events-poll, decision: "ADR-064 decision 12: the second allowed provider of events, in the test release alone"}
       - {dir: sdk/def/sql/v0/driver, decision: "ADR-064 decisions 8 and 22: the PostgreSQL dialect driver, never the root sql definition package"}
       - {dir: sdk/def/sql/v0/fake, decision: "ADR-064 decisions 8 and 22: the sql fake"}
       - {dir: sdk/def/sql/v0/conformance, decision: "ADR-064 decisions 8 and 22: the sql conformance suite"}
       - {dir: sdk/testkit/sqlfake, decision: "ADR-064 decisions 8, 22 and 37: the throwaway PostgreSQL test database"}
       - {dir: cmd/aiopsctl/smokeboot, decision: "ADR-064 decisions 8, 22, 35 and 37: the throwaway PostgreSQL store and role bootstrap of plugin smoke, kept out of internal/authoring"}
+      - {dir: test/tenancy, tests: true, decision: "ADR-065, the addition of 2026-12-24 on the exit: N3 enters each role of a site and reads the tables of the tenants, which no plugin can"}
     contains:
       - {module: github.com/jackc/pgpassfile, version: v1.0.0, licence: MIT}
       - {module: github.com/jackc/pgservicefile, version: v0.0.0-20240606120523-5a60cdf6a761, licence: MIT}
@@ -289,7 +298,7 @@ entries:
       - {module: golang.org/x/term, version: v0.46.0, licence: BSD-3-Clause}
       - {module: golang.org/x/text, version: v0.43.0, licence: BSD-3-Clause}
       - {module: google.golang.org/genproto/googleapis/api, version: v0.0.0-20260526163538-3dc84a4a5aaa, licence: Apache-2.0}
-      - {module: google.golang.org/genproto/googleapis/rpc, version: v0.0.0-20260523011958-0a33c5d7ca68, licence: Apache-2.0}
+      - {module: google.golang.org/genproto/googleapis/rpc, version: v0.0.0-20260526163538-3dc84a4a5aaa, licence: Apache-2.0}
       - {module: google.golang.org/grpc, version: v1.82.1, licence: Apache-2.0}
       - {module: google.golang.org/protobuf, version: v1.36.11, licence: BSD-3-Clause}
       - {module: k8s.io/klog/v2, version: v2.140.0, licence: Apache-2.0}
@@ -444,6 +453,7 @@ entries:
       - {dir: test/modsrc, decision: "ADR-044 decision 9; ADR-060 decision 40: the module sources of the tests that build with the builder, the module proxy of the S2a exit among them, a test package that no shipped distribution links"}
       - {dir: tools/spdxcorpus, decision: "ADR-044 decision 26: the h1 sum of the SPDX data that the corpus is written from"}
       - {dir: tools/mplsources, decision: "ADR-044 decision 6: the h1 hash of each zip of the MPL-2.0 archive of a release, for its release check"}
+      - {dir: plugins/operations, decision: "ADR-067 decision 15: semver, which both binaries link already, for the order of the versions of an index"}
     default: false
 
   # The call graph of the init deny-list scan (ADR-044 decisions 12 and 25): go/packages,
@@ -500,6 +510,33 @@ entries:
       - {module: github.com/davecgh/go-spew, version: v1.1.2-0.20180830191138-d8f796af33cc, licence: ISC}
     default: false
 
+  # The parser of the configuration of the agent, a module of its own inside the agent's
+  # repository. The agent itself, which is never linked, has its entry when a step first
+  # fetches it.
+  - id: agent-config-parser
+    names: [alloy]
+    form: library
+    behind: fleetTemplates
+    modules: [github.com/grafana/alloy/syntax]
+    pin: v0.1.2
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [link]
+    conditions:
+      - {condition: "The agent's root module, which links AGPL-3.0-only packages of the logs store, is never imported: this module requires neither it nor a module of a store", row: L7}
+    evidence:
+      - {source: "github.com/grafana/alloy/syntax@v0.1.2 LICENSE (Apache-2.0, no NOTICE) and go.mod, commit 27e26392fadc968c3a9c2cf9a2e7bd96624215ca, the version that the go.mod of the agent requires at v1.21.3", read: "2026-12-23", version: v0.1.2}
+      - {source: "github.com/fatih/color@v1.19.0 LICENSE.md (MIT, Copyright 2013 Fatih Arslan); github.com/mattn/go-colorable@v0.1.15 LICENSE (MIT, Copyright 2016 Yasuhiro Matsumoto); github.com/mattn/go-isatty@v0.0.22 LICENSE (MIT, Copyright Yasuhiro MATSUMOTO)", read: "2026-12-23", version: v0.1.2}
+    mark: needs-approval
+    importers:
+      - {dir: plugins/fleet-composer, decision: "04-c3-agent-fleet-gateway.md section 2.4: the fleet composer parses what it composed, and is the only importer"}
+    contains:
+      - {module: github.com/fatih/color, version: v1.19.0, licence: MIT}
+      - {module: github.com/mattn/go-colorable, version: v0.1.15, licence: MIT}
+      - {module: github.com/mattn/go-isatty, version: v0.0.22, licence: MIT}
+      - {module: golang.org/x/sys, version: v0.48.0, licence: BSD-3-Clause}
+    default: true
+
   - id: goleak
     names: [goleak]
     form: library
@@ -550,7 +587,7 @@ entries:
       - {module: golang.org/x/net, version: v0.59.0, licence: BSD-3-Clause}
       - {module: golang.org/x/sys, version: v0.48.0, licence: BSD-3-Clause}
       - {module: golang.org/x/text, version: v0.43.0, licence: BSD-3-Clause}
-      - {module: google.golang.org/genproto/googleapis/rpc, version: v0.0.0-20260523011958-0a33c5d7ca68, licence: Apache-2.0}
+      - {module: google.golang.org/genproto/googleapis/rpc, version: v0.0.0-20260526163538-3dc84a4a5aaa, licence: Apache-2.0}
     default: false
 
   - id: protobuf-go
@@ -567,9 +604,12 @@ entries:
     mark: needs-approval
     importers:
       - {dir: internal/remotesuite, decision: "ADR-054 decision 27 and ADR-063 decision 42: the check runner is listed for both wire modules"}
+      - {dir: plugins/command-fleet, decision: "ADR-068 decision 36: the commands of an operator, which send the messages of the management API as JSON"}
       - {dir: plugins/remote, decision: "ADR-054 decision 27 and ADR-063 decision 42: the proxy plugin is listed for both wire modules"}
+      - {dir: plugins/telemetry-otlp, decision: "ADR-064 decision 18, its note on the exporter: the exporter, which encodes the series and posts them and the spans"}
       - {dir: sdk/remote, decision: "ADR-063 decision 42: the remote protocol, its kernel side and the generated Go of the handshake, of the protocol and of each contrib definition (decisions 9, 43 and 44)"}
       - {dir: sdk/remotehost, decision: "ADR-063 decision 42: the plugin-side host (decision 43)"}
+      - {dir: test/agent, decision: "ADR-068 decision 34: the stand-in for the gateway reads what the pinned agent says in its polls, and answers some in place of the row"}
       - {dir: test/remotewire, decision: "ADR-054 decision 56 and ADR-063 decisions 51 and 64, with their notes of 2026-12-05: the wire types of the test definition probe, its plugin half and the mains of the remote test plugins, whose tests play a scripted kernel"}
       - {dir: tools/adaptergen, decision: "ADR-063 decisions 42 and 45: the adapter generator reads the descriptor set of the compiler and runs protoc-gen-go at this pin (ADR-054 decision 33)"}
     default: false
@@ -594,15 +634,19 @@ entries:
     mark: needs-approval
     importers:
       - {dir: plugins/remote, decision: "ADR-063, addition of 2026-12-23 on the require lists: the proxy, which decodes"}
+      - {dir: plugins/telemetry-otlp, decision: "ADR-064 decision 18, its note on the exporter: the exporter, which encodes the series and posts them and the spans"}
       - {dir: sdk/remote, decision: "ADR-063, addition of 2026-12-23 on the require lists: the cross tests of the kernel side, which read what the host sends", tests: true}
       - {dir: sdk/remotehost, decision: "ADR-063, addition of 2026-12-23 on the require lists: the plugin-side host, which encodes"}
       - {dir: test/remotewire, decision: "ADR-063, addition of 2026-12-23 on the require lists: the cross tests of the Python SDK, which read what serve() sends", tests: true}
     default: false
 
-  # Refused by name (ADR-063, addition of 2026-12-23): the service packages of the module
-  # above. They alone need grpc-gateway and genproto/googleapis/api, and their request
+  # The service packages of the module above, which no code of ours imports (ADR-063, addition
+  # of 2026-12-23): they alone need grpc-gateway and genproto/googleapis/api, and their request
   # messages have the bytes of the data messages. The entry has no importer, and U2 judges an
-  # import by the longest module path, so it refuses each of these packages everywhere.
+  # import by the longest module path, so it refuses each of these packages everywhere. The
+  # exporter of opentelemetry-go-log imports collector/logs/v1, so a binary with the row
+  # telemetry-otlp links it (ADR-064 decision 18, its note on the exporter). Until that row
+  # came the verdict was replace-or-rebuild, which U7 reads as a ban from every artifact.
   - id: opentelemetry-proto-collector
     names: [opentelemetry-proto-collector]
     form: library
@@ -610,11 +654,83 @@ entries:
     modules: [go.opentelemetry.io/proto/otlp/collector]
     pin: v1.10.0
     licence: Apache-2.0
-    verdict: replace-or-rebuild
-    modes: [none]
+    verdict: ok
+    modes: [link]
     evidence:
       - {source: "go.opentelemetry.io/proto/otlp@v1.10.0 collector/logs/v1, collector/metrics/v1 and collector/trace/v1, whose files *.pb.gw.go import grpc-gateway/v2", read: "2026-12-23", version: v1.10.0}
     mark: needs-approval
+    default: false
+
+  # The exporter (ADR-064 decision 18, its note on the exporter; ADR-054 decision 23): the SDK
+  # and its exporter of spans, and in the entry after it those of the log records, which
+  # upstream versions apart. telemetry-otlp alone imports them. Not linked, and in no entry:
+  # otlptracehttp and otlpmetrichttp, whose packages import grpc/encoding/gzip. Its init
+  # registers a compressor for every gRPC connection of the process, that of a remote plugin
+  # among them, which the init scan of the builder refuses (ADR-044 decision 36).
+  - id: opentelemetry-go
+    names: [opentelemetry-go]
+    plugins: [telemetry-otlp]
+    bundle: aiops-telemetry-otlp
+    form: library
+    behind: tracer
+    modules:
+      - go.opentelemetry.io/otel
+      - go.opentelemetry.io/otel/exporters/otlp/otlptrace
+      - go.opentelemetry.io/otel/sdk
+      - go.opentelemetry.io/otel/trace
+    pin: v1.44.0
+    # Apache-2.0, then the BSD-3-Clause text of the Go Authors, in the LICENSE of each.
+    licence: Apache-2.0 AND BSD-3-Clause
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: "the LICENSE of go.opentelemetry.io/otel{,/trace,/metric,/sdk} and of exporters/otlp/otlptrace at v1.44.0, one file, SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40; none has a NOTICE, and every Go file carries the Apache-2.0 notice of the OpenTelemetry Authors but three of the Go Authors", read: "2026-12-23", version: v1.44.0}
+    mark: needs-approval
+    importers:
+      - {dir: plugins/telemetry-otlp, decision: "ADR-064 decision 18, its note on the exporter: the one row that wraps it"}
+    contains:
+      - {module: github.com/cespare/xxhash/v2, version: v2.3.0, licence: MIT}
+      - {module: github.com/go-logr/logr, version: v1.4.4, licence: Apache-2.0}
+      - {module: github.com/go-logr/stdr, version: v1.2.2, licence: Apache-2.0}
+      - {module: github.com/google/uuid, version: v1.6.0, licence: BSD-3-Clause}
+      - {module: go.opentelemetry.io/auto/sdk, version: v1.2.1, licence: Apache-2.0}
+      - {module: go.opentelemetry.io/otel/metric, version: v1.44.0, licence: Apache-2.0 AND BSD-3-Clause}
+      - {module: golang.org/x/sys, version: v0.48.0, licence: BSD-3-Clause}
+    default: false
+
+  # Its exporter imports a service package of opentelemetry-proto-collector, so it links
+  # grpc-gateway and grpc-go, as sigstore-go does already, and no other registration of gRPC.
+  # It requires genproto/googleapis/rpc at 20260526, whose files are those of 20260523.
+  - id: opentelemetry-go-log
+    names: [opentelemetry-go-log]
+    plugins: [telemetry-otlp]
+    bundle: aiops-telemetry-otlp
+    form: library
+    behind: logs
+    modules:
+      - go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp
+      - go.opentelemetry.io/otel/log
+      - go.opentelemetry.io/otel/sdk/log
+    # The version that requires v1.44.0 of the entry above. Upstream promises no compatibility
+    # at v0, so a bump reads the exporter again.
+    pin: v0.20.0
+    licence: Apache-2.0 AND BSD-3-Clause
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: "the LICENSE of go.opentelemetry.io/otel{/log,/sdk/log,/exporters/otlp/otlplog/otlploghttp} at v0.20.0, the file of the entry opentelemetry-go, SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40; none has a NOTICE", read: "2026-12-23", version: v0.20.0}
+    mark: needs-approval
+    importers:
+      - {dir: plugins/telemetry-otlp, decision: "ADR-064 decision 18, its note on the exporter: the one row that wraps it"}
+    contains:
+      - {module: github.com/cenkalti/backoff/v5, version: v5.0.3, licence: MIT}
+      - {module: github.com/grpc-ecosystem/grpc-gateway/v2, version: v2.29.0, licence: BSD-3-Clause}
+      - {module: golang.org/x/net, version: v0.59.0, licence: BSD-3-Clause}
+      - {module: golang.org/x/text, version: v0.43.0, licence: BSD-3-Clause}
+      - {module: google.golang.org/genproto/googleapis/api, version: v0.0.0-20260526163538-3dc84a4a5aaa, licence: Apache-2.0}
+      - {module: google.golang.org/genproto/googleapis/rpc, version: v0.0.0-20260526163538-3dc84a4a5aaa, licence: Apache-2.0}
+      - {module: google.golang.org/grpc, version: v1.82.1, licence: Apache-2.0}
+      - {module: google.golang.org/protobuf, version: v1.36.11, licence: BSD-3-Clause}
     default: false
 
   # The proto compiler release of protocolbuffers/protobuf, the one compiler of ADR-063
@@ -658,7 +774,9 @@ entries:
     pin: v3.29.0
     # The short identifiers of the licenses and exceptions of the list, copied into
     # internal/authoring/spdx.txt, which aiopsctl embeds for the SPDX lookup of step 1
-    # of plugin check (ADR-060 decision 23; ADR-048 decision 19); and the texts, the
+    # of plugin check (ADR-060 decision 23; ADR-048 decision 19), and those of the open
+    # licences into plugins/operations/internal/index/open.go, for the lint of an index
+    # entry (ADR-067 decision 16); and the texts, the
     # template texts and the standard headers of json/details/*.json and
     # json/exceptions/*.json of the same data, which tools/spdxcorpus writes into
     # internal/builder/spdx-corpus.tar.gz, the corpus of the licence classifier that
@@ -670,15 +788,90 @@ entries:
     modes: [copy]
     conditions:
       - {condition: "Data only: the identifiers of the list, and the licence texts of the list carried to recognise them, which the builder's scan matches and no binary runs; nothing of it is linked as code", row: L7}
-      - {condition: "spdx.txt names the version and the SHA-256 of the published files it was read from, internal/builder pins the module's h1 sum that tools/spdxcorpus checks, and a version bump reads the data and its terms again", row: L17}
+      - {condition: "spdx.txt and open.go name the version and the SHA-256 of the published files they were read from, internal/builder pins the module's h1 sum that tools/spdxcorpus checks, and a version bump reads the data and its terms again", row: L17}
     evidence:
       - {source: "github.com/spdx/license-list-data@v3.29.0+incompatible README.md (Licensing Information), json/licenses.json and json/exceptions.json", read: "2026-11-24", version: v3.29.0}
       - {source: "github.com/spdx/license-list-XML@v3.29.0+incompatible RELEASE-NOTES.md (version 3.3: the .json, schema and .js files of the list under CC0-1.0); no LICENSE file at that version", read: "2026-11-24", version: v3.29.0}
       - {source: "internal/authoring/spdx.txt and internal/builder/spdx-corpus.tar.gz, read from github.com/spdx/license-list-data@v3.29.0+incompatible, h1:zLVVtcoiXca+aMQmv9wyCUL3xfOXLv1LLjJow34CQnA=, json/details/*.json and json/exceptions/*.json, the files of the corpus", read: "2026-11-25", version: v3.29.0}
+      - {source: "plugins/operations/internal/index/open.go, the ids that json/licenses.json of github.com/spdx/license-list-data@v3.29.0+incompatible marks isOsiApproved or isFsfLibre, 209 of 740", read: "2026-12-23", version: v3.29.0}
     mark: needs-approval
     importers:
       - {dir: internal/authoring, decision: "ADR-060 decision 23: the SPDX list data embedded in aiopsctl"}
       - {dir: internal/builder, decision: "ADR-044 decision 26: the corpus of the licence classifier, built from the SPDX list data"}
+      - {dir: plugins/operations, decision: "ADR-067 decision 16: the open licences of the list, for the lint of an index entry"}
+    default: true
+
+  # The two open sources of the control catalogue (ADR-018 decisions 10, 11 and 18). An entry of the
+  # catalogue names a control of the first and a technique of the second by its number alone.
+  - id: nist-sp-800-53
+    names: [nist, sp-800-53, oscal]
+    form: content
+    behind: none
+    pin: v1.6.0
+    # A work of the United States government; the rest of the world gets it under CC0-1.0.
+    licence: CC0-1.0
+    verdict: ok
+    modes: [copy]
+    conditions:
+      - {condition: "Control numbers only, in the sources of plugins/compliance/internal/catalogue/catalogue.json: no title and no text of a control", row: L17}
+    evidence:
+      - {source: "https://raw.githubusercontent.com/usnistgov/oscal-content/v1.6.0/LICENSE.md, SHA-256 9f0ddd1ed71f691bb483965a7c46e1315ab6cc28dac0426d4c3d27108aafde13", read: "2026-12-24", version: v1.6.0}
+      - {source: "https://raw.githubusercontent.com/usnistgov/oscal-content/v1.6.0/nist.gov/SP800-53/rev5/json/NIST_SP-800-53_rev5_catalog.json, release 5.2.0, SHA-256 64ca6b4161de51ab6af098a7d101d326f14c95e1abf721396cd8a049e8115eeb: each number that the catalogue names is there and is not withdrawn", read: "2026-12-24", version: v1.6.0}
+    mark: needs-approval
+    default: true
+
+  - id: mitre-attack
+    names: [mitre, att&ck]
+    form: content
+    behind: none
+    pin: v20.2
+    # Royalty-free for research, development and commercial purposes, with the designation.
+    licence: LicenseRef-MITRE-ATTACK
+    verdict: ok-with-conditions
+    modes: [copy]
+    conditions:
+      - {condition: "Technique ids only, in the sources of the control catalogue: no name and no description of a technique", row: L17}
+      - {condition: "The copyright designation stands in NOTICE and goes with every control that names a technique, wherever one is shown (compliance.Control.Notice)", row: L17}
+    evidence:
+      - {source: "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/v20.2/LICENSE.txt, SHA-256 738144f7fb054722a4ef9d3367c51710341dc12fc574c6ac3a41daaaecd8bf5e", read: "2026-12-24", version: v20.2}
+      - {source: "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/v20.2/enterprise-attack/enterprise-attack.json, SHA-256 3c1241303e9bac247574e1754c37cb0c21358b322fa95e6475c454c279b0a577: each id that the catalogue names is there, neither revoked nor deprecated", read: "2026-12-24", version: v20.2}
+    mark: needs-approval
+    default: true
+
+  # The two scanners whose rules give evidence for the control catalogue. The table
+  # plugins/compliance/internal/catalogue/rules.json holds the ids of the rules that were read, with
+  # what each refers to and whether its text may be shown, and no file and no text of a scanner
+  # (ADR-018 decisions 11, 12 and 18). The scanners themselves are the customer's.
+  - id: kyverno-policies
+    names: [kyverno]
+    form: content
+    behind: none
+    pin: 693ea0215f96347dbd71203e6d1a824efd12f7c8
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [copy]
+    conditions:
+      - {condition: "Rule ids only, and none whose own definition refers to a restricted source gives evidence: the build of the catalogue refuses it", row: L17}
+      - {condition: "What the scanner writes with a rule is shown only where the table marks the rule clean", row: L17}
+    evidence:
+      - {source: "https://github.com/kyverno/policies at the pin, the head of release-1.19: LICENSE, the Apache License 2.0; the 28 rules of plugins/compliance/internal/catalogue/rules.json, each in the file of its policy", read: "2026-12-24", version: 693ea0215f96347dbd71203e6d1a824efd12f7c8}
+    mark: needs-approval
+    default: true
+
+  - id: kubescape-controls
+    names: [kubescape, regolibrary]
+    form: content
+    behind: none
+    pin: bb8d128a74dba2c019e36f37ae71ae468d092812
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [copy]
+    conditions:
+      - {condition: "Control ids only, and none whose own definition refers to a restricted source gives evidence; the framework files are never copied", row: L17}
+      - {condition: "What the scanner writes with a control is shown only where the table marks the control clean, which none that a benchmark file lists is", row: L17}
+    evidence:
+      - {source: "https://github.com/kubescape/regolibrary at the pin: LICENSE, the Apache License 2.0; the 24 controls of plugins/compliance/internal/catalogue/rules.json, each in controls/, with the metadata of the rules that it runs and the files of frameworks/", read: "2026-12-24", version: bb8d128a74dba2c019e36f37ae71ae468d092812}
+    mark: needs-approval
     default: true
 
   - id: nodejs
@@ -735,23 +928,24 @@ entries:
     default: false
 
   - id: postgresql
+    role: kernel-db
     names: [postgres, postgresql]
     form: process
     behind: none
     images:
-      - {ref: "postgres:16.15-trixie@sha256:43f9275df91e012c3da3d86bea5d7bb5e67a473296cc906c5f9e80b8176b1a37", key: the postgres service of the CI jobs}
+      - {ref: "postgres:16.15-trixie@sha256:43f9275df91e012c3da3d86bea5d7bb5e67a473296cc906c5f9e80b8176b1a37", key: "kernel-db of deploy/compose, and the postgres service of the CI jobs"}
     pin: 16.15-trixie
     # The PostgreSQL licence in the core COPYRIGHT and MIT for the packaging of the
     # Docker Official Image; its base layers are not read, so the image never ships.
     licence: PostgreSQL AND MIT
     verdict: ok-with-conditions
-    modes: [tool]
+    modes: [tool, pull]
     conditions:
-      - {condition: "Pulled by digest in CI only, never shipped or mirrored, since its base layers are not read", row: L5}
+      - {condition: "Pulled by digest, by CI and by the user of deploy/compose, never shipped or mirrored, since its base layers are not read; the two licence texts are beside the compose file", row: L5}
     evidence:
-      - {source: "s0-reference-pins.md:92-97, the core COPYRIGHT and the packaging LICENSE, each recorded by its hash", read: "2026-11-23", version: 16.15-trixie}
+      - {source: "s0-reference-pins.md:92-97, the core COPYRIGHT and the packaging LICENSE, each recorded by its hash: SHA-256 3d6af92ff8a4c2cdf69afb1cf44edea727922f5cd0cf8b5f72b11cdecac8fdfd and 87ffd2c45e3f90cfa3407b5c40ef8333e87c3e875e4895f8b64df758198deafc", read: "2026-11-23", version: 16.15-trixie}
     mark: needs-approval
-    default: false
+    default: true
 
   # The engine of sqlfake on a machine with no container runtime and no DSN (ADR-064
   # decisions 37 and 52): the binaries of PostgreSQL 16.15 for linux/amd64, with the 30
@@ -919,8 +1113,8 @@ entries:
 
   # The rootless Podman of the site user (ADR-054 decision 53 for the machine; ADR-063
   # decision 50; G3-D9, G3-D10 and G3-D34): the Podman of the pinned Fedora Cloud Base 45
-  # image with its network stack and its runtime, run inside the machine of the CI job
-  # systemd-units; on an operator's host a program that Unit and Boot run, which the
+  # image with its network stack and its runtime, run inside the machine of the CI jobs
+  # that boot one; on an operator's host a program that Unit and Boot run, which the
   # operator installs. The helpers are in contains, each read in the image's own licence
   # files (licence record 11.3).
   - id: podman
@@ -932,7 +1126,7 @@ entries:
     verdict: ok-with-conditions
     modes: [tool, user-installs]
     conditions:
-      - {condition: "Run as the image of fedora-cloud-base ships it, inside the machine of the CI job systemd-units, and by an operator who installs it; never linked, shipped, mirrored or baked into an image of the project, since crun and passt are GPL-2.0 (08 §5.3)", row: L5}
+      - {condition: "Run as the image of fedora-cloud-base ships it, inside the machine of the CI jobs of this repository that boot one, and by an operator who installs it; never linked, shipped, mirrored or baked into an image of the project, since crun and passt are GPL-2.0 (08 §5.3)", row: L5}
     evidence:
       - {source: "The RPM headers and /usr/share/licenses/ of podman 6.1.3-1.fc45 (LICENSE, modules.txt), netavark 2.1.0-1.fc45 and aardvark-dns 2.1.0-1.fc45 (LICENSE, LICENSE.dependencies, cargo-vendor.txt), crun 1.29.1-1.fc45 (COPYING), conmon 2.2.1-2.fc45 (LICENSE) and passt 0^20260728.gf8df3f1-2.fc45 (GPL-2.0-or-later.txt, BSD-3-Clause.txt), in the image of fedora-cloud-base (licence record 11.3)", read: "2026-12-07", version: 6.1.3}
     mark: needs-approval
@@ -944,11 +1138,12 @@ entries:
       - {package: passt (pasta), version: 0^20260728.gf8df3f1-2.fc45, licence: GPL-2.0-or-later AND BSD-3-Clause}
     default: false
 
-  # The machine of the CI job systemd-units (ADR-063 decision 50; G3-D9 and G3-D34): the
+  # The machine of the CI jobs systemd-units (ADR-063 decision 50; G3-D9 and G3-D34), s6a-exit
+  # (ADR-067) and s7-exit (ADR-068): the
   # Fedora Cloud Base 45 image, whose init is systemd 262-3 and whose SELinux is
   # enforcing, by its file and SHA-256, with the two packages of polkit of the release
   # of Fedora 45, which the image lacks, so that the rule of the job's policy has the
-  # service that reads it (G3-D30). make systemd-units fetches them by checksum and runs
+  # service that reads it (G3-D30). make machine-image and make systemd-units fetch them by checksum, and each job runs
   # each machine on an overlay that it deletes. The licence is the expression over the
   # RPM database of the image, which licence record 11.3 lists as read.
   - id: fedora-cloud-base
@@ -956,7 +1151,7 @@ entries:
     form: process
     behind: none
     images:
-      - {ref: "Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2@sha256:50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0", key: the machine of the CI job systemd-units}
+      - {ref: "Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2@sha256:50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0", key: the machine of the CI jobs that boot one}
     pin: 45-1.4
     licence: LicenseRef-Fedora-Cloud-Base-45-RPM-database
     verdict: ok-with-conditions
@@ -971,7 +1166,8 @@ entries:
       - {package: polkit and polkit-libs, version: 127-5.fc45, licence: LGPL-2.0-or-later}
     default: false
 
-  # The emulator of the CI job systemd-units (G3-D9 and G3-D34): the package
+  # The emulator of the CI jobs systemd-units (G3-D9 and G3-D34), s6a-exit (ADR-067) and s7-exit
+  # (ADR-068): the package
   # qemu-system-x86 of Ubuntu 24.04 at the revision of its release pocket, with
   # qemu-system-common, qemu-system-data and qemu-utils at the same revision, which the
   # job installs with apt-get, checked through the signed archive. It boots the machine
@@ -985,7 +1181,7 @@ entries:
     verdict: ok-with-conditions
     modes: [tool]
     conditions:
-      - {condition: "Installed by apt-get from the signed archive of Ubuntu 24.04 at the pinned revision in the CI job systemd-units alone, run unmodified, never shipped, mirrored or baked into an image of the project (08 §5.3)", row: L5}
+      - {condition: "Installed by apt-get from the signed archive of Ubuntu 24.04 at the pinned revision in CI jobs of this repository alone, run unmodified, never shipped, mirrored or baked into an image of the project (08 §5.3)", row: L5}
     evidence:
       - {source: "qemu-system-x86_8.2.2+ds-0ubuntu1_amd64.deb, SHA-256 9c54530778c8def3ed8dedc056b58045564a9af7dce258de49ea434cdf043603, and qemu-system-common_8.2.2+ds-0ubuntu1_amd64.deb, SHA-256 5621403c1d41428f832aa33cc0e030615aa7f6aa3086c4f6e90882caf90cc9d9, as the Packages index of the noble pocket lists them; /usr/share/doc/qemu-system-common/copyright, to which the documentation of qemu-system-x86 links, SHA-256 38ed9e4ca12a9c52ff69079d7098672b2c9eb5a1f728cae402b57b268ec49767 (licence record 11.3)", read: "2026-12-07", version: 1:8.2.2+ds-0ubuntu1}
     mark: needs-approval
@@ -1047,6 +1243,111 @@ entries:
     mark: needs-approval
     default: false
 
+  # The jobs of CI that need a release take that of the job test-release with it (ADR-064, the
+  # note of 2026-12-25 on the test release).
+  - id: actions-download-artifact
+    names: [download-artifact]
+    form: process
+    behind: none
+    pin: d3f86a106a0bac45b974a628896c90dbdf5c8093
+    licence: MIT
+    verdict: ok
+    modes: [tool]
+    evidence:
+      - {source: https://raw.githubusercontent.com/actions/download-artifact/d3f86a106a0bac45b974a628896c90dbdf5c8093/LICENSE, read: "2026-12-25", version: d3f86a106a0bac45b974a628896c90dbdf5c8093}
+    mark: needs-approval
+    default: false
+
+  # The verifier of the tokens of an identity provider (ADR-066 decision 4; ADR-054 decision
+  # 10): go-oidc reads the discovery document of the issuer and checks the claims, go-jose the
+  # signature. The key set is of our own over go-jose, since that of go-oidc trusts a key
+  # until a token names another one.
+  - id: go-oidc
+    names: [go-oidc]
+    plugins: [identity-oidc]
+    bundle: aiops-identity-oidc
+    form: library
+    behind: identities
+    modules: [github.com/coreos/go-oidc/v3]
+    pin: v3.17.0
+    licence: Apache-2.0
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: "github.com/coreos/go-oidc/v3@v3.17.0 LICENSE, SHA-256 cb5e8e7e5f4a3988e1063c142c60dc2df75605f4c46515e776e3aca6df976e14, and NOTICE (CoreOS Project, Copyright 2014 CoreOS, Inc), SHA-256 dccd26c6fd9c296daf44d0bc56bb4efc566edd4880381b3331c9a63e6e471338; the imports of the package oidc", read: "2026-12-23", version: v3.17.0}
+      - {source: "golang.org/x/oauth2@v0.36.0 LICENSE, equal to the toolchain's, SHA-256 911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad; the module has no PATENTS", read: "2026-12-23", version: v3.17.0}
+    mark: needs-approval
+    importers:
+      - {dir: plugins/identity-oidc, decision: "ADR-066 decision 4: the one row that wraps it"}
+    contains:
+      - {module: github.com/go-jose/go-jose/v4, version: v4.1.6, licence: Apache-2.0 AND BSD-3-Clause}
+      - {module: golang.org/x/oauth2, version: v0.36.0, licence: BSD-3-Clause}
+    default: false
+
+  - id: go-jose
+    names: [go-jose]
+    plugins: [identity-oidc, auth]
+    bundle: aiops-identity-oidc
+    form: library
+    behind: identities
+    modules: [github.com/go-jose/go-jose/v4]
+    pin: v4.1.6
+    # v4.1.4 and v4.1.5 have open advisories in the parsing of JSON and of keys (GO-2026-6810 to
+    # GO-2026-6813). Apache-2.0 in LICENSE; json/ is a copy of encoding/json under the BSD-3-Clause text of the
+    # Go Authors, in json/LICENSE.
+    licence: Apache-2.0 AND BSD-3-Clause
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: "github.com/go-jose/go-jose/v4@v4.1.6 LICENSE, SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30, and json/LICENSE, SHA-256 dd26a7abddd02e2d0aba97805b31f248ef7835d9e10da289b22e3b8ab78b324d; it has no NOTICE, and its go.mod requires nothing", read: "2026-12-23", version: v4.1.6}
+    mark: needs-approval
+    importers:
+      - {dir: plugins/identity-oidc, decision: "ADR-066 decision 4: the key set of the issuer, and the tokens that its tests sign"}
+      - {dir: plugins/auth, decision: "ADR-068 decision 31: the signatures and the key sets of the tokens that the gateway takes"}
+    default: false
+
+  # The calls of the agents (ADR-068 decision 31; 04-c3-agent-fleet-gateway.md section 3.1): the
+  # protocol library, whose framing and form of an error are the contract that the agent holds us
+  # to, and the generated messages of that contract, linked and never copied (ADR-054, the
+  # addition of 2026-12-23 on the linked modules); and the management API of the fleet (section
+  # 3.2 mgmt).
+  - id: connect-go
+    names: [connect-go]
+    form: library
+    behind: fleet
+    modules: [connectrpc.com/connect]
+    pin: v1.21.1
+    licence: Apache-2.0
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: "connectrpc.com/connect@v1.21.1 LICENSE (Copyright 2021-2025 The Connect Authors), SHA-256 595c92e7a9bc933c07da143f527d199e2fc3010e2afd8a8c0654c1f43bfa076c, commit c4ad2c43b27f9614d1ec130bad99ac8cc35f6130; it has no NOTICE, and its packages import protobuf-go at our pin and the standard library", read: "2026-12-24", version: v1.21.1}
+    mark: needs-approval
+    importers:
+      - {dir: plugins/fleet, decision: "ADR-068 decisions 31 and 35: the management API"}
+      - {dir: plugins/fleet-agentapi, decision: "ADR-068 decision 31: the three calls of an agent"}
+      - {dir: test/agent, decision: "ADR-068 decision 34: the same calls against the row on its real neighbours"}
+    default: false
+  - id: remote-config-protocol
+    names: [alloy]
+    form: library
+    behind: fleet
+    modules: [github.com/grafana/alloy-remote-config]
+    pin: v0.0.12
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [link]
+    conditions:
+      - {condition: "The generated messages are linked. A copy of a .proto file would bring its licence text and a line of NOTICE into the tree, and there is none", row: L13}
+      - {condition: "The agent's root module, which links AGPL-3.0-only packages of the logs store, is never imported: this module requires neither it nor a module of a store", row: L7}
+    evidence:
+      - {source: "github.com/grafana/alloy-remote-config@v0.0.12 LICENSE, SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4, LICENSING.md (Apache-2.0 for the whole project, no exception) and go.mod (connect-go v1.14.0 and protobuf-go v1.32.0, both below our pins), commit 47414cf6afa8fbbd35a53c4a8e60f677ad02dd95; it has no NOTICE. The version is the one that the go.mod of the agent requires", read: "2026-12-24", version: v0.0.12}
+    mark: needs-approval
+    importers:
+      - {dir: plugins/fleet-agentapi, decision: "ADR-068 decision 31: the messages of the three calls"}
+      - {dir: test/agent, decision: "ADR-068 decision 34: the same calls against the row on its real neighbours"}
+    default: false
+
   # Refused by name (ADR-054 decision 20; 08 §5.1 L9): no artifact holds them.
   - id: river-pro
     names: [river-pro]
@@ -1066,23 +1367,24 @@ entries:
   # (docker/Dockerfile.go_build at the tag), so it holds GPL-2.0 packages, busybox among
   # them; the licence of each package of the image is not read.
   - id: seaweedfs
+    role: object-store
     names: [seaweedfs]
     form: process
     behind: none
     images:
-      - {ref: "chrislusf/seaweedfs:4.57@sha256:565d076faa982b4bf170651ca9431c9d5a55340b557a195c36bb8f0540027580", key: the object store of the test stores}
+      - {ref: "chrislusf/seaweedfs:4.57@sha256:565d076faa982b4bf170651ca9431c9d5a55340b557a195c36bb8f0540027580", key: "object-store of deploy/compose, and the object store of the test stores"}
     pin: "4.57"
     licence: Apache-2.0
     verdict: ok-with-conditions
-    modes: [tool]
+    modes: [tool, pull]
     conditions:
-      - {condition: "Pulled by digest in CI and by a developer's run alone, never shipped, mirrored or baked into an image of ours, since its layers hold GPL-2.0 packages and their licences are not read one by one", row: L5}
+      - {condition: "Pulled by digest, by CI, by a developer's run and by the user of deploy/compose, with its licence text beside the compose file; never shipped, mirrored or baked into an image of ours, since its layers hold GPL-2.0 packages and their licences are not read one by one", row: L5}
       - {condition: "The open-source image chrislusf/seaweedfs alone, run with no -license flag, no SEAWEED_LICENSE and no artifact of the Enterprise Edition", row: L9}
     evidence:
       - {source: "github.com/seaweedfs/seaweedfs at the tag 4.57, commit 7ccf7edddc94ae5a5a86ba8fa34acefbb8a706e1: LICENSE, the Apache License 2.0, SHA-256 d789d433cc11da163273d1e39be2e8fa67642f9a58ef220d3f258fa9c14ef613; docker/Dockerfile.go_build and docker/entrypoint.sh, the packages and the command of the image; weed/command/mini.go and weed/s3api/auth_credentials.go, the options and the identity it starts with", read: "2026-12-22", version: "4.57"}
       - {source: "the registry's index sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f of the tag 4.57, its linux/amd64 manifest, the ref above, and the config sha256:b972322f37c67f1b3824d17a9e06057dbf14e047d39f6b2e90b495857b2dd3b4 of that manifest", read: "2026-12-22", version: "4.57"}
     mark: needs-approval
-    default: false
+    default: true
 
   - id: seaweedfs-enterprise
     names: [seaweedfs-enterprise]
@@ -1137,7 +1439,6 @@ entries:
 # with its trailing slash, or a documentation place of decision 22 written
 # `00 §2.1 row <n>` where the item's tokens name its contract; any other place is prose
 # that no check reads before its first case lands.
-
 
   # The dependency set of aiops-sdk (ADR-054 decisions 30, 41 and 42; ADR-041 decision 34;
   # ADR-063 decision 18; G4-D6). One entry for each package of python/constraints.txt, each
@@ -1445,6 +1746,476 @@ entries:
     mark: needs-approval
     default: false
 
+  # The upstream processes of the dev compose file (deploy/compose, S7), each named there by
+  # its role, and the agent that agent/install puts on a host. The first is the proxy that
+  # gateway-renderer configures (00 §2.1 row 7): the compose file pulls its image, and the
+  # suite of the gateway definition runs on the release binary.
+  - id: gateway-proxy
+    role: gateway
+    names: [envoy, envoyproxy]
+    form: process
+    behind: gateway
+    images:
+      - {ref: "envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb", key: gateway of deploy/compose}
+    pin: v1.40.2
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [pull, tool]
+    conditions:
+      - {condition: "The unmodified image, pulled by digest from its own registry by the user of the compose file, its licence text and its NOTICE beside that file; never shipped, mirrored or baked into an image of ours, since its layers hold an Ubuntu 22.04 base whose packages are not read", row: L5}
+      - {condition: "Fetched by make gateway-suite, make s7-exit-host and make token-load by version and by the SHA-256 of envoy-1.40.2-linux-x86_64 into the runtime directory of the job, run unmodified, never copied into the repository, never mirrored and baked into no image of the project, since the libraries it links, one of them numactl under LGPL-2.1, are not read one by one", row: L5}
+    evidence:
+      - {source: "github.com/envoyproxy/envoy at the tag v1.40.2: LICENSE, the Apache License 2.0, SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30; NOTICE, SHA-256 329d90738f1ee3633da8e7439ea6f9624ec6274a9cbd72437aafa0e8df9de32e; bazel/deps.yaml, which names the licence of each library that the build takes in; the release file envoy-1.40.2-linux-x86_64, 106860504 bytes, SHA-256 1d64506e25c1844f146162ddb2ece7010fa4e784faddb40a079021491f1f03cc, equal to the line of the release's checksums.txt.asc, whose signature was not checked", read: "2026-12-23", version: v1.40.2}
+      - {source: "the index of the tag in the image registry, the ref above, with its linux/amd64 manifest sha256:49d3e8b6246d1a804acffaebe42f2799edc77b77a37a97709ef742af90b6d223 and the config sha256:0ca959846659403e7273526abfef31ec2e910c3a1735fcf73323eaa5cc80ed5e of that manifest", read: "2026-12-23", version: v1.40.2}
+    mark: needs-approval
+    default: true
+
+  # Dashboards of the default stack (00-decisions.md §3.2; licence record §2.3, §7.3 and §13).
+  - id: grafana
+    role: dashboard-ui
+    names: [grafana]
+    form: process
+    behind: none
+    images:
+      - {ref: "grafana/grafana:13.3.1@sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf", key: dashboard-ui of deploy/compose}
+    pin: v13.3.1
+    licence: AGPL-3.0-only
+    verdict: ok-with-conditions
+    modes: [pull, tool]
+    conditions:
+      - {condition: "The unmodified open-source image, pulled by digest from its own registry by the user of the compose file, its licence text beside that file; never shipped, mirrored or baked into an image of ours", row: L5}
+      - {condition: "A separate process behind HTTP: no AGPL package of it is imported, and any patch would be in a repository of its own under its licence", row: L2}
+      - {condition: "No Enterprise image, licence key or switch", row: L15}
+      - {condition: "Fetched by make sender-suite by version and by the SHA-256 of grafana-13.3.1.linux-amd64.tar.gz into the runtime directory of the job, run unmodified as a process of its own, never copied into the repository, never mirrored and baked into no image of the project", row: L5}
+    evidence:
+      - {source: "github.com/grafana/grafana at the tag v13.3.1: LICENSE, the GNU Affero General Public License 3.0, SHA-256 0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0", read: "2026-12-23", version: v13.3.1}
+      - {source: "the index of the tag in the image registry, the ref above, with its linux/amd64 manifest sha256:1c88285f1dd391a62232c010e6c224846e6a73bdc583b3365be2eba614b7919e and the config sha256:bc5ca66188ced0ed137172d30a53944c7f13e183c099cae842da777103feedaa of that manifest; the layers are not read", read: "2026-12-23", version: v13.3.1}
+      - {source: "grafana-13.3.1.linux-amd64.tar.gz, 485420117 bytes, SHA-256 6acf8939dd2f73332cbcafc27a33973fb1115b8867e7ffa3223c6e2ecbed8531, equal to the file of the sum that the download server has beside it", read: "2026-12-24", version: v13.3.1}
+    mark: needs-approval
+    default: true
+
+  # The senders of test/senders, which make sender-suite runs against the busy answer of the row
+  # that reads each (07-c4-plugin-sdk.md section 8.2), beside grafana: the alert router that the
+  # pinned metrics store links, as its own release binary, and the posting code of two GitOps
+  # controllers, which a module of its own under testdata links and nothing of the product does.
+  # The first is named with its project, since the architecture has the bare word for the format.
+  - id: alert-router-sender
+    names: [prometheus-alertmanager]
+    form: process
+    behind: none
+    pin: v0.33.1
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "Fetched by make sender-suite by version and by the SHA-256 of alertmanager-0.33.1.linux-amd64.tar.gz into the runtime directory of the job, run unmodified, never copied into the repository, never mirrored and baked into no image of the project, since the libraries it links are not read one by one", row: L5}
+    evidence:
+      - {source: "alertmanager-0.33.1.linux-amd64.tar.gz of the release v0.33.1, 38309354 bytes, SHA-256 93d802cba6a8d27239d747ce117df7648d326ab67394e32247540b030e9842ba, equal to the line of the release's sha256sums.txt: LICENSE, the Apache License 2.0, SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4; NOTICE, SHA-256 24f7d73529defd2e28b4bb5e0f0396cebb6d3e74b7f66a26b62d0d3251431582", read: "2026-12-24", version: v0.33.1}
+    mark: needs-approval
+    default: false
+
+  - id: gitops-senders
+    names: [notifications-engine, notification-controller]
+    form: process
+    behind: none
+    pin: v1.9.4
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "Built by make sender-suite from its modules at the pins of test/senders/testdata/gitops/go.mod and run there only, never baked into an image or shipped; the modules behind the two are in no package graph of the repository", row: L5}
+    evidence:
+      - {source: "github.com/fluxcd/notification-controller@v1.9.4 LICENSE, the Apache License 2.0, SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4, no NOTICE, h1:vn39/SDuGBeMrKEUJWsx9KJlr1U8npkihtUpwnKFPcE=", read: "2026-12-24", version: v1.9.4}
+      - {source: "github.com/argoproj/notifications-engine@v0.5.0 LICENSE, the Apache License 2.0, SHA-256 3957d97f524c31d4476d65866aa49db0edb2dca3a25b435d08ec6aa057c155da, no NOTICE, h1:ZSIY4wwWvudYhryUclPnvajzz+KvEgHI5J6sDwBLByU=", read: "2026-12-24", version: v1.9.4}
+    mark: needs-approval
+    default: false
+
+  # The metrics backend of the default stack (00-decisions.md §3.2; licence record §2.3, §7.3 and §13).
+  - id: mimir
+    role: metrics-store
+    names: [mimir]
+    form: process
+    behind: none
+    images:
+      - {ref: "grafana/mimir:3.2.4@sha256:e4ff85d922c7c0a5131576d2659a1b98b3abfd73c92448dccf8ad3a6049a7ed8", key: metrics-store of deploy/compose}
+    pin: "3.2.4"
+    licence: AGPL-3.0-only
+    verdict: ok-with-conditions
+    modes: [pull]
+    conditions:
+      - {condition: "The unmodified open-source image, pulled by digest from its own registry by the user of the compose file, its licence text beside that file; never shipped, mirrored or baked into an image of ours", row: L5}
+      - {condition: "A separate process behind HTTP: no AGPL package of it is imported, and any patch would be in a repository of its own under its licence", row: L2}
+      - {condition: "No Enterprise image, licence key or switch", row: L15}
+    evidence:
+      - {source: "github.com/grafana/mimir at the tag mimir-3.2.4: LICENSE, the GNU Affero General Public License 3.0, SHA-256 0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0", read: "2026-12-23", version: "3.2.4"}
+      - {source: "the index of the tag in the image registry, the ref above, with its linux/amd64 manifest sha256:80e0d3b9e0994bf1f1008c6ca724c181afaea059a61fbf1bac7f5f4fe8fb2ce2 and the config sha256:61789c933975493f07d44330d98d35a49a69748b822f1cf7d4472014f29e4334 of that manifest; the layers are not read", read: "2026-12-23", version: "3.2.4"}
+    mark: needs-approval
+    default: true
+
+  # The logs backend of the default stack (00-decisions.md §3.2; licence record §2.3, §7.3 and §13).
+  - id: loki
+    role: logs-store
+    names: [loki]
+    form: process
+    behind: none
+    images:
+      - {ref: "grafana/loki:3.7.9@sha256:0db216b630ae1f348a1584c67f3cead8b4c1fc839169a39501db664744158e28", key: logs-store of deploy/compose}
+    pin: v3.7.9
+    licence: AGPL-3.0-only
+    verdict: ok-with-conditions
+    modes: [pull]
+    conditions:
+      - {condition: "The unmodified open-source image, pulled by digest from its own registry by the user of the compose file, its licence text beside that file; never shipped, mirrored or baked into an image of ours", row: L5}
+      - {condition: "A separate process behind HTTP: no AGPL package of it is imported, and any patch would be in a repository of its own under its licence", row: L2}
+      - {condition: "No Enterprise image, licence key or switch", row: L15}
+    evidence:
+      - {source: "github.com/grafana/loki at the tag v3.7.9: LICENSE, the GNU Affero General Public License 3.0, SHA-256 0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0", read: "2026-12-23", version: v3.7.9}
+      - {source: "the index of the tag in the image registry, the ref above, with its linux/amd64 manifest sha256:569e5cab050b7705eb82080335ff9a8bd329650b358bb0d42131e3ced8d9492e and the config sha256:5d47ead9b695cb22fb4851f09efd40ffd41db92278d847bdfafc25f9c5d654e7 of that manifest; the layers are not read", read: "2026-12-23", version: v3.7.9}
+    mark: needs-approval
+    default: true
+
+  # The traces backend of the default stack (00-decisions.md §3.2; licence record §2.3, §7.3 and §13).
+  - id: tempo
+    role: traces-store
+    names: [tempo]
+    form: process
+    behind: none
+    images:
+      - {ref: "grafana/tempo:3.1.1@sha256:64e2fbd56d9c2b3412a4b430a58ea59e91a670b1e75f920a0c702213ad145044", key: traces-store of deploy/compose}
+    pin: v3.1.1
+    licence: AGPL-3.0-only
+    verdict: ok-with-conditions
+    modes: [pull]
+    conditions:
+      - {condition: "The unmodified open-source image, pulled by digest from its own registry by the user of the compose file, its licence text beside that file; never shipped, mirrored or baked into an image of ours", row: L5}
+      - {condition: "A separate process behind HTTP: no AGPL package of it is imported, and any patch would be in a repository of its own under its licence", row: L2}
+      - {condition: "No Enterprise image, licence key or switch", row: L15}
+    evidence:
+      - {source: "github.com/grafana/tempo at the tag v3.1.1: LICENSE, the GNU Affero General Public License 3.0, SHA-256 0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0", read: "2026-12-23", version: v3.1.1}
+      - {source: "the index of the tag in the image registry, the ref above, with its linux/amd64 manifest sha256:24ded48437b982348fdb52d6353d6e0a6ea519e57b0517d6065d419112d4032c and the config sha256:d1b47a86637121283f8bb3d9342ee2c77bd2bb92b1cb2dfb35f2b13629498961 of that manifest; the layers are not read", read: "2026-12-23", version: v3.1.1}
+    mark: needs-approval
+    default: true
+
+  # The profiles backend of the default stack (00-decisions.md §3.2; licence record §2.3, §7.3 and §13).
+  - id: pyroscope
+    role: profiles-store
+    names: [pyroscope]
+    form: process
+    behind: none
+    images:
+      - {ref: "grafana/pyroscope:2.4.3@sha256:bf667534cd403320573063894e3faba20a5a5d1bfb92eddaecfabeb2446c502b", key: profiles-store of deploy/compose}
+    pin: v2.4.3
+    licence: AGPL-3.0-only
+    verdict: ok-with-conditions
+    modes: [pull]
+    conditions:
+      - {condition: "The unmodified open-source image, pulled by digest from its own registry by the user of the compose file, its licence text beside that file; never shipped, mirrored or baked into an image of ours", row: L5}
+      - {condition: "A separate process behind HTTP: no AGPL package of it is imported, and any patch would be in a repository of its own under its licence", row: L2}
+      - {condition: "No Enterprise image, licence key or switch", row: L15}
+    evidence:
+      - {source: "github.com/grafana/pyroscope at the tag v2.4.3: LICENSE, the GNU Affero General Public License 3.0, SHA-256 8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef", read: "2026-12-23", version: v2.4.3}
+      - {source: "the index of the tag in the image registry, the ref above, with its linux/amd64 manifest sha256:1e7a81ffaa0d959b5746b89db33a1f0da294bccf7559d1b367c926aa67de8cfa and the config sha256:d7642a49eb85faf046ac286b40881cb6e55dc6a2a2e008a2468816e676dfd2e9 of that manifest; the layers are not read", read: "2026-12-23", version: v2.4.3}
+    mark: needs-approval
+    default: true
+
+  # The host agent. Enrol answers its version with the sum of the package for the host's
+  # format and architecture, which agent/install/install.sh checks before it touches the
+  # package, so the four sums of the evidence are the pin table of that answer.
+  - id: agent
+    role: agent
+    names: [alloy]
+    form: process
+    behind: none
+    images:
+      - {ref: "docker.io/grafana/alloy:v1.21.3@sha256:8ab871206bd2d8f89277f53abffee5f452a293980788d52f85fa183a87a505a4", key: "the collectors of aiops-agent, and the authorities of certificates for its jobs"}
+    pin: v1.21.3
+    # Apache-2.0 for the repository. The binary links two AGPL-3.0-only packages of the logs
+    # backend and embeds GPL-2.0 BPF objects (licence record §2.3).
+    licence: Apache-2.0 AND AGPL-3.0-only AND GPL-2.0-only
+    verdict: ok-with-conditions
+    modes: [tool, user-installs, pull]
+    conditions:
+      - {condition: "The host fetches the unmodified package from the upstream release, or from a mirror that its operator runs and whose source duties are that operator's; no package, mirror, bundle or image of ours holds it", row: L5}
+      - {condition: "Fetched by make pinned-agent, which make collector-validate, make fleet-oracle, make charts, make token-load and make s7-exit-host run first, by version and by the SHA-256 of alloy-1.21.3-1.amd64.deb into the runtime directory of the job, and by install.sh into the machine of the job s7-exit, run unmodified to validate what we compose, to poll the row that serves it and to be the hosts of the S7 exit, never copied into the repository, never mirrored and baked into no image of the project", row: L11}
+      - {condition: "We render its configuration and import nothing of its root module", row: L2}
+      - {condition: "The unmodified image, pulled by digest from its own registry by the user of the chart aiops-agent; never shipped, mirrored or baked into an image of ours", row: L5}
+    evidence:
+      - {source: "github.com/grafana/alloy at the tag v1.21.3: LICENSE, the Apache License 2.0, SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30; licence record §2.3 for what the binary links", read: "2026-12-23", version: v1.21.3}
+      - {source: "alloy-1.21.3-1.amd64.deb sha256:dbbd705de8ab37dec0cbd6361a3fc7e754d6b2854b57ce672a83e6366199ba73", read: "2026-12-23", version: v1.21.3}
+      - {source: "alloy-1.21.3-1.arm64.deb sha256:5e33ee3e0a62dd23564bf98fb8620ef537f870b1750e76866af5c98c0f5229e3", read: "2026-12-23", version: v1.21.3}
+      - {source: "alloy-1.21.3-1.amd64.rpm sha256:6c22d473950c5fdfb4b0b5df3a9d06107eb1022324ebcbd358c2d08c5981881c", read: "2026-12-23", version: v1.21.3}
+      - {source: "alloy-1.21.3-1.arm64.rpm sha256:e63282e694c75ab72ed1af62239787c1b5502975488fbc33ddf4fb0cb0ea30d3", read: "2026-12-23", version: v1.21.3}
+      - {source: "SHA256SUMS of the release v1.21.3, SHA-256 2e3c0f39869e967fed83a5f846d11588411fbe28c921523ca647080c61a9a739, which holds the four sums above, each equal to the digest that the release states for the asset", read: "2026-12-23", version: v1.21.3}
+      - {source: "the index of the tag v1.21.3 of the image, the ref above, with its linux/amd64 manifest sha256:5ed61e8ab102bdf590ea3d67c5e29dfb5837f5b4660a1d2a0db4b8160553e9e7 and the config sha256:f203d78239ad619363d4f1aa5d5ca85424155ab36518c9bc913ceb54f4370380 of that manifest; the layers are not read", read: "2026-12-24", version: v1.21.3}
+    mark: needs-approval
+    default: true
+
+  # What the charts package and start (ADR-005 decision 9; ADR-027 for the tools; licence record
+  # section 16). A packaged chart is content that our archive ships; each image that it starts has an
+  # entry of its own.
+  - id: cluster-collection-chart
+    names: [k8s-monitoring, alloy-operator, beyla, opencost, kepler, rollout-operator]
+    form: content
+    behind: none
+    pin: "4.6.0"
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [ship]
+    conditions:
+      - {condition: "Packaged unmodified as the sub-chart of aiops-agent, by the SHA-256 of its archive, which make chart-archives fetches and the release alone puts into an archive of ours; the Apache-2.0 text and a line of source for it and for each chart nested in it, the disabled ones too, are in THIRD_PARTY_LICENSES/ of the chart. The archive is never in this repository", row: L6}
+      - {condition: "No nested chart is of MinIO, and no Enterprise image or switch is rendered", row: L15}
+    evidence:
+      - {source: "k8s-monitoring-4.6.0.tgz of the releases of github.com/grafana/helm-charts, SHA-256 082ecdcea60924b879e7ef7cc0f8ef3bc4128954da72688fe72075c7acdde0d2, equal to the digest in the index of grafana.github.io/helm-charts; the archive holds no licence file", read: "2026-12-24", version: 4.6.0}
+      - {source: "LICENSE of the default branch of each source, the Apache License 2.0: github.com/grafana/k8s-monitoring-helm, k8s-manifest-tail, k8s-injection-controller and beyla, SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30; github.com/grafana/alloy-operator, 6ec12926d6478d895ccec681c3739c170a88773d6c54d0a57e46682ae6f0adc0; github.com/prometheus-community/helm-charts and opencost/opencost-helm-chart, c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4; github.com/grafana/helm-charts, 75bd47da88044ab35f277475359fc2c1bcc3171ab94d721a5c1a0d33ac61deb2; github.com/sustainable-computing-io/kepler-helm-chart, an archived repository, bc401ecc97be91bc6bdbcf820a9518f74daefeb00672110e488a40f66f547ed1", read: "2026-12-24", version: 4.6.0}
+    mark: needs-approval
+    contains:
+      - {chart: alloy-crd, version: "1.0.1", licence: Apache-2.0}
+      - {chart: alloy-operator, version: "0.9.4", licence: Apache-2.0}
+      - {chart: beyla, version: "1.16.17", licence: Apache-2.0}
+      - {chart: feature-annotation-autodiscovery, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-application-observability, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-auto-instrumentation, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-cluster-events, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-cluster-metrics, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-cost-metrics, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-host-metrics, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-integrations, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-kubernetes-manifests, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-loki-logs-receiver, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-node-logs, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-pod-logs-objects, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-pod-logs-via-kubernetes-api, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-pod-logs-via-loki, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-pod-logs-via-opentelemetry, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-profiles-receiver, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-profiling, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-prometheus-metrics-receiver, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-prometheus-operator-objects, version: "1.0.0", licence: Apache-2.0}
+      - {chart: feature-windows-event-logs, version: "1.0.0", licence: Apache-2.0}
+      - {chart: k8s-injection-controller, version: "0.3.0", licence: Apache-2.0}
+      - {chart: k8s-manifest-tail, version: "0.1.6", licence: Apache-2.0}
+      - {chart: k8s-monitoring, version: "4.6.0", licence: Apache-2.0}
+      - {chart: kepler, version: "0.6.1", licence: Apache-2.0}
+      - {chart: kube-state-metrics, version: "8.8.0", licence: Apache-2.0}
+      - {chart: opencost, version: "2.5.33", licence: Apache-2.0}
+      - {chart: podlogs-crd, version: "0.0.0", licence: Apache-2.0}
+      - {chart: prometheus-node-exporter, version: "4.60.1", licence: Apache-2.0}
+      - {chart: prometheus-windows-exporter, version: "0.13.1", licence: Apache-2.0}
+      - {chart: telemetry-services, version: "1.0.0", licence: Apache-2.0}
+    sbom: "THIRD_PARTY_LICENSES/SOURCES of the chart aiops-agent, one line for each chart in the archive: templates and values, and no program"
+    source: "The archive itself, which is the source in the form that is preferred for changes; its repository is in SOURCES"
+    default: true
+
+  - id: community-charts
+    names: [grafana-community]
+    form: content
+    behind: none
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [ship]
+    conditions:
+      - {condition: "The charts of the logs store, the traces store and the dashboard server, packaged unmodified as sub-charts of aiops, each by the SHA-256 of its archive, which make chart-archives fetches and the release alone puts into an archive of ours; the Apache-2.0 text and a line of source for each and for each chart nested in one are in THIRD_PARTY_LICENSES/ of the chart. No archive is in this repository", row: L6}
+      - {condition: "No nested chart is of MinIO, and no Enterprise image or switch is rendered", row: L15}
+    evidence:
+      - {source: "loki-21.2.0.tgz, SHA-256 d61d6fab49f33e5edad7a04f655649d36b25626e46e1ffc5dc1b385a07f4851f, of the releases of github.com/grafana-community/helm-charts, equal to the digest in its index; it starts the pinned logs store 3.7.9", read: "2026-12-24", version: 21.2.0}
+      - {source: "tempo-3.2.1.tgz, SHA-256 3389c896bd3c8f2a54f054ac00eb1881c34eff2b8e53053e3ad42c9f394925c3, of the same releases, equal to the digest in the index; it starts the pinned traces store 3.1.1", read: "2026-12-24", version: 3.2.1}
+      - {source: "grafana-14.4.1.tgz, SHA-256 08fcc1f997fa8545c7e6132242c57fba902d103c9d5ebbe42063beafa00ed3df, of the same releases, equal to the digest in the index; it starts the pinned dashboard server 13.3.1", read: "2026-12-24", version: 14.4.1}
+      - {source: "LICENSE of the default branch of github.com/grafana-community/helm-charts and of github.com/grafana/helm-charts, the source of the nested rollout-operator and crds: the Apache License 2.0, SHA-256 75bd47da88044ab35f277475359fc2c1bcc3171ab94d721a5c1a0d33ac61deb2 of both", read: "2026-12-24", version: default branch}
+    mark: needs-approval
+    contains:
+      - {chart: crds, version: "0.1.0", licence: Apache-2.0}
+      - {chart: loki, version: "21.2.0", licence: Apache-2.0}
+      - {chart: rollout-operator, version: "0.54.0", licence: Apache-2.0}
+      - {chart: tempo, version: "3.2.1", licence: Apache-2.0}
+      - {chart: grafana, version: "14.4.1", licence: Apache-2.0}
+    sbom: "THIRD_PARTY_LICENSES/SOURCES of the chart aiops, one line for each chart in the archives: templates and values, and no program"
+    source: "The archives themselves, which are the source in the form that is preferred for changes; the repositories are in SOURCES"
+    default: true
+
+  - id: agent-operator
+    role: collector-operator
+    names: [alloy-operator]
+    form: process
+    behind: none
+    images:
+      - {ref: "ghcr.io/grafana/alloy-operator:1.14.4@sha256:3b983ede81ddddaf1f3d1451e344a476cc54ac9907fb3753841e547ebbc490ef", key: "the operator of the collectors of aiops-agent"}
+    pin: "1.14.4"
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [pull]
+    conditions:
+      - {condition: "The unmodified image, pulled by digest from its own registry by the user of the chart aiops-agent, its licence text beside the chart; never shipped, mirrored or baked into an image of ours, since its layers are not read", row: L5}
+    evidence:
+      - {source: "github.com/grafana/alloy-operator, LICENSE of the default branch, the Apache License 2.0, SHA-256 6ec12926d6478d895ccec681c3739c170a88773d6c54d0a57e46682ae6f0adc0", read: "2026-12-24", version: 1.14.4}
+      - {source: "the index of the tag in the image registry, the ref above, with its linux/amd64 manifest sha256:6a53ece8b965c4973ee5469bd810c600bd04c0a4f02add4be4bbc2ea285b42b6 and the config sha256:d0e855ba0f54054848c3ecc727181f1e820395eed820dbe2359c1317916e1c18 of that manifest", read: "2026-12-24", version: 1.14.4}
+    mark: needs-approval
+    default: true
+
+  - id: config-reloader
+    role: config-reloader
+    names: [prometheus-operator, prometheus-config-reloader]
+    form: process
+    behind: none
+    images:
+      - {ref: "quay.io/prometheus-operator/prometheus-config-reloader:v0.94.2@sha256:a1897c67478bc23434534e91ad3855280771196b1daf17144db9dbcb655bef71", key: "the reloader beside each collector of aiops-agent"}
+    pin: "v0.94.2"
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [pull]
+    conditions:
+      - {condition: "The unmodified image, pulled by digest from its own registry by the user of the chart aiops-agent, its licence text beside the chart; never shipped, mirrored or baked into an image of ours, since its layers are not read", row: L5}
+    evidence:
+      - {source: "github.com/prometheus-operator/prometheus-operator at the tag v0.94.2: LICENSE, the Apache License 2.0, SHA-256 d944a57b4a9807adbf98cf93ebe7b30e70b43d4742dda15640b86d099a7f65f3, and NOTICE, SHA-256 afb5767f24ce18fcadf11bf71606c41f32b97aee2d54aee6a6d9706efa5d1a47, which is beside the chart", read: "2026-12-24", version: v0.94.2}
+      - {source: "the index of the tag in the image registry, the ref above, with its linux/amd64 manifest sha256:e825978c71333cc8e140400506da8fa4972c7087f62805b378a1b93259924fdb and the config sha256:e346bb7249e7e2392839dc963e464818826c64212b86d031f6820db2d2c906fe of that manifest", read: "2026-12-24", version: v0.94.2}
+    mark: needs-approval
+    default: true
+
+  - id: state-metrics
+    role: state-metrics
+    names: [kube-state-metrics]
+    form: process
+    behind: none
+    images:
+      - {ref: "registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.20.0@sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b", key: "the state of the objects of the cluster, for aiops-agent"}
+    pin: "v2.20.0"
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [pull]
+    conditions:
+      - {condition: "The unmodified image, pulled by digest from its own registry by the user of the chart aiops-agent, its licence text beside the chart; never shipped, mirrored or baked into an image of ours, since its layers are not read", row: L5}
+    evidence:
+      - {source: "github.com/kubernetes/kube-state-metrics at the tag v2.20.0: LICENSE, the Apache License 2.0, SHA-256 b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1", read: "2026-12-24", version: v2.20.0}
+      - {source: "the index of the tag in the image registry, the ref above, with its linux/amd64 manifest sha256:01171220c7c059afc85034ffe687bfe7249e41c0cc46fbe9a5128503ceee3016 and the config sha256:a635e3d8e1a4f75a18349bdea3fccfcf84ac6da920eeed1eb3313d8065ab7bdd of that manifest", read: "2026-12-24", version: v2.20.0}
+    mark: needs-approval
+    default: true
+
+  - id: chart-hook-client
+    role: chart-hook-client
+    names: [helm-chart-toolbox]
+    form: process
+    behind: none
+    images:
+      - {ref: "ghcr.io/grafana/helm-chart-toolbox-kubectl:0.1.2@sha256:c7adcc4db378d73fbc1d6a83b3ca2d7a6dcab40c4a54a8246da01d3235569083", key: "the two hooks of the chart that aiops-agent packages, after an install and before a delete"}
+    pin: "0.1.2"
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [pull]
+    conditions:
+      - {condition: "The unmodified image, pulled by digest from its own registry by the user of the chart aiops-agent, its licence text beside the chart; never shipped, mirrored or baked into an image of ours, since its layers are not read", row: L5}
+    evidence:
+      - {source: "github.com/grafana/helm-chart-toolbox, LICENSE of the default branch, the Apache License 2.0, SHA-256 6ec12926d6478d895ccec681c3739c170a88773d6c54d0a57e46682ae6f0adc0; the image holds a shell and the client of the cluster beside it, whose packages are not read", read: "2026-12-24", version: 0.1.2}
+      - {source: "the index of the tag in the image registry, the ref above, with its linux/amd64 manifest sha256:ae7b0e82a70fa25c0ce682ec33ae9cb41e7cf8b9b07265f2de54282f2be17c65 and the config sha256:221eae770c73b6957c00246783980e4be5de14610ca0d2590d0a25b0040669dd of that manifest", read: "2026-12-24", version: 0.1.2}
+    mark: needs-approval
+    default: true
+
+  - id: helm
+    names: [helm]
+    form: process
+    behind: none
+    pin: v4.3.3
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [tool, user-installs]
+    conditions:
+      - {condition: "Fetched by make charts by version and by the SHA-256 of helm-v4.3.3-linux-amd64.tar.gz into the runtime directory of the job, run unmodified to render, check and package the charts, never copied into the repository, never mirrored and baked into no image of the project; an operator installs their own", row: L5}
+    evidence:
+      - {source: "helm-v4.3.3-linux-amd64.tar.gz of get.helm.sh, SHA-256 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656, equal to its published .sha256sum; github.com/helm/helm at the tag v4.3.3: LICENSE, the Apache License 2.0, SHA-256 881467e52efeb1807406134b0ec04b1c6f52dc9dc49382713ef9ac4e0cae42f8", read: "2026-12-24", version: v4.3.3}
+    mark: needs-approval
+    default: false
+
+  - id: kind
+    names: [kindest]
+    form: process
+    behind: none
+    images:
+      - {ref: "kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed", key: the node of the cluster of make charts-install}
+    pin: v0.33.0
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "Fetched by make charts-install by version and by the SHA-256 of kind-linux-amd64 into the runtime directory of the job, with its node image by digest, both run unmodified in that CI job alone, never shipped, mirrored or baked into an image of the project, since the layers of the node image are not read (ADR-027)", row: L5}
+    evidence:
+      - {source: "kind-linux-amd64 of the release v0.33.0, SHA-256 aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d by its published .sha256sum; github.com/kubernetes-sigs/kind at the tag v0.33.0: LICENSE, the Apache License 2.0, SHA-256 b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1", read: "2026-12-24", version: v0.33.0}
+      - {source: "the digest of kindest/node:v1.36.4 that the notes of the release v0.33.0 state, equal to that of its index in the image registry; its linux/amd64 manifest is sha256:597367624b4748b74b98e4fe2d661cd78063d02ecdaca702fd90572375b83e67. github.com/kubernetes/kubernetes at v1.36.4: LICENSE, the Apache License 2.0, SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30", read: "2026-12-24", version: v0.33.0}
+    mark: needs-approval
+    default: false
+
+  # The upstream rules that rule files of aiops-stack start from (ADR-026 decision 7). An alert names
+  # its rule and this version in the annotation source, which tools/rulelint reads against the two
+  # entries. The prometheus-operator runbooks, the third source of that decision, have no entry, as no
+  # rule starts from them yet.
+  - id: kubernetes-mixin
+    names: [kubernetes-mixin]
+    form: content
+    behind: none
+    pin: version-1.5.6
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [copy]
+    conditions:
+      - {condition: "Each rule that starts from one names the upstream rule, this version and the licence, the head of the file says that it was changed, and the root NOTICE has the upstream text; tools/rulelint fails otherwise", row: L17}
+      - {condition: "Expressions alone, changed; the sentences are ours, and no link to an upstream runbook is taken", row: L17}
+    evidence:
+      - {source: "github.com/kubernetes-monitoring/kubernetes-mixin at the tag version-1.5.6: LICENSE, the Apache License 2.0, SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30; NOTICE, SHA-256 e6c69f9fe6e645ca6cd5ebacc233e12025d6c5323ecadf99096624bec971513a; alerts/apps_alerts.libsonnet and alerts/kubelet.libsonnet, which the rules start from", read: "2026-12-24", version: version-1.5.6}
+    mark: needs-approval
+    default: true
+
+  - id: node-mixin
+    names: [node-mixin]
+    form: content
+    behind: none
+    pin: v1.12.1
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [copy]
+    conditions:
+      - {condition: "Each rule that starts from one names the upstream rule, this version and the licence, the head of the file says that it was changed, and the root NOTICE has the upstream text; tools/rulelint fails otherwise", row: L17}
+      - {condition: "Expressions alone, changed; the sentences are ours, and no link to an upstream runbook is taken", row: L17}
+    evidence:
+      - {source: "github.com/prometheus/node_exporter at the tag v1.12.1: LICENSE, the Apache License 2.0, SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4; NOTICE, SHA-256 486749a1a95a4c91fd0782c27cf7c9f72f21140e4c3853609cd91c3e921d1ba6; docs/node-mixin/alerts/alerts.libsonnet, which the rules start from", read: "2026-12-24", version: v1.12.1}
+    mark: needs-approval
+    default: true
+
+  # The checker of the alert rules, which make rule-lint runs (ADR-026 decision 8).
+  - id: rule-checker
+    names: [promtool]
+    form: process
+    behind: none
+    pin: v3.16.0
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "The program promtool of the release archive, fetched by make rule-lint by version and by SHA-256 into the runtime directory of the job, run unmodified in CI only, never copied into the repository, shipped or baked into an image; no package of it is imported", row: L5}
+    evidence:
+      - {source: "github.com/prometheus/prometheus at the tag v3.16.0: LICENSE, the Apache License 2.0, SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4; NOTICE, SHA-256 ac9e304462a58a4d71b6488423d4447e614c8b31d517fe24345016522c102a78", read: "2026-12-24", version: v3.16.0}
+      - {source: "prometheus-3.16.0.linux-amd64.tar.gz sha256:68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34, as the file sha256sums.txt of the release states it", read: "2026-12-24", version: v3.16.0}
+    mark: needs-approval
+    default: false
+
+  # The conformance oracle of the fleet protocol (00-decisions.md §2.1 row 6; 04 §8; ADR-068
+  # decision 34): a community server of collector.v1 that the job collector-validate runs beside
+  # fleet-agentapi, to compare what the two answer to one agent.
+  - id: fleet-oracle
+    names: [shepherd, procoduck]
+    form: process
+    behind: none
+    pin: v0.21.1
+    # Apache-2.0 for the repository. The web interface inside the binary holds elkjs 0.12.0,
+    # which the project takes under EPL-2.0 (THIRD_PARTY_NOTICES.md of the archive).
+    licence: Apache-2.0 AND EPL-2.0
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "Fetched by make fleet-oracle by version and by the SHA-256 of shepherd_0.21.1_linux_amd64.tar.gz into the runtime directory of the job, its server run unmodified as a process of its own on the loopback of the runner, never copied into the repository, never linked, shipped or mirrored and baked into no image of the project, since the libraries that it links are not read one by one", row: L5}
+    evidence:
+      - {source: "github.com/procoduck/shepherd at the tag v0.21.1, commit 4b5c02227f1e3bdcaccc40b96ffec1c089daa46a: LICENSE, the Apache License 2.0 with the line Copyright 2026 Shepherd contributors, SHA-256 666b288ab33d71ef2748c030236287ed73bc606f0bf21369b53f338c02b5cd37; THIRD_PARTY_NOTICES.md, which names elkjs 0.12.0 under EPL-2.0; proto/collector/v1/collector.proto, with the Apache-2.0 header of its origin", read: "2026-12-24", version: v0.21.1}
+      - {source: "shepherd_0.21.1_linux_amd64.tar.gz sha256:d3ab1d68e74e20e6ff8c57ef84e6c0dbd277dd87ef13e4468439a8788e81e1f9", read: "2026-12-24", version: v0.21.1}
+      - {source: "checksums.txt of the release v0.21.1, SHA-256 796de353d3bf9ac77d8c3ec051b3ed5d0ea2104481e263a477e93d0bbbbd2396, which holds the sum above, equal to the digest that the release states for the asset; and the SBOM of the archive, SHA-256 5c040ca6087fd55b66ba61e5c6a06ba6259192faf1a83a85bb0e4e874b7ece0c, which names no licence of the GPL family for a Go module", read: "2026-12-24", version: v0.21.1}
+    mark: needs-approval
+    default: false
+
 exceptions:
   - item: The attribution file of Pygments, which names the project of each of its contributors
     tokens: [postgresql]
@@ -1464,12 +2235,16 @@ exceptions:
     source: ADR-064 decisions 8, 9, 22 and 27; ADR-054 note of 2026-12-19 on group 1
   - item: The two query dialect keys, metricsQuery and logsQuery
     tokens: [promql, prometheus, logql, loki]
-    places: [the definition of its key, its fake and its suite, in prose, doc comments and query text; logql and loki in prose only]
+    places: [the definition of its key, its fake and its suite, in prose, doc comments and query text; logql and loki in prose only, sdk/def/metricsquery/v0/metricsquery.go, sdk/def/logsquery/v0/logsquery.go]
     source: 00-decisions.md:267
   - item: The protocols with several implementations
     tokens: [s3, openai, oidc, smtp, oci, otlp, kubernetes, k8s, mcp]
     places: [the definitions, fakes and suites that declare the protocol, ids]
     source: 00-decisions.md:267; ADR-054 decision 19
+  - item: The host form k8s/<cluster>/<node> of the entity reference
+    tokens: [k8s]
+    places: [sdk/entity/]
+    source: 00-decisions.md §8.1; 07-c4-plugin-sdk.md §4.6; ADR-054 decision 9, note of 2026-12-23
   - item: gRPC and Protocol Buffers, the wire of the remote protocol, among the protocols with several implementations
     tokens: [grpc, protobuf, protocol-buffers]
     places: [sdk/remote/, sdk/remotehost/, plugins/remote/, tools/adaptergen/, internal/remotesuite/, python/, 00 §2.1 row 1]
@@ -1492,4 +2267,4 @@ exceptions:
     source: 00-decisions.md:267, SPDX identifiers; ADR-054 decision 21, owner answer of 2026-11-26
 
 # The base provider allow-list (ADR-054 decision 10).
-baseProviders: [sql-postgres, sql-platform, kv-postgres, blob-s3, llm-provider-openai-compatible, identity-oidc, notifier-email, jobs-queue]
+baseProviders: [sql-postgres, sql-platform, kv-postgres, blob-s3, llm-provider-openai-compatible, identity-oidc, notifier-email, jobs-queue, telemetry-otlp]

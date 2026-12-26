@@ -3,12 +3,22 @@
 package core
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"net"
 	nethttp "net/http"
+	"net/http/httptest"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
+	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
+	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
 // one is a listener that has one connection.
@@ -49,4 +59,93 @@ func TestAnIdleConnectionEnds(t *testing.T) {
 			t.Errorf("the connection answered: %t, and ended after %s; want %s", answered, took, idleWait)
 		}
 	})
+}
+
+// gone is a directory whose provider was released: it says false of every row.
+type gone struct{ tenants.Tenants }
+
+func (gone) Enabled(context.Context, string) bool { return false }
+
+// A row is off when the directory says so, and not when the directory left: the gate would
+// expect one listener less, and answer more loosely.
+func TestARowIsOffOnTheWordOfALiveDirectory(t *testing.T) {
+	root := kerneltest.New(t)
+	var c *kernel.Context
+	f := root.Plugin(kernel.Define(kernel.Plugin{ID: "test/desk", Apply: func(cc *kernel.Context, _ any) error { c = cc; return nil }}), nil)
+	if err := f.Await(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	a := &active{}
+	if !a.Enabled(t.Context(), "row") {
+		t.Error("with no directory a row is off")
+	}
+	a.desk.Store(&desk{c: c, tenants: gone{}})
+	if a.Enabled(t.Context(), "row") {
+		t.Error("a row that the directory turned off is on")
+	}
+	if err := errors.Join(f.Dispose(t.Context()), f.Await(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	if !a.Enabled(t.Context(), "row") {
+		t.Error("the word of a directory that was released turns a row off")
+	}
+}
+
+// A route is forgotten once its row has left the composition. The rows of an installed artifact that did
+// not compose have not: once it is repaired and a row waits for a key, its path answers 503.
+func TestTheRoutesOfAnArtifactThatDidNotComposeAreKept(t *testing.T) {
+	rows, _ := compositionfake.New()
+	a := &active{rows: rows}
+	for origin, want := range map[string]bool{"acme/pack": true, "acme/other": false, "": false} {
+		rows.Commit(composition.Generation{Scope: composition.ScopeProcess, Uncomposed: []string{"acme/pack"}})
+		if declared, up, known := a.declared(owner{plugin: "aiops/echo", origin: origin}); declared || up || known != want {
+			t.Errorf("a row of %q: declared %t, up %t, known %t; want it known %t alone", origin, declared, up, known, want)
+		}
+	}
+}
+
+// bounded is a writer that keeps the deadlines of its connection.
+type bounded struct {
+	*httptest.ResponseRecorder
+	read, write time.Time
+}
+
+func (b *bounded) SetReadDeadline(t time.Time) error  { b.read = t; return nil }
+func (b *bounded) SetWriteDeadline(t time.Time) error { b.write = t; return nil }
+
+// A handler has callWait to read the request and to answer it, and may clear both; a client
+// that sends nothing or reads nothing holds it no longer.
+func TestACallIsBounded(t *testing.T) {
+	root := kerneltest.New(t)
+	var c *kernel.Context
+	if err := root.Plugin(kernel.Define(kernel.Plugin{ID: "test/owner", Apply: func(cc *kernel.Context, _ any) error { c = cc; return nil }}), nil).Await(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for name, clears := range map[string]bool{"a call": false, "a live view": true} {
+		var handler nethttp.HandlerFunc = func(w nethttp.ResponseWriter, _ *nethttp.Request) {
+			if rc := nethttp.NewResponseController(w); clears {
+				if err := errors.Join(rc.SetReadDeadline(time.Time{}), rc.SetWriteDeadline(time.Time{})); err != nil {
+					t.Error(err)
+				}
+			}
+			w.WriteHeader(nethttp.StatusEarlyHints)
+			w.WriteHeader(nethttp.StatusAccepted)
+			w.(nethttp.Flusher).Flush()
+		}
+		rt := &route{Route: httpdef.Route{Listener: httpdef.Public, Pattern: "/", Permission: tenants.IncidentsView, Handler: handler}, c: c, calls: map[*context.CancelFunc]bool{}}
+		s, err := see(map[slot]*route{{"", "/"}: rt}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, begun := &bounded{ResponseRecorder: httptest.NewRecorder()}, time.Now()
+		code := (&active{}).call(t.Context(), s, rt, httpdef.Public, w, httptest.NewRequest("GET", "/", nil))
+		if code != nethttp.StatusAccepted || !w.Flushed {
+			t.Errorf("%s = %d, flushed %t; want 202", name, code, w.Flushed)
+		}
+		for what, at := range map[string]time.Time{"read": w.read, "write": w.write} {
+			if d := at.Sub(begun); clears != at.IsZero() || !clears && (d < callWait || d > callWait+10*time.Second) {
+				t.Errorf("%s: the %s deadline is %s after its begin", name, what, d)
+			}
+		}
+	}
 }

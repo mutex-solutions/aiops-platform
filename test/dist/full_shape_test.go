@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -31,6 +30,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 	loaddriver "github.com/mutex-solutions/aiops-platform/test/dist/plugins/load-driver"
+	child "github.com/mutex-solutions/aiops-platform/test/internal/proc"
 	"github.com/mutex-solutions/aiops-platform/test/internal/restartgate"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -56,7 +56,7 @@ func memoryBlob(t *testing.T, signed []byte) (dist.Module, []byte) {
 			return fake.Apply(c, nil)
 		}})
 	man := manifestOf(t, p, "blob", "launch")
-	signed, err := trusted.With(signed, dist.ModulePath+"/test/dist", man, `{"blob": {"version": "0.1", "suite": 1}, "launch": {"version": "0.8"}}`)
+	signed, err := trusted.With(signed, dist.ModulePath+"/test/dist", man, `{"blob": {"version": "0.2", "suite": 1}, "launch": {"version": "0.9"}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,16 +83,8 @@ func startFull(t *testing.T, d serve.Distribution, patch string, files ...string
 	t.Run("home", func(t *testing.T) { trusted.Write(t, p.home, d.Signed) })
 	dir := filepath.Join(p.home, "refs")
 	site := []any{db.RolePrefix}
-	// Three free ports, which stay the same over a restart.
-	var free [3]net.Listener
-	for i := range free {
-		if free[i], err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
-			t.Fatal(err)
-		}
-		site = append(site, free[i].Addr())
-	}
-	for _, l := range free {
-		_ = l.Close()
+	for range 3 { // the listeners, which keep their addresses over a restart
+		site = append(site, child.Address(t))
 	}
 	refs["site.yml"] = fmt.Appendf(nil, `- {id: sql-postgres, config: {dsn: "${file:sql-runtime-dsn}", rolePrefix: %[1]q}}
 - {id: sql-platform, config: {platformDsn: "${file:sql-platform-dsn}", migrationDsn: "${file:sql-migration-dsn}", roleAdminDsn: "${file:sql-role-admin-dsn}", rolePrefix: %[1]q}}
@@ -187,8 +179,16 @@ func TestProvidersAreTheRowsOfAiopsBase(t *testing.T) {
 	if err != nil || !strings.Contains(string(profile), "\nbundles: [aiops-core, aiops-base, aiops-selfhost, infra-load]\n") {
 		t.Errorf("the profile reads %s, %v", profile, err)
 	}
-	others := []string{"clock", "config-refs", "restart-policy", "reload", "reload-socket", "readiness", "sidecars-static",
-		"load", "load-driver", "state", "submit", "ledger", "ledger-two", "events-poll", "kv-test"}
+	others := []string{"clock", "config-refs", "restart-policy", "reload", "readiness", "plugin-inventory", "plugin-index", "plugin-manager", "operations", "sidecars-static",
+		"load", "load-driver", "state", "submit", "ledger", "ledger-two", "events-poll", "kv-test",
+		"log-export", "telemetry-otlp", // of S7: neither provides a key of the load, and the exporter is disabled
+		"audit-chain", "tenant-directory", // of S4a: no operation of the load appends or asks for a tenant
+		"tenant-lifecycle", "tenant-trees", // of S4a too: they make the tenants and their trees, and the load has neither
+		"admin-api",                                           // and this one, routes with no store of their own
+		"identity", "identity-oidc", "identity-service-token", // of S5: a dispatcher and its verifiers, of the group tenancy and identity (00-decisions.md:279)
+		"dialer-guarded", "pii-pseudonym", "approval", "approval-surface-api", "change-hub", "credential-lease", "remediation", "verify-readback", "notifications", "notifier-webhook", "notifier-email", // and the policy spine: the load asks for no write and sends no notice
+		"storm-mode",             // of S8b: it provides no key and waits for alerts, which the load has none of
+		"identity-site-operator"} // of S6a: a verifier that reads one file of the home (ADR-067 decision 9)
 	c, _, err := boot.Compose(boot.Sources{Profile: fullShape, Bundles: d.Shipped, Home: d.Shipped}, boot.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -217,8 +217,15 @@ func restarts(t *testing.T, p *proc, cmd loaddriver.Command) (baseline restartga
 	if err != nil {
 		t.Fatal(err)
 	}
+	report, size := filepath.Join(p.home, "run", loaddriver.Report), int64(0)
 	for end := time.Now().Add(4 * time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		data, _ := os.ReadFile(filepath.Join(p.home, "run", loaddriver.Report))
+		// The driver counts the open files of this process, so none is opened to find nothing new.
+		if st, err := os.Stat(report); err != nil || st.Size() == size {
+			continue
+		} else {
+			size = st.Size()
+		}
+		data, _ := os.ReadFile(report)
 		var lines []loaddriver.Line
 		for dec := json.NewDecoder(strings.NewReader(string(data))); ; {
 			var l loaddriver.Line
@@ -254,8 +261,10 @@ func restarts(t *testing.T, p *proc, cmd loaddriver.Command) (baseline restartga
 // for the leader, whose restart leaves the load alone, for http-server, whose operations are
 // the requests, for sql-postgres, whose sessions are told apart by its generation, and with an
 // object store for blob-s3. The report passes each bound. The rate
-// and the times are far below those of decision 40, and what a busy machine starts late is
-// not counted, so this is a test of the rows and no evidence on a provider.
+// and the times are far below those of decision 40, what a busy machine starts late is not
+// counted, and a restart has 13 s in place of 5: the leader reads every schema again after one of
+// sql-platform, which took a race-built process 0.5 to 5.7 s beside other work. So this is a test
+// of the rows and no evidence on a provider: TestRestart and X5 hold the 5 s.
 func TestLoadDriverRestartsOnDSN(t *testing.T) {
 	if os.Getenv("AIOPS_TEST_DSN") == "" {
 		t.Skip("requires the PostgreSQL test store")
@@ -296,7 +305,7 @@ func restartsPass(t *testing.T, p *proc, peers map[int]string, providers ...stri
 	time.Sleep(5 * time.Second) // the queue library starts its maintenance some seconds after it leads
 	for i, provider := range providers {
 		cmd := loaddriver.Command{Seq: i + 1, Peers: peers, Config: restartgate.Config{Provider: provider, Cycles: 1, Rate: 20, RecoveryIDs: 20,
-			Before: time.Second, After: 7 * time.Second, Hold: 200 * time.Millisecond, OpTimeout: 5 * time.Second, Recovery: 5 * time.Second,
+			Before: time.Second, After: 15 * time.Second, Hold: 200 * time.Millisecond, OpTimeout: 5 * time.Second, Recovery: 13 * time.Second,
 			Complete: 30 * time.Second, Drain: 10 * time.Second}}
 		baseline, cycles, err := restarts(t, p, cmd)
 		if err != nil {

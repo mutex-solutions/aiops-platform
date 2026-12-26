@@ -36,7 +36,7 @@ var (
 // security, the caller's own database role and the tenant of the call's handle; no
 // handle means zero rows (ADR-064 decision 8). fn holds a connection, so it opens no other
 // transaction of the plugin: callers that wait for a second one may wait for each other. It
-// may call jobs, kv, limiter and secrets, whose transactions are on connections apart.
+// may call jobs, kv, limiter, secrets and audit, whose transactions are on connections apart.
 // SchemaVersion reports the applied version of the caller's schema.
 type DB interface {
 	InTx(ctx context.Context, fn func(Tx) error) error
@@ -56,9 +56,11 @@ type Platform interface {
 
 // Lease is one held advisory lock. It ends with Release, when its context ends, when its
 // provider or its holder unloads, and when its connection drops. Done is closed once it has
-// ended; a provider asks the connection for a sign of life every few seconds. Release of a
-// lease that has ended returns kernel.ErrInactive.
+// ended; a provider asks the connection for a sign of life every few seconds. Check asks it
+// now, for a holder about to do what no other may: an answer that does not come ends the
+// lease, and Check of a lease that has ended returns kernel.ErrInactive, as Release does.
 type Lease interface {
 	Done() <-chan struct{}
+	Check(ctx context.Context) error
 	Release(ctx context.Context) error
 }

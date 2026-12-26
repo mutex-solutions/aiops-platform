@@ -1,0 +1,20 @@
+// The wire form of the tenants key for remote callback plugins (00-decisions.md section 4.1;
+// ADR-041 decision 13). It reads the record of the tenant of the connection. The request has
+// no field, so no plugin names a tenant, and every other call of the directory stays
+// in-process.
+syntax = "proto3";
+
+package aiops.def.tenants.v0;
+
+service Tenants {
+  rpc Info(InfoRequest) returns (InfoReply);
+}
+
+message InfoRequest {}
+
+message InfoReply {
+  string id = 1;
+  string plan = 2;
+  string status = 3;
+  string cohort = 4;
+}

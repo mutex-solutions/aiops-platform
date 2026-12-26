@@ -131,9 +131,9 @@ func TestNoDispatchBeforeBoot(t *testing.T) {
 
 // Help and a path that no row registered name each row of the composition that needs
 // commands and is not ACTIVE, with the keys it waits for: those that no ACTIVE row
-// provides, less the keys of the launcher and the loader (ADR-061 decision 9). A plugin
-// of the module table that needs commands and has no mounted row, disabled or detached
-// by the gate, is named by its id, since the composition lists mounted rows only.
+// provides, less the keys of the launcher and the loader (ADR-061 decision 9). A row that
+// is disabled or detached by the gate is one of them, and a plugin of the module table that
+// the composition has no row of is none.
 func TestRowsThatAreNotActive(t *testing.T) {
 	w := newWorld(t, "help")
 	w.l.Modules = []launch.CatalogEntry{
@@ -142,6 +142,7 @@ func TestRowsThatAreNotActive(t *testing.T) {
 		{ID: "aiops/command-profile", Needs: []string{"commands", "profileContext"}},
 		{ID: "aiops/other", Needs: []string{"elsewhere"}},
 		{ID: "aiops/command-gone", Needs: []string{"commands"}},
+		{ID: "aiops/command-of-another-bundle", Needs: []string{"commands"}},
 	}
 	w.rd.Commit(composition.Generation{Scope: composition.ScopeProcess, Rows: []composition.Row{
 		{ID: "cli", Plugin: cli.ID, State: kernel.Active},
@@ -149,12 +150,13 @@ func TestRowsThatAreNotActive(t *testing.T) {
 		{ID: "command-profile", Plugin: "aiops/command-profile", State: kernel.Active},
 		{ID: "other", Plugin: "aiops/other", State: kernel.Pending},
 		{ID: "ghost", Plugin: "aiops/ghost", State: kernel.Pending},
-	}})
+	}, Unmounted: []composition.Row{{ID: "command-gone", Plugin: "aiops/command-gone", State: kernel.Pending}, {ID: "gone", Plugin: "aiops/other", State: kernel.Pending},
+		{ID: "acme/pack", State: kernel.Pending, Denied: true}}})
 	kerneltest.Mount(w.root, cli.Plugin)
 	w.l.Boot()
 	w.awaitExit(t)
 	if got := w.out.String(); !strings.Contains(got, "  command-key  PENDING, waits for operations\n") || strings.Contains(got, "  other ") ||
-		!strings.Contains(got, "  aiops/command-gone  not mounted: disabled, detached by the gate, or of another role\n") ||
+		!strings.Contains(got, "  command-gone  not mounted: disabled, detached by the gate, or of another role\n") || !strings.Contains(got, "  acme/pack  not mounted: ") || strings.Contains(got, "  gone ") || strings.Contains(got, "another-bundle") ||
 		strings.Contains(got, "ghost") || strings.Contains(got, "command-profile ") {
 		t.Fatalf("help:\n%s", got)
 	}

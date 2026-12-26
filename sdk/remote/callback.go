@@ -15,9 +15,20 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
+type handleKey struct{}
+
+// WithHandle returns ctx with handle, what ties a callback to a call in flight (ADR-041 decision
+// 13): Call sends it, and the server of a callback finds the one that came.
+func WithHandle(ctx context.Context, handle []byte) context.Context {
+	return context.WithValue(ctx, handleKey{}, handle)
+}
+
+// Handle returns the handle of ctx, or nil.
+func Handle(ctx context.Context) []byte { h, _ := ctx.Value(handleKey{}).([]byte); return h }
+
 // Call sends in as the callback method of definition through s and decodes the answer into
 // out. An in that ValidUTF8 refuses is its error, with no Callback (ADR-041 decisions 10
-// and 13).
+// and 13). The callback has the handle of ctx.
 func Call(ctx context.Context, s Session, definition, method string, in, out proto.Message) error {
 	if err := ValidUTF8(in); err != nil {
 		return err
@@ -26,7 +37,7 @@ func Call(ctx context.Context, s Session, definition, method string, in, out pro
 	if err != nil {
 		return err
 	}
-	if b, err = s.Callback(ctx, definition, method, b, nil); err != nil {
+	if b, err = s.Callback(ctx, definition, method, b, Handle(ctx)); err != nil {
 		return err
 	}
 	if err := proto.Unmarshal(b, out); err != nil {

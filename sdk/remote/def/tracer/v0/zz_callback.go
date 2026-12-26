@@ -25,12 +25,14 @@ func (c Client) Export(ctx context.Context, in *ExportRequest) (*ExportReply, er
 	return out, nil
 }
 
-// Callbacks answers each callback of tracer@0.1 with srv. None of them has a handle.
+// Callbacks answers each callback of tracer@0.1 with srv. The context of each has the handle of
+// the callback (remote.Handle).
 func Callbacks(srv TracerServer) remote.CallbackServer { return callbacks{srv} }
 
 type callbacks struct{ srv TracerServer }
 
-func (s callbacks) ServeCallback(ctx context.Context, method string, payload, _ []byte) ([]byte, error) {
+func (s callbacks) ServeCallback(ctx context.Context, method string, payload, handle []byte) ([]byte, error) {
+	ctx = remote.WithHandle(ctx, handle)
 	switch method {
 	case "Export":
 		return remote.Answer(ctx, payload, new(ExportRequest), s.srv.Export)

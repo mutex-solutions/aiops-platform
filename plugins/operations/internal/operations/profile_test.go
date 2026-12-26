@@ -3,11 +3,10 @@
 package operations
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"io/fs"
-	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,9 +15,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/submit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	pluginmanager "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
+	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/managertest"
 )
 
 // box is the launcher's toolbox of these tests. Render reads the home as boot would for
@@ -256,30 +259,13 @@ func rows(kv ...string) launch.Rendered {
 	return r
 }
 
-// answering serves the socket of h: it reads one line of each connection, which it hands
-// on, writes reply and closes.
-func answering(t *testing.T, h Home, reply string) <-chan string {
+// keyed makes the key pair of the site operator of h, as the first command that changes a profile does.
+func keyed(t *testing.T, h Home) Home {
 	t.Helper()
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(h.Dir, "run", "reload.sock"), Net: "unix"})
-	if err != nil {
+	if _, err := h.siteKey(); err != nil {
 		t.Fatal(err)
 	}
-	got, done := make(chan string, 8), make(chan struct{})
-	t.Cleanup(func() { _ = ln.Close(); <-done })
-	go func() {
-		defer close(done)
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			line, _ := bufio.NewReader(conn).ReadString('\n')
-			got <- line
-			_, _ = conn.Write([]byte(reply))
-			_ = conn.Close()
-		}
-	}()
-	return got
+	return h
 }
 
 // says fails the test unless the diagnostics of r are want, each "warning: <text>" or
@@ -306,49 +292,66 @@ const (
 )
 
 // member is one member of the answer to drained for the row "kv-postgres".
-func member(rest string) string {
-	return `{"v":1,"drained":[{"key":"kv","row":"kv-postgres","plugin":"aiops/kv-postgres",` + rest + `}]}` + "\n"
+func member(registered, drained bool, failed string) pluginmanager.Answer {
+	return pluginmanager.Answer{Drained: []wire.Drained{{Key: "kv", Row: "kv-postgres", Plugin: "aiops/kv-postgres", Registered: registered, Drained: drained, Error: failed}}}
 }
 
 // profile render names each durable swap of its candidate with what the running process
 // says of the provider that goes: a true answer is a warning line, and one that is not
-// true refuses the render. It asks once, over the socket, for a candidate that it renders
+// true refuses the render. It asks the plugin manager once, for a candidate that it renders
 // for the role of the process, and a candidate that keeps the provider has no swap (ADR-062
 // decision 28; ADR-064 decision 30).
 func TestRenderReportsADurableSwap(t *testing.T) {
-	held := member(`"registered":true,"drained":false,"error":""`)
+	held := member(true, false, "")
 	for _, c := range []struct {
-		name, reply string
-		candidate   launch.Rendered
-		want        []string
+		name      string
+		reply     pluginmanager.Answer
+		candidate launch.Rendered
+		want      []string
 	}{
-		{"drained", member(`"registered":true,"drained":true,"error":""`), rows(newKV), []string{"warning: " + swapOfKV + " ... Drained() is true in the running process"}},
+		{"drained", member(true, true, ""), rows(newKV), []string{"warning: " + swapOfKV + " ... Drained() is true in the running process"}},
 		{"held", held, rows(newKV), []string{"error: " + swapOfKV + " ... Drained() is false in the running process"}},
-		{"no registration", member(`"registered":false,"drained":false,"error":""`), rows(newKV), []string{"error: " + swapOfKV + " ... registered no Drained()"}},
-		{"failed", member(`"registered":true,"drained":false,"error":"the store is down"`), rows(newKV), []string{"error: " + swapOfKV + " ... Drained() failed in the running process: the store is down"}},
+		{"no registration", member(false, false, ""), rows(newKV), []string{"error: " + swapOfKV + " ... registered no Drained()"}},
+		{"failed", member(true, false, "the store is down"), rows(newKV), []string{"error: " + swapOfKV + " ... Drained() failed in the running process: the store is down"}},
 		{"no successor", held, rows(), []string{"error: durable swap of kv: kv-postgres (aiops/kv-postgres) -> no row ... is false"}},
 		{"another plugin in the row", held, rows("kv-postgres aiops-test/kv-test"), []string{"error: durable swap of kv: kv-postgres (aiops/kv-postgres) -> kv-postgres (aiops-test/kv-test) ... is false"}},
 		{"a second row beside the first", held, rows(oldKV, newKV), nil},
 		{"kept", held, rows(oldKV), nil},
-		{"a key that nothing provided", `{"v":1,"drained":[]}` + "\n", rows(newKV), nil},
+		{"a key that nothing provided", pluginmanager.Answer{Drained: []wire.Drained{}}, rows(newKV), nil},
 	} {
 		b := &swapBox{of: func(launch.RenderRequest) launch.Rendered { return c.candidate }}
-		h := newHome(t)
-		put(t, h, "run/status.json", `{"phase": "running", "profile": "dev", "role": "all"}`)
-		asked := answering(t, h, c.reply)
+		h := keyed(t, newHome(t))
+		p := managertest.Serve(t, h.Dir, managertest.Says(c.reply))
 		r, err := Library{Box: b}.Render(t.Context(), def.RenderRequest{RenderRequest: launch.RenderRequest{Home: h.Dir, Profile: "dev"}})
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		says(t, c.name, r, c.want...)
-		var line string
-		select {
-		case line = <-asked:
-		default:
+		if got := p.Routes(); !slices.Equal(got, []string{"GET /drained"}) || len(b.requests()) != 1 {
+			t.Errorf("%s: the process was asked for %q, after %d renders; want one drained and one render", c.name, got, len(b.requests()))
 		}
-		if line != `{"v":1,"op":"drained"}`+"\n" || len(asked) != 0 || len(b.requests()) != 1 {
-			t.Errorf("%s: the process was asked %q and %d times more, after %d renders; want one drained and one render", c.name, line, len(asked), len(b.requests()))
+	}
+	// --accept-loss names a definition, which the process says of each key; that of another one
+	// changes nothing (ADR-066 decision 17).
+	gone := member(true, false, "")
+	gone.Drained[0].Definition = "store"
+	for _, c := range []struct {
+		name         string
+		reply        pluginmanager.Answer
+		accept, want string
+	}{
+		{"accepted", held, "kv", "warning: " + swapOfKV + " ... is false in the running process ... what it holds is lost"},
+		{"accepted by its definition", gone, "store", "warning: " + swapOfKV + " ... what it holds is lost"},
+		{"another definition", gone, "kv", "error: " + swapOfKV + " ... is false in the running process"},
+	} {
+		h := keyed(t, newHome(t))
+		managertest.Serve(t, h.Dir, managertest.Says(c.reply))
+		r, err := Library{Box: &swapBox{of: func(launch.RenderRequest) launch.Rendered { return rows(newKV) }}}.Render(t.Context(),
+			def.RenderRequest{Caller: def.Caller{AcceptLoss: []string{c.accept}}, RenderRequest: launch.RenderRequest{Home: h.Dir, Profile: "dev"}})
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
 		}
+		says(t, c.name, r, c.want)
 	}
 	// A process of the role api mounts the rows of that role alone, so a render for every
 	// role compares what the process would mount.
@@ -358,9 +361,9 @@ func TestRenderReportsADurableSwap(t *testing.T) {
 		}
 		return rows(oldKV, newKV)
 	}}
-	h := newHome(t)
+	h := keyed(t, newHome(t))
+	managertest.Serve(t, h.Dir, managertest.Says(held))
 	put(t, h, "run/status.json", `{"phase": "running", "profile": "dev", "role": "api"}`)
-	answering(t, h, held)
 	r, err := Library{Box: b}.Render(t.Context(), def.RenderRequest{RenderRequest: launch.RenderRequest{Home: h.Dir, Profile: "dev", Dumps: []string{"--dump"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -413,18 +416,24 @@ func TestRenderNotEvaluatedWithoutAProcess(t *testing.T) {
 }
 
 // A process that runs the profile and gives no answer leaves the swap not evaluated, with
-// the reason, and the render waits for no window: an earlier release refuses the request,
-// and nothing may serve the socket (ADR-062 decision 28).
+// the reason, and the render waits for no window. A render writes nothing, so it makes no key pair
+// either, and says who does (ADR-062 decision 28).
 func TestRenderNamesWhyAProcessGaveNoAnswer(t *testing.T) {
-	refusal := `{"v":1,"error":{"text":"reload-socket: unknown op \"drained\"; version 1 serves submit and await","causes":["request"]}}` + "\n"
-	for name, c := range map[string]struct{ reply, why string }{
-		"an old process":        {refusal, `the running process does not serve the request ... unknown op "drained"`},
-		"a busy process":        {`{"v":1,"error":{"text":"8 connections are open","causes":["busy"]}}` + "\n", "the running process refused the request ... 8 connections"},
-		"an end with no line":   {"", "the running process did not answer"},
-		"another form":          {`{"v":1}` + "\n", "the running process answered in another form"},
-		"another version":       {`{"v":2,"drained":[]}` + "\n", "the running process answered in another form"},
-		"a result":              {string(reload.Line(reload.Reply{V: 1, Result: &reload.WireResult{ID: 1}})), "the running process answered in another form"},
-		"nothing on the socket": {"none", "the running process did not answer"},
+	refuses := func(text, cause string) http.HandlerFunc {
+		return managertest.Says(pluginmanager.Answer{Error: wire.NewError(text, cause)})
+	}
+	for name, c := range map[string]struct {
+		answer http.HandlerFunc
+		why    string
+	}{
+		"a busy process":      {refuses("8 requests are open", wire.CauseBusy), "the running process refused the request ... 8 requests"},
+		"no plugin manager":   {refuses("no plugin manager serves this process", wire.CauseClosed), "the running process did not answer ... no plugin manager"},
+		"an end with no line": {managertest.Cut(), "the running process did not answer"},
+		"another form":        {managertest.Says(pluginmanager.Answer{}), "the running process answered in another form"},
+		"a result":            {managertest.Says(pluginmanager.Answer{Result: &wire.Result{ID: 1, Status: reload.Passed}}), "the running process answered in another form"},
+		"no route":            {managertest.Refuses(http.StatusNotFound, "404 page not found"), "the running process did not answer"},
+		"no listener":         {nil, "the running process did not answer"},
+		"no key pair":         {nil, "the home has no key pair of the site operator yet"},
 	} {
 		b := &swapBox{of: func(q launch.RenderRequest) launch.Rendered {
 			if len(q.Patches) == 0 {
@@ -433,14 +442,17 @@ func TestRenderNamesWhyAProcessGaveNoAnswer(t *testing.T) {
 			return rows(newKV)
 		}}
 		h := newHome(t)
-		put(t, h, "run/status.json", `{"phase": "running", "profile": "dev", "role": "all"}`)
-		if c.reply != "none" {
-			answering(t, h, c.reply)
+		if name != "no key pair" {
+			keyed(t, h)
 		}
-		start := time.Now()
+		managertest.Status(t, h.Dir, "running", "dev")
+		if c.answer != nil {
+			managertest.Serve(t, h.Dir, c.answer)
+		}
+		before, start := tree(t, h), time.Now()
 		r, err := Library{Box: b}.Render(t.Context(), def.RenderRequest{RenderRequest: launch.RenderRequest{Home: h.Dir, Profile: "dev", Patches: []string{"/p.yml"}}})
-		if took := time.Since(start); err != nil || took > 4*time.Second {
-			t.Fatalf("%s: %v after %s", name, err, took)
+		if took := time.Since(start); err != nil || took > 4*time.Second || !equal(tree(t, h), before) {
+			t.Fatalf("%s: %v after %s, and the home was %v before it and is %v", name, err, took, before, tree(t, h))
 		}
 		says(t, name, r, "warning: "+swapOfKV+" ... not evaluated: ... "+c.why)
 	}
@@ -450,19 +462,20 @@ func TestRenderNamesWhyAProcessGaveNoAnswer(t *testing.T) {
 // the caller's context ends the ask at once.
 func TestAskDrainedIsBounded(t *testing.T) {
 	h := newHome(t)
-	put(t, h, "run/status.json", "{}")
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(h.Dir, "run", "reload.sock"), Net: "unix"}) // never accepted
+	key, err := h.siteKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
-	if as, why, err := askDrained(t.Context(), h.Dir, 50*time.Millisecond); as != nil || !strings.Contains(why, "did not answer") || err != nil {
+	managertest.Serve(t, h.Dir, managertest.Holds(func() {}))
+	a := submit.Ask{Home: h.Dir, Profile: "dev", Key: key, Wait: 200 * time.Millisecond}
+	if as, why, err := submit.Drained(t.Context(), a); as != nil || !strings.Contains(why, "did not answer") || err != nil {
 		t.Errorf("a silent process: %v, %q, %v", as, why, err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	if as, why, err := askDrained(ctx, h.Dir, time.Hour); as != nil || why != "" || !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
+	a.Wait = time.Hour
+	if as, why, err := submit.Drained(ctx, a); as != nil || why != "" || !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
 		t.Errorf("a caller that gives up: %v, %q, %v after %s", as, why, err, time.Since(start))
 	}
 }

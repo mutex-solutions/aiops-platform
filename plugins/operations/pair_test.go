@@ -114,7 +114,7 @@ func form(t testing.TB, what string, c *x509.Certificate, key []byte, cn, uri st
 // remote/instances/<owner>/ set to 0700; and the pin, the instance's certificate, at
 // remote/pins/<id>/cert.pem. Each certificate has the form of decision 20, and a later
 // call makes a new pair of the instance. Nothing is written outside the home given, and
-// an id outside the grammar is refused with no path of remote/ written.
+// an id outside the grammar is refused with nothing written under remote/.
 func TestPairMakesTheKeyPairsOfAnInstance(t *testing.T) {
 	parent := t.TempDir()
 	home := filepath.Join(parent, "home")
@@ -191,7 +191,8 @@ func TestPairMakesTheKeyPairsOfAnInstance(t *testing.T) {
 		if err := operations.Pair(t.Context(), bad, id); err == nil {
 			t.Errorf("the id %q is refused, and Pair returned no error", id)
 		}
-		if modes, _ := remoteTree(t, bad); len(modes) != 0 {
+		modes, _ := remoteTree(t, bad)
+		if delete(modes, "remote"); len(modes) != 0 { // the directory itself is one that each write of a home makes
 			t.Errorf("the id %q wrote %v", id, modes)
 		}
 		if names, err := os.ReadDir(parent); err != nil || len(names) > 1 || len(names) == 1 && names[0].Name() != "home" {

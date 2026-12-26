@@ -1,0 +1,79 @@
+# Publishes the index: composes the entries of main into the document that follows the last one,
+# with the compat of each plugin on each release under releases/, signs it, and puts it with its
+# signature on the branch published, one commit for each document. It runs on a merge, a release of
+# the platform among them, and each week, so that no document in use expires.
+name: release
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Two documents at once would have one serial.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Install the aiopsctl of the newest release under releases/ here, by its version and digest.
+      # No release publishes one to download yet, so the step stops the job when none is on PATH.
+      - name: aiopsctl
+        run: |
+          command -v aiopsctl >/dev/null || {
+            echo "::error::aiopsctl is not on PATH: install that of the newest release under releases/, by version and digest, in a step before this one"
+            exit 1
+          }
+      # Where the branch is not there yet this document is the first, with serial 1; a repository
+      # that does not answer stops the job, since a serial that starts again locks every client out.
+      - name: the document before
+        run: |
+          refs=$(git ls-remote --heads origin published)
+          if [ -n "$refs" ]; then
+            git fetch --quiet origin +refs/heads/published:refs/index/published
+            git show refs/index/published:index.json > "$RUNNER_TEMP/index.json"
+            git show refs/index/published:index.json.sigstore.json > "$RUNNER_TEMP/index.json.sigstore.json"
+          fi
+      - name: index compose
+        run: |
+          mkdir "$RUNNER_TEMP/new"
+          args=(--out "$RUNNER_TEMP/new/index.json")
+          if [ -f "$RUNNER_TEMP/index.json" ]; then args+=(--previous "$RUNNER_TEMP/index.json" --key index.pub); fi
+          for f in releases/*/dist.yaml; do
+            [ -f "$f" ] || continue
+            version=${f#releases/}
+            args+=(--against "${version%/dist.yaml}=$f")
+          done
+          aiopsctl index compose . "${args[@]}"
+      # The key is the secret of this one step, and what it signed verifies with index.pub.
+      - name: index sign
+        env:
+          INDEX_KEY: ${{ secrets.INDEX_KEY }}
+          AIOPS_KEY_PASSWORD: ${{ secrets.INDEX_KEY_PASSWORD }}
+        run: |
+          trap 'rm -f "$RUNNER_TEMP/index.key"' EXIT
+          (umask 077 && printf '%s\n' "$INDEX_KEY" > "$RUNNER_TEMP/index.key")
+          aiopsctl index sign "$RUNNER_TEMP/new/index.json" --key "$RUNNER_TEMP/index.key"
+          aiopsctl index verify "$RUNNER_TEMP/new/index.json" --key index.pub
+      # One commit holds the document and its signature, so no client reads one without the other,
+      # and it follows the one that was read above: a push that lost a race is refused.
+      - name: publish
+        run: |
+          export GIT_INDEX_FILE="$RUNNER_TEMP/new/git-index"
+          for f in index.json index.json.sigstore.json; do
+            git update-index --add --cacheinfo "100644,$(git hash-object -w "$RUNNER_TEMP/new/$f"),$f"
+          done
+          tree=$(git write-tree)
+          parent=()
+          if [ -f "$RUNNER_TEMP/index.json" ]; then parent=(-p refs/index/published); fi
+          commit=$(git -c user.name=index -c user.email=index@users.noreply.github.com commit-tree "$tree" "${parent[@]}" -m "publish the index")
+          git push --quiet origin "$commit:refs/heads/published"

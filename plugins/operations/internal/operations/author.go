@@ -20,6 +20,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/seed"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
@@ -229,12 +230,12 @@ func (l Library) Check(ctx context.Context, r def.CheckRequest) (_ def.CheckRepo
 			return def.CheckReport{}, err
 		}
 	}
-	seed, err := readSeed(r.Seed)
+	secrets, err := seed.Read(r.Seed)
 	if err != nil {
 		return def.CheckReport{}, err
 	}
-	defer func() { err = hideInError(err, seed) }()
-	c := &checkRun{l: l, ctx: ctx, r: r, seed: seed}
+	defer func() { err = seed.HideInError(err, secrets) }()
+	c := &checkRun{l: l, ctx: ctx, r: r, seed: secrets}
 	// With --write the generated half is written before step 1 reads it, since a fresh
 	// plugin has none, and a Python plugin's manifest is that half (ADR-048 decision 15;
 	// ADR-061 decision 51).
@@ -278,7 +279,7 @@ func (l Library) Check(ctx context.Context, r def.CheckRequest) (_ def.CheckRepo
 	// that a test reads the fields as read (ADR-048 decision 41; ADR-061 decision 30).
 	rep.Manifest = c.sum.Manifest
 	rep.Calls = c.calls
-	hideSecrets(&rep, seed)
+	seed.HideSecrets(&rep, secrets)
 	return rep, nil
 }
 
@@ -294,9 +295,7 @@ func languageRuntime(lang string) string {
 // manifest is step 1: boot's strict reader with the lints of step 1, through the
 // toolbox (ADR-060 decision 23); the denial of runtimes that list inproc and remote
 // together, in the words of check 1, before any suite runs, so that nothing packs or
-// installs such a manifest (ADR-048 decision 45); and for remote code a warning on each
-// network entry, which install refuses until the allow-list side of the network policy
-// is built (ADR-063 decision 56; G3-D31).
+// installs such a manifest (ADR-048 decision 45).
 func (c *checkRun) manifest() (string, []launch.Diagnostic, error) {
 	sum, ds, err := c.l.Box.ReadManifest(c.ctx, launch.ManifestRequest{Dir: c.r.Dir, Against: c.r.Against})
 	if err != nil {
@@ -304,17 +303,13 @@ func (c *checkRun) manifest() (string, []launch.Diagnostic, error) {
 	}
 	c.sum, c.code = sum, len(sum.Runtimes) > 0
 	if c.r.Seed != "" && !c.remote() && !hasError(ds) {
-		return "", nil, remoteSeed()
+		return "", nil, seed.OtherCode()
 	}
 	if hasError(ds) && hasError(c.gen) { // the manifest lacks what --write failed to write: say why
 		ds = append(ds, c.gen...)
 	}
 	if c.remote() && slices.Contains(sum.Runtimes, "inproc") {
 		ds = append(ds, launch.Diagnostic{Check: "1", File: "plugin.yaml", Text: "runtimes lists inproc and remote together, a pair that no step serves yet (ADR-048 decision 45)"})
-	}
-	var pm pluginYAML
-	if b, err := os.ReadFile(filepath.Join(c.r.Dir, "plugin.yaml")); c.remote() && err == nil && yaml.Unmarshal(b, &pm) == nil && len(pm.Capabilities.Network) > 0 {
-		ds = append(ds, launch.Diagnostic{Check: "1", File: "plugin.yaml", Warning: true, Text: fmt.Sprintf("capabilities.network lists %q: plugin install refuses a network entry of remote code until the allow-list side of the network policy is built (ADR-063 decision 56)", pm.Capabilities.Network)})
 	}
 	return outcome(ds), ds, nil
 }
@@ -721,7 +716,7 @@ func (l Library) Smoke(ctx context.Context, r def.BuildRequest) (launch.Built, e
 		return launch.Built{}, err
 	}
 	if r.Seed != "" {
-		return launch.Built{}, remoteSeed()
+		return launch.Built{}, seed.OtherCode()
 	}
 	q := r.BuildRequest
 	q.DistYAML, q.Module = "", ""

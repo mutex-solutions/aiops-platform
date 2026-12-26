@@ -1,0 +1,12 @@
+# Layout: 07-c4-plugin-sdk.md:525-534 (R13), fixed by ADR-060 decision 7.
+# Contract: 00-decisions.md:226 and 03-c3-kernel.md section 8.5; the addition of
+# 2026-12-23 to ADR-045. A remote plugin appends with the callback of audit.proto, each
+# record in a commit of its own, and reads nothing (ADR-041 decision 13).
+key: audit
+version: "0.1"
+stability: preview
+class:
+  audit: {provider: bound, consumer: open}
+  audit.Bound: {provider: bound, consumer: open}
+remote: callback
+suite: 2

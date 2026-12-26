@@ -84,7 +84,7 @@ func ctlRun(t *testing.T, env map[string]string, args ...string) result {
 // standIns are the stand-ins of the suite and scenario binaries that a release build
 // embeds, each reporting a pass (ADR-060 decision 46).
 var standIns = authoring.Tools{Suites: fstest.MapFS{
-	"suites/echoers.test":       standIn(`{"Name":"echoers","Revision":5,"Halves":["obligations"]}`),
+	"suites/echoers.test":       standIn(`{"Name":"echoers","Revision":6,"Halves":["obligations"]}`),
 	"suites/scenario-echo.test": standIn(`{"Name":"echo","Version":"1","Halves":["kernel"]}`)}}
 
 // The echo pack: a pack of acme whose bundle inserts one disabled row of the toy
@@ -108,12 +108,12 @@ func standIn(report string) *fstest.MapFile {
 // the echo pack, signs it, pushes it to a registry inside the test, installs it into
 // the profile dev of a running aiops-test and enables its row. The home holds no
 // profiles/dev/profile.yaml, so the process boots the shipped dev, whose aiops-core runs
-// reload-socket (ADR-062 decision 2), with the test-state row, the toy rows that provide
+// plugin-manager (ADR-067 decision 1), with the test-state row, the toy rows that provide
 // the test distribution's required keys toy.spine and toy.store, and the toy dispatcher
 // in the profile layer of the home (ADR-060 decision 38). Install copies the shipped dev into the home and says
 // so, appends the pack's bundle to it, writes plugins.lock by the pushed digest and
-// unpacks the content (ADR-060 decision 27). Install and enable each submit over the
-// socket of the process, which answers passed, and the row is ACTIVE in the state that
+// unpacks the content (ADR-060 decision 27). Install and enable each ask the plugin
+// manager of the process, which answers passed, and the row is ACTIVE in the state that
 // test-state writes. plugin gate --against the test distribution's signed manifest
 // passes the pack, and a copy whose row sets required, which the bundle of an installed
 // artifact may not (08:395, check 8), is denied by the gate at pack. Stand-ins
@@ -146,11 +146,11 @@ func TestInstallAndEnableReachARunningProcess(t *testing.T) {
 	// The phase running can come before a row that the first load leaves LOADING is
 	// ACTIVE, so the wait is for the row that install and enable submit through.
 	running := func(s harness.Snapshot) bool {
-		return s.Running() && s.RowState("reload-socket") == "ACTIVE" && s.RowState("sql-postgres") == "ACTIVE" &&
+		return s.Running() && s.RowState("plugin-manager") == "ACTIVE" && s.RowState("identity-site-operator") == "ACTIVE" && s.RowState("sql-postgres") == "ACTIVE" &&
 			s.RowState("sql-platform") == "ACTIVE" && s.RowState("durable") == "ACTIVE"
 	}
 	if s, ok := p.Until(time.Minute, running); !ok {
-		t.Fatalf("aiops-test did not run the shipped dev with reload-socket and store rows ACTIVE: %+v\n%s", s.State.Rows, p.Output())
+		t.Fatalf("aiops-test did not run the shipped dev with plugin-manager and store rows ACTIVE: %+v\n%s", s.State.Rows, p.Output())
 	}
 	work := t.TempDir()
 	if err := writeFiles(work, echoPack); err != nil {
@@ -192,7 +192,7 @@ func TestInstallAndEnableReachARunningProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"profiles/dev/profile.yaml": strings.Replace(string(dev), "bundles: [aiops-core, aiops-base, aiops-selfhost]\n", "bundles: [aiops-core, aiops-base, aiops-selfhost, acme/echo-pack]\n", 1),
+	for name, want := range map[string]string{"profiles/dev/profile.yaml": strings.Replace(string(dev), "bundles: [aiops-core, aiops-base, aiops-stack, agent-base, aiops-selfhost, aiops-dev]\n", "bundles: [aiops-core, aiops-base, aiops-stack, agent-base, aiops-selfhost, aiops-dev, acme/echo-pack]\n", 1),
 		"content/acme/echo-pack/README.md": echoPack["content/README.md"]} {
 		if b, err := os.ReadFile(filepath.Join(p.Home, filepath.FromSlash(name))); err != nil || string(b) != want {
 			t.Errorf("%s of the home: %q, %v; want %q", name, b, err, want)

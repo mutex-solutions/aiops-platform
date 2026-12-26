@@ -30,13 +30,13 @@ import (
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/ledger"
 	ledgertwo "github.com/mutex-solutions/aiops-platform/test/dist/plugins/ledger-two"
 	"github.com/mutex-solutions/aiops-platform/test/internal/exitenv"
-	"github.com/mutex-solutions/aiops-platform/test/trusted"
+	"github.com/mutex-solutions/aiops-platform/test/release"
 )
 
 // version is the version at which the exit serves the modules of the repository, a
 // pre-release that no tag carries. The two ledgers have it in plugin.yaml, since plugin pack
 // takes the version of their module from there (exitenv.SelfPack).
-const version = "v0.3.0-s3.exit"
+const version = release.Version
 
 // exit is the pipeline of the exit with what its steps use.
 type exit struct {
@@ -186,8 +186,7 @@ func (e *exit) show() { n := e.now; e.shown.Store(&n) }
 func (e *exit) pipeline(t *testing.T) map[string]string {
 	t.Helper()
 	e.stage("pipeline: the test release")
-	e.BuildRelease([]byte(exitenv.Read(t, filepath.Join(e.Repo, "test", "release", "dist.yaml"))), version, nil)
-	trusted.SignImage(t, e.ServerImage)
+	e.BuildRelease(nil)
 	e.stage("pipeline: what the third-party modules need")
 	for _, m := range []module{blobFS, eventsPull} {
 		e.PrimeModule(version, m.sources(t))
@@ -219,6 +218,11 @@ func (e *exit) pipeline(t *testing.T) map[string]string {
 		if !strings.HasPrefix(specs[id], "oci://"+e.Reg+"/"+id+"@sha256:") {
 			t.Fatalf("the artifact of %s is %q", id, specs[id])
 		}
+	}
+	// What the pipeline built is in the registry by now. The site builds two distributions after it, each on a
+	// container runtime of its own, and a runner has 28 GB for everything.
+	if err := os.RemoveAll(filepath.Join(e.Root, "pipeline-cache")); err != nil {
+		t.Fatal(err)
 	}
 	return specs
 }
@@ -423,8 +427,8 @@ func (e *exit) collect() {
 		if home == "" {
 			continue
 		}
-		// Never remote/, which holds the keys of the kernel and of the instances.
-		for _, sub := range []string{"run", "profiles", "bundles", "image.yaml", "trust.yaml", "sidecars.json"} {
+		// Nothing else of remote/, which holds the keys of the kernel and of the instances.
+		for _, sub := range []string{"run", "profiles", "bundles", "image.yaml", "trust.yaml", "remote/sidecars.json"} {
 			_ = filepath.WalkDir(filepath.Join(home, sub), func(p string, d fs.DirEntry, err error) error {
 				if err != nil || !d.Type().IsRegular() {
 					return nil
@@ -449,8 +453,8 @@ var s3Keys = map[string]string{"sql": "sql", "sqlDriver": "sql", "platformSql": 
 var earlierDefs = []string{"clock", "commands", "composition", "echoers", "launch", "loader", "operations", "reload", "sidecars", "stampers"}
 
 // X1 of the exit is make infra-suites: the suite of each definition of S3 against its fake and
-// against each provider of its keys in the test release. So a definition or a provider that is
-// added is one that the target runs, or a definition that one of the two lists above has to name.
+// against each provider of its keys in the test release. So a provider of such a key that is added
+// is one that the target runs. The definitions that later steps add are those of their exits.
 func TestX1RunsEverySuite(t *testing.T) {
 	script, err := os.ReadFile(filepath.Join("..", "..", "scripts", "ci", "infra-suites.sh"))
 	if err != nil {
@@ -481,8 +485,10 @@ func TestX1RunsEverySuite(t *testing.T) {
 	for i, dir := range there {
 		there[i] = filepath.Base(filepath.Dir(dir))
 	}
-	if known := slices.Sorted(slices.Values(slices.Concat(defs, earlierDefs))); !slices.Equal(there, known) {
-		t.Errorf("sdk/def has the definitions %q, and s3Keys and earlierDefs name %q", there, known)
+	for _, def := range slices.Concat(defs, earlierDefs) {
+		if !slices.Contains(there, def) {
+			t.Errorf("sdk/def has the definitions %q, and not %s, which s3Keys or earlierDefs names", there, def)
+		}
 	}
 	providers := 0
 	for _, m := range release.Modules {
@@ -597,7 +603,7 @@ func TestS3ExitJob(t *testing.T) {
 func TestS3ExitTargets(t *testing.T) {
 	const pass = "--- PASS: TestS3Exit (1.00s)\n"
 	for name, c := range map[string]struct {
-		does string // what the go command does in place of the test
+		does string // what the test does that the go command builds
 		ok   bool
 	}{
 		"passes":        {"printf %b '%s'", true},
@@ -608,8 +614,9 @@ func TestS3ExitTargets(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			exitenv.Write(t, filepath.Join(dir, "bin", "go"), "#!/bin/sh\n[ \"$1\" = test ] || exit 0\necho \"stores=$AIOPS_TEST_DSN$AIOPS_TEST_S3 runtime=$AIOPS_RUNTIME_DIR $*\"\n"+
+			exitenv.Write(t, filepath.Join(dir, "built"), "#!/bin/sh\necho \"stores=$AIOPS_TEST_DSN$AIOPS_TEST_S3 runtime=$AIOPS_RUNTIME_DIR in=${PWD##*/} $*\"\n"+
 				strings.Replace(c.does, "%s", strings.ReplaceAll(pass, "\n", `\n`), 1)+"\n")
+			exitenv.Write(t, filepath.Join(dir, "bin", "go"), "#!/bin/sh\n[ \"$1\" = test ] || exit 0\n[ \"$2 $3 $5\" = '-c -o ./test/infra' ] && cp '"+filepath.Join(dir, "built")+"' \"$4\" && chmod 0755 \"$4\"\n")
 			if err := os.Chmod(filepath.Join(dir, "bin", "go"), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -624,7 +631,7 @@ func TestS3ExitTargets(t *testing.T) {
 			if len(kept) != 1 {
 				t.Fatalf("the outputs of the run are %q:\n%s", kept, out)
 			}
-			if want := "stores= runtime=" + dir + " test -count=1 -v -timeout 170m -run ^TestS3Exit$ ./test/infra\n"; !strings.HasPrefix(exitenv.Read(t, kept[0]), want) {
+			if want := "stores= runtime=" + dir + " in=infra -test.count=1 -test.v -test.timeout=170m -test.run=TestS3Exit$\n"; !strings.HasPrefix(exitenv.Read(t, kept[0]), want) {
 				t.Errorf("the output begins otherwise than with %q:\n%s", want, exitenv.Read(t, kept[0]))
 			}
 		})

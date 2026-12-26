@@ -3,12 +3,13 @@
 package exitenv
 
 import (
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/internal/runfile"
 )
 
 // HomeKeeps must not hide changes under run/ or write.lock: only the known
@@ -148,35 +149,6 @@ func TestHomeAndDirs(t *testing.T) {
 	}
 }
 
-// Tree records the mode of a socket as "socket <mode>", so a mode change of
-// run/reload.sock is a change in HomeTree while the socket has no content.
-func TestHomeSocketMode(t *testing.T) {
-	home := t.TempDir()
-	run := filepath.Join(home, "run")
-	if err := os.MkdirAll(run, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	sock := filepath.Join(run, "reload.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ln.Close() })
-	if err := os.Chmod(sock, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	before := HomeTree(t, home)
-	if err := os.Chmod(sock, 0o660); err != nil {
-		t.Fatal(err)
-	}
-	if v := before[sock]; !strings.HasPrefix(v, "socket ") || strings.Contains(v, "volatile") {
-		t.Errorf("run/reload.sock is recorded as %q, want a socket mode and no content", v)
-	}
-	if diff := Changed(before, HomeTree(t, home)); !slices.Equal(diff, []string{sock}) {
-		t.Errorf("the mode of run/reload.sock changed: %v, want %v", diff, []string{sock})
-	}
-}
-
 // The example caller, a row that both exits enable, writes run/call.result.json through
 // a temporary file and a rename (examples/caller); a step that writes nothing in the
 // home leaves that result to the row, as it leaves status.json to the server (§4 (bt) 3).
@@ -264,5 +236,40 @@ func TestHomeKeepsTheResultOfSubmit(t *testing.T) {
 	}
 	if c := Changed(before, HomeTree(t, home)); len(c) != 0 {
 		t.Errorf("a new result of the submit row shows as a change: %v", c)
+	}
+}
+
+// A server writes its runtime files while a step reads the home.
+func TestTreeOfAHomeThatIsWritten(t *testing.T) {
+	home := t.TempDir()
+	run := filepath.Join(home, "run")
+	if err := os.MkdirAll(run, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func() error { return runfile.Write(run, "test-state.json", []byte("{}")) }
+	if err := write(); err != nil {
+		t.Fatal(err)
+	}
+	var stop atomic.Bool
+	ended := make(chan error, 1)
+	go func() {
+		var err error
+		for err == nil && !stop.Load() {
+			err = write()
+		}
+		ended <- err
+	}()
+	t.Cleanup(func() { // before the directory goes
+		stop.Store(true)
+		if err := <-ended; err != nil {
+			t.Error(err)
+		}
+	})
+	before := HomeTree(t, home)
+	for range 2000 {
+		if diff := Changed(before, HomeTree(t, home)); len(diff) != 0 {
+			t.Errorf("the tree changed in %v", diff)
+			break
+		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mutex-solutions/aiops-platform/sdk/gate"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -21,6 +22,7 @@ var (
 	bound   = kernel.NewKey[service]("thing", 0, kernel.ProviderBound(), kernel.Signed())
 	major1  = kernel.NewKey[service]("thing", 1)
 	ordered = kernel.NewEvent[int]("thing/ordered", kernel.OwnedBy(bound), kernel.Stages(stages...))
+	guard   = gate.New[int, string]("thing/guard", bound, []string{"allow", "deny"}, stages...)
 	sealed  = kernel.NewWaterfall[int, int]("thing/sealed", kernel.OwnedBy(bound), kernel.Sealed())
 	foreign = kernel.NewEvent[int]("thing/foreign", kernel.OwnedBy(kernel.NewKey[service]("other", 0)))
 )
@@ -59,6 +61,14 @@ func TestCheckAgrees(t *testing.T) {
 	d.Signed = append(d.Signed, "thing/ordered")
 	if p := check(t, file(t, thing+bdCls+tail+strings.Replace(hookLines, "access: open", "access: signed", 1)), d); len(p) != 0 {
 		t.Errorf("a signed hook: %v", p)
+	}
+	d = Decl{Keys: d.Keys, Signed: []string{"thing"}, Hooks: []Hook{Gate(guard, stages...)}, Provide: provideBound}
+	guards := "hooks:\n  thing/guard: {stages: [a, b, c], access: open, remote: \"no\"}\n"
+	if p := check(t, file(t, thing+bdCls+tail+guards), d); len(p) != 0 {
+		t.Errorf("a gate: %v", p)
+	}
+	if p := check(t, file(t, thing+bdCls+tail+strings.Replace(guards, "b, c", "c, b", 1)), d); len(p) != 1 || !strings.Contains(p[0], "lists the stages [a c b]") {
+		t.Errorf("a gate with other stages in its file: %v", p)
 	}
 	perKey := "key: thing\nversion: \"0.1\"\nstability: preview\nclass:\n  thing: {provider: open, consumer: open}\n" + tail
 	if p := check(t, file(t, perKey), Decl{Keys: []kernel.AnyKey{open}}); len(p) != 0 {

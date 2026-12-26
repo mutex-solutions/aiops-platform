@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	zzplugin "github.com/mutex-solutions/aiops-platform/plugins/secrets"
+	auditfake "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0/fake"
 	configrefsfake "github.com/mutex-solutions/aiops-platform/sdk/def/configrefs/v0/fake"
 	kekfake "github.com/mutex-solutions/aiops-platform/sdk/def/kek/v0/fake"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
@@ -17,17 +18,19 @@ import (
 )
 
 func TestCycle(t *testing.T) {
-	launchFake, launchPlugin := launchfake.New()
-	configrefsFake, configrefsPlugin := configrefsfake.New()
 	tenantsFake, tenantsPlugin := tenantsfake.New()
 	sqlFake := sqlfake.For(t, zzplugin.Plugin)
+	auditFake, auditPlugin := auditfake.New()
+	launchFake, launchPlugin := launchfake.New()
+	configrefsFake, configrefsPlugin := configrefsfake.New()
 	kekFake, kekPlugin := kekfake.New()
 	metricsFake, metricsPlugin := metricsfake.New()
 	cycle.Run(t, zzplugin.Plugin, nil, nil,
-		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
-		cycle.Fake{Plugin: configrefsPlugin, Inventory: configrefsFake.Inventory},
 		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
 		cycle.Fake{Plugin: sqlFake.Plugin, Inventory: sqlFake.Fake.Inventory},
+		cycle.Fake{Plugin: auditPlugin, Inventory: auditFake.Inventory},
+		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
+		cycle.Fake{Plugin: configrefsPlugin, Inventory: configrefsFake.Inventory},
 		cycle.Fake{Plugin: kekPlugin, Inventory: kekFake.Inventory},
 		cycle.Fake{Plugin: metricsPlugin, Inventory: metricsFake.Inventory},
 	)

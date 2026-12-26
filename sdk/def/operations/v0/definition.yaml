@@ -99,10 +99,34 @@
 # requests of plugin pack, plugin verify and plugin smoke carry the same Seed, since each
 # runs the suites again. Suite revision 25 also holds Enable and Disable to a submission
 # where they have nothing to write, in O18 (ADR-061 decision 17, its note of 2026-12-24).
+# 0.8 adds Agent, agent render and agent check, on the parts Run and Agent of launch 0.9
+# (ADR-061 decisions 89 and 90). compatibleFrom stays 0.1. Suite revision 26 adds its cases,
+# O58 and O59, and Agent among the methods of G4.
+# 0.8 also carries the index commands in the same unreleased minor: AddIndex, ComposeIndex,
+# SignIndex, VerifyIndex, Search and Resolve; Index of the requests of plugin install,
+# inspect and verify, which then take <id>@<version>; Home.Indexes and Record.Index; and the
+# rules IndexForm, IndexOf, IndexSpec, IndexURL and PredicateType (ADR-061 decision 88; ADR-067
+# decisions 14 to 19). Suite revision 26 has their cases too, O60 to O66, and the six methods
+# in G4.
+# 0.8 also carries PurgeRequest.ExternalCleared, plugin purge --external-cleared, in the same
+# unreleased minor, and suite revision 26 its case, O67 (ADR-042 decision 11).
+# 0.8 also carries what the plugin manager hands over and reads, in the same unreleased minor:
+# Reload, Told and Purger of Caller, InstallRequest.Incoming, Change.Artifact, Settle, Mounts, the rows
+# that CannotDisable refuses since a request needs them, and the names of the fields of what a route
+# answers (ADR-067 decisions 2 to 6). Suite revision 26 has their cases too, O68 to O70, and Settle
+# in G4.
+# 0.8 also carries Caller.AcceptLoss, --accept-loss of the commands that submit and of profile
+# render, and Caller.Actor, whom the plugin manager names to the queue (ADR-066 decision 17). It adds no suite case: reload holds the rule.
+# 0.8 also carries AgentRequest.Features and AgentConfig.Features, from which agent render writes
+# the values of a cluster (ADR-005 decision 5), in the same unreleased minor. O58 has the case.
+# 0.8 also loses the socket, in the same unreleased minor: the answer of a purge is Purged of the wire of
+# pluginManager, which PurgeAnswer and PurgeBody read and write, and CannotDisable names the rows of
+# the route alone. Suite revision 26 runs O18 and O53 to O56 against a process that a provider
+# starts (ADR-067 decision 11).
 key: operations
-version: "0.7"
+version: "0.8"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 25
+suite: 26

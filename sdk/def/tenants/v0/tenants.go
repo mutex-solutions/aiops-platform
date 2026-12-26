@@ -15,9 +15,14 @@ import (
 // tenantsfake.As in tests, or from internal.New inside this package's tree.
 type Handle = internal.Handle
 
-// ErrNoTenant reports a handle asked for the empty tenant id, which is the zero handle's:
-// it would pass for a call with no handle at all.
-var ErrNoTenant = errors.New("tenants: empty tenant id")
+// Platform is the reserved tenant id of what belongs to the platform and to no tenant: its
+// outbox rows, its audit chain and the tables that list the tenants. No tenant is made with it
+// (ADR-065 decision 3).
+const Platform = "platform"
+
+// ErrNoTenant reports a call with no tenant: a handle asked for the empty tenant id, which is
+// the zero handle's, or a context with no handle where the call needs one.
+var ErrNoTenant = errors.New("tenants: no tenant")
 
 // Mint is the tenantMint key, class PC (03-c3-kernel.md:142; ADR-064 decision 7).
 type Mint interface {
@@ -26,9 +31,9 @@ type Mint interface {
 	Mint(tenant string) (Handle, error)
 }
 
-// Key is the tenantMint key: provider-bound to aiops/tenant-handle and consumer-bound
+// MintKey is the tenantMint key: provider-bound to aiops/tenant-handle and consumer-bound
 // to the entry dispatchers the distribution manifest lists.
-var Key = kernel.NewKey[Mint]("tenantMint", 0, kernel.ProviderBound(), kernel.ConsumerBound())
+var MintKey = kernel.NewKey[Mint]("tenantMint", 0, kernel.ProviderBound(), kernel.ConsumerBound())
 
 // mint is the unexported implementation of Mint. It holds the activation context of
 // the provider's fiber so a call after release returns kernel.ErrInactive.
@@ -47,10 +52,10 @@ func (m mint) Mint(tenant string) (Handle, error) {
 }
 
 // ProvideMint provides tenantMint on c with the unexported implementation. The kernel
-// admits it only for a fiber that declares Key in Provides and, when bindings are on,
+// admits it only for a fiber that declares MintKey in Provides and, when bindings are on,
 // the entry aiops/tenant-handle (ADR-064 decision 7).
 func ProvideMint(c *kernel.Context) error {
-	return Key.Provide(c, mint{act: c})
+	return MintKey.Provide(c, mint{act: c})
 }
 
 type contextKey struct{}

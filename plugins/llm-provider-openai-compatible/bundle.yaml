@@ -1,0 +1,4 @@
+# The row of aiops/llm-provider-openai-compatible as an artifact carries it: one row, disabled. It
+# runs in the roles of its dispatcher (03-c3-kernel.md section 9).
+- insert:
+    - {id: llm-provider-openai-compatible, plugin: aiops/llm-provider-openai-compatible, roles: [api, worker], enabled: false, config: {baseURL: "http://localhost:8000/v1"}}

@@ -1,0 +1,9 @@
+[
+  {"path": "agent features apply", "summary": "Publish features documents, each as the next revision of the pipeline that it names."},
+  {"path": "agent list", "summary": "List the agents of the fleet, or show one with the lines of its secrets."},
+  {"path": "agent revoke", "summary": "End an agent and every secret of it for good, or one line of its secrets."},
+  {"path": "agent token create", "summary": "Make a bootstrap token, with which hosts enrol, and print it once."},
+  {"path": "agent token revoke", "summary": "End a bootstrap token; the agents that enrolled with it stay."},
+  {"path": "service-token create", "summary": "Make a service token, with which a program reads telemetry, and print it once."},
+  {"path": "service-token revoke", "summary": "End a service token."}
+]

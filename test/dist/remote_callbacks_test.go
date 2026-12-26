@@ -38,8 +38,8 @@ const (
 )
 
 // attested are the definitions of the three manifests, as an attestation names them.
-const attested = `{"blob": {"version": "0.1", "suite": 1}, "echoers": {"version": "0.2", "suite": 5}, "kv": {"version": "0.1", "suite": 1},
-	"metrics": {"version": "0.1", "suite": 1}, "secrets": {"version": "0.1", "suite": 1}, "tracer": {"version": "0.1", "suite": 1}}`
+const attested = `{"audit": {"version": "0.1", "suite": 2}, "blob": {"version": "0.2", "suite": 1}, "echoers": {"version": "0.2", "suite": 6}, "kv": {"version": "0.2", "suite": 1},
+	"metrics": {"version": "0.1", "suite": 1}, "secrets": {"version": "0.2", "suite": 2}, "tracer": {"version": "0.1", "suite": 1}}`
 
 // call is the message of one call of the plugins: To names one of them, and none is all.
 type call struct {
@@ -67,10 +67,13 @@ const atOnce = 300
 
 // newRemoteSite boots the site. The config of each row has a call write one key of kv with
 // the name of the plugin.
-func newRemoteSite(t *testing.T, ids ...string) *remoteSite {
+func newRemoteSite(t *testing.T, ids ...string) *remoteSite { return newRemoteSiteWith(t, "", ids...) }
+
+// newRemoteSiteWith is newRemoteSite with the operations of extra on the profile layer.
+func newRemoteSiteWith(t *testing.T, extra string, ids ...string) *remoteSite {
 	t.Helper()
 	s := &remoteSite{ids: ids, instances: map[string]*harness.Instance{}}
-	more := "- {id: jobs-queue, config: {softStop: 300ms}}\n- insert:\n    - {id: telemetry-probe, plugin: " + telemetryprobe.ID + ", roles: [api], config: {every: 50ms}}\n"
+	more := "- {id: jobs-queue, config: {softStop: 300ms}}\n- insert:\n    - {id: telemetry-probe, plugin: " + telemetryprobe.ID + ", roles: [api], config: {every: 50ms}}\n" + extra
 	for _, id := range ids {
 		more += fmt.Sprintf("- {id: %s, enabled: true, config: {op: kv.set, key: shared, value: %s}, intercept: {metrics: {recordsPerExport: %d}}}\n", remoteRow(id), path.Base(id), atOnce)
 	}
@@ -271,12 +274,48 @@ func (s *remoteSite) otherSecrets(ids ...string) {
 		for _, name := range names {
 			s.wants(id, call{Op: "secrets.get", Key: name}, "not found")
 		}
-		if got := s.does(id, call{Op: "secrets.put", Key: names[0], Value: "stolen"}); !strings.HasPrefix(got, "client: ") || !strings.HasSuffix(got, `secrets@0.1 has no callback "Put"`) {
+		if got := s.does(id, call{Op: "secrets.put", Key: names[0], Value: "stolen"}); !strings.HasPrefix(got, "client: ") || !strings.HasSuffix(got, `secrets@0.2 has no callback "Put"`) {
 			s.t.Errorf("a Put of a secret by %s = %q, want the refusals of the client and of the kernel", id, got)
 		}
 	}
 	if after := all(); !slices.Equal(before, after) {
 		s.t.Errorf("the secrets were %q and are %q", before, after)
+	}
+}
+
+// ownChain has each plugin of ids append to the audit chain (ADR-041 decision 13; ADR-066 decision
+// 11), and fail its call after it: the record is a commit of its own in the chain of the tenant of
+// the connection, under the plugin and the row that the provider wrote, and under no name that the
+// plugin gives.
+func (s *remoteSite) ownChain(ids ...string) {
+	s.t.Helper()
+	of := func(object string) []string {
+		return s.column(`SELECT concat_ws(' ', tenant_id, plugin, row_id, actor, action, detail::json->>'by') FROM audit_chain.audit_event WHERE object = '%s' ORDER BY seq`, object)
+	}
+	for _, id := range ids {
+		object := "chain of " + path.Base(id)
+		got := s.asks(call{To: path.Base(id), Op: "audit.append", Key: "acme.synced", Value: object, Fail: true})[path.Base(id)]
+		if !strings.Contains(got.Error, "the call fails after its operation") {
+			s.t.Errorf("the append of %s = %+v", id, got)
+		}
+		if got, want := of(object), []string{"default " + id + " " + remoteRow(id) + " somebody acme.synced " + path.Base(id)}; !slices.Equal(got, want) {
+			s.t.Errorf("the chain holds %q for %s, want %q", got, id, want)
+		}
+		got = s.asks(call{To: path.Base(id), Op: "audit.append", Key: "chain.sealed", Value: "forged by " + id})[path.Base(id)]
+		if !strings.Contains(got.Error, "belongs to the provider") || len(of("forged by "+id)) != 0 {
+			s.t.Errorf("a seal that %s writes: %+v and %q in the chain", id, got, of("forged by "+id))
+		}
+	}
+}
+
+// outsideUses has each plugin of ids, whose manifest does not list tenants, ask for the record
+// of the tenant, which check 9 refuses at the handshake entry of its session.
+func (s *remoteSite) outsideUses(ids ...string) {
+	s.t.Helper()
+	for _, id := range ids {
+		if got := s.does(id, call{Op: "tenants.info"}); !strings.Contains(got, "uses lists no key of tenants at 0.2") {
+			s.t.Errorf("the callback of tenants by %s = %q, want the refusal of check 9", id, got)
+		}
 	}
 }
 
@@ -436,6 +475,8 @@ func TestRemoteCallbacksOnDSN(t *testing.T) {
 		s.fills(ledger.ID, ledgerSchema, true)
 		s.otherSecrets(callbacksA, callbacksB)
 	})
+	run("own-chain", func(t *testing.T) { s.ownChain(callbacksA, callbacksB) })
+	run("outside-uses", func(t *testing.T) { s.outsideUses(callbacksA, callbacksB) })
 	run("series-own-id", func(t *testing.T) { s.ownSeries("own", callbacksA, callbacksB) })
 	run("durable-entries", func(t *testing.T) {
 		for _, id := range []string{callbacksA, callbacksB} {
@@ -459,7 +500,9 @@ func TestRemoteCallbacksOnDSN(t *testing.T) {
 		s.ownKV(ids...)
 		s.ownBlob(ids...)
 		s.ownCommit(callbacksPy)
+		s.ownChain(callbacksPy)
 		s.otherSecrets(callbacksPy)
+		s.outsideUses(callbacksPy)
 		s.ownSeries("python", ids...)
 		s.records("while its row runs", callbacksPy, "active", durableKinds...)
 	})

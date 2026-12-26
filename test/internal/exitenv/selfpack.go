@@ -34,7 +34,7 @@ func (x *Exit) SelfPack(t *testing.T, version string, dirs ...string) map[string
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { Writable(work); _ = os.RemoveAll(filepath.Join(work, "mod")) })
+	defer func() { Writable(work); _ = os.RemoveAll(filepath.Join(work, "mod")) }() // here and not with t, whose exit goes on to need the room
 	proxy := []string{"GOPROXY=file://" + x.Proxy + ",file://" + filepath.Join(goEnv(t, "GOMODCACHE"), "cache", "download"), "GOSUMDB=off",
 		"GOMODCACHE=" + filepath.Join(work, "mod"), "GOWORK=off", "GOTOOLCHAIN=local"}
 	// The go command unzips the module as it does for a build, and names its sums.

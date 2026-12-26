@@ -15,8 +15,10 @@ import (
 // analyses the graph without running code").
 //
 // Rows. Only an active row is a node: enabled, its roles meet the selected
-// roles and its parent group is active (see ActiveRows). A disabled row, a
-// row of another role and the children of either are not in the graph.
+// roles, its parent group is active and it is not of tenant scope (see ActiveRows). A
+// disabled row, a row of another role and the children of either are not in the graph. A
+// row of tenant scope is listed apart (Graph.Scoped), with what it waits for at process
+// scope in the grouped warning.
 //
 // Edges. A row depends on the provider of each key it needs: the Needs of its
 // module entry and its row-level Inject. A child row also depends on its
@@ -64,6 +66,10 @@ type Graph struct {
 	Active    []string
 	Edges     []Edge
 	Providers []Provision
+	// Scoped lists the rows of tenant scope that nothing else keeps from running. They
+	// have no fiber at process scope, so they are no nodes: tenant-trees mounts a copy of
+	// each per tenant (ADR-065 decision 5).
+	Scoped []string
 
 	mods     ModuleTable
 	needs    map[string][]string
@@ -90,10 +96,20 @@ func RoleFilter(roles []Role) func(Row) bool {
 	}
 }
 
-// ActiveRows returns the ids of the rows that are mounted: enabled, accepted
-// by the role filter and with an active parent. A composition lists parents
-// before children, so one pass is enough.
+// ActiveRows returns the ids of the rows that are mounted: those that run (runningRows) and
+// are not of tenant scope, which have no fiber at process scope (ADR-065 decision 5).
 func ActiveRows(c Composition, roles []Role) map[string]bool {
+	active := runningRows(c, roles)
+	for _, r := range c.Rows {
+		active[r.ID] = active[r.ID] && !r.Scoped
+	}
+	return active
+}
+
+// runningRows returns the ids of the rows that run, at process scope or once per tenant:
+// enabled, accepted by the role filter and with a parent that runs. A composition lists
+// parents before children, so one pass is enough.
+func runningRows(c Composition, roles []Role) map[string]bool {
 	in := RoleFilter(roles)
 	active := make(map[string]bool, len(c.Rows))
 	for _, r := range c.Rows {
@@ -166,14 +182,19 @@ func BuildGraph(c Composition, mods ModuleTable, dist DistManifest, roles []Role
 	for _, k := range req.Keys {
 		b.keyReq[k] = true
 	}
-	act := ActiveRows(c, roles)
+	act, run := ActiveRows(c, roles), runningRows(c, roles)
+	var scoped []string
 	for _, r := range c.Rows {
-		if act[r.ID] {
+		switch {
+		case act[r.ID]:
 			b.active = append(b.active, r.ID)
+		case run[r.ID]:
+			scoped = append(scoped, r.ID)
 		}
 	}
 	sort.Strings(b.active)
-	g := Graph{Roles: append([]Role(nil), roles...), Active: b.active, mods: mods,
+	sort.Strings(scoped)
+	g := Graph{Roles: append([]Role(nil), roles...), Active: b.active, Scoped: scoped, mods: mods,
 		needs: map[string][]string{}, provides: map[string][]string{}, rdeps: map[string][]string{}}
 	var errs []StaticError
 	errs = append(errs, b.bindings(dist)...)
@@ -227,6 +248,22 @@ func BuildGraph(c Composition, mods ModuleTable, dist DistManifest, roles []Role
 		}
 		if p := b.rows[id].Parent; p != "" {
 			g.Edges = append(g.Edges, Edge{From: id, To: p})
+		}
+	}
+	// The copies of a row of tenant scope wait for the trees and for the keys that the row and
+	// the groups above it need at process scope. A bound view has its provider in a tree.
+	for _, id := range g.Scoped {
+		needs := union(b.needs(id), []string{tenantTreesKey})
+		for p := b.rows[id].Parent; p != ""; p = b.rows[p].Parent {
+			needs = union(needs, b.rows[p].Inject)
+		}
+		for _, k := range needs { // what the status says of a copy: the process key below a bound view
+			g.needs[id] = union(g.needs[id], []string{strings.TrimSuffix(k, boundSuffix)})
+		}
+		for _, k := range withoutRoot(needs) {
+			if !strings.HasSuffix(k, boundSuffix) && len(prov[[2]string{k, ""}]) == 0 {
+				waits[id] = append(waits[id], k)
+			}
 		}
 	}
 	errs = append(errs, missing...)

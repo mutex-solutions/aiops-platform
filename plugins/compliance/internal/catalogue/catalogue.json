@@ -1,0 +1,349 @@
+{
+  "version": 1,
+  "controls": [
+    {
+      "id": "workload-01",
+      "title": "No process gains rights that its parent did not have",
+      "statement": "Each container turns privilege escalation off.",
+      "why": "A program with the setuid bit turns a small foothold in a container into root in that container, and root is the first step towards the node.",
+      "fix": "Set securityContext.allowPrivilegeEscalation to false on each container, the init containers included. An image that needs setuid programs to start is better rebuilt.",
+      "sources": [
+        "NIST SP 800-53 AC-6",
+        "ATT&CK T1611"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:disallow-privilege-escalation/privilege-escalation",
+        "kubescape:C-0016"
+      ]
+    },
+    {
+      "id": "workload-02",
+      "title": "No container runs privileged",
+      "statement": "No container asks for privileged mode.",
+      "why": "A privileged container has every device and every capability of its node, so whoever controls it controls the node and all that runs there.",
+      "fix": "Remove securityContext.privileged, then add back the one capability or the one device that the program fails without. Agents of the node belong in a namespace of their own.",
+      "sources": [
+        "NIST SP 800-53 AC-6",
+        "NIST SP 800-53 SC-39",
+        "ATT&CK T1610",
+        "ATT&CK T1611"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:disallow-privileged-containers/privileged-containers",
+        "kubescape:C-0057"
+      ]
+    },
+    {
+      "id": "workload-03",
+      "title": "Workloads stay out of the namespaces of the node",
+      "statement": "No pod shares the process, IPC or network namespace of its node.",
+      "why": "In the namespaces of the node a pod sees the processes and the loopback traffic of every other pod there, and network policy does not hold for it.",
+      "fix": "Remove hostPID, hostIPC and hostNetwork from the pod. Publish a port through a service.",
+      "sources": [
+        "NIST SP 800-53 AC-6",
+        "NIST SP 800-53 SC-39",
+        "ATT&CK T1611"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:disallow-host-namespaces/host-namespaces",
+        "kubescape:C-0038",
+        "kubescape:C-0041"
+      ]
+    },
+    {
+      "id": "workload-04",
+      "title": "No workload mounts a directory of its node",
+      "statement": "No pod has a volume of the type hostPath.",
+      "why": "Files of the node hold the credentials of its agent and the data of other pods, and a writable mount lets a pod change what the node starts next.",
+      "fix": "Keep data in a persistent volume, scratch files in an emptyDir and configuration in a config map. For an agent that has to read the node, mount the one directory read-only.",
+      "sources": [
+        "NIST SP 800-53 AC-6",
+        "ATT&CK T1611"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:disallow-host-path/host-path",
+        "kubescape:C-0048"
+      ]
+    },
+    {
+      "id": "workload-05",
+      "title": "Containers hold few kernel capabilities",
+      "statement": "No container adds a capability beyond the small set that container runtimes give by default.",
+      "why": "Capabilities cut the power of root into parts, and some of the parts are enough by themselves to leave the container.",
+      "fix": "Drop ALL in securityContext.capabilities and add the names that the program fails without, one by one.",
+      "sources": [
+        "NIST SP 800-53 AC-6",
+        "NIST SP 800-53 CM-7",
+        "ATT&CK T1611"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:disallow-capabilities/adding-capabilities",
+        "kubescape:C-0046"
+      ]
+    },
+    {
+      "id": "workload-06",
+      "title": "The container engine is out of reach of workloads",
+      "statement": "No pod mounts the socket of the container engine of its node.",
+      "why": "Whoever writes to that socket starts containers on the node past the API server, with any rights and with no record.",
+      "fix": "Build images with a builder that needs no engine, and read container data through the API of the cluster.",
+      "sources": [
+        "NIST SP 800-53 AC-6",
+        "ATT&CK T1609",
+        "ATT&CK T1611"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:disallow-container-sock-mounts/validate-docker-sock-mount",
+        "kyverno:disallow-container-sock-mounts/validate-containerd-sock-mount",
+        "kyverno:disallow-container-sock-mounts/validate-crio-sock-mount",
+        "kyverno:disallow-container-sock-mounts/validate-dockerd-sock-mount",
+        "kubescape:C-0074"
+      ]
+    },
+    {
+      "id": "workload-07",
+      "title": "The files of an image do not change while it runs",
+      "statement": "Each container has a read-only root file system.",
+      "why": "An intruder who cannot write next to the program leaves less behind, and what runs is what was built.",
+      "fix": "Set securityContext.readOnlyRootFilesystem to true, and mount an emptyDir at each path that the program writes to.",
+      "sources": [
+        "NIST SP 800-53 SI-7"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:require-ro-rootfs/validate-readOnlyRootFilesystem",
+        "kubescape:C-0017"
+      ]
+    },
+    {
+      "id": "workload-08",
+      "title": "The kernel refuses system calls that a workload has no use for",
+      "statement": "Each pod runs under a seccomp profile, or under another mechanism of the kernel that confines it.",
+      "why": "All containers of a node share one kernel. A program that cannot make a rare system call cannot use the fault in it.",
+      "fix": "Set securityContext.seccompProfile.type to RuntimeDefault on the pod.",
+      "sources": [
+        "NIST SP 800-53 CM-7",
+        "NIST SP 800-53 SC-39",
+        "ATT&CK T1611"
+      ],
+      "mode": "any",
+      "rules": [
+        "kyverno:restrict-seccomp-strict/check-seccomp-strict",
+        "kubescape:C-0055"
+      ]
+    },
+    {
+      "id": "workload-09",
+      "title": "A workload cannot use up its node",
+      "statement": "Each container says how much CPU and memory it may take.",
+      "why": "One process that grows without a bound takes the node from its neighbours, whether by a fault or because somebody mines with it.",
+      "fix": "Set resources.requests and resources.limits on each container from what it used over a normal week, with room for its peak.",
+      "sources": [
+        "NIST SP 800-53 SC-5",
+        "NIST SP 800-53 SC-6",
+        "ATT&CK T1496",
+        "ATT&CK T1499"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:require-requests-limits/validate-resources",
+        "kubescape:C-0270",
+        "kubescape:C-0271"
+      ]
+    },
+    {
+      "id": "workload-10",
+      "title": "The cluster can tell whether a workload is well",
+      "statement": "Each long-running container has a probe that says whether it serves and one that says whether it lives.",
+      "why": "Without a probe a container that hangs keeps its traffic, and nothing starts it again.",
+      "fix": "Add a readinessProbe on what the clients call and a livenessProbe on something cheaper, so that a slow dependency restarts nothing.",
+      "sources": [
+        "NIST SP 800-53 CP-10"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:require-pod-probes/validate-probes",
+        "kubescape:C-0018",
+        "kubescape:C-0056"
+      ]
+    },
+    {
+      "id": "access-01",
+      "title": "Full rights over the cluster are rare",
+      "statement": "No role binding gives a workload or a person every right in the cluster for daily use.",
+      "why": "Whoever takes over one subject with every right has the whole cluster, and nothing in its audit log looks unusual.",
+      "fix": "Write a role with the resources and the verbs that the subject was seen to use, bind it in the namespace, and keep one sealed account for an emergency.",
+      "sources": [
+        "NIST SP 800-53 AC-6",
+        "ATT&CK T1078",
+        "ATT&CK T1098.006"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:restrict-binding-clusteradmin/clusteradmin-bindings",
+        "kubescape:C-0035"
+      ]
+    },
+    {
+      "id": "access-02",
+      "title": "Nobody gets rights without signing in",
+      "statement": "No role is bound to the anonymous user or to the group of the callers who did not sign in.",
+      "why": "Such a binding is open to anybody who reaches the API server.",
+      "fix": "Delete the binding. Give a health check that needs a path its own service account.",
+      "sources": [
+        "NIST SP 800-53 AC-3",
+        "NIST SP 800-53 AC-14",
+        "ATT&CK T1078.001"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:restrict-binding-system-groups/restrict-anonymous",
+        "kyverno:restrict-binding-system-groups/restrict-unauthenticated",
+        "kubescape:C-0262"
+      ]
+    },
+    {
+      "id": "access-03",
+      "title": "A pod holds a token of the cluster only where it calls the cluster",
+      "statement": "Service accounts and pods turn the automatic mount of the token off, unless the program calls the API server.",
+      "why": "The token in a pod that has no use for it is a credential for whoever breaks into that pod.",
+      "fix": "Set automountServiceAccountToken to false on the service account, and to true on the pods that call the API server, with a service account of their own.",
+      "sources": [
+        "NIST SP 800-53 AC-6",
+        "NIST SP 800-53 IA-5",
+        "ATT&CK T1528",
+        "ATT&CK T1552.007"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:restrict-automount-sa-token/validate-automountServiceAccountToken",
+        "kyverno:restrict-sa-automount-sa-token/validate-sa-automountServiceAccountToken",
+        "kubescape:C-0034"
+      ]
+    },
+    {
+      "id": "network-01",
+      "title": "No workload takes a port of its node",
+      "statement": "No container asks for a hostPort.",
+      "why": "A port on the node is open wherever the node is reached, past the services and the ingress that are looked after, and two copies of the pod cannot share a node.",
+      "fix": "Remove hostPort and publish the port through a service.",
+      "sources": [
+        "NIST SP 800-53 CM-7",
+        "NIST SP 800-53 SC-7"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:disallow-host-ports/host-ports-none",
+        "kubescape:C-0044"
+      ]
+    },
+    {
+      "id": "network-02",
+      "title": "Traffic to each workload is chosen",
+      "statement": "A network policy selects each workload.",
+      "why": "With none, every pod of the cluster reaches every other, and one break-in finds the databases by itself.",
+      "fix": "Start each namespace with a policy that lets nothing in, then allow each caller by its labels.",
+      "sources": [
+        "NIST SP 800-53 AC-4",
+        "NIST SP 800-53 SC-7",
+        "ATT&CK T1046"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:require-network-policy/require-network-policy",
+        "kubescape:C-0260"
+      ]
+    },
+    {
+      "id": "network-03",
+      "title": "What the cluster publishes is encrypted on the way",
+      "statement": "Each ingress serves its hosts over TLS.",
+      "why": "On the way between a user and the cluster anybody on the path reads and changes plain HTTP, session cookies included.",
+      "fix": "Name a certificate for each host in spec.tls, let an issuer renew it, and redirect plain HTTP.",
+      "sources": [
+        "NIST SP 800-53 SC-8",
+        "ATT&CK T1040",
+        "ATT&CK T1557"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:require-ingress-https/has-tls",
+        "kubescape:C-0263"
+      ]
+    },
+    {
+      "id": "data-01",
+      "title": "Few roles read secrets",
+      "statement": "No role that is given for general use reads or lists secrets.",
+      "why": "The right to list secrets is the right to every password in the namespace, and often to a service account with more rights.",
+      "fix": "Take secrets out of the role. Mount the one secret into the pod that needs it, or name it in resourceNames.",
+      "sources": [
+        "NIST SP 800-53 AC-3",
+        "NIST SP 800-53 AC-6",
+        "ATT&CK T1552.007"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:restrict-secret-role-verbs/secret-verbs",
+        "kubescape:C-0015"
+      ]
+    },
+    {
+      "id": "supply-01",
+      "title": "What runs is what was tested",
+      "statement": "Each image is named by its digest.",
+      "why": "A tag is moved by whoever can push to the registry, so two pods of one deployment may run different programs.",
+      "fix": "Have the pipeline write the digest that it built and tested into the manifest, beside the tag for a reader.",
+      "sources": [
+        "NIST SP 800-53 SI-7",
+        "NIST SP 800-53 SR-4",
+        "ATT&CK T1204.003",
+        "ATT&CK T1525"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:require-image-checksum/require-image-checksum",
+        "kubescape:C-0306"
+      ]
+    },
+    {
+      "id": "supply-02",
+      "title": "Images come from registries that somebody chose",
+      "statement": "Each image is pulled from a registry on the list of the organisation.",
+      "why": "Anybody publishes to a public registry, under a name one letter away from the right one.",
+      "fix": "Copy the images that you use into a registry of your own, scan them there, and refuse any other source at admission.",
+      "sources": [
+        "NIST SP 800-53 CM-7",
+        "NIST SP 800-53 SR-3",
+        "ATT&CK T1204.003"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:restrict-image-registries/validate-registries",
+        "kubescape:C-0078"
+      ]
+    },
+    {
+      "id": "platform-01",
+      "title": "Workloads live in namespaces with an owner",
+      "statement": "Nothing runs in the namespace called default.",
+      "why": "Quotas, rights and network policies are set by namespace. What lands in the default one has none of them and nobody who answers for it.",
+      "fix": "Create a namespace for each team or application and move the workload there.",
+      "sources": [
+        "NIST SP 800-53 CM-2"
+      ],
+      "mode": "all",
+      "rules": [
+        "kyverno:disallow-default-namespace/validate-namespace",
+        "kyverno:disallow-default-namespace/validate-podcontroller-namespace",
+        "kubescape:C-0061"
+      ]
+    }
+  ]
+}

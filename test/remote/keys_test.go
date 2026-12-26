@@ -7,21 +7,25 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	"github.com/mutex-solutions/aiops-platform/test/internal/exitenv"
 )
 
 // All inputs are generated inside this exit. The release signer supplies
 // a predicate only. Keep the checks in memory and report no matched bytes.
 type outputGuard struct {
-	release  func([]byte) bool
+	release  func([]byte) bool // nil for a release that was given, whose key release.Build looked for
+	signed   bool              // the release is there, and release is set or stays nil
 	files    map[string]bool
 	bodies   [][]byte
 	commands int
@@ -31,8 +35,9 @@ type outputGuard struct {
 func newOutputGuard(root string) *outputGuard {
 	home := filepath.Join(root, "clean", "site", "home")
 	files := map[string]bool{
-		filepath.Join(root, "author", "work", "author.key"): false,
-		filepath.Join(home, "remote", "kernel", "key.pem"):  false,
+		filepath.Join(root, "author", "work", "author.key"):     false,
+		filepath.Join(home, "remote", "kernel", "key.pem"):      false,
+		filepath.Join(home, wire.OperatorDir, wire.SiteKeyFile): false, // of aiopsctl alone (ADR-067 decision 9)
 	}
 	for _, id := range []string{"acme/echo", "acme/stamper-remote", majorID} {
 		files[filepath.Join(home, "remote", "instances", id, "key.pem")] = false
@@ -45,7 +50,7 @@ func TestExitChecksTheBodyOfEveryGeneratedKey(t *testing.T) {
 	g := newOutputGuard(root)
 	var bodies [][]byte
 	remote := filepath.Join("clean", "site", "home", "remote")
-	for _, rel := range []string{"author/work/author.key", filepath.Join(remote, "kernel/key.pem"),
+	for _, rel := range []string{"author/work/author.key", filepath.Join(remote, "kernel/key.pem"), filepath.Join("clean", "site", "home", wire.OperatorDir, wire.SiteKeyFile),
 		filepath.Join(remote, "instances/acme/echo/key.pem"), filepath.Join(remote, "instances/acme/stamper-remote/key.pem"),
 		filepath.Join(remote, "instances/acme/echo-major7/key.pem")} {
 		// Distinct inert markers, not cryptographic keys.
@@ -62,6 +67,25 @@ func TestExitChecksTheBodyOfEveryGeneratedKey(t *testing.T) {
 	}
 	if g.check(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: []byte("fixture")}), false) != nil {
 		t.Error("public material was refused")
+	}
+}
+
+// aiopsctl embeds the suites of the definitions, and with them the fakes, so the header of a key in
+// one of them is a private key in the release to whoever scans it, the exit included.
+func TestExitFindsNoKeyInTheFakes(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "fake.test")
+	cmd := exec.Command("go", "test", "-c", "-o", bin, "./def/pii/v0/fake")
+	cmd.Dir = filepath.Join("..", "..", "sdk")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go test -c: %v\n%s", err, out)
+	}
+	f, err := os.Open(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := (&outputGuard{}).reader(f); err != nil {
+		t.Errorf("the fake of pii: %v", err)
 	}
 }
 
@@ -157,10 +181,30 @@ func (g *outputGuard) reader(r io.Reader) error {
 	}
 }
 
+// keys says which keys were compared.
+func (g *outputGuard) keys() string {
+	n := len(g.bodies) / 2 // each in two forms
+	if g.release == nil {
+		return fmt.Sprintf("%d test keys, and not that of the release, which the job that built it looked for,", n)
+	}
+	return fmt.Sprintf("%d test keys, that of the release among them,", n+1)
+}
+
+func TestTheExitSaysWhichKeysItCompared(t *testing.T) {
+	g := &outputGuard{bodies: make([][]byte, 12)}
+	if got := g.keys(); !strings.HasPrefix(got, "6 test keys, and not") {
+		t.Errorf("with a release that was given: %q", got)
+	}
+	g.release = func([]byte) bool { return false }
+	if got := g.keys(); !strings.HasPrefix(got, "7 test keys, that") {
+		t.Errorf("with a release that was built here: %q", got)
+	}
+}
+
 func (g *outputGuard) outputs(t *testing.T, x *exitenv.Exit, clean *exitenv.Machine, home string, server process, arts []artifact) {
 	t.Helper()
-	if g.release == nil || len(g.bodies) != 10 || g.commands == 0 || len(arts) != 4 {
-		t.Fatal("expected the release, author, kernel and all three instance keys and command output")
+	if !g.signed || len(g.bodies) != 12 || g.commands == 0 || len(arts) != 4 {
+		t.Fatal("expected the release, author, kernel, site operator and all three instance keys and command output")
 	}
 	m := clean.With()
 	m.T = t
@@ -214,5 +258,5 @@ func (g *outputGuard) outputs(t *testing.T, x *exitenv.Exit, clean *exitenv.Mach
 		m.Must("", "docker", "logs", id)
 	}
 	x.CheckLogs(t)
-	t.Logf("checked six test keys against eleven layouts, site files, logs and %d nonempty output streams", g.commands)
+	t.Logf("checked %s against eleven layouts, site files, logs and %d nonempty output streams", g.keys(), g.commands)
 }

@@ -1,11 +1,13 @@
-usage: aiopsctl plugin install <spec> [--profile <p>] [--connect-wait <duration>] [--wait <duration>]
+usage: aiopsctl plugin install <spec> [--profile <p>] [--connect-wait <duration>] [--wait <duration>] [--accept-loss <definition>]... [--index <name>]
 
 Install an artifact into a profile of the home.
 
 Flags:
-  --profile <p>              the profile to change (default: the one that run/status.json of the home names)
-  --connect-wait <duration>  how long to try the socket of a running process (default: 60s)
-  --wait <duration>          how long to wait for the final result (default: 10m)
+  --profile <p>               the profile to change (default: the one that run/status.json of the home names)
+  --connect-wait <duration>   how long to try to reach a running process (default: 60s)
+  --wait <duration>           how long to wait for the final result (default: 10m)
+  --accept-loss <definition>  let a provider of this definition go although its store still holds rows, which are lost; audited
+  --index <name>              the index of trust.yaml that resolves <id>@<version>, or <id> for its newest version
 
 Exit codes:
   0  success, or help that was asked for

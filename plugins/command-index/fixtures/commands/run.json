@@ -1,0 +1,12 @@
+[
+  {"argv": ["index", "add", "project", "https://plugins.example.org/index.json", "--key", "release", "--ids", "contrib/*"], "outcome": "ok", "stdout": "", "stderr": "not-running\n"},
+  {"argv": ["index", "add", "project", "https://plugins.example.org/index.json", "--key", "release"], "outcome": "usage", "stdout": "", "stderr": "--ids is required"},
+  {"argv": ["index", "add", "project", "--key", "release", "--ids", "contrib/*"], "outcome": "usage", "stdout": "", "stderr": "index add takes 2 arguments, not 1"},
+  {"argv": ["index", "compose"], "outcome": "ok", "stdout": "warning: plugins/acme/x.yaml: source: the entry states no source\n", "stderr": "index project: serial 7, expires 2027-01-02T03:04:05Z, 3 plugins\n"},
+  {"argv": ["index", "compose", "--check", "--against", "0.1.0=dist.yaml"], "outcome": "ok", "stdout": "warning: plugins/acme/x.yaml: source: the entry states no source\n"},
+  {"argv": ["index", "compose", "--against", "dist.yaml"], "outcome": "usage", "stdout": "", "stderr": "is not <version>=<dist.yaml>"},
+  {"argv": ["index", "sign", "index.json", "--key", "index.key"], "outcome": "ok", "stdout": "", "stderr": "index.json.sigstore.json\n"},
+  {"argv": ["index", "sign", "index.json"], "outcome": "usage", "stdout": "", "stderr": "--key is required"},
+  {"argv": ["index", "verify", "index.json", "--key", "index.pub"], "outcome": "ok", "stdout": "index project: serial 7, expires 2027-01-02T03:04:05Z, 3 plugins\n"},
+  {"argv": ["index", "verify", "--key", "index.pub"], "outcome": "usage", "stdout": "", "stderr": "index verify takes 1 arguments, not 0"}
+]

@@ -28,6 +28,7 @@ const (
 	docDef      = "07-c4-plugin-sdk.md:28"
 	docSDKPkg   = "07-c4-plugin-sdk.md:29"
 	docPlugin   = "07-c4-plugin-sdk.md:34,46; 08-profiles-roadmap-adrs.md:1255"
+	docContrib  = "07-c4-plugin-sdk.md:35,46; ADR-044, addition of 2026-12-23 (S6a)"
 	docExample  = "07-c4-plugin-sdk.md:36,42"
 	docBoot     = "07-c4-plugin-sdk.md:37-38; 08-profiles-roadmap-adrs.md:1254"
 	docU2       = "ADR-054 decision 13"
@@ -37,8 +38,11 @@ const (
 	docTools    = "ADR-061 decision 21; ADR-044, Consequences"
 	docModZip   = "ADR-044, Consequences; the owner's decision of 2026-11-24"
 	docRemote   = "07-c4-plugin-sdk.md:32; ADR-054 decision 57"
+	docGuard    = "07-c4-plugin-sdk.md §1.1; ADR-065, addition of 2026-12-23 (T04)"
+	docGate     = "07-c4-plugin-sdk.md §1.1; ADR-066 decision 5"
 	docInProc   = "ADR-054 decisions 56 and 57; ADR-041 decision 28"
 	docTestdata = "ADR-054 decision 40; ADR-060 decision 22"
+	docLab      = "08-profiles-roadmap-adrs.md section 4; ADR-027 decision 1"
 )
 
 // toolbox are the packages that aiopsctl alone links and hands to boot (ADR-061
@@ -163,8 +167,15 @@ func hasPath(p, prefix string) bool { return p == prefix || strings.HasPrefix(p,
 func isKernel(p string) bool    { return hasPath(p, modPath+"/sdk/kernel") }
 func isTestkit(p string) bool   { return hasPath(p, modPath+"/sdk/testkit") }
 func isSDKPlugin(p string) bool { return hasPath(p, modPath+"/sdk/plugin") }
+func isGate(p string) bool      { return hasPath(p, modPath+"/sdk/gate") }
+func isGuard(p string) bool     { return hasPath(p, modPath+"/sdk/guard") }
+func isEntity(p string) bool    { return hasPath(p, modPath+"/sdk/entity") }
 func isRemote(p string) bool    { return hasPath(p, modPath+"/sdk/remote") }
 func isHost(p string) bool      { return hasPath(p, modPath+"/sdk/remotehost") }
+
+// isAPI says whether p is the generated Go of an API of the server, which a plugin serves or calls:
+// messages, and nothing of the remote protocol (ADR-068 decision 35).
+func isAPI(p string) bool { return hasPath(p, modPath+"/sdk/remote/api") }
 
 // remoteLib says whether p is the root package of sdk/remote, v0, handshake or kernelside.
 func remoteLib(p string) bool {
@@ -233,22 +244,30 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 			add("sdk/kernel imports the standard library only, tests included", docKernel)
 		}
 	case hasPath(rel, "sdk/def"):
-		if !(std || isKernel(imp) || isDef(imp) || tk || pgxDef(rel, imp)) {
-			add("sdk/def imports the standard library and sdk/kernel only (sdk/testkit too in tests, and pgx v5 in the SQL driver, its fake and its conformance suite)", docDef)
+		if !(std || isKernel(imp) || isDef(imp) || isGate(imp) || isEntity(imp) || tk || pgxDef(rel, imp)) {
+			add("sdk/def imports the standard library, sdk/kernel, sdk/entity and, to declare a gate, sdk/gate only (sdk/testkit too in tests, and pgx v5 in the SQL driver, its fake and its conformance suite)", docDef)
 		}
 	case hasPath(rel, "sdk/plugin"):
 		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || tk) {
 			add("sdk/plugin imports the standard library, sdk/kernel and sdk/def only (sdk/testkit too in tests)", docSDKPkg)
 		}
+	case hasPath(rel, "sdk/gate"):
+		if !(std || isKernel(imp) || isDef(imp) || tk) {
+			add("sdk/gate imports the standard library, sdk/kernel and sdk/def only (sdk/testkit too in tests)", docGate)
+		}
+	case hasPath(rel, "sdk/guard"):
+		if !(std || tk) {
+			add("sdk/guard imports the standard library only (sdk/testkit too in tests)", docGuard)
+		}
 	case hasPath(rel, "sdk/remote"):
 		// The cross tests of the kernel side run it against sdk/remotehost.
 		host := test && hasPath(rel, "sdk/remote/kernelside") && isHost(imp)
-		if !(std || isKernel(imp) || isDef(imp) || isRemote(imp) || host || third || tk) {
-			add("sdk/remote imports the standard library, sdk/kernel, sdk/def, its own module and the upstream modules the register lists it for only (sdk/testkit too in tests, sdk/remotehost in the tests of the kernel side); nothing from sdk/plugin, boot, loader, plugins, cmd, internal or another root-module package", docRemote)
+		if !(std || isKernel(imp) || isDef(imp) || isEntity(imp) || isRemote(imp) || host || third || tk) {
+			add("sdk/remote imports the standard library, sdk/kernel, sdk/def, sdk/entity, its own module and the upstream modules the register lists it for only (sdk/testkit too in tests, sdk/remotehost in the tests of the kernel side); nothing from sdk/plugin, boot, loader, plugins, cmd, internal or another root-module package", docRemote)
 		}
 	case hasPath(rel, "sdk/remotehost"):
-		if !(std || isKernel(imp) || isDef(imp) || isRemote(imp) || isHost(imp) || third || tk) {
-			add("sdk/remotehost imports the standard library, sdk/kernel, sdk/def, sdk/remote, its own module and the upstream modules the register lists it for only (sdk/testkit too in tests); nothing from sdk/plugin, boot, loader, plugins, cmd, internal or another root-module package", docRemote)
+		if !(std || isKernel(imp) || isDef(imp) || isEntity(imp) || isGate(imp) || isRemote(imp) || isHost(imp) || third || tk) {
+			add("sdk/remotehost imports the standard library, sdk/kernel, sdk/def, sdk/entity, sdk/gate, sdk/remote, its own module and the upstream modules the register lists it for only (sdk/testkit too in tests); nothing from sdk/plugin, boot, loader, plugins, cmd, internal or another root-module package", docRemote)
 		}
 	case hasPath(rel, "boot"):
 		if !(std || isKernel(imp) || isDef(imp, bootDefs...) || third || tk) {
@@ -263,8 +282,12 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 		// tests included, and never sdk/remotehost (ADR-054 decision 57; ADR-063 decisions 9
 		// and 11).
 		proxy := seg[1] == "remote" && (remoteLib(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
-		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || hasPath(imp, modPath+"/plugins/"+seg[1]) || proxy || sqlPair(seg[1], test, imp) || third || tk) {
-			add("a plugin imports the SDK, its own packages and the upstream modules the register lists it for only, the proxy plugin plugins/remote also the module sdk/remote but not sdk/remotehost, and the tests of sql-postgres and sql-platform also internal/sqlsite; never another plugin, boot, loader, cmd, test, dist", docPlugin)
+		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || isGate(imp) || isGuard(imp) || isEntity(imp) || hasPath(imp, modPath+"/plugins/"+seg[1]) || isAPI(imp) || proxy || sqlPair(seg[1], test, imp) || third || tk) {
+			add("a plugin imports the SDK, the messages of an API under sdk/remote/api, its own packages and the upstream modules the register lists it for only, the proxy plugin plugins/remote also the module sdk/remote but not sdk/remotehost, and the tests of sql-postgres and sql-platform also internal/sqlsite; never another plugin, boot, loader, cmd, test, dist", docPlugin)
+		}
+	case hasPath(rel, "contrib") && len(seg) > 2:
+		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || hasPath(imp, modPath+"/contrib/"+seg[1]) || third || tk) {
+			add("a contrib module imports the SDK, its own packages and the upstream modules the register lists it for only; never plugins/, another contrib module or the root module", docContrib)
 		}
 	case hasPath(rel, "examples"):
 		// The tests, and the list examples/examples.go that the definition lint reads,
@@ -274,7 +297,7 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 		own := len(seg) > 2 && hasPath(imp, modPath+"/examples/"+seg[1])
 		all := (test || rel == "examples/examples.go") && hasPath(imp, modPath+"/examples")
 		remote := main && len(seg) == 5 && seg[2] == "cmd" && (isHost(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
-		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || own || all || remote || tk) {
+		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || isGate(imp) || isGuard(imp) || isEntity(imp) || own || all || remote || tk) {
 			add("an example imports the SDK and its own packages only (the other examples too in tests and in examples/examples.go, and the main package of a remote example at cmd/<name>/ also sdk/remotehost and sdk/remote/def/<name>/v<N>); never internal, a plugin, boot, loader, cmd, test, dist", docExample)
 		}
 	default:
@@ -291,6 +314,9 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 		if (isRemote(imp) || isHost(imp)) && !(hasPath(rel, "test/remotewire") && (remoteLib(imp) || plugin)) && !suite {
 			add("in-process code imports neither sdk/remote nor sdk/remotehost, tests included; test/remotewire imports the root package of sdk/remote, v0, handshake and kernelside, and a main package there also sdk/remotehost and sdk/remote/def/<name>/v<N>; internal/remotesuite those four and sdk/remote/def/<name>/v<N>", docInProc)
 		}
+	}
+	if hasPath(imp, modPath+"/lab") && !hasPath(rel, "lab") {
+		add("nothing outside lab/ imports it, tests included, since nothing of the lab ships", docLab)
 	}
 	if !test && imp == modPath+"/"+sqlSite {
 		add("only a test imports internal/sqlsite", docFake)
@@ -425,17 +451,19 @@ func GoListDeps(root, pkg string) ([]string, error) {
 
 // Imports applies the import boundary table and U2, with the entries reg of the
 // upstream register, to every Go file under root; the fake rule, the toolbox rule and
-// the rule of the module zip to the dependency closure of the server binary cmd/aiops;
+// the rule of the module zip to the dependency closure of each server binary, cmd/aiops
+// and from S6a cmd/aiops-contrib;
 // and the link guard of ADR-060 decision 28,
 // no package under test/ or examples/, and the guard of ADR-044 decision 37, no package of
-// sdk/remotehost, to the closures of cmd/aiops and cmd/aiopsctl, each where the command
+// sdk/remotehost, to the closures of those and of cmd/aiopsctl, each where the command
 // exists.
 func Imports(root string, reg []Upstream, list ListDeps) error {
 	bad, err := boundary(root, []string{"."}, reg)
 	if err != nil {
 		return err
 	}
-	for _, bin := range []string{"aiops", "aiopsctl"} {
+	for _, bin := range []string{"aiops", "aiops-contrib", "aiopsctl"} {
+		server := bin != "aiopsctl"
 		if st, e := os.Stat(filepath.Join(root, "cmd", bin)); e != nil || !st.IsDir() {
 			fmt.Printf("imports: cmd/%s does not exist; its closure check skipped\n", bin)
 			continue
@@ -446,20 +474,20 @@ func Imports(root string, reg []Upstream, list ListDeps) error {
 		}
 		sort.Strings(deps)
 		for _, d := range deps {
-			if bin == "aiops" && isFakePath(d) {
-				bad = append(bad, fmt.Sprintf("cmd/aiops: dependency closure contains %s: no fake or sdk/testkit package in a server binary (%s)", d, docFake))
+			if server && isFakePath(d) {
+				bad = append(bad, fmt.Sprintf("cmd/%s: dependency closure contains %s: no fake or sdk/testkit package in a server binary (%s)", bin, d, docFake))
 			}
-			if bin == "aiops" && isToolbox(d) {
-				bad = append(bad, fmt.Sprintf("cmd/aiops: dependency closure contains %s: no part of the toolbox in a server binary (%s)", d, docTools))
+			if server && isToolbox(d) {
+				bad = append(bad, fmt.Sprintf("cmd/%s: dependency closure contains %s: no part of the toolbox in a server binary (%s)", bin, d, docTools))
 			}
-			if bin == "aiops" && isModuleZip(d) {
-				bad = append(bad, fmt.Sprintf("cmd/aiops: dependency closure contains %s: no package of golang.org/x/mod in a server binary but semver and sumdb/note, which sigstore-go links; the module zip is the toolbox's (%s)", d, docModZip))
+			if server && isModuleZip(d) {
+				bad = append(bad, fmt.Sprintf("cmd/%s: dependency closure contains %s: no package of golang.org/x/mod in a server binary but semver and sumdb/note, which sigstore-go links; the module zip is the toolbox's (%s)", bin, d, docModZip))
 			}
 			if isHost(d) {
-				bad = append(bad, fmt.Sprintf("cmd/%s: dependency closure contains %s: no package of sdk/remotehost in cmd/aiops or cmd/aiopsctl (%s; ADR-044 decision 37)", bin, d, docInProc))
+				bad = append(bad, fmt.Sprintf("cmd/%s: dependency closure contains %s: no package of sdk/remotehost in a server binary or cmd/aiopsctl (%s; ADR-044 decision 37)", bin, d, docInProc))
 			}
 			if hasPath(d, modPath+"/test") || hasPath(d, modPath+"/examples") {
-				bad = append(bad, fmt.Sprintf("cmd/%s: dependency closure contains %s: no package under test/ or examples/ in cmd/aiops or cmd/aiopsctl (%s)", bin, d, docLink))
+				bad = append(bad, fmt.Sprintf("cmd/%s: dependency closure contains %s: no package under test/ or examples/ in a server binary or cmd/aiopsctl (%s)", bin, d, docLink))
 			}
 		}
 	}

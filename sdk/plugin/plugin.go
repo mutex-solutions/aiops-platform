@@ -17,7 +17,7 @@
 // a manifest on the defined value of the plugin whose code runs it (ADR-063 decision
 // 10).
 //
-// The package imports the standard library and sdk/kernel only, so the require
+// The package imports the standard library, sdk/kernel and definitions only, so the require
 // list of the SDK module stays the one 00-decisions.md:262 allows.
 //
 // # Config
@@ -71,8 +71,9 @@
 //     the running activation reads.
 //   - Tenant. aiops:"tenant" marks a field tenant-writable, and such a field
 //     must be a Volatile[T] (07-c4-plugin-sdk.md:137, :473). The schema marks it
-//     with "x-aiops-tenant": true, beside its volatile mark. The overlay that
-//     writes it arrives at S4b. No other value of the aiops tag exists.
+//     with "x-aiops-tenant": true, beside its volatile mark. A plugin reads it with
+//     tenants.ConfigFor, for the tenant of a call. The overlay that writes it arrives
+//     at S4b. No other value of the aiops tag exists.
 //   - Validate. Spec.Validate runs on the decoded value. Every error, from the
 //     tree or from Validate, is returned as "invalid config: ...", and the row
 //     fails with it.
@@ -172,7 +173,8 @@ func Define[C any](s Spec[C]) kernel.Plugin {
 			if r, ok := cfg.(*decoded); ok {
 				cfg = r.cfg
 			}
-			return s.Apply(c, cfg.(*C))
+			own := cfg.(*C)
+			return s.Apply(withConfig(c, d, own, s.Validate), own)
 		}
 	}
 	if len(d.volatile) != 0 {

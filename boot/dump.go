@@ -20,8 +20,8 @@ import (
 // process started with --role mounts the rows of that role alone and the role split is a
 // property of its dump (03-c3-kernel.md:547); grouped by the layer item that introduced
 // each row, with the origin artifact of a row that an installed
-// artifact's bundle inserted and a comment naming every later layer that set a
-// field of it; the gate result of a row the gate denied; the required set
+// artifact's bundle inserted, the mark of a row of tenant scope and a comment naming
+// every later layer that set a field of it; the gate result of a row the gate denied; the required set
 // with the static closure of its needs; and which row provides each key. The
 // capability coverage by signal and read tool needs descriptors that no S1
 // plugin declares, so the dump shows the provider of each key instead
@@ -123,6 +123,9 @@ func writeRow(b *strings.Builder, r ComposedRow, gate GateResult) {
 	if o := installedBundle(r); o != "" {
 		fmt.Fprintf(b, " origin=%s", o)
 	}
+	if r.Scoped {
+		b.WriteString(" scope=tenant")
+	}
 	b.WriteString("\n")
 	fmt.Fprintf(b, "  config %s\n", ShowValue(r.Config))
 	for _, l := range []struct {
@@ -217,7 +220,8 @@ func (e ModuleEntry) listens(mods ModuleTable) []HookDecl {
 // A chain whose hook is sealed to the distribution is marked, with its
 // listener list. A stage is its ordinal in the chain of the hook, which serves of
 // the signed distribution manifest holds (Distribution.Table); -1 is a stage that
-// serves does not hold.
+// serves does not hold. A row of tenant scope is in the chain once, for the copy of the
+// tenant of a dispatch.
 func RenderHooks(a Admission) string {
 	type link struct {
 		stage int
@@ -226,7 +230,7 @@ func RenderHooks(a Admission) string {
 		row   string
 	}
 	chains := map[string][]link{}
-	for _, id := range a.Graph.Active {
+	for _, id := range slices.Concat(a.Graph.Active, a.Graph.Scoped) {
 		r, _ := findRow(a.Admitted, id)
 		for _, h := range a.Modules[r.Plugin].listens(a.Modules) {
 			chains[h.Hook] = append(chains[h.Hook], link{stage: h.Stage, name: h.StageName, plug: r.Plugin, row: id})
@@ -268,7 +272,11 @@ func RenderHooks(a Admission) string {
 			if l.name != "" {
 				name = " (" + l.name + ")"
 			}
-			fmt.Fprintf(&b, "  %d. stage %d%s plugin %s row %s\n", i+1, l.stage, name, l.plug, l.row)
+			each := ""
+			if slices.Contains(a.Graph.Scoped, l.row) {
+				each = " of each tenant"
+			}
+			fmt.Fprintf(&b, "  %d. stage %d%s plugin %s row %s%s\n", i+1, l.stage, name, l.plug, l.row, each)
 		}
 	}
 	return b.String()
@@ -277,13 +285,13 @@ func RenderHooks(a Admission) string {
 // RenderConfigSchema is --dump-config-schema: one JSON Schema document for the
 // composition, merged from the configSchema of each plugin's manifest
 // (08-profiles-roadmap-adrs.md:364; ADR-060 decision 14). It has one property per
-// active row: the configSchema of its plugin, under the document's $schema, with
-// x-aiops-plugin, the plugin, and x-aiops-volatile, the volatile paths derived from it
+// active row and row of tenant scope: the configSchema of its plugin, under the
+// document's $schema, with x-aiops-plugin, the plugin, and x-aiops-volatile, the volatile paths derived from it
 // (Manifest.Entry). A row of a group, or of a plugin whose manifest has no
 // configSchema, has the two marks alone.
 func RenderConfigSchema(a Admission) string {
 	props := map[string]any{}
-	for _, id := range a.Graph.Active {
+	for _, id := range slices.Concat(a.Graph.Active, a.Graph.Scoped) {
 		r, _ := findRow(a.Admitted, id)
 		e := a.Modules[r.Plugin]
 		p := map[string]any{}

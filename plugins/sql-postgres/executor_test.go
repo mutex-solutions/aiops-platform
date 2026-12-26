@@ -159,7 +159,7 @@ func TestExecPlanChecksDigestAndLookup(t *testing.T) {
 	q := &fakeQ{}
 	op := sql.Get[exKey, exRow]("get_row", "rows", []string{"id"})
 	d, _ := op.Descriptor()
-	tx := &tx{pgx: q, plan: func(context.Context) (*driver.Plan, error) { return p, nil }}
+	tx := &tx{Identity: driver.Identify(t.Context(), q, false), pgx: q, plan: func(context.Context) (*driver.Plan, error) { return p, nil }}
 	if _, err := tx.ExecOperation(context.Background(), d, exKey{ID: "a"}); err != nil {
 		t.Fatalf("exec: %v", err)
 	}

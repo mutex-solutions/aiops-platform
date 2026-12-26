@@ -1,0 +1,21 @@
+# The manifest of example/notifier-remote-python, a notifier in Python (ADR-066 decisions 7 and 12;
+# ADR-048 decisions 25 to 27). aiops-sdk manifest writes the whole of plugin.yaml from this file and
+# the decorators of the package, and plugin check compares the two documents on every field.
+manifestVersion = "1.0"
+id = "example/notifier-remote-python"
+version = "0.1.0"
+title = "Remote example notifier in Python"
+description = "A notifier with quiet hours that writes each message to its standard output, in a process of its own."
+license = "Apache-2.0"
+publisher = {id = "example"}
+source = "https://example.com/example/notifier-remote-python"
+support = {url = "https://example.com/example/notifier-remote-python/issues"}
+stability = "experimental"
+scope = ["process"]
+runtimes = ["remote"]
+entrypoint = "python -m example_notifier_remote_python"
+
+# The module whose declarations aiops-sdk reads: the package, whose __main__ the
+# entrypoint runs (ADR-048 decision 26; G4-D19).
+[python]
+module = "example_notifier_remote_python"

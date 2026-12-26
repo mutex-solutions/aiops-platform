@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/calllog"
 	limiter "github.com/mutex-solutions/aiops-platform/sdk/def/limiter/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -25,6 +26,8 @@ const Term = time.Minute
 // Fake is one replica: its leases are those of every Peer, and its clock and its buckets are
 // its own.
 type Fake struct {
+	calllog.Log
+
 	s    *store
 	now  time.Time         // under s.mu
 	full map[key]time.Time // under s.mu: when a bucket is full again
@@ -154,6 +157,7 @@ func (v view) enter(ctx context.Context) (func(), error) {
 }
 
 func (v view) Acquire(c *kernel.Context, ctx context.Context, r limiter.Request) (limiter.Lease, error) {
+	v.f.Add(ctx, "Acquire")
 	leave, err := v.enter(ctx)
 	if err != nil {
 		return nil, err
@@ -222,6 +226,7 @@ func (h held) Release(_ context.Context, used int64) error {
 // Allow keeps a bucket as the time at which it is full again: what it lacks is what the rate
 // brings until then.
 func (v view) Allow(ctx context.Context, name string, r limiter.Rate, n int64) (bool, error) {
+	v.f.AddTenant(ctx, "Allow")
 	leave, err := v.enter(ctx)
 	if err != nil {
 		return false, err

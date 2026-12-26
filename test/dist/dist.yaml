@@ -13,48 +13,93 @@ providers:
   migrationSql: [aiops/sql-platform]
   # tenantMint is provider-bound to the stateless row tenant-handle (ADR-064 decision 7).
   tenantMint: [aiops/tenant-handle]
+  # tenants-test is the provider for a composition with no database.
+  tenants: [aiops/tenant-directory, aiops-test/tenants-test]
+  authz: [aiops/tenant-directory, aiops-test/tenants-test]
+  tenantRoots: [aiops/tenant-directory, aiops-test/tenants-test]
+  # The bound views of the seven keys, which only the row that mounts the trees provides
+  # (ADR-065 decision 4).
+  audit.Bound: [aiops/tenant-trees]
+  blob.Bound: [aiops/tenant-trees]
+  kv.Bound: [aiops/tenant-trees]
+  secrets.Bound: [aiops/tenant-trees]
+  sidecars.Bound: [aiops/tenant-trees]
+  sql.Bound: [aiops/tenant-trees]
+  tenants.Bound: [aiops/tenant-trees]
   # toy.policy is provider-bound: only toy-provider may provide it. The rogue-provider
   # fault provides it too, and the gate denies that row (check 7).
   toy.policy: [aiops-test/toy-provider]
   kek: [aiops/kek-local-file]
   secrets: [aiops/secrets]
+  secretsAdmin: [aiops/secrets]
   jobs: [aiops/jobs-queue, aiops-test/jobs-test]
   events: [aiops/events-outbox, aiops-test/events-test, aiops-test/events-poll]
   http: [aiops/http-server]
+  identities: [aiops/identity]
+  pii: [aiops/pii-pseudonym]
+  llm: [aiops/llm-gateway]
+  notifiers: [aiops/notifications]
+  audit: [aiops/audit-chain, aiops-test/audit-test]
+  # The approval floor: only its row says that a write is approved (00-decisions.md section 2.2).
+  approval: [aiops/approval]
+  # The ledger of every write, the one way to a write credential, and the dispatcher of executors.
+  changes: [aiops/change-hub]
+  credentials: [aiops/credential-lease]
+  leases: [aiops/credential-lease]
+  executors: [aiops/remediation]
+  dialer: [aiops/dialer-guarded]
+  tokens: [aiops/auth]
 consumers:
   # The toy consumer of tenantMint of the test distribution.
   migrationSql: [aiops/durable]
-  platformSql: [aiops/durable]
-  tenantMint: [aiops-test/tenant-probe, aiops-test/durable-toy, aiops-test/jobs-probe, aiops-test/events-poll, aiops-test/load, aiops/durable, aiops/jobs-queue, aiops/events-outbox, aiops/secrets, aiops/remote, aiops/example-scoped, aiops-test/ledger, aiops-test/ledger-two]
+  platformSql: [aiops/durable, aiops/reload, aiops/tenant-lifecycle, aiops/auth, aiops/gateway-renderer, aiops/fleet-sweeper, aiops/auth-keys, aiops/plugin-manager]
+  # The consumers of a release come with their rows (ADR-068 decision 6).
+  tokens: [aiops-test/tokens-probe, aiops/gateway-renderer, aiops/fleet-agentapi, aiops/fleet, aiops/fleet-sweeper, aiops/stack-provisioning, aiops/auth-endpoints, aiops/auth-keys, aiops/identity-service-token]
+  gateway: [aiops-test/gateway-probe, aiops/stack-provisioning, aiops/auth-keys]
+  tenantMint: [aiops-test/rogue-consumer, aiops/signal-core, aiops-test/tenant-probe, aiops-test/durable-toy, aiops-test/jobs-probe, aiops-test/events-poll, aiops-test/load, aiops/durable, aiops/jobs-queue, aiops/events-outbox, aiops/secrets, aiops/remote, aiops/example-scoped, aiops-test/ledger, aiops-test/ledger-two, aiops-test/sql-probe, aiops/tenant-lifecycle, aiops/tenant-directory, aiops/tenant-trees, aiops/example-caller, aiops/http-server, aiops/llm-gateway, aiops/auth, aiops/fleet-agentapi, aiops/fleet-sweeper]
+  identities: [aiops/http-server, aiops/identity-oidc, aiops/identity-service-token, aiops/identity-site-operator, aiops/llm-gateway, aiops/approval, aiops/auth-endpoints]
+  # A signed key: the probe and the ledger ask, the dispatcher works only beside it, and the surfaces of S5 hand on what a verified
+  # caller decides, and authorise nothing; the plugin manager asks for a purge, and compliance for a risk that somebody accepts.
+  approval: [aiops-test/approval-probe, aiops/change-hub, aiops/remediation, aiops/approval-surface-api, aiops/plugin-manager, aiops/compliance]
+  # A write credential goes to the dispatcher of executors alone (00-decisions.md section 2.2).
+  credentials: [aiops/remediation]
   appExit: [aiops/restart-policy, aiops/cli]
-  registry: [aiops/restart-policy]
+  registry: [aiops/restart-policy, aiops/plugin-inventory]
   # telemetry-probe restarts the provider of metrics and tracer in place, and load-driver
   # each infrastructure provider (ADR-064 decision 40).
-  loader: [aiops/reload, aiops-test/test-state, aiops-test/telemetry-probe, aiops-test/load-driver]
+  loader: [aiops/reload, aiops/tenant-trees, aiops-test/test-state, aiops-test/telemetry-probe, aiops-test/load-driver]
   # test-state composes a candidate through profileContext.
-  profileContext: [aiops/loader, aiops/reload, aiops/readiness, aiops/operations, aiops-test/test-state]
-  # reload-socket submits as in the release; test-submit submits; test-state reads the
+  profileContext: [aiops/loader, aiops/reload, aiops/readiness, aiops/operations, aiops/plugin-inventory, aiops-test/test-state]
+  # plugin-manager submits as in the release; test-submit submits; test-state reads the
   # results.
-  reload: [aiops/reload-socket, aiops-test/test-submit, aiops-test/test-state]
-  durablePurge: [aiops/reload-socket]
+  tenantRoots: [aiops/tenant-trees]
+  reload: [aiops/tenant-trees, aiops/plugin-manager, aiops-test/test-submit, aiops-test/test-state]
+  durablePurge: [aiops/plugin-manager]
   # The command rows that call the operations library, as in the release (ADR-061
   # decision 20).
-  operations: [aiops/command-profile, aiops/command-plugin, aiops/command-dist, aiops/command-trust, aiops/command-key]
+  operations: [aiops/command-profile, aiops/command-plugin, aiops/command-dist, aiops/command-trust, aiops/command-key, aiops/command-agent, aiops/command-index, aiops/plugin-index, aiops/plugin-manager]
+  pluginManager: [aiops/admin-api]
   # The two keys of launch 0.3, as in the release (ADR-063 decision 57; ADR-041
   # decision 49): no fake of sidecars is on the list of sidecarsRecheck (answer G2-Q2).
   remoteHandshake: [aiops/remote]
   sidecarsRecheck: [aiops/sidecars-static]
-  moduleTable: [aiops/sql-postgres, aiops/sql-platform, aiops/durable, aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops/telemetry, aiops/http-server, aiops/secrets, aiops/blob-s3, aiops-test/kv-test, aiops-test/jobs-test, aiops-test/events-poll]
+  moduleTable: [aiops/sql-postgres, aiops/sql-platform, aiops/durable, aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops/audit-chain, aiops/telemetry, aiops/http-server, aiops/secrets, aiops/blob-s3, aiops-test/kv-test, aiops-test/jobs-test, aiops-test/events-poll, aiops-test/audit-test]
   moduleSchemas: [aiops/durable]
   configRefsResolvers: [aiops/secrets]
-  kek: [aiops/secrets, aiops-test/load]
+  kek: [aiops/secrets, aiops/auth, aiops-test/load]
+  secretsAdmin: [aiops/admin-api]
   availabilityRecheck: [aiops/sql-postgres, aiops/durable, aiops/config-refs]
-  sqlDriver: [aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops-test/events-poll, aiops-test/load]
+  sqlDriver: [aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops/audit-chain, aiops-test/events-poll, aiops-test/load]
   drained: [aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops/kek-local-file, aiops/blob-s3, aiops-test/kv-test, aiops-test/jobs-test, aiops-test/events-poll]
+  # logTap gives log-export the records of the logger, and logs gives them to the exporter
+  # (ADR-064 decision 18).
+  logTap: [aiops/log-export]
+  logs: [aiops/telemetry-otlp]
 sealedHooks:
-  internal/status: [aiops/restart-policy, aiops/readiness, aiops-test/load-driver]
+  internal/status: [aiops/restart-policy, aiops/readiness, aiops/plugin-inventory, aiops-test/load-driver]
   internal/config: [aiops/config-refs]
   loader/entry-init: [aiops/durable]
+  loader/patch-context: [aiops/tenant-trees]
 # toy.spine is required because toy.store is: the provider of a required key must not
 # need a provider outside the required set (08-profiles-roadmap-adrs.md:503).
 # configRefsReady is not listed, as in the release manifest: the launcher adds it where a

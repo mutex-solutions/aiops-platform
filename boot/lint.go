@@ -11,7 +11,8 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"unicode"
+
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 )
 
 // The lints of step 1 of plugin check that need data beside the manifest (ADR-048
@@ -69,7 +70,7 @@ func (l ManifestLint) lint(files fs.FS, dir string, m Manifest) []string {
 	}
 	for _, n := range named {
 		for _, mark := range l.Marks {
-			if slices.Contains(words(n[1]), mark) {
+			if slices.Contains(launch.NameWords(n[1]), mark) {
 				out = append(out, fmt.Sprintf("the %s %q holds the mark %s (00-decisions.md §8.1)", n[0], n[1], mark))
 			}
 		}
@@ -81,27 +82,14 @@ func (l ManifestLint) lint(files fs.FS, dir string, m Manifest) []string {
 	for _, in := range m.Integrates {
 		for _, tier := range l.Tiers {
 			for _, n := range [][2]string{{"name", name}, {"title", m.Title}} {
-				if slices.Contains(words(n[1]), tier) {
+				if slices.Contains(launch.NameWords(n[1]), tier) {
 					out = append(out, fmt.Sprintf("the %s %q holds %q, which a third-party name never holds (T7)", n[0], n[1], tier))
 				}
 			}
 		}
-		if !strings.HasSuffix(name, "-"+in.System) || strings.Count(name, in.System) != 1 {
-			out = append(out, fmt.Sprintf("the name %q of a plugin that integrates %s is not <contribution noun>-%s or connector-%s, with the system once, after the noun (T7)", name, in.System, in.System, in.System))
-		}
-		if !strings.Contains(strings.ToLower(m.Title), " for "+in.System) {
-			out = append(out, fmt.Sprintf("the title %q does not read \"... for %s\", with the mark after \"for\" (T7)", m.Title, in.System))
-		}
+		out = append(out, launch.NameForm(name, m.Title, []string{in.System})...)
 	}
 	return out
-}
-
-// words returns the lowercase words of s, split at every rune that is not a letter or a
-// digit.
-// ponytail: a mark is found as a whole word, so a combined form such as two marks run
-// together passes; a substring match would flag ordinary words that hold a mark.
-func words(s string) []string {
-	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }
 
 // reservedOwner is the clause of step 1 on the reserved owners, decided by where the

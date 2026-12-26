@@ -70,12 +70,13 @@ func launchRow(r ComposedRow) launch.Row {
 	return launch.Row{
 		ID: r.ID, Plugin: r.Plugin, Parent: r.Parent, Config: plain(r.Config), Enabled: r.Enabled,
 		Required: r.Required, Group: r.Group, Roles: roleNames(r.Roles), Inject: refsInject(r),
-		Isolate: slices.Clone(r.Isolate), Intercept: rowIntercept(r), Origin: installedBundle(r),
+		Isolate: slices.Clone(r.Isolate), Intercept: rowIntercept(r), Origin: installedBundle(r), Scoped: r.Scoped,
+		Denied: r.Denied, Hooks: slices.Clone(r.Hooks), Registers: slices.Clone(r.Registers), Revision: r.Revision,
 	}
 }
 
 func launchComposition(c Composition) launch.Composition {
-	out := launch.Composition{Rows: make([]launch.Row, len(c.Rows)), Digest: launch.Digest(c.Digest)}
+	out := launch.Composition{Rows: make([]launch.Row, len(c.Rows)), Digest: launch.Digest(c.Digest), Lost: slices.Clone(c.Lost), Uncomposed: c.uncomposed()}
 	for i, r := range c.Rows {
 		out.Rows[i] = launchRow(r)
 	}
@@ -98,7 +99,7 @@ func entrySpecs(c Composition) []loaderdef.EntrySpec {
 		out = append(out, loaderdef.EntrySpec{
 			ID: r.ID, Parent: r.Parent, Plugin: r.Plugin, Config: cfg, Enabled: r.Enabled,
 			Roles: roleNames(r.Roles), Inject: refsInject(r), Isolate: slices.Clone(r.Isolate),
-			Intercept: rowIntercept(r), Origin: installedBundle(r),
+			Intercept: rowIntercept(r), Origin: installedBundle(r), Scoped: r.Scoped, Revision: r.Revision,
 		})
 	}
 	return out

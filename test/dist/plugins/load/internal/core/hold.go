@@ -19,8 +19,8 @@ import (
 	load "github.com/mutex-solutions/aiops-platform/test/dist/def/load/v0"
 )
 
-// openWait is more than the parts of a hold take to open, on top of the time that it lasts.
-const openWait = 10 * time.Second
+// closeWait is more than the transaction of a hold takes to commit.
+const closeWait = 10 * time.Second
 
 // child is a fiber of the row on a key that is no need of it, so that a restart of its
 // provider has a lease in its closure too.
@@ -141,7 +141,7 @@ func (l *leases) released() []load.Lease {
 }
 
 // Hold is load.Work.Hold.
-func (w *Work) Hold(ctx context.Context, d time.Duration) (*load.Held, error) {
+func (w *Work) Hold(ctx context.Context) (*load.Held, error) {
 	ctx, leave, err := w.enter(ctx)
 	if err != nil {
 		return nil, err
@@ -164,7 +164,7 @@ func (w *Work) Hold(ctx context.Context, d time.Duration) (*load.Held, error) {
 		w.holds.mu.Unlock()
 	}
 	// The transaction commits, whoever unloads meanwhile.
-	txctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d+openWait)
+	txctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	fail := func(err error) (*load.Held, error) {
 		cancel()
 		end()
@@ -206,7 +206,19 @@ func (w *Work) Hold(ctx context.Context, d time.Duration) (*load.Held, error) {
 			return fail(fmt.Errorf("no %s is open: %w", name, ctx.Err()))
 		}
 	}
-	held := &load.Held{Until: time.Now().Add(d), Tx: true, Job: true, Released: l.released}
-	time.AfterFunc(d, end)
-	return held, nil
+	open := func() (tx, job bool) {
+		select {
+		case <-h.end:
+			return false, false
+		default:
+			return len(ended) == 0, true
+		}
+	}
+	var once sync.Once
+	return &load.Held{Open: open, Released: l.released, End: func(after time.Duration) {
+		once.Do(func() {
+			time.AfterFunc(after+closeWait, cancel)
+			time.AfterFunc(after, end)
+		})
+	}}, nil
 }

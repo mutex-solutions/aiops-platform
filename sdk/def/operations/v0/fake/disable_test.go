@@ -100,7 +100,7 @@ func TestDisableWithoutWriteKeepsPinLikeLibrary(t *testing.T) {
 }
 
 // A remote disable with nothing to write does not submit a generation
-// (ADR-061 decision 17), so a refusal of the socket cannot affect it.
+// (ADR-061 decision 17), so a refusal of the process cannot affect it.
 func TestDisableWithoutWriteDoesNotSubmit(t *testing.T) {
 	id := conformance.EchoRemote.ID
 	row := launch.Row{ID: conformance.RemoteRow, Plugin: id, Origin: id}
@@ -108,7 +108,7 @@ func TestDisableWithoutWriteDoesNotSubmit(t *testing.T) {
 		Shipped:  conformance.Shipped,
 		Rendered: map[string]launch.Rendered{"dev": {Composition: launch.Composition{Rows: []launch.Row{row}}}},
 		Remote:   map[string]fake.Remote{id: {Profiles: []string{"dev"}}},
-		Socket:   operations.SubmitRefused,
+		Process:  operations.SubmitRefused,
 	})
 	root := kerneltest.New(t)
 	deftest.Active(t, root.Plugin(p, nil))
@@ -116,5 +116,25 @@ func TestDisableWithoutWriteDoesNotSubmit(t *testing.T) {
 	ch, err := ops.Disable(t.Context(), operations.RowRequest{Home: filepath.Join(t.TempDir(), "home"), Profile: "dev", Row: row.ID})
 	if err != nil || ch.Error != nil || ch.Result != nil || ch.Outcome != "" || len(ch.Written) != 0 || len(f.Units()) != 0 {
 		t.Errorf("Disable without a departure: %+v, %v; want no write, submission or unit action", ch, err)
+	}
+}
+
+// The fake writes the disable of a row that its Rendered lists as lost, as the library does:
+// a gate expects the row until an operator disables it (ADR-066 decision 6).
+func TestDisableOfALostRow(t *testing.T) {
+	_, p := fake.NewWith(fake.Config{
+		Shipped:  conformance.Shipped,
+		Rendered: map[string]launch.Rendered{"dev": {Composition: launch.Composition{Lost: []string{"pack:echo"}}}},
+	})
+	root := kerneltest.New(t)
+	deftest.Active(t, root.Plugin(p, nil))
+	_, _, ops := deftest.Consume(t, root, operations.Key)
+	for _, row := range []string{"pack:echo", "pack"} {
+		home := filepath.Join(t.TempDir(), "home")
+		ch, err := ops.Disable(t.Context(), operations.RowRequest{Home: home, Profile: "dev", Row: row})
+		h, herr := ops.Home(t.Context(), operations.HomeRequest{Home: home, Profile: "dev"})
+		if on, held := h.Enabled[row]; err != nil || herr != nil || on || !held {
+			t.Errorf("Disable of %s = %+v, %v; want the departure written", row, ch, err)
+		}
 	}
 }

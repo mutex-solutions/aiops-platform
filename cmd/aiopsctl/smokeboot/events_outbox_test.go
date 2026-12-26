@@ -423,10 +423,11 @@ func TestEventsOutboxKeepsUpOnDSN(t *testing.T) {
 }
 
 // TestEventsOutboxHandsOverOnDSN: a backlog takes several attempts, and none of them waits for
-// long until the one before it is known to have ended.
+// long until the one before it is known to have ended. An attempt goes on for 5 s, so the time of
+// eight is enough, however many events the machine delivers in it.
 func TestEventsOutboxHandsOverOnDSN(t *testing.T) {
 	t.Parallel()
-	const n = 5000
+	const n, most = 5000, 40 * time.Second
 	s := newOutboxSite(t, 10)
 	var last time.Time // the handler is called by one attempt at a time
 	var longest time.Duration
@@ -440,16 +441,16 @@ func TestEventsOutboxHandsOverOnDSN(t *testing.T) {
 	}, "work")
 	begun := time.Now()
 	r.emitAll(t, "tenant-a", "work", numbered("e", n)...)
-	// How long all of them take is the machine's: only a stall fails it.
-	for seen, since := 0, time.Now(); seen < n; time.Sleep(50 * time.Millisecond) {
-		if c := r.called(); c > seen {
-			seen, since = c, time.Now()
-		} else if time.Since(since) > 10*time.Second {
-			t.Fatalf("no event came for 10s, after %d of %d", seen, n)
-		}
+	eventually(t, 30*time.Second, "the first event", func() bool { return r.called() > 0 })
+	for first := time.Now(); r.called() < n && time.Since(first) < most; {
+		time.Sleep(50 * time.Millisecond)
 	}
+	ended, called := time.Now(), r.called()
 	s.unload(r.fiber) // which waits for the handler
-	t.Logf("%d events in %s, and at the most %s without one", n, time.Since(begun), longest)
+	if called < n {
+		longest = max(longest, ended.Sub(last))
+	}
+	t.Logf("%d events in %s, and at the most %s without one", called, ended.Sub(begun), longest)
 	if longest > 3*time.Second {
 		t.Errorf("nothing was delivered for %s", longest)
 	}
@@ -612,6 +613,7 @@ func TestEventsOutboxRestartsOnDSN(t *testing.T) {
 	s := newOutboxSite(t, 10)
 	r := subscriber(t, s.env, "reader", nil, "work")
 	var acknowledged []string
+	var emits atomic.Int64 // len(acknowledged), for this goroutine
 	stop, stopped := make(chan struct{}), make(chan struct{})
 	ctx := tenantsfake.As(context.Background(), "tenant-a")
 	go func() {
@@ -625,24 +627,28 @@ func TestEventsOutboxRestartsOnDSN(t *testing.T) {
 			id := fmt.Sprintf("e-%05d", i)
 			if err := r.try(ctx, "work", id); err == nil {
 				acknowledged = append(acknowledged, id)
+				emits.Add(1)
 			} else if !errors.Is(err, kernel.ErrInactive) {
 				t.Errorf("emit during a restart = %v", err)
 			}
 		}
 	}()
-	for range 3 {
+	// A second of emits, and more of it where they are slow.
+	load := func() {
+		begun := emits.Load()
 		time.Sleep(time.Second)
+		eventually(t, time.Minute, "25 emits", func() bool { return emits.Load() >= begun+25 })
+	}
+	for range 3 {
+		load()
 		s.unload(s.env.Provider) // and with it the reader, which needs it
 		s.env.Provider = s.env.Remount(t)
 		s.waitActive(r.fiber, "the reader")
 	}
-	time.Sleep(time.Second)
+	load()
 	close(stop)
 	<-stopped
 	eventually(t, 15*time.Second, "every acknowledged event", func() bool { return len(once(r.took("tenant-a"))) >= len(acknowledged) })
-	if len(acknowledged) < 100 {
-		t.Errorf("%d emits, too few to judge", len(acknowledged))
-	}
 	s.same("the events in order", once(r.took("tenant-a")), acknowledged...)
 	t.Logf("%d events and %d repeats over 3 restarts", len(acknowledged), len(r.took("tenant-a"))-len(acknowledged))
 }

@@ -1,0 +1,4 @@
+[
+  {"argv": ["agent", "list"], "delay": "0s"},
+  {"argv": ["agent", "token", "create"], "delay": "0s"}
+]

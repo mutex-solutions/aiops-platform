@@ -3,7 +3,8 @@
 // Package sidecarsstatic is the row sidecars-static, the provider of the sidecars key
 // on a self-host (ADR-063 decision 39; ADR-047 decisions 29, 53, 54 and 61 to 67;
 // ADR-041 decisions 18 and 49). It names the endpoint of each shared plugin instance
-// from the endpoint table $AIOPS_HOME/sidecars.json, which aiopsctl writes; it never
+// from the endpoint table $AIOPS_HOME/remote/sidecars.json, which aiopsctl and the plugin manager
+// write, or where that is absent from $AIOPS_HOME/sidecars.json, where it was before S6a; it never
 // dials or probes an instance.
 //
 // It reads the home from cmdline and fails its load with none. It keeps no copy of the
@@ -89,7 +90,7 @@ func apply(c *kernel.Context, _ *Config) error {
 		return fmt.Errorf("%s: no home (--home or $AIOPS_HOME), so no endpoint table <home>/%s (ADR-047 decision 65)", ID, def.TableFile)
 	}
 	r := &row{act: c, clk: clock.Key.Of(c), ask: launch.SidecarsRecheckKey.Of(c), log: kernel.LoggerKey.Of(c).For(c),
-		path: filepath.Join(home, def.TableFile), holds: map[string]*hold{}, wake: make(chan struct{}, 1)}
+		paths: [2]string{filepath.Join(home, def.TableFile), filepath.Join(home, def.TableBefore)}, holds: map[string]*hold{}, wake: make(chan struct{}, 1)}
 	if err := def.Key.ProvideFor(c, func(caller *kernel.Context) def.Sidecars {
 		return view{r: r, names: names(caller)}
 	}, kernel.Available(func(caller *kernel.Context) bool { return r.admits(names(caller)) })); err != nil {
@@ -99,23 +100,27 @@ func apply(c *kernel.Context, _ *Config) error {
 	return nil
 }
 
-// names returns the instances that the consumer caller names in its need.
+// names returns the instances that the consumer caller names in its need: of the key, or of its
+// bound form for a copy in the tree of a tenant, which waits for the key beside it
+// (ADR-065, the addition on T10).
 func names(caller *kernel.Context) []string {
 	var out []string
-	for _, in := range kernel.Intercepts[def.Instances](caller, def.Key) {
-		out = append(out, in...)
+	for _, k := range []kernel.AnyKey{def.Key, def.Bound} {
+		for _, in := range kernel.Intercepts[def.Instances](caller, k) {
+			out = append(out, in...)
+		}
 	}
 	return out
 }
 
 // row is one activation of the row.
 type row struct {
-	act  *kernel.Context
-	clk  clock.Clock
-	ask  launch.SidecarsRecheck
-	log  *slog.Logger
-	path string
-	wake chan struct{} // one slot: the holds changed
+	act   *kernel.Context
+	clk   clock.Clock
+	ask   launch.SidecarsRecheck
+	log   *slog.Logger
+	paths [2]string     // of the table, and of the one that is read where the first is absent
+	wake  chan struct{} // one slot: the holds changed
 
 	mu    sync.Mutex
 	holds map[string]*hold
@@ -362,7 +367,13 @@ func (r *row) recheck() {
 // cannot read or that is not the closed form gives nil and false, and its fault is
 // logged once.
 func (r *row) read() (map[string]line, bool) {
-	b, err := os.ReadFile(r.path)
+	path := r.paths[0]
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		if old, oerr := os.ReadFile(r.paths[1]); !errors.Is(oerr, fs.ErrNotExist) {
+			path, b, err = r.paths[1], old, oerr
+		}
+	}
 	var t map[string]line
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -378,7 +389,7 @@ func (r *row) read() (map[string]line, bool) {
 	}
 	if f := err.Error(); f != r.fault {
 		r.fault = f
-		r.log.Warn("sidecars-static: the endpoint table is not read, so no instance is ready", "path", r.path, "fault", f)
+		r.log.Warn("sidecars-static: the endpoint table is not read, so no instance is ready", "path", path, "fault", f)
 	}
 	return nil, false
 }

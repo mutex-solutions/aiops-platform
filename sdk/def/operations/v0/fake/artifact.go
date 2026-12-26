@@ -32,6 +32,18 @@ type artifact struct {
 	image   string // the digest of the image of remote code, "" for other code
 }
 
+// byDigest returns where the fake holds the signed artifact of digest, "" for none.
+func (f *Fake) byDigest(digest string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for where, a := range f.artifacts {
+		if a.in.Digest == digest && len(a.signers) > 0 {
+			return where
+		}
+	}
+	return ""
+}
+
 // artifactAt returns the artifact at a layout or a spec, or a refusal.
 func (f *Fake) artifactAt(where string) (*artifact, error) {
 	f.mu.Lock()
@@ -150,12 +162,16 @@ func (s served) Push(_ context.Context, r operations.PushRequest) (operations.Pu
 	})
 }
 
-func (s served) Inspect(_ context.Context, r operations.SpecRequest) (operations.Inspected, error) {
+func (s served) Inspect(ctx context.Context, r operations.SpecRequest) (operations.Inspected, error) {
 	return do(s, "Inspect", func() (operations.Inspected, error) {
-		if err := layoutSpec(r.Spec); err != nil {
+		via, err := s.f.named(ctx, r)
+		if err != nil {
 			return operations.Inspected{}, err
 		}
-		a, err := s.f.artifactAt(r.Spec)
+		a, err := s.f.artifactAt(via.Spec)
+		if err == nil {
+			err = asListed(via, a)
+		}
 		if err != nil {
 			return operations.Inspected{}, err
 		}
@@ -165,12 +181,12 @@ func (s served) Inspect(_ context.Context, r operations.SpecRequest) (operations
 
 // Verify verifies the signature by the key ids that signed the artifact, against the
 // signers of the home that cover its id and runtimes; the fake runs no suite.
-func (s served) Verify(_ context.Context, r operations.SpecRequest) (operations.Verified, error) {
+func (s served) Verify(ctx context.Context, r operations.SpecRequest) (operations.Verified, error) {
 	return do(s, "Verify", func() (operations.Verified, error) {
 		if err := seedOf(r.Seed, true); err != nil {
 			return operations.Verified{}, err
 		}
-		a, signer, err := s.f.signer(r.Home, r.Spec)
+		a, signer, _, err := s.f.signer(ctx, r)
 		if err == nil {
 			err = seedOf(r.Seed, a.image != "")
 		}
@@ -192,18 +208,23 @@ func (s served) Verify(_ context.Context, r operations.SpecRequest) (operations.
 	})
 }
 
-// signer returns the artifact at spec and the first signer of the home at dir that
-// covers its id and runtimes and signed it.
-func (f *Fake) signer(dir, spec string) (*artifact, string, error) {
+// signer returns the artifact that r names, the first signer of its home that covers its id and
+// runtimes and signed it, and what an index lists of it.
+func (f *Fake) signer(ctx context.Context, r operations.SpecRequest) (*artifact, string, operations.Found, error) {
+	dir := r.Home
 	if err := homeOf(dir); err != nil {
-		return nil, "", err
+		return nil, "", operations.Found{}, err
 	}
-	if err := layoutSpec(spec); err != nil {
-		return nil, "", err
-	}
-	a, err := f.artifactAt(spec)
+	via, err := f.named(ctx, r)
 	if err != nil {
-		return nil, "", err
+		return nil, "", via, err
+	}
+	a, err := f.artifactAt(via.Spec)
+	if err == nil {
+		err = asListed(via, a)
+	}
+	if err != nil {
+		return nil, "", via, err
 	}
 	f.mu.Lock()
 	signers := f.home(dir).state.signers
@@ -214,7 +235,7 @@ func (f *Fake) signer(dir, spec string) (*artifact, string, error) {
 			!slices.ContainsFunc(a.in.Runtimes, func(rt string) bool { return !slices.Contains(sg.Runtimes, rt) })
 	})
 	if i < 0 {
-		return nil, "", refused("check 5: no signer of the home that covers %s signed it", a.in.ID)
+		return nil, "", via, refused("check 5: no signer of the home that covers %s signed it", a.in.ID)
 	}
-	return a, signers[i].KeyID, nil
+	return a, signers[i].KeyID, via, nil
 }

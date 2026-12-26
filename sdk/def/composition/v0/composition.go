@@ -5,8 +5,27 @@ package composition
 import "github.com/mutex-solutions/aiops-platform/sdk/kernel"
 
 // Key is the composition key, class `-` (open) at major 0
-// (03-c3-kernel.md:64; plugin-system-2026-11.md §5).
-var Key = kernel.NewKey[Reader]("composition", 0)
+// (03-c3-kernel.md:64; plugin-system-2026-11.md §5). Its intercept config is RowInfo,
+// which the provider alone writes (RowOf).
+var Key = kernel.NewKey[Reader]("composition", 0, kernel.InterceptConfig[RowInfo]())
+
+// RowInfo names the row that a context belongs to. The loader attaches it to the context
+// of each row it mounts, as an intercept of Key and not as a scope value, which would hide
+// the row from every kernel.Unscoped dispatch (added at 0.3; ADR-065 decision 8). Gate
+// check 8 refuses a row whose own intercept, or that of a group, names Key.
+type RowInfo struct{ ID string }
+
+// RowOf returns the id of the row that c belongs to: the nearest value, so a child of a
+// group reads its own id and a fiber that a row mounts reads the row's. The copy of a row
+// of tenant scope reads the id of its entry, "@<tenant>/<row id>". ok is false for a
+// context that no row holds (added at 0.3; ADR-065 decision 8).
+func RowOf(c *kernel.Context) (id string, ok bool) {
+	rows := kernel.Intercepts[RowInfo](c, Key)
+	if len(rows) == 0 {
+		return "", false
+	}
+	return rows[len(rows)-1].ID, true
+}
 
 // Scope is the scope of a generation. Layer 5 and the tenant scope arrive at S4b
 // (03-c3-kernel.md:386), so at S1 only ScopeProcess has a generation.
@@ -34,8 +53,30 @@ type Row struct {
 	Parent        string       // composed id of the enclosing group, or ""
 	Origin        string       // top-level artifact inherited by this row, even while PENDING; empty for none (0.2)
 	State         kernel.State // the row's fiber state now; PENDING when Fiber is 0
-	Hooks         []string     // hook names the row declares in Plugin.Hooks
+	Hooks         []string     // hook names the row declares in Plugin.Hooks; nil on a Denied row where nothing says them
 	Registrations []string     // what the row registered, by label, as effects
+	// Scoped is set in Generation.Unmounted on a row of tenant scope that nothing else
+	// keeps from running: it is enabled, of the role of the process and under mounted
+	// groups, and tenant-trees mounts it once per tenant. A gate therefore tells a
+	// listener that every tenant must have from one that is disabled (added at 0.3;
+	// ADR-065 decision 5). It is set beside Denied too, and then nothing mounts the row.
+	Scoped bool
+	// Denied is set in Generation.Unmounted on a row that admission alone keeps
+	// from running: it is enabled, of the role of the process and under such groups, and the gate
+	// of admission detached it or a group above it. A gate expects its listener as that of
+	// a row that is not ACTIVE, until an operator disables the row. An enabled row of an
+	// installed artifact whose bundle did not compose is listed so too, with its ID alone
+	// (added at 0.3; ADR-066 decision 6).
+	Denied bool
+	// Registers lists, in a Generation, the registries that the plugin of the row
+	// contributes to (Spec.Registers), by key name. So a registry knows of a contribution
+	// of a tenant's tree that has not come yet (added at 0.3; ADR-065 decision 5). On a Denied
+	// row it and Scoped are what the kept manifest says, as Hooks is.
+	Registers []string
+	// Revision changes when the config of the row does, and says nothing of it. What a copy
+	// registered under one revision is no answer for the next, so a row of Mounted has the
+	// one that it was mounted with, which is that of loader.EntrySpec (added at 0.3).
+	Revision string
 }
 
 // Generation is one committed generation of one scope: its rows. The documents
@@ -48,11 +89,19 @@ type Generation struct {
 	Scope Scope
 	Rows  []Row
 	// Unmounted lists, in their order, the rows of the committed composition that this
-	// process mounts no fiber for: disabled, of another role, or under such a row. Their
+	// process mounts no fiber for: disabled, of another role, under such a row, or of
+	// tenant scope (Row.Scoped). Their
 	// Fiber is 0 and their State PENDING, whatever a candidate mounts under their id. A
 	// row in neither list is not in the composition, which is how a reader tells a
 	// disabled row from a removed one (added at 0.2; ADR-042 decision 3).
 	Unmounted []Row
+	// Uncomposed lists, sorted, the plugin ids of the installed artifacts of the committed
+	// composition whose bundle did not compose. Of their rows Unmounted has at most the enabled
+	// ones, by their ids, and nobody can tell which plugins they are of: the artifact's own, or
+	// instantiable ones of the distribution (ADR-047 decision 11). So while there is an artifact
+	// here, none of these with no row is known to be out of the composition (added at 0.3;
+	// ADR-042 decision 3).
+	Uncomposed []string
 }
 
 // Reader is what the composition key serves. It has no mutating method and every

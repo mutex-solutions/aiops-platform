@@ -4,7 +4,7 @@
 # A stateful plugin of the residue and purge cases (ADR-064 decision 33).
 manifestVersion: "1.0"
 id: aiops-test/ledger-two
-version: 0.3.0-s3.exit # that of the exit of S3, which packs the module that its release links
+version: 0.0.0-rc.1 # that of the test release, whose module the exit of S3 packs
 title: Ledger two
 description: Test-only owner of a namespace of every durable kind, which it fills when a test asks.
 license: Apache-2.0
@@ -40,11 +40,11 @@ durable:
 requires:
   pluginApi: "0.6"
   definitions:
-    blob: ["0.1"]
-    events: ["0.1"]
-    jobs: ["0.1"]
-    kv: ["0.1"]
-    launch: ["0.8"]
-    secrets: ["0.1"]
-    sql: ["0.1"]
-    tenants: ["0.1"]
+    blob: ["0.2"]
+    events: ["0.2"]
+    jobs: ["0.2"]
+    kv: ["0.2"]
+    launch: ["0.9"]
+    secrets: ["0.2"]
+    sql: ["0.2"]
+    tenants: ["0.2"]

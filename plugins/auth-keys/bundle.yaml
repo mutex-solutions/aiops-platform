@@ -1,0 +1,4 @@
+# The row of aiops/auth-keys as an artifact carries it: one row, disabled. It runs on the worker
+# role (03-c3-kernel.md section 9); aiops-stack composes it at S7.
+- insert:
+    - {id: auth-keys, plugin: aiops/auth-keys, roles: [worker], enabled: false}

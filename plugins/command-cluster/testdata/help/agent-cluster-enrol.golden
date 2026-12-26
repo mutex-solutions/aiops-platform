@@ -1,0 +1,17 @@
+usage: aiopsctl agent cluster enrol --edge-url <url> --cluster <name> [--pods <n>] [--token-file <file>] [--rotation <text>] [--replace] [--secret <name>]
+
+Enrol the cluster that this runs in, or keep or rotate the client that it has.
+
+Flags:
+  --edge-url <url>     where agents reach the gateway, an https address
+  --cluster <name>     the name of the cluster, which is the label cluster of what it sends
+  --pods <n>           how many collector pods the cluster runs
+  --token-file <file>  the bootstrap token, read when the cluster has no client
+  --rotation <text>    a value that differs from the last one asks for a new secret of the same client
+  --replace            enrol again with the bootstrap token when the client of the cluster is refused
+  --secret <name>      the Secret that holds the client
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

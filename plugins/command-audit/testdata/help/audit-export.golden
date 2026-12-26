@@ -1,0 +1,11 @@
+usage: aiopsctl audit export [--tenant <id>]
+
+Print an audit chain of the site, one page of JSON for each line.
+
+Flags:
+  --tenant <id>  the tenant whose chain it has to be, that of the token; or platform, for the chain of the platform, which the internal listener serves (default: the tenant of the token)
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

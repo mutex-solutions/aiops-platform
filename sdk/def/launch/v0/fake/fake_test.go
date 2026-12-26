@@ -5,6 +5,7 @@ package fake_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -18,7 +19,7 @@ import (
 
 var allKeys = []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey,
 	launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey,
-	launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey}
+	launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey, launch.LogTapKey}
 
 func needAll() []kernel.Dep {
 	var d []kernel.Dep
@@ -303,6 +304,7 @@ func TestKeysAreProviderBound(t *testing.T) {
 		"moduleSchemas":       func(c *kernel.Context) error { return launch.ModuleSchemasKey.Provide(c, nil) },
 		"drained":             func(c *kernel.Context) error { return launch.DrainedKey.Provide(c, nil) },
 		"availabilityRecheck": func(c *kernel.Context) error { return launch.AvailabilityRecheckKey.Provide(c, nil) },
+		"logTap":              func(c *kernel.Context) error { return launch.LogTapKey.Provide(c, nil) },
 	}
 	for name, provide := range rogues {
 		t.Run(name, func(t *testing.T) {
@@ -325,11 +327,11 @@ func TestProfileContextAndAppExitAreConsumerBound(t *testing.T) {
 		providers[k] = []kernel.Plugin{plugin}
 	}
 	bound := []kernel.AnyKey{launch.ProfileContextKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey,
-		launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey}
+		launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey, launch.LogTapKey}
 	listed := deftest.Plugin("aiops/listed", []kernel.Dep{kernel.Need(launch.ProfileContextKey), kernel.Need(launch.AppExitKey),
 		kernel.Need(launch.RemoteHandshakeKey), kernel.Need(launch.SidecarsRecheckKey),
 		kernel.Need(launch.ModuleTableKey), kernel.Need(launch.ModuleSchemasKey),
-		kernel.Need(launch.DrainedKey), kernel.Need(launch.AvailabilityRecheckKey)}, nil, nil, func(c *kernel.Context) error {
+		kernel.Need(launch.DrainedKey), kernel.Need(launch.AvailabilityRecheckKey), kernel.Need(launch.LogTapKey)}, nil, nil, func(c *kernel.Context) error {
 		_ = launch.ProfileContextKey.Of(c).Committed()
 		launch.AppExitKey.Of(c).RequestExit(launch.ExitRequest{Reason: launch.ExitRestoreFail})
 		_ = launch.RemoteHandshakeKey.Of(c)
@@ -339,6 +341,9 @@ func TestProfileContextAndAppExitAreConsumerBound(t *testing.T) {
 		_, _ = launch.ModuleTableKey.Of(c).Lookup(kernel.Entry{}, "")
 		_, _ = launch.ModuleSchemasKey.Of(c).Lookup(kernel.Entry{}, "")
 		if err := launch.DrainedKey.Of(c).Register(c, launch.CatalogKey, func(context.Context) (bool, error) { return true, nil }); err != nil {
+			return err
+		}
+		if err := launch.LogTapKey.Of(c).Attach(c, slog.DiscardHandler); err != nil {
 			return err
 		}
 		return launch.AvailabilityRecheckKey.Of(c).Recheck(launch.CatalogKey)

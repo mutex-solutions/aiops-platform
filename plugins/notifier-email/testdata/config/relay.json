@@ -1,0 +1,1 @@
+{"host": "mail.example.com", "from": "AIOps <aiops@example.com>", "to": ["sre@example.com"], "username": "aiops", "receives": ["incidents", "approvals", "digests", "pages"]}

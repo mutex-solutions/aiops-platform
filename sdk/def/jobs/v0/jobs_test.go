@@ -77,3 +77,51 @@ func TestParseCronRefuses(t *testing.T) {
 		}
 	}
 }
+
+func TestBucket(t *testing.T) {
+	at := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	b := jobs.Bucket{Left: 3, At: at}
+	for range 3 {
+		if wait := b.Take(3, at); wait != 0 {
+			t.Fatalf("a full bucket of 3 refused a job for %s", wait)
+		}
+	}
+	wait := b.Take(3, at)
+	if wait < 20*time.Second || wait > 20*time.Second+time.Millisecond {
+		t.Fatalf("an empty bucket of 3 a minute waits %s, want 20 s", wait)
+	}
+	if again := b.Take(3, at.Add(wait)); again != 0 {
+		t.Fatalf("no token after the wait: %s", again)
+	}
+	// A full one gives its tokens at once and refills in the same minute, and from then on gives
+	// rate a minute.
+	for _, rate := range []jobs.Rate{2, 60, 600} {
+		var full jobs.Bucket
+		in := [3]int{}
+		for step := range 3 * 6000 { // of 10 ms
+			if full.Take(rate, at.Add(time.Duration(step)*10*time.Millisecond)) == 0 {
+				in[step/6000]++
+			}
+		}
+		if most := int(rate); in[0] < most || in[0] >= 2*most || in[1] > most || in[2] > most {
+			t.Errorf("a rate of %d starts %v jobs in the first minutes", rate, in)
+		}
+	}
+	// A clock that goes back gives nothing and takes nothing.
+	if back := b.Take(3, at); back < 20*time.Second || !b.At.Equal(at.Add(wait)) {
+		t.Fatalf("a clock that went back: %s, %s", back, b.At)
+	}
+	// A steady rate below the budget is never refused.
+	b = jobs.Bucket{Left: 3, At: at}
+	for i := range 100 {
+		if wait := b.Take(3, at.Add(time.Duration(i)*21*time.Second)); wait != 0 {
+			t.Fatalf("job %d of one each 21 s was refused for %s", i, wait)
+		}
+	}
+	for range 3 {
+		b.Take(3, at.Add(24*time.Hour))
+	}
+	if b.Take(3, at.Add(24*time.Hour)) == 0 {
+		t.Fatal("a day of rest gave more than a full bucket")
+	}
+}

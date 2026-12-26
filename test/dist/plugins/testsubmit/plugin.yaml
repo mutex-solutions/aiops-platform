@@ -27,5 +27,5 @@ requires:
   pluginApi: "0.6"
   definitions:
     clock: ["0.1"]
-    launch: ["0.8"]
-    reload: ["0.3"]
+    launch: ["0.9"]
+    reload: ["0.4"]

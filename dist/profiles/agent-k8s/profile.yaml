@@ -1,0 +1,5 @@
+# The agent-k8s profile: the values of the chart aiops-agent for a customer's cluster
+# (00-decisions.md section 6.3; 08-profiles-roadmap-adrs.md section 1.4). No process boots it: aiopsctl agent
+# render runs its rows, with no database (ADR-061 decision 89; ADR-005 decision 5).
+kind: agent
+bundles: [agent-base, agent-k8s]

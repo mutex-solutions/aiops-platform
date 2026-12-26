@@ -7,16 +7,19 @@ import (
 	"testing"
 
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 	zzplugin "github.com/mutex-solutions/aiops-platform/test/dist/plugins/sql-probe"
 )
 
 func TestCycle(t *testing.T) {
+	tenantsFake, tenantsPlugin := tenantsfake.New()
 	sqlFake := sqlfake.For(t, zzplugin.Plugin)
 	launchFake, launchPlugin := launchfake.New()
 	launchFake.Flags = map[string]string{"home": t.TempDir()}
 	cycle.Run(t, zzplugin.Plugin, nil, nil,
+		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
 		cycle.Fake{Plugin: sqlFake.Plugin, Inventory: sqlFake.Fake.Inventory},
 		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
 	)

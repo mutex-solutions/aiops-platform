@@ -1,0 +1,12 @@
+[Unit]
+Description=The network allow-list of the remote plugin acme/echo-remote
+Requires=docker.service
+After=docker.service
+PartOf=remote-plugin-acme--echo-remote-1076b3611030feea.service
+[Service]
+ExecStartPre=-docker network create --internal --ipv6=false -o com.docker.network.bridge.gateway_mode_ipv4=isolated -o com.docker.network.bridge.gateway_mode_ipv6=isolated remote-plugin-acme--echo-remote-1076b3611030feea
+ExecStartPre=sh -c "r=$$(docker network inspect --format '{{.Driver}}/{{.Internal}}/{{.EnableIPv6}}/{{range $$k, $$v := .Options}}{{$$k}}={{$$v}};{{end}}/{{range .IPAM.Config}}{{if .Gateway.IsValid}}{{.Gateway}}{{end}}{{end}}' remote-plugin-acme--echo-remote-1076b3611030feea); [ \"$$r\" = \"bridge/true/false/com.docker.network.bridge.gateway_mode_ipv4=isolated;com.docker.network.bridge.gateway_mode_ipv6=isolated;/\" ] || { echo \"network remote-plugin-acme--echo-remote-1076b3611030feea is not the network of the unit: $$r\"; exit 1; }"
+ExecStartPre=-docker network create --ipv6=false remote-plugin-acme--echo-remote-1076b3611030feea-egress
+ExecStartPre=sh -c "r=$$(docker network inspect --format '{{.Driver}}/{{.Internal}}/{{.EnableIPv6}}' remote-plugin-acme--echo-remote-1076b3611030feea-egress); [ \"$$r\" = \"bridge/false/false\" ] || { echo \"network remote-plugin-acme--echo-remote-1076b3611030feea-egress is not the routed network of the unit: $$r\"; exit 1; }"
+ExecStart=docker run --rm --name remote-plugin-acme--echo-remote-1076b3611030feea-egress --network remote-plugin-acme--echo-remote-1076b3611030feea --network-alias egress --network remote-plugin-acme--echo-remote-1076b3611030feea-egress --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges --sysctl net.ipv4.ip_forward=0 --entrypoint /aiops registry.test/site/aiops@sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd egress --listen 0.0.0.0:3128 --allow "[2001:db8::1]:8443" --allow api.example:443 --refuse 169.254.0.0/16 --refuse fe80::/10
+ExecStop=docker stop remote-plugin-acme--echo-remote-1076b3611030feea-egress

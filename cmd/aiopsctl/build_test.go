@@ -16,12 +16,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/sumdb/dirhash"
 	modzip "golang.org/x/mod/zip"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/dist"
 	"github.com/mutex-solutions/aiops-platform/internal/authoring"
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
@@ -257,7 +259,7 @@ func TestDistBuildSignAndUse(t *testing.T) {
 // a pseudo-version no tag carries into a module source ahead of src, prints its sum,
 // runs step 5 of plugin check on it, whose statement the throwaway manifest records for
 // check 10, builds a throwaway distribution and boots its test-only profile, where every row of
-// aiops-core but reload-socket, which a --patch disables, and of aiops-base, on the test
+// aiops-core and of aiops-base, on the test
 // store, is ACTIVE and the echo row waits for echoers, which nothing provides, so smoke passes (ADR-060 decision 58,
 // reading 1; ADR-062 decision 27); so does smoke of a command row, whose suite reads the
 // cases of its fixtures/commands/. On the local path verify builds the module at the
@@ -271,9 +273,11 @@ func smokeAndVerify(t *testing.T, manifest []byte, release, src, dir string, ech
 	tools := authoring.New()
 	tools.Signed, tools.Progress = manifest, &progress
 	b, err := tools.Build(t.Context(), launch.BuildRequest{Plugin: dir, Against: release, ModCache: src, Builder: builderPath})
-	want := map[string]string{"clock": "ACTIVE", "config-refs": "ACTIVE", "loader": "ACTIVE", "readiness": "ACTIVE", "reload": "ACTIVE",
-		"restart-policy": "ACTIVE", "sql-postgres": "ACTIVE", "sql-platform": "ACTIVE", "durable": "ACTIVE", "telemetry": "ACTIVE", "tenant-handle": "ACTIVE", "kv-postgres": "ACTIVE", "jobs-queue": "ACTIVE", "http-server": "ACTIVE", "events-outbox": "ACTIVE", "kek-local-file": "ACTIVE", "secrets": "ACTIVE", "limiter": "ACTIVE", "blob-s3": "ACTIVE",
-		"echo": "PENDING [echoers]"}
+	want := map[string]string{"loader": "ACTIVE", "echo": "PENDING [echoers]"}
+	for _, id := range serverRows(t) {
+		want[id] = "ACTIVE"
+	}
+	want["plugin-index"], want["plugin-manager"] = "PENDING [operations]", "PENDING [operations pluginIndex]"
 	got := map[string]string{}
 	for _, r := range b.Rows {
 		got[r.ID] = string(r.State)
@@ -319,7 +323,7 @@ func smokeAndVerify(t *testing.T, manifest []byte, release, src, dir string, ech
 		statement = d.Plugins["acme/echo"].Attestation
 	}
 	if err != nil || !strings.Contains(progress.String(), "suites: go test "+echo.path+"/...") || !strings.Contains(progress.String(), "suites: the suite of echoers on "+echo.path) ||
-		!strings.Contains(string(statement), `"echoers":{"version":"0.2","suite":5,"halves":["obligations"]}`) {
+		!strings.Contains(string(statement), `"echoers":{"version":"0.2","suite":6,"halves":["obligations"]}`) {
 		t.Errorf("plugin verify of %s: %v, the statement %s\n%s", echo.path, err, statement, progress.String())
 	}
 	badDir := filepath.Join(filepath.Dir(dir), "badecho")
@@ -335,6 +339,23 @@ func smokeAndVerify(t *testing.T, manifest []byte, release, src, dir string, ech
 		Builder: builderPath}); err == nil || !strings.Contains(err.Error(), "dist.yaml lists") {
 		t.Errorf("plugin verify of a sum the module source does not serve: %v", err)
 	}
+}
+
+// serverRows returns the enabled rows of aiops-core and aiops-base, which plugin smoke boots.
+func serverRows(t *testing.T) []string {
+	t.Helper()
+	home := fstest.MapFS{"profiles/smoke/profile.yaml": {Data: []byte("bundles: [aiops-core, aiops-base]\n")}}
+	c, _, err := boot.Compose(boot.Sources{Profile: "smoke", Home: home, Bundles: dist.Shipped()}, boot.Options{Server: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, r := range c.Rows {
+		if r.Enabled {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids
 }
 
 func goEnv(t *testing.T, name string) string {

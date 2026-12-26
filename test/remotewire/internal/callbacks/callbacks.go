@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package callbacks is the remote Go test consumer of the callbacks of S3: kv, blob,
-// secrets, metrics and tracer, and the log of its row (ADR-064 decision 39). It is one
+// Package callbacks is the remote Go test consumer of the callbacks of S3 and S5: kv, blob,
+// secrets, audit, metrics and tracer, and the log of its row (ADR-064 decision 39). It is one
 // plugin under the id that its main gives, so that two of them show that neither reaches
 // the data of the other. python/tests/plugins/callbacks_user does the same in Python.
 //
@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"syscall"
 
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	blob "github.com/mutex-solutions/aiops-platform/sdk/def/blob/v0"
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0"
@@ -52,6 +53,7 @@ scope: [process]
 runtimes: [remote]
 entrypoint: ./` + path.Base(id) + `
 uses:
+  - {key: audit, major: 0, as: need}
   - {key: blob, major: 0, as: need}
   - {key: kv, major: 0, as: need}
   - {key: metrics, major: 0, as: want}
@@ -76,7 +78,7 @@ durable:
   - {kind: secretScope}
 requires:
   remoteProtocol: [0]
-  definitions: {blob: ["0.1"], echoers: ["0.2"], kv: ["0.1"], metrics: ["0.1"], secrets: ["0.1"], tracer: ["0.1"]}
+  definitions: {audit: ["0.1"], blob: ["0.2"], echoers: ["0.2"], kv: ["0.2"], metrics: ["0.1"], secrets: ["0.2"], tracer: ["0.1"]}
 `)
 }
 
@@ -100,7 +102,7 @@ const notFound = "not found"
 func Plugin(id string) kernel.Plugin {
 	return plugin.Define(plugin.Spec[Config]{
 		ID: id,
-		Inject: []kernel.Dep{kernel.Need(echoers.Key), kernel.Need(kv.Key), kernel.Need(blob.Key), kernel.Need(secrets.Key),
+		Inject: []kernel.Dep{kernel.Need(echoers.Key), kernel.Need(kv.Key), kernel.Need(blob.Key), kernel.Need(secrets.Key), kernel.Need(audit.Key),
 			kernel.Want(metrics.Key), kernel.Want(tracer.Key), kernel.Need(kernel.LoggerKey)},
 		Registers: []kernel.AnyKey{echoers.Key},
 		Durable:   sd.Spec{KV: true, Blob: true, Secrets: true},
@@ -169,8 +171,16 @@ func (u *user) do(ctx context.Context, r Config) (string, error) {
 			return notFound, nil
 		}
 		return string(v), err
+	case "audit.append":
+		return "", audit.Key.Of(u.c).Append(ctx, audit.Record{Actor: "somebody", Action: r.Key, Object: r.Value, Detail: map[string]string{"by": u.name}})
 	case "secrets.put":
 		return u.putSecret(ctx, r)
+	case "tenants.info": // the manifest does not use it
+		_, err := secretsOf.Load().Callback(ctx, "tenants@0.2", "Info", nil, nil)
+		if err == nil {
+			return "", errors.New("the kernel answered a callback that uses does not list")
+		}
+		return err.Error(), nil
 	case "telemetry":
 		ctx, span := u.tracer.Start(ctx, "aiops_callbacks_call", tracer.Attr{Key: "key", Value: r.Key})
 		u.calls.Record(ctx, 1, r.Key)
@@ -237,7 +247,7 @@ func (u *user) past(ctx context.Context, r Config) error {
 }
 
 // secretsOf is the session of the newest activation with the definition of secrets, for the
-// one callback that no client has.
+// callbacks that no client has.
 var secretsOf atomic.Pointer[session]
 
 type session struct {

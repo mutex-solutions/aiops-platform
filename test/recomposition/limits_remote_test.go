@@ -71,7 +71,7 @@ func TestRemoteLoadUsesTheLimitsFile(t *testing.T) {
 						return err
 					}
 					table := fmt.Sprintf(`{"tableVersion":1,"endpoints":[{"name":%q,"address":%q,"attempt":"%032x"}]}`, id, l.Addr().String(), 1)
-					return os.WriteFile(filepath.Join(home, "sidecars.json"), []byte(table), 0o600)
+					return os.WriteFile(filepath.Join(home, "remote", "sidecars.json"), []byte(table), 0o600)
 				}})
 			if err != nil {
 				t.Fatal(err)

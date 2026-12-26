@@ -7,10 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
@@ -386,4 +388,51 @@ func (v availabilityView) Recheck(key kernel.AnyKey) error {
 		return fmt.Errorf("availabilityRecheck: key %q is not provided by the caller %q", key.Name(), id)
 	}
 	return v.root.Notify(v.root.Context().Std(), key)
+}
+
+// logTee is the handler of the built-in logger. A record goes to the launcher's own handler,
+// which it embeds, and to the one that is attached to logTap, if any, which gets the
+// attributes and the groups of the logger with the record.
+type logTee struct {
+	slog.Handler
+	tap  *atomic.Pointer[slog.Handler]
+	with []func(slog.Handler) slog.Handler
+}
+
+func (h logTee) Handle(ctx context.Context, r slog.Record) error {
+	err := h.Handler.Handle(ctx, r)
+	if p := h.tap.Load(); p != nil {
+		to := *p
+		for _, with := range h.with {
+			to = with(to)
+		}
+		err = errors.Join(err, to.Handle(ctx, r))
+	}
+	return err
+}
+
+func (h logTee) and(with func(slog.Handler) slog.Handler) slog.Handler {
+	return logTee{with(h.Handler), h.tap, append(slices.Clip(h.with), with)}
+}
+
+func (h logTee) WithAttrs(as []slog.Attr) slog.Handler {
+	return h.and(func(to slog.Handler) slog.Handler { return to.WithAttrs(as) })
+}
+
+func (h logTee) WithGroup(name string) slog.Handler {
+	return h.and(func(to slog.Handler) slog.Handler { return to.WithGroup(name) })
+}
+
+// logTap is the logTap service: the handler that logTee passes each record on to.
+type logTap struct{ tap *atomic.Pointer[slog.Handler] }
+
+var _ launch.LogTap = logTap{}
+
+func (l logTap) Attach(c *kernel.Context, h slog.Handler) error {
+	return c.Effect("log tap", func() (kernel.Disposer, error) {
+		if !l.tap.CompareAndSwap(nil, &h) {
+			return nil, errors.New("logTap: a handler is attached already")
+		}
+		return func(context.Context) error { l.tap.Store(nil); return nil }, nil
+	})
 }

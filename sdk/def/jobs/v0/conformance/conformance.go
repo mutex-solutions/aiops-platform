@@ -46,6 +46,9 @@ func kinds(names ...string) []durable.JobKind {
 	return out
 }
 
+// report is a kind of another class.
+var report = durable.JobKind{Name: "report", Class: durable.QueueReport}
+
 func as(t *testing.T, tenant string) context.Context { return tenantsfake.As(t.Context(), tenant) }
 
 func must(t *testing.T, err error) {
@@ -219,6 +222,9 @@ func Run(t *testing.T, mount Mount) {
 			{"jobs.O12 a purge drops the jobs of one plugin and tenant in every state", purge},
 			{"jobs.O13 Drained() counts every job and answers from a disposer", drain},
 			{"jobs.O14 a transaction ends a job that runs and one of its own, and holds up no result", cancelWhileOpen},
+			{"jobs.O15 a job of the platform has no tenant and runs with no handle", platform},
+			{"jobs.O16 a limit holds back the kinds of one class in one tenant", limit},
+			{"jobs.O17 a plugin of tenant scope handles a kind in each tree, for the jobs of that tenant alone", trees},
 		} {
 			rec.Run(t, c.name, func(t *testing.T) {
 				t.Parallel() // a case of a provider on the wall clock mostly waits
@@ -395,8 +401,7 @@ func handle(t *testing.T, env *Env) {
 	wantErr(t, "EnqueueTx with no transaction", err, jobs.ErrInvalidSpec)
 	refused := func(tx sql.Tx) error { _, err := c.Jobs.EnqueueTx(tx, job); return err }
 	wantErr(t, "EnqueueTx in a transaction with no handle", c.InTx(t.Context(), refused), jobs.ErrRule4)
-	wantErr(t, "EnqueueTx in a platformSql transaction", c.PlatformTx(as(t, tenantA), refused), jobs.ErrRule4)
-	drained(t, env, true, "after four refusals")
+	drained(t, env, true, "after three refusals")
 
 	var id string
 	must(t, c.InTx(as(t, tenantA), func(tx sql.Tx) (err error) { id, err = c.Jobs.EnqueueTx(tx, job); return err }))
@@ -437,7 +442,6 @@ func cancelSnooze(t *testing.T, env *Env) {
 	var got inbox
 	c := env.Consumer(t, pluginOne, kinds("work", "hold")...)
 	other := env.Consumer(t, pluginTwo, kinds("work")...)
-	peer := env.Replica(t).Consumer(t, pluginOne, kinds("work", "hold")...)
 	g := newGate(t)
 	must(t, c.Jobs.Handle(c.Context, "hold", got.handler(env, func(ctx context.Context, _ jobs.Job) error { return g.hold(ctx) })))
 	must(t, c.Jobs.Handle(c.Context, "work", got.handler(env, func(ctx context.Context, j jobs.Job) error {
@@ -473,8 +477,10 @@ func cancelSnooze(t *testing.T, env *Env) {
 		wantErr(t, "Cancel by "+who, err[0], jobs.ErrNotFound)
 		wantErr(t, "Snooze by "+who, err[1], jobs.ErrNotFound)
 	}
-	wantErr(t, "Cancel with no handle", c.Jobs.Cancel(t.Context(), sooner), jobs.ErrTenantRequired)
-	wantErr(t, "Snooze with no handle", c.Jobs.Snooze(t.Context(), sooner, now), jobs.ErrTenantRequired)
+	wantErr(t, "Cancel with no handle", other.Jobs.Cancel(t.Context(), sooner), jobs.ErrTenantRequired)
+	wantErr(t, "Snooze with no handle", other.Jobs.Snooze(t.Context(), sooner, now), jobs.ErrTenantRequired)
+	wantErr(t, "Cancel for the platform", c.Jobs.Cancel(t.Context(), sooner), jobs.ErrNotFound)
+	wantErr(t, "Snooze for the platform", c.Jobs.Snooze(t.Context(), sooner, now), jobs.ErrNotFound)
 
 	must(t, c.Jobs.Cancel(a, cancelled))
 	wantErr(t, "Cancel of a final job", c.Jobs.Cancel(a, cancelled), jobs.ErrNotFound)
@@ -500,9 +506,11 @@ func cancelSnooze(t *testing.T, env *Env) {
 		}
 	}
 
-	// A job that runs, seen from this process and from another one.
+	// A job that runs, seen from this process and from another one. That one has no handler, so it
+	// begins only now: before, it would take the jobs above too and give them back (jobs.O8).
 	id := enqueue(t, c, tenantA, jobs.Job{Kind: "hold", Payload: []byte("held"), MaxAttempts: 3})
 	join := background(t, env, g) // the gate stays shut: the attempt ends by its context
+	peer := env.Replica(t).Consumer(t, pluginOne, kinds("work", "hold")...)
 	wantErr(t, "Snooze of a job that another process runs", peer.Jobs.Snooze(a, id, later), jobs.ErrRunning)
 	must(t, peer.Jobs.Cancel(a, id))
 	join()
@@ -757,7 +765,8 @@ func periodic(t *testing.T, env *Env) {
 		return jobs.Schedule{ID: id, Kind: "work", Cron: "* * * * *", Payload: []byte(id)}
 	}
 	a := as(t, tenantA)
-	wantErr(t, "Schedule with no handle", c.Jobs.Schedule(c.Context, t.Context(), every("kept")), jobs.ErrRule4)
+	other := env.Consumer(t, pluginTwo, kinds("work")...)
+	wantErr(t, "Schedule with no handle", other.Jobs.Schedule(other.Context, t.Context(), every("kept")), jobs.ErrRule4)
 	for what, tc := range map[string]struct {
 		s    jobs.Schedule
 		want error
@@ -774,6 +783,8 @@ func periodic(t *testing.T, env *Env) {
 	must(t, c.Jobs.Schedule(c.Context, a, every("kept")))
 	wantErr(t, "a second Schedule of one id", c.Jobs.Schedule(c.Context, a, every("kept")), jobs.ErrScheduleTaken)
 	must(t, c.Jobs.Schedule(c.Context, as(t, tenantB), every("kept")))
+	must(t, c.Jobs.Schedule(c.Context, t.Context(), every("kept"))) // of the platform, since c injects platformSql
+	wantErr(t, "a second one of the platform", c.Jobs.Schedule(c.Context, t.Context(), every("kept")), jobs.ErrScheduleTaken)
 	leaves := env.Consumer(t, pluginOne, kinds("work")...)
 	must(t, leaves.Jobs.Schedule(leaves.Context, a, every("gone")))
 	deftest.Dispose(t, env.Root, leaves.Fiber)
@@ -781,7 +792,7 @@ func periodic(t *testing.T, env *Env) {
 	ran := func(tenant string) bool {
 		return slices.ContainsFunc(got.all(), func(d delivery) bool { return d.tenant == tenant })
 	}
-	until(t, env, runs, "a run of each tenant", func() bool { return ran(tenantA) && ran(tenantB) })
+	until(t, env, runs, "a run of each tenant and of the platform", func() bool { return ran(tenantA) && ran(tenantB) && ran("") })
 	env.Advance(soon / 10)
 	got.oncePerMinute(t)
 	if n := got.count("kept"); n != len(got.all()) {
@@ -919,6 +930,150 @@ func drain(t *testing.T, env *Env) {
 	}
 }
 
+func platform(t *testing.T, env *Env) {
+	var got inbox
+	c := env.Consumer(t, pluginOne, kinds("work")...)
+	must(t, c.Jobs.Handle(c.Context, "work", got.handler(env, func(ctx context.Context, j jobs.Job) error {
+		if string(j.Payload) == "snoozes" && got.count("snoozes") == 1 {
+			return c.Jobs.Snooze(ctx, j.ID, env.Now().Add(time.Second))
+		}
+		return nil
+	})))
+	write := func(end error, all ...jobs.Job) (ids []string) {
+		t.Helper()
+		// The handle of the context is not the transaction's, which has none.
+		err := c.PlatformTx(as(t, tenantA), func(tx sql.Tx) error {
+			for _, j := range all {
+				id, err := c.Jobs.EnqueueTx(tx, j)
+				if err != nil {
+					return err
+				}
+				ids = append(ids, id)
+			}
+			return end
+		})
+		if !errors.Is(err, end) {
+			t.Fatalf("EnqueueTx in a platformSql transaction = %v, want %v", err, end)
+		}
+		return ids
+	}
+	write(errBoom, jobs.Job{Kind: "work", Payload: []byte("dropped")})
+	drained(t, env, true, "after a rollback")
+
+	unique := jobs.Job{Kind: "work", Unique: "u", Payload: []byte("unique")}
+	ids := write(nil, unique, unique, jobs.Job{Kind: "work", Payload: []byte("snoozes")})
+	if ids[0] != ids[1] {
+		t.Errorf("the key gave %s and then %s", ids[0], ids[1])
+	}
+	if id := enqueue(t, c, tenantA, unique); id == ids[0] {
+		t.Error("the platform and a tenant share a key")
+	}
+	until(t, env, soon, "all run", func() bool { return got.count("unique") == 2 && got.count("snoozes") == 2 })
+	for _, d := range got.all() {
+		if ours := d.ID == ids[0] || d.ID == ids[2]; ours != (d.tenant == "") {
+			t.Errorf("the job %s ran under the handle %q", d.ID, d.tenant)
+		}
+	}
+	if got.count("dropped") != 0 {
+		t.Error("a job of a rolled back transaction ran")
+	}
+
+	later := jobs.Job{Kind: "work", Payload: []byte("later"), RunAt: env.Now().Add(time.Hour)}
+	ids = write(nil, later, later, later, later)
+	wantErr(t, "Cancel of a job of the platform by a tenant", c.Jobs.Cancel(as(t, tenantA), ids[0]), jobs.ErrNotFound)
+	must(t, c.Jobs.Cancel(t.Context(), ids[0]))
+	must(t, c.InTx(as(t, tenantA), func(tx sql.Tx) error {
+		wantErr(t, "CancelTx of a job of the platform by a tenant", c.Jobs.CancelTx(tx, ids[3]), jobs.ErrNotFound)
+		return nil
+	}))
+	must(t, c.PlatformTx(as(t, tenantA), func(tx sql.Tx) error { return c.Jobs.CancelTx(tx, ids[3]) }))
+	wantErr(t, "Cancel of a job of the platform that a transaction cancelled", c.Jobs.Cancel(t.Context(), ids[3]), jobs.ErrNotFound)
+	must(t, c.Jobs.Snooze(t.Context(), ids[1], env.Now()))
+	until(t, env, soon, "the one that was brought forward run", func() bool { return got.count("later") == 1 })
+	must(t, env.Purge(as(t, tenantA), pluginOne))
+	must(t, c.Jobs.Snooze(t.Context(), ids[2], env.Now().Add(time.Hour))) // the purge of a tenant leaves it
+	must(t, env.Purge(as(t, tenants.Platform), pluginOne))
+	drained(t, env, true, "after a purge of the tenant and one of the platform")
+}
+
+func limit(t *testing.T, env *Env) {
+	const class = durable.QueueReconcile // of every kind of the suite but report
+	var got inbox
+	c := env.Consumer(t, pluginOne, append(kinds("work"), report)...)
+	must(t, c.Jobs.Handle(c.Context, "work", got.handler(env, nil)))
+	must(t, c.Jobs.Handle(c.Context, "report", got.handler(env, nil)))
+	a := as(t, tenantA)
+	wantErr(t, "Limit with no handle", c.Jobs.Limit(t.Context(), class, 0), jobs.ErrTenantRequired)
+	wantErr(t, "Limit of no class", c.Jobs.Limit(a, "none", 0), jobs.ErrInvalidSpec)
+	wantErr(t, "Limit below every rate", c.Jobs.Limit(a, class, jobs.DefaultRate-1), jobs.ErrInvalidSpec)
+
+	must(t, c.Jobs.Limit(a, class, 0))
+	paused := enqueue(t, c, tenantA, jobs.Job{Kind: "work", Payload: []byte("paused"), MaxAttempts: 1})
+	enqueue(t, c, tenantA, jobs.Job{Kind: "report", Payload: []byte("free")})
+	enqueue(t, c, tenantB, jobs.Job{Kind: "work", Payload: []byte("free")})
+	must(t, c.PlatformTx(t.Context(), func(tx sql.Tx) error {
+		_, err := c.Jobs.EnqueueTx(tx, jobs.Job{Kind: "work", Payload: []byte("free")})
+		return err
+	}))
+	until(t, env, soon, "run for another class, another tenant and the platform", func() bool { return got.count("free") == 3 })
+	env.Advance(soon / 10)
+	if n := got.count("paused"); n != 0 {
+		t.Fatalf("a rate of 0 started %d jobs", n)
+	}
+
+	must(t, c.Jobs.Limit(a, class, jobs.DefaultRate))
+	must(t, c.Jobs.Snooze(a, paused, env.Now())) // and not after what is left of its minute
+	until(t, env, soon, "run once the limit is gone, with no attempt used", func() bool { return got.count("paused") == 1 })
+
+	must(t, c.Jobs.Limit(a, class, 2))
+	for range 4 {
+		enqueue(t, c, tenantA, jobs.Job{Kind: "work", Payload: []byte("paced")})
+	}
+	until(t, env, soon, "two run at once", func() bool { return got.count("paced") >= 2 })
+	env.Advance(soon / 10)
+	if n := got.count("paced"); n != 2 {
+		t.Fatalf("a rate of 2 a minute started %d jobs at once", n)
+	}
+}
+
+func trees(t *testing.T, env *Env) {
+	c := env.Consumer(t, pluginOne, kinds("work")...)
+	got := map[string]*inbox{tenantA: {}, tenantB: {}}
+	copyIn := func(tenant string) *Consumer {
+		t.Helper()
+		in := c.Copy(t, tenant)
+		if err := in.Jobs.Handle(in.Context, "work", got[tenant].handler(env, nil)); err != nil {
+			t.Fatalf("Handle in the tree of %s = %v", tenant, err)
+		}
+		wantErr(t, "a second Handle in the tree", in.Jobs.Handle(in.Context, "work", got[tenant].handler(env, nil)), jobs.ErrKindTaken)
+		return in
+	}
+	copyIn(tenantA)
+	b := copyIn(tenantB)
+	for tenant := range got {
+		enqueue(t, c, tenant, jobs.Job{Kind: "work", Payload: []byte("first")})
+	}
+	until(t, env, soon, "handled in each tree", func() bool { return got[tenantA].count("first") > 0 && got[tenantB].count("first") > 0 })
+
+	deftest.Dispose(t, env.Root, b.Fiber)
+	enqueue(t, c, tenantB, jobs.Job{Kind: "work", Payload: []byte("waits")})
+	enqueue(t, c, tenantA, jobs.Job{Kind: "work", Payload: []byte("next")})
+	until(t, env, soon, "handled beside a tree with no copy", func() bool { return got[tenantA].count("next") > 0 })
+	env.Advance(soon / 10)
+	copyIn(tenantB)
+	until(t, env, 2*soon, "handled once the copy is back", func() bool { return got[tenantB].count("waits") > 0 })
+	for tenant, in := range got {
+		for _, d := range in.all() {
+			if d.tenant != tenant {
+				t.Errorf("the copy in the tree of %s got the job %q of %s", tenant, d.Payload, d.tenant)
+			}
+		}
+		if n := len(in.all()); n != 2 {
+			t.Errorf("the copies in the tree of %s ran %d jobs, want 2", tenant, n)
+		}
+	}
+}
+
 func released(t *testing.T, env *Env) {
 	c := env.Consumer(t, pluginOne, kinds("work")...)
 	h := func(context.Context, jobs.Job) error { return nil }
@@ -935,6 +1090,7 @@ func released(t *testing.T, env *Env) {
 	wantErr(t, "Cancel after release", c.Jobs.Cancel(a, "1"), kernel.ErrInactive)
 	wantErr(t, "CancelTx after release", c.InTx(a, func(tx sql.Tx) error { return c.Jobs.CancelTx(tx, "1") }), kernel.ErrInactive)
 	wantErr(t, "Snooze after release", c.Jobs.Snooze(a, "1", env.Now()), kernel.ErrInactive)
+	wantErr(t, "Limit after release", c.Jobs.Limit(a, durable.QueueReconcile, 0), kernel.ErrInactive)
 	_, err = c.Jobs.Leader(t.Context())
 	wantErr(t, "Leader after release", err, kernel.ErrInactive)
 }

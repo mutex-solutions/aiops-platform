@@ -1,0 +1,20 @@
+# The models of the recording: a script of the recorder answers for each of them. The keys are
+# made up for it and open nothing.
+slot-a:
+  model: openai/slot-a
+  api_base: http://192.0.2.1:8080/v1
+  api_key: key-of-slot-a
+  max_tokens: 1024
+  custom_args: {max_context_size: 100000}
+slot-b:
+  model: openai/slot-b
+  api_base: http://192.0.2.1:8080/v1
+  api_key: key-of-slot-b
+  max_tokens: 1024
+  custom_args: {max_context_size: 100000}
+small:
+  model: openai/small
+  api_base: http://192.0.2.1:8080/v1
+  api_key: key-of-small
+  max_tokens: 1024
+  custom_args: {max_context_size: 20000}

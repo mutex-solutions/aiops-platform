@@ -38,9 +38,21 @@ const smokeBound = 2 * time.Minute
 // throwaway makes the throwaway home dir of plugin verify of the remote artifact a, whose
 // image the repository repo holds: what install renders and makes of it, the unit files,
 // the pairs with a kernel pair of its own, the pin and the line of the endpoint table,
-// with the label of the directory of the instance (ADR-061 decision 76).
-func (l Library) throwaway(ctx context.Context, dir string, a trusted, repo string) (Home, error) {
+// with the label of the directory of the instance (ADR-061 decision 76). The allow-list of
+// its unit runs from image, that of the kernel of the site, and holds the hosts that the
+// manifest itself lists, since no row of the home gives a config: entry; without an image
+// the unit has none and never starts.
+func (l Library) throwaway(ctx context.Context, dir string, a trusted, repo, image string) (Home, error) {
 	h := Home{Dir: dir, LockWait: l.LockWait}
+	if image != "" && len(a.Capabilities.Network) > 0 {
+		err := errors.Join(os.Mkdir(dir, 0o700), os.WriteFile(h.path("image.yaml"), []byte("image: "+image+"\n"), 0o600))
+		if err == nil {
+			a.egress, _, err = l.egressOf(ctx, h, a.ID, a.pluginYAML, rowRef{})
+		}
+		if err != nil {
+			return h, err
+		}
+	}
 	_, err := h.Write(ctx, Write{Command: "plugin verify of " + a.ID,
 		Plan: func() ([]Change, error) {
 			changes, _, err := l.remoteChanges(h, a, repo)
@@ -117,7 +129,8 @@ func (l Library) verifyRemote(ctx context.Context, r def.SpecRequest, h Home, sr
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	th, err := l.throwaway(ctx, filepath.Join(tmp, "home"), a, name)
+	kernel, noImage := kernelImage(h)
+	th, err := l.throwaway(ctx, filepath.Join(tmp, "home"), a, name, kernel)
 	if err != nil {
 		return err
 	}
@@ -152,29 +165,22 @@ func (l Library) verifyRemote(ctx context.Context, r def.SpecRequest, h Home, sr
 		defer cancel()
 		_, _ = l.Box.Unit(cctx, launch.UnitRequest{Home: th.Dir, ID: a.ID, Action: "stop", RemoveImage: !pulled.Held})
 	}()
-	suites.Outcome, suites.Reason, err = l.remoteSuites(ctx, h, src, a, th, ref, seed)
+	if noImage != nil {
+		suites.Reason = noImage.Error()
+		return nil
+	}
+	suites.Outcome, suites.Reason, err = l.remoteSuites(ctx, kernel, src, a, th, ref, seed)
 	return err
 }
 
 // remoteSuites is the step suites of verifyRemote, on the throwaway home th, its
-// outcome and its reason: the kernel image that image.yaml of the home h names, the
+// outcome and its reason: image, the kernel image that image.yaml of the home names, the
 // unit started, and the suites of the definitions that the plugin feeds run in a runner
 // container of that image against the unit of the image ref, as step 5 of plugin check
 // runs them against a local process, or where it feeds none the binary run once with no
 // definition; what ran held to the attestation. The checks of the runner come before the
 // unit starts.
-func (l Library) remoteSuites(ctx context.Context, h Home, src source, a trusted, th Home, ref string, seed launch.Seed) (string, string, error) {
-	var img struct{ Image string }
-	raw, err := os.ReadFile(h.path("image.yaml"))
-	if err == nil {
-		err = yaml.Unmarshal(raw, &img)
-	}
-	if err == nil && img.Image == "" {
-		err = errors.New("the field image is empty")
-	}
-	if err != nil {
-		return "not-run", fmt.Sprintf("%v: %s: %v", launch.ErrNoImage, h.path("image.yaml"), err), nil
-	}
+func (l Library) remoteSuites(ctx context.Context, image string, src source, a trusted, th Home, ref string, seed launch.Seed) (string, string, error) {
 	dir := filepath.Join(filepath.Dir(th.Dir), "plugin")
 	bundle, err := fetchLayer(ctx, src, a.m, layerBundle)
 	if err == nil {
@@ -183,7 +189,7 @@ func (l Library) remoteSuites(ctx context.Context, h Home, src source, a trusted
 	if err != nil {
 		return "fail", fmt.Sprintf("the bundle of %s@%s: %v", a.ID, a.Version, err), nil
 	}
-	sum, ds, err := l.Box.ReadManifest(ctx, launch.ManifestRequest{Dir: dir})
+	sum, ds, err := l.unpacked(ctx, dir, a.ID)
 	switch {
 	case err != nil:
 		return "", "", refused("plugin.yaml of the artifact: %v", err)
@@ -191,7 +197,7 @@ func (l Library) remoteSuites(ctx context.Context, h Home, src source, a trusted
 		return "fail", texts(ds), nil
 	}
 	c := &checkRun{l: l, ctx: ctx, r: def.CheckRequest{Dir: dir}, sum: sum, code: true, seed: seed,
-		unit: &launch.SuiteRequest{Image: ref, RunnerImage: img.Image, Home: th.Dir, ID: a.ID}}
+		unit: &launch.SuiteRequest{Image: ref, RunnerImage: image, Home: th.Dir, ID: a.ID}}
 	// The checks that come before the runner container starts, so that no unit starts for
 	// a run that cannot happen (ADR-061 decision 81).
 	pre := c.suiteRequest(nil)
@@ -373,7 +379,7 @@ func (l Library) smokeRemote(ctx context.Context, r def.BuildRequest, sum launch
 	if err != nil {
 		return launch.Built{}, err
 	}
-	if err := l.smokeHome(ctx, c, home, key+".pub", sum); err != nil {
+	if err := l.smokeHome(ctx, c, home, key+".pub", image, sum); err != nil {
 		return launch.Built{}, err
 	}
 	if _, err := l.Install(ctx, def.InstallRequest{Caller: c, Home: home, Profile: "smoke", Spec: pushed.Spec}); err != nil {
@@ -468,10 +474,11 @@ func bundleRow(dir, id string) (string, error) {
 	return def.Group(id) + ":" + b[0].Insert[0].ID, nil
 }
 
-// smokeHome trusts the throwaway key for this remote plugin only. The
-// test profile lists any missing providers after the shipped bundles of a server
-// and before Install appends the contribution (ADR-061 decision 55).
-func (l Library) smokeHome(ctx context.Context, c def.Caller, home, pub string, sum launch.ManifestSummary) error {
+// smokeHome trusts the throwaway key for this remote plugin only, and names the released
+// image, from which the allow-list of its unit runs too. The test profile lists any
+// missing providers after the shipped bundles of a server and before Install appends the
+// contribution (ADR-061 decision 55).
+func (l Library) smokeHome(ctx context.Context, c def.Caller, home, pub, image string, sum launch.ManifestSummary) error {
 	if _, err := l.AddTrust(ctx, def.TrustRequest{Caller: c, Home: home, KeyFile: pub, IDs: []string{sum.ID}, Runtimes: []string{"remote"}}); err != nil {
 		return err
 	}
@@ -480,7 +487,7 @@ func (l Library) smokeHome(ctx context.Context, c def.Caller, home, pub string, 
 	if err != nil {
 		return err
 	}
-	var changes []Change
+	changes := []Change{{Path: "image.yaml", Data: []byte("image: " + image + "\n")}}
 	if len(rows) > 0 {
 		bundles = append(bundles, "smoke-providers")
 		changes = append(changes, Change{Path: "bundles/smoke-providers/bundle.yaml", Data: []byte("- insert:\n" + strings.Join(rows, ""))})

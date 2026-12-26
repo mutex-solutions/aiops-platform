@@ -1,0 +1,6 @@
+version: 1
+case: checkout-bad-image
+rootCause: workload:shop-east/shop/Deployment/checkout
+accept: ["service:shop-east/shop/checkout"] # the shop ships this service from that workload alone
+rule: workload-rollout-stuck
+firstAlert: {from: 1m, to: 8m}

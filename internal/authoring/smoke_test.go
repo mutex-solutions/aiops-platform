@@ -20,8 +20,7 @@ import (
 // (ADR-060 decision 58, reading 1; ADR-062 decision 27): the test-only profile is the
 // aiops-core and aiops-base bundles that the server ships (ADR-060 decision 27;
 // ADR-064 decisions 34 and 35), so the home holds no copy of them, and the plugin's
-// bundle, its rows enabled and reload-socket disabled by a --patch file, and Boot answers
-// each row that the server mounted, from run/status.json, once it runs. The
+// bundle, its rows enabled by a --patch file, and Boot answers each row that the server mounted, from run/status.json, once it runs. The
 // required keys are served by the real aiops-base rows on a throwaway database that sqlfake
 // makes, and blob-s3 names the store of AIOPS_TEST_S3, without which the case skips. A
 // plugin row that does not mount, as one of a plugin the distribution does not link, fails
@@ -47,13 +46,16 @@ func TestBoot(t *testing.T) {
 	rows, err := Boot(t.Context(), aiops, manifest, dir, home, &progress)
 	ids := slices.Collect(func(yield func(string) bool) {
 		for _, r := range rows {
+			if waits := map[string][]string{"plugin-index": {"operations"}, "plugin-manager": {"operations", "pluginIndex"}}[r.ID]; waits != nil && r.State == kernel.Pending && slices.Equal(r.WaitsFor, waits) {
+				continue // smoke lists no aiops-selfhost, whose operations they wait for (ADR-067 decision 1)
+			}
 			if r.State != kernel.Active || !yield(r.ID) {
 				return
 			}
 		}
 	})
-	if err != nil || !slices.Equal(ids, []string{"blob-s3", "clock", "config-refs", "durable", "events-outbox", "http-server", "jobs-queue", "kek-local-file", "kv-postgres", "limiter", "loader", "readiness", "reload", "restart-policy", "secrets", "sql-platform", "sql-postgres", "telemetry", "tenant-handle"}) {
-		t.Errorf("Boot of aiops-core = %+v, %v; want each row but reload-socket ACTIVE\n%s", rows, err, progress.String())
+	if err != nil || !slices.Equal(ids, []string{"admin-api", "approval", "approval-surface-api", "audit-chain", "blob-s3", "change-hub", "clock", "config-refs", "credential-lease", "dialer-guarded", "durable", "events-outbox", "http-server", "identity", "identity-service-token", "jobs-queue", "kek-local-file", "kv-postgres", "limiter", "loader", "log-export", "notifications", "notifier-webhook", "pii-pseudonym", "plugin-inventory", "readiness", "reload", "remediation", "restart-policy", "secrets", "sql-platform", "sql-postgres", "storm-mode", "telemetry", "tenant-directory", "tenant-handle", "tenant-lifecycle", "tenant-trees", "verify-readback"}) {
+		t.Errorf("Boot of aiops-core = %+v, %v; want each row ACTIVE, but plugin-index and plugin-manager waiting for operations\n%s", rows, err, progress.String())
 	}
 	if _, err := os.Stat(filepath.Join(home, "bundles", "aiops-core")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the home of smoke holds bundles/aiops-core, which the server ships: %v", err)

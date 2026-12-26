@@ -91,7 +91,7 @@ func (f *Loader) setLC(c *kernel.Context) {
 }
 
 // mount says whether e has a fiber in the tree entries, by the rule of the real
-// loader: it is enabled, of the role, and its group is mounted.
+// loader: it is enabled, of the role and not Scoped, and its group is mounted.
 func (f *Loader) mount(entries map[string]entry, e loader.EntrySpec) loader.Mount {
 	switch {
 	case !e.Enabled:
@@ -101,6 +101,9 @@ func (f *Loader) mount(entries map[string]entry, e loader.EntrySpec) loader.Moun
 	}
 	if p, ok := entries[e.Parent]; ok && f.mount(entries, p.spec) != loader.Mounted {
 		return loader.ParentUnmounted
+	}
+	if e.Scoped {
+		return loader.Scoped
 	}
 	return loader.Mounted
 }

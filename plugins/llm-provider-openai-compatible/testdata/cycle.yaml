@@ -1,0 +1,2 @@
+# The row config the generated cycle test mounts the row with. The row calls nothing by itself.
+baseURL: http://localhost:8000/v1

@@ -43,22 +43,20 @@ import (
 // dispose any fiber to every consumer of the key.
 type BatchFunc func(ctx context.Context, ops ...kernel.BatchOp) ([]*kernel.Fiber, error)
 
-// Config is the config of the loader plugin: the tree to mount, parents before
-// children, the batch function, and the module table's plugin values by id, which
-// come here as Batch does: a holder of one runs code under its entry's bindings. A
-// loader with no Batch mounts Rows and serves its keys; Apply answers ErrUnsupported.
+// Config is the config of the loader plugin: the tree to mount, parents before children, the batch function,
+// and the module table's plugin values by id, which come here as Batch does: a holder of one runs code under
+// its entry's bindings. A loader with no Batch mounts Rows and serves its keys; Apply answers ErrUnsupported.
 //
-// Remote builds the plugin value of an id that Plugins does not hold: it is the
-// launcher's function that turns the manifest that install kept of a locked remote
-// plugin into a value (ADR-063 decision 12). It comes here as Plugins does, and the
-// loader alone holds it and every value it builds. Boot always hands its function, which
-// answers ErrUnknownPlugin with the reason where the module table carries none that
-// builds such a value; a loader with no Remote answers ErrUnknownPlugin itself.
+// Remote builds the plugin value of an id that Plugins does not hold: it is the launcher's function that turns
+// the manifest that install kept of a locked remote plugin into a value (ADR-063 decision 12). It comes here as
+// Plugins does, and the loader alone holds it and every value it builds. Boot always hands its function, which
+// answers ErrUnknownPlugin with the reason where the module table carries none that builds such a value; a
+// loader with no Remote answers ErrUnknownPlugin itself.
 //
-// The function may report why the value is not usable yet, through report: the text
-// reaches Locate of the row while the fiber that this call mounts is PENDING or FAILED.
-// It is first-party text that the caller owns; an empty report takes the text back.
-// Each mount gets its own report, so a late report of a replaced mount is not read.
+// The function may report why the value is not usable yet, through report: the text reaches Locate of the row
+// while the fiber that this call mounts is PENDING or FAILED. It is first-party text that the caller owns; an
+// empty report takes the text back. Each mount gets its own report, so a late report of a replaced mount is not
+// read.
 type Config struct {
 	Rows    []def.EntrySpec
 	Batch   BatchFunc
@@ -202,18 +200,19 @@ func (t *tree) close() {
 
 func isGroup(plugin string) bool { return plugin == def.GroupPlugin || plugin == def.IncludePlugin }
 
-// mount says whether e has a fiber: an entry that is disabled or of another role has
+// mount says whether e has a fiber: an entry that is disabled, of another role or Scoped has
 // none, nor has one under a group that has none (03-c3-kernel.md:64;
 // 03-c3-kernel.md:547: --role all mounts every row). Call with mu held.
 func (t *tree) mount(e *entry) def.Mount {
-	switch {
+	switch p := t.entries[e.spec.Parent]; {
 	case !e.spec.Enabled:
 		return def.Disabled
 	case t.role != launch.RoleAll && !slices.Contains(e.spec.Roles, t.role):
 		return def.OtherRole
-	}
-	if p := t.entries[e.spec.Parent]; p != nil && t.mount(p) != def.Mounted {
+	case p != nil && t.mount(p) != def.Mounted:
 		return def.ParentUnmounted
+	case e.spec.Scoped:
+		return def.Scoped
 	}
 	return def.Mounted
 }
@@ -328,9 +327,19 @@ func (t *tree) fiberOf(id string) (*kernel.Fiber, string, error) {
 
 // group is the plugin of a group entry: it mounts the entries under id whenever it
 // activates, which is again after each restart, and gives their fibers up when it
-// unloads. Its inject, which gates it, is added by resolve.
+// unloads. Its inject, which gates it, is added by resolve. One that has an origin and no scope
+// of it above (buildFrom) provides the loader key in the realm it was given, and so writes it.
 func (t *tree) group(e def.EntrySpec) kernel.Plugin {
 	return kernel.Plugin{ID: e.Plugin, Apply: func(c *kernel.Context, _ any) error {
+		if _, ok := def.OriginScope.From(c); !ok && e.Parent == "" && e.Origin != "" {
+			err := def.Key.Provide(c, t)
+			if err == nil {
+				c, err = def.OriginScope.With(c, e.Origin)
+			}
+			if err != nil {
+				return err
+			}
+		}
 		c.Defer("group-children", func(context.Context) error { t.detach(e.ID, c); return nil })
 		t.mountUnder(c, e.ID)
 		return nil
@@ -438,31 +447,33 @@ func (t *tree) adopt(ctx context.Context, m mountItem, f *kernel.Fiber) {
 	_ = t.init.Emit(ctx, kernel.Unscoped, def.EntryInitArgs{Entry: m.spec, Context: m.mc})
 }
 
-// buildFrom mounts e from pc, writing the origin artifact of a top-level row into
-// the origin scope of its context, which nested children inherit down the context
-// tree (ADR-064 decision 3).
+// buildFrom mounts e from pc, writing the origin artifact of a top-level row into the origin
+// scope of its context, which nested children inherit down the context tree (ADR-064
+// decision 3), and last, so that nothing hides it, the id of the row (ADR-065 decision 8). For
+// a group that a listener placed on a context of another fiber, where no scope of the loader
+// can be written, its own fiber writes it (group).
 func (t *tree) buildFrom(ctx context.Context, pc *kernel.Context, e def.EntrySpec) (p kernel.Plugin, cfg any, mc *kernel.Context, rebuild bool, reason *remoteReason) {
 	p, cfg, mc, rebuild, reason = t.build(ctx, pc, e)
-	if e.Parent == "" && e.Origin != "" && mc != nil {
+	if e.Parent == "" && e.Origin != "" {
 		scoped, err := def.OriginScope.With(mc, e.Origin)
-		if err != nil {
+		switch {
+		case err != nil && isGroup(e.Plugin):
+			scoped, p.Provides = mc.Isolate(def.Key), []kernel.AnyKey{def.Key}
+		case err != nil:
 			return kernel.Plugin{ID: e.ID, Apply: func(*kernel.Context, any) error { return err }}, nil, pc, false, nil
 		}
 		mc = scoped
 	}
-	return p, cfg, mc, rebuild, reason
+	return p, cfg, mc.Intercept(composition.Key, composition.RowInfo{ID: e.ID}), rebuild, reason
 }
 
-// build makes what mounts e from pc: the plugin, its config, the context and the
-// reason cell of a remote mount. A row that cannot be built (an unknown plugin
-// or key name, an isolate or intercept the kernel refuses, a listener of
-// loader/patch-context that fails or vetoes with
-// def.ErrPatchVetoed, a value that the launcher's function did not build) is mounted
-// as a stand-in, a fiber whose Apply returns the reason: that row is FAILED, its plugin
-// never runs, and the loader and the other rows are not. For a row of an id that the
-// module table does not hold, rebuild is true: the function's refusals pass as the home
-// changes, so a restart mounts the row again rather than the stand-in (stage).
-// A stand-in never ran the proxy, so it has no report.
+// build makes what mounts e from pc: the plugin, its config, the context and the reason cell of a remote mount.
+// A row that cannot be built (an unknown plugin or key name, an isolate or intercept the kernel refuses, a
+// listener of loader/patch-context that fails or vetoes with def.ErrPatchVetoed, a value that the launcher's
+// function did not build) is mounted as a stand-in, a fiber whose Apply returns the reason: that row is FAILED,
+// its plugin never runs, and the loader and the other rows are not. For a row of an id that the module table
+// does not hold, rebuild is true: the function's refusals pass as the home changes, so a restart mounts the row
+// again rather than the stand-in (stage). A stand-in never ran the proxy, so it has no report.
 func (t *tree) build(ctx context.Context, pc *kernel.Context, e def.EntrySpec) (p kernel.Plugin, cfg any, mc *kernel.Context, rebuild bool, reason *remoteReason) {
 	p, cfg, mc, reason, err := t.resolve(ctx, pc, e)
 	if err != nil {

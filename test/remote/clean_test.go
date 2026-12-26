@@ -197,7 +197,7 @@ func installArtifacts(t *testing.T, clean *exitenv.Machine, home, registry strin
 		t.Fatalf("plugins.lock: %v, %v; want %v", lock, err, want)
 	}
 	profile := exitenv.Read(t, filepath.Join(home, "profiles", "dev", "profile.yaml"))
-	if !strings.Contains(profile, "bundles: [aiops-core, aiops-base, aiops-selfhost, acme/echo, acme/stamper-remote]\n") {
+	if !strings.Contains(profile, "bundles: [aiops-core, aiops-base, aiops-stack, agent-base, aiops-selfhost, aiops-dev, acme/echo, acme/stamper-remote]\n") {
 		t.Fatalf("unexpected dev profile: %s", profile)
 	}
 	for _, a := range arts {
@@ -206,12 +206,12 @@ func installArtifacts(t *testing.T, clean *exitenv.Machine, home, registry strin
 	}
 }
 
-// C2 and D2 run the client without a network. The state of the rejected
+// C2 and D2 reach the kernel over the loopback alone, and no registry. The state of the rejected
 // generation, its reason and the generation number must match the server.
 func rolledBack(t *testing.T, m *exitenv.Machine, home, row, state, reason string) {
 	t.Helper()
 	before := exitenv.HomeAndDirs(t, home)
-	r := m.Offline("", "aiopsctl", "plugin", "enable", row, "--profile", "dev")
+	r := m.Run("", "aiopsctl", "plugin", "enable", row, "--profile", "dev")
 	_, result, ok := strings.Cut(r.ErrOut, "result rolled back, generation ")
 	var generation uint64
 	if _, err := fmt.Sscanf(result, "%d,", &generation); !ok || err != nil || r.Code != 1 || r.Out != "" || generation == 0 ||

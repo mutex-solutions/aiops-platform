@@ -1,0 +1,59 @@
+# aiopsctl profile render --dump
+digest sha256:4b72e36555a7b20e1e62b7c56442d9483e4f1e69dcb75cc75591db950ddfa006
+roles all
+
+##  (layer 0)
+
+row loader plugin=aiops/loader enabled=true required=true group=false roles=-
+  config null
+
+## bundle:agent-base (layer 1)
+
+row fleet-composer plugin=aiops/fleet-composer enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-template-host-metrics plugin=aiops/fleet-template-host-metrics enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-template-host-logs plugin=aiops/fleet-template-host-logs enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-template-otlp-receiver plugin=aiops/fleet-template-otlp-receiver enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-template-self-monitoring plugin=aiops/fleet-template-self-monitoring enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-template-ebpf-traces plugin=aiops/fleet-template-ebpf-traces enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-template-ebpf-profiles plugin=aiops/fleet-template-ebpf-profiles enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+## required set
+rows loader
+keys none
+closure loader
+
+## providers
+key composition: loader
+key fleetTemplates: fleet-composer
+key loader: loader
+
+## distribution
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:76e1e22433c1176ba93b5792b1caa7d0310da6af50ce3a5b7dc00cc76a16cc97 is in use (ADR-020 decision 13)
+
+## gate
+check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)
+check 2 Definition versions: pass (later: exemptions (compatibility.yaml) are S6b)
+check 3 Remote protocol: pass (not evaluated: digest: no connection: aiopsctl dials no instance (ADR-063 decision 59); registrations: no connection: aiopsctl dials no instance (ADR-063 decision 59))
+check 4 Stability: pass (later: exemptions (compatibility.yaml) are S6b)
+check 5 Trust: pass
+check 6 Licence: pass
+check 7 Key and hook classes: pass
+check 8 Layer rules: pass (later: the tenant overlay is S4b)
+check 9 Remote scope: pass (not evaluated: profile: the composition holds no row of remote code)
+check 10 Attestation: pass
+
+## diagnostics
+none

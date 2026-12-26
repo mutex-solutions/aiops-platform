@@ -21,6 +21,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/internal/container"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 )
 
@@ -106,7 +107,10 @@ func endpoint(home, id string) (string, error) {
 	var table struct {
 		Endpoints []struct{ Name, Address string }
 	}
-	b, err := os.ReadFile(filepath.Join(home, "sidecars.json"))
+	b, err := os.ReadFile(filepath.Join(home, sidecars.TableFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		b, err = os.ReadFile(filepath.Join(home, sidecars.TableBefore))
+	}
 	if err == nil {
 		err = json.Unmarshal(b, &table)
 	}

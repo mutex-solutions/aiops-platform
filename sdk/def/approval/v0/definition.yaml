@@ -1,0 +1,13 @@
+# Layout: 07-c4-plugin-sdk.md section 4.1 (R13), fixed by ADR-060 decision 7.
+# Contract: 00-decisions.md sections 2.2 and 4.1 (class Ps), 03-c3-kernel.md sections 5 and 8.3,
+# ADR-066 decisions 2 and 5 to 7 and its additions on P08 and P17. The proto beside it is the wire
+# form of the hook alone, whose remote listeners are in sdk/remote/def/approval/v0: no plugin of
+# another process reaches the key.
+key: approval
+version: "0.1"
+stability: preview
+class: {provider: bound, consumer: signed}
+remote: "no"
+suite: 1
+hooks:
+  approval/gates: {stages: [window, policy], access: open, remote: "yes"}

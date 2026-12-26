@@ -59,9 +59,10 @@ func startInstances(t *testing.T, clean *exitenv.Machine, home string, server pr
 		}
 		before = s
 	}
+	_, disabled := exitenv.Dev(t)
 	for _, row := range before.Rows {
-		if row.State != "ACTIVE" {
-			t.Errorf("%s: state %s, want ACTIVE", row.ID, row.State)
+		if (row.State == "ACTIVE") == slices.Contains(disabled, row.ID) {
+			t.Errorf("%s: state %q, and dev ships %v alone disabled", row.ID, row.State, disabled)
 		}
 	}
 	for _, a := range arts {
@@ -147,7 +148,7 @@ func checkReplies(t *testing.T, home string) {
 	t.Fatalf("no result for the caller request %s", want)
 }
 
-// C5: the exact set rules out a policy row. Check the two installed
+// C5: the rows are those of the shipped dev, of the profile layer and of the two artifacts. Check the two installed
 // manifests as well as the embedded ones for process scope alone.
 func checkComposition(t *testing.T, x *exitenv.Exit, home string) {
 	d, err := boot.ReadDistribution("distribution.yaml", x.Manifest)
@@ -168,6 +169,7 @@ func checkComposition(t *testing.T, x *exitenv.Exit, home string) {
 		installed[e.ID] = k.Manifest
 	}
 	s := waitState(t, home, func(s teststate.State) bool { return s.Ready })
+	want, disabled := exitenv.Dev(t, "acme/echo", "acme/stamper-remote", "aiops-test/test-state", "aiops/example-caller", "aiops/example-dispatch")
 	var plugins []string
 	for _, r := range s.Rows {
 		if r.Plugin == "core:group" {
@@ -179,15 +181,11 @@ func checkComposition(t *testing.T, x *exitenv.Exit, home string) {
 			data = d.Plugins[r.Plugin].Manifest
 		}
 		man, err := boot.ReadManifest(r.Plugin, data, boot.ManifestLenient)
-		if err != nil || !slices.Equal(man.Scope, []string{"process"}) || r.State != "ACTIVE" {
-			t.Errorf("%s: expected ACTIVE and process scope, got %s, %v, %v", r.ID, r.State, man.Scope, err)
+		if err != nil || !slices.Equal(man.Scope, []string{"process"}) || (r.State == "ACTIVE") == slices.Contains(disabled, r.ID) {
+			t.Errorf("%s: expected ACTIVE, but for the disabled %v, and process scope, got %s, %v, %v", r.ID, disabled, r.State, man.Scope, err)
 		}
 	}
 	slices.Sort(plugins)
-	want := []string{"acme/echo", "acme/stamper-remote", "aiops-test/test-state", "aiops/blob-s3", "aiops/clock", "aiops/config-refs", "aiops/durable",
-		"aiops/events-outbox", "aiops/example-caller", "aiops/example-dispatch", "aiops/http-server", "aiops/jobs-queue", "aiops/kek-local-file",
-		"aiops/kv-postgres", "aiops/limiter", "aiops/readiness", "aiops/reload", "aiops/reload-socket", "aiops/restart-policy", "aiops/secrets",
-		"aiops/sidecars-static", "aiops/sql-platform", "aiops/sql-postgres", "aiops/telemetry", "aiops/tenant-handle"}
 	if !slices.Equal(plugins, want) {
 		t.Errorf("composition: %v, want %v", plugins, want)
 	}

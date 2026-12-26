@@ -1,0 +1,29 @@
+{{- /* What Helm cannot compute it checks: that the block of the packaged chart is the one that belongs
+to the features, the site and the cluster of these values (ADR-005 decision 5). */ -}}
+{{- $k := index .Values "k8s-monitoring" }}
+{{- $command := printf "aiopsctl agent render --profile agent-k8s --edge-url %s --cluster %s -f <features document> > values.yaml" (.Values.edgeUrl | default "https://<gateway>") ($k.cluster.name | default "<name>") }}
+{{- if or (not (hasPrefix "https://" .Values.edgeUrl)) (hasSuffix ".invalid" .Values.edgeUrl) (hasSuffix "/" .Values.edgeUrl) }}
+{{- fail (printf "\nedgeUrl is the https address of the gateway of the site, with no slash at its end. Render the values:\n\n  %s" $command) }}
+{{- end }}
+{{- if or (not $k.cluster.name) (eq $k.cluster.name "unnamed") }}
+{{- fail (printf "\nk8s-monitoring.cluster.name is the name of the cluster. Render the values:\n\n  %s" $command) }}
+{{- end }}
+{{- if ne (.Values.features | toJson | sha256sum) .Values.featuresDigest }}
+{{- fail (printf "\nfeatures was edited, and the values of the collectors belong to another document. Render the values again:\n\n  %s" $command) }}
+{{- end }}
+{{- range $name, $d := $k.destinations }}
+{{- if ne (dig "auth" "oauth2" "tokenURL" "" $d) (printf "%s/oauth2/token" $.Values.edgeUrl) }}
+{{- fail (printf "\nk8s-monitoring.destinations.%s.auth.oauth2.tokenURL is not %s/oauth2/token. Render the values again:\n\n  %s" $name $.Values.edgeUrl $command) }}
+{{- end }}
+{{- end }}
+{{- if not (regexMatch "@sha256:[0-9a-f]{64}$" .Values.ctl.image) }}
+{{- fail "\nctl.image is the image aiopsctl of the release, by digest: <registry>/<repository>@sha256:<digest>. The archive of a release has it filled in." }}
+{{- end }}
+{{- if and .Values.enrol.token .Values.enrol.tokenSecret }}
+{{- fail "\nenrol.token and enrol.tokenSecret are two bootstrap tokens: give one." }}
+{{- end }}
+{{- if .Values.findings.scanner }}
+{{- if or (not (hasPrefix "https://" .Values.findings.url)) (not .Values.findings.tokenSecret) }}
+{{- fail "\nfindings.scanner needs findings.url, the https ingest route of the tenant, and findings.tokenSecret." }}
+{{- end }}
+{{- end }}

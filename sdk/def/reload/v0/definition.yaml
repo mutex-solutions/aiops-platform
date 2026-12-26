@@ -10,13 +10,25 @@
 # with its answer and its three causes, which changes nothing that the key serves (ADR-042;
 # ADR-062 decision 29); and StoresFile, the record of which plugins keep the data of a
 # profile (ADR-064 decision 30). Suite revision 2: the case of Drained.
+# 0.4 adds the committer of one process (ADR-065 decisions 6 and 9): the event
+# reload/committer, ErrNotCommitter with its cause on the wire, Reload.Judge, by which a row
+# that mounts rows of its own takes part in the verdict, and the function Composes. Suite
+# revision 3: the cases of Judge. In the same unreleased minor the request purge carries what
+# the operator cleared by hand, with the cause not-recorded (ADR-042 decision 11).
+# 0.4 also has Op.Actor and Op.AcceptLoss, acceptLoss in the request submit and definition in
+# the answer to drained, and Reload.Audit, for the records of an operator (ADR-066 decision 17).
+# Suite revision 3 has the case of Audit.
+# 0.4 loses the wire format, in the same unreleased minor: reload-socket left, and the types moved to
+# pluginmanager/v0/wire (ADR-067 decisions 10 and 11). The type that reads status.json stays, and
+# suite revision 3 has no case of a wire.
 key: reload
-version: "0.3"
+version: "0.4"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 2
+suite: 3
 hooks:
   composition/applied: {stages: [default], access: open, remote: "no"}
   reload/operation: {stages: [default], access: open, remote: "no"}
+  reload/committer: {stages: [default], access: open, remote: "no"}

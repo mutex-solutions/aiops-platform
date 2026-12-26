@@ -1,0 +1,1 @@
+{"schema":"change/1","source":"ci","app":"db-config","revision":"2026-01-02.1","outcome":"degraded","env":"prod","service":"orders-db","host":"db01.example.com","actor":"release job 311","message":"max_connections 200 to 400"}

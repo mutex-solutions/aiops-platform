@@ -3,18 +3,23 @@
 // Package secrets is the provider of the secrets definition (03-c3-kernel.md:111; ADR-064
 // decision 13). A secret is a row of the schema secrets, sealed with AES-256-GCM under the
 // data key of its tenant, and that key is a row too, wrapped by kek. The row also resolves
-// the ${secret:} references of every row config, each in the scope of its row (decision 38).
+// the ${secret:} references of every row config, each in the scope of its row (decision 38),
+// and serves admin-api the operator's write of a secret (ADR-065 decision 14). Each change of a
+// secret commits with its record on the audit chain, which holds no value.
 package secrets
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/secrets/internal/envelope"
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	configrefs "github.com/mutex-solutions/aiops-platform/sdk/def/configrefs/v0"
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
+	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
 	kek "github.com/mutex-solutions/aiops-platform/sdk/def/kek/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
@@ -65,6 +70,13 @@ type (
 	inScope struct {
 		Scope string `sql:"scope"`
 	}
+	page struct {
+		Scope string `sql:"scope"`
+		After string `sql:"name"`
+	}
+	named struct {
+		Name string `sql:"name"`
+	}
 	place struct {
 		Scope string `sql:"scope"`
 		Name  string `sql:"name"`
@@ -81,6 +93,9 @@ type (
 	}
 )
 
+// namesPage is how many names one query reads.
+const namesPage = 100
+
 // Every operation reaches the rows of the transaction's tenant alone, so none names one.
 var (
 	getDEK       = sql.List[none, wrappedKey]("get_dek", "tenant_dek", nil, []sql.Order{{Column: "dek_id"}}, 1)
@@ -88,7 +103,9 @@ var (
 	getSecret    = sql.Get[place, sealed]("get_secret", "secret", []string{"scope", "name"})
 	putSecret    = sql.Upsert[secret, none]("put_secret", "secret", []string{"scope", "name"})
 	deleteSecret = sql.Delete[place, none]("delete_secret", "secret", []string{"scope", "name"})
-	purgeScope   = sql.Delete[inScope, none]("purge_scope", "secret", []string{"scope"})
+	listNames    = sql.List[page, named]("list_names", "secret",
+		[]sql.Filter{{Column: "scope", Op: sql.FilterEqual}, {Column: "name", Op: sql.FilterGreater}}, []sql.Order{{Column: "name"}}, namesPage)
+	purgeScope = sql.Delete[inScope, none]("purge_scope", "secret", []string{"scope"})
 )
 
 // Config is the row config: the row has none.
@@ -97,13 +114,13 @@ type Config struct{}
 // Plugin is the row.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID: ID,
-	Inject: []kernel.Dep{kernel.Need(sql.Key), kernel.Need(kek.Key), kernel.Need(launch.ModuleTableKey), kernel.Need(tenants.Key),
-		kernel.Need(configrefs.ResolversKey), kernel.Want(metrics.Key)},
-	Provides: []kernel.AnyKey{secrets.Key},
+	Inject: []kernel.Dep{kernel.Need(sql.Key), kernel.Need(kek.Key), kernel.Need(launch.ModuleTableKey), kernel.Need(tenants.MintKey),
+		kernel.Need(configrefs.ResolversKey), kernel.Need(tenants.Key), kernel.Need(audit.Key), kernel.Want(metrics.Key)},
+	Provides: []kernel.AnyKey{secrets.Key, secrets.AdminKey},
 	Durable: sd.Spec{Schema: &sd.Schema{
 		Version:    1,
 		Migrations: []sd.Migration{{Version: 1, Kind: sd.MigrationExpand, SQL: migration}},
-		Catalog:    sql.Catalog{Operations: []sql.OperationDecl{getDEK, addDEK, getSecret, putSecret, deleteSecret, purgeScope}},
+		Catalog:    sql.Catalog{Operations: []sql.OperationDecl{getDEK, addDEK, getSecret, putSecret, deleteSecret, listNames, purgeScope}},
 	}},
 	Apply: apply,
 })
@@ -115,12 +132,15 @@ type row struct {
 	kek     kek.KEK
 	modules launch.ModuleTable
 	mint    tenants.Mint
+	tenants tenants.Tenants
+	audit   audit.Audit
 	keys    envelope.Keys // opened by this activation
 	reads   metrics.Instrument
 }
 
 func apply(c *kernel.Context, _ *Config) error {
-	r := &row{act: c, db: sql.Key.Of(c), kek: kek.Key.Of(c), modules: launch.ModuleTableKey.Of(c), mint: tenants.Key.Of(c),
+	r := &row{act: c, db: sql.Key.Of(c), kek: kek.Key.Of(c), modules: launch.ModuleTableKey.Of(c), mint: tenants.MintKey.Of(c),
+		tenants: tenants.Key.Of(c), audit: audit.Key.Of(c),
 		reads: metrics.For(c).Counter("aiops_secrets_read_total", "The reads of a secret, those of the references in row configs among them.", "outcome")}
 	c.Go("secrets open keys", r.clearKeys)
 	// The scope of a view is read here, from the row it is resolved for, and never from the
@@ -131,6 +151,9 @@ func apply(c *kernel.Context, _ *Config) error {
 		scope, err := r.scopeOf(entry, origin)
 		return view{r, scope, err}
 	}); err != nil {
+		return err
+	}
+	if err := secrets.AdminKey.Provide(c, admin{r}); err != nil {
 		return err
 	}
 	c.When([]kernel.Dep{kernel.Need(sd.Key)}, func(w *kernel.Context) error {
@@ -165,16 +188,19 @@ func (r *row) scopeOf(entry kernel.Entry, origin string) (string, error) {
 	return info.Scope, nil
 }
 
-// resolve is the resolver of the scheme secret: the row's scope from the module table, under
-// the tenant of a row config, whatever handle ctx carries.
+// resolve is the resolver of the scheme secret: the row's scope from the module table, under the
+// tenant of the reference, which config-refs puts into ctx: that of the tree of a copy, and for
+// a row of process scope none, which stands for referenceTenant.
 func (r *row) resolve(ctx context.Context, entry kernel.Entry, origin, name string) (string, error) {
 	scope, err := r.scopeOf(entry, origin)
 	if err != nil {
 		return "", err
 	}
-	h, err := r.mint.Mint(referenceTenant)
-	if err != nil {
-		return "", err
+	h, _ := tenants.FromContext(ctx)
+	if h.Tenant() == "" {
+		if h, err = r.mint.Mint(referenceTenant); err != nil {
+			return "", err
+		}
 	}
 	value, err := view{r, scope, nil}.Get(tenants.With(ctx, h), name)
 	if errors.Is(err, secrets.ErrNotFound) {
@@ -211,8 +237,9 @@ type view struct {
 	noScope error
 }
 
-// enter checks a call and returns the row it is for and the end of its lease.
-func (v view) enter(ctx context.Context, name string) (envelope.Row, func(), error) {
+// enter checks a call for name, whose rule holds, and returns the row it is for and the end of
+// its lease.
+func (v view) enter(ctx context.Context, name string, rule error) (envelope.Row, func(), error) {
 	leave, ok := v.r.act.Enter()
 	if !ok {
 		return envelope.Row{}, nil, fmt.Errorf("secrets after release: %w", kernel.ErrInactive)
@@ -220,7 +247,7 @@ func (v view) enter(ctx context.Context, name string) (envelope.Row, func(), err
 	h, _ := tenants.FromContext(ctx)
 	err := v.noScope
 	if err == nil {
-		err = secrets.CheckName(name)
+		err = rule
 	}
 	if err == nil && h.Tenant() == "" {
 		err = secrets.ErrTenantRequired
@@ -246,7 +273,7 @@ func (v view) Get(ctx context.Context, name string) (value []byte, err error) {
 		}
 		v.r.reads.Record(ctx, 1, outcome)
 	}()
-	to, leave, err := v.enter(ctx, name)
+	to, leave, err := v.enter(ctx, name, secrets.CheckName(name))
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +308,7 @@ func (v view) Get(ctx context.Context, name string) (value []byte, err error) {
 }
 
 func (v view) Put(ctx context.Context, name string, value []byte) error {
-	to, leave, err := v.enter(ctx, name)
+	to, leave, err := v.enter(ctx, name, secrets.CheckName(name))
 	if err != nil {
 		return err
 	}
@@ -297,20 +324,85 @@ func (v view) Put(ctx context.Context, name string, value []byte) error {
 		return err
 	}
 	return v.r.db.InTx(ctx, func(tx sql.Tx) error {
-		_, err := sql.Exec(ctx, tx, putSecret, secret{to.Scope, to.Name, id, ciphertext})
-		return err
+		if _, err := sql.Exec(ctx, tx, putSecret, secret{to.Scope, to.Name, id, ciphertext}); err != nil {
+			return err
+		}
+		return v.r.said(ctx, tx, "secret.put", to)
 	})
 }
 
 func (v view) Delete(ctx context.Context, name string) error {
-	to, leave, err := v.enter(ctx, name)
+	to, leave, err := v.enter(ctx, name, secrets.CheckName(name))
 	if err != nil {
 		return err
 	}
 	defer leave()
 	return v.r.db.InTx(ctx, func(tx sql.Tx) error {
-		return gone(sql.Exec(ctx, tx, deleteSecret, place{to.Scope, to.Name}))
+		_, err := sql.Exec(ctx, tx, deleteSecret, place{to.Scope, to.Name})
+		if err != nil {
+			return gone(none{}, err) // what changes nothing is no record
+		}
+		return v.r.said(ctx, tx, "secret.deleted", to)
 	})
+}
+
+// said appends the record of a change to the chain of the tenant, in the transaction of the
+// change: who asked for it, of which name in which scope, and nothing of the value.
+func (r *row) said(ctx context.Context, tx sql.Tx, action string, of envelope.Row) error {
+	by, _ := identities.FromContext(ctx)
+	return r.audit.AppendTx(tx, audit.Record{Actor: by.Subject(), Action: action, Object: of.Name, Detail: map[string]string{"scope": of.Scope}})
+}
+
+// admin is what AdminKey serves: the view of any scope.
+type admin struct{ r *row }
+
+func (a admin) of(scope string) view { return view{a.r, scope, secrets.CheckScope(scope)} }
+
+// Put asks the directory for the tenant, since the first secret of a tenant makes its data key.
+// A row that writes its own secret is not asked that: it may do so as a step of the saga that
+// makes the tenant, before the directory has done its own.
+func (a admin) Put(ctx context.Context, scope, name string, value []byte) error {
+	v := a.of(scope)
+	_, leave, err := v.enter(ctx, name, secrets.CheckName(name))
+	if err != nil {
+		return err
+	}
+	defer leave()
+	if _, err := a.r.tenants.Record(ctx); err != nil {
+		return err
+	}
+	return v.Put(ctx, name, value)
+}
+
+func (a admin) Delete(ctx context.Context, scope, name string) error {
+	return a.of(scope).Delete(ctx, name)
+}
+
+func (a admin) Names(ctx context.Context, scope string) (names []string, _ error) {
+	at, leave, err := a.of(scope).enter(ctx, "", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	err = a.r.db.InTx(ctx, func(tx sql.Tx) error {
+		for after := ""; ; after = names[len(names)-1] {
+			held, err := sql.ExecList(ctx, tx, listNames, page{at.Scope, after})
+			if err != nil {
+				return err
+			}
+			for _, n := range held {
+				names = append(names, n.Name)
+			}
+			if len(held) < namesPage {
+				return nil
+			}
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(names) // the order of the database is that of its collation
+	return names, nil
 }
 
 // dataKey returns the data key of the tenant of ctx, which the first Put of the tenant makes.
@@ -332,10 +424,11 @@ func (r *row) dataKey(ctx context.Context) (id string, key []byte, err error) {
 		return id, key, nil
 	}
 	// Another first Put, of this process or of another, may have made the key meanwhile: the
-	// row that is there is the key of the tenant, and nothing is ever sealed under this one.
+	// row that is there is the key of the tenant, and nothing is ever sealed under this one. A
+	// caller whose time ended with the failure hears of both, or it would not try again.
 	clear(key)
 	if id, key, err = r.readKey(ctx); err != nil || key == nil {
-		return "", nil, failed
+		return "", nil, errors.Join(failed, err)
 	}
 	return id, key, nil
 }

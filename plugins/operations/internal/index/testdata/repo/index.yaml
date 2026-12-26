@@ -1,0 +1,5 @@
+# The project index of the tests: its name, for how long a client uses a document, and that
+# its rules of content are refusals.
+name: project
+lifetime: 720h
+project: true

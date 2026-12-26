@@ -34,4 +34,4 @@ requires:
   pluginApi: "0.6"
   definitions:
     configrefs: ["0.2"]
-    launch: ["0.8"]
+    launch: ["0.9"]

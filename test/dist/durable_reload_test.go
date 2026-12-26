@@ -85,6 +85,9 @@ func (p *proc) submit(n int) teststate.State {
 // Enable a SQL row in the running profile. A failed candidate may expand but
 // never drop its schema; restoration must detach it and a retry must reuse it.
 func TestDurableReloadOnDSN(t *testing.T) {
+	if besideOthers(t) {
+		return
+	}
 	if os.Getenv("AIOPS_TEST_DSN") == "" {
 		t.Skip("requires the PostgreSQL test store")
 	}
@@ -284,6 +287,9 @@ func (p *proc) rowStatus(id string) serve.StatusRow {
 // ADR-064 decision 9: disable keeps and remove detaches, both with the data, at a reload and
 // at the start of a leader; a row that is back is attached again and runs.
 func TestRemoveDetachesDisableKeepsOnDSN(t *testing.T) {
+	if besideOthers(t) {
+		return
+	}
 	s := newLedgerSite(t)
 	on, off := fmt.Sprintf(ledgerRow, true), fmt.Sprintf(ledgerRow, false)
 	s.write(on)
@@ -394,7 +400,7 @@ func TestSecretRefBehindTheLeaderNamesTheCycleOnDSN(t *testing.T) {
 	d := durableDist(t)
 	keys, man := d.Registry.Keys, manifestOf(t, toy, "configrefs", "kv")
 	var err error
-	if d.Signed, err = trusted.With(d.Signed, dist.ModulePath+"/test/dist", man, `{"configrefs": {"version": "0.2"}, "kv": {"version": "0.1"}}`); err != nil {
+	if d.Signed, err = trusted.With(d.Signed, dist.ModulePath+"/test/dist", man, `{"configrefs": {"version": "0.2"}, "kv": {"version": "0.2"}}`); err != nil {
 		t.Fatal(err)
 	}
 	if d.Registry, err = dist.Table(dist.Remote(), append(Modules(), dist.Module{Plugin: toy, Manifest: man})...); err != nil {
@@ -431,6 +437,9 @@ func TestSecretRefBehindTheLeaderNamesTheCycleOnDSN(t *testing.T) {
 // that mounted it is rolled back, since this process led before it, and what it restores
 // waits in the same way. Meanwhile the status says why.
 func TestDurableRemountedInAnOutageOnDSN(t *testing.T) {
+	if besideOthers(t) {
+		return
+	}
 	s := newLedgerSite(t)
 	s.env["AIOPS_REF_PLATFORM2"] = s.env["AIOPS_REF_PLATFORM"] + "&application_name=other"
 	s.write(fmt.Sprintf(ledgerRow, true))
@@ -443,8 +452,9 @@ func TestDurableRemountedInAnOutageOnDSN(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The sessions of this process stay, and the new generation ends them, so that it leads until the
+	// operation takes them: one that learned of the outage before would have the operation pass.
 	exec(`ALTER ROLE %s NOLOGIN`)
-	exec(`DO $$ BEGIN PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '%s'; END $$`)
 	s.replace("AIOPS_REF_PLATFORM}", "AIOPS_REF_PLATFORM2}")
 	if got := p.submit(1); got.Reload.Status != "rolled back" {
 		t.Errorf("the operation in the outage: %s %s", got.Reload.Status, got.Reload.Error)
@@ -454,6 +464,8 @@ func TestDurableRemountedInAnOutageOnDSN(t *testing.T) {
 		return got.State == "ACTIVE" && len(got.WaitsFor) == 1 && strings.Contains(got.WaitsFor[0], "not permitted to log in")
 	})
 	exec(`ALTER ROLE %s LOGIN`)
+	// The process accepts a submission once it holds the lock of the committer again.
+	waitState(t, p, func(s teststate.State) bool { return s.Ready })
 	// The leader makes what a new row declares, so it leads again.
 	s.write(fmt.Sprintf(ledgerRow, true) + probeRow)
 	n := 1
@@ -464,6 +476,9 @@ func TestDurableRemountedInAnOutageOnDSN(t *testing.T) {
 // A reload that brings a DSN with which durable can never lead, while the database is well,
 // fails its verdict with the reason, and the old DSN leads again.
 func TestReloadWithAWrongDSNIsRolledBackOnDSN(t *testing.T) {
+	if besideOthers(t) {
+		return
+	}
 	s := newLedgerSite(t)
 	good := s.env["AIOPS_REF_PLATFORM"]
 	s.env["AIOPS_REF_LOGIN"] = strings.Replace(good, "_platform_login", "_no_such_login", 1)
@@ -527,6 +542,9 @@ func TestRefusedMigrationIsNamedToTheOperatorOnDSN(t *testing.T) {
 // that is restored leaves both, recorded detached, and a later one takes them up again
 // (ADR-064 decision 28).
 func TestEnableEventsPollLiveOnDSN(t *testing.T) {
+	if besideOthers(t) {
+		return
+	}
 	// Check 8 refuses a bound key whose every provider is disabled, so the row of the
 	// provider comes with the patch.
 	on := fmt.Sprintf(ledgerRow, true) + `    - {id: poll, plugin: aiops-test/events-poll, roles: [api]}

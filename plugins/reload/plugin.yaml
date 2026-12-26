@@ -16,6 +16,7 @@ uses:
   - {key: catalog, major: 0, as: need}
   - {key: composition, major: 0, as: need}
   - {key: loader, major: 0, as: need}
+  - {key: logger, major: 0, as: need}
   - {key: profileContext, major: 0, as: need}
 provides:
   - {key: reload, major: 0}
@@ -34,7 +35,7 @@ durable: []
 requires:
   pluginApi: "0.6"
   definitions:
-    composition: ["0.2"]
-    launch: ["0.8"]
-    loader: ["0.4"]
-    reload: ["0.3"]
+    composition: ["0.3"]
+    launch: ["0.9"]
+    loader: ["0.5"]
+    reload: ["0.4"]

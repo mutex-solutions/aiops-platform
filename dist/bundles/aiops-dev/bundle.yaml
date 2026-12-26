@@ -1,0 +1,8 @@
+# aiops-dev: what the profile dev points at the machine of a developer (00-decisions.md section
+# 4.4), after every bundle whose rows it patches. S5 adds the identity provider: an issuer that the
+# developer runs on this port, whose people reach the tenant default once a binding names them
+# (ADR-066 decision 3). Plain http is for a loopback name alone. Nobody has to listen there: the row
+# reads the issuer with the first token that names it, and refuses that one meanwhile. A kernel in a
+# container, as in deploy/compose, has no issuer on its own loopback address, so that site names
+# one by https in its own layer.
+- {id: identity-oidc, enabled: true, config: {issuer: "http://localhost:5556", audience: aiops, tenant: default}}

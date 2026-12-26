@@ -73,8 +73,9 @@ type purgeSite struct {
 	db     *sqlfake.Bundle
 	bucket *residue.Bucket
 	residue.Probe
-	patch string // the file of the profile layer
-	seq   int
+	people *harness.Operators // ann, who administers, and bob, who approves
+	patch  string             // the file of the profile layer
+	seq    int
 }
 
 func purgeStores(t *testing.T) {
@@ -90,7 +91,7 @@ func newPurgeSite(t *testing.T, more string, install ...func(home string) error)
 	t.Helper()
 	purgeStores(t)
 	bin := harness.Binary(t) // which skips under -short
-	s := &purgeSite{t: t, db: sqlfake.New(t)}
+	s := &purgeSite{t: t, db: sqlfake.New(t), people: harness.NewOperators(t)}
 	store, err := residue.OpenBucket(os.Getenv("AIOPS_TEST_S3"))
 	if err == nil {
 		s.bucket, err = store.Make(t.Context())
@@ -122,7 +123,7 @@ func newPurgeSite(t *testing.T, more string, install ...func(home string) error)
 	}
 	s.p, err = harness.Start(t, bin, harness.Options{Profile: "dev", Context: t.Context(), Limits: harness.ReleaseLimits, RefsDir: refs, Install: func(home string) error {
 		s.patch = filepath.Join(home, "profiles", "dev", "aiops.patch.yml")
-		err := installPurged(home, fmt.Sprintf(purgeRows, s.db.RolePrefix)+smokeboot.AnyPorts+more)
+		err := installPurged(home, fmt.Sprintf(purgeRows, s.db.RolePrefix)+smokeboot.AnyPorts+s.people.PeopleRows()+more)
 		for _, add := range install {
 			if err == nil {
 				err = add(home)
@@ -141,7 +142,7 @@ func newPurgeSite(t *testing.T, more string, install ...func(home string) error)
 		s.p.Release()
 	})
 	s.until("the rows of the site", func(got harness.Snapshot) bool {
-		return got.Running() && got.Status.Ready && !slices.ContainsFunc([]string{"reload-socket", "durable", "secrets", "kv-postgres", "blob-s3", "jobs-queue", "events-outbox", "caller"},
+		return got.Running() && got.Status.Ready && !slices.ContainsFunc([]string{"plugin-manager", "identity-site-operator", "approval", "operators-default", "durable", "secrets", "kv-postgres", "blob-s3", "jobs-queue", "events-outbox", "caller"},
 			func(id string) bool { return got.RowState(id) != "ACTIVE" })
 	})
 	return s
@@ -227,7 +228,7 @@ func (s *purgeSite) packs() {
 // packSuites stand in for the suite of echoers and the echo scenario that the aiopsctl of a
 // release embeds, each reporting a pass: the suite runs on example-scoped in its own package.
 var packSuites = fstest.MapFS{
-	"suites/echoers.test":       packSuite(`{"Name":"echoers","Revision":5,"Halves":["obligations"]}`),
+	"suites/echoers.test":       packSuite(`{"Name":"echoers","Revision":6,"Halves":["obligations"]}`),
 	"suites/scenario-echo.test": packSuite(`{"Name":"echo","Version":"1","Halves":["kernel"]}`),
 }
 
@@ -324,6 +325,35 @@ func (s *purgeSite) row(verb, id string) {
 	s.until(verb+" of "+id, func(got harness.Snapshot) bool { return (got.RowState(id) == "ACTIVE") == (verb == "enable") })
 }
 
+// approves has bob approve the one ticket that is open.
+func (s *purgeSite) approves() {
+	s.t.Helper()
+	if err := smokeboot.Exec(s.t.Context(), s.db, harness.Approve); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// purge asks for the purge of a scope: where it waits for an approval, bob gives it and the same
+// request comes again. An approval that a refused purge gave back is good for the next one.
+func (s *purgeSite) purge(scope string) ctlResult {
+	s.t.Helper()
+	args := []string{"plugin", "purge", scope, "--confirm", "--profile", "dev"}
+	r := s.ctl("/", args...)
+	if r.code == 1 && strings.Contains(r.errOut, "it waits as the approval ") {
+		s.approves()
+		r = s.ctl("/", args...)
+	}
+	return r
+}
+
+// refusesPurge is refuses for a purge that has its approval.
+func (s *purgeSite) refusesPurge(want, scope string) {
+	s.t.Helper()
+	if r := s.purge(scope); r.code != 1 || !strings.Contains(r.errOut, want) {
+		s.t.Errorf("the purge of %s: exit %d; want 1 and %q in:\n%s", scope, r.code, want, r.errOut)
+	}
+}
+
 // purges purges a scope and holds the command to naming what it dropped.
 func (s *purgeSite) purges(scope string, dropped ...string) {
 	s.t.Helper()
@@ -331,8 +361,8 @@ func (s *purgeSite) purges(scope string, dropped ...string) {
 	for _, d := range dropped {
 		want += "purged " + d + "\n"
 	}
-	if got := s.plugin("purge", scope, "--confirm"); !strings.HasSuffix("\n"+got, "\n"+want) || strings.Count(got, "purged ") != len(dropped) {
-		s.t.Errorf("the purge of %s says %q, want %q", scope, got, want)
+	if r := s.purge(scope); r.code != 0 || !strings.HasSuffix("\n"+r.errOut, "\n"+want) || strings.Count(r.errOut, "purged ") != len(dropped) {
+		s.t.Errorf("the purge of %s: exit %d, %q; want %q", scope, r.code, r.errOut, want)
 	}
 }
 
@@ -483,7 +513,7 @@ func TestResidueOnDSN(t *testing.T) {
 		s.leaves("after the purge", ledger.ID)
 		s.unlisted("after the purge")
 		s.records("after the purge", ledger.ID, "purged", everyKind...)
-		s.refuses("nothing is recorded for "+ledger.ID, "purge", ledger.ID, "--confirm")
+		s.refusesPurge("nothing is recorded for "+ledger.ID, ledger.ID)
 
 		t.Run("planted", s.planted)
 	})
@@ -511,7 +541,7 @@ func TestResidueOnDSN(t *testing.T) {
 		s.same("the removal", vaultOne, one)
 		s.leaves("after the removal", vaultOne, held(vaultOne)...)
 		s.records("after the removal", vaultOne, "detached", kinds...)
-		s.refuses("vault-two:keeps", "purge", scoped.ID, "--confirm") // the plugin of a row that stays
+		s.refusesPurge("vault-two:keeps", scoped.ID) // the plugin of a row that stays
 
 		s.purges(vaultOne, "blob "+vaultOne, "kv "+vaultOne, "secrets "+vaultOne)
 		s.leaves("after the purge", vaultOne)
@@ -642,7 +672,8 @@ func (s *purgeSite) digests() map[string]string {
 
 // A purge of one plugin changes nothing of any other scope (ADR-064 decision 33): with both
 // ledgers filled and the backlog of the relay drained, the digests before and after it are
-// equal, and every other row stays ACTIVE in the same process, on the same instance.
+// equal, but for its one record on the chain of the platform, the seal of that (ADR-042
+// decision 10) and the use of its approval, and every other row stays ACTIVE in the same process, on the same instance.
 func TestPurgeIsolationOnDSN(t *testing.T) {
 	s := newPurgeSite(t, "- {id: jobs-queue, config: {softStop: 300ms}}\n")
 	s.row("enable", keepsRow)
@@ -670,7 +701,18 @@ func TestPurgeIsolationOnDSN(t *testing.T) {
 	if err := smokeboot.Exec(t.Context(), s.db, `INSERT INTO limiter.tenant_lease (tenant_id, name, held, bound) VALUES ('default', 'other', 1, 2)`); err != nil {
 		t.Fatal(err)
 	}
-	before := s.digests()
+	recorded := func() []string {
+		t.Helper()
+		got, err := s.Column(t.Context(), `SELECT concat_ws(' ', tenant_id, action, object) FROM audit_chain.audit_event WHERE action <> 'chain.sealed' ORDER BY tenant_id = 'platform', tenant_id, seq`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	// The approval is there before, and its one use is a lease of limiter.
+	s.refuses("it waits as the approval ", "purge", ledger.ID, "--confirm")
+	s.approves()
+	before, records := s.digests(), recorded()
 	for _, of := range []string{"rows durable.", "rows events_outbox.", "rows jobs_queue.", "rows kv_postgres.", "rows limiter.", "rows secrets.", "rows " + ledgerTwoSchema + ".",
 		"rows events_outbox.outbox emitted by " + ledger.ID, "object aiops/default/" + ledgertwo.ID + "/"} {
 		if !slices.ContainsFunc(slices.Collect(maps.Keys(before)), func(item string) bool { return strings.HasPrefix(item, of) }) {
@@ -687,7 +729,12 @@ func TestPurgeIsolationOnDSN(t *testing.T) {
 
 	s.purges(ledger.ID, drops(ledger.ID, ledgerSchema)...)
 	s.leaves("after the purge", ledger.ID)
-	if changed := residue.Changed(before, s.digests()); len(changed) != 0 {
+	if got, want := recorded(), append(records, "platform plugin.purge "+ledger.ID); !slices.Equal(got, want) {
+		t.Errorf("the chains hold %q after the purge, want %q", got, want)
+	}
+	if changed := slices.DeleteFunc(residue.Changed(before, s.digests()), func(item string) bool {
+		return strings.HasPrefix(item, "changed: rows audit_chain.audit_") || strings.Contains(item, " rows limiter.") || strings.HasSuffix(item, " rows jobs_queue.river_job aiops/audit-chain")
+	}); len(changed) != 0 {
 		t.Errorf("the purge of %s changed what it does not own:\n%s", ledger.ID, strings.Join(changed, "\n"))
 	}
 	if got, same := rows(); !slices.Equal(states, got) || !maps.Equal(instances, same) {
@@ -804,7 +851,7 @@ func TestPurgeRefusedWhileComposed(t *testing.T) {
 		if verb == "disable" {
 			s.row(verb, keepsRow)
 		}
-		s.refuses("nothing was purged of "+ledger.ID+": durable: the scope has a row in the running composition: "+ledger.ID+": rows [ledger "+keepsRow+"]", "purge", ledger.ID, "--confirm")
+		s.refusesPurge("nothing was purged of "+ledger.ID+": durable: the scope has a row in the running composition: "+ledger.ID+": rows [ledger "+keepsRow+"]", ledger.ID)
 		s.same("a purge refused after the "+verb, ledger.ID, held)
 		s.records("after the "+verb, ledger.ID, "active", everyKind...)
 	}
@@ -842,7 +889,7 @@ func TestPurgeBlocksOnAKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	held := s.data(ledger.ID)
-	s.refuses("nothing was purged of "+ledger.ID+": durable: no reconciler declared for the kind: kind [blob] of "+ledger.ID, "purge", ledger.ID, "--confirm")
+	s.refusesPurge("nothing was purged of "+ledger.ID+": durable: no reconciler declared for the kind: kind [blob] of "+ledger.ID, ledger.ID)
 	s.presents("after the refusal", ledger.ID, residue.Kinds()...)
 	s.same("a purge that is blocked", ledger.ID, held)
 	s.records("after the refusal", ledger.ID, "detached", everyKind...)

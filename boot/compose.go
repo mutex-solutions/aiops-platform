@@ -1,6 +1,7 @@
 package boot
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -58,6 +59,9 @@ type Options struct {
 //
 //   - insert adds a new id only; an existing id fails in every layer;
 //   - a patch targets a row by id; an unknown id is a warning;
+//   - the site layer inserts no row into an agent profile: it is written for the
+//     processes of the machine, whose rows open stores and listeners, so its insert is
+//     left out with a warning (ADR-061 decision 89);
 //   - config in a patch replaces the whole config, and intercept the whole
 //     intercept; there is no deep merge (the provenance keeps the origin of
 //     each intercept key, see interceptField);
@@ -75,7 +79,7 @@ type Options struct {
 // rule "the last enabled provider of a bound key cannot be disabled" needs the
 // distribution manifest and is not checked here.
 func Compose(src Sources, opt Options) (Composition, []Warning, error) {
-	c := &composer{opt: opt, index: map[string]int{}, unread: map[string]string{}}
+	c := &composer{opt: opt, index: map[string]int{}, unread: map[string]string{}, asked: map[string]bool{}}
 	if !okIdent(src.Profile) {
 		return Composition{}, nil, &Error{File: src.Profile, Rule: RuleSyntaxID, Msg: "profile name is not a name"}
 	}
@@ -84,11 +88,11 @@ func Compose(src Sources, opt Options) (Composition, []Warning, error) {
 	if err != nil {
 		return Composition{}, nil, fileError(profile.Path, err)
 	}
-	bundles, min, err := parseProfile(profile.Path, data)
+	bundles, prof, err := parseProfile(profile.Path, data)
 	if err != nil {
 		return Composition{}, nil, err
 	}
-	c.min = min
+	c.prof = prof
 	for _, name := range slices.Concat(bundles, src.Append) {
 		// The bundle of an installed artifact, named by its plugin id, is read from the
 		// home only (ADR-047 decision 5).
@@ -107,7 +111,7 @@ func Compose(src Sources, opt Options) (Composition, []Warning, error) {
 	if err := c.layer(optional[0], 2, "profile:"+src.Profile, true); err != nil {
 		return Composition{}, nil, err
 	}
-	if err := c.layer(optional[1], 3, "site", true); err != nil {
+	if err := c.layer(optional[1], siteLayer, "site", true); err != nil {
 		return Composition{}, nil, err
 	}
 	for _, f := range src.Patches {
@@ -151,15 +155,19 @@ func fileError(file string, err error) error {
 	return &Error{File: file, Rule: RuleRead, Msg: err.Error(), Err: err}
 }
 
+// siteLayer is the number of the layer that applies to every profile of a home.
+const siteLayer = 3
+
 type composer struct {
 	opt     Options
 	rows    []*crow
 	index   map[string]int
 	warns   []Warning
 	read    int               // bytes of the layer files and of each include mount, against MaxComposeBytes
-	min     string            // minStability of profile.yaml
+	prof    profileFields     // of profile.yaml, bundles excepted
 	clashes []string          // the installed artifacts whose group id was taken (artifact)
 	unread  map[string]string // the installed artifacts whose kept bundle does not read (layer)
+	asked   map[string]bool   // enabled of the patches that target an id that no row has
 }
 
 // The ten fields in canonical order, as indexes of crow.origin.
@@ -220,6 +228,11 @@ func (c *composer) layer(f File, number int, source string, optional bool) error
 	l := Layer{Number: number, Source: source, File: f.Path, Items: items}
 	for _, it := range l.Items {
 		for _, r := range it.Insert {
+			if c.prof.agent && number == siteLayer {
+				c.warns = append(c.warns, Warning{Kind: WarnLeftOut, File: f.Path, Line: r.Line, Row: r.ID,
+					Msg: fmt.Sprintf("the site layer inserts the row %q, which an agent profile does not take: a row for the agent goes into the layer of its profile", r.ID)})
+				continue
+			}
 			if err := c.insert(r, "", l, f, 0); err != nil {
 				return err
 			}
@@ -356,12 +369,51 @@ func (c *composer) include(pr ParsedRow, id string, l Layer, f File, depth int) 
 	return nil
 }
 
+// uncomposed returns, sorted, the installed artifacts none of whose rows was inserted: those in
+// Clashes and Unread.
+func (c Composition) uncomposed() []string {
+	ids := slices.AppendSeq(slices.Clone(c.Clashes), maps.Keys(c.Unread))
+	slices.Sort(ids)
+	return ids
+}
+
+// lost returns the ids, sorted, of the rows that the patches enable under the group of an
+// installed artifact none of whose rows was inserted, and the artifacts of which they disable
+// some and enable none (off). A row is as its groups are, where a patch names them, and the
+// group of an artifact is no row that listens.
+func (c *composer) lost() (lost, off []string) {
+	for _, artifact := range slices.AppendSeq(slices.Clone(c.clashes), maps.Keys(c.unread)) {
+		_, group, _ := strings.Cut(artifact, "/")
+		disabled, enabled := false, false
+		for id, on := range c.asked {
+			if !strings.HasPrefix(id+":", group+":") {
+				continue
+			}
+			disabled = disabled || !on
+			for at := range c.asked {
+				on = on && (c.asked[at] || !strings.HasPrefix(id, at+":"))
+			}
+			if on && id != group {
+				lost, enabled = append(lost, id), true
+			}
+		}
+		if disabled && !enabled {
+			off = append(off, artifact)
+		}
+	}
+	slices.Sort(lost)
+	return slices.Compact(lost), off
+}
+
 // patch applies one patch item.
 func (c *composer) patch(pt Patch, l Layer, line int) error {
 	i, ok := c.index[pt.ID]
 	if !ok {
 		c.warns = append(c.warns, Warning{Kind: WarnUnknownID, File: l.File, Line: line, Row: pt.ID,
 			Msg: fmt.Sprintf("patch targets unknown id %q and is skipped", pt.ID)})
+		if pt.Enabled != nil {
+			c.asked[pt.ID] = *pt.Enabled
+		}
 		return nil
 	}
 	cr := c.rows[i]
@@ -433,10 +485,14 @@ func (c *composer) finish() Composition {
 			prov.Fields = append(prov.Fields, FieldOrigin{Field: interceptField(k), Origin: cr.icpt[k]})
 		}
 		refs := collectRefs(cr.row.Config, "config", nil) // the parser refuses one in an intercept
-		rows[i] = ComposedRow{Row: cr.row, Provenance: prov, Refs: refs}
 		plain[i] = cr.row
+		e := c.opt.Modules[cr.row.Plugin]
+		cr.row.Scoped, cr.row.Registers = e.tenantOnly(), e.Registers
+		cr.row.Revision = Digest(sha256.Sum256(putValue(nil, cr.row.Config))).String()
+		rows[i] = ComposedRow{Row: cr.row, Provenance: prov, Refs: refs}
 	}
-	return Composition{Rows: rows, Digest: EncodeDigest(plain, c.opt.Modules, c.opt.Locks), Locks: c.opt.Locks, MinStability: c.min, Clashes: c.clashes, Unread: c.unread, Server: c.opt.Server}
+	lost, off := c.lost()
+	return Composition{Rows: rows, Digest: EncodeDigest(plain, c.opt.Modules, c.opt.Locks), Locks: c.opt.Locks, MinStability: c.prof.minStability, MultiTenant: c.prof.multiTenant, Clashes: c.clashes, Unread: c.unread, Lost: lost, off: off, Server: c.opt.Server, Agent: c.prof.agent}
 }
 
 // collectRefs appends the references of a value, in document order for lists

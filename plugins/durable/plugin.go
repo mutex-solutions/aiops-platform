@@ -14,6 +14,7 @@ import (
 	"time"
 
 	core "github.com/mutex-solutions/aiops-platform/plugins/durable/internal/core"
+	"github.com/mutex-solutions/aiops-platform/plugins/durable/internal/ledger"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
@@ -35,7 +36,7 @@ type (
 )
 
 // NewMemory returns an empty in-memory durable ledger.
-func NewMemory() *Memory { return core.NewMemory() }
+func NewMemory() *Memory { return ledger.NewMemory() }
 
 // OwnCatalog returns the typed operation catalog of the durable plugin's own schema.
 func OwnCatalog() sql.Catalog { return core.OwnCatalog() }
@@ -73,7 +74,7 @@ func pluginSpec(m *Memory) plugin.Spec[Config] {
 			kernel.Need(launch.ModuleSchemasKey),
 			kernel.Need(launch.AvailabilityRecheckKey),
 			kernel.Need(launch.ReadyKey),
-			kernel.Need(tenants.Key),
+			kernel.Need(tenants.MintKey),
 			kernel.Need(composition.Key),
 			kernel.Need(kernel.LoggerKey),
 			kernel.Want(metrics.Key), // its series (decision 18)

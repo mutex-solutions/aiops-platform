@@ -3,7 +3,9 @@
 package vet
 
 import (
+	"cmp"
 	"errors"
+	"fmt"
 	"io"
 	"path/filepath"
 	"reflect"
@@ -92,6 +94,29 @@ func TestImports(t *testing.T) {
 		{"loader non-test fake", "loader/a.go", imp(mp + "/sdk/def/clock/v0/fake"), "no fake or sdk/testkit"},
 		{"plugin ok", "plugins/a/plugin.go", imp(mp+"/sdk/kernel", mp+"/sdk/def/clock/v0", mp+"/plugins/a/internal/x"), ""},
 		{"plugin imports sdk/plugin", "plugins/a/plugin.go", imp(mp+"/sdk/plugin", mp+"/sdk/kernel"), ""},
+		{"def declares a gate", "sdk/def/approval/v0/a.go", imp(mp + "/sdk/gate"), ""},
+		{"def names an entity", "sdk/def/changes/v0/a.go", imp(mp + "/sdk/entity"), ""},
+		{"plugin names an entity", "plugins/correlate/internal/core/a.go", imp(mp + "/sdk/entity"), ""},
+		{"example entity", "examples/a/plugin.go", imp(mp + "/sdk/entity"), ""},
+		{"loader entity", "loader/a.go", imp(mp + "/sdk/entity"), "loader imports"},
+		{"plugin checks a gate", "plugins/approval/internal/core/a.go", imp(mp + "/sdk/gate"), ""},
+		{"example gate", "examples/a/plugin.go", imp(mp + "/sdk/gate"), ""},
+		{"sdk/gate allowed", "sdk/gate/a.go", imp("fmt", mp+"/sdk/kernel", mp+"/sdk/def/composition/v0"), ""},
+		{"sdk/gate test fake and testkit", "sdk/gate/a_test.go", imp(mp+"/sdk/gate", mp+"/sdk/def/tenants/v0/fake", mp+"/sdk/testkit/kerneltest"), ""},
+		{"sdk/gate non-test testkit", "sdk/gate/a.go", imp(mp + "/sdk/testkit/kerneltest"), "sdk/gate imports the standard library, sdk/kernel and sdk/def only"},
+		{"sdk/gate third party", "sdk/gate/a.go", imp("example.com/x"), "sdk/gate imports"},
+		{"sdk/gate sdk/plugin", "sdk/gate/a.go", imp(mp + "/sdk/plugin"), "sdk/gate imports"},
+		{"plugin guards its rows", "plugins/notifications/internal/core/a.go", imp(mp + "/sdk/guard"), ""},
+		{"example guard", "examples/a/plugin.go", imp(mp + "/sdk/guard"), ""},
+		{"sdk/guard allowed", "sdk/guard/a.go", imp("log/slog"), ""},
+		{"sdk/guard kernel", "sdk/guard/a.go", imp(mp + "/sdk/kernel"), "sdk/guard imports the standard library only"},
+		{"sdk/guard test testkit", "sdk/guard/a_test.go", imp(mp + "/sdk/testkit/expectfail"), ""},
+		{"sdk/guard non-test testkit", "sdk/guard/a.go", imp(mp + "/sdk/testkit/expectfail"), "sdk/guard imports the standard library only"},
+		{"def guard", "sdk/def/echoers/v0/fake/a.go", imp(mp + "/sdk/guard"), "sdk/def imports"},
+		{"loader guard", "loader/a.go", imp(mp + "/sdk/guard"), "loader imports"},
+		{"boot gate", "boot/a.go", imp(mp + "/sdk/gate"), "boot imports"},
+		{"loader gate", "loader/a.go", imp(mp + "/sdk/gate"), "loader imports"},
+		{"sdk/plugin gate", "sdk/plugin/a.go", imp(mp + "/sdk/gate"), "sdk/plugin imports"},
 		{"sdk/plugin allowed", "sdk/plugin/a.go", imp("fmt", mp+"/sdk/kernel", mp+"/sdk/def/launch/v0"), ""},
 		{"sdk/plugin third party", "sdk/plugin/a.go", imp("example.com/x"), "sdk/plugin imports the standard library, sdk/kernel and sdk/def only"},
 		{"sdk/plugin test testkit", "sdk/plugin/a_test.go", imp(mp + "/sdk/testkit/kerneltest"), ""},
@@ -121,6 +146,13 @@ func TestImports(t *testing.T) {
 		{"plugin exported package", "plugins/a/api/api.go", imp("fmt"), "under internal/"},
 		{"plugin extra root file", "plugins/a/other.go", imp("fmt"), "under internal/"},
 		{"plugin test at root", "plugins/a/zz_cycle_test.go", imp("fmt"), ""},
+		{"contrib ok", "contrib/a/internal/x/x.go", imp("fmt", mp+"/sdk/kernel", mp+"/sdk/def/clock/v0", mp+"/sdk/plugin", mp+"/contrib/a/internal/y"), ""},
+		{"contrib test", "contrib/a/plugin_test.go", imp(mp+"/sdk/testkit/kerneltest", mp+"/sdk/def/clock/v0/fake"), ""},
+		{"contrib plugin", "contrib/a/plugin.go", imp(mp + "/plugins/clock"), "a contrib module imports"},
+		{"contrib root module", "contrib/a/internal/x/x.go", imp(mp + "/internal/serve"), "a contrib module imports"},
+		{"contrib test of the root module", "contrib/a/plugin_test.go", imp(mp + "/internal/serve"), "a contrib module imports"},
+		{"contrib other contrib", "contrib/a/plugin.go", imp(mp + "/contrib/b"), "a contrib module imports"},
+		{"contrib upstream of no entry", "contrib/a/plugin.go", imp("example.org/unlisted"), "U2: its module is in no entry's modules"},
 		{"example sdk", "examples/a/plugin.go", imp("fmt", mp+"/sdk/kernel", mp+"/sdk/def/clock/v0", mp+"/sdk/plugin", mp+"/examples/a/x"), ""},
 		{"example internal", "examples/a/plugin.go", imp(mp + "/internal/runfile"), "an example imports"},
 		{"example other example", "examples/a/plugin.go", imp(mp + "/examples/b"), "an example imports"},
@@ -156,6 +188,8 @@ func TestImports(t *testing.T) {
 		// both by in-process code, cmd/ and internal/ included (ADR-054 decision 57).
 		{"remote allowed", "sdk/remote/kernelside/a.go", imp("fmt", mp+"/sdk/kernel", mp+"/sdk/def/echoers/v0", mp+"/sdk/remote/handshake", "google.golang.org/grpc"), ""},
 		{"remote adapter", "sdk/remote/def/echoers/v0/a.go", imp(mp+"/sdk/def/echoers/v0", mp+"/sdk/remote", "google.golang.org/grpc/codes"), ""},
+		{"listeners of a gate", "sdk/remote/def/approval/v0/a.go", imp(mp+"/sdk/def/approval/v0", mp+"/sdk/entity", mp+"/sdk/remote"), ""},
+		{"remote gate", "sdk/remote/a.go", imp(mp + "/sdk/gate"), "sdk/remote imports"},
 		{"remote test testkit", "sdk/remote/a_test.go", imp(mp+"/sdk/testkit/cycle", mp+"/sdk/def/echoers/v0/fake"), ""},
 		{"kernel side test remotehost", "sdk/remote/kernelside/a_test.go", imp(mp+"/sdk/remotehost", mp+"/sdk/remote/def/echoers/v0"), ""},
 		{"remote boot", "sdk/remote/kernelside/a.go", imp(mp + "/boot"), "sdk/remote imports"},
@@ -168,6 +202,8 @@ func TestImports(t *testing.T) {
 		{"remote other test remotehost", "sdk/remote/handshake/a_test.go", imp(mp + "/sdk/remotehost"), "sdk/remote imports"},
 		{"remote upstream of another entry", "sdk/remote/a.go", imp("github.com/jackc/pgx/v5"), "U2: imported outside the plugins and importers of its register entry pgx"},
 		{"remotehost allowed", "sdk/remotehost/a.go", imp("fmt", mp+"/sdk/kernel", mp+"/sdk/def/echoers/v0", mp+"/sdk/remote", mp+"/sdk/remote/v0", mp+"/sdk/remotehost/internal/x", "google.golang.org/grpc"), ""},
+		{"remotehost gate", "sdk/remotehost/a.go", imp(mp+"/sdk/gate", mp+"/sdk/entity"), ""},
+		{"remotehost guard", "sdk/remotehost/a.go", imp(mp + "/sdk/guard"), "sdk/remotehost imports"},
 		{"remotehost test testkit", "sdk/remotehost/a_test.go", imp(mp+"/sdk/testkit/expectfail", mp+"/sdk/def/echoers/v0/fake"), ""},
 		{"remotehost boot", "sdk/remotehost/a.go", imp(mp + "/boot"), "sdk/remotehost imports"},
 		{"remotehost loader", "sdk/remotehost/a.go", imp(mp + "/loader"), "sdk/remotehost imports"},
@@ -180,6 +216,8 @@ func TestImports(t *testing.T) {
 		{"internal test remotehost", "internal/serve/a_test.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
 		{"plugin remotehost", "plugins/a/plugin.go", imp(mp + "/sdk/remotehost"), "a plugin imports"},
 		{"plugin remote", "plugins/a/internal/x/x.go", imp(mp + "/sdk/remote/v0"), "a plugin imports"},
+		{"plugin and test import the messages of an API", "plugins/a/internal/x/x_test.go", imp(mp + "/sdk/remote/api/fleet/v1"), ""},
+		{"plugin imports a package named as an API", "plugins/a/plugin.go", imp(mp + "/sdk/remote/apis/x"), "a plugin imports"},
 		// The proxy plugin, plugins/remote with its internal package, imports the module
 		// sdk/remote: the root package, v0, handshake, kernelside and the generated adapters
 		// sdk/remote/def/<name>/v<N>, tests included. It never imports sdk/remotehost, and no
@@ -207,7 +245,7 @@ func TestImports(t *testing.T) {
 		{"dist remote", "dist/modules.go", imp(mp + "/sdk/remote/v0"), "imports neither sdk/remote nor sdk/remotehost"},
 		{"templates remotehost", "templates/templates.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
 		{"root package remote", "manifests.go", imp(mp + "/sdk/remote"), "imports neither sdk/remote nor sdk/remotehost"},
-		{"sdk/gate remotehost", "sdk/gate/x.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"sdk/gate remotehost", "sdk/gate/x.go", imp(mp + "/sdk/remotehost"), "sdk/gate imports"},
 		{"sdk/entity test remote", "sdk/entity/x_test.go", imp(mp + "/sdk/remote"), "imports neither sdk/remote nor sdk/remotehost"},
 		{"sdk/testkit remotehost", "sdk/testkit/x/x.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
 		// The wire directory of the tests, test/remotewire, imports the root package of
@@ -355,6 +393,17 @@ func TestImportsServerClosure(t *testing.T) {
 		leaky := func(string, string) ([]string, error) { return []string{"fmt", leak}, nil }
 		if err := Imports(d, testRegister, leaky); err == nil || !strings.Contains(err.Error(), "cmd/aiops: dependency closure contains "+leak) {
 			t.Errorf("leak %s: %v", leak, err)
+		}
+	}
+	// aiops-contrib is a server binary too, from S6a.
+	write(t, d, "cmd/aiops-contrib/main.go", "package main\n")
+	for leak, want := range map[string]string{mp + "/sdk/testkit/kerneltest": "no fake or sdk/testkit package in a server binary", mp + "/internal/packsuite": "no part of the toolbox in a server binary",
+		"golang.org/x/mod/zip": "no package of golang.org/x/mod in a server binary", mp + "/sdk/remotehost": "no package of sdk/remotehost in a server binary", mp + "/test/dist": "no package under test/ or examples/ in a server binary"} {
+		err := Imports(d, testRegister, func(_, pkg string) ([]string, error) {
+			return map[string][]string{"./cmd/aiops-contrib": {"fmt", leak}}[pkg], nil
+		})
+		if err == nil || !strings.Contains(err.Error(), "cmd/aiops-contrib: dependency closure contains "+leak+": "+want) {
+			t.Errorf("cmd/aiops-contrib links %s: %v, want %q", leak, err, want)
 		}
 	}
 	failing := func(string, string) ([]string, error) { return nil, errors.New("boom") }
@@ -673,15 +722,14 @@ func TestPluginVetListeners(t *testing.T) {
 		{"syscall.Syscall6", "aiops/a", "plugins/a/a.go", "import \"syscall\"\nfunc f() { syscall.Syscall6(49, 0, 0, 0, 0, 0, 0) }\n", "syscall.Syscall6 opens a listener", false},
 		{"unix.Syscall", "aiops/a", "plugins/a/a.go", "import \"golang.org/x/sys/unix\"\nfunc f() { unix.Syscall(unix.SYS_LISTEN, 0, 1, 0) }\n", "unix.Syscall opens a listener", false},
 		{"unix.RawSyscall6", "aiops/a", "plugins/a/a.go", "import \"golang.org/x/sys/unix\"\nfunc f() { unix.RawSyscall6(0, 0, 0, 0, 0, 0, 0) }\n", "unix.RawSyscall6 opens a listener", false},
-		{"ListenUnix admitted for reload-socket", "aiops/reload-socket", "plugins/a/a.go", "import \"net\"\nfunc f() { net.ListenUnix(\"unix\", nil) }\n", "", true},
-		{"ListenUnix admitted in a package below reload-socket", "aiops/reload-socket", "plugins/a/internal/x/x.go", "import \"net\"\nfunc f() { net.ListenUnix(\"unix\", nil) }\n", "", true},
-		{"reload-socket may not call net.Listen", "aiops/reload-socket", "plugins/a/a.go", "import \"net\"\nfunc f() { net.Listen(\"unix\", \"s\") }\n", "net.Listen opens a listener", false},
-		{"ListenUnix refused for another id", "aiops/other", "plugins/a/a.go", "import \"net\"\nfunc f() { net.ListenUnix(\"unix\", nil) }\n", "a.go:3: net.ListenUnix opens a listener", false},
-		{"ListenUnix refused for a third party", "acme/reload-socket", "plugins/a/a.go", "import \"net\"\nfunc f() { net.ListenUnix(\"unix\", nil) }\n", "net.ListenUnix opens a listener", false},
+		{"net.Listen admitted for http-server", "aiops/http-server", "plugins/a/a.go", "import \"net\"\nfunc f() { net.Listen(\"tcp\", \"a\") }\n", "", true},
+		{"net.Listen admitted in a package below http-server", "aiops/http-server", "plugins/a/internal/x/x.go", "import \"net\"\nfunc f() { net.Listen(\"tcp\", \"a\") }\n", "", true},
+		{"http-server may not call net.ListenUnix", "aiops/http-server", "plugins/a/a.go", "import \"net\"\nfunc f() { net.ListenUnix(\"unix\", nil) }\n", "net.ListenUnix opens a listener", false},
+		{"net.Listen refused for a third party", "acme/http-server", "plugins/a/a.go", "import \"net\"\nfunc f() { net.Listen(\"tcp\", \"a\") }\n", "net.Listen opens a listener", false},
+		{"ListenUnix refused for an id of aiops", "aiops/reload-socket", "plugins/a/a.go", "import \"net\"\nfunc f() { net.ListenUnix(\"unix\", nil) }\n", "a.go:3: net.ListenUnix opens a listener", false},
 		{"ListenUnix refused with no manifest", "", "plugins/a/a.go", "import \"net\"\nfunc f() { net.ListenUnix(\"unix\", nil) }\n", "net.ListenUnix opens a listener", false},
 		{"ListenUnix refused in boot", "", "boot/a.go", "import \"net\"\nfunc f() { net.ListenUnix(\"unix\", nil) }\n", "boot/a.go:3: net.ListenUnix opens a listener", false},
 		{"the dial exception admits no listener", "aiops/operations", "plugins/a/a.go", "import \"net\"\nfunc f() { net.ListenUnix(\"unix\", nil) }\n", "net.ListenUnix opens a listener", false},
-		{"a dial is not a listener", "aiops/a", "plugins/a/a.go", "import \"net\"\nfunc f() { net.DialUnix(\"unix\", nil, nil); net.Dial(\"tcp\", \"x:1\") }\n", "", true},
 		{"a method of another type", "aiops/a", "plugins/a/a.go", "type T struct{}\nfunc (T) Listen() {}\nfunc (T) Start() {}\nfunc f(t T) { t.Listen(); t.Start() }\n", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -707,25 +755,25 @@ func TestPluginVetListeners(t *testing.T) {
 // plugin can claim the allowance of another id (ADR-062 decision 13).
 func TestPluginVetReadsTheIDAtThePluginRoot(t *testing.T) {
 	manifest := func(id string) string { return "manifestVersion: \"1.0\"\nid: " + id + "\nversion: 0.1.0\n" }
-	listen := "import \"net\"\nfunc f() { net.ListenUnix(\"unix\", nil) }\n"
+	listen := "import \"net\"\nfunc f() { net.Listen(\"tcp\", \"a\") }\n"
 	d := t.TempDir()
 	write(t, d, "plugins/foo/plugin.yaml", manifest("acme/foo"))
-	write(t, d, "plugins/foo/internal/x/plugin.yaml", manifest("aiops/reload-socket"))
+	write(t, d, "plugins/foo/internal/x/plugin.yaml", manifest("aiops/http-server"))
 	write(t, d, "plugins/foo/internal/x/x.go", "package x\n"+listen)
-	write(t, d, "plugins/bar/internal/y/plugin.yaml", manifest("aiops/reload-socket"))
+	write(t, d, "plugins/bar/internal/y/plugin.yaml", manifest("aiops/http-server"))
 	write(t, d, "plugins/bar/internal/y/y.go", "package y\n"+listen)
 	err := PluginVet(io.Discard, []string{filepath.Join(d, "plugins")})
 	for _, want := range []string{
-		"plugins/foo/internal/x/x.go:3: net.ListenUnix opens a listener or binds a socket, which the list of plugin vet does not allow acme/foo",
-		"plugins/bar/internal/y/y.go:3: net.ListenUnix opens a listener or binds a socket, which the list of plugin vet does not allow a directory with no plugin.yaml",
+		"plugins/foo/internal/x/x.go:3: net.Listen opens a listener or binds a socket, which the list of plugin vet does not allow acme/foo",
+		"plugins/bar/internal/y/y.go:3: net.Listen opens a listener or binds a socket, which the list of plugin vet does not allow a directory with no plugin.yaml",
 	} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)
 		}
 	}
 	// The directory given to vet is the root of the plugin when it holds the manifest.
-	one := filepath.Join(t.TempDir(), "reload-socket")
-	write(t, one, "plugin.yaml", manifest("aiops/reload-socket"))
+	one := filepath.Join(t.TempDir(), "http-server")
+	write(t, one, "plugin.yaml", manifest("aiops/http-server"))
 	write(t, one, "internal/x/x.go", "package x\n"+listen)
 	if err := PluginVet(io.Discard, []string{one}); err != nil {
 		t.Errorf("the listener of the plugin at the root of vet: %v", err)
@@ -733,11 +781,18 @@ func TestPluginVetReadsTheIDAtThePluginRoot(t *testing.T) {
 }
 
 // The list holds one entry per plugin id, each under the reserved owner aiops:
-// net.ListenUnix for reload-socket, net.Listen for http-server (ADR-064 decision 17) and
-// the named exception of the dial rule for the operations plugin (ADR-062 decisions 13 and
-// 14).
+// net.Listen for http-server (ADR-064 decision 17), no listener on a Unix socket since S6a (ADR-067
+// decision 11), and the named exceptions of the dial rule (ADR-062 decisions 13 and 14).
 func TestPluginVetListenList(t *testing.T) {
-	want := map[string][]string{"aiops/reload-socket": {"net.ListenUnix"}, "aiops/http-server": {"net.Listen"}, "aiops/operations": {"net.DialUnix"}}
+	want := map[string][]string{
+		"aiops/http-server":    {"net.Listen"},
+		"aiops/dialer-guarded": {"net.Dialer"},
+		"aiops/sql-postgres":   {"github.com/jackc/pgx/v5/pgxpool.NewWithConfig"},
+		"aiops/sql-platform":   {"github.com/jackc/pgx/v5/pgxpool.NewWithConfig"},
+		"aiops/blob-s3":        {"net.Dialer", "net/http.Client", "net/http.Transport"},
+		"aiops/operations":     {"net.Dialer", "net/http.Client", "net/http.DefaultTransport", "net/http.Transport"},
+		"aiops/remote":         {"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside.Dial"},
+	}
 	if !reflect.DeepEqual(listenAllow, want) {
 		t.Fatalf("list = %v, want %v", listenAllow, want)
 	}
@@ -839,5 +894,134 @@ func TestOtherListenerRefused(t *testing.T) {
 				t.Errorf("want %q, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+// A kernel root of its own has the bindings that its maker gives it, so plugin code that makes
+// one provides any bound key to itself: a caller of identities, or a tenant handle. Boot makes
+// the one of the process.
+func TestPluginVetRefusesAKernelOfItsOwn(t *testing.T) {
+	const src = "package p\nimport k \"" + mp + "/sdk/kernel\"\nfunc f() { r, _ := k.New(k.Config{}); _ = r }\n"
+	for dir, want := range map[string]string{"plugins/a/internal/x/x.go": "k.New is forbidden", "loader/x.go": "k.New is forbidden", "boot/x.go": ""} {
+		d := t.TempDir()
+		write(t, d, dir, src)
+		err := PluginVet(io.Discard, []string{filepath.Join(d, strings.SplitN(dir, "/", 2)[0])})
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: %v, want %q", dir, err, want)
+		}
+	}
+}
+
+// The Spec of a plugin is one literal that has its Apply. Without that, vet would take the
+// literal of a child plugin for the Spec, whose keys it then lists (ADR-065 decision 5).
+func TestPluginVetRefusesASpecThatIsFilled(t *testing.T) {
+	const head = "package p\nimport (\n\"" + mp + "/sdk/kernel\"\nkv \"" + mp + "/sdk/def/kv/v0\"\n)\n" +
+		"func child() kernel.Plugin { return kernel.Plugin{ID: \"acme/child\", Inject: []kernel.Dep{kernel.Need(kv.Key)}} }\n"
+	const apply = "func(c *kernel.Context, _ any) error { c.Plugin(kernel.Define(child()), nil); return nil }"
+	for name, src := range map[string]string{
+		"a variable":        "func New() kernel.Plugin {\nvar p kernel.Plugin\np.ID, p.Apply = \"acme/a\", " + apply + "\nreturn p\n}\n",
+		"an empty literal":  "func New() kernel.Plugin {\np := kernel.Plugin{}\np.ID, p.Apply = \"acme/a\", " + apply + "\nreturn p\n}\n",
+		"a named result":    "func New() (p kernel.Plugin) {\n\np.ID, p.Apply = \"acme/a\", " + apply + "\nreturn p\n}\n",
+		"another's literal": "func New() kernel.Plugin {\np := child()\np.ID, p.Apply = \"acme/a\", " + apply + "\nreturn p\n}\n",
+	} {
+		d := t.TempDir()
+		write(t, d, "go.mod", "module example.com/m\n")
+		write(t, d, "plugins/a/plugin.go", head+src)
+		write(t, d, "plugins/a/plugin.yaml", "id: acme/a\n")
+		const want = "plugin.go:9: the Apply of a plugin is set outside its literal"
+		if err := PluginVet(io.Discard, []string{filepath.Join(d, "plugins")}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", name, err, want)
+		}
+		if found, err := Module(filepath.Join(d, "plugins", "a"), Std{}); err != nil || !strings.Contains(fmt.Sprint(found), want) {
+			t.Errorf("%s: step 3 of plugin check finds %s, %v; want %q", name, found, err, want)
+		}
+	}
+}
+
+// A key that a plugin takes in a When, or in a child plugin, stands in its Spec.Inject too, as
+// a Need or a Want, or its manifest would not say what it uses, on which the gate rests
+// (ADR-065 decision 5). The keys of durable are the exception, and what the proxy reads in the
+// manifest of its row.
+func TestPluginVetHoldsAWhenToTheSpec(t *testing.T) {
+	const head = "package p\nimport (\n\"" + mp + "/sdk/kernel\"\nkv \"" + mp + "/sdk/def/kv/v0\"\nsd \"" + mp + "/sdk/def/durable/v0\"\nq \"" + mp + "/sdk/def/sql/v0\"\n)\nvar _, _, _ = kv.Key, sd.Key, q.Key\n"
+	spec := func(inject string) string {
+		return head + "var Plugin = kernel.Define(kernel.Plugin{Inject: []kernel.Dep{" + inject + "}})\n"
+	}
+	when := func(deps string) string { return head + "func f(c *kernel.Context) { c.When(" + deps + ", nil) }\n" }
+	child := func(deps string) string {
+		return head + "func f(c *kernel.Context) { c.Plugin(kernel.Define(kernel.Plugin{Inject: []kernel.Dep{" + deps + "}}), nil) }\n"
+	}
+	// passes gives the package below a child plugin, which is not the Spec, and mounts is an Apply.
+	const passes = head + "func New() kernel.Plugin { return x.New(child()) }\nfunc child() kernel.Plugin { return kernel.Plugin{Inject: []kernel.Dep{kernel.Need(kv.Key)}} }\n"
+	const mounts = "func(c *kernel.Context, _ any) error { c.Plugin(child, nil); return nil }"
+	for _, c := range []struct{ name, id, plugin, inner, want string }{
+		{"not listed", "", spec(""), when("[]kernel.Dep{kernel.Need(kv.Key)}"), "internal/x/x.go:9: a When takes kv.Key, which Spec.Inject does not list"},
+		{"wanted", "", spec("kernel.Want(kv.Key)"), when("[]kernel.Dep{kernel.Need(kv.Key)}"), ""},
+		{"needed, with the When beside it", "", spec("kernel.Need(kv.Key)") + "func f(c *kernel.Context) { c.When([]kernel.Dep{kernel.Need(kv.Key)}, nil) }\n", head, ""},
+		{"durable", "", spec(""), when("[]kernel.Dep{kernel.Need(sd.Key)}"), ""},
+		{"durable and another", "", spec(""), when("[]kernel.Dep{kernel.Need(sd.Key), kernel.Need(kv.Key)}"), "takes kv.Key"},
+		{"a key that vet cannot name", "", spec(""), when("[]kernel.Dep{kernel.NeedKey(key)}"), "a When takes a key that vet cannot name"},
+		{"a list from elsewhere", "", spec(""), when("deps"), "a When takes a key that vet cannot name"},
+		{"the proxy", "aiops/remote", spec(""), when("[]kernel.Dep{kernel.NeedKey(key)}"), ""},
+		{"the committer", "aiops/reload", spec(""), when("[]kernel.Dep{kernel.Need(q.PlatformKey)}"), ""},
+		{"the key of the committer elsewhere", "", spec(""), when("[]kernel.Dep{kernel.Need(q.PlatformKey)}"), "takes q.PlatformKey"},
+		{"the When of another type", "", spec(""), head + "func f(c clock) { c.When(\"now\") }\n", ""},
+		{"a child plugin", "", spec(""), child("kernel.Need(kv.Key)"), "internal/x/x.go:9: kernel.Need outside Spec.Inject takes kv.Key, which Spec.Inject does not list"},
+		{"a child plugin of a listed key", "", spec("kernel.Want(kv.Key)"), child("kernel.Need(kv.Key), kernel.Need(sd.Key)"), ""},
+		{"a child plugin in Apply", "", head + "var Plugin = kernel.Define(kernel.Plugin{Apply: func(c *kernel.Context, _ any) error { c.Plugin(kernel.Plugin{Inject: []kernel.Dep{kernel.Need(kv.Key)}}, nil); return nil }})\n", head,
+			"plugin.go:9: kernel.Need outside Spec.Inject takes kv.Key"},
+		{"a child plugin in a function of its own", "", head + "var Plugin = kernel.Define(kernel.Plugin{ID: \"acme/a\"})\nfunc child() kernel.Plugin { return kernel.Plugin{Inject: []kernel.Dep{kernel.Need(kv.Key)}} }\n", head,
+			"plugin.go:10: a second kernel.Plugin or plugin.Spec"},
+		{"a child plugin and a When of its key", "", spec(""), child("kernel.Need(kv.Key)") + "func g(c *kernel.Context) { c.When([]kernel.Dep{kernel.Need(kv.Key)}, nil) }\n", "a When takes kv.Key, which Spec.Inject does not list"},
+		{"a child plugin of a key that vet cannot name", "", spec(""), child("kernel.NeedKey(key)"), "kernel.NeedKey outside Spec.Inject takes a key that vet cannot name"},
+		{"When as a method value", "", spec(""), head + "func f(c *kernel.Context) { w := c.When; w([]kernel.Dep{kernel.Need(kv.Key)}, nil) }\n", "kernel.Need outside Spec.Inject takes kv.Key"},
+		{"a read of a key that is not listed", "", spec(""), head + "func f(c *kernel.Context) { kv.Key.Of(c) }\n", "internal/x/x.go:9: kv.Key.Of reads a key that Spec.Inject does not list"},
+		{"a read of a key through its method in a variable", "", spec("kernel.Need(kv.Bound)"), head + "func f(c *kernel.Context) { r := kv.Key.Of; r(c) }\n", "internal/x/x.go:9: kv.Key.Of reads a key that Spec.Inject does not list"},
+		{"a read of a key in brackets", "", spec("kernel.Need(kv.Bound)"), head + "func f(c *kernel.Context) { (kv.Key).Of(c) }\n", "internal/x/x.go:9: kv.Key.Of reads a key that Spec.Inject does not list"},
+		{"a read of the process key below a bound view", "", spec("kernel.Need(kv.Bound)"), head + "func f(c *kernel.Context) { kv.Bound.Of(c); kv.Key.Of(c) }\n", "internal/x/x.go:9: kv.Key.Of reads a key that Spec.Inject does not list"},
+		{"a read of a listed key, and of one of durable", "", spec("kernel.Want(kv.Key)"), head + "func f(c *kernel.Context) { kv.Key.Of(c); sd.Key.Of(c) }\n", ""},
+		{"a Need with its type", "", spec(""), when("[]kernel.Dep{kernel.Need[kv.Store](kv.Key)}"), "takes kv.Key"},
+		{"Need as a value", "", spec(""), head + "func f() { n := kernel.Need[kv.Store]; n(kv.Key) }\n", "kernel.Need is used as a value"},
+		{"the Spec of a constructor", "", head + "func New() kernel.Plugin {\nif false { return kernel.Plugin{} }\nreturn kernel.Define(kernel.Plugin{Inject: append([]kernel.Dep{kernel.Need(kv.Key)}, more...)})\n}\n", child("kernel.Need(kv.Key)"), ""},
+		{"the Spec of sdk/plugin", "", strings.Replace(head, "import (", "import (\n\""+mp+"/sdk/plugin\"", 1) + "var Plugin = plugin.Define(plugin.Spec[Config]{Inject: []kernel.Dep{kernel.Need(kv.Key)}})\n", child("kernel.Need(kv.Key)"), ""},
+		{"the Spec under internal, beside a child plugin", "", passes,
+			head + "func New(child kernel.Plugin) kernel.Plugin { return kernel.Plugin{ID: \"acme/a\", Apply: " + mounts + "} }\n",
+			"internal/x/x.go:9: a kernel.Plugin or plugin.Spec with an Apply stands below the package of the plugin"},
+		{"a Spec that is filled under internal, beside a child plugin", "", passes, head + "func New(child kernel.Plugin) kernel.Plugin {\np := kernel.Plugin{ID: \"acme/a\"}\np.Apply = " + mounts + "\nreturn p\n}\n",
+			"internal/x/x.go:11: the Apply of a plugin is set outside its literal"},
+		{"a named result under internal, beside a child plugin", "", passes, head + "func New(child kernel.Plugin) (p kernel.Plugin) {\np.ID = \"acme/a\"\np.Apply = " + mounts + "\nreturn\n}\n",
+			"internal/x/x.go:11: the Apply of a plugin is set outside its literal"},
+		{"a Spec that is an element of a list", "", passes, head + "func New(child kernel.Plugin) kernel.Plugin { return []kernel.Plugin{{ID: \"acme/a\", Apply: " + mounts + "}}[0] }\n",
+			"internal/x/x.go:9: a kernel.Plugin or plugin.Spec with an Apply stands below the package of the plugin"},
+		{"a Spec that is an element of a list, in the package of the plugin", "", head + "func New() kernel.Plugin { return map[string][]*kernel.Plugin{\"a\": {{ID: \"acme/a\", Apply: " + mounts + "}}}[\"a\"][0] }\nvar child = kernel.Plugin{Inject: []kernel.Dep{kernel.Need(kv.Key)}}\n", head,
+			"plugin.go:10: a second kernel.Plugin or plugin.Spec"},
+		{"a Spec by another name of its type", "", passes, head + "type P = kernel.Plugin\nfunc New(child kernel.Plugin) P { return P{ID: \"acme/a\", Apply: " + mounts + "} }\n",
+			"internal/x/x.go:9: P is another name of kernel.Plugin or plugin.Spec"},
+		{"a Spec that is filled in brackets", "", passes, head + "func New(child kernel.Plugin) (p kernel.Plugin) {\n(p.Apply) = " + mounts + "\nreturn\n}\n",
+			"internal/x/x.go:10: the Apply of a plugin is set outside its literal"},
+		{"a Spec that is filled through a pointer", "", passes, head + "func New(child kernel.Plugin) (p kernel.Plugin) {\na := &p.Apply\n*a = " + mounts + "\nreturn\n}\n",
+			"internal/x/x.go:10: the Apply of a plugin is set outside its literal"},
+		{"a Spec of a constructor that gets a context", "", passes, head + "func New(_ *kernel.Context, child kernel.Plugin) kernel.Plugin { return kernel.Plugin{ID: \"acme/a\", Apply: " + mounts + "} }\n",
+			"internal/x/x.go:9: a kernel.Plugin or plugin.Spec with an Apply stands below the package of the plugin"},
+		{"a field of another type", "", spec(""), head + "type opts struct{ Apply bool }\nfunc f() bool { var o opts; o.Apply = true; return o.Apply }\n", ""},
+		{"a Spec under internal", "", spec(""), head + "var Plugin = kernel.Define(kernel.Plugin{Inject: []kernel.Dep{kernel.Need(kv.Key)}})\n", "kernel.Need outside Spec.Inject takes kv.Key"},
+	} {
+		d := t.TempDir()
+		write(t, d, "go.mod", "module example.com/m\n")
+		write(t, d, "plugins/a/plugin.go", c.plugin)
+		write(t, d, "plugins/a/internal/x/x.go", c.inner)
+		write(t, d, "plugins/b/plugin.go", spec("kernel.Need(kv.Key)")) // another plugin lists it
+		write(t, d, "plugins/a/plugin.yaml", "id: "+cmp.Or(c.id, "acme/a")+"\n")
+		err := PluginVet(io.Discard, []string{filepath.Join(d, "plugins")})
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
+		found, err := Module(filepath.Join(d, "plugins", "a"), Std{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprint(found); c.want == "" && (strings.Contains(got, "a When takes") || strings.Contains(got, "Spec.Inject") || strings.Contains(got, "outside its literal")) || !strings.Contains(got, c.want) {
+			t.Errorf("%s: step 3 of plugin check finds %s, want %q", c.name, got, c.want)
+		}
 	}
 }

@@ -41,7 +41,8 @@ func TestPythonFixtureLineRecord(t *testing.T) {
 	do(t)
 }
 
-// Only jobs that prepare the pinned interpreter need the extra five minutes for it.
+// Only jobs that prepare the pinned interpreter need the extra five minutes for it. The builder has
+// 100 minutes since it builds aiops-contrib and the plugins of S4a to S7 too (ADR-064, 2026-12-24).
 func TestRuntimeJobBudgets(t *testing.T) {
 	do := func(t testing.TB) {
 		file := "../../.github/workflows/ci.yml"
@@ -57,7 +58,7 @@ func TestRuntimeJobBudgets(t *testing.T) {
 		if err := yaml.Unmarshal(b, &ci); err != nil {
 			t.Fatal(err)
 		}
-		for job, minutes := range map[string]int{"builder": 60, "remote-runtime": 120} {
+		for job, minutes := range map[string]int{"builder": 100, "remote-runtime": 120} {
 			if !slices.Contains(commandsOf(t, file, "  "+job+":"), "make "+job) {
 				t.Errorf("job %s does not run its target", job)
 			}

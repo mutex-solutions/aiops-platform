@@ -1,0 +1,5 @@
+# The row of aiops/auth-endpoints as an artifact carries it: one row, disabled, with an address that
+# a site replaces by that of its gateway. It runs on the edge (03-c3-kernel.md section 9);
+# aiops-stack composes it at S7.
+- insert:
+    - {id: auth-endpoints, plugin: aiops/auth-endpoints, roles: [edge], enabled: false, config: {edgeUrl: "https://edge.example.com"}}

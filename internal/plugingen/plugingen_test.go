@@ -162,7 +162,7 @@ func TestTwoMajorsOfOneDefinition(t *testing.T) {
 		t.Errorf("the fakes of echoers@1 = %+v, want the fake of %s alone", got, v1.Path)
 	}
 	src, err := cycleTest(target{ID: "aiops/adapter", Name: "adapter", ImportPath: mod + "/examples/adapter", Accessor: "Plugin"},
-		[]Definition{ds[0], v1}, nil, "nil", false)
+		mounted{Fakes: []Definition{ds[0], v1}, Config: "nil"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestTheCycleTestGivesTheLauncherAHome(t *testing.T) {
 	launch := defs(t)[1:2]
 	const line = `launchFake.Flags = map[string]string{"home": t.TempDir()}`
 	for _, home := range []bool{true, false} {
-		src, err := cycleTest(target{ID: "test/x", Name: "x", ImportPath: mod + "/x", Accessor: "Plugin"}, launch, nil, "nil", home)
+		src, err := cycleTest(target{ID: "test/x", Name: "x", ImportPath: mod + "/x", Accessor: "Plugin"}, mounted{Fakes: launch, Config: "nil", Home: home}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -208,7 +208,7 @@ func TestTheCycleTestOfAStatefulPluginRunsOnSqlfake(t *testing.T) {
 		t.Fatal(err)
 	}
 	src, err := cycleTest(target{ID: "test/x", Name: "x", ImportPath: mod + "/x", Accessor: "Plugin"},
-		[]Definition{{Name: "sql", Path: mod + "/sdk/def/sql/v0"}}, nil, config, false)
+		mounted{Fakes: []Definition{{Name: "sql", Path: mod + "/sdk/def/sql/v0"}}, Config: config}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,38 +218,59 @@ func TestTheCycleTestOfAStatefulPluginRunsOnSqlfake(t *testing.T) {
 			t.Errorf("%s lacks %q:\n%s", CycleFile, s, src)
 		}
 	}
-	if _, err := cycleTest(target{ID: "test/x", Name: "x", ImportPath: mod + "/x", Accessor: "Plugin"}, nil, nil, config, false); err == nil {
+	if _, err := cycleTest(target{ID: "test/x", Name: "x", ImportPath: mod + "/x", Accessor: "Plugin"}, mounted{Config: config}, nil); err == nil {
 		t.Error("a cycle test with no fake of sql has a role prefix")
 	}
 }
 
-// The generated cycle test compiles whatever the plugin's package is called: no two
+// The fake of a definition provides every key of it, so a plugin that injects one and provides
+// another is refused, but for tenants: tenantMint has a provider of its own, and the fake
+// leaves out what the plugin provides.
+func TestAPluginBesideTheFakeOfItsOwnDefinition(t *testing.T) {
+	d := Definition{Name: "tenants", Path: mod + "/sdk/def/tenants/v0", Classes: map[string]Class{"tenants": {}, "tenantMint": {}}}
+	if !leavesOut(d) || leavesOut(defs(t)[1]) {
+		t.Error("the fake of tenants alone leaves keys out")
+	}
+	tg := target{ID: "test/x", Name: "x", ImportPath: mod + "/x", Accessor: "New()"}
+	for _, beside := range []bool{false, true} {
+		src, err := cycleTest(tg, mounted{Fakes: []Definition{d}, Config: "nil", Beside: beside}, nil)
+		if want := map[bool]string{false: "tenantsfake.New()", true: "tenantsfake.NewFor(zzplugin.New())"}[beside]; err != nil || !strings.Contains(string(src), want) {
+			t.Errorf("the generated test lacks %q, %v:\n%s", want, err, src)
+		}
+	}
+}
+
+// Each generated test compiles whatever the plugin's package is called: no two
 // imports of the file take one name, a package named cycle or testing included, and
 // the plugin is reached through its own import.
-func TestCycleTestImportNames(t *testing.T) {
-	for _, name := range []string{"cycle", "testing", "echoersfake", "target", "zzplugin"} {
+func TestGeneratedImportNames(t *testing.T) {
+	for _, name := range []string{"cycle", "twotenants", "testing", "echoersfake", "target", "zzplugin"} {
 		tg := target{ID: "test/x", Name: name, ImportPath: mod + "/x/" + name, Accessor: "Plugin"}
-		src, err := cycleTest(tg, defs(t)[:1], nil, "nil", false)
-		if err != nil {
+		beside := mounted{Fakes: defs(t)[:1], Config: "nil"}
+		cycle, err := cycleTest(tg, beside, nil)
+		tenants, terr := tenantsTest(tg, beside)
+		if err := errors.Join(err, terr); err != nil {
 			t.Fatal(err)
 		}
-		f, err := goparser.ParseFile(token.NewFileSet(), CycleFile, src, goparser.ImportsOnly)
-		if err != nil {
-			t.Fatal(err)
-		}
-		seen := map[string]string{}
-		for _, im := range f.Imports {
-			p, _ := strconv.Unquote(im.Path.Value)
-			n := path.Base(p)
-			if im.Name != nil {
-				n = im.Name.Name
+		for _, src := range [][]byte{cycle, tenants} {
+			f, err := goparser.ParseFile(token.NewFileSet(), "zz_test.go", src, goparser.ImportsOnly)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if seen[n] != "" {
-				t.Errorf("package %s: %s and %s are both imported as %s:\n%s", name, seen[n], p, n, src)
-			}
-			seen[n] = p
-			if p == tg.ImportPath && !strings.Contains(string(src), n+".Plugin,") {
-				t.Errorf("package %s: the plugin is imported as %s and not run through it:\n%s", name, n, src)
+			seen := map[string]string{}
+			for _, im := range f.Imports {
+				p, _ := strconv.Unquote(im.Path.Value)
+				n := path.Base(p)
+				if im.Name != nil {
+					n = im.Name.Name
+				}
+				if seen[n] != "" {
+					t.Errorf("package %s: %s and %s are both imported as %s:\n%s", name, seen[n], p, n, src)
+				}
+				seen[n] = p
+				if p == tg.ImportPath && !strings.Contains(string(src), n+".Plugin,") {
+					t.Errorf("package %s: the plugin is imported as %s and not run through it:\n%s", name, n, src)
+				}
 			}
 		}
 	}
@@ -518,9 +539,6 @@ func TestGenerate(t *testing.T) {
 			t.Errorf("%s lacks %q:\n%s", CycleFile, s, cyc)
 		}
 	}
-	if !strings.Contains(string(r.Files[TenantsFile]), `t.Skip("not yet (S4a)`) {
-		t.Errorf("%s:\n%s", TenantsFile, r.Files[TenantsFile])
-	}
 	if err := Parity(r.Manifest, r.Generated); err != nil {
 		t.Errorf("Parity of the generated manifest: %v", err)
 	}
@@ -544,22 +562,29 @@ func TestGenerate(t *testing.T) {
 	}
 }
 
-// The generated two-tenant case skips and names what it waits for, in its comment and in
-// its reason: the tenant of each call in the record of each fake, and tenant-trees (ADR-064
-// decision 7). The tenant handle exists since S3.
-func TestTheTenantsCaseNamesWhatItWaitsFor(t *testing.T) {
+// The generated two-tenant case runs, and skips nothing: it hands the plugin, the config of
+// testdata/cycle.yaml and the fake of each definition that the Spec injects to
+// twotenants.Run (ADR-065 decision 16). The fake of sql is the database of sqlfake.
+func TestTheTenantsCaseRuns(t *testing.T) {
 	r, err := Generate(filepath.Join("testdata", "echo"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	comment, reason, ok := strings.Cut(strings.ReplaceAll(string(r.Files[TenantsFile]), "\n// ", " "), "t.Skip(")
-	for _, need := range []string{"S4a", "record the tenant of each call", "tenant-trees"} {
-		if !ok || !strings.Contains(comment, need) || !strings.Contains(reason, need) {
-			t.Errorf("the comment and the reason do not both name %q:\n%s", need, r.Files[TenantsFile])
+	src := string(r.Files[TenantsFile])
+	for _, s := range []string{"package echo_test", `echoersfake "` + mod + `/sdk/def/echoers/v0/fake"`, "func TestTwoTenants(t *testing.T) {",
+		`twotenants.Run(t, zzplugin.Plugin, map[string]any{"name": "loud"},`, "twotenants.Fake{Plugin: echoersPlugin, Fake: echoersFake}"} {
+		if !strings.Contains(src, s) {
+			t.Errorf("%s lacks %q:\n%s", TenantsFile, s, src)
 		}
 	}
-	if strings.Contains(comment+reason, "tenants definition") {
-		t.Errorf("it still waits for the tenants definition:\n%s", r.Files[TenantsFile])
+	if strings.Contains(src, "Skip") {
+		t.Errorf("%s skips:\n%s", TenantsFile, src)
+	}
+	onSQL, err := tenantsTest(target{ID: "test/x", Name: "x", ImportPath: mod + "/x", Accessor: "Plugin"},
+		mounted{Fakes: []Definition{{Name: "sql", Path: mod + "/sdk/def/sql/v0"}}, Config: "nil"})
+	if err != nil || !strings.Contains(string(onSQL), "twotenants.Fake{Plugin: sqlFake.Plugin, Fake: sqlFake.Fake}") ||
+		!strings.Contains(string(onSQL), "sqlFake := sqlfake.For(t, zzplugin.Plugin)") {
+		t.Errorf("the case of a stateful plugin (%v):\n%s", err, onSQL)
 	}
 }
 

@@ -1,0 +1,14 @@
+# agent-base: what composes the configuration of an agent (00-decisions.md:283;
+# 04-c3-agent-fleet-gateway.md section 2.4). fleet-composer provides the registry
+# fleetTemplates and is its dispatcher, and each other row registers one template with it, so a
+# layer that disables a row takes its pipeline away. No row needs a store. A server profile with
+# aiops-stack lists this bundle too, where fleet serves with the same rows on every role, which
+# is why each states all three.
+- insert:
+    - {id: fleet-composer, plugin: aiops/fleet-composer, roles: [edge, api, worker]}
+    - {id: fleet-template-host-metrics, plugin: aiops/fleet-template-host-metrics, roles: [edge, api, worker]}
+    - {id: fleet-template-host-logs, plugin: aiops/fleet-template-host-logs, roles: [edge, api, worker]}
+    - {id: fleet-template-otlp-receiver, plugin: aiops/fleet-template-otlp-receiver, roles: [edge, api, worker]}
+    - {id: fleet-template-self-monitoring, plugin: aiops/fleet-template-self-monitoring, roles: [edge, api, worker]}
+    - {id: fleet-template-ebpf-traces, plugin: aiops/fleet-template-ebpf-traces, roles: [edge, api, worker]}
+    - {id: fleet-template-ebpf-profiles, plugin: aiops/fleet-template-ebpf-profiles, roles: [edge, api, worker]}

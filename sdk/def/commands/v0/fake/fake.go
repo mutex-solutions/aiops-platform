@@ -9,10 +9,14 @@ package fake
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"sync"
 
 	commands "github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/calllog"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -109,6 +113,28 @@ func (f *Registry) Inventory() []string {
 		return r.Inventory()
 	}
 	return nil
+}
+
+// Drive dispatches each registered command once under ctx, with as many arguments as it needs
+// at least and no flag, and fails when its output holds what another tenant sent. What else a
+// command answers is its own matter, a line that it refuses too.
+func (f *Registry) Drive(ctx context.Context) error {
+	var errs []error
+	for _, name := range f.Inventory() {
+		spec, _ := f.Spec(name)
+		argv := slices.Clone(spec.Path)
+		for range spec.Min {
+			argv = append(argv, calllog.Text(ctx))
+		}
+		var out strings.Builder
+		within, cancel := calllog.Entry(ctx)
+		if _, err := f.Dispatch(within, argv, commands.Streams{Out: &out, Err: &out}); errors.Is(err, kernel.ErrInactive) {
+			errs = append(errs, fmt.Errorf("the command %q was not called: %w", name, err))
+		}
+		cancel()
+		errs = append(errs, calllog.Check(ctx, name, out.String()))
+	}
+	return errors.Join(errs...)
 }
 
 // Calls returns the argv of every dispatch so far, in order, of every activation.

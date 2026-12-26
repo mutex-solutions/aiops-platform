@@ -1,0 +1,267 @@
+# The profile self-host-full on one VM (02-c2-containers.md section 4.2): the services of dev.yaml with
+# the same images, configurations and networks, and what a site needs beside them. It is one
+# process of each and one disk: the loss of the machine is the loss of the site, so back up the
+# state directory, the database and the object store. Start:
+#
+#   self-host-full/prepare.sh --home <site home> --state <directory> --bootstrap <release>/bootstrap.sql \
+#     --edge-host <name> --platform-health <url>
+#   docker compose --env-file <directory>/.env -f self-host-full.yaml up --detach
+#
+# Beside dev: the kernel runs the profile self-host-full; the alert router has the platform-health
+# receiver, without which nothing starts (ADR-021 decision 8); alert-rules hands the rule files of
+# the release to the ruler and ends (ADR-026 decision 10); the dashboards keep their state in the
+# database `dashboard` of kernel-db (08-profiles-roadmap-adrs.md section 4.1). harness-sidecar and
+# oncall-engine run only for an operator who names their image and starts their compose profile.
+#
+# The networks are those of dev.yaml and three more: dashboards, from the dashboards to their
+# database, and optional, from the kernel to a process of an optional upstream, both with no route
+# out; and outbound, by which the alert router in the metrics store, and nothing else, reaches the
+# platform-health receiver with no help of the kernel.
+name: aiops-self-host-full
+
+services:
+  kernel:
+    image: ${AIOPS_IMAGE:?run prepare.sh and name its .env with --env-file}
+    user: ${AIOPS_UID}:${AIOPS_GID}
+    command: [--profile, self-host-full, --refs-dir, "${AIOPS_STATE}/refs", --patch, "${AIOPS_STATE}/patch/aiops.patch.yml"]
+    environment:
+      AIOPS_HOME: ${AIOPS_HOME}
+    # The container form of ADR-047 decision 15: the home, the references and the patch at
+    # the paths that they have on the host, and the files of the gateway at the one path that
+    # the row gateway-renderer and the proxy both know.
+    volumes:
+      - ${AIOPS_HOME}:${AIOPS_HOME}:ro
+      - ${AIOPS_HOME}/run:${AIOPS_HOME}/run
+      # What the plugin manager writes, and none of the files that say whom the site trusts
+      # (ADR-067 decision 2).
+      - ${AIOPS_HOME}/write.lock:${AIOPS_HOME}/write.lock
+      - ${AIOPS_HOME}/profiles:${AIOPS_HOME}/profiles
+      - ${AIOPS_HOME}/bundles:${AIOPS_HOME}/bundles
+      - ${AIOPS_HOME}/content:${AIOPS_HOME}/content
+      - ${AIOPS_HOME}/verified:${AIOPS_HOME}/verified
+      - ${AIOPS_HOME}/remote:${AIOPS_HOME}/remote
+      - ${AIOPS_HOME}/snapshot:${AIOPS_HOME}/snapshot
+      - ${AIOPS_HOME}/index:${AIOPS_HOME}/index
+      - ${AIOPS_STATE}/refs:${AIOPS_STATE}/refs:ro
+      - ${AIOPS_STATE}/patch:${AIOPS_STATE}/patch:ro
+      - ${AIOPS_STATE}/gateway:/etc/gateway
+    networks:
+      store: {}
+      routed: {aliases: [kernel-admin]}
+      optional: {}
+    # The second one is the internal listener, which aiopsctl on this host finds by run/admin.json at
+    # the port that the kernel wrote there, so the two are the same (ADR-067 decision 10).
+    ports:
+      - 127.0.0.1:${AIOPS_API_PORT:-8080}:8080
+      - 127.0.0.1:8081:8081
+    depends_on:
+      kernel-db: {condition: service_healthy}
+      object-store: {condition: service_healthy}
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+
+  kernel-db:
+    image: postgres:16.15-trixie@sha256:43f9275df91e012c3da3d86bea5d7bb5e67a473296cc906c5f9e80b8176b1a37
+    user: ${AIOPS_UID}:${AIOPS_GID}
+    environment:
+      POSTGRES_DB: aiops
+      POSTGRES_PASSWORD_FILE: /run/aiops/superuser-password
+    # The first start runs the bootstrap file of the release and sets the four passwords
+    # (ADR-064 decision 23).
+    volumes:
+      - ${AIOPS_STATE}/data/kernel-db:/var/lib/postgresql/data
+      - ${AIOPS_STATE}/db:/run/aiops:ro
+      - ./config/kernel-db-init.sh:/docker-entrypoint-initdb.d/10-bootstrap.sh:ro
+      - ./self-host-full/dashboard-db.sh:/docker-entrypoint-initdb.d/20-dashboard.sh:ro
+    networks: [store, dashboards]
+    # Over TCP, which the server of the first start's init does not serve.
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, aiops]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+
+  object-store:
+    image: chrislusf/seaweedfs:4.57@sha256:565d076faa982b4bf170651ca9431c9d5a55340b557a195c36bb8f0540027580
+    user: ${AIOPS_UID}:${AIOPS_GID}
+    # One bucket for the kernel and those of the backends. Every service that no S3 call
+    # needs is off, and so is the report of its cluster to the project.
+    command:
+      - mini
+      - -dir=/data
+      - -ip=127.0.0.1
+      - -ip.bind=0.0.0.0
+      - -s3.port=8333
+      - -bucket=kernel,metrics-blocks,metrics-ruler,metrics-alerts,logs,traces,profiles
+      - -master.telemetry=false
+      - -webdav=false
+      - -mq.broker=false
+      - -vector=false
+      - -s3.port.iceberg=0
+      - -s3.port.lance=0
+    env_file: ["${AIOPS_STATE}/object-store.env"]
+    volumes:
+      - ${AIOPS_STATE}/data/object-store:/data
+    networks: [store, stack]
+    # A signed list of the first bucket, which is there once every service runs.
+    healthcheck:
+      test: [CMD-SHELL, 'curl -sf -m 5 -o /dev/null --aws-sigv4 aws:amz:us-east-1:s3 --user "$$AWS_ACCESS_KEY_ID:$$AWS_SECRET_ACCESS_KEY" http://127.0.0.1:8333/kernel']
+      interval: 2s
+      timeout: 10s
+      retries: 60
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+
+  # The kernel renders the files of the gateway, the first one that the proxy starts with
+  # among them, so it starts, fails and starts again until the first render is there. That is
+  # the fail-closed start of 04 §4. Its certificate, cert.pem with key.pem, is that of the
+  # listener for agents and of the one for the kernel, which no port publishes; both take TLS
+  # alone. The authority that signed it is ca.pem, whose key is in no mount. It calls the kernel at
+  # kernel:8082 over TLS and checks it by edge-ca.pem (ADR-068 decision 18), and the stores over
+  # plain HTTP on their own network. The kernel reads each minute at gateway:8444 which render is
+  # served, and checks the certificate by the authority in the reference gateway-ca.
+  gateway:
+    image: envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
+    user: ${AIOPS_UID}:${AIOPS_GID}
+    command: [-c, /etc/gateway/bootstrap.json, --drain-strategy, immediate, --drain-time-s, "300", --reject-unknown-dynamic-fields]
+    volumes:
+      - ${AIOPS_STATE}/gateway:/etc/gateway:ro
+      - ${AIOPS_STATE}/tls:/etc/gateway-tls:ro
+    networks: [stack, routed]
+    # Agents on other hosts need this one port: set AIOPS_EDGE_ADDRESS for them.
+    ports:
+      - ${AIOPS_EDGE_ADDRESS:-127.0.0.1}:${AIOPS_EDGE_PORT:-8443}:8443
+    depends_on: [kernel, metrics-store, logs-store, traces-store, profiles-store]
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+
+  metrics-store:
+    image: grafana/mimir:3.2.4@sha256:e4ff85d922c7c0a5131576d2659a1b98b3abfd73c92448dccf8ad3a6049a7ed8
+    user: ${AIOPS_UID}:${AIOPS_GID}
+    command: [-config.file=/etc/aiops/metrics-store.yaml, -config.expand-env=true, -alertmanager.configs.fallback=/etc/aiops-alert-router/alert-router.yaml]
+    env_file: ["${AIOPS_STATE}/object-store.env"]
+    volumes:
+      - ./config/metrics-store.yaml:/etc/aiops/metrics-store.yaml:ro
+      - ${AIOPS_ALERT_ROUTER:?self-host-full/prepare.sh writes who hears of a dead kernel, by --platform-health}:/etc/aiops-alert-router/alert-router.yaml:ro
+      - ${AIOPS_STATE}/data/metrics-store:/data
+    networks: [stack, outbound]
+    depends_on:
+      object-store: {condition: service_healthy}
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+
+  # It hands the rule files to the ruler of the tenant default once that answers, and ends.
+  alert-rules:
+    image: chrislusf/seaweedfs:4.57@sha256:565d076faa982b4bf170651ca9431c9d5a55340b557a195c36bb8f0540027580
+    user: ${AIOPS_UID}:${AIOPS_GID}
+    entrypoint: [sh, /etc/aiops/alert-rules.sh, "http://metrics-store:8080", /etc/aiops/rules]
+    volumes:
+      - ../helm/aiops/files/alert-rules.sh:/etc/aiops/alert-rules.sh:ro
+      - ${AIOPS_STATE}/rules:/etc/aiops/rules:ro
+    networks: [stack]
+    depends_on: [metrics-store]
+    restart: on-failure:20
+    security_opt: [no-new-privileges:true]
+
+  logs-store:
+    image: grafana/loki:3.7.9@sha256:0db216b630ae1f348a1584c67f3cead8b4c1fc839169a39501db664744158e28
+    user: ${AIOPS_UID}:${AIOPS_GID}
+    command: [-config.file=/etc/aiops/logs-store.yaml, -config.expand-env=true]
+    env_file: ["${AIOPS_STATE}/object-store.env"]
+    volumes:
+      - ./config/logs-store.yaml:/etc/aiops/logs-store.yaml:ro
+      - ${AIOPS_STATE}/data/logs-store:/data
+    networks: [stack]
+    depends_on:
+      object-store: {condition: service_healthy}
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+
+  traces-store:
+    image: grafana/tempo:3.1.1@sha256:64e2fbd56d9c2b3412a4b430a58ea59e91a670b1e75f920a0c702213ad145044
+    user: ${AIOPS_UID}:${AIOPS_GID}
+    command: [-config.file=/etc/aiops/traces-store.yaml, -config.expand-env=true]
+    env_file: ["${AIOPS_STATE}/object-store.env"]
+    volumes:
+      - ./config/traces-store.yaml:/etc/aiops/traces-store.yaml:ro
+      - ${AIOPS_STATE}/data/traces-store:/data
+    networks: [stack]
+    depends_on:
+      object-store: {condition: service_healthy}
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+
+  profiles-store:
+    image: grafana/pyroscope:2.4.3@sha256:bf667534cd403320573063894e3faba20a5a5d1bfb92eddaecfabeb2446c502b
+    user: ${AIOPS_UID}:${AIOPS_GID}
+    command: [-config.file=/etc/aiops/profiles-store.yaml, -config.expand-env=true]
+    env_file: ["${AIOPS_STATE}/object-store.env"]
+    volumes:
+      - ./config/profiles-store.yaml:/etc/aiops/profiles-store.yaml:ro
+      - ${AIOPS_STATE}/data/profiles-store:/data
+    networks: [stack]
+    depends_on:
+      object-store: {condition: service_healthy}
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+
+  dashboard-ui:
+    image: grafana/grafana:13.3.1@sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf
+    user: ${AIOPS_UID}:${AIOPS_GID}
+    environment:
+      GF_PATHS_PROVISIONING: /etc/aiops/provisioning
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/aiops/admin-password
+      GF_DATABASE_URL__FILE: /run/aiops/database-url
+      # Nothing is reported to its vendor and nothing is fetched at a start: the image
+      # brings the plugins of the four data sources.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ./config/dashboard-ui:/etc/aiops/provisioning:ro
+      - ../dashboards:/etc/aiops/dashboards:ro
+      - ${AIOPS_STATE}/dashboard-ui:/run/aiops:ro
+      - ${AIOPS_STATE}/tls/ca.pem:/run/aiops-tls/ca.pem:ro
+      - ${AIOPS_STATE}/data/dashboard-ui:/var/lib/grafana
+    networks: [routed, dashboards]
+    ports:
+      - 127.0.0.1:${AIOPS_DASHBOARD_PORT:-3000}:3000
+    depends_on: [gateway, kernel-db]
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+
+  # The processes of an optional upstream (00-decisions.md section 3.2). Neither is part of an install:
+  # an operator who enabled the plugin puts AIOPS_HARNESS_SIDECAR_IMAGE or AIOPS_ONCALL_ENGINE_IMAGE,
+  # a reference by digest at the registry of its project, into the environment, and starts it with
+  # --profile harness-sidecar or --profile oncall-engine. The kernel alone reaches it.
+  harness-sidecar:
+    profiles: [harness-sidecar]
+    image: ${AIOPS_HARNESS_SIDECAR_IMAGE:-set-AIOPS_HARNESS_SIDECAR_IMAGE}
+    networks: [optional]
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+  oncall-engine:
+    profiles: [oncall-engine]
+    image: ${AIOPS_ONCALL_ENGINE_IMAGE:-set-AIOPS_ONCALL_ENGINE_IMAGE}
+    networks: [optional]
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+networks:
+  store:
+    internal: true
+  stack:
+    internal: true
+  routed: {}
+  dashboards:
+    internal: true
+  optional:
+    internal: true
+  outbound: {}

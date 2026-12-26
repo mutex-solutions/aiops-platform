@@ -1,0 +1,4 @@
+[
+  {"argv": ["audit", "export"], "delay": "0s"},
+  {"argv": ["audit", "verify", "-"], "delay": "0s"}
+]

@@ -24,7 +24,10 @@ import (
 //	suite: <revision>
 //	durable: true                                                      # optional, durable class
 //	hooks:                                                             # optional
-//	  <hook>: {stages: [<stage>, ...], access: open | signed | sealed, remote: "yes" | "no"}
+//	  <hook>: {stages: [<stage>, ...], access: open | signed | sealed, remote: "yes" | "no" | raw}
+//
+// A hook marked raw is remote as one marked yes is, and what crosses is not scrubbed, so a remote
+// listener on it is of the signed class whatever its access (ADR-020 decision 44).
 //
 // A definition that declares several keys, as launch does, writes class as a block with
 // one line "<key>: {provider: ..., consumer: ...}" per key. A comment starts with "#"
@@ -66,7 +69,7 @@ var (
 		"consumer":   {"open", "bound", "signed"},
 		"remote":     {"contrib", "callback", "no"},
 		"access":     {"open", "signed", "sealed"},
-		"hookRemote": {"yes", "no"},
+		"hookRemote": {"yes", "no", "raw"},
 	}
 )
 

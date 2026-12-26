@@ -43,7 +43,9 @@ func MountDurable(t *testing.T) *conformance.Site {
 	lf.TableFn = func(e kernel.Entry, origin string) (launch.ModuleInfo, bool) {
 		info, ok := infos[e]
 		if !ok {
-			return launch.ModuleInfo{ID: "conformance/registrant", Provides: []string{"kv", "blob"}}, true
+			info := launch.ModuleInfo{ID: "conformance/registrant", Provides: []string{"kv", "blob"}}
+			info.Durable.Entries = []any{map[string]any{"kind": "external", "name": "backend"}, map[string]any{"kind": "external", "name": "bucket"}}
+			return info, true
 		}
 		if info.Scope = info.ID; origin != "" {
 			info.Scope = origin
@@ -68,6 +70,9 @@ func MountDurable(t *testing.T) *conformance.Site {
 			info := launch.ModuleInfo{ID: r.Plugin}
 			for _, k := range r.Kinds {
 				info.Durable.Entries = append(info.Durable.Entries, map[string]any{"kind": string(k)})
+			}
+			for _, name := range r.External {
+				info.Durable.Entries = append(info.Durable.Entries, map[string]any{"kind": "external", "name": name})
 			}
 			infos[entries[r.Plugin]] = info
 			mounted[r.ID] = launch.MountedModule{Entry: entries[r.Plugin], Origin: r.Origin}

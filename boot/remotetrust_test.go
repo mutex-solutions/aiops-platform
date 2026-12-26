@@ -130,6 +130,60 @@ func TestTheSignedClauseOnARemoteListener(t *testing.T) {
 	}
 }
 
+// A hook marked raw crosses with a field that nothing scrubbed, so a listener of remote code on it
+// is of the signed class whatever the access of the hook: denied by check 7 unless the entry of
+// trust.yaml that covers its signer names the hook. A hook marked yes asks nothing of it, and a
+// listener in the process keeps the access of the hook (ADR-020 decision 44; ADR-066 decision 7).
+// The handshake entry reads the mark as a remote one.
+func TestARemoteListenerOnARawHookAsksTheSignedClass(t *testing.T) {
+	const serves = `{probe: [{version: "0.1", suite: 0, remote: callback, classes: {probe: {provider: open, consumer: open}},
+    hooks: {probe/seen: {stages: [default], access: open, remote: "yes"}, probe/raw: {stages: [default], access: open, remote: raw}}}],
+  toy: [{version: "0.1", suite: 1, remote: contrib, classes: {toy.store: {provider: open, consumer: open}}}]}`
+	for _, c := range []struct {
+		hook, signed string
+		want         bool // a denial of check 7
+	}{
+		{"probe/raw", "[probe/raw]", false},
+		{"probe/raw", "[probe/seen]", true},
+		{"probe/seen", "[probe/raw]", false},
+	} {
+		fx := newRemoteFix(remoteText("acme/echo", "hooks: [{hook: "+c.hook+", stage: default}]", `requires: {remoteProtocol: [0], definitions: {probe: ["0.1"]}}`))
+		fx.dist.definitions = serves
+		fx.home["verified/"+strings.Replace(fx.digest, ":", "-", 1)+"/attestation.json"].Data = []byte(statementOf("acme/echo@0.1.0",
+			strings.TrimPrefix(fx.digest, "sha256:"), `{"probe": {"version": "0.1"}}`, remoteRan))
+		fx.trustEdit = func(s string) string {
+			return strings.Replace(s, "    runtimes: [remote]\n", "    runtimes: [remote]\n    signed: "+c.signed+"\n", 1)
+		}
+		a, _ := fx.admit(t)
+		got := slotFails(a.Gate, CheckKeyHookClass, "echo:e1")
+		if c.want != (len(got) == 1 && strings.Contains(got[0], "uses probe/raw of the signed class")) || !c.want && len(gateLines(a.Gate)) != 0 {
+			t.Errorf("%s with the signed list %s: check 7 gives %q, the gate %q", c.hook, c.signed, got, gateLines(a.Gate))
+		}
+	}
+
+	fx := newGateFix() // an unsigned artifact of the process
+	fx.dist.definitions = serves
+	m := manifestText("o/plain", "hooks: [{hook: probe/raw, stage: default}]", `requires: {pluginApi: "0.1", definitions: {probe: ["0.1"]}}`)
+	fx.dist.plugins["o/plain"] = [2]string{m, attest(m, `{"probe": {"version": "0.1"}}`)}
+	if got := slotFails(fx.run(t), CheckKeyHookClass, "plain"); len(got) != 0 {
+		t.Errorf("a listener in the process on a raw hook of access open: %q", got)
+	}
+
+	d := newTestDist()
+	d.definitions = serves
+	dist, err := ReadDistribution("distribution.yaml", d.text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := NewHandshake(dist, []byte(remoteText("acme/echo", "hooks: [{hook: probe/raw, stage: default}]", `requires: {remoteProtocol: [0], definitions: {probe: ["0.1"]}}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Register("probe@0.1", "probe/raw", "default"); err != nil {
+		t.Errorf("the Register of a listener on a raw hook: %v", err)
+	}
+}
+
 // A remote row whose signer entry loses the runtime remote is denied with check 5 at the
 // next boot: its record is not touched, and no value of it is built, so no dial is made
 // (ADR-020 decisions 32 and 38).

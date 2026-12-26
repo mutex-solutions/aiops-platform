@@ -335,7 +335,7 @@
    "level": "c3",
    "type": "architecture",
    "title": "Kernel C3-b: identity, tenancy and API surfaces",
-   "caption": "Main path: a caller reaches http-server, an identity verifier names the tenant and the subject, tenant-directory checks the binding, tenant-handle mints the handle, and the handle is what sql-postgres, secrets and audit-chain read. Beside it: the other mint points, tenant-trees with one tenant tree and its bound views, and the agent path through the gateway to auth-endpoints.",
+   "caption": "Main path: a caller reaches http-server, an identity verifier names the tenant and the subject, tenant-handle mints the handle, tenant-directory checks the binding, and the handle is what sql-postgres, secrets and audit-chain read. Beside it: the other mint points, tenant-trees with one tenant tree and its bound views, and the agent path through the gateway to auth-endpoints.",
    "reviewed": true,
    "redrawn": false
   },
@@ -515,7 +515,7 @@
    "level": "flow",
    "type": "sequence",
    "title": "Apply and verify a change",
-   "caption": "One platform write in five phases. change-hub writes the ledger and asks approval; after the decision it dispatches through remediation, the only caller of an executor, which takes one credential from credential-lease for that action; two checks then give the verdict.",
+   "caption": "One platform write in five phases. change-hub writes the ledger and asks approval; after the decision remediation, the only caller of an executor, asks it for the dispatch, takes one credential from credential-lease for that action and reports the receipt; two checks then give the verdict.",
    "reviewed": true,
    "redrawn": false
   },
@@ -555,7 +555,7 @@
    "level": "flow",
    "type": "sequence",
    "title": "Approve a remediation from Slack",
-   "caption": "The requester and the approver are two different people, and the approval is bound to the plan digest. change-hub re-checks the approvers at dispatch, has remediation apply with a ChangeToken, and verifies before the card says applied.",
+   "caption": "The requester and the approver are two different people, and the approval is bound to the plan digest. remediation asks change-hub for the dispatch, which re-checks the approvers and signs the ChangeToken, and change-hub verifies before the card says applied.",
    "reviewed": true,
    "redrawn": false
   },

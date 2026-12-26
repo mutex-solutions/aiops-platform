@@ -1,0 +1,46 @@
+# logs-store: every component in one process, one tenant for each X-Scope-OrgID, chunks and
+# index in the object store. The pattern ingester serves the log patterns of the query
+# routes (04 §4.1), and the compactor the deletes of the admin route.
+target: all
+auth_enabled: true
+analytics: {reporting_enabled: false}
+server: {http_listen_port: 3100, grpc_listen_port: 9095, grpc_server_max_recv_msg_size: 8388608, grpc_server_max_send_msg_size: 8388608}
+
+common:
+  path_prefix: /data
+  replication_factor: 1
+  instance_addr: 127.0.0.1
+  ring: {kvstore: {store: inmemory}}
+  storage:
+    s3:
+      endpoint: object-store:8333
+      region: us-east-1
+      insecure: true
+      s3forcepathstyle: true
+      bucketnames: logs
+      access_key_id: ${AWS_ACCESS_KEY_ID}
+      secret_access_key: ${AWS_SECRET_ACCESS_KEY}
+schema_config:
+  configs:
+    - from: "2026-01-01"
+      store: tsdb
+      object_store: s3
+      schema: v13
+      index: {prefix: index_, period: 24h}
+# The size of one push after its decompression. The gateway lets 4 MiB through as sent (04
+# §4.1), and a push that it took is not lost here for being larger inside.
+distributor: {max_recv_msg_size: 104857600}
+pattern_ingester: {enabled: true}
+compactor:
+  working_directory: /data/compactor
+  retention_enabled: true
+  delete_request_store: s3
+limits_config:
+  allow_structured_metadata: true
+  volume_enabled: true
+  # The stamps of an OTLP line are labels of its stream (ADR-025 decision 14).
+  otlp_config:
+    resource_attributes:
+      attributes_config:
+        - action: index_label
+          attributes: [fleet_collector_id, host.name]

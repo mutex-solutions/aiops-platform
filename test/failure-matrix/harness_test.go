@@ -2,7 +2,7 @@
 
 package failurematrix
 
-// The harness: it runs every cell of matrix.yaml whose since is S1 or S2b on the built
+// The harness: it runs every cell of matrix.yaml whose since is S1, S2b, S3 or S5 on the built
 // test binary (test/dist/cmd/aiops-test), once for each fault the cell names, and
 // asserts the cell's expect (ADR-059 decision 3: S1 passes every cell marked S1 and may
 // skip none; a cell of a later step is "not yet" and is never a pass. ADR-063 decision
@@ -110,12 +110,12 @@ type deviation struct{ reason, problem string }
 // passes is an error: remove the entry.
 var knownDeviations = map[string]deviation{}
 
-// selected says whether the harness runs the cells of a step: S1 and S2b (ADR-063
-// decision 20). MATRIX_STEP holds a run to the cells of the one step it names: the test
+// selected says whether the harness runs the cells of a step: S1, S2b, S3 and S5 (ADR-063
+// decision 20; ADR-064 decision 40; ADR-066, P21). MATRIX_STEP holds a run to the cells of the one step it names: the test
 // job runs the cells of S2b (ADR-063 decision 37), and the s1-suites job every cell.
 func selected(since string) bool {
 	only := os.Getenv("MATRIX_STEP")
-	return (since == "S1" || since == "S2b" || since == "S3") && (only == "" || only == since)
+	return (since == "S1" || since == "S2b" || since == "S3" || since == "S5") && (only == "" || only == since)
 }
 
 // expectedToFail marks the runs of the harness that are expected to fail (ADR-063
@@ -172,6 +172,9 @@ var rowKeys = []struct{ key, prefix string }{
 	{"apply", "`Apply` errors"},
 	{"noprov", "An injected service"},
 	{"infra", "An infrastructure provider"},
+	{"policy", "A policy provider"},
+	{"listener", "A gate listener"},
+	{"broken", "A hook listener"},
 	{"tracked", "A tracked goroutine"},
 	{"untracked", "An untracked goroutine"},
 	{"leak", "A process-scope drain"},
@@ -418,6 +421,8 @@ func planFor(row, col, fault string) (plan, bool) {
 		return byColumn(col, plan{base: base},
 			plan{base: []string{"kerndb.required.yml"}, code: boot.ExitRequired},
 			plan{base: base, live: "kerndb.live.yml", outage: true}, plan{base: base, outage: true}), col != colTen
+	case "policy", "listener", "broken": // the cells of S5, which runPolicy runs (policy_test.go)
+		return plan{}, col != colTen
 	}
 	return plan{}, false
 }
@@ -1196,7 +1201,9 @@ func TestFailureMatrix(t *testing.T) {
 					p, ok := planFor(key, c.Column, fault)
 					var res result
 					if !ok {
-						res = result{problems: []string{"the harness has no procedure for this cell: a cell of S1, S2b or S3 may not be skipped"}}
+						res = result{problems: []string{"the harness has no procedure for this cell: a cell of S1, S2b, S3 or S5 may not be skipped"}}
+					} else if c.Since == "S5" {
+						res = runPolicy(t, bin, key, c.Column, c.Expect)
 					} else if key == "kerndb" {
 						res = runKernelDB(t, bin, c.Expect, p)
 					} else {

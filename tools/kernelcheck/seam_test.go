@@ -65,7 +65,7 @@ func TestSeamDiagnosticNamesTheAllowedDirectories(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "test/dist/bad.go: references Over") {
 			t.Fatalf("%s: want the offending reference, got %v", pkg, err)
 		}
-		if !strings.Contains(err.Error(), "internal/remotesuite") || strings.Contains(err.Error(), "test/remotewire") != (pkg == "sdk/remote/kernelside") {
+		if !strings.Contains(err.Error(), "internal/remotesuite") || strings.Contains(err.Error(), "remotesuite, test/remotewire:") != (pkg == "sdk/remote/kernelside") {
 			t.Errorf("%s: incorrect list of allowed directories: %v", pkg, err)
 		}
 	}
@@ -73,8 +73,9 @@ func TestSeamDiagnosticNamesTheAllowedDirectories(t *testing.T) {
 
 // The second seam, Over of the proxy plugin (ADR-044 decision 32, its note of
 // 2026-12-05; answer G2-Q4 of the owner answers of 2026-12-05 on group 2): its own
-// package and internal/remotesuite reference it, tests included, and nothing else does,
-// the internal package of the proxy and the test distribution among them. The factories
+// package, internal/remotesuite and test/remotewire/proxytest reference it, tests
+// included, and nothing else does, the internal package of the proxy and the test
+// distribution among them. The factories
 // of the package, Proxy and Factory, take no connection and are no seam. A //go:linkname
 // into the package of the seam or a package below it reaches the code of the proxy, and
 // a dial that its caller chooses, with no Over, and is refused outside the fence
@@ -88,6 +89,7 @@ func TestSeamOfTheProxy(t *testing.T) {
 	}{
 		{"its own package", "plugins/remote/remote_test.go", "package remote_test\n" + imp + "var _ = remote.Over\n", false},
 		{"the check runner", "internal/remotesuite/run.go", "package remotesuite\n" + imp + "var _ = remote.Over\n", false},
+		{"the values of the cross tests", "test/remotewire/proxytest/proxytest.go", "package proxytest\n" + imp + "var _ = remote.Over\n", false},
 		{"the factories", "test/dist/dist.go", "package testdist\n" + imp + "var _, _ = remote.Proxy, remote.Factory\n", false},
 		{"the test distribution", "test/dist/dist.go", "package testdist\n" + imp + "var _ = remote.Over\n", true},
 		{"the internal package of the proxy", "plugins/remote/internal/proxy/p.go", "package proxy\n" + imp + "var _ = remote.Over\n", true},

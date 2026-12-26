@@ -36,9 +36,9 @@ const ID = "aiops/jobs-queue"
 
 // Config is the row config.
 type Config struct {
-	// RatePerMinute is the token bucket of each tenant and job kind: how many jobs start in
-	// a minute, and how many may start at once after a pause. 0 starts none, and -1 sets no
-	// bucket.
+	// RatePerMinute is the token bucket of each tenant and job kind that has no Limit of its
+	// own: how many jobs start in a minute, and how many may start at once after a pause. 0
+	// starts none, the seals of the audit chains among them, and -1 sets no bucket.
 	RatePerMinute int `json:"ratePerMinute" default:"-1"`
 	// Workers is how many jobs of one queue class this process runs at a time.
 	Workers int `json:"workers" default:"10"`
@@ -100,17 +100,21 @@ type row struct {
 	since    time.Time
 	bucket   sync.Mutex // one step of a token bucket at a time in a process
 
+	life  context.Context // of the client, which stop ends once the row unloads
+	stop  context.CancelFunc
+	joins chan struct{} // full while a queue joins the client
+
 	mu        sync.Mutex
 	client    *river.Client[pgx.Tx] // the one that works the jobs, once it is made
 	schedules map[scheduleID]*schedule
-	waits     map[string]time.Time // by the kind or the budget, the end of the last wait given out
+	waits     map[waiting]awaited
 }
 
 // Apply provides jobs. On the worker role the row also works them; on the edge and api
 // roles it only inserts (03-c3-kernel.md section 9 and A19).
 func Apply(c *kernel.Context, cfg *Config) error {
 	r := &row{act: c, cfg: *cfg, log: kernel.LoggerKey.Of(c).For(c), drv: driver.DriverKey.Of(c), modules: launch.ModuleTableKey.Of(c),
-		mint: tenants.Key.Of(c), clk: clock.Key.Of(c), kv: kv.Key.Of(c), schedules: map[scheduleID]*schedule{}, waits: map[string]time.Time{}, since: time.Now(),
+		mint: tenants.MintKey.Of(c), clk: clock.Key.Of(c), kv: kv.Key.Of(c), schedules: map[scheduleID]*schedule{}, joins: make(chan struct{}, 1), waits: map[waiting]awaited{}, since: time.Now(),
 		took: metrics.For(c).Histogram("aiops_jobs_run_seconds", "The time of an attempt of a job.",
 			[]float64{.01, .05, .25, 1, 5, 15, 60, 180, 600, 900}, // seconds: a handler may write one row or wait minutes for a model, up to jobTimeout
 			"kind", "outcome")}
@@ -128,7 +132,9 @@ func Apply(c *kernel.Context, cfg *Config) error {
 		return sd.Key.Of(w).Declare(w, sd.KindJobs, r.reconcile)
 	})
 	if role, _ := launch.CmdlineKey.Of(c).Flag("role"); role == "" || role == launch.RoleAll || role == "worker" {
+		r.life, r.stop = context.WithCancel(context.WithoutCancel(c.Std()))
 		c.Go("jobs-queue client", r.work)
+		c.Go("jobs-queue end", r.end)
 	}
 	return nil
 }
@@ -147,7 +153,8 @@ func (r *row) drained(ctx context.Context) (empty bool, err error) {
 
 // reconcile is the reconciler of the job kinds: a namespace of theirs is rows alone, so
 // there is nothing to create. A purge drops the jobs of one plugin and tenant in every
-// state, running ones too, whose result then finds no row, and their token buckets.
+// state, running ones too, whose result then finds no row, and their token buckets. Under the
+// reserved id of the platform it drops the jobs that have no tenant as well: those are its.
 func (r *row) reconcile(ctx context.Context, op sd.Operation, scope string) error {
 	if op != sd.OpPurge {
 		return nil
@@ -160,6 +167,10 @@ func (r *row) reconcile(ctx context.Context, op sd.Operation, scope string) erro
 	if err != nil {
 		return err
 	}
+	of := []string{h.Tenant()}
+	if h.Tenant() == tenants.Platform {
+		of = append(of, "")
+	}
 	kinds := map[string]bool{}
 	for name, k := range linked {
 		if k.plugin == scope {
@@ -167,8 +178,8 @@ func (r *row) reconcile(ctx context.Context, op sd.Operation, scope string) erro
 		}
 	}
 	if err := r.drv.InTx(ctx, func(tx sql.Tx) error {
-		rows, err := r.drv.Pgx(tx).Query(ctx, `WITH gone AS (DELETE FROM river_job WHERE scope = $1 AND tenant_id = $2 RETURNING kind)
-			SELECT DISTINCT kind FROM gone`, scope, h.Tenant())
+		rows, err := r.drv.Pgx(tx).Query(ctx, `WITH gone AS (DELETE FROM river_job WHERE scope = $1 AND tenant_id = ANY ($2) RETURNING kind)
+			SELECT DISTINCT kind FROM gone`, scope, of)
 		if err != nil {
 			return err
 		}

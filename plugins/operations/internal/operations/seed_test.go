@@ -162,6 +162,7 @@ func (b needsSeed) Suite(ctx context.Context, q launch.SuiteRequest) (launch.Sui
 // refusal holds no value of the seed, and other code has none (ADR-041, the addition of
 // 2026-12-23 under decision 35).
 func TestPackVerifyAndSmokeTakeTheSeed(t *testing.T) {
+	t.Parallel()
 	b := needsSeed{newRunBox()}
 	l := Library{Box: b, LockWait: time.Second}
 	good, other := seedFile(t, `{"secrets": {"api-token": "a long value"}}`, 0o600), seedFile(t, `{"secrets": {"api-token": "another value"}}`, 0o600)
@@ -210,6 +211,7 @@ func TestPackVerifyAndSmokeTakeTheSeed(t *testing.T) {
 // The site that plugin smoke boots holds no secret of the seed, so remote code that reads one
 // in Apply is not ACTIVE there, and the refusal says why.
 func TestSmokeSaysThatItsSeedServesThePackAlone(t *testing.T) {
+	t.Parallel()
 	b := needsSeed{newRunBox()}
 	b.unitBox.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
 	b.rows = []launch.RowWait{{ID: "echo-remote:echo", State: kernel.Failed}}

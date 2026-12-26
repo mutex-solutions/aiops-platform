@@ -10,6 +10,7 @@ import (
 	"os"
 
 	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 	toy "github.com/mutex-solutions/aiops-platform/test/dist/def/toy/v0"
@@ -32,7 +33,7 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 			}
 		})
 		for _, l := range []httpdef.Listener{httpdef.Public, httpdef.Internal} {
-			if err := httpdef.Key.Of(c).Handle(c, httpdef.Route{Listener: l, Pattern: "GET /probe", Handler: handler}); err != nil {
+			if err := httpdef.Key.Of(c).Handle(c, httpdef.Route{Listener: l, Pattern: "GET /probe", Permission: tenants.IncidentsView, Handler: handler}); err != nil {
 				return err
 			}
 		}

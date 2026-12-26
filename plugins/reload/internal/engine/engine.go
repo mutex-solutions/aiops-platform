@@ -5,9 +5,9 @@
 // settle and judge, then publish composition/applied (03-c3-kernel.md:65, :374-382;
 // plugin-system-2026-11.md §9).
 //
-// At S1 there is no committer (ADR-059 decision 5; S4a), so a passed verdict is
-// committed to the launcher with Profile.Commit, and a failed one is rolled back at
-// once with one inverse plan through the loader (decision 12).
+// On one process it is the committer (ADR-065 decision 9): under the commit lock a passed
+// verdict is committed to the launcher with Profile.Commit, and a failed one is rolled back
+// at once with one inverse plan through the loader (ADR-059 decision 12).
 package engine
 
 import (
@@ -15,11 +15,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
@@ -41,6 +43,45 @@ type Deps struct {
 	// Go starts a tracked goroutine of the row (kernel.Context.Go). It returns the
 	// kernel's refusal, instead of panicking, when the row is unloading.
 	Go func(label string, run func(context.Context) error) error
+	// Refuse is why no submission is accepted now, nil when one is.
+	Refuse func() error
+	// Hold waits a while until this process may commit c, and says why it may not.
+	Hold func(ctx context.Context, c launch.Composition) error
+	// Record writes a verdict to the audit chain.
+	Record func(ctx context.Context, v Verdict)
+	// Loss writes the losses that the operator of v accepts, and returns once they are on the
+	// audit chain, or why they are not: nothing is lost then (ADR-066 decision 17).
+	Loss func(ctx context.Context, v Verdict) error
+	// Act writes what a person did beside the queue.
+	Act func(ctx context.Context, r audit.Record) error
+}
+
+// Verdict is what the audit chain keeps of one judged generation, or of one restore.
+type Verdict struct {
+	Composition launch.Composition // that was judged, or restored
+	Generation  uint64             // its number, 0 for a restore that failed
+	Restores    uint64             // of a restore, the number of the generation that failed
+	Report      composition.Report
+	// Applying says that the composition is about to be applied and is not judged yet, and
+	// Abandoned that it runs and never was.
+	Applying, Abandoned bool
+	// Result is that of the operation as it stands. It says who asked for what, and is the zero
+	// value for a restore, which reload does by itself. Refused says that it ends with it, and
+	// that nothing was applied.
+	Result  def.Result
+	Refused bool
+}
+
+// Track starts a tracked goroutine of c, and returns the kernel's refusal of a row that is
+// unloading, which Context.Go panics with.
+func Track(c *kernel.Context, label string, run func(context.Context) error) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = p.(error)
+		}
+	}()
+	c.Go(label, run)
+	return nil
 }
 
 // Engine is the queue and its worker. It serves reload.Reload.
@@ -51,6 +92,7 @@ type Engine struct {
 
 	closed bool
 	wake   chan struct{}
+	judges map[string]judge // by name, under mu
 
 	// The worker's own: it applied a restart of its own row, so the next activation
 	// takes the queue over.
@@ -82,6 +124,12 @@ func NewMemory() *Memory { return &Memory{jobs: map[def.ID]*job{}} }
 
 var _ def.Reload = (*Engine)(nil)
 
+// judge is a function that Judge was given, and the row that gave it.
+type judge struct {
+	c  *kernel.Context
+	fn def.JudgeFunc
+}
+
 type job struct {
 	res  def.Result
 	done chan struct{}
@@ -94,7 +142,7 @@ type nested struct{}
 // whose history keeps the results of the last historyMax final ones. The tree runs
 // Profile.Committed as it is at each operation.
 func New(d Deps, m *Memory, queueMax, historyMax int) *Engine {
-	return &Engine{Deps: d, Memory: m, queueMax: queueMax, historyMax: historyMax, wake: make(chan struct{}, 1)}
+	return &Engine{Deps: d, Memory: m, queueMax: queueMax, historyMax: historyMax, wake: make(chan struct{}, 1), judges: map[string]judge{}}
 }
 
 // Submit queues op. It takes a lock for a few instructions and never waits for the
@@ -104,6 +152,7 @@ func (e *Engine) Submit(ctx context.Context, op def.Op) (def.ID, error) {
 	if ctx.Value(nested{}) != nil {
 		return 0, def.ErrNested
 	}
+	refused := e.Refuse()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	switch {
@@ -111,6 +160,8 @@ func (e *Engine) Submit(ctx context.Context, op def.Op) (def.ID, error) {
 		return 0, def.ErrClosed
 	case e.unknown:
 		return 0, def.ErrStateUnknown
+	case refused != nil:
+		return 0, refused
 	case len(e.queue) >= e.queueMax:
 		return 0, def.ErrQueueFull
 	}
@@ -164,6 +215,115 @@ func (e *Engine) Drained(ctx context.Context) ([]launch.DrainedAnswer, error) {
 		return nil, def.ErrClosed
 	}
 	return e.Profile.Drained(ctx), nil
+}
+
+// Audit has r, of a person, written to the audit chain.
+func (e *Engine) Audit(ctx context.Context, r audit.Record) error {
+	e.mu.Lock()
+	closed := e.closed
+	e.mu.Unlock()
+	if closed {
+		return def.ErrClosed
+	}
+	return e.Act(ctx, r)
+}
+
+// Judge has fn take part in every verdict until c unloads.
+func (e *Engine) Judge(c *kernel.Context, name string, fn def.JudgeFunc) error {
+	e.mu.Lock()
+	closed := e.closed
+	e.mu.Unlock()
+	switch {
+	case closed:
+		return def.ErrClosed
+	case name == "" || fn == nil:
+		return errors.New("reload: a judge needs a name and a function")
+	}
+	return c.Effect("reload judge "+name, func() (kernel.Disposer, error) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if _, taken := e.judges[name]; taken {
+			return nil, fmt.Errorf("reload: the name %q of a judge is taken", name)
+		}
+		e.judges[name] = judge{c, fn}
+		return func(context.Context) error {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			delete(e.judges, name)
+			return nil
+		}, nil
+	})
+}
+
+// ask has every judge follow plan, one after the other in the order of their names, and
+// returns the rows that they report. Each runs on a tracked goroutine of its own row, so
+// that row does not leave under it and a panic is that row's failure. A judge that gives no
+// answer, an outcome that no verdict has or an error counts as a failed row.
+//
+// A judge whose row was leaving before it was asked, or leaves while a rollback asks it, has
+// no part in the verdict: ask adds it to left and returns false with what was said before it, for
+// the caller to settle the rows and to ask again, which passes over those of left. It stays
+// registered until its row has unloaded, and nothing waits for that where the generation takes the
+// row away.
+func (e *Engine) ask(ctx context.Context, plan launch.Plan, restore bool, left map[*kernel.Context]bool) ([]composition.RowReport, bool) {
+	e.mu.Lock()
+	judges := maps.Clone(e.judges)
+	e.mu.Unlock()
+	var out []composition.RowReport
+	for _, name := range slices.Sorted(maps.Keys(judges)) {
+		j, done := judges[name], make(chan struct{})
+		if left[j.c] {
+			continue
+		}
+		panicked := false
+		var rows []composition.RowReport
+		err := errors.New("the judge gave no answer")
+		jctx, cancel := context.WithCancel(ctx)
+		if gone := Track(j.c, "reload judge", func(context.Context) error {
+			defer func() {
+				p := recover()
+				panicked = p != nil
+				close(done)
+				if p != nil {
+					panic(p)
+				}
+			}()
+			rows, err = j.fn(jctx, plan)
+			return nil
+		}); gone != nil {
+			err = gone
+			left[j.c] = errors.Is(gone, kernel.ErrInactive)
+		} else {
+			select {
+			case <-done:
+			case <-j.c.Std().Done():
+				cancel()
+				<-done
+			}
+			if panicked { // its row fails: what is read of it from here on is after that
+				select {
+				case <-j.c.Std().Done():
+				case <-ctx.Done():
+				}
+			} else if restore && j.c.Std().Err() != nil {
+				left[j.c] = true
+			}
+		}
+		cancel()
+		if left[j.c] {
+			return out, false
+		}
+		if err != nil {
+			rows = append(rows, composition.RowReport{ID: name, Outcome: "fail", Detail: err.Error()})
+		}
+		for _, r := range rows {
+			if r.Outcome != "pass" && r.Outcome != "warning" {
+				r.Outcome = "fail"
+			}
+			out = append(out, r)
+		}
+	}
+	return out, true
 }
 
 // Run is the one goroutine. It returns when ctx ends, which is when the reload fiber
@@ -262,6 +422,9 @@ func (e *Engine) process(ctx context.Context, r def.Result) (final def.Result) {
 		if tree != nil { // applied and never judged
 			e.commit(&r, *tree) // readiness follows the real tree
 			e.lose(&r)
+			e.Record(ctx, Verdict{Composition: *tree, Generation: r.Generation, Report: r.Report, Abandoned: true, Result: r})
+		} else if r.Op.Actor != "" && !errors.Is(err, def.ErrNotCommitter) { // whose chain another process writes
+			e.Record(ctx, Verdict{Result: r, Refused: true})
 		}
 		if tree != nil || ctx.Err() != nil {
 			r.Status, r.Err = def.Abandoned, errors.Join(def.ErrAbandoned, r.Err)
@@ -276,11 +439,14 @@ func (e *Engine) process(ctx context.Context, r def.Result) (final def.Result) {
 	}
 	prev := e.Profile.Committed()
 	r.Previous = prev
+	if err := e.Hold(ctx, prev); err != nil {
+		return stop(def.StageCompose, err)
+	}
 	cand, err := e.Profile.Compose(ctx)
 	if err != nil {
 		return stop(def.StageCompose, err)
 	}
-	r.Digest = cand.Digest
+	r.Digest, cand.AcceptLoss = cand.Digest, r.Op.AcceptLoss
 	r.Admission, err = e.Profile.Admit(ctx, cand)
 	if len(r.Admission.Denied) > 0 {
 		// At boot a denied optional row is detached as disabled; a live generation is
@@ -304,6 +470,14 @@ func (e *Engine) process(ctx context.Context, r def.Result) (final def.Result) {
 	if err != nil {
 		return stop(def.StageApply, err)
 	}
+	if len(r.Admission.Losses) > 0 {
+		if err := e.Loss(ctx, Verdict{Composition: cand, Generation: e.generation + 1, Result: r}); err != nil {
+			_ = endSwap(false)
+			return stop(def.StageApply, fmt.Errorf("%w: a loss is accepted once it is audited, and it is not: %w", def.ErrNotDrained, err))
+		}
+	}
+	// With every provider still ACTIVE: a chain that this generation ends holds no later record.
+	e.Record(ctx, Verdict{Composition: cand, Generation: e.generation + 1, Applying: true, Result: r})
 	before, led := e.activeBefore(prev), e.leading(r.Plan, cand)
 	ops, last := e.split(operations(r.Plan, prev, cand), prev)
 	last = e.unapplied(last, cand)
@@ -330,12 +504,21 @@ func (e *Engine) process(ctx context.Context, r def.Result) (final def.Result) {
 		r.Err = errors.Join(undrained, partial)
 		r.Report = composition.Report{Rows: []composition.RowReport{{ID: "durable swap", Outcome: "fail",
 			Detail: "a provider that the generation takes away was not drained when it was disposed"}}}
-		e.publish(ctx, &r, cand.Digest, r.Generation, r.Report)
+		e.publish(ctx, &r, Verdict{Composition: cand, Generation: r.Generation, Report: r.Report})
 		return e.rollback(ctx, r, cand, prev, before, false)
 	}
-	r.Report, err = e.judge(ctx, cand, r.Applied, before, false, led)
+	r.Report, err = e.judge(ctx, cand, r.Plan, r.Applied, before, false, led)
 	if err != nil {
 		return stop(def.StageSettle, errors.Join(partial, err))
+	}
+	if r.Report.Pass {
+		// The generation may have restarted the provider of the lock. Without the lock
+		// another process may commit, so this one does not.
+		if err := e.Hold(ctx, cand); err != nil {
+			r.Err = errors.Join(r.Err, err)
+			r.Report.Pass = false
+			r.Report.Rows = append(r.Report.Rows, composition.RowReport{ID: "commit lock", Outcome: "fail", Detail: err.Error()})
+		}
 	}
 	r.Stage = def.StagePublish
 	if !r.Report.Pass {
@@ -343,14 +526,14 @@ func (e *Engine) process(ctx context.Context, r def.Result) (final def.Result) {
 		// restored is published after it. The committed composition stays the previous
 		// one until the rollback says what the tree runs.
 		r.Err = errors.Join(def.ErrVerdict, r.Err)
-		e.publish(ctx, &r, cand.Digest, r.Generation, r.Report)
+		e.publish(ctx, &r, Verdict{Composition: cand, Generation: r.Generation, Report: r.Report})
 		return e.rollback(ctx, r, cand, prev, before, true)
 	}
 	// Committed before it is published: a listener of composition/applied, readiness
 	// among them, reads the required set of this generation.
 	r.Status = def.Passed
 	e.commit(&r, cand)
-	e.publish(ctx, &r, cand.Digest, r.Generation, r.Report)
+	e.publish(ctx, &r, Verdict{Composition: cand, Generation: r.Generation, Report: r.Report})
 	if len(last) > 0 {
 		// The generation is judged: the operation is final for reload/operation now, as
 		// the change of the reload row may end the activation that would emit it.
@@ -489,7 +672,10 @@ func (e *Engine) unapplied(last []loader.Op, cand launch.Composition) []loader.O
 // and every required row must be ACTIVE, and a row that was not ACTIVE before is a
 // warning, whatever the inverse plan did to it. It is tried once: a failure is reported with both verdicts and is not retried, the committed
 // composition is the one the loader's entries hold afterwards, and the state of the
-// tree is unknown (lose). (There is no committer, no lock and no audit: those are S4a.)
+// tree is unknown (lose). What the failed generation wrote to a store stays there, and so
+// does the schema that its migrations expanded: the record of the restore says so (ADR-065
+// decision 9). The operation is final once the lock is held again, or not for a while: what
+// is restored may wait for a database that is away, and the committer goes on trying.
 //
 // settled says that the rows of cand settled. When they did not, a row of the restart
 // closure may still fail against a provider of cand after its state is read, so each one
@@ -510,6 +696,7 @@ func (e *Engine) rollback(ctx context.Context, r def.Result, cand, prev launch.C
 			r.Status, r.Err = def.RollbackFailed, errors.Join(r.Err, def.ErrRollback, err)
 		}
 		e.lose(&r)
+		e.Record(ctx, Verdict{Composition: tree, Restores: r.Generation, Report: rb.Report})
 		return r
 	}
 	var err error
@@ -518,6 +705,10 @@ func (e *Engine) rollback(ctx context.Context, r def.Result, cand, prev launch.C
 	}
 	unsettled := rb.Plan.Closure
 	if settled {
+		// But for the row of a judge that panicked or left since: restartFailed reads it.
+		if _, err = e.settle(ctx, cand.Rows, make([]reading, len(cand.Rows))); err != nil {
+			return fail(err)
+		}
 		unsettled = nil
 	}
 	ops, _ := e.split(e.restartFailed(operations(rb.Plan, cand, prev), prev, before, unsettled), prev)
@@ -538,7 +729,7 @@ func (e *Engine) rollback(ctx context.Context, r def.Result, cand, prev launch.C
 		return fail(err)
 	}
 	tree = prev
-	if rb.Report, err = e.judge(ctx, prev, rb.Applied, before, true, nil); err != nil {
+	if rb.Report, err = e.judge(ctx, prev, rb.Plan, rb.Applied, before, true, nil); err != nil {
 		return fail(err)
 	}
 	if !rb.Report.Pass {
@@ -547,8 +738,11 @@ func (e *Engine) rollback(ctx context.Context, r def.Result, cand, prev launch.C
 	e.generation++
 	rb.Generation, r.Status = e.generation, def.RolledBack
 	e.commit(&r, prev)
+	if err := e.Hold(ctx, prev); err != nil && !errors.Is(r.Err, def.ErrNotCommitter) {
+		r.Err = errors.Join(r.Err, err)
+	}
 	r.Stage = def.StagePublish
-	e.publish(ctx, &r, prev.Digest, rb.Generation, rb.Report)
+	e.publish(ctx, &r, Verdict{Composition: prev, Generation: rb.Generation, Restores: r.Generation, Report: rb.Report})
 	return r
 }
 
@@ -602,12 +796,16 @@ func (e *Engine) commit(r *def.Result, c launch.Composition) {
 	}
 }
 
-// publish emits composition/applied for a generation. A failure is reported on the
-// result and changes no status.
-func (e *Engine) publish(ctx context.Context, r *def.Result, d launch.Digest, generation uint64, rep composition.Report) {
-	if err := e.Publish(ctx, composition.Applied{Digest: composition.Digest(d), Generation: generation, Report: rep}); err != nil {
+// publish emits composition/applied for a generation, and writes its verdict to the audit
+// chain. A failure of the event is reported on the result and changes no status.
+func (e *Engine) publish(ctx context.Context, r *def.Result, v Verdict) {
+	if v.Restores == 0 {
+		v.Result = *r
+	}
+	if err := e.Publish(ctx, composition.Applied{Digest: composition.Digest(v.Composition.Digest), Generation: v.Generation, Report: v.Report}); err != nil {
 		r.Err = errors.Join(r.Err, fmt.Errorf("publish composition/applied: %w", err))
 	}
+	e.Record(ctx, v)
 }
 
 // progress emits reload/operation with r. A failure is reported on the result, changes
@@ -658,7 +856,7 @@ func operations(p launch.Plan, from, to launch.Composition) []loader.Op {
 
 func spec(r launch.Row) loader.EntrySpec {
 	return loader.EntrySpec{ID: r.ID, Parent: r.Parent, Plugin: r.Plugin, Config: r.Config, Enabled: r.Enabled,
-		Roles: r.Roles, Inject: r.Inject, Isolate: r.Isolate, Intercept: r.Intercept, Origin: r.Origin}
+		Roles: r.Roles, Inject: r.Inject, Isolate: r.Isolate, Intercept: r.Intercept, Origin: r.Origin, Scoped: r.Scoped, Revision: r.Revision}
 }
 
 // activeBefore lists the rows of the composition c, the one the tree runs, that are ACTIVE
@@ -707,7 +905,11 @@ func (e *Engine) leading(p launch.Plan, cand launch.Composition) map[string]bool
 // led holds the rows of leading. Such a row is ACTIVE without a leadership, so it fails when
 // the leader says why it has none: nothing else shows a generation that took it away. A
 // rollback has none of them, since what it restores may wait for a database that is away.
-func (e *Engine) judge(ctx context.Context, cand launch.Composition, applied []loader.Result, before map[string]bool, restore bool, led map[string]bool) (composition.Report, error) {
+//
+// The judges follow plan once the rows have settled, and what they report is judged with
+// them (ADR-065 decision 6). When the row of one is found leaving (ask), the rows are settled
+// again: one that comes back brings its judge, and one that does not is judged as a row.
+func (e *Engine) judge(ctx context.Context, cand launch.Composition, plan launch.Plan, applied []loader.Result, before map[string]bool, restore bool, led map[string]bool) (composition.Report, error) {
 	need, needErr := e.Profile.RequiredOf(cand)
 	required := map[string]bool{}
 	for _, id := range need.Rows {
@@ -722,11 +924,28 @@ func (e *Engine) judge(ctx context.Context, cand launch.Composition, applied []l
 			touched[r.ID] = true
 		}
 	}
-	reads, err := e.settle(ctx, cand.Rows)
-	if err != nil {
-		return composition.Report{}, err
+	var reads []reading
+	var waits map[string]string
+	var asked []composition.RowReport
+	failed := make([]reading, len(cand.Rows))
+	var said []composition.RowReport
+	in := func(rows []composition.RowReport, r composition.RowReport) bool {
+		return slices.ContainsFunc(rows, func(o composition.RowReport) bool { return o.ID == r.ID })
 	}
-	waits := e.Profile.Waits()
+	for all, left := false, map[*kernel.Context]bool{}; !all; {
+		var err error
+		if reads, err = e.settle(ctx, cand.Rows, failed); err != nil {
+			return composition.Report{}, err
+		}
+		waits = e.Profile.Waits()
+		asked, all = e.ask(ctx, plan, restore, left)
+		for _, r := range asked { // what a judge said failed stays so, as in settle, but a rollback misses none that left
+			if !all && !restore && r.Outcome == "fail" && !in(said, r) {
+				said = append(said, r)
+			}
+		}
+	}
+	asked = append(slices.DeleteFunc(asked, func(r composition.RowReport) bool { return in(said, r) }), said...)
 	var states []launch.RowState
 	var rep composition.Report
 	if needErr != nil { // with no required set, the generation cannot pass
@@ -774,6 +993,10 @@ func (e *Engine) judge(ctx context.Context, cand launch.Composition, applied []l
 			rep.Rows = append(rep.Rows, composition.RowReport{ID: "row:" + id, Outcome: "fail", Detail: "required row is not in the generation"})
 		}
 	}
+	rep.Rows = append(rep.Rows, asked...)
+	if err := ctx.Err(); err != nil {
+		return composition.Report{}, err
+	}
 	slices.SortFunc(rep.Rows, func(a, b composition.RowReport) int { return cmp.Compare(a.ID, b.ID) })
 	rep.Pass = !slices.ContainsFunc(rep.Rows, func(r composition.RowReport) bool { return r.Outcome == "fail" })
 	return rep, nil
@@ -795,11 +1018,11 @@ func same(a, b reading) bool { return a.state == b.state && (a.err == nil) == (b
 // each is read when it settles, whatever another takes. A row read FAILED stays FAILED
 // for the verdict: failure is sticky in the kernel, and a retry by restart-policy since
 // does not undo an Apply that failed in this generation (08-profiles-roadmap-adrs.md
-// §1.6: a live Apply error is a failed verdict). The kernel's deadlines bound each read
+// §1.6: a live Apply error is a failed verdict). failed keeps those, one for each of rows,
+// from one call for a verdict to the next. The kernel's deadlines bound each read
 // and ctx ends them at disposal.
-func (e *Engine) settle(ctx context.Context, rows []launch.Row) ([]reading, error) {
+func (e *Engine) settle(ctx context.Context, rows []launch.Row, failed []reading) ([]reading, error) {
 	var last []reading
-	failed := make([]reading, len(rows))
 	for {
 		reads := make([]reading, len(rows))
 		done := make(chan struct{}, len(rows))

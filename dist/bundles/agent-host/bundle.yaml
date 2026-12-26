@@ -1,0 +1,6 @@
+# agent-host: what a Linux host gets beside its served configuration (00-decisions.md:507): the
+# unit of the agent, its client secret and the local configuration that holds remotecfg alone.
+# agent/install writes the three on the host, and none is a row, so the bundle holds none
+# (00-decisions.md:503). Its place in the profile is that of the variants of P2, which patch the
+# rows of agent-base.
+[]

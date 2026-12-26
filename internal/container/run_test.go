@@ -427,19 +427,15 @@ func TestBoot(t *testing.T) {
 		if podman {
 			prog, net, more = "podman", name, " --userns=keep-id --http-proxy=false --security-opt label=disable"
 		}
-		patch := patchDir(t, f.calls)
 		want := []string{"docker pull " + runnerRef, prog + " network create --internal " + name}
-		want = append(want, fmt.Sprintf("%s run -d --name %s --pull=never --network %s --label org.aiops.boot.pulled=true --label org.aiops.boot.patch=%s --label org.aiops.boot.network=%s%s --user %d:%d "+
-			"--mount type=bind,readonly,src=%s,dst=%s --mount type=bind,src=%s/run,dst=%s/run --mount type=bind,readonly,src=%s,dst=%s "+
-			"-e AIOPS_HOME=%s %s --profile smoke --home %s --patch %s/smoke.patch.yml", prog, name, net, patch, name, more, os.Getuid(), os.Getgid(),
-			home, home, home, home, patch, patch, home, runnerRef, home, patch))
+		want = append(want, fmt.Sprintf("%s run -d --name %s --pull=never --network %s --label org.aiops.boot.pulled=true --label org.aiops.boot.network=%s%s --user %d:%d "+
+			"--mount type=bind,readonly,src=%s,dst=%s --mount type=bind,src=%s/run,dst=%s/run "+
+			"-e AIOPS_HOME=%s %s --profile smoke --home %s", prog, name, net, name, more, os.Getuid(), os.Getgid(),
+			home, home, home, home, home, runnerRef, home))
 		for _, w := range want {
 			if !slices.Contains(f.calls, w) {
 				t.Errorf("Boot start on Podman %t ran no\n%s\nin\n%s", podman, w, strings.Join(f.calls, "\n"))
 			}
-		}
-		if b, err := os.ReadFile(filepath.Join(patch, "smoke.patch.yml")); err != nil || !bytes.Contains(b, []byte("{id: reload-socket, enabled: false}")) {
-			t.Errorf("the patch of Boot: %q, %v", b, err)
 		}
 		status, _ := json.Marshal(map[string]any{"phase": "running", "rows": []any{map[string]any{"id": "echoer-remote:echoer-remote", "state": "ACTIVE"},
 			map[string]any{"id": "clock", "state": "PENDING", "waitsFor": []string{"x"}}}})
@@ -462,56 +458,11 @@ func TestBoot(t *testing.T) {
 		if !slices.Contains(f.calls, prog+" network rm -f "+name) {
 			t.Errorf("Boot stop on Podman %t left the network %s: %q", podman, name, f.calls)
 		}
-		if _, err := os.Stat(patch); err == nil {
-			t.Errorf("Boot stop left %s", patch)
-		}
 	}
 	f := newRunner(t)
 	f.podman, f.rootful = true, true
 	if _, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: t.TempDir(), Profile: "smoke"}); !errors.Is(err, launch.ErrNoRuntime) {
 		t.Errorf("Boot on rootful Podman: %v; want ErrNoRuntime", err)
-	}
-}
-
-// patchDir is the directory of the --patch file of the kernel container that calls ran.
-func patchDir(t testing.TB, calls []string) string {
-	t.Helper()
-	i := slices.IndexFunc(calls, func(c string) bool { return strings.Contains(c, " run -d ") })
-	_, p, ok := strings.Cut(calls[max(i, 0)], " --patch ")
-	if i < 0 || !ok {
-		t.Fatalf("Boot start ran no kernel container with a patch: %q", calls)
-	}
-	return filepath.Dir(p)
-}
-
-// Boot start writes the patch into a directory that it makes, of mode 0700 and new: a
-// directory of the kernel's name that another user made in the shared temporary
-// directory, with a link at the name of the patch, is neither written through nor bound
-// (ADR-047 decision 14); stop removes the directory that start made.
-func TestBootPatchDirectoryIsItsOwn(t *testing.T) {
-	home := t.TempDir()
-	planted := filepath.Join(os.TempDir(), kernelName(home))
-	victim := filepath.Join(t.TempDir(), "victim")
-	t.Cleanup(func() { _ = os.RemoveAll(planted) })
-	if err := errors.Join(os.Mkdir(planted, 0o700), os.Chmod(planted, 0o777), os.WriteFile(victim, []byte("precious"), 0o600),
-		os.Symlink(victim, filepath.Join(planted, "smoke.patch.yml"))); err != nil {
-		t.Fatal(err)
-	}
-	f := newRunner(t)
-	r := Runtime{Exec: f.exec}
-	if _, err := r.Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke"}); err != nil {
-		t.Fatalf("Boot start: %v", err)
-	}
-	patch := patchDir(t, f.calls)
-	st, err := os.Lstat(patch)
-	if b, _ := os.ReadFile(victim); string(b) != "precious" || patch == planted || err != nil || !st.IsDir() || st.Mode().Perm() != 0o700 {
-		t.Errorf("Boot start wrote the patch at %s (%v, %v), and the planted link's target reads %q", patch, st, err, b)
-	}
-	if _, err := r.Boot(t.Context(), launch.BootRequest{Action: "stop", Home: home}); err != nil {
-		t.Errorf("Boot stop: %v", err)
-	}
-	if _, err := os.Stat(patch); patch != planted && err == nil {
-		t.Errorf("Boot stop left %s", patch)
 	}
 }
 
@@ -714,7 +665,7 @@ func TestBootStartReturnsAStoppedStatusAtOnce(t *testing.T) {
 }
 
 // Boot start whose wait fails removes what that start made as undo removes it: the
-// container, its Podman network, the patch directory and the image that it pulled
+// container, its Podman network and the image that it pulled
 // (s1-operations O1; ADR-061 decision 55).
 func TestBootStartFailureOnAFreshHomeRemovesWhatItMade(t *testing.T) {
 	for _, podman := range []bool{false, true} {
@@ -730,7 +681,6 @@ func TestBootStartFailureOnAFreshHomeRemovesWhatItMade(t *testing.T) {
 			if _, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke", Bound: 20 * time.Millisecond}); err == nil {
 				t.Errorf("Boot start on Podman %t, image held %t: no error", podman, held)
 			}
-			patch := patchDir(t, f.calls)
 			if !slices.Contains(f.calls, prog+" rm -f "+name) {
 				t.Errorf("Boot start failure on Podman %t, image held %t left the container: %q", podman, held, f.calls)
 			}
@@ -739,9 +689,6 @@ func TestBootStartFailureOnAFreshHomeRemovesWhatItMade(t *testing.T) {
 			}
 			if got := slices.Contains(f.calls, prog+" image rm "+runnerRef); got != !held {
 				t.Errorf("Boot start failure on Podman %t, image held %t removed the image %t: %q", podman, held, got, f.calls)
-			}
-			if _, err := os.Stat(patch); err == nil {
-				t.Errorf("Boot start failure on Podman %t, image held %t left the patch directory %s", podman, held, patch)
 			}
 		}
 	}

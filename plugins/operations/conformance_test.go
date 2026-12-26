@@ -3,7 +3,7 @@
 package operations_test
 
 import (
-	"bufio"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -13,28 +13,35 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
-	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations"
 	ops "github.com/mutex-solutions/aiops-platform/plugins/operations/internal/operations"
+	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
+	fleettemplates "github.com/mutex-solutions/aiops-platform/sdk/def/fleettemplates/v0"
+	templatesfake "github.com/mutex-solutions/aiops-platform/sdk/def/fleettemplates/v0/fake"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/conformance"
+	pluginmanager "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
+	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/managertest"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -62,10 +69,6 @@ func TestPendingConformance(t *testing.T) {
 // check does.
 func MountOperations(t *testing.T, s conformance.Setup) conformance.Subject {
 	home := filepath.Join(t.TempDir(), "home")
-	served := s.Result != nil || s.Socket != "" || s.Purge != nil
-	if served {
-		home = shortHome(t)
-	}
 	reg := ocitest.New(t, ocitest.Options{})
 	for name, manifest := range s.Images {
 		image(reg, name, "dist", manifest)
@@ -74,8 +77,8 @@ func MountOperations(t *testing.T, s conformance.Setup) conformance.Subject {
 	if len(s.Remote) > 0 {
 		remote(t, s, home, reg)
 	}
-	if served {
-		serve(t, home, s.Result, s.Socket, s.Purge)
+	if s.Result != nil || s.Process != "" || s.Purge != nil {
+		serve(t, home, s, ops.Library{LockWait: cmp.Or(s.LockWait, time.Minute), Box: box{Tools: tools, s: s, t: t}})
 	}
 	if s.Interrupted {
 		interrupted(t, home)
@@ -85,7 +88,7 @@ func MountOperations(t *testing.T, s conformance.Setup) conformance.Subject {
 	}
 	root := kerneltest.New(t)
 	l, lp := launchfake.New()
-	l.Box = box{Tools: tools, s: s}
+	l.Box = box{Tools: tools, s: s, t: t}
 	kerneltest.Mount(root, lp)
 	f := root.Plugin(operations.Plugin, map[string]any{"lockWait": s.LockWait.String()})
 	if err := f.Await(t.Context()); err != nil {
@@ -95,7 +98,7 @@ func MountOperations(t *testing.T, s conformance.Setup) conformance.Subject {
 		t.Fatalf("the operations row is %v, %v", st, err)
 	}
 	return conformance.Subject{Root: root, Provider: f, Home: home, Dir: t.TempDir(), Registry: reg.Host,
-		Runtime: func(r conformance.Runtime) { *tools = runtime(r, s); tools.Images = images(home) }, Units: func() []string { return units(tools) }}
+		Runtime: func(r conformance.Runtime) { *tools = runtime(r, s); tools.Images = images(home) }, Units: func() []string { return units(tools) }, Serve: indexServer(t), Attestation: attestationOf(reg)}
 }
 
 // runtime is the launch fake's toolbox that answers as r: a kernel container in the
@@ -157,6 +160,53 @@ func image(reg *ocitest.Registry, name, tag string, manifest []byte) ocitest.Des
 type box struct {
 	*launchfake.Tools // Unit, Image and Boot, as the subject's Runtime sets them
 	s                 conformance.Setup
+	t                 testing.TB
+}
+
+// DenyList answers no word: no case of the suite is about one.
+func (box) DenyList(ctx context.Context) (launch.DenyList, error) {
+	return launch.DenyList{}, ctx.Err()
+}
+
+// attestationOf reads from reg the digest of the bundle of a conformance attestation.
+func attestationOf(reg *ocitest.Registry) func(spec string) string {
+	return func(spec string) string {
+		name, digest, _ := strings.Cut(strings.TrimPrefix(spec, "oci://"+reg.Host+"/"), "@")
+		for _, d := range reg.Referrers(name, digest) {
+			var m struct{ Layers []struct{ Digest string } }
+			if b, ok := reg.Fetch(name, d.Digest); ok && d.Annotations["dev.sigstore.bundle.predicateType"] == def.AttestationType && json.Unmarshal(b, &m) == nil && len(m.Layers) == 1 {
+				return m.Layers[0].Digest
+			}
+		}
+		return ""
+	}
+}
+
+// indexServer serves the documents of the suite and their signatures from disk, on the loopback.
+func indexServer(t *testing.T) func(name, document string) string {
+	var mu sync.Mutex
+	files := map[string]string{}
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		p, signature := strings.CutSuffix(q.URL.Path, ".sigstore.json")
+		mu.Lock()
+		file, ok := files[p]
+		mu.Unlock()
+		if !ok {
+			http.NotFound(w, q)
+			return
+		}
+		if signature {
+			file += ".sigstore.json"
+		}
+		http.ServeFile(w, q, file)
+	}))
+	t.Cleanup(s.Close)
+	return func(name, document string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		files["/"+name+".json"] = document
+		return s.URL + "/" + name + ".json"
+	}
 }
 
 // Build answers what the Setup says the builder built.
@@ -203,6 +253,49 @@ func (b box) Image(ctx context.Context, q launch.ImageRequest) (launch.ImageLayo
 
 func (box) Module(ctx context.Context, q launch.ModuleRequest) (launch.Module, error) {
 	return launch.Module{Path: "example.test/echo", Version: q.Version, Sum: "h1:Ryl9hfaUbtcrXqV18lzBbPaztAz29w8OPhu5dRdlIXM="}, ctx.Err()
+}
+
+// Run runs the registry fleetTemplates of its fake with two templates, one that follows the
+// host and one that the feature key hostLogs switches off, as an agent profile would.
+func (b box) Run(ctx context.Context, q launch.RunRequest) error {
+	if q.Profile != conformance.AgentProfile {
+		return fmt.Errorf("no agent profile %q", q.Profile)
+	}
+	root := kerneltest.New(b.t)
+	_, templates := templatesfake.New()
+	root.Plugin(templates, nil)
+	var c *kernel.Context
+	root.Plugin(kernel.Define(kernel.Plugin{ID: "test/templates", Inject: q.Needs, Apply: func(fc *kernel.Context, _ any) error {
+		c = fc
+		reg := fleettemplates.Key.Of(fc)
+		return errors.Join(
+			reg.Register(fc, fleettemplates.Spec{Name: fleettemplates.SelfMonitoring, Floor: "C", Digest: "1", Receivers: []fleettemplates.Signal{fleettemplates.Metrics}}, body(func(v fleettemplates.Values) string {
+				return fmt.Sprintf("host %q { }", fmt.Sprint(v.Tier, v.OS, v.Arch))
+			})),
+			reg.Register(fc, fleettemplates.Spec{Name: "host-logs", Feature: "hostLogs", Floor: "C", Default: true, Digest: "1", Receivers: []fleettemplates.Signal{fleettemplates.Logs}}, body(func(fleettemplates.Values) string { return "logs { }" })))
+	}}), nil)
+	if err := root.Settle(ctx); err != nil {
+		return err
+	}
+	return q.Use(ctx, c)
+}
+
+// body is a template.
+type body func(v fleettemplates.Values) string
+
+func (b body) Body(ctx context.Context, v fleettemplates.Values) (string, error) {
+	return b(v), ctx.Err()
+}
+
+// Agent judges each configuration with Judge of the Setup.
+func (b box) Agent(ctx context.Context, q launch.AgentRequest) ([]string, error) {
+	out := make([]string, len(q.Configs))
+	for i, c := range q.Configs {
+		if b.s.Judge != nil {
+			out[i] = b.s.Judge(c)
+		}
+	}
+	return out, ctx.Err()
 }
 
 func (b box) Render(ctx context.Context, q launch.RenderRequest) (launch.Rendered, error) {
@@ -293,75 +386,97 @@ func (box) Release(context.Context, string) (launch.Release, error) {
 		"        classes:\n          echoers: {provider: open, consumer: open}\n")}, nil
 }
 
-// serve makes a home in which a process runs dev and answers each submission on its
-// socket with the result queued, then res (ADR-062 decisions 6 and 9), or as socket
-// says (conformance.Setup), and a purge as purge says. The home is under the system's temporary
-// directory, so its socket path stays under the 107 bytes of Linux.
-func serve(t *testing.T, home string, res *reload.WireResult, socket string, purge func(string) reload.Reply) {
+// serve makes a home in which a process runs dev whose plugin manager works on the files of the home
+// with lib, as the row of the release does, over a reload queue that ends each submission with the
+// result of s or as Process says (conformance.Setup), and that answers a purge as Purge says.
+func serve(t *testing.T, home string, s conformance.Setup, lib ops.Library) {
 	t.Helper()
-	run := filepath.Join(home, reload.RunDir)
-	if err := os.MkdirAll(run, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(run, reload.StatusFile), reload.Line(reload.ProcessStatus{Phase: "running", Profile: "dev"}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if socket == def.ReasonNoAnswer { // no socket answers
+	mkhome(t, home)
+	if s.Process == def.ReasonNoAnswer { // no listener takes a request
+		managertest.Status(t, home, "running", "dev")
 		return
 	}
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(run, reload.SocketFile), Net: "unix"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
-	reply := func(c net.Conn, r *reload.WireResult, e *reload.WireError) {
-		_, _ = c.Write(reload.Line(reload.Reply{V: reload.WireVersion, Result: r, Error: e}))
-	}
-	go func() {
-		for id := reload.ID(1); ; id++ {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			line, _ := bufio.NewReader(c).ReadBytes('\n')
-			q, _ := reload.DecodeRequest(line)
-			switch queued := (&reload.WireResult{ID: id, Status: reload.Queued}); {
-			case q.Op == reload.OpPurge && purge != nil:
-				_, _ = c.Write(reload.Line(purge(q.Scope)))
-			case q.Op == reload.OpPurge && socket == def.VerdictUnknown: // nothing until the client goes
-				_, _ = io.Copy(io.Discard, c)
-			case q.Op == reload.OpPurge:
-				reply(c, nil, reload.NewError("no durable row serves this process", reload.CauseUnavailable))
-			case socket == def.SubmitRefused:
-				reply(c, nil, reload.NewError("the queue is full", reload.CauseQueueFull))
-			case socket == def.NoFinalResult && q.Op == reload.OpAwait:
-				reply(c, nil, reload.NewError("no operation has that id", reload.CauseUnknown))
-			case socket == def.NoFinalResult:
-				reply(c, queued, nil)
-			case socket == def.VerdictUnknown: // the id, and nothing more until the client goes
-				reply(c, queued, nil)
-				_, _ = io.Copy(io.Discard, c)
-			default:
-				r := *res
-				r.Status = reload.Queued
-				reply(c, &r, nil)
-				reply(c, res, nil)
-			}
-			_ = c.Close()
+	q := &queue{s: s}
+	managertest.Serve(t, home, func(w http.ResponseWriter, r *http.Request) {
+		var b wire.Request
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		w.Header().Set("Content-Type", "application/json")
+		says := func(a pluginmanager.Answer) {
+			_, _ = w.Write(a.Line())
+			_ = http.NewResponseController(w).Flush()
 		}
-	}()
+		c := def.Caller{Reload: q, AcceptLoss: b.AcceptLoss, Told: func(x wire.Result) { says(pluginmanager.Answer{Result: &x}) }}
+		did := func(ch def.Change, err error) {
+			if ch.Result != nil {
+				ch.Result = s.Result
+			}
+			says(pluginmanager.Changes(ch, err))
+		}
+		row := def.RowRequest{Caller: c, Home: home, Profile: "dev", Row: b.Row}
+		switch route := strings.TrimPrefix(r.URL.Path, pluginmanager.Root+"/"); route {
+		case "enable":
+			did(lib.Enable(r.Context(), row))
+		case "disable":
+			did(lib.Disable(r.Context(), row))
+		case "remove":
+			did(lib.Remove(r.Context(), def.RemoveRequest{Caller: c, Home: home, Profile: "dev", ID: b.ID}))
+		case "install":
+			did(lib.Install(r.Context(), def.InstallRequest{Caller: c, Home: home, Profile: "dev", Spec: b.Spec, Index: b.Index, Incoming: b.Digest}))
+		case "purge":
+			p, err := lib.Purge(r.Context(), def.PurgeRequest{Caller: def.Caller{Purger: q.purge}, Home: home, Profile: "dev", Scope: b.ID, Confirm: true, ExternalCleared: b.ExternalCleared})
+			a := pluginmanager.Answer{Error: pluginmanager.Failure(err)}
+			if err == nil {
+				a.Purged = &wire.Purged{Scope: p.Scope, Namespaces: p.Namespaces}
+			}
+			says(a)
+		default:
+			says(pluginmanager.Answer{Error: wire.NewError("no operation has that id", wire.CauseUnknown)})
+		}
+	})
 }
 
-// shortHome returns a new directory under the system's temporary directory for a home
-// whose socket a case serves, so that its socket path stays under the 107 bytes of Linux.
-func shortHome(t *testing.T) string {
-	t.Helper()
-	home, err := os.MkdirTemp("", "ops-")
-	if err != nil {
-		t.Fatal(err)
+// queue is the reload queue of a process of serve.
+type queue struct {
+	reload.Reload
+	s  conformance.Setup
+	id atomic.Uint64
+}
+
+func (q *queue) Submit(context.Context, reload.Op) (reload.ID, error) {
+	if q.s.Process == def.SubmitRefused {
+		return 0, reload.ErrQueueFull
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(home) })
-	return home
+	return reload.ID(q.id.Add(1)), nil
+}
+
+func (q *queue) Result(id reload.ID) (reload.Result, bool) {
+	return reload.Result{ID: id, Status: reload.Queued}, true
+}
+
+func (q *queue) Await(ctx context.Context, id reload.ID) (reload.Result, error) {
+	switch {
+	case q.s.Process == def.NoFinalResult:
+		return reload.Result{}, reload.ErrUnknown
+	case q.s.Process == def.VerdictUnknown || q.s.Result == nil:
+		<-ctx.Done()
+		return reload.Result{}, ctx.Err()
+	}
+	r := reload.Result{ID: id, Status: q.s.Result.Status, Generation: q.s.Result.Generation}
+	for _, x := range q.s.Result.Report.Rows {
+		r.Report.Rows = append(r.Report.Rows, composition.RowReport{ID: x.ID, Outcome: x.Outcome, State: kernel.State(x.State)})
+	}
+	return r, nil
+}
+
+// purge answers a purge as the Setup says.
+func (q *queue) purge(ctx context.Context, scope string, cleared []string) (*wire.Purged, *wire.Error) {
+	switch {
+	case q.s.Purge != nil:
+		return q.s.Purge(scope, cleared)
+	case q.s.Process == def.VerdictUnknown: // nothing until the client goes
+		<-ctx.Done()
+	}
+	return nil, wire.NewError("no durable row serves this process", wire.CauseUnavailable)
 }
 
 // signer is the key pair that signs the remote artifacts of the cases, made once per
@@ -456,7 +571,7 @@ func remote(t *testing.T, s conformance.Setup, home string, reg *ocitest.Registr
 			err = errors.Join(err, os.RemoveAll(filepath.Join(home, "remote", "pins", owner, name)))
 		}
 		if r.NoEndpoint {
-			err = errors.Join(err, withoutLine(filepath.Join(home, "sidecars.json"), id))
+			err = errors.Join(err, withoutLine(filepath.Join(home, "remote", "sidecars.json"), id))
 		}
 		if err != nil {
 			t.Fatal(err)

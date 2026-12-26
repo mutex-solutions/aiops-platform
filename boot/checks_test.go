@@ -568,9 +568,8 @@ func TestGateNamesBothModulesOfATieDenial(t *testing.T) {
 }
 
 // Check 5 denies an artifact with no module whose id is under a reserved owner unless its
-// signer is the release key the binary carries (ADR-048 decision 14). trust.yaml lists no
-// signer for aiops or contrib, so such a pack is still denied by the signer clause until
-// the release key signs contrib packs at S6a (ADR-020 decision 17).
+// signer is the release key the binary carries (ADR-048 decision 14), which signs the packs
+// under contrib/ and none under aiops/ (ADR-067 decision 20).
 func TestGateReservedOwners(t *testing.T) {
 	for _, tc := range []struct {
 		id, release string
@@ -587,6 +586,28 @@ func TestGateReservedOwners(t *testing.T) {
 		f, denied := fx.run(t).Denial("pack:e1")
 		if got := strings.Contains(f.Reason, "ADR-048 decision 14"); got != tc.reserved || denied != (tc.id != "acme/pack") || denied && f.Check != CheckTrust {
 			t.Errorf("%s with the release key %q: denied %v by %+v", tc.id, tc.release, denied, f)
+		}
+	}
+}
+
+// The release key signs the data packs under contrib/, which no entry of trust.yaml names: check 5
+// admits one whose recorded signer is that key, with no signer listed, and what its index requires
+// holds for it too. A pack under aiops/ has no such signer (ADR-067 decision 20; ADR-020 decision 49).
+func TestGateAdmitsAContribPackOfTheReleaseKey(t *testing.T) {
+	for _, tc := range []struct{ id, release, index, want string }{
+		{"contrib/pack", keyP256ID, "", ""},
+		{"contrib/pack", "another key", "", "is not the release key the binary carries"},
+		{"contrib/pack", keyP256ID, "gone", "which indexes of trust.yaml does not name"},
+		{"aiops/pack", keyP256ID, "", "is under aiops/"},
+	} {
+		fx := newGateFix()
+		fx.reserve(tc.id)
+		fx.trust.Signers = nil
+		fx.in.ReleaseKey = tc.release
+		fx.art(tc.id, func(a *Artifact) { a.Record.Index = tc.index })
+		f, denied := fx.run(t).Denial("pack:e1")
+		if denied != (tc.want != "") || denied && (f.Check != CheckTrust || !strings.Contains(f.Reason, tc.want)) {
+			t.Errorf("%+v: denied %v by %+v", tc, denied, f)
 		}
 	}
 }

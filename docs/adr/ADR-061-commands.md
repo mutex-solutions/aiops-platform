@@ -293,6 +293,11 @@
    for, read from `composition` and `catalog`. Help that was asked for goes to stdout and
    exits 0. `aiopsctl` with no argument prints the same list to stderr and exits 2, as the
    S1 usage text does (`cmd/aiopsctl/run.go`).
+   Note of 2026-12-24 (ADR-068 decision 36): a row that is not mounted is read from the
+   unmounted rows of the generation, which `composition` has since ADR-042 decision 3. A plugin
+   of the module table with no row in the profile, as that of a companion bundle that the
+   operator did not enable (decision 40), is no row of the composition: help does not name it,
+   and an unknown command stays a usage error.
 
 10. **Exit codes** are the three of ADR-059 decision 29 (ADR-060 decision 23).
 
@@ -609,7 +614,9 @@
       2026-11-27 (round 2): only where no writer holds `write.lock`; a snapshot under a
       held lock is a live write's, which restores or keeps its files itself, so the
       server boots, as the process that replaces one killed mid-submission must (ADR-062
-      decision 10).
+      decision 10). Note of 2026-12-25: the mark itself says that a submission was refused, or
+      that its write was kept, and no restore begins where it cannot (the review notes of
+      ADR-068).
     - **Submission** (`08:369`, `:446`; `07:1855`). Every method that writes the home ends
       with the outcome below while it holds the lock. `Install`, `Enable`, `Disable` and
       `Remove` submit the profile they changed over `<home>/run/reload.sock`, the
@@ -646,6 +653,9 @@
       audited, through the submission that the running process audits or otherwise; until
       then no operation is audited, as ADR-060 decision 29 defers the audit of each
       generation (decision 32).
+      Note of 2026-12-24: the process audits what reaches it, with the user of the peer (ADR-066
+      decision 17). A command that finds no process writes the files of the home and leaves no
+      record: the user who runs it owns them, and the next start records the generation.
     - **`plugin-manager/changed`.** The hook belongs with `pluginManager`, which lands
       with its first consumer at S6a (`00:206`). From S6a the operations library emits it
       after every completed operation in the process that runs it, as dsh's manager does
@@ -1013,6 +1023,9 @@
     joins the row of its group, or a row of the plugin that owns it, as `slack manifest`
     is a contribution of the Slack plugin (`06:312`), placed as question Q8 decides.
     Note of 2026-12-22: `plugin purge` has its form in the addition of that date.
+    Note of 2026-12-24: the row `command-audit` has `audit export` and `audit verify`, and
+    `plugin install`, `enable`, `disable`, `remove` and `profile render` take `--accept-loss`
+    (ADR-066 decision 17). It injects `commands` alone.
 
     **The CLI spec.** `00:137` leaves exact names to "the CLI spec", as do ADR-020
     decision 21 and `09:840` (A4). The CLI spec is the help of `aiopsctl`: `aiopsctl help
@@ -1173,7 +1186,7 @@
       profile in the same binary (`00:515`, `:516`), at S7 (`00:137`). Decision 25 fixes
       the profile of the process to `cli`; the S7 step adds a toolbox part that composes
       and runs a second profile inside the `aiopsctl` process, an additive minor of
-      `launch`, or records another form.
+      `launch`, or records another form. Settled 2026-12-23: decisions 89 and 90.
     - `aiopsctl tree --effects` (`07:345`; `08:57` row 15; plugin record §15 row 15)
       prints the effect ledger of a running process. It needs a read of that process.
       The socket of ADR-062 carries only the submissions of four commands until S6a
@@ -1569,6 +1582,9 @@ it.
     merges, the step that builds `dialer` says how the operations plugin dials in the
     `cli` profile and in a server profile, and the ADR of S6a says how `plugin-manager`
     pulls without registry credentials in the kernel (`00:183`, `:412`).
+    Note of 2026-12-23: the rule binds since `dialer` is built. The operations plugin dials a
+    registry directly, by a named exception, and its row is in no server profile (ADR-062
+    decision 30, accepted on that day). The ADR of S6a still says how `plugin-manager` pulls.
 
 39. **At S2a `Dispatch` applies the `Enter` lease and the invariants of decisions 8 to 10,
     and recovers a panic** (Q7 (a)), with no deadline, concurrency cap or breaker. The
@@ -6670,3 +6686,168 @@ this date.
       purge is no submission.
     - The lines `purged <kind> <name>` go to stderr, as those of `plugin remove`. A home that
       an interrupted write left is not restored, and one that does not exist is not made.
+
+    Note of 2026-12-24 (S7; ADR-042 decision 11): `[--external-cleared <name>]`, written once
+    for each namespace, joins the synopsis. `PurgeRequest.ExternalCleared` carries the names in
+    minor 0.8 of `operations`, and case O67 of its suite holds it. A name that no namespace can
+    have, one written twice, and more names than one request holds are usage errors, for which
+    nothing is sent. The cause `not-recorded` is a refusal. Each name is printed as `purged
+    external <name>`.
+
+## Addition of 2026-12-23 (S6a; ADR-067)
+
+Status: dated addition of 2026-12-23 under the owner's delegation of 2026-12-05, accepted
+with ADR-067, the scope of S6a. It answers the item "At S6a" of decision 32 and gives the
+commands of the index their names; the CLI spec gains their lines with the card that
+builds them.
+
+87. **What decision 32 leaves to S6a.**
+    - `plugin-manager` stays in `aiops-core`, and the row `operations` joins
+      `aiops-selfhost` (ADR-067 decision 1).
+    - Registry credentials stay with `aiopsctl` (question Q6; decision 38): it pulls into
+      `incoming/` of the home and the manager verifies that layout. What the manager
+      fetches itself goes through `dialer`, with no credential (ADR-067 decision 4).
+    - The manager takes `write.lock` as decision 19 has it, from inside the kernel (ADR-067
+      decision 3), and names the profile of its own process alone (ADR-067 decision 6).
+    - The definition `pluginManager` owns `plugin-manager/changed` (ADR-067 decision 7).
+    - `disable` and `remove` of remote code through the manager answer `not-stopped` with
+      the command, which `aiopsctl` runs (ADR-067 decision 5).
+    - An operation is audited by the manager; a write with no process is audited by the
+      generation that the next boot commits (ADR-067 decision 8; decision 17, "Audit").
+    - The table of submission outcomes of decision 17 holds on the new route (ADR-067
+      decision 10). `trust add`, `index add`, `profile init`, `profile sanitize` and `dist
+      use` still write the home themselves and answer as that table says.
+    - Note of 2026-12-24: built (ADR-067, its note on the end of the socket). The line of the
+      table of decision 17 for a process that takes no request names `run/admin.json` where it
+      named the socket, and `aiopsctl` runs the stop of a unit itself after the answer.
+88. **The commands of the index.** `index add`, `index compose`, `index sign`, `index
+    verify` and `plugin search`, with `--index` on `install`, `inspect` and `verify`, from
+    a row `command-index` of `aiops-cli` and from `command-plugin`. The checks of a pull
+    request are `index compose --check` (ADR-067 decision 15).
+
+## Addition of 2026-12-23 (S7; `agent render` and `agent check`)
+
+Status: dated addition of 2026-12-23 under the owner's delegation of 2026-12-05, accepted
+before the code of the two commands merges. It settles the bullet "`aiopsctl agent render`
+and `agent check`" of decision 32 in the first of the two forms that the bullet names, and
+weakens no requirement.
+
+89. **An agent profile runs inside `aiopsctl`** (`00` §6.3; `04` §2.4; `08` §1.4).
+    - `profile.yaml` gains the optional field `kind`, whose one value is `agent`.
+      `dist/profiles/agent-host` states it, and `agent-k8s` will at S8b. Such a profile
+      composes what an agent gets; no process of ours is an agent. So the required rows and
+      keys of the signed manifest, which `08` §1.6 writes for every server profile and
+      ADR-064 decision 35 keeps in part for `cli`, do not apply to it, and its required set
+      is what its own layers mark.
+    - The other side of the exemption: `boot` refuses an agent profile in `aiops` and in the
+      boot of `aiopsctl` itself, and `reload` refuses a candidate whose profile became one.
+      The field in a file of a home can therefore take no process out of its required set.
+    - `Toolbox` gains `Run(ctx, RunRequest) error` in `launch` 0.9, implemented by `boot`. It
+      composes the profile from the home over the shipped files, or from the shipped files
+      alone, under decision 26 as `Render` does; admits it with the module table and the
+      manifest of the process; runs its rows on a kernel of its own; and once every enabled
+      row is ACTIVE calls `Use` with the context of a fiber that needs the keys of the
+      request; then it stops them. A row that is denied or not ACTIVE is an error, since what
+      is composed without it would be silently less. The fiber is no entry of the module
+      table, so a consumer-bound key is not served to it. `Run` refuses a profile of another
+      kind, whose rows would open stores and listeners inside a command, and answers
+      `ErrNotCarried` outside `aiopsctl`.
+    - An agent profile takes the patches of the site layer and none of its inserts: each is left
+      out and named in a warning. That layer applies to every profile of a home, so it holds
+      rows for the processes, such as a pillar over the keys of a store (`05` §2.1) or a
+      listener, and the first would leave the run waiting while the second opened a port inside
+      a command. A row for the agent goes into the layer of its profile. Options: (a) that; (b)
+      to refuse such a home, which ends `agent render` on every site with a pillar of its own;
+      (c) to mount them and let them wait, which still opens the listener. Taken: (a).
+    - Options for the exemption: (a) the field; (b) no required set for a profile that holds
+      none of the required rows; (c) a list of agent profiles in the signed manifest. Taken:
+      (a). Under (b) a server profile that forgot `aiops-core` would render with no error, and
+      (c) closes the set to the profile of an operator.
+    - Options for the call: (a) a function over keys, as above; (b) a part that takes a
+      features document and returns a configuration. Taken: (a). (b) makes `boot` import the
+      definition `fleetTemplates`, beyond the three that it may import (`08` §4).
+
+90. **The commands** `agent render` and `agent check` are the row `command-agent` of
+    `aiops-cli`, which joins the table of decision 30 and the consumers of `operations`. The
+    CLI spec gains:
+
+    | Command | Synopsis | Source |
+    |---|---|---|
+    | `agent render` | `agent render [--f <file>]... [--tier <A\|B\|C>] [--os <linux\|windows>] [--arch <amd64\|arm64>] [--facts <file>]` | `00` §3.1, §6.3; `04` §2.4 |
+    | `agent check` | `agent check --agent <file> [--f <file>]... [--tier <A\|B\|C>]... [--os <linux\|windows>]... [--arch <amd64\|arm64>]` | `00` §3.1, §6.3; `04` §8 |
+
+    - `--f`, or `-f` by decision 8, names a features document in YAML or JSON; with none the
+      defaults of the templates apply. Every document given counts as selected: a priority
+      decides between two, and the matchers are checked and match nothing, since there is no
+      agent whose attributes they could read.
+    - `agent render` prints the configuration of one host on stdout. The tier comes from
+      `--tier`, or with `--facts` from the file that the facts hook of the installer writes
+      (`04` §2.1), by the rule of `04` §2.4, with its architecture and the system linux. One of
+      the two is given, and `--facts` with any other flag of the host is a usage error.
+    - `agent check` composes the documents for each tier and system given, all six by default,
+      and has the binary of `--agent` run its own `validate` on each. It prints one line for
+      each that the agent accepts and what the agent says against each other one, and exits 1
+      where there is one. The agent is the operator's file: nothing is fetched. A binary that
+      does not report the version that a fleet serves is refused, because what another version
+      accepts says nothing of it.
+    - Both call `Operations.Agent(ctx, AgentRequest) ([]AgentConfig, error)`, in `operations`
+      0.8, which needs the key `fleetTemplates` from `Run`. The part `Agent` of `Tools`, in
+      `launch` 0.9, runs the binary, with an empty environment, in `aiopsctl` alone.
+    - The CI job `collector-validate` (`08` §5.1 L11) runs `agent check` on the whole input
+      space of `04` §8 with the package that a host installs, fetched by its version and the
+      SHA-256 of the register. Beside each switch on and off it checks no document at all, which
+      a fleet serves by default, and each form of the fields of `host-logs`, and it holds what
+      the agent read against the golden files of the templates, so each output of one is read.
+
+## Note of 2026-12-23 at decision 88: the commands of the index are built
+
+Status: dated note of 2026-12-23. What decision 88 and ADR-067 leave open is decided under the
+owner's delegation of 2026-12-05. The commands are in `operations` 0.8, suite revision 26, cases
+O60 to O66, and the row `command-index` joins the table of decision 30 and the consumers of
+`operations`. The CLI spec gains:
+
+| Command | Synopsis | Source |
+|---|---|---|
+| `index add` | `index add <name> <url> --key <file> --ids <pattern>[,...] [--require-attestations <type>[,...]]` | `08` §1.5; ADR-067 decisions 17 and 18 |
+| `index compose` | `index compose [<dir>] [--out <file>] [--previous <document> --key <file>] [--against <version>=<dist.yaml>]... [--check]` | `07` §9, "Index"; ADR-067 decisions 15 and 16 |
+| `index sign` | `index sign <document> --key <file>` | `07` §9; ADR-020 decision 48 |
+| `index verify` | `index verify <document> --key <file> [--name <name>]` | `07` §9; ADR-067 decision 14 |
+| `plugin search` | `plugin search [<query>] [--index <name>]` | `08` §1.5; ADR-067 decision 14 |
+| `plugin install`, `inspect`, `verify` | each gains `[--index <name>]`, and `<spec>` may be `<id>@<version>` | `07` §9; ADR-067 decision 14 |
+
+- **A spec of an index** is `<id>@<version>`. `<id>` alone, the newest version that is not taken
+  down, is read as one only beside `--index`, since `acme/x` is also the relative path of a layout,
+  and a script that installs one today must not reach an index tomorrow. A layout under a path of
+  either form is written with `./` before it. `plugin gate` takes a reference or a layout, as the
+  check of a third party's index runs it.
+- **Two indexes that may list an id** need `--index`, whether or not both list it. Options: (a)
+  that; (b) to fetch both, and to ask for the flag only where both list the id. Taken: (a). Under
+  (b) an id that a private index does not list yet comes from the public one, which `00` §3.3 rules
+  out, and what a command installs changes with a document that nobody on the site touched. An
+  index with no pattern of the id is not asked, so the patterns of `trust.yaml` decide, and a site
+  with one index for each owner never needs the flag.
+- **`--key` takes the word `release`** in `index add`, `compose` and `verify`, as `trust.yaml`
+  does; a file of that name is `./release`. A binary that carries no release key refuses it.
+- **`--previous` is a file or a URL**, so the CI of an index follows the document that it serves.
+  With none the serial is 1, and a file at `--out` is then refused: a serial that starts again
+  locks every client out.
+- **`--against` names the version of the release** beside its `dist.yaml`, which states none, and
+  `compat` needs it. Alternative: a field `release` in the distribution manifest, a frozen contract
+  that nothing else asks to change.
+- **`compose` reads the artifact** of each version that the document before does not list, for its
+  content paths, and holds it to the id, the version and the `manifestDigest` of the entry; with
+  `--against` it gates the newest version of every plugin. The gate writes `gate-passed`, or
+  `incompatible` for any denial, with a warning that names it; `suite-passed` and `failed` are of a
+  run of the suites. An artifact that does not read is the finding `artifact`. What else a pull
+  request is held to, ADR-067 gives to the checks of the index repository. They are built with its
+  note of the same date on the index repository, which also has a new version refused where no
+  release of `--against` admits it.
+- **Findings go to stdout**, one line for each, and any but a warning ends with exit 1 and nothing
+  written. `plugin search` prints what the indexes that verify list before the error of one that
+  does not.
+- **`index sign` refuses** a document that no client would read, one that expired among them.
+- **What an index resolved is said** by `install`, `inspect` and `verify`: the version, its
+  reference by digest, and a rename. The artifact there must be what the index lists, id, version
+  and `plugin.yaml`; after that its own signature decides, as for any spec.
+- `Operations` has `Resolve` too, the first step of the three commands without the artifact, for
+  `plugin-index` (ADR-067 decision 4 has `aiopsctl` pull what an index names).

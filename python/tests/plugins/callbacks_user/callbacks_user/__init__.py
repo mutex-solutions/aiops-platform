@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The remote Python test consumer of the callbacks of S3 (ADR-064 decision 39), which does
+"""The remote Python test consumer of the callbacks of S3 and S5 (ADR-064 decision 39), which does
 what test/remotewire/internal/callbacks does in Go.
 
 It is an echoer. Each call makes one operation, the one of the row config, in which a
@@ -11,7 +11,7 @@ import dataclasses
 import json
 
 from aiops_sdk import contributes, errors
-from aiops_sdk.defs import blob_v0, echoers_v0, kv_v0, metrics_v0, secrets_v0, tracer_v0
+from aiops_sdk.defs import audit_v0, blob_v0, echoers_v0, kv_v0, metrics_v0, secrets_v0, tenants_v0, tracer_v0
 
 NAME = "callbacks-user"
 
@@ -31,7 +31,7 @@ def found(value):
 
 @contributes(
     echoers_v0.DEFINITION,
-    needs=(kv_v0.KV, blob_v0.BLOB, secrets_v0.SECRETS),
+    needs=(audit_v0.AUDIT, kv_v0.KV, blob_v0.BLOB, secrets_v0.SECRETS),
     wants=(metrics_v0.METRICS, tracer_v0.TRACER),
     config=Config,
 )
@@ -70,8 +70,16 @@ class Echoer(echoers_v0.Echoer):
                 return ctx.blob.delete(key)
             case "secrets.get":
                 return found(ctx.secrets.get(key))
+            case "audit.append":
+                return ctx.audit.append("somebody", key, r.value, {"by": NAME})
             case "secrets.put":
                 return self.put_secret(ctx, r)
+            case "tenants.info":  # the manifest does not use it
+                try:
+                    tenants_v0.Client(ctx.secrets._activation, str(tenants_v0.DEFINITION), ctx.secrets._deadline, ctx.secrets._cancelled).info()
+                except errors.RemoteError as exc:
+                    return str(exc)
+                raise RuntimeError("the kernel answered a callback that uses does not list")
             case "telemetry":
                 with ctx.tracer.span("aiops_callbacks_call", key=key):
                     ctx.metrics.counter("aiops_callbacks_calls_total", key=key)

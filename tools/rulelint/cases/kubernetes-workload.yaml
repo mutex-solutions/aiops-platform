@@ -1,0 +1,327 @@
+# The cases of the rule group kubernetes-workload in the test format of Prometheus, for the lint (ADR-026
+# decision 8): each rule has a case that fires, whose alerts are compared label by label with their
+# texts, and one that stays quiet. go run ./tools/rulelint -write . writes the digests.
+rule_files: [../../../dist/bundles/aiops-stack/rules/kubernetes-workload.yaml]
+evaluation_interval: 1m
+tests:
+  - name: a workload with no ready replica is down, and two of one name are two
+    interval: 1m
+    input_series:
+      - {series: 'kube_deployment_spec_replicas{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="cart"}', values: '3+0x60'}
+      - {series: 'kube_deployment_status_replicas_available{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="cart"}', values: '0+0x60'}
+      - {series: 'kube_deployment_status_replicas_updated{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="cart"}', values: '3+0x60'}
+      - {series: 'kube_deployment_spec_replicas{instance="ksm-2", job="ksm", cluster="prod", namespace="shop", deployment="cart"}', values: '3+0x60'}
+      - {series: 'kube_deployment_status_replicas_available{instance="ksm-2", job="ksm", cluster="prod", namespace="shop", deployment="cart"}', values: '0+0x60'}
+      - {series: 'kube_deployment_status_replicas_updated{instance="ksm-2", job="ksm", cluster="prod", namespace="shop", deployment="cart"}', values: '3+0x60'}
+      - {series: 'kube_statefulset_replicas{instance="ksm", job="ksm", cluster="prod", namespace="shop", statefulset="cart"}', values: '2+0x60'}
+      - {series: 'kube_statefulset_status_replicas_ready{instance="ksm", job="ksm", cluster="prod", namespace="shop", statefulset="cart"}', values: '0+0x60'}
+      - {series: 'kube_statefulset_status_replicas_updated{instance="ksm", job="ksm", cluster="prod", namespace="shop", statefulset="cart"}', values: '2+0x60'}
+      - {series: 'kube_daemonset_status_desired_number_scheduled{instance="ksm", job="ksm", cluster="prod", namespace="shop", daemonset="agent"}', values: '4+0x60'}
+      - {series: 'kube_daemonset_status_number_ready{instance="ksm", job="ksm", cluster="prod", namespace="shop", daemonset="agent"}', values: '0+0x60'}
+      - {series: 'kube_daemonset_status_updated_number_scheduled{instance="ksm", job="ksm", cluster="prod", namespace="shop", daemonset="agent"}', values: '4+0x60'}
+    alert_rule_test:
+      - {eval_time: 4m, alertname: WorkloadDown, exp_alerts: []}
+      - eval_time: 6m
+        alertname: WorkloadDown
+        exp_alerts:
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: Deployment, workload: cart, rule_id: workload-down, rule_pack: kubernetes-workload, signal_type: down, severity: critical}
+            exp_annotations:
+              summary: 'Deployment shop/cart on prod has no ready replica'
+              description: 'It wants 3 and none is ready. Threshold: none at all, held for 5 minutes, which is longer than most images take to be pulled and started, so a first start raises nothing.'
+              source: ours
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: StatefulSet, workload: cart, rule_id: workload-down, rule_pack: kubernetes-workload, signal_type: down, severity: critical}
+            exp_annotations:
+              summary: 'StatefulSet shop/cart on prod has no ready replica'
+              description: 'It wants 2 and none is ready. Threshold: none at all, held for 5 minutes, which is longer than most images take to be pulled and started, so a first start raises nothing.'
+              source: ours
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: DaemonSet, workload: agent, rule_id: workload-down, rule_pack: kubernetes-workload, signal_type: down, severity: critical}
+            exp_annotations:
+              summary: 'DaemonSet shop/agent on prod has no ready replica'
+              description: 'It wants 4 and none is ready. Threshold: none at all, held for 5 minutes, which is longer than most images take to be pulled and started, so a first start raises nothing.'
+              source: ours
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+      - {eval_time: 40m, alertname: WorkloadReplicasShort, exp_alerts: []}
+  - name: one that has a ready replica, wants none or names no cluster is not down
+    interval: 1m
+    input_series:
+      - {series: 'kube_deployment_spec_replicas{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="cart"}', values: '3+0x60'}
+      - {series: 'kube_deployment_status_replicas_available{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="cart"}', values: '1+0x60'}
+      - {series: 'kube_deployment_status_replicas_updated{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="cart"}', values: '3+0x60'}
+      - {series: 'kube_deployment_spec_replicas{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="idle"}', values: '0+0x60'}
+      - {series: 'kube_deployment_status_replicas_available{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="idle"}', values: '0+0x60'}
+      - {series: 'kube_deployment_status_replicas_updated{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="idle"}', values: '0+0x60'}
+      - {series: 'kube_statefulset_replicas{instance="ksm", job="ksm", cluster="prod", namespace="shop", statefulset="db"}', values: '0+0x60'}
+      - {series: 'kube_statefulset_status_replicas_ready{instance="ksm", job="ksm", cluster="prod", namespace="shop", statefulset="db"}', values: '0+0x60'}
+      - {series: 'kube_statefulset_status_replicas_updated{instance="ksm", job="ksm", cluster="prod", namespace="shop", statefulset="db"}', values: '0+0x60'}
+      - {series: 'kube_deployment_spec_replicas{instance="ksm", job="ksm", namespace="shop", deployment="lost"}', values: '3+0x60'}
+      - {series: 'kube_deployment_status_replicas_available{instance="ksm", job="ksm", namespace="shop", deployment="lost"}', values: '0+0x60'}
+      - {series: 'kube_deployment_status_replicas_updated{instance="ksm", job="ksm", namespace="shop", deployment="lost"}', values: '3+0x60'}
+    alert_rule_test:
+      - {eval_time: 30m, alertname: WorkloadDown, exp_alerts: []}
+  - name: a workload stays short of a replica
+    interval: 1m
+    input_series:
+      - {series: 'kube_deployment_spec_replicas{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="cart"}', values: '3+0x60'}
+      - {series: 'kube_deployment_status_replicas_available{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="cart"}', values: '2+0x60'}
+      - {series: 'kube_deployment_status_replicas_updated{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="cart"}', values: '3+0x60'}
+      - {series: 'kube_statefulset_replicas{instance="ksm", job="ksm", cluster="prod", namespace="shop", statefulset="db"}', values: '3+0x60'}
+      - {series: 'kube_statefulset_status_replicas_ready{instance="ksm", job="ksm", cluster="prod", namespace="shop", statefulset="db"}', values: '1+0x60'}
+      - {series: 'kube_statefulset_status_replicas_updated{instance="ksm", job="ksm", cluster="prod", namespace="shop", statefulset="db"}', values: '3+0x60'}
+      - {series: 'kube_daemonset_status_desired_number_scheduled{instance="ksm", job="ksm", cluster="prod", namespace="shop", daemonset="agent"}', values: '4+0x60'}
+      - {series: 'kube_daemonset_status_number_ready{instance="ksm", job="ksm", cluster="prod", namespace="shop", daemonset="agent"}', values: '3+0x60'}
+      - {series: 'kube_daemonset_status_updated_number_scheduled{instance="ksm", job="ksm", cluster="prod", namespace="shop", daemonset="agent"}', values: '4+0x60'}
+    alert_rule_test:
+      - {eval_time: 14m, alertname: WorkloadReplicasShort, exp_alerts: []}
+      - eval_time: 30m
+        alertname: WorkloadReplicasShort
+        exp_alerts:
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: Deployment, workload: cart, rule_id: workload-replicas-short, rule_pack: kubernetes-workload, signal_type: degraded, severity: warning}
+            exp_annotations:
+              summary: 'Deployment shop/cart on prod has fewer ready replicas than it wants'
+              description: 'It wants 3, some are ready and not all. Threshold: one replica short for 15 minutes, and no replica of a new revision in the last ten, so a roll-out that moves raises nothing however long it is. With none ready the alert is workload-down and not this one.'
+              source: kubernetes-mixin version-1.5.6 Apache-2.0 KubeDeploymentReplicasMismatch, KubeStatefulSetReplicasMismatch, KubeDaemonSetRolloutStuck, changed
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: StatefulSet, workload: db, rule_id: workload-replicas-short, rule_pack: kubernetes-workload, signal_type: degraded, severity: warning}
+            exp_annotations:
+              summary: 'StatefulSet shop/db on prod has fewer ready replicas than it wants'
+              description: 'It wants 3, some are ready and not all. Threshold: one replica short for 15 minutes, and no replica of a new revision in the last ten, so a roll-out that moves raises nothing however long it is. With none ready the alert is workload-down and not this one.'
+              source: kubernetes-mixin version-1.5.6 Apache-2.0 KubeDeploymentReplicasMismatch, KubeStatefulSetReplicasMismatch, KubeDaemonSetRolloutStuck, changed
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: DaemonSet, workload: agent, rule_id: workload-replicas-short, rule_pack: kubernetes-workload, signal_type: degraded, severity: warning}
+            exp_annotations:
+              summary: 'DaemonSet shop/agent on prod has fewer ready replicas than it wants'
+              description: 'It wants 4, some are ready and not all. Threshold: one replica short for 15 minutes, and no replica of a new revision in the last ten, so a roll-out that moves raises nothing however long it is. With none ready the alert is workload-down and not this one.'
+              source: kubernetes-mixin version-1.5.6 Apache-2.0 KubeDeploymentReplicasMismatch, KubeStatefulSetReplicasMismatch, KubeDaemonSetRolloutStuck, changed
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+      - {eval_time: 30m, alertname: WorkloadDown, exp_alerts: []}
+  - name: a roll-out that moves is no lack of replicas
+    interval: 1m
+    input_series:
+      - {series: 'kube_deployment_spec_replicas{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="cart"}', values: '60+0x60'}
+      - {series: 'kube_deployment_status_replicas_available{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="cart"}', values: '55+0x60'}
+      - {series: 'kube_deployment_status_replicas_updated{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="cart"}', values: '0+1x60'}
+      - {series: 'kube_deployment_spec_replicas{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="whole"}', values: '3+0x60'}
+      - {series: 'kube_deployment_status_replicas_available{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="whole"}', values: '3+0x60'}
+      - {series: 'kube_deployment_status_replicas_updated{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="whole"}', values: '3+0x60'}
+    alert_rule_test:
+      - {eval_time: 50m, alertname: WorkloadReplicasShort, exp_alerts: []}
+  - name: a roll-out that its cluster calls stuck
+    interval: 1m
+    input_series:
+      - {series: 'kube_deployment_status_condition{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="cart", condition="Progressing", status="false", reason="ProgressDeadlineExceeded"}', values: '1+0x60'}
+      - {series: 'kube_deployment_status_condition{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="cart", condition="Progressing", status="true", reason="ProgressDeadlineExceeded"}', values: '0+0x60'}
+      - {series: 'kube_deployment_status_condition{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="web", condition="Progressing", status="false", reason="NewReplicaSetAvailable"}', values: '0+0x60'}
+      - {series: 'kube_deployment_status_condition{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="web", condition="Progressing", status="true", reason="NewReplicaSetAvailable"}', values: '1+0x60'}
+    alert_rule_test:
+      - {eval_time: 9m, alertname: WorkloadRolloutStuck, exp_alerts: []}
+      - eval_time: 11m
+        alertname: WorkloadRolloutStuck
+        exp_alerts:
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: Deployment, workload: cart, rule_id: workload-rollout-stuck, rule_pack: kubernetes-workload, signal_type: failing, severity: warning}
+            exp_annotations:
+              summary: 'The roll-out of Deployment shop/cart on prod makes no progress'
+              description: 'The cluster itself reports it, when the progress deadline of the Deployment has passed. Threshold: the report stands for 10 minutes, so that a roll-back by its own controller ends it first. A StatefulSet and a DaemonSet report no such state; their new pods that do not get ready raise workload-replicas-short.'
+              source: kubernetes-mixin version-1.5.6 Apache-2.0 KubeDeploymentRolloutStuck, changed
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+  - name: a roll-out that moves is not stuck
+    interval: 1m
+    input_series:
+      - {series: 'kube_deployment_status_condition{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="web", condition="Progressing", status="false", reason="ReplicaSetUpdated"}', values: '0+0x60'}
+      - {series: 'kube_deployment_status_condition{instance="ksm", job="ksm", cluster="prod", namespace="shop", deployment="web", condition="Progressing", status="true", reason="ReplicaSetUpdated"}', values: '1+0x60'}
+    alert_rule_test:
+      - {eval_time: 30m, alertname: WorkloadRolloutStuck, exp_alerts: []}
+  - name: the containers of a loop are one alert for each workload that owns them
+    interval: 1m
+    input_series:
+      - {series: 'kube_pod_container_status_waiting_reason{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="cart-7d9-aaaaa", container="app", reason="CrashLoopBackOff"}', values: '1x3 _x2 1x3 _x2 1x3 _x2 1x40'}
+      - {series: 'kube_pod_container_status_restarts_total{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="cart-7d9-aaaaa", container="app"}', values: '4+0x60'}
+      - {series: 'kube_pod_container_status_waiting_reason{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="cart-7d9-bbbbb", container="proxy", reason="CrashLoopBackOff"}', values: '1x3 _x2 1x3 _x2 1x3 _x2 1x40'}
+      - {series: 'kube_pod_container_status_restarts_total{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="cart-7d9-bbbbb", container="proxy"}', values: '9+0x60'}
+      - {series: 'kube_pod_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="cart-7d9-aaaaa", owner_kind="ReplicaSet", owner_name="cart-7d9", owner_is_controller="true"}', values: '1+0x60'}
+      - {series: 'kube_pod_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="cart-7d9-bbbbb", owner_kind="ReplicaSet", owner_name="cart-7d9", owner_is_controller="true"}', values: '1+0x60'}
+      - {series: 'kube_replicaset_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", replicaset="cart-7d9", owner_kind="Deployment", owner_name="cart", owner_is_controller="true"}', values: '1+0x60'}
+      - {series: 'kube_pod_container_status_waiting_reason{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="cart-db-0", container="app", reason="CrashLoopBackOff"}', values: '1x3 _x2 1x3 _x2 1x3 _x2 1x40'}
+      - {series: 'kube_pod_container_status_restarts_total{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="cart-db-0", container="app"}', values: '30+0x60'}
+      - {series: 'kube_pod_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="cart-db-0", owner_kind="StatefulSet", owner_name="cart-db", owner_is_controller="true"}', values: '1+0x60'}
+      - {series: 'kube_pod_container_status_waiting_reason{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="nightly-29-ccccc", container="app", reason="CrashLoopBackOff"}', values: '1x3 _x2 1x3 _x2 1x3 _x2 1x40'}
+      - {series: 'kube_pod_container_status_restarts_total{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="nightly-29-ccccc", container="app"}', values: '2+0x60'}
+      - {series: 'kube_pod_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="nightly-29-ccccc", owner_kind="Job", owner_name="nightly-29", owner_is_controller="true"}', values: '1+0x60'}
+      - {series: 'kube_job_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-29", owner_kind="CronJob", owner_name="nightly", owner_is_controller="true"}', values: '1+0x60'}
+      - {series: 'kube_pod_container_status_waiting_reason{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="import-ddddd", container="app", reason="CrashLoopBackOff"}', values: '1x3 _x2 1x3 _x2 1x3 _x2 1x40'}
+      - {series: 'kube_pod_container_status_restarts_total{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="import-ddddd", container="app"}', values: '3+0x60'}
+      - {series: 'kube_pod_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="import-ddddd", owner_kind="Job", owner_name="import", owner_is_controller="true"}', values: '1+0x60'}
+      - {series: 'kube_job_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="import", owner_kind="", owner_name="", owner_is_controller=""}', values: '1+0x60'}
+      - {series: 'kube_pod_container_status_waiting_reason{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="old-eeeee", container="app", reason="CrashLoopBackOff"}', values: '1x3 _x2 1x3 _x2 1x3 _x2 1x40'}
+      - {series: 'kube_pod_container_status_restarts_total{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="old-eeeee", container="app"}', values: '5+0x60'}
+      - {series: 'kube_pod_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="old-eeeee", owner_kind="ReplicaSet", owner_name="old", owner_is_controller="true"}', values: '1+0x60'}
+      - {series: 'kube_replicaset_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", replicaset="old", owner_kind="", owner_name="", owner_is_controller=""}', values: '1+0x60'}
+      - {series: 'kube_pod_init_container_status_waiting_reason{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="shell", container="init", reason="CrashLoopBackOff"}', values: '1x3 _x2 1x3 _x2 1x3 _x2 1x40'}
+      - {series: 'kube_pod_init_container_status_restarts_total{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="shell", container="init"}', values: '6+0x60'}
+      - {series: 'kube_pod_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="shell", owner_kind="", owner_name="", owner_is_controller=""}', values: '1+0x60'}
+      - {series: 'kube_pod_container_status_waiting_reason{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="proxy-node-1", container="app", reason="CrashLoopBackOff"}', values: '1x3 _x2 1x3 _x2 1x3 _x2 1x40'}
+      - {series: 'kube_pod_container_status_restarts_total{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="proxy-node-1", container="app"}', values: '7+0x60'}
+      - {series: 'kube_pod_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="proxy-node-1", owner_kind="Node", owner_name="node-1", owner_is_controller="true"}', values: '1+0x60'}
+    alert_rule_test:
+      - {eval_time: 9m, alertname: WorkloadCrashLoop, exp_alerts: []}
+      - eval_time: 20m
+        alertname: WorkloadCrashLoop
+        exp_alerts:
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: Deployment, workload: cart, rule_id: workload-crash-loop, rule_pack: kubernetes-workload, signal_type: failing, severity: warning}
+            exp_annotations:
+              summary: 'Containers of Deployment shop/cart on prod restart in a loop'
+              description: 'The kubelet waits longer and longer before it starts them again. Threshold: seen in each window of 5 minutes for 10 minutes, since a container of a loop runs for a moment between two waits; one crash raises nothing.'
+              worst: 'container proxy of pod cart-7d9-bbbbb, 9 restarts'
+              source: kubernetes-mixin version-1.5.6 Apache-2.0 KubePodCrashLooping, changed
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: StatefulSet, workload: cart-db, rule_id: workload-crash-loop, rule_pack: kubernetes-workload, signal_type: failing, severity: warning}
+            exp_annotations:
+              summary: 'Containers of StatefulSet shop/cart-db on prod restart in a loop'
+              description: 'The kubelet waits longer and longer before it starts them again. Threshold: seen in each window of 5 minutes for 10 minutes, since a container of a loop runs for a moment between two waits; one crash raises nothing.'
+              worst: 'container app of pod cart-db-0, 30 restarts'
+              source: kubernetes-mixin version-1.5.6 Apache-2.0 KubePodCrashLooping, changed
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: CronJob, workload: nightly, rule_id: workload-crash-loop, rule_pack: kubernetes-workload, signal_type: failing, severity: warning}
+            exp_annotations:
+              summary: 'Containers of CronJob shop/nightly on prod restart in a loop'
+              description: 'The kubelet waits longer and longer before it starts them again. Threshold: seen in each window of 5 minutes for 10 minutes, since a container of a loop runs for a moment between two waits; one crash raises nothing.'
+              worst: 'container app of pod nightly-29-ccccc, 2 restarts'
+              source: kubernetes-mixin version-1.5.6 Apache-2.0 KubePodCrashLooping, changed
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: Job, workload: import, rule_id: workload-crash-loop, rule_pack: kubernetes-workload, signal_type: failing, severity: warning}
+            exp_annotations:
+              summary: 'Containers of Job shop/import on prod restart in a loop'
+              description: 'The kubelet waits longer and longer before it starts them again. Threshold: seen in each window of 5 minutes for 10 minutes, since a container of a loop runs for a moment between two waits; one crash raises nothing.'
+              worst: 'container app of pod import-ddddd, 3 restarts'
+              source: kubernetes-mixin version-1.5.6 Apache-2.0 KubePodCrashLooping, changed
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: ReplicaSet, workload: old, rule_id: workload-crash-loop, rule_pack: kubernetes-workload, signal_type: failing, severity: warning}
+            exp_annotations:
+              summary: 'Containers of ReplicaSet shop/old on prod restart in a loop'
+              description: 'The kubelet waits longer and longer before it starts them again. Threshold: seen in each window of 5 minutes for 10 minutes, since a container of a loop runs for a moment between two waits; one crash raises nothing.'
+              worst: 'container app of pod old-eeeee, 5 restarts'
+              source: kubernetes-mixin version-1.5.6 Apache-2.0 KubePodCrashLooping, changed
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: Pod, workload: shell, rule_id: workload-crash-loop, rule_pack: kubernetes-workload, signal_type: failing, severity: warning}
+            exp_annotations:
+              summary: 'Containers of Pod shop/shell on prod restart in a loop'
+              description: 'The kubelet waits longer and longer before it starts them again. Threshold: seen in each window of 5 minutes for 10 minutes, since a container of a loop runs for a moment between two waits; one crash raises nothing.'
+              worst: 'container init of pod shell, 6 restarts'
+              source: kubernetes-mixin version-1.5.6 Apache-2.0 KubePodCrashLooping, changed
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: Pod, workload: proxy-node-1, rule_id: workload-crash-loop, rule_pack: kubernetes-workload, signal_type: failing, severity: warning}
+            exp_annotations:
+              summary: 'Containers of Pod shop/proxy-node-1 on prod restart in a loop'
+              description: 'The kubelet waits longer and longer before it starts them again. Threshold: seen in each window of 5 minutes for 10 minutes, since a container of a loop runs for a moment between two waits; one crash raises nothing.'
+              worst: 'container app of pod proxy-node-1, 7 restarts'
+              source: kubernetes-mixin version-1.5.6 Apache-2.0 KubePodCrashLooping, changed
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+  - name: two scrapes that name two owners of a pod do not stop the rule
+    interval: 1m
+    input_series:
+      - {series: 'kube_pod_container_status_waiting_reason{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="cart-db-0", container="app", reason="CrashLoopBackOff"}', values: '1x3 _x2 1x3 _x2 1x3 _x2 1x40'}
+      - {series: 'kube_pod_container_status_restarts_total{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="cart-db-0", container="app"}', values: '30+0x60'}
+      - {series: 'kube_pod_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="cart-db-0", owner_kind="StatefulSet", owner_name="cart-db", owner_is_controller="true"}', values: '_x7 1x50'}
+      - {series: 'kube_pod_owner{instance="ksm-2", job="ksm", cluster="prod", namespace="shop", pod="cart-db-0", owner_kind="StatefulSet", owner_name="cart-db-old", owner_is_controller="true"}', values: '1x9'}
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: WorkloadCrashLoop
+        exp_alerts:
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: StatefulSet, workload: cart-db, rule_id: workload-crash-loop, rule_pack: kubernetes-workload, signal_type: failing, severity: warning}
+            exp_annotations:
+              summary: 'Containers of StatefulSet shop/cart-db on prod restart in a loop'
+              description: 'The kubelet waits longer and longer before it starts them again. Threshold: seen in each window of 5 minutes for 10 minutes, since a container of a loop runs for a moment between two waits; one crash raises nothing.'
+              worst: 'container app of pod cart-db-0, 30 restarts'
+              source: kubernetes-mixin version-1.5.6 Apache-2.0 KubePodCrashLooping, changed
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+  - name: a container that crashed once, or waits for its image, is in no loop
+    interval: 1m
+    input_series:
+      - {series: 'kube_pod_container_status_waiting_reason{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="cart-7d9-aaaaa", container="app", reason="CrashLoopBackOff"}', values: '1x3 _x50'}
+      - {series: 'kube_pod_container_status_restarts_total{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="cart-7d9-aaaaa", container="app"}', values: '1+0x60'}
+      - {series: 'kube_pod_container_status_waiting_reason{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="cart-7d9-bbbbb", container="app", reason="ImagePullBackOff"}', values: '1x60'}
+      - {series: 'kube_pod_container_status_restarts_total{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="cart-7d9-bbbbb", container="app"}', values: '0+0x60'}
+      - {series: 'kube_pod_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="cart-7d9-aaaaa", owner_kind="ReplicaSet", owner_name="cart-7d9", owner_is_controller="true"}', values: '1+0x60'}
+      - {series: 'kube_pod_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", pod="cart-7d9-bbbbb", owner_kind="ReplicaSet", owner_name="cart-7d9", owner_is_controller="true"}', values: '1+0x60'}
+      - {series: 'kube_replicaset_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", replicaset="cart-7d9", owner_kind="Deployment", owner_name="cart", owner_is_controller="true"}', values: '1+0x60'}
+    alert_rule_test:
+      - {eval_time: 9m, alertname: WorkloadCrashLoop, exp_alerts: []}
+      - {eval_time: 30m, alertname: WorkloadCrashLoop, exp_alerts: []}
+  - name: a failed job is an alert on its CronJob, or on itself
+    interval: 1m
+    input_series:
+      - {series: 'kube_cronjob_created{instance="ksm", job="ksm", cluster="prod", namespace="shop", cronjob="nightly"}', values: '100+0x90'}
+      - {series: 'kube_cronjob_status_last_successful_time{instance="ksm", job="ksm", cluster="prod", namespace="shop", cronjob="nightly"}', values: '5000+0x90'}
+      - {series: 'kube_job_created{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-1"}', values: '4000+0x60'}
+      - {series: 'kube_job_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-1", owner_kind="CronJob", owner_name="nightly", owner_is_controller="true"}', values: '1+0x60'}
+      - {series: 'kube_job_failed{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-1", condition="true"}', values: '1+0x60'}
+      - {series: 'kube_job_failed{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-1", condition="false"}', values: '0+0x60'}
+      - {series: 'kube_job_created{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-2"}', values: '6000+0x60'}
+      - {series: 'kube_job_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-2", owner_kind="CronJob", owner_name="nightly", owner_is_controller="true"}', values: '1+0x60'}
+      - {series: 'kube_job_failed{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-2", condition="true"}', values: '1+0x60'}
+      - {series: 'kube_job_failed{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-2", condition="false"}', values: '0+0x60'}
+      - {series: 'kube_job_created{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-3"}', values: '7000+0x60'}
+      - {series: 'kube_job_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-3", owner_kind="CronJob", owner_name="nightly", owner_is_controller="true"}', values: '1+0x60'}
+      - {series: 'kube_job_failed{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-3", condition="true"}', values: '1+0x60'}
+      - {series: 'kube_job_failed{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-3", condition="false"}', values: '0+0x60'}
+      - {series: 'kube_cronjob_created{instance="ksm", job="ksm", cluster="prod", namespace="shop", cronjob="first"}', values: '100+0x90'}
+      - {series: 'kube_job_created{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="first-1"}', values: '200+0x60'}
+      - {series: 'kube_job_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="first-1", owner_kind="CronJob", owner_name="first", owner_is_controller="true"}', values: '1+0x60'}
+      - {series: 'kube_job_failed{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="first-1", condition="true"}', values: '1+0x60'}
+      - {series: 'kube_job_failed{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="first-1", condition="false"}', values: '0+0x60'}
+      - {series: 'kube_job_created{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="import"}', values: '300+0x60'}
+      - {series: 'kube_job_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="import", owner_kind="", owner_name="", owner_is_controller=""}', values: '1+0x60'}
+      - {series: 'kube_job_failed{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="import", condition="true"}', values: '1+0x60'}
+      - {series: 'kube_job_failed{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="import", condition="false"}', values: '0+0x60'}
+    alert_rule_test:
+      - {eval_time: 0m, alertname: WorkloadJobFailed, exp_alerts: []}
+      - eval_time: 2m
+        alertname: WorkloadJobFailed
+        exp_alerts:
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: CronJob, workload: nightly, rule_id: workload-job-failed, rule_pack: kubernetes-workload, signal_type: failing, severity: warning}
+            exp_annotations:
+              summary: 'A job of CronJob shop/nightly on prod ended in failure'
+              description: 'It used up its retries or its time, and the cluster starts it no more. Threshold: one failed job, held for 1 minute, since nothing repairs it by itself. The alert of a CronJob ends with the next job that ends well, and that of a job alone when the job is deleted.'
+              worst: 'job nightly-3'
+              source: kubernetes-mixin version-1.5.6 Apache-2.0 KubeJobFailed, changed
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: CronJob, workload: first, rule_id: workload-job-failed, rule_pack: kubernetes-workload, signal_type: failing, severity: warning}
+            exp_annotations:
+              summary: 'A job of CronJob shop/first on prod ended in failure'
+              description: 'It used up its retries or its time, and the cluster starts it no more. Threshold: one failed job, held for 1 minute, since nothing repairs it by itself. The alert of a CronJob ends with the next job that ends well, and that of a job alone when the job is deleted.'
+              worst: 'job first-1'
+              source: kubernetes-mixin version-1.5.6 Apache-2.0 KubeJobFailed, changed
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: Job, workload: import, rule_id: workload-job-failed, rule_pack: kubernetes-workload, signal_type: failing, severity: warning}
+            exp_annotations:
+              summary: 'A job of Job shop/import on prod ended in failure'
+              description: 'It used up its retries or its time, and the cluster starts it no more. Threshold: one failed job, held for 1 minute, since nothing repairs it by itself. The alert of a CronJob ends with the next job that ends well, and that of a job alone when the job is deleted.'
+              worst: 'job import'
+              source: kubernetes-mixin version-1.5.6 Apache-2.0 KubeJobFailed, changed
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+  - name: a CronJob whose next job ended well has no failure any more
+    interval: 1m
+    input_series:
+      - {series: 'kube_cronjob_created{instance="ksm", job="ksm", cluster="prod", namespace="shop", cronjob="nightly"}', values: '100+0x90'}
+      - {series: 'kube_cronjob_status_last_successful_time{instance="ksm", job="ksm", cluster="prod", namespace="shop", cronjob="nightly"}', values: '5000+0x9 6500+0x80'}
+      - {series: 'kube_job_created{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-2"}', values: '6000+0x60'}
+      - {series: 'kube_job_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-2", owner_kind="CronJob", owner_name="nightly", owner_is_controller="true"}', values: '1+0x60'}
+      - {series: 'kube_job_failed{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-2", condition="true"}', values: '1+0x60'}
+      - {series: 'kube_job_failed{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-2", condition="false"}', values: '0+0x60'}
+      - {series: 'kube_job_created{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-3"}', values: '6400+0x60'}
+      - {series: 'kube_job_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="nightly-3", owner_kind="CronJob", owner_name="nightly", owner_is_controller="true"}', values: '1+0x60'}
+      - {series: 'kube_job_created{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="done"}', values: '300+0x60'}
+      - {series: 'kube_job_owner{instance="ksm", job="ksm", cluster="prod", namespace="shop", job_name="done", owner_kind="", owner_name="", owner_is_controller=""}', values: '1+0x60'}
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: WorkloadJobFailed
+        exp_alerts:
+          - exp_labels: {cluster: prod, namespace: shop, workload_kind: CronJob, workload: nightly, rule_id: workload-job-failed, rule_pack: kubernetes-workload, signal_type: failing, severity: warning}
+            exp_annotations:
+              summary: 'A job of CronJob shop/nightly on prod ended in failure'
+              description: 'It used up its retries or its time, and the cluster starts it no more. Threshold: one failed job, held for 1 minute, since nothing repairs it by itself. The alert of a CronJob ends with the next job that ends well, and that of a job alone when the job is deleted.'
+              worst: 'job nightly-2'
+              source: kubernetes-mixin version-1.5.6 Apache-2.0 KubeJobFailed, changed
+              rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+      - {eval_time: 15m, alertname: WorkloadJobFailed, exp_alerts: []}

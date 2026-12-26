@@ -1,0 +1,15 @@
+[Unit]
+Description=The network allow-list of the remote plugin acme/echo-remote
+Requires=user@1001.service
+After=user@1001.service
+PartOf=remote-plugin-acme--echo-remote-1076b3611030feea.service
+[Service]
+User=1001
+Group=1001
+Environment=XDG_RUNTIME_DIR=/run/user/1001
+ExecStartPre=-podman network create --internal remote-plugin-acme--echo-remote-1076b3611030feea
+ExecStartPre=sh -c "r=\"$$(podman info --format {{.Host.Security.Rootless}}/{{.Host.NetworkBackend}}) $$(podman network inspect --format \"{{.Driver}}/{{.Internal}}/{{.IPv6Enabled}}/{{.DNSEnabled}}/{{len .Subnets}}/{{.Options}}\" remote-plugin-acme--echo-remote-1076b3611030feea)\"; [ \"$$r\" = \"true/netavark bridge/true/false/true/1/map[]\" ] || { echo \"network remote-plugin-acme--echo-remote-1076b3611030feea is not the network of the unit: $$r\"; exit 1; }"
+ExecStartPre=-podman network create remote-plugin-acme--echo-remote-1076b3611030feea-egress
+ExecStartPre=sh -c "r=$$(podman network inspect --format '{{.Driver}}/{{.Internal}}/{{.IPv6Enabled}}' remote-plugin-acme--echo-remote-1076b3611030feea-egress); [ \"$$r\" = \"bridge/false/false\" ] || { echo \"network remote-plugin-acme--echo-remote-1076b3611030feea-egress is not the routed network of the unit: $$r\"; exit 1; }"
+ExecStart=podman run --rm --name remote-plugin-acme--echo-remote-1076b3611030feea-egress --network remote-plugin-acme--echo-remote-1076b3611030feea --network-alias egress --network remote-plugin-acme--echo-remote-1076b3611030feea-egress --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges --sysctl net.ipv4.ip_forward=0 --entrypoint /aiops registry.test/site/aiops@sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd egress --listen 0.0.0.0:3128 --allow "[2001:db8::1]:8443" --allow api.example:443 --refuse 169.254.0.0/16 --refuse fe80::/10
+ExecStop=podman stop remote-plugin-acme--echo-remote-1076b3611030feea-egress

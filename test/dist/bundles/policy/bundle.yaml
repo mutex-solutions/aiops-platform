@@ -1,0 +1,32 @@
+# The rows of the profile policy beside aiops-core and aiops-base, whose spine of S5 it runs with the
+# no-op executor and the lease of the test distribution, the listeners of the gates, once for the process and once in the tree of each tenant, and the plugin that
+# tries what a consumer can. acme and globex are the tenants that the saga makes, in place of default.
+# The executor makes changes, credentials and executors required keys. The keys that a release requires
+# beside them, approval and pii among them, are required rows here, since the test distribution lists
+# none of them: a composition whose floor is gone does not boot (attempt 1).
+- insert:
+    - {id: spine, plugin: aiops-test/toy-spine, config: {workers: 2}, roles: [worker]}
+    - {id: store, plugin: aiops-test/toy-provider, roles: [worker]}
+    - {id: state, plugin: aiops-test/test-state, roles: [worker]}
+    - {id: submit, plugin: aiops-test/test-submit, roles: [worker]}
+    - {id: lease-static, plugin: aiops-test/lease-static, roles: [worker]}
+    - {id: executor-noop, plugin: aiops-test/executor-noop, roles: [worker]}
+    - {id: freeze, plugin: aiops-test/freeze-toy, roles: [api, worker]}
+    - {id: freeze-tree, plugin: aiops-test/freeze-tree, roles: [api, worker]}
+    - {id: rogue, plugin: aiops-test/rogue-consumer, roles: [worker]}
+- {id: approval, required: true}
+- {id: pii-pseudonym, required: true}
+- {id: sql-postgres, required: true}
+- {id: tenant-handle, required: true}
+- {id: kv-postgres, required: true}
+- {id: jobs-queue, required: true}
+- {id: events-outbox, required: true}
+- {id: audit-chain, required: true}
+- {id: tenant-directory, required: true}
+- {id: identity, required: true}
+- {id: secrets, required: true}
+- {id: kek-local-file, required: true}
+- {id: notifier-webhook, config: {receives: [incidents]}}
+- {id: tenant-lifecycle, config: {tenants: [acme, globex]}}
+# A test decides how long a listener stays away, so no row is given up on.
+- {id: restart-policy, config: {maxFailures: 1000, window: 1m, backoffMin: 100ms, backoffMax: 1s, factor: 2, infrastructure: [clock, sql, jobs, events, http]}}

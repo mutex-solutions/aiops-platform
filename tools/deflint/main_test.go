@@ -82,7 +82,7 @@ func TestFiles(t *testing.T) {
 func TestStrays(t *testing.T) {
 	root := t.TempDir()
 	for _, rel := range []string{"sdk/def/x/v0/x.go", "sdk/def/x/v0/fake/fake.go", "sdk/def/x/v0/conformance/c.go",
-		"sdk/def/internal/deftest/d.go", "sdk/def/tenants/v0/internal/i.go", "sdk/def/x/v0/testdata/t.go", "sdk/def/x/v0/fake/notes.txt", "sdk/def/x/v0/internal/i.go",
+		"sdk/def/internal/deftest/d.go", "sdk/def/tenants/v0/internal/i.go", "sdk/def/pluginmanager/v0/wire/w.go", "sdk/def/x/v0/wire/w.go", "sdk/def/identities/v0/internal/i.go", "sdk/def/x/v0/testdata/t.go", "sdk/def/x/v0/fake/notes.txt", "sdk/def/x/v0/internal/i.go",
 		"sdk/def/widgets/widgets.go", "sdk/def/widgets/V1/widgets.go", "sdk/def/x/v0/fake/sub/sub.go", "sdk/def/x/v01/x.go"} {
 		write := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(write), 0o755); err != nil {
@@ -98,7 +98,7 @@ func TestStrays(t *testing.T) {
 	}
 	want(t, got, "sdk/def/widgets: a Go package under sdk/def", "sdk/def/widgets/V1: a Go package under sdk/def",
 		"sdk/def/x/v0/fake/sub: a Go package under sdk/def", "sdk/def/x/v01: a Go package under sdk/def",
-		"sdk/def/x/v0/internal: a Go package under sdk/def")
+		"sdk/def/x/v0/internal: a Go package under sdk/def", "sdk/def/x/v0/wire: a Go package under sdk/def")
 }
 
 func TestLayout(t *testing.T) {
@@ -144,7 +144,7 @@ func TestLayout(t *testing.T) {
 func TestImports(t *testing.T) {
 	const kernel, testkit = `"` + modPath + `/sdk/kernel"`, `"` + modPath + `/sdk/testkit/kerneltest"`
 	d := fixture(t, "x", map[string]string{
-		"x.go":             "package x\nimport (\"context\"\n" + kernel + "\n\"" + modPath + "/sdk/def/y/v0\")\n",
+		"x.go":             "package x\nimport (\"context\"\n" + kernel + "\n\"" + modPath + "/sdk/def/y/v0\"\n\"" + modPath + "/sdk/gate\"\n\"" + modPath + "/sdk/entity\")\n",
 		"x_test.go":        "package x\nimport " + testkit + "\n",
 		"y.go":             "package x\nimport \"github.com/riverqueue/river\"\n",
 		"fake/fake.go":     "package fake\nimport " + testkit + "\n",
@@ -205,7 +205,11 @@ type Bad interface {
 	Call(name string) error
 }
 
-type Loose interface{ Do(s string) error }
+type Loose interface {
+	Do(s string) error
+	Close() error
+	Kinds() []string
+}
 `
 
 const providers = `
@@ -236,7 +240,7 @@ func provide(c *kernel.Context, r Registry) error {
 // typedPkg type-checks src as the package sdk/def/x/v0.
 func typedPkg(t *testing.T, src string) (*checker, *types.Package, *types.Info, *ast.File) {
 	t.Helper()
-	pkgs, err := list(filepath.Join("..", ".."), kernelPath, "context")
+	pkgs, err := list(filepath.Join("..", ".."), kernelPath, "context", modPath+"/sdk/gate")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,6 +270,7 @@ const hooks = `
 var (
 	Done = kernel.NewEvent[int]("xs/done", kernel.OwnedBy(Key))
 	Late = kernel.NewWaterfall[int, int]("xs/late", kernel.OwnedBy(Key))
+	Pass = gate.New[int, bool]("xs/pass", Key, []bool{true, false})
 	n    = 1
 )
 `
@@ -273,14 +278,14 @@ var (
 // Every key and hook a definition package declares at package level is named in the
 // Decl of its deftest.Agree test, so that Agree holds each to definition.yaml.
 func TestDeclared(t *testing.T) {
-	_, pkg, _, _ := typedPkg(t, source+hooks)
+	_, pkg, _, _ := typedPkg(t, strings.Replace(source, "import (", "import (\n\t\""+modPath+"/sdk/gate\"", 1)+hooks)
 	agree := "package x_test\n\nfunc TestDefinitionFile(t *testing.T) {\n\tdeftest.Agree(t, deftest.Decl{Keys: []kernel.AnyKey{x.Key}, " +
 		"Hooks: []deftest.Hook{deftest.Event(x.Done)}})\n}\n"
 	other := "package x_test\n\nfunc TestOther(t *testing.T) { _ = x.Plain }\n"
 	d := fixture(t, "x", map[string]string{"x_test.go": agree, "other_test.go": other})
-	want(t, declared(d, pkg), "key Plain is not named in the Decl", "hook Late is not named in the Decl")
+	want(t, declared(d, pkg), "key Plain is not named in the Decl", "hook Late is not named in the Decl", "hook Pass is not named in the Decl")
 	all := strings.Replace(agree, "x.Key}", "x.Key, x.Plain}", 1)
-	want(t, declared(fixture(t, "x", map[string]string{"x_test.go": strings.Replace(all, "(x.Done)}", "(x.Done), deftest.Waterfall(x.Late)}", 1)}), pkg))
+	want(t, declared(fixture(t, "x", map[string]string{"x_test.go": strings.Replace(all, "(x.Done)}", "(x.Done), deftest.Waterfall(x.Late), deftest.Gate(x.Pass)}", 1)}), pkg))
 	want(t, declared(fixture(t, "x", nil), pkg)) // files reports a missing Agree
 }
 
@@ -290,7 +295,7 @@ func TestShapes(t *testing.T) {
 	problems = typed(t, source+bad+"type impl struct{}\n")
 	want(t, problems(), "key Concrete serves", "key Foreign serves", "Bad.RegisterLate registers without",
 		"Bad.Late takes a *kernel.Context after", "Bad.Call does not take the caller's context first",
-		"registry Bad has no Inventory()", "contribution Loose.Do does not take")
+		"registry Bad has no Inventory()", "contribution Loose.Do does not take", "contribution Loose.Close does not take")
 }
 
 // The side-door check judges every package of the root module and of the SDK module

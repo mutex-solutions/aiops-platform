@@ -25,6 +25,7 @@ type objects struct {
 	refs  map[string][]string
 	logs  []string          // only started containers; Holds also creates containers it never runs
 	pulls map[string]string // new digest references and the image ids they resolved to
+	roles map[string]string // the containers of replace
 }
 
 // Allocate lazily: building a fixture alone needs no container runtime.
@@ -57,6 +58,25 @@ func (o *objects) run(role string, args ...string) string {
 	id := o.make("container", append([]string{"run", "-d", "--name", o.name(role), "--label", o.label()}, args...)...)
 	o.logs = append(o.logs, id)
 	return id
+}
+
+// replace is run for a role whose container before, where there is one, ends first. What that one
+// printed is checked here, since it goes with it.
+func (o *objects) replace(role string, check func(*testing.T, []byte), args ...string) {
+	o.t.Helper()
+	if old := o.roles[role]; old != "" {
+		if !o.owns("container", old) {
+			o.t.Fatalf("cannot confirm ownership of the container %s", role)
+		}
+		dockerOutput(o.t, check, "logs", old)
+		Docker(o.t, "rm", "-f", old)
+		gone := func(id string) bool { return id == old }
+		o.refs["container"], o.logs = slices.DeleteFunc(o.refs["container"], gone), slices.DeleteFunc(o.logs, gone)
+	}
+	if o.roles == nil {
+		o.roles = map[string]string{}
+	}
+	o.roles[role] = o.run(role, args...)
 }
 
 // CheckLogs reads both output streams of each long-running container

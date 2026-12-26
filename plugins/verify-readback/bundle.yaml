@@ -1,0 +1,3 @@
+# The row of aiops/verify-readback as an artifact carries it: one row, disabled.
+- insert:
+    - {id: verify-readback, plugin: aiops/verify-readback, roles: [worker], enabled: false, config: {}}

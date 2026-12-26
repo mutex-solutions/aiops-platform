@@ -17,6 +17,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 )
@@ -67,6 +68,22 @@ func (r *row) work(std context.Context) error {
 	}
 }
 
+// joinWait is how long an unload waits for a queue that joins the client. One that takes longer
+// has the lock of River by then and waits for the database, which only the stop ends.
+const joinWait = 500 * time.Millisecond
+
+// end stops the client when the row unloads.
+func (r *row) end(std context.Context) error {
+	<-std.Done()
+	select {
+	case r.joins <- struct{}{}:
+		defer func() { <-r.joins }()
+	case <-time.After(joinWait):
+	}
+	r.stop()
+	return nil
+}
+
 // start makes a client that knows the kind of every module linked in the process, and of
 // every job in the store: River has no way to add or to remove a kind later, and its
 // leader discards a stuck job of a kind that it does not know.
@@ -94,14 +111,14 @@ func (r *row) start(ctx context.Context) (*river.Client[pgx.Tx], *pgxpool.Pool, 
 	for _, name := range append(stored, cancelKind) {
 		if !known[name] {
 			known[name] = true
-			river.AddWorkerArgs(workers, envelope{kind: name}, &worker{r: r, name: linked[name].name})
+			river.AddWorkerArgs(workers, envelope{kind: name}, &worker{r: r, name: linked[name].name, class: linked[name].class})
 		}
 	}
 	client, err := r.join(pool, workers)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := client.Start(ctx); err != nil {
+	if err := client.Start(r.life); err != nil {
 		r.leave()
 		return nil, nil, err
 	}
@@ -110,10 +127,10 @@ func (r *row) start(ctx context.Context) (*river.Client[pgx.Tx], *pgxpool.Pool, 
 
 // join makes the client with the schedules of now. One registered from here on finds it.
 func (r *row) join(pool *pgxpool.Pool, workers *river.Workers) (*river.Client[pgx.Tx], error) {
-	queues := map[string]river.QueueConfig{queueOf(cancelClass): {MaxWorkers: r.cfg.Workers}}
-	for _, class := range classes() {
-		queues[queueOf(class)] = river.QueueConfig{MaxWorkers: r.cfg.Workers}
-	}
+	// The other queues join the client once it has started (watch). River starts the queues that it
+	// has here one after the other, and the first run jobs while it starts the last. Where that one
+	// fails, its start waits for the results of those jobs, and the unload of the row for the start.
+	queues := map[string]river.QueueConfig{queueOf(cancelClass, cohort): {MaxWorkers: r.cfg.Workers}}
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		ID: "aiops-" + crand.Text(), Schema: schema, Logger: r.log, Queues: queues, Workers: workers, FetchOnlyKnownKinds: true,
 		JobTimeout: r.cfg.JobTimeout, RescueStuckJobsAfter: r.cfg.RescueAfter, SoftStopTimeout: r.cfg.SoftStop,
@@ -150,8 +167,9 @@ func (r *row) leave() {
 // worker works the jobs of one kind.
 type worker struct {
 	river.WorkerDefaults[envelope]
-	r    *row
-	name string // the bare name of the kind, "" where no linked module declares it
+	r     *row
+	name  string // the bare name of the kind, "" where no linked module declares it
+	class sd.QueueClass
 }
 
 // bare is a context without the values of its parent: that of River holds its client.
@@ -162,7 +180,6 @@ func (bare) Value(any) any { return nil }
 // Work runs one attempt. An attempt that ends as a snooze is not counted by River.
 func (w *worker) Work(ctx context.Context, job *river.Job[envelope]) error {
 	r := w.r
-	h := r.handlers.get(job.Kind)
 	switch {
 	case job.Kind == cancelKind:
 		id, err := strconv.ParseInt(string(job.Args.Payload), 10, 64)
@@ -174,12 +191,13 @@ func (w *worker) Work(ctx context.Context, job *river.Job[envelope]) error {
 		}
 		return err
 	case w.name == "": // left by a plugin that is not linked here, until its purge
-		return river.JobSnooze(r.wait(job.Kind, time.Minute))
+		return river.JobSnooze(r.wait(job.Queue, job.Kind, 0, time.Minute))
 	}
 	var by stamp // the columns of the row, which the database derives from the metadata
 	if err := json.Unmarshal(job.Metadata, &by); err != nil {
 		return err
 	}
+	h := r.handlers.get(by.Tenant, job.Kind)
 	lacking := func() error {
 		if by.Unowned == 0 {
 			by.Unowned = time.Now().Unix()
@@ -187,7 +205,7 @@ func (w *worker) Work(ctx context.Context, job *river.Job[envelope]) error {
 				return err
 			}
 		}
-		return river.JobSnooze(r.unowned(job.Kind, time.Unix(by.Unowned, 0)))
+		return river.JobSnooze(r.unowned(job.Queue, job.Kind, time.Unix(by.Unowned, 0)))
 	}
 	if h == nil {
 		return lacking()
@@ -198,18 +216,21 @@ func (w *worker) Work(ctx context.Context, job *river.Job[envelope]) error {
 		}
 		by.Unowned = 0
 	}
-	tenant, err := r.mint.Mint(by.Tenant)
-	if err != nil {
-		r.log.Warn("no handle for the tenant of a job, which waits", "job", job.ID, "error", err)
-		return river.JobSnooze(r.wait(job.Kind, offered+withheld))
-	}
-	run := tenants.With(bare{ctx}, tenant)
-	switch wait, err := r.take(run, by.Tenant, job.Kind); {
-	case err != nil:
-		r.log.Warn("the token bucket of a job was not read, and the job waits", "job", job.ID, "error", err)
-		return river.JobSnooze(r.wait(job.Kind, offered+withheld))
-	case wait > 0:
-		return river.JobSnooze(r.wait(job.Kind+" of "+by.Tenant, wait))
+	var run context.Context = bare{ctx}
+	if by.Tenant != "" { // the platform has no handle and no bucket
+		tenant, err := r.mint.Mint(by.Tenant)
+		if err != nil {
+			r.log.Warn("no handle for the tenant of a job, which waits", "job", job.ID, "error", err)
+			return river.JobSnooze(r.wait(job.Queue, job.Kind, 0, offered+withheld))
+		}
+		run = tenants.With(run, tenant)
+		switch wait, rate, err := r.take(run, by.Tenant, w.class, job.Kind); {
+		case err != nil:
+			r.log.Warn("the token bucket of a job was not read, and the job waits", "job", job.ID, "error", err)
+			return river.JobSnooze(r.wait(job.Queue, job.Kind, 0, offered+withheld))
+		case wait > 0:
+			return river.JobSnooze(r.wait(job.Queue, job.Kind+" of "+by.Tenant, rate, wait))
+		}
 	}
 	j := jobs.Job{ID: strconv.FormatInt(job.ID, 10), Kind: w.name, Payload: job.Args.Payload,
 		RunAt: job.ScheduledAt, Priority: priority(job.Priority), MaxAttempts: job.MaxAttempts}
@@ -263,7 +284,7 @@ const unownedSince = "aiops_unowned"
 
 // unowned is how long a job that this process cannot run now waits, given since when no
 // process that fetched it could.
-func (r *row) unowned(kind string, since time.Time) time.Duration {
+func (r *row) unowned(queue, kind string, since time.Time) time.Duration {
 	off := withheld
 	for age := time.Since(since); off < longest && age > 10*off; {
 		off *= 2
@@ -273,21 +294,53 @@ func (r *row) unowned(kind string, since time.Time) time.Duration {
 	if at < offered {
 		return 0
 	}
-	return r.wait(kind, offered+off-at)
+	return r.wait(queue, kind, 0, offered+off-at)
 }
 
-// wait returns d, or longer, so that the jobs that wait for one thing come back one after
-// the other, at half of workers in 100 ms, and take at most a tenth of what this process can
-// fetch of their queue. Many of them at a high priority would otherwise hold up every job behind them.
-func (r *row) wait(what string, d time.Duration) time.Duration {
+// waiting is what jobs of a queue wait for: a handler of their kind, or the budget of their tenant
+// for it.
+type waiting struct{ queue, what string }
+
+// awaited is what is known of them: the end of the last wait given out, and what the bucket gives a
+// minute, 0 where they wait for no token.
+type awaited struct {
+	end  time.Time
+	rate jobs.Rate
+}
+
+// wait returns d, or longer, so that the jobs that wait come back one after the other. They
+// share a tenth of what this process can fetch of their queue, half of its workers in 100 ms, in
+// equal parts for each thing that they wait for: many of them at a high priority would otherwise
+// hold up every job behind them. Those of a bucket that gives rate a minute may start, so they come
+// back a quarter faster than that where their equal part is less. All such buckets together take no
+// more than another tenth for it, each by its rate.
+//
+// ponytail: a part is as large as it was when a job was given its wait, so a thing that joins
+// takes more than its part until the first ones are round, and one job each of very many
+// tenants is not spread at all. Each process brings the whole rate back, and the site starts it
+// once. Nothing holds back a job that was never fetched: a large paused
+// backlog at a high priority is fetched whole, once, before the jobs behind it. A plan of the queue
+// in the database is the cure.
+func (r *row) wait(queue, what string, rate jobs.Rate, d time.Duration) time.Duration {
 	now := time.Now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	maps.DeleteFunc(r.waits, func(_ string, end time.Time) bool { return end.Before(now) })
-	at := now.Add(d)
-	if next := r.waits[what].Add(200 * time.Millisecond / time.Duration(r.cfg.Workers)); next.After(at) {
+	maps.DeleteFunc(r.waits, func(_ waiting, last awaited) bool { return last.end.Before(now) })
+	whole := 10 * fetchCooldown / time.Duration(r.cfg.Workers)
+	step, rates := whole, rate // of all buckets
+	for other, last := range r.waits {
+		if other.queue == queue && other.what != what {
+			step += whole
+			rates += last.rate
+		}
+	}
+	if rate > 0 {
+		step = min(step, max(whole, time.Minute*4/5/time.Duration(rates))*time.Duration(rates)/time.Duration(rate))
+	}
+	at, of := now.Add(d), waiting{queue, what}
+	if next := r.waits[of].end.Add(step); next.After(at) {
 		at = next
 	}
-	r.waits[what] = at
+	r.waits[of] = awaited{at, rate}
 	return at.Sub(now)
 }

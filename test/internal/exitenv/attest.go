@@ -321,7 +321,7 @@ func KeyID(t *testing.T, pubFile string) string {
 }
 
 // Read returns the contents of p or fails the test.
-func Read(t *testing.T, p string) string {
+func Read(t testing.TB, p string) string {
 	t.Helper()
 	b, err := os.ReadFile(p)
 	if err != nil {

@@ -56,8 +56,11 @@ type Consumer struct {
 	Fiber   *kernel.Fiber
 	Context *kernel.Context
 	Jobs    jobs.Jobs
+	// Copy mounts the plugin once more, in the tree of a tenant, as a plugin of tenant scope is.
+	Copy func(t *testing.T, tenant string) *Consumer
 	// InTx and PlatformTx are transactions of the plugin: one of its sql view under the
-	// handle of ctx, or of no tenant without one, and one of platformSql.
+	// handle of ctx, or of no tenant without one, and one of platformSql. The plugin
+	// conformance/one alone injects platformSql, and PlatformTx of any other is nil.
 	InTx, PlatformTx func(ctx context.Context, fn func(sql.Tx) error) error
 	// Write does one typed write of the plugin to a table of its own schema.
 	Write func(tx sql.Tx) error
@@ -115,7 +118,7 @@ func (s *Solo) Lookup(entry kernel.Entry, _ string) (launch.ModuleInfo, bool) {
 func (s *Solo) Modules() []launch.ModuleInfo {
 	var out []launch.ModuleInfo
 	for _, id := range []string{pluginOne, pluginTwo} {
-		m := s.module(id, kinds("hold", "idle", "other", "second", "work"))
+		m := s.module(id, append(kinds("hold", "idle", "other", "second", "work"), report))
 		m.Scope = ""
 		out = append(out, m)
 	}
@@ -125,9 +128,12 @@ func (s *Solo) Modules() []launch.ModuleInfo {
 // module is what the module table of a site says of the plugin id.
 func (s *Solo) module(id string, declared []durable.JobKind) launch.ModuleInfo {
 	info := launch.ModuleInfo{ID: id, Scope: id, Inject: []string{"jobs"}}
+	if id == pluginOne {
+		info.Inject = append(info.Inject, sql.PlatformKey.Name())
+	}
 	d := durable.Spec{JobKinds: declared}
 	if s.SQL {
-		info.Inject = append(info.Inject, "platformSql", "sql")
+		info.Inject = append(info.Inject, "sql")
 		d.Schema = &durable.Schema{Version: 1, Catalog: Catalog, Migrations: []durable.Migration{{Version: 1, Kind: durable.MigrationExpand, SQL: TableSQL}}}
 		info.Durable.Catalog = Catalog
 		info.Durable.Migrations = fstest.MapFS{"0001_expand_init.sql": {Data: []byte(TableSQL)}}
@@ -141,7 +147,8 @@ func (s *Solo) module(id string, declared []durable.JobKind) launch.ModuleInfo {
 
 // Consumer is Env.Consumer on root.
 func (s *Solo) Consumer(root *kernel.Root) func(*testing.T, string, ...durable.JobKind) *Consumer {
-	return func(t *testing.T, id string, kinds ...durable.JobKind) *Consumer {
+	var mount func(t *testing.T, at *kernel.Context, id string, kinds ...durable.JobKind) *Consumer
+	mount = func(t *testing.T, at *kernel.Context, id string, kinds ...durable.JobKind) *Consumer {
 		t.Helper()
 		s.mu.Lock()
 		p := s.plugins[id]
@@ -149,7 +156,10 @@ func (s *Solo) Consumer(root *kernel.Root) func(*testing.T, string, ...durable.J
 			p = &soloPlugin{info: s.module(id, kinds)}
 			inject := []kernel.Dep{kernel.Need(jobs.Key)}
 			if s.SQL {
-				inject = append(inject, kernel.Need(sql.Key), kernel.Need(sql.PlatformKey))
+				inject = append(inject, kernel.Need(sql.Key))
+				if id == pluginOne {
+					inject = append(inject, kernel.Need(sql.PlatformKey))
+				}
 			}
 			p.value = kernel.Define(kernel.Plugin{ID: id, Inject: inject,
 				Apply: func(c *kernel.Context, _ any) error {
@@ -157,7 +167,9 @@ func (s *Solo) Consumer(root *kernel.Root) func(*testing.T, string, ...durable.J
 					s.mu.Lock()
 					defer s.mu.Unlock()
 					if p.ctx, p.jobs = c, v; s.SQL {
-						p.db, p.platform = sql.Key.Of(c), sql.PlatformKey.Of(c)
+						if p.db = sql.Key.Of(c); id == pluginOne {
+							p.platform = sql.PlatformKey.Of(c)
+						}
 					}
 					return nil
 				}})
@@ -180,21 +192,34 @@ func (s *Solo) Consumer(root *kernel.Root) func(*testing.T, string, ...durable.J
 		pf := root.Plugin(probe, nil)
 		deftest.Active(t, pf)
 		deftest.Dispose(t, root, pf)
-		f := root.Plugin(p.value, nil)
+		f := at.Plugin(p.value, nil)
 		deftest.Active(t, f)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		out := &Consumer{Fiber: f, Context: p.ctx, Jobs: p.jobs, InTx: inTx,
-			PlatformTx: func(_ context.Context, fn func(sql.Tx) error) error { return inTx(context.Background(), fn) },
-			Write:      func(sql.Tx) error { return nil }}
+			Write: func(sql.Tx) error { return nil },
+			Copy: func(t *testing.T, tenant string) *Consumer {
+				return mount(t, deftest.Tree(t, root, tenant), id, kinds...)
+			}}
 		if s.SQL {
-			out.InTx, out.PlatformTx = p.db.InTx, p.platform.InTx
+			out.InTx = p.db.InTx
 			out.Write = func(tx sql.Tx) error {
 				_, err := sql.Exec(t.Context(), tx, putState, stateRow{Name: rand.Text()})
 				return err
 			}
 		}
+		switch {
+		case id != pluginOne:
+		case s.SQL:
+			out.PlatformTx = p.platform.InTx
+		default:
+			out.PlatformTx = func(_ context.Context, fn func(sql.Tx) error) error { return run(&memTx{platform: true}, fn) }
+		}
 		return out
+	}
+	return func(t *testing.T, id string, kinds ...durable.JobKind) *Consumer {
+		t.Helper()
+		return mount(t, root.Context(), id, kinds...)
 	}
 }
 
@@ -224,7 +249,7 @@ type Declared struct {
 func NewDeclared() (*Declared, kernel.Plugin) {
 	d := &Declared{kind: make(chan struct{})}
 	return d, kernel.Define(kernel.Plugin{ID: "conformance/durable", Provides: []kernel.AnyKey{durable.Key},
-		Apply: func(c *kernel.Context, _ any) error { return durable.Key.Provide(c, declares{d}) }})
+		Apply: func(c *kernel.Context, _ any) error { return durable.Key.Provide(c, declares{d: d}) }})
 }
 
 // Purge is Env.Purge through the reconciler.
@@ -237,7 +262,10 @@ func (d *Declared) Purge(ctx context.Context, scope string) error {
 	}
 }
 
-type declares struct{ d *Declared }
+type declares struct {
+	durable.Durable // no other method is called
+	d               *Declared
+}
 
 func (v declares) Declare(_ *kernel.Context, kind durable.Kind, fn durable.Reconciler) error {
 	if kind == durable.KindJobs {
@@ -247,17 +275,22 @@ func (v declares) Declare(_ *kernel.Context, kind durable.Kind, fn durable.Recon
 }
 
 type memTx struct {
+	platform        bool
 	tenant          tenants.Handle
 	after, rollback []func()
 }
 
 func (t *memTx) Tenant() tenants.Handle { return t.tenant }
+func (t *memTx) Platform() bool         { return t.platform }
 func (t *memTx) AfterCommit(fn func())  { t.after = append(t.after, fn) }
 func (t *memTx) OnRollback(fn func())   { t.rollback = append(t.rollback, fn) }
 
 func inTx(ctx context.Context, fn func(sql.Tx) error) error {
 	h, _ := tenants.FromContext(ctx)
-	tx := &memTx{tenant: h}
+	return run(&memTx{tenant: h}, fn)
+}
+
+func run(tx *memTx, fn func(sql.Tx) error) error {
 	if err := fn(tx); err != nil {
 		for _, undo := range slices.Backward(tx.rollback) {
 			undo()

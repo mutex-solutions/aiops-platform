@@ -696,10 +696,10 @@
 
     | Part | Step | Why |
     |---|---|---|
-    | The index's detached signature, a blob bundle of decision 2 over the composed document, and `indexes` in `trust.yaml` | S6a | `07:1899`; ADR-060 decision 26 |
+    | The index's detached signature, a blob bundle of decision 2 over the composed document, and `indexes` in `trust.yaml` (decisions 47 and 48) | S6a | `07:1899`; ADR-060 decision 26 |
     | The release key as a signer of `contrib/*` data packs that release CI publishes | S6a | `07:1583`; decision 6 |
     | Keyless signing | Question Q4 | Decision 3 |
-    | `requireAttestations` | Question Q8 | ADR-060 decision 26 |
+    | `requireAttestations` | Question Q8; S6a (decision 47) | ADR-060 decision 26 |
     | `trust.yaml` and the records in platform tables, for hosted | S4b | `07:1840` |
     | The audit record of each generation's digest and signer set | S5 | ADR-060 decision 29 |
     | The verification of a remote artifact under `aiops/` or `contrib/` with the release key, at install and at `plugin verify` | With the first release that publishes an artifact with no module under a reserved owner, S6a at the latest | Decisions 31 and 39. At S2b every such artifact is refused with check 5 |
@@ -2428,7 +2428,10 @@ rule "with question Q14 (b)" or "as question Q18 decides", the decision here set
     and S2b proves it on a remote row on the second test hook (decision 35; decision 43,
     reading 7). The answer defers written text: `07:450` and plugin record §8 gain that
     step, and the dated note at decision 7 says that its sentence on a raw field waits
-    for the mark. The second row of decision 39 holds.
+    for the mark. The second row of decision 39 holds. Note of 2026-12-24: ADR-066 decision
+    7 is that ADR, and its addition on P17 builds the mark in the form of option (a). The
+    definition lint, the readers of `definition.yaml` and of `serves`, the handshake entry
+    and check 7 take `raw`, and the test definition `probe` owns the one hook that has it.
 
 45. **`allowUnsigned` covers no artifact whose manifest lists `remote`** (Q17 (b)).
     `plugin install` and `plugin verify` refuse such an artifact with check 5, with no
@@ -2529,3 +2532,62 @@ Left to later commits:
 - The code and the tests: the field `runtimes` in both writers of a statement and in
   check 10, the refusal of `plugin start`, the second test hook and the cases of
   decision 38, each to the S2b commit that builds it, test first (ADR-063 decision 29).
+
+## Addition of 2026-12-23 (S6a; ADR-067 decisions 2, 14 and 17 to 20)
+
+Status: dated addition of 2026-12-23 under the owner's delegation of 2026-12-05, accepted
+with ADR-067, the scope of S6a. It builds what decisions 17 and 26 put at S6a and weakens
+no decision above. `boot/` still imports neither cosign nor sigstore-go and verifies no
+signature.
+
+47. **`requireAttestations` and `indexes` of `trust.yaml`** (decisions 5, 17 and 26). The
+    reader takes both fields, in the form of ADR-067 decisions 17 and 18.
+
+    ```yaml
+    signers:
+      - key: |
+          -----BEGIN PUBLIC KEY-----
+          ...
+        ids: [acme/*]
+        requireAttestations: ["https://example.com/attestation/review/v1"]
+    indexes:
+      - name: project
+        url: https://plugins.example.com/index.json
+        key: release           # or a PEM public key
+        ids: ["aiops/*", "contrib/*"]
+        requireAttestations: ["https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1"]
+    ```
+
+    - A required attestation is a signed in-toto statement of that predicate type whose
+      subject is the artifact's digest, in a bundle that is a referrer of the artifact, and
+      that the key of the artifact's own signer verifies. Who reviewed is said in the
+      predicate or by a signer entry of its own; a second key for one attestation is not
+      a form of S6a.
+    - `record.yaml` of an artifact (decision 10) gains two optional fields: `index`, the
+      name of the index that the spec of the install came through, and `attestations`, the
+      set of the predicate types that verified beside the conformance attestation. An
+      older record states neither and reads as before.
+    - Check 5 judges both fields at install, in `profile render`, at boot and in every live
+      generation (ADR-067 decision 19), and `plugin start` with them (decision 46). It is
+      check 5 and not check 10, which option (a) of question Q8 named: what is
+      missing is a trust that the site's file asks for.
+    - An unsigned artifact has no verified attestation, the unsigned statement of decision
+      8 included.
+48. **The signature of an index** (decision 17) is the message-signature bundle of decision
+    2 over the bytes of the document, as `dist sign` signs a manifest, detached at the
+    document's URL with `.sigstore.json` after it. The key is that of the index CI,
+    which the site names in `indexes`, or the release key by its word. A client verifies
+    before it parses (ADR-067 decision 14). It gives an artifact no trust.
+49. **The release key signs `contrib/*` data packs** (decision 17), and install and `plugin
+    verify` verify with it an artifact that has no module and whose id is under a reserved
+    owner, remote code included (decisions 31, 39 and 43, reading 5). ADR-048 decision 14
+    already has check 5 ask for that key. It is built with the checks of the index
+    repository (ADR-067 decision 20). Until then the gate and the two commands deny such a
+    pack and such remote code at install, as they do today. Built on 2026-12-23, with those
+    checks: the three admit a pack under `contrib/` and remote code under either owner that the
+    release key signed, and deny a pack under `aiops/`, for which no text names a signer.
+50. **The mounts** (decisions 11 and 18). When `plugin-manager` writes the home from
+    inside a kernel that runs in a container, `verified/` is mounted read-write there, since
+    the process that verified writes the record, and `trust.yaml` stays read-only. A
+    kernel can then write a record, and it cannot make a signer of it that the site did not
+    list.

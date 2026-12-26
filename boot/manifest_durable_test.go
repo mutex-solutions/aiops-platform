@@ -110,3 +110,16 @@ func TestReadManifestInstantiableAllowsOnlyScopedEntries(t *testing.T) {
 		}
 	}
 }
+
+// Check 1 admits an external step of in-process code from S7, whose first declarer is
+// stack-provisioning (ADR-064 decision 26; ADR-068 decision 30). A sidecar entry still waits
+// for its provider, and the refusals of an external step elsewhere stand: of an instantiable
+// plugin by check 1 and of remote code by check 9.
+func TestCheck1AdmitsAnExternalStep(t *testing.T) {
+	if res := runDurableClause(t, durablePlug(`{kind: external, name: logs}`, `{kind: external, name: metrics}`), nil); len(res) != 0 {
+		t.Errorf("two external steps: %+v", res)
+	}
+	if res := runDurableClause(t, durablePlug(`{kind: external, name: logs}`, `{kind: sidecar, name: engine}`), nil); len(res) != 1 || !containsReason(res, `a sidecar entry "engine"`) {
+		t.Errorf("a sidecar beside an external step: %+v, want the sidecar refused alone", res)
+	}
+}

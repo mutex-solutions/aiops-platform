@@ -1,11 +1,15 @@
 # aiops-core: the process basics shared by the server, the CLI and tests, first in every
 # server profile and, with aiops-cli, the cli profile (00-decisions.md:276; ADR-060
-# decision 27). At S2a it holds the rows of the S1 core plugins and reload-socket, which
-# serves the reload queue to aiopsctl over <home>/run/reload.sock from S2a to S6a, with
-# the roles of the reload row and in no required set (ADR-062 decisions 1 and 19).
+# decision 27). It holds the rows of the S1 core plugins; reload-socket, which served the reload
+# queue to aiopsctl on the host, left at S6a with the move to plugin-manager (ADR-067 decision 11).
 # telemetry is of S3 and in no required set, since metrics and tracer are never a need
-# (ADR-064 decision 18); the others arrive with their steps. Its rows run in every role. The loader is boot's and
-# belongs to no bundle.
+# (ADR-064 decision 18), and log-export of S7 likewise. plugin-inventory is of S6a and in
+# none either: nothing that serves needs it, and it is what a reload is read from
+# (03-c3-kernel.md:70). plugin-index of S6a reads the signed indexes of the site on an
+# operator's command, and plugin-manager of S6a makes the plugin operations of /v1/admin/plugins;
+# both are PENDING where no operations row is composed (ADR-067 decision 1).
+# Its rows run in every role, but for these two, whose role is worker (03-c3-kernel.md section 9). The
+# loader is boot's and belongs to no bundle.
 - insert:
     - {id: clock, plugin: aiops/clock, roles: [edge, api, worker]}
     - {id: config-refs, plugin: aiops/config-refs, roles: [edge, api, worker], config: {maxFileBytes: 65536}}
@@ -14,6 +18,9 @@
       roles: [edge, api, worker]
       config: {maxFailures: 5, window: 1m, backoffMin: 100ms, backoffMax: 10s, factor: 2, infrastructure: [clock, sql, jobs, events, http]}
     - {id: reload, plugin: aiops/reload, roles: [edge, api, worker], config: {queue: 8, history: 32}}
-    - {id: reload-socket, plugin: aiops/reload-socket, roles: [edge, api, worker]}
     - {id: readiness, plugin: aiops/readiness, roles: [edge, api, worker]}
     - {id: telemetry, plugin: aiops/telemetry, roles: [edge, api, worker]}
+    - {id: plugin-inventory, plugin: aiops/plugin-inventory, roles: [edge, api, worker]}
+    - {id: plugin-index, plugin: aiops/plugin-index, roles: [worker]}
+    - {id: plugin-manager, plugin: aiops/plugin-manager, roles: [worker]}
+    - {id: log-export, plugin: aiops/log-export, roles: [edge, api, worker]}

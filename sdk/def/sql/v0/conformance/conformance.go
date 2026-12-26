@@ -95,6 +95,38 @@ func obligations(t *testing.T, rec *deftest.Record, open func(*testing.T) *user)
 		}
 	})
 
+	rec.Run(t, "sql.O22 a transaction says that it has ended", func(t *testing.T) {
+		u := open(t)
+		for name, run := range map[string]opener{"sql": u.db.InTx, "sqlDriver InTx": u.drv.InTx, "sqlDriver Maintain": u.drv.Maintain,
+			"platformSql InTx": u.platform.InTx, "PlatformTx": u.platform.PlatformTx} {
+			for end, fn := range map[string]func() error{"a commit": func() error { return nil }, "a rollback": func() error { return errors.New("the caller gives up") },
+				"a panic": func() error { panic("the caller") }} {
+				var kept sql.Tx
+				called := false
+				func() {
+					defer func() { _ = recover() }()
+					_ = run(t.Context(), func(tx sql.Tx) error {
+						kept = tx
+						if sql.Ended(tx) {
+							t.Errorf("%s: a transaction that runs says that it has ended", name)
+						}
+						for _, on := range []func(func()){tx.AfterCommit, tx.OnRollback} {
+							on(func() {
+								if called = true; !sql.Ended(tx) {
+									t.Errorf("%s: a callback of %s finds the transaction open", name, end)
+								}
+							})
+						}
+						return fn()
+					})
+				}()
+				if !called || !sql.Ended(kept) {
+					t.Errorf("%s: after %s: a callback ran %t, ended %t; want both", name, end, called, sql.Ended(kept))
+				}
+			}
+		}
+	})
+
 	rec.Run(t, "sql.O4 SchemaVersion reports the applied version", func(t *testing.T) {
 		u := open(t)
 		got, err := u.db.SchemaVersion(t.Context())
@@ -231,6 +263,9 @@ func obligations(t *testing.T, rec *deftest.Record, open func(*testing.T) *user)
 			if ended(l) {
 				t.Fatalf("Done is closed before %s", end.name)
 			}
+			if err := l.Check(t.Context()); err != nil {
+				t.Errorf("Check before %s = %v", end.name, err)
+			}
 			if err := end.do(l); err != nil {
 				t.Fatalf("%s: %v", end.name, err)
 			}
@@ -238,6 +273,9 @@ func obligations(t *testing.T, rec *deftest.Record, open func(*testing.T) *user)
 			case <-l.Done():
 			case <-time.After(patience):
 				t.Errorf("Done is open after %s", end.name)
+			}
+			if err := l.Check(t.Context()); !errors.Is(err, kernel.ErrInactive) {
+				t.Errorf("Check after %s = %v, want ErrInactive", end.name, err)
 			}
 			if err := l.Release(t.Context()); !errors.Is(err, kernel.ErrInactive) {
 				t.Errorf("Release after %s = %v, want ErrInactive", end.name, err)
@@ -286,14 +324,15 @@ func guards(t *testing.T, rec *deftest.Record, open func(*testing.T) *user) {
 		if doors := deftest.SideDoors[sql.Lease](lease); len(doors) > 0 {
 			t.Errorf("a lease has methods outside sql.Lease: %v", doors)
 		}
-		// The executor of the typed operations is the one method beside Tx (ADR-064 decision 20).
+		// The executor of the typed operations and what the transaction says that it is are the
+		// methods beside Tx (ADR-064 decision 20; ADR-065 decision 10).
 		for name, open := range map[string]opener{"sql": u.db.InTx, "platformSql": u.platform.InTx, "sqlDriver": u.drv.InTx} {
 			if err := open(t.Context(), func(tx sql.Tx) error {
 				if doors := deftest.SideDoors[interface {
-					sql.Tx
+					driver.Participant
 					sql.Executor
 				}](tx); len(doors) > 0 {
-					t.Errorf("a transaction of %s has methods outside sql.Tx and sql.Executor: %v", name, doors)
+					t.Errorf("a transaction of %s has methods outside driver.Participant and sql.Executor: %v", name, doors)
 				}
 				return nil
 			}); err != nil {

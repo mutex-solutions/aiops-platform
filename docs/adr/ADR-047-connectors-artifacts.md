@@ -69,6 +69,10 @@
   the edits of the section "Edits on acceptance of the S2b part" and the dated notes
   that it names at decisions 1, 2, 10, 11, 13 and 14. No question that the owner
   answers of 2026-11-30 left open names a decision of the part.
+- S8a part (the definitions): **accepted 2026-12-23 under the owner's delegation of
+  2026-12-05.** The section "Addition of 2026-12-23 (S8a start): the definitions" at the end
+  of this file holds it, with decisions 74 to 84. It answers the list of the scope below that
+  was left for S8a start.
 - Scope: the S2a part of ADR-047 only, "the pack artifact form and the insert-only rule of
   gate check 8" (`00:781`; `08:1178`; community:438), with every point ADR-060 decision 33
   lists for it.
@@ -554,18 +558,18 @@ gaps:
 
     | Path under `$AIOPS_HOME` | Written by | The kernel mounts it | Source |
     |---|---|---|---|
-    | `profiles/<p>/profile.yaml`, the bundle list | `aiopsctl` `profile init`, `install`, `remove` | Read-only | `08:121`; ADR-060 decision 27 |
-    | `profiles/<p>/aiops.patch.yml`, layer 2 | The operator; `aiopsctl` `enable`, `disable`, `remove` (decision 10) | Read-only | `08:122`, `:375`; ADR-060 decision 57 |
+    | `profiles/<p>/profile.yaml`, the bundle list | `aiopsctl` `profile init`, `install`, `remove` | Read-write from S6a | `08:121`; ADR-060 decision 27 |
+    | `profiles/<p>/aiops.patch.yml`, layer 2 | The operator; `aiopsctl` `enable`, `disable`, `remove` (decision 10) | Read-write from S6a | `08:122`, `:375`; ADR-060 decision 57 |
     | `aiops.patch.yml`, layer 3 | The operator | Read-only | `08:123` |
-    | `plugins.lock`, where question Q1 puts it | `aiopsctl` `install`, `remove` | Read-only | `07:1841` |
-    | `bundles/<plugin id>/` | `aiopsctl` `install`, `remove` | Read-only | Decision 5 |
-    | `content/<plugin id>/` | `aiopsctl` `install`, `remove` | Read-only | `07:1843`; `02:313` |
+    | `plugins.lock`, where question Q1 puts it | `aiopsctl` `install`, `remove` | Read-write from S6a | `07:1841` |
+    | `bundles/<plugin id>/` | `aiopsctl` `install`, `remove` | Read-write from S6a | Decision 5 |
+    | `content/<plugin id>/` | `aiopsctl` `install`, `remove` | Read-write from S6a | `07:1843`; `02:313` |
     | `trust.yaml` | `aiopsctl` `trust add` | Read-only | `07:1840`; ADR-060 decision 26 |
-    | The records of `dist use` and of install: the verified signer and the digest | `aiopsctl` `dist use`, `install` | Read-only; their names and form are ADR-020's, under the home and outside `run/` | ADR-060 decisions 26 and 33 |
+    | The records of `dist use` and of install: the verified signer and the digest | `aiopsctl` `dist use`, `install` | Read-write from S6a; their names and form are ADR-020's, under the home and outside `run/` | ADR-060 decisions 26 and 33 |
     | `image.yaml`: one field, `image`, the reference by digest of the image that `dist use` verified | `aiopsctl` `dist use` | Read-only, and the kernel does not read it: the host starts the container from it (decision 15) | ADR-060 decision 22 |
-    | `write.lock`, the one write lock of the home | `aiopsctl`: every method of the operations library that writes the home holds it | Read-only; the kernel takes no lock and does not read it at S2a | ADR-061 decision 19 |
-    | `snapshot/`: a copy of every file a write replaces or deletes and the list of the paths it creates | `aiopsctl`: every method of the operations library that writes the home, which removes it after the submission or restores it | Read-only; the kernel does not read it at S2a | ADR-061 decisions 17 and 19 |
-    | `run/` | The kernel: `status.json`, `stores.json` with the plugins that keep the data of each profile (ADR-064 decision 30, its note of 2026-12-24), the files of the test control rows, and `reload.sock` and `reload.lock` of `reload-socket` (ADR-062) | Read-write | ADR-059 decision 31; `internal/runfile/runfile.go` |
+    | `write.lock`, the one write lock of the home | `aiopsctl`: every method of the operations library that writes the home holds it | Read-write from S6a, as a file, which the plugin manager locks; at S2a the kernel does not read it | ADR-061 decision 19 |
+    | `snapshot/`: a copy of every file a write replaces or deletes and the list of the paths it creates | `aiopsctl`: every method of the operations library that writes the home, which removes it after the submission or restores it | Read-write from S6a, and no command removes the directory itself; the kernel does not read it at S2a | ADR-061 decisions 17 and 19 |
+    | `run/` | The kernel: `status.json`, `stores.json` with the plugins that keep the data of each profile (ADR-064 decision 30, its note of 2026-12-24), the files of the test control rows, and from S6a `admin.json`, the port and the certificate of the internal listener (ADR-067 decision 10); until then `reload.sock` and `reload.lock` of `reload-socket` (ADR-062) | Read-write | ADR-059 decision 31; `internal/runfile/runfile.go` |
 
     At S2a the kernel writes nothing outside `run/`. Later paths join the table with their
     step: `tenants/` at S4b and `profiles/<p>/compatibility.yaml` at S6b (`08:508`). From
@@ -578,6 +582,14 @@ gaps:
     among them `plugin start`, `plugin enable` and `plugin renew-kernel`, which ADR-041
     and the S2b part of ADR-061 add. The kernel mounts each read-only and still writes
     nothing outside `run/`.
+    Note of 2026-12-24 (S6a; ADR-067 decisions 2 and 4). The plugin manager works in the
+    kernel, so a container that runs it mounts read-write, over the read-only home,
+    `profiles/`, `bundles/`, `content/`, `verified/`, `remote/`, `snapshot/`, `index/`, the file
+    `write.lock` and `run/`, and nothing else. `trust.yaml`, `operator/`, `image.yaml`, the site
+    layer `aiops.patch.yml` and `incoming/` stay read-only. The endpoint table is
+    `remote/sidecars.json`; a home that has none there is read at `sidecars.json`, and its next
+    write puts the table in the new place. Every write of a home makes the directories that are
+    missing, so a home that `aiopsctl` has written has each source of a mount.
 
 14. **Ownership.** One user of the host, the site user, owns the home and everything in
     it. `aiopsctl` creates the home and `run/` with mode 0700, writes each file with mode
@@ -594,8 +606,9 @@ gaps:
     cannot read a 0600 file of the home, and boot then fails on the first file it reads.
     On a host with SELinux enforcing, each bind of decision 15 also needs a label the
     container may read (the `z` option of the bind in Docker and Podman), which the exit
-    does not test. Only the site user can then open `run/reload.sock`, the socket of
-    ADR-062, and no other unprivileged user of the host reads or changes a file of the
+    does not test. Only the site user can then read `operator/site.key`, by which `aiopsctl` is
+    known to the kernel from S6a (ADR-067 decision 9; until then, open `run/reload.sock`, the socket of
+    ADR-062), and no other unprivileged user of the host reads or changes a file of the
     home between install and boot. Any protection of the records of install and `dist use`
     beyond that is ADR-020's (`07:75` R17). Note of 2026-11-27 (review round over the
     whole step, round 2): the server holds the home to the same rule. It refuses a home
@@ -1440,7 +1453,7 @@ to 22 and the code at `bbfd839` leaves ten gaps:
 
     | Path under `$AIOPS_HOME` | Written by | The kernel mounts it | Source |
     |---|---|---|---|
-    | `sidecars.json`, the endpoint table (decision 29) | `aiopsctl` `install`, `remove`; and `plugin start`, which writes a missing line (ADR-061 decisions 45 and 60, its question Q10 (a), answered 2026-11-27); and `plugin enable`, which replaces the attempt value of a line (decision 53, recorded 2026-11-28; ADR-041 decisions 18 and 42) | Read-only; the row `sidecars-static` reads it | `08:1293`; `02:215`; ADR-063 decisions 17 and 39 |
+    | `remote/sidecars.json`, the endpoint table (decision 29; `sidecars.json` before S6a) | `aiopsctl` `install`, `remove`; and `plugin start`, which writes a missing line (ADR-061 decisions 45 and 60, its question Q10 (a), answered 2026-11-27); and `plugin enable`, which replaces the attempt value of a line (decision 53, recorded 2026-11-28; ADR-041 decisions 18 and 42) | Read-only; the row `sidecars-static` reads it | `08:1293`; `02:215`; ADR-063 decisions 17 and 39 |
     | `remote/units/<plugin id>/`: `compose.yaml`, the compose fragment, and `<unit name>.service`, the systemd unit (decision 31); and a second systemd unit, for the rootless Podman of the site user, beside `<unit name>.service` for Docker, at the path that decision 70 proposes and that waits for the owner on question Q32 (decision 70, recorded 2026-11-29); note of 2026-11-30 (decision 71): that path is `remote/units/<plugin id>/podman/<unit name>.service`, and root copies the file into the service manager as `<unit name>.service`, the same unit name as on Docker | `aiopsctl` `install`, `remove` | Read-only, and the kernel does not read it: the host starts the instance from it | ADR-063 decisions 25 and 50 |
     | `remote/kernel/`: the key pair and the certificate of the kernel | `aiopsctl` `install`, on first need; what deletes it is ADR-041's; `plugin renew-kernel` replaces the pair, and the `remove` of the site's last remote plugin deletes the directory (decision 60, recorded 2026-11-28; ADR-041 decisions 25 and 43; ADR-061 decision 70) | Read-only; the proxy reads it | ADR-063 decisions 23 and 55; `00:413` |
     | `remote/pins/`: the pin of the certificate of each installed instance, one entry per plugin id | `aiopsctl`: `install` writes it, `disable` and `remove` delete it; the command that writes a pin again after a revocation is ADR-041's; it is `plugin start`, which writes the pin of a new pair for an id that has none (decision 60, recorded 2026-11-28; ADR-041 decisions 26 and 50) | Read-only; the proxy reads it at every dial | ADR-063 decision 55; `00:412` |
@@ -5895,3 +5908,360 @@ record of decision 5. It weakens no accepted requirement.
   artifacts, on the real rows, and hold each to its own data and a purge to one of them. The
   cases that run two packs of the test release on the built binary are those of ADR-064
   decisions 33 and 43, and land with the artifact-scope part of group 4.
+
+## Note of 2026-12-23 (S6a; ADR-067 decisions 2, 4 and 9)
+
+Decision 13 has the step that builds `plugin-manager` change the mount of the paths that it
+writes. ADR-067 names those paths, the two that stay read-only, `trust.yaml` and
+`operator/`, and the new ones: `incoming/`, `index/` and `operator/`, with the move of
+`sidecars.json` into `remote/`. The table of decision 13 changed with the commit that built
+the manager (its note of 2026-12-24).
+
+## Note of 2026-12-24 (S6a; ADR-067 decision 10): the internal listener of a kernel container
+
+- **Decision 13** gains two paths of the home that `aiopsctl` alone writes: `operator/`, the key pair of the
+  site operator, and `incoming/`, the artifacts that it leaves for the plugin manager. The kernel reads both
+  and writes neither.
+- **Decision 15.** The container joins the routed network from S6a. Its internal listener is published on the
+  loopback of the host, at the same port, and `run/admin.json` names that port.
+- **Decision 32, point 4,** asks the step that builds a network listener to keep it off the networks of
+  instances. The container has a name on the routed network alone, `kernel-admin` in the compose file, and
+  `listen.internal` is that name with the port, so the listener has the address of that network and no other.
+  An instance, on whose network the kernel container is too, gets no connection. Options: (a) that; (b)
+  `0.0.0.0`, as a published port is mostly served, which every instance would reach; (c) a rule of the packet
+  filter, which the home cannot carry. Taken: (a), under the owner's delegation of 2026-12-05. The cases of the
+  unit dial the port from inside an instance.
+- **Decision 32, point 4, on rootless Podman (note of 2026-12-25).** Decided under the owner's delegation of
+  2026-12-05. There (a) works by chance. The forwarder of a published port runs in the network namespace of the
+  container and dials one address of it, of any network that the container is on: Podman takes the first that a
+  map of the networks gives, anew at each start and after each `podman network disconnect`, which `disable` and
+  `remove` run (`GetRootlessPortChildIP` of the pinned 6.1.3). A kernel container is on two networks at the least.
+  Of ten containers with a listener on one of two networks five could not be reached from the host at their start,
+  on the pinned machine, and `aiopsctl` then says `no-answer` after a minute and writes the files for the next start.
+  Taken: (d), `listen.internal` is `%self` with the port: a listener on every IPv4 address of the container, which
+  closes a connection whose source is not the very address that it dialled. The forwarder is always such a source,
+  and an instance never is, since Linux takes no packet from elsewhere that has an address of the host as its source.
+  Fourteen of fourteen containers were reached, at the start, with two units attached and after one had left.
+  **It is less than (a) in one point:** an instance that dials the port is answered by the TCP of the kernel of the
+  host and then cut off, with no byte read and none written, where under (a) it is refused. It learns that the port
+  is open and can cost an accept, and reaches no TLS, no token and no route. The decision asks for a listener that is
+  off those networks or that an instance is shown not to reach, and this is the second. On Docker (a) stays.
+  Not taken: (e) the other forwarder of Podman, `rootless_port_forwarder = "pasta"`, by which none of ten was
+  reached at a port published on the loopback, and which Podman calls experimental; (f) a listener on each address
+  that the container has at its start, which misses that of a unit, taken by the forwarder in three of fourteen;
+  (g) a socket bound to the loopback device, which was reached by none of ten; (h) a filter on the socket that drops
+  the first packet, the strict form, which the pinned kernel refused to the site user and to a container without
+  added capabilities, and gave with `CAP_NET_ADMIN` and `CAP_NET_RAW`: the kernel container gets neither. `TestAListenerForThisHostAlone` holds the form, and
+  `make systemd-units` that `aiopsctl` gets in on both runtimes and an instance on neither.
+
+## Addition proposed 2026-12-23 (S5): the network allow-list of a remote plugin
+
+Status: proposed on 2026-12-23 under the owner's delegation of 2026-12-05, ahead of the scope
+record of S5, which is not accepted yet and decides it. It builds the allow-list side of
+`capabilities.network` that ADR-063 decision 56 leaves to S5 at the latest, and ends the
+refusal of that decision. It amends decisions 31, 32, 36 and 37 for a unit whose manifest
+lists a `network` entry; the unit of every other manifest stays byte for byte as it was.
+
+- **The decision.** The unit of a manifest that lists entries gains a second container, of the
+  `aiops` image, that runs `aiops egress`: a proxy that serves `CONNECT` alone, admits only
+  the listed `<host>:<port>`, and holds the only route out. (a) This proxy; (b) the refusal
+  kept; (c) a proxy of a third party. Taken: (a). (b) breaks "S5 at the latest" of ADR-063
+  decision 56, and (c) adds an upstream to read, register and follow for what one small
+  package of the release does.
+- **What the proxy checks.** The name in the request line is matched before anything is
+  looked up, so no resolver is asked for a name that the list lacks. The address is checked
+  once the name is resolved, on the dial itself, so no second answer passes; an IPv4 address
+  in its IPv6 form is read as the IPv4 address, one that NAT64 (`64:ff9b::/96`) or 6to4
+  carries is refused with it, by the check that `dialer-guarded` uses, a NAT64 prefix of a
+  site's own being for its list, and the unspecified address is refused under
+  every list, since the system takes it for its own loopback address. It answers 403 for a host, a port or an
+  address that it refuses, 405 for every other method, a plain `GET` among them, 502 where the
+  target does not answer and 503 beyond 512 open tunnels, and logs each refusal.
+- **The networks.** The proxy is the third member of the network of the unit, under the alias
+  `egress`, and the one member of a second network, `<unit name>-egress`, a bridge with a route
+  out and no IPv6. The instance keeps the network of decision 32 alone, points 1 to 4 of
+  which hold for it as written, and is told of the proxy in `HTTPS_PROXY`. The proxy forwards
+  no packet (`net.ipv4.ip_forward=0`), binds nothing, publishes nothing, and runs as the user
+  of the unit with no capability.
+- **The image** is the one that `image.yaml` of the home names by digest, from which the kernel
+  container runs (decision 13; ADR-061 decision 78). A home that names none is refused at
+  install, before anything is written. A server that `dist build` writes serves the
+  subcommand as the release does.
+- **The entries.** An entry is a host with its port, and 443 where it names none, the port of
+  `CONNECT` for HTTPS; any other port is written in the manifest. A `config:` entry is
+  resolved by `plugin enable` from the config of the row, or from the default of the config
+  schema: a URL, a host with an optional port, or a list of them. One instance serves every
+  profile of the site, so the list is that of every enabled row of the plugin. A value that is
+  a reference, which the server alone resolves, or no address is refused, and the row is not
+  enabled.
+- **When the unit is rendered again.** `plugin enable`, `plugin disable`, `plugin remove` and
+  `plugin start` render it again where the list, the refused ranges or the image differ from
+  what the home gives, and only there: any other difference is refused as before (ADR-061
+  decision 45). `enable` does it before the row reaches the instance, with the lock released
+  before the container runtime is asked, and puts the former list back where the row is not
+  enabled. On the compose target the proxy alone is replaced; on the systemd target the
+  command says that root copies the files again.
+- **The refused ranges** are those that `refuse` of the enabled `aiops/dialer-guarded` row
+  names, in every profile that names the plugin together, and link-local, `169.254.0.0/16` and
+  `fe80::/10`, for a profile whose row names none or that has no such row (`00` section 5.7).
+  A range in the IPv4-mapped form, which would match nothing, is refused, as that row refuses
+  it.
+- **The systemd target** has a second unit file beside each of the two of decision 70,
+  `<unit name>-egress.service`. The unit of the instance requires it and starts after it, and
+  it stops and restarts with that unit (`PartOf=`). Root copies both, and enables the first
+  alone. Not chosen: the proxy started by `ExecStartPre=` of the one file, which the service
+  manager ends before the next command of the unit wherever the runtime has no daemon.
+- **What `plugin start` checks** (decision 36). A member of the network of the unit may be the
+  proxy. The routed network is a bridge that is not internal, has no IPv6 and holds the proxy
+  alone. The proxy has the image, the user and the uid checks of the instance, no mount, the two
+  networks and the command of the fragment. A run that is refused stops what it started.
+  `plugin disable` and `plugin remove` stop and remove both containers and both networks
+  (decision 37).
+- **`plugin verify` and `plugin smoke`.** `verify` reads no row of the home, so its unit admits
+  the hosts that the manifest itself lists; `smoke` runs the proxy from the released image,
+  with the row that it enables. Step 1 of `plugin check` no longer warns of an entry.
+- **Limits.** A client that reads no `HTTPS_PROXY` has no way out. A plugin that dials with
+  another protocol than TLS asks the proxy with `CONNECT` itself. A target that has IPv6
+  addresses alone is not reached. Until root copies the files again, a running unit of the
+  systemd target keeps its former list.
+- **Tests.** `internal/egress` runs the binary; `internal/container` and the operations library run
+  every check on a fake runtime; and `TestRemoteEgress` of `test/remote` runs the rendered files
+  on Docker, with Compose and with the unit files, and on rootless Podman with the unit files:
+  a refused host, port, resolved address and plain `GET`, and no route without the proxy. That
+  case has run on neither runtime when this was written.
+
+## Addition of 2026-12-23 (S8a start): the definitions
+
+Status: accepted under the owner's delegation of 2026-12-05. It closes what the scope of this
+record left for S8a start. Each point that was a choice names its options. The parts on `signals`
+are built with their definition at S8b, and the rest at S8a.
+
+74. **The read contract has two layers, and a check holds the line between them.** A first-party
+    plugin outside a connector pack or a stack bundle asks a registry whose request is typed, and
+    holds no query text. Query text is only in a plugin that injects `metricsQuery` or
+    `logsQuery`, or that has a client of its own for one store. The check is the one that
+    community section 6.2 asks for: `profile render` and the tests of the bundles fail when a row
+    of `aiops-base` or of a pillar bundle has `metricsQuery` or `logsQuery` in the `uses` of its
+    plugin. A text search for query languages was the other option; it finds words and not
+    queries. The methods, the endpoint and the credential of the two keys are ADR-028.
+
+75. **`tools` is the read seam, and a tool says what it covers in three texts.** `Signal` is
+    `metrics`, `logs`, `traces`, `profiles` or `platform`; several tools may have the same.
+    `Dialect` and `ScopeNote` are texts to show, one line of printable characters and at most 40
+    and 120 bytes, and `Register` refuses others. No code compares or reads them. Which pillars a
+    tool joins is the field `pillars` of its row config, a list of pillar ids, and not a field of
+    the spec: the operator decides it, and the author gives the default.
+
+76. **The config of a `tool-mcp` row:**
+
+    | Key | Meaning |
+    |---|---|
+    | `endpoint`, `ca`, `timeout`, `maxBytes` | As the query rows have them (ADR-028) |
+    | `auth: {secret, scheme}` | The name of a secret in the scope of the pack, read for each call, and how it is sent. The sample of `07` section 8.4 had a `${secret:}` reference with "read per call" beside it; a reference is resolved once, so it is a name. With none named, the row serves the tenant `default` alone (ADR-028 decision 5) |
+    | `signal`, `dialect`, `scopeNote`, `pillars` | Decision 75 |
+    | `allow` | The names of the tools that are offered. None other is, whatever the server lists |
+    | `describe` | For each name a description of the publisher's own, which the model sees in place of the server's. Needed where the server's licence is not open |
+    | `toolListDigest` | Below |
+    | `effects` | `read`, the one value. It says that the pack asserts it, and boot prints it |
+    | `runbook` | The host runbook of the pack, by its path in the content |
+
+    Text parts of an answer are passed on. A picture, a sound or an embedded resource is left out
+    and the result says so. An answer that the server marks as an error is a failed call.
+
+    **The digest** is `sha256:` over the whole recorded list: for each tool its name, title,
+    description, input and output schema and annotations, sorted by name, as JSON with sorted keys
+    and no blanks. Other fields reach no model and are not in it. The row compares when it
+    connects, when the server says that its list changed, and at each new session; it is FAILED when
+    they differ, names the tools that do, and offers none.
+
+    | Option | A server that adds a tool | A server that changes the text of an allowed one |
+    |---|---|---|
+    | (a) The whole list, as `05` section 5.5 and harness section 5.3 have it | Fails until the pack is updated | Fails |
+    | (b) The allowed tools alone | Goes on | Fails |
+
+    Taken: (a). (b) would be kinder, and the text asks for the list. The pack names the versions of
+    the system that it was recorded against, so an update of the server is an update of the pack.
+    A site that cannot wait records the list again and puts the digest in its profile layer.
+
+    The bounds that a first-party read tool holds, a time range and a limit, are not enforced here:
+    the arguments are the server's own, and no code of ours reads them. What holds is `timeout`,
+    `maxBytes`, the lease on concurrent calls, the cap and the scrub.
+
+77. **The footer of the first message lists, for each offered tool that names a signal,** the
+    signal, the name of the tool, its dialect and its scope note, and once the runbook of the
+    pack whose logs tool is offered. `context-pack` reads them from `tools` for the pillar and the
+    tenant of the run, and never calls `Invoke`, so no endpoint, credential or name of a secret can
+    get into it (`09` A11). The lines are ADR-030 decision 7. The texts come from a pack, so they
+    stand inside the fence of the block like any other data.
+
+78. **The names of `signals` are those of `07` section 4.6**: `Parsed{Signals, Truncated,
+    CompleteSnapshot}`, `Signal{Kind, State, SourceID, Labels, Targets, ...}` and `Route{Suffix,
+    Family, Auth, Busy, DefaultLabelMap}`. Added to the sketch:
+
+    - `Busy` is 429 or 503, and 0 is 429. Both answers have `Retry-After`. Another value is refused
+      at `Register`.
+    - `Auth` is a value and no text: `signals.Bearer()`, or `signals.HMAC(...)` with the fields of
+      decision 80.
+    - `DefaultLabelMap` is a list of rules `{To, From, Kind, StripPort}`: `To` is a canonical label,
+      or empty where `Kind` names an entity kind; `From` is the list of source labels, of which the
+      first that is not empty wins. It is the form of a tenant's label map, so one reader serves
+      both.
+    - The suite takes a firing and a resolved fixture under one `SourceID`. A sender that sends no
+      resolve says so on its route (`NoResolve`), and `verify-alert-cleared` then gives
+      `uncertain` with `no_data` instead of waiting for what cannot come.
+
+79. **What a label map may not do**, in the default map of a family and in a tenant's map alike
+    (`09` A12). `Register` and the API refuse:
+
+    | Refused | Why |
+    |---|---|
+    | `job` or the name of the alert as a source of identity | Neither is one thing in two places |
+    | `cluster`, `namespace`, `env` as the source of `service` or of a host | They say where something is and not what |
+    | `severity`, `priority` or a text annotation as the source of an identity | They change while the thing does not |
+    | `rule_id`, `rule_pack`, `signal_type` or `pillar` as a target | They are lifted from a rule of ours, and a mapped one would claim the priority of a rule that nobody shipped |
+    | The key-only kinds | No sender names them |
+
+    One rule differs. `instance` as a host, with the port taken off, is allowed in a tenant's map
+    and refused in a default map: whether `instance` is a machine is known for one source and not
+    for a family of senders, and in a default map it would make each exporter of each customer a
+    host.
+
+80. **A `signals` contribution brings no verifier of its own.** It picks one of two that
+    `signal-core` has and gives its values.
+
+    | Option | Reaches | Costs |
+    |---|---|---|
+    | (a) Bearer, and HMAC-SHA-256 with values: the header of the signature, a prefix, hex or base64, the header of the time and the window | The senders that sign with a shared secret, the dashboard server and the GitOps controllers of the roadmap among them | A sender with a signature of another form waits for an addition here |
+    | (b) A function of the contribution | Every sender | Code of a third party sees each request of the internet, before a tenant is known and before a limit, and says who sent it. A remote one would add a call to the one path that has 250 ms |
+
+    Taken: (a). `00` section 4.1 gives a contribution the parse half only. The signed text is the
+    body, or the time, a colon and the body where a header of the time is named. A sender that signs
+    no time can be replayed, and what holds then is the check for a repeated body. A public key
+    scheme joins as a third value with the first sender that needs one.
+
+81. **A playbook holds no query text of a store** (`09` A13). It names the signal and what to look
+    for, and points at the runbook of the bound pack, which does hold queries. The content lint
+    refuses a fenced block in a playbook of `aiops-pillars-mvp` whose language is none of `text`,
+    `sh` and `yaml`, and a reviewer reads the rest: no lint tells a query from prose.
+
+82. **The ranges that `dialer-guarded` refuses on a self-host are the link-local ones by default**,
+    and a site adds to them in the row config, as it is built. A customer's stores stand on
+    private addresses, so refusing those would refuse the profile. In hosted the bundle of that
+    profile names the ranges of the cell. The names of the hosts that a pack asks for are printed by
+    `plugin inspect` and are no allow-list in the process (`00` section 5.7).
+
+83. **`evidenceSources` is fixed at the start of P2**, in part 2 of ADR-028, with the shape that
+    this record's design gave it: a typed request, typed lines, and what could not be seen. Nothing
+    of S8a depends on it.
+
+84. **The fixture directory of a pack**, `fixtures/<system>-<version>/`, is read by the connector
+    scenario:
+
+    | File | Holds |
+    |---|---|
+    | `scenario.yaml` | The family of the alert, the entity that its incident is keyed on, the signals that the footer has to list, and one call for each offered tool |
+    | `alert-firing.json`, `alert-resolved.json` | The two payloads, as the sender sent them |
+    | `tool-list.json` | The recorded list that the digest is over, for a server under an open licence; else the names alone |
+    | `calls/<tool>.json` | For each call the arguments and the answer |
+    | `model.cassette.jsonl` | The turns of the model, in the form of `llm-provider-replay`, by hand or from weights of ADR-027 decision 12 |
+
+    The scenario fails when a file holds a credential by the patterns of the content lint, or when a
+    call that the harness makes has no recorded answer.
+
+**Still open, by name.** The naming rules of the vendors that publish none, and a lawyer's reading of
+a plugin id as a technical identifier (T7 of `08` section 5.2): both are due before the first pack of
+such a vendor is listed, and neither holds a definition back. The composite licence of the MCP SDK is
+read at its pin in the commit that links it (L13).
+
+**What it changes elsewhere.** `07` section 8.4 has the name of a secret in its sample row, and `07`
+R12, R14 and R15 and `09` A11, A12 and A13 point here.
+
+## Addition of 2026-12-24 (S8b): `signals` as built
+
+Status: accepted under the owner's delegation of 2026-12-05. Decisions 78 to 80 are built as they
+stand, in `sdk/def/signals/v0`, `signal-core` and four `signal-ingest-*` rows. The points below
+came up in the building; each that was a choice names its options.
+
+85. **A payload that comes again is a repeat for 30 seconds, and news after that**
+    (`signal-core`, `repeat`). `00` section 2.1 row 5 answers a repeated body with 200 and writes
+    nothing, and gives no time. The alert router sends the same bytes for as long as nothing
+    changes, so without one the beat of the dead-man watch would be read once in the 30 days that
+    a payload is kept, and an alert that still fires after a person resolved its incident would
+    never open another.
+
+    | Option | A retry after a lost answer | The beat each minute (ADR-021) |
+    |---|---|---|
+    | (a) A repeat for as long as the payload is kept | Absorbed | Lost after the first |
+    | (b) A repeat for a time below the shortest interval of a sender | Absorbed | Read each time |
+    | (c) No check, and the key of each signal alone | Read twice, to no effect | Read each time |
+
+    Taken: (b). There is still one row for one payload: its time moves, and its job runs again. A
+    signal has the id of its row, its idempotency key and its state, so what is read again is the
+    same signal with a new time, and the event says so again. A subscriber is idempotent on that id.
+
+86. **The event `signal.received` is one for each group**, with the id of the group and how many
+    alerts, changes and findings it has. The consumer reads the group. One for each signal was the
+    other option: a listing of findings may have thousands, and one that is empty has none, though
+    an empty listing that is complete is what closes the findings of its scope (ADR-018).
+    `Parsed` therefore has a `Snapshot` beside `CompleteSnapshot`: the cluster, the scanner, the
+    scope and the time of the listing, and for the index the scopes.
+
+87. **A token names its tenant**: `aiops-in.<tenant>.<32 random bytes>`, kept as its SHA-256, as the
+    keys of ADR-012 and ADR-068 are. No table of all tenants is read to find whose it is. Every
+    route asks for one. The signature of decision 80 stands beside it, under a secret of the tenant
+    in the scope of `signal-core` whose name is `signing-key.<row>` and the suffix of the route.
+
+88. **The routes of an operator are `/v1/admin/signals/tokens` and `/v1/admin/signals/maps/{kind}`**,
+    on the internal listener beside those of `admin-api`, and owned by `signal-core`, whose tables
+    they write. They ask for `secrets.write`: a token is a secret, and a map says which entity an
+    alert is of. A permission of their own was the other option, for a role that no profile has.
+    A map is written on the version that it was read at, and an older one is refused.
+
+89. **A map that comes later changes no signal that is stored**, though the signal is sent again:
+    it keeps its labels, the versions that made them and the criticality of its key. Only its
+    placement is asked for again, since the incident may have ended.
+
+90. **`correlator` is asked for alerts alone**, one at a time, and answers a `Placement`: the key,
+    the fingerprint, the rule, the priority with its basis, and the policy. It gets the criticalities
+    of the tenant as a function, since the priority needs that of the key, which it alone knows.
+    The count of a cut payload goes with the first alert of the group. A placement with no key says
+    that the alert belongs to no incident, which is what `Watchdog` gets.
+
+91. **What bounds a tenant beside the bucket** is in the config of the row where
+    `tenants.Limits.Ingest` says nothing: 5,000 payloads that wait and 4 GiB in a day. Above either
+    the answer is the busy one. A payload that has waited for an hour counts no more, so a sender
+    that fails holds up no other one.
+
+92. **A shed request is counted under the label `row`.** `03` section 10, A11, wanted the label
+    `plugin` to be the row, and a provider of metrics writes that label itself, from the module
+    table (ADR-064 decision 18).
+
+93. **The jobs of one process have two transactions at a time.** The rows of a large payload take a
+    while, and ten workers on a pool of four connections made a request wait for 0.5 s at the 99th
+    percentile. With the bound it is under 50 ms, against the target of 250 ms, for payloads of 100
+    alerts from four senders at once, the database of the test on the same machine and no network.
+
+**What the senders do with a busy answer.** `make sender-suite` runs each against the shipped row:
+
+| Family | Sender | After a 429 with `Retry-After` |
+|---|---|---|
+| `alert-router` | Alertmanager v0.33.1 | It does not try again at once. The group comes with the next `group_interval`, and a resolve does too |
+| `dashboard-alerting` | The dashboard server 13.3.1, with a signature | The same, with the next `group_interval` |
+| `gitops` | The notification engine of Argo CD, v0.5.0, with the template of the row | It waits as `Retry-After` says and tries again, up to `retryMax`, 8 in that template |
+| `gitops-signed` | The notification controller of Flux, v1.9.4 | The same, four times at most |
+
+So no shipped family loses a delivery to one busy answer, and none needs 503. The two GitOps senders
+give up after their last try, so a tenant whose bucket stays empty for minutes loses a change, and
+the count shows it. The row of findings has a sender of ours, `aiopsctl findings push`, which tries
+again within its job (ADR-018 decision 5), and whoever writes the generic JSON decides for himself.
+
+**Open.** The mark `contrib` of `signals` with its proto and its remote adapter, for the parse half:
+the generator refuses a proto beside a definition with no mark, and the adapter is of the remote
+protocol. Until then a remote plugin that registers here is refused at the gate. The commands of
+`aiopsctl` for the tokens and the maps, over the routes of decision 88.
+
+**What it changes elsewhere.** `03` sections 8.8 and 10 (A11) and `00` section 2.1 row 5 point here.
+
+---
+
+The Grafana Labs Marks are trademarks of Grafana Labs, and are used with Grafana Labs' permission. We are not affiliated with, endorsed or sponsored by Grafana Labs or its affiliates.

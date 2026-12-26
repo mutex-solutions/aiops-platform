@@ -13,5 +13,5 @@ import (
 // definition.yaml and the Go declarations agree (ADR-060 decision 7); sqlDriver and
 // migrationSql are checked in sdk/def/sql/v0/driver (ADR-064 decision 22).
 func TestDefinitionFile(t *testing.T) {
-	deftest.Agree(t, deftest.Decl{Keys: []kernel.AnyKey{sql.Key, sql.PlatformKey}, Elsewhere: []string{"sqlDriver", "migrationSql"}})
+	deftest.Agree(t, deftest.Decl{Keys: []kernel.AnyKey{sql.Key, sql.Bound, sql.PlatformKey}, Elsewhere: []string{"sqlDriver", "migrationSql"}})
 }

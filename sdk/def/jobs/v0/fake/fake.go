@@ -18,6 +18,7 @@ import (
 	"time"
 
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/calllog"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
@@ -75,6 +76,22 @@ type staged struct {
 
 type kindOf struct{ plugin, kind string }
 
+type limitKey struct {
+	tenant string
+	class  durable.QueueClass
+}
+
+type bucketKey struct {
+	tenant string
+	kindOf
+}
+
+// owned is a kind in the tree of a tenant, "" for the rows of the process.
+type owned struct {
+	tree string
+	kindOf
+}
+
 type registration struct {
 	c  *kernel.Context
 	fn jobs.Handler
@@ -94,12 +111,22 @@ type schedule struct {
 // one process of a site holds them.
 type process struct {
 	c         *kernel.Context
-	handlers  map[kindOf]registration
+	handlers  map[owned]registration
 	schedules []*schedule
+}
+
+// handler is what p has for the jobs of the tenant: that in its tree, or that of the process.
+func (p *process) handler(tenant string, k kindOf) (r registration, ok bool) {
+	if r, ok = p.handlers[owned{tenant, k}]; !ok {
+		r, ok = p.handlers[owned{"", k}]
+	}
+	return r, ok
 }
 
 // Fake is the store. Its methods are the test's; a plugin sees jobs.Jobs alone.
 type Fake struct {
+	calllog.Log
+
 	mu      sync.Mutex
 	clock   func() time.Time
 	skew    time.Duration
@@ -107,8 +134,11 @@ type Fake struct {
 	entries map[kernel.Entry]string
 	seq     int
 	jobs    map[string]*record
-	staged  []staged   // the jobs that an open transaction enqueued
-	ending  []staged   // and those that waited and that it cancelled
+	staged  []staged                      // the jobs that an open transaction enqueued
+	ending  []staged                      // and those that waited and that it cancelled
+	classes map[kindOf]durable.QueueClass // of the kinds that a module table declared
+	rates   map[limitKey]jobs.Rate
+	buckets map[bucketKey]*jobs.Bucket
 	procs   []*process // the first one leads
 	led     time.Time  // since when
 }
@@ -125,7 +155,8 @@ func New() (*Fake, kernel.Plugin) {
 
 // NewWith is New on the clock now, to which Advance adds.
 func NewWith(now func() time.Time) (*Fake, kernel.Plugin) {
-	f := &Fake{clock: now, entries: map[kernel.Entry]string{}, jobs: map[string]*record{}}
+	f := &Fake{clock: now, entries: map[kernel.Entry]string{}, jobs: map[string]*record{},
+		classes: map[kindOf]durable.QueueClass{}, rates: map[limitKey]jobs.Rate{}, buckets: map[bucketKey]*jobs.Bucket{}}
 	return f, f.Provider("aiops/jobs-fake")
 }
 
@@ -137,7 +168,7 @@ func (f *Fake) Provider(id string) kernel.Plugin {
 }
 
 func (f *Fake) serve(c *kernel.Context) error {
-	p := &process{c: c, handlers: map[kindOf]registration{}}
+	p := &process{c: c, handlers: map[owned]registration{}}
 	if err := c.Effect("jobs process", func() (kernel.Disposer, error) {
 		defer f.lock()()
 		if len(f.procs) == 0 {
@@ -215,6 +246,19 @@ func (f *Fake) Inventory() []string {
 	return out
 }
 
+// Rate is the Limit of a tenant for a queue class, jobs.DefaultRate without one.
+func (f *Fake) Rate(tenant string, class durable.QueueClass) jobs.Rate {
+	defer f.lock()()
+	return f.rate(tenant, class)
+}
+
+func (f *Fake) rate(tenant string, class durable.QueueClass) jobs.Rate {
+	if r, ok := f.rates[limitKey{tenant, class}]; ok {
+		return r
+	}
+	return jobs.DefaultRate
+}
+
 // Drained is what a provider registers with the launcher: true when no job is held.
 func (f *Fake) Drained(ctx context.Context) (bool, error) {
 	defer f.lock()()
@@ -222,7 +266,8 @@ func (f *Fake) Drained(ctx context.Context) (bool, error) {
 }
 
 // Reconcile is the durable.Reconciler of the job kinds. A purge drops every job of the
-// plugin scope and of the tenant of ctx; a running one loses its context.
+// plugin scope and of the tenant of ctx, those of the platform under its reserved id; a
+// running one loses its context.
 func (f *Fake) Reconcile(ctx context.Context, op durable.Operation, scope string) error {
 	switch op {
 	case durable.OpCreate:
@@ -237,7 +282,7 @@ func (f *Fake) Reconcile(ctx context.Context, op durable.Operation, scope string
 	}
 	defer f.lock()()
 	for id, r := range f.jobs {
-		if r.Plugin == scope && r.Tenant == h.Tenant() {
+		if r.Plugin == scope && cmp.Or(r.Tenant, tenants.Platform) == h.Tenant() {
 			if r.State == Running {
 				r.stop()
 			}
@@ -258,13 +303,60 @@ func handleOf(ctx context.Context) (tenants.Handle, error) {
 // RunDue makes the runs of the schedules that are due and runs each due job once, one at
 // a time, by priority, time and enqueue order, on the calling goroutine. It returns how
 // many attempts ran. Two calls at once are two workers.
-func (f *Fake) RunDue(ctx context.Context) (int, error) {
+func (f *Fake) RunDue(ctx context.Context) (int, error) { return f.runDue(ctx, "") }
+
+// Drive runs each registered handler once under ctx, on a job of its kind that it drops
+// afterwards, and then, for a second at most, the due jobs of that tenant, which those
+// handlers left. What a handler answers is its own matter.
+func (f *Fake) Drive(ctx context.Context) error {
+	h, _ := tenants.FromContext(ctx)
+	type handler struct {
+		p *process
+		k kindOf
+	}
+	var all []handler
+	unlock := f.lock()
+	for _, p := range f.procs {
+		for k := range p.handlers {
+			if k.tree == "" || k.tree == h.Tenant() {
+				all = append(all, handler{p, k.kindOf})
+			}
+		}
+	}
+	unlock()
+	slices.SortStableFunc(all, func(a, b handler) int { return cmp.Compare(a.k.kind, b.k.kind) })
+	var errs []error
+	for _, a := range all {
+		within, cancel := calllog.Entry(ctx)
+		unlock := f.lock()
+		r := f.record(a.k.plugin, h, jobs.Job{Kind: a.k.kind, Payload: []byte(calllog.Text(ctx))})
+		f.insert(r)
+		run := f.claim(within, a.p, r)
+		unlock()
+		if run != nil {
+			run()
+		} else {
+			errs = append(errs, fmt.Errorf("the handler of %q was not called: %w", a.k.kind, kernel.ErrInactive))
+		}
+		cancel()
+		unlock = f.lock()
+		delete(f.jobs, r.Job.ID)
+		unlock()
+	}
+	within, cancel := calllog.Entry(ctx)
+	defer cancel()
+	_, _ = f.runDue(within, h.Tenant())
+	return errors.Join(errs...)
+}
+
+// runDue is RunDue for the jobs of one tenant, or of each with "".
+func (f *Fake) runDue(ctx context.Context, tenant string) (int, error) {
 	seen := map[*record]bool{}
 	for ran := 0; ; ran++ {
 		if err := ctx.Err(); err != nil {
 			return ran, err
 		}
-		run, err := f.next(ctx, seen)
+		run, err := f.next(ctx, tenant, seen)
 		if run == nil || err != nil {
 			return ran, err
 		}
@@ -274,7 +366,7 @@ func (f *Fake) RunDue(ctx context.Context) (int, error) {
 
 // next claims the first due job that finds its handler and returns its attempt, nil when
 // none is left. seen holds the jobs that this RunDue has fetched.
-func (f *Fake) next(ctx context.Context, seen map[*record]bool) (func(), error) {
+func (f *Fake) next(ctx context.Context, tenant string, seen map[*record]bool) (func(), error) {
 	defer f.lock()()
 	if len(f.procs) == 0 {
 		return nil, fmt.Errorf("jobs fake: no provider is active: %w", kernel.ErrInactive)
@@ -287,12 +379,25 @@ func (f *Fake) next(ctx context.Context, seen map[*record]bool) (func(), error) 
 	}
 	f.schedule(now)
 	for {
-		r := f.due(now, seen)
+		r := f.due(now, tenant, seen)
 		if r == nil {
 			return nil, nil
 		}
 		seen[r] = true
 		p := f.procs[r.fetches%len(f.procs)] // the processes take turns, as replicas do
+		k := kindOf{r.Plugin, r.Job.Kind}
+		_, handled := p.handler(r.Tenant, k)
+		if rate := f.rate(r.Tenant, f.classes[k]); handled && rate >= 0 && r.Tenant != "" {
+			b := f.buckets[bucketKey{r.Tenant, k}]
+			if b == nil {
+				b = &jobs.Bucket{}
+				f.buckets[bucketKey{r.Tenant, k}] = b
+			}
+			if wait := b.Take(rate, now); wait > 0 {
+				r.Job.RunAt = now.Add(wait)
+				continue
+			}
+		}
 		r.fetches++
 		if run := f.claim(ctx, p, r); run != nil {
 			return run, nil
@@ -317,10 +422,11 @@ func (f *Fake) schedule(now time.Time) {
 
 // due returns the first waiting job whose time has come.
 // ponytail: a scan of every job for each fetch; an index if a test holds thousands.
-func (f *Fake) due(now time.Time, seen map[*record]bool) *record {
+func (f *Fake) due(now time.Time, tenant string, seen map[*record]bool) *record {
 	var first *record
 	for _, r := range f.jobs {
-		if r.State != Waiting || r.Job.RunAt.After(now) || seen[r] || slices.ContainsFunc(f.ending, func(s staged) bool { return s.r == r }) {
+		if r.State != Waiting || r.Job.RunAt.After(now) || seen[r] || tenant != "" && r.Tenant != tenant ||
+			slices.ContainsFunc(f.ending, func(s staged) bool { return s.r == r }) {
 			continue
 		}
 		if first == nil || cmp.Or(cmp.Compare(first.Job.Priority, r.Job.Priority),
@@ -335,7 +441,7 @@ func (f *Fake) due(now time.Time, seen map[*record]bool) *record {
 // handler of its kind. The attempt holds a lease on the provider and one on the
 // registrant until its result is stored, so the release of either waits for it.
 func (f *Fake) claim(ctx context.Context, p *process, r *record) func() {
-	reg, ok := p.handlers[kindOf{r.Plugin, r.Job.Kind}]
+	reg, ok := p.handler(r.Tenant, kindOf{r.Plugin, r.Job.Kind})
 	if !ok {
 		return nil
 	}
@@ -476,6 +582,9 @@ func (v *view) plugin(kind string) (string, error) {
 	}
 	for _, e := range info.Durable.Entries {
 		if m, _ := e.(map[string]any); m["kind"] == "jobKind" && m["name"] == kind {
+			class, _ := m["class"].(string)
+			defer v.f.lock()()
+			v.f.classes[kindOf{info.ID, kind}] = durable.QueueClass(class)
 			return info.ID, nil
 		}
 	}
@@ -483,6 +592,31 @@ func (v *view) plugin(kind string) (string, error) {
 		return "", fmt.Errorf("%w: %s declares no kind %q", jobs.ErrKindUndeclared, info.ID, kind)
 	}
 	return info.ID, nil
+}
+
+// tenantOf returns the handle of ctx, or the zero one for a caller that injects platformSql:
+// its work with no handle is the platform's.
+func (v *view) tenantOf(ctx context.Context) (tenants.Handle, error) {
+	h, err := handleOf(ctx)
+	if errors.Is(err, jobs.ErrTenantRequired) && v.platform() {
+		return h, ctx.Err()
+	}
+	return h, err
+}
+
+func (v *view) platform() (injects bool) {
+	v.f.mu.Lock()
+	table := v.f.modules
+	v.f.mu.Unlock()
+	if table != nil {
+		entry, _ := kernel.EntryOf(v.caller)
+		origin, _ := loader.OriginScope.From(v.caller)
+		info, _ := table.Lookup(entry, origin)
+		return slices.Contains(info.Inject, sql.PlatformKey.Name())
+	}
+	defer func() { injects = recover() == nil }() // the kernel panics for a key that the caller does not declare
+	sql.PlatformKey.Of(v.caller)
+	return true
 }
 
 // admit checks an enqueue and returns the id of the calling plugin.
@@ -494,6 +628,7 @@ func (v *view) admit(job jobs.Job) (string, error) {
 }
 
 func (v *view) Enqueue(ctx context.Context, job jobs.Job) (string, error) {
+	v.f.Add(ctx, "Enqueue", job.Payload)
 	leave, err := v.enter()
 	if err != nil {
 		return "", err
@@ -521,8 +656,11 @@ func (v *view) EnqueueTx(tx sql.Tx, job jobs.Job) (string, error) {
 		return "", fmt.Errorf("%w: EnqueueTx needs a transaction", jobs.ErrInvalidSpec)
 	}
 	h := tx.Tenant()
-	if h.Tenant() == "" {
-		return "", fmt.Errorf("EnqueueTx in a transaction with no tenant: %w", jobs.ErrRule4)
+	if !sql.OfPlatform(tx) { // the platform has no tenant to record
+		v.f.AddFor(h, "EnqueueTx", job.Payload)
+		if h.Tenant() == "" {
+			return "", fmt.Errorf("EnqueueTx in a transaction with no tenant: %w", jobs.ErrRule4)
+		}
 	}
 	plugin, err := v.admit(job)
 	if err != nil {
@@ -576,7 +714,8 @@ func (v *view) Handle(c *kernel.Context, kind string, h jobs.Handler) error {
 	if err != nil {
 		return err
 	}
-	k := kindOf{plugin, kind}
+	tree, _ := tenants.Scope.From(v.caller)
+	k := owned{tree.Tenant(), kindOf{plugin, kind}}
 	return c.Effect("jobs:"+kind, func() (kernel.Disposer, error) {
 		defer v.f.lock()()
 		if _, taken := v.p.handlers[k]; taken {
@@ -592,14 +731,17 @@ func (v *view) Handle(c *kernel.Context, kind string, h jobs.Handler) error {
 }
 
 func (v *view) Schedule(c *kernel.Context, ctx context.Context, s jobs.Schedule) error {
-	leave, err := v.enter()
-	if err != nil {
-		return err
+	v.record(ctx, "Schedule", s.Payload)
+	h, err := v.tenantOf(ctx)
+	leave, gone := v.enter()
+	if gone != nil {
+		return gone
 	}
 	defer leave()
-	h, ok := tenants.FromContext(ctx)
-	if !ok || h.Tenant() == "" {
+	if errors.Is(err, jobs.ErrTenantRequired) {
 		return fmt.Errorf("a periodic schedule with no tenant: %w", jobs.ErrRule4)
+	} else if err != nil {
+		return err
 	}
 	cron, err := s.Parse()
 	if err != nil {
@@ -626,6 +768,13 @@ func (v *view) Schedule(c *kernel.Context, ctx context.Context, s jobs.Schedule)
 	})
 }
 
+// record keeps the call, but one that the platform makes for itself, also as its row leaves.
+func (v *view) record(ctx context.Context, method string, data ...[]byte) {
+	if h, err := v.tenantOf(ctx); h.Tenant() != "" || errors.Is(err, jobs.ErrTenantRequired) {
+		v.f.Add(ctx, method, data...)
+	}
+}
+
 // own runs fn on the caller's job id that is not final, with f locked.
 func (v *view) own(ctx context.Context, id string, fn func(*record) error) error {
 	leave, err := v.enter()
@@ -633,7 +782,7 @@ func (v *view) own(ctx context.Context, id string, fn func(*record) error) error
 		return err
 	}
 	defer leave()
-	h, err := handleOf(ctx)
+	h, err := v.tenantOf(ctx)
 	if err != nil {
 		return err
 	}
@@ -649,6 +798,27 @@ func (v *view) own(ctx context.Context, id string, fn func(*record) error) error
 	return fn(r)
 }
 
+func (v *view) Limit(ctx context.Context, class durable.QueueClass, rate jobs.Rate) error {
+	v.f.Add(ctx, "Limit")
+	leave, err := v.enter()
+	if err != nil {
+		return err
+	}
+	defer leave()
+	h, err := handleOf(ctx)
+	if err != nil {
+		return err
+	}
+	if err := jobs.CheckLimit(class, rate); err != nil {
+		return err
+	}
+	defer v.f.lock()()
+	if v.f.rates[limitKey{h.Tenant(), class}] = rate; rate == jobs.DefaultRate {
+		delete(v.f.rates, limitKey{h.Tenant(), class})
+	}
+	return nil
+}
+
 // find returns the job id of a plugin and a tenant that is not final. f is locked.
 func (v *view) find(plugin, tenant, id string) (*record, error) {
 	r := v.f.jobs[id]
@@ -659,6 +829,7 @@ func (v *view) find(plugin, tenant, id string) (*record, error) {
 }
 
 func (v *view) Cancel(ctx context.Context, id string) error {
+	v.record(ctx, "Cancel")
 	return v.own(ctx, id, v.cancel)
 }
 
@@ -676,8 +847,11 @@ func (v *view) CancelTx(tx sql.Tx, id string) error {
 	if tx == nil {
 		return fmt.Errorf("%w: CancelTx needs a transaction", jobs.ErrInvalidSpec)
 	}
-	if tx.Tenant().Tenant() == "" {
-		return fmt.Errorf("CancelTx in a transaction with no tenant: %w", jobs.ErrRule4)
+	if h := tx.Tenant(); !sql.OfPlatform(tx) { // the platform has no tenant to record
+		v.f.AddFor(h, "CancelTx")
+		if h.Tenant() == "" {
+			return fmt.Errorf("CancelTx in a transaction with no tenant: %w", jobs.ErrRule4)
+		}
 	}
 	leave, err := v.enter()
 	if err != nil {
@@ -716,6 +890,7 @@ func (v *view) CancelTx(tx sql.Tx, id string) error {
 }
 
 func (v *view) Snooze(ctx context.Context, id string, until time.Time) error {
+	v.record(ctx, "Snooze")
 	return v.own(ctx, id, func(r *record) error {
 		switch {
 		case r.State != Running:

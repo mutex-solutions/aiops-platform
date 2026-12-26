@@ -24,9 +24,10 @@ const (
 // sign is the last sign of life of the client of a running job, "" for one that left none.
 type sign struct{ Client, At string }
 
-// watch gives the signs of life of the client until that has stopped, and gives back the jobs
-// of each client that gives none. A killed process leaves its jobs running, and River's rescuer
-// goes by the age of an attempt alone, which has to be longer than the longest one.
+// watch adds the queues of the classes to the client, gives its signs of life until it has
+// stopped, and gives back the jobs of each client that gives none. A killed process leaves its
+// jobs running, and River's rescuer goes by the age of an attempt alone, which has to be longer
+// than the longest one.
 //
 // The end of std stops the client: it fetches no more, waits for the handlers, whose contexts
 // end after SoftStop, and writes their results. The kernel runs no disposer before this
@@ -40,12 +41,28 @@ func (r *row) watch(std context.Context, pool *pgxpool.Pool, client *river.Clien
 	var stopped <-chan struct{}
 	var over <-chan time.Time
 	var w watcher
+	var missing []string
+	for _, class := range classes() { // for the jobs of any tenant, and of the platform
+		missing = append(missing, queueOf(class, cohort), queueOf(class, ""))
+	}
 	for ctx := std; ; {
+		var again <-chan time.Time
+		for len(missing) > 0 && std.Err() == nil {
+			name := missing[0]
+			if err := r.add(std, client, name); err != nil {
+				if again = time.After(time.Second); std.Err() == nil {
+					r.log.Warn("a queue of the jobs did not start and is tried again", "queue", name, "error", err)
+				}
+				break
+			}
+			missing = missing[1:]
+		}
 		if err := r.look(ctx, bound, pool, client.ID(), &w); err != nil && std.Err() == nil {
 			r.log.Warn("the clients of the jobs were not looked at and are again", "in", beatEvery, "error", err)
 		}
 		select {
 		case <-tick.C:
+		case <-again:
 		case <-ends:
 			ctx, bound, ends = context.WithoutCancel(std), time.Second, nil
 			stopped, over = client.Stopped(), time.After(r.cfg.SoftStop+resultsStop)
@@ -56,6 +73,21 @@ func (r *row) watch(std context.Context, pool *pgxpool.Pool, client *river.Clien
 			return
 		}
 	}
+}
+
+// add has the queue join the client, unless the row unloads. Add and Remove wait for a lock that
+// River's stop holds until the results are written, so end leaves the client alone meanwhile.
+func (r *row) add(std context.Context, client *river.Client[pgx.Tx], name string) error {
+	r.joins <- struct{}{}
+	defer func() { <-r.joins }()
+	if err := std.Err(); err != nil {
+		return err
+	}
+	err := client.Queues().Add(name, river.QueueConfig{MaxWorkers: r.cfg.Workers})
+	if err != nil && std.Err() == nil {
+		_ = client.Queues().Remove(std, name) // which River has nevertheless
+	}
+	return err
 }
 
 // look is one sign of life and one look at the others, for no longer than bound.

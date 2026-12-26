@@ -3,5 +3,6 @@
 # the database says that the schema is applied (ADR-064 decision 8). No row is named after
 # the database, so what names it in the output is an error of sql-postgres.
 - insert:
+    - {id: tenants, plugin: aiops/tenant-handle, roles: [api]}
     - {id: sql-postgres, plugin: aiops/sql-postgres, roles: [api], config: {dsn: "${env:AIOPS_REF_KERNDB}", rolePrefix: "${env:AIOPS_REF_KERNDB_PREFIX}"}}
     - {id: probe, plugin: aiops-test/sql-probe, roles: [api]}

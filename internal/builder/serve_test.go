@@ -13,19 +13,19 @@ import (
 	"golang.org/x/mod/modfile"
 )
 
-// servedDirs are the directories of the six modules that a release serves: the root
-// module and the five SDK modules (ADR-044 decision 28; ADR-063 decision 43).
-var servedDirs = []string{".", "sdk", "sdk/kernel", "sdk/testkit", "sdk/remote", "sdk/remotehost"}
+// servedDirs are the directories of the modules that a release serves: the root module, the five
+// SDK modules (ADR-044 decision 28; ADR-063 decision 43) and from S6a each module of contrib/.
+var servedDirs = []string{".", "sdk", "sdk/kernel", "sdk/testkit", "sdk/remote", "sdk/remotehost", "contrib/blob-dir"}
 
-// The builder serves the six modules, and the served copy of the go.mod of each, the
-// root module's and the five SDK modules', names the version in its require lines of
+// The builder serves the modules, and the served copy of the go.mod of each, the
+// root module's, the five SDK modules' and those of contrib/, names the version in its require lines of
 // the repository's modules and holds no replace line, and differs from the repository's
 // file in nothing else (ADR-060 decision 21; ADR-044 decisions 23 and 28).
 func TestServedGoMod(t *testing.T) {
 	const version = "v0.2.0-s2a.1"
 	for _, dir := range servedDirs {
 		t.Run(dir, func(t *testing.T) {
-			if m := strings.TrimSuffix(rootModule+"/"+dir, "/."); !slices.Contains(sdkModules, m) {
+			if m := strings.TrimSuffix(rootModule+"/"+dir, "/."); !ofRelease(m) {
 				t.Errorf("the builder does not serve %s", m)
 			}
 			orig, err := os.ReadFile(filepath.Join("..", "..", dir, "go.mod"))
@@ -55,7 +55,7 @@ func TestServedGoMod(t *testing.T) {
 	}
 }
 
-// One serving of the tree writes six zips that share no file, and a directory that
+// One serving of the tree writes a zip of each module, no two of which share a file, and a directory that
 // holds a go.mod is in the zip of no module above it (ADR-044 decision 29). So from S2b
 // the zip of sdk holds nothing under remote/ or remotehost/, and the handshake proto
 // with its freeze test travels in the zip of sdk/remote, in the directory it has. The
@@ -153,7 +153,7 @@ func rest(gomod string) string {
 		_ = f.DropReplace(r.Old.Path, r.Old.Version)
 	}
 	for _, r := range f.Require {
-		if slices.Contains(sdkModules, r.Mod.Path) {
+		if ofRelease(r.Mod.Path) {
 			_ = f.AddRequire(r.Mod.Path, "v0.0.0")
 		}
 	}

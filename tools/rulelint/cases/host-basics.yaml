@@ -1,0 +1,337 @@
+# The cases of the rule group host-basics in the test format of Prometheus, for the lint (ADR-026
+# decision 8): each rule has a case that fires, whose alerts are compared label by label with their
+# texts, and one that stays quiet. go run ./tools/rulelint -write . writes the digests.
+rule_files: [../../../dist/bundles/aiops-stack/rules/host-basics.yaml]
+evaluation_interval: 1m
+tests:
+  - name: a host whose agent is silent is down, for a day
+    interval: 1m
+    input_series:
+      - {series: 'alloy_build_info{instance="web-1", job="integrations/self", fleet_collector_id="acme.1", version="v1.21.3"}', values: '1x60'}
+      - {series: 'node_uname_info{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", nodename="web-1.example", sysname="Linux"}', values: '1x60'}
+      - {series: 'alloy_build_info{instance="web-1", job="integrations/self", fleet_collector_id="acme.2", version="v1.21.3"}', values: '1x30'}
+      - {series: 'alloy_build_info{instance="web-1", job="integrations/self", fleet_collector_id="acme.3", version="v1.21.3"}', values: '1x2000'}
+      - {series: 'alloy_build_info{cluster="prod", instance="c", job="integrations/alloy"}', values: '1x30'}
+    alert_rule_test:
+      - {eval_time: 38m, alertname: HostDown, exp_alerts: []}
+      - eval_time: 45m
+        alertname: HostDown
+        exp_alerts:
+          - exp_labels: {fleet_collector_id: "acme.2", rule_id: host-down, rule_pack: host-basics, signal_type: down, severity: critical}
+            exp_annotations:
+              summary: 'Host acme.2 sends nothing any more'
+              description: 'Its agent sent series in the last day and none in the last five minutes, so the host, its network or its agent is down. Threshold: five minutes without a series, which are five scrapes, held for 5 more, so a restart raises nothing. An absent series is compared with the last day alone: this alert ends a day after the host went away, repaired or not. Revoke the agent of a host that is retired, and silence this alert once.'
+              source: ours
+              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+      - eval_time: 75m
+        alertname: HostDown
+        exp_alerts:
+          - exp_labels: {fleet_collector_id: "acme.2", rule_id: host-down, rule_pack: host-basics, signal_type: down, severity: critical}
+            exp_annotations:
+              summary: 'Host acme.2 sends nothing any more'
+              description: 'Its agent sent series in the last day and none in the last five minutes, so the host, its network or its agent is down. Threshold: five minutes without a series, which are five scrapes, held for 5 more, so a restart raises nothing. An absent series is compared with the last day alone: this alert ends a day after the host went away, repaired or not. Revoke the agent of a host that is retired, and silence this alert once.'
+              source: ours
+              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+          - exp_labels: {fleet_collector_id: "acme.1", rule_id: host-down, rule_pack: host-basics, signal_type: down, severity: critical}
+            exp_annotations:
+              summary: 'Host web-1.example sends nothing any more'
+              description: 'Its agent sent series in the last day and none in the last five minutes, so the host, its network or its agent is down. Threshold: five minutes without a series, which are five scrapes, held for 5 more, so a restart raises nothing. An absent series is compared with the last day alone: this alert ends a day after the host went away, repaired or not. Revoke the agent of a host that is retired, and silence this alert once.'
+              source: ours
+              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+      - {eval_time: 1510m, alertname: HostDown, exp_alerts: []}
+  - name: an agent that takes a new version, or restarts, is there
+    interval: 1m
+    input_series:
+      - {series: 'alloy_build_info{instance="web-1", job="integrations/self", fleet_collector_id="acme.1", version="v1.21.3"}', values: '1x60 _x100'}
+      - {series: 'alloy_build_info{instance="web-1", job="integrations/self", fleet_collector_id="acme.1", version="v1.21.4"}', values: '_x63 1x100'}
+    alert_rule_test:
+      - {eval_time: 64m, alertname: HostDown, exp_alerts: []}
+      - {eval_time: 70m, alertname: HostDown, exp_alerts: []}
+      - {eval_time: 120m, alertname: HostDown, exp_alerts: []}
+  - name: a node that its cluster calls not ready is down
+    interval: 1m
+    input_series:
+      - {series: 'kube_node_status_condition{instance="ksm", job="ksm", cluster="prod", node="node-1", condition="Ready", status="true"}', values: '0x90'}
+      - {series: 'kube_node_status_condition{instance="ksm", job="ksm", cluster="prod", node="node-1", condition="Ready", status="unknown"}', values: '1x90'}
+      - {series: 'kube_node_spec_unschedulable{instance="ksm", job="ksm", cluster="prod", node="node-1"}', values: '0x90'}
+      - {series: 'kube_node_status_condition{instance="ksm", job="ksm", cluster="prod", node="node-2", condition="Ready", status="true"}', values: '1x90'}
+      - {series: 'kube_node_spec_unschedulable{instance="ksm", job="ksm", cluster="prod", node="node-2"}', values: '0x90'}
+      - {series: 'kube_node_status_condition{instance="ksm", job="ksm", cluster="prod", node="node-3", condition="Ready", status="true"}', values: '0x90'}
+      - {series: 'kube_node_spec_unschedulable{instance="ksm", job="ksm", cluster="prod", node="node-3"}', values: '1x90'}
+    alert_rule_test:
+      - {eval_time: 4m, alertname: NodeDown, exp_alerts: []}
+      - eval_time: 6m
+        alertname: NodeDown
+        exp_alerts:
+          - exp_labels: {cluster: prod, node: node-1, rule_id: node-down, rule_pack: host-basics, signal_type: down, severity: critical}
+            exp_annotations:
+              summary: 'Node node-1 of prod is not ready'
+              description: 'The cluster itself reports it, and the alert stands as long as the cluster does so. Threshold: 5 minutes, about when the cluster starts to move the pods away. A node that is cordoned raises nothing, since somebody works on it.'
+              source: kubernetes-mixin version-1.5.6 Apache-2.0 KubeNodeNotReady, changed
+              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+      - eval_time: 80m
+        alertname: NodeDown
+        exp_alerts:
+          - exp_labels: {cluster: prod, node: node-1, rule_id: node-down, rule_pack: host-basics, signal_type: down, severity: critical}
+            exp_annotations:
+              summary: 'Node node-1 of prod is not ready'
+              description: 'The cluster itself reports it, and the alert stands as long as the cluster does so. Threshold: 5 minutes, about when the cluster starts to move the pods away. A node that is cordoned raises nothing, since somebody works on it.'
+              source: kubernetes-mixin version-1.5.6 Apache-2.0 KubeNodeNotReady, changed
+              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+  - name: a node that is ready is not down, whatever else presses it
+    interval: 1m
+    input_series:
+      - {series: 'kube_node_status_condition{instance="ksm", job="ksm", cluster="prod", node="node-1", condition="Ready", status="true"}', values: '1x90'}
+      - {series: 'kube_node_status_condition{instance="ksm", job="ksm", cluster="prod", node="node-1", condition="MemoryPressure", status="true"}', values: '1x90'}
+      - {series: 'kube_node_spec_unschedulable{instance="ksm", job="ksm", cluster="prod", node="node-1"}', values: '0x90'}
+    alert_rule_test:
+      - {eval_time: 30m, alertname: NodeDown, exp_alerts: []}
+  - name: the filesystem that fills is named, and none that stands still or is in memory
+    interval: 1m
+    input_series:
+      - {series: 'node_uname_info{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", nodename="web-1.example", sysname="Linux"}', values: '1x2000'}
+      - {series: 'node_filesystem_size_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '1000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '100x500'}
+      - {series: 'node_filesystem_readonly{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '0x500'}
+      - {series: 'node_filesystem_size_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sdb1", fstype="xfs", mountpoint="/var"}', values: '100000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sdb1", fstype="xfs", mountpoint="/var"}', values: '30000-50x500'}
+      - {series: 'node_filesystem_readonly{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sdb1", fstype="xfs", mountpoint="/var"}', values: '0x500'}
+      - {series: 'node_filesystem_size_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="tmpfs", fstype="tmpfs", mountpoint="/run"}', values: '100x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="tmpfs", fstype="tmpfs", mountpoint="/run"}', values: '0x500'}
+      - {series: 'node_filesystem_readonly{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="tmpfs", fstype="tmpfs", mountpoint="/run"}', values: '0x500'}
+      - {series: 'node_filesystem_size_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '1000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '100x500'}
+      - {series: 'node_filesystem_readonly{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '0x500'}
+      - {series: 'node_filesystem_size_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sdb1", fstype="xfs", mountpoint="/var"}', values: '100000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sdb1", fstype="xfs", mountpoint="/var"}', values: '30000-50x500'}
+      - {series: 'node_filesystem_readonly{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sdb1", fstype="xfs", mountpoint="/var"}', values: '0x500'}
+      - {series: 'node_filesystem_size_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="tmpfs", fstype="tmpfs", mountpoint="/run"}', values: '100x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="tmpfs", fstype="tmpfs", mountpoint="/run"}', values: '0x500'}
+      - {series: 'node_filesystem_readonly{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="tmpfs", fstype="tmpfs", mountpoint="/run"}', values: '0x500'}
+    alert_rule_test:
+      - {eval_time: 325m, alertname: HostFilesystemSpace, exp_alerts: []}
+      - eval_time: 410m
+        alertname: HostFilesystemSpace
+        exp_alerts:
+          - exp_labels: {fleet_collector_id: "acme.1", rule_id: host-filesystem-space, rule_pack: host-basics, signal_type: saturated, severity: warning}
+            exp_annotations:
+              summary: 'Host web-1.example runs out of space on a filesystem'
+              description: '9.5% is left on the worst one. Thresholds: less than 15 %, so a trend on a filesystem with much room left raises nothing; and by the trend of the last six hours less than 1 % within a day, which a full filesystem has already; held for 30 minutes, so a job that cleans up behind itself raises nothing. Filesystems in memory and of servers elsewhere are left out.'
+              worst: '/var on /dev/sdb1, 9.5% left'
+              source: node-mixin v1.12.1 Apache-2.0 NodeFilesystemSpaceFillingUp, NodeFilesystemAlmostOutOfSpace, changed
+              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+      - {eval_time: 385m, alertname: NodeFilesystemSpace, exp_alerts: []}
+      - eval_time: 410m
+        alertname: NodeFilesystemSpace
+        exp_alerts:
+          - exp_labels: {cluster: prod, node: node-1, rule_id: node-filesystem-space, rule_pack: host-basics, signal_type: saturated, severity: warning}
+            exp_annotations:
+              summary: 'Node node-1 of prod runs out of space on a filesystem'
+              description: '9.5% is left on the worst one. Thresholds: less than 12 %, below the 15 % where the kubelet starts to remove images and above the 10 % where it evicts pods; and by the trend of the last six hours less than 1 % within a day, which a full filesystem has already; held for 30 minutes, so a job that cleans up behind itself raises nothing. Filesystems in memory and of servers elsewhere are left out.'
+              worst: '/var on /dev/sdb1, 9.5% left'
+              source: node-mixin v1.12.1 Apache-2.0 NodeFilesystemSpaceFillingUp, NodeFilesystemAlmostOutOfSpace, changed
+              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+  - name: a full filesystem has nothing left to run out of
+    interval: 1m
+    input_series:
+      - {series: 'node_uname_info{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", nodename="web-1.example", sysname="Linux"}', values: '1x2000'}
+      - {series: 'node_filesystem_size_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '1000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '5x500'}
+      - {series: 'node_filesystem_readonly{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '0x500'}
+      - {series: 'node_filesystem_size_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '1000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '5x500'}
+      - {series: 'node_filesystem_readonly{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '0x500'}
+    alert_rule_test:
+      - {eval_time: 29m, alertname: HostFilesystemSpace, exp_alerts: []}
+      - eval_time: 31m
+        alertname: HostFilesystemSpace
+        exp_alerts:
+          - exp_labels: {fleet_collector_id: "acme.1", rule_id: host-filesystem-space, rule_pack: host-basics, signal_type: saturated, severity: warning}
+            exp_annotations:
+              summary: 'Host web-1.example runs out of space on a filesystem'
+              description: '0.5% is left on the worst one. Thresholds: less than 15 %, so a trend on a filesystem with much room left raises nothing; and by the trend of the last six hours less than 1 % within a day, which a full filesystem has already; held for 30 minutes, so a job that cleans up behind itself raises nothing. Filesystems in memory and of servers elsewhere are left out.'
+              worst: '/ on /dev/sda1, 0.5% left'
+              source: node-mixin v1.12.1 Apache-2.0 NodeFilesystemSpaceFillingUp, NodeFilesystemAlmostOutOfSpace, changed
+              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+      - eval_time: 31m
+        alertname: NodeFilesystemSpace
+        exp_alerts:
+          - exp_labels: {cluster: prod, node: node-1, rule_id: node-filesystem-space, rule_pack: host-basics, signal_type: saturated, severity: warning}
+            exp_annotations:
+              summary: 'Node node-1 of prod runs out of space on a filesystem'
+              description: '0.5% is left on the worst one. Thresholds: less than 12 %, below the 15 % where the kubelet starts to remove images and above the 10 % where it evicts pods; and by the trend of the last six hours less than 1 % within a day, which a full filesystem has already; held for 30 minutes, so a job that cleans up behind itself raises nothing. Filesystems in memory and of servers elsewhere are left out.'
+              worst: '/ on /dev/sda1, 0.5% left'
+              source: node-mixin v1.12.1 Apache-2.0 NodeFilesystemSpaceFillingUp, NodeFilesystemAlmostOutOfSpace, changed
+              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+  - name: a filesystem with room, one that is read-only and a short peak raise nothing
+    interval: 1m
+    input_series:
+      - {series: 'node_filesystem_size_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '100000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '90000-100x500'}
+      - {series: 'node_filesystem_readonly{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '0x500'}
+      - {series: 'node_filesystem_size_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sdb1", fstype="xfs", mountpoint="/var"}', values: '1000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sdb1", fstype="xfs", mountpoint="/var"}', values: '0x500'}
+      - {series: 'node_filesystem_readonly{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sdb1", fstype="xfs", mountpoint="/var"}', values: '1x500'}
+      - {series: 'node_filesystem_size_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sdc1", fstype="xfs", mountpoint="/data"}', values: '1000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sdc1", fstype="xfs", mountpoint="/data"}', values: '500x100 100-9x8 28x5 500x380'}
+      - {series: 'node_filesystem_readonly{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sdc1", fstype="xfs", mountpoint="/data"}', values: '0x500'}
+      - {series: 'node_filesystem_size_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '100000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '90000-100x500'}
+      - {series: 'node_filesystem_readonly{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '0x500'}
+      - {series: 'node_filesystem_size_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sdb1", fstype="xfs", mountpoint="/var"}', values: '1000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sdb1", fstype="xfs", mountpoint="/var"}', values: '0x500'}
+      - {series: 'node_filesystem_readonly{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sdb1", fstype="xfs", mountpoint="/var"}', values: '1x500'}
+      - {series: 'node_filesystem_size_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sdc1", fstype="xfs", mountpoint="/data"}', values: '1000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sdc1", fstype="xfs", mountpoint="/data"}', values: '500x100 100-9x8 28x5 500x380'}
+      - {series: 'node_filesystem_readonly{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sdc1", fstype="xfs", mountpoint="/data"}', values: '0x500'}
+    alert_rule_test:
+      - {eval_time: 100m, alertname: HostFilesystemSpace, exp_alerts: []}
+      - {eval_time: 118m, alertname: HostFilesystemSpace, exp_alerts: []}
+      - {eval_time: 300m, alertname: HostFilesystemSpace, exp_alerts: []}
+      - {eval_time: 118m, alertname: NodeFilesystemSpace, exp_alerts: []}
+      - {eval_time: 300m, alertname: NodeFilesystemSpace, exp_alerts: []}
+  - name: a host with little memory
+    interval: 1m
+    input_series:
+      - {series: 'node_uname_info{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", nodename="web-1.example", sysname="Linux"}', values: '1x2000'}
+      - {series: 'node_memory_MemTotal_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1"}', values: '1000x90'}
+      - {series: 'node_memory_MemAvailable_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1"}', values: '80x90'}
+      - {series: 'node_memory_MemTotal_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes"}', values: '1000x90'}
+      - {series: 'node_memory_MemAvailable_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes"}', values: '60x90'}
+    alert_rule_test:
+      - {eval_time: 14m, alertname: HostMemory, exp_alerts: []}
+      - eval_time: 16m
+        alertname: HostMemory
+        exp_alerts:
+          - exp_labels: {fleet_collector_id: "acme.1", rule_id: host-memory, rule_pack: host-basics, signal_type: saturated, severity: warning}
+            exp_annotations:
+              summary: 'Host web-1.example has little memory left'
+              description: '8% of its memory is available. Threshold: 10 % for 15 minutes. What is available counts the caches that the kernel can drop, so a host below it is near the point where a process is killed.'
+              source: node-mixin v1.12.1 Apache-2.0 NodeMemoryHighUtilization, changed
+              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+      - {eval_time: 14m, alertname: NodeMemory, exp_alerts: []}
+      - eval_time: 16m
+        alertname: NodeMemory
+        exp_alerts:
+          - exp_labels: {cluster: prod, node: node-1, rule_id: node-memory, rule_pack: host-basics, signal_type: saturated, severity: warning}
+            exp_annotations:
+              summary: 'Node node-1 of prod has little memory left'
+              description: '6% of its memory is available. Threshold: 10 % for 15 minutes. What is available counts the caches that the kernel can drop, so a host below it is near the point where a process is killed.'
+              source: node-mixin v1.12.1 Apache-2.0 NodeMemoryHighUtilization, changed
+              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+  - name: a host with enough memory, or with a peak
+    interval: 1m
+    input_series:
+      - {series: 'node_uname_info{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", nodename="web-1.example", sysname="Linux"}', values: '1x2000'}
+      - {series: 'node_memory_MemTotal_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1"}', values: '1000x90'}
+      - {series: 'node_memory_MemAvailable_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1"}', values: '80x10 500x70'}
+      - {series: 'node_memory_MemTotal_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes"}', values: '1000x90'}
+      - {series: 'node_memory_MemAvailable_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes"}', values: '110x90'}
+    alert_rule_test:
+      - {eval_time: 12m, alertname: HostMemory, exp_alerts: []}
+      - {eval_time: 60m, alertname: HostMemory, exp_alerts: []}
+      - {eval_time: 60m, alertname: NodeMemory, exp_alerts: []}
+  - name: a filesystem that turns read-only, for a day
+    interval: 1m
+    input_series:
+      - {series: 'node_uname_info{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", nodename="web-1.example", sysname="Linux"}', values: '1x2000'}
+      - {series: 'node_filesystem_size_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '1000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '500x2000'}
+      - {series: 'node_filesystem_readonly{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '0x60 1x2000'}
+      - {series: 'node_filesystem_size_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sdb1", fstype="xfs", mountpoint="/var"}', values: '1000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sdb1", fstype="xfs", mountpoint="/var"}', values: '500x2000'}
+      - {series: 'node_filesystem_readonly{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sdb1", fstype="xfs", mountpoint="/var"}', values: '0x500'}
+      - {series: 'node_filesystem_size_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sr0", fstype="udf", mountpoint="/media"}', values: '1000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sr0", fstype="udf", mountpoint="/media"}', values: '0x2000'}
+      - {series: 'node_filesystem_readonly{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sr0", fstype="udf", mountpoint="/media"}', values: '1x2000'}
+      - {series: 'node_filesystem_size_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '1000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '500x2000'}
+      - {series: 'node_filesystem_readonly{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '0x60 1x2000'}
+      - {series: 'node_filesystem_size_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sdb1", fstype="xfs", mountpoint="/var"}', values: '1000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sdb1", fstype="xfs", mountpoint="/var"}', values: '500x2000'}
+      - {series: 'node_filesystem_readonly{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sdb1", fstype="xfs", mountpoint="/var"}', values: '0x500'}
+      - {series: 'node_filesystem_size_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sr0", fstype="udf", mountpoint="/media"}', values: '1000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sr0", fstype="udf", mountpoint="/media"}', values: '0x2000'}
+      - {series: 'node_filesystem_readonly{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sr0", fstype="udf", mountpoint="/media"}', values: '1x2000'}
+    alert_rule_test:
+      - {eval_time: 64m, alertname: HostFilesystemReadOnly, exp_alerts: []}
+      - eval_time: 70m
+        alertname: HostFilesystemReadOnly
+        exp_alerts:
+          - exp_labels: {fleet_collector_id: "acme.1", rule_id: host-filesystem-read-only, rule_pack: host-basics, signal_type: faulty, severity: warning}
+            exp_annotations:
+              summary: 'Host web-1.example has a filesystem that became read-only'
+              description: 'It was writable within the last day. The kernel does this to a filesystem on which it found an error, and what writes there fails. Threshold: 5 minutes, longer than a remount by hand for a short piece of work. One that was mounted read-only from the start raises nothing. For the same reason this alert ends a day after the change, repaired or not.'
+              worst: '/ on /dev/sda1'
+              source: ours
+              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+      - eval_time: 70m
+        alertname: NodeFilesystemReadOnly
+        exp_alerts:
+          - exp_labels: {cluster: prod, node: node-1, rule_id: node-filesystem-read-only, rule_pack: host-basics, signal_type: faulty, severity: warning}
+            exp_annotations:
+              summary: 'Node node-1 of prod has a filesystem that became read-only'
+              description: 'It was writable within the last day. The kernel does this to a filesystem on which it found an error, and what writes there fails. Threshold: 5 minutes, longer than a remount by hand for a short piece of work. One that was mounted read-only from the start raises nothing. For the same reason this alert ends a day after the change, repaired or not.'
+              worst: '/ on /dev/sda1'
+              source: ours
+              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+      - {eval_time: 1520m, alertname: HostFilesystemReadOnly, exp_alerts: []}
+      - {eval_time: 1520m, alertname: NodeFilesystemReadOnly, exp_alerts: []}
+  - name: a filesystem that was never writable is as it should be
+    interval: 1m
+    input_series:
+      - {series: 'node_uname_info{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", nodename="web-1.example", sysname="Linux"}', values: '1x2000'}
+      - {series: 'node_filesystem_size_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '1000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '500x500'}
+      - {series: 'node_filesystem_readonly{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '1x500'}
+      - {series: 'node_filesystem_size_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '1000x500'}
+      - {series: 'node_filesystem_avail_bytes{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '500x500'}
+      - {series: 'node_filesystem_readonly{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '1x500'}
+    alert_rule_test:
+      - {eval_time: 60m, alertname: HostFilesystemReadOnly, exp_alerts: []}
+      - {eval_time: 60m, alertname: NodeFilesystemReadOnly, exp_alerts: []}
+  - name: a clock that is off, and one that nothing synchronises
+    interval: 1m
+    input_series:
+      - {series: 'node_uname_info{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", nodename="web-1.example", sysname="Linux"}', values: '1x2000'}
+      - {series: 'node_timex_offset_seconds{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1"}', values: '-0.2x90'}
+      - {series: 'node_timex_sync_status{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1"}', values: '1x90'}
+      - {series: 'node_timex_maxerror_seconds{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1"}', values: '0.1x90'}
+      - {series: 'node_timex_offset_seconds{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes"}', values: '0x90'}
+      - {series: 'node_timex_sync_status{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes"}', values: '0x90'}
+      - {series: 'node_timex_maxerror_seconds{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes"}', values: '16x90'}
+    alert_rule_test:
+      - {eval_time: 9m, alertname: HostClockDrift, exp_alerts: []}
+      - eval_time: 11m
+        alertname: HostClockDrift
+        exp_alerts:
+          - exp_labels: {fleet_collector_id: "acme.1", rule_id: host-clock-drift, rule_pack: host-basics, signal_type: faulty, severity: warning}
+            exp_annotations:
+              summary: 'Host web-1.example has a clock that is off or that nothing synchronises'
+              description: 'Times in its logs, traces and tokens do not fit those of other hosts. Thresholds: 0.05 s off, more than a call between two hosts takes, or no source of time and an error of 16 s, at which the kernel itself calls its clock not synchronised; held for 10 minutes, so a correction that is under way ends first.'
+              source: node-mixin v1.12.1 Apache-2.0 NodeClockSkewDetected, NodeClockNotSynchronising, changed
+              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+      - {eval_time: 9m, alertname: NodeClockDrift, exp_alerts: []}
+      - eval_time: 11m
+        alertname: NodeClockDrift
+        exp_alerts:
+          - exp_labels: {cluster: prod, node: node-1, rule_id: node-clock-drift, rule_pack: host-basics, signal_type: faulty, severity: warning}
+            exp_annotations:
+              summary: 'Node node-1 of prod has a clock that is off or that nothing synchronises'
+              description: 'Times in its logs, traces and tokens do not fit those of other hosts. Thresholds: 0.05 s off, more than a call between two hosts takes, or no source of time and an error of 16 s, at which the kernel itself calls its clock not synchronised; held for 10 minutes, so a correction that is under way ends first.'
+              source: node-mixin v1.12.1 Apache-2.0 NodeClockSkewDetected, NodeClockNotSynchronising, changed
+              rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+  - name: a clock that is right, and one that is being corrected
+    interval: 1m
+    input_series:
+      - {series: 'node_uname_info{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1", nodename="web-1.example", sysname="Linux"}', values: '1x2000'}
+      - {series: 'node_timex_offset_seconds{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1"}', values: '0.001x90'}
+      - {series: 'node_timex_sync_status{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1"}', values: '1x90'}
+      - {series: 'node_timex_maxerror_seconds{instance="web-1", job="integrations/unix", fleet_collector_id="acme.1", host_name="web-1"}', values: '0.1x90'}
+      - {series: 'node_timex_offset_seconds{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes"}', values: '0.3-0.05x5 0.01x90'}
+      - {series: 'node_timex_sync_status{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes"}', values: '0x5 1x90'}
+      - {series: 'node_timex_maxerror_seconds{instance="node-1", job="integrations/node_exporter", cluster="prod", source="kubernetes"}', values: '1x90'}
+    alert_rule_test:
+      - {eval_time: 60m, alertname: HostClockDrift, exp_alerts: []}
+      - {eval_time: 12m, alertname: NodeClockDrift, exp_alerts: []}
+      - {eval_time: 60m, alertname: NodeClockDrift, exp_alerts: []}

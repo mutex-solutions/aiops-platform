@@ -100,7 +100,7 @@ func Generate(dir string) (Result, error) {
 		return Result{}, fmt.Errorf("%s: %w", t.ID, err)
 	}
 	fakes := injected(defs, g.Uses)
-	if err := fakesProvide(fakes, g.Provides); err != nil {
+	if err := fakesProvide(slices.DeleteFunc(slices.Clone(fakes), leavesOut), g.Provides); err != nil {
 		return Result{}, fmt.Errorf("%s: %w", t.ID, err)
 	}
 	if srcErr != nil {
@@ -130,12 +130,15 @@ func Generate(dir string) (Result, error) {
 	for _, k := range g.Registers {
 		registers = append(registers, k.Key)
 	}
-	home := slices.ContainsFunc(g.Uses, func(u plugin.Use) bool { return u.Key == "cmdline" })
-	if r.Files[CycleFile], err = cycleTest(t, fakes, registers, config, home); err != nil {
+	beside := mounted{Fakes: fakes, Config: config, Home: slices.ContainsFunc(g.Uses, func(u plugin.Use) bool { return u.Key == "cmdline" }),
+		Beside: fakesProvide(fakes, g.Provides) != nil,
+		Bound:  slices.ContainsFunc(g.Uses, func(u plugin.Use) bool { return strings.HasSuffix(u.Key, boundSuffix) })}
+	if r.Files[CycleFile], err = cycleTest(t, beside, registers); err != nil {
 		return Result{}, err
 	}
 	if slices.Contains(m.Scope, "process") {
-		if r.Files[TenantsFile], err = tenantsTest(t); err != nil {
+		beside.Fakes = heard(defs, fakes, g)
+		if r.Files[TenantsFile], err = tenantsTest(t, beside); err != nil {
 			return Result{}, err
 		}
 	}
@@ -501,14 +504,29 @@ func injected(defs []Definition, uses []plugin.Use) []Definition {
 	return out
 }
 
+// heard returns the definitions of defs that are in fakes or that own a hook on which the
+// plugin listens and no key that it provides: the fake of the owner dispatches the hook, so
+// the two-tenant case drives the listener (ADR-065 decision 16, the addition of 2026-12-23).
+func heard(defs, fakes []Definition, g plugin.Generated) []Definition {
+	var out []Definition
+	for _, d := range defs {
+		owns := slices.ContainsFunc(g.Hooks, func(h plugin.HookRef) bool { _, ok := d.Hooks[h.Hook]; return ok })
+		if owns && fakesProvide([]Definition{d}, g.Provides) == nil || slices.ContainsFunc(fakes, func(f Definition) bool { return f.Path == d.Path }) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 // fakesProvide fails when a key of provides belongs to a definition of fakes. The
 // fake of a definition provides every key the definition declares, so the cycle
-// test would mount two providers of the key and could never pass.
+// test would mount two providers of the key and could never pass. One that leavesOut keys is
+// not asked, and a bound view is of no fake: tenant-trees alone provides it.
 func fakesProvide(fakes []Definition, provides []plugin.KeyRef) error {
 	var errs []error
 	for _, d := range fakes {
 		for _, k := range provides {
-			if _, ok := d.Classes[k.Key]; ok && k.Major == d.Major {
+			if _, ok := d.Classes[k.Key]; ok && k.Major == d.Major && !strings.HasSuffix(k.Key, boundSuffix) {
 				errs = append(errs, fmt.Errorf("it provides %s@%d, a key of %s, whose fake the cycle test mounts for the key it injects and which provides every key of the definition; "+
 					"declare the keys a plugin provides apart from those it injects", k.Key, k.Major, d.Path))
 			}

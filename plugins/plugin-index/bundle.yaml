@@ -1,0 +1,3 @@
+# The row of aiops/plugin-index as an artifact carries it: one row, disabled.
+- insert:
+    - {id: plugin-index, plugin: aiops/plugin-index, roles: [worker], enabled: false}

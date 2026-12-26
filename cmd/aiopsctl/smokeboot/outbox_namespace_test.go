@@ -17,6 +17,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/boot"
 	durable "github.com/mutex-solutions/aiops-platform/plugins/durable"
 	sqlplatform "github.com/mutex-solutions/aiops-platform/plugins/sql-platform"
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
@@ -242,10 +243,12 @@ func outboxRights(providers ...string) []string {
 	return out
 }
 
-// boot imports no definition, so it holds a copy of the name that events fixes.
+// boot imports no definition, so it holds a copy of the names that events and audit fix.
 func TestDefinitionOwnedNamesAgree(t *testing.T) {
-	if got, ok := boot.DefinitionOwnedNamespace(events.Outbox.Key.Name()); !ok || got != events.Outbox.Name {
-		t.Errorf("boot names the namespace of events %q, %t; the definition %q", got, ok, events.Outbox.Name)
+	for _, ns := range []sd.Namespace{events.Outbox, audit.Chains} {
+		if got, ok := boot.DefinitionOwnedNamespace(ns.Key.Name()); !ok || got != ns.Name {
+			t.Errorf("boot names the namespace of %s %q, %t; the definition %q", ns.Key.Name(), got, ok, ns.Name)
+		}
 	}
 }
 

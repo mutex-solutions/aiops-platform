@@ -106,3 +106,33 @@ func TestRelayPreservesConcurrentStreamsAndHalfClose(t *testing.T) {
 		t.Fatal("relay survived listener close")
 	}
 }
+
+// The store answers for its own limit, by an error with a name: a relay that closes a connection
+// that the store would take shows its client an end of file.
+func TestRelayTakesEveryConnectionOfTheDatabase(t *testing.T) {
+	listen := func() *net.TCPListener {
+		l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		return l
+	}
+	upstream, relay := listen(), listen()
+	go func() { _ = forwardStore(relay, upstream.Addr().String()) }()
+	if err := upstream.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for i := range databaseConnections + 1 {
+		client, err := net.DialTCP("tcp4", nil, relay.Addr().(*net.TCPAddr))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		server, err := upstream.AcceptTCP()
+		if err != nil {
+			t.Fatalf("connection %d does not reach the store: %v", i+1, err)
+		}
+		defer server.Close()
+	}
+}

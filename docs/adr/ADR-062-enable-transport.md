@@ -1052,8 +1052,161 @@ addition of the same date).
     the unload that waits for no purge, `durable` gives up the wait for its lock when the
     context of the purge ends (each decided under the owner's delegation of 2026-12-05).
 
+    Note of 2026-12-24 (S7; ADR-042 decision 11): the request may hold `"cleared":["<name>"]`,
+    the external namespaces that the operator cleared by hand, in minor 0.4 of `reload`. The
+    row records them with `durablePurge.Cleared` as `uid <n>`, its own, before the purge, and
+    the answer lists each with the kind `external`. The cause `not-recorded` joins the list of
+    decision 7: a name is not on record, the text names it, and nothing was written. A process
+    of an earlier release ignores the field, as version 1 has it, and answers `no-reconciler`.
+    The reader of a request moves to `internal/socket`, since the row stands at its line cap.
+
 The golden file of decision 18 gains the lines of both requests, their answers and the
 three causes. No line that it holds changes. **Tests** that each fail on their base: the
 round trip of every new form; `drained` against the real row, with a true answer, a false
 one and a provider with no registration; `purge` against the real row, for each cause and
 with a client that leaves; and the cycle test of the row with and without `durable`.
+
+## Addition of 2026-12-23 (S6a, the end of the socket; ADR-067 decisions 9 to 12)
+
+Status: dated addition of 2026-12-23 under the owner's delegation of 2026-12-05, accepted
+with ADR-067, the scope of S6a. Decision 15 has "the S6a ADR" fix the request that takes the
+place of the socket. Decisions 15 and 25 are carried out as they are written: the
+commit that moves the four commands removes `reload-socket` from `aiops-core`, its
+consumer bindings, its vet entries, that of the client's dial among them, and the wire
+types. No path beside `admin-api` and `plugin-manager` is left.
+
+- **A site with no identity issuer** keeps its live commands. `aiopsctl` signs a token for
+  each request with a key pair of the site, which only the site user can read, and the row
+  `identity-site-operator` of `aiops-selfhost` verifies it. The boundary is the one of
+  decision 5, the site user. It is a service token, which `02` §2.3 names, so question
+  Q7 (b), a peer check in place of a credential, stays not taken.
+- **The outcomes** of decision 11, the windows of decisions 9 and 10 with `--connect-wait`
+  and `--wait`, and `status.json` with `process.lock` stay. `status.json` keeps `phase`,
+  `profile` and `role` for the client after S6a too.
+- **`drained` and `purge`** (decisions 28 and 29) move in the same commit, as routes.
+- The order is a condition: the row leaves only when the new route is proven on a profile
+  with no issuer, for a kernel on the host and for one in a container. Until that commit
+  everything above holds.
+
+## Note of 2026-12-24 (S6a; ADR-067 decision 11): the socket is gone
+
+Decisions 15 and 25 are carried out. The row `reload-socket`, its plugin, its consumer bindings,
+`net.ListenUnix` and `net.DialUnix` of the vet lists and the wire types in `sdk/def/reload/v0` left in the
+commit that moved the commands. Decisions 1 to 7, 12 to 14 and 16 to 24 are a record of what stood until then,
+but for these:
+
+- **Decision 2, `--bundles`.** A server whose `--bundles` names another directory still refuses to start while its
+  profile enables the row that takes the commands, now `plugin-manager`, for the reason it had.
+- **Decisions 8, 9 and 24.** `status.json`, `process.lock` and the type that reads the first stay.
+- **Decisions 9 to 11.** The windows, the second submission and the outcomes hold on the route, line for line; the
+  table is run by the same test, `TestEnableOutcomesOnARunningProcess`. What asks again by an id is a `GET` of the operation.
+- **Decision 18.** The cases of the peer check went with the check. In their place: the key of the site operator, the
+  audience of its token and another process on the port.
+- **Decision 27.** `plugin smoke` boots with no patch of that kind, since no row of `aiops-core` needs one.
+- **Decisions 28, 29 and 31** are routes of `/v1/admin/plugins`, with the same fields.
+
+## Addition of 2026-12-23 (S5, the dial rule; ADR-061 decision 38; ADR-064 decision 19)
+
+Status: **accepted 2026-12-23 under the owner's delegation of 2026-12-05**, with the choices of
+the package that built it (the note at the end of decision 30); what stays open is named there
+as open and is for the scope record of S5. The step that builds
+`dialer` names the exceptions of the dial rule (ADR-064 decision 19) and says how the
+operations plugin dials (ADR-061 decision 38). Decision 14 holds the list, so the text is
+here. Decisions 13, 14 and 22 hold as written: the rule binds every plugin, and each
+exception is an entry of the one list by plugin id.
+
+30. **The exceptions of the dial rule.** Plugin vet refuses, in the code of a plugin, each
+    name that dials or is an HTTP client of the standard library: `net.Dial*`, which holds
+    `net.Dialer`; `tls.Dial*`; `http.Client`, `http.Transport`, their two defaults and the
+    calls that use them; `httputil.ReverseProxy` and its constructor, which use the default
+    transport where they are given none; the dials of `net/smtp`, `net/textproto`, `net/rpc`
+    and `log/syslog`; and `Connect` of `syscall` and `unix`. It refuses with them the connects of pgx and the `Dial` of the
+    kernel side of the remote protocol, a dial under the rule by ADR-041 decision 28. The
+    type `*http.Client` is not refused, since `dialer.Client` returns it.
+    - Six plugins are named beside the provider, `aiops/dialer-guarded`, each with the
+      names that it uses and no other:
+
+      | Plugin | What it dials | Names |
+      |---|---|---|
+      | `aiops/sql-postgres`, `aiops/sql-platform` | the database of its row | `pgxpool.NewWithConfig` |
+      | `aiops/blob-s3` | the endpoint of its row | `net.Dialer`, `http.Client`, `http.Transport` |
+      | `aiops/operations` | the socket of decision 3 (decision 22) | `net.DialUnix` |
+      | `aiops/operations` | an OCI registry | `net.Dialer`, `http.Client`, `http.Transport`, `http.DefaultTransport` |
+      | `aiops/remote` | a remote instance (ADR-041 decision 45) | `kernelside.Dial` |
+
+    - Each of them dials what the operator names, in a row, a site file or a command, and
+      none dials what a tenant supplies, which is what `dialer` exists for (`00` §5.7). Mail
+      and OIDC go through `dialer`.
+    - **How the operations plugin dials** (ADR-061 decision 38): directly. Its row is in
+      `aiops-cli` alone, so it runs in `aiopsctl`, where no `dialer` is composed, with the
+      registry credentials of the person who runs it, and no server profile holds it. How
+      `plugin-manager` pulls in a server process stays with the ADR of S6a.
+    - Options for the last two entries of the operator's endpoints, S3 and the registry: (a)
+      named exceptions; (b) both through `dialer`. Proposed: (a). (b) has the provider
+      refuse the cell ranges in hosted, where the object store is, and puts `dialer` and its
+      row into the `cli` profile.
+    - Vet reads names. A client that a third-party library makes by itself passes it, and is
+      for the review of the register entry that admits the library.
+    - **Open: remote code in Go.** `dialer` has no callback, so a remote plugin cannot take it,
+      and vet refuses an HTTP client of its own by the same names. A remote Go plugin whose
+      manifest lists a `network` entry reaches those hosts only through the proxy of its unit
+      (ADR-047, the addition proposed on 2026-12-23), and nothing in this list lets it name the
+      client that would. Python code is not read by vet. The scope record of S5 has to choose
+      between an exception for a manifest with `runtimes: [remote]`, whose fence is that proxy,
+      and a client in `sdk/remotehost`. No plugin of the repository needs it yet.
+    - Tests, in `internal/vet`: one refusal for each name, for an id of the owner, of a third
+      party and of none; one fixture for each exception, which is refused to every other id;
+      and the plugins of the repository, each refused exactly the names of its entry once the
+      entry is taken away, so the list holds no name that nobody uses.
+
+    Note of 2026-12-23, decided under the owner's delegation of 2026-12-05: the choices of
+    `dialer` and `dialer-guarded` that no text had made are confirmed.
+
+    | Point | Taken | Not taken |
+    |---|---|---|
+    | Networks | `tcp`, `tcp4` and `tcp6`; any other is `ErrRefused` | UDP, which no consumer needs, and Unix paths, which hold no address to check |
+    | An unspecified address | Refused under every config, `0.0.0.0`, `[::]` and an empty host, since the system takes it for its own loopback address | Leaving it to the ranges of the row, which would have to list it |
+    | `refuse` of the row | Absent: the link-local ranges. Present: that list alone, so a hosted cell lists the link-local ranges with its own, and an empty list refuses unspecified addresses only | A list that is added to the default, which leaves a site no way to say what it means |
+    | A range in the IPv4-mapped form | A config error, since it would match nothing | Rewriting it in silence |
+    | The default in the schema | Not shown there: the author API takes no default on a list. The text of the field says it | A schema that shows a default the loader does not apply |
+    | What vet refuses beside the first names of the clause | The defaults of `net/http` and the calls that use them, the dials of `net/smtp`, `net/rpc` and `log/syslog`, `Connect` of `syscall` and `unix`, the connects of pgx and `kernelside.Dial`. The last two give the exceptions of the table something to except | The four names alone, past which each of these dials |
+    | Import names | An unnamed import whose path ends in a major version is read by its package name, `pgx` and not `v5`, for every rule of vet | Reading the last element, under which `pgx.Connect` passes unseen |
+    | A proxy of `net/http/httputil` | A `ReverseProxy` without a transport dials by itself and vet does not see it. No plugin has one; a plugin that needs one gives it the transport of `dialer.Client`, and the review of that plugin holds it to that | A ban on the type, which is no dial when its transport is given |
+    | The fake | `fake.New()`, which returns the fake and its row, the form of the other fakes that are built. `07` §8.1 showed `dialerfake.Plugin` and `Of(root)` and follows | A second form for one fake |
+
+    `internal/egress` dials with `net.Dialer`. It is no plugin but the proxy that the release
+    runs beside a remote instance (ADR-047), so the clause, which binds plugins, does not reach
+    it. It refuses what the enabled `dialer-guarded` row refuses.
+
+**Edits on acceptance**, made with it: the T0 row of `07` §8.1 and harness section 2.3 name the
+exceptions of decision 30 in place of two, and ADR-061 decision 38 gains a note that points
+here.
+
+## Addition of 2026-12-24 (S5, the records of an operator and `--accept-loss`; ADR-066 decision 17; ADR-064 decision 31)
+
+Status: dated addition of 2026-12-24 under the owner's delegation of 2026-12-05. It adds one field to a
+request and one to an answer of version 1, by the rule of decision 6. Decisions 1 to 5 and 13 hold as
+written.
+
+31. **`acceptLoss`, and who asks.**
+    - A `submit` may hold `"acceptLoss":["<definition>"]`: the definitions whose rows the operator accepts
+      to lose where the generation takes their provider away. The other requests refuse it with `request`.
+      The request names what is accepted, and `reload` and the launcher decide whether something is lost.
+    - **No field says who asks.** The row reads the credentials of the peer before the request (decision 5),
+      and hands `uid <n>` to `reload` with the operation, the form in which a purge has recorded a cleared
+      namespace since minor 0.4. A field of the request that names a person is one that a reader does not
+      know, and is ignored. It is the number and not the name: a container has no user database of the host.
+    - A member of the answer to `drained` has `definition`, the name that `--accept-loss` takes, beside its
+      key. `profile render --accept-loss <definition>` then reports the swap as a warning and not as an
+      error. A process of an earlier release leaves it out, and the client reads the key in its place.
+    - The second submission of decision 10 carries the same `acceptLoss`. It may find that the first one has
+      swapped the provider already, so a definition of which the generation takes nothing away is no error.
+    - A purge is audited through `reload` once it ended, refused or done (ADR-042 decision 10). The answer
+      waits up to 5 s for the record, as a verdict does.
+    - Both fields leave with the socket at S6a. `reload.Op` keeps `Actor` and `AcceptLoss` for `plugin-manager`,
+      which hands over the subject of its caller.
+    - A process of an earlier release ignores `acceptLoss`, and so refuses the swap as it did: nothing is
+      lost without a record.
+
+The golden file of decision 18 gains the line of a submission with a loss accepted. No line that it holds
+changes.

@@ -36,6 +36,7 @@ func bootPythonStamper(t *testing.T) *world {
 		"    - {id: caller, plugin: aiops/example-caller, roles: [api]}\n" +
 		"    - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [api]}\n" +
 		"    - {id: tenant-handle, plugin: aiops/tenant-handle, roles: [api]}\n" +
+		"    - {id: tenants-test, plugin: aiops-test/tenants-test, roles: [api], config: {tenants: [default]}}\n" +
 		"- {id: stamper-volatile:s1, enabled: true, config: {name: s1, note: a, suffix: t}}\n"
 	if err := os.WriteFile(rows, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
@@ -43,7 +44,7 @@ func bootPythonStamper(t *testing.T) *world {
 	dir := pythonPluginDir(t)
 	return bootInstalled(t, harness.Options{Install: func(home string) error {
 		bundle := []byte("- insert:\n    - {id: s1, plugin: aiops-test/stamper-volatile, roles: [api], enabled: false, config: {name: s1, note: a, suffix: t}}\n")
-		if err := harness.PythonRemote(t, home, "smoke", dir, `{"stampers": {"version": "0.2", "suite": 5}}`, bundle); err != nil {
+		if err := harness.PythonRemote(t, home, "smoke", dir, `{"stampers": {"version": "0.2", "suite": 6}}`, bundle); err != nil {
 			return err
 		}
 		if err := os.MkdirAll(filepath.Join(home, "profiles", "smoke"), 0o755); err != nil {

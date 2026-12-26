@@ -1,0 +1,19 @@
+# Every rule_id that was ever shipped, with the entity and the signal_type of its rule. None of the three
+# changes, and no line goes: a rule that means something else is a new rule, and the id of one that is no
+# more gets the word "retired" behind it (ADR-026 decision 9). Priorities, silences and the identity of
+# stored alerts hang on them.
+workload-down               workload  down
+workload-replicas-short     workload  degraded
+workload-rollout-stuck      workload  failing
+workload-crash-loop         workload  failing
+workload-job-failed         workload  failing
+host-down                   host      down
+node-down                   node      down
+host-filesystem-space       host      saturated
+node-filesystem-space       node      saturated
+host-memory                 host      saturated
+node-memory                 node      saturated
+host-filesystem-read-only   host      faulty
+node-filesystem-read-only   node      faulty
+host-clock-drift            host      faulty
+node-clock-drift            node      faulty

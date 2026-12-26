@@ -1150,3 +1150,102 @@ func TestLeaderThatLeadsNoMoreFailsTheVerdict(t *testing.T) {
 		})
 	}
 }
+
+// judges mounts a row whose judge name is fn, and which stays UNLOADING until held is closed.
+func (w *sworld) judges(name string, held <-chan struct{}, fn def.JudgeFunc) *kernel.Fiber {
+	w.t.Helper()
+	f := w.root.Plugin(kernel.Define(kernel.Plugin{ID: "aiops/" + name, Inject: []kernel.Dep{kernel.Need(def.Key)},
+		Apply: func(c *kernel.Context, _ any) error {
+			c.Go("held", func(context.Context) error { <-held; return nil })
+			return def.Key.Of(c).Judge(c, name, fn)
+		}}), nil)
+	active(w.t, f)
+	return f
+}
+
+// A row that failed in the generation has failed for its verdict, also where the rows are read once
+// more since a judge is leaving, and are well by then.
+func TestTheFirstFailureOutlastsALeavingJudge(t *testing.T) {
+	for name, leaves := range map[string]bool{"no judge leaves": false, "one leaves": true} {
+		t.Run(name, func(t *testing.T) {
+			s, held := newScript(), make(chan struct{})
+			w := newScripted(t, s, nil)
+			t.Cleanup(func() { close(held) }) // before the root of w closes
+			s.start["x"] = kernel.Failed
+			w.next = launch.Composition{Digest: launch.Digest{2}, Rows: []launch.Row{row("x", "aiops/p", nil)}}
+			w.judges("a", held, func(context.Context, launch.Plan) ([]composition.RowReport, error) {
+				s.set("x", kernel.Active) // as a retry does
+				return nil, nil
+			})
+			if f := w.judges("b", held, func(context.Context, launch.Plan) ([]composition.RowReport, error) { return nil, nil }); leaves {
+				if err := f.Dispose(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if r := await(t, w.svc); r.Status != def.RolledBack || outcome(r.Report, "x").State != kernel.Failed {
+				t.Errorf("result = %+v; want x FAILED, and the generation rolled back", r)
+			}
+		})
+	}
+}
+
+// What a judge said failed has failed for the verdict on a new generation too, where another judge that
+// is leaving has it asked once more, also if it cannot be asked by then.
+func TestAFailureThatAJudgeSaidOutlastsALeavingOne(t *testing.T) {
+	for name, leaves := range map[string]bool{"it stays": false, "it leaves as well": true} {
+		t.Run(name, func(t *testing.T) {
+			s, held := newScript(), make(chan struct{})
+			w := newScripted(t, s, nil)
+			t.Cleanup(func() { close(held) })
+			w.next = launch.Composition{Digest: launch.Digest{2}, Rows: []launch.Row{row("x", "aiops/p", nil)}}
+			var first *kernel.Fiber
+			calls := 0
+			first = w.judges("a", held, func(context.Context, launch.Plan) ([]composition.RowReport, error) {
+				if calls++; calls > 1 {
+					return []composition.RowReport{{ID: "@acme/x", Outcome: "pass"}}, nil
+				}
+				out := []composition.RowReport{{ID: "@acme/x", Outcome: "fail", State: kernel.Failed}}
+				if leaves {
+					return out, first.Dispose(t.Context())
+				}
+				return out, nil
+			})
+			if err := w.judges("b", held, func(context.Context, launch.Plan) ([]composition.RowReport, error) { return nil, nil }).Dispose(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if r := await(t, w.svc); r.Status != def.RolledBack || outcome(r.Report, "@acme/x").State != kernel.Failed {
+				t.Errorf("result = %+v; want the copy FAILED, and the generation rolled back", r)
+			}
+		})
+	}
+}
+
+// The row of a judge that panics is still on its way to FAILED when the verdict is out. The rollback
+// waits for that before it says what it starts again, or the row would stay down.
+func TestARollbackStartsTheRowOfAJudgeThatPanicked(t *testing.T) {
+	s, held := newScript(), make(chan struct{})
+	close(held)
+	rows := []launch.Row{row("trees", "aiops/trees", nil)}
+	w := newScripted(t, s, nil, rows...)
+	w.next = launch.Composition{Digest: launch.Digest{2}, Rows: append(slices.Clone(rows), row("new", "aiops/p", nil))}
+	var panicked atomic.Bool
+	s.after["trees"] = func(context.Context) { // the reading before it saw the row as it was
+		if panicked.CompareAndSwap(true, false) {
+			s.set("trees", kernel.Failed)
+		}
+	}
+	s.onApply = func(_ context.Context, _ int, ops []loader.Op) error {
+		if slices.ContainsFunc(ops, func(op loader.Op) bool { return op.Kind == loader.OpRestart && op.Entry.ID == "trees" }) {
+			s.set("trees", kernel.Active)
+		}
+		return nil
+	}
+	w.judges("trees", held, func(context.Context, launch.Plan) ([]composition.RowReport, error) {
+		s.set("trees", kernel.Unloading)
+		panicked.Store(true)
+		panic("no tree")
+	})
+	if r := await(t, w.svc); r.Status != def.RolledBack || outcome(r.Rollback.Report, "trees").State != kernel.Active {
+		t.Errorf("result = %+v, rollback %+v; want the row of the judge ACTIVE again", r, r.Rollback)
+	}
+}

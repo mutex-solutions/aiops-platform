@@ -1,0 +1,211 @@
+# The rule group kubernetes-workload (ADR-026): five alerts on a workload of a cluster, each for one
+# workload and never for a pod. A ruler that reads Prometheus rule files loads it as it is.
+#
+# Four rules start from rules of kubernetes-mixin version-1.5.6 (Apache-2.0, see NOTICE) and were
+# changed: they name a workload in place of an object of one kind or a pod, and hold for other times.
+# The annotation source of each rule names the rules that it starts from.
+#
+# They read the series of kube-state-metrics with the label cluster on each. An upgrade replaces this
+# file, so set an alert aside in the ruler or the alert router and not here (ADR-026 decision 9).
+# tools/rulelint checks the file and writes rule_digest.
+groups:
+  - name: kubernetes-workload
+    rules:
+      - alert: WorkloadDown
+        expr: |
+          max by (cluster, namespace, workload_kind, workload) (
+              label_replace(label_replace(
+                kube_deployment_spec_replicas{cluster!=""} > 0
+                and kube_deployment_status_replicas_available{cluster!=""} == 0,
+              "workload_kind", "Deployment", "", ""), "workload", "$1", "deployment", "(.+)")
+            or
+              label_replace(label_replace(
+                kube_statefulset_replicas{cluster!=""} > 0
+                and kube_statefulset_status_replicas_ready{cluster!=""} == 0,
+              "workload_kind", "StatefulSet", "", ""), "workload", "$1", "statefulset", "(.+)")
+            or
+              label_replace(label_replace(
+                kube_daemonset_status_desired_number_scheduled{cluster!=""} > 0
+                and kube_daemonset_status_number_ready{cluster!=""} == 0,
+              "workload_kind", "DaemonSet", "", ""), "workload", "$1", "daemonset", "(.+)")
+          )
+        for: 5m
+        labels:
+          rule_id: workload-down
+          rule_pack: kubernetes-workload
+          signal_type: down
+          severity: critical
+        annotations:
+          summary: '{{ $labels.workload_kind }} {{ $labels.namespace }}/{{ $labels.workload }} on {{ $labels.cluster }} has no ready replica'
+          description: >-
+            It wants {{ $value }} and none is ready.
+            Threshold: none at all, held for 5 minutes, which is longer than most images take to be pulled and started, so a first start raises nothing.
+          source: ours
+          rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+
+      - alert: WorkloadReplicasShort
+        expr: |
+          max by (cluster, namespace, workload_kind, workload) (
+              label_replace(label_replace(
+                kube_deployment_spec_replicas{cluster!=""} > kube_deployment_status_replicas_available{cluster!=""}
+                and kube_deployment_status_replicas_available{cluster!=""} > 0
+                and changes(kube_deployment_status_replicas_updated{cluster!=""}[10m]) == 0,
+              "workload_kind", "Deployment", "", ""), "workload", "$1", "deployment", "(.+)")
+            or
+              label_replace(label_replace(
+                kube_statefulset_replicas{cluster!=""} > kube_statefulset_status_replicas_ready{cluster!=""}
+                and kube_statefulset_status_replicas_ready{cluster!=""} > 0
+                and changes(kube_statefulset_status_replicas_updated{cluster!=""}[10m]) == 0,
+              "workload_kind", "StatefulSet", "", ""), "workload", "$1", "statefulset", "(.+)")
+            or
+              label_replace(label_replace(
+                kube_daemonset_status_desired_number_scheduled{cluster!=""} > kube_daemonset_status_number_ready{cluster!=""}
+                and kube_daemonset_status_number_ready{cluster!=""} > 0
+                and changes(kube_daemonset_status_updated_number_scheduled{cluster!=""}[10m]) == 0,
+              "workload_kind", "DaemonSet", "", ""), "workload", "$1", "daemonset", "(.+)")
+          )
+        for: 15m
+        labels:
+          rule_id: workload-replicas-short
+          rule_pack: kubernetes-workload
+          signal_type: degraded
+          severity: warning
+        annotations:
+          summary: '{{ $labels.workload_kind }} {{ $labels.namespace }}/{{ $labels.workload }} on {{ $labels.cluster }} has fewer ready replicas than it wants'
+          description: >-
+            It wants {{ $value }}, some are ready and not all.
+            Threshold: one replica short for 15 minutes, and no replica of a new revision in the last ten, so a roll-out that moves raises nothing however long it is.
+            With none ready the alert is workload-down and not this one.
+          source: kubernetes-mixin version-1.5.6 Apache-2.0 KubeDeploymentReplicasMismatch, KubeStatefulSetReplicasMismatch, KubeDaemonSetRolloutStuck, changed
+          rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+
+      - alert: WorkloadRolloutStuck
+        expr: |
+          max by (cluster, namespace, workload_kind, workload) (
+            label_replace(label_replace(
+              kube_deployment_status_condition{cluster!="", condition="Progressing", status="false"} == 1,
+            "workload_kind", "Deployment", "", ""), "workload", "$1", "deployment", "(.+)")
+          )
+        for: 10m
+        labels:
+          rule_id: workload-rollout-stuck
+          rule_pack: kubernetes-workload
+          signal_type: failing
+          severity: warning
+        annotations:
+          summary: 'The roll-out of {{ $labels.workload_kind }} {{ $labels.namespace }}/{{ $labels.workload }} on {{ $labels.cluster }} makes no progress'
+          description: >-
+            The cluster itself reports it, when the progress deadline of the Deployment has passed.
+            Threshold: the report stands for 10 minutes, so that a roll-back by its own controller ends it first.
+            A StatefulSet and a DaemonSet report no such state; their new pods that do not get ready raise workload-replicas-short.
+          source: kubernetes-mixin version-1.5.6 Apache-2.0 KubeDeploymentRolloutStuck, changed
+          rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+
+      # The pods of a restart loop, and for each pod the workload that owns it: the owner of its
+      # ReplicaSet or Job where that has one, or its own owner, or, where nothing owns it or a node
+      # does, the pod itself. topk keeps one owner where two scrapes name two.
+      - alert: WorkloadCrashLoop
+        expr: |
+          max by (cluster, namespace, workload_kind, workload) (
+              max by (cluster, namespace, pod) (
+                max_over_time(kube_pod_container_status_waiting_reason{cluster!="", reason="CrashLoopBackOff"}[5m])
+                or
+                max_over_time(kube_pod_init_container_status_waiting_reason{cluster!="", reason="CrashLoopBackOff"}[5m])
+              )
+            * on (cluster, namespace, pod) group_left (workload_kind, workload)
+              topk by (cluster, namespace, pod) (1,
+                  label_replace(label_replace(
+                      label_replace(max by (cluster, namespace, pod, owner_name) (kube_pod_owner{cluster!="", owner_kind="ReplicaSet", owner_is_controller="true"}),
+                        "replicaset", "$1", "owner_name", "(.+)")
+                    * on (cluster, namespace, replicaset) group_left (parent_kind, parent)
+                      topk by (cluster, namespace, replicaset) (1,
+                        label_replace(label_replace(
+                          max by (cluster, namespace, replicaset, owner_kind, owner_name) (kube_replicaset_owner{cluster!="", owner_is_controller="true"}),
+                        "parent_kind", "$1", "owner_kind", "(.+)"), "parent", "$1", "owner_name", "(.+)")
+                      ),
+                  "workload_kind", "$1", "parent_kind", "(.+)"), "workload", "$1", "parent", "(.+)")
+                or on (cluster, namespace, pod)
+                  label_replace(label_replace(
+                      label_replace(max by (cluster, namespace, pod, owner_name) (kube_pod_owner{cluster!="", owner_kind="Job", owner_is_controller="true"}),
+                        "job_name", "$1", "owner_name", "(.+)")
+                    * on (cluster, namespace, job_name) group_left (parent_kind, parent)
+                      topk by (cluster, namespace, job_name) (1,
+                        label_replace(label_replace(
+                          max by (cluster, namespace, job_name, owner_kind, owner_name) (kube_job_owner{cluster!="", owner_is_controller="true"}),
+                        "parent_kind", "$1", "owner_kind", "(.+)"), "parent", "$1", "owner_name", "(.+)")
+                      ),
+                  "workload_kind", "$1", "parent_kind", "(.+)"), "workload", "$1", "parent", "(.+)")
+                or on (cluster, namespace, pod)
+                  label_replace(label_replace(
+                    kube_pod_owner{cluster!="", owner_kind!="Node", owner_is_controller="true"},
+                  "workload_kind", "$1", "owner_kind", "(.+)"), "workload", "$1", "owner_name", "(.+)")
+                or on (cluster, namespace, pod)
+                  label_replace(label_replace(
+                    kube_pod_owner{cluster!=""},
+                  "workload_kind", "Pod", "", ""), "workload", "$1", "pod", "(.+)")
+              )
+          ) > 0
+        for: 10m
+        labels:
+          rule_id: workload-crash-loop
+          rule_pack: kubernetes-workload
+          signal_type: failing
+          severity: warning
+        annotations:
+          summary: 'Containers of {{ $labels.workload_kind }} {{ $labels.namespace }}/{{ $labels.workload }} on {{ $labels.cluster }} restart in a loop'
+          description: >-
+            The kubelet waits longer and longer before it starts them again.
+            Threshold: seen in each window of 5 minutes for 10 minutes, since a container of a loop runs for a moment between two waits; one crash raises nothing.
+          worst: >-
+            {{ $where := printf "cluster=%q, namespace=%q" $labels.cluster $labels.namespace -}}
+            {{ $owner := printf "%s, owner_kind=%q, owner_name=%q" $where $labels.workload_kind $labels.workload -}}
+            {{ $loops := printf "max_over_time(kube_pod_container_status_waiting_reason{%[1]s, reason=\"CrashLoopBackOff\"}[5m]) or max_over_time(kube_pod_init_container_status_waiting_reason{%[1]s, reason=\"CrashLoopBackOff\"}[5m])" $where -}}
+            {{ $pods := printf "kube_pod_owner{%[1]s} or kube_pod_owner{%[2]s, owner_kind=\"ReplicaSet\"} and on (owner_name) label_replace(kube_replicaset_owner{%[1]s}, \"owner_name\", \"$1\", \"replicaset\", \"(.+)\") or kube_pod_owner{%[2]s, owner_kind=\"Job\"} and on (owner_name) label_replace(kube_job_owner{%[1]s}, \"owner_name\", \"$1\", \"job_name\", \"(.+)\")" $owner $where -}}
+            {{ if eq $labels.workload_kind "Pod" }}{{ $pods = printf "kube_pod_owner{%s, pod=%q}" $where $labels.workload }}{{ end -}}
+            {{ with printf "topk(1, max by (pod, container) (kube_pod_container_status_restarts_total{%[1]s} or kube_pod_init_container_status_restarts_total{%[1]s}) and on (pod, container) (%[2]s) and on (pod) (%[3]s))" $where $loops $pods | query -}}
+            {{ with first . }}container {{ .Labels.container }} of pod {{ .Labels.pod }}, {{ .Value }} restarts{{ end }}{{ end }}
+          source: kubernetes-mixin version-1.5.6 Apache-2.0 KubePodCrashLooping, changed
+          rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11
+
+      # A CronJob keeps a failed job beside those that ended well later, so its alert is there while no
+      # job ended well after the last failed one was made; the CronJob's own birth stands for a success
+      # that never was.
+      - alert: WorkloadJobFailed
+        expr: |
+          max by (cluster, namespace, workload_kind, workload) (
+              label_replace(label_replace(
+                  max by (cluster, namespace, owner_name) (
+                      max by (cluster, namespace, job_name) (kube_job_created{cluster!=""} and on (cluster, namespace, job_name) kube_job_failed{cluster!="", condition="true"} == 1)
+                    * on (cluster, namespace, job_name) group_right ()
+                      max by (cluster, namespace, job_name, owner_name) (kube_job_owner{cluster!="", owner_kind="CronJob"})
+                  )
+                > on (cluster, namespace, owner_name)
+                  label_replace(
+                    max by (cluster, namespace, cronjob) (kube_cronjob_status_last_successful_time{cluster!=""} or kube_cronjob_created{cluster!=""}),
+                  "owner_name", "$1", "cronjob", "(.+)"),
+              "workload_kind", "CronJob", "", ""), "workload", "$1", "owner_name", "(.+)")
+            or
+              label_replace(label_replace(
+                kube_job_failed{cluster!="", condition="true"} == 1
+                unless on (cluster, namespace, job_name) kube_job_owner{cluster!="", owner_kind="CronJob"},
+              "workload_kind", "Job", "", ""), "workload", "$1", "job_name", "(.+)")
+          )
+        for: 1m
+        labels:
+          rule_id: workload-job-failed
+          rule_pack: kubernetes-workload
+          signal_type: failing
+          severity: warning
+        annotations:
+          summary: 'A job of {{ $labels.workload_kind }} {{ $labels.namespace }}/{{ $labels.workload }} on {{ $labels.cluster }} ended in failure'
+          description: >-
+            It used up its retries or its time, and the cluster starts it no more.
+            Threshold: one failed job, held for 1 minute, since nothing repairs it by itself.
+            The alert of a CronJob ends with the next job that ends well, and that of a job alone when the job is deleted.
+          worst: >-
+            {{ if ne $labels.workload_kind "CronJob" }}job {{ $labels.workload }}{{ else -}}
+            {{ $where := printf "cluster=%q, namespace=%q" $labels.cluster $labels.namespace -}}
+            {{ with printf "topk(1, max by (job_name) (kube_job_created{%[1]s}) and on (job_name) kube_job_failed{%[1]s, condition=\"true\"} == 1 and on (job_name) kube_job_owner{%[1]s, owner_kind=\"CronJob\", owner_name=%[2]q})" $where $labels.workload | query -}}
+            {{ with first . }}job {{ .Labels.job_name }}{{ end }}{{ end }}{{ end }}
+          source: kubernetes-mixin version-1.5.6 Apache-2.0 KubeJobFailed, changed
+          rule_digest: sha256:483734a83b055df772bbf7b1471a085d06b6367f620e6ecca1a7f1df124a7a11

@@ -1,0 +1,4 @@
+[
+  {"path": "agent render", "summary": "Print the configuration that a fleet serves to the agent of a host, or the values of the agent chart for a cluster, for features documents and a tier."},
+  {"path": "agent check", "summary": "Have the agent validate the configuration of features documents on each tier and system."}
+]

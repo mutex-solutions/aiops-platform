@@ -15,6 +15,7 @@ import (
 	"time"
 
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/calllog"
 	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
@@ -46,6 +47,7 @@ type entry struct {
 // default; set it before the plugin mounts. Inventory returns nothing: the fake registers
 // nothing.
 type Fake struct {
+	calllog.Log
 	SweepEvery time.Duration
 
 	mu      sync.Mutex
@@ -195,7 +197,8 @@ func (v *view) call(tenant, key string, ttl time.Duration, fn func(entryKey)) er
 	return nil
 }
 
-func (v *view) callCtx(ctx context.Context, key string, ttl time.Duration, fn func(entryKey)) error {
+func (v *view) callCtx(ctx context.Context, method, key string, value []byte, ttl time.Duration, fn func(entryKey)) error {
+	v.f.Add(ctx, method, value)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -203,10 +206,11 @@ func (v *view) callCtx(ctx context.Context, key string, ttl time.Duration, fn fu
 	return v.call(h.Tenant(), key, ttl, fn)
 }
 
-func (v *view) callTx(tx sql.Tx, key string, ttl time.Duration, fn func(entryKey)) error {
+func (v *view) callTx(tx sql.Tx, method, key string, value []byte, ttl time.Duration, fn func(entryKey)) error {
 	if tx == nil {
 		return errors.New("kv fake: the call needs a transaction")
 	}
+	v.f.AddFor(tx.Tenant(), method, value)
 	return v.call(tx.Tenant().Tenant(), key, ttl, func(k entryKey) { tx.AfterCommit(func() { fn(k) }) })
 }
 
@@ -235,7 +239,7 @@ func (f *Fake) remove(k entryKey) {
 func clone(value []byte) []byte { return append([]byte{}, value...) }
 
 func (v *view) Get(ctx context.Context, key string) (value []byte, found bool, err error) {
-	err = v.callCtx(ctx, key, 0, func(k entryKey) {
+	err = v.callCtx(ctx, "Get", key, nil, 0, func(k entryKey) {
 		v.f.mu.Lock()
 		defer v.f.mu.Unlock()
 		if e, ok := v.f.entries[k]; ok && !e.expired(v.f.now()) {
@@ -247,19 +251,21 @@ func (v *view) Get(ctx context.Context, key string) (value []byte, found bool, e
 
 func (v *view) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
 	e := v.f.entry(value, ttl)
-	return v.callCtx(ctx, key, ttl, func(k entryKey) { v.f.set(k, e) })
+	return v.callCtx(ctx, "Set", key, value, ttl, func(k entryKey) { v.f.set(k, e) })
 }
 
 func (v *view) Delete(ctx context.Context, key string) error {
-	return v.callCtx(ctx, key, 0, v.f.remove)
+	return v.callCtx(ctx, "Delete", key, nil, 0, v.f.remove)
 }
 
 func (v *view) SetTx(tx sql.Tx, key string, value []byte, ttl time.Duration) error {
 	e := v.f.entry(value, ttl)
-	return v.callTx(tx, key, ttl, func(k entryKey) { v.f.set(k, e) })
+	return v.callTx(tx, "SetTx", key, value, ttl, func(k entryKey) { v.f.set(k, e) })
 }
 
-func (v *view) DeleteTx(tx sql.Tx, key string) error { return v.callTx(tx, key, 0, v.f.remove) }
+func (v *view) DeleteTx(tx sql.Tx, key string) error {
+	return v.callTx(tx, "DeleteTx", key, nil, 0, v.f.remove)
+}
 
 func (v *view) Sweep(ctx context.Context) (int, error) {
 	leave, err := v.enter()

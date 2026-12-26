@@ -11,18 +11,21 @@ import (
 	echoersfake "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/fake"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	stampersfake "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/fake"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
 )
 
 func TestCycle(t *testing.T) {
 	clockFake, clockPlugin := clockfake.New()
 	echoersFake, echoersPlugin := echoersfake.New()
+	tenantsFake, tenantsPlugin := tenantsfake.New()
 	launchFake, launchPlugin := launchfake.New()
 	launchFake.Flags = map[string]string{"home": t.TempDir()}
 	stampersFake, stampersPlugin := stampersfake.New()
 	cycle.Run(t, zzplugin.Plugin, map[string]any{"dir": "testdata/run"}, nil,
 		cycle.Fake{Plugin: clockPlugin, Inventory: clockFake.Inventory},
 		cycle.Fake{Plugin: echoersPlugin, Inventory: echoersFake.Inventory},
+		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
 		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
 		cycle.Fake{Plugin: stampersPlugin, Inventory: stampersFake.Inventory},
 	)

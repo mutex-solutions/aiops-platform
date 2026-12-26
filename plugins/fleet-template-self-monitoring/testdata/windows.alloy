@@ -1,0 +1,71 @@
+prometheus.exporter.self "agent" { }
+
+prometheus.scrape "agent" {
+	targets    = prometheus.exporter.self.agent.targets
+	forward_to = [prometheus.relabel.identity.receiver]
+}
+
+prometheus.relabel "identity" {
+	forward_to = [argument.metrics.value]
+
+	rule {
+		source_labels = ["fleet_collector_id"]
+		regex         = "^$"
+		target_label  = "fleet_collector_id"
+		replacement   = sys.env("AIOPS_AGENT_ID")
+	}
+
+	rule {
+		source_labels = ["host_name"]
+		regex         = "^$"
+		target_label  = "host_name"
+		replacement   = constants.hostname
+	}
+}
+
+loki.source.windowsevent "agent" {
+	eventlog_name = "Application"
+	xpath_query   = "*[System[Provider[@Name='Alloy']]]"
+	forward_to    = [loki.relabel.identity.receiver]
+}
+
+loki.relabel "identity" {
+	forward_to = [argument.logs.value]
+
+	rule {
+		source_labels = ["fleet_collector_id"]
+		regex         = "^$"
+		target_label  = "fleet_collector_id"
+		replacement   = sys.env("AIOPS_AGENT_ID")
+	}
+
+	rule {
+		source_labels = ["host_name"]
+		regex         = "^$"
+		target_label  = "host_name"
+		replacement   = constants.hostname
+	}
+}
+
+pyroscope.scrape "agent" {
+	targets    = [{ "__address__" = "127.0.0.1:12345", "service_name" = "aiops-agent" }]
+	forward_to = [pyroscope.relabel.identity.receiver]
+}
+
+pyroscope.relabel "identity" {
+	forward_to = [argument.profiles.value]
+
+	rule {
+		source_labels = ["fleet_collector_id"]
+		regex         = "^$"
+		target_label  = "fleet_collector_id"
+		replacement   = sys.env("AIOPS_AGENT_ID")
+	}
+
+	rule {
+		source_labels = ["host_name"]
+		regex         = "^$"
+		target_label  = "host_name"
+		replacement   = constants.hostname
+	}
+}

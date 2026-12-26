@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package secrets maps the callback of secrets@0.1 to the secrets definition by hand, over
+// Package secrets maps the callback of secrets@0.2 to the secrets definition by hand, over
 // the wire form that the adapter generator writes from sdk/def/secrets/v0/secrets.proto
 // (ADR-064 decision 39). It is read-only.
 package secrets

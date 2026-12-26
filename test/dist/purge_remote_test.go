@@ -33,11 +33,11 @@ func TestResidueRemoteOnDSN(t *testing.T) {
 	keeps("after the fill", callbacksA, "active")
 	keeps("after the fill", callbacksB, "active")
 
-	s.refuses("durable: the scope has a row in the running composition: "+callbacksA, "purge", callbacksA, "--confirm")
+	s.refusesPurge("durable: the scope has a row in the running composition: "+callbacksA, callbacksA)
 	s.row("disable", remoteRow(callbacksA))
 	keeps("after the disable", callbacksA, "active")
 	s.same("the disable", callbacksA, own)
-	s.refuses("durable: the scope has a row in the running composition: "+callbacksA, "purge", callbacksA, "--confirm")
+	s.refusesPurge("durable: the scope has a row in the running composition: "+callbacksA, callbacksA)
 	s.plugin("remove", callbacksA)
 	keeps("after the removal", callbacksA, "detached")
 	s.same("the removal", callbacksA, own)
@@ -45,7 +45,7 @@ func TestResidueRemoteOnDSN(t *testing.T) {
 	s.purges(callbacksA, "blob "+callbacksA, "kv "+callbacksA, "secrets "+callbacksA)
 	s.leaves("after the purge", callbacksA)
 	s.records("after the purge", callbacksA, "purged", durableKinds...)
-	s.refuses("nothing is recorded for "+callbacksA, "purge", callbacksA, "--confirm")
+	s.refusesPurge("nothing is recorded for "+callbacksA, callbacksA)
 
 	s.ids = []string{callbacksB}
 	s.same("the purge of "+callbacksA, callbacksB, other)

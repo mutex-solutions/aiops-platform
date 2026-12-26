@@ -23,6 +23,7 @@ import (
 	sidecarsfake "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0/fake"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	remotecredentials "github.com/mutex-solutions/aiops-platform/sdk/remote/def/credentials/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
@@ -111,6 +112,9 @@ func TestEveryCallbackHasAnEntry(t *testing.T) {
 			if d.Key() == nil {
 				d = k.Want
 			}
+			if name == "credentials" { // its key is bound to the dispatcher of executors
+				return k.Definition == name && d.Key() == nil && remotecredentials.Definition[:len(name)+2] == name+"@"+major
+			}
 			return k.Definition == name && d.Key() != nil && d.Key().Name() == name && fmt.Sprint(d.Key().Major()) == major
 		}) {
 			t.Errorf("sdk/remote/def/%s/v%s has no entry in the table of plugins/remote", name, major)
@@ -128,6 +132,31 @@ func TestEveryCallbackHasAnEntry(t *testing.T) {
 	}
 }
 
+// The table of the listeners holds one entry for each definition whose listeners the module
+// sdk/remote has, with each hook that they serve (ADR-066 decision 7). It reads the tree as the
+// cases above do.
+func TestEveryRemoteHookHasAnEntry(t *testing.T) {
+	root := filepath.Join("..", "..", "sdk", "remote")
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); errors.Is(err, fs.ErrNotExist) {
+		t.Skip("no tree of the module sdk/remote beside the plugin: the tests run in the served root module")
+	}
+	found, err := filepath.Glob(filepath.Join(root, "def", "*", "v*", "zz_listener.go"))
+	if err != nil || len(found) == 0 || len(found) != len(listeners()) {
+		t.Fatalf("the table holds %d entries for the generated listeners %q: %v", len(listeners()), found, err)
+	}
+	for _, k := range listeners() {
+		src, err := os.ReadFile(filepath.Join(root, "def", k.Definition, "v0", "zz_listener.go"))
+		if err != nil {
+			t.Error(err)
+		}
+		for _, u := range k.Hooks {
+			if !strings.Contains(string(src), fmt.Sprintf("case %q:", u.Hook())) || k.Listens.Key() == nil {
+				t.Errorf("the entry of %s has the hook %s, which its listeners do not serve, or no need of the scrub", k.Definition, u.Hook())
+			}
+		}
+	}
+}
+
 // metrics and tracer are never a need, so that no instance waits for its telemetry, and
 // secrets, which is provider-bound, is never a want: a manifest that says so builds no
 // value, and one with the other form does (ADR-064 decisions 13 and 18).
@@ -137,6 +166,51 @@ func TestMetricsAsNeedIsRefused(t *testing.T) {
 		_, err := Proxy([]byte(strings.Replace(kept, "uses: []", "uses:\n  - {key: "+uses+"}", 1)), noRun, nil)
 		if ok && err != nil || !ok && (err == nil || !strings.Contains(err.Error(), "no key of a definition marked callback")) {
 			t.Errorf("uses %s: %v, want a value: %v", uses, err, ok)
+		}
+	}
+}
+
+// tenants is provider-bound, so it is a need alone, and the one key of its definition that a
+// callback answers for: a manifest that uses another key of it builds no value (ADR-041
+// decision 13; ADR-048 decision 39).
+func TestTenantsIsANeedAlone(t *testing.T) {
+	for uses, ok := range map[string]bool{"tenants, major: 0, as: need": true, "tenants, major: 0, as: want": false, "authz, major: 0, as: need": false,
+		"tenantMint, major: 0, as: need": false, "tenantRoots, major: 0, as: need": false, "tenants.Bound, major: 0, as: need": false} {
+		_, err := Proxy([]byte(strings.Replace(kept, "uses: []", "uses:\n  - {key: "+uses+"}", 1)), noRun, nil)
+		if ok && err != nil || !ok && (err == nil || !strings.Contains(err.Error(), "no key of a definition marked callback")) {
+			t.Errorf("uses %s: %v, want a value: %v", uses, err, ok)
+		}
+	}
+}
+
+// What S5 lets a remote plugin reach: the append to the audit chain, which is a need alone, the
+// lease of the call in flight, which no manifest takes, since credentials is bound to the
+// dispatcher of executors, and the three gates that the release marks remote, each at both of its
+// stages and through no key at all (ADR-041 decisions 13 and 14; ADR-066 decisions 7 and 11).
+func TestTheReleaseServesTheRemoteSideOfS5(t *testing.T) {
+	for uses, ok := range map[string]bool{"audit, major: 0, as: need": true, "audit, major: 0, as: want": false, "audit.Bound, major: 0, as: need": false,
+		"credentials, major: 0, as: need": false, "leases, major: 0, as: need": false, "approval, major: 0, as: need": false, "changes, major: 0, as: need": false} {
+		_, err := Proxy([]byte(strings.Replace(kept, "uses: []", "uses:\n  - {key: "+uses+"}", 1)), noRun, nil)
+		if ok && err != nil || !ok && (err == nil || !strings.Contains(err.Error(), "no key of a definition marked callback")) {
+			t.Errorf("uses %s: %v, want a value: %v", uses, err, ok)
+		}
+	}
+	if !slices.ContainsFunc(callbacks(), func(k Callback) bool {
+		return k.Definition == "credentials" && k.Need.Key() == nil && k.Want.Key() == nil && k.Of != nil
+	}) {
+		t.Error("the release answers no callback of credentials")
+	}
+	for _, hook := range []string{"approval/gates", "change/pre-dispatch", "notify/pre-send"} {
+		for _, stage := range []string{"window", "policy"} {
+			v, err := Proxy([]byte(strings.Replace(kept, "hooks: []", "hooks:\n  - {hook: "+hook+", stage: "+stage+"}", 1)), noRun, nil)
+			if err != nil {
+				t.Error(err)
+				continue
+			}
+			if !slices.ContainsFunc(v.Hooks, func(u kernel.HookUse) bool { return u.Hook() == hook && u.Stage() == stage }) ||
+				!slices.ContainsFunc(v.Inject, func(d kernel.Dep) bool { return d.Key() != nil && d.Key().Name() == "pii" && !d.Optional() }) {
+				t.Errorf("a listener on %s at %s injects %v and declares %v; want the need of pii and the hook", hook, stage, v.Inject, v.Hooks)
+			}
 		}
 	}
 }

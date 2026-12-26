@@ -425,13 +425,15 @@ func checkTestCtor(root string) error {
 
 // Each Over takes a connection from its caller (ADR-044 decision 32).
 // The check runner may use both. The cross tests of serve() may use only
-// kernelside.Over (ADR-044 decision 37, note of 2026-12-11; G4-D22).
+// kernelside.Over (ADR-044 decision 37, note of 2026-12-11; G4-D22), and the package that
+// hands their proxies out only the Over of the proxy, for the suites, whose cases call for
+// several tenants (ADR-044 decision 32, note of 2026-12-24).
 var seams = []struct {
 	dir, name string
 	also      []string
 }{
 	{"sdk/remote/kernelside", "Over", []string{"internal/remotesuite", "test/remotewire"}},
-	{"plugins/remote", "Over", []string{"internal/remotesuite"}},
+	{"plugins/remote", "Over", []string{"internal/remotesuite", "test/remotewire/proxytest"}},
 }
 
 // checkSeams checks Go files, including tests, against each seam's own list.

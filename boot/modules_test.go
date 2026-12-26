@@ -16,7 +16,7 @@ import (
 //
 //	<plugin id>:
 //	  module: <Go module path>     version: <v>     sum: <h1:...>
-//	  provides: [<key>]  needs: [<key>]  wants: [<key>]
+//	  provides: [<key>]  needs: [<key>]  wants: [<key>]  scope: [process|tenant]
 //	  volatile: [<config path>]    a path under config, "config." is implied
 //	  hooks: [{hook: <name>, stage: <ordinal>, name: <stage name>}]   one per hook and stage
 
@@ -59,6 +59,8 @@ func (p *parser) module(pr pair) (ModuleEntry, error) {
 			e.Version, err = p.text(f.v, pr.key, "version")
 		case "sum":
 			e.Sum, err = p.text(f.v, pr.key, "sum")
+		case "scope":
+			e.Scope, err = p.set(f.v, pr.key, "scope", okIdent)
 		case "provides":
 			e.Provides, err = p.set(f.v, pr.key, "provides", okIdent)
 		case "needs":

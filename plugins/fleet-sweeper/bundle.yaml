@@ -1,0 +1,4 @@
+# The row of aiops/fleet-sweeper as an artifact carries it: one row, disabled. It runs on the
+# worker role (04-c3-agent-fleet-gateway.md section 3); aiops-stack composes it at S7.
+- insert:
+    - {id: fleet-sweeper, plugin: aiops/fleet-sweeper, roles: [worker], enabled: false}

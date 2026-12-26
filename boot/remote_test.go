@@ -673,6 +673,18 @@ func TestACommittedRemoteRowIsPublishedWithWhatItWaitsFor(t *testing.T) {
 	if adm, err := pc.Admit(t.Context(), next); err != nil || len(adm.Denied) != 0 {
 		t.Fatalf("admit: %v %+v", err, adm)
 	}
+	// The record of a verdict names who vouched for a generation that nobody committed, and
+	// says nothing of a signer for an artifact with no record (ADR-065 decision 9).
+	next.Rows = append(next.Rows, launch.Row{ID: "gone", Origin: "acme/gone"})
+	now, err := pc.Signed(pc.Committed())
+	then, err2 := pc.Signed(next)
+	if want := map[string]string{"acme/echo": keyP256ID, "acme/gone": ""}; err != nil || err2 != nil || len(now.Signers) != 0 ||
+		!maps.Equal(then.Signers, want) || !strings.HasPrefix(then.Distribution, "sha256:") || then.Distribution != now.Distribution {
+		t.Errorf("Signed of the committed composition = %+v, %v, and of the candidate = %+v, %v", now, err, then, err2)
+	}
+	if _, err := pc.Signed(launch.Composition{Digest: launch.Digest{9}}); err == nil {
+		t.Error("Signed answered for a composition that nobody composed")
+	}
 	if err := pc.Commit(next); err != nil {
 		t.Fatal(err)
 	}
@@ -713,6 +725,12 @@ func TestTheCatalogAnswersForALockedRemotePlugin(t *testing.T) {
 	_, only := loaderdef.VolatileOnly(map[string]any{"reply": "hi"}, map[string]any{"reply": "again"}, e.Volatile)
 	if !ok || e.ID != "acme/echo" || !slices.Equal(e.Volatile, []string{"reply"}) || len(e.Provides) != 0 || !only {
 		t.Errorf("the catalog's entry of the locked remote plugin: %+v, %v; a change of reply alone is volatile: %v", e, ok, only)
+	}
+	// The inventory names the version of a remote row, what the code that runs it needs and
+	// who vouched for its artifact (03-c3-kernel.md:70).
+	if e.Version != "0.1.0" || !slices.Contains(e.Needs, "cache") || cat.Signer("acme/echo") != keyP256ID || cat.Signer("t/cache") != "" {
+		t.Errorf("the version %q, the needs %q and the signer %q of the locked remote plugin, and the signer %q of a plugin of the table",
+			e.Version, e.Needs, cat.Signer("acme/echo"), cat.Signer("t/cache"))
 	}
 	if _, ok := cat.Lookup("x/none"); ok || slices.ContainsFunc(cat.Entries(), func(e launch.CatalogEntry) bool { return e.ID == "acme/echo" }) {
 		t.Errorf("the catalog has an entry of an id that is neither in the module table nor locked, or lists the remote plugin")

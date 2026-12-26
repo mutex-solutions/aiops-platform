@@ -157,7 +157,7 @@ func within(key, s string) bool {
 // 07-c4-plugin-sdk.md:28). Its other clause, no import of an entry's module there, is
 // the import analyzer's: the rule on the definitions refuses any module outside the
 // repository, and U2 any module whose entry does not list sdk/testkit. Its clause on
-// cassettes has no case before the first cassette (S8a).
+// cassettes is lintCassettes.
 func neutral(key string) bool {
 	seg := strings.Split(key, "/")
 	sdk := strings.HasPrefix(key, "sdk/def/") || strings.HasPrefix(key, "python/")

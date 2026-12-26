@@ -11,9 +11,9 @@ import (
 )
 
 // Definition is the definition of the callbacks, as Identify and a Callback name it.
-const Definition = "secrets@0.1"
+const Definition = "secrets@0.2"
 
-// Client calls the callbacks of secrets@0.1 through S, the session of an activation.
+// Client calls the callbacks of secrets@0.2 through S, the session of an activation.
 type Client struct{ S remote.Session }
 
 // Get calls the callback Get.
@@ -25,12 +25,14 @@ func (c Client) Get(ctx context.Context, in *GetRequest) (*GetReply, error) {
 	return out, nil
 }
 
-// Callbacks answers each callback of secrets@0.1 with srv. None of them has a handle.
+// Callbacks answers each callback of secrets@0.2 with srv. The context of each has the handle of
+// the callback (remote.Handle).
 func Callbacks(srv SecretsServer) remote.CallbackServer { return callbacks{srv} }
 
 type callbacks struct{ srv SecretsServer }
 
-func (s callbacks) ServeCallback(ctx context.Context, method string, payload, _ []byte) ([]byte, error) {
+func (s callbacks) ServeCallback(ctx context.Context, method string, payload, handle []byte) ([]byte, error) {
+	ctx = remote.WithHandle(ctx, handle)
 	switch method {
 	case "Get":
 		return remote.Answer(ctx, payload, new(GetRequest), s.srv.Get)

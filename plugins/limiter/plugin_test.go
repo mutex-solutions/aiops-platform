@@ -6,11 +6,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	limiter "github.com/mutex-solutions/aiops-platform/plugins/limiter"
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
+	auditfake "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0/fake"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/limiter/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/limiter/v0/conformance"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
@@ -334,6 +338,126 @@ func TestALeaseTakenInApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows.want("after the row left", 0, 0)
+}
+
+// What stays charged though nobody released it is on the chain of the tenant once: the kept
+// amount of a holder that left, and that of a process that died. No other end of a lease is.
+func TestAKeptAmountThatNobodyReleasedIsAudited(t *testing.T) {
+	db := provision(t)
+	_, chain := auditfake.New()
+	dead, peer := replicaWith(t, db, chain), replicaWith(t, db, chain)
+	u, v := use(t, dead, nil), use(t, peer, nil)
+	log, ctx := chainOf(t, chain), tenantsfake.As(t.Context(), tenant)
+	money := func(u user, name string, amount int64) def.Lease {
+		t.Helper()
+		l, err := u.view.Acquire(u.c, ctx, def.Request{Name: name, Amount: amount, Limit: 100, Keep: true})
+		if err != nil {
+			t.Fatalf("Acquire of %d of %q = %v", amount, name, err)
+		}
+		return l
+	}
+	charged := func(when string, want ...string) {
+		t.Helper()
+		var got []string
+		for _, e := range recorded(t, log) {
+			if len(e.Detail) != 2 || e.Detail["lease"] == "" || e.Actor != "" {
+				t.Errorf("the record %+v names no lease, or more than that and the amount", e)
+			}
+			got = append(got, e.Action+" "+e.Object+" "+e.Detail["amount"])
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: the chain holds %q, want %q", when, got, want)
+		}
+	}
+
+	if err := money(u, "money", 3).Release(ctx, 3); err != nil {
+		t.Fatal(err)
+	}
+	u.take(1, 2)
+	left := use(t, dead, nil)
+	money(left, "money", 4)
+	left.take(1, 2)
+	if err := errors.Join(left.fiber.Dispose(t.Context()), left.fiber.Await(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	dead.Advance(term / 3) // the pass that ends a lease whose holder left before the kernel had recorded its end
+	charged("once a holder left", "lease.charged money 4")
+
+	money(u, "money", 5)
+	money(u, "other", 6)
+	peer.Advance(term / 3)
+	peer.Advance(term)
+	v.refused(1, 0)
+	charged("before anybody asks for the names of a process that died", "lease.charged money 4")
+	money(v, "money", 1)
+	money(v, "other", 1)
+	money(v, "money", 1)
+	charged("once somebody did", "lease.charged money 4", "lease.charged money 5", "lease.charged other 6")
+}
+
+// A request that finds the expired holder of a kept amount and cannot write its record leaves
+// the holder for the next one.
+func TestAnExpiredKeptHolderWaitsForItsRecord(t *testing.T) {
+	db := provision(t)
+	refuse := &atomic.Bool{}
+	_, inner := auditfake.New()
+	dead := replicaWith(t, db, inner)
+	peer := replicaWith(t, db, refusing(chainOf(t, inner), refuse))
+	u, v, rows := use(t, dead, nil), use(t, peer, nil), adminOf(t, db)
+	kept := def.Request{Name: "slots", Amount: 2, Limit: 9, Keep: true}
+	ctx := tenantsfake.As(t.Context(), tenant)
+	if _, err := u.view.Acquire(u.c, ctx, kept); err != nil {
+		t.Fatal(err)
+	}
+	peer.Advance(term)
+	refuse.Store(true)
+	if _, err := v.acquire(1, 9); !errors.Is(err, errRefused) {
+		t.Errorf("Acquire with a chain that takes no record = %v", err)
+	}
+	rows.want("with no record", 2, 1)
+	refuse.Store(false)
+	v.take(1, 9)
+	rows.want("with the record", 3, 1)
+	if n := len(recorded(t, chainOf(t, inner))); n != 1 {
+		t.Errorf("the chain holds %d records, want 1", n)
+	}
+}
+
+var errRefused = errors.New("the chain takes no record")
+
+// chainOf is a view of the chain of p on a root of its own.
+func chainOf(t *testing.T, p kernel.Plugin) (v audit.Audit) {
+	t.Helper()
+	kerneltest.Mount(kerneltest.New(t), p, kernel.Define(kernel.Plugin{ID: "aiops-test/chain", Inject: []kernel.Dep{kernel.Need(audit.Key)},
+		Apply: func(c *kernel.Context, _ any) error { v = audit.Key.Of(c); return nil }}))
+	return v
+}
+
+func recorded(t *testing.T, chain audit.Audit) []audit.Event {
+	t.Helper()
+	page, err := chain.Export(tenantsfake.As(t.Context(), tenant), 0, audit.MaxPage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return page.Events
+}
+
+// refusing provides chain, which takes no record while refuse is set.
+func refusing(chain audit.Audit, refuse *atomic.Bool) kernel.Plugin {
+	return kernel.Define(kernel.Plugin{ID: "aiops-test/refusing", Provides: []kernel.AnyKey{audit.Key},
+		Apply: func(c *kernel.Context, _ any) error { return audit.Key.Provide(c, refusingChain{chain, refuse}) }})
+}
+
+type refusingChain struct {
+	audit.Audit
+	refuse *atomic.Bool
+}
+
+func (r refusingChain) AppendTx(tx sql.Tx, rec audit.Record) error {
+	if r.refuse.Load() {
+		return errRefused
+	}
+	return r.Audit.AppendTx(tx, rec)
 }
 
 func TestConfig(t *testing.T) {

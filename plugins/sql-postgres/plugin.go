@@ -170,14 +170,14 @@ type need struct {
 }
 
 // A transaction takes its connection from runtimePool, but for those of a plugin that
-// provides jobs, kv, limiter or secrets, which have callsPool. A consumer calls these in a
+// provides jobs, kv, limiter, secrets, audit or tenants, which have callsPool. A consumer calls these in a
 // transaction of its own, whose connection it holds: with one pool, as many such callers as
 // it has connections would each wait for a second one, and nobody would give one back. None
 // of these providers opens one transaction in another, so callsPool never waits for itself.
 const runtimePool, callsPool = "runtime", "calls"
 
 func calledInTx(key string) bool {
-	return key == "jobs" || key == "kv" || key == "limiter" || key == "secrets"
+	return key == "jobs" || key == "kv" || key == "limiter" || key == "secrets" || key == "audit" || key == "tenants"
 }
 
 func needOf(prefix string, info launch.ModuleInfo) (n need, err error) {
@@ -759,49 +759,28 @@ func (r *row) notifyVersionChange() {
 	_ = r.recheck.Recheck(driver.DriverKey)
 }
 
-// tx is the sql.Tx behind sql and sqlDriver: the pgx transaction, its tenant handle
-// and its commit/rollback callbacks. role and schema are those that its statements run
-// under now, and broken is set once that is not known.
+// tx is the sql.Tx behind sql and sqlDriver: the pgx transaction and who it runs as, its
+// tenant handle and its commit/rollback callbacks.
 type tx struct {
 	pgxCallbacks
-	pgx          pgx.Tx
-	ctx          context.Context
-	role, schema string
-	broken       error
-	tenant       tenants.Handle
-	plan         func(context.Context) (*driver.Plan, error) // of the catalog of who opened it
+	*driver.Identity
+	pgx    pgx.Tx
+	tenant tenants.Handle
+	plan   func(context.Context) (*driver.Plan, error) // of the catalog of who opened it
 }
 
-// pathOf is the search_path of a schema. A participant with no schema of its own names the
-// one of each table, and no table of another plugin answers to a bare name.
-func pathOf(schema string) string {
-	if schema == "" {
-		return "pg_catalog"
-	}
-	return quoteIdent(schema)
-}
-
-// enter gives the transaction a role and a schema until the next call or its end. A
-// failure leaves them unknown, and a transaction of an unknown role runs no typed
-// operation and never commits.
-func (t *tx) enter(role, schema string) error {
-	if _, err := t.pgx.Exec(t.ctx, "SELECT set_config('role', $1, true), set_config('search_path', $2, true)", role, pathOf(schema)); err != nil {
-		t.broken = errors.Join(t.broken, fmt.Errorf("sql-postgres: the role of the transaction is unknown: %w", err))
-		return err
-	}
-	t.role, t.schema = role, schema
-	return nil
-}
+var _ driver.Participant = (*tx)(nil)
 
 func (t *tx) ExecOperation(ctx context.Context, desc sql.Descriptor, in any) (any, error) {
-	if t.broken != nil {
-		return nil, t.broken
+	schema, err := driver.Current(t)
+	if err != nil {
+		return nil, err
 	}
 	plan, err := t.plan(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return plan.Execute(ctx, t.pgx, t.schema, t.tenant, desc, in)
+	return plan.Execute(ctx, t.pgx, schema, t.tenant, desc, in)
 }
 
 func (t *tx) Tenant() tenants.Handle { return t.tenant }
@@ -873,7 +852,7 @@ func (r *row) inTx(ctx context.Context, n need, role string, h tenants.Handle, f
 		_ = raw.Conn().PgConn().Conn().SetDeadline(time.Unix(1, 0)) // a statement of fn has a context of its own
 	}
 	r.mu.Unlock()
-	t := &tx{pgx: raw, ctx: ctx, tenant: h, plan: func(ctx context.Context) (*driver.Plan, error) {
+	t := &tx{Identity: driver.Identify(ctx, raw, false), pgx: raw, tenant: h, plan: func(ctx context.Context) (*driver.Plan, error) {
 		r.mu.Lock()
 		version := r.known[n.id].version
 		r.mu.Unlock()
@@ -891,13 +870,10 @@ func (r *row) inTx(ctx context.Context, n need, role string, h tenants.Handle, f
 			runRollback(t)
 		}
 	}()
-	if err := t.enter(role, n.schemaName()); err != nil {
+	if err := driver.Enter(t, role, n.schemaName(), h.Tenant()); err != nil {
 		return err
 	}
-	if err := setTenant(ctx, raw, h.Tenant()); err != nil {
-		return err
-	}
-	if err := fn(t); err != nil {
+	if err := driver.Run(t, fn); err != nil {
 		return err
 	}
 	for _, o := range owners {
@@ -905,8 +881,8 @@ func (r *row) inTx(ctx context.Context, n need, role string, h tenants.Handle, f
 			return kernel.ErrInactive
 		}
 	}
-	if t.broken != nil {
-		return t.broken
+	if _, err := driver.Current(t); err != nil {
+		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -929,11 +905,6 @@ func runRollback(t *tx) {
 	for i := len(t.pgxCallbacks.rollback) - 1; i >= 0; i-- {
 		t.pgxCallbacks.rollback[i]()
 	}
-}
-
-func setTenant(ctx context.Context, tx pgx.Tx, tenant string) error {
-	_, err := tx.Exec(ctx, "SELECT set_config($1, $2, true)", driver.TenantSetting, tenant)
-	return err
 }
 
 var errNoModule = errors.New("sql-postgres: caller has no module-table entry")
@@ -979,45 +950,29 @@ type driverView struct {
 }
 
 func (v *driverView) Pgx(t sql.Tx) pgx.Tx {
-	if t == nil {
-		return nil
-	}
-	if x, ok := t.(*tx); ok {
-		return x.pgx
+	if p, ok := t.(driver.Participant); ok {
+		return driver.Raw(p)
 	}
 	return nil
 }
 
-// As runs fn under the participant's role and schema and gives the caller's back,
-// whichever way fn ends. A failed restore poisons the transaction: an aborted one cannot
-// be told from one that would go on under the wrong role.
-func (v *driverView) As(t sql.Tx, fn func(context.Context) error) (err error) {
+// As takes a transaction of sql-platform as well, on whose login the leader grants the roles
+// of the participants of jobs, events and audit and of no other (ADR-065 decision 10).
+func (v *driverView) As(t sql.Tx, fn func(context.Context) error) error {
 	leave, ok := v.r.act.Enter()
 	if !ok {
 		return kernel.ErrInactive
 	}
 	defer leave()
-	x, ok := t.(*tx)
-	if !ok || x == nil || fn == nil {
-		return errors.New("sql-postgres: As needs a transaction of sql-postgres")
-	}
-	if x.broken != nil {
-		return x.broken
+	p, ok := t.(driver.Participant)
+	if !ok || fn == nil {
+		return errors.New("sql-postgres: As needs a transaction of sql or of platformSql")
 	}
 	n, err := v.r.needOf(v.caller)
 	if err != nil {
 		return err
 	}
-	callerRole, callerSchema := x.role, x.schema
-	if err := x.enter(n.role, n.schemaName()); err != nil {
-		return err
-	}
-	defer func() {
-		if rerr := x.enter(callerRole, callerSchema); rerr != nil {
-			err = errors.Join(err, rerr)
-		}
-	}()
-	return fn(x.ctx)
+	return driver.As(p, n.role, n.schemaName(), fn)
 }
 
 func (v *driverView) InTx(ctx context.Context, fn func(sql.Tx) error) error {
@@ -1035,7 +990,7 @@ func (v *driverView) Pool(ctx context.Context) (*pgxpool.Pool, error) {
 	}
 	return v.r.pool(ctx, rolePool+n.role, func(cfg *pgxpool.Config) {
 		cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
-			_, err := conn.Exec(ctx, "SELECT set_config('role', $1, false), set_config('search_path', $2, false)", n.role, pathOf(n.schemaName()))
+			_, err := conn.Exec(ctx, "SELECT set_config('role', $1, false), set_config('search_path', $2, false)", n.role, driver.SearchPath(n.schemaName()))
 			return err
 		}
 	})

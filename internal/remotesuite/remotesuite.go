@@ -84,27 +84,27 @@ type Contrib struct {
 // returned, as a gate does, and answers what a listener answered (ADR-063 decision 51).
 type Dispatch func(ctx context.Context, msg string) (any, error)
 
-// Callback is a definition that the served data mark callback: what the proxy may serve of
+// Callback is a definition marked callback or that owns a remote hook: what the proxy may serve of
 // it (plugins/remote.Callback) and its fake, which answers the callbacks and holds what the
 // seed gives the plugin id. Fake also returns the dispatch of each hook marked remote, by the
 // hook's name, which step 4 runs (dispatchHooks).
 type Callback struct {
-	Definition string
-	Need, Want kernel.Dep
-	Hooks      []kernel.HookUse
-	Of         func(c *kernel.Context) any
-	Fake       func(id string, seed launch.Seed) (kernel.Plugin, map[string]Dispatch)
+	Definition          string
+	Need, Want, Listens kernel.Dep
+	Hooks               []kernel.HookUse
+	Of                  func(c *kernel.Context) any
+	Fake                func(id string, seed launch.Seed) (kernel.Plugin, map[string]Dispatch)
 }
 
 // Binary is what the test file hands in: the root of sdk/testkit with its load deadline;
-// the fakes of sidecars, launch and tenants for the proxy fiber's fixed needs, with the
-// plugin id, boot's handshake entry on the signed manifest and the tenant of the run; and
+// the fakes of sidecars, launch, and in Fakes tenants and pii, for the proxy fiber's needs, with
+// the plugin id, boot's handshake entry on the signed manifest and the tenant of the run; and
 // the served definitions marked contrib and callback (ADR-044 decisions 32 and 42).
 type Binary struct {
 	Root      func(t testing.TB) (*kernel.Root, time.Duration)
 	Sidecars  func(id, address, attempt string) kernel.Plugin
 	Launch    func(home string, entry func(kept []byte) (launch.HandshakeEntry, error)) kernel.Plugin
-	Tenants   func(id string) kernel.Plugin
+	Fakes     func(tenant string) []kernel.Plugin
 	Contribs  []Contrib
 	Callbacks []Callback
 }
@@ -175,13 +175,13 @@ func (r run) dial(ctx context.Context, _ string, _ kernelside.Files) (*kernelsid
 func (b Binary) mount(t *testing.T, r run, more ...kernel.Plugin) (*kernel.Root, *kernel.Fiber, map[string]Dispatch) {
 	t.Helper()
 	root, load := b.Root(t)
-	ps := []kernel.Plugin{b.Tenants(r.seed.Tenant), b.Sidecars(r.man.ID, cmp.Or(r.addr, r.sock), r.attempt), b.Launch(r.dir, func(kept []byte) (launch.HandshakeEntry, error) {
+	ps := append(b.Fakes(r.seed.Tenant), b.Sidecars(r.man.ID, cmp.Or(r.addr, r.sock), r.attempt), b.Launch(r.dir, func(kept []byte) (launch.HandshakeEntry, error) {
 		h, err := boot.NewHandshake(r.signed, kept)
 		if err != nil {
 			return nil, err
 		}
 		return named{h, fmt.Sprintf("sha256:%x", sha256.Sum256(kept))}, nil
-	})}
+	}))
 	if len(r.seed.Secrets) > 0 && !slices.ContainsFunc(b.Callbacks, func(c Callback) bool { return c.Definition == "secrets" }) {
 		fail(t, "the seed holds secrets, and the release of the run serves no callback of secrets")
 		t.FailNow()
@@ -194,7 +194,7 @@ func (b Binary) mount(t *testing.T, r run, more ...kernel.Plugin) (*kernel.Root,
 		for hook, fn := range d {
 			dispatches[hook] = fn
 		}
-		served = append(served, aiopsremote.Callback{Definition: c.Definition, Need: c.Need, Want: c.Want, Hooks: c.Hooks, Of: c.Of})
+		served = append(served, aiopsremote.Callback{Definition: c.Definition, Need: c.Need, Want: c.Want, Hooks: c.Hooks, Listens: c.Listens, Of: c.Of})
 	}
 	for _, p := range append(ps, more...) {
 		f := root.Plugin(p, nil)

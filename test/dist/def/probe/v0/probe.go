@@ -2,8 +2,8 @@
 
 // Package probe is the test definition marked callback of ADR-063 decision 51, which
 // stands in at S2b for the callbacks of ADR-041 decision 13: the key probe, whose one call
-// Echo a remote plugin makes as a Callback, and its two hooks marked remote, probe/seen,
-// of access open, and probe/signed, of access signed, on which a remote plugin listens
+// Echo a remote plugin makes as a Callback, and its hooks marked remote, probe/seen,
+// of access open, probe/signed, of access signed, and probe/raw, of access open and marked raw, on which a remote plugin listens
 // through Listen (ADR-041 decision 14). Its wire form, probe.proto, is beside it, and the
 // generated Go of that file, with the plugin half of the definition, is in
 // test/remotewire/probe/v0 (ADR-054 decision 56). No shipped distribution links it, and
@@ -20,7 +20,7 @@ import (
 type Probe interface {
 	// Echo is the callback Echo: the answer of the kernel to msg.
 	Echo(ctx context.Context, msg string) (string, error)
-	// Listen puts fn on the chain of hook, Seen or Signed, at stage, as an effect of c's
+	// Listen puts fn on the chain of hook, Seen, Signed or Raw, at stage, as an effect of c's
 	// fiber.
 	Listen(c *kernel.Context, hook *kernel.Event[string], stage string, fn Listener) error
 }
@@ -35,8 +35,9 @@ var Key = kernel.NewKey[Probe]("probe", 0)
 // SeenStages are the stages of Seen in chain order, which its definition.yaml lists.
 var SeenStages = []string{"early", "late"}
 
-// The two hooks of probe, which the provider of Key dispatches.
+// The three hooks of probe, which the provider of Key dispatches.
 var (
 	Seen   = kernel.NewEvent[string]("probe/seen", kernel.OwnedBy(Key), kernel.Stages(SeenStages...))
 	Signed = kernel.NewEvent[string]("probe/signed", kernel.OwnedBy(Key))
+	Raw    = kernel.NewEvent[string]("probe/raw", kernel.OwnedBy(Key))
 )

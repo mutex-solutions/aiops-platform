@@ -1,0 +1,43 @@
+# aiopsctl profile render --dump-hooks
+digest sha256:c3e6e40d3d27057a379ddc992cfeb3c9d5ee3665b6c705530799f4f693f8550c
+roles all
+
+hook composition/applied
+  1. stage 0 (default) plugin aiops/readiness row readiness
+
+hook incident/correlate
+  1. stage 0 (storm) plugin aiops/storm-mode row storm-mode
+
+hook incident/investigate
+  1. stage 0 (default) plugin aiops/storm-mode row storm-mode
+
+hook internal/config sealed to aiops/config-refs
+  1. stage 0 (default) plugin aiops/config-refs row config-refs
+
+hook internal/status sealed to aiops/plugin-inventory, aiops/readiness, aiops/restart-policy
+  1. stage 0 (default) plugin aiops/plugin-inventory row plugin-inventory
+  2. stage 0 (default) plugin aiops/readiness row readiness
+  3. stage 0 (default) plugin aiops/restart-policy row restart-policy
+
+hook loader/entry-init sealed to aiops/durable
+  1. stage 0 (default) plugin aiops/durable row durable
+
+hook loader/patch-context sealed to aiops/tenant-trees
+  1. stage 0 (default) plugin aiops/tenant-trees row tenant-trees
+
+hook reload/committer
+  1. stage 0 (default) plugin aiops/readiness row readiness
+
+hook reload/operation
+  1. stage 0 (default) plugin aiops/durable row durable
+  2. stage 0 (default) plugin aiops/readiness row readiness
+  3. stage 0 (default) plugin aiops/restart-policy row restart-policy
+  4. stage 0 (default) plugin aiops/tenant-trees row tenant-trees
+
+hook tenant/create
+  1. stage 0 (default) plugin aiops/stack-provisioning row stack-provisioning
+  2. stage 0 (default) plugin aiops/tenant-directory row tenant-directory
+  3. stage 0 (default) plugin aiops/tenant-trees row tenant-trees
+
+hook tenant/purge
+  1. stage 0 (default) plugin aiops/stack-provisioning row stack-provisioning

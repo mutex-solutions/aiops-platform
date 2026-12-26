@@ -90,6 +90,9 @@ func tieModules(d Distribution, bi *debug.BuildInfo) (map[string]Tie, []string) 
 		t := Tie{Module: got.GoModule}
 		if m.Replace != nil {
 			got.Version, got.Sum, got.Replace = "", "", &GoModule{Path: m.Replace.Path, Version: m.Replace.Version, Sum: m.Replace.Sum}
+			if got.Replace.Version == "(devel)" { // what Go records of a directory, which has no version
+				got.Replace.Version = ""
+			}
 		}
 		i := slices.IndexFunc(d.Modules, func(x DistModule) bool { return x.Path == m.Path })
 		switch {

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/durable/internal/ledger"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
@@ -180,7 +181,7 @@ func holds(rows []composition.Row, row composition.Row) bool {
 // down from an error that says nothing of them, such as a lost connection.
 func refused(err error) bool {
 	for _, target := range []error{driver.ErrMigration, driver.ErrRLS, driver.ErrPluginID, sql.ErrCatalog,
-		ErrDeclaration, ErrContractMigration, ErrUnsupported, ErrNameCollision} {
+		ledger.ErrDeclaration, ErrContractMigration, ErrUnsupported, ledger.ErrNameCollision} {
 		if errors.Is(err, target) {
 			return true
 		}
@@ -194,7 +195,7 @@ func refused(err error) bool {
 func (a *activation) expandRow(ctx context.Context, row composition.Row, ref launch.MountedModule) error {
 	info, ok := a.modules.Lookup(ref.Entry, ref.Origin)
 	if !ok || info.ID != row.Plugin || ref.Origin != row.Origin {
-		return fmt.Errorf("%w: the row changed identity", ErrDeclaration)
+		return fmt.Errorf("%w: the row changed identity", ledger.ErrDeclaration)
 	}
 	if info.ID == ID {
 		return nil
@@ -209,7 +210,7 @@ func (a *activation) expandRow(ctx context.Context, row composition.Row, ref lau
 	}
 	for _, key := range d.DefinitionOwned {
 		if !slices.Contains(info.Provides, key) {
-			return fmt.Errorf("%w: definitionOwned namespace %q needs the plugin to provide %q", ErrDeclaration, key, key)
+			return fmt.Errorf("%w: definitionOwned namespace %q needs the plugin to provide %q", ledger.ErrDeclaration, key, key)
 		}
 	}
 	// A participant with no schema of its own still has roles (ADR-064 decision 23).
@@ -221,9 +222,10 @@ func (a *activation) expandRow(ctx context.Context, row composition.Row, ref lau
 		return err
 	}
 	// The record says active before the logins hold a role, so that the next leader detaches
-	// what a candidate left behind when this process ends before the verdict.
+	// what a candidate left behind when this process ends before the verdict, unless a row of
+	// it is composed and off or its own artifact did not compose: undone is of this process.
 	for _, scope := range []string{info.ID, d.Scope} {
-		if !a.memory.holds(scope, StateActive) {
+		if !a.memory.Holds(scope, StateActive) {
 			a.op.mu.Lock()
 			a.op.candidate[scope] = true
 			a.op.mu.Unlock()
@@ -262,7 +264,7 @@ func (a *activation) expandRow(ctx context.Context, row composition.Row, ref lau
 
 // namespaces lists what the registry holds of a row beside its schema (ADR-064 decision
 // 26): its kv and blob prefixes and its secret scope, each keyed by the scope of the row;
-// the prefix of its job kinds, which stay the plugin's; and the subscriptions and
+// the prefix of its job kinds and its external namespaces, which stay the plugin's; and the subscriptions and
 // acknowledgements of a consumer of events, which declares nothing for them (decision 12).
 func namespaces(d *Declaration, info launch.ModuleInfo) []Namespace {
 	var out []Namespace
@@ -276,6 +278,9 @@ func namespaces(d *Declaration, info launch.ModuleInfo) []Namespace {
 	add(d.Secrets, sd.KindSecrets, d.Scope, d.Scope)
 	add(len(d.JobKinds) != 0, sd.KindJobs, d.PluginID, d.SchemaName)
 	add(slices.Contains(info.Inject, string(sd.KindEvents)), sd.KindEvents, d.Scope, d.Scope)
+	for _, name := range d.External {
+		add(true, sd.KindExternal, d.PluginID, name)
+	}
 	return out
 }
 
@@ -316,6 +321,12 @@ func (a *activation) ensureRoles(ctx context.Context, name string, grants ...gra
 	})
 }
 
+// takesPlatformTx says whether the plugin joins a transaction of platformSql under its own
+// role: a participant that provides jobs, events or audit, and no other (ADR-065 decision 10).
+func takesPlatformTx(info launch.ModuleInfo) bool {
+	return slices.Contains(info.Inject, driver.DriverKey.Name()) && slices.ContainsFunc([]string{"jobs", "events", "audit"}, func(key string) bool { return slices.Contains(info.Provides, key) })
+}
+
 // begin opens the migration transactions of one schema.
 func (a *activation) begin(ctx context.Context, schema string) func(func(pgx.Tx) error) error {
 	return func(fn func(pgx.Tx) error) error { return a.migration.MigrationTx(ctx, schema, fn) }
@@ -329,7 +340,7 @@ func (a *activation) expandSchema(ctx context.Context, d *Declaration, info laun
 	if d.Schema != nil {
 		files, ok := a.schemas.Lookup(ref.Entry, ref.Origin)
 		if !ok {
-			return fmt.Errorf("%w: no source of the schema", ErrDeclaration)
+			return fmt.Errorf("%w: no source of the schema", ledger.ErrDeclaration)
 		}
 		var err error
 		if src, err = source(d.Schema, info.Durable.Catalog, files); err != nil {
@@ -338,7 +349,7 @@ func (a *activation) expandSchema(ctx context.Context, d *Declaration, info laun
 		spec.PlatformTables = d.Schema.PlatformTables
 	}
 	plugin := grant{d.RoleName, []string{driver.PrincipalRuntimeLogin}}
-	if d.Schema != nil && slices.Contains(info.Inject, sql.PlatformKey.Name()) {
+	if d.Schema != nil && slices.Contains(info.Inject, sql.PlatformKey.Name()) || takesPlatformTx(info) {
 		plugin.logins = append(plugin.logins, driver.PrincipalPlatformLogin)
 	}
 	grants := []grant{plugin}
@@ -393,24 +404,24 @@ func source(sc *SchemaDecl, catalog any, files launch.Schema) (driver.Source, er
 	}
 	if files.Migrator != nil {
 		if src.Migrator, ok = files.Migrator.(sd.Migrator); !ok {
-			return src, fmt.Errorf("%w: static migrator has type %T", ErrDeclaration, files.Migrator)
+			return src, fmt.Errorf("%w: static migrator has type %T", ledger.ErrDeclaration, files.Migrator)
 		}
 	}
 	if sc.Migrator != (src.Migrator != nil) {
-		return src, fmt.Errorf("%w: manifest migrator flag disagrees with the static migrator", ErrDeclaration)
+		return src, fmt.Errorf("%w: manifest migrator flag disagrees with the static migrator", ledger.ErrDeclaration)
 	}
 	if sc.Migrator {
 		return src, nil
 	}
 	if files.Migrations == nil {
-		return src, fmt.Errorf("%w: expected embedded SQL migrations", ErrDeclaration)
+		return src, fmt.Errorf("%w: expected embedded SQL migrations", ledger.ErrDeclaration)
 	}
 	var err error
 	if src.Files, err = driver.ParseMigrations(files.Migrations); err != nil {
 		return src, err
 	}
 	if len(src.Files) != sc.Version {
-		return src, fmt.Errorf("%w: declared version %d, found %d migrations", ErrDeclaration, sc.Version, len(src.Files))
+		return src, fmt.Errorf("%w: declared version %d, found %d migrations", ledger.ErrDeclaration, sc.Version, len(src.Files))
 	}
 	for _, m := range src.Files {
 		if m.Mark != driver.Expand {

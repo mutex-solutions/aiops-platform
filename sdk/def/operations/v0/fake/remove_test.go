@@ -17,9 +17,9 @@ import (
 // 18 and 49). The pin goes with the profile edit, not with file cleanup.
 func TestRemoveKeepsRemoteFilesWithoutAConfirmedResult(t *testing.T) {
 	id := conformance.EchoRemote.ID
-	for _, socket := range []string{operations.NoFinalResult, operations.VerdictUnknown, operations.ReasonNoAnswer} {
+	for _, process := range []string{operations.NoFinalResult, operations.VerdictUnknown, operations.ReasonNoAnswer} {
 		s := mount(t, conformance.Setup{
-			Shipped: conformance.Shipped, Rendered: conformance.Rendered, Socket: socket,
+			Shipped: conformance.Shipped, Rendered: conformance.Rendered, Process: process,
 			Remote: map[string]conformance.Remote{id: {Profiles: []string{"dev"}, Enabled: []string{"dev"}}},
 		})
 		s.Runtime(conformance.Runtime{Kernel: "kernel", Running: []string{id}})
@@ -28,40 +28,40 @@ func TestRemoveKeepsRemoteFilesWithoutAConfirmedResult(t *testing.T) {
 		before, err := ops.Home(t.Context(), q)
 		want := before.Remote.IDs[id]
 		if err != nil || !want.Unit || want.Endpoint == "" || want.Pin == "" || before.Remote.Kernel == "" {
-			t.Fatalf("%s: expected an installed remote plugin: %v", socket, err)
+			t.Fatalf("%s: expected an installed remote plugin: %v", process, err)
 		}
 		ch, err := ops.Remove(t.Context(), operations.RemoveRequest{Home: s.Home, Profile: "dev", ID: id})
 		if !errors.Is(err, operations.ErrSubmission) || ch.Unit.Outcome != operations.UnitStopped || !slices.Contains(s.Units(), "stop "+id) {
-			t.Fatalf("%s: Remove = %+v, %v; want an unconfirmed submission and a stopped unit", socket, ch.Unit, err)
+			t.Fatalf("%s: Remove = %+v, %v; want an unconfirmed submission and a stopped unit", process, ch.Unit, err)
 		}
 		after, err := ops.Home(t.Context(), q)
 		if err != nil || slices.Contains(after.Bundles, id) || len(after.Locked) != 0 || after.Remote.IDs[id].Pin != "" {
-			t.Fatalf("%s: expected the profile edit and revocation to stand: %v", socket, err)
+			t.Fatalf("%s: expected the profile edit and revocation to stand: %v", process, err)
 		}
 		want.Pin = ""
 		if after.Remote.IDs[id] != want || after.Remote.Kernel != before.Remote.Kernel {
-			t.Errorf("%s: the unit, endpoint and kernel identity must survive an unconfirmed removal", socket)
+			t.Errorf("%s: the unit, endpoint and kernel identity must survive an unconfirmed removal", process)
 		}
 	}
 }
 
-// Socket replaces Result. A socket outcome is not a final response, even
+// Process replaces Result. Such an outcome is not a final response, even
 // when the default setup would otherwise return a passed generation.
-func TestRemoveSocketOverridesTheConfiguredResult(t *testing.T) {
+func TestRemoveWithNoFinalResultOverridesTheConfiguredOne(t *testing.T) {
 	id := conformance.EchoRemote.ID
-	for _, socket := range []string{operations.NoFinalResult, operations.VerdictUnknown, operations.ReasonNoAnswer, operations.SubmitRefused} {
+	for _, process := range []string{operations.NoFinalResult, operations.VerdictUnknown, operations.ReasonNoAnswer, operations.SubmitRefused} {
 		s := mount(t, conformance.Setup{
 			Shipped: conformance.Shipped, Rendered: conformance.Rendered,
-			Socket: socket, Result: conformance.Passed,
+			Process: process, Result: conformance.Passed,
 			Remote: map[string]conformance.Remote{id: {Profiles: []string{"dev"}}},
 		})
 		_, _, ops := deftest.Consume(t, s.Root, operations.Key)
 		ch, err := ops.Remove(t.Context(), operations.RemoveRequest{Home: s.Home, Profile: "dev", ID: id})
 		if !errors.Is(err, operations.ErrSubmission) {
-			t.Fatalf("%s: expected a submission error, got %v", socket, err)
+			t.Fatalf("%s: expected a submission error, got %v", process, err)
 		}
 		if ch.Result != nil {
-			t.Errorf("%s: returned an unrelated final result with the socket outcome", socket)
+			t.Errorf("%s: returned an unrelated final result with it", process)
 		}
 	}
 }

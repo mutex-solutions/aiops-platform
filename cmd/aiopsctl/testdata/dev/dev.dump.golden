@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump
-digest sha256:32366eaaa4ef956d5b6ef00d04b719a8395dc82431453a060ef7d1073479a524
+digest sha256:8a1fde76dfd7991ec25d3cadca7f48d7b1c354da630877740bd34b6aeb9c0b21
 roles all
 
 ##  (layer 0)
@@ -21,13 +21,22 @@ row restart-policy plugin=aiops/restart-policy enabled=true required=false group
 row reload plugin=aiops/reload enabled=true required=false group=false roles=api,edge,worker
   config {history: int(32), queue: int(8)}
 
-row reload-socket plugin=aiops/reload-socket enabled=true required=false group=false roles=api,edge,worker
-  config {}
-
 row readiness plugin=aiops/readiness enabled=true required=false group=false roles=api,edge,worker
   config {}
 
 row telemetry plugin=aiops/telemetry enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row plugin-inventory plugin=aiops/plugin-inventory enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row plugin-index plugin=aiops/plugin-index enabled=true required=false group=false roles=worker
+  config {}
+
+row plugin-manager plugin=aiops/plugin-manager enabled=true required=false group=false roles=worker
+  config {}
+
+row log-export plugin=aiops/log-export enabled=true required=false group=false roles=api,edge,worker
   config {}
 
 ## bundle:aiops-base (layer 1)
@@ -61,13 +70,75 @@ row kv-postgres plugin=aiops/kv-postgres enabled=true required=false group=false
 row jobs-queue plugin=aiops/jobs-queue enabled=true required=false group=false roles=api,edge,worker
   config {}
 
+row identity plugin=aiops/identity enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row identity-oidc plugin=aiops/identity-oidc enabled=true required=false group=false roles=api,edge,worker
+  config {audience: "aiops", issuer: "http://localhost:5556", tenant: "default"}
+  # config set by layer 1 (bundle:aiops-dev) bundles/aiops-dev/bundle.yaml:8
+  # enabled set by layer 1 (bundle:aiops-dev) bundles/aiops-dev/bundle.yaml:8
+
+row identity-service-token plugin=aiops/identity-service-token enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
 row http-server plugin=aiops/http-server enabled=true required=false group=false roles=api,edge,worker
   config {listen: {edge: "127.0.0.1:8082", internal: "127.0.0.1:8081", public: "127.0.0.1:8080"}}
 
 row events-outbox plugin=aiops/events-outbox enabled=true required=false group=false roles=api,edge,worker
   config {}
 
+row audit-chain plugin=aiops/audit-chain enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row tenant-directory plugin=aiops/tenant-directory enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row tenant-lifecycle plugin=aiops/tenant-lifecycle enabled=true required=false group=false roles=worker
+  config {tenants: ["default"]}
+
+row tenant-trees plugin=aiops/tenant-trees enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row admin-api plugin=aiops/admin-api enabled=true required=false group=false roles=api
+  config {}
+
+row pii-pseudonym plugin=aiops/pii-pseudonym enabled=true required=false group=false roles=api,worker
+  config {}
+
+row approval plugin=aiops/approval enabled=true required=false group=false roles=api,worker
+  config {tiers: {0: {approvers: int(1)}, 1: {approvers: int(1)}, 2: {approvers: int(1)}, 3: {approvers: int(2)}}}
+
+row approval-surface-api plugin=aiops/approval-surface-api enabled=true required=false group=false roles=api
+  config {}
+
+row change-hub plugin=aiops/change-hub enabled=true required=false group=false roles=api,worker
+  config {}
+
+row credential-lease plugin=aiops/credential-lease enabled=true required=false group=false roles=worker
+  config {}
+
+row remediation plugin=aiops/remediation enabled=true required=false group=false roles=worker
+  config {}
+
+row verify-readback plugin=aiops/verify-readback enabled=true required=false group=false roles=worker
+  config {}
+
+row notifications plugin=aiops/notifications enabled=true required=false group=false roles=worker
+  config {}
+
+row notifier-webhook plugin=aiops/notifier-webhook enabled=true required=false group=false roles=worker
+  config {receives: ["incidents", "approvals", "digests", "pages"]}
+
+row notifier-email plugin=aiops/notifier-email enabled=false required=false group=false roles=worker
+  config {}
+
+row storm-mode plugin=aiops/storm-mode enabled=true required=false group=false roles=worker
+  config {}
+
 row limiter plugin=aiops/limiter enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row dialer-guarded plugin=aiops/dialer-guarded enabled=true required=false group=false roles=api,edge,worker
   config {}
 
 row blob-s3 plugin=aiops/blob-s3 enabled=true required=false group=false roles=api,edge,worker
@@ -77,9 +148,67 @@ row blob-s3 plugin=aiops/blob-s3 enabled=true required=false group=false roles=a
   ref config.endpoint = file:s3-endpoint
   ref config.secretKey = file:s3-secret-key
 
+row telemetry-otlp plugin=aiops/telemetry-otlp enabled=false required=false group=false roles=api,edge,worker
+  config {logs: {endpoint: "http://localhost:4318/v1/logs"}, metrics: {endpoint: "http://localhost:4318/v1/metrics"}, traces: {endpoint: "http://localhost:4318/v1/traces"}}
+
+## bundle:aiops-stack (layer 1)
+
+row auth plugin=aiops/auth enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row auth-endpoints plugin=aiops/auth-endpoints enabled=true required=false group=false roles=edge
+  config {edgeUrl: "https://localhost:8443"}
+
+row auth-keys plugin=aiops/auth-keys enabled=true required=false group=false roles=worker
+  config {}
+
+row gateway-renderer plugin=aiops/gateway-renderer enabled=true required=false group=false roles=worker
+  config {}
+
+row fleet plugin=aiops/fleet enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-agentapi plugin=aiops/fleet-agentapi enabled=true required=false group=false roles=edge
+  config {}
+
+row fleet-sweeper plugin=aiops/fleet-sweeper enabled=true required=false group=false roles=worker
+  config {}
+
+row stack-provisioning plugin=aiops/stack-provisioning enabled=true required=false group=false roles=worker
+  config {gateway: "https://gateway:8444"}
+
+## bundle:agent-base (layer 1)
+
+row fleet-composer plugin=aiops/fleet-composer enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-template-host-metrics plugin=aiops/fleet-template-host-metrics enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-template-host-logs plugin=aiops/fleet-template-host-logs enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-template-otlp-receiver plugin=aiops/fleet-template-otlp-receiver enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-template-self-monitoring plugin=aiops/fleet-template-self-monitoring enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-template-ebpf-traces plugin=aiops/fleet-template-ebpf-traces enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-template-ebpf-profiles plugin=aiops/fleet-template-ebpf-profiles enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
 ## bundle:aiops-selfhost (layer 1)
 
 row sidecars-static plugin=aiops/sidecars-static enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row operations plugin=aiops/operations enabled=true required=false group=false roles=worker
+  config {}
+
+row identity-site-operator plugin=aiops/identity-site-operator enabled=true required=false group=false roles=api,edge,worker
   config {}
 
 ## required set
@@ -88,45 +217,79 @@ keys none
 closure clock, loader, readiness, reload, restart-policy
 
 ## providers
+key approval: approval
+key audit: audit-chain
+key audit.Bound: tenant-trees
+key authz: tenant-directory
 key blob: blob-s3
+key blob.Bound: tenant-trees
+key changes: change-hub
 key clock: clock
 key composition: loader
 key configRefsDryRun: config-refs
 key configRefsReady: config-refs
 key configRefsResolvers: config-refs
+key credentials: credential-lease
+key dialer: dialer-guarded
 key durable: durable
 key durablePurge: durable
 key events: events-outbox
+key executors: remediation
+key fleet: fleet
+key fleetTemplates: fleet-composer
+key gateway: gateway-renderer
+key health: plugin-inventory
 key http: http-server
+key identities: identity
 key jobs: jobs-queue
 key kek: kek-local-file
 key kv: kv-postgres
+key kv.Bound: tenant-trees
+key leases: credential-lease
 key limiter: limiter
 key loader: loader
+key logs: log-export
 key metrics: telemetry
 key migrationSql: sql-platform
+key notifiers: notifications
+key operations: operations
+key pii: pii-pseudonym
 key platformSql: sql-platform
+key pluginIndex: plugin-index
+key pluginInventory: plugin-inventory
+key pluginManager: plugin-manager
 key reload: reload
 key secrets: secrets
+key secrets.Bound: tenant-trees
+key secretsAdmin: secrets
 key sidecars: sidecars-static
+key sidecars.Bound: tenant-trees
 key sql: sql-postgres
+key sql.Bound: tenant-trees
 key sqlDriver: sql-postgres
+key tenantLifecycle: tenant-lifecycle
 key tenantMint: tenant-handle
+key tenantRoots: tenant-directory
+key tenantTrees: tenant-trees
+key tenants: tenant-directory
+key tenants.Bound: tenant-trees
+key tokens: auth
 key tracer: telemetry
+key verifiers: change-hub
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:9ff20b02b52c3f3e21222802f421be672dde6d2ef59d1926017c3f119cd9608e is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:76e1e22433c1176ba93b5792b1caa7d0310da6af50ce3a5b7dc00cc76a16cc97 is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)
 check 2 Definition versions: pass (later: exemptions (compatibility.yaml) are S6b)
 check 3 Remote protocol: pass (not evaluated: digest: no connection: aiopsctl dials no instance (ADR-063 decision 59); registrations: no connection: aiopsctl dials no instance (ADR-063 decision 59))
 check 4 Stability: pass (later: exemptions (compatibility.yaml) are S6b)
-check 5 Trust: pass (later: the index clause is S6a)
+check 5 Trust: pass
 check 6 Licence: pass
 check 7 Key and hook classes: pass
-check 8 Layer rules: pass (later: the tenant overlay is S4b, the scope: tenant clause S4a)
-check 9 Remote scope: pass (not evaluated: profile: no profile holds tenants before S4a (ADR-063 decision 47))
+check 8 Layer rules: pass (later: the tenant overlay is S4b)
+check 9 Remote scope: pass (not evaluated: profile: the composition holds no row of remote code)
 check 10 Attestation: pass
 
 ## diagnostics

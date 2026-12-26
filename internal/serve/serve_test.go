@@ -521,8 +521,8 @@ func TestRunReplacesAStaleStatusBeforeBoot(t *testing.T) {
 	}
 }
 
-// Only the site user enters run/ (ADR-047 decision 14), which the socket of
-// reload-socket relies on (ADR-062 decisions 4 and 16). The home of the test is made
+// Only the site user enters run/ (ADR-047 decision 14), which holds the port and the certificate that
+// aiopsctl trusts for the plugin manager of the site (ADR-067 decision 10). The home of the test is made
 // through the operations library, which creates run/ with mode 0700 itself, so run/ is
 // removed first: Run creates it here.
 func TestRunCreatesTheRuntimeDirectoryWithMode0700(t *testing.T) {
@@ -542,8 +542,7 @@ func TestRunCreatesTheRuntimeDirectoryWithMode0700(t *testing.T) {
 }
 
 // A run/ that the S1 server created with mode 0755 is set to 0700 at start, and the
-// server says so, since reload-socket serves only from a directory of mode 0700 that
-// the site user owns (ADR-047 decision 14; ADR-062 decision 4).
+// server says so, since aiopsctl trusts what it reads there (ADR-047 decision 14; ADR-067 decision 10).
 func TestRunNarrowsTheModeOfTheRuntimeDirectory(t *testing.T) {
 	h := home(t, "[]")
 	if err := os.Chmod(filepath.Join(h, "run"), 0o755); err != nil {
@@ -580,7 +579,7 @@ func TestRunNamesAProcessLockItCannotOpen(t *testing.T) {
 	}
 }
 
-// The client of reload-socket reads phase, profile and role of the status file through
+// aiopsctl reads phase, profile and role of the status file through
 // reload.ProcessStatus and imports no package of boot or internal/ (ADR-062 decision
 // 8): every status this package writes carries them, with the values boot gave.
 func TestEachStatusDecodesIntoTheWireType(t *testing.T) {

@@ -1,0 +1,12 @@
+# The rows of the profile two-tenants beside aiops-core and aiops-base: the toy keys that the test
+# distribution requires, the toy of tenant scope with the dispatcher that calls it, and acme and
+# globex as the tenants that the saga makes, in place of default. Each caller calls for one
+# tenant when a test asks it.
+- insert:
+    - {id: spine, plugin: aiops-test/toy-spine, config: {workers: 2}, roles: [worker]}
+    - {id: store, plugin: aiops-test/toy-provider, roles: [worker]}
+    - {id: state, plugin: aiops-test/test-state, roles: [worker]}
+    - {id: submit, plugin: aiops-test/test-submit, roles: [worker]}
+    - {id: dispatch, plugin: aiops/example-dispatch, roles: [worker]}
+    - {id: toy, plugin: aiops-test/tenant-toy, roles: [worker]}
+- {id: tenant-lifecycle, config: {tenants: [acme, globex]}}

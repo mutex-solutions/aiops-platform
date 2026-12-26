@@ -31,7 +31,7 @@ requires:
   pluginApi: "0.6"
   definitions:
     clock: ["0.1"]
-    composition: ["0.2"]
-    launch: ["0.8"]
-    loader: ["0.4"]
-    reload: ["0.3"]
+    composition: ["0.3"]
+    launch: ["0.9"]
+    loader: ["0.5"]
+    reload: ["0.4"]

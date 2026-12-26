@@ -15,15 +15,15 @@ import (
 )
 
 func TestCycle(t *testing.T) {
+	tenantsFake, tenantsPlugin := tenantsfake.New()
 	launchFake, launchPlugin := launchfake.New()
 	launchFake.Flags = map[string]string{"home": t.TempDir()}
 	metricsFake, metricsPlugin := metricsfake.New()
 	sidecarsFake, sidecarsPlugin := sidecarsfake.New()
-	tenantsFake, tenantsPlugin := tenantsfake.New()
 	cycle.Run(t, zzplugin.Plugin, nil, nil,
+		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
 		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
 		cycle.Fake{Plugin: metricsPlugin, Inventory: metricsFake.Inventory},
 		cycle.Fake{Plugin: sidecarsPlugin, Inventory: sidecarsFake.Inventory},
-		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
 	)
 }

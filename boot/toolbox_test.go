@@ -548,7 +548,7 @@ func TestToolboxReadManifest(t *testing.T) {
 func TestToolboxReadManifestLints(t *testing.T) {
 	b := newBox(t)
 	b.opt.Lint = ManifestLint{Licenses: map[string]bool{"Apache-2.0": true, "MIT": true, "GPL-2.0-only": true, "Classpath-exception-2.0": true},
-		Marks: []string{"grafana"}, Tiers: []string{"official", "certified"}}
+		Marks: []string{"borealis"}, Tiers: []string{"official", "certified"}}
 	mod := func(dir, module string) {
 		b.extra[dir+"/go.mod"] = &fstest.MapFile{Data: []byte("module " + module + "\n\ngo 1.26.0\n")}
 	}
@@ -559,9 +559,9 @@ func TestToolboxReadManifestLints(t *testing.T) {
 	b.extra["m/lic/plugin.yaml"] = &fstest.MapFile{Data: []byte(manifestText("acme/lic-zeta", "license: Apache-2.0 OR GPL-9.9",
 		"integrates: [{system: zeta, versions: any, tested: [\"1\"], credential: read-only, license: MIT WITH Nope-exception}]",
 		"title: Lic connector for Zeta"))}
-	b.extra["m/marked/plugin.yaml"] = &fstest.MapFile{Data: []byte(manifestText("acme/grafana-echo", "title: Echo for Grafana"))}
-	b.extra["m/marked/content/dash/Grafana_board.json"] = &fstest.MapFile{Data: []byte("{}")}
-	b.extra["m/marked/fixtures/commands/paths.json"] = &fstest.MapFile{Data: []byte(`[{"path": "sync grafana"}]`)}
+	b.extra["m/marked/plugin.yaml"] = &fstest.MapFile{Data: []byte(manifestText("acme/borealis-echo", "title: Echo for Borealis"))}
+	b.extra["m/marked/content/dash/Borealis_board.json"] = &fstest.MapFile{Data: []byte("{}")}
+	b.extra["m/marked/fixtures/commands/paths.json"] = &fstest.MapFile{Data: []byte(`[{"path": "sync borealis"}]`)}
 	b.extra["m/badpaths/plugin.yaml"] = &fstest.MapFile{Data: []byte(manifestText("acme/badpaths"))}
 	b.extra["m/badpaths/fixtures/commands/paths.json"] = &fstest.MapFile{Data: []byte(`{`)}
 	b.extra["m/first/plugin.yaml"] = &fstest.MapFile{Data: []byte(manifestText("aiops/first"))}
@@ -596,7 +596,7 @@ func TestToolboxReadManifestLints(t *testing.T) {
 	for dir, want := range map[string][]string{
 		"m/ok":               {},
 		"m/lic":              {"GPL-9.9 is not an id of the SPDX license list", "Nope-exception is not an id of the SPDX license list"},
-		"m/marked":           {`the id "acme/grafana-echo" holds the mark grafana`, `the title "Echo for Grafana" holds the mark grafana`, `the content path "dash/Grafana_board.json" holds the mark grafana`, `the command path "sync grafana" holds the mark grafana`},
+		"m/marked":           {`the id "acme/borealis-echo" holds the mark borealis`, `the title "Echo for Borealis" holds the mark borealis`, `the content path "dash/Borealis_board.json" holds the mark borealis`, `the command path "sync borealis" holds the mark borealis`},
 		"m/badpaths":         {"fixtures/commands/paths.json"},
 		"m/first":            {"the owner aiops is reserved to the release pipeline"},
 		"m/contrib":          {"the owner contrib is reserved to the release pipeline"},
@@ -623,7 +623,7 @@ func TestToolboxReadManifestLints(t *testing.T) {
 	// With no lint data, as in aiops, only the reader and the reserved owners run.
 	b2 := newBox(t)
 	b2.extra["m/go.mod"] = &fstest.MapFile{Data: []byte("module example.com/acme\n")}
-	b2.extra["m/lic/plugin.yaml"] = &fstest.MapFile{Data: []byte(manifestText("acme/grafana", "license: GPL-9.9"))}
+	b2.extra["m/lic/plugin.yaml"] = &fstest.MapFile{Data: []byte(manifestText("acme/borealis", "license: GPL-9.9"))}
 	if _, ds, err := b2.start(t, nil).ReadManifest(t.Context(), launch.ManifestRequest{Dir: "/x/m/lic"}); err != nil || len(ds) != 0 {
 		t.Errorf("no lint data: %+v, %v", ds, err)
 	}

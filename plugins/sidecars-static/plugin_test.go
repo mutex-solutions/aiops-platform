@@ -127,7 +127,7 @@ func (r *rig) flush() {
 // raw writes the table file with the content given, by a rename.
 func (r *rig) raw(content string) {
 	tmp := filepath.Join(r.home, def.TableFile+".new")
-	if err := os.WriteFile(tmp, []byte(content), 0o644); err != nil {
+	if err := errors.Join(os.MkdirAll(filepath.Dir(tmp), 0o700), os.WriteFile(tmp, []byte(content), 0o644)); err != nil {
 		r.tb.Fatal(err)
 	}
 	if err := os.Rename(tmp, filepath.Join(r.home, def.TableFile)); err != nil {
@@ -858,5 +858,61 @@ func TestTheRow(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			c.run(newRig(t, c.home))
 		})
+	}
+}
+
+// The copy of a row in the tree of a tenant names its instance with the bound key and waits for
+// this one beside it, so it is held back as a row of the process is that names it here (ADR-065,
+// the addition on T10).
+func TestAnInstanceNamedWithTheBoundKey(t *testing.T) {
+	r := newRig(t, true)
+	f := r.root.Context().Intercept(def.Bound, def.Instances{x}).Plugin(kernel.Define(kernel.Plugin{ID: "aiops-test/copy",
+		Inject: []kernel.Dep{kernel.Need(def.Key)}, Apply: func(*kernel.Context, any) error { return nil }}), nil)
+	r.until(f, kernel.Pending)
+	r.Set(x, addr1, try1)
+	r.notify()
+	r.until(f, kernel.Active)
+}
+
+// A home of before S6a has its table beside remote/, and the row reads it there until a write puts one
+// at the new place, which it then reads alone (ADR-067 decision 2). A fault is logged with the path
+// of the file that has it.
+func TestTheTableOfBeforeIsRead(t *testing.T) {
+	r := newRig(t, true)
+	const x = "aiops-test/x"
+	before := filepath.Join(r.home, def.TableBefore)
+	writes := func(p, address string) {
+		t.Helper()
+		body := `{"tableVersion":1,"endpoints":[{"name":"` + x + `","address":"` + address + `","attempt":"0123456789abcdef0123456789abcdef"}]}`
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, []byte(body), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	address := func() string {
+		t.Helper()
+		w := r.consumer("aiops-test/reads", x)
+		r.until(w.f, kernel.Active)
+		defer func() { _ = w.f.Dispose(context.Background()) }()
+		e, err := w.endpoint(x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e.Address
+	}
+	writes(before, "before:7443")
+	if got := address(); got != "before:7443" {
+		t.Errorf("the endpoint is %q, want that of the table of before", got)
+	}
+	writes(filepath.Join(r.home, def.TableFile), "after:7443")
+	if got := address(); got != "after:7443" {
+		t.Errorf("the endpoint is %q, want that of the table in remote/", got)
+	}
+	if err := errors.Join(os.Remove(filepath.Join(r.home, def.TableFile)), os.WriteFile(before, []byte("none"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	w := r.consumer("aiops-test/waits", x)
+	r.until(w.f, kernel.Pending)
+	if r.logs.count("endpoint table", before) == 0 {
+		t.Errorf("no line of the log names %s:\n%s", before, r.logs)
 	}
 }

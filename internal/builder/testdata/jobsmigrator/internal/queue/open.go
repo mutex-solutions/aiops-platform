@@ -17,5 +17,5 @@ type Store = store
 // Open returns an empty store on the clock now.
 func Open(now func() time.Time) *Store { return &store{now: now} }
 
-// Provider is the plugin that provides jobs over s.
-func Provider(s *Store) kernel.Plugin { return provider(func() *store { return s }) }
+// Provide provides jobs over s in c.
+func Provide(c *kernel.Context, s *Store) error { return provide(c, s) }

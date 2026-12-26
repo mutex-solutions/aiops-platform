@@ -6,6 +6,7 @@
 package eventstest
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -35,6 +36,7 @@ type subscriber struct {
 }
 
 type key struct {
+	tree   string // of a tenant, whose events alone it gets, "" for a row of the process
 	plugin kernel.Entry
 	topic  string
 }
@@ -49,6 +51,7 @@ type outbox struct {
 type view struct {
 	o      *outbox
 	act    *kernel.Context
+	tree   string
 	plugin kernel.Entry
 }
 
@@ -74,7 +77,8 @@ var Plugin = kernel.Define(kernel.Plugin{
 		})
 		return events.Key.ProvideFor(c, func(caller *kernel.Context) events.Events {
 			e, _ := kernel.EntryOf(caller)
-			return &view{o: o, act: c, plugin: e}
+			tree, _ := tenants.Scope.From(caller)
+			return &view{o: o, act: c, tree: tree.Tenant(), plugin: e}
 		})
 	},
 })
@@ -101,7 +105,7 @@ func (v *view) EmitTx(tx sql.Tx, event events.Event) error {
 		return fmt.Errorf("%w: EmitTx needs a transaction", events.ErrInvalidSpec)
 	case events.CheckTopic(event.Topic) != nil:
 		return events.ErrTopicRequired
-	case tx.Tenant().Tenant() == "":
+	case tx.Tenant().Tenant() == "" && !sql.OfPlatform(tx):
 		return events.ErrRule4
 	}
 	r := record{events.Event{Topic: event.Topic, Payload: slices.Clone(event.Payload)}, tx.Tenant()}
@@ -109,7 +113,7 @@ func (v *view) EmitTx(tx sql.Tx, event events.Event) error {
 		v.o.mu.Lock()
 		defer v.o.mu.Unlock()
 		v.o.ids++
-		tenant := r.handle.Tenant()
+		tenant := r.tenant()
 		r.event.ID, r.event.Seq = fmt.Sprintf("event-%d", v.o.ids), int64(len(v.o.records[tenant])+1)
 		v.o.records[tenant] = append(v.o.records[tenant], r)
 	})
@@ -131,10 +135,10 @@ func (v *view) Subscribe(c *kernel.Context, topic string, h events.Handler) erro
 	return c.Effect("events:"+topic, func() (kernel.Disposer, error) {
 		v.o.mu.Lock()
 		defer v.o.mu.Unlock()
-		s := v.o.subscribers[key{v.plugin, topic}]
+		s := v.o.subscribers[key{v.tree, v.plugin, topic}]
 		if s == nil {
 			s = &subscriber{acked: map[string]int64{}}
-			v.o.subscribers[key{v.plugin, topic}] = s
+			v.o.subscribers[key{v.tree, v.plugin, topic}] = s
 		}
 		if s.h != nil {
 			return nil, events.ErrSubscribed
@@ -169,6 +173,9 @@ func (v *view) Drained(context.Context) (bool, error) {
 
 // next is the lowest event that s has not acknowledged in a tenant, with o.mu held.
 func (o *outbox) next(k key, s *subscriber, tenant string) (record, bool) {
+	if k.tree != "" && k.tree != tenant {
+		return record{}, false
+	}
 	for _, r := range o.records[tenant] {
 		if r.event.Topic == k.topic && r.event.Seq > s.acked[tenant] {
 			return r, true
@@ -176,6 +183,9 @@ func (o *outbox) next(k key, s *subscriber, tenant string) (record, bool) {
 	}
 	return record{}, false
 }
+
+// tenant is whose row it is.
+func (r record) tenant() string { return cmp.Or(r.handle.Tenant(), tenants.Platform) }
 
 type delivery struct {
 	record
@@ -191,7 +201,7 @@ func (d delivery) call(ctx context.Context) (accepted bool) {
 		return false
 	}
 	defer leave()
-	ctx, cancel := context.WithCancel(tenants.With(ctx, d.handle))
+	ctx, cancel := context.WithCancel(events.Delivered(tenants.With(ctx, d.handle)))
 	defer cancel()
 	defer context.AfterFunc(d.c.Std(), cancel)()
 	defer func() {
@@ -217,7 +227,7 @@ func (o *outbox) relay(ctx context.Context) {
 	for _, d := range due {
 		if d.call(ctx) {
 			o.mu.Lock()
-			d.s.acked[d.handle.Tenant()] = d.event.Seq
+			d.s.acked[d.tenant()] = d.event.Seq
 			o.mu.Unlock()
 		}
 	}

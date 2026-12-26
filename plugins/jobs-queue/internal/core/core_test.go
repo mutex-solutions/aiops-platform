@@ -4,16 +4,22 @@ package core
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
+	"net"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
+	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
@@ -72,8 +78,10 @@ func TestQueues(t *testing.T) {
 	var declared []sd.JobKind
 	for _, c := range classes() {
 		declared = append(declared, sd.JobKind{Name: string(c), Class: c})
-		if cohort, class, ok := strings.Cut(queueOf(c), "_"); !ok || cohort != "stable" || class != string(c) {
-			t.Errorf("the queue of %s is %s", c, queueOf(c))
+		for tenant, want := range map[string]string{"acme": "stable", "": "platform"} {
+			if first, class, ok := strings.Cut(queueOf(c, tenant), "_"); !ok || first != want || class != string(c) {
+				t.Errorf("the queue of %s for the tenant %q is %s", c, tenant, queueOf(c, tenant))
+			}
 		}
 	}
 	entries, err := sd.Spec{JobKinds: declared, KV: true}.Entries()
@@ -84,60 +92,60 @@ func TestQueues(t *testing.T) {
 	if err != nil || len(kinds) != 8 {
 		t.Fatalf("kinds %v, %v; want one for each of the eight classes", kinds, err)
 	}
-	if k := kinds["ingest"]; k != (kind{"ingest", "acme__pager.ingest", "stable_ingest", "acme/pager"}) {
+	if k := kinds["ingest"]; k != (kind{"ingest", "acme__pager.ingest", sd.QueueIngest, "acme/pager"}) {
 		t.Errorf("the kind is %+v", k)
-	}
-}
-
-func TestBucket(t *testing.T) {
-	at := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
-	b := tokens{Left: 3, At: at}
-	for range 3 {
-		if wait := b.step(3, at); wait != 0 {
-			t.Fatalf("a full bucket of 3 refused a job for %s", wait)
-		}
-	}
-	wait := b.step(3, at)
-	if wait < 20*time.Second || wait > 20*time.Second+time.Millisecond {
-		t.Fatalf("an empty bucket of 3 a minute waits %s, want 20 s", wait)
-	}
-	if again := b.step(3, at.Add(wait)); again != 0 {
-		t.Fatalf("no token after the wait: %s", again)
-	}
-	// A clock that goes back gives nothing and takes nothing.
-	if back := b.step(3, at); back < 20*time.Second || !b.At.Equal(at.Add(wait)) {
-		t.Fatalf("a clock that went back: %s, %s", back, b.At)
-	}
-	// A steady rate below the budget is never refused.
-	b = tokens{Left: 3, At: at}
-	for i := range 100 {
-		if wait := b.step(3, at.Add(time.Duration(i)*21*time.Second)); wait != 0 {
-			t.Fatalf("job %d of one each 21 s was refused for %s", i, wait)
-		}
-	}
-	for range 3 {
-		b.step(3, at.Add(24*time.Hour))
-	}
-	if b.step(3, at.Add(24*time.Hour)) == 0 {
-		t.Fatal("a day of rest gave more than a full bucket")
 	}
 }
 
 // Jobs that cannot run now come back one after the other, at half of what a queue fetches.
 func TestWaitsAreSpread(t *testing.T) {
-	r := &row{cfg: Config{Workers: 10}, waits: map[string]time.Time{}}
+	r := &row{cfg: Config{Workers: 10}, waits: map[waiting]awaited{}}
 	for i := range 100 {
-		if d, want := r.wait("a", time.Second), time.Second+time.Duration(i)*20*time.Millisecond; d < want-100*time.Millisecond {
+		if d, want := r.wait("q", "a", 0, time.Second), time.Second+time.Duration(i)*20*time.Millisecond; d < want-100*time.Millisecond {
 			t.Fatalf("the wait of job %d is %s, want about %s", i, d, want)
 		}
 	}
-	if d := r.wait("b", time.Second); d > 1100*time.Millisecond {
-		t.Errorf("another kind waits %s", d)
+	if d := r.wait("q", "b", 0, time.Second); d > 1100*time.Millisecond {
+		t.Errorf("what waits for another thing waits %s", d)
 	}
-	r.waits["old"] = time.Now().Add(-time.Hour)
-	r.wait("a", 0)
-	if _, kept := r.waits["old"]; kept {
+	r.waits[waiting{"q", "old"}] = awaited{end: time.Now().Add(-time.Hour)}
+	r.wait("q", "a", 0, 0)
+	if _, kept := r.waits[waiting{"q", "old"}]; kept {
 		t.Error("a wait that is over is kept")
+	}
+	// However many tenants wait, all together come back at half of what the queue fetches.
+	r.waits = map[waiting]awaited{}
+	r.wait("another", "a", 0, time.Second)
+	back := map[int]int{} // by second
+	for range 500 {
+		for _, tenant := range []string{"a", "b", "c", "d"} {
+			back[int(r.wait("q", tenant, 0, time.Minute)/time.Second)]++
+		}
+	}
+	for at, n := range back {
+		if n > 60 {
+			t.Errorf("%d waiting jobs come back in second %d, and the queue fetches 100", n, at)
+		}
+	}
+	// A bucket that gives tokens gets at least so many jobs back, and no more than the half.
+	for rate, want := range map[jobs.Rate]time.Duration{1: 100 * time.Millisecond, 600: 80 * time.Millisecond, 6000: 20 * time.Millisecond} {
+		r.wait("q", "busy", rate, time.Hour)
+		if d := r.wait("q", "busy", rate, 0) - time.Hour; d < want-10*time.Millisecond || d > want {
+			t.Errorf("beside four others the jobs of a rate of %d come back every %s, want %s", rate, d, want)
+		}
+		delete(r.waits, waiting{"q", "busy"})
+	}
+	// Those of many buckets that give tokens take no more together than those of one may.
+	r.waits, back = map[waiting]awaited{}, map[int]int{}
+	for range 500 {
+		for i := range 8 {
+			back[int(r.wait("q", fmt.Sprint("busy ", i), 600, time.Minute)/time.Second)]++
+		}
+	}
+	for at, n := range back {
+		if n > 60 {
+			t.Errorf("%d jobs of 8 busy tenants come back in second %d, and 50 may", n, at)
+		}
 	}
 	// A process with no handler leaves its jobs to the others for longer than they need to
 	// look, once in each round.
@@ -145,8 +153,8 @@ func TestWaitsAreSpread(t *testing.T) {
 		t.Errorf("a job is offered for %s, and a poll takes up to %s", offered, river.FetchPollIntervalDefault*11/10)
 	}
 	at := func(age, round time.Duration) time.Duration {
-		r.waits, r.since = map[string]time.Time{}, time.Now().Add(-round)
-		return r.unowned("c", time.Now().Add(-age))
+		r.waits, r.since = map[waiting]awaited{}, time.Now().Add(-round)
+		return r.unowned("q", "c", time.Now().Add(-age))
 	}
 	for _, age := range []time.Duration{0, time.Hour} {
 		if d := at(age, 0); d != 0 {
@@ -197,7 +205,7 @@ func TestARunIsUniqueInItsMinuteOnDSN(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := &schedule{id: scheduleID{"acme", "aiops/one", "nightly"}, kind: kind{name: "work", river: "one.work", queue: queueOf(sd.QueueReport), plugin: "aiops/one"}}
+		s := &schedule{id: scheduleID{"acme", "aiops/one", "nightly"}, kind: kind{name: "work", river: "one.work", class: sd.QueueReport, plugin: "aiops/one"}}
 		args, opts := s.run()
 		opts.ScheduledAt = want.at // which River sets for a periodic job
 		got, err := client.InsertTx(ctx, tx, args, opts)
@@ -224,5 +232,58 @@ func TestMigrateNeedsPostgres(t *testing.T) {
 	var tx sql.Tx = noPostgres{}
 	if err := migrate(context.Background(), tx, sd.MigrationStep{Version: 1}); err == nil {
 		t.Error("the migrator took a transaction that is not of PostgreSQL")
+	}
+}
+
+// The unload stops no client that a queue is about to join. River's stop holds the lock that
+// such a queue takes until the last results are written, for up to a minute in an outage, and
+// the row would wait for the lock past its drain deadline. Here a start that never gets a
+// connection holds that lock, and the queue waits for it.
+func TestAClientIsNotStoppedAsAQueueJoinsIt(t *testing.T) {
+	cfg, err := pgxpool.ParseConfig("postgres://nobody@127.0.0.1/none?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dialled := make(chan struct{})
+	dials := sync.OnceFunc(func() { close(dialled) })
+	cfg.ConnConfig.DialFunc = func(ctx context.Context, _, _ string) (net.Conn, error) { dials(); <-ctx.Done(); return nil, ctx.Err() }
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	r := &row{cfg: Config{Workers: 1, JobTimeout: time.Minute, RescueAfter: time.Hour, SoftStop: time.Second,
+		KeepCompleted: time.Hour, KeepCancelled: time.Hour, KeepDiscarded: time.Hour}, log: slog.New(slog.DiscardHandler), joins: make(chan struct{}, 1)}
+	r.life, r.stop = context.WithCancel(t.Context())
+	workers := river.NewWorkers()
+	river.AddWorkerArgs(workers, envelope{kind: cancelKind}, &worker{r: r})
+	client, err := r.join(pool, workers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all sync.WaitGroup
+	defer all.Wait()
+	start, give := context.WithCancel(t.Context())
+	defer give()
+	all.Go(func() { _ = client.Start(start) })
+	<-dialled
+	std, unload := context.WithCancel(t.Context())
+	defer unload()
+	joined := make(chan error, 1)
+	all.Go(func() { joined <- r.add(std, client, "a") })
+	for len(r.joins) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	begun := time.Now()
+	unload()
+	all.Go(func() { _ = r.end(std) })
+	<-r.life.Done() // a queue that waits for the database ends with the client alone
+	took := time.Since(begun)
+	give()
+	if err := <-joined; err == nil && took < joinWait { // an error is of one that came to its look at std too late
+		t.Errorf("the client was stopped after %s, with a queue on its way to it", took)
+	}
+	if err := r.add(std, client, "b"); err == nil {
+		t.Error("a queue joins the client of a row that unloads")
 	}
 }

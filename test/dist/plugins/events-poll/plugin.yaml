@@ -41,7 +41,7 @@ durable:
 requires:
   pluginApi: "0.6"
   definitions:
-    events: ["0.1"]
-    launch: ["0.8"]
-    sql: ["0.1"]
-    tenants: ["0.1"]
+    events: ["0.2"]
+    launch: ["0.9"]
+    sql: ["0.2"]
+    tenants: ["0.2"]

@@ -1,0 +1,15 @@
+# The row of aiops/llm-gateway as an artifact carries it: one row, disabled, with a model whose
+# price is an explicit zero, so that a day counts runs (ADR-012 decision 7).
+- insert:
+    - id: llm-gateway
+      plugin: aiops/llm-gateway
+      roles: [api, worker]
+      enabled: false
+      config:
+        models:
+          - alias: default
+            provider: openai-compatible
+            model: model
+            price: {inputPerMillion: "0", cachedInputPerMillion: "0", outputPerMillion: "0"}
+            contextTokens: 32768
+            outputTokens: 4096

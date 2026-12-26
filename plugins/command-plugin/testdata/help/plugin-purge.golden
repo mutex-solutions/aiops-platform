@@ -1,11 +1,12 @@
-usage: aiopsctl plugin purge <id> [--confirm] [--profile <p>] [--connect-wait <duration>] [--wait <duration>]
+usage: aiopsctl plugin purge <id> [--confirm] [--external-cleared <name>]... [--profile <p>] [--connect-wait <duration>] [--wait <duration>]
 
 Drop the durable data of a removed plugin or artifact, which cannot be recovered.
 
 Flags:
   --confirm                  confirm the purge; without it nothing is sent
+  --external-cleared <name>  record that you cleared this external namespace of the plugin by hand; written once for each
   --profile <p>              the profile whose process holds the stores (default: the one that run/status.json of the home names)
-  --connect-wait <duration>  how long to try the socket of a running process (default: 60s)
+  --connect-wait <duration>  how long to try to reach a running process (default: 60s)
   --wait <duration>          how long to wait for the answer (default: 10m)
 
 Exit codes:

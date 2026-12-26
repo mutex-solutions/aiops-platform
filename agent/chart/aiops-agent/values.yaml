@@ -1,0 +1,582 @@
+# The values of the chart aiops-agent. The part below the mark is what
+#
+#   aiopsctl agent render --profile agent-k8s --edge-url https://… --cluster <name> > values.yaml
+#
+# writes for the default features document. Render your own and install with it:
+#
+#   helm install aiops-agent <chart> -f values.yaml --set enrol.tokenSecret=<name>
+#
+# The render writes no key of this part, so what is set here goes into a second values file.
+
+# The image aiopsctl of the release, by digest, which runs the two jobs of the chart (ADR-005
+# decision 10). The archive of a release has it filled in.
+ctl:
+  image: ""
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+  # The image aiopsctl holds no public authorities of certificates. The jobs copy those of the image
+  # of the agent, at the digest below.
+  authorities: docker.io/grafana/alloy
+
+# The Job that enrols the cluster before an install and before an upgrade. It keeps the client of
+# the cluster in the Secret aiops-agent-client, which Helm does not own.
+enrol:
+  # A Secret of this namespace whose key `token` is a bootstrap token of the site. It is read when the
+  # cluster has no client; a later upgrade may go without it.
+  tokenSecret: ""
+  # The bootstrap token itself, for a trial: it stands in the values, which Helm stores.
+  token: ""
+  # Another value asks for a new secret of the same client, with no restart of a collector.
+  rotation: ""
+  # Enrol again with the bootstrap token when the client of the cluster was revoked.
+  replace: false
+  # How many collector pods the cluster runs, by which the site sizes the budget of the tokens. 0
+  # counts them by the nodes, which a render with no cluster cannot; the site corrects the number
+  # from the series that arrive.
+  pods: 0
+  resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+  nodeSelector: {kubernetes.io/os: linux}
+  tolerations: []
+
+# The push of what a policy or posture scanner found, off until a scanner is named (ADR-018 decision
+# 1). It holds a signal-ingest token of its own and no client of the agent.
+findings:
+  # kyverno or kubescape: the control catalogue knows the rules of these two by name. Findings of
+  # any other name have no control and show no text.
+  scanner: ""
+  # wgpolicy or openreports: the reports that the scanner leaves in the cluster.
+  format: openreports
+  # The ingest route of the tenant at the public address of the site.
+  url: ""
+  # A Secret of this namespace whose key `token` is the signal-ingest token.
+  tokenSecret: ""
+  schedule: "*/15 * * * *"
+  resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+
+# --- below: written by aiopsctl agent render; go test ./test/agent -update writes it here ---
+# The values of the chart aiops-agent, written by aiopsctl agent render --profile agent-k8s.
+# An edit of features needs another render: the chart computes their digest again and refuses
+# other ones. Sizes, tolerations, node selectors, registries and pull secrets go into a second
+# values file, which no render writes.
+features:
+  ebpfProfiles:
+    enabled: false
+    optIn: false
+  ebpfTraces:
+    enabled: true
+  hostLogs:
+    enabled: true
+    files: []
+    journal: true
+  hostMetrics:
+    enabled: true
+  otlpReceiver:
+    enabled: true
+featuresDigest: e6e3f31fdd255a69e8e4c7269a3f87d9ad1e238069f8c8c24bb79b39bf274d3c
+edgeUrl: https://gateway.invalid
+k8s-monitoring:
+  alloy-operator:
+    image:
+      digest: sha256:3b983ede81ddddaf1f3d1451e344a476cc54ac9907fb3753841e547ebbc490ef
+    waitForAlloyRemoval:
+      image:
+        digest: sha256:c7adcc4db378d73fbc1d6a83b3ca2d7a6dcab40c4a54a8246da01d3235569083
+  applicationObservability:
+    collector: receiver
+    enabled: true
+    receivers:
+      otlp:
+        grpc:
+          enabled: true
+        http:
+          enabled: true
+  cluster:
+    name: unnamed
+  clusterMetrics:
+    collector: metrics
+    enabled: true
+  collectorCommon:
+    alloy:
+      configReloader:
+        image:
+          digest: sha256:a1897c67478bc23434534e91ad3855280771196b1daf17144db9dbcb655bef71
+      image:
+        digest: sha256:8ab871206bd2d8f89277f53abffee5f452a293980788d52f85fa183a87a505a4
+  collectors:
+    metrics:
+      alloy:
+        enableReporting: false
+        extraEnv:
+          - name: AIOPS_AGENT_ID
+            valueFrom:
+              secretKeyRef:
+                key: client_id
+                name: aiops-agent-client
+          - name: AIOPS_EDGE_URL
+            valueFrom:
+              secretKeyRef:
+                key: edge_url
+                name: aiops-agent-client
+          - name: AIOPS_POD
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.name
+          - name: AIOPS_NAMESPACE
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.namespace
+        mounts:
+          extra:
+            - mountPath: /etc/aiops-agent/client
+              name: client
+              readOnly: true
+      controller:
+        podAnnotations:
+          aiops/edge-url: https://gateway.invalid
+        volumes:
+          extra:
+            - name: client
+              secret:
+                items:
+                  - key: client_secret
+                    path: client_secret
+                secretName: aiops-agent-client
+      extraConfig: |
+        prometheus.exporter.self "aiops_agent" { }
+
+        prometheus.scrape "aiops_agent" {
+          targets    = prometheus.exporter.self.aiops_agent.targets
+          forward_to = [prometheus.relabel.aiops_agent.receiver]
+        }
+
+        prometheus.relabel "aiops_agent" {
+          forward_to = [prometheus.remote_write.metrics.receiver]
+
+          rule {
+            target_label = "fleet_collector_id"
+            replacement  = sys.env("AIOPS_AGENT_ID")
+          }
+
+          rule {
+            target_label = "namespace"
+            replacement  = sys.env("AIOPS_NAMESPACE")
+          }
+
+          rule {
+            target_label = "pod"
+            replacement  = sys.env("AIOPS_POD")
+          }
+
+          rule {
+            target_label = "collector"
+            replacement  = "metrics"
+          }
+        }
+      includeDestinations:
+        - metrics
+      presets:
+        - clustered
+        - statefulset
+    node:
+      alloy:
+        enableReporting: false
+        extraEnv:
+          - name: AIOPS_AGENT_ID
+            valueFrom:
+              secretKeyRef:
+                key: client_id
+                name: aiops-agent-client
+          - name: AIOPS_EDGE_URL
+            valueFrom:
+              secretKeyRef:
+                key: edge_url
+                name: aiops-agent-client
+          - name: AIOPS_POD
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.name
+          - name: AIOPS_NAMESPACE
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.namespace
+          - name: NODE_NAME
+            valueFrom:
+              fieldRef:
+                fieldPath: spec.nodeName
+        listenPort: 12346
+        mounts:
+          extra:
+            - mountPath: /etc/aiops-agent/client
+              name: client
+              readOnly: true
+            - mountPath: /host/root
+              mountPropagation: HostToContainer
+              name: host-root
+              readOnly: true
+            - mountPath: /host/proc
+              mountPropagation: HostToContainer
+              name: host-proc
+              readOnly: true
+            - mountPath: /host/sys
+              mountPropagation: HostToContainer
+              name: host-sys
+              readOnly: true
+          varlog: true
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            add: []
+            drop:
+              - ALL
+          runAsGroup: 0
+          runAsUser: 0
+          seccompProfile:
+            type: RuntimeDefault
+      controller:
+        dnsPolicy: ClusterFirstWithHostNet
+        hostNetwork: true
+        podAnnotations:
+          aiops/edge-url: https://gateway.invalid
+        volumes:
+          extra:
+            - name: client
+              secret:
+                items:
+                  - key: client_secret
+                    path: client_secret
+                secretName: aiops-agent-client
+            - hostPath:
+                path: /
+                type: Directory
+              name: host-root
+            - hostPath:
+                path: /proc
+                type: Directory
+              name: host-proc
+            - hostPath:
+                path: /sys
+                type: Directory
+              name: host-sys
+      extraConfig: |
+        prometheus.exporter.self "aiops_agent" { }
+
+        prometheus.scrape "aiops_agent" {
+          targets    = prometheus.exporter.self.aiops_agent.targets
+          forward_to = [prometheus.relabel.aiops_agent.receiver]
+        }
+
+        prometheus.relabel "aiops_agent" {
+          forward_to = [prometheus.remote_write.metrics.receiver]
+
+          rule {
+            target_label = "fleet_collector_id"
+            replacement  = sys.env("AIOPS_AGENT_ID")
+          }
+
+          rule {
+            target_label = "namespace"
+            replacement  = sys.env("AIOPS_NAMESPACE")
+          }
+
+          rule {
+            target_label = "pod"
+            replacement  = sys.env("AIOPS_POD")
+          }
+
+          rule {
+            target_label = "collector"
+            replacement  = "node"
+          }
+        }
+      includeDestinations:
+        - metrics
+      presets:
+        - daemonset
+    receiver:
+      alloy:
+        enableReporting: false
+        extraEnv:
+          - name: AIOPS_AGENT_ID
+            valueFrom:
+              secretKeyRef:
+                key: client_id
+                name: aiops-agent-client
+          - name: AIOPS_EDGE_URL
+            valueFrom:
+              secretKeyRef:
+                key: edge_url
+                name: aiops-agent-client
+          - name: AIOPS_POD
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.name
+          - name: AIOPS_NAMESPACE
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.namespace
+        extraPorts:
+          - name: otlp-grpc
+            port: 4317
+            protocol: TCP
+            targetPort: 4317
+          - name: otlp-http
+            port: 4318
+            protocol: TCP
+            targetPort: 4318
+        mounts:
+          extra:
+            - mountPath: /etc/aiops-agent/client
+              name: client
+              readOnly: true
+      controller:
+        podAnnotations:
+          aiops/edge-url: https://gateway.invalid
+        volumes:
+          extra:
+            - name: client
+              secret:
+                items:
+                  - key: client_secret
+                    path: client_secret
+                secretName: aiops-agent-client
+      extraConfig: |
+        prometheus.exporter.self "aiops_agent" { }
+
+        prometheus.scrape "aiops_agent" {
+          targets    = prometheus.exporter.self.aiops_agent.targets
+          forward_to = [prometheus.relabel.aiops_agent.receiver]
+        }
+
+        prometheus.relabel "aiops_agent" {
+          forward_to = [prometheus.remote_write.metrics.receiver]
+
+          rule {
+            target_label = "fleet_collector_id"
+            replacement  = sys.env("AIOPS_AGENT_ID")
+          }
+
+          rule {
+            target_label = "namespace"
+            replacement  = sys.env("AIOPS_NAMESPACE")
+          }
+
+          rule {
+            target_label = "pod"
+            replacement  = sys.env("AIOPS_POD")
+          }
+
+          rule {
+            target_label = "collector"
+            replacement  = "receiver"
+          }
+        }
+      includeDestinations:
+        - metrics
+      presets:
+        - daemonset
+  destinations:
+    logs:
+      auth:
+        oauth2:
+          clientIdFrom: sys.env("AIOPS_AGENT_ID")
+          clientSecretFile: /etc/aiops-agent/client/client_secret
+          scopes:
+            - logs:write
+          tokenURL: https://gateway.invalid/oauth2/token
+        type: oauth2
+      type: loki
+      urlFrom: sys.env("AIOPS_EDGE_URL") + "/loki/api/v1/push"
+    metrics:
+      auth:
+        oauth2:
+          clientIdFrom: sys.env("AIOPS_AGENT_ID")
+          clientSecretFile: /etc/aiops-agent/client/client_secret
+          scopes:
+            - metrics:write
+          tokenURL: https://gateway.invalid/oauth2/token
+        type: oauth2
+      type: prometheus
+      urlFrom: sys.env("AIOPS_EDGE_URL") + "/api/v1/push"
+    profiles:
+      auth:
+        oauth2:
+          clientIdFrom: sys.env("AIOPS_AGENT_ID")
+          clientSecretFile: /etc/aiops-agent/client/client_secret
+          scopes:
+            - profiles:write
+          tokenURL: https://gateway.invalid/oauth2/token
+        type: oauth2
+      type: pyroscope
+      urlFrom: sys.env("AIOPS_EDGE_URL")
+    traces:
+      auth:
+        oauth2:
+          clientIdFrom: sys.env("AIOPS_AGENT_ID")
+          clientSecretFile: /etc/aiops-agent/client/client_secret
+          scopes:
+            - traces:write
+          tokenURL: https://gateway.invalid/oauth2/token
+        type: oauth2
+      logs:
+        enabled: false
+      metrics:
+        enabled: false
+      protocol: http
+      type: otlp
+      urlFrom: sys.env("AIOPS_EDGE_URL")
+  hostMetrics:
+    collector: node
+    enabled: true
+    linuxHosts:
+      enabled: true
+      metricsTuning:
+        useDefaultAllowList: false
+        useIntegrationAllowList: true
+      source: alloy
+  nodeLogs:
+    collector: node
+    enabled: true
+    extraDiscoveryRules: |
+      rule {
+        source_labels = ["__journal__systemd_unit"]
+        target_label  = "unit"
+      }
+
+      rule {
+        source_labels = ["__journal_syslog_identifier"]
+        target_label  = "identifier"
+      }
+
+      rule {
+        source_labels = ["__journal_priority_keyword"]
+        target_label  = "level"
+      }
+
+      // Change evidence: a job of a service unit that ended, by the fields that process 1, the
+      // service manager of the host, gives the entry. The manager of a user's session writes the
+      // same text and is another process.
+      rule {
+        source_labels = ["__journal__pid", "__journal_unit", "__journal_job_type", "__journal_job_result"]
+        regex         = "1;(.+\\.service);(start|stop|restart|reload);.+"
+        target_label  = "target"
+        replacement   = "$1"
+      }
+
+      rule {
+        source_labels = ["target", "__journal_job_type"]
+        regex         = ".+;(.+)"
+        target_label  = "operation"
+        replacement   = "$1"
+      }
+
+      rule {
+        source_labels = ["target"]
+        regex         = ".+"
+        target_label  = "outcome"
+        replacement   = "failed"
+      }
+
+      rule {
+        source_labels = ["target", "__journal_job_result"]
+        regex         = ".+;done"
+        target_label  = "outcome"
+        replacement   = "succeeded"
+      }
+
+      rule {
+        source_labels = ["target"]
+        regex         = ".+"
+        target_label  = "evidence_source"
+        replacement   = "unit"
+      }
+
+      rule {
+        source_labels = ["target"]
+        regex         = ".+"
+        target_label  = "evidence"
+        replacement   = "change"
+      }
+    extraLogProcessingStages: |
+      stage.static_labels {
+        values = { node = sys.env("HOSTNAME") }
+      }
+
+      stage.match {
+        selector = "{evidence_source=~\".+\"}"
+
+        stage.labels {
+          values = { source = "evidence_source" }
+        }
+
+        stage.label_drop {
+          values = ["evidence_source"]
+        }
+      }
+
+      // A command that the privilege tool let run or refused: the reason of a refusal stands before
+      // the first field.
+      stage.match {
+        selector = "{identifier=\"sudo\"} |~ \"^\\\\s*(?P<actor>\\\\S.*?) : +(?P<refused>(?:[^;=]+ ; )*)(?:[A-Z]+=.*? )?COMMAND=(?P<target>.+)$\""
+
+        stage.regex {
+          expression = "^\\s*(?P<actor>\\S.*?) : +(?P<refused>(?:[^;=]+ ; )*)(?:[A-Z]+=.*? )?COMMAND=(?P<target>.+)$"
+        }
+
+        stage.template {
+          source   = "operation"
+          template = "run"
+        }
+
+        stage.template {
+          source   = "outcome"
+          template = "{{`{{`}} if .refused }}failed{{`{{`}} else }}succeeded{{`{{`}} end }}"
+        }
+
+        stage.static_labels {
+          values = { evidence = "change", source = "privileged-command" }
+        }
+      }
+
+      // The link by which another unit starts a service unit. The control tool of the service manager
+      // says so on its output, which is in the journal where a service ran it.
+      stage.match {
+        selector = "{identifier=~\".+\"} |~ \"^(?P<action>Created|Removed)(?: symlink)?(?: from)? ['\\\"‘]?/\\\\S*\\\\.(?:wants|requires|upholds)/(?P<target>[^\\\\s/'\\\"’]+\\\\.service)['\\\"’.\\\\s]\""
+
+        stage.regex {
+          expression = "^(?P<action>Created|Removed)(?: symlink)?(?: from)? ['\"‘]?/\\S*\\.(?:wants|requires|upholds)/(?P<target>[^\\s/'\"’]+\\.service)['\"’.\\s]"
+        }
+
+        stage.template {
+          source   = "operation"
+          template = "{{`{{`}} if eq .action \"Created\" }}enable{{`{{`}} else }}disable{{`{{`}} end }}"
+        }
+
+        stage.template {
+          source   = "outcome"
+          template = "succeeded"
+        }
+
+        stage.static_labels {
+          values = { evidence = "change", source = "unit" }
+        }
+      }
+
+      // Metadata of the line and no labels: a host has a unit for each session, and a stream for each
+      // would multiply streams, as one for each actor and each target would.
+      stage.structured_metadata {
+        values = { unit = "", identifier = "", level = "", operation = "", outcome = "", actor = "", target = "" }
+      }
+  podLogsViaLoki:
+    collector: node
+    enabled: true
+  profiling:
+    collector: privileged
+    ebpf:
+      enabled: true
+      targetingScheme: all
+    enabled: false
+  telemetryServices:
+    kube-state-metrics:
+      deploy: true
+      image:
+        sha: sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b

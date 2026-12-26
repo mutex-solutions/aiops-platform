@@ -1,0 +1,7 @@
+#cloud-config
+users: [{name: aiops-lab-runner, shell: /bin/sh}]
+write_files:
+  - path: /etc/systemd/system/aiops-lab-login.service.d/journal.conf
+    content: |
+      [Service]
+      LogNamespace=aiops-lab-login

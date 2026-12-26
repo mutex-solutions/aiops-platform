@@ -208,7 +208,7 @@ func TestGenerationIsComposedAdmittedPlannedAppliedJudgedAndPublished(t *testing
 	w.seed(from...)
 	// The row an installed artifact's bundle inserted keeps its origin into the loader.
 	n := row("n", loader.GroupPlugin, nil)
-	n.Origin = "acme/pack"
+	n.Origin, n.Revision = "acme/pack", "2"
 	w.next = launch.Composition{Digest: launch.Digest{2}, Rows: []launch.Row{row("u", "aiops/p", "new"), row("keep", "aiops/p", nil),
 		row("db", "aiops/sqlp", nil), n, child("n", "k", "aiops/p")}}
 	var heard composition.Applied
@@ -233,8 +233,8 @@ func TestGenerationIsComposedAdmittedPlannedAppliedJudgedAndPublished(t *testing
 	if !r.Report.Pass {
 		t.Errorf("report = %+v", r.Report)
 	}
-	if e, _ := w.ld.Locate("n"); e.Spec.Origin != "acme/pack" {
-		t.Errorf("the loader records origin %q for n", e.Spec.Origin)
+	if e, _ := w.ld.Locate("n"); e.Spec.Origin != "acme/pack" || e.Spec.Revision != "2" {
+		t.Errorf("the loader records origin %q and revision %q for n", e.Spec.Origin, e.Spec.Revision)
 	}
 	if heard.Generation != 1 || heard.Digest != (composition.Digest{2}) || !heard.Report.Pass || len(heard.Report.Rows) == 0 {
 		t.Errorf("composition/applied = %+v", heard)
@@ -872,7 +872,7 @@ func TestBindingMaps(t *testing.T) {
 	rl := reload.New()
 	providers := kernel.Bindings{launch.ProfileContextKey: {lp}, launch.CatalogKey: {lp}, launch.CmdlineKey: {lp},
 		launch.ReadyKey: {lp}, launch.KillSwitchesKey: {lp}, launch.AppExitKey: {lp}, launch.RemoteHandshakeKey: {lp}, launch.SidecarsRecheckKey: {lp},
-		launch.ModuleTableKey: {lp}, launch.ModuleSchemasKey: {lp}, launch.DrainedKey: {lp}, launch.AvailabilityRecheckKey: {lp}}
+		launch.ModuleTableKey: {lp}, launch.ModuleSchemasKey: {lp}, launch.DrainedKey: {lp}, launch.AvailabilityRecheckKey: {lp}, launch.LogTapKey: {lp}}
 	consumers := kernel.Bindings{loader.Key: {rl}, def.Key: {submitter}, launch.ProfileContextKey: {rl}, launch.AppExitKey: nil}
 	root := bound(t, providers, consumers)
 	active(t, root.Plugin(lp, nil))

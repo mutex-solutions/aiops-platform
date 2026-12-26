@@ -6,16 +6,20 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"testing"
 	"testing/fstest"
 	"time"
 
+	auditchain "github.com/mutex-solutions/aiops-platform/plugins/audit-chain"
 	"github.com/mutex-solutions/aiops-platform/plugins/clock"
 	"github.com/mutex-solutions/aiops-platform/plugins/durable"
 	eventsoutbox "github.com/mutex-solutions/aiops-platform/plugins/events-outbox"
 	jobsqueue "github.com/mutex-solutions/aiops-platform/plugins/jobs-queue"
 	kvpostgres "github.com/mutex-solutions/aiops-platform/plugins/kv-postgres"
 	sqlplatform "github.com/mutex-solutions/aiops-platform/plugins/sql-platform"
+	tenanthandle "github.com/mutex-solutions/aiops-platform/plugins/tenant-handle"
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
@@ -32,13 +36,15 @@ import (
 
 // participants are the providers that join a caller's transaction, in the order in
 // which they mount, each with the table that holds the row it writes there.
-var participants = []struct {
-	plugin kernel.Plugin
-	table  string
-}{
+var participants = []participant{
 	{kvpostgres.Plugin, "entries"},
 	{jobsqueue.Plugin, "river_job"},
 	{eventsoutbox.Plugin, "outbox"},
+}
+
+type participant struct {
+	plugin kernel.Plugin
+	table  string
 }
 
 // oneTx is a consumer that writes a state change, a job, an event and a kv entry in one
@@ -51,10 +57,13 @@ type oneTx struct {
 	kv    kv.KV
 	jobs  jobs.Jobs
 	ev    events.Events
+	chain audit.Audit // with audit-chain among the providers, and the next as well
+	wide  sql.Platform
 	rows  map[string]int // the rows of one committed transaction, by table
 
 	providers []*kernel.Fiber
 	drained   map[string]launch.DrainedFunc // what each provider registered, by key
+	comp      *compositionfake.Reader
 }
 
 func moduleOf(t testing.TB, p kernel.Plugin) launch.ModuleInfo {
@@ -73,27 +82,56 @@ func moduleOf(t testing.TB, p kernel.Plugin) launch.ModuleInfo {
 	return info
 }
 
-func newOneTx(t testing.TB) *oneTx {
+// never is an interval in which no test seals a chain.
+const never = "20000h"
+
+// newOneTx mounts the participants, and audit-chain behind them when sealEvery is given. A
+// record then adds the job that seals its chain to those of the transaction.
+func newOneTx(t testing.TB, sealEvery ...string) *oneTx {
 	t.Helper()
+	return newOneTxWith(t, sealEvery, nil)
+}
+
+// newOneTxWith is newOneTx with pools of conns connections, if it says so, and with more rows
+// behind the participants, each with no config, whose schemas durable makes as theirs. One that
+// provides clock is the clock of the site.
+func newOneTxWith(t testing.TB, sealEvery, conns []string, more ...kernel.Plugin) *oneTx {
+	t.Helper()
+	participants, config := slices.Clone(participants), map[string]any{}
+	keys := []kernel.Dep{kernel.Need(sql.Key), kernel.Need(kv.Key), kernel.Need(jobs.Key), kernel.Need(events.Key)}
+	if len(sealEvery) > 0 {
+		participants = append(participants, participant{auditchain.Plugin, "audit_event"})
+		config[auditchain.ID] = map[string]any{"sealEvery": sealEvery[0]}
+		keys = append(keys, kernel.Need(audit.Key), kernel.Need(sql.PlatformKey))
+	}
 	o := &oneTx{pgSite: openSite(t), rows: map[string]int{}, drained: map[string]launch.DrainedFunc{}}
 	o.launcher.DrainFn = func(k kernel.AnyKey, fn launch.DrainedFunc) error {
 		o.drained[k.Name()] = fn
 		return nil
 	}
 	comp, compPlugin := compositionfake.New()
-	_, tenantsPlugin := tenantsfake.New()
-	kerneltest.Mount(o.root, compPlugin, tenantsPlugin, clock.Plugin)
+	o.comp = comp
+	clocks, isClock := clock.Plugin, func(p kernel.Plugin) bool {
+		return slices.ContainsFunc(p.Provides, func(k kernel.AnyKey) bool { return k.Name() == "clock" })
+	}
+	if i := slices.IndexFunc(more, isClock); i >= 0 {
+		clocks, more = more[i], slices.DeleteFunc(slices.Clone(more), isClock)
+	}
+	kerneltest.Mount(o.root, compPlugin, tenanthandle.Plugin, clocks)
 
 	const id = "aiops-test/caller"
 	digest, err := entryCatalog.Digest()
 	if err != nil {
 		t.Fatal(err)
 	}
-	caller := launch.ModuleInfo{ID: id, Scope: id, Inject: []string{"sql", "kv", "jobs", "events"},
+	caller := launch.ModuleInfo{ID: id, Scope: id,
 		Durable: launch.Durable{Catalog: entryCatalog, Migrations: fstest.MapFS{"0001_expand_init.sql": {Data: []byte(tenantEntries + ";")}},
 			Entries: []any{map[string]any{"kind": "schema", "version": int64(1), "catalog": digest, "platformTables": []any{},
 				"migrations": []any{map[string]any{"version": int64(1), "kind": "expand"}}},
 				map[string]any{"kind": "jobKind", "name": "nobody-handles-it", "class": "reconcile"}}}}
+	for _, k := range keys {
+		caller.Inject = append(caller.Inject, k.Key().Name())
+	}
 	table := derived(t, id) + ".entries"
 	o.rows[table] = 2
 
@@ -103,6 +141,12 @@ func newOneTx(t testing.TB) *oneTx {
 	for _, p := range participants {
 		infos = append(infos, moduleOf(t, p.plugin))
 		o.rows[derived(t, p.plugin.ID)+"."+p.table] = 1
+	}
+	if len(sealEvery) > 0 {
+		o.rows[derived(t, jobsqueue.ID)+".river_job"]++
+	}
+	for _, p := range more {
+		infos = append(infos, moduleOf(t, p))
 	}
 	mounted, rows := map[string]launch.MountedModule{}, []composition.Row{}
 	for _, info := range infos {
@@ -137,21 +181,27 @@ func newOneTx(t testing.TB) *oneTx {
 		"roleAdminDsn": dsn(driver.PrincipalRoleAdmin), "rolePrefix": o.db.RolePrefix}).Await(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	o.mountPostgres()
+	o.mountPostgres(conns...)
 	o.mount(durable.NewWithMemory(durable.NewMemory()), map[string]any{"rolePrefix": o.db.RolePrefix}, moduleOf(t, durable.Plugin))
 	for i, p := range participants {
-		o.providers = append(o.providers, o.mount(p.plugin, nil, infos[i+1]))
+		o.providers = append(o.providers, o.mount(p.plugin, config[p.plugin.ID], infos[i+1]))
+	}
+	for i, p := range more {
+		o.providers = append(o.providers, o.mount(p, nil, infos[1+len(participants)+i]))
 	}
 	o.fiber = o.mount(kernel.Define(kernel.Plugin{ID: id,
-		Inject: []kernel.Dep{kernel.Need(sql.Key), kernel.Need(kv.Key), kernel.Need(jobs.Key), kernel.Need(events.Key)},
+		Inject: keys,
 		Apply: func(c *kernel.Context, _ any) error {
 			o.ctx, o.view, o.kv, o.jobs, o.ev = c, sql.Key.Of(c), kv.Key.Of(c), jobs.Key.Of(c), events.Key.Of(c)
+			if len(sealEvery) > 0 {
+				o.chain, o.wide = audit.Key.Of(c), sql.PlatformKey.Of(c)
+			}
 			return nil
 		}}), nil, caller)
 	return o
 }
 
-// write is the transaction: the state change around the three participants, so the last
+// write is the transaction: the state change around the participants, so the last
 // typed write also needs the caller's own role and schema back.
 func (o *oneTx) write(ctx context.Context, tx sql.Tx) error {
 	if _, err := sql.Exec(ctx, tx, putEntry, pgEntry{ID: "before", Name: "n"}); err != nil {
@@ -165,6 +215,11 @@ func (o *oneTx) write(ctx context.Context, tx sql.Tx) error {
 	}
 	if err := o.ev.EmitTx(tx, events.Event{Topic: "changed"}); err != nil {
 		return err
+	}
+	if o.chain != nil {
+		if err := o.chain.AppendTx(tx, audit.Record{Action: "entry.changed", Object: "before"}); err != nil {
+			return err
+		}
 	}
 	_, err := sql.Exec(ctx, tx, putEntry, pgEntry{ID: "after", Name: "n"})
 	return err
@@ -197,7 +252,7 @@ func TestArbitrationOnDSN(t *testing.T) {
 				schedule = "commit first"
 			}
 			t.Run(name+"/"+schedule, func(t *testing.T) {
-				o := newOneTx(t)
+				o := newOneTx(t, never)
 				none := map[string]int{}
 				for table := range o.rows {
 					none[table] = 0

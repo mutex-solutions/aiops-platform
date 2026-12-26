@@ -144,6 +144,7 @@ func verifyOf(t testing.TB, l Library, home, spec string) (def.Verified, []strin
 // attestation, and stops the unit with its image where the runtime did not hold it
 // before. The site's home gains nothing.
 func TestVerifyOfRemoteCode(t *testing.T) {
+	t.Parallel()
 	t.Run("verify: the steps pass on a throwaway home", func(t *testing.T) {
 		for _, held := range []bool{false, true} {
 			b := newRunBox()
@@ -178,8 +179,7 @@ func TestVerifyOfRemoteCode(t *testing.T) {
 		l, p, home, _ := verifySite(t, b)
 		_, out := p.publish(t, remotePlugin, true)
 		unsigned, _ := p.publish(t, remotePlugin, false)
-		// An aiops/ artifact signed by the release key of the binary (ADR-020 decision 38).
-		b.releaseKey, _ = os.ReadFile(p.key + ".pub")
+		// An aiops/ artifact signed by a key that is not the release key of the binary.
 		reserved, _ := p.publish(t, remoteFiles("aiops/echo-remote", nil), true)
 		b.log = nil
 		if v, err := l.Verify(t.Context(), def.SpecRequest{Caller: caller(), Spec: out, Home: home}); !errors.Is(err, def.ErrRefused) ||
@@ -192,10 +192,14 @@ func TestVerifyOfRemoteCode(t *testing.T) {
 		}
 		if v, err := l.Verify(t.Context(), def.SpecRequest{Caller: caller(), Spec: reserved, Home: home}); !errors.Is(err, def.ErrRefused) ||
 			!strings.Contains(err.Error(), "check 5") || len(v.Steps) != 0 {
-			t.Errorf("Verify of an aiops/ remote artifact signed by the release key = %+v, %v; want check 5 and no step", v, err)
+			t.Errorf("Verify of an aiops/ remote artifact that the release key did not sign = %+v, %v; want check 5 and no step", v, err)
 		}
 		if len(b.log) != 0 {
 			t.Errorf("a refusal before the steps reached the runtime: %q", b.log)
+		}
+		b.releaseKey, _ = os.ReadFile(p.key + ".pub") // now it is (ADR-067 decision 20)
+		if v, err := l.Verify(t.Context(), def.SpecRequest{Caller: caller(), Spec: reserved, Home: home}); err != nil || !v.Passed || v.Signer != p.id(t) {
+			t.Errorf("Verify of an aiops/ remote artifact signed by the release key = %+v, %v; want it passed", v, err)
 		}
 	})
 	t.Run("verify: the steps that do not run", func(t *testing.T) {
@@ -282,6 +286,7 @@ func TestVerifyOfRemoteCode(t *testing.T) {
 // does not hold, and a binary that is not carried, give the step suites not-run or
 // not-built before the unit starts: nothing starts (ADR-061 decision 81).
 func TestVerifyOfRemoteCodeStartsNothingForARunThatCannotHappen(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		err  error
 		step string
@@ -348,6 +353,7 @@ func smokeRelease(t testing.TB, reg *ocitest.Registry) (repo, image, against str
 // decision 46). Smoke must give its proxy the same dispatcher as a Go
 // contribution that repeats the key in uses (ADR-061 decision 55).
 func TestSmokeSuppliesTheRegistryOfARemoteContribution(t *testing.T) {
+	t.Parallel()
 	b := twoMajorBox{newRunBox()}
 	b.unitBox.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
 	dir := pluginDir(t, remoteFiles("acme/echo-remote", func(m string) string {
@@ -398,6 +404,7 @@ plugins:
 }
 
 func TestSmokeSelectsTheProviderAtTheRegisteredMajor(t *testing.T) {
+	t.Parallel()
 	b := twoMajorBox{newRunBox()}
 	b.unitBox.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
 	dir := pluginDir(t, remoteFiles("acme/echo-remote", func(m string) string {
@@ -438,6 +445,7 @@ plugins:
 }
 
 func TestSmokeLeavesOutAProviderOnlyAtAnotherMajor(t *testing.T) {
+	t.Parallel()
 	b := onlyMajor1Box{newRunBox()}
 	b.unitBox.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
 	dir := pluginDir(t, remoteFiles("acme/echo-remote", func(m string) string {
@@ -465,6 +473,7 @@ func TestSmokeLeavesOutAProviderOnlyAtAnotherMajor(t *testing.T) {
 // the row of the plugin is ACTIVE, and what it made removed. --modcache and --builder are
 // not read.
 func TestSmokeOfRemoteCode(t *testing.T) {
+	t.Parallel()
 	t.Run("smoke: the usage errors", func(t *testing.T) {
 		b := newRunBox()
 		l := Library{Box: b, LockWait: time.Second}

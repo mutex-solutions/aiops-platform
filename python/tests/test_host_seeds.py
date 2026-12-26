@@ -72,8 +72,9 @@ def test_host_seeds_and_calls() -> None:
     with host(plugin=PLUGINS / "secrets_user", against=AGAINST, tenant="acme", secrets={"api-token": TOKEN}) as h:
         h.run_conformance()
         assert h.calls("secrets") == [("acme", "api-token")]
-        assert h.calls("kv") == [("acme", "session-[secret]")]
-        assert [c["Method"] for c in h.report["Calls"]] == ["Get", "Set"]
+        assert h.calls("tenants") == [("acme",)]
+        assert h.calls("kv") == [("acme", "session-acme-[secret]")]
+        assert [c["Method"] for c in h.report["Calls"]] == ["Get", "Info", "Set"]
         assert TOKEN not in json.dumps(h.report) + h.stderr
         assert not os.path.exists(h.command[h.command.index("--seed") + 1])
 

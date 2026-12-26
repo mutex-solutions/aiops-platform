@@ -79,6 +79,7 @@ func renderSpec() commands.Spec {
 			f("patch", "<file>", "a layer 4 overlay", commands.List),
 			f("role", "<role>", "edge, api or worker, or several comma-separated (default: all)", commands.List),
 			f("server", "", "every inserted row must state roles", commands.Bool),
+			f("accept-loss", "<definition>", "let the candidate take away a provider of this definition that still holds rows", commands.List),
 			f("dump", "", "print the composed tree", commands.Bool),
 			f("dump-hooks", "", "print every hook chain", commands.Bool),
 			f("dump-config-schema", "", "print the merged config schema", commands.Bool),
@@ -110,6 +111,13 @@ func abs(inv commands.Invocation, p string) string {
 
 func caller(inv commands.Invocation) operations.Caller {
 	return operations.Caller{Env: inv.Env, Progress: inv.Err}
+}
+
+// accepting is the caller with the losses that --accept-loss names.
+func accepting(inv commands.Invocation) operations.Caller {
+	c := caller(inv)
+	c.AcceptLoss = inv.List("accept-loss")
+	return c
 }
 
 // rendered prints the diagnostics of r on stderr and reports whether one is an error.
@@ -147,7 +155,7 @@ func render(ctx context.Context, ops operations.Operations, inv commands.Invocat
 			q.Dumps = append(q.Dumps, d)
 		}
 	}
-	r, err := ops.Render(ctx, operations.RenderRequest{Caller: caller(inv), RenderRequest: q})
+	r, err := ops.Render(ctx, operations.RenderRequest{Caller: accepting(inv), RenderRequest: q})
 	if err != nil {
 		return err
 	}

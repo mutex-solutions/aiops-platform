@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -15,11 +16,11 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
-	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
-// scheduleID names a schedule of the site (03-c3-kernel.md section 8.2).
+// scheduleID names a schedule of the site (03-c3-kernel.md section 8.2). One of the platform
+// has the tenant "".
 type scheduleID struct{ Tenant, Plugin, ID string }
 
 // schedule is one registration of this process. Every process that registers a schedule
@@ -38,9 +39,11 @@ func (v *view) Schedule(c *kernel.Context, ctx context.Context, s jobs.Schedule)
 		return err
 	}
 	defer leave()
-	h, ok := tenants.FromContext(ctx)
-	if !ok || h.Tenant() == "" {
+	tenant, err := v.tenantOf(ctx)
+	if errors.Is(err, jobs.ErrTenantRequired) {
 		return fmt.Errorf("a periodic schedule with no tenant: %w", jobs.ErrRule4)
+	} else if err != nil {
+		return err
 	}
 	cron, err := s.Parse()
 	if err != nil {
@@ -50,7 +53,7 @@ func (v *view) Schedule(c *kernel.Context, ctx context.Context, s jobs.Schedule)
 	if err != nil {
 		return err
 	}
-	r, sc := v.r, &schedule{id: scheduleID{h.Tenant(), k.plugin, s.ID}, kind: k, cron: cron, payload: slices.Clone(s.Payload)}
+	r, sc := v.r, &schedule{id: scheduleID{tenant, k.plugin, s.ID}, kind: k, cron: cron, payload: slices.Clone(s.Payload)}
 	return c.Effect("jobs schedule "+s.ID, func() (kernel.Disposer, error) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -80,7 +83,7 @@ func (v *view) Schedule(c *kernel.Context, ctx context.Context, s jobs.Schedule)
 // run a second time.
 func (s *schedule) run() (river.JobArgs, *river.InsertOpts) {
 	args := envelope{kind: s.kind.river, Key: &key{Tenant: s.id.Tenant, Schedule: []byte(s.id.ID)}, Payload: s.payload}
-	opts := &river.InsertOpts{Queue: s.kind.queue, Priority: priority(0), Metadata: s.kind.stamp(s.id.Tenant),
+	opts := &river.InsertOpts{Queue: queueOf(s.kind.class, s.id.Tenant), Priority: priority(0), Metadata: s.kind.stamp(s.id.Tenant),
 		UniqueOpts: river.UniqueOpts{ByArgs: true, ByPeriod: time.Minute}}
 	return args, opts
 }

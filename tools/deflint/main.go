@@ -20,7 +20,9 @@
 //     (ADR-063 decisions 13 and 44): its proto beside it and its generated remote adapter
 //     in sdk/remote/def/<name>/v<N>;
 //   - for one marked remote: callback, its generated callbacks there, zz_callback.go
-//     (ADR-064 decision 39).
+//     (ADR-064 decision 39);
+//   - for one that owns a hook marked remote, yes or raw, its generated listeners there,
+//     zz_listener.go, and an access that a remote plugin can have (ADR-066 decision 7).
 //
 // A definition whose consumer lands later is no error as long as it has one consumer:
 // 08:676 asks a provider and a consumer per definition, not per key.
@@ -53,6 +55,7 @@ const (
 	docRules    = "07-c4-plugin-sdk.md:514-520"
 	docContrib  = "08-profiles-roadmap-adrs.md:645; ADR-063 decisions 13 and 44"
 	docCallback = "ADR-041 decision 13; ADR-064 decision 39"
+	docListener = "ADR-041 decision 14; ADR-066 decision 7"
 )
 
 func main() {
@@ -108,6 +111,7 @@ func lint(root string, plugins []plugin) ([]string, int, error) {
 		out = append(out, prefix(d, imports(d))...)
 		out = append(out, prefix(d, contrib(root, d))...)
 		out = append(out, prefix(d, callback(root, d))...)
+		out = append(out, prefix(d, listeners(root, d))...)
 		if len(goFiles(d.dir, false)) > 0 {
 			typed = append(typed, d)
 		}
@@ -162,6 +166,11 @@ func lint(root string, plugins []plugin) ([]string, int, error) {
 	return out, len(defs), nil
 }
 
+// beside are the packages that a definition has beside its fake and its suite: the driver of sql
+// (ADR-064 decision 1), and the bodies of the route of pluginManager with the token of its caller on
+// the host, which operations names too (ADR-067 decision 10).
+var beside = map[string]string{"sql": "driver", "pluginmanager": "wire"}
+
 // patterns are what go list lists for the side-door check: the distributions, the
 // toy plugins, and each definition with its fake and its suite, so that what a fake
 // gives to Provide is judged too. A fake or a suite that does not exist yet is left
@@ -175,10 +184,10 @@ func patterns(defs []*definition) []string {
 				out = append(out, d.path()+"/"+sub)
 			}
 		}
-		if d.name == "sql" && len(goFiles(filepath.Join(d.dir, "driver"), false)) > 0 {
-			out = append(out, d.path()+"/driver")
+		if sub := beside[d.name]; sub != "" && len(goFiles(filepath.Join(d.dir, sub), false)) > 0 {
+			out = append(out, d.path()+"/"+sub)
 		}
-		if d.name == "tenants" && len(goFiles(filepath.Join(d.dir, "internal"), false)) > 0 {
+		if opaque(d.name) && len(goFiles(filepath.Join(d.dir, "internal"), false)) > 0 {
 			out = append(out, d.path()+"/internal")
 		}
 	}
@@ -237,9 +246,14 @@ func find(root string) ([]*definition, error) {
 	return out, nil
 }
 
+// opaque reports whether the definition name keeps the constructor of an opaque value in an
+// internal/ package: tenants for its handle (ADR-064 decision 7) and identities for its
+// caller (ADR-066 decision 2).
+func opaque(name string) bool { return name == "tenants" || name == "identities" }
+
 // strays names every Go package under sdk/def that the lint would not read: one that
-// is not a definition sdk/def/<name>/v<N>, its fake/ or its conformance/, the internal/
-// package admitted for tenants alone (ADR-064 decision 7), and is not under internal/.
+// is not a definition sdk/def/<name>/v<N>, its fake/ or its conformance/, or the internal/
+// package of one that opaque names, and is not under internal/.
 // The Go tool builds nothing under testdata/.
 func strays(root string) ([]string, error) {
 	base := filepath.Join(root, "sdk", "def")
@@ -256,8 +270,8 @@ func strays(root string) ([]string, error) {
 		case len(goFiles(p, false))+len(goFiles(p, true)) == 0,
 			len(seg) == 2 && majorDir.MatchString(seg[1]),
 			len(seg) == 3 && majorDir.MatchString(seg[1]) && (seg[2] == "fake" || seg[2] == "conformance" ||
-				(seg[0] == "sql" && seg[2] == "driver")),
-			len(seg) == 3 && seg[0] == "tenants" && majorDir.MatchString(seg[1]) && seg[2] == "internal":
+				seg[2] == beside[seg[0]]),
+			len(seg) == 3 && opaque(seg[0]) && majorDir.MatchString(seg[1]) && seg[2] == "internal":
 			return nil
 		}
 		out = append(out, filepath.ToSlash(filepath.Join("sdk", "def", rel))+": a Go package under sdk/def that is no definition "+
@@ -432,8 +446,8 @@ func layout(d *definition) []string {
 		sorted := slices.Clone(stages)
 		slices.Sort(sorted)
 		if len(h) != 3 || len(stages) == 0 || slices.Contains(stages, "") || len(slices.Compact(sorted)) != len(stages) ||
-			!oneOf(h["access"].Value, "open", "signed", "sealed") || !oneOf(h["remote"].Value, "yes", "no") {
-			bad("hook %s is not {stages: [<stage>, ...], access: open|signed|sealed, remote: yes|no}", name)
+			!oneOf(h["access"].Value, "open", "signed", "sealed") || !oneOf(h["remote"].Value, "yes", "no", "raw") {
+			bad("hook %s is not {stages: [<stage>, ...], access: open|signed|sealed, remote: yes|no|raw}", name)
 		}
 	}
 	return out
@@ -451,8 +465,10 @@ func sortedKeys[V any](m map[string]V) []string {
 }
 
 // imports checks that no file of the definition, its fake or its suite imports an
-// upstream module: only the standard library, sdk/kernel, sdk/def and, in tests,
-// sdk/testkit (07-c4-plugin-sdk.md:520, U3).
+// upstream module: only the standard library, sdk/kernel, sdk/def, sdk/gate, with
+// which a definition declares a gate, sdk/entity, whose references its messages hold, and, in
+// tests, sdk/testkit (07-c4-plugin-sdk.md:520 and
+// section 1.1, U3).
 func imports(d *definition) []string {
 	var out []string
 	_ = filepath.WalkDir(d.dir, func(p string, e os.DirEntry, err error) error {
@@ -472,7 +488,7 @@ func imports(d *definition) []string {
 			rel = filepath.ToSlash(rel)
 			pgxException := d.name == "sql" && hasPath(path, "github.com/jackc/pgx/v5") &&
 				(strings.HasPrefix(rel, "driver/") || strings.HasPrefix(rel, "fake/") || strings.HasPrefix(rel, "conformance/"))
-			if !std && !test && !pgxException && !hasPath(path, modPath+"/sdk/kernel") && !hasPath(path, modPath+"/sdk/def") {
+			if !std && !test && !pgxException && !hasPath(path, modPath+"/sdk/kernel") && !hasPath(path, modPath+"/sdk/def") && path != modPath+"/sdk/gate" && path != modPath+"/sdk/entity" {
 				out = append(out, fmt.Sprintf("%s imports %s: a definition, its fake and its suite import no upstream module (%s)", rel, path, docRules))
 			}
 		}
@@ -552,6 +568,33 @@ func callback(root string, d *definition) []string {
 		return []string{"marked callback, with no " + file + ", which go run ./tools/adaptergen -write . writes (" + docCallback + ")"}
 	}
 	return nil
+}
+
+// listeners is the rule for a definition that owns a hook marked remote, yes or raw (ADR-041
+// decision 14; ADR-066 decision 7): the adapter generator writes both halves of its listeners to
+// zz_listener.go of sdk/remote/def/<name>/v<N> under root, and a hook that is sealed to the
+// distribution is marked neither.
+func listeners(root string, d *definition) []string {
+	src, err := os.ReadFile(filepath.Join(d.dir, "definition.yaml"))
+	var f file
+	if err != nil || yaml.Unmarshal(src, &f) != nil {
+		return nil // layout reports it
+	}
+	var out []string
+	marked := false
+	for _, name := range sortedKeys(f.Hooks) {
+		if h := f.Hooks[name]; oneOf(h["remote"].Value, "yes", "raw") {
+			marked = true
+			if h["access"].Value == "sealed" {
+				out = append(out, "hook "+name+" is sealed and marked remote ("+docListener+")")
+			}
+		}
+	}
+	file := "sdk/remote/def/" + d.name + "/v" + strconv.Itoa(d.major) + "/zz_listener.go"
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(file))); err != nil && marked {
+		out = append(out, "owns a hook marked remote, with no "+file+", which go run ./tools/adaptergen -write . writes ("+docListener+")")
+	}
+	return out
 }
 
 // mark is the remote mark of d, or "" where definition.yaml is missing or does not read,

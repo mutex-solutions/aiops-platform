@@ -116,6 +116,8 @@ var readings = []reading{
 		"", "", "CC-BY-SA-4.0 for README.md and CONTRIBUTING.md only, which no binary links (ADR-020 decision 30, reading 4; ADR-047 decision 21)"},
 	{"go.yaml.in/yaml/v3", "v3.0.6", "LICENSE", "d18f6323b71b0b768bb5e9616e36da390fbd39369a81807cca352de4e4e6aa0b",
 		"Apache-2.0 AND MIT", "", "its prose puts the files ported from libyaml under the MIT text it holds and the rest under the Apache-2.0 notice it holds (licence record §2.1, read 2026-11-21)"},
+	{"github.com/mattn/go-isatty", "v0.0.22", "LICENSE", "08eab1118c80885fa1fa6a6dd7303f65a379fcb3733e063d20d1bbc2c76e6fa1",
+		"MIT", "", "it is the MIT text, word for word, under the title \"MIT License (Expat)\" and a copyright line with an address (licence record §2.3, read 2026-12-23)"},
 }
 
 // corpusTexts holds the texts of the corpus by id and corpusVars the variables of its

@@ -8,12 +8,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"testing/fstest"
 
 	"go.yaml.in/yaml/v3"
 
@@ -38,6 +42,7 @@ type Manifest struct {
 	Accept   []string
 	Attested map[string]string // a site's build: the release's statement of each first-party plugin, by id
 	Ran      Ran               // the suites that ran on each first-party plugin, or on each site plugin of smoke and verify
+	Contrib  []string          // the contrib modules of the release, whose plugins it attests as the first-party ones
 }
 
 // Write returns the manifest as boot reads it (boot.ReadDistribution): the module table
@@ -45,7 +50,10 @@ type Manifest struct {
 // byte and the statement of a first-party plugin, Attested or from Ran, or of a site
 // plugin of Ran; it refuses an id that two packages declare, and an id under aiops/ or
 // contrib/, the owners reserved to the release pipeline, of a package outside the
-// modules it builds (08:402); the modules are those of the graph with their detected
+// modules it builds (08:402): contrib/<name> is of the module contrib/<name> of the
+// repository alone, where Contrib names it, and that module declares no other id; a consumer
+// binding of contrib/<name> is that of a binary that links the module; the
+// modules are those of the graph with their detected
 // licences, a module of the repository replaced by a directory with no version and no
 // sum (ADR-020 decision 28); serves is plugingen's for the definitions in the graph, with
 // the protocol majors of sdk/remote where the graph holds its kernel side (remoteMajors);
@@ -75,14 +83,26 @@ func (m Manifest) Write() ([]byte, error) {
 				return nil, err
 			}
 			owner, _, _ := strings.Cut(man.ID, "/")
+			name, contrib := strings.CutPrefix(p.Module.Path, contribModules)
+			reserved := owner == "aiops" && !slices.Contains(sdkModules, p.Module.Path) ||
+				owner == "contrib" && !(slices.Contains(m.Contrib, p.Module.Path) && man.ID == "contrib/"+name)
 			switch have, dup := doc.Plugins[man.ID]; {
 			case dup:
 				return nil, fmt.Errorf("the id %s is declared by %s and by %s", man.ID, have.Package, p.ImportPath)
-			case (owner == "aiops" || owner == "contrib") && !slices.Contains(sdkModules, p.Module.Path):
-				return nil, fmt.Errorf("%s declares the id %s: the owner %s is reserved to the artifacts the release pipeline builds, and its module %s is outside the release (08:402)", p.ImportPath, man.ID, owner, p.Module.Path)
+			case reserved:
+				return nil, fmt.Errorf("%s declares the id %s: the owner %s is reserved to the artifacts the release pipeline builds, contrib/<name> to the module %s<name>, and its module %s is outside the release or is another (08:402)", p.ImportPath, man.ID, owner, contribModules, p.Module.Path)
+			case contrib && owner != "contrib":
+				return nil, fmt.Errorf("%s declares the id %s, and the id of the contrib module %s is contrib/%s", p.ImportPath, man.ID, p.Module.Path, name)
 			}
-			doc.Plugins[man.ID] = distPlugin{Package: p.ImportPath, Manifest: string(src), man: man, firstParty: p.Module.Path == rootModule, Attestation: m.Attested[man.ID]}
+			doc.Plugins[man.ID] = distPlugin{Package: p.ImportPath, Manifest: string(src), man: man, firstParty: p.Module.Path == rootModule || contrib, Attestation: m.Attested[man.ID]}
 		}
+	}
+	// The release input binds a contrib consumer for aiops-contrib, and aiops links none: boot
+	// stops on a binding of a plugin that its table lacks (03 section 8.1).
+	for key, ids := range doc.Bindings.Consumers {
+		doc.Bindings.Consumers[key] = slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
+			return strings.HasPrefix(id, "contrib/") && doc.Plugins[id].Package == ""
+		})
 	}
 	slices.Sort(doc.Packages)
 	mods := modulesOf(m.Graph)
@@ -113,6 +133,18 @@ func (m Manifest) Write() ([]byte, error) {
 	doc.Serves = plugingen.Serves(defs, majors...)
 	for id, p := range doc.Plugins {
 		if (p.firstParty || m.Ran[p.Package] != nil) && p.Attestation == "" {
+			// plugin check runs the suites of every plugin of the root module, and no job but
+			// this one those of a contrib module. A provider owes the guard half, also of a suite
+			// that is not split and records both, and a contribution the obligations.
+			if strings.HasPrefix(p.Package, contribModules) && m.Ran != nil {
+				for half, keys := range map[string][]boot.ManifestKey{"guard": p.man.Provides, "obligations": p.man.Registers} {
+					for name, sd := range feeds(keys, doc.Serves) {
+						if sd.Suite > 0 && !slices.Contains(m.Ran[p.Package][name], half) {
+							return nil, fmt.Errorf("%s: the %s half of the suite of %s did not run on it: a contrib plugin is attested by the guard half of each definition that it provides and by the obligations half of each that it registers with, and its tests hold none that ran whole and passed", id, half, name)
+						}
+					}
+				}
+			}
 			p.Attestation = statement(p.man, []byte(p.Manifest), doc.Serves, m.Ran[p.Package])
 			doc.Plugins[id] = p
 		}
@@ -150,6 +182,33 @@ func remoteMajors(graph []Package) ([]int, error) {
 // the modules of the graph and the toolchain module's, and the statement of each
 // first-party plugin names the suites that its tests ran here (suitesRan).
 func Distribution(ctx context.Context, g Go, main string, input []byte) ([]byte, error) {
+	return distribution(ctx, g, main, input, nil, nil)
+}
+
+// ContribDistribution returns the signed distribution manifest of aiops-contrib, the
+// binary whose main package is main, built by g in the repository from the release input
+// dist.yaml and the contrib input that extends it, on release, the manifest that
+// Distribution writes of aiops from that input: each first-party plugin keeps the statement
+// it has there, and the suites of each contrib module run in that module.
+func ContribDistribution(ctx context.Context, g Go, main string, input, contrib, release []byte) ([]byte, error) {
+	mods, err := ReadContrib(contrib)
+	if err != nil {
+		return nil, err
+	}
+	d, err := boot.ReadDistribution("the manifest of aiops", release)
+	if err != nil {
+		return nil, err
+	}
+	attested := map[string]string{}
+	for id, p := range d.Plugins {
+		attested[id] = string(p.Attestation)
+	}
+	return distribution(ctx, g, main, input, mods, attested)
+}
+
+// distribution is Distribution, and with attested, the statements of aiops by plugin id,
+// ContribDistribution on the contrib modules.
+func distribution(ctx context.Context, g Go, main string, input []byte, contrib []string, attested map[string]string) ([]byte, error) {
 	release, err := boot.ParseDist("dist.yaml", input)
 	if err != nil {
 		return nil, err
@@ -168,17 +227,102 @@ func Distribution(ctx context.Context, g Go, main string, input []byte) ([]byte,
 	if err != nil {
 		return nil, err
 	}
-	m := Manifest{Graph: pkgs, Licences: l.Modules, Release: release,
+	m := Manifest{Graph: pkgs, Licences: l.Modules, Release: release, Contrib: contrib, Attested: attested, Ran: Ran{},
 		Pins: []boot.DistPin{{Path: Toolchain, Version: ToolchainVersion, Sum: ToolchainSum}}}
 	for _, path := range sortedKeys(modulesOf(pkgs)) {
 		if mod := modulesOf(pkgs)[path]; mod.Version != "" && mod.Replace == nil {
 			m.Pins = append(m.Pins, boot.DistPin{Path: path, Version: mod.Version, Sum: mod.Sum, GoMod: mod.GoModSum})
 		}
 	}
-	if m.Ran, err = suitesRan(ctx, g, io.Discard, "", pkgs); err != nil {
-		return nil, err
+	if attested == nil {
+		contrib = append(contrib, rootModule)
+	}
+	for _, path := range contrib {
+		mod, ok := modulesOf(pkgs)[path]
+		if !ok {
+			return nil, fmt.Errorf("%s links no package of %s, which its input lists", main, path)
+		}
+		if path != rootModule {
+			g.Dir = mod.Dir // its own go.mod and go.sum hold what its tests need
+		}
+		ran, err := suitesRan(ctx, g, io.Discard, "", slices.DeleteFunc(slices.Clone(pkgs), func(p Package) bool { return p.Module.Path != path }))
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(m.Ran, ran)
 	}
 	return m.Write()
+}
+
+var contribName = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+
+// ReadContrib reads dist/contrib.yaml, the release input of aiops-contrib beside the
+// release input dist.yaml, whose modules, bindings and required set it extends unchanged,
+// and returns the Go modules under contrib/ that it adds, in its order:
+//
+//	extends: dist.yaml
+//	contrib: [github.com/mutex-solutions/aiops-platform/contrib/<name>, ...]
+//
+// It refuses every other field: a contrib module changes no binding, no required set and
+// no release pin, and takes no licence acceptance (08-profiles-roadmap-adrs.md L16 and
+// section 4). A data pack under contrib/ has no module and no line here.
+func ReadContrib(data []byte) ([]string, error) {
+	var raw struct {
+		Extends string   `yaml:"extends"`
+		Contrib []string `yaml:"contrib"`
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&raw); err != nil {
+		var te *yaml.TypeError
+		if errors.As(err, &te) {
+			for i, e := range te.Errors {
+				te.Errors[i] = unknownField.ReplaceAllString(e, `contrib.yaml:$1: unknown field "$2": the contrib input names extends and contrib alone, changes no binding, no required set and no release pin, and accepts no licence (08 L16)`)
+			}
+			return nil, errors.New(strings.Join(te.Errors, "; "))
+		}
+		return nil, fmt.Errorf("contrib.yaml: %w", err)
+	}
+	if err := ended(dec); err != nil {
+		return nil, fmt.Errorf("contrib.yaml: %w", err)
+	}
+	if raw.Extends != "dist.yaml" {
+		return nil, fmt.Errorf("contrib.yaml: extends %q is not dist.yaml, the release input beside it", raw.Extends)
+	}
+	for i, m := range raw.Contrib {
+		if name, ok := strings.CutPrefix(m, contribModules); !ok || !contribName.MatchString(name) {
+			return nil, fmt.Errorf("contrib.yaml: %s is no module %s<name>", m, contribModules)
+		}
+		if slices.Contains(raw.Contrib[:i], m) {
+			return nil, fmt.Errorf("contrib.yaml: the module %s is listed twice", m)
+		}
+	}
+	return raw.Contrib, nil
+}
+
+// ContribRows holds bundle, the bundle.yaml of the contrib plugin id, to what a distribution
+// ships of it: at least one row, each of that plugin, with roles, disabled and not required
+// (08-profiles-roadmap-adrs.md section 4). It is written as a block list, since dist.Shipped
+// puts it behind the items of another bundle.
+func ContribRows(id string, bundle []byte) error {
+	home := fstest.MapFS{"profiles/rows/profile.yaml": {Data: []byte("bundles: [rows]\n")},
+		"bundles/rows/bundle.yaml": {Data: append([]byte("- insert: []\n"), bundle...)}}
+	c, warns, err := boot.Compose(boot.Sources{Profile: "rows", Home: home, Bundles: home}, boot.Options{Server: true})
+	if err == nil && len(c.Rows) == 0 {
+		err = errors.New("it inserts no row")
+	}
+	for _, w := range warns { // a patch of another bundle's row, which would change the release
+		err = errors.Join(err, errors.New(w.String()))
+	}
+	for _, r := range c.Rows {
+		if r.Plugin != id || r.Enabled || r.Required {
+			err = errors.Join(err, fmt.Errorf("the row %s of %s is enabled: %t, required: %t", r.ID, r.Plugin, r.Enabled, r.Required))
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("bundle.yaml of %s: a contrib plugin ships rows of its own, each disabled and none required (08 section 4): %w", id, err)
+	}
+	return nil
 }
 
 // statement writes the conformance attestation of the plugin m of the module table,
@@ -194,19 +338,38 @@ func statement(m boot.Manifest, manifest []byte, serves plugingen.ServesData, ra
 	for name, vs := range m.Requires.Definitions {
 		defs[name] = operations.Attested{Version: vs[len(vs)-1]}
 	}
-	keys := append(m.Provides, m.Registers...)
+	for name, sd := range feeds(slices.Concat(m.Provides, m.Registers), serves) {
+		if sd.Suite == 0 || ran[name] != nil {
+			defs[name] = operations.Attested{Version: defs[name].Version, Suite: &sd.Suite, Halves: ran[name]}
+		}
+	}
+	sum := sha256.Sum256(manifest)
+	return string(operations.Statement(m.ID, m.Version, hex.EncodeToString(sum[:]), defs, nil, ran[""], "inproc"))
+}
+
+// ended refuses what follows the document that dec decoded, since nothing would read it.
+func ended(dec *yaml.Decoder) error {
+	if err := dec.Decode(new(yaml.Node)); err != io.EOF {
+		return errors.New("a file holds one YAML document")
+	}
+	return nil
+}
+
+// feeds returns, by name, the served definitions that own one of keys, those that a plugin
+// provides or registers with.
+func feeds(keys []boot.ManifestKey, serves plugingen.ServesData) map[string]plugingen.Served {
+	out := map[string]plugingen.Served{}
 	for name, served := range serves.Definitions {
 		for _, sd := range served {
 			if slices.ContainsFunc(keys, func(k boot.ManifestKey) bool {
 				_, ok := sd.Classes[k.Key]
 				return ok && fmt.Sprint(k.Major) == strings.SplitN(sd.Version, ".", 2)[0]
-			}) && (sd.Suite == 0 || ran[name] != nil) {
-				defs[name] = operations.Attested{Version: defs[name].Version, Suite: &sd.Suite, Halves: ran[name]}
+			}) {
+				out[name] = sd
 			}
 		}
 	}
-	sum := sha256.Sum256(manifest)
-	return string(operations.Statement(m.ID, m.Version, hex.EncodeToString(sum[:]), defs, nil, ran[""], "inproc"))
+	return out
 }
 
 // The document of Manifest.Write, in the field order of boot.Distribution.

@@ -1,0 +1,12 @@
+usage: aiopsctl index verify <document> --key <file> [--name <name>]
+
+Verify the document of an index as a client does, its signature first.
+
+Flags:
+  --key <file>   the public key file, or the word release for the release key
+  --name <name>  the name that the document must state
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

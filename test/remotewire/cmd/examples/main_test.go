@@ -3,14 +3,21 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	echoersconformance "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
 	echoersfake "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/fake"
+	notifiers "github.com/mutex-solutions/aiops-platform/sdk/def/notifiers/v0"
+	notifiersconformance "github.com/mutex-solutions/aiops-platform/sdk/def/notifiers/v0/conformance"
+	notifiersfake "github.com/mutex-solutions/aiops-platform/sdk/def/notifiers/v0/fake"
+	piifake "github.com/mutex-solutions/aiops-platform/sdk/def/pii/v0/fake"
 	stampersconformance "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/test/remotewire/proxytest"
 )
@@ -39,7 +46,7 @@ func TestTheObligationsOfEachToyRegistryOnTheProxyFiber(t *testing.T) {
 			h, _, m := home(t, which)
 			mount := func(t *testing.T) (*kernel.Fiber, *kernel.Root) {
 				k := h.Kernel(t)
-				return k.Root.Plugin(proxytest.Value(t, m, proxytest.Short), map[string]any{"name": "remote"}), k.Root
+				return k.Root.Plugin(proxytest.Suite(t, m), map[string]any{"name": "remote"}), k.Root
 			}
 			if which == "echoer" {
 				echoersconformance.Run(t, func(t *testing.T) (echoersconformance.Subject, *kernel.Root) {
@@ -54,6 +61,37 @@ func TestTheObligationsOfEachToyRegistryOnTheProxyFiber(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The obligations half of the suite of notifiers runs through its remote adapter on the proxy fiber
+// (ADR-066 decision 12), with the process of examples/notifier-remote, and the gate that the same
+// process listens on is asked through the proxy, which scrubs what it asks: in quiet hours a notice
+// waits, and one of the highest severity does not.
+func TestTheObligationsOfNotifiersOnTheProxyFiber(t *testing.T) {
+	h, _, m := home(t, "notifier")
+	notifiersconformance.Run(t, func(t *testing.T) (notifiersconformance.Subject, *kernel.Root) {
+		k := h.Kernel(t, piifake.Plugin)
+		return notifiersconformance.Contribution(k.Root.Plugin(proxytest.Suite(t, m), map[string]any{"name": "remote"})), k.Root
+	})
+	t.Run("the gate", func(t *testing.T) {
+		disp, p := notifiersfake.New()
+		k := h.Kernel(t, piifake.Plugin, p)
+		hour := time.Now().UTC().Hour()
+		f := k.Root.Plugin(proxytest.Value(t, m, proxytest.Short), map[string]any{"name": "remote", "quietFrom": int64((hour + 23) % 24), "quietTo": int64((hour + 2) % 24)})
+		k.Want(f, kernel.Active)
+		before := len(k.Logs())
+		for severity, sent := range map[string]bool{"P1": true, "P3": false} {
+			ctx, cancel := context.WithTimeout(tenantsfake.As(t.Context(), "default"), 10*time.Second)
+			id, err := disp.Notify(ctx, notifiers.Notification{Class: notifiers.Incident, Kind: "incident.opened", Target: "remote", IncidentKey: "host:ext/bob@example.org", Severity: severity, DedupeKey: "gate " + severity, Title: "a title"})
+			cancel()
+			if err != nil || (id != "") != sent {
+				t.Errorf("Notify of %s = %q, %v; want it sent: %v", severity, id, err, sent)
+			}
+		}
+		if said := k.Logs()[before:]; strings.Contains(said, "a gate counts a listener") {
+			t.Errorf("the gate denied for the listener:\n%s", said)
+		}
+	})
 }
 
 // A process at the endpoint of an instance with another identity is refused by the dial

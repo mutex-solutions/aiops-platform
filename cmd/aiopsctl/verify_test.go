@@ -4,14 +4,8 @@ package main
 
 import (
 	"bytes"
-	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +23,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 	"github.com/mutex-solutions/aiops-platform/test/modsrc"
+	"github.com/mutex-solutions/aiops-platform/test/release"
 )
 
 // plugin verify and plugin smoke of remote code on a container runtime (ADR-061 decisions
@@ -46,62 +41,45 @@ import (
 const releasedVar = "AIOPS_CASE_RELEASED"
 
 // testRelease returns the output directory of the test release: the one that releasedVar
-// names, or one built in its two phases as TestTestRelease builds it.
+// names, the one that make test-release wrote (release.Given), or one that it builds.
 func testRelease(t *testing.T) string {
 	t.Helper()
 	if dir := os.Getenv(releasedVar); dir != "" {
 		return dir
 	}
-	host := goEnv(t, "GOMODCACHE")
-	if _, err := os.Stat(filepath.Join(host, "cache", "download", builder.Toolchain, "@v", builder.ToolchainVersion+".zip")); err != nil {
+	repo, src, out := abs(t, filepath.Join("..", "..")), t.TempDir(), filepath.Join(t.TempDir(), "release")
+	if err := builder.Serve(repo, release.Version, src); err != nil {
+		t.Fatal(err)
+	}
+	if release.Given(t, src, out) {
+		return out
+	}
+	if _, err := os.Stat(filepath.Join(goEnv(t, "GOMODCACHE"), "cache", "download", builder.Toolchain, "@v", builder.ToolchainVersion+".zip")); err != nil {
 		t.Fatalf("the module cache holds no %s@%s, which the test release builds with: go mod download it", builder.Toolchain, builder.ToolchainVersion)
 	}
-	ctx, repo := context.Background(), abs(t, filepath.Join("..", ".."))
-	src, cache := t.TempDir(), t.TempDir()
+	modsrc.Fill(t, repo, src)
+	cache := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", cache)
 	t.Setenv("GOPROXY", "")
-	if err := builder.Serve(repo, testVersion, src); err != nil {
-		t.Fatal(err)
-	}
-	modsrc.Fill(t, repo, src)
-	input, err := os.ReadFile(filepath.Join(repo, "test", "release", "dist.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	def, err := os.ReadFile(filepath.Join(repo, "dist", "builder", "image.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var progress bytes.Buffer
-	q := builder.Request{Input: input, Root: testVersion, ModCache: src, Cache: filepath.Join(cache, "aiopsctl"), DSN: os.Getenv("AIOPS_TEST_DSN"), S3: os.Getenv(builder.S3Var), Out: filepath.Join(t.TempDir(), "first"), Progress: &progress}
-	first, err := builder.Build(ctx, q)
-	if err != nil {
-		t.Fatalf("the first phase: %v\n%s", err, progress.String())
-	}
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, _ := x509.MarshalPKIXPublicKey(&k.PublicKey)
-	q.Out = filepath.Join(t.TempDir(), "release")
-	q.Signed = &builder.Signed{Manifest: first.Manifest, Bundle: []byte(`{"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json", "note": "the bundle of the test release of this case"}`),
-		Key: pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), Definition: def}
-	if _, err := builder.Build(ctx, q); err != nil {
-		t.Fatalf("the second phase: %v\n%s", err, progress.String())
-	}
-	return q.Out
+	release.Build(t, release.Request{Repo: repo, Source: src, Cache: filepath.Join(cache, "aiopsctl"), Out: out, DSN: os.Getenv("AIOPS_TEST_DSN"), S3: os.Getenv(builder.S3Var)})
+	return out
 }
 
 // TestBuildTheTestRelease writes the test release into the directory that
 // AIOPS_CASE_RELEASE names, on the host, for the machine of make systemd-units
-// (releasedVar); with none it skips.
+// (releasedVar) and for the file of make test-release; with none it skips.
 func TestBuildTheTestRelease(t *testing.T) {
 	dir := os.Getenv("AIOPS_CASE_RELEASE")
 	if dir == "" {
-		t.Skip("make systemd-units sets AIOPS_CASE_RELEASE on the host")
+		t.Skip("make systemd-units and make test-release set AIOPS_CASE_RELEASE on the host")
 	}
-	if out, err := exec.Command("cp", "-R", testRelease(t)+"/.", dir).CombinedOutput(); err != nil {
-		t.Fatalf("cp: %v\n%s", err, out)
+	rel := testRelease(t)
+	cmd := exec.Command("cp", "-R", rel+"/.", dir)
+	if strings.HasSuffix(dir, ".tar") {
+		cmd = exec.Command("tar", "-C", rel, "-cf", dir, ".")
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", cmd.Args[0], err, out)
 	}
 }
 

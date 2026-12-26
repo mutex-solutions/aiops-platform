@@ -136,7 +136,7 @@ func newFx(t testing.TB, o fxOpt) *fx {
 			Providers: kernel.Bindings{}, Consumers: kernel.Bindings{def.Key: append([]kernel.Plugin{consumer}, o.consumers...)},
 			Listeners: map[kernel.AnyHook][]kernel.Plugin{def.PatchContext: o.listeners, def.EntryInit: o.listeners, def.VolatileUpdate: o.listeners}}
 		for _, k := range []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey, launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey,
-			launch.RemoteHandshakeKey, launch.SidecarsRecheckKey, launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey} {
+			launch.RemoteHandshakeKey, launch.SidecarsRecheckKey, launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey, launch.LogTapKey} {
 			cfg.Providers[k] = []kernel.Plugin{lp}
 		}
 		cfg.Consumers[launch.AppExitKey] = []kernel.Plugin{lp}
@@ -156,7 +156,7 @@ func newFx(t testing.TB, o fxOpt) *fx {
 	}
 	l.RoleName, l.Keys, l.Modules = cmp.Or(o.role, "api"), o.keys, o.modules
 	for _, s := range o.rows {
-		l.Current.Rows = append(l.Current.Rows, launch.Row{ID: s.ID, Plugin: s.Plugin, Parent: s.Parent, Origin: s.Origin, Enabled: s.Enabled, Roles: s.Roles})
+		l.Current.Rows = append(l.Current.Rows, launch.Row{ID: s.ID, Plugin: s.Plugin, Parent: s.Parent, Origin: s.Origin, Enabled: s.Enabled, Roles: s.Roles, Scoped: s.Scoped})
 	}
 	mount(o.pre...)
 	cfg := o.cfg

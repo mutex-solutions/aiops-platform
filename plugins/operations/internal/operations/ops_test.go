@@ -4,10 +4,15 @@ package operations
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -16,10 +21,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/secure-systems-lab/go-securesystemslib/encrypted"
+
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
@@ -32,11 +41,44 @@ func caller() def.Caller {
 	return def.Caller{Env: func(n string) (string, bool) { return "pw", n == def.KeyPasswordVar }}
 }
 
-// generate writes a key pair under dir and returns its prefix.
-func generate(t testing.TB, l Library, dir, name string) string {
+// pairs are the key pairs that the tests share: the password of a private key is stretched with
+// scrypt, which takes seconds under the race detector. They have the least work that a reader of
+// such a key takes, which halves each signature. asked counts the pairs of each test.
+var pairs = struct {
+	sync.Mutex
+	made  [][2][]byte
+	asked map[string]int
+}{asked: map[string]int{}}
+
+// generate writes a key pair under dir, another one at each call of a test, and returns its prefix.
+func generate(t testing.TB, _ Library, dir, name string) string {
 	t.Helper()
+	pairs.Lock()
+	defer pairs.Unlock()
+	test, _, _ := strings.Cut(t.Name(), "/")
+	n := pairs.asked[test]
+	pairs.asked[test]++
+	if n == len(pairs.made) {
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		der, err := x509.MarshalPKCS8PrivateKey(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sealed, err := encrypted.EncryptWithCustomKDFParameters(der, []byte("pw"), encrypted.Legacy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pub, err := x509.MarshalPKIXPublicKey(&k.PublicKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pairs.made = append(pairs.made, [2][]byte{pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED SIGSTORE PRIVATE KEY", Bytes: sealed}), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pub})})
+	}
 	prefix := filepath.Join(dir, name)
-	if _, err := l.GenerateKey(t.Context(), def.KeyRequest{Caller: caller(), Prefix: prefix}); err != nil {
+	if err := errors.Join(os.WriteFile(prefix+".key", pairs.made[n][0], 0o600), os.WriteFile(prefix+".pub", pairs.made[n][1], 0o644)); err != nil {
 		t.Fatal(err)
 	}
 	return prefix
@@ -45,13 +87,15 @@ func generate(t testing.TB, l Library, dir, name string) string {
 // key generate writes the private key with mode 0600 and the public key with mode
 // 0644, as cosign does, in its format and with the password of the environment.
 func TestGenerateKeyWritesCosignFiles(t *testing.T) {
-	l := Library{LockWait: time.Second}
-	prefix := generate(t, l, t.TempDir(), "author")
+	l, prefix := Library{LockWait: time.Second}, filepath.Join(t.TempDir(), "author")
+	if _, err := l.GenerateKey(t.Context(), def.KeyRequest{Caller: caller(), Prefix: prefix}); err != nil {
+		t.Fatal(err)
+	}
 	priv, err := os.ReadFile(prefix + ".key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	k, err := LoadPrivateKey(priv, []byte("pw"))
+	k, err := signing.LoadPrivateKey(priv, []byte("pw"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +103,7 @@ func TestGenerateKeyWritesCosignFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pk, _, err := LoadPublicKey(pub); err != nil || !pk.Equal(&k.PublicKey) {
+	if pk, _, err := signing.LoadPublicKey(pub); err != nil || !pk.Equal(&k.PublicKey) {
 		t.Fatalf("the public key file does not hold the public key of the private one: %v", err)
 	}
 	for name, mode := range map[string]os.FileMode{".key": 0o600, ".pub": 0o644} {
@@ -183,7 +227,7 @@ func TestDistSignAndUseWriteTheRecord(t *testing.T) {
 	refs := reg.Referrers("site", img.Digest)
 	if !ok || !sok || len(refs) != 3 || !slices.ContainsFunc(refs, func(d ocitest.Descriptor) bool { return d.Digest == referrer && d.ArtifactType == def.DistributionType }) ||
 		!slices.ContainsFunc(refs, func(d ocitest.Descriptor) bool {
-			return d.Digest == signature && d.ArtifactType == bundleType && d.Annotations["dev.sigstore.bundle.predicateType"] == "https://sigstore.dev/cosign/sign/v1"
+			return d.Digest == signature && d.ArtifactType == signing.BundleType && d.Annotations["dev.sigstore.bundle.predicateType"] == "https://sigstore.dev/cosign/sign/v1"
 		}) {
 		t.Fatalf("SignDist wrote %v; the image has the referrers %+v", w.Paths, refs)
 	}
@@ -193,13 +237,13 @@ func TestDistSignAndUseWriteTheRecord(t *testing.T) {
 		Subject struct{ Digest string }
 	}
 	if err := json.Unmarshal(raw, &m); err != nil || len(m.Layers) != 2 || m.Layers[0].MediaType != def.DistributionLayer ||
-		m.Layers[1].MediaType != bundleType || m.Subject.Digest != img.Digest {
+		m.Layers[1].MediaType != signing.BundleType || m.Subject.Digest != img.Digest {
 		t.Fatalf("the referrer %s: %s, %v", referrer, raw, err)
 	}
 	bundle, _ := reg.Fetch("site", m.Layers[1].Digest)
 	pubPEM, _ := os.ReadFile(prefix + ".pub")
-	pub, id, _ := LoadPublicKey(pubPEM)
-	if err := VerifyBlob(pub, bundle, manifest); err != nil {
+	pub, id, _ := signing.LoadPublicKey(pubPEM)
+	if err := signing.VerifyBlob(pub, bundle, manifest); err != nil {
 		t.Fatalf("the bundle dist sign pushed: %v", err)
 	}
 	raw, _ = reg.Fetch("site", signature)
@@ -207,7 +251,7 @@ func TestDistSignAndUseWriteTheRecord(t *testing.T) {
 		t.Fatalf("the signature referrer %s: %s, %v", signature, raw, err)
 	}
 	b, _ := reg.Fetch("site", m.Layers[0].Digest)
-	if st, err := VerifyStatement(pub, b, mustHex(t, strings.TrimPrefix(img.Digest, "sha256:"))); err != nil || !strings.Contains(string(st), `"predicateType":"https://sigstore.dev/cosign/sign/v1"`) {
+	if st, err := signing.VerifyStatement(pub, b, mustHex(t, strings.TrimPrefix(img.Digest, "sha256:"))); err != nil || !strings.Contains(string(st), `"predicateType":"https://sigstore.dev/cosign/sign/v1"`) {
 		t.Fatalf("the signature of the image that dist sign pushed: %s, %v", st, err)
 	}
 	if _, err := l.UseDist(t.Context(), def.UseRequest{Caller: caller(), Home: home, Image: reg.Host + "/site:1"}); err == nil {
@@ -344,7 +388,7 @@ func TestDistUseRefusesWhatDoesNotVerify(t *testing.T) {
 	}
 	other := reg.Artifact("other", "1", "application/vnd.example.image.v1", nil)
 	reg.Artifact("other", "", def.DistributionType, &other, ocitest.Layer{MediaType: def.DistributionLayer, Data: []byte("distVersion: 2\n")},
-		ocitest.Layer{MediaType: bundleType, Data: bundle})
+		ocitest.Layer{MediaType: signing.BundleType, Data: bundle})
 	reg.Artifact("bare", "1", "application/vnd.example.image.v1", nil)
 	before, _ := l.Home(t.Context(), def.HomeRequest{Home: home})
 	for _, ref := range []string{"other:1", "bare:1"} {
@@ -416,7 +460,7 @@ func TestAddTrustRefusesTextBeforeTheBlock(t *testing.T) {
 		if err := os.WriteFile(f, data, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := LoadPublicKey(data); err == nil {
+		if _, _, err := signing.LoadPublicKey(data); err == nil {
 			t.Errorf("%q before the block: LoadPublicKey reads the key", lead)
 		}
 		for _, dist := range []bool{false, true} {

@@ -13,14 +13,8 @@ remediation
 estate
 
 # Upstream names, as in vocabulary-boot.txt.
-envoy
-mimir
 alertmanager
-loki
-tempo
-pyroscope
 kafka
-grafana
 holmesgpt
 goalert
 tetragon

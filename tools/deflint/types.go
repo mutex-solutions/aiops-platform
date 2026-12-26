@@ -42,7 +42,7 @@ func distributions() []plugin {
 	out := []plugin{{id: "the launcher",
 		provides: names(launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey, launch.ReadyKey,
 			launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey,
-			launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey),
+			launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey, launch.LogTapKey),
 		consumes: names(configrefs.Key)}}
 	for _, p := range ps {
 		q := plugin{id: p.ID, provides: names(p.Provides...)}
@@ -264,7 +264,7 @@ func declaredIn(d *definition, pkg *types.Package, sub string) []string {
 		switch t := v.Type(); {
 		case is(t, false, kernelPath, "Key"):
 			kind = "key"
-		case is(t, true, kernelPath, "Event"), is(t, true, kernelPath, "Waterfall"):
+		case is(t, true, kernelPath, "Event"), is(t, true, kernelPath, "Waterfall"), is(t, true, modPath+"/sdk/gate", "Gate"):
 			kind = "hook"
 		}
 		if kind != "" && !named[name] {
@@ -275,7 +275,9 @@ func declaredIn(d *definition, pkg *types.Package, sub string) []string {
 }
 
 // contribution checks that every method of a contribution interface of pkg takes the
-// caller's context first.
+// caller's context first. A method that takes nothing and returns one value that is no error
+// describes the contribution, as Capabilities of a notifier does: it is read without a call, so
+// it has no caller (07-c4-plugin-sdk.md sections 3.2 and 4.3).
 func contribution(t types.Type, pkg *types.Package, bad func(string, ...any)) {
 	n, ok := named(t, false)
 	if !ok || n.Obj().Pkg() != pkg || !types.IsInterface(n) {
@@ -283,7 +285,11 @@ func contribution(t types.Type, pkg *types.Package, bad func(string, ...any)) {
 	}
 	iface := n.Underlying().(*types.Interface)
 	for i := 0; i < iface.NumMethods(); i++ {
-		params := iface.Method(i).Type().(*types.Signature).Params()
+		sig := iface.Method(i).Type().(*types.Signature)
+		params, results := sig.Params(), sig.Results()
+		if params.Len() == 0 && results.Len() == 1 && !types.Identical(results.At(0).Type(), types.Universe.Lookup("error").Type()) {
+			continue
+		}
 		if params.Len() == 0 || !kernelContext(params.At(0).Type()) && !stdContext(params.At(0).Type()) {
 			bad("contribution %s.%s does not take the caller's context first", n.Obj().Name(), iface.Method(i).Name())
 		}

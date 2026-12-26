@@ -1,0 +1,1 @@
+{"schema":"findings/1","cluster":"prod","scanner":"kyverno","scope":"_index","complete":true,"takenAt":"2026-01-02T03:00:00Z","format":"","items":["_cluster","pay","shop"]}

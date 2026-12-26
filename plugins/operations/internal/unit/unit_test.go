@@ -4,6 +4,7 @@ package unit
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"os"
 	"path/filepath"
@@ -23,6 +24,13 @@ import (
 var update = flag.Bool("update", false, "write the goldens of testdata/ again")
 
 const image = "registry.test/acme/echo-remote@sha256:abababababababababababababababababababababababababababababababab"
+
+// allowList is input with the allow-list of two entries.
+func allowList(in Input) Input {
+	in.Egress = &Egress{Image: "registry.test/site/aiops@sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+		Allow: []string{"[2001:db8::1]:8443", "api.example:443"}, Refuse: []string{"169.254.0.0/16", "fe80::/10"}}
+	return in
+}
 
 func input(id, entrypoint, instance string) Input {
 	return Input{ID: id, Image: image, Entrypoint: entrypoint, Instance: instance, UID: 1001, GID: 1001}
@@ -49,12 +57,14 @@ func TestName(t *testing.T) {
 	})
 }
 
-// The three files of a unit equal their goldens: one of the example's form, and one of
+// The files of a unit equal their goldens: one of the example's form, one with an allow-list
+// of the entries that its manifest lists, and one of
 // a home whose path holds a space and each character that a target reads in a value,
 // with an entrypoint of three words, each escaped in its target's own syntax.
 func TestRenderGoldens(t *testing.T) {
 	for name, in := range map[string]Input{
 		"echo-remote":               input("acme/echo-remote", "./echo-remote", "/site/aiops/remote/instances/acme/echo-remote"),
+		"an allow-list":             allowList(input("acme/echo-remote", "./echo-remote", "/site/aiops/remote/instances/acme/echo-remote")),
 		"a home of every character": input("acme/echo-remote", "./echo-remote serve --port=7443", `/site/a b,c"d$e%f\g'h;i#j/remote/instances/acme/echo-remote`),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -80,7 +90,12 @@ func TestRenderGoldens(t *testing.T) {
 				}
 			}
 			slices.Sort(names)
-			if want := []string{"compose.yaml", "podman/" + Name(in.ID) + ".service", Name(in.ID) + ".service"}; !slices.Equal(names, want) {
+			want := []string{"compose.yaml", "podman/" + Name(in.ID) + ".service", Name(in.ID) + ".service"}
+			if in.Egress != nil {
+				want = append(want, "podman/"+Proxy(Name(in.ID))+".service", Proxy(Name(in.ID))+".service")
+				slices.Sort(want)
+			}
+			if !slices.Equal(names, want) {
 				t.Errorf("Render wrote %q; want %q", names, want)
 			}
 		})
@@ -215,4 +230,55 @@ func TestTwoOwnersTwoProjects(t *testing.T) {
 			t.Errorf("a/x and b/x share the project %s", names[0])
 		}
 	})
+}
+
+// With an allow-list the instance still has the network of the unit alone, and gains the
+// address of the proxy and nothing else; the proxy binds nothing, publishes nothing, has the
+// one routed network beside that of the unit, and drops what the instance drops (ADR-047,
+// addition of 2026-12-23). The unit of the instance pulls in that of the proxy, which stops
+// and restarts with it.
+func TestRenderAllowList(t *testing.T) {
+	in := input("acme/x", "./x", "/site/aiops/remote/instances/acme/x")
+	plain, err := Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := Render(allowList(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type fragment struct{ Services, Networks map[string]map[string]any }
+	var a, b fragment
+	if err := errors.Join(yaml.Unmarshal(plain["compose.yaml"], &a), yaml.Unmarshal(files["compose.yaml"], &b)); err != nil {
+		t.Fatal(err)
+	}
+	env := b.Services["instance"]["environment"].(map[string]any)
+	if env["HTTPS_PROXY"] != "http://egress:3128" {
+		t.Errorf("the instance has HTTPS_PROXY %v", env["HTTPS_PROXY"])
+	}
+	delete(env, "HTTPS_PROXY")
+	if !yamlEqual(a.Services["instance"], b.Services["instance"]) || !yamlEqual(a.Networks["unit"], b.Networks["unit"]) {
+		t.Errorf("the allow-list changes the instance to %v, or its network to %v", b.Services["instance"], b.Networks["unit"])
+	}
+	proxy := b.Services["egress"]
+	for _, k := range []string{"volumes", "ports", "environment", "privileged", "restart"} {
+		if _, ok := proxy[k]; ok {
+			t.Errorf("the proxy sets %s", k)
+		}
+	}
+	if !yamlEqual(proxy["networks"], []any{"unit", "routed"}) || proxy["user"] != "65532:65532" || !yamlEqual(proxy["cap_drop"], []any{"ALL"}) ||
+		!yamlEqual(proxy["security_opt"], []any{"no-new-privileges:true"}) || !yamlEqual(proxy["entrypoint"], []any{"/aiops"}) || b.Networks["routed"]["internal"] != false {
+		t.Errorf("the proxy is %v on %v", proxy, b.Networks["routed"])
+	}
+	for _, dir := range []string{"", "podman/"} {
+		main, side := string(files[dir+Name("acme/x")+".service"]), string(files[dir+Proxy(Name("acme/x"))+".service"])
+		if run := execStart(t, []byte(main)); strings.Count(run, "--network ") != 1 || !strings.Contains(run, " --env HTTPS_PROXY=http://egress:3128 ") ||
+			!strings.Contains(main, " "+Proxy(Name("acme/x"))+".service\nAfter=") {
+			t.Errorf("%s: the unit of the instance is\n%s", dir, main)
+		}
+		if run := execStart(t, []byte(side)); strings.Count(run, "--network ") != 2 || strings.Contains(run, "--mount") || strings.Contains(run, "--publish") ||
+			!strings.Contains(side, "\nPartOf="+Name("acme/x")+".service\n") || strings.Contains(side, "[Install]") {
+			t.Errorf("%s: the unit of the proxy is\n%s", dir, side)
+		}
+	}
 }

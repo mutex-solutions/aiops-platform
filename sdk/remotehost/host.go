@@ -194,8 +194,8 @@ func (l logged) Clone() credentials.TransportCredentials {
 // process (the addition of 2026-11-30 under ADR-041 decision 35, answers 4 and 12). A nil
 // adapter, named by its index, two adapters of one definition, its name and its major, at
 // one minor or at two, whose service run would register twice (ADR-041 decision 6;
-// ADR-063 decision 14), and an adapter with no key or with the key of another refuse the
-// start, each before an adapter is read for Identify. Then a field of Identify of type string
+// ADR-063 decision 14), and an adapter with no key, unless it has hooks, or with the key of
+// another refuse the start, each before an adapter is read for Identify. Then a field of Identify of type string
 // that is not valid UTF-8, which the encoder of the transport would refuse, refuses it
 // with an error that names the field (the owner answers of 2026-12-03 on group 1, under
 // decision 35), and after those checks manifest bytes that the reader cannot read.
@@ -213,8 +213,10 @@ func (h *host) start() error {
 		if seen, ok := defs[major]; ok {
 			return fmt.Errorf("two adapters of the definition %s: %s and %s", major, seen, d)
 		}
-		if _, _, ok := kernel.KeyClasses(a.Key()); !ok || keys[a.Key()] {
-			return fmt.Errorf("the adapter of %s provides no key, or the key of another adapter", d)
+		if _, hooks := a.(remote.HookAdapter); a.Key() != nil || !hooks {
+			if _, _, ok := kernel.KeyClasses(a.Key()); !ok || keys[a.Key()] {
+				return fmt.Errorf("the adapter of %s provides no key, or the key of another adapter", d)
+			}
 		}
 		keys[a.Key()], defs[major] = true, d
 	}
@@ -234,8 +236,11 @@ func (h *host) start() error {
 	h.volatile = v
 	h.acts = map[remote.ID]*activation{}
 	for _, a := range h.adapters {
-		h.providers = append(h.providers, kernel.Define(kernel.Plugin{ID: "remotehost/" + a.Definition(), Provides: []kernel.AnyKey{a.Key()},
-			Inject: []kernel.Dep{kernel.Need(kernel.LoggerKey)}}))
+		p := kernel.Plugin{ID: "remotehost/" + a.Definition(), Inject: []kernel.Dep{kernel.Need(kernel.LoggerKey)}}
+		if a.Key() != nil {
+			p.Provides = []kernel.AnyKey{a.Key()}
+		}
+		h.providers = append(h.providers, kernel.Define(p))
 	}
 	if h.root, err = kernel.New(h.kernelConfig()); err != nil {
 		return fmt.Errorf("the kernel of the plugin process: %w", err)

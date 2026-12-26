@@ -13,6 +13,9 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net"
+	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -149,23 +152,41 @@ const ReleaseRoot = "release"
 //	    ids: [<owner>/<name> | <owner>/*]   neither owner aiops nor contrib
 //	    runtimes: [inproc, remote]      optional: without, the entry covers packs only
 //	    signed: [<key or hook>]         optional: the signed keys and hooks it is trusted for
+//	    requireAttestations: [<predicate type>]   optional: what each artifact of it carries
 //	distributions:                      optional: absent, the release root alone
 //	  - key: release | <PEM PUBLIC KEY>
 //	allowUnsigned: [<plugin id>]        optional
+//	indexes:                            optional: none by default
+//	  - name: <index name>              each name once
+//	    url: https://<host>/<path>      of the document, its signature beside it
+//	    key: release | <PEM PUBLIC KEY> the key that signs the document
+//	    ids: [<owner>/<name> | <owner>/*]   what it may list; aiops and contrib with release only
+//	    requireAttestations: [<predicate type>]   optional
 //
 // A key is held by its id, the base64 of the SHA-256 of its DER form (ADR-020 decision
-// 4). Sets are written sorted. indexes and requireAttestations wait for S6a (ADR-060
-// decision 26; ADR-020 decision 26), and the reader refuses both.
+// 4). Sets are written sorted. indexes and requireAttestations are fields of S6a (ADR-020
+// decision 47; ADR-067 decisions 17 and 18).
 type Trust struct {
 	Signers       []TrustSigner
 	Distributions []string // key ids, ReleaseRoot among them by default
 	AllowUnsigned []string
+	Indexes       []TrustIndex
 }
 
-// TrustSigner is one entry of signers.
+// TrustSigner is one entry of signers. RequireAttestations lists the predicate types that
+// an artifact which the entry covers carries, each verified with its key.
 type TrustSigner struct {
 	KeyID                 string
 	IDs, Runtimes, Signed []string
+	RequireAttestations   []string
+}
+
+// TrustIndex is one entry of indexes. KeyID is ReleaseRoot for the release key. Boot
+// contacts no index and verifies no signature of one: check 5 reads Name, IDs and
+// RequireAttestations of the entry that a record names.
+type TrustIndex struct {
+	Name, URL, KeyID         string
+	IDs, RequireAttestations []string
 }
 
 // ReadTrust reads trust.yaml of home. With no such file the release root alone is
@@ -176,13 +197,12 @@ func ReadTrust(home fs.FS) (Trust, error) {
 	if r == nil {
 		return t, err
 	}
-	f := r.fields(root, "trust.yaml", []string{"signers", "distributions", "allowUnsigned", "indexes", "requireAttestations"})
-	r.s6a(f)
+	f := r.fields(root, "trust.yaml", []string{"signers", "distributions", "allowUnsigned", "indexes"})
 	for _, c := range r.list(f["signers"], "signers") {
 		e := r.fields(c, "a signer", []string{"key", "ids", "runtimes", "signed", "requireAttestations"}, "key", "ids")
-		r.s6a(e)
 		s := TrustSigner{KeyID: r.key(e["key"], false), IDs: r.set(e["ids"], "ids", okPattern),
-			Runtimes: r.set(e["runtimes"], "runtimes", oneOf("inproc", "remote")), Signed: r.set(e["signed"], "signed", okHook)}
+			Runtimes: r.set(e["runtimes"], "runtimes", oneOf("inproc", "remote")), Signed: r.set(e["signed"], "signed", okHook),
+			RequireAttestations: r.set(e["requireAttestations"], "requireAttestations", okPredicateType)}
 		if len(s.IDs) == 0 {
 			r.fail(c, "a signer lists at least one id pattern")
 		}
@@ -199,19 +219,38 @@ func ReadTrust(home fs.FS) (Trust, error) {
 		}
 	}
 	t.AllowUnsigned = r.set(f["allowUnsigned"], "allowUnsigned", okManifestID)
+	for _, c := range r.list(f["indexes"], "indexes") {
+		e := r.fields(c, "an index", []string{"name", "url", "key", "ids", "requireAttestations"}, "name", "url", "key", "ids")
+		x := TrustIndex{Name: r.word(e["name"], "name", okKebab), URL: r.word(e["url"], "url", okIndexURL), KeyID: r.key(e["key"], true)}
+		// The release key alone signs what lists a reserved owner, so no other index can
+		// shadow aiops/* or contrib/* (ADR-048 decision 14).
+		valid := okPattern
+		if x.KeyID == ReleaseRoot {
+			valid = okAnyPattern
+		}
+		x.IDs = r.set(e["ids"], "ids", valid)
+		x.RequireAttestations = r.set(e["requireAttestations"], "requireAttestations", okPredicateType)
+		if len(x.IDs) == 0 {
+			r.fail(c, "an index lists at least one id pattern")
+		}
+		if _, twice := t.index(x.Name); twice {
+			r.fail(c, "indexes names %s twice", x.Name)
+		}
+		t.Indexes = append(t.Indexes, x)
+	}
 	if r.err != nil {
 		return Trust{}, r.err
 	}
 	return t, nil
 }
 
-// s6a refuses the fields of trust.yaml that wait for S6a.
-func (r *mreader) s6a(f map[string]*yaml.Node) {
-	for _, k := range []string{"indexes", "requireAttestations"} {
-		if f[k] != nil {
-			r.fail(f[k], "%s waits for S6a (ADR-060 decision 26; ADR-020 decision 26)", k)
-		}
+// index returns the entry of indexes that is named name.
+func (t Trust) index(name string) (TrustIndex, bool) {
+	i := slices.IndexFunc(t.Indexes, func(x TrustIndex) bool { return x.Name == name })
+	if i < 0 {
+		return TrustIndex{}, false
 	}
+	return t.Indexes[i], true
 }
 
 // key reads a PEM PUBLIC KEY block of an ECDSA P-256 key, or with release the word
@@ -239,8 +278,38 @@ func (r *mreader) key(n *yaml.Node, release bool) string {
 // owner other than aiops and contrib, which only the release table admits (ADR-020
 // decision 6).
 func okPattern(s string) bool {
+	return okAnyPattern(s) && !strings.HasPrefix(s, "aiops/") && !strings.HasPrefix(s, "contrib/")
+}
+
+// okAnyPattern reports whether s is an id pattern of any owner.
+func okAnyPattern(s string) bool {
 	owner, name, ok := strings.Cut(s, "/")
-	return ok && okKebab(owner) && (name == "*" || okKebab(name)) && owner != "aiops" && owner != "contrib"
+	return ok && okKebab(owner) && (name == "*" || okKebab(name))
+}
+
+// matches reports whether one of patterns covers the plugin id.
+func matches(patterns []string, id string) bool {
+	owner, _, _ := strings.Cut(id, "/")
+	return slices.Contains(patterns, id) || slices.Contains(patterns, owner+"/*")
+}
+
+// okPredicateType reports whether s is a predicate type, an https URI, in characters that
+// a YAML list and a log line hold as they are; the operations plugin writes no other into
+// a record.
+func okPredicateType(s string) bool {
+	return len(s) <= 512 && regexp.MustCompile(`^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/?=%@+-]*)?$`).MatchString(s)
+}
+
+// okIndexURL reports whether s is where an index document is fetched from: https, or http
+// on the loopback of the machine, with no user, query or fragment, since the signature is
+// at the same URL with a suffix (ADR-067 decision 17).
+func okIndexURL(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || u.Path == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || strings.Contains(s, "#") {
+		return false
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || ip != nil && ip.IsLoopback())
 }
 
 // Unsigned is the signer of a record whose artifact allowUnsigned admitted (ADR-020
@@ -257,6 +326,9 @@ const Unsigned = "unsigned"
 //	version: <semantic version>
 //	runtimes: [inproc, remote]    a set, empty for a pack
 //	module: {path, version, sum}  exactly when runtimes holds inproc
+//	index: <index name>           an artifact only, whose spec resolved through that index
+//	attestations: [<predicate type>]   an artifact only: what verified with the signer's key
+//	                              beside the conformance attestation, a set
 //
 // A module states version and sum, or neither for a module of a build inside the
 // repository, which the signed manifest lists by its path (ADR-020 decision 28).
@@ -269,6 +341,8 @@ type Record struct {
 	Runtimes             []string
 	Module               *GoModule
 	Attestation          []byte
+	Index                string
+	Attestations         []string
 }
 
 // GoModule is a Go module as build information records it (ADR-020 decision 12).
@@ -288,18 +362,21 @@ func ReadRecord(home fs.FS, digest string) (Record, error) {
 	if r == nil {
 		return Record{}, cmp.Or(err, fileError(file, fs.ErrNotExist))
 	}
-	f := r.fields(root, "record.yaml", []string{"kind", "digest", "signer", "id", "version", "runtimes", "module"},
+	f := r.fields(root, "record.yaml", []string{"kind", "digest", "signer", "id", "version", "runtimes", "module", "index", "attestations"},
 		"kind", "digest", "signer")
 	rec := Record{Kind: r.word(f["kind"], "kind", oneOf("artifact", "distribution")), Digest: r.word(f["digest"], "digest", okDigest),
 		Signer: r.word(f["signer"], "signer", func(s string) bool { return okHash32(s) || s == Unsigned }),
 		ID:     r.word(f["id"], "id", okManifestID), Version: r.word(f["version"], "version", okSemver),
-		Runtimes: r.set(f["runtimes"], "runtimes", oneOf("inproc", "remote"))}
+		Runtimes: r.set(f["runtimes"], "runtimes", oneOf("inproc", "remote")), Index: r.word(f["index"], "index", okKebab),
+		Attestations: r.set(f["attestations"], "attestations", okPredicateType)}
 	art := rec.Kind == "artifact"
 	switch {
 	case rec.Digest != digest:
 		r.fail(f["digest"], "the record of %s vouches for %s", digest, rec.Digest)
 	case (f["id"] != nil) != art || (f["version"] != nil) != art || (f["runtimes"] != nil) != art:
 		r.fail(root, "a record states id, version and runtimes exactly when its kind is artifact")
+	case !art && (f["index"] != nil || f["attestations"] != nil):
+		r.fail(root, "a record states index and attestations only when its kind is artifact")
 	case (f["module"] != nil) != slices.Contains(rec.Runtimes, "inproc"):
 		r.fail(root, "a record states module exactly when runtimes holds inproc")
 	case !art && rec.Signer == Unsigned:

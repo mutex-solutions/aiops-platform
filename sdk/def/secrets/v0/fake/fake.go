@@ -12,10 +12,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/calllog"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	secrets "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0"
@@ -58,20 +61,23 @@ func digest(k key, value []byte) [sha256.Size]byte {
 
 // Fake is the in-memory store, over every activation of its plugin.
 type Fake struct {
+	calllog.Log
+
 	mu     sync.Mutex
 	held   map[key]stored
 	lookup func(kernel.Entry, string) (launch.ModuleInfo, bool)
 }
 
-// New returns the fake and the plugin that provides secrets.Key. It takes no argument, so
+// New returns the fake and the plugin that provides both keys. It takes no argument, so
 // the generated cycle test mounts it.
 func New() (*Fake, kernel.Plugin) {
 	f := &Fake{held: map[key]stored{}}
 	return f, kernel.Define(kernel.Plugin{
 		ID:       "aiops/secrets-fake",
-		Provides: []kernel.AnyKey{secrets.Key},
+		Provides: []kernel.AnyKey{secrets.Key, secrets.AdminKey},
 		Apply: func(c *kernel.Context, _ any) error {
-			return secrets.Key.ProvideFor(c, func(caller *kernel.Context) secrets.Secrets { return view{f, c, f.scopeOf(caller)} })
+			return errors.Join(secrets.AdminKey.Provide(c, admin{f, c}),
+				secrets.Key.ProvideFor(c, func(caller *kernel.Context) secrets.Secrets { return view{f, c, f.scopeOf(caller)} }))
 		},
 	})
 }
@@ -162,14 +168,15 @@ type view struct {
 	scope scope
 }
 
-// enter checks a call and returns the row it is for and the end of its lease.
-func (v view) enter(ctx context.Context, name string) (key, func(), error) {
+// enter checks a call and returns the row it is for and the end of its lease. err is what the
+// call is refused with already.
+func (v view) enter(ctx context.Context, method, name string, value []byte, err error) (key, func(), error) {
+	v.f.Add(ctx, method, value)
 	leave, ok := v.act.Enter()
 	if !ok {
 		return key{}, nil, fmt.Errorf("secrets fake after release: %w", kernel.ErrInactive)
 	}
 	h, _ := tenants.FromContext(ctx)
-	err := secrets.CheckName(name)
 	if err == nil && h.Tenant() == "" {
 		err = secrets.ErrTenantRequired
 	}
@@ -184,7 +191,7 @@ func (v view) enter(ctx context.Context, name string) (key, func(), error) {
 }
 
 func (v view) Get(ctx context.Context, name string) ([]byte, error) {
-	k, leave, err := v.enter(ctx, name)
+	k, leave, err := v.enter(ctx, "Get", name, nil, secrets.CheckName(name))
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +209,7 @@ func (v view) Get(ctx context.Context, name string) ([]byte, error) {
 }
 
 func (v view) Put(ctx context.Context, name string, value []byte) error {
-	k, leave, err := v.enter(ctx, name)
+	k, leave, err := v.enter(ctx, "Put", name, value, secrets.CheckName(name))
 	if err != nil {
 		return err
 	}
@@ -212,7 +219,7 @@ func (v view) Put(ctx context.Context, name string, value []byte) error {
 }
 
 func (v view) Delete(ctx context.Context, name string) error {
-	k, leave, err := v.enter(ctx, name)
+	k, leave, err := v.enter(ctx, "Delete", name, nil, secrets.CheckName(name))
 	if err != nil {
 		return err
 	}
@@ -221,4 +228,48 @@ func (v view) Delete(ctx context.Context, name string) error {
 	defer v.f.mu.Unlock()
 	delete(v.f.held, k)
 	return nil
+}
+
+// admin is what AdminKey serves: the view of any scope.
+type admin struct {
+	f   *Fake
+	act *kernel.Context
+}
+
+func (a admin) of(name string) (view, error) {
+	return view{a.f, a.act, scope{name: name}}, secrets.CheckScope(name)
+}
+
+func (a admin) Put(ctx context.Context, scope, name string, value []byte) error {
+	v, err := a.of(scope)
+	if err != nil {
+		return err
+	}
+	return v.Put(ctx, name, value)
+}
+
+func (a admin) Delete(ctx context.Context, scope, name string) error {
+	v, err := a.of(scope)
+	if err != nil {
+		return err
+	}
+	return v.Delete(ctx, name)
+}
+
+func (a admin) Names(ctx context.Context, scope string) (names []string, _ error) {
+	v, err := a.of(scope)
+	at, leave, err := v.enter(ctx, "Names", "", nil, err)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	a.f.mu.Lock()
+	defer a.f.mu.Unlock()
+	for k := range a.f.held {
+		if k.tenant == at.tenant && k.scope == at.scope {
+			names = append(names, k.name)
+		}
+	}
+	slices.Sort(names)
+	return names, nil
 }

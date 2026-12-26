@@ -8,7 +8,7 @@
     "column_fit": "spread",
     "viewBox": [
       1085,
-      986
+      1070
     ],
     "legend": {
       "entries": {
@@ -59,7 +59,7 @@
       "id": "change-hub",
       "type": "backend",
       "label": "change-hub",
-      "sublabel": "plan, dispatch, verify"
+      "sublabel": "ledger, token, checks"
     },
     {
       "id": "rem",
@@ -81,7 +81,7 @@
     },
     {
       "from": 602,
-      "to": 892,
+      "to": 976,
       "label": "Apply"
     }
   ],
@@ -95,24 +95,24 @@
     },
     {
       "from": "ans",
-      "to": "change-hub",
-      "y": 232,
-      "label": "request typed action",
-      "variant": "default"
-    },
-    {
-      "from": "change-hub",
       "to": "rem",
-      "y": 274,
+      "y": 232,
       "label": "Plan",
       "variant": "default"
     },
     {
       "from": "rem",
-      "to": "change-hub",
-      "y": 316,
+      "to": "ans",
+      "y": 274,
       "label": "plan, blast radius",
       "variant": "return"
+    },
+    {
+      "from": "ans",
+      "to": "change-hub",
+      "y": 316,
+      "label": "request with the plan",
+      "variant": "default"
     },
     {
       "from": "change-hub",
@@ -153,48 +153,62 @@
       "from": "approval",
       "to": "change-hub",
       "y": 624,
-      "label": "decided, dispatch job",
+      "label": "approval.decided",
       "variant": "dashed"
     },
     {
       "from": "change-hub",
-      "to": "approval",
+      "to": "rem",
       "y": 666,
+      "label": "change.approved",
+      "variant": "dashed"
+    },
+    {
+      "from": "rem",
+      "to": "change-hub",
+      "y": 708,
+      "label": "dispatch, fresh plan",
+      "variant": "emphasis"
+    },
+    {
+      "from": "change-hub",
+      "to": "approval",
+      "y": 750,
       "label": "re-check approvers",
       "variant": "security"
     },
     {
       "from": "change-hub",
       "to": "rem",
-      "y": 708,
-      "label": "Apply, ChangeToken",
-      "variant": "emphasis"
+      "y": 792,
+      "label": "ChangeToken",
+      "variant": "return"
     },
     {
       "from": "rem",
       "to": "change-hub",
-      "y": 750,
-      "label": "receipt",
-      "variant": "return"
+      "y": 834,
+      "label": "receipt of Apply",
+      "variant": "emphasis"
     },
     {
       "from": "change-hub",
       "to": "rem",
-      "y": 792,
-      "label": "Verify read-back",
+      "y": 876,
+      "label": "verify-readback",
       "variant": "default"
     },
     {
       "from": "change-hub",
       "to": "ans",
-      "y": 834,
+      "y": 918,
       "label": "change verified",
       "variant": "dashed"
     },
     {
       "from": "ans",
       "to": "person-sre",
-      "y": 876,
+      "y": 960,
       "label": "applied, verified",
       "variant": "return"
     }

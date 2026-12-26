@@ -1,0 +1,25 @@
+{{$exporter := "unix"}}{{if eq .OS "windows"}}{{$exporter = "windows"}}{{end -}}
+prometheus.exporter.{{$exporter}} "host" { }
+
+prometheus.scrape "host" {
+	targets    = prometheus.exporter.{{$exporter}}.host.targets
+	forward_to = [prometheus.relabel.identity.receiver]
+}
+
+prometheus.relabel "identity" {
+	forward_to = [argument.metrics.value]
+
+	rule {
+		source_labels = ["fleet_collector_id"]
+		regex         = "^$"
+		target_label  = "fleet_collector_id"
+		replacement   = sys.env("AIOPS_AGENT_ID")
+	}
+
+	rule {
+		source_labels = ["host_name"]
+		regex         = "^$"
+		target_label  = "host_name"
+		replacement   = constants.hostname
+	}
+}

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -24,8 +25,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
 	"github.com/mutex-solutions/aiops-platform/internal/authoring"
+	"github.com/mutex-solutions/aiops-platform/internal/container"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
@@ -38,7 +43,7 @@ import (
 // decisions 26, 37 and 43; ADR-061 decisions 45, 49, 52, 66, 70 and 73): the artifact of
 // examples/echoer-remote, packed by Image and pushed to a registry of the case, installed
 // by aiopsctl of the test distribution into a home whose kernel is aiops-test in the
-// container form of ADR-047 decision 15, with no network, as an image of the case
+// container form of ADR-047 decision 15, beside test stores of the case, as an image of the case
 // (G3-D21). A probe image of the case dials, looks names up and opens files from the
 // places that the cases name.
 
@@ -52,7 +57,7 @@ import (
 //     otherwise;
 //   - plain <addr>: a connection that writes a line in plaintext: "closed" where the server
 //     ends it within 3 s, "open" where it does not;
-//   - open <path>...: "<path>: ok" or "<path>: <error>", a dial for a socket;
+//   - open <path>...: "<path>: ok" or "<path>: <error>";
 //   - listen <port> [<cert> <key>]: a listener on port, in TLS with the pair or in
 //     plaintext, which answers each connection as an HTTP server does, and keeps it open.
 const probeMain = `package main
@@ -132,16 +137,6 @@ func main() {
 		}
 	case "open":
 		for _, x := range a {
-			if st, err := os.Lstat(x); err == nil && st.Mode()&os.ModeSocket != 0 {
-				c, err := net.Dial("unix", x)
-				if err == nil {
-					c.Close()
-					fmt.Println(x + ": ok")
-				} else {
-					fmt.Println(x+":", err)
-				}
-				continue
-			}
 			f, err := os.Open(x)
 			if err == nil {
 				_, err = f.Readdirnames(1)
@@ -211,17 +206,20 @@ type unitWorld struct {
 	t                         testing.TB
 	podman                    bool // the units run on the rootless Podman of the site user
 	repo, home, kernel, probe string
+	admin                     string // the port of the internal listener of the kernel
 	id, row, unit, spec       string
 	env                       map[string]string
 	reg                       *ocitest.Registry
 }
 
 // newUnitWorld makes the site: a home that trusts the test distribution, with the
-// profile u of the smoke bundle and the rows reload-socket, dispatch, sidecars-static and tenant-handle;
+// profile u of the server bundles that a self-host lists and the row dispatch;
 // the kernel container of the home, booted before any line of the endpoint table exists:
 // on Docker and, where podman is true, on the rootless Podman of the site user with the
 // user of the home kept, on its store network, an internal network that the operator
-// makes (ADR-064 decision 36 addition; ADR-047 decision 15); and the artifact of
+// makes, with test stores of the case (ADR-064 decision 36 addition; ADR-047 decision 15), and on
+// a routed one, on which alone it has its internal listener on Docker, published on the loopback of the
+// host at the same port (ADR-067 decision 10); and the artifact of
 // examples/echoer-remote,
 // packed on Docker, which alone builds an image (G3-D40), signed by a key that trust.yaml
 // lists for example/* and the runtime remote, pushed and installed into u. On Podman the
@@ -235,12 +233,17 @@ func newUnitWorld(t *testing.T, podman bool) *unitWorld {
 	w.unit = fmt.Sprintf("remote-plugin-example--echoer-remote-%x", sum[:8])
 	w.probe = caseImage(t, "probe", writeProbe(t), ".")
 	kernelImage := caseImage(t, "aiops-test", filepath.Join(repo, "test", "dist", "cmd", "aiops-test"), ".")
-	home := siteHome(t)
+	w.admin = freePort(t)
+	internal := adminAlias
+	if podman { // whose forwarder dials an address of any network of the container (ADR-047 decision 32)
+		internal = "%self"
+	}
+	home := siteHome(t, internal+":"+w.admin)
 	w.home = home
 	w.kernel = "aiops-case-kernel-" + strings.TrimPrefix(unitName(t), "remote-plugin-guard-")
-	run := filepath.Join(home, "run")
 	homeSum := sha256.Sum256([]byte(home))
 	prog, network := "docker", fmt.Sprintf("aiops-kernel-%x", homeSum[:8])
+	routed, on := network+"-routed", "name=%s,alias="+adminAlias
 	var keep []string
 	if podman {
 		for _, img := range []string{w.probe, kernelImage} {
@@ -252,10 +255,13 @@ func newUnitWorld(t *testing.T, podman bool) *unitWorld {
 		// The kernel container of the case reads the home and writes run/ as the site user
 		// under SELinux with no label on its binds, the operator's setup of the kernel
 		// container and no file of a unit.
-		prog, keep = "podman", []string{"--userns=keep-id", "--security-opt", "label=disable"}
+		prog, on, keep = "podman", "%s", []string{"--userns=keep-id", "--security-opt", "label=disable"}
 	}
-	must(t, prog, "network", "create", "--internal", network)
-	t.Cleanup(func() { _, _ = runtimeCmd(t, prog, "network", "rm", "-f", network) })
+	for _, args := range [][]string{{"--internal", network}, {routed}} {
+		must(t, prog, append([]string{"network", "create"}, args...)...)
+		t.Cleanup(func() { _, _ = runtimeCmd(t, prog, "network", "rm", "-f", args[len(args)-1]) })
+	}
+	refs := caseStores(t, podman, network)
 	// The unit name is a function of the id alone, so an engine that holds a container or
 	// a network of it holds an instance of the example that another home runs, which the
 	// case leaves untouched (ADR-047 decision 46; G3-D38).
@@ -264,8 +270,12 @@ func newUnitWorld(t *testing.T, podman bool) *unitWorld {
 			t.Fatalf("the container runtime holds a %s named %s, the unit name of %s, which the case does not touch: run it on an engine that holds no unit of the example", obj, w.unit, w.id)
 		}
 	}
-	must(t, prog, append(append([]string{"run", "-d", "--name", w.kernel, "--network", network}, keep...), "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
-		"-v", home+":"+home+":ro", "-v", run+":"+run, "-e", "AIOPS_HOME="+home, kernelImage, "--profile", "u", "--home", home, "--limits", filepath.Join(home, "limits.yaml"))...)
+	args := append([]string{"run", "-d", "--name", w.kernel, "--network", network, "--network", fmt.Sprintf(on, routed), "-p", "127.0.0.1:" + w.admin + ":" + w.admin,
+		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "-v", home + ":" + home + ":ro", "-v", refs + ":" + refs + ":ro"}, keep...)
+	for _, rel := range kernelWrites {
+		args = append(args, "-v", filepath.Join(home, rel)+":"+filepath.Join(home, rel))
+	}
+	must(t, prog, append(args, "-e", "AIOPS_HOME="+home, kernelImage, "--profile", "u", "--role", "all", "--home", home, "--limits", filepath.Join(home, "limits.yaml"), "--refs-dir", refs)...)
 	t.Cleanup(func() {
 		if t.Failed() {
 			out, _ := runtimeCmd(t, prog, "logs", "--tail", "200", w.kernel)
@@ -277,9 +287,7 @@ func newUnitWorld(t *testing.T, podman bool) *unitWorld {
 			_, _ = runtimeCmd(t, prog, "network", "rm", w.unit)
 		}
 	})
-	w.until(time.Minute, "the kernel runs u with reload-socket ACTIVE", func(s teststate.State, phase string) bool {
-		return phase == "running" && rowState(s, "reload-socket") == "ACTIVE"
-	})
+	w.until(2*time.Minute, "the kernel runs u and takes plugin operations", reachable)
 	work := t.TempDir()
 	w.env = map[string]string{"PWD": work, "AIOPS_HOME": home, "AIOPS_KEY_PASSWORD": "test"}
 	out := filepath.Join(work, "out")
@@ -305,10 +313,79 @@ func newUnitWorld(t *testing.T, podman bool) *unitWorld {
 // plugin's own tests under -race, runs on the host (S2b report §4 (am) 11).
 const packedVar = "AIOPS_CASE_PACKED"
 
-// siteHome makes a home that trusts the test distribution, with the profile u of the
-// smoke bundle and the rows reload-socket, dispatch, sidecars-static and tenant-handle, and the cli
+// adminAlias is the name of the kernel container on its routed network, on Docker.
+const adminAlias = "kernel-admin"
+
+// kernelWrites are the paths of the home that a kernel container writes: run/, write.lock and what
+// Mounts of operations names, which no package under cmd/ imports (ADR-061 decision 28; ADR-067
+// decision 2).
+var kernelWrites = []string{"run", "write.lock", "profiles", "bundles", "content", "verified", "remote", "snapshot", "index"}
+
+// reachable reports whether aiopsctl reaches the process of a state for an operation.
+func reachable(s teststate.State, phase string) bool {
+	return phase == "running" && !slices.ContainsFunc([]string{"http-server", "identity-site-operator", "admin-api", "plugin-manager"},
+		func(id string) bool { return rowState(s, id) != "ACTIVE" })
+}
+
+// freePort returns a port of the loopback that nothing listens on.
+func freePort(t testing.TB) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+}
+
+// caseStores starts the database and the object store of a case on network, on the Podman of the
+// site user or on Docker, and returns the directory of the files that the rows of aiops-base name.
+func caseStores(t *testing.T, podman bool, network string) string {
+	t.Helper()
+	const prefix = "aiops_" // that of the rows as the release ships them
+	socket := fmt.Sprintf("unix:///run/user/%d/podman/podman.sock", os.Getuid())
+	if podman { // for the stores alone: the artifact of the case is pushed and installed from Docker
+		t.Setenv("DOCKER_HOST", socket)
+	}
+	engine, owner, refs := container.Runtime{}, container.NewStoreOwner(), t.TempDir()
+	t.Cleanup(func() {
+		if podman {
+			_ = os.Setenv("DOCKER_HOST", socket)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := engine.CleanStores(ctx, owner); err != nil {
+			t.Logf("the stores of the case, labelled %s.owner=%s: %v", container.StoreLabel, owner, err)
+		}
+	})
+	db, err := engine.StartStore(t.Context(), container.StoreRequest{Engine: launch.StoreDatabase, Owner: owner, Network: network, NetworkOnly: true})
+	if err == nil {
+		err = engine.Psql(t.Context(), db, "-c aiops.bootstrap_role_prefix="+prefix, driver.BootstrapSQL)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects, err := engine.StartStore(t.Context(), container.StoreRequest{Engine: launch.StoreObject, Owner: owner, Network: network, NetworkOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := smokeboot.Refs(db.NetworkDSN, prefix, objects.NetworkDSN)
+	for name, data := range files {
+		err = errors.Join(err, os.WriteFile(filepath.Join(refs, name), data, 0o600))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if podman {
+		_ = os.Unsetenv("DOCKER_HOST")
+	}
+	return refs
+}
+
+// siteHome makes a home that trusts the test distribution, with the profile u of the bundles of a
+// self-host, whose internal listener is at internal, and the row dispatch, and the cli
 // profile of aiopsctl.
-func siteHome(t testing.TB) string {
+func siteHome(t testing.TB, internal string) string {
 	t.Helper()
 	home, err := os.MkdirTemp("", "u3-")
 	if err != nil {
@@ -316,17 +393,24 @@ func siteHome(t testing.TB) string {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(home) })
 	trusted.Write(t, home, harness.Signed)
-	if err := writeFiles(home, map[string]string{"limits.yaml": harness.Limits, "profiles/u/profile.yaml": "bundles: [smoke, u]\n",
+	if err := writeFiles(home, map[string]string{"limits.yaml": harness.ReleaseLimits, "profiles/u/profile.yaml": "bundles: [aiops-core, aiops-base, aiops-selfhost, u]\n",
+		"profiles/u/aiops.patch.yml": "- {id: http-server, config: {listen: {public: \"127.0.0.1:8080\", internal: \"" + internal + "\", edge: \"127.0.0.1:8082\"}}}\n",
 		// The cli profile of the home meets the required set of the test distribution, whose
 		// required keys toy.spine and toy.store no row of aiops-core provides.
 		"profiles/cli/profile.yaml": "bundles: [aiops-core, aiops-cli, toys]\n",
 		"bundles/toys/bundle.yaml":  "- insert:\n    - {id: spine, plugin: aiops-test/toy-spine, config: {workers: 2}}\n    - {id: store, plugin: aiops-test/toy-provider}\n",
-		"bundles/u/bundle.yaml": "- insert:\n    - {id: reload-socket, plugin: aiops/reload-socket, roles: [api]}\n" +
-			"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n    - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [api]}\n    - {id: tenant-handle, plugin: aiops/tenant-handle, roles: [api]}\n"}); err != nil {
+		"bundles/u/bundle.yaml": "- insert:\n    - {id: state, plugin: aiops-test/test-state, roles: [api]}\n    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n" +
+			"    - {id: spine, plugin: aiops-test/toy-spine, roles: [api], config: {workers: 2}}\n    - {id: store, plugin: aiops-test/toy-provider, roles: [api]}\n",
+		"write.lock": ""}); err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(os.MkdirAll(filepath.Join(home, "run"), 0o700), os.Chmod(filepath.Join(home, "run"), 0o700)); err != nil {
-		t.Fatal(err)
+	for _, rel := range kernelWrites {
+		if rel == "write.lock" {
+			continue
+		}
+		if err := errors.Join(os.MkdirAll(filepath.Join(home, rel), 0o700), os.Chmod(filepath.Join(home, rel), 0o700)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return home
 }
@@ -349,7 +433,7 @@ func TestPackTheRemoteExample(t *testing.T) {
 	if dir == "" {
 		t.Skip("make systemd-units sets AIOPS_CASE_PACK on the host")
 	}
-	w := &unitWorld{t: t, repo: abs(t, filepath.Join("..", "..")), home: siteHome(t), env: map[string]string{"PWD": dir}}
+	w := &unitWorld{t: t, repo: abs(t, filepath.Join("..", "..")), home: siteHome(t, adminAlias+":8081"), env: map[string]string{"PWD": dir}}
 	w.packExample()
 }
 
@@ -443,7 +527,7 @@ func (w *unitWorld) attempt() string {
 	var table struct {
 		Endpoints []struct{ Name, Attempt string }
 	}
-	b, _ := os.ReadFile(filepath.Join(w.home, "sidecars.json"))
+	b, _ := os.ReadFile(filepath.Join(w.home, "remote", "sidecars.json"))
 	_ = json.Unmarshal(b, &table)
 	for _, l := range table.Endpoints {
 		if l.Name == w.id {
@@ -711,7 +795,7 @@ var unitCases = []struct {
 			targets = append(targets, net.JoinHostPort(gw, port))
 		}
 		kernel := strings.Split(docker(w.t, "inspect", "--format", "{{with index .NetworkSettings.Networks \""+w.unit+"\"}}{{.IPAddress}}{{end}}", w.kernel), "/")[0]
-		for _, p := range []string{"80", "443", "7443", "8080"} {
+		for _, p := range []string{"80", "443", "7443", "8080", w.admin} {
 			targets = append(targets, net.JoinHostPort(kernel, p))
 		}
 		if out := w.probeIn("container:"+w.unit, "65532:65532", nil, append([]string{"dial"}, targets...)...); strings.Contains(out, ": open") || strings.Count(out, "\n")+1 != len(targets) {
@@ -722,13 +806,13 @@ var unitCases = []struct {
 		}
 	}},
 	// The user of the instance reads its three files and opens no other path of the
-	// home: not remote/kernel/, not another directory and not run/reload.sock (ADR-041
+	// home: not remote/kernel/, not another directory and not run/admin.json (ADR-041
 	// decision 37).
 	{"the files that the user of the instance opens", func(w *unitWorld) {
 		inst := filepath.Join(w.home, "remote", "instances", "example", "echoer-remote")
 		out := w.probeIn("none", "65532:65532", []string{"type=bind,src=" + inst + ",dst=/aiops/identity,readonly", "type=bind,src=" + w.home + ",dst=" + w.home + ",readonly"},
 			"open", "/aiops/identity/key.pem", "/aiops/identity/cert.pem", "/aiops/identity/kernel.pem", filepath.Join(w.home, "remote", "kernel", "key.pem"),
-			filepath.Join(w.home, "remote", "kernel"), filepath.Join(w.home, "bundles"), filepath.Join(w.home, "run", "reload.sock"), inst)
+			filepath.Join(w.home, "remote", "kernel"), filepath.Join(w.home, "bundles"), filepath.Join(w.home, "run", "admin.json"), inst)
 		if n := strings.Count(out, "\n") + 1; n != 8 {
 			w.t.Errorf("the probe answered %d lines of 8:\n%s", n, out)
 		}
@@ -939,9 +1023,7 @@ var unitCases = []struct {
 			docker(w.t, "start", w.kernel)
 		}
 		w.gone("plugin disable with the kernel container stopped")
-		w.until(time.Minute, "the kernel runs u again with reload-socket ACTIVE", func(s teststate.State, phase string) bool {
-			return phase == "running" && rowState(s, "reload-socket") == "ACTIVE"
-		})
+		w.until(2*time.Minute, "the kernel runs u again and takes plugin operations", reachable)
 		w.start()
 		w.ctl("plugin", "enable", w.row, "--profile", "u")
 		w.active()

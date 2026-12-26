@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing/fstest"
@@ -32,6 +33,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot/intrees"
 	"github.com/mutex-solutions/aiops-platform/internal/runfile"
 	"github.com/mutex-solutions/aiops-platform/internal/serve"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
@@ -53,28 +55,26 @@ func Boot(ctx context.Context, aiops string, manifest []byte, dir, home string, 
 	return BootWithDSN(ctx, aiops, manifest, dir, home, os.Getenv("AIOPS_TEST_DSN"), os.Getenv("AIOPS_TEST_S3"), progress)
 }
 
-// BootWithDSN boots the test-only profile of plugin smoke with the server aiops in a new
-// home: the aiops-core and aiops-base bundles that the server ships (ADR-060 decision 27;
-// ADR-064 decisions 34 and 35), the release's, and the bundle of the plugin in dir, each
-// of whose rows a --patch file enables and which disables reload-socket, as nothing
-// submits in smoke (ADR-060 decision 58, reading 1; ADR-062 decision 27). sqlfake makes a
-// throwaway database and role prefix on the server of dsn, or with none on its embedded
-// engine (ADR-064 decision 37), with the bootstrap roles applied, and the aiops-base rows
-// read the files of Refs, which name that database and the bucket of s3, from the home's
-// refs directory through --refs-dir, so the required keys are provided by their real rows
-// without weakening the server rule (ADR-064 decision 35).
-// It returns each row's state and what it waits for once the boot settled, from
-// run/status.json, and stops the server; a row of the plugin that did not mount, as one
-// the gate denied, fails it. The home trusts the distribution whose signed manifest
-// the server embeds, manifest, which this smoke built: trust.yaml lists a throwaway key
-// among distributions, and the record of the manifest names it, as dist use writes it
-// once a signature verifies; boot verifies no signature (ADR-020 decisions 10 and 12).
+// BootWithDSN boots the test-only profile of plugin smoke with the server aiops in a new home: the
+// aiops-core and aiops-base bundles that the server ships (ADR-060 decision 27; ADR-064 decisions 34 and
+// 35), the release's, and the bundle of the plugin in dir, each of whose rows a --patch file enables
+// (ADR-060 decision 58, reading 1). sqlfake makes a throwaway database and role prefix on the server of dsn, or with none on
+// its embedded engine (ADR-064 decision 37), with the bootstrap roles applied, and the aiops-base rows read
+// the files of Refs, which name that database and the bucket of s3, from the home's refs directory through
+// --refs-dir, so the required keys are provided by their real rows without weakening the server rule
+// (ADR-064 decision 35). The rows of a plugin of tenant scope are its copies in the trees of two tenants
+// (intrees). It returns each row's state and what it waits for once the boot settled, from run/status.json,
+// and stops the server; a row of the plugin that did not mount, as one the gate denied, fails it. The home
+// trusts the distribution whose signed manifest the server embeds, manifest, which this smoke built:
+// trust.yaml lists a throwaway key among distributions, and the record of the manifest names it, as dist
+// use writes it once a signature verifies; boot verifies no signature (ADR-020 decisions 10 and 12).
 func BootWithDSN(ctx context.Context, aiops string, manifest []byte, dir, home, dsn, s3 string, progress io.Writer) ([]launch.RowWait, error) {
 	if strings.TrimSpace(s3) == "" {
 		return nil, fmt.Errorf("plugin smoke boot needs --s3 (or AIOPS_TEST_S3), the URL of the object test store: the row blob-s3 of aiops-base names it (ADR-064 decisions 34 and 37)")
 	}
-	bundle, err := os.ReadFile(filepath.Join(dir, "bundle.yaml"))
-	if err != nil {
+	bundle, noBundle := os.ReadFile(filepath.Join(dir, "bundle.yaml"))
+	trees, err := intrees.Of(dir)
+	if err := errors.Join(noBundle, err); err != nil {
 		return nil, err
 	}
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -110,13 +110,15 @@ func BootWithDSN(ctx context.Context, aiops string, manifest []byte, dir, home, 
 	if err != nil {
 		return nil, err
 	}
-	patch := "# plugin smoke: the rows of the plugin enabled, reload-socket disabled (ADR-062 decision 27),\n" +
-		"# and aiops-base on the throwaway database and role prefix and on any free ports.\n- {id: reload-socket, enabled: false}\n" +
+	patch := "# plugin smoke: the rows of the plugin enabled, and aiops-base on the throwaway database\n" +
+		"# and role prefix and on any free ports.\n" +
 		fmt.Sprintf("- {id: sql-postgres, config: {dsn: \"${file:sql-runtime-dsn}\", rolePrefix: %q}}\n", db.RolePrefix) +
 		fmt.Sprintf("- {id: sql-platform, config: {platformDsn: \"${file:sql-platform-dsn}\", migrationDsn: \"${file:sql-migration-dsn}\", roleAdminDsn: \"${file:sql-role-admin-dsn}\", rolePrefix: %q}}\n", db.RolePrefix) +
-		fmt.Sprintf("- {id: durable, config: {rolePrefix: %q}}\n", db.RolePrefix) + AnyPorts
+		fmt.Sprintf("- {id: durable, config: {rolePrefix: %q}}\n", db.RolePrefix) + AnyPorts + trees.Patch()
+	var expected []string
 	for _, r := range c.Rows {
 		patch += fmt.Sprintf("- {id: %q, enabled: true}\n", r.ID)
+		expected = append(expected, trees.Entries(r.ID, r.Plugin)...)
 	}
 	files := map[string][]byte{"profiles/smoke/profile.yaml": []byte("bundles: [aiops-core, aiops-base, plugin]\n"), "bundles/plugin/bundle.yaml": bundle,
 		"smoke.patch.yml": []byte(patch), "trust.yaml": []byte(trust),
@@ -163,16 +165,13 @@ func BootWithDSN(ctx context.Context, aiops string, manifest []byte, dir, home, 
 			if s.Phase == string(boot.PhaseStopped) {
 				return rows, fmt.Errorf("the test-only profile did not boot: exit %d: %s", s.Exit, s.Detail)
 			}
-			var missing []string
-			for _, r := range c.Rows {
-				if !mounted[r.ID] {
-					missing = append(missing, r.ID)
-				}
-			}
-			if len(missing) > 0 {
+			missing := slices.DeleteFunc(slices.Clone(expected), func(id string) bool { return mounted[id] })
+			switch settled := trees.Settled(rows, missing); {
+			case settled && len(missing) > 0:
 				return rows, fmt.Errorf("the rows %s of the plugin did not mount in the test-only profile: the server says why", strings.Join(missing, ", "))
+			case settled:
+				return rows, nil
 			}
-			return rows, nil
 		}
 		select {
 		case <-ctx.Done():

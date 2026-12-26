@@ -3,11 +3,15 @@ package boot
 import (
 	"errors"
 	"maps"
+	"os"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"go.yaml.in/yaml/v3"
 )
 
 const hexA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -180,9 +184,6 @@ func TestReadTrust(t *testing.T) {
 		want  string
 	}{
 		{"unknown field", []string{"allowUnsigned:", "allowSigned:"}, RuleUnknownField, `"allowSigned"`},
-		{"indexes", []string{"allowUnsigned:", "indexes: []\nallowUnsigned:"}, RuleTrust, "indexes waits for S6a"},
-		{"requireAttestations of a signer", []string{"    ids: [acme/connector-x]", "    ids: [acme/connector-x]\n    requireAttestations: []"},
-			RuleTrust, "requireAttestations waits for S6a"},
 		{"no ids", []string{"    ids: [acme/connector-x]\n", ""}, RuleTrust, "a signer states ids"},
 		{"empty ids", []string{"[acme/connector-x]", "[]"}, RuleTrust, "at least one id pattern"},
 		{"reserved owner", []string{"[acme/connector-x]", "[aiops/*]"}, RuleTrust, `ids entry "aiops/*"`},
@@ -331,6 +332,27 @@ func TestReadCurrent(t *testing.T) {
 		var e *Error
 		if _, err := ReadCurrent(fstest.MapFS{"verified/current": {Data: []byte(data)}}); !errors.As(err, &e) || e.Rule != rule {
 			t.Errorf("%.20q: %v", data, err)
+		}
+	}
+}
+
+// The verdicts that the reader of the operations plugin shares (ADR-067 decision 19).
+func TestTrustVerdicts(t *testing.T) {
+	data, err := os.ReadFile("testdata/trust-verdicts.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name, File string
+		Reads      bool
+	}
+	if err := yaml.Unmarshal(data, &cases); err != nil || len(cases) == 0 {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		text := strings.ReplaceAll(c.File, "KEY", strconv.Quote(keyP256))
+		if _, err := ReadTrust(fstest.MapFS{"trust.yaml": {Data: []byte(text)}}); (err == nil) != c.Reads {
+			t.Errorf("%s: %v; want it to read: %v", c.Name, err, c.Reads)
 		}
 	}
 }

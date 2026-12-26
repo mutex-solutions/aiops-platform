@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	secrets "github.com/mutex-solutions/aiops-platform/plugins/secrets"
+	auditfake "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0/fake"
 	configrefsfake "github.com/mutex-solutions/aiops-platform/sdk/def/configrefs/v0/fake"
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	durablefake "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0/fake"
@@ -16,6 +17,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/conformance"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
@@ -68,17 +70,26 @@ type site struct {
 }
 
 func replica(t *testing.T, db *sqlfake.Bundle, kek kernel.Plugin) *site {
+	_, chain := auditfake.New()
+	return replicaWith(t, db, kek, chain)
+}
+
+// replicaWith is replica with a chain that the test reads.
+func replicaWith(t *testing.T, db *sqlfake.Bundle, kek, chain kernel.Plugin) *site {
 	t.Helper()
 	launcher, lp := launchfake.New()
 	_, dp := durablefake.New()
-	_, tp := tenantsfake.New()
+	directory, tp := tenantsfake.New()
+	for _, id := range conformance.Tenants() {
+		directory.Put(tenants.Record{ID: id, Status: tenants.StatusActive}, tenants.Limits{})
+	}
 	refs, rp := configrefsfake.New()
 	root := kerneltest.New(t)
 	rows := conformance.NewRows(t, root)
 	launcher.TableFn = rows.Table(secrets.ID)
 	s := &site{Env: &conformance.Env{Root: root, Rows: rows}, refs: refs}
 	var purge durable.Purge
-	kerneltest.Mount(root, lp, dp, tp, rp, kek, db.Plugin, kernel.Define(kernel.Plugin{ID: "aiops-test/reader",
+	kerneltest.Mount(root, lp, dp, tp, rp, kek, chain, db.Plugin, kernel.Define(kernel.Plugin{ID: "aiops-test/reader",
 		Inject: []kernel.Dep{kernel.Need(sql.Key), kernel.Need(durable.PurgeKey)},
 		Apply:  func(c *kernel.Context, _ any) error { s.db, purge = sql.Key.Of(c), durable.PurgeKey.Of(c); return nil }}))
 	s.Provider = root.Plugin(secrets.Plugin, nil)

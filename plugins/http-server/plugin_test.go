@@ -3,9 +3,16 @@
 package httpserver_test
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	nethttp "net/http"
 	"net/http/httptest"
@@ -21,13 +28,14 @@ import (
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
 var listeners = []httpdef.Listener{httpdef.Public, httpdef.Internal, httpdef.Edge}
 
 func on(l httpdef.Listener, pattern string) httpdef.Route {
-	return httpdef.Route{Listener: l, Pattern: pattern, Handler: nethttp.NotFoundHandler()}
+	return httpdef.Route{Listener: l, Pattern: pattern, Permission: tenants.IncidentsView, Handler: nethttp.NotFoundHandler()}
 }
 
 // user mounts a row that needs http and also, and registers the routes. It has no entry in
@@ -65,7 +73,7 @@ func (s *site) dispose(f *kernel.Fiber) {
 
 func TestRoleOpensItsListeners(t *testing.T) {
 	for role, want := range map[string][]httpdef.Listener{
-		"": listeners, "all": listeners, "api": {httpdef.Public, httpdef.Internal}, "edge": {httpdef.Edge}, "worker": nil,
+		"": listeners, "all": listeners, "api": {httpdef.Public, httpdef.Internal}, "edge": {httpdef.Edge}, "worker": nil, // which has the internal one for its health alone
 	} {
 		t.Run("role "+role, func(t *testing.T) {
 			s := newSite(t, role)
@@ -74,7 +82,7 @@ func TestRoleOpensItsListeners(t *testing.T) {
 				f := s.user(nil, on(l, "GET /x"))
 				err := f.Await(t.Context())
 				if !slices.Contains(want, l) {
-					if !errors.Is(err, httpdef.ErrListener) || s.addr(l) != "" {
+					if probe := role == "worker" && l == httpdef.Internal; !errors.Is(err, httpdef.ErrListener) || (s.addr(l) != "") != probe {
 						t.Errorf("Handle on %s = %v at %q; want ErrListener and no listener", l, err, s.addr(l))
 					}
 					continue
@@ -117,6 +125,101 @@ func TestConfigNamesThreeAddresses(t *testing.T) {
 		s := newSite(t, "edge")
 		if err := s.root.Plugin(httpserver.New(), listen(anyPort, bad, anyPort)).Await(t.Context()); err == nil || !strings.Contains(err.Error(), "listen.internal") {
 			t.Errorf("listen.internal %q = %v; want it refused by name", bad, err)
+		}
+	}
+}
+
+// pair is a certificate for the loopback address and its key, as the two references of a row
+// hold them, with the authority that a client checks it against.
+func pair(t *testing.T) (cert, key string, roots *x509.CertPool) {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &x509.Certificate{SerialNumber: big.NewInt(1), IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, c, c, k.Public(), k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, roots = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), x509.NewCertPool()
+	roots.AppendCertsFromPEM([]byte(cert))
+	return cert, string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8})), roots
+}
+
+// The edge listener takes TLS alone once the row has a certificate, and no request of a plain
+// connection reaches the table; the other two stay as they are (ADR-068 decision 18).
+func TestTheEdgeListenerSpeaksTLS(t *testing.T) {
+	cert, key, roots := pair(t)
+	s := newSite(t, "")
+	config := listen(anyPort, anyPort, anyPort)
+	config["tls"] = map[string]any{"cert": cert, "key": key}
+	if err := s.root.Plugin(httpserver.New(), config).Await(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.user(nil, on(httpdef.Edge, "GET /x"), on(httpdef.Public, "GET /x")).Await(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	get := func(url string, roots *x509.CertPool) (int, error) {
+		tr := &nethttp.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{RootCAs: roots}}
+		res, err := (&nethttp.Client{Transport: tr, Timeout: 10 * time.Second}).Get(url)
+		if err != nil {
+			return 0, err
+		}
+		defer res.Body.Close()
+		return res.StatusCode, nil
+	}
+	edge := s.addr(httpdef.Edge)
+	if code, err := get("https://"+edge+"/x", roots); code != nethttp.StatusUnauthorized {
+		t.Errorf("a route of the edge over TLS = %d, %v; want 401", code, err)
+	}
+	if code, err := get("http://"+edge+"/x", nil); err == nil && code != nethttp.StatusBadRequest {
+		t.Errorf("a route of the edge over a plain connection = %d; want it refused before the table", code)
+	}
+	if _, err := get("https://"+edge+"/x", x509.NewCertPool()); err == nil {
+		t.Error("a client of another authority takes the certificate")
+	}
+	if code, err := get("http://"+s.addr(httpdef.Public)+"/x", nil); code != nethttp.StatusUnauthorized {
+		t.Errorf("a route of the public listener = %d, %v; want 401", code, err)
+	}
+}
+
+// A pair that is none is refused by name and with no part of the key, and so is a plain edge
+// listener that another host can reach.
+func TestTheEdgeNeedsItsCertificate(t *testing.T) {
+	cert, key, _ := pair(t)
+	_, other, _ := pair(t)
+	for name, c := range map[string]struct {
+		edge string
+		tls  map[string]any
+		want string
+	}{
+		"no key":                 {anyPort, map[string]any{"cert": cert}, "tls.cert and tls.key"},
+		"no certificate":         {anyPort, map[string]any{"key": key}, "tls.cert and tls.key"},
+		"the key of another":     {anyPort, map[string]any{"cert": cert, "key": other}, "tls.cert and tls.key"},
+		"no PEM":                 {anyPort, map[string]any{"cert": "cert.pem", "key": "key.pem"}, "tls.cert and tls.key"},
+		"plain on every address": {"0.0.0.0:0", nil, "listen.edge is no loopback address"},
+		"plain on no host":       {":0", nil, "listen.edge is no loopback address"},
+		"plain on a name":        {"kernel:0", nil, "listen.edge is no loopback address"},
+		"plain on localhost":     {"localhost:0", nil, ""},
+		"plain on ::1":           {"[::1]:0", nil, ""},
+		"TLS on every address":   {"0.0.0.0:0", map[string]any{"cert": cert, "key": key}, ""},
+	} {
+		config := listen(anyPort, anyPort, c.edge)
+		if c.tls != nil {
+			config["tls"] = c.tls
+		}
+		_, err := httpserver.New().Decode(config)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %v; want %q", name, err, c.want)
+		}
+		if err != nil && (strings.Contains(err.Error(), "BEGIN") || strings.Contains(err.Error(), key[95:120])) {
+			t.Errorf("%s: the error holds a part of the pair", name)
 		}
 	}
 }

@@ -18,10 +18,10 @@ import (
 	wire "github.com/mutex-solutions/aiops-platform/test/remotewire/probe/v0"
 )
 
-// Probe is the fake provider of probe and the owner of its two hooks.
+// Probe is the fake provider of probe and the owner of its hooks.
 type Probe struct {
-	mu           sync.Mutex
-	seen, signed kernel.EventDispatcher[string]
+	mu    sync.Mutex
+	hooks map[*kernel.Event[string]]kernel.EventDispatcher[string]
 }
 
 // New returns the fake and the plugin that provides probe. Each call returns a new plugin
@@ -33,21 +33,18 @@ func New() (*Probe, kernel.Plugin) {
 		Provides: []kernel.AnyKey{probe.Key},
 		Apply: func(c *kernel.Context, _ any) error {
 			f.mu.Lock()
-			f.seen, f.signed = probe.Seen.Bind(c), probe.Signed.Bind(c)
+			f.hooks = map[*kernel.Event[string]]kernel.EventDispatcher[string]{probe.Seen: probe.Seen.Bind(c), probe.Signed: probe.Signed.Bind(c), probe.Raw: probe.Raw.Bind(c)}
 			f.mu.Unlock()
 			return probe.Key.Provide(c, value{})
 		},
 	})
 }
 
-// Dispatch runs the chain of hook, probe.Seen or probe.Signed, on msg, until a listener
+// Dispatch runs the chain of hook on msg, until a listener
 // answers, as a gate does, and returns that answer.
 func (f *Probe) Dispatch(ctx context.Context, hook *kernel.Event[string], msg string) (any, error) {
 	f.mu.Lock()
-	d := f.seen
-	if hook == probe.Signed {
-		d = f.signed
-	}
+	d := f.hooks[hook]
 	f.mu.Unlock()
 	return d.Bail(ctx, kernel.Unscoped, msg)
 }
@@ -75,9 +72,9 @@ func (v value) ServeCallback(ctx context.Context, method string, payload, _ []by
 	return wire.ServeCallback(ctx, v, method, payload)
 }
 
-// ServeListen is the wire form of the listen method of probe, on its two hooks.
+// ServeListen is the wire form of the listen method of probe, on its hooks.
 func (v value) ServeListen(c *kernel.Context, hook, stage string, call func(ctx context.Context, method string, in, out any) error) error {
-	for _, h := range []*kernel.Event[string]{probe.Seen, probe.Signed} {
+	for _, h := range []*kernel.Event[string]{probe.Seen, probe.Signed, probe.Raw} {
 		if h.Name() == hook {
 			return v.Listen(c, h, stage, wire.Listener(call))
 		}

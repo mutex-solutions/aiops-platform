@@ -126,6 +126,17 @@ func (a *activation) Register(c *kernel.Context, r remote.Registration, target a
 	})
 }
 
+// listen is the gate.Elsewhere of the activation: it registers fn as a listener on hook at stage
+// through the adapter that owns the hook, whose server asks it (ADR-041 decision 14).
+func (a *activation) listen(c *kernel.Context, hook, stage string, fn any) error {
+	for _, ad := range a.s.h.adapters {
+		if h, ok := ad.(remote.HookAdapter); ok && slices.Contains(h.Hooks(), hook) {
+			return a.Register(c, remote.Registration{Definition: ad.Definition(), Label: hook + "/" + stage, Hook: hook, Stage: stage}, fn)
+		}
+	}
+	return errors.New("no adapter that the main gives to Serve owns the hook " + hook + ", or it is not marked remote")
+}
+
 // Callback sends a Callback of the activation, whose timeout_ms is what is left of the
 // deadline of ctx when it is sent, rounded up, and returns the payload of the Result
 // that answers it (ADR-041 decisions 8, 13 and 16): what is left is read under the lock

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,12 +17,17 @@ import (
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/dist"
 	"github.com/mutex-solutions/aiops-platform/internal/container"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
 )
 
-// SiteContainer is the name of the kernel container of a Site.
-const SiteContainer = "exit-kernel"
+// SiteContainer is the name of the kernel container of a Site, and siteNetwork that of its routed
+// network. A machine of an exit has no route out, so this one has none either.
+const (
+	SiteContainer = "exit-kernel"
+	siteNetwork   = "exit-routed"
+)
 
 // Site is a site on the private runtime of a clean machine: a home, both stores, and the
 // kernel container on their network, with one profile (ADR-064 decisions 36 and 42). The
@@ -33,7 +39,7 @@ type Site struct {
 	Stores        Stores
 }
 
-// StartSite makes the test release current on m with dist use, writes patch, unless it is empty, as
+// StartSite makes the test release current on m with dist use, writes AdminLayer and patch as
 // the layer of the profile in home, starts the stores and starts the kernel. The bundles and the profile
 // that the release does not ship are files of home, which the caller writes before.
 func (x *Exit) StartSite(t *testing.T, m *Machine, home, profile, patch string) *Site {
@@ -53,10 +59,10 @@ func (x *Exit) StartSite(t *testing.T, m *Machine, home, profile, patch string) 
 	if cur, err := boot.ReadCurrent(os.DirFS(home)); err != nil || cur != want {
 		t.Fatalf("verified/current: %q, %v; want %s", cur, err, want)
 	}
-	if patch != "" {
-		Write(t, filepath.Join(home, "profiles", profile, "aiops.patch.yml"), patch)
-	}
+	Write(t, filepath.Join(home, "profiles", profile, "aiops.patch.yml"), AdminLayer+patch)
 	s.Stores = x.StartStoreSet(t, RefsDirForHome(home), StoreRuntimeAt(m.RuntimeSocket()), StoreSet{Objects: true, Memory: x.DatabaseInMemory})
+	m.Must("", "docker", "network", "create", "--internal", siteNetwork)
+	t.Cleanup(func() { _ = m.Run("", "docker", "network", "rm", siteNetwork) }) // after the container
 	t.Cleanup(func() { _ = m.Run("", "docker", "rm", "-f", SiteContainer) })
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -100,12 +106,13 @@ func (s *Site) Start(t *testing.T, ref string) {
 		t.Fatal(err)
 	}
 	id := strings.TrimSpace(m.Must("", append([]string{"docker", "run", "-d", "--name", SiteContainer},
-		KernelArgsFor(s.Profile, s.Home, s.Stores.RefsDir, s.Stores.Store.Network, ref)...)...).Out)
+		KernelArgsFor(s.Profile, s.Home, s.Stores.RefsDir, s.Stores.Store.Network, siteNetwork, ref)...)...).Out)
 	s.Stores.CheckStoreNetwork(t, id)
 	if s.Process = m.InspectProcess(t, id); s.ID != id || s.Image != ref {
 		t.Fatalf("the clean machine started %+v, want %s from %s", s.Process, id, ref)
 	}
-	WaitState(t, s.Home, func(st teststate.State) bool { return st.Ready && Active(st, "reload-socket") })
+	m.Publish(AdminPort, net.JoinHostPort(strings.TrimSpace(m.Must("", "docker", "inspect", "-f", addressOn(siteNetwork), id).Out), AdminPort))
+	WaitState(t, s.Home, Reachable)
 }
 
 // Unchanged fails t unless the kernel is the process that Start left.
@@ -164,6 +171,29 @@ func (p Process) Unchanged(t *testing.T, m *Machine) {
 	if got := m.InspectProcess(t, p.ID); got != p {
 		t.Fatalf("the process changed from %+v to %+v", p, got)
 	}
+}
+
+// Dev returns what the shipped profile dev composes: the plugin of each row and of more, which the
+// caller adds to it, sorted, and the ids of the rows that are shipped disabled.
+func Dev(t *testing.T, more ...string) (plugins, disabled []string) {
+	t.Helper()
+	c, _, err := boot.Compose(boot.Sources{Profile: "dev", Home: dist.Shipped(), Bundles: dist.Shipped()}, boot.Options{Server: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range c.Rows {
+		if more = append(more, r.Plugin); !r.Enabled {
+			disabled = append(disabled, r.ID)
+		}
+	}
+	slices.Sort(more)
+	return more, disabled
+}
+
+// Reachable reports whether aiopsctl on the host reaches the process of s: it is ready, and the rows
+// that take a plugin operation are ACTIVE (ADR-067 decisions 2, 9 and 10).
+func Reachable(s teststate.State) bool {
+	return s.Ready && !slices.ContainsFunc([]string{"http-server", "identity-site-operator", "admin-api", "plugin-manager"}, func(id string) bool { return !Active(s, id) })
 }
 
 // Active reports whether the row id of s is ACTIVE.

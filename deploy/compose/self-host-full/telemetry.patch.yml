@@ -1,0 +1,8 @@
+# The kernel writes its own series through the gateway, from which the alert router sees that the page
+# path works (ADR-021 decision 6). prepare.sh adds these rows once it is given the token.
+- id: telemetry-otlp
+  enabled: true
+  config:
+    metrics: {endpoint: "https://gateway:8443/otlp/v1/metrics", ca: "${file:gateway-ca}", headers: {Authorization: "${file:telemetry-authorization}"}}
+    traces: {endpoint: ""}
+    logs: {endpoint: ""}
