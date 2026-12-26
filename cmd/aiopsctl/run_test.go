@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 import (
@@ -13,6 +15,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/dist"
+	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
 
@@ -63,19 +66,30 @@ func do(t *testing.T, fsys fs.FS, env map[string]string, args ...string) result 
 // doWith is do with the release key of the binary, nil for a binary built without one.
 func doWith(t *testing.T, fsys fs.FS, env map[string]string, release *boot.Release, args ...string) result {
 	t.Helper()
-	reg, signed, lim, err := dist.Load()
+	d, err := released()
 	if err != nil {
 		t.Fatal(err)
 	}
+	d.Release = release
 	var environ []string
 	for k, v := range env {
 		environ = append(environ, k+"="+v)
 	}
 	var out, errOut syncBuffer
 	code := run(t.Context(), args, process{In: strings.NewReader(""), Out: &out, Err: &errOut, Environ: environ, Dir: cmp.Or(env["PWD"], "/"), Files: fsys},
-		distribution{Registry: reg, Signed: signed, Release: release, Limits: lim, Shipped: dist.Shipped()})
+		d)
 	return result{code, out.String(), errOut.String()}
 }
+
+// released is what main links and tested what the test binary links, each read once for all
+// cases: a process reads its own once too, and nothing writes to either.
+var (
+	released = sync.OnceValues(func() (distribution, error) {
+		reg, signed, lim, err := dist.Load()
+		return distribution{Registry: reg, Signed: signed, Limits: lim, Shipped: dist.Shipped()}, err
+	})
+	tested = sync.OnceValues(testdist.Distribution)
+)
 
 // syncBuffer is a buffer safe for concurrent writes, as the files of the process are:
 // boot writes its log to stderr from its own goroutines while a command writes to the
@@ -102,6 +116,9 @@ var base = []string{"profile", "render", "--profile", "demo", "--home", "home", 
 func with(extra ...string) []string { return append(append([]string(nil), base...), extra...) }
 
 func TestRunDumps(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	w := world(t)
 	env := map[string]string{"PWD": "/work"}
 	for _, tc := range []struct {
@@ -140,6 +157,9 @@ func TestRunDumps(t *testing.T) {
 }
 
 func TestRunRolesPathsAndPatches(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	w := world(t)
 	env := map[string]string{"PWD": "/work"}
 	api := do(t, w, env, with("--role", "api", "--dump")...)
@@ -183,6 +203,9 @@ func TestRunRolesPathsAndPatches(t *testing.T) {
 }
 
 func TestRunRefusals(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	w := world(t)
 	env := map[string]string{"PWD": "/work"}
 	for _, tc := range []struct {
@@ -223,6 +246,9 @@ func TestRunRefusals(t *testing.T) {
 }
 
 func TestRunUsage(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	w := world(t)
 	env := map[string]string{"PWD": "/work"}
 	for name, args := range map[string][]string{

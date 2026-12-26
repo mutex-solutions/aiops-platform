@@ -264,6 +264,62 @@ func TestADigestIsWhole(t *testing.T) {
 	}
 }
 
+// A digest has the steps of every notice in it, also of one whose text did not fit.
+func TestADigestKeepsTheStepsOfANoticeWhoseTextIsLeftOut(t *testing.T) {
+	s := newSite(t, config(1000, nil), false)
+	k := s.adds("a", "", able)
+	s.notifies("acme", notice("a", "i", "first"))
+	long := notice("a", "i", "long")
+	long.Body = strings.Repeat("long ", 7000)
+	long.Actions = []notifiers.Action{{Kind: notifiers.Ack, Ref: "long"}}
+	s.notifies("acme", long)
+	late := notice("a", "i", "late")
+	late.Actions = []notifiers.Action{{Kind: notifiers.Investigate, Ref: "late"}}
+	s.notifies("acme", late)
+	s.elapse(window)
+	got := k.sent()
+	if len(got) != 2 {
+		t.Fatalf("%d messages, want the first and one digest", len(got))
+	}
+	n := got[1].n
+	want := []notifiers.Action{{Kind: notifiers.Ack, Ref: "long"}, {Kind: notifiers.Investigate, Ref: "late"}}
+	if !slices.Equal(n.Actions, want) || !strings.HasPrefix(n.Title, "2 more notices") || !strings.Contains(n.Body, "and 1 more") {
+		t.Errorf("the digest is %+v with the steps %+v; want both notices and their steps", n, n.Actions)
+	}
+}
+
+// A digest that failed is still the one that is due: a notice that comes before its retry folds
+// behind it, and starts no message of its own.
+func TestANoticeThatComesWhileADigestFailsFoldsBehindIt(t *testing.T) {
+	s := newSite(t, config(1000, nil), false)
+	k := s.adds("a", "", able)
+	s.notifies("acme", notice("a", "i", "k1"))
+	failed := true
+	k.does(func(_ context.Context, n notifiers.Notification) error {
+		if n.Kind == string(notifiers.Digest) && failed {
+			return errDown
+		}
+		return nil
+	})
+	s.notifies("acme", notice("a", "i", "k2"))
+	s.notifies("acme", notice("a", "i", "k3"))
+	s.elapse(window)
+	if got := len(k.sent()); got != 1 {
+		t.Fatalf("%d messages, want the opening only while the digest fails", got)
+	}
+	if id := s.notifies("acme", notice("a", "i", "k4")); id != "" {
+		t.Errorf("a notice behind a failed digest gets the id %q, want it folded", id)
+	}
+	failed = false
+	for range 3 {
+		s.elapse(window)
+	}
+	got := k.sent()
+	if len(got) != 3 || !strings.Contains(got[1].n.Body, "k2") || !strings.Contains(got[1].n.Body, "k3") || !strings.Contains(got[2].n.Body, "k4") {
+		t.Errorf("the messages are %+v, want the opening, the failed digest unchanged and then the notice behind it", got)
+	}
+}
+
 // What is delivered and what is dropped is in the audit chain of the tenant and in its outbox, with
 // the rows that dropped it, and neither has a text of the notification or its recipient.
 func TestDeliveriesAndDropsAreRecorded(t *testing.T) {
@@ -587,7 +643,40 @@ func TestTheTreeComesFirst(t *testing.T) {
 		}
 		s.notifies("acme", n)
 	}
-	if got := s.reg.Targets(s.as("globex"), notifiers.Incident); len(got) != 0 || len(k.sent()) != 2 {
+	if got, _ := s.reg.Targets(s.as("globex"), notifiers.Incident); len(got) != 0 || len(k.sent()) != 2 {
 		t.Errorf("the targets with no tree are %v, and %d messages are out", got, len(k.sent()))
 	}
+}
+
+// TestTheTargetsOfAnOutage: a tenant with no notifier has no target, and one whose notifier is away
+// now is told so, with the names of those that are there.
+func TestTheTargetsOfAnOutage(t *testing.T) {
+	trees, tp := treesfake.New()
+	s := newSite(t, config(1000, nil), false, tp)
+	is := func(what, tenant string, want []string, cause error) {
+		t.Helper()
+		if got, err := s.reg.Targets(s.as(tenant), notifiers.Incident); !slices.Equal(got, want) || !errors.Is(err, cause) || (cause == nil) != (err == nil) {
+			t.Errorf("%s: the targets are %v, %v; want %v, %v", what, got, err, want, cause)
+		}
+	}
+	is("a tenant with no notifier", "acme", nil, nil)
+	s.adds("a", "", able)
+	is("one notifier", "acme", []string{"a"}, nil)
+	trees.Set("globex", false)
+	is("a tenant whose tree is not there", "globex", nil, tenanttrees.ErrNoTree)
+	mail := composition.Row{ID: "mail", Plugin: "acme/mail", State: kernel.Failed, Registers: []string{notifiers.Key.Name()}}
+	s.rows.Commit(composition.Generation{Scope: composition.ScopeProcess, Rows: []composition.Row{mail}})
+	is("a row of the process that failed", "acme", []string{"a"}, notifiers.ErrAway)
+	up := mail
+	up.State = kernel.Active
+	s.rows.Commit(composition.Generation{Scope: composition.ScopeProcess, Rows: []composition.Row{up}})
+	is("a row that is there", "acme", []string{"a"}, nil)
+	s.tenants.Disable("mail", "acme")
+	s.rows.Commit(composition.Generation{Scope: composition.ScopeProcess, Rows: []composition.Row{mail}})
+	is("a row that the tenant has not", "acme", []string{"a"}, nil)
+	own := composition.Row{ID: "own", Plugin: "acme/own", Scoped: true, Registers: mail.Registers}
+	s.rows.Commit(composition.Generation{Scope: composition.ScopeProcess, Unmounted: []composition.Row{own}})
+	is("a row of the tree that has not come and may hold any name", "acme", nil, notifiers.ErrAway)
+	s.rows.Commit(composition.Generation{Scope: composition.ScopeProcess, Unmounted: []composition.Row{{ID: "off", Plugin: "acme/off", Registers: mail.Registers}}})
+	is("a row that is switched off", "acme", []string{"a"}, nil)
 }

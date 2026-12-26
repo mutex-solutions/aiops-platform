@@ -1,0 +1,11 @@
+usage: aiopsctl eval <dir> <reading> [--again]
+
+Run the cases of an evaluation, grade each run and print the reading.
+
+Flags:
+  --again  run no case: grade the records of a reading again, and fail where they give other rows than it has
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

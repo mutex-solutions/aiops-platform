@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -84,6 +85,9 @@ func (b *runBox) Suite(ctx context.Context, q launch.SuiteRequest) (launch.Suite
 	b.log, b.q = append(b.log, "Suite"), append(b.q, q)
 	if bs, err := os.ReadFile(filepath.Join(q.Dir, "plugin.yaml")); err == nil {
 		b.homes["plugin.yaml"] = string(bs)
+	}
+	if bs, err := os.ReadFile(filepath.Join(q.Fixtures, "echoers", "a.json")); err == nil {
+		b.homes["fixture"] = string(bs)
 	}
 	return b.suite, b.suiteErr
 }
@@ -560,4 +564,17 @@ func TestSmokeOfRemoteCode(t *testing.T) {
 			t.Errorf("a row not ACTIVE within the bound: %v, calls %q", err, b.log)
 		}
 	})
+}
+
+// The suites of plugin verify read the fixtures that the artifact carries.
+func TestVerifyOfRemoteCodeReadsItsFixtures(t *testing.T) {
+	t.Parallel()
+	b := newRunBox()
+	l, p, home, _ := verifySite(t, b)
+	files := maps.Clone(remotePlugin)
+	files["fixtures/echoers/a.json"] = "{}\n"
+	spec, _ := p.publish(t, files, true)
+	if v, steps, err := verifyOf(t, l, home, spec); err != nil || !v.Passed || b.homes["fixture"] != "{}\n" {
+		t.Errorf("Verify = %q, %v, and the suites read the fixture %q", steps, err, b.homes["fixture"])
+	}
 }

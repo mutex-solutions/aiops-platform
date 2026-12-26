@@ -1,0 +1,16 @@
+# aiops-dashboards: what the platform puts on a dashboard server (00-decisions.md section 4.4;
+# 08-profiles-roadmap-adrs.md section 1.4). A server profile lists it after aiops-stack, whose dashboard
+# server is ours; aiops-only lists it against the dashboard server of the customer alone, and patches url.
+#
+# annotator marks each incident and each change on the graphs of the one organisation that is provisioned.
+# It holds for that the token of a service account of the organisation, under the secret annotation-token
+# of the tenant in the scope aiops/annotator (00-decisions.md section 5.4), and until somebody puts one no
+# annotation is written and nothing else is missing:
+#
+#   PUT /v1/admin/secrets/aiops%2Fannotator/annotation-token
+#
+# dashboards/ is content of this bundle: the provisioning files that the compose files and the chart hand
+# to the dashboard server. They read the kernel through the views that its plugins show to the reader
+# login of the database, and the four signals through the gateway. No panel writes.
+- insert:
+    - {id: annotator, plugin: aiops/annotator, roles: [worker], config: {url: "http://dashboard-ui:3000"}}

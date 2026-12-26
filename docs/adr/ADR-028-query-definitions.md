@@ -36,9 +36,16 @@ profile with many tenants each of them would have read the same data with nothin
 
    | Profile | `endpoint` | Set by |
    |---|---|---|
-   | `self-host-full`, `dev`, `hosted` | The Query routes of the gateway (ADR-053), with the prefix `/prometheus` for metrics | The deployment: the bundle holds a `${flag:}` reference |
+   | `self-host-full`, `dev`, `hosted` | The Query routes of the gateway (ADR-053), with the prefix `/prometheus` for metrics | The deployment: the bundle holds a reference |
    | `aiops-only` | The customer's store that speaks the dialect | The operator, in the profile layer |
    | Any, with a store outside the dialect | None: the row is disabled there, and another pack's tools read the store | The operator |
+
+   The reference is `${file:}`, one file for each row that reaches a store: `metrics-query-url`,
+   `logs-query-url` and `traces-query-url` (decided 2026-12-24 under the same delegation, when
+   `aiops-datasources` was built). It had been `${flag:}`, and the command line of the server has a
+   closed list of flags, none for a site to name. The other options were a flag of the server for each
+   URL, which puts the pack into the core, and the address of the gateway as a literal, which the
+   deployment then has to patch, and with it the credential.
 
    One row asks one endpoint for every tenant of the process. In `hosted` that is right, since
    the gateway separates the tenants, and `aiops-only` has one tenant. A second store of the same
@@ -68,6 +75,17 @@ profile with many tenants each of them would have read the same data with nothin
    Taken: (a). The secret is read once more for each call, which is one indexed row beside a
    query over the network.
 
+   **The set-up makes them** (addition of 2026-12-25, under the same delegation). `deploy/helm/aiops/connect.sh`
+   makes one service token for each of `metrics-query-http`, `logs-query-http` and `tool-traces-query`, with the read
+   scope of its one signal, and writes it as the secret `service-token` of that row, for a site of the compose file
+   and of the chart alike. It runs once the site is up, with the token of a person who has the role `tenant-admin`.
+
+   | Option | |
+   |---|---|
+   | (a) A script after the first start, which calls the two APIs as that person | Taken. Each token has a maker in the audit chain, and no row gains a right |
+   | (b) `stack-provisioning` makes them in the saga of a tenant | A row would write secrets into the scope of others, which today `admin-api` alone can (`secretsAdmin`). In `hosted` `dashboard-sync` needs that right, and its record has to settle it |
+   | (c) `prepare.sh` and the chart make them before the first start | Cannot be: the key that signs them is made by the site and first signs minutes after the gateway serves it |
+
 3. **How it is sent.** `auth.scheme` is `bearer`, the default, or `basic`. With `basic` the
    secret is `user:password`, which the row sends as HTTP Basic.
 
@@ -77,7 +95,10 @@ profile with many tenants each of them would have read the same data with nothin
    | (b) Bearer and Basic | Also a metrics server with the one kind of password that such a server has built in, which a customer of `aiops-only` may run as it is |
    | (c) Any header from the config | Everything, `X-Scope-OrgID` among it: a row could then name a tenant to a store, which only the gateway may do (decision 6) |
 
-   Taken: (b). A client certificate is not offered: a store that asks for one is reached through
+   Taken: (b). The end of a line behind the secret is no part of it, and a secret with no colon
+   sends nothing and is `ErrDenied`. A user and password is hidden in the text of a refusal in each form
+   that a store may repeat, as a token is. `basic` with no `auth.secret` is refused with the config.
+   A client certificate is not offered: a store that asks for one is reached through
    the customer's proxy until somebody asks. Every other form of login ends at that proxy too.
 
 4. **Which certificate is trusted.** `ca` is the PEM text of the authorities to trust in place of
@@ -85,7 +106,8 @@ profile with many tenants each of them would have read the same data with nothin
    `dialer.Trust`. The gateway of the `dev` compose and most stores inside a company have a
    certificate that no public authority signed. The alternatives are a switch that checks no
    certificate, which gives the credential to whoever answers, and the trust store of the image,
-   which an operator would have to rebuild.
+   which an operator would have to rebuild. A `ca` beside an endpoint that is no `https`, or that holds
+   no certificate, is refused with the config.
 
 5. **A row with no `auth.secret` serves the tenant `default` and no other.** A call for any other
    tenant is `ErrDenied` before a request leaves, and the error names `auth.secret`.
@@ -148,16 +170,21 @@ profile with many tenants each of them would have read the same data with nothin
 10. **The other clients of the Query routes keep these rules.** `tool-traces-query`, and
     `tool-profiles-query` from S9a, have clients and types of their own, and the same config:
     `endpoint`, `auth.secret`, `auth.scheme`, `ca`, `timeout` and `maxBytes`, with the meaning
-    they have here. `tool-kubernetes-read` has another credential class (ADR-053), and a row of
-    `tool-mcp` the one of its pack (ADR-047).
+    they have here. The type of that config, its checks and the client are one, `Config` of the two
+    definitions, so a rule of this record is written once. `tool-kubernetes-read` has another
+    credential class (ADR-053), and a row of `tool-mcp` the one of its pack (ADR-047).
 
 ## What is built, and what is still to do
 
 | Point | State |
 |---|---|
 | Decisions 1, 2, 5, 6 and 8 | Built, with the suites of the two definitions and the tests of the two rows |
-| Decisions 3 and 4, `auth.scheme` and `ca` | To build with `aiops-datasources`, the first bundle that has the rows, and before that bundle is enabled in a profile |
-| A run against live stores | None yet. The corpora were recorded from two pinned stores on 2026-12-23, and the rows were run on a server that replays them. The exit of S8a runs both rows on a plain metrics store and a plain logs store |
+| Decisions 3, 4 and 10, with `auth.scheme` and `ca` | Built 2026-12-24, with the bundle `aiops-datasources` and the three tools. No shipped profile lists the bundle at the exit of S8a, which writes its own (`test/agentrun/agentsite`). `dev` and `self-host-full` list it with the incident step of S8b, and their set-up script then writes the files of the endpoints |
+| A run against live stores | One, on 2026-12-25: `make s8a-exit-compose` ran both rows on the two stores of `deploy/compose/ask-exit.yaml`, which hold the seeds of the corpora, with one instant query and one query of lines (the S8a exit report, section 4). The corpora were recorded from two pinned stores on 2026-12-23, and the suites run the rows on a server that replays them |
+
+Caps, each provisional as in ADR-064 decision 54: `sdk/def/internal/queryapi` 450 lines, where it had 350,
+since the config of the two rows and its checks moved into it, and those rows 100 each, where they had
+150.
 
 ## Part 2. The kernel read of change evidence (open, P2 start)
 

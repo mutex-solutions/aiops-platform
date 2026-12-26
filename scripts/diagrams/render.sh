@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # Render one archify source to an interactive HTML and a PNG screenshot of the diagram.
 # Usage: scripts/diagrams/render.sh <id>     (reads docs/architecture/diagrams/src/<id>.json)
 # Needs: node, Google Chrome, the archify skill, and a puppeteer-core checkout.

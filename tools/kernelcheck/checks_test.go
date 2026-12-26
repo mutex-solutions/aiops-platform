@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 import (
@@ -167,12 +169,16 @@ func TestGeneratedFilesAreHeldByAParityCheck(t *testing.T) {
 		"sdk/remote/def/changes/v0/changes.pb.go", "sdk/remote/def/changes/v0/zz_changes_glue.go", "sdk/remote/def/changes/v0/zz_listener.go",
 		"sdk/remote/def/credentials/v0/credentials.pb.go", "sdk/remote/def/credentials/v0/zz_callback.go", "sdk/remote/def/credentials/v0/zz_credentials_glue.go",
 		"sdk/remote/def/echoers/v0/echoers.pb.go", "sdk/remote/def/echoers/v0/zz_adapter.go", "sdk/remote/def/echoers/v0/zz_echoers_glue.go",
+		"sdk/remote/def/harnesses/v0/harnesses.pb.go", "sdk/remote/def/harnesses/v0/zz_adapter.go", "sdk/remote/def/harnesses/v0/zz_harnesses_glue.go", "sdk/remote/def/harnesses/v0/zz_messages.go",
 		"sdk/remote/def/kv/v0/kv.pb.go", "sdk/remote/def/kv/v0/zz_callback.go", "sdk/remote/def/kv/v0/zz_kv_glue.go",
+		"sdk/remote/def/llm/v0/llm.pb.go", "sdk/remote/def/llm/v0/zz_callback.go", "sdk/remote/def/llm/v0/zz_llm_glue.go", "sdk/remote/def/llm/v0/zz_messages.go",
 		"sdk/remote/def/metrics/v0/metrics.pb.go", "sdk/remote/def/metrics/v0/zz_callback.go", "sdk/remote/def/metrics/v0/zz_metrics_glue.go",
 		"sdk/remote/def/notifiers/v0/notifiers.pb.go", "sdk/remote/def/notifiers/v0/zz_adapter.go", "sdk/remote/def/notifiers/v0/zz_listener.go", "sdk/remote/def/notifiers/v0/zz_notifiers_glue.go",
 		"sdk/remote/def/secrets/v0/secrets.pb.go", "sdk/remote/def/secrets/v0/zz_callback.go", "sdk/remote/def/secrets/v0/zz_secrets_glue.go",
+		"sdk/remote/def/signals/v0/signals.pb.go", "sdk/remote/def/signals/v0/zz_adapter.go", "sdk/remote/def/signals/v0/zz_messages.go", "sdk/remote/def/signals/v0/zz_signals_glue.go",
 		"sdk/remote/def/stampers/v0/stampers.pb.go", "sdk/remote/def/stampers/v0/zz_adapter.go", "sdk/remote/def/stampers/v0/zz_stampers_glue.go",
 		"sdk/remote/def/tenants/v0/tenants.pb.go", "sdk/remote/def/tenants/v0/zz_callback.go", "sdk/remote/def/tenants/v0/zz_tenants_glue.go",
+		"sdk/remote/def/tools/v0/tools.pb.go", "sdk/remote/def/tools/v0/zz_adapter.go", "sdk/remote/def/tools/v0/zz_callback.go", "sdk/remote/def/tools/v0/zz_messages.go", "sdk/remote/def/tools/v0/zz_tools_glue.go",
 		"sdk/remote/def/tracer/v0/tracer.pb.go", "sdk/remote/def/tracer/v0/zz_callback.go", "sdk/remote/def/tracer/v0/zz_tracer_glue.go",
 		"sdk/remote/handshake/call.pb.go", "sdk/remote/handshake/handshake.pb.go", "sdk/remote/handshake/zz_call_glue.go",
 		"sdk/remote/v0/remote.pb.go", "sdk/remote/v0/zz_remote_glue.go",
@@ -282,6 +288,16 @@ func TestRemoteWireImports(t *testing.T) {
 				t.Errorf("err %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// make check and CI both hold each signed manifest to what the builder writes, which the short tests of
+// internal/builder leave to them (TestDistributionOfTheTestBinary).
+func TestManifestParityIsAStep(t *testing.T) {
+	for _, f := range []string{"../../Makefile", "../../.github/workflows/ci.yml"} {
+		if !slices.Contains(commands(t, f), "go run ./tools/plugingen .") {
+			t.Errorf("%s does not run go run ./tools/plugingen .", f)
+		}
 	}
 }
 

@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -229,22 +228,6 @@ func (k *Committer) Record(ctx context.Context, v engine.Verdict) {
 	}
 	signed, err := k.Profile.Signed(v.Composition)
 	k.await(ctx, records.Of(v, signed, err))
-}
-
-// Act has r written as a verdict is, where the committed composition has a chain. What a value
-// holds that the chain refuses is replaced.
-func (k *Committer) Act(ctx context.Context, r audit.Record) error {
-	r.Actor, r.Object, r.Detail = records.Text(r.Actor), records.Text(r.Object), maps.Clone(r.Detail)
-	for name, v := range r.Detail {
-		r.Detail[name] = records.Text(v)
-	}
-	if err := r.Check(); err != nil {
-		return err
-	}
-	if k.audited(k.Profile.Committed()) {
-		k.await(ctx, r)
-	}
-	return nil
 }
 
 // Loss writes the losses of v, once, and in no case ahead of a record that waits.

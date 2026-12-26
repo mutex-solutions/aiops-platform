@@ -48,6 +48,9 @@ findings:
   format: openreports
   # The ingest route of the tenant at the public address of the site.
   url: ""
+  # The authority of the certificate of that address, in PEM, where it is not one of the public ones:
+  # the ingress of a site may have another one than its gateway, whose authority is the value ca.
+  ca: ""
   # A Secret of this namespace whose key `token` is the signal-ingest token.
   tokenSecret: ""
   schedule: "*/15 * * * *"

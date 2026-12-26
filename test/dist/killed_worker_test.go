@@ -50,6 +50,7 @@ func TestKilledWorkerProcess(t *testing.T) {
 // counts the minute without a sign of life from its own start, so the time is taken from the
 // moment when its client is there: the start alone took over a minute on four busy CPUs.
 func TestKilledWorkerOnDSN(t *testing.T) {
+	t.Parallel() // most of it is one wait, and its kernels are in processes that it starts
 	t.Run("beside a process that runs", func(t *testing.T) { t.Parallel(); killWorker(t, true) })
 	t.Run("before another process starts", func(t *testing.T) { t.Parallel(); killWorker(t, false) })
 }

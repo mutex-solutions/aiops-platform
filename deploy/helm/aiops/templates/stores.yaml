@@ -29,7 +29,13 @@ spec:
   template:
     metadata:
       labels: {{ include "aiops.selector" $l | nindent 8 }}
-      annotations: {aiops/config: {{ $config | sha256sum }}}
+      annotations:
+        aiops/config: {{ $config | sha256sum }}
+        {{- if eq $role "metrics-store" }}
+        # It reads the file of the alert router at a start alone. What a Secret of the site holds is not
+        # seen here: after a change of it the operator starts the pod again.
+        aiops/alert-router: {{ include "aiops.alertRouter" $ | sha256sum }}
+        {{- end }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -61,7 +67,7 @@ spec:
         - {name: config, configMap: {name: {{ $role }}}}
         - {name: tmp, emptyDir: {}}
         {{- if eq $role "metrics-store" }}
-        - {name: alert-router, secret: {secretName: alert-router}}
+        - {name: alert-router, secret: {secretName: {{ dig "secret" "alert-router" (ternary $.Values.platformHealth.receiver dict (kindIs "map" $.Values.platformHealth.receiver)) }}}}
         {{- end }}
   volumeClaimTemplates:
     - metadata: {name: data}

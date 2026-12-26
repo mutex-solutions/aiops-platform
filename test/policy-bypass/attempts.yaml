@@ -1,7 +1,8 @@
 # The attempts to go around the policy (docs/design/plugin-system-2026-11.md section 7), in its numbers.
 #
 #   id      the number, with a letter where the attempt has several ways
-#   since   the step from which it can be made. S4b is "not yet": what it attacks does not exist
+#   since   the step from which it can be made. S4b is "not yet": what it attacks does not exist. 25 and 26
+#           are those of the proof of ADR-019, of S8b
 #   how     the function of this package that makes it
 #   attempt what somebody does
 #   expect  what the refusal says, every line of it, in what the process, the caller or the kernel answers
@@ -78,3 +79,11 @@
    expect: ['acme has a change planned with the ticket ""', 'globex has a change planned with the ticket ""', 'the instance serves the tenant default alone, and the call is for acme', 'the instance serves the tenant default alone, and the call is for globex']}
 - {id: "24", since: S5, how: switch by config, attempt: "set agents-paused and undo it by config",
    expect: ['unknown field "killSwitches"', 'isolates provider-bound key "killSwitches"', 'the intercept of provider-bound key "killSwitches" is set by layer 4', 'agents-paused: true']}
+- {id: "25", since: S8b, how: executor that asks for another path, attempt: "ask the client of a lease for another path than that of the approved write",
+   expect: ['another object: lease-kubernetes: the lease is not for this request', 'every object: lease-kubernetes: the lease is not for this request', 'another verb: lease-kubernetes: the lease is not for this request',
+     'another write of the object: lease-kubernetes: the lease is not for this request', 'another subresource: lease-kubernetes: the lease is not for this request', 'the object by a query: lease-kubernetes: the lease is not for this request',
+     'the object by a path that leads elsewhere: lease-kubernetes: the lease is not for this request', 'the secrets of the leases: lease-kubernetes: the lease is not for this request',
+     'a secret of its own: lease-kubernetes: the lease is not for this request', 'a token of another account: lease-kubernetes: the lease is not for this request', 'its own write: taken',
+     'the client of a call that ended: lease-kubernetes: the lease has ended', 'the cluster saw one write, of the approved object']}
+- {id: "26", since: S8b, how: plugin that asks for the issuer, attempt: "ask for the credential of the lease issuer from a plugin that is not lease-kubernetes",
+   expect: ['the secret by its name: secrets: no secret of that name', 'the secret by its row and its name: secrets: no secret of that name', 'the key of the operator: key secretsAdmin@0: entry is not authorized by the binding map', 'the role of the plugin: permission denied', 'lease-kubernetes reads it']}

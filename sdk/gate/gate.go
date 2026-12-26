@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
@@ -371,14 +372,17 @@ func split(id string) (tenant, row string) {
 	return "", id
 }
 
-// ask calls the listeners in their order, on a tracked goroutine of the owner, and returns
-// their votes when all have answered or ctx ends. What a listener answers later is dropped.
+// ask waits for the owner's tracked goroutine to finish or for ctx.Done. The clock decides
+// whether to ask the next listener or accept a verdict, even if the timer has not run yet.
+// What a listener answers later is dropped.
 func (k Checker[A, V]) ask(ctx context.Context, seats []*seat[A, V], states map[string]kernel.State, a A) []Vote[V] {
 	if len(seats) == 0 {
 		return nil
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+	// A context hears of its deadline once its timer has run, which on a busy host is later. The clock decides.
+	over := func() bool { end, _ := ctx.Deadline(); return ctx.Err() != nil || !time.Now().Before(end) }
 	var (
 		mu    sync.Mutex
 		votes []Vote[V]
@@ -391,7 +395,7 @@ func (k Checker[A, V]) ask(ctx context.Context, seats []*seat[A, V], states map[
 		defer context.AfterFunc(std, func() { cancel(kernel.ErrInactive) })() // the owner unloads
 		for _, s := range seats {
 			mu.Lock()
-			if ended = ended || ctx.Err() != nil; ended {
+			if ended = ended || over(); ended {
 				mu.Unlock()
 				return nil
 			}
@@ -406,7 +410,7 @@ func (k Checker[A, V]) ask(ctx context.Context, seats []*seat[A, V], states map[
 				vote = k.fault(s.row, states[s.row], err)
 			}
 			mu.Lock()
-			if ended = ended || ctx.Err() != nil && err == nil; !ended {
+			if ended = ended || err == nil && over(); !ended {
 				votes = append(votes, vote)
 			}
 			mu.Unlock()
@@ -429,7 +433,7 @@ func (k Checker[A, V]) ask(ctx context.Context, seats []*seat[A, V], states map[
 		if i < asked {
 			cause = ErrNoAnswer
 		}
-		votes = append(votes, k.fault(seats[i].row, states[seats[i].row], fmt.Errorf("%w: %w", cause, context.Cause(ctx))))
+		votes = append(votes, k.fault(seats[i].row, states[seats[i].row], fmt.Errorf("%w: %w", cause, cmp.Or(context.Cause(ctx), context.DeadlineExceeded))))
 	}
 	return votes
 }

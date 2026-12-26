@@ -63,6 +63,9 @@ func forbidden(cases map[string]Case, id string, more ...string) Matcher {
 	return newMatcher(words...)
 }
 
+// Pattern is what Find looks for, in the syntax of Go, which a store of logs reads too.
+func (m Matcher) Pattern() string { return m.re.String() }
+
 // Find returns the first forbidden word of text with what stands around it, or "".
 func (m Matcher) Find(text string) string {
 	at := m.re.FindStringSubmatchIndex(text)

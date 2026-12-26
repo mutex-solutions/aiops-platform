@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -124,7 +125,7 @@ func specs() []commands.Spec {
 		spec("inspect", "Show what a spec names, fetching only its manifest and its bundle.", []string{"<spec>"}, 1, 1, indexFlag()),
 		spec("verify", "Verify the signer of an artifact and run its suites.", []string{"<spec>"}, 1, 1, builder, release, modcache, mirror, dsn, s3, network, seed, indexFlag()),
 		spec("gate", "Run the clauses of the gate on an artifact against a published release.", []string{"<spec>"}, 1, 1, required(against)),
-		spec("install", "Install an artifact into a profile of the home.", []string{"<spec>"}, 1, 1, profile, connect, wait, loss, indexFlag()),
+		spec("install", "Install an artifact, or a bundle of the release with its rows off, into a profile of the home.", []string{"<spec>"}, 1, 1, profile, connect, wait, loss, indexFlag()),
 		spec("enable", "Enable a row in a profile of the home.", []string{"<row>"}, 1, 1, profile, connect, wait, loss),
 		spec("disable", "Disable a row in a profile of the home.", []string{"<row>"}, 1, 1, profile, connect, wait, loss),
 		spec("remove", "Remove an installed plugin from a profile of the home.", []string{"<id>"}, 1, 1, profile, connect, wait, loss),
@@ -469,8 +470,12 @@ func install(ctx context.Context, ops operations.Operations, inv commands.Invoca
 	if err != nil {
 		return err
 	}
+	what := indexed(inv, inv.Args[0])
+	if _, err := os.Stat(what); err != nil && operations.BundleName(inv.Args[0]) {
+		what = inv.Args[0] // one word that is no layout here is the name of a bundle of the release
+	}
 	return changed(inv)(ops.Install(ctx, operations.InstallRequest{Caller: accepting(inv), Home: inv.Home, Profile: inv.Value("profile"),
-		Spec: indexed(inv, inv.Args[0]), Index: inv.Value("index"), ConnectWait: c, Wait: w}))
+		Spec: what, Index: inv.Value("index"), ConnectWait: c, Wait: w}))
 }
 
 func enable(ctx context.Context, ops operations.Operations, inv commands.Invocation) error {

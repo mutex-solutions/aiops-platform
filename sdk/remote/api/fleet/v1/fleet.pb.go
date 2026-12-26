@@ -687,8 +687,9 @@ type Pipeline struct {
 	Disabled      bool                   `protobuf:"varint,3,opt,name=disabled,proto3" json:"disabled,omitempty"`
 	Author        string                 `protobuf:"bytes,4,opt,name=author,proto3" json:"author,omitempty"`
 	PublishedAt   string                 `protobuf:"bytes,5,opt,name=published_at,json=publishedAt,proto3" json:"published_at,omitempty"`
-	Parsed        int32                  `protobuf:"varint,6,opt,name=parsed,proto3" json:"parsed,omitempty"`    // the configurations that were composed and parsed for the revision
-	Document      string                 `protobuf:"bytes,7,opt,name=document,proto3" json:"document,omitempty"` // JSON, with every default
+	Parsed        int32                  `protobuf:"varint,6,opt,name=parsed,proto3" json:"parsed,omitempty"`      // the configurations that were composed and parsed for the revision
+	Document      string                 `protobuf:"bytes,7,opt,name=document,proto3" json:"document,omitempty"`   // JSON, with every default
+	Operation     string                 `protobuf:"bytes,8,opt,name=operation,proto3" json:"operation,omitempty"` // create, update or restore: what made the revision
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -768,6 +769,13 @@ func (x *Pipeline) GetParsed() int32 {
 func (x *Pipeline) GetDocument() string {
 	if x != nil {
 		return x.Document
+	}
+	return ""
+}
+
+func (x *Pipeline) GetOperation() string {
+	if x != nil {
+		return x.Operation
 	}
 	return ""
 }
@@ -956,6 +964,214 @@ func (x *ListPipelinesReply) GetPipelines() []*Pipeline {
 	return nil
 }
 
+type ListRevisionsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Before        int32                  `protobuf:"varint,2,opt,name=before,proto3" json:"before,omitempty"`                     // the revisions below this number; 0 for all
+	PageSize      int32                  `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"` // 0 for 20, at most 100
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListRevisionsRequest) Reset() {
+	*x = ListRevisionsRequest{}
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListRevisionsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListRevisionsRequest) ProtoMessage() {}
+
+func (x *ListRevisionsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListRevisionsRequest.ProtoReflect.Descriptor instead.
+func (*ListRevisionsRequest) Descriptor() ([]byte, []int) {
+	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ListRevisionsRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ListRevisionsRequest) GetBefore() int32 {
+	if x != nil {
+		return x.Before
+	}
+	return 0
+}
+
+func (x *ListRevisionsRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+type ListRevisionsReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Revisions     []*Pipeline            `protobuf:"bytes,1,rep,name=revisions,proto3" json:"revisions,omitempty"` // before is the number of the last one for the next page
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListRevisionsReply) Reset() {
+	*x = ListRevisionsReply{}
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListRevisionsReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListRevisionsReply) ProtoMessage() {}
+
+func (x *ListRevisionsReply) ProtoReflect() protoreflect.Message {
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListRevisionsReply.ProtoReflect.Descriptor instead.
+func (*ListRevisionsReply) Descriptor() ([]byte, []int) {
+	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *ListRevisionsReply) GetRevisions() []*Pipeline {
+	if x != nil {
+		return x.Revisions
+	}
+	return nil
+}
+
+type RestoreRevisionRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Revision      int32                  `protobuf:"varint,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	ValidateOnly  bool                   `protobuf:"varint,3,opt,name=validate_only,json=validateOnly,proto3" json:"validate_only,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RestoreRevisionRequest) Reset() {
+	*x = RestoreRevisionRequest{}
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RestoreRevisionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestoreRevisionRequest) ProtoMessage() {}
+
+func (x *RestoreRevisionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RestoreRevisionRequest.ProtoReflect.Descriptor instead.
+func (*RestoreRevisionRequest) Descriptor() ([]byte, []int) {
+	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *RestoreRevisionRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *RestoreRevisionRequest) GetRevision() int32 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *RestoreRevisionRequest) GetValidateOnly() bool {
+	if x != nil {
+		return x.ValidateOnly
+	}
+	return false
+}
+
+type RestoreRevisionReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Pipeline      *Pipeline              `protobuf:"bytes,1,opt,name=pipeline,proto3" json:"pipeline,omitempty"` // as published, or as it would be
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RestoreRevisionReply) Reset() {
+	*x = RestoreRevisionReply{}
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RestoreRevisionReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestoreRevisionReply) ProtoMessage() {}
+
+func (x *RestoreRevisionReply) ProtoReflect() protoreflect.Message {
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RestoreRevisionReply.ProtoReflect.Descriptor instead.
+func (*RestoreRevisionReply) Descriptor() ([]byte, []int) {
+	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *RestoreRevisionReply) GetPipeline() *Pipeline {
+	if x != nil {
+		return x.Pipeline
+	}
+	return nil
+}
+
 type CreateBootstrapTokenRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TtlSeconds    int64                  `protobuf:"varint,1,opt,name=ttl_seconds,json=ttlSeconds,proto3" json:"ttl_seconds,omitempty"`
@@ -968,7 +1184,7 @@ type CreateBootstrapTokenRequest struct {
 
 func (x *CreateBootstrapTokenRequest) Reset() {
 	*x = CreateBootstrapTokenRequest{}
-	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[14]
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -980,7 +1196,7 @@ func (x *CreateBootstrapTokenRequest) String() string {
 func (*CreateBootstrapTokenRequest) ProtoMessage() {}
 
 func (x *CreateBootstrapTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[14]
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -993,7 +1209,7 @@ func (x *CreateBootstrapTokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateBootstrapTokenRequest.ProtoReflect.Descriptor instead.
 func (*CreateBootstrapTokenRequest) Descriptor() ([]byte, []int) {
-	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{14}
+	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *CreateBootstrapTokenRequest) GetTtlSeconds() int64 {
@@ -1035,7 +1251,7 @@ type CreateBootstrapTokenReply struct {
 
 func (x *CreateBootstrapTokenReply) Reset() {
 	*x = CreateBootstrapTokenReply{}
-	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[15]
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1047,7 +1263,7 @@ func (x *CreateBootstrapTokenReply) String() string {
 func (*CreateBootstrapTokenReply) ProtoMessage() {}
 
 func (x *CreateBootstrapTokenReply) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[15]
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1060,7 +1276,7 @@ func (x *CreateBootstrapTokenReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateBootstrapTokenReply.ProtoReflect.Descriptor instead.
 func (*CreateBootstrapTokenReply) Descriptor() ([]byte, []int) {
-	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{15}
+	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *CreateBootstrapTokenReply) GetId() string {
@@ -1093,7 +1309,7 @@ type RevokeBootstrapTokenRequest struct {
 
 func (x *RevokeBootstrapTokenRequest) Reset() {
 	*x = RevokeBootstrapTokenRequest{}
-	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[16]
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1105,7 +1321,7 @@ func (x *RevokeBootstrapTokenRequest) String() string {
 func (*RevokeBootstrapTokenRequest) ProtoMessage() {}
 
 func (x *RevokeBootstrapTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[16]
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1118,7 +1334,7 @@ func (x *RevokeBootstrapTokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeBootstrapTokenRequest.ProtoReflect.Descriptor instead.
 func (*RevokeBootstrapTokenRequest) Descriptor() ([]byte, []int) {
-	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{16}
+	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *RevokeBootstrapTokenRequest) GetId() string {
@@ -1136,7 +1352,7 @@ type RevokeBootstrapTokenReply struct {
 
 func (x *RevokeBootstrapTokenReply) Reset() {
 	*x = RevokeBootstrapTokenReply{}
-	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[17]
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1148,7 +1364,7 @@ func (x *RevokeBootstrapTokenReply) String() string {
 func (*RevokeBootstrapTokenReply) ProtoMessage() {}
 
 func (x *RevokeBootstrapTokenReply) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[17]
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1161,7 +1377,7 @@ func (x *RevokeBootstrapTokenReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeBootstrapTokenReply.ProtoReflect.Descriptor instead.
 func (*RevokeBootstrapTokenReply) Descriptor() ([]byte, []int) {
-	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{17}
+	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{21}
 }
 
 type CreateServiceTokenRequest struct {
@@ -1175,7 +1391,7 @@ type CreateServiceTokenRequest struct {
 
 func (x *CreateServiceTokenRequest) Reset() {
 	*x = CreateServiceTokenRequest{}
-	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[18]
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1187,7 +1403,7 @@ func (x *CreateServiceTokenRequest) String() string {
 func (*CreateServiceTokenRequest) ProtoMessage() {}
 
 func (x *CreateServiceTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[18]
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1200,7 +1416,7 @@ func (x *CreateServiceTokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateServiceTokenRequest.ProtoReflect.Descriptor instead.
 func (*CreateServiceTokenRequest) Descriptor() ([]byte, []int) {
-	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{18}
+	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *CreateServiceTokenRequest) GetName() string {
@@ -1235,7 +1451,7 @@ type CreateServiceTokenReply struct {
 
 func (x *CreateServiceTokenReply) Reset() {
 	*x = CreateServiceTokenReply{}
-	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[19]
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1247,7 +1463,7 @@ func (x *CreateServiceTokenReply) String() string {
 func (*CreateServiceTokenReply) ProtoMessage() {}
 
 func (x *CreateServiceTokenReply) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[19]
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1260,7 +1476,7 @@ func (x *CreateServiceTokenReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateServiceTokenReply.ProtoReflect.Descriptor instead.
 func (*CreateServiceTokenReply) Descriptor() ([]byte, []int) {
-	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{19}
+	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *CreateServiceTokenReply) GetId() string {
@@ -1293,7 +1509,7 @@ type RevokeServiceTokenRequest struct {
 
 func (x *RevokeServiceTokenRequest) Reset() {
 	*x = RevokeServiceTokenRequest{}
-	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[20]
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1305,7 +1521,7 @@ func (x *RevokeServiceTokenRequest) String() string {
 func (*RevokeServiceTokenRequest) ProtoMessage() {}
 
 func (x *RevokeServiceTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[20]
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1318,7 +1534,7 @@ func (x *RevokeServiceTokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeServiceTokenRequest.ProtoReflect.Descriptor instead.
 func (*RevokeServiceTokenRequest) Descriptor() ([]byte, []int) {
-	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{20}
+	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *RevokeServiceTokenRequest) GetId() string {
@@ -1336,7 +1552,7 @@ type RevokeServiceTokenReply struct {
 
 func (x *RevokeServiceTokenReply) Reset() {
 	*x = RevokeServiceTokenReply{}
-	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[21]
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1348,7 +1564,7 @@ func (x *RevokeServiceTokenReply) String() string {
 func (*RevokeServiceTokenReply) ProtoMessage() {}
 
 func (x *RevokeServiceTokenReply) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[21]
+	mi := &file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1361,7 +1577,7 @@ func (x *RevokeServiceTokenReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeServiceTokenReply.ProtoReflect.Descriptor instead.
 func (*RevokeServiceTokenReply) Descriptor() ([]byte, []int) {
-	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{21}
+	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP(), []int{25}
 }
 
 var File_sdk_remote_api_fleet_v1_fleet_proto protoreflect.FileDescriptor
@@ -1431,7 +1647,7 @@ const file_sdk_remote_api_fleet_v1_fleet_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04line\x18\x02 \x01(\x05R\x04line\x12\x14\n" +
 	"\x05older\x18\x03 \x01(\bR\x05older\"\x12\n" +
-	"\x10RevokeAgentReply\"\xc5\x01\n" +
+	"\x10RevokeAgentReply\"\xe3\x01\n" +
 	"\bPipeline\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\brevision\x18\x02 \x01(\x05R\brevision\x12\x1a\n" +
@@ -1439,7 +1655,8 @@ const file_sdk_remote_api_fleet_v1_fleet_proto_rawDesc = "" +
 	"\x06author\x18\x04 \x01(\tR\x06author\x12!\n" +
 	"\fpublished_at\x18\x05 \x01(\tR\vpublishedAt\x12\x16\n" +
 	"\x06parsed\x18\x06 \x01(\x05R\x06parsed\x12\x1a\n" +
-	"\bdocument\x18\a \x01(\tR\bdocument\"q\n" +
+	"\bdocument\x18\a \x01(\tR\bdocument\x12\x1c\n" +
+	"\toperation\x18\b \x01(\tR\toperation\"q\n" +
 	"\x12PutPipelineRequest\x12\x1a\n" +
 	"\bdocument\x18\x01 \x01(\tR\bdocument\x12\x1a\n" +
 	"\bdisabled\x18\x02 \x01(\bR\bdisabled\x12#\n" +
@@ -1448,7 +1665,19 @@ const file_sdk_remote_api_fleet_v1_fleet_proto_rawDesc = "" +
 	"\bpipeline\x18\x01 \x01(\v2\x18.aiops.fleet.v1.PipelineR\bpipeline\"\x16\n" +
 	"\x14ListPipelinesRequest\"L\n" +
 	"\x12ListPipelinesReply\x126\n" +
-	"\tpipelines\x18\x01 \x03(\v2\x18.aiops.fleet.v1.PipelineR\tpipelines\"\x89\x02\n" +
+	"\tpipelines\x18\x01 \x03(\v2\x18.aiops.fleet.v1.PipelineR\tpipelines\"_\n" +
+	"\x14ListRevisionsRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06before\x18\x02 \x01(\x05R\x06before\x12\x1b\n" +
+	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\"L\n" +
+	"\x12ListRevisionsReply\x126\n" +
+	"\trevisions\x18\x01 \x03(\v2\x18.aiops.fleet.v1.PipelineR\trevisions\"m\n" +
+	"\x16RestoreRevisionRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\x05R\brevision\x12#\n" +
+	"\rvalidate_only\x18\x03 \x01(\bR\fvalidateOnly\"L\n" +
+	"\x14RestoreRevisionReply\x124\n" +
+	"\bpipeline\x18\x01 \x01(\v2\x18.aiops.fleet.v1.PipelineR\bpipeline\"\x89\x02\n" +
 	"\x1bCreateBootstrapTokenRequest\x12\x1f\n" +
 	"\vttl_seconds\x18\x01 \x01(\x03R\n" +
 	"ttlSeconds\x12\x19\n" +
@@ -1479,14 +1708,16 @@ const file_sdk_remote_api_fleet_v1_fleet_proto_rawDesc = "" +
 	"expires_at\x18\x03 \x01(\tR\texpiresAt\"+\n" +
 	"\x19RevokeServiceTokenRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x19\n" +
-	"\x17RevokeServiceTokenReply2\xe5\x06\n" +
+	"\x17RevokeServiceTokenReply2\xa1\b\n" +
 	"\fFleetService\x12P\n" +
 	"\n" +
 	"ListAgents\x12!.aiops.fleet.v1.ListAgentsRequest\x1a\x1f.aiops.fleet.v1.ListAgentsReply\x12J\n" +
 	"\bGetAgent\x12\x1f.aiops.fleet.v1.GetAgentRequest\x1a\x1d.aiops.fleet.v1.GetAgentReply\x12S\n" +
 	"\vRevokeAgent\x12\".aiops.fleet.v1.RevokeAgentRequest\x1a .aiops.fleet.v1.RevokeAgentReply\x12S\n" +
 	"\vPutPipeline\x12\".aiops.fleet.v1.PutPipelineRequest\x1a .aiops.fleet.v1.PutPipelineReply\x12Y\n" +
-	"\rListPipelines\x12$.aiops.fleet.v1.ListPipelinesRequest\x1a\".aiops.fleet.v1.ListPipelinesReply\x12n\n" +
+	"\rListPipelines\x12$.aiops.fleet.v1.ListPipelinesRequest\x1a\".aiops.fleet.v1.ListPipelinesReply\x12Y\n" +
+	"\rListRevisions\x12$.aiops.fleet.v1.ListRevisionsRequest\x1a\".aiops.fleet.v1.ListRevisionsReply\x12_\n" +
+	"\x0fRestoreRevision\x12&.aiops.fleet.v1.RestoreRevisionRequest\x1a$.aiops.fleet.v1.RestoreRevisionReply\x12n\n" +
 	"\x14CreateBootstrapToken\x12+.aiops.fleet.v1.CreateBootstrapTokenRequest\x1a).aiops.fleet.v1.CreateBootstrapTokenReply\x12n\n" +
 	"\x14RevokeBootstrapToken\x12+.aiops.fleet.v1.RevokeBootstrapTokenRequest\x1a).aiops.fleet.v1.RevokeBootstrapTokenReply\x12h\n" +
 	"\x12CreateServiceToken\x12).aiops.fleet.v1.CreateServiceTokenRequest\x1a'.aiops.fleet.v1.CreateServiceTokenReply\x12h\n" +
@@ -1504,7 +1735,7 @@ func file_sdk_remote_api_fleet_v1_fleet_proto_rawDescGZIP() []byte {
 	return file_sdk_remote_api_fleet_v1_fleet_proto_rawDescData
 }
 
-var file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_sdk_remote_api_fleet_v1_fleet_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
 var file_sdk_remote_api_fleet_v1_fleet_proto_goTypes = []any{
 	(*Agent)(nil),                       // 0: aiops.fleet.v1.Agent
 	(*Facts)(nil),                       // 1: aiops.fleet.v1.Facts
@@ -1520,51 +1751,61 @@ var file_sdk_remote_api_fleet_v1_fleet_proto_goTypes = []any{
 	(*PutPipelineReply)(nil),            // 11: aiops.fleet.v1.PutPipelineReply
 	(*ListPipelinesRequest)(nil),        // 12: aiops.fleet.v1.ListPipelinesRequest
 	(*ListPipelinesReply)(nil),          // 13: aiops.fleet.v1.ListPipelinesReply
-	(*CreateBootstrapTokenRequest)(nil), // 14: aiops.fleet.v1.CreateBootstrapTokenRequest
-	(*CreateBootstrapTokenReply)(nil),   // 15: aiops.fleet.v1.CreateBootstrapTokenReply
-	(*RevokeBootstrapTokenRequest)(nil), // 16: aiops.fleet.v1.RevokeBootstrapTokenRequest
-	(*RevokeBootstrapTokenReply)(nil),   // 17: aiops.fleet.v1.RevokeBootstrapTokenReply
-	(*CreateServiceTokenRequest)(nil),   // 18: aiops.fleet.v1.CreateServiceTokenRequest
-	(*CreateServiceTokenReply)(nil),     // 19: aiops.fleet.v1.CreateServiceTokenReply
-	(*RevokeServiceTokenRequest)(nil),   // 20: aiops.fleet.v1.RevokeServiceTokenRequest
-	(*RevokeServiceTokenReply)(nil),     // 21: aiops.fleet.v1.RevokeServiceTokenReply
-	nil,                                 // 22: aiops.fleet.v1.Agent.RemoteAttributesEntry
-	nil,                                 // 23: aiops.fleet.v1.Agent.LocalAttributesEntry
-	nil,                                 // 24: aiops.fleet.v1.CreateBootstrapTokenRequest.AttributesEntry
+	(*ListRevisionsRequest)(nil),        // 14: aiops.fleet.v1.ListRevisionsRequest
+	(*ListRevisionsReply)(nil),          // 15: aiops.fleet.v1.ListRevisionsReply
+	(*RestoreRevisionRequest)(nil),      // 16: aiops.fleet.v1.RestoreRevisionRequest
+	(*RestoreRevisionReply)(nil),        // 17: aiops.fleet.v1.RestoreRevisionReply
+	(*CreateBootstrapTokenRequest)(nil), // 18: aiops.fleet.v1.CreateBootstrapTokenRequest
+	(*CreateBootstrapTokenReply)(nil),   // 19: aiops.fleet.v1.CreateBootstrapTokenReply
+	(*RevokeBootstrapTokenRequest)(nil), // 20: aiops.fleet.v1.RevokeBootstrapTokenRequest
+	(*RevokeBootstrapTokenReply)(nil),   // 21: aiops.fleet.v1.RevokeBootstrapTokenReply
+	(*CreateServiceTokenRequest)(nil),   // 22: aiops.fleet.v1.CreateServiceTokenRequest
+	(*CreateServiceTokenReply)(nil),     // 23: aiops.fleet.v1.CreateServiceTokenReply
+	(*RevokeServiceTokenRequest)(nil),   // 24: aiops.fleet.v1.RevokeServiceTokenRequest
+	(*RevokeServiceTokenReply)(nil),     // 25: aiops.fleet.v1.RevokeServiceTokenReply
+	nil,                                 // 26: aiops.fleet.v1.Agent.RemoteAttributesEntry
+	nil,                                 // 27: aiops.fleet.v1.Agent.LocalAttributesEntry
+	nil,                                 // 28: aiops.fleet.v1.CreateBootstrapTokenRequest.AttributesEntry
 }
 var file_sdk_remote_api_fleet_v1_fleet_proto_depIdxs = []int32{
-	22, // 0: aiops.fleet.v1.Agent.remote_attributes:type_name -> aiops.fleet.v1.Agent.RemoteAttributesEntry
-	23, // 1: aiops.fleet.v1.Agent.local_attributes:type_name -> aiops.fleet.v1.Agent.LocalAttributesEntry
+	26, // 0: aiops.fleet.v1.Agent.remote_attributes:type_name -> aiops.fleet.v1.Agent.RemoteAttributesEntry
+	27, // 1: aiops.fleet.v1.Agent.local_attributes:type_name -> aiops.fleet.v1.Agent.LocalAttributesEntry
 	1,  // 2: aiops.fleet.v1.Agent.facts:type_name -> aiops.fleet.v1.Facts
 	0,  // 3: aiops.fleet.v1.ListAgentsReply.agents:type_name -> aiops.fleet.v1.Agent
 	0,  // 4: aiops.fleet.v1.GetAgentReply.agent:type_name -> aiops.fleet.v1.Agent
 	2,  // 5: aiops.fleet.v1.GetAgentReply.lines:type_name -> aiops.fleet.v1.SecretLine
 	9,  // 6: aiops.fleet.v1.PutPipelineReply.pipeline:type_name -> aiops.fleet.v1.Pipeline
 	9,  // 7: aiops.fleet.v1.ListPipelinesReply.pipelines:type_name -> aiops.fleet.v1.Pipeline
-	24, // 8: aiops.fleet.v1.CreateBootstrapTokenRequest.attributes:type_name -> aiops.fleet.v1.CreateBootstrapTokenRequest.AttributesEntry
-	3,  // 9: aiops.fleet.v1.FleetService.ListAgents:input_type -> aiops.fleet.v1.ListAgentsRequest
-	5,  // 10: aiops.fleet.v1.FleetService.GetAgent:input_type -> aiops.fleet.v1.GetAgentRequest
-	7,  // 11: aiops.fleet.v1.FleetService.RevokeAgent:input_type -> aiops.fleet.v1.RevokeAgentRequest
-	10, // 12: aiops.fleet.v1.FleetService.PutPipeline:input_type -> aiops.fleet.v1.PutPipelineRequest
-	12, // 13: aiops.fleet.v1.FleetService.ListPipelines:input_type -> aiops.fleet.v1.ListPipelinesRequest
-	14, // 14: aiops.fleet.v1.FleetService.CreateBootstrapToken:input_type -> aiops.fleet.v1.CreateBootstrapTokenRequest
-	16, // 15: aiops.fleet.v1.FleetService.RevokeBootstrapToken:input_type -> aiops.fleet.v1.RevokeBootstrapTokenRequest
-	18, // 16: aiops.fleet.v1.FleetService.CreateServiceToken:input_type -> aiops.fleet.v1.CreateServiceTokenRequest
-	20, // 17: aiops.fleet.v1.FleetService.RevokeServiceToken:input_type -> aiops.fleet.v1.RevokeServiceTokenRequest
-	4,  // 18: aiops.fleet.v1.FleetService.ListAgents:output_type -> aiops.fleet.v1.ListAgentsReply
-	6,  // 19: aiops.fleet.v1.FleetService.GetAgent:output_type -> aiops.fleet.v1.GetAgentReply
-	8,  // 20: aiops.fleet.v1.FleetService.RevokeAgent:output_type -> aiops.fleet.v1.RevokeAgentReply
-	11, // 21: aiops.fleet.v1.FleetService.PutPipeline:output_type -> aiops.fleet.v1.PutPipelineReply
-	13, // 22: aiops.fleet.v1.FleetService.ListPipelines:output_type -> aiops.fleet.v1.ListPipelinesReply
-	15, // 23: aiops.fleet.v1.FleetService.CreateBootstrapToken:output_type -> aiops.fleet.v1.CreateBootstrapTokenReply
-	17, // 24: aiops.fleet.v1.FleetService.RevokeBootstrapToken:output_type -> aiops.fleet.v1.RevokeBootstrapTokenReply
-	19, // 25: aiops.fleet.v1.FleetService.CreateServiceToken:output_type -> aiops.fleet.v1.CreateServiceTokenReply
-	21, // 26: aiops.fleet.v1.FleetService.RevokeServiceToken:output_type -> aiops.fleet.v1.RevokeServiceTokenReply
-	18, // [18:27] is the sub-list for method output_type
-	9,  // [9:18] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	9,  // 8: aiops.fleet.v1.ListRevisionsReply.revisions:type_name -> aiops.fleet.v1.Pipeline
+	9,  // 9: aiops.fleet.v1.RestoreRevisionReply.pipeline:type_name -> aiops.fleet.v1.Pipeline
+	28, // 10: aiops.fleet.v1.CreateBootstrapTokenRequest.attributes:type_name -> aiops.fleet.v1.CreateBootstrapTokenRequest.AttributesEntry
+	3,  // 11: aiops.fleet.v1.FleetService.ListAgents:input_type -> aiops.fleet.v1.ListAgentsRequest
+	5,  // 12: aiops.fleet.v1.FleetService.GetAgent:input_type -> aiops.fleet.v1.GetAgentRequest
+	7,  // 13: aiops.fleet.v1.FleetService.RevokeAgent:input_type -> aiops.fleet.v1.RevokeAgentRequest
+	10, // 14: aiops.fleet.v1.FleetService.PutPipeline:input_type -> aiops.fleet.v1.PutPipelineRequest
+	12, // 15: aiops.fleet.v1.FleetService.ListPipelines:input_type -> aiops.fleet.v1.ListPipelinesRequest
+	14, // 16: aiops.fleet.v1.FleetService.ListRevisions:input_type -> aiops.fleet.v1.ListRevisionsRequest
+	16, // 17: aiops.fleet.v1.FleetService.RestoreRevision:input_type -> aiops.fleet.v1.RestoreRevisionRequest
+	18, // 18: aiops.fleet.v1.FleetService.CreateBootstrapToken:input_type -> aiops.fleet.v1.CreateBootstrapTokenRequest
+	20, // 19: aiops.fleet.v1.FleetService.RevokeBootstrapToken:input_type -> aiops.fleet.v1.RevokeBootstrapTokenRequest
+	22, // 20: aiops.fleet.v1.FleetService.CreateServiceToken:input_type -> aiops.fleet.v1.CreateServiceTokenRequest
+	24, // 21: aiops.fleet.v1.FleetService.RevokeServiceToken:input_type -> aiops.fleet.v1.RevokeServiceTokenRequest
+	4,  // 22: aiops.fleet.v1.FleetService.ListAgents:output_type -> aiops.fleet.v1.ListAgentsReply
+	6,  // 23: aiops.fleet.v1.FleetService.GetAgent:output_type -> aiops.fleet.v1.GetAgentReply
+	8,  // 24: aiops.fleet.v1.FleetService.RevokeAgent:output_type -> aiops.fleet.v1.RevokeAgentReply
+	11, // 25: aiops.fleet.v1.FleetService.PutPipeline:output_type -> aiops.fleet.v1.PutPipelineReply
+	13, // 26: aiops.fleet.v1.FleetService.ListPipelines:output_type -> aiops.fleet.v1.ListPipelinesReply
+	15, // 27: aiops.fleet.v1.FleetService.ListRevisions:output_type -> aiops.fleet.v1.ListRevisionsReply
+	17, // 28: aiops.fleet.v1.FleetService.RestoreRevision:output_type -> aiops.fleet.v1.RestoreRevisionReply
+	19, // 29: aiops.fleet.v1.FleetService.CreateBootstrapToken:output_type -> aiops.fleet.v1.CreateBootstrapTokenReply
+	21, // 30: aiops.fleet.v1.FleetService.RevokeBootstrapToken:output_type -> aiops.fleet.v1.RevokeBootstrapTokenReply
+	23, // 31: aiops.fleet.v1.FleetService.CreateServiceToken:output_type -> aiops.fleet.v1.CreateServiceTokenReply
+	25, // 32: aiops.fleet.v1.FleetService.RevokeServiceToken:output_type -> aiops.fleet.v1.RevokeServiceTokenReply
+	22, // [22:33] is the sub-list for method output_type
+	11, // [11:22] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_sdk_remote_api_fleet_v1_fleet_proto_init() }
@@ -1578,7 +1819,7 @@ func file_sdk_remote_api_fleet_v1_fleet_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sdk_remote_api_fleet_v1_fleet_proto_rawDesc), len(file_sdk_remote_api_fleet_v1_fleet_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   25,
+			NumMessages:   29,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

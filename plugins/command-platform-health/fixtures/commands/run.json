@@ -1,0 +1,4 @@
+[
+  {"argv": ["platform-health", "test"], "outcome": "ok", "stdout": "the alert router hands the test alert to the receiver \"platform-health\", which hears of it within a minute and of its end after 5\n", "stderr": "nothing else proves that somebody reads it"},
+  {"argv": ["platform-health", "test", "--url", "metrics-store:8080"], "outcome": "usage", "stdout": "", "stderr": "is no address of an alert router"}
+]

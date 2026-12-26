@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -566,7 +568,9 @@ func changedRows(old, nw Composition, roles []Role) (changed, remounted map[stri
 	changed, remounted = map[string]bool{}, map[string]bool{}
 	for _, r := range nw.Rows {
 		fields := changedFields(lifted(before[r.ID].Row, r.Row), r.Row)
-		mounts := slices.ContainsFunc(fields, func(f FieldName) bool { return f != FieldRequired && f != FieldRoles })
+		mounts := slices.ContainsFunc(fields, func(f FieldName) bool {
+			return f != FieldRequired && f != FieldRoles && (f != FieldConfig || r.Plugin != pluginGroup)
+		})
 		remounted[r.ID] = act[r.ID] && (!was[r.ID] || mounts || remounted[r.Parent])
 		changed[r.ID] = remounted[r.ID] || act[r.ID] && len(fields) > 0
 	}
@@ -629,7 +633,7 @@ func (p *profileContext) Plan(ctx context.Context, from, to launch.Composition) 
 // catalog is the catalog service: the module table and the key table. It keeps the
 // Go values of the module table for boot, which builds the binding maps and the
 // loader's config from them; no method returns one. All of it is read-only after
-// construction but remote, signer and module, which boot sets before it provides the services.
+// construction but remote, signer, content and module, which boot sets before it provides the services.
 type catalog struct {
 	entries []launch.CatalogEntry
 	byID    map[string]launch.CatalogEntry
@@ -637,6 +641,7 @@ type catalog struct {
 	keys    map[string]kernel.AnyKey
 	remote  func(id string) (launch.CatalogEntry, bool) // profileContext.entry
 	signer  func(id string) string                      // profileContext.signer
+	content func() []launch.Carried                     // profileContext.content
 	module  func(id string) (launch.ModuleInfo, bool)   // profileContext.module
 	// The launcher indexes the registered values before providing the catalog.
 	// Availability checks may run before any row of a module reaches Apply.
@@ -660,6 +665,8 @@ func (c *catalog) Lookup(id string) (launch.CatalogEntry, bool) {
 }
 
 func (c *catalog) Signer(id string) string { return c.signer(id) }
+
+func (c *catalog) Content() []launch.Carried { return c.content() }
 
 func (c *catalog) Key(name string) (kernel.AnyKey, bool) {
 	k, ok := c.keys[name]

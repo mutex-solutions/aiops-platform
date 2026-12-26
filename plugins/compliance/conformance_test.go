@@ -131,13 +131,18 @@ func (s *site) unload(id string) {
 
 func (s *site) as(tenant string) context.Context { return tenantsfake.As(s.Context(), tenant) }
 
-// result is what a scanner says of a resource.
+// result is what a scanner says of a resource: a result of the list, or "excepted" for a skip that it
+// calls an exception.
 type result struct{ rule, resource, result, message string }
 
 // pushes sends one payload of a scope, as the job in the cluster of the customer does, and has it
 // taken in. It evaluates nothing.
 func (s *site) pushes(tenant, scanner, scope string, complete bool, at time.Time, results ...result) {
 	s.Helper()
+	s.delivers(tenant, listing(scanner, scope, complete, at, results...))
+}
+
+func listing(scanner, scope string, complete bool, at time.Time, results ...result) signals.Parsed {
 	p := signals.Parsed{CompleteSnapshot: complete, Snapshot: &signals.Snapshot{Cluster: "prod", Scanner: scanner, Scope: scope, TakenAt: at}}
 	if scope == signals.IndexScope {
 		for _, r := range results {
@@ -148,16 +153,28 @@ func (s *site) pushes(tenant, scanner, scope string, complete bool, at time.Time
 	for _, r := range results {
 		id := scanner + r.rule + r.resource
 		state := signals.Firing
+		excepted := r.result == "excepted"
+		if excepted {
+			r.result = "skip"
+		}
 		if r.result == "pass" || r.result == "skip" {
 			state = signals.Resolved
 		}
 		p.Signals = append(p.Signals, signals.Signal{Kind: signals.Finding, State: state, SourceID: id, IdempotencyKey: id,
-			Finding: &signals.FindingDetail{Rule: r.rule, Result: r.result, Severity: "medium", Resource: r.resource, Message: r.message}})
+			Finding: &signals.FindingDetail{Rule: r.rule, Result: r.result, Severity: "medium", Resource: r.resource, Message: r.message, Excepted: excepted}})
 	}
-	s.delivers(tenant, p)
+	return p
 }
 
 func (s *site) delivers(tenant string, p signals.Parsed) {
+	s.Helper()
+	s.emits(tenant, p)
+	if err := s.relay(); err != nil {
+		s.Fatal(err)
+	}
+}
+
+func (s *site) emits(tenant string, p signals.Parsed) {
 	s.Helper()
 	body, err := json.Marshal(p)
 	if err != nil {
@@ -171,9 +188,6 @@ func (s *site) delivers(tenant string, p signals.Parsed) {
 	if err := s.db.InTx(s.as(tenant), func(tx sql.Tx) error {
 		return s.out.EmitTx(tx, events.Event{Topic: signals.TopicReceived, Payload: said})
 	}); err != nil {
-		s.Fatal(err)
-	}
-	if err := s.relay(); err != nil {
 		s.Fatal(err)
 	}
 }

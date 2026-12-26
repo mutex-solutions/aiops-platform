@@ -153,7 +153,11 @@ if [ -n "$release" ]; then
 fi
 cat >&2 <<EOF
 mirror.sh: point the site at $to:
-  charts:   global.imageRegistry and the image of each role, with the same digests
+  charts, each image with the same digest:
+    aiops         global.imageRegistry=$to, and the image of each role
+    aiops-agent   k8s-monitoring.global.image.registry=$to for the collectors and the hooks,
+                  k8s-monitoring.global.imageRegistry=$to for the rest of the packaged chart,
+                  ctl.authorities=$to/grafana/alloy, and ctl.image
   compose:  a mirror of each registry in the configuration of the container runtime
   dist.yaml, trust.yaml and dist use: the repository of the release below $to
 EOF

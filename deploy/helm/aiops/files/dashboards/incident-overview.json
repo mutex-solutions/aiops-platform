@@ -1,0 +1,811 @@
+{
+  "uid": "aiops-incidents",
+  "title": "Incidents",
+  "description": "What is open, how much there is of it and how long it takes to end.",
+  "tags": [
+    "aiops"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "refresh": "1m",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "templating": {
+    "list": []
+  },
+  "annotations": {
+    "list": [
+      {
+        "name": "Changes",
+        "enable": true,
+        "hide": false,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "iconColor": "blue",
+        "target": {
+          "type": "tags",
+          "tags": [
+            "aiops",
+            "change"
+          ],
+          "matchAny": false,
+          "limit": 100
+        }
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "AIOps",
+      "type": "dashboards",
+      "tags": [
+        "aiops"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": false,
+      "icon": "external link",
+      "targetBlank": false
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Open now",
+      "description": "Incidents that have not ended.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT count(*) AS open FROM casefile.incident_view WHERE open"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Open at P1 or P2",
+      "description": "Those of the two highest priorities.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT count(*) AS urgent FROM casefile.incident_view WHERE open AND priority <= 'P2'"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Escalated",
+      "description": "Open incidents that wait for a person.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT count(*) AS escalated FROM casefile.incident_view WHERE state = 'escalated'"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Median time to resolve",
+      "description": "Of the incidents that were resolved in the range.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "none",
+          "unit": "s",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM closed_at - opened_at)) AS median FROM casefile.incident_view WHERE state = 'resolved' AND $__timeFilter(closed_at)"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Opened per day",
+      "description": "By the priority that the incident has now.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "barAlignment": 0,
+            "barWidthFactor": 0.8,
+            "fillOpacity": 80,
+            "lineWidth": 0,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "P1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "P2"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "P3"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "P4"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT $__timeGroupAlias(opened_at, '1d', 0), priority AS metric, count(*) AS value FROM casefile.incident_view WHERE $__timeFilter(opened_at) GROUP BY 1, 2 ORDER BY 1, 2"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Incidents",
+      "description": "Those that are open and those of the range, the newest first.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 24,
+        "h": 14
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": ""
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Incident"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open",
+                    "url": "/d/aiops-incident?var-incident=${__value.raw:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Priority"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "P1": {
+                        "text": "P1",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "P2": {
+                        "text": "P2",
+                        "color": "orange",
+                        "index": 1
+                      },
+                      "P3": {
+                        "text": "P3",
+                        "color": "yellow",
+                        "index": 2
+                      },
+                      "P4": {
+                        "text": "P4",
+                        "color": "blue",
+                        "index": 3
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "failed": {
+                        "text": "failed",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "uncertain": {
+                        "text": "uncertain",
+                        "color": "red",
+                        "index": 1
+                      },
+                      "escalated": {
+                        "text": "escalated",
+                        "color": "red",
+                        "index": 2
+                      },
+                      "degraded": {
+                        "text": "degraded",
+                        "color": "red",
+                        "index": 3
+                      },
+                      "deaf": {
+                        "text": "deaf",
+                        "color": "red",
+                        "index": 4
+                      },
+                      "awaiting_approval": {
+                        "text": "awaiting_approval",
+                        "color": "orange",
+                        "index": 5
+                      },
+                      "pending_approval": {
+                        "text": "pending_approval",
+                        "color": "orange",
+                        "index": 6
+                      },
+                      "remediating": {
+                        "text": "remediating",
+                        "color": "orange",
+                        "index": 7
+                      },
+                      "applying": {
+                        "text": "applying",
+                        "color": "orange",
+                        "index": 8
+                      },
+                      "verifying": {
+                        "text": "verifying",
+                        "color": "orange",
+                        "index": 9
+                      },
+                      "rolling_back": {
+                        "text": "rolling_back",
+                        "color": "orange",
+                        "index": 10
+                      },
+                      "lapsed": {
+                        "text": "lapsed",
+                        "color": "orange",
+                        "index": 11
+                      },
+                      "open": {
+                        "text": "open",
+                        "color": "blue",
+                        "index": 12
+                      },
+                      "investigating": {
+                        "text": "investigating",
+                        "color": "blue",
+                        "index": 13
+                      },
+                      "running": {
+                        "text": "running",
+                        "color": "blue",
+                        "index": 14
+                      },
+                      "waiting": {
+                        "text": "waiting",
+                        "color": "blue",
+                        "index": 15
+                      },
+                      "planned": {
+                        "text": "planned",
+                        "color": "blue",
+                        "index": 16
+                      },
+                      "approved": {
+                        "text": "approved",
+                        "color": "blue",
+                        "index": 17
+                      },
+                      "applied": {
+                        "text": "applied",
+                        "color": "blue",
+                        "index": 18
+                      },
+                      "new": {
+                        "text": "new",
+                        "color": "blue",
+                        "index": 19
+                      },
+                      "resolved": {
+                        "text": "resolved",
+                        "color": "green",
+                        "index": 20
+                      },
+                      "completed": {
+                        "text": "completed",
+                        "color": "green",
+                        "index": 21
+                      },
+                      "rolled_back": {
+                        "text": "rolled_back",
+                        "color": "green",
+                        "index": 22
+                      },
+                      "synced": {
+                        "text": "synced",
+                        "color": "green",
+                        "index": 23
+                      },
+                      "passed": {
+                        "text": "passed",
+                        "color": "green",
+                        "index": 24
+                      },
+                      "closed": {
+                        "text": "closed",
+                        "color": "green",
+                        "index": 25
+                      },
+                      "polling": {
+                        "text": "polling",
+                        "color": "green",
+                        "index": 26
+                      },
+                      "complete": {
+                        "text": "complete",
+                        "color": "green",
+                        "index": 27
+                      },
+                      "merged": {
+                        "text": "merged",
+                        "color": "text",
+                        "index": 28
+                      },
+                      "denied": {
+                        "text": "denied",
+                        "color": "text",
+                        "index": 29
+                      },
+                      "expired": {
+                        "text": "expired",
+                        "color": "text",
+                        "index": 30
+                      },
+                      "not_evaluated": {
+                        "text": "not_evaluated",
+                        "color": "text",
+                        "index": 31
+                      },
+                      "excepted": {
+                        "text": "excepted",
+                        "color": "text",
+                        "index": 32
+                      },
+                      "revoked": {
+                        "text": "revoked",
+                        "color": "text",
+                        "index": 33
+                      },
+                      "cancelled": {
+                        "text": "cancelled",
+                        "color": "text",
+                        "index": 34
+                      },
+                      "incomplete": {
+                        "text": "incomplete",
+                        "color": "text",
+                        "index": 35
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Incident"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Priority"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Alerts"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Firing"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Analyses"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Opened"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ended"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT id AS \"Incident\", priority AS \"Priority\", state AS \"State\", title AS \"Title\", correlation_key AS \"On\", alerts AS \"Alerts\", firing AS \"Firing\", runs AS \"Analyses\", opened_at AS \"Opened\", closed_at AS \"Ended\" FROM casefile.incident_view WHERE open OR $__timeFilter(opened_at) ORDER BY opened_at DESC LIMIT 500"
+        }
+      ]
+    }
+  ]
+}

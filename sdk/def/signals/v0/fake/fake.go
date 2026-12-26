@@ -64,9 +64,10 @@ type group struct {
 	raw    signals.RawGroup
 	name   string // of the contribution
 	route  signals.Route
-	status string // waiting, read or refused
-	why    error  // of a refused one
-	ids    []string
+	status string   // waiting, read or refused
+	why    error    // of a refused one
+	ids    []string // non-nil once read, until refused
+	found  []*signals.FindingDetail
 }
 
 // Plugin is the plugin of a fake that no test reaches.
@@ -261,7 +262,7 @@ func (f *Fake) Work(ctx context.Context, id string) error {
 	}
 	var p *signals.Parsed
 	var refused error
-	err = a.calls(ctx, h.Tenant(), e, func(ctx context.Context) (err error) {
+	if err = a.calls(ctx, h.Tenant(), e, func(ctx context.Context) (err error) {
 		if p, err = e.Value.i.Parse(ctx, &raw); err == nil {
 			err = p.Check()
 		}
@@ -269,22 +270,22 @@ func (f *Fake) Work(ctx context.Context, id string) error {
 			refused, err = err, nil
 		}
 		return err
-	})
-	if err != nil {
+	}); err != nil {
 		return err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if refused != nil {
-		g.status, g.why = "refused", refused
+		g.status, g.why, g.ids, g.found = "refused", refused, nil, nil
 		return nil
 	}
-	g.status, g.Truncated, g.CompleteSnapshot, g.Snapshot, g.ids = "read", p.Truncated, p.CompleteSnapshot, p.Snapshot, nil
+	g.status, g.why, g.Truncated, g.CompleteSnapshot, g.Snapshot, g.ids, g.found = "read", nil, p.Truncated, p.CompleteSnapshot, p.Snapshot, []string{}, nil
 	for _, s := range p.Signals {
 		v := signals.Stored{Signal: s, ID: digest(g.Row, s.IdempotencyKey, string(s.State)), Row: g.Row, Family: g.Family, Group: id, Seen: g.Received, NoResolve: route.NoResolve}
 		if old, ok := f.stored[[2]string{at[0], v.ID}]; ok {
-			old.Signal, old.Group, old.Seen = s, id, g.Received
 			v = old
+			v.Signal, v.Group, v.Seen, v.FirstResolved = s, id, g.Received, time.Time{}
+			v = signals.Joined(old, v, f.stored[[2]string{at[0], digest(g.Row, s.IdempotencyKey, string(signals.Firing))}].Seen)
 		} else if v, err = a.normal.RunWith(ctx, kernel.Unscoped, v, func(_ context.Context, v signals.Stored) (signals.Stored, error) {
 			return signals.Normalized(v, route.DefaultLabelMap, f.maps[at[0]+"/severity/"], f.maps[at[0]+"/label/"], f.maps[at[0]+"/label/"+g.Row]), nil
 		}); err != nil {
@@ -292,10 +293,13 @@ func (f *Fake) Work(ctx context.Context, id string) error {
 		}
 		if v.Kind == signals.Alert {
 			v.Placement = place(v)
+			if end, ok := f.stored[[2]string{at[0], digest(g.Row, s.IdempotencyKey, string(signals.Resolved))}]; ok && s.State == signals.Firing && end.Seen.After(v.Seen) {
+				v.Placement.Rule = "ended"
+			}
 			v.Criticality = f.maps[at[0]+"/criticality/"].Words[v.Placement.Key.String()]
 		}
 		f.stored[[2]string{at[0], v.ID}] = v
-		g.ids = append(g.ids, v.ID)
+		g.ids, g.found = append(g.ids, v.ID), append(g.found, s.Finding)
 	}
 	return nil
 }
@@ -539,15 +543,19 @@ func (a *activation) answer(w http.ResponseWriter, r *http.Request, name string,
 func (a *activation) keep(ctx context.Context, e tenants.Entry[entry], route signals.Route, body []byte) (id string, repeat bool) {
 	a.f.AddTenant(ctx, "Ingest", body)
 	h, _ := tenants.FromContext(ctx)
-	id, now := digest(e.Value.path, string(body)), a.f.Now()
+	id, now := digest(e.Value.path, route.Suffix, string(body)), a.f.Now()
 	a.f.mu.Lock()
 	defer a.f.mu.Unlock()
 	at := [2]string{h.Tenant(), id}
-	if g := a.f.groups[at]; g != nil && now.Sub(g.Received) < again {
+	g := a.f.groups[at] // one that was read says what it said until it is read again
+	if g == nil {
+		g = &group{}
+		a.f.groups[at] = g
+	} else if now.Sub(g.Received) < again {
 		return id, true
 	}
-	raw := signals.RawGroup{Family: route.Family, Suffix: route.Suffix, Body: slices.Clone(body), Received: now}
-	a.f.groups[at] = &group{Group: signals.Group{ID: id, Row: e.Value.path, Family: route.Family, Received: now}, raw: raw, name: e.Name, route: route, status: "waiting"}
+	g.ID, g.Row, g.Family, g.Received, g.name, g.route, g.status = id, e.Value.path, route.Family, now, e.Name, route, "waiting"
+	g.raw = signals.RawGroup{Family: route.Family, Suffix: route.Suffix, Body: slices.Clone(body), Received: now}
 	return id, false
 }
 
@@ -607,12 +615,13 @@ func (r registry) Group(ctx context.Context, id string) (signals.Group, error) {
 	}
 	defer leave()
 	g := r.a.f.groups[[2]string{tenant, id}]
-	if g == nil || g.status != "read" {
+	if g == nil || g.ids == nil {
 		return signals.Group{}, signals.ErrUnknown
 	}
 	out := g.Group
-	for _, id := range g.ids {
+	for i, id := range g.ids {
 		out.Signals = append(out.Signals, r.a.f.stored[[2]string{tenant, id}])
+		out.Signals[i].Finding = g.found[i]
 	}
 	return out, nil
 }

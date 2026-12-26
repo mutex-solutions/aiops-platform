@@ -90,7 +90,7 @@ func (s *site) start(ids ...string) {
 		list = append(list, id)
 	}
 	s.provider = s.root.Plugin(tenantlifecycle.Plugin, map[string]any{"tenants": list, "attempts": s.attempts})
-	if err := s.provider.Await(s.Context()); err != nil {
+	if err := errors.Join(s.provider.Await(s.Context()), s.root.Settle(s.Context())); err != nil { // the child that binds its metrics too, or a count of a busy moment is lost
 		s.Fatal(err)
 	}
 	s.reads = <-s.view

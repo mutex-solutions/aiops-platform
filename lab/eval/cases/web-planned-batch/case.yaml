@@ -1,0 +1,11 @@
+# The batch that makes the pictures of the season smaller uses the memory of the web host for an hour, as
+# its own lines announce. Nothing is broken.
+version: 1
+id: web-planned-batch
+target: none
+needs: [host]
+path: host
+inject:   {run: inject.sh, timeout: 2m}
+tookHold: {run: took-hold.sh, timeout: 10m}
+heal:     {run: heal.sh, timeout: 5m}
+healed:   {run: healed.sh, timeout: 15m}

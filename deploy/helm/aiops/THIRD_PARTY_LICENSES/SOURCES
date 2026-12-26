@@ -9,3 +9,9 @@ grafana 14.4.1 https://github.com/grafana-community/helm-charts sha256:08fcc1f99
 loki 21.2.0 https://github.com/grafana-community/helm-charts sha256:d61d6fab49f33e5edad7a04f655649d36b25626e46e1ffc5dc1b385a07f4851f
 rollout-operator 0.54.0 https://github.com/grafana/helm-charts in loki-21.2.0, at loki/charts/rollout-operator
 tempo 3.2.1 https://github.com/grafana-community/helm-charts sha256:3389c896bd3c8f2a54f054ac00eb1881c34eff2b8e53053e3ad42c9f394925c3
+
+The two rule files in files/rules start in part from rules of the works below and were changed. Both are
+under the Apache License 2.0, and rules-NOTICE has the notice of each.
+
+kubernetes-mixin version-1.5.6 https://github.com/kubernetes-monitoring/kubernetes-mixin
+node-mixin v1.12.1 https://github.com/prometheus/node_exporter

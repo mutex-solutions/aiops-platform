@@ -42,7 +42,7 @@ func TestRemoteSuiteTest(t *testing.T) {
 		name string
 		body func(t testing.TB)
 	}{
-		{"the test distribution serves three registries and probe", func(t testing.TB) {
+		{"the test distribution serves four registries and probe", func(t testing.TB) {
 			d := read(t, "test/dist/distribution.yaml")
 			src, err := RemoteSuiteTest(d)
 			for _, want := range []string{rootModule + "/internal/remotesuite", rootModule + "/sdk/def/launch/v0/fake", rootModule + "/sdk/def/sidecars/v0/fake",
@@ -50,6 +50,7 @@ func TestRemoteSuiteTest(t *testing.T) {
 				rootModule + "/sdk/def/blob/v0/fake", rootModule + "/sdk/def/kv/v0/fake", rootModule + "/sdk/def/metrics/v0/fake",
 				rootModule + "/sdk/def/secrets/v0/fake", rootModule + "/sdk/def/tracer/v0/fake",
 				fmt.Sprintf(`{Name: "echoers", Revision: %d,`, d.Serves.Definitions["echoers"][0].Suite), fmt.Sprintf(`{Name: "notifiers", Revision: %d,`, d.Serves.Definitions["notifiers"][0].Suite), fmt.Sprintf(`{Name: "stampers", Revision: %d,`, d.Serves.Definitions["stampers"][0].Suite),
+				fmt.Sprintf(`{Name: "signals", Revision: %d,`, d.Serves.Definitions["signals"][0].Suite), `.Fixtures(t, os.Getenv(remotesuite.RunVar)+"/fixtures/signals")...), root })`,
 				rootModule + "/test/dist/def/probe/v0/fake", at(src, `{Definition: "probe", Need: kernel.Need(d6.Key), Want: kernel.Want(d6.Key)`),
 				at(src, `d6.Raw.Use("default"), d6.Seen.Use("early"), d6.Seen.Use("late"), d6.Signed.Use("default")`), "func TestActivation(t *testing.T)", "func TestSuites(t *testing.T)"} {
 				if err != nil || !strings.Contains(string(src), want) {
@@ -169,6 +170,7 @@ func TestRemoteSuiteFileServesKV(t *testing.T) {
 	}
 	for name, form := range map[string][3]bool{ // the need, the want and the wire form
 		"kv": {true, true, true}, "blob": {true, true, true}, "secrets": {true, false, true}, "tenants": {true, false, true}, "metrics": {false, true, false}, "tracer": {false, true, false}, "audit": {true, false, true},
+		"llm": {true, false, false}, // the proxy answers it from the runs that it serves
 	} {
 		line := callbackOf(src, name)
 		if got := [3]bool{strings.Contains(line, "Need: kernel.Need("), strings.Contains(line, "Want: kernel.Want("), strings.Contains(line, ".Serve(")}; got != form {
@@ -177,6 +179,31 @@ func TestRemoteSuiteFileServesKV(t *testing.T) {
 		if adapter := rootModule + "/sdk/remote/def/" + name + "/v0"; !strings.Contains(string(src), strconv.Quote(adapter)) {
 			t.Errorf("the file imports no %s", adapter)
 		}
+	}
+}
+
+// The suite of harnesses mounts the fakes of the tenants and of the models itself, on a root that has the mint
+// of the run, and tools, which is marked both, has the fake of its registry and no second one.
+func TestRemoteSuiteFileKnowsAHarness(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "dist", "distribution.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := boot.ReadDistribution("dist/distribution.yaml", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := RemoteSuiteTest(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`{Name: "harnesses", Revision: 1, Brings: []string{"llm", "tenants"}, Registry:`, `{Name: "tools", Revision: 1, Registry:`} {
+		if !strings.Contains(string(src), want) {
+			t.Errorf("the file has no %s", want)
+		}
+	}
+	if !regexp.MustCompile(`c\d+\.Contribution\(f, tenants\.MintKey\)`).Match(src) || strings.Contains(string(src), `{Definition: "tools"`) {
+		t.Errorf("the suite of harnesses is not told of the mint, or tools has a second fake:\n%s", src)
 	}
 }
 
@@ -195,13 +222,13 @@ func TestReleaseWithACallbackAndNoFakeFails(t *testing.T) {
 	server := []Package{{ImportPath: rootModule + "/boot", Module: Module{Path: rootModule}}}
 	marks := func(drop string) error {
 		var graph []Package
-		for _, name := range []string{"echoers", "notifiers", "stampers"} {
+		for _, name := range []string{"echoers", "harnesses", "notifiers", "signals", "stampers", "tools"} {
 			graph = append(graph, Package{ImportPath: rootModule + "/sdk/def/" + name + "/v0/conformance", Module: Module{Path: rootModule}})
 		}
-		for _, name := range []string{"blob", "kv", "metrics", "secrets", "tracer", "launch", "sidecars", "tenants", "approval", "audit", "changes", "pii"} {
+		for _, name := range []string{"blob", "kv", "llm", "metrics", "secrets", "tracer", "launch", "sidecars", "tenants", "approval", "audit", "changes", "pii"} {
 			graph = append(graph, Package{ImportPath: rootModule + "/sdk/def/" + name + "/v0/fake", Module: Module{Path: rootModule}})
 		}
-		for _, name := range []string{"approval", "audit", "blob", "changes", "echoers", "kv", "metrics", "notifiers", "secrets", "stampers", "tenants", "tracer"} {
+		for _, name := range []string{"approval", "audit", "blob", "changes", "echoers", "harnesses", "kv", "llm", "metrics", "notifiers", "secrets", "signals", "stampers", "tenants", "tools", "tracer"} {
 			graph = append(graph, Package{ImportPath: rootModule + "/sdk/remote/def/" + name + "/v0", Module: Module{Path: rootModule}})
 		}
 		return remoteMarks(d, slices.DeleteFunc(graph, func(p Package) bool { return p.ImportPath == drop }), server)
@@ -212,7 +239,7 @@ func TestReleaseWithACallbackAndNoFakeFails(t *testing.T) {
 	if err := marks(rootModule + "/sdk/def/pii/v0/fake"); err == nil || !strings.Contains(err.Error(), "with a hook marked remote, and the binary links no "+rootModule+"/sdk/def/pii/v0/fake") {
 		t.Errorf("a binary with gates and no fake of pii: %v", err)
 	}
-	for name, mark := range map[string]string{"approval": "no", "audit": "callback", "blob": "callback", "changes": "no", "kv": "callback", "metrics": "callback", "secrets": "callback", "tenants": "callback", "tracer": "callback"} {
+	for name, mark := range map[string]string{"approval": "no", "audit": "callback", "blob": "callback", "changes": "no", "kv": "callback", "llm": "callback", "metrics": "callback", "secrets": "callback", "tenants": "callback", "tracer": "callback"} {
 		refused := func(t testing.TB, pkg string) {
 			want := "the served major " + name + "@" + d.Serves.Definitions[name][0].Version + " is marked " + mark + ", and the binary links no " + pkg
 			if err := marks(pkg); err == nil || !strings.Contains(err.Error(), want) {
@@ -252,7 +279,7 @@ func TestTheMarksOfTheRemoteBinaryFailClosed(t *testing.T) {
 	links := func(drop string, more ...Package) []Package {
 		out := []Package{{ImportPath: "testing", Standard: true}}
 		for _, p := range []string{"/internal/remotesuite", "/sdk/def/echoers/v0/conformance", "/sdk/remote/def/echoers/v0", "/sdk/def/stampers/v0/conformance",
-			"/sdk/remote/def/stampers/v0", "/sdk/remote/def/approval/v0", "/sdk/remote/def/audit/v0", "/sdk/remote/def/changes/v0", "/sdk/def/approval/v0/fake", "/sdk/def/audit/v0/fake", "/sdk/def/changes/v0/fake", "/sdk/def/pii/v0/fake", "/sdk/def/notifiers/v0/conformance", "/sdk/remote/def/notifiers/v0", "/sdk/remote/def/blob/v0", "/sdk/remote/def/kv/v0", "/sdk/remote/def/metrics/v0", "/sdk/remote/def/secrets/v0", "/sdk/remote/def/tenants/v0", "/sdk/remote/def/tracer/v0", "/sdk/def/blob/v0/fake", "/sdk/def/kv/v0/fake", "/sdk/def/metrics/v0/fake", "/sdk/def/secrets/v0/fake", "/sdk/def/tenants/v0/fake", "/sdk/def/tracer/v0/fake", "/test/dist/def/probe/v0/fake", "/sdk/def/launch/v0/fake", "/sdk/def/sidecars/v0/fake", "/sdk/testkit/kerneltest"} {
+			"/sdk/remote/def/stampers/v0", "/sdk/def/harnesses/v0/conformance", "/sdk/remote/def/harnesses/v0", "/sdk/def/tools/v0/conformance", "/sdk/remote/def/tools/v0", "/sdk/def/llm/v0/fake", "/sdk/remote/def/llm/v0", "/sdk/remote/def/approval/v0", "/sdk/remote/def/audit/v0", "/sdk/remote/def/changes/v0", "/sdk/def/approval/v0/fake", "/sdk/def/audit/v0/fake", "/sdk/def/changes/v0/fake", "/sdk/def/pii/v0/fake", "/sdk/def/notifiers/v0/conformance", "/sdk/remote/def/notifiers/v0", "/sdk/def/signals/v0/conformance", "/sdk/remote/def/signals/v0", "/sdk/remote/def/blob/v0", "/sdk/remote/def/kv/v0", "/sdk/remote/def/metrics/v0", "/sdk/remote/def/secrets/v0", "/sdk/remote/def/tenants/v0", "/sdk/remote/def/tracer/v0", "/sdk/def/blob/v0/fake", "/sdk/def/kv/v0/fake", "/sdk/def/metrics/v0/fake", "/sdk/def/secrets/v0/fake", "/sdk/def/tenants/v0/fake", "/sdk/def/tracer/v0/fake", "/test/dist/def/probe/v0/fake", "/sdk/def/launch/v0/fake", "/sdk/def/sidecars/v0/fake", "/sdk/testkit/kerneltest"} {
 			if p != drop {
 				out = append(out, pkg(rootModule+p))
 			}
@@ -272,6 +299,8 @@ func TestTheMarksOfTheRemoteBinaryFailClosed(t *testing.T) {
 			no + "the served major echoers@0.2 is marked contrib, and the binary links no " + rootModule + "/sdk/def/echoers/v0/conformance"},
 		{"a contrib definition whose adapter the binary lacks", links("/sdk/remote/def/stampers/v0"),
 			no + "the served major stampers@0.2 is marked contrib, and the binary links no " + rootModule + "/sdk/remote/def/stampers/v0"},
+		{"a definition of both marks whose adapter the binary lacks", links("/sdk/remote/def/tools/v0"),
+			no + "the served major tools@0.1 is marked both, and the binary links no " + rootModule + "/sdk/remote/def/tools/v0"},
 		{"a callback definition whose fake the binary lacks", links("/test/dist/def/probe/v0/fake"),
 			no + "the served major probe@0.1 is marked callback, and the binary links no " + rootModule + "/test/dist/def/probe/v0/fake"},
 		{"a definition that the proxy fiber injects whose fake the binary lacks", links("/sdk/def/sidecars/v0/fake"),

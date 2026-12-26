@@ -1,0 +1,51 @@
+# The default provider map of the release test: each role with the row that a shipped profile has for it, and
+# no row of an optional upstream plugin (00-decisions.md section 7.1, leg F2). No on-call provider ships in
+# 0.1.0 and none is bound (ADR-055), and no profile lists a chat surface.
+name: default
+rows:
+  people: identity-oidc
+  alerts: signal-ingest-alert-webhook
+  deployments: pillar-change:signal-ingest-gitops-webhook
+  findings: pillar-compliance:signal-ingest-policyreport
+  model: llm-provider-openai-compatible
+  harness: harness-native
+  logs: tool-logs-query
+  runbooks: pillar-incident:tool-runbook-fetch
+  cluster: pillar-incident:tool-kubernetes-read
+  executor: pillar-incident:remediation-executor-kubernetes
+  leases: pillar-incident:lease-kubernetes
+  notices: notifier-webhook
+  annotations: annotator
+  onCall: ""
+  chat: ""
+
+# What an operator writes for these rows. It turns no row off, and no row on that is there for something else
+# than a role above. The window in which the checks after a write look is 15 minutes where nobody says
+# another one: a replay, whose alert ends at once or not at all, waits for the end of a shorter one.
+layer: |
+  - {id: identity-oidc, enabled: true, config: {issuer: {{json .Issuer}}, audience: aiops, tenant: default}}
+  - {id: tenant-directory, config: {admins: [{subject: {{json (.Subject "amy")}}, role: tenant-admin}, {subject: {{json (.Subject "ann")}}, role: operator}, {subject: {{json (.Subject "bob")}}, role: approver}]}}
+  - {id: llm-provider-openai-compatible, enabled: true, config: {baseURL: {{json .Model}}}}
+  - id: llm-gateway
+    config:
+      models: [{alias: default, provider: openai-compatible, model: recorded, price: {inputPerMillion: "0", cachedInputPerMillion: "0", outputPerMillion: "0"}, contextTokens: 32768, outputTokens: 4096}]
+  - {id: "pillar-incident:tool-kubernetes-read", config: {kubeconfig: cluster}}
+  - {id: "pillar-incident:remediation-executor-kubernetes", config: {window: 30s, clusters: {prod: {address: {{json .Cluster}}, authority: {{json .Authority}}, credential: token}}}}
+  - {id: "pillar-incident:lease-kubernetes", config: {clusters: {prod: {address: {{json .Cluster}}, authority: {{json .Authority}}, issuer: token}}}}
+  - {id: notifier-webhook, config: {receives: [incidents, approvals, digests, pages], url: {{json .Inbox}}}}
+  - {id: annotator, config: {url: {{json .Dashboards}}}}
+
+secrets:
+  - {scope: aiops/metrics-query-http, name: service-token, token: "metrics:read"}
+  - {scope: aiops/logs-query-http, name: service-token, token: "logs:read"}
+  - {scope: aiops/tool-traces-query, name: service-token, token: "traces:read"}
+  - {scope: aiops/tool-kubernetes-read, name: cluster, value: "{{.Kubeconfig}}"}
+  - {scope: aiops/remediation-executor-kubernetes, name: token, value: "{{.Reader}}"}
+  - {scope: aiops/lease-kubernetes, name: token, value: "{{.LeaseIssuer}}"}
+  - {scope: aiops/annotator, name: annotation-token, value: "{{.DashboardToken}}"}
+
+scanners:
+  - {name: kyverno, format: openreports, file: ../testdata/leg-a/reports.json, reports: true}
+  - {name: kubescape, format: kubescape, file: ../testdata/leg-a/posture-scan.json}
+
+recordings: ../testdata/leg-a

@@ -172,7 +172,8 @@ func TestDistributionHoldsTheReleaseTablePlusTheTestPlugins(t *testing.T) {
 	// (04-c3-agent-fleet-gateway.md sections 2.4 and 4), and of S8a the two query rows with
 	// their consumer query-probe (03-c3-kernel.md section 5) and the two providers of models
 	// with the gateway that dispatches them (00-decisions.md section 2.1 row 13), its consumer
-	// llm-probe, and of S5 pii-pseudonym
+	// llm-probe, tools with its consumer tools-probe, the three tools of telemetry, tool-kubernetes-read and tool-mcp,
+	// agent-runs, ask-api and command-ask, command-eval, the loop with its four rows, and of S5 pii-pseudonym
 	// and notifications, the dispatcher of notifiers, with its consumer
 	// notifiers-probe (ADR-066 decisions 12 to 14), and of S4a audit-chain, tenant-lifecycle
 	// with its listener create-listener (ADR-065 decision 11), and tenant-directory with
@@ -187,9 +188,14 @@ func TestDistributionHoldsTheReleaseTablePlusTheTestPlugins(t *testing.T) {
 	// and auth-endpoints and auth-keys (as built, 2026-12-24), of S6a plugin-manager
 	// with its consumer manager-probe (ADR-067 decision 1), and of S5 command-audit (ADR-066 decision 17); and of S8b
 	// signal-core with its four rows (ADR-047, the addition on signals), correlate, which it asks, storm-mode,
-	// and the test provider of incidents that both read; and the toys of test/policy-bypass: freeze-toy, freeze-tree,
-	// rogue-approval and rogue-consumer.
-	if len(d.Registry.Modules) != 153 {
+	// casefile, which provides the incidents that both read, router, command-incident, paging, and pages-probe, its provider,
+	// remediation-executor-kubernetes, lease-kubernetes and verify-alert-cleared, context-pack and rca-contract, and
+	// content with tool-change-lookup, tool-runbook-fetch and tool-oncall-who, and of the exit of S8a the harness of tenant
+	// scope harness-toy and rogue-agent; and chat with its consumer chat-probe (ADR-066, the addition on chat), the six
+	// rows of the two Slack bundles, and command-findings, command-signals and command-platform-health, command-change and command-lease; annotator with its consumer annotations-probe; reload-watch-files; and the toys of
+	// test/policy-bypass: freeze-toy, freeze-tree, rogue-approval and rogue-consumer; and the three plugins of the
+	// external harness, which the release holds back.
+	if len(d.Registry.Modules) != 205 {
 		t.Fatalf("%d modules", len(d.Registry.Modules))
 	}
 	// The test table is the release table plus the test plugins, never the other way.
@@ -263,6 +269,9 @@ func TestShipsTheReleaseFilesUnderItsOwn(t *testing.T) {
 }
 
 func TestSmokeProfileInProcess(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	p := start(t, "smoke")
 	p.ready()
 	waitState(t, p, func(s teststate.State) bool { return s.Ready }) // set by the readiness row
@@ -285,6 +294,9 @@ func TestSmokeProfileInProcess(t *testing.T) {
 // §1.5): on the signed manifest the binary embeds and the same home, its digest is the
 // digest the process booted, the module of each plugin included (ADR-060 decision 20).
 func TestRenderComposesWhatTheProcessBooted(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	p := start(t, "smoke")
 	p.ready()
 	booted := p.readStatus().Digest
@@ -341,6 +353,9 @@ func TestSmokeStateShowsEveryRowActive(t *testing.T) {
 }
 
 func TestFaultRows(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	// For each patch: the exit code, or running (then the process is stopped and its
 	// code is ExitOK), and a substring of stderr.
 	tests := []struct {
@@ -500,6 +515,9 @@ func TestRequiredReferenceBootsOnTheReleaseRequiredSet(t *testing.T) {
 }
 
 func TestUnresolvedReferenceFollowsTheMatrix(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	p := start(t, "smoke", "refs-unresolved.optional")
 	p.ready()
 	if code := p.stop(); code != boot.ExitOK || !strings.Contains(p.errb.String(), `"fault" is FAILED`) || !strings.Contains(p.errb.String(), "does not resolve") {
@@ -522,6 +540,9 @@ func TestUnresolvedReferenceFollowsTheMatrix(t *testing.T) {
 // restart-policy holds its retries while the operation is in flight (ADR-059 decision
 // 19).
 func TestLiveRecomposition(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	live := filepath.Join(t.TempDir(), "live.yml")
 	write := func(body string) {
 		if err := os.WriteFile(live, []byte(body), 0o644); err != nil {

@@ -497,14 +497,22 @@ func sdkVersion() string {
 	return ""
 }
 
+// textBytes bounds the text of a status that a plugin sends, which is logged and stored.
+const textBytes = 4096
+
 // statusErr reads the end of a call as the status of ADR-041 decision 10: a status with
 // a reason of its trailer that the kernel side knows is that refusal of the plugin, and
 // a message over the bound that a size limit of the transport of the kernel side refused
 // is bound (decision 19 and its note of 2026-12-01); any other end is the status that the
-// call ended with, and a reason that the kernel side does not know is read as none.
+// call ended with, and a reason that the kernel side does not know is read as none. The
+// text is cut at textBytes, and what no text column of a store takes, a NUL and bytes that
+// are not UTF-8, is U+FFFD.
 func statusErr(err error, trailer metadata.MD) error {
 	s := status.Convert(err)
-	st := remote.Status{Code: s.Code(), Message: s.Message()}
+	text := s.Message()[:min(len(s.Message()), textBytes)]
+	text = strings.ToValidUTF8(strings.ReplaceAll(text, "\x00", "\uFFFD"), "\uFFFD")
+	text = strings.ToValidUTF8(text[:min(len(text), textBytes)], "")
+	st := remote.Status{Code: s.Code(), Message: text}
 	if r := trailer.Get(remote.MetadataReason); len(r) > 0 && known(r[0]) {
 		st.Reason = r[0]
 	} else if _, ok := overrun(s, remote.MessageBytes); ok {

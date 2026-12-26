@@ -232,7 +232,7 @@ func (c *Client) Stream(ctx context.Context, req *llmproviders.CompletionRequest
 		}
 		if faulty(a.Error) {
 			err := refusal(0, 0, a.Error, key)
-			if begun && errors.Is(err, llmproviders.ErrUntaken) { // the model was at work
+			if begun { // Work may have started before the first visible chunk. Never retry it.
 				return errors.New(strings.TrimPrefix(err.Error(), llmproviders.ErrUntaken.Error()+": "))
 			}
 			return err

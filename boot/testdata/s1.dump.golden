@@ -48,6 +48,17 @@ key secrets: secrets
 key sql: sql
 key tools: tools
 
+## capability coverage
+intake of payloads: none
+metrics, read by a tool: none
+logs, read by a tool: none
+traces, read by a tool: none
+profiles, read by a tool: none
+other tools: none
+metrics, read by the kernel: metrics (bundle:core)
+logs, read by the kernel: none
+on-call: none
+
 ## distribution
 trust: no release key and no built-in record: the distribution that dist use made current is trusted (ADR-020 decision 13)
 

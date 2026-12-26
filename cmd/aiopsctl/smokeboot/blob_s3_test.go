@@ -21,25 +21,33 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
-// Refs writes every file that a row of aiops-base names, and an error of it holds no key.
-func TestRefsNameEveryFileOfAiopsBase(t *testing.T) {
+// Refs writes every file that a row of aiops-base or of aiops-datasources names, and an error of it holds
+// no key.
+func TestRefsNameEveryFileOfTheBundles(t *testing.T) {
 	const dsn = "postgres://postgres@127.0.0.1:54321/db?sslmode=disable"
 	refs, err := Refs(dsn, "sitea_", "http://key:se%2Fcret@127.0.0.1:8333/a-bucket")
 	if err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := os.ReadFile(filepath.Join("..", "..", "..", "dist", "bundles", "aiops-base", "bundle.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	var named []string
-	for _, s := range strings.Split(string(bundle), "${file:")[1:] {
-		name, _, _ := strings.Cut(s, "}")
-		named = append(named, name)
+	for _, bundle := range []string{"aiops-base", "aiops-datasources"} {
+		b, err := os.ReadFile(filepath.Join("..", "..", "..", "dist", "bundles", bundle, "bundle.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(line, "#") {
+				continue
+			}
+			for _, s := range strings.Split(line, "${file:")[1:] {
+				name, _, _ := strings.Cut(s, "}")
+				named = append(named, name)
+			}
+		}
 	}
 	slices.Sort(named)
 	if got := slices.Sorted(maps.Keys(refs)); !slices.Equal(got, named) {
-		t.Errorf("Refs writes %v; the rows of aiops-base name %v", got, named)
+		t.Errorf("Refs writes %v; the rows of the bundles name %v", got, named)
 	}
 	runtime, err := BootstrapDSN(dsn, "sitea_", driver.PrincipalRuntimeLogin)
 	if err != nil {

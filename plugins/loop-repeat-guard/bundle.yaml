@@ -1,0 +1,3 @@
+# The row of aiops/loop-repeat-guard as an artifact carries it: one row, disabled.
+- insert:
+    - {id: loop-repeat-guard, plugin: aiops/loop-repeat-guard, roles: [worker], enabled: false}

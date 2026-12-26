@@ -1,0 +1,15 @@
+# aiops-harness-external: the optional harness for a site that wants its agents to run on an upstream loop
+# (00-decisions.md sections 2.1 row 2, 2.4 W8 and 4.4; ADR-003; ADR-004). No shipped profile lists it and no
+# release gate needs it, and 0.1.0 holds it back (ADR-003 decision 11): in a release that has it, aiopsctl
+# plugin install aiops-harness-external appends it to the bundles of the profile, its rows off, behind
+# aiops-base and aiops-selfhost, whose sidecars-static it asks for the process harness-sidecar. The
+# companion aiops-harness-external-cli has the commands that make the key and the settings of the process.
+# The README of the plugin harness-external has the setup.
+#
+# With the bundle the surface of the gateway is on, by which the process reaches the models. harness-external
+# is of tenant scope, and a pillar takes it by its field harness. tools-mcp-facade is off: it is for
+# harness-external with tools: facade alone.
+- insert:
+    - {id: harness-external, plugin: aiops/harness-external, roles: [worker]}
+    - {id: tools-mcp-facade, plugin: aiops/tools-mcp-facade, roles: [api], enabled: false}
+- {id: llm-gateway, config: {surface: {enabled: true}}}

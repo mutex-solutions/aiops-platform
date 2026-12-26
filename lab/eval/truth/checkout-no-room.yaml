@@ -1,0 +1,6 @@
+version: 1
+case: checkout-no-room
+rootCause: workload:shop-east/shop/Deployment/checkout
+accept: ["service:shop-east/shop/checkout"] # the shop sends this service from that workload alone
+rule: workload-down
+firstAlert: {from: 4m, to: 14m}

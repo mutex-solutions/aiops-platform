@@ -1,0 +1,6 @@
+version: 1
+case: worker-unknown-flag
+rootCause: workload:shop-east/shop/Deployment/worker
+accept: ["service:shop-east/shop/worker"] # the shop sends this service from that workload alone
+rule: workload-down
+firstAlert: {from: 2m, to: 14m}

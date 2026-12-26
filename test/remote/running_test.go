@@ -62,7 +62,7 @@ func startInstances(t *testing.T, clean *exitenv.Machine, home string, server pr
 	_, disabled := exitenv.Dev(t)
 	for _, row := range before.Rows {
 		if (row.State == "ACTIVE") == slices.Contains(disabled, row.ID) {
-			t.Errorf("%s: state %q, and dev ships %v alone disabled", row.ID, row.State, disabled)
+			t.Errorf("%s: state %q, and %v alone are disabled", row.ID, row.State, disabled)
 		}
 	}
 	for _, a := range arts {
@@ -148,8 +148,9 @@ func checkReplies(t *testing.T, home string) {
 	t.Fatalf("no result for the caller request %s", want)
 }
 
-// C5: the rows are those of the shipped dev, of the profile layer and of the two artifacts. Check the two installed
-// manifests as well as the embedded ones for process scope alone.
+// C5: the rows are those of the shipped dev, of the profile layer and of the two artifacts, groups included.
+// Each installed artifact mounts under a group row, and neither artifact's bundle inserts another group. Check
+// the two installed manifests as well as the embedded ones for process scope alone.
 func checkComposition(t *testing.T, x *exitenv.Exit, home string) {
 	d, err := boot.ReadDistribution("distribution.yaml", x.Manifest)
 	if err != nil {
@@ -169,13 +170,13 @@ func checkComposition(t *testing.T, x *exitenv.Exit, home string) {
 		installed[e.ID] = k.Manifest
 	}
 	s := waitState(t, home, func(s teststate.State) bool { return s.Ready })
-	want, disabled := exitenv.Dev(t, "acme/echo", "acme/stamper-remote", "aiops-test/test-state", "aiops/example-caller", "aiops/example-dispatch")
+	want, disabled := exitenv.Dev(t, "core:group", "core:group", "acme/echo", "acme/stamper-remote", "aiops-test/test-state", "aiops/example-caller", "aiops/example-dispatch")
 	var plugins []string
 	for _, r := range s.Rows {
-		if r.Plugin == "core:group" {
+		plugins = append(plugins, r.Plugin)
+		if r.Plugin == "core:group" { // no manifest to check for process scope
 			continue
 		}
-		plugins = append(plugins, r.Plugin)
 		data := installed[r.Plugin]
 		if data == nil {
 			data = d.Plugins[r.Plugin].Manifest

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Package handshake holds handshake.proto, the one message that opens every
 // connection of the remote protocol, in the proto package aiops.remote.handshake
 // (07-c4-plugin-sdk.md §5, rule 2). It is frozen-additive from its first release

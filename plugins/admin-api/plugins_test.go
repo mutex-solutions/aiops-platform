@@ -23,6 +23,7 @@ import (
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	tenanttrees "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
@@ -233,6 +234,41 @@ func TestASearchSaysWhichIndexFailed(t *testing.T) {
 		if want = strings.Replace(want, `{"found"`, `"found"`, 1); code != 200 || !strings.Contains(text, want) || !strings.Contains(text, "the index site: connection refused") {
 			t.Errorf("a search for %q = %d %s", query, code, text)
 		}
+	}
+}
+
+// noTree is a manager whose purge finds the tree of its tenant not mounted.
+type noTree struct{ pluginmanager.Manager }
+
+func (noTree) Purge(context.Context, pluginmanager.PurgeRequest) (operations.Purged, error) {
+	return operations.Purged{}, fmt.Errorf("the directory is away: %w: %w", pluginmanager.ErrApproval, tenanttrees.ErrNoTree)
+}
+
+// A purge while the rows of the tenant start is told to come again, keeps the cause of its
+// refusal, and shows no text of the error.
+func TestAPurgeWhileTheRowsOfTheTenantStart(t *testing.T) {
+	s := newSite(t, nil)
+	s.bind(root, tenants.PlatformAdmin)
+	kerneltest.Mount(s.root, kernel.Define(kernel.Plugin{ID: "aiops-test/no-tree", Provides: []kernel.AnyKey{pluginmanager.Key},
+		Apply: func(c *kernel.Context, _ any) error {
+			return pluginmanager.Key.Provide(c, pluginmanager.Manager(noTree{}))
+		}}))
+	r := httptest.NewRequestWithContext(t.Context(), nethttp.MethodPost, plugins+"/purge", strings.NewReader(`{"id": "acme/ledger"}`))
+	r.Header.Set("As", root)
+	got := s.http.Do(httpdef.Internal, r)
+	b, _ := io.ReadAll(got.Body)
+	text := string(b)
+	var answer pluginmanager.Answer
+	if err := json.Unmarshal(b, &answer); err != nil {
+		t.Fatalf("the answer %q: %v", text, err)
+	}
+	if got.StatusCode != nethttp.StatusServiceUnavailable || got.Header.Get("Retry-After") != "1" ||
+		!answer.Error.Has(wire.CauseApproval) ||
+		!strings.Contains(text, "the rows of the tenant start: try again") || strings.Contains(text, "the directory is away") || strings.Contains(text, tenanttrees.ErrNoTree.Error()) {
+		t.Errorf("a purge while the tree starts = %d %q %v; want 503, Retry-After 1, CauseApproval and the words alone", got.StatusCode, text, got.Header)
+	}
+	if _, err := operations.PurgeAnswer("acme/ledger", nil, answer.Error); !errors.Is(err, operations.ErrRefused) || errors.Is(err, operations.ErrNotPurged) {
+		t.Errorf("the purge answer with no purge = %v; want ErrRefused and not ErrNotPurged", err)
 	}
 }
 

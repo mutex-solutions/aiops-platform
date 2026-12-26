@@ -1,0 +1,6 @@
+version: 1
+case: report-old-table
+rootCause: workload:shop-east/shop/CronJob/daily-report
+accept: ["service:shop-east/shop/daily-report"] # the shop sends this service from that workload alone
+rule: workload-job-failed
+firstAlert: {from: 0s, to: 10m}

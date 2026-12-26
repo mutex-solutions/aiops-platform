@@ -46,7 +46,7 @@ func TestLoadHandshakeIsBoundedByTheLoadDeadline(t *testing.T) {
 func TestLoadHonoursTheShorterHandshakeWait(t *testing.T) {
 	w := newWorld(t)
 	w.timings.Handshake = 400 * time.Millisecond
-	addr, _ := absent(t)
+	addr := absent(t)
 	w.side.Set(id, addr, "a1")
 	start := time.Now()
 	f := w.mount(nil)

@@ -89,15 +89,21 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
-// A stream that has begun was taken, so its fault says no more that no model worked.
-func TestAFaultInsideAStream(t *testing.T) {
+// Work can begin before there is a chunk to send.
+func TestOnlyTheFirstEventCanRefuseAStream(t *testing.T) {
 	const begun = `data: {"model":"m","choices":[{"index":0,"delta":{"reasoning_content":"hm"}}]}` + "\n\n"
-	for _, code := range []int{401, 402, 403} {
+	for code, first := range map[int]string{
+		401: "untaken", 402: "untaken", 403: "untaken",
+		400: "refused", 422: "refused",
+		429: "overloaded", 503: "overloaded", 529: "overloaded",
+	} {
 		fault := fmt.Sprintf(`data: {"error":{"message":"no more","code":%d}}`+"\n\n", code)
-		for before, untaken := range map[string]bool{"": true, begun: false} {
+		for before, want := range map[string]string{"": first, begun: "failed"} {
 			err := answering(t, "", 200, nil, before+fault).Stream(t.Context(), ask(), &llmproviders.Collector{})
-			if err == nil || errors.Is(err, llmproviders.ErrUntaken) != untaken || !strings.Contains(err.Error(), "no more") {
-				t.Errorf("a fault %d behind %q = %v; want ErrUntaken: %t", code, before, err, untaken)
+			var full *llmproviders.Overloaded
+			if err == nil || !strings.Contains(err.Error(), "no more") || errors.Is(err, llmproviders.ErrUntaken) != (want == "untaken") ||
+				errors.Is(err, llmproviders.ErrRequest) != (want == "refused") || errors.As(err, &full) != (want == "overloaded") {
+				t.Errorf("a fault %d behind %q = %v; want %s with the reason", code, before, err, want)
 			}
 		}
 	}

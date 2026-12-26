@@ -49,10 +49,11 @@ const (
 
 // Alert is what is asked.
 type Alert struct {
-	// Signal has its canonical labels, entities, type and severity, and no Placement.
+	// Signal has its canonical labels, entities, type and severity, and no Placement. It is Resolved
+	// also for a firing alert whose end came later and was read before it.
 	Signal signals.Stored
 	// Omitted is how many more alerts the sender left out of the payload. The first alert of a
-	// group alone has it, so the sum over the alerts is what the sender had.
+	// group that is no Beat alone has it, so the sum over the alerts is what the sender had.
 	Omitted int
 	// Criticality is what the tenant declares for an entity, "" for one that it says nothing of. The
 	// priority needs it for the key, which only the correlator knows.

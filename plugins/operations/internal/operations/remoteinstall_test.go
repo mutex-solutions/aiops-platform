@@ -61,7 +61,7 @@ type publisher struct {
 
 func newPublisher(t testing.TB, l Library, runtimes ...string) *publisher {
 	t.Helper()
-	return &publisher{l: l, reg: ocitest.New(t, ocitest.Options{}), key: generate(t, l, t.TempDir(), "author"), runtimes: runtimes}
+	return &publisher{l: l, reg: ocitest.New(t, ocitest.Options{}), key: generate(t, t.TempDir(), "author"), runtimes: runtimes}
 }
 
 // id is the id of the key of p.
@@ -537,6 +537,7 @@ func TestInstallOfRemoteCode(t *testing.T) {
 // that says it removed a leftover belongs to a write that kept its files
 // (§4 (bw) N2; ADR-047 decision 10; ADR-061 decision 17).
 func TestInstallDropsPlanNotesOfARestoredWrite(t *testing.T) {
+	t.Parallel()
 	l := Library{Box: newRemoteBox(), LockWait: time.Second}
 	p := newPublisher(t, l, "remote")
 	home := filepath.Join(t.TempDir(), "home")
@@ -611,6 +612,7 @@ func TestInstallKeepsClosedDirNotesOfARestoredWrite(t *testing.T) {
 // remoteChanges, Install, Start and RenewKernel keep them, and restore no note of an
 // uncommitted write (ADR-047 decision 30; s2b report §4 (by) 2).
 func TestClosedNotesSurviveLaterFailures(t *testing.T) {
+	t.Parallel()
 	hasNote := func(notes []string, path string) bool {
 		note := "set " + path + " to mode 0700"
 		return slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, note) })

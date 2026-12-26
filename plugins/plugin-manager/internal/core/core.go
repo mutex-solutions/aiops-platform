@@ -339,10 +339,14 @@ func run[T any](m *manager, ctx context.Context, command, target string, results
 	}
 }
 
-// noPath refuses a spec that is a path of the host, which no request may name (ADR-067 decision 4).
+// noPath refuses a spec that is a path of the host, which no request may name (ADR-067 decision 4). The name of
+// a bundle of the release is none.
 func noPath(spec string) error {
+	if operations.BundleName(spec) {
+		return nil
+	}
 	if _, _, ok := operations.IndexSpec(spec); !ok && (!strings.HasPrefix(spec, "oci://") || !oneLine(spec)) {
-		return fmt.Errorf("%w: %q is no spec: oci:// and a reference, or <id>@<version> of an index", operations.ErrUsage, spec)
+		return fmt.Errorf("%w: %q is no spec: oci:// and a reference, <id>@<version> of an index, or a bundle of the release", operations.ErrUsage, spec)
 	}
 	return nil
 }

@@ -41,7 +41,7 @@ func (m *market) compose(prev *index.Document, es ...index.Plugin) (def.Composed
 	r := def.ComposeIndexRequest{Caller: caller(), Dir: repo, Check: true, Against: []def.IndexRelease{{Version: "0.1.0", Manifest: filepath.Join(repo, "index.yaml")}}}
 	r.Progress = said
 	if prev != nil {
-		key := generate(m.t, m.l, m.t.TempDir(), "index")
+		key := generate(m.t, m.t.TempDir(), "index")
 		m.publish("project", key, bytesOf(m.t, prev))
 		r.Previous, r.Key = m.url+"/project.json", key+".pub"
 	}
@@ -98,6 +98,7 @@ func (m *market) by(reg *ocitest.Registry, out, prefix string, sign func(name st
 // own digest: one of another digest is refused, though the key signed both (07 section 9, "the
 // attestation subject"). The level that an entry shows is that of the statement.
 func TestAnEntryIsHeldToTheSignatures(t *testing.T) {
+	t.Parallel()
 	m, reg := newMarket(t), ocitest.New(t, ocitest.Options{})
 	good := m.packed(reg, "0.1.0", pack)
 	if c, said, err := m.compose(nil, good); err != nil || len(c.Findings) != 0 || !strings.Contains(said, "not evaluated") {
@@ -110,7 +111,7 @@ func TestAnEntryIsHeldToTheSignatures(t *testing.T) {
 		t.Errorf("a level that no statement has: %+v, %v", c, err)
 	}
 
-	prefix, out := generate(t, m.l, t.TempDir(), "author"), filepath.Join(t.TempDir(), "artifact")
+	prefix, out := generate(t, t.TempDir(), "author"), filepath.Join(t.TempDir(), "artifact")
 	if _, err := m.l.Pack(t.Context(), def.PackRequest{Caller: caller(), Dir: pluginDir(t, m.own("0.1.0", pack)), Out: out}); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestAReviewerIsAsked(t *testing.T) {
 	one, two := m.packed(reg, "0.1.0", pack), m.packed(reg, "0.2.0", pack)
 	prev := document("project", 1, one)
 	two.Versions = append(two.Versions, one.Versions...)
-	other, err := os.ReadFile(generate(t, m.l, t.TempDir(), "other") + ".pub")
+	other, err := os.ReadFile(generate(t, t.TempDir(), "other") + ".pub")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,6 +154,7 @@ func TestAReviewerIsAsked(t *testing.T) {
 // A release of an index is not stopped by a registry that is gone: a version that the document
 // before lists as it is keeps what is known of it. A new version has to be there.
 func TestAnArtifactThatIsGoneStopsNoIndex(t *testing.T) {
+	t.Parallel()
 	m, reg := newMarket(t), ocitest.New(t, ocitest.Options{})
 	e := m.packed(reg, "0.1.0", pack)
 	e.Versions[0].Artifact = "oci://" + reg.Host + "/gone@sha256:" + strings.Repeat("cd", 32)
@@ -190,6 +192,7 @@ func drips(t testing.TB, reg *ocitest.Registry) (string, <-chan string) {
 // A registry that answers without end stops no index either: what is listed is a warning after the
 // bound of one artifact, and what else is on that registry is not waited for again.
 func TestARegistryThatDripsStopsNoIndex(t *testing.T) {
+	t.Parallel()
 	m, reg := newMarket(t), ocitest.New(t, ocitest.Options{})
 	m.l.pull = 500 * time.Millisecond
 	host, asked := drips(t, reg)
@@ -213,6 +216,7 @@ func TestARegistryThatDripsStopsNoIndex(t *testing.T) {
 // A new version is refused where no release that is named admits it, and is listed with its compat
 // where one does. What was listed before is never refused by a release that came after.
 func TestTheGateOfANewVersion(t *testing.T) {
+	t.Parallel()
 	m, reg := newMarket(t), ocitest.New(t, ocitest.Options{})
 	e := m.packed(reg, "0.1.0", pack)
 	m.box.deny = []launch.Clause{{Check: 2, Clause: "definition", Outcome: launch.OutcomeDeny, Reason: "echoers 0.2 is not served"}}
@@ -254,12 +258,35 @@ func TestRecordedToolTextIsFound(t *testing.T) {
 	}
 }
 
+// Under an open licence the recorded text travels with the text of that licence (07-c4-plugin-sdk.md section 8.4).
+func TestRecordedToolTextHasItsLicence(t *testing.T) {
+	m, reg := newMarket(t), ocitest.New(t, ocitest.Options{})
+	list := `{"attribution":"The tool list of x 1","tools":[{"name":"query","inputSchema":{"type":"object"}}]}`
+	for what, c := range map[string]struct {
+		licence string
+		refused bool
+	}{"none": {"", true}, "an empty one": {" \n", true}, "its text": {"Apache License", false}} {
+		files := map[string]string{"fixtures/x-1/tool-list.json": list}
+		if c.licence != "" {
+			files["fixtures/x-1/LICENSE"] = c.licence
+		}
+		for k, v := range pack {
+			files[k] = v
+		}
+		got, _, _ := m.compose(nil, m.packed(reg, "0.1.0", files))
+		if refused := finds(got.Findings, "tool-text", "fixtures/x-1/LICENSE", false); refused != c.refused {
+			t.Errorf("%s: %+v; want a refusal that names the file: %t", what, got, c.refused)
+		}
+	}
+}
+
 // The release key that the binary carries signs an artifact with no module under a reserved
 // owner: a pack under contrib/, and remote code under either (ADR-067 decision 20; ADR-020
 // decision 49). It signs no pack under aiops/ and nothing of another owner.
 func TestTheReleaseKeySignsWhatIsReserved(t *testing.T) {
+	t.Parallel()
 	m := newMarket(t)
-	prefix := generate(t, m.l, t.TempDir(), "release")
+	prefix := generate(t, t.TempDir(), "release")
 	pub, _ := os.ReadFile(prefix + ".pub")
 	_, id, err := signing.LoadPublicKey(pub)
 	if err != nil {
@@ -299,7 +326,8 @@ func TestTheReleaseKeySignsWhatIsReserved(t *testing.T) {
 }
 
 // A caller that hands its dialer over reaches a registry and an index through it alone: no proxy
-// of the environment, and nothing where it refuses (ADR-067 decision 4).
+// of the environment, and nothing where it refuses (ADR-067 decision 4). It is not parallel: it gives
+// the transport that every test of the process shares a proxy.
 func TestTheLibraryDialsWithTheDialOfItsCaller(t *testing.T) {
 	m, reg := newMarket(t), ocitest.New(t, ocitest.Options{})
 	key := m.index("project", "acme/*")
@@ -347,5 +375,18 @@ func TestTheLibraryDialsWithTheDialOfItsCaller(t *testing.T) {
 	}
 	if _, err := m.l.VerifyIndex(t.Context(), def.VerifyIndexRequest{Caller: c, Document: "https://index.invalid/index.json", Key: key + ".pub"}); err == nil || asked != "index.invalid:443" {
 		t.Errorf("beside a proxy the dialer was asked for %q: %v", asked, err)
+	}
+}
+
+// A contributor to harnesses holds no secret that a departure from its contract does not explain.
+func TestASecretOfAHarnessIsFound(t *testing.T) {
+	says := func(registers string) string {
+		return strings.Join(misstated(index.Plugin{}, index.Release{}, false, []byte("registers: [{key: "+registers+", major: 0}]\ncapabilities: {secrets: [token]}\n")), "\n")
+	}
+	if got := says("harnesses"); !strings.Contains(got, "capabilities.secrets") {
+		t.Errorf("a harness with a secret = %q, want the finding", got)
+	}
+	if got := says("tools"); strings.Contains(got, "capabilities.secrets") {
+		t.Errorf("a tool with a secret = %q, want no finding of it", got)
 	}
 }

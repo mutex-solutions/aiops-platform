@@ -18,6 +18,8 @@ import traceback
 from collections.abc import Callable
 from typing import NamedTuple
 
+from ._defs import DefinitionError
+
 #: The log of the SDK writes to the standard error stream (ADR-041 decision 31).
 log = logging.getLogger("aiops_sdk")
 
@@ -49,6 +51,7 @@ REVOKED = "revoked"
 METADATA_ACTIVATION = "aiops-activation"
 METADATA_EFFECT = "aiops-effect"
 METADATA_REASON = "aiops-reason"
+METADATA_ERROR = "aiops-error"
 
 # The bounds of decision 19.
 MESSAGE_BYTES = 4 << 20
@@ -65,11 +68,13 @@ CALLBACKS = 64
 
 
 class Status(NamedTuple):
-    """The status of decision 10: a code, a reason and a text."""
+    """The status of decision 10: a code, a reason and a text, and of an error that the proto of a
+    definition declares its class, which a call of that definition names."""
 
     code: int = OK
     reason: str = ""
     message: str = ""
+    error: type | None = None
 
     def ok(self) -> bool:
         """ok reports whether the status is OK."""
@@ -165,7 +170,8 @@ def _plugin_status(exc: BaseException, ended: bool, what: str) -> Status:
         if ended and isinstance(exc, (Cancelled, DeadlineExceeded)):
             return Status(CANCELLED if isinstance(exc, Cancelled) else DEADLINE_EXCEEDED, "", str(exc))
         if isinstance(exc, Exception):
-            return Status(UNKNOWN, "", str(exc))
+            named = [c for c in type(exc).__mro__ if DefinitionError in c.__bases__]
+            return Status(UNKNOWN, "", str(exc), named[0] if named else None)
         log.error("%s raised outside its contract\n%s", what, "".join(traceback.format_exception(exc)))
     except BaseException:  # an exception of the text or of the chain is a panic of the code
         log.error("an error of %s panicked as its status was read\n%s", what, traceback.format_exc())

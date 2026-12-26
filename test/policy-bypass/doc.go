@@ -8,6 +8,8 @@
 //   - live_test.go: against one running process of the test distribution on the profile policy, with
 //     the real providers of aiops-base, two tenants, people whom an issuer vouches for, and a real
 //     webhook. TestTheSpineWrites is the control: the same process makes a write that was approved.
+//   - cluster_test.go: the two attempts on the lease of a cluster (ADR-019, its proof), against the same process
+//     with lease-kubernetes on an API server inside the test.
 //   - boot_test.go: compositions, each refused at boot and, where a layer file says it, by the process
 //     that runs.
 //   - remote_test.go: a listener in a process of its own.

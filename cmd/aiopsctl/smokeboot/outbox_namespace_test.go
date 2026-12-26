@@ -256,6 +256,9 @@ func TestDefinitionOwnedNamesAgree(t *testing.T) {
 // of events is mounted, in three steps after which nobody can enter the writer role, and
 // gives each provider its rights before the verdict until the commit that drops its row.
 func TestOutboxNamespaceOnDSN(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	outboxDSN(t)
 	poll, push := outboxProvider(t, "aiops-test/poll"), outboxProvider(t, "aiops-test/push")
 	const pollName, pushName = "aiops_test__poll", "aiops_test__push"

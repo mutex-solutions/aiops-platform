@@ -1,0 +1,17 @@
+usage: aiopsctl harness setup [--url <url>] [--ca <file>] [--gateway-url <url>] [--out <dir>] [--tools <request|facade>] [--tier <fast|standard|deep>] [--max-steps <n>]
+
+Make a new key for the process of an external harness, in the place of the one that it had, and write the settings that the process starts with.
+
+Flags:
+  --url <url>                  the internal listener of the site, as this host reaches it
+  --ca <file>                  the authorities of its certificate, in PEM (default: those of the system)
+  --gateway-url <url>          the internal listener as the process reaches it (default: --url)
+  --out <dir>                  the directory for the three files, which hold the key
+  --tools <request|facade>     how the process reaches the tools, as tools of the row harness-external says
+  --tier <fast|standard|deep>  the tier of its models, as tier of the row says
+  --max-steps <n>              the steps of one request of the process; the caps of a run hold beside it
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

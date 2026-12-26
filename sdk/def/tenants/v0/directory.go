@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -65,6 +66,15 @@ type Limits struct {
 	// Ingest is what the tenant may send of signals, by the name of the limit in the row config of
 	// the provider of signals. A name that is absent has the amount of that config.
 	Ingest map[string]int64
+	// RunBudgets are the caps of the runs of agents, by "<pillar>/<kind>", and by "" those of the rest.
+	RunBudgets map[string]RunBudget
+}
+
+// RunBudget is the caps of one run; harnesses.BudgetOf reads a 0 as its initial value.
+type RunBudget struct {
+	Steps, ToolCalls          int
+	InputTokens, OutputTokens int64
+	Deadline, WrapUp          time.Duration
 }
 
 // Tenants is what Key serves. The tenant of a call is the one of the handle in ctx and never

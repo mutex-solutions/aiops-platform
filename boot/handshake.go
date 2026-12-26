@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -93,7 +95,7 @@ func (h *Handshake) Register(definition, hook, stage string) error {
 	}
 	if hook == "" {
 		switch {
-		case sd.Remote != "contrib":
+		case !sd.Contrib():
 			return deny(CheckRemoteScope, "the registration names %s, which is not marked contrib (ADR-048 decision 39)", what)
 		case !slices.ContainsFunc(h.man.Registers, func(k ManifestKey) bool { return declares(sd, k.Key, k.Major) }):
 			return deny(CheckRemoteScope, "registers lists no key of %s (ADR-048 decision 39)", what)
@@ -118,7 +120,7 @@ func (h *Handshake) Callback(definition string) error {
 	switch {
 	case err != nil:
 		return deny(CheckRemoteProto, "the callback %v", err)
-	case sd.Remote != "callback":
+	case !sd.Callback():
 		return deny(CheckRemoteScope, "the callback names %s, which is not marked callback (ADR-048 decision 39)", what)
 	case !slices.ContainsFunc(h.man.Uses, func(u ManifestUse) bool { return declares(sd, u.Key, u.Major) }):
 		return deny(CheckRemoteScope, "uses lists no key of %s (ADR-048 decision 39)", what)

@@ -7,8 +7,12 @@ package secrets
 import (
 	"context"
 	"errors"
+	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -50,6 +54,29 @@ type Secrets interface {
 	Put(ctx context.Context, name string, value []byte) error
 	// Delete removes the secret. One that is not there is no error.
 	Delete(ctx context.Context, name string) error
+}
+
+// Hide returns text with "[credential]" in the place of each of values: a server repeats the
+// credential that it does not take, and no error of a client holds one. Each character counts as it
+// is and as a quoted text or JSON escapes it. An empty value is none.
+func Hide(text string, values ...string) string {
+	values = slices.Clone(values)
+	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) }) // or one within another would leave the rest
+	for _, v := range values {
+		if v == "" {
+			break
+		}
+		var p strings.Builder
+		for _, c := range v {
+			fmt.Fprintf(&p, `(?:\\*%s|`, regexp.QuoteMeta(string(c)))
+			for _, u := range utf16.Encode([]rune{c}) {
+				fmt.Fprintf(&p, `\\+u(?i:%04x)`, u)
+			}
+			p.WriteString(")")
+		}
+		text = regexp.MustCompile(p.String()).ReplaceAllLiteralString(text, "[credential]")
+	}
+	return text
 }
 
 const maxName = 512 // bytes

@@ -197,7 +197,7 @@ func newSite(t *testing.T) *site {
 func (s *site) mount() {
 	s.Helper()
 	s.row = s.root.Plugin(gatewayrenderer.Plugin, s.config)
-	if err := s.row.Await(s.Context()); err != nil {
+	if err := errors.Join(s.row.Await(s.Context()), s.root.Settle(s.Context())); err != nil { // the child that binds its metrics too, or a count of a busy moment is lost
 		s.Fatal(err)
 	}
 	s.reader = s.root.Plugin(kernel.Define(kernel.Plugin{ID: "aiops-test/reader", Inject: []kernel.Dep{kernel.Need(gateway.Key)},

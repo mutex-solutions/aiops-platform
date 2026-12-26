@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -564,14 +566,8 @@ func (r *mreader) durable(n *yaml.Node, instantiable bool) []any {
 	return out
 }
 
-func durableIdentRE() *regexp.Regexp { return regexp.MustCompile(`^[a-z_][a-z0-9_]*$`) }
-func durableNameRE() *regexp.Regexp  { return regexp.MustCompile(`^[a-z][a-z0-9_-]*$`) }
-func hexRE() *regexp.Regexp          { return regexp.MustCompile(`^[0-9a-f]{64}$`) }
-
-func durableIdent(s string) bool {
-	return len(s) > 0 && len(s) <= 63 && durableIdentRE().MatchString(s)
-}
-func durableName(s string) bool { return len(s) > 0 && len(s) <= 63 && durableNameRE().MatchString(s) }
+func durableIdent(s string) bool { return len(s) > 0 && len(s) <= 63 && identRE.MatchString(s) }
+func durableName(s string) bool  { return len(s) > 0 && len(s) <= 63 && durableNameRE.MatchString(s) }
 
 // durableKeys fails unless e holds exactly the keys allowed, each kind's fields
 // required.
@@ -614,7 +610,7 @@ func (r *mreader) durableEntry(c *yaml.Node, e map[string]any, kind string) bool
 			r.fail(c, "durable schema line is not a lowercase identifier")
 			return false
 		}
-		if catalog, ok := e["catalog"].(string); !ok || !hexRE().MatchString(catalog) {
+		if catalog, ok := e["catalog"].(string); !ok || !hexRE.MatchString(catalog) {
 			r.fail(c, "durable schema catalog must be a 64-digit lowercase hex digest")
 			return false
 		}
@@ -696,7 +692,7 @@ func (r *mreader) durableEntry(c *yaml.Node, e map[string]any, kind string) bool
 			r.fail(c, "durable definitionOwned version must be a positive integer")
 			return false
 		}
-		if digest, _ := e["digest"].(string); !hexRE().MatchString(digest) {
+		if digest, _ := e["digest"].(string); !hexRE.MatchString(digest) {
 			r.fail(c, "durable definitionOwned digest must be 64 lowercase hex digits")
 			return false
 		}
@@ -755,11 +751,26 @@ func oneOf(values ...string) func(string) bool {
 	return func(s string) bool { return slices.Contains(values, s) }
 }
 
-// majorMinor reads "<major>.<minor>", two decimal numbers with no leading zero. The
-// expressions of this file are compiled where they are used: boot holds no
-// package-level variable (plugin vet), and a manifest is read once.
+// The expressions of the readers, compiled once: a process reads some hundred manifests, and to
+// compile them for each word was the longest part of a start.
+var (
+	//kernelcheck:allow-var a compiled pattern, which nothing writes
+	majorMinorRE = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
+	//kernelcheck:allow-var a compiled pattern, which nothing writes
+	semverRE = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$`)
+	//kernelcheck:allow-var a compiled pattern, which nothing writes
+	kebabRE = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+	//kernelcheck:allow-var a compiled pattern, which nothing writes
+	identRE = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+	//kernelcheck:allow-var a compiled pattern, which nothing writes
+	durableNameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+	//kernelcheck:allow-var a compiled pattern, which nothing writes
+	hexRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+// majorMinor reads "<major>.<minor>", two decimal numbers with no leading zero.
 func majorMinor(s string) (major, minor int, ok bool) {
-	m := regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`).FindStringSubmatch(s)
+	m := majorMinorRE.FindStringSubmatch(s)
 	if m == nil {
 		return 0, 0, false
 	}
@@ -776,13 +787,13 @@ func okMajorMinor(s string) bool {
 // okSemver reports whether s is a Semantic Versioning 2.0.0 version, by the regular
 // expression that semver.org gives.
 func okSemver(s string) bool {
-	return regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$`).MatchString(s)
+	return semverRE.MatchString(s)
 }
 
 // okKebab reports whether s is kebab-case: lowercase letters and digits in words
 // joined by single hyphens, starting with a letter (ADR-048 decision 4).
 func okKebab(s string) bool {
-	return regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`).MatchString(s)
+	return kebabRE.MatchString(s)
 }
 
 // okManifestID reports whether s is "<owner>/<name>", each segment kebab-case of at most

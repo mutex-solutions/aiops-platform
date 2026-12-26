@@ -1,0 +1,126 @@
+// The wire form of the parse half of the signals registry (00-decisions.md section 4.1;
+// 07-c4-plugin-sdk.md section 4.3; ADR-047 decisions 78 to 80 and its addition of 2026-12-24 on
+// the remote adapter): the call Parse of the contribution interface Ingest, and the spec of a
+// registration, which has what Routes returns, so that no request waits for a plugin to say what
+// its sender can do. Every field of the Go types is here, under its name; from has a _, since a
+// language that an SDK is written in keeps that word. A word of a list, such as a kind, is a
+// string: each side holds it to its own list. A time is a text of RFC 3339, as a payload has it, or empty for none. Nothing
+// here names a tenant: the kernel knows whose the payload is, and keeps the answer for that one.
+// The file imports nothing and carries no option.
+syntax = "proto3";
+
+package aiops.def.signals.v0;
+
+service Ingest {
+  // Parse reads one payload that was admitted. It is a pure function of raw: the same payload
+  // gives the same signals. It fails with ERROR_PAYLOAD for a payload that is none of the family,
+  // now or ever: the kernel keeps that as refused and does not send it again. After any other
+  // error it does. No error says what the payload does.
+  rpc Parse(ParseRequest) returns (ParseReply);
+}
+
+// The errors that the caller tells from every other (ADR-041 decision 10).
+enum Error {
+  ERROR_UNSPECIFIED = 0;
+  ERROR_PAYLOAD = 1; // signals.ErrPayload
+}
+
+message ParseRequest {
+  RawGroup raw = 1;
+}
+
+message ParseReply {
+  Parsed parsed = 1;
+}
+
+// A payload as it was sent.
+message RawGroup {
+  string family = 1;
+  string suffix = 2;
+  bytes body = 3; // at most 1 MiB
+  string received = 4;
+}
+
+message Parsed {
+  repeated Signal signals = 1;
+  int64 truncated = 2;        // how many alerts the sender says that it left out
+  bool complete_snapshot = 3; // the sender's word that it lists every finding of snapshot
+  Snapshot snapshot = 4;      // of a payload of findings
+}
+
+message Snapshot {
+  string cluster = 1;
+  string scanner = 2;
+  string scope = 3;
+  string taken_at = 4;
+  repeated string scopes = 5;
+}
+
+message Signal {
+  string kind = 1;            // alert, change or finding
+  string state = 2;           // firing or resolved
+  string source_id = 3;       // the sender's own id, the same when it is well again
+  string idempotency_key = 4; // one value for each occurrence
+  map<string, string> labels = 5;
+  map<string, string> annotations = 6;
+  string starts_at = 7;
+  string ends_at = 8;
+  string url = 9;
+  repeated string targets = 10; // of a change: references of entities, <kind>:<id>
+  ChangeDetail change = 11;     // of a change alone
+  FindingDetail finding = 12;   // of a finding alone
+}
+
+message ChangeDetail {
+  string source = 1;
+  string app = 2;
+  string revision = 3;
+  string outcome = 4; // synced, degraded or failed
+  string actor = 5;
+  string summary = 6;
+}
+
+message FindingDetail {
+  string rule = 1;
+  string policy = 2;
+  string result = 3; // pass, fail, warn, error or skip
+  string severity = 4;
+  string resource = 5;
+  string message = 6;
+  bool excepted = 7; // of a skip: somebody excepted the resource from the rule in the scanner
+}
+
+// The spec of a Register of a contribution: what Routes returns, one route for each family.
+message RegisterSpec {
+  repeated Route routes = 1;
+}
+
+message Route {
+  string suffix = 1; // of the path, empty for the row itself
+  string family = 2;
+  Auth auth = 3;
+  int64 busy = 4; // 429, which 0 stands for, or 503 for a sender that tries only a 5xx again
+  bool no_resolve = 5;
+  repeated Rule default_label_map = 6;
+}
+
+// How the sender proves who it is. A token of the tenant is asked for in either case.
+message Auth {
+  string kind = 1; // bearer or hmac
+  Signature signature = 2; // of hmac alone
+}
+
+message Signature {
+  string header = 1;
+  string prefix = 2;
+  string encoding = 3; // hex, which empty stands for, or base64
+  string time_header = 4;
+  int64 window_nanos = 5; // where there is a time_header
+}
+
+message Rule {
+  string to = 1; // a canonical label, empty where kind is set
+  repeated string from_ = 2;
+  string kind = 3; // of an entity
+  bool strip_port = 4;
+}

@@ -1,0 +1,3 @@
+# The row of aiops/tools-mcp-facade as an artifact carries it: one row, disabled.
+- insert:
+    - {id: tools-mcp-facade, plugin: aiops/tools-mcp-facade, roles: [api], enabled: false}

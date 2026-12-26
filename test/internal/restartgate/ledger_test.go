@@ -4,6 +4,7 @@ package restartgate
 
 import (
 	"fmt"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -58,7 +59,7 @@ func TestReconcileSortsEachOperation(t *testing.T) {
 	ack(3, 100) // no write is there
 	delete(rows, "k3")
 	l.Attempt("k4") // the first answer was lost; complete 31 s after the acknowledgement; its job ran three times
-	l.Fail("k4", "timeout")
+	l.Fail("k4", Failure{Class: "timeout"})
 	ack(4, 300)
 	done(4, 31300)
 	rows["k4"] = Row{Written: 1, Results: map[string]Seen{"job": {1, 3}, "event": {1, 1}}}
@@ -171,7 +172,7 @@ func TestLedgerPendingAndCut(t *testing.T) {
 	}
 	// What is cut, and what was never started, is not brought back by a late call.
 	l.Attempt("k1")
-	l.Fail("k1", "eof")
+	l.Fail("k1", Failure{Class: "eof"})
 	l.TimeOut("other")
 	l.Ack("other", at(1))
 	if l.Result("k1", "job", at(1)) || len(l.Cut(at(1000))) != 1 || len(l.Cut(at(1000))) != 0 {
@@ -192,7 +193,9 @@ func TestACutLedgerGivesItsMemoryBack(t *testing.T) {
 	l, n := NewLedger("job", "event"), 0
 	before := heap()
 	for i := range 12_000 {
-		l.Start(fmt.Sprint(i), at(i), at(i))
+		id := fmt.Sprint(i)
+		l.Start(id, at(i), at(i))
+		l.Fail(id, Failure{At: at(i + 1), Part: "request", Class: "eof", Error: "EOF"})
 	}
 	n = len(l.Cut(at(12_000)))
 	after := heap()
@@ -218,10 +221,10 @@ func TestRecoveryIsStrictOnTheNewIDs(t *testing.T) {
 		_, r := Reconcile(cfg, l.Cut(at(10000)), rows, at(250), at(300))
 		return r
 	}
-	if got, want := run(nil), (Recovery{IDs: 3, Acked: 3, Completed: 3, Span: 205 * time.Millisecond}); got != want {
+	if got, want := run(nil), (Recovery{IDs: 3, Acked: 3, Completed: 3, Span: 205 * time.Millisecond}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("a clean recovery is %+v, want %+v", got, want)
 	}
-	if r := run(func(l *Ledger) { l.Fail("r4", "503"); l.Attempt("r4") }); r.Acked != 2 || r.Completed != 3 {
+	if r := run(func(l *Ledger) { l.Fail("r4", Failure{Class: "503"}); l.Attempt("r4") }); r.Acked != 2 || r.Completed != 3 {
 		t.Errorf("one new id needed a second attempt: %+v", r)
 	}
 	if r := run(func(l *Ledger) { l.Start("r5", at(500), at(551)) }); r.Late != 1 || r.Acked != 2 || r.Completed != 2 || r.IDs != 3 {
@@ -234,8 +237,79 @@ func TestRecoveryIsStrictOnTheNewIDs(t *testing.T) {
 	if r := run(nil); r.IDs != 5 {
 		t.Errorf("five ids were scheduled after the recovery: %+v", r)
 	}
-	if _, r := Reconcile(cfg, []Op{{ID: "a", Scheduled: at(1)}}, nil, at(0), time.Time{}); r != (Recovery{}) {
+	if _, r := Reconcile(cfg, []Op{{ID: "a", Scheduled: at(1)}}, nil, at(0), time.Time{}); !reflect.DeepEqual(r, Recovery{}) {
 		t.Errorf("with no recovery no id is new: %+v", r)
+	}
+}
+
+func TestFailuresKeepTheReasonWithoutTheAddress(t *testing.T) {
+	l := NewLedger()
+	l.Start("op", at(0), at(0))
+	for _, text := range []string{
+		"load: transaction: dial unix /run/pg/.s.PGSQL.5432: refused",
+		"load: transaction: /tmp/pg cluster/.s.PGSQL.5432 (/tmp/pg cluster): dial error: dial unix /tmp/pg cluster/.s.PGSQL.5432: refused",
+		"load: transaction: 192.0.2.3:5432 (db.example.test): refused",
+		"load: transaction: [fe80::1%eth0]:5432: refused",
+		"load: transaction: 2001:db8::beef: refused",
+		"load: transaction: dial tcp: lookup db.example.test on 192.0.2.3:53: refused",
+		"load: transaction: dial tcp: lookup db-local: refused",
+	} {
+		l.Attempt("op")
+		l.Fail("op", Failure{Part: "do", Error: text})
+	}
+	for _, f := range l.Cut(at(1))[0].Failures {
+		if !strings.HasPrefix(f.Error, "load: transaction:") || !strings.HasSuffix(f.Error, ": refused") || !strings.Contains(f.Error, "<address>") {
+			t.Errorf("the reason is lost: %q", f.Error)
+		}
+		for _, private := range []string{"/run", "5432", "db.example.test", "192.0.2.3", "fe80", "eth0", "db-local", "db8", "beef", "cluster", "PGSQL"} {
+			if strings.Contains(f.Error, private) {
+				t.Errorf("the error names %q", private)
+			}
+		}
+	}
+	// A path before the socket does not take the reason between them.
+	other := NewLedger()
+	other.Start("op", at(0), at(0))
+	other.Fail("op", Failure{Part: "do", Error: "load: transaction: open /var/data/log.txt: permission denied: dial unix /tmp/pg cluster/.s.PGSQL.5432: refused"})
+	if got := other.Cut(at(1))[0].Failures[0].Error; !strings.Contains(got, "permission denied") || strings.Contains(got, "cluster") || strings.Contains(got, "PGSQL") || strings.Contains(got, "5432") {
+		t.Errorf("the reason or the address is lost: %q", got)
+	}
+}
+
+func TestRecoveryNamesTheFirstFiveRetriesInScheduleOrder(t *testing.T) {
+	l := NewLedger()
+	for i := 7; i >= 0; i-- {
+		id := fmt.Sprint("r", i)
+		l.Start(id, at(i), at(i+2)) // r0 started after the recovery but was due before it
+		l.Attempt(id)
+		if i != 2 {
+			l.Fail(id, Failure{At: at(i + 3), Part: "do", Class: "other", Error: "load: transaction: closed"})
+			l.Attempt(id)
+		}
+		if i == 1 {
+			l.Fail(id, Failure{At: at(105), Part: "request", Class: "eof", Error: "EOF"})
+			l.Attempt(id)
+		}
+		l.Ack(id, at(i+210))
+	}
+	ops := l.Cut(at(8))
+	if ops[2].Failures != nil {
+		t.Error("an operation served at once has a failure list")
+	}
+	o, r := Reconcile(testConfig(), ops, nil, at(0), at(1))
+	if o.Failures["other"] != 7 || o.Failures["eof"] != 1 || r.Acked != 1 || r.Completed != 7 || len(r.Retried) != 5 {
+		t.Fatalf("failures %v, recovery %+v", o.Failures, r)
+	}
+	for i, n := range []int{1, 3, 4, 5, 6} {
+		got := r.Retried[i]
+		if got.ID != fmt.Sprint("r", n) || got.ScheduledAfter != at(n).Sub(at(1)) || !slices.Equal(got.Failures, ops[n].Failures) {
+			t.Errorf("retry %d: %+v, want r%d with all its failures", i, got, n)
+		}
+	}
+	cfg := testConfig()
+	cfg.RecoveryIDs = 2
+	if _, r := Reconcile(cfg, ops, nil, at(0), at(1)); len(r.Retried) != 1 || len(r.Retried[0].Failures) != 2 {
+		t.Errorf("of the first two ids only r1 needed retries: %+v", r)
 	}
 }
 

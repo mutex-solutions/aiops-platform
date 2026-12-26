@@ -19,7 +19,7 @@ import (
 func TestReconnectDialWithinBudget(t *testing.T) {
 	for round := 0; round < 5; round++ {
 		w := newWorld(t)
-		addr, _ := absent(t)
+		addr := absent(t)
 		w.timings.Budget = 60 * time.Millisecond
 		w.timings.FirstWait, w.timings.LastWait, w.timings.Jitter = 20*time.Millisecond, 20*time.Millisecond, 0.2
 		lose, lost := make(chan struct{}), make(chan time.Time, 1)
@@ -84,7 +84,7 @@ func TestReconnectDialWithinBudget(t *testing.T) {
 	// A lookup that ends at or after the budget is a lookup that got no answer: it must
 	// not dial an instance that is already reported as not answering (ADR-041 decision 18).
 	for round := 0; round < 3; round++ {
-		addr, _ := absent(t)
+		addr := absent(t)
 		slow := 250 * time.Millisecond
 		l := &lines{admit: true, ready: func(int) bool { return true }, slow: slow}
 		w := build(t, l, nil)

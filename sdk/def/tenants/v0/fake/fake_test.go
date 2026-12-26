@@ -364,7 +364,7 @@ func TestALookupWithNoWordOfTheDirectoryIsRefused(t *testing.T) {
 		provider := root.Plugin(dir, nil)
 		deftest.Active(t, provider)
 		rows, _ := compositionfake.New()
-		rows.Commit(composition.Generation{Scope: composition.ScopeProcess, Rows: []composition.Row{{ID: "slack"}}})
+		rows.Commit(composition.Generation{Scope: composition.ScopeProcess, Rows: []composition.Row{{ID: "mail"}}})
 		then := func() {}
 		var table *tenants.Table[string]
 		deftest.Active(t, root.Plugin(kernel.Define(kernel.Plugin{ID: "test/registry", Inject: []kernel.Dep{kernel.Need(tenants.Key)},
@@ -372,12 +372,12 @@ func TestALookupWithNoWordOfTheDirectoryIsRefused(t *testing.T) {
 				table = tenants.NewTable[string](c, kernel.NewKey[int]("registry", 0), tenants.Key.Of(c), leaving{rows, func() { then() }})
 				return nil
 			}}), nil))
-		deftest.Active(t, root.Context().Intercept(composition.Key, composition.RowInfo{ID: "slack"}).Plugin(kernel.Define(kernel.Plugin{ID: "test/slack",
+		deftest.Active(t, root.Context().Intercept(composition.Key, composition.RowInfo{ID: "mail"}).Plugin(kernel.Define(kernel.Plugin{ID: "test/mail",
 			Apply: func(c *kernel.Context, _ any) error {
-				return c.Effect("slack", func() (kernel.Disposer, error) { return table.Add(c, "slack", "of the process") })
+				return c.Effect("mail", func() (kernel.Disposer, error) { return table.Add(c, "mail", "of the process") })
 			}}), nil))
 		acme := fake.As(t.Context(), "acme")
-		if e, err := table.Lookup(acme, "slack"); err != nil || e.Value != "of the process" {
+		if e, err := table.Lookup(acme, "mail"); err != nil || e.Value != "of the process" {
 			t.Fatalf("Lookup = %+v, %v", e, err)
 		}
 		// All lists what it cannot read, for a caller that would else go on without it, and nobody enters it.
@@ -395,7 +395,7 @@ func TestALookupWithNoWordOfTheDirectoryIsRefused(t *testing.T) {
 				}
 			}
 		}
-		if e, err := table.Lookup(acme, "slack"); err == nil || !strings.Contains(err.Error(), x.want) {
+		if e, err := table.Lookup(acme, "mail"); err == nil || !strings.Contains(err.Error(), x.want) {
 			t.Errorf("%s during a lookup: %+v, %v; want an error that says %q", name, e, err, x.want)
 		}
 	}

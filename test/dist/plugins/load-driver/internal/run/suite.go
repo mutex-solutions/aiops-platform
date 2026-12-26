@@ -156,7 +156,10 @@ func (s *suite) cost() *Cost {
 func (s *suite) operate(ctx context.Context, id string, scheduled time.Time, drop bool) {
 	ctx, cancel := context.WithDeadline(ctx, scheduled.Add(s.cmd.OpTimeout))
 	defer cancel()
-	parts := []func(context.Context, string) error{s.do, s.request}
+	parts := []struct {
+		name string
+		run  func(context.Context, string) error
+	}{{"do", s.do}, {"request", s.request}}
 	if s.routed() {
 		parts = parts[1:]
 	}
@@ -168,7 +171,7 @@ func (s *suite) operate(ctx context.Context, id string, scheduled time.Time, dro
 		s.ledger.Attempt(id)
 		var err error
 		for err == nil && len(parts) > 0 {
-			if err = parts[0](ctx, id); err == nil {
+			if err = parts[0].run(ctx, id); err == nil {
 				parts = parts[1:]
 			}
 		}
@@ -176,14 +179,14 @@ func (s *suite) operate(ctx context.Context, id string, scheduled time.Time, dro
 		if err == nil {
 			break
 		}
-		class := restartgate.Classify(err)
+		f := restartgate.Failure{At: time.Now(), Part: parts[0].name, Class: restartgate.Classify(err), Error: err.Error()}
 		if errors.Is(err, errAway) {
-			class = "away"
+			f.Class = "away"
 		}
 		if errors.Is(err, errUnserved) {
-			class = "503"
+			f.Class = "503"
 		}
-		s.ledger.Fail(id, class)
+		s.ledger.Fail(id, f)
 		s.mu.Lock()
 		s.failed = err
 		s.mu.Unlock()

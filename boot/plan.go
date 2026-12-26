@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -273,6 +275,8 @@ func effectOf(wasActive, isActive bool, e PlanEntry, o, n ComposedRow, g Graph) 
 	switch {
 	case relevant == 0:
 		return EffectNone
+	case relevant == 1 && inSetField(FieldConfig, e.Changed) && n.Plugin == pluginGroup:
+		return EffectNone // the data of a group is read from the generation
 	case relevant == 1 && inSetField(FieldConfig, e.Changed):
 		if _, only := loaderdef.VolatileOnly(plain(o.Config), plain(n.Config), volatilePaths(g.mods[n.Plugin].Volatile)); only {
 			return EffectVolatile

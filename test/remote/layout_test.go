@@ -3,8 +3,14 @@
 package remote
 
 import (
+	"archive/tar"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"maps"
 	"slices"
 	"testing"
 
@@ -31,9 +37,11 @@ func checkSignedLayout(t *testing.T, x *exitenv.Exit, dir, id, registry string, 
 	}
 	art, layers := exitenv.ArtifactOf(t, dir)
 	m := exitenv.ManifestOf(t, dir, art)
-	for _, typ := range []string{exitenv.LayerManifest, exitenv.LayerBundle, imageLayer, exitenv.LayerSBOM} {
-		if len(m.Layers) != 4 || len(layers[typ]) == 0 {
-			t.Fatalf("%s: expected four nonempty layers including %s, got %+v", id, typ, m.Layers)
+	// The fixtures go with the artifact, for the suites that a site runs on it.
+	types := []string{exitenv.LayerManifest, exitenv.LayerBundle, imageLayer, exitenv.LayerFixtures, exitenv.LayerSBOM}
+	for _, typ := range types {
+		if len(m.Layers) != len(types) || len(layers[typ]) == 0 {
+			t.Fatalf("%s: expected %d nonempty layers including %s, got %+v", id, len(types), typ, m.Layers)
 		}
 	}
 	pm, err := boot.ReadManifest("plugin.yaml", layers[exitenv.LayerManifest], boot.ManifestStrict)
@@ -78,7 +86,7 @@ func checkSignedLayout(t *testing.T, x *exitenv.Exit, dir, id, registry string, 
 		ref.Size != image.Size || m.Layers[i].Annotations["aiops.plugin.image.digest"] != image.Digest.String() {
 		t.Fatalf("%s: image.json or its annotation disagrees with %s: %v", id, image.Digest, err)
 	}
-	checkSBOM(t, layers[exitenv.LayerSBOM], pm, image, manifest)
+	checkSBOM(t, layers[exitenv.LayerSBOM], layers[exitenv.LayerFixtures], pm, image, manifest)
 	defs := dist.Serves.Definitions[registry]
 	idx := slices.IndexFunc(defs, func(d boot.ServedDefinition) bool { return d.Version == "0.2" })
 	if idx < 0 {
@@ -95,7 +103,7 @@ func checkSignedLayout(t *testing.T, x *exitenv.Exit, dir, id, registry string, 
 // ADR-047 decision 26: the image is the package, its config and layers
 // are files with their own checksums and sizes, not an inventory of files
 // installed inside the image.
-func checkSBOM(t *testing.T, data []byte, pm boot.Manifest, image ocispec.Descriptor, m ocispec.Manifest) {
+func checkSBOM(t *testing.T, data, fixtures []byte, pm boot.Manifest, image ocispec.Descriptor, m ocispec.Manifest) {
 	t.Helper()
 	type checksum struct{ Algorithm, ChecksumValue string }
 	var doc struct {
@@ -115,8 +123,24 @@ func checkSBOM(t *testing.T, data []byte, pm boot.Manifest, image ocispec.Descri
 		t.Fatalf("%s: unexpected image SBOM: %+v, %v", pm.ID, doc, err)
 	}
 	blobs := append([]ocispec.Descriptor{m.Config}, m.Layers...)
-	if len(blobs) != len(doc.Files) {
-		t.Fatalf("%s: %d SBOM files, want %d", pm.ID, len(doc.Files), len(blobs))
+	want := map[string]string{}
+	for r := tar.NewReader(bytes.NewReader(fixtures)); ; {
+		h, err := r.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil || h.Typeflag != tar.TypeReg {
+			t.Fatalf("%s: the fixtures layer: %+v, %v", pm.ID, h, err)
+		}
+		b, err := io.ReadAll(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(b)
+		want["./fixtures/"+h.Name] = hex.EncodeToString(sum[:])
+	}
+	if len(doc.Files) != len(blobs)+len(want) {
+		t.Fatalf("%s: %d SBOM files, want %d of the image and %d of the fixtures", pm.ID, len(doc.Files), len(blobs), len(want))
 	}
 	for i, d := range blobs {
 		f := doc.Files[i]
@@ -124,5 +148,15 @@ func checkSBOM(t *testing.T, data []byte, pm boot.Manifest, image ocispec.Descri
 			f.Comment != fmt.Sprintf("%s, %d bytes", d.MediaType, d.Size) {
 			t.Errorf("%s: SBOM file %+v does not describe %s", pm.ID, f, d.Digest)
 		}
+	}
+	for _, f := range doc.Files[len(blobs):] {
+		sum, ok := want[f.FileName]
+		if !ok || !slices.Equal(f.Checksums, []checksum{{"SHA256", sum}}) {
+			t.Errorf("%s: the SBOM file %+v is not a fixture with its SHA-256", pm.ID, f)
+		}
+		delete(want, f.FileName)
+	}
+	if len(want) != 0 {
+		t.Errorf("%s: the SBOM omits the fixtures %v", pm.ID, slices.Sorted(maps.Keys(want)))
 	}
 }

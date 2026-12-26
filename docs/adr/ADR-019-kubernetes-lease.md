@@ -133,6 +133,89 @@ the plan pins:
 10. **All requests go through `dialer`**, with the address of the cluster as config of the
     operator. Hosted clusters behind a private address are ADR-016.
 
+## Additions
+
+- **2026-12-24: `lease-kubernetes` and `remediation-executor-kubernetes` are built (S8b).** The decisions were read
+  against `00` sections 2.2 and 5.4, `03` sections 5 and 8.3, `05` sections 5.6 and 6.2, `07` sections 4.3 and 7.1 and
+  ADR-066 decisions 8 to 10, and hold. Decided under the owner's delegation of 2026-12-05 where the text above does not
+  say how:
+  - **The lease reads the plan of the change** (decision 3). A `ChangeToken` names the action and the target and not the
+    parameters, so by it alone the pod to delete, the number of replicas and the template would be the word of the
+    executor. The mechanism asks `changes` for the change of the token and compares the digest of its plan with the one
+    of the token. (a) As stated; (b) the claims alone, which hold the kind and the object and leave the value open.
+    Taken: (a). So `lease-kubernetes` injects `changes`.
+  - **What a lease lets through.** The get of the path, and the write below, with nothing beside it. The client makes the
+    body anew and sends it to the address of its own config. Whatever else an executor sends is refused before it leaves.
+
+    | Action | Write | Body |
+    |---|---|---|
+    | `rollout-restart` | PATCH of the workload, merge patch | the UID, the version, and the annotation `aiops/restarted-from` of the pod template with that version |
+    | `scale` | PATCH of `scale`, merge patch | the UID, the version, and `spec.replicas` |
+    | `rollback-replicaset` | PATCH of the Deployment, JSON patch | a test of the UID, the version, and the pod template whose digest is in the plan |
+    | `delete-pod` | DELETE of the pod | the UID and the version as preconditions |
+    | `cordon-node` | PATCH of the node, merge patch | the UID, the version, and `spec.unschedulable` |
+
+    The version is the one that `Plan` saw. For a rollback it is the one that the executor finds, since the write that it
+    undoes made a new one, and the values are those of the pre-state.
+  - **The form of a plan** is therefore what the two rows share, and any other executor on a cluster writes it so.
+    `resolved` has `uid`, for a pod that of the pod, and for a rollback `to`; `preState` has `resourceVersion`, for scale
+    `replicas`, for a node `unschedulable` and for a rollback `from`. `to` and `from` are a ReplicaSet with its revision and
+    the SHA-256 of its pod template without the label `pod-template-hash`, so the approval binds to the template itself.
+  - **The Secret of a lease** is named `<change>.<call>.<tenant>`. Two tenants may have leases in one cluster, and the
+    suite holds that one of them ends no lease of the other. A Secret that a call left is deleted and made again,
+    since the issuer may not read it.
+  - **The client keeps the token from its executor.** It is a function, so nothing that prints it finds the token. The
+    answer names the request of the executor and not the one that was sent, the trace of the context of the executor is
+    not followed, and a server that repeats the token is not repeated. It stops with the call, with the ten minutes and with
+    its row, before the cluster is asked.
+  - **Where a credential is.** Both rows name one for each cluster: a secret of the tenant, read for each call, or the
+    directory of a mounted account, which serves the tenant `default` alone (ADR-053 decision 14). With a directory and
+    no address it is the cluster of the pod.
+  - **With no issuer nothing is offered, and the row is not PENDING.** The kernel holds a row back for a key that nobody
+    provides, and a cluster that the config does not name is none. The row loads and registers no mechanism, and the
+    executor refuses each plan for a kind of target that has none, so nobody is asked to approve what cannot be done. (a) As
+    stated; (b) a private key that a second row provides from the issuer, which is a plugin for a state. Taken: (a). A
+    tenant whose secret of the issuer is missing learns it from the refusal of the lease, after which the change goes
+    back.
+  - **A plan refuses the target before the parameters.** Whoever offers an action has it planned with no parameters, and
+    one that needs a value answers that it needs one only for a cluster that it can write to.
+  - **An idempotent `Apply` knows its write by the object** and by nothing that it keeps. The annotation of a restart has
+    the version that the workload had, which no other write of it has. The other actions leave a state, and one that is
+    there is not written again.
+  - **What a plan refuses** beside decision 7, since it would do nothing: the number of replicas that is there, a node
+    that is cordoned, a Deployment whose rollout is paused, a workload whose update strategy is `OnDelete`, and a Deployment
+    with no earlier revision or whose last change its controller has not taken up.
+  - **What an operator sets on the executor** beside the clusters: `actions`, which of the five it offers; `maxReplicas`,
+    100 by default, with 1 as the least that an action scales to, since none is an outage; and `window`, 15 minutes for the
+    checks after any action, which has room for a rollout and for a sender that tells of an end in its own time. Each
+    call has a minute, under the five of decision 4.
+  - **The blast radius of a cordon** is the Deployments, StatefulSets and ReplicaSets with a pod on the node. A DaemonSet does
+    not heed the mark. It is in the digest, so a workload that comes to the node after the approval sends the change back.
+  - **A workload that a GitOps controller owns** has the label or annotation that says so in `resolved.managedBy` of a scale
+    and of a rollback. That is what the warning of `05` section 6.2 is made of, which the ledger puts on the ticket (ADR-066,
+    the addition on requests that are taken back).
+  - **The accounts** come with the chart `aiops`, under `kernel.leases`. The account of the issuer is in the namespace of
+    the kernel, since a pod mounts no Secret of another one, and its rights are in `aiops-leases`. For a site without the
+    chart `aiopsctl lease accounts` prints the same objects, by the row `command-lease` of `aiops-cli` (decision 2), and
+    applies nothing. `--namespace` or `--all-namespaces` is asked for, as the chart asks. `--kernel-namespace` says where the
+    issuer is; the default is `aiops-leases`, for a kernel outside the cluster. Provisional cap: 200 lines (132 used). `test/deploy` holds the command to the template.
+  - **The two attempts of the proof** are 25 and 26 of `test/policy-bypass`, against the built binary with `lease-kubernetes` on
+    `kubetest`. The executor asks its client for ten things beside its write, each of which the account of the lease or the
+    issuer could do; none leaves the process. A plugin that asks for the secret of the issuer finds none, has no key that reads
+    that of another row, and its role in the database may not read the table.
+  - Provisional caps, as in ADR-064 decision 54: `plugins/lease-kubernetes` 900 lines, `plugins/remediation-executor-kubernetes` 1,300,
+    each with its core, `plugins/verify-alert-cleared` 150, and `sdk/testkit/kubetest` 650, the API server of the tests. The fake of
+    `incidents` goes from 300 to 350.
+  - **What waits for a real cluster** is the second bullet of the proof below: how long a server still takes a token whose
+    Secret is gone, that its roles refuse what `kubetest` refuses, and a kernel that is killed in `Apply`.
+
+- **2026-12-26: Two refusals at `Plan` for a Deployment.** Decided under the owner's delegation of 2026-12-05.
+  - A restart at L1 is rolling (`05` section 6.2). `Recreate` stops all the old pods before it starts their replacements,
+    so `Plan` refuses the restart.
+  - For a rollback the controller must have observed the generation of the Deployment, and the ReplicaSet with its
+    template must have the revision the Deployment reports. On a return to an earlier template a retained ReplicaSet
+    already matches it, before the controller has made it current. Until then the previous revision is not known.
+
 ## Proof
 
 - The obligations half of the `executors` suite runs on a recording API server: `noop` rollbacks
@@ -148,7 +231,8 @@ the plan pins:
 ## Consequences
 
 - An operator installs six accounts with their roles, or none: with no issuer `lease-kubernetes`
-  is PENDING, no action is offered, and the incident loop runs without remediation.
+  is ACTIVE and registers no mechanism, no action is offered, and the incident loop runs without
+  remediation (the addition on the executor).
 - Kubernetes keeps one Secret for the time of an action. It holds no data.
 - `00` section 5.4 gains one row, and the row of the lease names its form.
 - The executor cannot be handed a kubeconfig by a customer. Whoever wants another way in writes

@@ -1,0 +1,3 @@
+# The row of aiops/command-eval as an artifact carries it: one row, disabled (ADR-060 decision 19).
+- insert:
+    - {id: command-eval, plugin: aiops/command-eval, roles: [api, worker], enabled: false}

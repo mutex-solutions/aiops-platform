@@ -1,0 +1,25 @@
+{{- $r := .Values.platformHealth.receiver }}
+{{- if and .Values.metricsStore.enabled (not (dig "secret" "" (ternary $r dict (kindIs "map" $r)))) }}
+{{- /* Who hears that the kernel is dead, once more for the kernel: it writes the alert router of each
+tenant a configuration of its own, which has to keep that route (ADR-021; ADR-005 decision 16). It is a
+Secret, since an address may hold a token, and the row stack-provisioning reads it as a reference. Where the
+receiver is in a Secret of the site, the kernel mounts the one of that name in its own namespace. */}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-health
+  namespace: {{ .Values.controlNamespace }}
+  labels: {{ include "aiops.labels" (dict "root" $ "role" "kernel") | nindent 4 }}
+stringData:
+  platform-health: |
+    {{- if not (kindIs "map" $r) }}
+    {{ $r }}
+    {{- else }}
+    {{- with $r.webhook }}
+    webhook_configs: [{url: {{ .url | quote }}, send_resolved: true, max_alerts: 50}]
+    {{- end }}
+    {{- with $r.email }}
+    email_configs: [{to: {{ .to | quote }}, from: {{ .from | quote }}, smarthost: {{ .smarthost | quote }}, send_resolved: true{{ if .username }}, auth_username: {{ .username | quote }}, auth_password: {{ .password | quote }}{{ end }}}]
+    {{- end }}
+    {{- end }}
+{{- end }}

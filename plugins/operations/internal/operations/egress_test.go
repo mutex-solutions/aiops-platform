@@ -90,6 +90,7 @@ func echoRow(enabled bool, config any) launch.Row {
 // none, the link-local ranges and the image that image.yaml names, and leaves a config:
 // entry to enable; it refuses where the home names no image, with nothing written.
 func TestInstallWithNetworkEntries(t *testing.T) {
+	t.Parallel()
 	_, _, installed := networkSite(t, pointerOf)
 	if image, got := proxyOf(t, installed); image != siteImage || got != proxyHead+proxyTail {
 		t.Errorf("the proxy runs %q from %s; want %q from %s", got, image, proxyHead+proxyTail, siteImage)
@@ -115,6 +116,7 @@ func TestInstallWithNetworkEntries(t *testing.T) {
 // unit take the allow-list with no lock held, before the row reaches it; Disable takes
 // back what its row alone gave.
 func TestEnableResolvesTheConfigOfANetworkEntry(t *testing.T) {
+	t.Parallel()
 	b, l, home := networkSite(t, pointerOf)
 	row := func(profile string) def.RowRequest {
 		return def.RowRequest{Caller: caller(), Home: home, Profile: profile, Row: "echo-remote:echo"}
@@ -168,6 +170,7 @@ func TestEnableResolvesTheConfigOfANetworkEntry(t *testing.T) {
 // them, is refused before anything is written; one that the unit or the row refuses puts
 // the allow-list back.
 func TestEnableRefusesAValueThatIsNoAddress(t *testing.T) {
+	t.Parallel()
 	b, l, home := networkSite(t, pointerOf)
 	enable := func(config any) (def.Change, error) {
 		b.full["dev"] = []launch.Row{echoRow(false, config)}

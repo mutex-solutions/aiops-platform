@@ -16,8 +16,9 @@
 # revision 3: the cases of Judge. In the same unreleased minor the request purge carries what
 # the operator cleared by hand, with the cause not-recorded (ADR-042 decision 11).
 # 0.4 also has Op.Actor and Op.AcceptLoss, acceptLoss in the request submit and definition in
-# the answer to drained, and Reload.Audit, for the records of an operator (ADR-066 decision 17).
-# Suite revision 3 has the case of Audit.
+# the answer to drained, for the records of an operator (ADR-066 decision 17). Reload.Audit joined
+# with them and left in the same unreleased minor: what a person does beside the queue is recorded by
+# the row that does it (ADR-067).
 # 0.4 loses the wire format, in the same unreleased minor: reload-socket left, and the types moved to
 # pluginmanager/v0/wire (ADR-067 decisions 10 and 11). The type that reads status.json stays, and
 # suite revision 3 has no case of a wire.

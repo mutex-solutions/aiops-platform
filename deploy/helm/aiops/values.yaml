@@ -21,8 +21,15 @@ profile: self-host-full
 # The alert router tells it with no help of the kernel. One of
 #   receiver: {webhook: {url: https://…}}
 #   receiver: {email: {to: …, from: …, smarthost: "host:587", username: …, password: …}}
+#   receiver: {secret: aiops-alert-router}
 #   receiver: none      # nobody hears; the notes and each boot say so
 # It has no default, and the chart does not render without it (ADR-021 decision 8).
+# The first two stand in the values and so in every release that Helm keeps. For an address with a
+# token, or a password, use the third: a Secret of that name in the namespace of the release and one in
+# controlNamespace, both of which secrets.sh writes with --platform-health. The key alert-router.yaml of the
+# first is the whole configuration of the alert router. The key platform-health of the second is the address of
+# the webhook, or the fields of the receiver, for the kernel, which makes no tenant and does not start without
+# it. After a change start the StatefulSet metrics-store and the Deployment kernel again.
 platformHealth:
   receiver: # none is not the default
 
@@ -45,6 +52,9 @@ kernel:
   # Row patches in YAML, the layer above the profile and the bundles.
   patch: |
     []
+  # Authorities in PEM by which the kernel checks what it calls outside of the cluster, such as an issuer or a
+  # model with a certificate of your own, beside the public ones: --set-file kernel.authorities=ca.pem
+  authorities: ""
   # Where people reach the public listener, https. The platform-health receiver may not be there.
   publicUrl: ""
   # The home: the profile layers of the site, the locks and the content of installed packs.
@@ -54,8 +64,29 @@ kernel:
   # The key telemetry-authorization of the Secret is `Bearer ` and a service token of the scope
   # metrics:write. Until it is there, the alert on the page path is off, and the notes say so.
   telemetryToken: false
+  # What nobody can guess of a site; the notes name each that is not set, and what stands still without it.
+  # The people of the site: the OpenID Connect issuer, as its tokens name it, the audience of the tokens,
+  # the claim sub of each person who gets the roles tenant-admin and operator, and of each one with the role
+  # approver, since nobody approves what he asked for himself.
+  people: {issuer: "", audience: aiops, admins: [], approvers: []}
+  # The model: a server of the OpenAI-compatible API, with its version, such as https://models.example.com/v1,
+  # the id of the model there, and its price in dollars for a million tokens, each in quotes, "0" for one that
+  # costs nothing. Its key, where it asks for one, is handed over by connect.sh --secrets.
+  model: {url: "", id: "", price: {input: "", cachedInput: "", output: ""}, contextTokens: 32768, outputTokens: 4096}
+  # The key notices-url of the Secret is where notifier-webhook posts the notices of incidents, approvals
+  # and digests. secrets.sh writes it with --notices. Until this is true, no notice leaves.
+  notices: false
+  # The name of this cluster, as the label cluster of its alerts has it. With it and leases, below, approved
+  # actions are offered on this cluster.
+  clusterName: ""
   # tool-kubernetes-read reads this cluster: a fixed list of kinds, no Secret (00 section 5.4).
   readCluster: true
+  # The accounts by which lease-kubernetes makes the write credential of one approved action
+  # (ADR-019): one for each action, in the namespace aiops-leases, and the lease issuer, which may ask
+  # for their tokens and do nothing else. Its Secret is mounted at /etc/aiops/lease-issuer. In the
+  # namespaces that are listed the workloads can be restarted, scaled, rolled back and lose a pod;
+  # allNamespaces: true is all of them. A node can be cordoned wherever leases are on.
+  leases: {enabled: false, namespaces: [], allNamespaces: false}
   service: {type: ClusterIP, annotations: {}}
   resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {memory: 2Gi}}
   nodeSelector: {kubernetes.io/os: linux}
@@ -113,7 +144,9 @@ objectStore:
   tolerations: []
 
 # Processes of an optional upstream, which an operator enables with its plugin. Nothing runs without
-# an image, by digest from the registry of its project: {image: …, port: 8080, env: {}, envSecret: "", args: [], egress: []}.
+# an image, by digest from the registry of its project: {image: …, port: 8080, entrypoint: [], args: [], env: {},
+# envSecret: "", files: {secret: "", path: ""}, egress: []}. No plugin of 0.1.0 drives a harnessSidecar: the external harness
+# is held back from it (ADR-003 decision 11), and the README of plugins/harness-external says how to set it once it is there.
 harnessSidecar: {image: ""}
 oncallEngine: {image: ""}
 
@@ -129,6 +162,11 @@ networkPolicy:
   # router dial addresses that somebody typed, so none of these is among them. The chart asks for
   # them: aiopsctl does not know them, and with no range the two would reach everything here.
   clusterRanges: []
+  # Egress rules of a NetworkPolicy for what the two reach in this cluster beside that: the pods of an
+  # object store of the site for metrics-store, and for dashboard-ui a database at a port other than 5432.
+  #   - {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: storage}}}], ports: [{port: 9000}]}
+  objectStoreEgress: []
+  databaseEgress: []
 
 # --- the packaged charts: their own values below the name of a role -------------------------------
 
@@ -272,7 +310,8 @@ dashboardUi:
   automountServiceAccountToken: false
   deploymentStrategy: {type: Recreate}
   # The Secret has admin-user and admin-password, the connection string GF_DATABASE_URL of the
-  # database `dashboard`, and service-token, the token by which it reads through the gateway.
+  # database `dashboard`, service-token, the token by which it reads through the gateway, and the
+  # address, the sslmode and the password by which it reads the views of the kernel.
   admin: {existingSecret: aiops-dashboard-ui}
   envValueFrom:
     GF_DATABASE_URL: {secretKeyRef: {name: aiops-dashboard-ui, key: GF_DATABASE_URL}}
@@ -283,17 +322,19 @@ dashboardUi:
     GF_NEWS_NEWS_FEED_ENABLED: "false"
     GF_PLUGINS_PREINSTALL_DISABLED: "true"
   extraSecretMounts:
-    - {name: gateway-reader, secretName: aiops-dashboard-ui, mountPath: /run/aiops, readOnly: true, items: [{key: service-token, path: service-token}]}
+    - {name: gateway-reader, secretName: aiops-dashboard-ui, mountPath: /run/aiops, readOnly: true, items: [{key: service-token, path: service-token}, {key: kernel-db-address, path: kernel-db-address}, {key: kernel-db-sslmode, path: kernel-db-sslmode}, {key: kernel-db-password, path: kernel-db-password}]}
     - {name: gateway-authority, secretName: aiops-dashboard-ui, mountPath: /run/aiops-tls, readOnly: true, items: [{key: ca.pem, path: ca.pem}]}
   extraConfigmapMounts:
     - {name: dashboards, configMap: dashboards, mountPath: /etc/aiops/dashboards, readOnly: true}
   datasources:
     datasources.yaml:
-      # The four data sources, each a query route of the gateway under the service token that the
+      # The data sources of the four signals, each a query route of the gateway under the service token that the
       # kernel issued (00-decisions.md §5.4, 04 §4.1). The token is read at a start: write it into
       # dashboard-ui/service-token of the state directory, then restart dashboard-ui. The tenant
       # is that of the token. The switches keep a source from calls that the gateway does not route
-      # (ADR-053 decision 4).
+      # (ADR-053 decision 4). The fifth is what the kernel knows: the read-only views that its plugins
+      # show on the database of the site, by the reader login, which may read nothing else (ADR-064, the
+      # addition on the reader login).
       apiVersion: 1
       datasources:
         - name: Metrics
@@ -337,9 +378,25 @@ dashboardUi:
           secureJsonData:
             httpHeaderValue1: Bearer $__file{/run/aiops/service-token}
             tlsCACert: $__file{/run/aiops-tls/ca.pem}
+        - name: Kernel
+          uid: kernel
+          type: grafana-postgresql-datasource
+          access: proxy
+          url: $__file{/run/aiops/kernel-db-address}
+          user: aiops_s_reader_login
+          editable: false
+          jsonData:
+            database: aiops
+            sslmode: $__file{/run/aiops/kernel-db-sslmode}
+            postgresVersion: 1600
+            maxOpenConns: 5
+            maxIdleConns: 2
+            connMaxLifetime: 3600
+          secureJsonData:
+            password: $__file{/run/aiops/kernel-db-password}
   dashboardProviders:
     dashboards.yaml:
-      # The dashboards of deploy/dashboards, read-only in the server.
+      # The dashboards of the bundle aiops-dashboards, read-only in the server.
       apiVersion: 1
       providers:
         - name: aiops

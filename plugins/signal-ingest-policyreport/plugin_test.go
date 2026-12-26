@@ -3,6 +3,7 @@
 package signalingestpolicyreport_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -74,6 +75,18 @@ func TestTheResultsOfEachFormat(t *testing.T) {
 	}
 }
 
+// The name of a control of Kubescape is that of the framework of the scan, and stays out. What it says
+// of a status is its own.
+func TestNoNameOfAControlIsRead(t *testing.T) {
+	const name = "a synthetic title of a framework (CC6.1)"
+	body := `{"schema":"findings/1","cluster":"c","scanner":"kubescape","scope":"shop","takenAt":"2026-01-02T03:00:00Z","format":"kubescape","items":[{"resourceID":"apps/v1/shop/Deployment/web","controls":[` +
+		`{"controlID":"C-0074","name":"` + name + `","status":{"status":"failed"}},{"controlID":"C-0018","name":"` + name + `","status":{"status":"skipped","info":"excepted by the team"}}]}]}`
+	g := read(t, []byte(body))
+	if len(g.Signals) != 2 || g.Signals[0].Finding.Message != "" || g.Signals[1].Finding.Message != "excepted by the team" || strings.Contains(fmt.Sprintf("%+v", g), "CC6.1") {
+		t.Errorf("the findings are %+v and %+v", g.Signals[0].Finding, g.Signals[1].Finding)
+	}
+}
+
 // The payload that names the scopes has no finding and lists all of them.
 func TestTheIndex(t *testing.T) {
 	g := read(t, fixture(t, "index"))
@@ -90,6 +103,41 @@ func TestTheWorseOfTwoResults(t *testing.T) {
 		body := `{"schema":"findings/1","cluster":"c","scanner":"s","scope":"shop","takenAt":"2026-01-02T03:00:00Z","format":"wgpolicy","items":[` + strings.NewReplacer(`"X"`, `"`+c[0]+`"`, `"Y"`, `"`+c[1]+`"`).Replace(item) + `]}`
 		if g := read(t, []byte(body)); len(g.Signals) != 1 || g.Signals[0].Finding.Result != c[2] || g.Signals[0].Finding.Resource != "shop/Pod/a" {
 			t.Errorf("%s and %s are %v, want %s", c[0], c[1], say(g), c[2])
+		}
+	}
+}
+
+// Both scanners say that a person excepted a resource, each in its own way: Kyverno names the exceptions
+// among the properties of a skip, and Kubescape has the control passed with a sub-status. Neither is a
+// pass, and one that fails in spite of it is a failure (ADR-018 decision 15).
+func TestAnExceptionIsNoPass(t *testing.T) {
+	const report = `{"metadata":{"namespace":"shop"},"scope":{"kind":"Pod","name":"a"},"results":[X]}`
+	const scan = `{"resourceID":"/v1/shop/Pod/a","controls":[X]}`
+	result := func(is, properties string) string {
+		return `{"policy":"p","rule":"r","result":"` + is + `","properties":{` + properties + `}}`
+	}
+	status := func(is, sub string) string {
+		return `{"controlID":"C-0048","status":{"status":"` + is + `","subStatus":"` + sub + `"}}`
+	}
+	for _, c := range []struct {
+		format, item, list, want string
+		excepted                 bool
+	}{
+		{"wgpolicy", report, result("skip", `"exceptions":"web","process":"background scan"`), "skip", true},
+		{"openreports", report, result("skip", `"exceptions":"web"`), "skip", true},
+		{"openreports", report, result("skip", `"process":"background scan"`), "skip", false},
+		{"openreports", report, result("fail", `"exceptions":"web"`), "fail", false},
+		{"openreports", report, result("pass", "") + "," + result("skip", `"exceptions":"web"`), "skip", true},
+		{"openreports", report, result("skip", `"exceptions":"web"`) + "," + result("pass", ""), "skip", true},
+		{"openreports", report, result("skip", `"exceptions":"web"`) + "," + result("skip", ""), "skip", true},
+		{"kubescape", scan, status("passed", "w/exceptions"), "skip", true},
+		{"kubescape", scan, status("failed", "w/exceptions"), "fail", false},
+		{"kubescape", scan, status("passed", "irrelevant"), "pass", false},
+		{"kubescape", scan, status("skipped", "configuration"), "skip", false},
+	} {
+		g := read(t, []byte(`{"schema":"findings/1","cluster":"c","scanner":"s","scope":"shop","takenAt":"2026-01-02T03:00:00Z","format":"`+c.format+`","items":[`+strings.Replace(c.item, "X", c.list, 1)+`]}`))
+		if len(g.Signals) != 1 || g.Signals[0].Finding.Result != c.want || g.Signals[0].Finding.Excepted != c.excepted || (g.Signals[0].State == signals.Firing) != (c.want == "fail") {
+			t.Errorf("%s %s gives %v, excepted %v; want %s, %v", c.format, c.list, say(g), g.Signals[0].Finding.Excepted, c.want, c.excepted)
 		}
 	}
 }

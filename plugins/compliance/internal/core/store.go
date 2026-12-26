@@ -19,7 +19,8 @@ import (
 // schema is version 1. A finding has one row, whose id is the digest of what it is about, so the
 // same result of a later push finds it. says holds only what a reader may see. A row of
 // risk_decision is one step of a decision, and none is ever changed. listing is the last push of
-// each scope of a scanner, with the scope _index for its index.
+// each scope of a scanner, with the scope _index for its index. The views are what the dashboards
+// read, of the tenant default alone (ADR-064, the addition on the reader login).
 const schema = `CREATE TABLE control (
 	tenant_id text NOT NULL,
 	version integer NOT NULL,
@@ -60,7 +61,7 @@ CREATE TABLE finding (
 	closed_at timestamptz,
 	PRIMARY KEY (tenant_id, id)
 );
-CREATE INDEX finding_open ON finding (tenant_id, cluster, scanner, base, id) WHERE state = 'open';
+CREATE INDEX finding_open ON finding (tenant_id, state, cluster, scanner, base, id) WHERE state <> 'closed';
 CREATE INDEX finding_control ON finding (tenant_id, control_id, id);
 CREATE TABLE listing (
 	tenant_id text NOT NULL,
@@ -93,9 +94,15 @@ CREATE TABLE posture_snapshot (
 	accepted integer NOT NULL,
 	taken_at timestamptz NOT NULL,
 	PRIMARY KEY (tenant_id, day)
-);`
+);
+CREATE VIEW finding_view WITH (security_barrier) AS SELECT id, cluster, scanner, rule, control_id, scope, resource, says, severity, state, close_reason, opened_at, seen_at, closed_at FROM finding WHERE tenant_id = 'default';
+CREATE VIEW control_view WITH (security_barrier) AS SELECT r.control_id, r.version, c.title, c.doc::json ->> 'statement' AS statement, c.doc::json ->> 'why' AS why, c.doc::json ->> 'fix' AS fix, r.state, r.open, r.accepted, r.since, r.evaluated_at, r.incident_id
+	FROM control_result r LEFT JOIN control c ON c.tenant_id = r.tenant_id AND c.id = r.control_id AND c.version = r.version WHERE r.tenant_id = 'default';
+CREATE VIEW posture_view WITH (security_barrier) AS SELECT day, version, passed, evaluated, accepted, taken_at FROM posture_snapshot WHERE tenant_id = 'default';`
 
-const isOpen, isClosed = "open", "closed"
+// The states of a finding. One that is excepted is closed for a reader. It stays apart for as long as
+// the scanner excepts it, since the control that it failed is not mended.
+const isOpen, isExcepted, isClosed = "open", "excepted", "closed"
 
 type (
 	none struct{}

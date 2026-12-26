@@ -1,0 +1,44 @@
+# aiops-sdk manifest wrote this file from plugin.toml: do not edit it by hand.
+manifestVersion: "1.0"
+id: "acme/asset-tool"
+version: "0.1.0"
+title: "Asset tool"
+description: "A tool that says where a host stands and who looks after it, from the list of its row."
+license: "Apache-2.0"
+publisher:
+  id: "acme"
+source: "https://example.com/acme/asset-tool"
+support:
+  url: "https://example.com/acme/asset-tool/issues"
+stability: "experimental"
+scope:
+  - "process"
+runtimes:
+  - "remote"
+entrypoint: "python -m acme_asset_tool"
+uses: []
+provides: []
+registers:
+  - key: "tools"
+    major: 0
+hooks: []
+configSchema:
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+  "additionalProperties": false
+  "properties":
+    "hosts":
+      "items":
+        "type": "string"
+      "type": "array"
+    "pillars":
+      "items":
+        "type": "string"
+      "type": "array"
+  "type": "object"
+durable: []
+requires:
+  remoteProtocol:
+    - 0
+  definitions:
+    "tools":
+      - "0.1"

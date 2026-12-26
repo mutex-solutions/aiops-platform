@@ -261,6 +261,9 @@ type Session interface {
 	Policies(ctx context.Context, schema string) ([]PolicyState, error)
 	// Functions reports whether the schema holds a function or a procedure.
 	Functions(ctx context.Context, schema string) (bool, error)
+	// Views returns the views of the schema, and none on a server that has no role reader. One that reads a
+	// table with no tenant policy, or calls a function of a plugin, is ErrRLS.
+	Views(ctx context.Context, schema, reader string) ([]string, error)
 }
 
 // Source is what makes the versions of a schema: SQL files, or the static migrator of a
@@ -599,9 +602,25 @@ const CatalogPoliciesQuery = `SELECT c.relname, p.polname, p.polcmd::text, p.pol
 // CatalogFunctionsQuery reports whether a schema holds a function or a procedure.
 const CatalogFunctionsQuery = `SELECT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1)`
 
+// CatalogOpenViewsQuery returns the views of a schema that read a table with no forced row-level security, or
+// that call a function which is not of PostgreSQL: it may read such a table as the owner of the schema.
+// PostgreSQL records no dependency on what it pins, so the base tables of its catalog, which every login
+// reads by itself, are not seen here.
+const CatalogOpenViewsQuery = `SELECT ARRAY(SELECT DISTINCT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+ JOIN pg_rewrite r ON r.ev_class = c.oid JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid
+ LEFT JOIN pg_class t ON d.refclassid = 'pg_class'::regclass AND t.oid = d.refobjid AND t.oid <> c.oid
+ WHERE n.nspname = $1 AND c.relkind = 'v' AND (d.refclassid IN ('pg_proc'::regclass, 'pg_operator'::regclass)
+ OR NOT (t.relrowsecurity AND t.relforcerowsecurity) AND NOT (t.relkind = 'v' AND t.relnamespace = c.relnamespace)) ORDER BY 1)`
+
+// CatalogViewsQuery returns the views of a schema where the server has the role.
+const CatalogViewsQuery = `SELECT ARRAY(SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname = $1 AND c.relkind = 'v' AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $2) ORDER BY 1)`
+
 // TenantExpression is the tenant policy as PostgreSQL prints it. A transaction with no
-// handle has the empty tenant, which is no tenant and equals no row's.
-const TenantExpression = `(tenant_id = NULLIF(current_setting('aiops.tenant'::text, true), ''::text))`
+// handle has the empty tenant, which is no tenant and equals no row's. A session of the reader login
+// sets what it likes, and through a view it is of the tenant default whatever that is: the views read as
+// the owner of the schema, so its own name is that of the session. No other role with that ending logs in.
+const TenantExpression = `((tenant_id = NULLIF(current_setting('aiops.tenant'::text, true), ''::text)) AND ((tenant_id = 'default'::text) OR (SESSION_USER !~~ '%\_s\_reader\_login'::text)))`
 
 func ExpectedPolicies(spec SchemaSpec, table string) []Policy {
 	out := []Policy{{
@@ -653,7 +672,10 @@ func quoteIdent(s string) string {
 }
 
 // GrantSchema grants only data access in the migration transaction. The version
-// table stays owner-writable; maintenance cannot access platform tables.
+// table stays owner-writable; maintenance cannot access platform tables. The reader login of the
+// site may read each view of the schema and no table: a view reads as the owner of the schema, to
+// whom the policy of the tables applies, and names the tenant default itself (ADR-064, the addition
+// on the reader login).
 func GrantSchema(ctx context.Context, s Session, spec SchemaSpec) error {
 	tables, err := s.Tables(ctx, spec.Name)
 	if err != nil {
@@ -677,7 +699,22 @@ func GrantSchema(ctx context.Context, s Session, spec SchemaSpec) error {
 			return err
 		}
 	}
-	return nil
+	prefix, ok := strings.CutSuffix(spec.Role, "p_"+spec.Name)
+	reader, err := BootstrapRole(prefix, PrincipalReaderLogin)
+	if !ok || err != nil {
+		return nil // a role that is not of a site
+	}
+	views, err := s.Views(ctx, spec.Name, reader)
+	if err != nil || len(views) == 0 {
+		return err
+	}
+	for i, v := range views {
+		views[i] = schema + "." + quoteIdent(v)
+	}
+	if err := s.Exec(ctx, "GRANT USAGE ON SCHEMA "+schema+" TO "+quoteIdent(reader)); err != nil {
+		return err
+	}
+	return s.Exec(ctx, "GRANT SELECT ON "+strings.Join(views, ", ")+" TO "+quoteIdent(reader))
 }
 
 // WriteRLS protects every non-platform table, refusing foreign policies. The policy of the

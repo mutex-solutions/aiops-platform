@@ -129,6 +129,16 @@ func (o *Operators) At(p *Proc, tenant, name string) Operator { return Operator{
 // public finds the address of the public listener, the last one that opened.
 var public = regexp.MustCompile(`http listener open.*listener=public.*?(127\.0\.0\.1:\d+)`)
 
+// Site is the address of the public listener and a token of the operator, for a client of its own.
+func (a Operator) Site() (url, token string) {
+	a.o.tb.Helper()
+	at := public.FindAllStringSubmatch(a.p.Output(), -1)
+	if at == nil {
+		a.o.tb.Fatalf("the process has not opened its public listener:\n%s", a.p.Output())
+	}
+	return "http://" + at[len(at)-1][1], a.o.token(a.tenant, a.name)
+}
+
 // Ask makes the request "METHOD /path" and returns the status and the body. The routes under
 // /v1/admin are on the internal listener, over TLS, and all others on the public one.
 func (a Operator) Ask(route, body string) (int, string) {

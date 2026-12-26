@@ -4,6 +4,7 @@ package dist
 
 import (
 	"io/fs"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -123,5 +124,69 @@ func TestDevHasALocalIssuer(t *testing.T) {
 	}
 	if !strings.HasPrefix(got["issuer"], "http://localhost:") || got["audience"] != "aiops" || got["tenant"] != "default" {
 		t.Errorf("dev takes the callers of %v", got)
+	}
+}
+
+// Each plugin of the release has a row in a shipped bundle, so that nothing is built which no profile and
+// no operator can turn on, but for the two that a site alone can place: the proxy, whose rows are those of
+// the installed remote artifacts, and tool-mcp, which is for a server that the site names (00-decisions.md
+// section 4.4).
+func TestEachPluginHasARow(t *testing.T) {
+	reg, _, _, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := fs.Glob(Shipped(), "bundles/*/bundle.yaml")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no bundle was read: %v", err)
+	}
+	has := map[string]bool{"aiops/remote": true, "aiops/tool-mcp": true, "core:group": true, "core:include": true, "aiops/loader": true}
+	for _, f := range files {
+		b, err := fs.ReadFile(Shipped(), f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rowPlugin.FindAllSubmatch(b, -1) {
+			has[string(r[1])] = true
+		}
+	}
+	for id := range reg.Modules {
+		if !has[id] {
+			t.Errorf("no shipped bundle has a row of %s", id)
+		}
+	}
+}
+
+// aiops-base has the 55 rows of 00-decisions.md section 4.4, and dev points the model at a server of
+// the developer's machine.
+func TestTheRowsOfTheIncidentLoop(t *testing.T) {
+	reg, _, _, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Shipped()
+	for _, profile := range []string{"self-host-full", "aiops-only", "dev"} {
+		c, _, err := boot.Compose(boot.Sources{Profile: profile, Home: s, Bundles: s}, boot.Options{Server: true, Modules: reg.Modules})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, both := 0, []boot.Role{"api", "worker"}
+		want := map[string][]boot.Role{"chat": both, "verify-alert-cleared": both[1:], "llm-provider-openai-compatible": both}
+		for _, r := range c.Rows {
+			if from, _ := r.Provenance.Of("plugin"); from.Source == "bundle:aiops-base" {
+				n++
+			}
+			roles, ok := want[r.ID]
+			if !ok {
+				continue
+			}
+			delete(want, r.ID)
+			if on := profile == "dev" || r.ID != "llm-provider-openai-compatible"; r.Plugin != "aiops/"+r.ID || r.Enabled != on || r.Required || !slices.Equal(r.Roles, roles) {
+				t.Errorf("%s: the row %s is %+v", profile, r.ID, r.Row)
+			}
+		}
+		if n != 55 || len(want) > 0 {
+			t.Errorf("%s: aiops-base has %d rows, want 55, and lacks %v", profile, n, slices.Sorted(maps.Keys(want)))
+		}
 	}
 }

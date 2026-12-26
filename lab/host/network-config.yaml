@@ -1,0 +1,6 @@
+# site0 is the network of the site, with the way to the gateway. desk0 leads to the desk of the runner and
+# to nothing else, so the runner is there while site0 is down.
+version: 2
+ethernets:
+  site0: {match: {macaddress: "52:54:00:5e:00:01"}, set-name: site0, dhcp4: true}
+  desk0: {match: {macaddress: "52:54:00:5e:00:02"}, set-name: desk0, dhcp4: true, dhcp4-overrides: {use-routes: false, use-dns: false}}

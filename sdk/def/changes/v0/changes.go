@@ -37,7 +37,7 @@ var (
 	ErrCaller = errors.New("changes: the caller cannot propose for the tenant")
 	// ErrUnknown reports a change that the tenant does not have.
 	ErrUnknown = errors.New("changes: no such change")
-	// ErrState refuses a dispatch of a change that is not approved.
+	// ErrState refuses a dispatch of a change that is not approved, and to take back one whose token is out.
 	ErrState = errors.New("changes: the change is not in a state for this")
 	// ErrReturned reports a dispatch that stopped before anything was applied: the change is
 	// pending_approval again, and Change.Reason says why.
@@ -45,6 +45,8 @@ var (
 	// ErrToken refuses a token that is forged, spent, expired, of another tenant or from before
 	// a restart of the provider.
 	ErrToken = errors.New("changes: the token is not valid")
+	// ErrWindow refuses a window that Window.Check refuses.
+	ErrWindow = errors.New("changes: the window is not valid")
 	// ErrOutcome refuses an outcome that Outcome.Check refuses.
 	ErrOutcome = errors.New("changes: the outcome is not valid")
 )
@@ -76,9 +78,27 @@ type Changes interface {
 	// expired while the call ran. A change whose report does not come within the life of its token
 	// and the time that a call may take is uncertain with ExecutorLost.
 	Report(ctx context.Context, t ChangeToken, o Outcome) error
+	// Withdraw takes back a change that nobody asks for any more: it is denied for the reason, and the
+	// ticket that people vote on ends with it, unless another change waits on the same one. by is the platform
+	// subject whose act it was, "" for the platform. It is ErrState for a change whose token is out or that
+	// may have written, which goes on, and no error for one that was denied or expired before, so that a
+	// caller may ask twice. A rollback that is taken back leaves its change failed.
+	Withdraw(ctx context.Context, id, by, reason string) error
 	Get(ctx context.Context, id string) (Change, error)
+	// Told returns a change that a sender told of, as the ledger has it now, with no Match: TopicTold
+	// names it. It returns ErrUnknown for an id that no sender told of.
+	Told(ctx context.Context, id string) (Candidate, error)
 	// List returns the changes that f names, the newest first.
 	List(ctx context.Context, f Filter) ([]Change, error)
+	// Candidates returns what was changed on what an incident is about, by this platform or as a
+	// sender told, from the lookback of the provider before s.Began on: the nearest match first, the
+	// newest first within one, and MaxCandidates at most. A change that wrote nothing is none, and so
+	// is one that matches by its time alone.
+	Candidates(ctx context.Context, s Scope) (Candidates, error)
+	// Landed returns what was changed on one thing in a window of time, by this platform or as a sender
+	// told, the newest first and with no Match. A change that wrote nothing is none. It returns
+	// ErrWindow for a window that Window.Check refuses.
+	Landed(ctx context.Context, w Window) (Landed, error)
 }
 
 // Change is an entry of the ledger.
@@ -91,7 +111,7 @@ type Change struct {
 	Plan  Plan
 	State State
 	// Reason says why the change is in State, for its timeline: a refusal, an error, or one of
-	// Unreadable, ExecutorLost and NoData where it is uncertain.
+	// Unreadable, ExecutorLost, NoData and Superseded where it is uncertain.
 	Reason string
 	// Verdict is the one verdict of a change that was applied or may have been, "" before it.
 	Verdict Verdict
@@ -106,6 +126,8 @@ type Change struct {
 	// another one. A change is approved since the last vote that its quorum took, however late the
 	// ledger heard of that.
 	Updated time.Time
+	// Applied is when the receipt came, and the zero time before that.
+	Applied time.Time
 }
 
 // Filter names changes. The zero Filter names all of the tenant.
@@ -155,6 +177,11 @@ func States() []State {
 	return []State{Planned, PendingApproval, Approved, Applying, Applied, Verifying, Completed, Denied, Expired, Uncertain, Failed, RollingBack, RolledBack}
 }
 
+// Wrote reports whether a change in s wrote to its target, or may have.
+func (s State) Wrote() bool {
+	return !slices.Contains([]State{Planned, PendingApproval, Approved, Denied, Expired}, s)
+}
+
 // To reports whether a change can go from s to next.
 func (s State) To(next State) bool { return slices.Contains(moves[s], next) }
 
@@ -174,6 +201,7 @@ const (
 	Unreadable   = "unreadable"    // the read-back could not read the target
 	ExecutorLost = "executor_lost" // the executor missed its deadline or was lost
 	NoData       = "no_data"       // nothing says whether the condition remains
+	Superseded   = "superseded"    // a later change of the ledger wrote to the target, which shows that one
 )
 
 // State returns the state that v ends a verification in.
@@ -277,12 +305,16 @@ func (c Change) Request(p Plan) GateRequest {
 func (p Plan) RaisedTier() int { return min(p.Tier+1, MaxTier) }
 
 // The topics of the outbox events that the provider of Key writes in the transaction of the state
-// that they report. The payload of each is an Event as JSON.
+// that they report. The payload of each is an Event as JSON, but for the last.
 const (
 	TopicApproved = "change.approved" // the change may be dispatched
 	TopicApplied  = "change.applied"
-	TopicVerdict  = "change.verdict"
+	TopicVerdict  = "change.verdict"  // it has ended, with a verdict or with none, but for the end of its ticket, of which approval tells
 	TopicReturned = "change.returned" // it is pending_approval again
+	// TopicTold is that of a change that a sender told of, whenever it tells: the payload is a Candidate
+	// with no Match, in the words of the sender, which whoever lets them out of the platform scrubs. It says
+	// how the change stood then, and Changes.Told how it stands.
+	TopicTold = "change.told"
 )
 
 // Event is the payload of the topics.

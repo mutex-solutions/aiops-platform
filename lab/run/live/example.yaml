@@ -1,0 +1,49 @@
+# Copy this to site.yaml and fill it in. A path is relative to this directory, and a secret stands in a
+# file of its own. lab/README.md has the commands that make each of them.
+version: 1
+
+# What is measured: the commit that the image of the server was built from, its digest, and the harness.
+product:
+  commit: "0000000000000000000000000000000000000000"
+  digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  harness: {id: aiops/harness-native, version: 0.1.0}
+
+# The public listener of the kernel, with a token that has the role viewer in the tenant default.
+api: {url: "http://127.0.0.1:8080", token: /srv/shop/lab/desk.token}
+# The read routes of the gateway, with a service token of the scopes metrics:read, logs:read and traces:read.
+stores: {url: "https://edge.shop.example:8443", ca: /srv/shop/site/tls/ca.pem, token: /srv/shop/lab/desk.token, metrics: /prometheus}
+# A file with the address of the database of the site, for reading: postgres://<user>:<password>@<address>/aiops
+database: /srv/shop/lab/database
+
+# What lab/estate/up.sh made. Leave the block out for an estate with no cluster: its cases are skipped.
+cluster:
+  url: https://127.0.0.1:6443
+  ca: /srv/shop/estate/cluster-ca.pem
+  token: /srv/shop/estate/reader.token
+  tree: /srv/shop/estate/git/shop.git
+  path: ../../estate/bin
+
+# What lab/host/machine.sh made. agent is the id of the host in aiopsctl agent list.
+host:
+  name: web-1
+  agent: default.00000000-0000-0000-0000-000000000000
+  session: [../../host/machine.sh, run, --state, /srv/shop/host]
+
+egress: [../../estate/egress.sh]
+
+# The arm default is the default model binding, and the other one the weights of another publisher with no way
+# out. Which weights they are is decided before the first reading and written into ADR-027 (decision 12).
+arms:
+  - name: default
+    bind: [./bind.sh, /srv/shop/site, "<owner>/<name>@<commit>", "http://192.0.2.10:8000/v1", "131072", "8192"]
+    server: http://192.0.2.10:8000/v1
+    model: {repository: "<owner>/<name>", revision: "<commit>", licence: "<Apache-2.0 or MIT>", quantisation: none, server: vLLM, serverVersion: 0.35.0}
+  - name: open
+    bind: [./bind.sh, /srv/shop/site, "<owner>/<name>@<commit>", "http://192.0.2.10:8001/v1", "131072", "8192"]
+    server: http://192.0.2.10:8001/v1
+    model: {repository: "<owner>/<name>", revision: "<commit>", licence: "<Apache-2.0 or MIT>", quantisation: none, server: vLLM, serverVersion: 0.35.0}
+    noEgress: true
+
+# waits: {alert: 70m, run: 40m, settle: 3m, quiet: 45m, probe: 5m, poll: 10s}   these are the defaults
+# part: {n: 1, of: 4}        the first of four estates, each on a machine of its own
+# keep: /srv/shop/readings/broken-off/records.jsonl

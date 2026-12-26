@@ -1,0 +1,13 @@
+usage: aiopsctl slack manifest [--name <name>] [--public-url <url>] [--read-threads]
+
+Print the manifest of a Slack app for this site.
+
+Flags:
+  --name <name>       the name of the app in your workspace, 35 characters at most
+  --public-url <url>  the https address of the site for the browsers of your people, which signs them in for approvals; none leaves approvals to aiopsctl and the API
+  --read-threads      let the app read the threads of channels that it is in
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

@@ -1,0 +1,3 @@
+[
+  {"argv": ["platform-health", "snippet", "--ingest", "https://aiops.example.com/v1/ingest/signal-ingest-alert-webhook", "--platform-health", "none"], "delay": "0s"}
+]

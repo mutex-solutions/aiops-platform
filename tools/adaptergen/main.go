@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Command adaptergen is the adapter generator of ADR-063 decision 13, which maintainers and
 // the parity check run as `go run ./tools/adaptergen [-write] <repository root>`. It
 // fetches the one compiler of ADR-063 decision 45, the release v36.2 of the proto
@@ -21,9 +23,10 @@
 // definition.yaml beside it and the Go interfaces of the definition package, into the
 // package of its Go, sdk/remote/def/<name>/v<N> (ADR-063 decisions 13 and 44). Where that
 // package holds a file adapter.go, written by hand, zz_adapter.go has what every adapter has, and
-// the mapping of the messages is in that file. For one
+// that file maps the messages, by the functions of zz_messages.go where it calls them. For one
 // marked callback it writes zz_callback.go there, the wire form of its callbacks, over which
-// a file written by hand maps the Go interface (ADR-064 decision 39). For one that owns a hook
+// a file written by hand maps the Go interface (ADR-064 decision 39). One marked both has both, and
+// two services: that of its contribution, and then that of its callbacks (ADR-048 decision 16). For one that owns a hook
 // marked remote, yes or raw, it writes zz_listener.go, both halves of a remote listener (ADR-066
 // decision 7). The proto of a test definition, test/dist/def/<name>/v<N>/<name>.proto, marked callback, has its wire
 // types and glue in the wire directory of the tests, test/remotewire/<name>/v<N>, and
@@ -43,6 +46,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/ast"
 	"go/build"
 	"go/token"
 	"io"
@@ -223,18 +227,28 @@ func generate(ctx context.Context, root, tmp string) (map[string][]byte, error) 
 		keep := func(name string, b []byte, wrong error) {
 			gen[home+name], err = b, errors.Join(err, wrong)
 		}
-		switch d.Remote {
-		case "contrib":
-			if _, stat := os.Stat(filepath.Join(root, filepath.FromSlash(home), "adapter.go")); stat == nil {
-				b, err := named(f, d)
-				keep("/zz_adapter.go", b, err)
-			} else {
-				b, err := adapter(f, d, files)
-				keep("/zz_adapter.go", b, err)
-			}
-		case "callback":
+		by := filepath.Join(root, filepath.FromSlash(home), "adapter.go")
+		_, none := os.Stat(by)
+		switch {
+		case !d.Contrib():
+		case none == nil:
+			b, err := named(f, d)
+			keep("/zz_adapter.go", b, err)
+		default:
+			b, err := adapter(f, d, files)
+			keep("/zz_adapter.go", b, err)
+		}
+		if d.Callback() {
 			b, err := callback(f, d)
 			keep("/zz_callback.go", b, err)
+		}
+		if none == nil {
+			load := func(at string) ([]*ast.File, error) {
+				return packageOf(filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(at, mp+"/"))))
+			}
+			if b, err := messages(f, d, files, by, load); b != nil || err != nil {
+				keep("/zz_messages.go", b, err)
+			}
 		}
 		if len(remoteHooks(d)) > 0 {
 			b, err := listener(f, d, files)

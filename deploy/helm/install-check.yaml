@@ -1,6 +1,6 @@
 # What install-check.sh gives the chart aiops, beside the ranges of its cluster: smaller than a site,
 # for one runner. TestTheChartAsTheClusterGetsIt renders it.
-platformHealth: {receiver: none}
+platformHealth: {receiver: {secret: aiops-alert-router}}
 kernel: {resources: null}
 gateway: {replicas: 1, resources: {requests: null}}
 metricsStore: {resources: null}

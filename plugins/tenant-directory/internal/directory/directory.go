@@ -23,7 +23,10 @@ import (
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
+	limiter "github.com/mutex-solutions/aiops-platform/sdk/def/limiter/v0"
+	llm "github.com/mutex-solutions/aiops-platform/sdk/def/llm/v0"
 	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
+	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	lifecycle "github.com/mutex-solutions/aiops-platform/sdk/def/tenantlifecycle/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
@@ -55,6 +58,37 @@ type Limits struct {
 	// tenant. 0 pauses the class, but for reconcile, whose jobs seal the audit chain of the
 	// tenant; one that is absent has the rate of the provider of jobs.
 	JobRates map[string]int `json:"jobRates"`
+	// RunBudgets are the caps of the runs of agents, by "<pillar>/<kind>", such as incident/ask, and by
+	// "default" those of every other one. A cap that is absent has the initial value of the kind.
+	RunBudgets map[string]RunBudget `json:"runBudgets"`
+	// ModelBudget is what a tenant may spend on models in a day (UTC), by the unit: runs, or usd in
+	// millionths of a dollar. 0 allows nothing; one that is absent has the amount of the provider of llm.
+	ModelBudget map[string]int64 `json:"modelBudget"`
+	// Ingest is what a tenant may send of signals, by the name of the limit in the config of the row
+	// that holds it: those of ingest below. One that is absent has the amount of that row.
+	Ingest map[string]int64 `json:"ingest"`
+}
+
+// ingest are the limits of signals that a row reads, each with the least that its row takes: those of
+// signal-core (ADR-047 decision 91), of correlate and of storm-mode (ADR-026 decision 18). A name
+// that nobody reads would be an edit that does nothing.
+func ingest() map[string]int64 {
+	return map[string]int64{"perSecond": 1, "burst": 1, "bytesPerSecond": 1, "bytesBurst": signals.MaxBody, "waiting": 1, "bytesPerDay": 1,
+		"openUnmapped": 1, "alertsPerMinute": 1}
+}
+
+func (l Limits) same(o Limits) bool {
+	return maps.Equal(l.JobRates, o.JobRates) && maps.Equal(l.RunBudgets, o.RunBudgets) && maps.Equal(l.ModelBudget, o.ModelBudget) && maps.Equal(l.Ingest, o.Ingest)
+}
+
+// RunBudget is the caps of one run.
+type RunBudget struct {
+	Steps        int           `json:"steps"`
+	ToolCalls    int           `json:"toolCalls"`
+	InputTokens  int64         `json:"inputTokens"`
+	OutputTokens int64         `json:"outputTokens"`
+	Deadline     time.Duration `json:"deadline"`
+	WrapUp       time.Duration `json:"wrapUp"`
 }
 
 // retryEvery is the pause after a start at which the database did not take the config.
@@ -73,6 +107,14 @@ func Validate(cfg *Config) error {
 			return fmt.Errorf("admins names %q as %s twice", a.Subject, a.Role)
 		}
 	}
+	for _, of := range slices.Sorted(maps.Keys(cfg.Limits.RunBudgets)) {
+		if pillar, kind, ok := strings.Cut(of, "/"); of != "default" && (!ok || pillar == "" || kind == "") {
+			return fmt.Errorf("limits.runBudgets: %q is not <pillar>/<kind> and not default", of)
+		}
+		if b := cfg.Limits.RunBudgets[of]; min(int64(b.Steps), int64(b.ToolCalls), b.InputTokens, b.OutputTokens, int64(b.Deadline), int64(b.WrapUp)) < 0 {
+			return fmt.Errorf("limits.runBudgets: a cap of %q is negative", of)
+		}
+	}
 	for _, class := range slices.Sorted(maps.Keys(cfg.Limits.JobRates)) {
 		rate := cfg.Limits.JobRates[class]
 		if err := jobs.CheckLimit(durable.QueueClass(class), jobs.Rate(rate)); err != nil {
@@ -83,6 +125,20 @@ func Validate(cfg *Config) error {
 		}
 		if rate == 0 && durable.QueueClass(class) == durable.QueueReconcile {
 			return fmt.Errorf("limits.jobRates: a rate of 0 for %s, whose jobs seal the audit chain: until it is sealed nothing shows a change of it", class)
+		}
+	}
+	for _, unit := range slices.Sorted(maps.Keys(cfg.Limits.ModelBudget)) {
+		if n := cfg.Limits.ModelBudget[unit]; llm.Unit(unit) != llm.Runs && llm.Unit(unit) != llm.USD {
+			return fmt.Errorf("limits.modelBudget: %q is no unit of a budget: runs or usd", unit)
+		} else if n < 0 || n > limiter.MaxLimit {
+			return fmt.Errorf("limits.modelBudget: an amount of %d for %s", n, unit)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(cfg.Limits.Ingest)) {
+		if from, known := ingest()[name]; !known {
+			return fmt.Errorf("limits.ingest: %q is no limit of signals: %s", name, strings.Join(slices.Sorted(maps.Keys(ingest())), ", "))
+		} else if n := cfg.Limits.Ingest[name]; n < from || n > limiter.MaxLimit {
+			return fmt.Errorf("limits.ingest: %s is %d, and at least %d", name, n, from)
 		}
 	}
 	return nil

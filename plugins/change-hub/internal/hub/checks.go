@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	approval "github.com/mutex-solutions/aiops-platform/sdk/def/approval/v0"
@@ -76,7 +77,7 @@ func (r *row) of(ctx context.Context, j jobs.Job) (w work, c held, ok bool, err 
 // have a ticket open for the same plan.
 func (r *row) asks(ctx context.Context, j jobs.Job) error {
 	w, c, ok, err := r.of(ctx, j)
-	if !ok || c.State != changes.Planned && c.State != changes.PendingApproval {
+	if !ok || !slices.Contains([]changes.State{changes.Planned, changes.PendingApproval, changes.Denied}, c.State) {
 		return err
 	}
 	if err = r.ask(ctx, w.Change); err == nil || ctx.Err() != nil || errors.Is(err, kernel.ErrInactive) {
@@ -138,7 +139,7 @@ func (r *row) verifies(ctx context.Context, j jobs.Job) error {
 	if c.State != changes.Verifying {
 		return nil
 	}
-	window, since := cmp.Or(c.Plan.Window, r.cfg.VerifyWindow), r.now().Sub(c.applied)
+	window, since := cmp.Or(c.Plan.Window, r.cfg.VerifyWindow), r.now().Sub(c.Applied)
 	last := since >= window
 	if err := r.trees(ctx); err != nil && since < 2*window { // the tree may bring verifiers of the tenant
 		r.log.Warn("the checks on a change wait for the rows of its tenant", "change", c.ID, "error", err)
@@ -155,6 +156,13 @@ func (r *row) verifies(ctx context.Context, j jobs.Job) error {
 		c, err := u.hold(w.Change)
 		if err != nil || c.State != changes.Verifying {
 			return err
+		}
+		if v == changes.VerdictFailed {
+			if later, err := u.superseded(c); err != nil {
+				return err
+			} else if later {
+				return u.conclude(&c, changes.VerdictUncertain, changes.Superseded)
+			}
 		}
 		return u.conclude(&c, v, reason)
 	})
@@ -193,6 +201,9 @@ func (r *row) finds(ctx context.Context, e tenants.Entry[check], c changes.Chang
 	}, "verifier", e.Name)
 	if err != nil && ctx.Err() == nil {
 		r.log.Warn("a check on a change could not look", "change", c.ID, "verifier", e.Name, "error", err)
+	}
+	if ctx.Err() == nil && r.act.Std().Err() == nil { // what was cut says nothing
+		r.checked.Record(ctx, 1, string(e.Value.question), string(found))
 	}
 	return found
 }

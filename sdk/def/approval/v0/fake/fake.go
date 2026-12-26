@@ -343,7 +343,7 @@ func (l floor) Request(ctx context.Context, r approval.Request) (approval.Ticket
 		return approval.Ticket{}, err
 	}
 	now := time.Now()
-	next := approval.Ticket{Digest: r.Digest, ActionClass: r.ActionClass, Targets: r.Targets, Requester: r.Requester, Asked: r.Tier, State: approval.Open, Created: now}
+	next := approval.Ticket{Digest: r.Digest, ActionClass: r.ActionClass, Targets: r.Targets, Requester: r.Requester, Warning: r.Warning, Asked: r.Tier, State: approval.Open, Created: now}
 	verdict, reason, err := l.ask(ctx, next)
 	if err != nil {
 		return approval.Ticket{}, err
@@ -535,6 +535,23 @@ func (l floor) Recheck(ctx context.Context, id string) (approval.Ticket, error) 
 		return at.Clone(), nil
 	}
 	return next, f.commit(tenant, at, next, "", actions...)
+}
+
+func (l floor) Withdraw(ctx context.Context, id string) (approval.Ticket, error) {
+	tenant, leave, err := l.enter(ctx, "Withdraw", id)
+	if err != nil {
+		return approval.Ticket{}, err
+	}
+	defer leave()
+	var out approval.Ticket
+	err = l.f.with(tenant, id, func(t *approval.Ticket) (err error) {
+		if out = t.Clone(); t.State == approval.Open {
+			out.State, out.Reason = approval.Denied, approval.ReasonWithdrawn
+			err = l.f.commit(tenant, t, out, "", approval.TopicDecided)
+		}
+		return err
+	})
+	return out, err
 }
 
 func (l floor) Get(ctx context.Context, id string) (approval.Ticket, error) {

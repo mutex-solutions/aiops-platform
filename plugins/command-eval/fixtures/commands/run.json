@@ -1,0 +1,12 @@
+[
+  {"argv": ["eval", "{evaluation}", "a-reading"], "outcome": "ok", "stdout": "a-reading: 2 rows of cases\n", "stderr": "eval: build the runner, ./runner\n"},
+  {"argv": ["eval", "{evaluation}", "{evaluation}/kept", "--again"], "outcome": "ok", "stdout": "kept: 2 rows of cases\n"},
+  {"argv": ["eval", "{evaluation}", "{evaluation}/other", "--again"], "outcome": "error", "stdout": "", "stderr": "give other rows"},
+  {"argv": ["eval", "{evaluation}", "gone", "--again"], "outcome": "error", "stdout": "", "stderr": "gone"},
+  {"argv": ["eval", "{evaluation}", "{evaluation}/kept"], "outcome": "error", "stdout": "", "stderr": "is there already"},
+  {"argv": ["eval", "{evaluation}/broken", "b-reading"], "outcome": "error", "stdout": "", "stderr": "the runner: exit status 3"},
+  {"argv": ["eval", "{evaluation}/unlinted", "c-reading"], "outcome": "error", "stdout": "", "stderr": "the grader: exit status 1"},
+  {"argv": ["eval", "nothing", "a-reading"], "outcome": "error", "stdout": "", "stderr": "eval.yaml"},
+  {"argv": ["eval", "{evaluation}", "a reading"], "outcome": "usage", "stdout": "", "stderr": "the name of a reading"},
+  {"argv": ["eval", "{evaluation}"], "outcome": "usage", "stdout": ""}
+]

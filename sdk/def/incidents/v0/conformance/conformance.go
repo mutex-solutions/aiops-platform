@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package conformance is the suite of the incidents definition (07-c4-plugin-sdk.md section 8.2):
-// what is open is found by its key and by its alerts, for its tenant alone, and no run starts while
-// a listener of the gate denies or an expected one is absent. The package imports the standard
-// library, sdk/kernel, definitions and their fakes only.
+// what is open is found by its key and its alerts, for its tenant alone, and no run starts while a listener
+// of the gate denies or an expected one is absent. A person ends, merges and rates one, and asks for a run
+// on every key but a storm. It imports the standard library, sdk/kernel, definitions and their fakes only.
 package conformance
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
@@ -27,6 +29,8 @@ type Seed struct {
 	Key          entity.Ref
 	Fingerprints []string // of its alerts, one at least
 	Resolved     bool
+	Alerts       []incidents.Alert // the row and the source id of the first of Fingerprints; no sender told of the others
+	Changes      []string          // that were proposed for it, and are over
 }
 
 // Env is the provider under test on its root.
@@ -38,6 +42,21 @@ type Env struct {
 	// half obligations alone.
 	Investigate func(ctx context.Context, in incidents.Incident) incidents.Verdict
 	Composition *compositionfake.Reader
+	Changes     map[string]string // the ids of the changes of the seeds, where the ledger gave other ones
+}
+
+// behind asks for the alerts behind the change of a seed and returns them as "<row> <source id>", sorted.
+func (e *Env) behind(ctx context.Context, v incidents.Incidents, change string) (out []string, err error) {
+	list, err := v.Behind(ctx, cmp.Or(e.Changes[change], change))
+	return named(list), err
+}
+
+func named(list []incidents.Alert) (out []string) {
+	for _, a := range list {
+		out = append(out, a.Row+" "+a.SourceID)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Mount mounts the provider under test with the seeds on a root of its own. Run calls it once per
@@ -58,8 +77,9 @@ func Run(t *testing.T, mount Mount) {
 	t.Helper()
 	cart, a, b := ref(t, "service:prod/shop/cart"), ref(t, "unmapped:a"), ref(t, "unmapped:b")
 	seeds := []Seed{
-		{"acme", cart, []string{"old"}, true}, {"acme", cart, []string{"one", "two"}, false},
-		{"acme", a, []string{"a"}, false}, {"acme", b, []string{"b"}, true}, {"globex", b, []string{"b"}, false},
+		{Tenant: "acme", Key: cart, Fingerprints: []string{"old"}, Resolved: true, Alerts: []incidents.Alert{{Row: "ingest", SourceID: "old"}}, Changes: []string{"change-old"}},
+		{Tenant: "acme", Key: cart, Fingerprints: []string{"one", "two"}, Alerts: []incidents.Alert{{Row: "ingest", SourceID: "one"}, {Row: "other", SourceID: "two"}}, Changes: []string{"change-1", "change-2"}},
+		{Tenant: "acme", Key: a, Fingerprints: []string{"a"}, Changes: []string{"change-3"}}, {Tenant: "acme", Key: b, Fingerprints: []string{"b"}, Resolved: true}, {Tenant: "globex", Key: b, Fingerprints: []string{"b"}},
 	}
 	start := func(t *testing.T) (*Env, incidents.Incidents) {
 		e := mount(t, seeds)
@@ -110,7 +130,27 @@ func Run(t *testing.T, mount Mount) {
 			}
 		}
 	})
+	rec.Run(t, "behind", func(t *testing.T) {
+		e, v := start(t)
+		none := [][2]string{{"acme", "change-none"}, {"acme", ""}} // of no incident of the tenant
+		for _, s := range seeds {
+			for _, id := range s.Changes {
+				if got, err := e.behind(tenantsfake.As(t.Context(), "acme"), v, id); err != nil || !slices.Equal(got, named(s.Alerts)) {
+					t.Errorf("incidents/behind: the alerts behind %s are %v, %v; want %v", id, got, err, named(s.Alerts))
+				}
+				none = append(none, [2]string{"globex", id})
+			}
+		}
+		for _, of := range none {
+			if got, err := e.behind(tenantsfake.As(t.Context(), of[0]), v, of[1]); !errors.Is(err, incidents.ErrNotFound) || len(got) != 0 {
+				t.Errorf("incidents/behind: behind the change %q the tenant %s has %v, %v; want ErrNotFound", of[1], of[0], got, err)
+			}
+		}
+	})
 	rec.Run(t, "condition", func(t *testing.T) { e, v := start(t); condition(t, e, v) })
+	rec.Run(t, "record", func(t *testing.T) { _, v := start(t); record(t, v) })
+	rec.Run(t, "people", func(t *testing.T) { _, v := start(t); people(t, v) })
+	rec.Run(t, "merge", func(t *testing.T) { e, v := start(t); merge(t, e, v) })
 	rec.Run(t, "refusals", func(t *testing.T) {
 		e, v := start(t)
 		each := func(what string, ctx context.Context, want error) {
@@ -118,7 +158,13 @@ func Run(t *testing.T, mount Mount) {
 			_, err := v.Holding(ctx, "one")
 			_, err2 := v.On(ctx, cart)
 			_, err3 := v.CountOpen(ctx, entity.Service)
-			for _, err := range []error{err, err2, err3} {
+			_, err4 := v.Get(ctx, "none")
+			_, err5 := v.List(ctx, incidents.Filter{})
+			_, err6 := v.Timeline(ctx, "none", 0)
+			_, err7 := v.Investigate(ctx, amy, "none")
+			_, err8 := v.Behind(ctx, "none")
+			for _, err := range []error{err, err2, err3, err4, err5, err6, err7, err8, v.Note(ctx, "none", "a page"), v.Close(ctx, amy, "none", ""), v.Merge(ctx, amy, "none", "other"),
+				v.Rate(ctx, amy, "none", incidents.Feedback{Rating: incidents.Wrong})} {
 				if !errors.Is(err, want) {
 					t.Errorf("incidents/refusals: %s: %v, want %v", what, err, want)
 				}

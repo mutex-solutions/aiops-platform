@@ -36,7 +36,7 @@ func siteTrust(pub string) string {
 // of each index, that of the release root by its word (ADR-067 decision 17).
 func TestAppendTrustKeepsIndexes(t *testing.T) {
 	l := Library{LockWait: time.Second}
-	home, prefix := t.TempDir(), generate(t, l, t.TempDir(), "acme")
+	home, prefix := t.TempDir(), generate(t, t.TempDir(), "acme")
 	pub, _ := os.ReadFile(prefix + ".pub")
 	file := filepath.Join(home, "trust.yaml")
 	before := siteTrust(string(pub))
@@ -44,7 +44,7 @@ func TestAppendTrustKeepsIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, r := range []def.TrustRequest{{IDs: []string{"beta/*"}}, {Distribution: true}} {
-		r.Caller, r.Home, r.KeyFile = caller(), home, generate(t, l, t.TempDir(), "other")+".pub"
+		r.Caller, r.Home, r.KeyFile = caller(), home, generate(t, t.TempDir(), "other")+".pub"
 		if _, err := l.AddTrust(t.Context(), r); err != nil {
 			t.Fatal(err)
 		}
@@ -86,13 +86,14 @@ func TestAppendTrustKeepsIndexes(t *testing.T) {
 // attestation that the key verifies on no referrer; with it, install hands the type to
 // the gate and records it for boot. An attestation that another key signed is none.
 func TestInstallRecordsTheVerifiedAttestations(t *testing.T) {
+	t.Parallel()
 	box := &packBox{sum: packSummary()}
 	l := Library{Box: installBox{box}, LockWait: time.Second}
 	out := filepath.Join(t.TempDir(), "artifact")
 	if _, err := l.Pack(t.Context(), def.PackRequest{Caller: caller(), Dir: pluginDir(t, pack), Out: out}); err != nil {
 		t.Fatal(err)
 	}
-	prefix, other := generate(t, l, t.TempDir(), "author"), generate(t, l, t.TempDir(), "other")
+	prefix, other := generate(t, t.TempDir(), "author"), generate(t, t.TempDir(), "other")
 	if _, err := l.Sign(t.Context(), def.SignRequest{Caller: caller(), Out: out, Key: prefix + ".key"}); err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +202,7 @@ func TestStartRefusesTheTrustThatBootRefuses(t *testing.T) {
 	l, home := site(t, b)
 	file := filepath.Join(home, "trust.yaml")
 	signers, _ := os.ReadFile(file)
-	pub, _ := os.ReadFile(generate(t, l, t.TempDir(), "other") + ".pub")
+	pub, _ := os.ReadFile(generate(t, t.TempDir(), "other") + ".pub")
 	key := "|\n      " + strings.ReplaceAll(strings.TrimSpace(string(pub)), "\n", "\n      ")
 	index := func(name, url, key, ids, more string) string {
 		return "indexes:\n  - name: " + name + "\n    url: " + url + "\n    ids: [" + ids + "]\n    key: " + key + "\n" + more
@@ -251,7 +252,7 @@ func TestTheVerdictsOnTrustAreThoseOfBoot(t *testing.T) {
 	if err := yaml.Unmarshal(data, &cases); err != nil || len(cases) == 0 {
 		t.Fatal(err)
 	}
-	pub, err := os.ReadFile(generate(t, Library{}, t.TempDir(), "signer") + ".pub")
+	pub, err := os.ReadFile(generate(t, t.TempDir(), "signer") + ".pub")
 	if err != nil {
 		t.Fatal(err)
 	}

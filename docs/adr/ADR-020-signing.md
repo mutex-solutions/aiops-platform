@@ -1506,6 +1506,9 @@ What the code holds at `bbfd839`:
       remote code gains the fixtures layer in the S2b part of ADR-047, whose decision 2
       already has `plugin verify` fetch it. This decision is complete only with one of
       the two.
+      Note of 2026-12-24, decided under the owner's delegation of 2026-12-05: the suite
+      of `signals` needs them, so the artifact of remote code has gained the layer
+      (ADR-047 decision 1, its note of this date), and `plugin verify` fetches it.
     - **The fence.** `plugin verify` runs a third party's code on the machine of whoever
       runs it, which install never does (`07:1842`). The container that it starts gets
       no more than the unit of ADR-063 decisions 24 and 25 gives an instance, and it is

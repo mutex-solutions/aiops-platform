@@ -7,8 +7,8 @@
 // group wgpolicyk8s.io, Report and ClusterReport of openreports.io, and the results of Kubescape.
 //
 // Each result on each resource is one signal: a rule that passes is resolved, and so is one that a
-// person excepted. Whether a finding that a listing leaves out is gone is for compliance to say, by
-// CompleteSnapshot, which is the word of the sender.
+// person excepted, which says so and is no pass. Whether a finding that a listing leaves out is gone
+// is for compliance to say, by CompleteSnapshot, which is the word of the sender.
 package signalingestpolicyreport
 
 import (
@@ -103,7 +103,7 @@ func parse(raw *signals.RawGroup) (*signals.Parsed, error) {
 			if j, twice := at[s.SourceID]; !twice {
 				at[s.SourceID] = len(out.Signals)
 				out.Signals = append(out.Signals, s)
-			} else if rank(s.Finding.Result) < rank(out.Signals[j].Finding.Result) {
+			} else if rank(s.Finding.Result, s.Finding.Excepted) < rank(out.Signals[j].Finding.Result, out.Signals[j].Finding.Excepted) {
 				out.Signals[j] = s
 			}
 		}
@@ -115,9 +115,12 @@ func parse(raw *signals.RawGroup) (*signals.Parsed, error) {
 }
 
 // rank orders the results of a rule, the worst first, and is -1 for no result. After an error
-// nobody knows, so a finding that was open stays open.
-func rank(result string) int {
-	return slices.Index([]string{"fail", "error", "warn", "pass", "skip"}, result)
+// nobody knows, so a finding that was open stays open. An exception is worse than a pass.
+func rank(result string, excepted bool) int {
+	if excepted {
+		return 5 // behind warn
+	}
+	return 2 * slices.Index([]string{"fail", "error", "warn", "pass", "skip"}, result)
 }
 
 // signal gives a finding its fingerprint: the cluster, the scanner, the rule and the resource
@@ -154,13 +157,16 @@ func report(item []byte) (out []found, err error) {
 		} `json:"metadata"`
 		Scope   *object `json:"scope"`
 		Results []struct {
-			Policy    string   `json:"policy"`
-			Rule      string   `json:"rule"`
-			Result    string   `json:"result"`
-			Severity  string   `json:"severity"`
-			Message   string   `json:"message"`
-			Resources []object `json:"resources"`
-			Subjects  []object `json:"subjects"`
+			Policy     string   `json:"policy"`
+			Rule       string   `json:"rule"`
+			Result     string   `json:"result"`
+			Severity   string   `json:"severity"`
+			Message    string   `json:"message"`
+			Resources  []object `json:"resources"`
+			Subjects   []object `json:"subjects"`
+			Properties struct {
+				Exceptions any `json:"exceptions"` // the names of those that Kyverno skipped it for
+			} `json:"properties"`
 		} `json:"results"`
 	}
 	if err := signals.Decode(item, &r); err != nil {
@@ -172,29 +178,31 @@ func report(item []byte) (out []found, err error) {
 			on = []object{*r.Scope}
 		}
 		rule := strings.Trim(x.Policy+"/"+x.Rule, "/")
-		if rank(x.Result) < 0 || rule == "" || len(on) == 0 {
+		if rank(x.Result, false) < 0 || rule == "" || len(on) == 0 {
 			return nil, fmt.Errorf("%w: results[%d] has no result of the list, no rule or no resource", signals.ErrPayload, i)
 		}
+		excepted := x.Result == "skip" && x.Properties.Exceptions != nil && x.Properties.Exceptions != ""
 		for _, o := range on {
 			// A resource of a cluster has no namespace, and one of a namespaced report that says none
 			// is in that of the report.
-			out = append(out, found{signals.FindingDetail{Rule: rule, Policy: x.Policy, Result: x.Result, Severity: x.Severity, Message: x.Message}, o.Kind, cmp.Or(o.Namespace, r.Metadata.Namespace), o.Name})
+			out = append(out, found{signals.FindingDetail{Rule: rule, Policy: x.Policy, Result: x.Result, Severity: x.Severity, Message: x.Message, Excepted: excepted}, o.Kind, cmp.Or(o.Namespace, r.Metadata.Namespace), o.Name})
 		}
 	}
 	return out, nil
 }
 
 // scan reads the results of Kubescape for one resource, whose id is
-// "<group>/<version>/<namespace>/<kind>/<name>".
+// "<group>/<version>/<namespace>/<kind>/<name>". The name of a control stays out: it is that of the
+// framework which the scan ran with, and some frameworks may not be quoted (ADR-018 decision 12).
 func scan(item []byte) (out []found, err error) {
 	var r struct {
 		ResourceID string `json:"resourceID"`
 		Controls   []struct {
 			ID       string `json:"controlID"`
-			Name     string `json:"name"`
 			Severity string `json:"severity"`
 			Status   struct {
 				Status string `json:"status"`
+				Sub    string `json:"subStatus"`
 				Info   string `json:"info"`
 			} `json:"status"`
 		} `json:"controls"`
@@ -212,7 +220,11 @@ func scan(item []byte) (out []found, err error) {
 		if result == "" || x.ID == "" {
 			return nil, fmt.Errorf("%w: controls[%d] has no id, or no status of the list", signals.ErrPayload, i)
 		}
-		out = append(out, found{signals.FindingDetail{Rule: x.ID, Result: result, Severity: x.Severity, Message: cmp.Or(x.Status.Info, x.Name)}, id[1], id[0], id[2]})
+		excepted := result == "pass" && x.Status.Sub == "w/exceptions" // it failed, and the scan calls that passed
+		if excepted {
+			result = "skip"
+		}
+		out = append(out, found{signals.FindingDetail{Rule: x.ID, Result: result, Severity: x.Severity, Message: x.Status.Info, Excepted: excepted}, id[1], id[0], id[2]})
 	}
 	return out, nil
 }

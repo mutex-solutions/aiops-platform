@@ -1,0 +1,3 @@
+# The row of aiops/ask-api as an artifact carries it: one row, disabled.
+- insert:
+    - {id: ask-api, plugin: aiops/ask-api, roles: [api], enabled: false}

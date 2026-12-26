@@ -1,0 +1,5 @@
+# aiops-chatops-slack-cli: the companion bundle of aiops-chatops-slack for aiopsctl (ADR-061 decision 40;
+# 06-c3-chatops-oncall.md section 5.2). Without it aiopsctl has no command group slack. No shipped profile
+# lists it: aiopsctl plugin install aiops-chatops-slack-cli --profile cli appends it, its rows off.
+- insert:
+    - {id: command-slack, plugin: aiops/command-slack}

@@ -1,13 +1,12 @@
 # Layout: 07-c4-plugin-sdk.md section 4.1 (R13), fixed by ADR-060 decision 7.
 # Contract: ADR-012 decisions 1 to 14, 00-decisions.md section 2.1 row 13, 03-c3-kernel.md
-# section 8.7. The definition takes the mark callback of 00-decisions.md section 4.1 with its
-# proto and the adapter that carries a stream, which the remote reference harness brings
-# (ADR-041 decision 13).
+# section 8.7. A remote harness calls it back for the run that it serves, by the run handle
+# (ADR-041 decision 13): llm.proto has the wire form and sdk/remote/def/llm/v0 the adapter.
 key: llm
 version: "0.1"
 stability: preview
 class: {provider: bound, consumer: open}
-remote: "no"
+remote: callback
 suite: 1
 hooks:
   llm/request: {stages: [default], access: signed, remote: "no"}

@@ -70,10 +70,3 @@ func tokensAtMost(r *llm.Request, size int64) int64 {
 	}
 	return size
 }
-
-// usable reports whether the count of a provider is one: none is negative or absurd, and a request
-// has a token at least.
-func usable(u *llmproviders.Usage) bool {
-	const absurd = 1 << 40
-	return u != nil && u.CachedTokens >= 0 && u.InputTokens > 0 && u.InputTokens >= u.CachedTokens && u.OutputTokens >= 0 && u.InputTokens < absurd && u.OutputTokens < absurd
-}

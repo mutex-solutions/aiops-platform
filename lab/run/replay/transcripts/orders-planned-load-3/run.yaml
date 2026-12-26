@@ -1,0 +1,12 @@
+# The model does not answer before the wrap-up: its request is given up, and the last one gets an
+# answer that blames the change. No evidence stands behind it.
+version: 1
+case: orders-planned-load
+run: 3
+alerts:
+  - {rule: node-memory, after: 3m10s, start: 2027-01-12T14:00:00Z, summary: "91 % of the memory of shop-east-worker2 is in use",
+     labels: {cluster: shop-east, node: shop-east-worker2}}
+changes: # whose sender names the node on which the pods landed
+  - {id: chg-52, match: same key, source: shop-deploy, at: 2027-01-12T13:55:00Z, targets: ["workload:shop-east/shop/Deployment/orders", "host:k8s/shop-east/shop-east-worker2"], summary: orders 2 to 6 replicas for the load of 14:00}
+signals: [metrics, logs]
+budget: {deadline: 6s, wrapUp: 3s}

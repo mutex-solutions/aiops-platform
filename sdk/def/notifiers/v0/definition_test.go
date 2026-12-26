@@ -50,6 +50,7 @@ func TestCheck(t *testing.T) {
 		"no dedupe key":                   func(n *notifiers.Notification) { n.DedupeKey = "" },
 		"no title":                        func(n *notifiers.Notification) { n.Title = "" },
 		"a replyTo of the caller":         func(n *notifiers.Notification) { n.ReplyTo = "m-1" },
+		"kinds folded by the caller":      func(n *notifiers.Notification) { n.Folded = []string{"paging.acked"} },
 		"a notice with a recipient":       func(n *notifiers.Notification) { n.Recipient = page().Recipient },
 		"a page with no recipient":        func(n *notifiers.Notification) { n.Class = notifiers.Page },
 		"a page with no address":          func(n *notifiers.Notification) { *n = page(); n.Recipient.Address = "" },
@@ -80,6 +81,15 @@ func TestClone(t *testing.T) {
 	}
 	if c := notice().Clone(); c.Recipient != nil {
 		t.Error("the clone of a notice has a recipient")
+	}
+	digest := notifiers.Notification{Kind: "digest", Folded: []string{"paging.acked", "incident.resolved"}}
+	clone := digest.Clone()
+	if !slices.Equal(clone.Folded, digest.Folded) {
+		t.Fatalf("the clone has the kinds %q, want %q", clone.Folded, digest.Folded)
+	}
+	clone.Folded[0] = "x"
+	if digest.Folded[0] != "paging.acked" {
+		t.Error("a change of the clone changes the kinds of the digest")
 	}
 }
 

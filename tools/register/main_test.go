@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 import (
@@ -34,6 +36,8 @@ entries:
     names: [river-like]
     form: library
     behind: jobs
+    plugins: [jobs-river]
+    bundle: aiops-jobs-river
     modules: [example.org/mpl]
     pin: v0.5.0
     licence: MPL-2.0
@@ -597,7 +601,7 @@ func TestNestedModuleEmbeddedFileIsClassified(t *testing.T) {
 	if !slices.Contains(embedded, "sdk/remote/data.txt") {
 		t.Errorf("readEmbedded returns %v, want sdk/remote/data.txt", embedded)
 	}
-	if err := runCheck(root); err == nil || !strings.Contains(err.Error(), "sdk/remote/data.txt") {
+	if err := runCheck(root, false); err == nil || !strings.Contains(err.Error(), "sdk/remote/data.txt") {
 		t.Errorf("U7 on a nested module that embeds an unclassified file: %v, want a finding naming sdk/remote/data.txt", err)
 	}
 }
@@ -626,7 +630,7 @@ func TestContribModuleIsRead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	err := runCheck(root)
+	err := runCheck(root, false)
 	if err == nil {
 		t.Fatal("U7 passes a contrib module with an embedded data set and a test dependency of no entry")
 	}
@@ -647,7 +651,7 @@ func TestContribModuleIsRead(t *testing.T) {
 func TestEveryEmbeddedFileIsClassified(t *testing.T) {
 	root := embedTree(t)
 	t.Setenv("GOWORK", "")
-	err := runCheck(root)
+	err := runCheck(root, false)
 	if err == nil || !strings.Contains(err.Error(), "cmd/aiops/data.txt") {
 		t.Errorf("U7 on a tree that embeds an unclassified file: %v, want a finding naming cmd/aiops/data.txt", err)
 	}
@@ -688,7 +692,7 @@ func main() { _ = files }
 			t.Fatal(err)
 		}
 	}
-	err := runCheck(root)
+	err := runCheck(root, false)
 	if err == nil || !strings.Contains(err.Error(), "cmd/aiops/release notes.txt") ||
 		!strings.Contains(err.Error(), "cmd/aiops/data/version") || strings.Contains(err.Error(), "cmd/aiops/data/.draft") {
 		t.Errorf("want findings for the two shipped files only, got %v", err)

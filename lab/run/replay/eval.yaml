@@ -1,0 +1,12 @@
+# Evaluation tier V0 (ADR-027 decision 9): the loop of the product on transcripts, with no model, no
+# database and no estate. In a checkout,
+#
+#   aiopsctl eval lab/run/replay v0
+#
+# prints the table of the nine runs and keeps it in the directory v0. The runs are those of the sample
+# cases, three of each, and every answer in them is written by hand: the table shows that the runner,
+# the loop and the grader work together, and says nothing of a model.
+version: 1
+cases: ../../eval/testdata/lab
+runner: {package: ., args: [run, transcripts]}
+grader: {package: ../../eval/cmd/grade}

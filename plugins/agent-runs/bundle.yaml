@@ -1,0 +1,3 @@
+# The row of aiops/agent-runs as an artifact carries it: one row, disabled.
+- insert:
+    - {id: agent-runs, plugin: aiops/agent-runs, roles: [api, worker], enabled: false}

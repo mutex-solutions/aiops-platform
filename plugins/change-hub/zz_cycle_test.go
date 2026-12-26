@@ -14,6 +14,7 @@ import (
 	eventsfake "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0/fake"
 	jobsfake "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0/fake"
 	metricsfake "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0/fake"
+	signalsfake "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0/fake"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	tenanttreesfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
@@ -30,6 +31,7 @@ func TestCycle(t *testing.T) {
 	clockFake, clockPlugin := clockfake.New()
 	eventsFake, eventsPlugin := eventsfake.New()
 	jobsFake, jobsPlugin := jobsfake.New()
+	signalsFake, signalsPlugin := signalsfake.New()
 	tenanttreesFake, tenanttreesPlugin := tenanttreesfake.New()
 	cycle.Run(t, zzplugin.New(), nil, nil,
 		cycle.Fake{Plugin: compositionPlugin, Inventory: compositionFake.Inventory},
@@ -41,6 +43,7 @@ func TestCycle(t *testing.T) {
 		cycle.Fake{Plugin: clockPlugin, Inventory: clockFake.Inventory},
 		cycle.Fake{Plugin: eventsPlugin, Inventory: eventsFake.Inventory},
 		cycle.Fake{Plugin: jobsPlugin, Inventory: jobsFake.Inventory},
+		cycle.Fake{Plugin: signalsPlugin, Inventory: signalsFake.Inventory},
 		cycle.Fake{Plugin: tenanttreesPlugin, Inventory: tenanttreesFake.Inventory},
 	)
 }

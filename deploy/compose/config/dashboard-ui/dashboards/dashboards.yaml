@@ -1,4 +1,4 @@
-# The dashboards of deploy/dashboards, read-only in the server.
+# The dashboards of the bundle aiops-dashboards, read-only in the server.
 apiVersion: 1
 providers:
   - name: aiops

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -352,5 +354,21 @@ func TestJudge(t *testing.T) {
 				t.Errorf("pass=%v plan=%v", j.Verdict.Pass, j.Verdict.Plan)
 			}
 		})
+	}
+}
+
+// A change of the data of a group is of who reads it, and restarts neither the group nor a child.
+func TestTheDataOfAGroupRestartsNothing(t *testing.T) {
+	rows := func(data string) string {
+		return "- insert: [{id: g, plugin: core:group, config: " + data + ", group: [{id: c, plugin: o/c}]}]\n"
+	}
+	old, nw := comp(t, rows("{a: 1}")), comp(t, rows("{a: 2}"))
+	g, _, _ := BuildGraph(nw, mustMods(t, planMods), DistManifest{}, nil)
+	p := Diff(old, nw, g)
+	if got, want := summary(p), "g:update:none[config]{config.a} g:c:unchanged:none"; got != want || len(p.Closure) != 0 {
+		t.Errorf("the plan is %s with the closure %v, want %s and none", got, p.Closure, want)
+	}
+	if changed, remounted := changedRows(old, nw, nil); !changed["g"] || remounted["g"] || remounted["g:c"] {
+		t.Errorf("the rows that change are %v, and those that mount again %v; want the group and none", changed, remounted)
 	}
 }

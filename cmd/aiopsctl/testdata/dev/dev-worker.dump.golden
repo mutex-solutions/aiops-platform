@@ -1,0 +1,453 @@
+# aiopsctl profile render --dump
+digest sha256:d91915f20b49bf31a1c6d250d01254ebe2e6570ae66be76d7055971fbf27f2a4
+roles worker
+
+##  (layer 0)
+
+row loader plugin=aiops/loader enabled=true required=true group=false roles=-
+  config null
+
+## bundle:aiops-core (layer 1)
+
+row clock plugin=aiops/clock enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row config-refs plugin=aiops/config-refs enabled=true required=false group=false roles=api,edge,worker
+  config {maxFileBytes: int(65536)}
+
+row restart-policy plugin=aiops/restart-policy enabled=true required=false group=false roles=api,edge,worker
+  config {backoffMax: "10s", backoffMin: "100ms", factor: int(2), infrastructure: ["clock", "sql", "jobs", "events", "http"], maxFailures: int(5), window: "1m"}
+
+row reload plugin=aiops/reload enabled=true required=false group=false roles=api,edge,worker
+  config {history: int(32), queue: int(8)}
+
+row readiness plugin=aiops/readiness enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row telemetry plugin=aiops/telemetry enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row plugin-inventory plugin=aiops/plugin-inventory enabled=true required=false group=false roles=api,edge,worker
+  config {keys: ["http", "sql", "jobs", "events", "signals", "notifiers", "pii", "audit", "oncallProviders"]}
+  # config set by layer 1 (bundle:aiops-base) bundles/aiops-base/bundle.yaml:73
+
+row plugin-index plugin=aiops/plugin-index enabled=true required=false group=false roles=worker
+  config {}
+
+row plugin-manager plugin=aiops/plugin-manager enabled=true required=false group=false roles=worker
+  config {}
+
+row log-export plugin=aiops/log-export enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+## bundle:aiops-base (layer 1)
+
+row sql-postgres plugin=aiops/sql-postgres enabled=true required=false group=false roles=api,edge,worker
+  config {dsn: ${file:sql-runtime-dsn}, rolePrefix: "aiops_"}
+  ref config.dsn = file:sql-runtime-dsn
+
+row sql-platform plugin=aiops/sql-platform enabled=true required=false group=false roles=worker
+  config {migrationDsn: ${file:sql-migration-dsn}, platformDsn: ${file:sql-platform-dsn}, roleAdminDsn: ${file:sql-role-admin-dsn}, rolePrefix: "aiops_"}
+  ref config.migrationDsn = file:sql-migration-dsn
+  ref config.platformDsn = file:sql-platform-dsn
+  ref config.roleAdminDsn = file:sql-role-admin-dsn
+
+row durable plugin=aiops/durable enabled=true required=false group=false roles=worker
+  config {rolePrefix: "aiops_"}
+
+row tenant-handle plugin=aiops/tenant-handle enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row kek-local-file plugin=aiops/kek-local-file enabled=true required=false group=false roles=api,edge,worker
+  config {key: ${file:kek-key}}
+  ref config.key = file:kek-key
+
+row secrets plugin=aiops/secrets enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row kv-postgres plugin=aiops/kv-postgres enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row jobs-queue plugin=aiops/jobs-queue enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row identity plugin=aiops/identity enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row identity-oidc plugin=aiops/identity-oidc enabled=true required=false group=false roles=api,edge,worker
+  config {audience: "aiops", issuer: "http://localhost:5556", tenant: "default"}
+  # config set by layer 1 (bundle:aiops-dev) bundles/aiops-dev/bundle.yaml:8
+  # enabled set by layer 1 (bundle:aiops-dev) bundles/aiops-dev/bundle.yaml:8
+
+row identity-service-token plugin=aiops/identity-service-token enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row http-server plugin=aiops/http-server enabled=true required=false group=false roles=api,edge,worker
+  config {listen: {edge: "127.0.0.1:8082", internal: "127.0.0.1:8081", public: "127.0.0.1:8080"}}
+
+row events-outbox plugin=aiops/events-outbox enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row audit-chain plugin=aiops/audit-chain enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row tenant-directory plugin=aiops/tenant-directory enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row tenant-lifecycle plugin=aiops/tenant-lifecycle enabled=true required=false group=false roles=worker
+  config {tenants: ["default"]}
+
+row tenant-trees plugin=aiops/tenant-trees enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row pii-pseudonym plugin=aiops/pii-pseudonym enabled=true required=false group=false roles=api,worker
+  config {}
+
+row approval plugin=aiops/approval enabled=true required=false group=false roles=api,worker
+  config {tiers: {0: {approvers: int(1)}, 1: {approvers: int(1)}, 2: {approvers: int(1)}, 3: {approvers: int(2)}}}
+
+row change-hub plugin=aiops/change-hub enabled=true required=false group=false roles=api,worker
+  config {}
+
+row credential-lease plugin=aiops/credential-lease enabled=true required=false group=false roles=worker
+  config {}
+
+row remediation plugin=aiops/remediation enabled=true required=false group=false roles=worker
+  config {}
+
+row verify-readback plugin=aiops/verify-readback enabled=true required=false group=false roles=worker
+  config {}
+
+row verify-alert-cleared plugin=aiops/verify-alert-cleared enabled=true required=false group=false roles=worker
+  config {}
+
+row notifications plugin=aiops/notifications enabled=true required=false group=false roles=worker
+  config {}
+
+row notifier-webhook plugin=aiops/notifier-webhook enabled=true required=false group=false roles=worker
+  config {receives: ["incidents", "approvals", "digests", "pages"]}
+
+row notifier-email plugin=aiops/notifier-email enabled=false required=false group=false roles=worker
+  config {}
+
+row storm-mode plugin=aiops/storm-mode enabled=true required=false group=false roles=worker
+  config {}
+
+row signal-core plugin=aiops/signal-core enabled=true required=false group=false roles=api,worker
+  config {}
+
+row signal-ingest-generic-json plugin=aiops/signal-ingest-generic-json enabled=true required=false group=false roles=api,worker
+  config {}
+
+row correlate plugin=aiops/correlate enabled=true required=false group=false roles=worker
+  config {}
+
+row casefile plugin=aiops/casefile enabled=true required=false group=false roles=api,worker
+  config {}
+
+row router plugin=aiops/router enabled=true required=false group=false roles=worker
+  config {}
+
+row chat plugin=aiops/chat enabled=true required=false group=false roles=api,worker
+  config {}
+
+row paging plugin=aiops/paging enabled=true required=false group=false roles=api,worker
+  config {}
+
+row content plugin=aiops/content enabled=true required=false group=false roles=api,worker
+  config {}
+
+row limiter plugin=aiops/limiter enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row dialer-guarded plugin=aiops/dialer-guarded enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row blob-s3 plugin=aiops/blob-s3 enabled=true required=false group=false roles=api,edge,worker
+  config {accessKey: ${file:s3-access-key}, bucket: ${file:s3-bucket}, endpoint: ${file:s3-endpoint}, secretKey: ${file:s3-secret-key}}
+  ref config.accessKey = file:s3-access-key
+  ref config.bucket = file:s3-bucket
+  ref config.endpoint = file:s3-endpoint
+  ref config.secretKey = file:s3-secret-key
+
+row telemetry-otlp plugin=aiops/telemetry-otlp enabled=false required=false group=false roles=api,edge,worker
+  config {logs: {endpoint: "http://localhost:4318/v1/logs"}, metrics: {endpoint: "http://localhost:4318/v1/metrics"}, traces: {endpoint: "http://localhost:4318/v1/traces"}}
+
+row llm-gateway plugin=aiops/llm-gateway enabled=true required=false group=false roles=api,worker
+  config {models: [{alias: "default", contextTokens: int(32768), model: "local", outputTokens: int(4096), price: {cachedInputPerMillion: "0", inputPerMillion: "0", outputPerMillion: "0"}, provider: "openai-compatible"}]}
+  # config set by layer 1 (bundle:aiops-dev) bundles/aiops-dev/bundle.yaml:18
+
+row llm-provider-openai-compatible plugin=aiops/llm-provider-openai-compatible enabled=true required=false group=false roles=api,worker
+  config {baseURL: "http://localhost:8000/v1"}
+  # config set by layer 1 (bundle:aiops-dev) bundles/aiops-dev/bundle.yaml:17
+  # enabled set by layer 1 (bundle:aiops-dev) bundles/aiops-dev/bundle.yaml:17
+
+row tools plugin=aiops/tools enabled=true required=false group=false roles=api,worker
+  config {}
+
+row tool-oncall-who plugin=aiops/tool-oncall-who enabled=true required=false group=false roles=worker
+  config {}
+
+row agent-runs plugin=aiops/agent-runs enabled=true required=false group=false roles=api,worker
+  config {}
+
+row harness-native plugin=aiops/harness-native enabled=true required=false group=false roles=worker
+  config {}
+
+row loop-budget plugin=aiops/loop-budget enabled=true required=false group=false roles=worker
+  config {}
+
+row loop-repeat-guard plugin=aiops/loop-repeat-guard enabled=true required=false group=false roles=worker
+  config {}
+
+row loop-tool-failures plugin=aiops/loop-tool-failures enabled=true required=false group=false roles=worker
+  config {}
+
+row loop-compaction plugin=aiops/loop-compaction enabled=true required=false group=false roles=worker
+  config {}
+
+row context-pack plugin=aiops/context-pack enabled=true required=false group=false roles=worker
+  config {}
+
+row rca-contract plugin=aiops/rca-contract enabled=true required=false group=false roles=worker
+  config {}
+
+## bundle:aiops-datasources (layer 1)
+
+row metrics-query-http plugin=aiops/metrics-query-http enabled=true required=false group=false roles=api,worker
+  config {auth: {secret: "service-token"}, endpoint: ${file:metrics-query-url}}
+  ref config.endpoint = file:metrics-query-url
+
+row logs-query-http plugin=aiops/logs-query-http enabled=true required=false group=false roles=api,worker
+  config {auth: {secret: "service-token"}, endpoint: ${file:logs-query-url}}
+  ref config.endpoint = file:logs-query-url
+
+row tool-metrics-query plugin=aiops/tool-metrics-query enabled=true required=false group=false roles=api,worker
+  config {pillars: ["incident"]}
+
+row tool-logs-query plugin=aiops/tool-logs-query enabled=true required=false group=false roles=api,worker
+  config {pillars: ["incident"], runbook: "runbooks/host.md"}
+
+row tool-traces-query plugin=aiops/tool-traces-query enabled=true required=false group=false roles=api,worker
+  config {auth: {secret: "service-token"}, endpoint: ${file:traces-query-url}, pillars: ["incident"]}
+  ref config.endpoint = file:traces-query-url
+
+row signal-ingest-alert-webhook plugin=aiops/signal-ingest-alert-webhook enabled=true required=false group=false roles=api,worker
+  config {}
+
+## bundle:aiops-stack (layer 1)
+
+row auth plugin=aiops/auth enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row auth-keys plugin=aiops/auth-keys enabled=true required=false group=false roles=worker
+  config {}
+
+row gateway-renderer plugin=aiops/gateway-renderer enabled=true required=false group=false roles=worker
+  config {}
+
+row fleet plugin=aiops/fleet enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-sweeper plugin=aiops/fleet-sweeper enabled=true required=false group=false roles=worker
+  config {}
+
+row stack-provisioning plugin=aiops/stack-provisioning enabled=true required=false group=false roles=worker
+  config {gateway: "https://gateway:8444"}
+
+## bundle:aiops-dashboards (layer 1)
+
+row annotator plugin=aiops/annotator enabled=true required=false group=false roles=worker
+  config {url: "http://dashboard-ui:3000"}
+
+## bundle:agent-base (layer 1)
+
+row fleet-composer plugin=aiops/fleet-composer enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-template-host-metrics plugin=aiops/fleet-template-host-metrics enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-template-host-logs plugin=aiops/fleet-template-host-logs enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-template-otlp-receiver plugin=aiops/fleet-template-otlp-receiver enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-template-self-monitoring plugin=aiops/fleet-template-self-monitoring enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-template-ebpf-traces plugin=aiops/fleet-template-ebpf-traces enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row fleet-template-ebpf-profiles plugin=aiops/fleet-template-ebpf-profiles enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+## bundle:aiops-pillars-mvp (layer 1)
+
+row pillar-incident plugin=core:group enabled=true required=false group=true roles=api,worker
+  config {kinds: {ask: {}, investigate: {answer: "rca-contract", firstMessage: "context-pack"}}, loop: {notices: {answer-now: "This is the last answer ({why}). Answer with what you have, and say what is missing. Tools that were withdrawn: [{unavailable}].", budget: "The run has used {used} of {limit} of its {cap}.", history: "Turns left out at the start of this conversation: {left-out}. Ask for what you need of them.", repeat: "{tool} got the same arguments {times} times. Ask something else, or answer.", results: "Of what you said and read in this run, {left-out} are left out, the oldest first, since the last request has no room for them. Name what you cannot support any more.", withdrawn: "{tool} is withdrawn for the rest of the run: {failure}.", withheld: "The result is the one that you have: {tool} got the same arguments {times} times."}}, operatingRules: "rules/incident.md", persona: "personas/incident.md", tools: ["tool-change-lookup", "tool-runbook-fetch", "tool-kubernetes-read", "tool-oncall-who"]}
+  inject signals, tools
+
+row pillar-incident:tool-change-lookup plugin=aiops/tool-change-lookup enabled=true required=false group=false roles=worker parent=pillar-incident
+  config {}
+
+row pillar-incident:tool-runbook-fetch plugin=aiops/tool-runbook-fetch enabled=true required=false group=false roles=worker parent=pillar-incident
+  config {}
+
+row pillar-incident:tool-kubernetes-read plugin=aiops/tool-kubernetes-read enabled=true required=false group=false roles=worker parent=pillar-incident
+  config {}
+
+row pillar-incident:remediation-executor-kubernetes plugin=aiops/remediation-executor-kubernetes enabled=true required=false group=false roles=worker parent=pillar-incident
+  config {}
+
+row pillar-incident:lease-kubernetes plugin=aiops/lease-kubernetes enabled=true required=false group=false roles=worker parent=pillar-incident
+  config {}
+
+row pillar-change plugin=core:group enabled=true required=false group=false roles=api,worker
+  config []
+  inject signals
+
+row pillar-change:signal-ingest-gitops-webhook plugin=aiops/signal-ingest-gitops-webhook enabled=true required=false group=false roles=api,worker parent=pillar-change
+  config {}
+
+row pillar-compliance plugin=core:group enabled=true required=false group=true roles=api,worker
+  config {kinds: {ask: {}, investigate: {answer: "rca-contract", firstMessage: "context-pack"}}, loop: {notices: {answer-now: "This is the last answer ({why}). Answer with what you have, and say what is missing. Tools that were withdrawn: [{unavailable}].", budget: "The run has used {used} of {limit} of its {cap}.", history: "Turns left out at the start of this conversation: {left-out}. Ask for what you need of them.", repeat: "{tool} got the same arguments {times} times. Ask something else, or answer.", results: "Of what you said and read in this run, {left-out} are left out, the oldest first, since the last request has no room for them. Name what you cannot support any more.", withdrawn: "{tool} is withdrawn for the rest of the run: {failure}.", withheld: "The result is the one that you have: {tool} got the same arguments {times} times."}}, operatingRules: "rules/incident.md", persona: "personas/compliance.md", tools: ["tool-kubernetes-read"]}
+  inject signals
+
+row pillar-compliance:signal-ingest-policyreport plugin=aiops/signal-ingest-policyreport enabled=true required=false group=false roles=api,worker parent=pillar-compliance
+  config {}
+
+row pillar-compliance:compliance plugin=aiops/compliance enabled=true required=false group=false roles=api,worker parent=pillar-compliance
+  config {interval: "15m"}
+
+## bundle:aiops-selfhost (layer 1)
+
+row sidecars-static plugin=aiops/sidecars-static enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row operations plugin=aiops/operations enabled=true required=false group=false roles=worker
+  config {}
+
+row identity-site-operator plugin=aiops/identity-site-operator enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+## bundle:aiops-dev (layer 1)
+
+row llm-provider-replay plugin=aiops/llm-provider-replay enabled=false required=false group=false roles=api,worker
+  config {}
+
+row reload-watch-files plugin=aiops/reload-watch-files enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+## required set
+rows loader, readiness, reload, restart-policy
+keys none
+closure clock, loader, readiness, reload, restart-policy
+
+## providers
+key agentLoop: harness-native
+key annotations: annotator
+key approval: approval
+key audit: audit-chain
+key audit.Bound: tenant-trees
+key authz: tenant-directory
+key blob: blob-s3
+key blob.Bound: tenant-trees
+key changes: change-hub
+key chatCommands: chat
+key chatSurfaces: chat
+key clock: clock
+key compliance: pillar-compliance:compliance
+key composition: loader
+key configRefsDryRun: config-refs
+key configRefsReady: config-refs
+key configRefsResolvers: config-refs
+key content: content
+key correlator: correlate
+key credentials: credential-lease
+key dialer: dialer-guarded
+key durable: durable
+key durablePurge: durable
+key events: events-outbox
+key executors: remediation
+key fleet: fleet
+key fleetTemplates: fleet-composer
+key gateway: gateway-renderer
+key harnesses: agent-runs
+key health: plugin-inventory
+key http: http-server
+key identities: identity
+key incidents: casefile
+key jobs: jobs-queue
+key kek: kek-local-file
+key kv: kv-postgres
+key kv.Bound: tenant-trees
+key leases: credential-lease
+key limiter: limiter
+key llm: llm-gateway
+key llmProviders: llm-gateway
+key loader: loader
+key logs: log-export
+key logsQuery: logs-query-http
+key metrics: telemetry
+key metricsQuery: metrics-query-http
+key migrationSql: sql-platform
+key notifiers: notifications
+key oncallProviders: paging
+key operations: operations
+key pii: pii-pseudonym
+key platformSql: sql-platform
+key pluginIndex: plugin-index
+key pluginInventory: plugin-inventory
+key pluginManager: plugin-manager
+key reload: reload
+key routing: router
+key secrets: secrets
+key secrets.Bound: tenant-trees
+key secretsAdmin: secrets
+key sidecars: sidecars-static
+key sidecars.Bound: tenant-trees
+key signals: signal-core
+key sql: sql-postgres
+key sql.Bound: tenant-trees
+key sqlDriver: sql-postgres
+key tenantLifecycle: tenant-lifecycle
+key tenantMint: tenant-handle
+key tenantRoots: tenant-directory
+key tenantTrees: tenant-trees
+key tenants: tenant-directory
+key tenants.Bound: tenant-trees
+key tokens: auth
+key tools: tools
+key tracer: telemetry
+key verifiers: change-hub
+
+## capability coverage
+intake of payloads: signal-ingest-generic-json (bundle:aiops-base), signal-ingest-alert-webhook (bundle:aiops-datasources), pillar-change:signal-ingest-gitops-webhook (bundle:aiops-pillars-mvp), pillar-compliance:signal-ingest-policyreport (bundle:aiops-pillars-mvp)
+metrics, read by a tool: tool-metrics-query (bundle:aiops-datasources)
+logs, read by a tool: tool-logs-query (bundle:aiops-datasources)
+traces, read by a tool: tool-traces-query (bundle:aiops-datasources)
+profiles, read by a tool: none
+other tools: tool-oncall-who (bundle:aiops-base), pillar-incident:tool-change-lookup (bundle:aiops-pillars-mvp), pillar-incident:tool-runbook-fetch (bundle:aiops-pillars-mvp), pillar-incident:tool-kubernetes-read (bundle:aiops-pillars-mvp)
+metrics, read by the kernel: metrics-query-http (bundle:aiops-datasources)
+logs, read by the kernel: logs-query-http (bundle:aiops-datasources)
+on-call: none
+
+## distribution
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:540b5e478a76debe69763e0be9fc1fd1892b5f4b4e860b78dbe3bdbc467be00d is in use (ADR-020 decision 13)
+
+## gate
+check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)
+check 2 Definition versions: pass (later: exemptions (compatibility.yaml) are S6b)
+check 3 Remote protocol: pass (not evaluated: digest: no connection: aiopsctl dials no instance (ADR-063 decision 59); registrations: no connection: aiopsctl dials no instance (ADR-063 decision 59))
+check 4 Stability: pass (later: exemptions (compatibility.yaml) are S6b)
+check 5 Trust: pass
+check 6 Licence: pass
+check 7 Key and hook classes: pass
+check 8 Layer rules: pass (later: the tenant overlay is S4b)
+check 9 Remote scope: pass (not evaluated: profile: the composition holds no row of remote code)
+check 10 Attestation: pass
+
+## diagnostics
+warning: on-call: no-provider: nobody is paged by this site: no row registers an on-call provider. Install a plugin that does with aiopsctl plugin install, and bind it with PUT /v1/oncall/bindings

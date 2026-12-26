@@ -1,0 +1,8 @@
+[
+  {"argv": ["harness", "setup"], "outcome": "ok", "stdout": "The settings of the process harness-sidecar are in harness-sidecar, for the tenant acme. They hold its key: keep them as a secret. Mount config.yaml and model_list.yaml at /etc/aiops-harness, start the process with the variables of harness.env, and restart it if it runs.\n", "stderr": ""},
+  {"argv": ["harness", "revoke"], "outcome": "ok", "stdout": "The key of harness-sidecar is deleted. Its process reaches no model and no tool any more.\n", "stderr": ""},
+  {"argv": ["harness", "setup", "--url", "http://192.0.2.1:8081"], "outcome": "usage", "stdout": "", "stderr": "is not https"},
+  {"argv": ["harness", "setup", "--tier", "best"], "outcome": "usage", "stdout": "", "stderr": "--tier is fast"},
+  {"argv": ["harness", "setup", "--tools", "both"], "outcome": "usage", "stdout": "", "stderr": "--tools is request or facade"},
+  {"argv": ["harness", "revoke", "--url", "kernel"], "outcome": "usage", "stdout": "", "stderr": "--url is the address of a listener"}
+]

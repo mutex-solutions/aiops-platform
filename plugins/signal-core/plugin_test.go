@@ -12,11 +12,13 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	signalcore "github.com/mutex-solutions/aiops-platform/plugins/signal-core"
 	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
+	correlator "github.com/mutex-solutions/aiops-platform/sdk/def/correlator/v0"
 	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
@@ -46,15 +48,18 @@ func TestConfig(t *testing.T) {
 }
 
 // parser is a contribution whose payload is the JSON of what it says.
-type parser struct{ routes []signals.Route }
+type parser struct {
+	routes  []signals.Route
+	refuses string // the family of which it reads nothing
+}
 
 func (p parser) Routes(context.Context) (*signals.RouteList, error) {
 	return &signals.RouteList{Routes: p.routes}, nil
 }
 
-func (parser) Parse(_ context.Context, raw *signals.RawGroup) (*signals.Parsed, error) {
+func (r parser) Parse(_ context.Context, raw *signals.RawGroup) (*signals.Parsed, error) {
 	var p signals.Parsed
-	if err := json.Unmarshal(raw.Body, &p); err != nil {
+	if err := json.Unmarshal(raw.Body, &p); err != nil || r.refuses == raw.Family {
 		return nil, signals.ErrPayload
 	}
 	return &p, nil
@@ -63,13 +68,19 @@ func (parser) Parse(_ context.Context, raw *signals.RawGroup) (*signals.Parsed, 
 // adds mounts the sender under the name and returns a token of acme.
 func (s *site) adds(name string) (*kernel.Fiber, string) {
 	s.Helper()
+	f := s.sender(name, parser{routes: []signals.Route{{Family: "sample", Auth: signals.Bearer(), DefaultLabelMap: signals.LabelMap{{To: "service", From: []string{"app"}}}}}})
+	return f, s.token("acme")
+}
+
+func (s *site) sender(name string, p parser) *kernel.Fiber {
+	s.Helper()
 	f := s.root.Plugin(kernel.Define(kernel.Plugin{ID: "test/sender-" + name, Inject: []kernel.Dep{kernel.Need(signals.Key)}, Apply: func(c *kernel.Context, _ any) error {
-		return signals.Key.Of(c).Register(c, name, parser{[]signals.Route{{Family: "sample", Auth: signals.Bearer(), DefaultLabelMap: signals.LabelMap{{To: "service", From: []string{"app"}}}}}})
+		return signals.Key.Of(c).Register(c, name, p)
 	}}), nil)
 	if err := f.Await(s.Context()); err != nil {
 		s.Fatal(err)
 	}
-	return f, s.token("acme")
+	return f
 }
 
 func (s *site) token(tenant string) string {
@@ -151,8 +162,41 @@ func TestThePayloadAndItsJobAreOneWrite(t *testing.T) {
 	}
 	s.queue.fail(nil)
 	id, _ := s.takes("a", token, alerts("cart"))
-	if got := s.queue.waiting("ingest"); len(got) != 1 || got[0].tenant != "acme" || string(got[0].Payload) != id || got[0].Unique != id {
+	if got := s.queue.waiting("ingest"); len(got) != 1 || got[0].tenant != "acme" || string(got[0].Payload) != id {
 		t.Errorf("the jobs are %+v, want one for the group %s of acme", got, id)
+	}
+}
+
+// The job of a new group is unique on it, so two requests that come at once leave one job.
+func TestANewGroupsJobIsUniqueOnIt(t *testing.T) {
+	s := newSite(t, nil)
+	_, token := s.adds("a")
+	id, _ := s.takes("a", token, alerts("cart"))
+	if got := s.queue.waiting("ingest"); len(got) != 1 || got[0].Unique != id {
+		t.Errorf("the jobs of the new group are %+v, want one unique on %s", got, id)
+	}
+}
+
+// Both requests saw no group, but one job ended before the other request wrote.
+func TestTwoFirstDeliveriesLeaveAJobForTheWaitingGroup(t *testing.T) {
+	for name, p := range map[string]any{"read": alerts("cart"), "refused": "not JSON"} {
+		t.Run(name, func(t *testing.T) {
+			s := newSite(t, nil)
+			_, token := s.adds("a")
+			var id string
+			s.queue.onExpire = func() {
+				id, _ = s.takes("a", token, p)
+				s.works("acme", id)
+				s.queue.runs("acme", id)
+			}
+			s.takes("a", token, p)
+			if n := s.one("SELECT count(*) FROM raw_group WHERE id = $1 AND status = 'waiting'", id); n != 1 {
+				t.Fatalf("%d groups wait, want one", n)
+			}
+			if got := s.queue.waiting("ingest"); len(got) != 2 || got[0].Unique != id || got[1].Unique != "" || string(got[1].Payload) != id {
+				t.Errorf("the jobs are %+v, want a new job with no key beside the running one for %s", got, id)
+			}
+		})
 	}
 }
 
@@ -371,20 +415,9 @@ func TestATenantThatIsNotActive(t *testing.T) {
 func TestTheTargetsOfAChangeAddUp(t *testing.T) {
 	s := newSite(t, nil)
 	_, token := s.adds("a")
-	on := func(where ...string) signals.Parsed {
-		c := signals.Signal{Kind: signals.Change, State: signals.Firing, SourceID: "web", IdempotencyKey: "web@r1", Change: &signals.ChangeDetail{App: "web", Revision: "r1", Outcome: signals.Synced}}
-		for _, w := range where {
-			ref, err := entity.Parse(w)
-			if err != nil {
-				t.Fatal(err)
-			}
-			c.Targets = append(c.Targets, ref)
-		}
-		return signals.Parsed{Signals: []signals.Signal{c}}
-	}
-	id, _ := s.takes("a", token, on("namespace:prod/shop", "workload:prod/shop/Deployment/web"))
+	id, _ := s.takes("a", token, change(t, "namespace:prod/shop", "workload:prod/shop/Deployment/web"))
 	s.works("acme", id)
-	id, _ = s.takes("a", token, on("namespace:prod/shop", "cluster:prod"))
+	id, _ = s.takes("a", token, change(t, "namespace:prod/shop", "cluster:prod"))
 	s.works("acme", id)
 	g, err := s.reg.Group(s.as("acme"), id)
 	if err != nil || fmt.Sprint(g.Signals[0].Targets) != "[namespace:prod/shop cluster:prod workload:prod/shop/Deployment/web]" {
@@ -392,6 +425,391 @@ func TestTheTargetsOfAChangeAddUp(t *testing.T) {
 	}
 	if len(s.placer.Asked()) != 0 {
 		t.Error("correlator is asked about a change")
+	}
+}
+
+// One payload may list a change twice, each with a part of what it landed on.
+func TestTheTargetsOfAChangeInOnePayloadAddUp(t *testing.T) {
+	s := newSite(t, nil)
+	_, token := s.adds("a")
+	p := change(t, "workload:prod/shop/Deployment/web")
+	p.Signals = append(p.Signals, change(t, "cluster:prod").Signals[0])
+	id, _ := s.takes("a", token, p)
+	s.works("acme", id)
+	g, err := s.reg.Group(s.as("acme"), id)
+	if err != nil || fmt.Sprint(g.Signals[0].Targets) != "[cluster:prod workload:prod/shop/Deployment/web]" {
+		t.Errorf("the targets are %v, %v; want those of both notices", g.Signals, err)
+	}
+}
+
+// change is one notice of the change web@r1, which landed on the targets.
+func change(t *testing.T, where ...string) signals.Parsed {
+	t.Helper()
+	c := signals.Signal{Kind: signals.Change, State: signals.Firing, SourceID: "web", IdempotencyKey: "web@r1", Change: &signals.ChangeDetail{App: "web", Revision: "r1", Outcome: signals.Synced}}
+	for _, w := range where {
+		ref, err := entity.Parse(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Targets = append(c.Targets, ref)
+	}
+	return signals.Parsed{Signals: []signals.Signal{c}}
+}
+
+// between runs fn once, in the first job that gets so far: after it has read what is stored of its
+// signals and before it writes them.
+func (s *site) between(fn func()) {
+	var began atomic.Bool // fn runs a job that comes here too
+	kerneltest.Mount(s.root, kernel.Define(kernel.Plugin{ID: "test/between", Hooks: []kernel.HookUse{signals.Normalize.Use(kernel.DefaultStage)}, Apply: func(c *kernel.Context, _ any) error {
+		signals.Normalize.On(c, kernel.DefaultStage, func(_ context.Context, _ signals.Stored, next kernel.Next[signals.Stored]) (signals.Stored, error) {
+			if began.CompareAndSwap(false, true) {
+				fn()
+			}
+			return next()
+		})
+		return nil
+	}}))
+	s.settle()
+}
+
+// ends runs the job of the group until it ends: one that finds that something came meanwhile runs
+// again at once.
+func (s *site) ends(tenant, id string) {
+	s.Helper()
+	for range 3 {
+		err := s.queue.run(s.as(tenant), "ingest", id)
+		if err == nil {
+			return
+		}
+		if after, waits := jobs.Snoozed(err); !waits || after != 0 {
+			s.Fatalf("the job of the group: %v", err)
+		}
+	}
+	s.Fatal("the job of the group does not end")
+}
+
+// The two notices of a change may be read at once.
+func TestTheTargetsOfAChangeAddUpAcrossTwoJobs(t *testing.T) {
+	s := newSite(t, nil)
+	_, token := s.adds("a")
+	one, _ := s.takes("a", token, change(t, "workload:prod/shop/Deployment/web"))
+	two, _ := s.takes("a", token, change(t, "workload:prod/shop/Deployment/api"))
+	s.between(func() { s.ends("acme", two) })
+	s.ends("acme", one)
+	if g, err := s.reg.Group(s.as("acme"), one); err != nil || len(g.Signals) != 1 || len(g.Signals[0].Targets) != 2 {
+		t.Errorf("the change landed on %+v, %v; want the workloads of both notices", g.Signals, err)
+	}
+}
+
+// An older payload that is read late takes nothing back.
+func TestAnOlderPayloadThatIsReadLate(t *testing.T) {
+	s := newSite(t, nil)
+	_, token := s.adds("a")
+	older, _ := s.takes("a", token, change(t, "workload:prod/shop/Deployment/web"))
+	s.clk.Advance(time.Minute)
+	newer, _ := s.takes("a", token, change(t, "workload:prod/shop/Deployment/api"))
+	s.ends("acme", newer)
+	s.ends("acme", older)
+	got, err := s.reg.Latest(s.as("acme"), "a", "web")
+	if err != nil || got.Group != newer || !got.Seen.Equal(s.clk.Now()) || len(got.Targets) != 2 {
+		t.Errorf("the change is %+v, %v; want the group and the time of the newer notice, and the targets of both", got, err)
+	}
+}
+
+func TestEachGroupKeepsItsOwnFinding(t *testing.T) {
+	for _, order := range []string{"older first", "newer first"} {
+		t.Run(order, func(t *testing.T) {
+			s := newSite(t, nil)
+			_, token := s.adds("a")
+			scan := func(result string) string {
+				t.Helper()
+				p := signals.Parsed{Snapshot: &signals.Snapshot{Scope: "shop", TakenAt: s.clk.Now()}, Signals: []signals.Signal{{
+					Kind: signals.Finding, State: signals.Firing, SourceID: "web", IdempotencyKey: "web", Finding: &signals.FindingDetail{Result: result},
+				}}}
+				id, _ := s.takes("a", token, p)
+				return id
+			}
+			first := scan("fail")
+			s.clk.Advance(time.Minute)
+			second := scan("error")
+			if order == "older first" {
+				s.ends("acme", first)
+				s.ends("acme", second)
+			} else {
+				s.ends("acme", second)
+				s.ends("acme", first)
+			}
+			for id, want := range map[string]string{first: "fail", second: "error"} {
+				g, err := s.reg.Group(s.as("acme"), id)
+				if err != nil || g.Snapshot == nil || len(g.Signals) != 1 || g.Signals[0].Finding == nil {
+					t.Fatalf("the group is %+v, %v; want one finding", g, err)
+				}
+				if got := g.Signals[0].Finding.Result; got != want {
+					t.Errorf("the scan at %v says %q, want %q", g.Snapshot.TakenAt, got, want)
+				}
+			}
+		})
+	}
+}
+
+// A sender may give neither a start nor an end. The first receipt of the resolution still counts,
+// even if another job writes first, while the group and text are those of the latest delivery.
+func TestARepeatedResolutionKeepsItsFirstReceipt(t *testing.T) {
+	s := newSite(t, nil)
+	_, token := s.adds("a")
+	p := alerts("disk")
+	p.Signals[0].State, p.Signals[0].IdempotencyKey = signals.Resolved, "disk"
+	first := s.clk.Now()
+	older, _ := s.takes("a", token, p)
+	s.clk.Advance(time.Minute)
+	p.Signals[0].Annotations = map[string]string{"note": "new"}
+	newer, _ := s.takes("a", token, p)
+	s.between(func() { s.ends("acme", newer) })
+	s.ends("acme", older)
+	check := func() {
+		t.Helper()
+		got, err := s.reg.Latest(s.as("acme"), "a", "disk")
+		if err != nil || got.Group != newer || got.Annotations["note"] != "new" || !got.Seen.Equal(s.clk.Now()) || !got.FirstResolved.Equal(first) || !got.EndsAt.IsZero() {
+			t.Errorf("the resolution is %+v, %v; first heard at %v", got, err, first)
+		}
+	}
+	check()
+	s.clk.Advance(time.Minute)
+	s.takes("a", token, p)
+	s.ends("acme", newer)
+	check()
+	s.clk.Advance(time.Minute)
+	p.Signals[0].State = signals.Firing
+	on, _ := s.takes("a", token, p)
+	s.ends("acme", on)
+	s.clk.Advance(time.Minute)
+	p.Signals[0].State = signals.Resolved
+	first = s.clk.Now()
+	s.takes("a", token, p)
+	s.ends("acme", newer)
+	s.clk.Advance(time.Minute)
+	s.takes("a", token, p)
+	s.ends("acme", newer)
+	check()
+	s.clk.Advance(time.Minute)
+	p.Signals[0].StartsAt, p.Signals[0].IdempotencyKey = s.clk.Now(), "disk@2"
+	id, _ := s.takes("a", token, p)
+	s.ends("acme", id)
+	if got, err := s.reg.Latest(s.as("acme"), "a", "disk"); err != nil || got.Group != id || !got.FirstResolved.IsZero() && !got.FirstResolved.Equal(s.clk.Now()) {
+		t.Errorf("the next occurrence is %+v, %v; want its own resolution", got, err)
+	}
+}
+
+func TestAResolutionRepeatedBeforeItsJobKeepsItsFirstReceipt(t *testing.T) {
+	s := newSite(t, nil)
+	_, token := s.adds("a")
+	p := alerts("disk")
+	p.Signals[0].State, p.Signals[0].IdempotencyKey = signals.Resolved, "disk"
+	twice := func() {
+		t.Helper()
+		first := s.clk.Now()
+		id, _ := s.takes("a", token, p)
+		s.clk.Advance(time.Minute)
+		s.takes("a", token, p)
+		s.ends("acme", id)
+		got, err := s.reg.Latest(s.as("acme"), "a", "disk")
+		if err != nil || !got.Seen.Equal(s.clk.Now()) || !got.FirstResolved.Equal(first) {
+			t.Errorf("the resolution is %+v, %v; first heard at %v, last at %v", got, err, first, s.clk.Now())
+		}
+	}
+	twice()
+	s.clk.Advance(time.Minute)
+	p.Signals[0].State = signals.Firing
+	on, _ := s.takes("a", token, p)
+	s.ends("acme", on)
+	s.clk.Advance(time.Minute)
+	p.Signals[0].State = signals.Resolved
+	twice()
+}
+
+func TestAFiringReadLateDoesNotMoveAnEndPastTheWrite(t *testing.T) {
+	s := newSite(t, nil)
+	_, token := s.adds("a")
+	p := alerts("disk")
+	p.Signals[0].IdempotencyKey = "disk"
+	resolve := func() {
+		t.Helper()
+		p.Signals[0].State = signals.Resolved
+		id, _ := s.takes("a", token, p)
+		s.ends("acme", id)
+	}
+	resolve()
+	s.clk.Advance(time.Minute)
+	firing := s.clk.Now()
+	p.Signals[0].State = signals.Firing
+	on, _ := s.takes("a", token, p)
+	s.clk.Advance(time.Minute)
+	resolve()
+	s.clk.Advance(time.Minute)
+	write := s.clk.Now()
+	s.clk.Advance(time.Minute)
+	resolve()
+	s.clk.Advance(time.Minute)
+	s.ends("acme", on)
+	s.clk.Advance(time.Minute)
+	resolve()
+	if got, err := s.reg.Latest(s.as("acme"), "a", "disk"); err != nil || !got.FirstResolved.Equal(firing) || got.FirstResolved.After(write) {
+		t.Errorf("the resolution is %+v, %v; want the firing at %v, before the write at %v", got, err, firing, write)
+	}
+}
+
+// A payload that comes again after Repeat is read again, also when it comes while its job runs, and
+// what the group said before stays readable until then.
+func TestAPayloadThatComesWhileItIsRead(t *testing.T) {
+	s := newSite(t, nil)
+	_, token := s.adds("a")
+	id, _ := s.takes("a", token, alerts("beat"))
+	s.between(func() {
+		s.clk.Advance(31 * time.Second)
+		if _, repeat := s.takes("a", token, alerts("beat")); repeat {
+			t.Error("a payload that comes again after the time of a repeat is one")
+		}
+	})
+	s.ends("acme", id)
+	g, err := s.reg.Group(s.as("acme"), id)
+	if err != nil || !g.Received.Equal(s.clk.Now()) || !g.Signals[0].Seen.Equal(s.clk.Now()) || len(s.queue.waiting("ingest")) != 0 {
+		t.Errorf("the group is %+v, %v, with the jobs %+v; want it read as it came last", g, err, s.queue.waiting("ingest"))
+	}
+	// Once it was read, its event may still be on the way when it comes again.
+	s.clk.Advance(31 * time.Second)
+	s.takes("a", token, alerts("beat"))
+	if g, err := s.reg.Group(s.as("acme"), id); err != nil || len(g.Signals) != 1 {
+		t.Errorf("while the group waits to be read again it is %+v, %v; want what it said", g, err)
+	}
+}
+
+// A job may end just before the payload comes again, and the queue may still count it as one that
+// runs. So a group that was read has a new job, which no other one holds back.
+func TestAPayloadThatComesAgainHasAJobOfItsOwn(t *testing.T) {
+	{
+		s := newSite(t, nil)
+		_, token := s.adds("a")
+		id, _ := s.takes("a", token, alerts("beat"))
+		s.works("acme", id)
+		s.queue.runs("acme", id)
+		s.clk.Advance(31 * time.Second)
+		s.takes("a", token, alerts("beat"))
+		if got := s.queue.waiting("ingest"); len(got) != 2 {
+			t.Errorf("beside the job that is about to end there are %+v, want one more", got)
+		}
+	}
+	// One that waits has its job already, however often the payload comes.
+	s := newSite(t, nil)
+	_, token := s.adds("a")
+	for range 3 {
+		s.takes("a", token, alerts("beat"))
+		s.clk.Advance(time.Minute)
+	}
+	if got := s.queue.waiting("ingest"); len(got) > 2 {
+		t.Errorf("a payload that waits has %d jobs", len(got))
+	}
+}
+
+// An alert whose end was read before its beginning is over, and opens nothing.
+func TestTheEndOfAnAlertIsReadFirst(t *testing.T) {
+	send := func() (s *site, firing, resolved string) {
+		s = newSite(t, nil)
+		_, token := s.adds("a")
+		on, off := alerts("cart"), alerts("cart")
+		off.Signals[0].State = signals.Resolved
+		firing, _ = s.takes("a", token, on)
+		s.clk.Advance(time.Minute)
+		resolved, _ = s.takes("a", token, off)
+		return s, firing, resolved
+	}
+	is := func(s *site, firing string) {
+		s.Helper()
+		g, err := s.reg.Group(s.as("acme"), firing)
+		asked := s.placer.Asked()
+		if err != nil || g.Signals[0].State != signals.Firing || asked[len(asked)-1].Alert.Signal.State != signals.Resolved {
+			s.Errorf("the alert is %+v, %v, placed as %+v; want it firing, as it was sent, and placed as one that is over", g.Signals, err, asked[len(asked)-1])
+		}
+		if last, err := s.reg.Latest(s.as("acme"), "a", "cart"); err != nil || last.State != signals.Resolved {
+			s.Errorf("the last that is known of the alert is %+v, %v", last, err)
+		}
+	}
+	{
+		s, firing, resolved := send()
+		s.ends("acme", resolved)
+		s.ends("acme", firing)
+		is(s, firing)
+		if g, _ := s.reg.Group(s.as("acme"), firing); g.Signals[0].Placement.Rule != correlator.Ended {
+			t.Errorf("the alert is placed by %+v, want the rule that opens nothing", g.Signals[0].Placement)
+		}
+	}
+	{ // or while the beginning is placed
+		s, firing, resolved := send()
+		s.between(func() { s.ends("acme", resolved) })
+		s.ends("acme", firing)
+		is(s, firing)
+	}
+	// One that fires again after its end is not over.
+	s, firing, resolved := send()
+	s.ends("acme", firing)
+	s.ends("acme", resolved)
+	s.clk.Advance(time.Minute)
+	again, _ := s.takes("a", s.token("acme"), alerts("cart"))
+	s.ends("acme", again)
+	if g, err := s.reg.Group(s.as("acme"), again); err != nil || g.Signals[0].Placement.Rule == correlator.Ended {
+		t.Errorf("an alert that fires again is %+v, %v", g.Signals, err)
+	}
+}
+
+// A payload is of the route that it came by: one that was refused at the wrong one is read when it
+// comes by the right one, at once.
+func TestAPayloadThatFirstCameByAnotherRoute(t *testing.T) {
+	s := newSite(t, nil)
+	s.sender("a", parser{routes: []signals.Route{{Family: "sample", Auth: signals.Bearer()}, {Suffix: "other", Family: "other", Auth: signals.Bearer()}}, refuses: "sample"})
+	token := s.token("acme")
+	wrong, _ := s.takes("a", token, alerts("cart"))
+	s.works("acme", wrong)
+	right, repeat := s.takes("a/other", token, alerts("cart"))
+	s.works("acme", right)
+	if g, err := s.reg.Group(s.as("acme"), right); repeat || err != nil || g.Family != "other" || len(g.Signals) != 1 {
+		t.Errorf("by the right route the payload is a repeat: %v, and its group is %+v, %v", repeat, g, err)
+	}
+}
+
+// The count of a cut payload goes with an alert that is asked about: the beat of the dead-man watch
+// belongs to no incident and to no storm.
+func TestTheCountOfACutPayloadThatBeginsWithTheBeat(t *testing.T) {
+	s := newSite(t, nil)
+	_, token := s.adds("a")
+	p := alerts("beat", "cart", "shop")
+	p.Truncated, p.Signals[0].Labels = 40, map[string]string{"alertname": "Watchdog"}
+	id, _ := s.takes("a", token, p)
+	s.works("acme", id)
+	var got []int
+	for _, a := range s.placer.Asked() {
+		got = append(got, a.Alert.Omitted)
+	}
+	if !slices.Equal(got, []int{0, 40, 0}) {
+		t.Errorf("correlator was told of %v alerts that are left out, want 40 with the first that is no beat", got)
+	}
+}
+
+// What cannot be written now or ever is refused, and does not come again a thousand times.
+func TestASignalThatCannotBeWritten(t *testing.T) {
+	s := newSite(t, nil)
+	_, token := s.adds("a")
+	kerneltest.Mount(s.root, kernel.Define(kernel.Plugin{ID: "test/years", Hooks: []kernel.HookUse{signals.Normalize.Use(kernel.DefaultStage)}, Apply: func(c *kernel.Context, _ any) error {
+		signals.Normalize.On(c, kernel.DefaultStage, func(_ context.Context, _ signals.Stored, next kernel.Next[signals.Stored]) (signals.Stored, error) {
+			v, err := next()
+			v.EndsAt = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+			return v, err
+		})
+		return nil
+	}}))
+	s.settle()
+	id, _ := s.takes("a", token, alerts("cart"))
+	s.works("acme", id)
+	if n := s.counted("aiops_ingest_refused_total", "a"); n != 1 {
+		t.Errorf("%d payloads are counted as refused, want 1", n)
 	}
 }
 

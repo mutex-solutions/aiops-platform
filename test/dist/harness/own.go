@@ -31,7 +31,10 @@ func RunAlone(t *testing.T) {
 	}
 	cmd := exec.CommandContext(t.Context(), os.Args[0], args...)
 	cmd.Env = append(os.Environ(), ownProcess+"=1")
-	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()+" (") {
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()+" (") {
 		t.Errorf("in a process of its own: %v\n%s", err, out)
+	} else if strings.Contains(string(out), "--- SKIP: ") {
+		t.Logf("a part of it was skipped:\n%s", out) // which the targets that refuse a skip read
 	}
 }

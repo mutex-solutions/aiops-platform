@@ -1,0 +1,5 @@
+version: 1
+case: worker-stock-take
+rootCause: none
+rule: workload-down
+firstAlert: {from: 4m, to: 14m}

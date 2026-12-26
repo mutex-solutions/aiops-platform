@@ -20,6 +20,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/index"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/seed"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
@@ -178,8 +179,22 @@ func withRequires(src []byte, defs map[string][]string) []byte {
 // The entry point of the gate that step 7 evaluates (ADR-060 decision 17).
 const entryCheck = "plugin check"
 
-// The scenario that a pack attests at S2a (ADR-060 decision 49).
-const echoScenario = "echo"
+// The scenarios that a pack attests: the connector scenario of one whose rows feed a registry of a
+// connector pack, and for any other the echo scenario of S2a (ADR-060 decision 49; ADR-047 decision 97).
+const (
+	echoScenario      = "echo"
+	connectorScenario = "connector"
+)
+
+// scenarioOf is the scenario of a pack that requires defs, the definitions that its rows feed.
+func scenarioOf(defs map[string][]string) string {
+	for _, d := range []string{"tools", "signals", "notifiers"} {
+		if defs[d] != nil {
+			return connectorScenario
+		}
+	}
+	return echoScenario
+}
 
 // checkRun is one run of plugin check.
 type checkRun struct {
@@ -399,7 +414,40 @@ func (c *checkRun) packParity() (string, []launch.Diagnostic, error) {
 // also refuses a dashboard-server plugin.json.
 func (c *checkRun) static() (string, []launch.Diagnostic, error) {
 	ds, err := c.l.Box.Vet(c.ctx, c.r.Dir)
+	if err == nil && !c.code {
+		var texts []launch.Diagnostic
+		texts, err = c.recordedTexts()
+		ds = append(ds, texts...)
+	}
 	return outcome(ds), ds, err
+}
+
+// recordedTexts refuses the texts of a tool list in the fixtures of a pack whose manifest does not say that
+// the server is under an open licence (07-c4-plugin-sdk.md section 8.3), as the lint of an index does.
+func (c *checkRun) recordedTexts() (ds []launch.Diagnostic, err error) {
+	var m struct{ Integrates []index.Integration }
+	src, err := os.ReadFile(filepath.Join(c.r.Dir, "plugin.yaml"))
+	if err == nil {
+		err = yaml.Unmarshal(src, &m)
+	}
+	if err != nil || index.Driven(m.Integrates) {
+		return nil, err
+	}
+	fixtures := os.DirFS(c.r.Dir)
+	err = fs.WalkDir(fixtures, "fixtures", func(p string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			if errors.Is(err, fs.ErrNotExist) { // a pack may have none
+				return nil
+			}
+			return err
+		}
+		b, err := fs.ReadFile(fixtures, p)
+		if err == nil && toolText(b) {
+			ds = append(ds, launch.Diagnostic{Check: "3", File: p, Text: "it records what a server says of its tools, and integrates does not state an open licence for that server: state it, or keep the names alone and describe the tools in your own words (ADR-047 decision 76)"})
+		}
+		return err
+	})
+	return ds, err
 }
 
 // alone is step 4, T1: the plugin's own tests under -race, the generated ones among
@@ -614,11 +662,10 @@ func clauses(v launch.Verdict) []launch.Diagnostic {
 	return ds
 }
 
-// runScenario runs the echo scenario of a pack, replayed from its fixtures, with its
-// kernel half (ADR-060 decision 49), and sets the scenario that the attestation names
-// when it passed.
+// runScenario runs the scenario of a pack, replayed from its fixtures (scenarioOf), and sets
+// the one that the attestation names when it passed.
 func (c *checkRun) runScenario() ([]launch.Diagnostic, error) {
-	rep, err := c.l.Box.Scenario(c.ctx, launch.ScenarioRequest{Dir: c.r.Dir, Name: echoScenario})
+	rep, err := c.l.Box.Scenario(c.ctx, launch.ScenarioRequest{Dir: c.r.Dir, Name: scenarioOf(c.sum.Definitions)})
 	if err != nil {
 		return nil, err
 	}
@@ -642,7 +689,7 @@ const notCarried = "the suite binaries are not built into this aiopsctl; the rel
 
 // attested runs what the attestation records, as plugin check runs them, for plugin
 // pack and plugin verify: for code step 4, whose tests that did not run it names, then
-// step 5, and for a pack the echo scenario of step 8. A suite that the toolbox does not
+// step 5, and for a pack the scenario of step 8. A suite that the toolbox does not
 // carry fails nothing: ran is false.
 func (c *checkRun) attested() (ran bool, ds []launch.Diagnostic, err error) {
 	if c.code {
@@ -671,7 +718,7 @@ func texts(ds []launch.Diagnostic) string {
 	return strings.Join(out, "; ")
 }
 
-// scenario is step 8: for a pack the echo scenario, which ran before step 7.
+// scenario is step 8: for a pack its scenario, which ran before step 7.
 func (c *checkRun) scenario() (string, []launch.Diagnostic, error) {
 	if c.code {
 		return def.StepNotApplicable, nil, nil

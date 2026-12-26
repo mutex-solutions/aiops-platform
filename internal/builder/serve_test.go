@@ -15,7 +15,7 @@ import (
 
 // servedDirs are the directories of the modules that a release serves: the root module, the five
 // SDK modules (ADR-044 decision 28; ADR-063 decision 43) and from S6a each module of contrib/.
-var servedDirs = []string{".", "sdk", "sdk/kernel", "sdk/testkit", "sdk/remote", "sdk/remotehost", "contrib/blob-dir"}
+var servedDirs = []string{".", "sdk", "sdk/kernel", "sdk/testkit", "sdk/remote", "sdk/remotehost", "contrib/blob-dir", "contrib/signal-ingest-sample"}
 
 // The builder serves the modules, and the served copy of the go.mod of each, the
 // root module's, the five SDK modules' and those of contrib/, names the version in its require lines of

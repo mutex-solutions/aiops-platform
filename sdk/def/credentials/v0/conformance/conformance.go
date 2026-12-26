@@ -177,6 +177,21 @@ var obligations = []check{
 			}
 		})
 	}},
+	{"credentials/expires", func(e *env) {
+		e.known(func(m credentials.Mechanism, far *Far) {
+			short := far.Claims
+			short.Expires = time.Now().Add(time.Minute)
+			l, err := m.Write(e.as("acme"), short)
+			if err != nil || !l.Valid(time.Now()) || l.Expires.After(short.Expires) {
+				e.fail("Write for a token that ends in a minute = %v, %v; want a lease no later than %s", l, err, short.Expires)
+			}
+			past := far.Claims
+			past.Expires = time.Now().Add(-time.Hour)
+			if l, err := m.Write(e.as("acme"), past); err == nil || l.Valid(time.Now()) {
+				e.fail("Write for a token that has ended = %v, %v; want an error and no lease", l, err)
+			}
+		})
+	}},
 	{"credentials/disabled", func(e *env) {
 		e.rec.Disable("", "globex")
 		for tenant, want := range map[string]int{"globex": 0, "acme": len(e.kinds)} {

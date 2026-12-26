@@ -1,8 +1,7 @@
 # Layout: 07-c4-plugin-sdk.md section 4.1 (R13), fixed by ADR-060 decision 7.
 # Contract: 00-decisions.md section 4.1, 03-c3-kernel.md sections 4 and 8.2 and section 10 A16,
-# 05-c3-pillars.md sections 5.2 and 5.3. It holds what correlate reads and the gate on which
-# storm-mode listens. The incident machine, the timeline and the investigations come with their
-# owner, aiops/casefile, before a release has 0.1.
+# 05-c3-pillars.md sections 5.2, 5.3 and 5.8, 06-c3-chatops-oncall.md section 3.1, ADR-030 decision 14
+# and its addition of 2026-12-24. aiops/casefile provides it, and storm-mode listens on the gate.
 key: incidents
 version: "0.1"
 stability: preview

@@ -5,6 +5,7 @@ package testdist
 import (
 	"context"
 	"crypto/sha256"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -44,6 +45,8 @@ func TestMain(m *testing.M) {
 	if os.Getenv(asServer) != "" {
 		os.Exit(server())
 	}
+	flag.Parse()
+	_ = flag.Set("test.parallel", "64") // slots bounds what runs at once, and most of it waits
 	code := m.Run()
 	harness.Cleanup()
 	os.Exit(code)
@@ -286,6 +289,7 @@ func fibers(s harness.Snapshot, plugin string) []uint64 {
 
 // A row that a live operation brings reads the secret of its own scope.
 func TestSecretRefResolvesInItsOwnScope(t *testing.T) {
+	beside(t)
 	s := newSecretSite(t)
 	p := s.start("")
 	p.put("s3cret")
@@ -302,6 +306,7 @@ func TestSecretRefResolvesInItsOwnScope(t *testing.T) {
 // admission, and the row keeps its instance. The name is one that another scope holds: that
 // of another plugin, and that of the same plugin outside the artifact of the row.
 func TestSecretRefOfAnotherScopeIsRejected(t *testing.T) {
+	beside(t)
 	s := newSecretSite(t)
 	const enable = "- {id: " + packedRow + ", enabled: true}\n"
 	p := s.start("")
@@ -338,6 +343,7 @@ func TestSecretRefOfAnotherScopeIsRejected(t *testing.T) {
 // operation. The plain row waits for the resolver and nothing else, so only the registration
 // can start it.
 func TestSecretRefWaitsAtBootAndNeedsNoOtherEvent(t *testing.T) {
+	beside(t)
 	s := newSecretSite(t)
 	const enable = "- {id: " + packedRow + ", enabled: true}\n"
 	seed := s.start(enable)
@@ -376,6 +382,7 @@ func TestSecretRefWaitsAtBootAndNeedsNoOtherEvent(t *testing.T) {
 // With secrets composed, an optional row whose secret is missing is FAILED with the reason
 // once the resolver answers, and the process serves.
 func TestMissingSecretFailsAnOptionalRow(t *testing.T) {
+	beside(t)
 	s := newSecretSite(t)
 	p := s.start(fmt.Sprintf(readerRow, false, "nobody"))
 	p.active("secrets", "seeder")
@@ -386,6 +393,7 @@ func TestMissingSecretFailsAnOptionalRow(t *testing.T) {
 
 // The same for a required row stops the boot.
 func TestMissingSecretStopsBootForARequiredRow(t *testing.T) {
+	beside(t)
 	s := newSecretSite(t)
 	var more strings.Builder
 	more.WriteString(fmt.Sprintf(readerRow, true, "nobody"))
@@ -424,6 +432,7 @@ func refused(t *testing.T, output, name, reason string) {
 // once with the reason: the optional row is FAILED and the process serves, the required one
 // stops the boot. No store is needed.
 func TestSecretRefWithNoResolverComposed(t *testing.T) {
+	beside(t)
 	const reason = "no resolver of `secret` is composed"
 	t.Run("optional", func(t *testing.T) {
 		p := startRefs(t, harness.Options{Context: t.Context(), Patches: []string{harness.PatchFile("refs-unresolved.optional.yml")}})
@@ -442,6 +451,7 @@ func TestSecretRefWithNoResolverComposed(t *testing.T) {
 // names the cycle, for sql-postgres as for the key of kek. No store is needed: nothing asks
 // the database before that.
 func TestSecretRefOfSqlPostgresNamesTheCycle(t *testing.T) {
+	beside(t)
 	const rows = `- insert:
     - {id: tenants, plugin: aiops/tenant-handle, roles: [api]}
     - {id: postgres, plugin: aiops/sql-postgres, roles: [api], required: %t, config: {rolePrefix: t_, dsn: "%s"}}

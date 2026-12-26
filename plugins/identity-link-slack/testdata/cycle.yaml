@@ -1,0 +1,1 @@
+{publicURL: "https://aiops.example.com", clientID: "1.2", clientSecret: "synthetic", signIn: {issuer: "http://127.0.0.1:1", clientID: "aiops"}}

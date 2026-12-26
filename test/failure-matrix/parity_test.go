@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Package failurematrix holds the failure matrix file and the test that keeps
 // it equal to the table of 08-profiles-roadmap-adrs.md section 1.6
 // (ADR-059 decision 3). The harness that runs the cells is a later package.

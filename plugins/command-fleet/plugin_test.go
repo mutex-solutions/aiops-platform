@@ -62,8 +62,12 @@ func newAPI(t *testing.T) *api {
 		"GetAgent": func(map[string]any) string {
 			return `{"agent": ` + agent("acme.a-1", "web-1") + `, "lines": [{"number": 1}]}`
 		},
-		"RevokeAgent":          func(map[string]any) string { return `{}` },
-		"PutPipeline":          func(map[string]any) string { return `{"pipeline": {"name": "base", "revision": 4, "parsed": 2}}` },
+		"RevokeAgent": func(map[string]any) string { return `{}` },
+		"PutPipeline": func(map[string]any) string { return `{"pipeline": {"name": "base", "revision": 4, "parsed": 2}}` },
+		"ListRevisions": func(map[string]any) string {
+			return `{"revisions": [{"name": "base", "revision": 2, "operation": "restore", "author": "ann"}, {"name": "base", "revision": 1, "operation": "create"}]}`
+		},
+		"RestoreRevision":      func(map[string]any) string { return `{"pipeline": {"name": "base", "revision": 4, "parsed": 2}}` },
 		"CreateBootstrapToken": func(map[string]any) string { return `{"id": "bt-1", "token": "aiops-bt.acme.a-secret", ` + at + `}` },
 		"RevokeBootstrapToken": func(map[string]any) string { return `{}` },
 		"CreateServiceToken":   func(map[string]any) string { return `{"id": "st-1", "token": "a-service-token", ` + at + `}` },
@@ -177,6 +181,8 @@ func TestCommandsMapToTheirCalls(t *testing.T) {
 		{[]string{"agent", "token", "revoke", "bt-1"}, "RevokeBootstrapToken", map[string]any{"id": "bt-1"}},
 		{[]string{"agent", "features", "apply", "-f", "a.json"}, "PutPipeline", map[string]any{"document": document}},
 		{[]string{"agent", "features", "apply", "-f", filepath.Join(dir, "a.json"), "--validate-only", "--disabled"}, "PutPipeline", map[string]any{"document": document, "validateOnly": true, "disabled": true}},
+		{[]string{"agent", "features", "history", "base"}, "ListRevisions", map[string]any{"name": "base", "pageSize": 100.0}},
+		{[]string{"agent", "features", "restore", "base", "3", "--validate-only"}, "RestoreRevision", map[string]any{"name": "base", "revision": 3.0, "validateOnly": true}},
 		{[]string{"service-token", "create", "--name", "dashboards", "--scope", "metrics:read", "--scope", "logs:read", "--life", "720h"}, "CreateServiceToken",
 			map[string]any{"name": "dashboards", "scopes": []any{"metrics:read", "logs:read"}, "lifeSeconds": "2592000"}},
 		{[]string{"service-token", "revoke", "st-1"}, "RevokeServiceToken", map[string]any{"id": "st-1"}},
@@ -292,5 +298,35 @@ func TestAListIsWholeAndPlain(t *testing.T) {
 	}
 	if !slices.Equal(tokens, []any{nil, "acme.a-1", "acme.a-2"}) {
 		t.Errorf("the pages were asked with %v", tokens)
+	}
+}
+
+// The history of a pipeline goes over every page, the newest revision first, and a restore names one
+// of them.
+func TestTheHistoryOfAPipelineIsWhole(t *testing.T) {
+	a := newAPI(t)
+	a.fail = func(w http.ResponseWriter) {
+		var all []string
+		from := 250
+		if before, there := a.asked[len(a.asked)-1].body["before"].(float64); there {
+			from = int(before) - 1
+		}
+		for n := from; n > max(0, from-100); n-- {
+			all = append(all, fmt.Sprintf(`{"name": "base", "revision": %d, "operation": "update", "author": "ann\u001b[2K", "disabled": %v}`, n, n == 1))
+		}
+		_, _ = fmt.Fprintf(w, `{"revisions": [%s]}`, strings.Join(all, ","))
+	}
+	code, out, errOut := dispatch(t, a, nil, at(a), "", "agent", "features", "history", "base")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if code != 0 || len(lines) != 251 || strings.Contains(out, "\x1b") || !strings.HasPrefix(lines[1], "250 ") || !strings.HasPrefix(lines[250], "1 ") || !strings.Contains(lines[250], "false") {
+		t.Fatalf("exit %d, %d lines, %s", code, len(lines), errOut)
+	}
+	if len(a.asked) != 3 || a.asked[0].method != "ListRevisions" || a.asked[2].body["before"] != 51.0 {
+		t.Errorf("the pages were asked with %v", a.asked)
+	}
+	for _, n := range []string{"0", "-1", "x", "4294967296"} {
+		if code, _, errOut := dispatch(t, a, nil, at(a), "", "agent", "features", "restore", "base", n); code != 2 || len(a.asked) != 3 {
+			t.Errorf("a restore of the revision %s: exit %d, %s", n, code, errOut)
+		}
 	}
 }

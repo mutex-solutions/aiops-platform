@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
@@ -108,10 +109,16 @@ func (d view) Limits(ctx context.Context) (out tenants.Limits, err error) {
 		if err != nil {
 			return err
 		}
-		out = tenants.Limits{Version: int(held[0].Version), JobRates: map[string]tenants.Rate{}}
+		out = tenants.Limits{Version: int(held[0].Version), JobRates: map[string]tenants.Rate{}, ModelBudget: doc.ModelBudget, Ingest: doc.Ingest}
 		for class, n := range doc.JobRates {
 			// A bucket of jobs holds what may start in one minute, and no more at once.
 			out.JobRates[class] = tenants.Rate{PerMinute: n, Burst: n}
+		}
+		for of, b := range doc.RunBudgets {
+			if out.RunBudgets == nil {
+				out.RunBudgets = map[string]tenants.RunBudget{}
+			}
+			out.RunBudgets[strings.TrimPrefix(of, "default")] = tenants.RunBudget(b)
 		}
 		return nil
 	})

@@ -14,6 +14,7 @@ import (
 	eventsfake "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0/fake"
 	jobsfake "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0/fake"
 	metricsfake "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0/fake"
+	signalsfake "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0/fake"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	tenanttreesfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
@@ -30,6 +31,7 @@ func TestTwoTenants(t *testing.T) {
 	clockFake, clockPlugin := clockfake.New()
 	eventsFake, eventsPlugin := eventsfake.New()
 	jobsFake, jobsPlugin := jobsfake.New()
+	signalsFake, signalsPlugin := signalsfake.New()
 	tenanttreesFake, tenanttreesPlugin := tenanttreesfake.New()
 	twotenants.Run(t, zzplugin.New(), nil,
 		twotenants.Fake{Plugin: compositionPlugin, Fake: compositionFake},
@@ -41,6 +43,7 @@ func TestTwoTenants(t *testing.T) {
 		twotenants.Fake{Plugin: clockPlugin, Fake: clockFake},
 		twotenants.Fake{Plugin: eventsPlugin, Fake: eventsFake},
 		twotenants.Fake{Plugin: jobsPlugin, Fake: jobsFake},
+		twotenants.Fake{Plugin: signalsPlugin, Fake: signalsFake},
 		twotenants.Fake{Plugin: tenanttreesPlugin, Fake: tenanttreesFake},
 	)
 }

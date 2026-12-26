@@ -44,6 +44,7 @@ type Fake struct {
 	cur     *activation
 	n       int // of changes made
 	book    map[string][]*record
+	landed  map[string][]changes.Candidate // what senders told of, by tenant
 	tamper  func(changes.ChangeToken) changes.ChangeToken
 	misread func(changes.Claims) changes.Claims
 }
@@ -51,8 +52,9 @@ type Fake struct {
 // record is a change with what the ledger knows of its approval and its open token.
 type record struct {
 	changes.Change
-	revoked bool   // the quorum does not hold any more
-	open    *token // of the call in flight
+	revoked bool      // the quorum does not hold any more
+	began   time.Time // of the last call
+	open    *token    // of the call in flight
 }
 
 type token struct {
@@ -80,7 +82,7 @@ var _, Plugin = New()
 // New returns the fake and its plugin. Where the root has a provider of tenants, that one says
 // which listeners a check of the gate reaches; else all are asked for each tenant.
 func New() (*Fake, kernel.Plugin) {
-	f := &Fake{book: map[string][]*record{}}
+	f := &Fake{book: map[string][]*record{}, landed: map[string][]changes.Candidate{}}
 	return f, kernel.Define(kernel.Plugin{ID: "aiops/changes-fake", Provides: []kernel.AnyKey{changes.Key},
 		Inject: []kernel.Dep{kernel.Need(kernel.LoggerKey), kernel.Want(metrics.Key)},
 		Apply: func(c *kernel.Context, _ any) error {
@@ -288,6 +290,78 @@ func (f *Fake) lose(which func(*record) bool) {
 // ledger is what the plugin provides: the methods of changes.Changes and no other.
 type ledger struct{ a *activation }
 
+// Lookback is how far before the start of an incident a change is a candidate.
+const Lookback = 24 * time.Hour
+
+// Land adds a change that a sender told of to the tenant. Its Match says nothing yet.
+func (f *Fake) Land(tenant string, c changes.Candidate) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.landed[tenant] = append(f.landed[tenant], c)
+}
+
+func (l ledger) Candidates(ctx context.Context, s changes.Scope) (changes.Candidates, error) {
+	f := l.a.f
+	f.AddTenant(ctx, "Candidates", []byte(s.Key.String()))
+	tenant, leave, err := l.enter(ctx)
+	if err != nil {
+		return changes.Candidates{}, err
+	}
+	defer leave()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out, all := changes.Candidates{Since: s.Began.Add(-Lookback)}, f.wrote(tenant)
+	near := s.Near()
+	for _, m := range changes.Matches() {
+		for _, c := range all {
+			on := slices.ContainsFunc(changes.Places(c.Targets), func(r entity.Ref) bool { return slices.Contains(near[m], r) })
+			had := slices.ContainsFunc(out.List, func(o changes.Candidate) bool { return o.ID == c.ID })
+			if c.Match = m; on && !had && !c.Start.Before(out.Since) && len(out.List) < changes.MaxCandidates {
+				out.List = append(out.List, c)
+			}
+		}
+	}
+	return out, nil
+}
+
+func (l ledger) Landed(ctx context.Context, w changes.Window) (changes.Landed, error) {
+	f := l.a.f
+	f.AddTenant(ctx, "Landed", []byte(w.On.String()))
+	tenant, leave, err := l.enter(ctx)
+	if err != nil {
+		return changes.Landed{}, err
+	}
+	defer leave()
+	if err := w.Check(); err != nil {
+		return changes.Landed{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out changes.Landed
+	for _, c := range f.wrote(tenant) {
+		if had := slices.ContainsFunc(out.List, func(o changes.Candidate) bool { return o.ID == c.ID }); had || !slices.Contains(changes.Places(c.Targets), w.On) || c.Start.Before(w.From) || c.Start.After(w.To) {
+			continue
+		}
+		if out.More = len(out.List) == w.Limit; out.More {
+			break
+		}
+		out.List = append(out.List, c)
+	}
+	return out, nil
+}
+
+// wrote are the changes of the tenant that wrote something, the newest first.
+func (f *Fake) wrote(tenant string) []changes.Candidate {
+	all := slices.Clone(f.landed[tenant])
+	for _, r := range f.book[tenant] {
+		if r.State.Wrote() {
+			all = append(all, r.Candidate(r.began))
+		}
+	}
+	slices.SortStableFunc(all, func(a, b changes.Candidate) int { return b.Start.Compare(a.Start) })
+	return all
+}
+
 // enter takes the lease of a call and returns the tenant of its handle.
 func (l ledger) enter(ctx context.Context) (tenant string, leave func(), err error) {
 	leave, ok := l.a.act.Enter()
@@ -397,7 +471,7 @@ func (l ledger) Dispatch(ctx context.Context, id string, fresh changes.Plan) (ch
 		}
 		r.Plan.PreState = fresh.PreState
 		t = changes.ChangeToken(rand.Text())
-		r.open = &token{text: t, of: l.a, expires: time.Now().Add(life)}
+		r.open, r.began = &token{text: t, of: l.a, expires: time.Now().Add(life)}, time.Now()
 		return f.move(r, changes.Applying, "")
 	})
 	if err != nil {
@@ -466,7 +540,7 @@ func (l ledger) Report(ctx context.Context, t changes.ChangeToken, o changes.Out
 	switch o.Result {
 	case changes.ResultApplied:
 		receipt := *o.Receipt
-		r.Receipt = &receipt
+		r.Receipt, r.Applied = &receipt, time.Now()
 		return f.move(r, changes.Applied, "")
 	case changes.ResultRefused:
 		return f.move(r, changes.PendingApproval, o.Reason)
@@ -474,6 +548,27 @@ func (l ledger) Report(ctx context.Context, t changes.ChangeToken, o changes.Out
 		return f.fail(tenant, r, o.Reason)
 	}
 	return f.lost(tenant, r)
+}
+
+func (l ledger) Withdraw(ctx context.Context, id, _, reason string) error {
+	f := l.a.f
+	f.AddTenant(ctx, "Withdraw", []byte(reason))
+	tenant, leave, err := l.enter(ctx)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	return f.with(tenant, id, func(r *record) error {
+		switch {
+		case r.State == changes.Denied || r.State == changes.Expired:
+			return nil
+		case r.State == changes.Approved:
+			if err := f.move(r, changes.PendingApproval, ""); err != nil {
+				return err
+			}
+		}
+		return f.end(tenant, r, changes.Denied, reason)
+	})
 }
 
 func (l ledger) Get(ctx context.Context, id string) (changes.Change, error) {
@@ -486,6 +581,24 @@ func (l ledger) Get(ctx context.Context, id string) (changes.Change, error) {
 	var c changes.Change
 	err = l.a.f.with(tenant, id, func(r *record) error { c = r.Clone(); return nil })
 	return c, err
+}
+
+func (l ledger) Told(ctx context.Context, id string) (changes.Candidate, error) {
+	f := l.a.f
+	f.AddTenant(ctx, "Told", []byte(id))
+	tenant, leave, err := l.enter(ctx)
+	if err != nil {
+		return changes.Candidate{}, err
+	}
+	defer leave()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range slices.Backward(f.landed[tenant]) { // as it was told last
+		if c.ID == id {
+			return c, nil
+		}
+	}
+	return changes.Candidate{}, fmt.Errorf("%w: %q", changes.ErrUnknown, id)
 }
 
 func (l ledger) List(ctx context.Context, q changes.Filter) (out []changes.Change, err error) {

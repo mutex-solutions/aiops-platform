@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Package boot is the launcher library. It has two halves.
 //
 // The pure half reads a profile and its layers and builds one immutable
@@ -108,7 +110,8 @@ type Field struct {
 //
 // In a Composition the children of a group are rows of their own, with the
 // composed id "<group>:<id>" (08-profiles-roadmap-adrs.md:159) and Parent set,
-// and the Config of a core:group row is an empty list. Roles, Inject and
+// and the Config of a core:group row is an empty list, or a map where the row lists its
+// children in group and holds data in config, which no plugin decodes. Roles, Inject and
 // Isolate are sorted sets without duplicates. Intercept maps a key name to
 // the intercept config of that key (ADR-059 decision 2).
 //

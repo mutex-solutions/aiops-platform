@@ -74,8 +74,8 @@ func TestRoleNameBoundsAndKinds(t *testing.T) {
 }
 
 func TestBootstrapPrincipalsAndNames(t *testing.T) {
-	if len(BootstrapPrincipals) != 6 {
-		t.Fatalf("len(BootstrapPrincipals) = %d, want 6", len(BootstrapPrincipals))
+	if len(BootstrapPrincipals) != 7 {
+		t.Fatalf("len(BootstrapPrincipals) = %d, want 7", len(BootstrapPrincipals))
 	}
 	logins := 0
 	seen := map[string]bool{}
@@ -99,8 +99,8 @@ func TestBootstrapPrincipalsAndNames(t *testing.T) {
 			t.Errorf("role %q exceeds %d bytes", role, MaxRoleNameBytes)
 		}
 	}
-	if logins != 4 {
-		t.Errorf("bootstrap logins = %d, want 4", logins)
+	if logins != 5 {
+		t.Errorf("bootstrap logins = %d, want 5", logins)
 	}
 	if _, err := BootstrapRole("sitea_", "unknown"); !errors.Is(err, ErrRoleName) {
 		t.Errorf("BootstrapRole(unknown) = %v, want ErrRoleName", err)
@@ -117,9 +117,10 @@ func TestBootstrapPrincipalsAndNames(t *testing.T) {
 
 // The release ships one bootstrap file (ADR-064 decision 23), and every suite, smoke boot
 // and exit runs that same text. So it holds SQL alone, and no command or variable of psql,
-// which another client would not read. The counts are those of the decision: six
-// principals, four of them logins, one with CREATEROLE, none a superuser or past row-level
-// security; two memberships, SET-only; and CREATE, CONNECT and TEMPORARY on the database.
+// which another client would not read. The counts are those of the decision and of the reader login: seven
+// principals, five of them logins, one with CREATEROLE, none a superuser or past row-level
+// security; two memberships, SET-only; CREATE, CONNECT and TEMPORARY on the database; and the functions that take
+// an advisory lock or write a large object.
 func TestBootstrapFile(t *testing.T) {
 	code := regexp.MustCompile(`--[^\n]*`).ReplaceAllString(BootstrapSQL, "")
 	if m := regexp.MustCompile(`(?m)^\s*\\.*|[^:]:'\w+'`).FindString(code); m != "" {
@@ -132,17 +133,22 @@ func TestBootstrapFile(t *testing.T) {
 		`'^[a-z][a-z0-9]*_$'`:                                  1,
 
 		`CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'`: 2,
-		`CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'`:   3,
+		`CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'`:   4,
 		`CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION NOBYPASSRLS'`:     1,
 		`ALTER ROLE %I SET createrole_self_grant = '`:                                           1,
 
-		`GRANT %I TO %I WITH INHERIT FALSE, SET TRUE, ADMIN FALSE'`:                                                        2,
-		`GRANT CREATE ON DATABASE %I TO %I', db, migration_owner)`:                                                         1,
-		`REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', db)`:                                                       1,
-		`GRANT CONNECT ON DATABASE %I TO %I, %I, %I, %I', db, migration_login, role_admin, platform_login, runtime_login)`: 1,
+		`GRANT %I TO %I WITH INHERIT FALSE, SET TRUE, ADMIN FALSE'`:                                                                            2,
+		`GRANT CREATE ON DATABASE %I TO %I', db, migration_owner)`:                                                                             1,
+		`REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', db)`:                                                                           1,
+		`GRANT CONNECT ON DATABASE %I TO %I, %I, %I, %I, %I', db, migration_login, role_admin, platform_login, runtime_login, reader_login)`:   1,
+		`ALTER ROLE %I SET aiops.tenant = ''default''', reader_login)`:                                                                         1,
+		`ALTER ROLE %I SET default_transaction_read_only = on', reader_login)`:                                                                 1,
+		`ALTER ROLE %I SET statement_timeout = ''30s''', reader_login)`:                                                                        1,
+		`GRANT EXECUTE ON FUNCTION %s TO %I, %I, %I, %I, %I', f, migration_owner, migration_login, role_admin, platform_login, runtime_login)`: 1,
+		`REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC', f)`:                                                                                       2,
 
 		// Nothing else is made, changed, granted or revoked.
-		`EXECUTE `: 12, `CREATE `: 7, `ALTER `: 1, `GRANT `: 4, `REVOKE `: 1, `DROP `: 0,
+		`EXECUTE `: 22, `CREATE `: 8, `ALTER `: 4, `GRANT `: 5, `REVOKE `: 3, `DROP `: 0,
 	} {
 		if got := strings.Count(norm, clause); got != want {
 			t.Errorf("bootstrap.sql holds %q %d times, want %d", clause, got, want)

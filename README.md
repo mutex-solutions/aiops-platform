@@ -6,11 +6,11 @@
 An open-source AIOps platform for on-prem estates, built on the Grafana®
 observability stack, where every feature is a plugin.
 
-> **Status: early development (phase P0).** There is nothing to install yet.
-> The repository holds the architecture, the kernel, the plugin SDK for Go and
-> Python, the builder, and the infrastructure plugins on PostgreSQL and an
-> S3-compatible store. No product feature is built. See the
-> [S3 exit report](docs/design/s3-report.md) for what works and what is owed.
+> **Status: before the first release.** The code of 0.1.0 is built and there is
+> no release of it yet, so there is nothing to install. It ran on test machines
+> alone, with no live model and no site of anybody. The
+> [S8b report](docs/design/s8b-report.md) says what was shown and what is owed, and
+> the [release notes](docs/release-notes-0.1.0.md) are a draft.
 
 ![System context, self-hosted profile](docs/architecture/diagrams/png/01-c1-context-self-host-full.png)
 
@@ -39,8 +39,8 @@ observability stack, where every feature is a plugin.
 | S1 | Loader and launcher | [Done](docs/design/s1-report.md) |
 | S2 | The authoring path, and remote plugins in Go and Python | [Done](docs/design/s2b-exit-report.md) |
 | S3 | Infrastructure on one process: SQL, jobs, events, secrets, storage | Built; [exit report](docs/design/s3-report.md) |
-| S4 to S8 | Tenancy, policy, telemetry base, agent runtime, incidents | Planned |
-| 0.1.0 | First community release: something you can run | Planned |
+| S4 to S8 | Tenancy, policy, telemetry base, agent runtime, incidents | Built; exit reports of [S4a](docs/design/s4a-report.md), [S5](docs/design/s5-report.md), [S6a](docs/design/s6a-report.md), [S7](docs/design/s7-report.md), [S8a](docs/design/s8a-report.md) and [S8b](docs/design/s8b-report.md) |
+| 0.1.0 | First community release: something you can run | Waits for the live runs and the owner |
 
 Details are in the [roadmap](docs/architecture/08-profiles-roadmap-adrs.md).
 
@@ -76,6 +76,7 @@ s3-exit` the exit of S3. The [CI workflow](.github/workflows/ci.yml) shows the r
 | [`docs/architecture/`](docs/architecture/README.md) | Decision record and C4 diagrams. Start with [`00-decisions.md`](docs/architecture/00-decisions.md) |
 | [`docs/design/`](docs/design/) | Design records: [plugin system](docs/design/plugin-system-2026-11.md), [community edition](docs/design/community-first-2026-11.md), [agent harness](docs/design/harness-and-upstreams-2026-11.md), [licence audit](docs/design/licence-audit-2026-11.md) |
 | [`docs/adr/`](docs/adr/) | Architecture decision records |
+| [`docs/install/`](docs/install/self-host-full.md) | How to set up a site, from the first release on |
 | [`docs/research/`](docs/research/) | Research on upstream projects and licences |
 | [`test/spike/s0/`](test/spike/s0/) | Kernel experiments: two candidate cores, property tests, replay |
 | [`test/differential/`](test/differential/README.md) | Scenario corpus and the reference oracle |

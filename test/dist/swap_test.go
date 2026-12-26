@@ -104,7 +104,7 @@ func (p *proc) render(d serve.Distribution, patch string) (int, string) {
 	var out, errb buf
 	code := aiopsctl.Run(p.t.Context(), []string{"profile", "render", "--profile", "smoke", "--home", p.home, "--patch", patch, "--server"},
 		aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &errb, Environ: []string{"AIOPS_HOME=" + p.home}, Dir: "/", Files: os.DirFS("/")},
-		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Release: d.Release, Limits: d.Limits, Shipped: d.Shipped})
+		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Release: d.Release, Limits: boot.DefaultLimits(), Shipped: d.Shipped})
 	return code, errb.String()
 }
 
@@ -153,24 +153,37 @@ func swapDistribution(t *testing.T, one, two *holder) serve.Distribution {
 	return d
 }
 
-var slots = make(chan struct{}, 4)
+var slots = make(chan struct{}, 6)
 
-// besideOthers runs t beside other cases in a process of its own, on a home and a database of its own,
-// and is false in there, where the case goes on. What bounds how many run at once is the connections of
-// the one database server.
-func besideOthers(t *testing.T) bool {
+// beside runs t beside other cases, in this process: for a case whose kernels are all in processes
+// that it starts. Its home and its database are its own. What bounds how many run at once is the
+// connections of the one database server.
+func beside(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	slots <- struct{}{}
+	t.Cleanup(func() { <-slots })
+}
+
+// apart is beside for a case with a kernel in the process of the test, which gets one of its own, and
+// is false in there, where the case goes on.
+func apart(t *testing.T) bool {
 	t.Helper()
 	if harness.OwnProcess() {
 		return false
 	}
+	beside(t)
+	harness.RunAlone(t)
+	return true
+}
+
+// besideOthers is apart for a case that needs the PostgreSQL test store.
+func besideOthers(t *testing.T) bool {
+	t.Helper()
 	if os.Getenv("AIOPS_TEST_DSN") == "" {
 		t.Skip("requires the PostgreSQL test store")
 	}
-	t.Parallel()
-	slots <- struct{}{}
-	defer func() { <-slots }()
-	harness.RunAlone(t)
-	return true
+	return apart(t)
 }
 
 // The swap of a provider of kv in a running process, through the launcher, the loader and
@@ -178,6 +191,9 @@ func besideOthers(t *testing.T) bool {
 // rows, restored when a row lands between the check and the quiesce, also where no row
 // takes the key over, and admitted once the provider is drained.
 func TestDurableSwapInARunningProcess(t *testing.T) {
+	if besideOthers(t) {
+		return
+	}
 	one, two := &holder{}, &holder{}
 	d := swapDistribution(t, one, two)
 	live := filepath.Join(t.TempDir(), "live.yml")
@@ -237,6 +253,9 @@ func TestDurableSwapInARunningProcess(t *testing.T) {
 // restarted in place, is lost without its key, so Drained() is false for good (ADR-064
 // decisions 14, 29 and 43). The user keeps the key that it had wrapped at its first start.
 func TestNoSwapTakesTheLocalKeyAway(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	ctx, wrapped := tenantsfake.As(t.Context(), "acme"), []byte(nil)
 	user := kernel.Define(kernel.Plugin{ID: "aiops-test/kek-user", Inject: []kernel.Dep{kernel.Need(kek.Key)},
 		Apply: func(c *kernel.Context, _ any) (err error) {

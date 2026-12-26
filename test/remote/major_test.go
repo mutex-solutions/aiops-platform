@@ -97,7 +97,7 @@ func majorLayout(t *testing.T, echo artifact, src, image, out string, major int)
 	layers[exitenv.LayerBundle] = []byte(exitenv.Read(t, filepath.Join(src, "bundle.yaml")))
 	layers[imageLayer] = fmt.Appendf(nil, `{"mediaType":%q,"digest":%q,"size":%d}`, img.MediaType, img.Digest, img.Size)
 	layers[exitenv.LayerSBOM] = majorSBOM(t, layers[exitenv.LayerSBOM], img, built)
-	checkSBOM(t, layers[exitenv.LayerSBOM], pm, img, built)
+	checkSBOM(t, layers[exitenv.LayerSBOM], layers[exitenv.LayerFixtures], pm, img, built)
 	for i, d := range art.Layers {
 		next := exitenv.Put(t, out, d.MediaType, layers[d.MediaType])
 		next.Annotations = d.Annotations

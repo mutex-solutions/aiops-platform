@@ -1,0 +1,1 @@
+{"event": "alarm.cleared", "suppressed": 0, "alarm": {"id": "42", "raised": "2026-01-02T04:04:05+01:00", "cleared": "2026-01-02T03:20:00Z", "title": "the disk is full", "grade": "major", "fields": {"app": "cart", "node": "n7"}}}

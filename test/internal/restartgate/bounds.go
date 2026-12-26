@@ -234,7 +234,15 @@ func (cfg Config) noWorkLost(c Cycle) (fails []string) {
 func (cfg Config) newWork(c Cycle) (fails []string) {
 	r, want := c.After, cfg.RecoveryIDs
 	if r.IDs != want || r.Acked != want || r.Completed != want {
-		fails = append(fails, fmt.Sprintf("of %d ids, %d were scheduled after the recovery, %d acknowledged at the first attempt and %d completed", want, r.IDs, r.Acked, r.Completed))
+		var msg strings.Builder
+		fmt.Fprintf(&msg, "of %d ids, %d were scheduled after the recovery, %d acknowledged at the first attempt and %d completed", want, r.IDs, r.Acked, r.Completed)
+		for _, op := range r.Retried {
+			fmt.Fprintf(&msg, "; %s scheduled +%s", op.ID, op.ScheduledAfter)
+			for _, f := range op.Failures {
+				fmt.Fprintf(&msg, ", +%s %s (%s): %s", f.At.Sub(c.Recovered()), f.Part, f.Class, f.Error)
+			}
+		}
+		fails = append(fails, msg.String())
 	}
 	if r.Late > 0 {
 		fails = append(fails, fmt.Sprintf("%d ids were offered more than %s late", r.Late, lateStart))

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -369,7 +370,7 @@ func handRemote(t *testing.T, l Library, home string, runtimes []string, layers 
 	if err != nil {
 		t.Fatal(err)
 	}
-	prefix := generate(t, l, t.TempDir(), "author")
+	prefix := generate(t, t.TempDir(), "author")
 	if _, err := l.AddTrust(t.Context(), def.TrustRequest{Caller: caller(), Home: home, KeyFile: prefix + ".pub", IDs: []string{"acme/*"}, Runtimes: runtimes}); err != nil {
 		t.Fatal(err)
 	}
@@ -493,5 +494,26 @@ func TestReadTableClosedForm(t *testing.T) {
 		if tb, err := readTable(Home{Dir: dir}); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "endpoint table") {
 			t.Errorf("readTable of %q = %+v, %v; want ErrRefused naming the endpoint table", data, tb, err)
 		}
+	}
+}
+
+// The payloads that a suite reads go into the artifact of remote code too, so that plugin verify,
+// which has no plugin directory, runs the suite on them (ADR-047 decision 1, its note of
+// 2026-12-24; ADR-020 decision 34).
+func TestPackOfRemoteCodeKeepsItsFixtures(t *testing.T) {
+	files := maps.Clone(remotePlugin)
+	files["fixtures/echoers/a.json"] = "{}\n"
+	out := filepath.Join(t.TempDir(), "artifact")
+	if _, err := (Library{Box: newRemoteBox()}).Pack(t.Context(), def.PackRequest{Caller: caller(), Dir: pluginDir(t, files), Out: out}); err != nil {
+		t.Fatal(err)
+	}
+	_, m, blob := layout(t, out)
+	i := slices.IndexFunc(m.Layers, func(d ocispec.Descriptor) bool { return d.MediaType == layerFixtures })
+	if i < 0 {
+		t.Fatalf("the artifact of remote code with fixtures has no layer of them: %+v", m.Layers)
+	}
+	got := map[string]string{}
+	if err := layers.Untar(blob(m.Layers[i]), func(name string, b []byte) error { got[name] = string(b); return nil }); err != nil || len(got) != 1 || got["echoers/a.json"] != "{}\n" {
+		t.Errorf("the layer holds %q, %v", got, err)
 	}
 }

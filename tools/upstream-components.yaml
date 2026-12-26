@@ -129,14 +129,24 @@ entries:
       - {dir: internal/vet, decision: "ADR-060 decision 41, owner answer of 2026-11-25: the import analyzer and plugin vet that tools/kernelcheck and aiopsctl share (decision 23) read the register"}
       - {dir: plugins/command-agent, decision: "ADR-005 decision 18: agent render writes the values of the agent chart in YAML"}
       - {dir: test/deploy, decision: "ADR-005 decision 18: the cases of the server chart read what Helm renders"}
+      - {dir: test/acceptance, decision: "00-decisions.md section 7.1: the scripts of the release test take a provider map, which is a file of YAML"}
       - {dir: test/internal/charts, decision: "ADR-005 decision 18: the documents that Helm renders for a case of either chart"}
+      - {dir: plugins/content, decision: "ADR-053 decision 35: a runbook says in front matter, which is YAML, which alerts it is for"}
+      - {dir: plugins/command-eval, decision: "ADR-027 decision 26: aiopsctl eval reads the eval.yaml of an evaluation"}
       - {dir: plugins/command-fleet, decision: "ADR-068 decisions 20 and 36: agent features apply makes JSON of a features document in YAML, so that no such reader enters the server"}
+      - {dir: plugins/command-signals, decision: "ADR-047, the commands over the routes of decision 88: label-map apply and show read and write a map in YAML, so that no such reader enters the server"}
       - {dir: plugins/operations, decision: ADR-060 decision 41}
+      - {dir: plugins/tool-kubernetes-read, decision: "ADR-053 decision 11: an object of the cluster is shown as text in lines"}
       - {dir: plugins/remote, decision: "ADR-044 decision 39; answer G2-Q15 of the owner answers of 2026-12-05 on group 2 (ADR-041 decision 35): Proxy decodes the kept plugin.yaml into the manifest of FromManifest"}
       - {dir: internal/builder, decision: "ADR-060 decision 41: the builder reads the site's dist.yaml and writes the signed distribution manifest"}
       - {dir: lab/eval, decision: "ADR-027 decision 1: the reader and the lint of the case files"}
+      - {dir: lab/app, tests: true, decision: "ADR-027 decision 6: the tests take the schema of the shop from its manifest"}
+      - {dir: lab/run/live, decision: "ADR-027 decision 33: the file that says where the site and the estate are"}
+      - {dir: lab/run/replay, decision: "ADR-027 decision 28: the reader of the transcripts of tier V0"}
+      - {dir: cmd/aiopsctl/connector, decision: "ADR-060 decision 41; ADR-047 decision 97: the connector scenario reads the bundle, the manifest and the scenario.yaml of a pack"}
       - {dir: internal/packsuite, decision: "ADR-060 decision 41, owner answer of 2026-11-25: the suite binaries that aiopsctl embeds (decision 46) read the rows of a pack's bundle.yaml"}
       - {dir: cmd/aiopsctl, tests: true, decision: "ADR-060 decision 41, owner answer of 2026-11-25: the test files of cmd/aiopsctl, never its other files"}
+      - {dir: test/independence, tests: true, decision: "ADR-054 decision 11, addition of 2026-12-25: check U4 writes a profile without one bundle, and its golden files are YAML"}
       - {dir: test/index, tests: true, decision: "ADR-067, note of 2026-12-23 on the index repository: its tests write entries, derive a release from the test manifest and run the steps of the workflows"}
       - {dir: test/policy-bypass, tests: true, decision: "ADR-066, the addition of 2026-12-24 on the attempts to go around the policy: its table is a file"}
     default: true
@@ -171,11 +181,60 @@ entries:
       - {module: github.com/tidwall/pretty, version: v1.2.1, licence: MIT}
       - {module: github.com/tidwall/sjson, version: v1.2.5, licence: MIT}
       - {module: golang.org/x/sync, version: v0.24.0, licence: BSD-3-Clause}
-    default: false
+    default: true
+
+  # The three contracts that a row of the base provider allow-list provides with a client of our own, on the
+  # standard library: nothing of an upstream is linked, copied or shipped (ADR-054 decision 10 and its addition
+  # of 2026-12-25). Their tokens are those of the item on protocols, below.
+  - id: s3
+    names: []
+    form: contract
+    plugins: [blob-s3]
+    bundle: aiops-base
+    behind: blob
+    licence: NONE
+    verdict: ok
+    modes: [implement, network]
+    evidence:
+      - {source: "The S3 API Reference, whose three published examples of a signature the client answers (ADR-054, addition of 2026-12-22; plugins/blob-s3/internal/s3); licence record section 2.1", read: "2026-12-22", version: "2006-03-01"}
+    mark: needs-approval
+    default: true
+
+  - id: openai
+    names: []
+    form: contract
+    plugins: [llm-provider-openai-compatible]
+    bundle: aiops-base
+    behind: llmProviders
+    licence: NONE
+    verdict: ok-with-conditions
+    modes: [implement, network]
+    conditions:
+      - {condition: "The wording is descriptive, with no logo; the requests of a tenant under a key of ours need the terms of the vendor of that key", row: L22}
+    evidence:
+      - {source: "Licence record section 2.2, the row on the API", read: "2026-11-11", version: "the API of the servers of ADR-012"}
+    mark: needs-approval
+    default: true
+
+  - id: smtp
+    names: []
+    form: contract
+    plugins: [notifier-email]
+    bundle: aiops-base
+    behind: notifiers
+    licence: NONE
+    verdict: ok
+    modes: [implement, network]
+    evidence:
+      - {source: "Licence record section 2.4, the row on SMTP; RFC 5321, which plugins/notifier-email/internal/relay follows", read: "2026-11-11", version: "RFC 5321"}
+    mark: suffix-ok
+    default: true
 
   - id: pgx
     names: [pgx]
     form: library
+    plugins: [sql-postgres, sql-platform, kv-postgres]
+    bundle: aiops-base
     behind: sql
     modules: [github.com/jackc/pgx/v5]
     pin: v5.11.0
@@ -193,7 +252,11 @@ entries:
       - {dir: plugins/kv-postgres, decision: "ADR-064 decision 10: the PostgreSQL key-value provider"}
       - {dir: plugins/events-outbox, decision: "ADR-064 decision 12: the PostgreSQL outbox provider"}
       - {dir: plugins/audit-chain, decision: "ADR-066 decision 18: the PostgreSQL provider of audit, a participant of sqlDriver"}
+      - {dir: lab/app, decision: "ADR-027 decision 6: the demo application of the lab, over a PostgreSQL of its own"}
+      - {dir: lab/run/live, decision: "ADR-027 decision 33: the runner of the lab reads the transcript of a run where agent-runs keeps it, since no route serves it"}
       - {dir: test/dist/plugins/events-poll, decision: "ADR-064 decision 12: the second allowed provider of events, in the test release alone"}
+      - {dir: test/dashboards, tests: true, decision: "ADR-053 decision 47: the tests read the views as the reader login of the dashboards does, on a connection of their own"}
+      - {dir: test/acceptance, tests: true, decision: "ADR-053 decision 47: leg A runs the queries of the dashboards as their reader login, on a connection of its own"}
       - {dir: sdk/def/sql/v0/driver, decision: "ADR-064 decisions 8 and 22: the PostgreSQL dialect driver, never the root sql definition package"}
       - {dir: sdk/def/sql/v0/fake, decision: "ADR-064 decisions 8 and 22: the sql fake"}
       - {dir: sdk/def/sql/v0/conformance, decision: "ADR-064 decisions 8 and 22: the sql conformance suite"}
@@ -205,7 +268,7 @@ entries:
       - {module: github.com/jackc/pgservicefile, version: v0.0.0-20240606120523-5a60cdf6a761, licence: MIT}
       - {module: github.com/jackc/puddle/v2, version: v2.2.3, licence: MIT}
       - {module: golang.org/x/text, version: v0.43.0, licence: BSD-3-Clause}
-    default: false
+    default: true
 
   # The signature library of ADR-020: sigstore-go and the three modules that the operations
   # library imports beside it, each at its pin (ADR-020 decisions 1, 16, 19 and 20). The
@@ -302,7 +365,7 @@ entries:
       - {module: google.golang.org/grpc, version: v1.82.1, licence: Apache-2.0}
       - {module: google.golang.org/protobuf, version: v1.36.11, licence: BSD-3-Clause}
       - {module: k8s.io/klog/v2, version: v2.140.0, licence: Apache-2.0}
-    default: false
+    default: true
 
   - id: sigstore
     names: [sigstore]
@@ -318,7 +381,7 @@ entries:
     mark: needs-approval
     importers:
       - {dir: plugins/operations, decision: "ADR-020 decisions 1 and 20: the signature package"}
-    default: false
+    default: true
 
   - id: sigstore-protobuf-specs
     names: [sigstore, protobuf-specs]
@@ -334,7 +397,7 @@ entries:
     mark: needs-approval
     importers:
       - {dir: plugins/operations, decision: "ADR-020 decisions 1 and 20: the bundle messages"}
-    default: false
+    default: true
 
   - id: go-securesystemslib
     names: [go-securesystemslib, securesystemslib]
@@ -350,7 +413,7 @@ entries:
     mark: needs-approval
     importers:
       - {dir: plugins/operations, decision: "ADR-020 decisions 4 and 20: dsse.PAE and the encrypted key format"}
-    default: false
+    default: true
 
   # The OCI client of ADR-047 decision 4, which the operations library alone imports
   # (ADR-060 decision 41). Chosen over a client on the standard library by measurement
@@ -392,12 +455,13 @@ entries:
     importers:
       - {dir: plugins/operations, decision: "ADR-047 decision 4; ADR-060 decision 41"}
       - {dir: internal/builder, decision: "ADR-044 decisions 1 and 6: the OCI image layout of the image dist build writes, its distribution manifest a referrer"}
+      - {dir: tools/release, decision: "ADR-044, the addition of 2026-12-25 on the release job: the copy of the layouts of a release to its registry, behind the confirmation of the owner"}
       - {dir: test/internal/exitenv, decision: "ADR-060 decision 30 and ADR-063 decision 27: the shared exit harness pushes OCI layouts to the registry of the job"}
       - {dir: test/remote, tests: true, decision: "ADR-063 decision 27: the S2b exit copies the pinned base image to a temporary OCI layout"}
     contains:
       - {module: github.com/opencontainers/go-digest, version: v1.0.0, licence: Apache-2.0}
       - {module: golang.org/x/sync, version: v0.24.0, licence: BSD-3-Clause}
-    default: false
+    default: true
 
   # The descriptor and manifest types of the OCI image specification, which the
   # operations library imports beside oras-go (ADR-054 decision 18). Its go.mod also
@@ -421,10 +485,11 @@ entries:
     importers:
       - {dir: plugins/operations, decision: "ADR-047 decisions 1 and 4: the types of the OCI client"}
       - {dir: internal/builder, decision: "ADR-044 decision 6: the manifest and the config of the image dist build writes"}
+      - {dir: tools/release, decision: "ADR-044, the addition of 2026-12-25 on the release job: the descriptors of a layout"}
       - {dir: test/authoring, tests: true, decision: "ADR-060 decisions 30 and 31: the S2a exit reads the layouts of the artifacts it checks and writes the copies of D1, D2 and plugin verify"}
       - {dir: test/internal/exitenv, decision: "ADR-060 decision 30 and ADR-063 decision 27: the shared exit harness reads and writes the manifests and descriptors of OCI layouts"}
       - {dir: test/remote, tests: true, decision: "ADR-063 decision 27: the S2b exit checks the descriptors of the pinned Python image"}
-    default: false
+    default: true
 
   # The module zip and its h1 sum that plugin pack takes for the module layer and the SBOM
   # of in-process code (ADR-047 decision 1): the packages module, sumdb/dirhash and zip,
@@ -454,7 +519,7 @@ entries:
       - {dir: tools/spdxcorpus, decision: "ADR-044 decision 26: the h1 sum of the SPDX data that the corpus is written from"}
       - {dir: tools/mplsources, decision: "ADR-044 decision 6: the h1 hash of each zip of the MPL-2.0 archive of a release, for its release check"}
       - {dir: plugins/operations, decision: "ADR-067 decision 15: semver, which both binaries link already, for the order of the versions of an index"}
-    default: false
+    default: true
 
   # The call graph of the init deny-list scan (ADR-044 decisions 12 and 25): go/packages,
   # go/ssa, go/ssa/ssautil, go/callgraph and go/callgraph/vta, with their internal
@@ -603,6 +668,7 @@ entries:
       - {source: "google.golang.org/protobuf@v1.36.11 LICENSE and PATENTS, and the package graph of its command cmd/protoc-gen-go, which links this module and the standard library only (licence record 10.2)", read: "2026-11-27", version: v1.36.11}
     mark: needs-approval
     importers:
+      - {dir: lab/app, tests: true, decision: "ADR-027 decision 6: the tests read by the schema of OTLP what the demo application writes by hand"}
       - {dir: internal/remotesuite, decision: "ADR-054 decision 27 and ADR-063 decision 42: the check runner is listed for both wire modules"}
       - {dir: plugins/command-fleet, decision: "ADR-068 decision 36: the commands of an operator, which send the messages of the management API as JSON"}
       - {dir: plugins/remote, decision: "ADR-054 decision 27 and ADR-063 decision 42: the proxy plugin is listed for both wire modules"}
@@ -612,7 +678,7 @@ entries:
       - {dir: test/agent, decision: "ADR-068 decision 34: the stand-in for the gateway reads what the pinned agent says in its polls, and answers some in place of the row"}
       - {dir: test/remotewire, decision: "ADR-054 decision 56 and ADR-063 decisions 51 and 64, with their notes of 2026-12-05: the wire types of the test definition probe, its plugin half and the mains of the remote test plugins, whose tests play a scripted kernel"}
       - {dir: tools/adaptergen, decision: "ADR-063 decisions 42 and 45: the adapter generator reads the descriptor set of the compiler and runs protoc-gen-go at this pin (ADR-054 decision 33)"}
-    default: false
+    default: true
 
   # The Go messages of OTLP, the wire of the logs, the metrics and the spans of a remote
   # plugin (ADR-063, addition of 2026-12-23; ADR-064 decision 39). sdk/remotehost encodes
@@ -633,12 +699,13 @@ entries:
       - {source: "go.opentelemetry.io/proto/otlp@v1.10.0 LICENSE, SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4, the Apache License 2.0 with its appendix left as the template; the module has no NOTICE; each of its five data packages is one generated file with the Apache-2.0 notice and \"Copyright 2019, OpenTelemetry Authors\" or 2020, and imports protobuf-go and another of the five", read: "2026-12-23", version: v1.10.0}
     mark: needs-approval
     importers:
+      - {dir: lab/app, tests: true, decision: "ADR-027 decision 6: the tests read by the schema of OTLP what the demo application writes by hand"}
       - {dir: plugins/remote, decision: "ADR-063, addition of 2026-12-23 on the require lists: the proxy, which decodes"}
       - {dir: plugins/telemetry-otlp, decision: "ADR-064 decision 18, its note on the exporter: the exporter, which encodes the series and posts them and the spans"}
       - {dir: sdk/remote, decision: "ADR-063, addition of 2026-12-23 on the require lists: the cross tests of the kernel side, which read what the host sends", tests: true}
       - {dir: sdk/remotehost, decision: "ADR-063, addition of 2026-12-23 on the require lists: the plugin-side host, which encodes"}
       - {dir: test/remotewire, decision: "ADR-063, addition of 2026-12-23 on the require lists: the cross tests of the Python SDK, which read what serve() sends", tests: true}
-    default: false
+    default: true
 
   # The service packages of the module above, which no code of ours imports (ADR-063, addition
   # of 2026-12-23): they alone need grpc-gateway and genproto/googleapis/api, and their request
@@ -696,7 +763,7 @@ entries:
       - {module: go.opentelemetry.io/auto/sdk, version: v1.2.1, licence: Apache-2.0}
       - {module: go.opentelemetry.io/otel/metric, version: v1.44.0, licence: Apache-2.0 AND BSD-3-Clause}
       - {module: golang.org/x/sys, version: v0.48.0, licence: BSD-3-Clause}
-    default: false
+    default: true
 
   # Its exporter imports a service package of opentelemetry-proto-collector, so it links
   # grpc-gateway and grpc-go, as sigstore-go does already, and no other registration of gRPC.
@@ -731,7 +798,7 @@ entries:
       - {module: google.golang.org/genproto/googleapis/rpc, version: v0.0.0-20260526163538-3dc84a4a5aaa, licence: Apache-2.0}
       - {module: google.golang.org/grpc, version: v1.82.1, licence: Apache-2.0}
       - {module: google.golang.org/protobuf, version: v1.36.11, licence: BSD-3-Clause}
-    default: false
+    default: true
 
   # The proto compiler release of protocolbuffers/protobuf, the one compiler of ADR-063
   # decision 45, in the form of ADR-054 decision 33. The adapter generator fetches it by
@@ -831,7 +898,7 @@ entries:
     modes: [copy]
     conditions:
       - {condition: "Technique ids only, in the sources of the control catalogue: no name and no description of a technique", row: L17}
-      - {condition: "The copyright designation stands in NOTICE and goes with every control that names a technique, wherever one is shown (compliance.Control.Notice)", row: L17}
+      - {condition: "NOTICE has the copyright designation and the licence word for word, as LICENSE.txt has them, and the designation goes with every control that names a technique, wherever one is shown (compliance.Control.Notice)", row: L17}
     evidence:
       - {source: "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/v20.2/LICENSE.txt, SHA-256 738144f7fb054722a4ef9d3367c51710341dc12fc574c6ac3a41daaaecd8bf5e", read: "2026-12-24", version: v20.2}
       - {source: "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/v20.2/enterprise-attack/enterprise-attack.json, SHA-256 3c1241303e9bac247574e1754c37cb0c21358b322fa95e6475c454c279b0a577: each id that the catalogue names is there, neither revoked nor deprecated", read: "2026-12-24", version: v20.2}
@@ -1157,7 +1224,7 @@ entries:
     verdict: ok-with-conditions
     modes: [tool]
     conditions:
-      - {condition: "Fetched by checksum in CI alone and run as a throwaway machine on an overlay; never shipped, mirrored or baked into an image of the project, since its packages hold GPL, LGPL and other copyleft texts (L5; 08 §5.3)", row: L5}
+      - {condition: "Fetched by checksum in CI, and by lab/host/machine.sh on the machine of the lab, and run as a throwaway machine on an overlay; never shipped, mirrored or baked into an image of the project, since its packages hold GPL, LGPL and other copyleft texts (L5; 08 §5.3)", row: L5}
     evidence:
       - {source: "Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2 of the release tree of Fedora 45, SHA-256 50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0, equal to the checksum file of the release signed by the Fedora 45 key 4F50A6114CD5C6976A7F1179655A4B02F577861E (ADR-047, the run of decision 59); rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE} %{LICENSE}' of the booted image, 448 packages (licence record 11.3)", read: "2026-12-07", version: 45-1.4}
       - {source: "polkit-127-5.fc45.x86_64.rpm, SHA-256 c4a3f94ce1f1af0dcd1ebefe53e80e8ea70d007c5441a04dbfd3b589051bd6a1, and polkit-libs-127-5.fc45.x86_64.rpm, SHA-256 79523b708e6a0bcec060f2b946e5554cf798315b72d6f3d78d1523d345d7198d, of the release tree of Fedora 45, and their RPM headers", read: "2026-12-07", version: 127-5.fc45}
@@ -1181,7 +1248,7 @@ entries:
     verdict: ok-with-conditions
     modes: [tool]
     conditions:
-      - {condition: "Installed by apt-get from the signed archive of Ubuntu 24.04 at the pinned revision in CI jobs of this repository alone, run unmodified, never shipped, mirrored or baked into an image of the project (08 §5.3)", row: L5}
+      - {condition: "Installed by apt-get from the signed archive of Ubuntu 24.04 at the pinned revision in CI jobs of this repository and on the machine of the lab (ADR-027 decision 5), run unmodified, never shipped, mirrored or baked into an image of the project (08 §5.3)", row: L5}
     evidence:
       - {source: "qemu-system-x86_8.2.2+ds-0ubuntu1_amd64.deb, SHA-256 9c54530778c8def3ed8dedc056b58045564a9af7dce258de49ea434cdf043603, and qemu-system-common_8.2.2+ds-0ubuntu1_amd64.deb, SHA-256 5621403c1d41428f832aa33cc0e030615aa7f6aa3086c4f6e90882caf90cc9d9, as the Packages index of the noble pocket lists them; /usr/share/doc/qemu-system-common/copyright, to which the documentation of qemu-system-x86 links, SHA-256 38ed9e4ca12a9c52ff69079d7098672b2c9eb5a1f728cae402b57b268ec49767 (licence record 11.3)", read: "2026-12-07", version: 1:8.2.2+ds-0ubuntu1}
     mark: needs-approval
@@ -1264,7 +1331,7 @@ entries:
   # until a token names another one.
   - id: go-oidc
     names: [go-oidc]
-    plugins: [identity-oidc]
+    plugins: [identity-oidc, identity-link-slack]
     bundle: aiops-identity-oidc
     form: library
     behind: identities
@@ -1279,9 +1346,153 @@ entries:
     mark: needs-approval
     importers:
       - {dir: plugins/identity-oidc, decision: "ADR-066 decision 4: the one row that wraps it"}
+      - {dir: plugins/identity-link-slack, decision: "ADR-066, the addition on the Slack bundle: the client of the sign-in, and the check of the token of Slack"}
     contains:
       - {module: github.com/go-jose/go-jose/v4, version: v4.1.6, licence: Apache-2.0 AND BSD-3-Clause}
-      - {module: golang.org/x/oauth2, version: v0.36.0, licence: BSD-3-Clause}
+    default: true
+
+  # The optional chat surface (ADR-066, the addition on the Slack bundle; 08-profiles-roadmap-adrs.md L22;
+  # licence record section 2.4). The platform is a service under terms of its own, which a customer accepts
+  # who makes the app in his own workspace: it is in no shipped profile, core row, suite or release gate, and
+  # the tests replay exchanges that are written by hand. The client library is an entry of its own.
+  - id: slack
+    role: ext-chat-service
+    names: [slack]
+    plugins: [chat-surface-slack, chat-commands-slack, identity-link-slack, approval-surface-slack, notifier-slack, command-slack]
+    bundle: aiops-chatops-slack
+    form: service
+    behind: chatSurfaces
+    licence: none
+    verdict: optional-plugin-only
+    modes: [network]
+    evidence:
+      - {source: "the API terms of 2025-10-10, the developer policy and the brand terms, as the licence record has them in section 2.4: the name stands once in an id, as the suffix", read: "2026-11-11", version: "2025-10-10"}
+    mark: suffix-ok
+    importers:
+      - {dir: internal/slackreplay, decision: "ADR-066, the addition on the Slack bundle: the far end of its tests"}
+      - {dir: cmd/aiopsctl/smokeboot, tests: true, decision: "ADR-066, the addition on the Slack bundle: the replay of the bundle over real rows"}
+    default: false
+
+  # The on-call engine that a site may run and that the optional provider pages with (00-decisions.md section 2.1
+  # row 3; ADR-055, the external provider as built). No policy on its mark was read, so the ids are generic
+  # (08-profiles-roadmap-adrs.md T9). The adapter holds the text of its own GraphQL document alone.
+  - id: goalert
+    role: oncall-engine
+    names: [goalert]
+    plugins: [on-call-provider-external]
+    bundle: aiops-oncall-external
+    form: process
+    behind: oncallProviders
+    images:
+      - {ref: "docker.io/goalert/goalert:v0.35.0@sha256:f090a90538d7e61446aad245c21a7a1694d36d7b4f6c56fc55e9cc7405d9c03f", key: "oncall-engine of deploy/compose and oncallEngine of the chart, where the operator names it"}
+    pin: v0.35.0
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [network, pull]
+    conditions:
+      - {condition: "Reached over its API at an instance that the operator runs, or pulled by digest from the registry of its project where the operator names the image; never shipped, mirrored or baked into an image of ours, since its binary compiles in modules under MPL-2.0 and its base layers are not read", row: L5}
+      - {condition: "Optional: in no shipped profile, core row, conformance suite or release gate", row: L21}
+    evidence:
+      - {source: "github.com/target/goalert at the tag v0.35.0: LICENSE.md, the Apache License 2.0, SHA-256 739e3558be82be5306044750c7c03eb3b1a16ef434b026a639e149069c36c538; it has no NOTICE; go.mod requires github.com/riverqueue/river v0.39.0 and riverqueue.com/riverui v0.16.0; the schema and the resolvers under graphql2/, apikey/, alert/, heartbeat/ and engine/, by which the plugin was written", read: "2026-12-24", version: v0.35.0}
+      - {source: "the index sha256:f090a90538d7e61446aad245c21a7a1694d36d7b4f6c56fc55e9cc7405d9c03f of the tag v0.35.0 of docker.io/goalert/goalert; its layers were not fetched", read: "2026-12-24", version: v0.35.0}
+    mark: needs-approval
+    contains:
+      - {package: river and its web interface, version: v0.39.0 and v0.16.0, licence: MPL-2.0}
+    importers:
+      - {dir: internal/oncallreplay, decision: "ADR-055, the external provider as built: the far end of its tests"}
+      - {dir: cmd/aiopsctl/smokeboot, tests: true, decision: "ADR-055, the external provider as built: the replay of the bundle over real rows"}
+    default: false
+
+  # The process of the optional external harness (00-decisions.md section 2.1 row 2; ADR-003). Nobody has read a policy
+  # on its mark, so the ids are generic (08-profiles-roadmap-adrs.md T9; LAWYER Q4). For the owner: suffix-ok waits
+  # for that answer, and the plugin ships only once the cassettes of test/spike/s8a are recorded.
+  - id: holmesgpt
+    role: harness-sidecar
+    names: [holmesgpt]
+    plugins: [harness-external, command-harness]
+    bundle: aiops-harness-external
+    form: process
+    behind: harnesses
+    images:
+      - {ref: "docker.io/robustadev/holmes:0.46.0@sha256:bec9d14eea6a8890ba498c91ab47adcce3af9b6d0c6ee26d642d4e3e0df6218e", key: "harness-sidecar of deploy/compose and harnessSidecar of the chart, where the operator names it"}
+    pin: "0.46.0"
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [network, pull]
+    conditions:
+      - {condition: "Reached over its API at the process that the operator starts, pulled by digest from the registry of its project; never shipped, mirrored or baked into an image of ours, since its layers hold packages under the GPL and the MPL", row: L5}
+      - {condition: "The SBOM of the pinned digest shows neither litellm-enterprise nor litellm-proxy-extras: plugins/harness-external/testdata/sbom-<architecture>.spdx.json, which scripts/image-sbom.py writes and a test of the plugin reads. Both are read again with each new pin and before a release that ships the plugin", row: L21}
+      - {condition: "Optional: in no shipped profile, core row, conformance suite or release gate", row: L21}
+    evidence:
+      - {source: "github.com/HolmesGPT/holmesgpt at the tag 0.46.0, commit 586045cae6676adcc6e54484593cb42e33fd73fd: LICENSE, the Apache License 2.0, SHA-256 4e8d756a1bc4796e15973df082cf72b91f5e61fec4ec68d6799104670c108d08; it has no NOTICE; server.py and holmes/, by which the plugin was written", read: "2026-12-25", version: "0.46.0"}
+      - {source: "poetry.lock of that commit, SHA-256 8b3f4d4631d4c0c89ef90d0c74e3438d013ba08032bb3cbdc3ac6e03689afa3c: litellm 1.103.5 with no extras, and no package litellm-enterprise or litellm-proxy-extras", read: "2026-12-25", version: "0.46.0"}
+      - {source: "the index sha256:bec9d14eea6a8890ba498c91ab47adcce3af9b6d0c6ee26d642d4e3e0df6218e of the tag 0.46.0 of docker.io/robustadev/holmes, with its manifests for amd64 and arm64: every layer was fetched, checked against its digest and read for its packages, 319 in each; nothing of it was run", read: "2026-12-25", version: "0.46.0"}
+    mark: needs-approval
+    contains:
+      - {package: litellm, version: 1.103.5, licence: MIT}
+      - {package: "bash, coreutils, findutils, gawk, git, grep, gzip and sed, of Alpine", version: "as the SBOM has them", licence: GPL-3.0-or-later and GPL-2.0-only}
+    importers:
+      - {dir: internal/harnessreplay, decision: "ADR-003, as built: the far end of its tests, written from its source"}
+      - {dir: test/spike/s8a/cassettes, tests: true, decision: "ADR-003 decision 4: the recorder of its cassettes"}
+      - {dir: test/agentrun, tests: true, decision: "ADR-003, as built: the replay of the bundle on the built binary"}
+    default: false
+
+  - id: slack-go
+    names: [slack-go]
+    plugins: [chat-surface-slack]
+    bundle: aiops-chatops-slack
+    form: library
+    behind: chatSurfaces
+    modules: [github.com/slack-go/slack]
+    pin: v0.31.0
+    licence: BSD-2-Clause
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: "github.com/slack-go/slack@v0.31.0 LICENSE, SHA-256 f9b2a94e137999705233a0f9ba90d747be6a18a1fa0b2526d53a1f754a8f9707; it has no NOTICE. Its go.mod asks for go 1.26, and names the toolchain go1.26.10, which binds a build of its own alone", read: "2026-12-24", version: v0.31.0}
+    mark: suffix-ok
+    importers:
+      - {dir: plugins/chat-surface-slack, decision: "ADR-066, the addition on the Slack bundle: internal/slackapi, the one package that imports it"}
+    default: false
+
+  # The WebSocket that slack-go opens, whose dialer the surface makes, so that the connection goes by dialer.
+  - id: gorilla-websocket
+    names: [gorilla]
+    plugins: [chat-surface-slack]
+    bundle: aiops-chatops-slack
+    form: library
+    behind: chatSurfaces
+    modules: [github.com/gorilla/websocket]
+    pin: v1.5.4-0.20250319132907-e064f32e3674
+    licence: BSD-2-Clause
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: "github.com/gorilla/websocket@v1.5.4-0.20250319132907-e064f32e3674 LICENSE, SHA-256 2be1b548b0387ca8948e1bb9434e709126904d15f622cc2d0d8e7f186e4d122d; it has no NOTICE and requires golang.org/x/net. slack-go asks for v1.5.3, and client-go v0.35.6 for this commit", read: "2026-12-24", version: v1.5.4-0.20250319132907-e064f32e3674}
+    mark: needs-approval
+    importers:
+      - {dir: plugins/chat-surface-slack, decision: "ADR-066, the addition on the Slack bundle: the dialer of the connection"}
+      - {dir: internal/slackreplay, decision: "ADR-066, the addition on the Slack bundle: the socket of the far end of its tests"}
+    default: false
+
+  # The code flow of the sign-in of a chat user, beside go-oidc, which hands its endpoints on in the types of
+  # this module.
+  - id: x-oauth2
+    names: [x-oauth2]
+    plugins: [identity-link-slack]
+    bundle: aiops-chatops-slack
+    form: library
+    behind: identities
+    modules: [golang.org/x/oauth2]
+    pin: v0.36.0
+    licence: BSD-3-Clause
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: "golang.org/x/oauth2@v0.36.0 LICENSE, equal to the toolchain's, SHA-256 911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad; the module has no PATENTS", read: "2026-12-23", version: v0.36.0}
+    mark: needs-approval
+    importers:
+      - {dir: plugins/identity-link-slack, decision: "ADR-066, the addition on the Slack bundle: the code of the site and of Slack for a token"}
     default: false
 
   - id: go-jose
@@ -1303,7 +1514,43 @@ entries:
     mark: needs-approval
     importers:
       - {dir: plugins/identity-oidc, decision: "ADR-066 decision 4: the key set of the issuer, and the tokens that its tests sign"}
+      - {dir: plugins/identity-link-slack, tests: true, decision: "ADR-066, the addition on the Slack bundle: the tokens that its tests sign"}
       - {dir: plugins/auth, decision: "ADR-068 decision 31: the signatures and the key sets of the tokens that the gateway takes"}
+    default: true
+
+  # The client of the Model Context Protocol (ADR-047 decision 76; ADR-004 decision 7), linked in
+  # the row that mounts the tools of a server and in the one that serves those of a run.
+  - id: mcp-go-sdk
+    names: [modelcontextprotocol]
+    plugins: [tool-mcp, tools-mcp-facade]
+    bundle: none # a connector pack inserts its rows (W9)
+    form: library
+    behind: tools
+    modules: [github.com/modelcontextprotocol/go-sdk]
+    pin: v1.9.1
+    # One LICENSE file with three texts: Apache-2.0 for new code and for what was relicensed, MIT
+    # for the rest, and CC-BY-4.0 for documentation other than the specification.
+    licence: LicenseRef-MCP-composite
+    verdict: ok-with-conditions
+    modes: [link]
+    conditions:
+      - {condition: "The composite licence, allowed by name: every artifact that links it carries the whole LICENSE file, with the Apache-2.0 and the MIT text; no documentation text of the project is copied, so CC-BY-4.0 covers nothing that ships; linked in plugins alone and never in sdk/kernel. Its reading as Apache-2.0 AND MIT for the code that is linked is by module, version and file hash, and a new version is read again", row: L7}
+    evidence:
+      - {source: "github.com/modelcontextprotocol/go-sdk@v1.9.1 LICENSE, SHA-256 af679003d933f045393a6a029f43da113f9ae364eac651d9ae268392985580f5, commit 028bb33f610e482a2effb03dc6e7cc5584638fc1; it has no NOTICE", read: "2026-12-24", version: v1.9.1}
+      - {source: "its go.mod and the package graph of its package mcp: golang-jwt/jwt/v5, go-cmp and x/tools of its requirements are for its server, its examples and its tests, and this repository links none of them by it", read: "2026-12-24", version: v1.9.1}
+      - {source: "the LICENSE of each module of contains at its version: jsonschema-go, SHA-256 2d56c53449691d85d9aea245eb8dac12713e9075d70d5557b82ae1e94805b357; segmentio/encoding, d6d71a1f7dc6539e371120cc7af6e3257e55ca79634d473211f217b8965b0f16; segmentio/asm, e2a78de21d6d8ded2dff0f3189cd32e011630d785da127ebfbc8949012c0947b; uritemplate, 0761aadfb1921103752869ee942d4a71bdd54494697684d4b13dc17ad9781191; x/time, equal to the toolchain's, with its PATENTS", read: "2026-12-24", version: v1.9.1}
+    mark: needs-approval
+    importers:
+      - {dir: plugins/tool-mcp, decision: "ADR-047 decision 76: the one row that wraps it"}
+      - {dir: plugins/tools-mcp-facade, decision: "ADR-004 decision 7: the server of the tools of a run"}
+      - {dir: test/agentrun, tests: true, decision: "ADR-004 decision 8: the client of a process on the real row"}
+      - {dir: test/policy-bypass/agents, tests: true, decision: "the exit of S8a: the server that changes a recorded schema (harness record section 2.5)"}
+    contains:
+      - {module: github.com/google/jsonschema-go, version: v0.4.3, licence: MIT}
+      - {module: github.com/segmentio/asm, version: v1.1.3, licence: MIT}
+      - {module: github.com/segmentio/encoding, version: v0.5.4, licence: MIT}
+      - {module: github.com/yosida95/uritemplate/v3, version: v3.0.2, licence: BSD-3-Clause}
+      - {module: golang.org/x/time, version: v0.15.0, licence: BSD-3-Clause}
     default: false
 
   # The calls of the agents (ADR-068 decision 31; 04-c3-agent-fleet-gateway.md section 3.1): the
@@ -1327,7 +1574,7 @@ entries:
       - {dir: plugins/fleet, decision: "ADR-068 decisions 31 and 35: the management API"}
       - {dir: plugins/fleet-agentapi, decision: "ADR-068 decision 31: the three calls of an agent"}
       - {dir: test/agent, decision: "ADR-068 decision 34: the same calls against the row on its real neighbours"}
-    default: false
+    default: true
   - id: remote-config-protocol
     names: [alloy]
     form: library
@@ -1346,7 +1593,58 @@ entries:
     importers:
       - {dir: plugins/fleet-agentapi, decision: "ADR-068 decision 31: the messages of the three calls"}
       - {dir: test/agent, decision: "ADR-068 decision 34: the same calls against the row on its real neighbours"}
-    default: false
+    default: true
+
+  # The client of the Kubernetes API (05-c3-pillars.md section 5.5): the credential of a cluster,
+  # the requests and the errors, with the types and the codecs of apimachinery beside it. The typed
+  # clients and k8s.io/api are in no package graph of ours. v0.35.6 is the newest patch that moves no
+  # pin of go.mod: v0.35.8 to v0.37.x require a pre-release of protobuf-go, and v0.38.0 needs go 1.27.
+  - id: client-go
+    names: [client-go]
+    form: library
+    behind: tools
+    modules: [k8s.io/client-go, k8s.io/apimachinery]
+    pin: v0.35.6
+    # Apache-2.0 in the LICENSE of each; apimachinery/third_party/forked/golang, which is linked, under
+    # the BSD-3-Clause text of the Go Authors, with PATENTS.
+    licence: Apache-2.0 AND BSD-3-Clause
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: "k8s.io/client-go@v0.35.6 LICENSE, SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30, commit ad0b54ea523bcac3d7d35505ec6b532cfee03307; k8s.io/apimachinery@v0.35.6 with the same LICENSE, and third_party/forked/golang/LICENSE, SHA-256 2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067, commit 5e12da036a2a892630a31333ae8cf98edcbe5d60; neither has a NOTICE", read: "2026-12-24", version: v0.35.6}
+      - {source: "the licence files of the modules of contains, in the module cache at their versions; sigs.k8s.io/randfill and go.yaml.in/yaml/v2 have a NOTICE, whose text goes with every artifact that links them", read: "2026-12-24", version: v0.35.6}
+    mark: needs-approval
+    importers:
+      - {dir: lab/run/live, tests: true, decision: "ADR-027 decision 33: the tests of the cases evaluate the paths of their scripts"}
+      - {dir: plugins/tool-kubernetes-read, decision: "ADR-053 decisions 12 to 14: the read tool of a cluster"}
+      - {dir: plugins/remediation-executor-kubernetes, decision: "ADR-019, the addition of 2026-12-24: the requests of the executor and their errors"}
+    contains:
+      - {module: github.com/davecgh/go-spew, version: v1.1.2-0.20180830191138-d8f796af33cc, licence: ISC}
+      - {module: github.com/fxamacker/cbor/v2, version: v2.9.0, licence: MIT}
+      - {module: github.com/go-logr/logr, version: v1.4.4, licence: Apache-2.0}
+      - {module: github.com/json-iterator/go, version: v1.1.12, licence: MIT}
+      - {module: github.com/modern-go/concurrent, version: v0.0.0-20180306012644-bacd9c7ef1dd, licence: Apache-2.0}
+      - {module: github.com/modern-go/reflect2, version: v1.0.3-0.20250322232337-35a7c28c31ee, licence: Apache-2.0}
+      - {module: github.com/munnerz/goautoneg, version: v0.0.0-20191010083416-a7dc8b61c822, licence: BSD-3-Clause}
+      - {module: github.com/spf13/pflag, version: v1.0.10, licence: BSD-3-Clause}
+      - {module: github.com/x448/float16, version: v0.8.4, licence: MIT}
+      - {module: go.yaml.in/yaml/v2, version: v2.4.4, licence: Apache-2.0 AND MIT}
+      - {module: go.yaml.in/yaml/v3, version: v3.0.6, licence: Apache-2.0 AND MIT}
+      - {module: golang.org/x/net, version: v0.59.0, licence: BSD-3-Clause}
+      - {module: golang.org/x/oauth2, version: v0.36.0, licence: BSD-3-Clause}
+      - {module: golang.org/x/sys, version: v0.48.0, licence: BSD-3-Clause}
+      - {module: golang.org/x/term, version: v0.46.0, licence: BSD-3-Clause}
+      - {module: golang.org/x/text, version: v0.43.0, licence: BSD-3-Clause}
+      - {module: golang.org/x/time, version: v0.15.0, licence: BSD-3-Clause}
+      - {module: gopkg.in/inf.v0, version: v0.9.1, licence: BSD-3-Clause}
+      - {module: k8s.io/klog/v2, version: v2.140.0, licence: Apache-2.0}
+      - {module: k8s.io/kube-openapi, version: v0.0.0-20250910181357-589584f1c912, licence: Apache-2.0}
+      - {module: k8s.io/utils, version: v0.0.0-20251002143259-bc988d571ff4, licence: Apache-2.0 AND BSD-3-Clause}
+      - {module: sigs.k8s.io/json, version: v0.0.0-20250730193827-2d320260d730, licence: Apache-2.0 AND BSD-3-Clause}
+      - {module: sigs.k8s.io/randfill, version: v1.0.0, licence: Apache-2.0}
+      - {module: sigs.k8s.io/structured-merge-diff/v6, version: v6.3.0, licence: Apache-2.0}
+      - {module: sigs.k8s.io/yaml, version: v1.6.0, licence: MIT AND BSD-3-Clause AND Apache-2.0}
+    default: true
 
   # Refused by name (ADR-054 decision 20; 08 §5.1 L9): no artifact holds them.
   - id: river-pro
@@ -1763,7 +2061,7 @@ entries:
     modes: [pull, tool]
     conditions:
       - {condition: "The unmodified image, pulled by digest from its own registry by the user of the compose file, its licence text and its NOTICE beside that file; never shipped, mirrored or baked into an image of ours, since its layers hold an Ubuntu 22.04 base whose packages are not read", row: L5}
-      - {condition: "Fetched by make gateway-suite, make s7-exit-host and make token-load by version and by the SHA-256 of envoy-1.40.2-linux-x86_64 into the runtime directory of the job, run unmodified, never copied into the repository, never mirrored and baked into no image of the project, since the libraries it links, one of them numactl under LGPL-2.1, are not read one by one", row: L5}
+      - {condition: "Fetched by make gateway-suite, make s7-exit-host, make token-load and make leg-a by version and by the SHA-256 of envoy-1.40.2-linux-x86_64 into the runtime directory of the job, run unmodified, never copied into the repository, never mirrored and baked into no image of the project, since the libraries it links, one of them numactl under LGPL-2.1, are not read one by one", row: L5}
     evidence:
       - {source: "github.com/envoyproxy/envoy at the tag v1.40.2: LICENSE, the Apache License 2.0, SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30; NOTICE, SHA-256 329d90738f1ee3633da8e7439ea6f9624ec6274a9cbd72437aafa0e8df9de32e; bazel/deps.yaml, which names the licence of each library that the build takes in; the release file envoy-1.40.2-linux-x86_64, 106860504 bytes, SHA-256 1d64506e25c1844f146162ddb2ece7010fa4e784faddb40a079021491f1f03cc, equal to the line of the release's checksums.txt.asc, whose signature was not checked", read: "2026-12-23", version: v1.40.2}
       - {source: "the index of the tag in the image registry, the ref above, with its linux/amd64 manifest sha256:49d3e8b6246d1a804acffaebe42f2799edc77b77a37a97709ef742af90b6d223 and the config sha256:0ca959846659403e7273526abfef31ec2e910c3a1735fcf73323eaa5cc80ed5e of that manifest", read: "2026-12-23", version: v1.40.2}
@@ -1786,11 +2084,12 @@ entries:
       - {condition: "The unmodified open-source image, pulled by digest from its own registry by the user of the compose file, its licence text beside that file; never shipped, mirrored or baked into an image of ours", row: L5}
       - {condition: "A separate process behind HTTP: no AGPL package of it is imported, and any patch would be in a repository of its own under its licence", row: L2}
       - {condition: "No Enterprise image, licence key or switch", row: L15}
-      - {condition: "Fetched by make sender-suite by version and by the SHA-256 of grafana-13.3.1.linux-amd64.tar.gz into the runtime directory of the job, run unmodified as a process of its own, never copied into the repository, never mirrored and baked into no image of the project", row: L5}
+      - {condition: "Fetched by make sender-suite and make dashboard-suite by version and by the SHA-256 of grafana-13.3.1.linux-amd64.tar.gz into the runtime directory of the job, run unmodified as a process of its own, never copied into the repository, never mirrored and baked into no image of the project", row: L5}
     evidence:
       - {source: "github.com/grafana/grafana at the tag v13.3.1: LICENSE, the GNU Affero General Public License 3.0, SHA-256 0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0", read: "2026-12-23", version: v13.3.1}
       - {source: "the index of the tag in the image registry, the ref above, with its linux/amd64 manifest sha256:1c88285f1dd391a62232c010e6c224846e6a73bdc583b3365be2eba614b7919e and the config sha256:bc5ca66188ced0ed137172d30a53944c7f13e183c099cae842da777103feedaa of that manifest; the layers are not read", read: "2026-12-23", version: v13.3.1}
       - {source: "grafana-13.3.1.linux-amd64.tar.gz, 485420117 bytes, SHA-256 6acf8939dd2f73332cbcafc27a33973fb1115b8867e7ffa3223c6e2ecbed8531, equal to the file of the sum that the download server has beside it", read: "2026-12-24", version: v13.3.1}
+      - {source: "the same archive, data/plugins-bundled/grafana-postgresql-datasource, the plugin of the data source kernel: plugin.json, version 13.0.7; LICENSE, the GNU Affero General Public License 3.0", read: "2026-12-24", version: v13.3.1}
     mark: needs-approval
     default: true
 
@@ -1828,6 +2127,45 @@ entries:
       - {source: "github.com/fluxcd/notification-controller@v1.9.4 LICENSE, the Apache License 2.0, SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4, no NOTICE, h1:vn39/SDuGBeMrKEUJWsx9KJlr1U8npkihtUpwnKFPcE=", read: "2026-12-24", version: v1.9.4}
       - {source: "github.com/argoproj/notifications-engine@v0.5.0 LICENSE, the Apache License 2.0, SHA-256 3957d97f524c31d4476d65866aa49db0edb2dca3a25b435d08ec6aa057c155da, no NOTICE, h1:ZSIY4wwWvudYhryUclPnvajzz+KvEgHI5J6sDwBLByU=", read: "2026-12-24", version: v1.9.4}
     mark: needs-approval
+    default: false
+
+  # What the fixtures of the reference pack were recorded against, examples/reference-pack (08 §5.1 L13;
+  # community record §9 O3; licence record 18). A contributor runs both from the compose file of the pack; CI
+  # replays the recording and runs neither. The pack is the one place that has their names.
+  - id: reference-logs-store
+    names: [victorialogs, victoria-logs]
+    form: process
+    behind: none
+    pin: v1.53.0
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [user-installs]
+    conditions:
+      - {condition: "Named by its technical name in the pack that reads it, after the noun, with no logo and a line that says that nobody is affiliated with its owner; never deployed, shipped or mirrored, and the libraries that it links are not read one by one", row: L13}
+    evidence:
+      - {source: "victoria-logs-linux-amd64-v1.53.0.tar.gz of the release v1.53.0 at the commit 915d91904bf7f5be66ab00f88947ae7fc1431acc, 13045280 bytes, SHA-256 55feba89713cafa952673f91b8b38e7701bb0290989263da671b47a0de16edd3, equal to its published checksums file; LICENSE at that commit, the Apache License 2.0 with Copyright 2019-2026 VictoriaMetrics, Inc., SHA-256 778f2412aa6e874bf0e2482e17a119ea53ba508ae6ddd924859a1f32f6e2740f; the recording ran it unmodified", read: "2026-12-25", version: v1.53.0}
+    mark: needs-approval
+    importers:
+      - {dir: examples/reference-pack, decision: "ADR-047 decision 97: the reference pack is about this store"}
+      - {dir: test/connector, tests: true, decision: "ADR-047 decision 97: the cases of the reference pack"}
+    default: false
+
+  - id: reference-mcp-server
+    role: ext-mcp-server
+    names: [mcp-victorialogs]
+    form: process
+    behind: none
+    pin: v1.11.0
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [user-installs, copy]
+    conditions:
+      - {condition: "The tool list that the pack holds is a copy of its texts: it has the attribution line and the licence text beside it, examples/reference-pack/fixtures/victorialogs-1.53.0/LICENSE; the server is never deployed, shipped or mirrored", row: L13}
+    evidence:
+      - {source: "mcp-victorialogs_Linux_x86_64.tar.gz of the release v1.11.0 at the commit cce7f0b680bc5d5bcb4405c05ac52543e95ef15e, SHA-256 6aad84c707a395b7fcfa28dff6a436954344938d100d42e0eb3faddd3aa41151, equal to its published checksums.txt: LICENSE, the Apache License 2.0 with Copyright 2019-2025 VictoriaMetrics, Inc., SHA-256 26180ed3d9f16c289854dbc1e0e9f20a41e0a0a0947ca7ea79ad7760e63bb8fb, and no NOTICE", read: "2026-12-25", version: v1.11.0}
+    mark: needs-approval
+    importers:
+      - {dir: examples/reference-pack, decision: "ADR-047 decision 97: the reference pack is about this server"}
     default: false
 
   # The metrics backend of the default stack (00-decisions.md §3.2; licence record §2.3, §7.3 and §13).
@@ -1936,7 +2274,7 @@ entries:
     modes: [tool, user-installs, pull]
     conditions:
       - {condition: "The host fetches the unmodified package from the upstream release, or from a mirror that its operator runs and whose source duties are that operator's; no package, mirror, bundle or image of ours holds it", row: L5}
-      - {condition: "Fetched by make pinned-agent, which make collector-validate, make fleet-oracle, make charts, make token-load and make s7-exit-host run first, by version and by the SHA-256 of alloy-1.21.3-1.amd64.deb into the runtime directory of the job, and by install.sh into the machine of the job s7-exit, run unmodified to validate what we compose, to poll the row that serves it and to be the hosts of the S7 exit, never copied into the repository, never mirrored and baked into no image of the project", row: L11}
+      - {condition: "Fetched by make pinned-agent, which make collector-validate, make fleet-oracle, make charts, make token-load, make s7-exit-host and make leg-a run first, by version and by the SHA-256 of alloy-1.21.3-1.amd64.deb into the runtime directory of the job, and by install.sh into the machine of the job s7-exit, run unmodified to validate what we compose, to poll the row that serves it and to be the hosts of the S7 exit and of leg A, never copied into the repository, never mirrored and baked into no image of the project", row: L11}
       - {condition: "We render its configuration and import nothing of its root module", row: L2}
       - {condition: "The unmodified image, pulled by digest from its own registry by the user of the chart aiops-agent; never shipped, mirrored or baked into an image of ours", row: L5}
     evidence:
@@ -2128,16 +2466,88 @@ entries:
     form: process
     behind: none
     images:
-      - {ref: "kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed", key: the node of the cluster of make charts-install}
+      - {ref: "kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed", key: the node of the cluster of make charts-install and of lab/estate}
     pin: v0.33.0
     licence: Apache-2.0
     verdict: ok-with-conditions
     modes: [tool]
     conditions:
-      - {condition: "Fetched by make charts-install by version and by the SHA-256 of kind-linux-amd64 into the runtime directory of the job, with its node image by digest, both run unmodified in that CI job alone, never shipped, mirrored or baked into an image of the project, since the layers of the node image are not read (ADR-027)", row: L5}
+      - {condition: "Fetched by make charts-install by version and by the SHA-256 of kind-linux-amd64 into the runtime directory of the job, with its node image by digest, both run unmodified in that CI job and, by lab/estate/up.sh at the same sum, on the machine of the lab, never shipped, mirrored or baked into an image of the project, since the layers of the node image are not read (ADR-027)", row: L5}
     evidence:
       - {source: "kind-linux-amd64 of the release v0.33.0, SHA-256 aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d by its published .sha256sum; github.com/kubernetes-sigs/kind at the tag v0.33.0: LICENSE, the Apache License 2.0, SHA-256 b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1", read: "2026-12-24", version: v0.33.0}
       - {source: "the digest of kindest/node:v1.36.4 that the notes of the release v0.33.0 state, equal to that of its index in the image registry; its linux/amd64 manifest is sha256:597367624b4748b74b98e4fe2d661cd78063d02ecdaca702fd90572375b83e67. github.com/kubernetes/kubernetes at v1.36.4: LICENSE, the Apache License 2.0, SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30", read: "2026-12-24", version: v0.33.0}
+    mark: needs-approval
+    default: false
+
+  # What the lab runs beside kind, QEMU and Fedora (ADR-027 decisions 5 and 29): a maintainer starts each on the
+  # machine of the lab, no job of the CI does, and nothing of the lab ships.
+  - id: lab-gitops
+    names: [fluxcd, flux]
+    form: process
+    behind: none
+    images:
+      - {ref: "ghcr.io/fluxcd/source-controller:v1.10.1@sha256:611b6bca3eae95bcff471414d1fb14a4ab83d7f14e609cccef2bd389c121f37e", key: source-controller of lab/estate}
+      - {ref: "ghcr.io/fluxcd/kustomize-controller:v1.10.1@sha256:37db29b25dae35b881a5e064acedb0cc954442da453a39eaa0eab7a90dbecc4e", key: kustomize-controller of lab/estate}
+      - {ref: "ghcr.io/fluxcd/notification-controller:v1.10.0@sha256:9f58b9532ec9d3ccf539cd3ccdf283477a5dcb7777b922db5477d8bbd4d3767c", key: notification-controller of lab/estate}
+    pin: v2.10.0
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "The manifest of the release, fetched by lab/estate/up.sh by version and by SHA-256 on the machine of the lab, and its three controllers pulled by digest from their own registry; run unmodified, never copied into the repository, shipped, mirrored or baked into an image of ours, since the layers of the images are not read. The other four controllers of the release are taken away before they do anything", row: L5}
+    evidence:
+      - {source: "install.yaml of the release v2.10.0 of github.com/fluxcd/flux2, 383901 bytes, SHA-256 a8c838ccd9be5d30eba9df87cd229b7c4eb80c0049fba1bc3b9840829f267f28, equal to the line of its flux_2.10.0_checksums.txt; the digests of the three images as their registry serves the tags that the manifest names", read: "2026-12-25", version: v2.10.0}
+      - {source: "github.com/fluxcd/flux2 at v2.10.0, source-controller at v1.10.1, kustomize-controller at v1.10.1 and notification-controller at v1.10.0: LICENSE of each, the Apache License 2.0, SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4; none has a NOTICE", read: "2026-12-25", version: v2.10.0}
+    mark: needs-approval
+    default: false
+
+  # The word git alone is that of a protocol and of a source of content too, so the name is that of the program.
+  - id: lab-git
+    names: [git-http-backend]
+    form: process
+    behind: none
+    pin: 1:2.43.0-1ubuntu7
+    # Of the program as a whole. The copyright file lists parts under LGPL-2.1, BSD-3-Clause, MIT, ISC,
+    # Zlib, Apache-2.0, EDL-1.0 and the Boost licence.
+    licence: GPL-2.0-only
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "The package Git of the machine of the lab, admitted by name (ADR-027 decision 5): git http-backend behind lab/estate/gitserver serves the tree that the controller follows, and the client makes the commits of the cases. Run unmodified as a program of its own, never linked, shipped, mirrored or baked into an image of ours", row: L5}
+    evidence:
+      - {source: "git_2.43.0-1ubuntu7_amd64.deb of the noble pocket of Ubuntu 24.04, SHA-256 664e394169ca5f1643b096059cf45169e360ced9e96ed378465dd03d47309074, as the Packages index of the pocket lists it; /usr/share/doc/git/copyright, SHA-256 e7efbd67e2dac6d950e4607b541778a610561ec77562b8b0a9704a7a3fcbc39c; /usr/lib/git-core/git-http-backend is in the package", read: "2026-12-25", version: 1:2.43.0-1ubuntu7}
+    mark: needs-approval
+    default: false
+
+  - id: lab-ssh
+    names: [openssh]
+    form: process
+    behind: none
+    pin: 1:9.6p1-3ubuntu13
+    licence: SSH-OpenSSH AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MIT
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "The client of the package openssh-client of the machine of the lab, by which the runner enters the host of the lab, admitted by name (ADR-027 decision 29); its server there is that of fedora-cloud-base. Run unmodified, never shipped, mirrored or baked into an image of ours", row: L5}
+    evidence:
+      - {source: "openssh-client_9.6p1-3ubuntu13_amd64.deb of the noble pocket of Ubuntu 24.04, SHA-256 cb275222577a9b0ac65a9ea6e13096779aa56bf42e48478edb72e866547f7688, as the Packages index of the pocket lists it; /usr/share/doc/openssh-client/copyright, SHA-256 b6be93136b065505bf4fa315914a8c31c2a07865e7b5152dc1cbca324d86c860, whose texts are the one of OpenSSH, BSD ones of two and three clauses, the permissive ones of Mazieres and Powell, one like that of MIT with a clause on advertising, and a dedication to the public domain", read: "2026-12-25", version: 1:9.6p1-3ubuntu13}
+    mark: needs-approval
+    default: false
+
+  - id: lab-model-server
+    names: [vllm-openai]
+    form: process
+    behind: none
+    images:
+      - {ref: "vllm/vllm-openai:v0.35.0@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56", key: the server of lab/run/live/weights.sh}
+    pin: v0.35.0
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "The unmodified image, pulled by digest from its own registry by a maintainer who starts lab/run/live/weights.sh, with the loading of code from a repository switched off; never shipped, mirrored or baked into an image of ours, since its layers hold parts of a GPU vendor whose terms are not read (ADR-027 decisions 5 and 12)", row: L20}
+    evidence:
+      - {source: "github.com/vllm-project/vllm at the tag v0.35.0: LICENSE, the Apache License 2.0, SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4, no NOTICE; the digest of the index of the tag as the image registry serves it; no layer is read", read: "2026-12-25", version: v0.35.0}
     mark: needs-approval
     default: false
 
@@ -2194,6 +2604,27 @@ entries:
     mark: needs-approval
     default: false
 
+  # The plain metrics store of the exit of S8a, a store that a site has which runs none of our stack
+  # (08-profiles-roadmap-adrs.md §2.2): deploy/compose/ask-exit.yaml starts it with the samples of the corpus
+  # of metricsQuery, which was recorded from this image.
+  - id: plain-metrics-store
+    names: [prom-prometheus]
+    form: process
+    behind: none
+    images:
+      - {ref: "prom/prometheus:v3.13.5@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9", key: metrics-store of deploy/compose/ask-exit.yaml}
+    pin: v3.13.5
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "The unmodified image, pulled by digest from its own registry by the job s8a-exit, or by a maintainer who starts that file; never shipped, mirrored or baked into an image of ours, and no part of a site", row: L5}
+    evidence:
+      - {source: "github.com/prometheus/prometheus at the tag v3.13.5: LICENSE, the Apache License 2.0, SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4; NOTICE, SHA-256 ac9e304462a58a4d71b6488423d4447e614c8b31d517fe24345016522c102a78", read: "2026-12-24", version: v3.13.5}
+      - {source: "the index of the tag in the image registry, the ref above, with its linux/amd64 manifest sha256:dc30314819e04a1a3d18d0b37eaa9c8e4e18f33f026e3e2d81bf127c7cddcd55 and the config sha256:1ba6092485e679637f4d2fb8f2e0d83706bec6b139908a1f9910d9b424e80941 of that manifest; the layers are not read", read: "2026-12-24", version: v3.13.5}
+    mark: needs-approval
+    default: false
+
   # The conformance oracle of the fleet protocol (00-decisions.md §2.1 row 6; 04 §8; ADR-068
   # decision 34): a community server of collector.v1 that the job collector-validate runs beside
   # fleet-agentapi, to compare what the two answer to one agent.
@@ -2221,6 +2652,18 @@ exceptions:
     tokens: [postgresql]
     places: [python/THIRD_PARTY_LICENSES/pygments-AUTHORS]
     source: ADR-054 decision 45 and G4-D32; the file lists each contributor's project in its own words
+  - item: The chart that aiops-agent packages, whose name is the key of its block in the values
+    tokens: [k8s-monitoring, k8s]
+    places: [agent/chart/aiops-agent/values.yaml]
+    source: ADR-005; ADR-054 decision 14, addition of 2026-12-25
+  - item: The provider maps of the release test, which name a provider for each role, and the replay, whose stand-ins speak the protocols of what they stand in for
+    tokens: [alloy, checkout, helm, kubernetes, kubescape, kyverno, loki, packaging, postgresql, prometheus, pyroscope]
+    places: [test/acceptance/providers/, test/acceptance/testdata/leg-a/, test/acceptance/replay_test.go, test/acceptance/replay_estate_test.go]
+    source: 00-decisions.md section 7.1; ADR-054 decision 14, addition of 2026-12-25
+  - item: The provider map of leg F3 for the optional chat surface, whose bundle and rows have the name, and the far end of the replay
+    tokens: [slack]
+    places: [test/acceptance/providers/chat.yaml, test/acceptance/replay_optional_test.go]
+    source: 00-decisions.md section 7.1; ADR-054 decision 14, addition of 2026-12-25
   - item: The Python language, which names the language of a plugin, of a template or of aiops-sdk
     tokens: [python, cpython]
     places: [python/, sdk/def/operations/]
@@ -2241,6 +2684,30 @@ exceptions:
     tokens: [s3, openai, oidc, smtp, oci, otlp, kubernetes, k8s, mcp]
     places: [the definitions, fakes and suites that declare the protocol, ids]
     source: 00-decisions.md:267; ADR-054 decision 19
+  - item: The file name client.go, whose two words are those of the entry client-go
+    tokens: [client-go]
+    places: [sdk/def/metricsquery/v0/client.go, sdk/def/logsquery/v0/client.go]
+    source: ADR-054 decision 14, note of 2026-12-24
+  - item: The field Tools of a message, which the generated code reads as x.Tools
+    tokens: [x-tools]
+    places: [sdk/remote/def/llm/v0/llm.pb.go]
+    source: ADR-054 decision 14, note of 2026-12-24 on a remote harness
+  - item: The API server of a cluster that stands in for one in the tests
+    tokens: [kubernetes, k8s]
+    places: [sdk/testkit/kubetest/]
+    source: ADR-054 decision 19, note of 2026-12-24 on the client of the Kubernetes API
+  - item: The rows of pillar-incident that act on and read a cluster, in the dumps of the profiles that list them
+    tokens: [kubernetes]
+    places: [cmd/aiopsctl/testdata/dev/, cmd/aiopsctl/testdata/self-host-full/]
+    source: ADR-054 decision 19, note of 2026-12-24 on the client of the Kubernetes API
+  - item: The Slack platform of the optional chat bundle, where a decision and its command name it
+    tokens: [slack, slack-go]
+    places: [commands, 00 §2.1 row 4, 00 §5.6]
+    source: 00-decisions.md §2.1 row 4, §3.1 and §5.6; ADR-061 decision 40
+  - item: The English word for time to spare, in two tests of a deadline
+    tokens: [slack]
+    places: [sdk/remote/kernelside/]
+    source: sdk/remote/kernelside/dial_test.go and hello_test.go, which name no upstream
   - item: The host form k8s/<cluster>/<node> of the entity reference
     tokens: [k8s]
     places: [sdk/entity/]

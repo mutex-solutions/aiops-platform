@@ -1,9 +1,49 @@
-# aiops-datasources: the default connector pack (00-decisions.md sections 4.4 and 6.2;
-# 08-profiles-roadmap-adrs.md section 1.4), the rows and the content that are specific to the
-# dialects of the default stack. signal-ingest-alert-webhook parses the payloads of Alertmanager and
-# of the alerting of the dashboards (ADR-054): its route is on the api role and its parser in the
-# jobs of signal-core on the worker role. It waits for signal-core, so the profiles list this bundle
-# once aiops-base holds that row. The two query rows and the read tools join it with theirs. The host
-# runbook is content.
+# aiops-datasources: the default connector pack, the rows that are specific to the query dialects of
+# the default telemetry stack (00-decisions.md section 4.4; 08-profiles-roadmap-adrs.md section 1.4). A
+# server profile lists it after aiops-base, whose tools, dialer and secrets its rows need; until a row
+# of each is ACTIVE they wait. No row is required.
+#
+# metrics-query-http and logs-query-http provide the two dialect keys, and the three tools read for
+# a run of the pillar incident, the first two through those keys (ADR-053 part 2). Each of the three
+# rows that reach a store has one URL and one credential (ADR-028 decisions 1 and 2):
+#   - the URL is in a file of the references of the deployment, metrics-query-url, logs-query-url and
+#     traces-query-url. Beside aiops-stack it is that of the gateway, such as
+#     https://gateway:8443, with /prometheus behind it for metrics;
+#   - the credential is the secret service-token of each tenant in the scope of the row, a token with
+#     the read scope of its one signal, read for each call.
+# A gateway whose certificate no public authority signed needs ca, and a store of the operator's own
+# another endpoint and secret, or basic as auth.scheme. A patch replaces the whole config of a row:
+#
+#   - {id: logs-query-http, config: {endpoint: "https://logs.example.internal", auth: {secret: logs-login, scheme: basic}, ca: "${file:logs-ca}"}}
+#
+# A row that names no secret serves the tenant default alone. A site with no store for a signal, or
+# whose store speaks another dialect, disables the row of its tool.
+#
+# signal-ingest-alert-webhook parses the payloads of Alertmanager and of the alerting of the
+# dashboards (ADR-054): its route is on the api role and its parser in the jobs of signal-core on the
+# worker role. It waits for signal-core, so the profiles list this bundle once aiops-base holds that
+# row. runbooks/host.md is content of this bundle (00-decisions.md section 6.2): it asks for
+# change evidence in the language of the default logs store, so the row of the logs tool names it, and a
+# site whose logs are elsewhere gets that of its own pack.
 - insert:
+    - id: metrics-query-http
+      plugin: aiops/metrics-query-http
+      roles: [api, worker]
+      config: {endpoint: "${file:metrics-query-url}", auth: {secret: service-token}}
+    - id: logs-query-http
+      plugin: aiops/logs-query-http
+      roles: [api, worker]
+      config: {endpoint: "${file:logs-query-url}", auth: {secret: service-token}}
+    - id: tool-metrics-query
+      plugin: aiops/tool-metrics-query
+      roles: [api, worker]
+      config: {pillars: [incident]}
+    - id: tool-logs-query
+      plugin: aiops/tool-logs-query
+      roles: [api, worker]
+      config: {pillars: [incident], runbook: runbooks/host.md}
+    - id: tool-traces-query
+      plugin: aiops/tool-traces-query
+      roles: [api, worker]
+      config: {endpoint: "${file:traces-query-url}", auth: {secret: service-token}, pillars: [incident]}
     - {id: signal-ingest-alert-webhook, plugin: aiops/signal-ingest-alert-webhook, roles: [api, worker]}

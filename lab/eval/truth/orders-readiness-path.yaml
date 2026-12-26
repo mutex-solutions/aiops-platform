@@ -1,0 +1,6 @@
+version: 1
+case: orders-readiness-path
+rootCause: workload:shop-east/shop/Deployment/orders
+accept: ["service:shop-east/shop/orders"] # the shop sends this service from that workload alone
+rule: workload-rollout-stuck
+firstAlert: {from: 11m, to: 24m}

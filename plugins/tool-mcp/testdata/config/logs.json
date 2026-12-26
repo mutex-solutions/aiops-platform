@@ -1,0 +1,10 @@
+{
+  "endpoint": "https://logs.example.com/mcp",
+  "auth": {"secret": "logs-token"},
+  "signal": "logs",
+  "dialect": "the query language of the server",
+  "scopeNote": "Logs, read through an MCP server",
+  "allow": ["query"],
+  "toolListDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "effects": "read"
+}

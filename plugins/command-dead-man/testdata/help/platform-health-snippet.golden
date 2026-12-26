@@ -1,0 +1,17 @@
+usage: aiopsctl platform-health snippet --ingest <url> --platform-health <url> [--metrics <url>] [--token-file <path>] [--heartbeat <url>] [--group-interval <duration>] [--repeat-interval <duration>]
+
+Print the rules and routes by which your own alert router and the platform watch each other.
+
+Flags:
+  --ingest <url>                the route signal-ingest-alert-webhook of the platform, as the alert router reaches it
+  --platform-health <url>       the https address that hears that the kernel is dead, or none for nobody
+  --metrics <url>               the address at which your metrics store takes OTLP over HTTP, where the kernel then writes the series that the rules on the page path read
+  --token-file <path>           where the alert router reads the ingest token of the tenant
+  --heartbeat <url>             the https address that a bound on-call provider takes the beat at itself
+  --group-interval <duration>   how often the alert router looks at the beat
+  --repeat-interval <duration>  after how long it sends the beat again; shorter than the group interval, or every second beat is left out
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

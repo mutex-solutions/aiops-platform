@@ -70,12 +70,13 @@ const (
 	Pin        = "pin/cert.pem"
 )
 
-// Contrib is a definition that the served data mark contrib: its name, its served suite
-// revision, the fake of its registry with the inventory of that fake, and the obligations
-// half of its suite on the fiber and the root that mount gives.
+// Contrib is a definition that the served data mark contrib: its name, its served suite revision, the
+// callback definitions whose fakes its suite mounts itself, the fake of its registry with the inventory of
+// that fake, and the obligations half of its suite on the fiber and the root that mount gives.
 type Contrib struct {
 	Name     string
 	Revision int
+	Brings   []string
 	Registry func() (kernel.Plugin, func() []string)
 	Run      func(t *testing.T, mount func(t *testing.T) (*kernel.Fiber, *kernel.Root))
 }
@@ -84,10 +85,9 @@ type Contrib struct {
 // returned, as a gate does, and answers what a listener answered (ADR-063 decision 51).
 type Dispatch func(ctx context.Context, msg string) (any, error)
 
-// Callback is a definition marked callback or that owns a remote hook: what the proxy may serve of
-// it (plugins/remote.Callback) and its fake, which answers the callbacks and holds what the
-// seed gives the plugin id. Fake also returns the dispatch of each hook marked remote, by the
-// hook's name, which step 4 runs (dispatchHooks).
+// Callback is a definition marked callback or that owns a remote hook: what the proxy may serve of it
+// (plugins/remote.Callback), where Of is set and the entry of the release does not stand, and its fake, which
+// holds what the seed gives the plugin id. Fake also returns the dispatch of each remote hook (dispatchHooks).
 type Callback struct {
 	Definition          string
 	Need, Want, Listens kernel.Dep
@@ -96,10 +96,9 @@ type Callback struct {
 	Fake                func(id string, seed launch.Seed) (kernel.Plugin, map[string]Dispatch)
 }
 
-// Binary is what the test file hands in: the root of sdk/testkit with its load deadline;
-// the fakes of sidecars, launch, and in Fakes tenants and pii, for the proxy fiber's needs, with
-// the plugin id, boot's handshake entry on the signed manifest and the tenant of the run; and
-// the served definitions marked contrib and callback (ADR-044 decisions 32 and 42).
+// Binary is what the test file hands in: the root of sdk/testkit with its load deadline; the fakes of
+// sidecars, launch, and in Fakes tenants and pii, for the proxy fiber's needs, with the plugin id, boot's
+// handshake entry and the tenant of the run; and the served definitions (ADR-044 decisions 32 and 42).
 type Binary struct {
 	Root      func(t testing.TB) (*kernel.Root, time.Duration)
 	Sidecars  func(id, address, attempt string) kernel.Plugin
@@ -194,7 +193,9 @@ func (b Binary) mount(t *testing.T, r run, more ...kernel.Plugin) (*kernel.Root,
 		for hook, fn := range d {
 			dispatches[hook] = fn
 		}
-		served = append(served, aiopsremote.Callback{Definition: c.Definition, Need: c.Need, Want: c.Want, Hooks: c.Hooks, Listens: c.Listens, Of: c.Of})
+		if c.Of != nil {
+			served = append(served, aiopsremote.Callback{Definition: c.Definition, Need: c.Need, Want: c.Want, Hooks: c.Hooks, Listens: c.Listens, Of: c.Of})
+		}
 	}
 	for _, p := range append(ps, more...) {
 		f := root.Plugin(p, nil)
@@ -262,10 +263,9 @@ func call(tenant string, cb *remotev0.Callback) launch.Call {
 	return c
 }
 
-// named is the handshake entry of a run, whose denial of a first message with another
-// digest than the kept one also names the digest that the instance sent, where it is one.
-// boot's entry, which a server shares, names nothing that the peer sent (ADR-020 decision
-// 34; ADR-061 decisions 52 and 61).
+// named is the handshake entry of a run, whose denial of a first message with another digest than the kept
+// one also names the digest that the instance sent, where it is one. boot's entry, which a server shares,
+// names nothing that the peer sent (ADR-020 decision 34; ADR-061 decisions 52 and 61).
 type named struct {
 	launch.HandshakeEntry
 	kept string
@@ -327,10 +327,9 @@ func (Binary) dispatchHooks(t testing.TB, hooks []boot.ManifestHook, ds map[stri
 	return out
 }
 
-// Activation is step 4 (ADR-063 decision 17): the handshake, one activation with the fakes
-// behind the callbacks, a registration with each registry that the manifest lists, the
-// dispatch of each hook that the manifest lists once per stage, and the deactivation,
-// after which no registration is left.
+// Activation is step 4 (ADR-063 decision 17): the handshake, one activation with the fakes behind the
+// callbacks, a registration with each registry that the manifest lists, the dispatch of each hook that it
+// lists once per stage, and the deactivation, after which no registration is left.
 func (b Binary) Activation(t *testing.T) {
 	r := open(t)
 	var regs []kernel.Plugin
@@ -365,13 +364,14 @@ func (b Binary) Activation(t *testing.T) {
 	}
 }
 
-// Suites is step 5: one subtest per definition marked contrib, named by the definition,
-// the obligations half of its suite through its adapter, with a proxy fiber and a
-// connection of its own for each case that the suite mounts (ADR-063 decision 14). Where a
-// case failed beside a FAILED proxy, the report of the definition also says why.
+// Suites is step 5: one subtest per definition marked contrib, named by the definition, the obligations half
+// of its suite through its adapter, with a proxy fiber and a connection of its own for each case that the suite
+// mounts (ADR-063 decision 14). Where a case failed beside a FAILED proxy, the report also says why.
 func (b Binary) Suites(t *testing.T) {
 	r := open(t)
 	for _, c := range b.Contribs {
+		b := b
+		b.Callbacks = slices.DeleteFunc(slices.Clone(b.Callbacks), func(k Callback) bool { return slices.Contains(c.Brings, k.Definition) })
 		t.Run(c.Name, func(t *testing.T) {
 			c.Run(t, func(t *testing.T) (*kernel.Fiber, *kernel.Root) {
 				root, f, _ := b.mount(t, r)

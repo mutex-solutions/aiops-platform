@@ -1,0 +1,6 @@
+alert: {family: generic-json}
+entity: service:prod/shop/billing
+signals: [platform]
+calls:
+  tickets_search:
+    - {words: [billing, down], limit: 5}

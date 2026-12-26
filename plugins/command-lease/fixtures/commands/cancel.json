@@ -1,0 +1,3 @@
+[
+  {"argv": ["lease", "accounts", "--all-namespaces"], "delay": "0s"}
+]

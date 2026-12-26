@@ -100,6 +100,9 @@ const oldKV, nextKV = "aiops/kv-postgres, config: {sweepEvery: 1h}", "aiops-test
 // Who asked is what the verifier of the row says. A request that says it itself, in a field of its body,
 // is refused, and so is the request of whoever has no token, or that of another certificate.
 func TestAClientCannotNameItsActor(t *testing.T) {
+	if besideOthers(t) {
+		return
+	}
 	s := chained(t, oldKV)
 	s.runs("kv aiops/kv-postgres", "chain aiops/audit-chain", "plugin-manager aiops/plugin-manager")
 	before := len(s.records())

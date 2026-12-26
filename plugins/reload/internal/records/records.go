@@ -105,7 +105,7 @@ func asked(action string, res def.Result) audit.Record {
 	if res.Op.Actor == "" {
 		return r
 	}
-	r.Actor, r.Detail["operation"] = Text(res.Op.Actor), Text(res.Op.Source)
+	r.Actor, r.Detail["operation"] = text(res.Op.Actor), text(res.Op.Source)
 	var rows []string
 	for _, e := range res.Plan.Entries {
 		if e.Action != launch.ActionUnchanged {
@@ -131,13 +131,13 @@ func list(ids []string) string {
 		if i > 0 {
 			b.WriteByte(',')
 		}
-		b.WriteString(Text(id))
+		b.WriteString(text(id))
 	}
 	return b.String()
 }
 
-// Text is s with nothing in it that the chain refuses, cut at maxText bytes.
-func Text(s string) string {
+// text is s with nothing in it that the chain refuses, cut at maxText bytes.
+func text(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return unicode.ReplacementChar

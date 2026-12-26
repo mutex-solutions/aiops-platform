@@ -138,8 +138,9 @@ var cases = []check{
 	{"approval/request", func(e *env) {
 		before := time.Now().Add(-time.Minute)
 		q := Request(1, 1)
+		q.Warning = "somebody undoes it"
 		t := e.request("acme", q)
-		if !ticketID.MatchString(t.ID) || t.State != approval.Open || t.Digest != q.Digest || t.ActionClass != q.ActionClass || !slices.Equal(t.Targets, q.Targets) || t.Requester != q.Requester ||
+		if !ticketID.MatchString(t.ID) || t.State != approval.Open || t.Digest != q.Digest || t.ActionClass != q.ActionClass || !slices.Equal(t.Targets, q.Targets) || t.Requester != q.Requester || t.Warning != q.Warning ||
 			t.Asked != 1 || t.Tier != 1 || t.Quorum != 1 || t.Reason != "" || len(t.Decisions) != 0 || t.Created.Before(before) || t.Expires.Sub(t.Created) != time.Hour {
 			e.fail("the ticket of a request is %+v; want it open for an hour, at the tier 1, for one approver", t)
 		}
@@ -159,6 +160,7 @@ var cases = []check{
 			"with no target": func(q *approval.Request) { q.Targets = nil }, "with an empty target": func(q *approval.Request) { q.Targets = append(q.Targets, entity.Ref{}) },
 			"on a key-only target": func(q *approval.Request) { q.Targets = []entity.Ref{ref("control:c-1")} }, "of the tier 4": func(q *approval.Request) { q.Tier = 4 }, "of the tier -1": func(q *approval.Request) { q.Tier = -1 },
 			"by nobody": func(q *approval.Request) { q.Requester = "" }, "by a name with no issuer": func(q *approval.Request) { q.Requester = "alice" }, "by two lines": func(q *approval.Request) { q.Requester = "fake#a\nb" },
+			"with a warning of two lines": func(q *approval.Request) { q.Warning = "a\nb" }, "with a warning that is too long": func(q *approval.Request) { q.Warning = strings.Repeat("a", approval.MaxWarning+1) },
 		} {
 			q := Request(1, 1)
 			do(&q)
@@ -328,6 +330,37 @@ var cases = []check{
 		next := e.request("acme", Request(2, 1))
 		if next.ID == later.ID || next.State != approval.Open || e.get("acme", later.ID).State != approval.Expired {
 			e.fail("a request beside a ticket whose time is over has %+v, and that one is %s", next, e.get("acme", later.ID).State)
+		}
+	}},
+	{"approval/withdraw", func(e *env) {
+		withdraw := func(id string) approval.Ticket {
+			e.t.Helper()
+			t, err := e.floor.Withdraw(as(e.t, "acme"), id)
+			if err != nil || t.ID != id {
+				e.fail("Withdraw = %+v, %v", t, err)
+			}
+			e.same("acme", t)
+			return t
+		}
+		q := Request(1, 3)
+		t := e.request("acme", q)
+		e.vote("acme", t, "ann", approval.VoteApprove)
+		got := withdraw(t.ID)
+		if got.State != approval.Denied || got.Reason != approval.ReasonWithdrawn || len(got.Decisions) != 1 || got.Decisions[0].Void {
+			e.fail("a ticket that was taken back is %+v; want it denied for that, with its vote", got)
+		}
+		e.wrote("acme", 3, approval.TopicDecided, got, "")
+		e.refused("a vote on a ticket that was taken back", t, "bob", approval.VoteApprove, approval.ErrClosed)
+		withdraw(t.ID)
+		done := e.vote("acme", e.request("acme", Request(2, 1)), "ann", approval.VoteApprove)
+		if again := withdraw(done.ID); again.State != approval.Approved || len(e.Events(e.t, "acme")) != 5 {
+			e.fail("to take back what has ended makes an approved ticket %s, and the tenant has %d events; want it as it was, and 5", again.State, len(e.Events(e.t, "acme")))
+		}
+		if next := e.request("acme", q); next.ID == t.ID || next.State != approval.Open || len(next.Decisions) != 0 {
+			e.fail("who asks for the plan again has %+v, want a new ticket", next)
+		}
+		if _, err := e.floor.Withdraw(as(e.t, "acme"), "none"); !errors.Is(err, approval.ErrUnknown) {
+			e.fail("Withdraw of a ticket that is none = %v, want approval.ErrUnknown", err)
 		}
 	}},
 	{"approval/two-votes-at-once", func(e *env) {
@@ -686,9 +719,10 @@ var cases = []check{
 			_, asked := e.floor.Request(as(e.t, "acme"), Request(4, 1))
 			_, voted := e.floor.Decide(as(e.t, "acme"), t.ID, person("acme", "bob"), approval.VoteApprove, t.Digest, "test")
 			_, checked := e.floor.Recheck(as(e.t, "acme"), done.ID)
+			_, withdrawn := e.floor.Withdraw(as(e.t, "acme"), t.ID)
 			e.Break(e.t, "")
-			if asked == nil || voted == nil || checked == nil {
-				e.fail("with %s refusing Request = %v, Decide = %v and Recheck = %v; want an error each", key, asked, voted, checked)
+			if asked == nil || voted == nil || checked == nil || withdrawn == nil {
+				e.fail("with %s refusing Request = %v, Decide = %v, Recheck = %v and Withdraw = %v; want an error each", key, asked, voted, checked, withdrawn)
 			}
 			if now := tickets(); !reflect.DeepEqual(now, before) || len(e.Records(e.t, "acme")) != records || len(e.Events(e.t, "acme")) != said {
 				e.fail("with %s refusing the calls leave %+v with %d records and %d events; want %+v, %d and %d", key, now, len(e.Records(e.t, "acme")), len(e.Events(e.t, "acme")), before, records, said)
@@ -709,6 +743,9 @@ var cases = []check{
 		_, get := e.floor.Get(ctx, t.ID)
 		_, vote := e.floor.Decide(ctx, t.ID, person("globex", "ann"), approval.VoteApprove, t.Digest, "test")
 		_, again := e.floor.Recheck(ctx, t.ID)
+		if _, err := e.floor.Withdraw(ctx, t.ID); !errors.Is(err, approval.ErrUnknown) {
+			e.fail("globex takes the ticket of acme back: %v, want approval.ErrUnknown", err)
+		}
 		if !errors.Is(get, approval.ErrUnknown) || !errors.Is(vote, approval.ErrUnknown) || !errors.Is(again, approval.ErrUnknown) || len(e.list("globex", "")) != 1 {
 			e.fail("with the ticket of acme globex gets %v, %v and %v; want approval.ErrUnknown", get, vote, again)
 		}
@@ -717,7 +754,8 @@ var cases = []check{
 		_, c := e.floor.Recheck(e.t.Context(), t.ID)
 		_, d := e.floor.Get(e.t.Context(), t.ID)
 		_, l := e.floor.List(e.t.Context(), "")
-		for _, err := range []error{a, b, c, d, l} {
+		_, w := e.floor.Withdraw(e.t.Context(), t.ID)
+		for _, err := range []error{a, b, c, d, l, w} {
 			if !errors.Is(err, tenants.ErrNoTenant) {
 				e.fail("a call with no handle = %v, want tenants.ErrNoTenant", err)
 			}
@@ -759,7 +797,8 @@ var cases = []check{
 		_, c := stale.Recheck(as(e.t, "acme"), t.ID)
 		_, d := stale.Get(as(e.t, "acme"), t.ID)
 		_, l := stale.List(as(e.t, "acme"), "")
-		for _, err := range []error{a, b, c, d, l} {
+		_, w := stale.Withdraw(as(e.t, "acme"), t.ID)
+		for _, err := range []error{a, b, c, d, l, w} {
 			if !errors.Is(err, kernel.ErrInactive) {
 				e.fail("a call after the release = %v, want kernel.ErrInactive", err)
 			}

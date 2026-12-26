@@ -1,0 +1,82 @@
+# What the controller of the cluster follows, and whom it tells of it. up.sh applies this behind the
+# release of the controller, and gives the server of the tree its address and the Secret its values.
+apiVersion: v1
+kind: Namespace
+metadata: {name: shop-tools}
+---
+# The server of the tree is a program on the machine that the cluster runs on, so it has no pods.
+apiVersion: v1
+kind: Service
+metadata: {name: git, namespace: shop-tools}
+spec: {ports: [{name: http, port: 80, targetPort: 9418}]}
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata: {name: git-1, namespace: shop-tools, labels: {kubernetes.io/service-name: git}}
+addressType: IPv4
+ports: [{name: http, port: 9418}]
+endpoints: [{addresses: ["@GIT_ADDRESS@"]}]
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata: {name: shop, namespace: flux-system}
+spec:
+  interval: 30s
+  url: http://git.shop-tools/shop.git
+  ref: {branch: main}
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata: {name: shop, namespace: flux-system}
+spec:
+  interval: 1m
+  path: ./apps/shop
+  prune: true
+  sourceRef: {kind: GitRepository, name: shop}
+---
+apiVersion: notification.toolkit.fluxcd.io/v1
+kind: Provider
+metadata: {name: aiops, namespace: flux-system}
+spec:
+  type: generic
+  address: http://kernel-admin:8080/v1/ingest/pillar-change:signal-ingest-gitops-webhook
+  secretRef: {name: aiops}
+---
+apiVersion: notification.toolkit.fluxcd.io/v1
+kind: Alert
+metadata: {name: aiops-shop, namespace: flux-system}
+spec:
+  providerRef: {name: aiops}
+  eventSeverity: info
+  eventSources: [{kind: Kustomization, name: shop}]
+  eventMetadata: {cluster: shop-east, namespace: shop}
+---
+# The account whose token tool-kubernetes-read has, with the rules of the server chart: its closed list of
+# kinds, no Secret and no write (ADR-053 decision 12).
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: cluster-reader, namespace: shop-tools}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: cluster-reader, namespace: shop-tools, annotations: {kubernetes.io/service-account.name: cluster-reader}}
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: cluster-reader}
+rules:
+  - {apiGroups: [""], resources: [pods, pods/log, nodes, namespaces, services, events, configmaps, persistentvolumeclaims, persistentvolumes, resourcequotas, limitranges], verbs: [get, list]}
+  - {apiGroups: [storage.k8s.io], resources: [storageclasses], verbs: [get, list]}
+  - {apiGroups: [apps], resources: [deployments, replicasets, statefulsets, daemonsets], verbs: [get, list]}
+  - {apiGroups: [batch], resources: [jobs, cronjobs], verbs: [get, list]}
+  - {apiGroups: [autoscaling], resources: [horizontalpodautoscalers], verbs: [get, list]}
+  - {apiGroups: [policy], resources: [poddisruptionbudgets], verbs: [get, list]}
+  - {apiGroups: [discovery.k8s.io], resources: [endpointslices], verbs: [get, list]}
+  - {apiGroups: [networking.k8s.io], resources: [ingresses, networkpolicies], verbs: [get, list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: cluster-reader}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-reader}
+subjects: [{kind: ServiceAccount, name: cluster-reader, namespace: shop-tools}]

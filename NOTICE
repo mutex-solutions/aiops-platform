@@ -22,16 +22,41 @@ lifecycle semantics to Go concurrency and strict sequential disposal; it is not
 the final kernel. The reference oracle is test-only and is not shipped with
 product artifacts.
 
-The control catalogue of plugins/compliance names techniques of MITRE ATT&CK by id.
-(c) 2026 The MITRE Corporation. This work is reproduced and distributed with the
-permission of The MITRE Corporation. MITRE grants a non-exclusive, royalty-free
-license to use ATT&CK for research, development, and commercial purposes, provided
-that its copyright designation and that license are reproduced in any copy.
+The control catalogue of plugins/compliance names techniques of MITRE ATT&CK by
+id, with no name and no description of one. LICENSE.txt of the repository
+mitre-attack/attack-stix-data follows as it is at that version: the copyright
+designation of MITRE and its licence.
+
+MITRE ATT&CK v20.2
+https://github.com/mitre-attack/attack-stix-data
+----------------------------------------------------------------------
+License
+-------
+The MITRE Corporation (MITRE) hereby grants you a non-exclusive, royalty-free license to use ATT&CK® for research,
+development, and commercial purposes. Any copy you make for such purposes is authorized provided that you reproduce
+MITRE's copyright designation and this license in any such copy.
+
+"© 2026 The MITRE Corporation. This work is reproduced and distributed with the permission of The MITRE Corporation."
+
+Disclaimers
+-----------
+MITRE does not claim ATT&CK enumerates all possibilities for the types of actions and behaviors documented as part
+of its adversary model and framework of techniques. Using the information contained within ATT&CK to address or cover
+full categories of techniques will not guarantee full defensive coverage as there may be undisclosed techniques or
+variations on existing techniques not documented by ATT&CK.
+
+ALL DOCUMENTS AND THE INFORMATION CONTAINED THEREIN ARE PROVIDED ON AN "AS IS" BASIS AND THE CONTRIBUTOR, THE
+ORGANIZATION HE/SHE REPRESENTS OR IS SPONSORED BY (IF ANY), THE MITRE CORPORATION, ITS BOARD OF TRUSTEES, OFFICERS,
+AGENTS, AND EMPLOYEES, DISCLAIM ALL WARRANTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTY THAT
+THE USE OF THE INFORMATION THEREIN WILL NOT INFRINGE ANY RIGHTS OR ANY IMPLIED WARRANTIES OF MERCHANTABILITY OR
+FITNESS FOR A PARTICULAR PURPOSE.
+----------------------------------------------------------------------
 
 Alert rules that start from upstream rules, and were changed
-dist/bundles/aiops-stack/rules/kubernetes-workload.yaml and host-basics.yaml of
-the same directory start in part from the two works below, both under the Apache
-License, Version 2.0. Both files were changed; the annotation source of each rule
+kubernetes-workload.yaml and host-basics.yaml of dist/bundles/aiops-stack/rules,
+with their copies in deploy/helm/aiops/files/rules, start in part from the two
+works below, both under the Apache License, Version 2.0. The archive of that chart
+has this text as THIRD_PARTY_LICENSES/rules-NOTICE. Both files were changed; the annotation source of each rule
 names the upstream rules that it starts from (ADR-026). The NOTICE file of each
 work follows as it is at that version.
 

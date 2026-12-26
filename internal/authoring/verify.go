@@ -46,7 +46,7 @@ var VerifyBound = 10 * time.Minute
 // drives a remote process, the one that this aiopsctl embeds, run once in a runner
 // container of q.RunnerImage on the network of the unit of q.ID that Unit started in the
 // throwaway home q.Home. Its run directory holds the copy of plugin.yaml of q.Dir, the
-// signed manifest that the run is judged against, q.Seed, the address of the unit, which the
+// signed manifest that the run is judged against, q.Seed, q.Fixtures, the address of the unit, which the
 // endpoint table of the home names, and copies of the kernel pair and of the pin of the
 // home; the throwaway home itself stays outside it. With no embedded binary the answer
 // is launch.ErrNotCarried. The run is bounded by VerifyBound. With q.Preflight it runs
@@ -80,9 +80,11 @@ func (t Tools) verifyRemote(ctx context.Context, q launch.SuiteRequest) (launch.
 		runKernelCert: read("remote/kernel/cert.pem"),
 		runPin:        read("remote/pins/" + q.ID + "/cert.pem"),
 	}
+	more, ferr := fixtures(q.Fixtures)
+	maps.Copy(files, more)
 	kept, kerr := os.ReadFile(filepath.Join(q.Dir, "plugin.yaml"))
 	addr, aerr := endpoint(q.Home, q.ID)
-	if err = errors.Join(err, kerr, aerr); err != nil {
+	if err = errors.Join(err, ferr, kerr, aerr); err != nil {
 		return launch.SuiteReport{}, err
 	}
 	seed, _ := json.Marshal(q.Seed) // of strings alone

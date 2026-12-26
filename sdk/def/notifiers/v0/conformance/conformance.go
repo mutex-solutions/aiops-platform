@@ -75,6 +75,16 @@ type Message struct {
 // (ADR-059 decision 32). Run calls it once per case.
 type Mount func(t *testing.T) (Subject, *kernel.Root)
 
+// Obligations are the ids of the cases of the obligations half, in the order Run runs them.
+var Obligations = ids(obligations)
+
+func ids(cs []check) (out []string) {
+	for _, c := range cs {
+		out = append(out, c.id)
+	}
+	return out
+}
+
 type check struct {
 	id  string
 	run func(e *env)
@@ -315,7 +325,7 @@ func (e *env) receives() (first notifiers.Class) {
 	e.mount(kernel.Define(kernel.Plugin{ID: "conformance/router", Inject: []kernel.Dep{kernel.Need(notifiers.Key)},
 		Apply: func(c *kernel.Context, _ any) error {
 			for _, class := range notifiers.Classes() {
-				if first == "" && len(notifiers.Key.Of(c).Targets(as(e.t, "acme"), class)) > 0 {
+				if names, _ := notifiers.Key.Of(c).Targets(as(e.t, "acme"), class); first == "" && len(names) > 0 {
 					first = class
 				}
 			}

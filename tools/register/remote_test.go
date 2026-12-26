@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 import (
@@ -85,8 +87,9 @@ func TestRemoteWire(t *testing.T) {
 					Modes: e.Modes, Mark: e.Mark}
 				if !slices.Equal(got.Names, want.Names) || !slices.Equal(got.Modules, want.Modules) || !slices.Equal(got.Modes, want.Modes) ||
 					got.Form != want.Form || got.Behind != want.Behind || got.Pin != want.Pin || got.Licence != want.Licence ||
-					got.Verdict != want.Verdict || got.Mark != want.Mark || e.Default == nil || *e.Default {
-					t.Errorf("the entry %s reads %+v, want %+v and default false", id, got, want)
+					got.Verdict != want.Verdict || got.Mark != want.Mark || e.Default == nil || *e.Default != (id == "protobuf-go") {
+					// telemetry-otlp of aiops-base links the messages, and no row that a profile ships links grpc-go
+					t.Errorf("the entry %s reads %+v, want %+v, and default for protobuf-go alone", id, got, want)
 				}
 				for _, dir := range []string{"sdk/remote", "sdk/remotehost", "tools/adaptergen", "plugins/remote", "internal/remotesuite", "test/remotewire"} {
 					if !slices.ContainsFunc(e.Importers, func(im importer) bool { return im.Dir == dir && !im.Tests && im.Decision != "" }) {

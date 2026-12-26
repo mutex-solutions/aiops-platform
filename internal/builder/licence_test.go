@@ -148,7 +148,7 @@ func TestClassify(t *testing.T) {
 }
 
 // moduleDir writes the files of a module into a directory and returns it.
-func moduleDir(t *testing.T, files map[string]string) string {
+func moduleDir(t testing.TB, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
 	for name, data := range files {

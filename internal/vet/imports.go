@@ -39,6 +39,7 @@ const (
 	docModZip   = "ADR-044, Consequences; the owner's decision of 2026-11-24"
 	docRemote   = "07-c4-plugin-sdk.md:32; ADR-054 decision 57"
 	docGuard    = "07-c4-plugin-sdk.md §1.1; ADR-065, addition of 2026-12-23 (T04)"
+	docReadtool = "07-c4-plugin-sdk.md §1.1; ADR-053 decision 28"
 	docGate     = "07-c4-plugin-sdk.md §1.1; ADR-066 decision 5"
 	docInProc   = "ADR-054 decisions 56 and 57; ADR-041 decision 28"
 	docTestdata = "ADR-054 decision 40; ADR-060 decision 22"
@@ -51,11 +52,13 @@ const (
 // builder, the launcher of aiopsctl, and the part that runs the container runtime
 // (ADR-047 decision 38), with the runner of the binary that drives a remote process,
 // which holds the Unix dial (ADR-044 decisions 32 and 45); builderLibs are the modules
-// that only the builder links (ADR-044, Consequences).
+// that only the builder links (ADR-044, Consequences). go-spew, which the classifier links too, is not
+// among them: the client of the Kubernetes API brings it into a server binary (ADR-044, addition of
+// 2026-12-24).
 var (
 	toolbox = []string{"internal/plugingen", "internal/vet", "internal/authoring", "internal/packsuite", "templates", "internal/builder", "internal/aiopsctl",
 		"internal/container", "internal/remotesuite"}
-	builderLibs = []string{"golang.org/x/tools", "github.com/google/licenseclassifier/v2", "github.com/sergi/go-diff", "github.com/davecgh/go-spew"}
+	builderLibs = []string{"golang.org/x/tools", "github.com/google/licenseclassifier/v2", "github.com/sergi/go-diff"}
 )
 
 func isToolbox(p string) bool {
@@ -155,9 +158,22 @@ var fakeHomes = []string{"sdk/def/", "sdk/testkit/", "test/", "cmd/aiopsctl/", s
 // those two plugins alone import (ADR-064 decision 8, its note of 2026-12-22).
 const sqlSite = "internal/sqlsite"
 
-// sqlPair reports whether imp is that package in a test of a plugin directory of the pair.
-func sqlPair(name string, test bool, imp string) bool {
-	return test && (name == "sql-postgres" || name == "sql-platform") && imp == modPath+"/"+sqlSite
+// slackReplay plays the workspace behind chat-surface-slack, for the tests of that plugin and for the
+// replay of its bundle over real rows (ADR-066, the addition on the Slack bundle).
+const slackReplay = "internal/slackreplay"
+
+// oncallReplay plays the engine behind on-call-provider-external, for the tests of that plugin and for the
+// replay of its bundle over real rows (ADR-055, the external provider as built).
+const oncallReplay = "internal/oncallreplay"
+
+// harnessReplay plays the process behind harness-external, for the tests of that plugin and for the replay of
+// its bundle over real rows (ADR-003, as built).
+const harnessReplay = "internal/harnessreplay"
+
+// farEnd reports whether imp is one of those packages in a test of a plugin directory that it is for.
+func farEnd(name string, test bool, imp string) bool {
+	return test && ((name == "sql-postgres" || name == "sql-platform") && imp == modPath+"/"+sqlSite || name == "chat-surface-slack" && imp == modPath+"/"+slackReplay ||
+		name == "on-call-provider-external" && imp == modPath+"/"+oncallReplay || name == "harness-external" && imp == modPath+"/"+harnessReplay)
 }
 
 func isStd(p string) bool { return !strings.Contains(strings.SplitN(p, "/", 2)[0], ".") }
@@ -169,6 +185,7 @@ func isTestkit(p string) bool   { return hasPath(p, modPath+"/sdk/testkit") }
 func isSDKPlugin(p string) bool { return hasPath(p, modPath+"/sdk/plugin") }
 func isGate(p string) bool      { return hasPath(p, modPath+"/sdk/gate") }
 func isGuard(p string) bool     { return hasPath(p, modPath+"/sdk/guard") }
+func isReadtool(p string) bool  { return hasPath(p, modPath+"/sdk/readtool") }
 func isEntity(p string) bool    { return hasPath(p, modPath+"/sdk/entity") }
 func isRemote(p string) bool    { return hasPath(p, modPath+"/sdk/remote") }
 func isHost(p string) bool      { return hasPath(p, modPath+"/sdk/remotehost") }
@@ -259,6 +276,10 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 		if !(std || tk) {
 			add("sdk/guard imports the standard library only (sdk/testkit too in tests)", docGuard)
 		}
+	case hasPath(rel, "sdk/readtool"):
+		if !(std || isKernel(imp) || isDef(imp) || tk) {
+			add("sdk/readtool imports the standard library, sdk/kernel and sdk/def only (sdk/testkit too in tests)", docReadtool)
+		}
 	case hasPath(rel, "sdk/remote"):
 		// The cross tests of the kernel side run it against sdk/remotehost.
 		host := test && hasPath(rel, "sdk/remote/kernelside") && isHost(imp)
@@ -282,8 +303,8 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 		// tests included, and never sdk/remotehost (ADR-054 decision 57; ADR-063 decisions 9
 		// and 11).
 		proxy := seg[1] == "remote" && (remoteLib(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
-		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || isGate(imp) || isGuard(imp) || isEntity(imp) || hasPath(imp, modPath+"/plugins/"+seg[1]) || isAPI(imp) || proxy || sqlPair(seg[1], test, imp) || third || tk) {
-			add("a plugin imports the SDK, the messages of an API under sdk/remote/api, its own packages and the upstream modules the register lists it for only, the proxy plugin plugins/remote also the module sdk/remote but not sdk/remotehost, and the tests of sql-postgres and sql-platform also internal/sqlsite; never another plugin, boot, loader, cmd, test, dist", docPlugin)
+		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || isGate(imp) || isGuard(imp) || isReadtool(imp) || isEntity(imp) || hasPath(imp, modPath+"/plugins/"+seg[1]) || isAPI(imp) || proxy || farEnd(seg[1], test, imp) || third || tk) {
+			add("a plugin imports the SDK, the messages of an API under sdk/remote/api, its own packages and the upstream modules the register lists it for only, the proxy plugin plugins/remote also the module sdk/remote but not sdk/remotehost, and the tests of sql-postgres and sql-platform also internal/sqlsite those of chat-surface-slack internal/slackreplay and those of on-call-provider-external internal/oncallreplay; never another plugin, boot, loader, cmd, test, dist", docPlugin)
 		}
 	case hasPath(rel, "contrib") && len(seg) > 2:
 		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || hasPath(imp, modPath+"/contrib/"+seg[1]) || third || tk) {
@@ -297,7 +318,7 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 		own := len(seg) > 2 && hasPath(imp, modPath+"/examples/"+seg[1])
 		all := (test || rel == "examples/examples.go") && hasPath(imp, modPath+"/examples")
 		remote := main && len(seg) == 5 && seg[2] == "cmd" && (isHost(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
-		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || isGate(imp) || isGuard(imp) || isEntity(imp) || own || all || remote || tk) {
+		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || isGate(imp) || isGuard(imp) || isReadtool(imp) || isEntity(imp) || own || all || remote || tk) {
 			add("an example imports the SDK and its own packages only (the other examples too in tests and in examples/examples.go, and the main package of a remote example at cmd/<name>/ also sdk/remotehost and sdk/remote/def/<name>/v<N>); never internal, a plugin, boot, loader, cmd, test, dist", docExample)
 		}
 	default:
@@ -320,6 +341,15 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 	}
 	if !test && imp == modPath+"/"+sqlSite {
 		add("only a test imports internal/sqlsite", docFake)
+	}
+	if !test && imp == modPath+"/"+slackReplay {
+		add("only a test imports internal/slackreplay", docFake)
+	}
+	if !test && imp == modPath+"/"+oncallReplay {
+		add("only a test imports internal/oncallreplay", docFake)
+	}
+	if !test && imp == modPath+"/"+harnessReplay {
+		add("only a test imports internal/harnessreplay", docFake)
 	}
 	if hasPath(rel, "cmd") && isDef(imp, "commands", "operations") {
 		add("no command code in a main: a package under cmd/ imports neither sdk/def/commands nor sdk/def/operations, tests included; every command is a row", docMain)

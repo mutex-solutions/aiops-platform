@@ -1,0 +1,6 @@
+# The jobs of the report may fail too: their incident is another one, with another rule.
+version: 1
+case: database-volume-full
+rootCause: workload:shop-east/shop/StatefulSet/shop-db
+rule: workload-down
+firstAlert: {from: 4m, to: 14m}

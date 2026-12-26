@@ -552,7 +552,8 @@ func TestInstallEnableDisableAndRemoveCallTheLibrary(t *testing.T) {
 		argv []string
 		want any
 	}{
-		{[]string{"plugin", "install", "artifact", "--profile", "dev", "--connect-wait", "5s", "--wait", "2m"},
+		{[]string{"plugin", "install", "aiops-chatops-slack", "--profile", "dev"}, operations.InstallRequest{Home: "/site", Profile: "dev", Spec: "aiops-chatops-slack"}},
+		{[]string{"plugin", "install", "./artifact", "--profile", "dev", "--connect-wait", "5s", "--wait", "2m"},
 			operations.InstallRequest{Home: "/site", Profile: "dev", Spec: "/work/artifact", ConnectWait: 5 * time.Second, Wait: 2 * time.Minute}},
 		{[]string{"plugin", "enable", "connector-x:logs", "--profile", "dev"}, operations.RowRequest{Home: "/site", Profile: "dev", Row: "connector-x:logs"}},
 		{[]string{"plugin", "disable", "connector-x:logs"}, operations.RowRequest{Home: "/site", Row: "connector-x:logs"}},

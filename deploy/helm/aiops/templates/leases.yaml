@@ -1,0 +1,100 @@
+{{- /* The accounts of the write path to this cluster (ADR-019 decisions 2 and 5). Nothing of ours makes a
+role at run time, and the issuer reads no Secret: one of the type for account tokens would give it a
+credential that never ends. */}}
+{{- $l := dict "root" $ "role" "leases" }}
+{{- $ns := .Values.controlNamespace }}
+{{- with .Values.kernel.leases }}
+{{- if .enabled }}
+{{- if and .allNamespaces .namespaces }}{{ fail "kernel.leases: list namespaces, or set allNamespaces, and not both" }}{{ end }}
+{{- if not (or .allNamespaces .namespaces) }}{{ fail "kernel.leases: list the namespaces whose workloads an approved action may change, or set allNamespaces: true" }}{{ end }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aiops-leases
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aiops-lease-issuer
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+automountServiceAccountToken: false
+---
+# Deleting this Secret ends the lease issuer at once.
+apiVersion: v1
+kind: Secret
+type: kubernetes.io/service-account-token
+metadata:
+  name: aiops-lease-issuer
+  namespace: {{ $ns }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+  annotations: {kubernetes.io/service-account.name: aiops-lease-issuer}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: aiops-lease-issuer
+  namespace: aiops-leases
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+rules:
+  - {apiGroups: [""], resources: [serviceaccounts/token], resourceNames: [lease-restart, lease-scale, lease-rollback, lease-delete-pod, lease-cordon], verbs: [create]}
+  - {apiGroups: [""], resources: [secrets], verbs: [create, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: aiops-lease-issuer
+  namespace: aiops-leases
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: aiops-lease-issuer}
+subjects: [{kind: ServiceAccount, name: aiops-lease-issuer, namespace: {{ $ns }}}]
+{{- $rules := dict
+  "lease-restart" (dict "apiGroups" (list "apps") "resources" (list "deployments" "statefulsets" "daemonsets") "verbs" (list "get" "patch"))
+  "lease-scale" (dict "apiGroups" (list "apps") "resources" (list "deployments/scale" "statefulsets/scale") "verbs" (list "get" "patch"))
+  "lease-rollback" (dict "apiGroups" (list "apps") "resources" (list "deployments") "verbs" (list "get" "patch"))
+  "lease-delete-pod" (dict "apiGroups" (list "") "resources" (list "pods") "verbs" (list "get" "delete"))
+  "lease-cordon" (dict "apiGroups" (list "") "resources" (list "nodes") "verbs" (list "get" "patch")) }}
+{{- $spaces := .namespaces }}
+{{- $all := .allNamespaces }}
+{{- range $name, $rule := $rules }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: aiops-leases
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ printf "aiops-%s" $name }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+rules: [{{ toJson $rule }}]
+{{- if or $all (eq $name "lease-cordon") }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "aiops-%s" $name }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ printf "aiops-%s" $name }}}
+subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: aiops-leases}]
+{{- else }}
+{{- range $spaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ printf "aiops-%s" $name }}
+  namespace: {{ . }}
+  labels: {{ include "aiops.labels" $l | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ printf "aiops-%s" $name }}}
+subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: aiops-leases}]
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

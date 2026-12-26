@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -180,7 +182,8 @@ type ProcessStatus struct {
 	Exit    int    // set in PhaseStopped
 	Detail  string // why the process stopped, one line
 	// Rows is each mounted row's state and what it waits for, set at settle and at every
-	// committed generation (ADR-059 decision 31 as amended; ADR-061 decision 21).
+	// committed generation (ADR-059 decision 31 as amended; ADR-061 decision 21), and again
+	// while a row that it shows is on its way to another state.
 	Rows []RowStatus
 }
 
@@ -305,6 +308,7 @@ type run struct {
 	out      *syncWriter
 	errw     *syncWriter
 	pub      *publisher
+	shown    Graph // of the rows that the status has; the goroutine of Run alone uses it
 	root     *kernel.Root
 	cat      *catalog
 	pc       *profileContext
@@ -429,7 +433,7 @@ func (r *run) run(ctx context.Context) int {
 	pc := &profileContext{profile: o.Profile, role: role, src: src, opt: opt, mods: mods, dist: dist, roles: roles,
 		signed: signed, release: o.Release, tie: tie, cat: cat, known: map[Digest]Composition{}, commits: make(chan struct{}, 1), guest: r.guest != nil,
 		build: o.Registry.Remote, limits: o.Limits.Remote(), given: map[string]remoteModule{}, stores: o.Stores, keepStores: o.KeepStores}
-	cat.remote, cat.module, cat.signer = pc.entry, pc.module, pc.signer
+	cat.remote, cat.module, cat.signer, cat.content = pc.entry, pc.module, pc.signer, pc.content
 	pc.box = &toolbox{Tools: cmp.Or[launch.Tools](o.Tools, launch.NoTools{}), p: pc, files: orNone(o.Files), shipped: orNone(o.Shipped), signed: o.Signed, lint: o.Lint, o: o}
 	r.ready = &latch{changed: func(v bool) { r.pub.update(func(s *ProcessStatus) { s.Ready = v }) }, booted: make(chan struct{})}
 	cfg, err := r.kernelConfig(cat, dist)
@@ -644,6 +648,10 @@ func (r *run) kernelConfig(cat *catalog, dist DistManifest) (kernel.Config, erro
 func (r *run) prepare(pc *profileContext, cat *catalog) error {
 	o := r.o
 	c := r.root.Context()
+	off := ReadKillSwitches(envOf(o.Env))
+	if off.TelemetryDisabled && !o.Command { // aiopsctl exports nothing anyway
+		fmt.Fprintf(r.errw, "warning: %s is set, so nothing is exported: the rule group platform-page-path hears nothing of this process and fires for ever, unless the ruler has it no more\n", EnvTelemetryDisabled)
+	}
 	pc.waits = &waits{withheld: map[string]map[string]string{}, shown: map[string]bool{}, changed: make(chan struct{}, 1)}
 	pc.drained = &drainedSet{cat: cat, durable: durableKeys(pc.signed.Serves), reg: map[drainedID]launch.DrainedFunc{}, armed: map[drainedKey]armed{}}
 	return errors.Join(
@@ -651,7 +659,7 @@ func (r *run) prepare(pc *profileContext, cat *catalog) error {
 		launch.CatalogKey.Provide(c, cat),
 		launch.CmdlineKey.Provide(c, cmdline{args: o.Args, flags: o.Flags, env: envOf(o.Env), stdio: o.Stdio, dir: o.Dir, environ: o.Environ}),
 		launch.ReadyKey.Provide(c, r.ready),
-		launch.KillSwitchesKey.Provide(c, switches(ReadKillSwitches(envOf(o.Env)))),
+		launch.KillSwitchesKey.Provide(c, switches(off)),
 		launch.AppExitKey.Provide(c, appExit{reqs: r.exits}),
 		launch.RemoteHandshakeKey.Provide(c, handshakes{signed: pc.signed}),
 		launch.SidecarsRecheckKey.Provide(c, recheck{root: r.root, keys: cat.keys, held: &r.held}),
@@ -857,6 +865,8 @@ func (r *run) loop(ctx context.Context) int {
 		case <-r.moved:
 			if r.pc.waits.following() || r.pc.hasScoped() { // no commit says that a copy moved
 				r.republish(ctx)
+			} else if r.pub.unsettled() { // nor that a row has come up
+				r.publishRows(ctx, r.shown)
 			}
 		}
 	}
@@ -883,6 +893,7 @@ func (r *run) republish(ctx context.Context) {
 // and returns what it read.
 func (r *run) publishRows(ctx context.Context, g Graph) StateView {
 	v := r.view(ctx, r.loader)
+	r.shown = g
 	r.pub.update(func(s *ProcessStatus) { s.Rows = rowStates(g, v) })
 	return v
 }
@@ -969,6 +980,16 @@ type publisher struct {
 	mu sync.Mutex
 	fn func(ProcessStatus)
 	st ProcessStatus
+}
+
+// unsettled reports whether the last status shows a row on its way: one that loads or unloads, one that
+// failed, which the restart policy may try again, or one that is PENDING and waits for nothing.
+func (p *publisher) unsettled() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.ContainsFunc(p.st.Rows, func(w RowStatus) bool {
+		return slices.Contains([]State{StateLoading, StateUnloading, StateFailed}, w.State) || w.State == StatePending && len(w.WaitsFor) == 0
+	})
 }
 
 func (p *publisher) update(f func(*ProcessStatus)) {

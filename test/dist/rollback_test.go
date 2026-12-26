@@ -69,6 +69,9 @@ func flipManifest(t *testing.T, p kernel.Plugin) []byte {
 // state of the tree stays known and the next generation is taken (08-profiles-roadmap-
 // adrs.md §1.6: a live Apply error is rolled back, not left in a failed rollback).
 func TestRollbackRestartsADependantThatFailedInTheGeneration(t *testing.T) {
+	if apart(t) {
+		return
+	}
 	var failNext atomic.Bool
 	flip := kernel.Define(kernel.Plugin{ID: "aiops-test/flip", Inject: []kernel.Dep{kernel.Need(toy.StoreKey)},
 		Apply: func(c *kernel.Context, _ any) error {

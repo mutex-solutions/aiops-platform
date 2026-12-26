@@ -1,0 +1,11 @@
+# The service of the orders gets less memory than its program takes to start, so the kernel ends each
+# new copy.
+version: 1
+id: orders-small-memory
+target: workload
+needs: [cluster]
+path: git
+inject:   {run: inject.sh, timeout: 2m}
+tookHold: {run: took-hold.sh, timeout: 10m}
+heal:     {run: heal.sh, timeout: 5m}
+healed:   {run: healed.sh, timeout: 15m}

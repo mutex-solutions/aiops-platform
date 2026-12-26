@@ -4,23 +4,87 @@ The profile {{ .Values.profile }} runs in {{ .Values.controlNamespace }}{{ if .V
 {{ if eq .Values.profile "self-host-full" -}}
 platformHealth.receiver is none: NOBODY HEARS that the kernel is dead or that no page can leave it.
 {{- else -}}
-Your alert router watches the kernel: aiopsctl prints the rules and the routes for it.
+Your alert router watches the kernel, and the kernel your alert router. This prints the rules and the routes for
+yours, and the patch for kernel.patch:
+  aiopsctl platform-health snippet --ingest {{ .Values.kernel.publicUrl | default "https://<this site>" }}/v1/ingest/signal-ingest-alert-webhook --platform-health <url> \
+    --metrics <the address at which your metrics store takes OTLP over HTTP>
 {{- end }}
 {{- else -}}
 The platform-health receiver hears when the kernel is silent or its page path is broken. Prove that it
-reaches a person, and ask that person: aiopsctl platform-health test
+reaches a person, and ask that person, with an aiopsctl whose profile cli lists aiops-stack-cli:
+  kubectl -n {{ .Release.Namespace }} port-forward service/metrics-store 8088:8080
+  aiopsctl platform-health test --url http://127.0.0.1:8088/alertmanager
+{{- $r := .Values.platformHealth.receiver }}
+{{- $url := dig "webhook" "url" "" $r }}
+{{- $told := or (dig "email" "password" "" $r) (regexMatch "[?@]" $url) }}
+{{- if $told }}
+
+A SECRET OF THE RECEIVER STANDS IN THE VALUES of this release, which Helm keeps in the cluster. Move it:
+{{- else if $url }}
+
+The webhook of the receiver stands in the values of this release, which Helm keeps in the cluster. If its
+address holds a token, as many have one in the path, move it:
 {{- end }}
-{{ if and .Values.metricsStore.enabled (not .Values.kernel.telemetryDisabled) (not .Values.kernel.telemetryToken) }}
-THE PAGE PATH IS NOT WATCHED YET. The kernel needs a token to write its own series:
-  aiopsctl service-token create --name kernel-telemetry --scope metrics:write
-  put "Bearer <the token>" into the Secret {{ .Values.kernel.secret }} under telemetry-authorization, and upgrade with
+{{- if or $told $url }}
+  sh secrets.sh --help says how --platform-health writes the Secret for platformHealth.receiver.secret
+{{- end }}
+{{- end }}
+{{- with .Values.kernel }}
+{{- if not (and .people.approvers .model.url .notices .leases.enabled .clusterName) }}
+
+NOT SET YET, each a value of the chart:
+{{- if not .people.issuer }}
+  kernel.people            nobody can sign in, so nobody asks, approves or hands over a secret
+{{- else if not .people.approvers }}
+  kernel.people.approvers  nobody approves an action, unless the first administrator names one
+{{- end }}
+{{- if not .model.url }}
+  kernel.model             no question is answered and no incident is investigated
+{{- end }}
+{{- if not .notices }}
+  kernel.notices           the notices of incidents, approvals and digests reach nobody
+{{- end }}
+{{- if not .leases.enabled }}
+  kernel.leases            this cluster is {{ if .readCluster }}read, and {{ end }}no action is offered on it
+{{- else if not .clusterName }}
+  kernel.clusterName       the accounts for actions are there, and no action is offered on this cluster
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{ if .Values.gateway.enabled -}}
+Once the first tenant is there, some minutes after the first start, this makes the service tokens by which the
+kernel and the dashboards read the stores, and hands over the secrets of the directory, such as the key of the
+model in secrets/llm-provider-openai-compatible/api-key. AIOPS_API_TOKEN is the token of a person of
+kernel.people.admins:
+  sh connect.sh --chart {{ .Values.controlNamespace }} --secrets secrets
+{{- if and (not .Values.kernel.telemetryDisabled) (not .Values.kernel.telemetryToken) }}
+THE PAGE PATH IS NOT WATCHED YET: the kernel writes its own series by one of those tokens, once you upgrade with
   --set kernel.telemetryToken=true
+{{- end }}
+{{- else -}}
+Each row that reads a store of yours has its credential as a secret, by the name in its auth.secret. This hands over
+secrets/<plugin>/<name>, with the token of a person of kernel.people.admins in AIOPS_API_TOKEN:
+  sh connect.sh --chart {{ .Values.controlNamespace }} --secrets secrets --secrets-only
+{{- end }}
+{{- if and .Values.gateway.enabled (eq .Values.gateway.secret "aiops-gateway-tls") }}
+The certificate of the gateway ends 365 days after secrets.sh made it, and then no agent gets in. This
+says when, and the second command makes the next one, also with another name. Give every name again:
+  kubectl -n {{ .Values.controlNamespace }} get secret aiops-gateway-tls -o jsonpath='{.data.cert\.pem}' | base64 -d | openssl x509 -noout -enddate
+  kubectl -n {{ .Values.controlNamespace }} get secret aiops-authority -o yaml | sh secrets.sh --renew - --namespace {{ .Values.controlNamespace }} --edge-host <name> | kubectl apply -f -
 {{ end }}
 {{- if .Values.dashboardUi.enabled }}
-The dashboards read through the gateway with a service token:
-  aiopsctl service-token create --name dashboards --scope metrics:read --scope logs:read --scope traces:read --scope profiles:read
-  put it into the Secret aiops-dashboard-ui under service-token, then
-  kubectl -n {{ .Values.controlNamespace }} rollout restart deployment dashboard-ui
+Incidents and changes are marked on them once the secret annotation-token of the row annotator has the
+token of a service account of the dashboards with the role Editor:
+  PUT /v1/admin/secrets/aiops%2Fannotator/annotation-token
 {{ end }}
 Both watchers of the page path run in this cluster, so its loss tells nobody. A receiver or a monitor
 outside of it does.
+
+An uninstall takes no data away: the volumes of the {{ if .Values.metricsStore.enabled }}stores in {{ .Release.Namespace }}, and those of the {{ end }}kernel{{ if .Values.objectStore.bundled }} and of
+the object store{{ end }} in {{ .Values.controlNamespace }}, stay with the Secrets that secrets.sh made, and an install of this name finds them again.
+This lists them, and with delete in place of get they and what they hold are gone:
+  kubectl get persistentvolumeclaims -n {{ .Values.controlNamespace }} -l app.kubernetes.io/instance={{ .Release.Name }}
+{{- if .Values.metricsStore.enabled }}
+  kubectl get persistentvolumeclaims -n {{ .Release.Namespace }} -l app.kubernetes.io/instance={{ .Release.Name }}
+{{- end }}

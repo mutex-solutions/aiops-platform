@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -14,11 +16,8 @@ import (
 // 2026-12-19). boot imports neither sdk/def/sql, sdk/def/durable nor the SQL driver: names are
 // computed here from the plugin id and entries are read as plain data.
 
-func durableKebabRE() *regexp.Regexp {
-	return regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
-}
-func durablePrefixRE() *regexp.Regexp { return regexp.MustCompile(`^[a-z][a-z0-9]*_$`) }
-func durableNameRE2() *regexp.Regexp  { return regexp.MustCompile(`^[a-z_][a-z0-9_]*$`) }
+//kernelcheck:allow-var a compiled pattern, which nothing writes
+var durablePrefixRE = regexp.MustCompile(`^[a-z][a-z0-9]*_$`)
 
 // DurableName derives the schema name and the name part of a plugin's roles from its
 // id: for the owner aiops the name with '-' written '_'; for any other owner the owner
@@ -28,7 +27,7 @@ func durableNameRE2() *regexp.Regexp  { return regexp.MustCompile(`^[a-z_][a-z0-
 func DurableName(pluginID string) (string, error) {
 	owner, name, ok := strings.Cut(pluginID, "/")
 	if !ok || strings.Contains(name, "/") || len(owner) > 128 || len(name) > 128 ||
-		!durableKebabRE().MatchString(owner) || !durableKebabRE().MatchString(name) {
+		!kebabRE.MatchString(owner) || !kebabRE.MatchString(name) {
 		return "", fmt.Errorf("plugin id %q is not <owner>/<name> in kebab-case", pluginID)
 	}
 	o, n := strings.ReplaceAll(owner, "-", "_"), strings.ReplaceAll(name, "-", "_")
@@ -47,13 +46,13 @@ func DurableName(pluginID string) (string, error) {
 // checking the prefix bound of 15 bytes, the name bound of 44 bytes and the whole name
 // of at most 63 bytes (ADR-064 decision 23).
 func DurableRoleName(prefix string, kind byte, name string) (string, error) {
-	if len(prefix) < 2 || len(prefix) > 15 || !durablePrefixRE().MatchString(prefix) {
+	if len(prefix) < 2 || len(prefix) > 15 || !durablePrefixRE.MatchString(prefix) {
 		return "", fmt.Errorf("role prefix %q must be [a-z][a-z0-9]*_ of at most 15 bytes", prefix)
 	}
 	if kind != 'p' && kind != 'm' && kind != 'w' && kind != 's' {
 		return "", fmt.Errorf("role kind %q is not one of p, m, w and s", string(rune(kind)))
 	}
-	if len(name) == 0 || len(name) > 44 || !durableNameRE2().MatchString(name) {
+	if len(name) == 0 || len(name) > 44 || !identRE.MatchString(name) {
 		return "", fmt.Errorf("role name %q is not a lowercase SQL identifier of at most 44 bytes", name)
 	}
 	r := prefix + string(kind) + "_" + name

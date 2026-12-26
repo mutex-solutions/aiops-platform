@@ -8,7 +8,8 @@
 # annotation source of each rule names the rules that it starts from.
 #
 # The series of an agent host have the label fleet_collector_id; those of a node have cluster and no
-# fleet_collector_id, and the name of the node as instance. An upgrade replaces this file, so set an alert
+# fleet_collector_id, and the name of the node as instance. The collectors of a cluster have both on the
+# series of themselves, with the label collector, and are no host. An upgrade replaces this file, so set an alert
 # aside in the ruler or the alert router and not here (ADR-026 decision 9). tools/rulelint checks the
 # file and writes rule_digest.
 groups:
@@ -18,9 +19,9 @@ groups:
       # hostMetrics are switched off is not reported as down.
       - alert: HostDown
         expr: |
-          max by (fleet_collector_id) (last_over_time(alloy_build_info{fleet_collector_id!=""}[1d]))
+          max by (fleet_collector_id) (last_over_time(alloy_build_info{fleet_collector_id!="", collector=""}[1d]))
           unless on (fleet_collector_id)
-          max by (fleet_collector_id) (last_over_time(alloy_build_info{fleet_collector_id!=""}[5m]))
+          max by (fleet_collector_id) (last_over_time(alloy_build_info{fleet_collector_id!="", collector=""}[5m]))
         for: 5m
         labels:
           rule_id: host-down
@@ -37,7 +38,7 @@ groups:
             Threshold: five minutes without a series, which are five scrapes, held for 5 more, so a restart raises nothing.
             An absent series is compared with the last day alone: this alert ends a day after the host went away, repaired or not. Revoke the agent of a host that is retired, and silence this alert once.
           source: ours
-          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+          rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
 
       - alert: NodeDown
         expr: |
@@ -58,7 +59,7 @@ groups:
             Threshold: 5 minutes, about when the cluster starts to move the pods away.
             A node that is cordoned raises nothing, since somebody works on it.
           source: kubernetes-mixin version-1.5.6 Apache-2.0 KubeNodeNotReady, changed
-          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+          rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
 
       - alert: HostFilesystemSpace
         expr: |
@@ -86,7 +87,7 @@ groups:
             {{ with printf "bottomk(1, node_filesystem_avail_bytes{fleet_collector_id=%[1]q, fstype!~\"tmpfs|ramfs|nfs.*|cifs|smb.*|fuse[.].*\"} / node_filesystem_size_bytes{fleet_collector_id=%[1]q} < 0.15 and node_filesystem_readonly{fleet_collector_id=%[1]q} == 0 and predict_linear(node_filesystem_avail_bytes{fleet_collector_id=%[1]q}[6h], 86400) < 0.01 * node_filesystem_size_bytes{fleet_collector_id=%[1]q})" $labels.fleet_collector_id | query -}}
             {{ with first . }}{{ .Labels.mountpoint }} on {{ .Labels.device }}, {{ humanizePercentage .Value }} left{{ end }}{{ end }}
           source: node-mixin v1.12.1 Apache-2.0 NodeFilesystemSpaceFillingUp, NodeFilesystemAlmostOutOfSpace, changed
-          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+          rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
 
       - alert: NodeFilesystemSpace
         expr: |
@@ -113,7 +114,7 @@ groups:
             {{ with printf "bottomk(1, node_filesystem_avail_bytes{cluster=%[1]q, instance=%[2]q, fleet_collector_id=\"\", fstype!~\"tmpfs|ramfs|nfs.*|cifs|smb.*|fuse[.].*\"} / node_filesystem_size_bytes{cluster=%[1]q, instance=%[2]q, fleet_collector_id=\"\"} < 0.12 and node_filesystem_readonly{cluster=%[1]q, instance=%[2]q, fleet_collector_id=\"\"} == 0 and predict_linear(node_filesystem_avail_bytes{cluster=%[1]q, instance=%[2]q, fleet_collector_id=\"\"}[6h], 86400) < 0.01 * node_filesystem_size_bytes{cluster=%[1]q, instance=%[2]q, fleet_collector_id=\"\"})" $labels.cluster $labels.node | query -}}
             {{ with first . }}{{ .Labels.mountpoint }} on {{ .Labels.device }}, {{ humanizePercentage .Value }} left{{ end }}{{ end }}
           source: node-mixin v1.12.1 Apache-2.0 NodeFilesystemSpaceFillingUp, NodeFilesystemAlmostOutOfSpace, changed
-          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+          rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
 
       - alert: HostMemory
         expr: |
@@ -135,7 +136,7 @@ groups:
             {{ humanizePercentage $value }} of its memory is available.
             Threshold: 10 % for 15 minutes. What is available counts the caches that the kernel can drop, so a host below it is near the point where a process is killed.
           source: node-mixin v1.12.1 Apache-2.0 NodeMemoryHighUtilization, changed
-          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+          rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
 
       - alert: NodeMemory
         expr: |
@@ -156,7 +157,7 @@ groups:
             {{ humanizePercentage $value }} of its memory is available.
             Threshold: 10 % for 15 minutes. What is available counts the caches that the kernel can drop, so a host below it is near the point where a process is killed.
           source: node-mixin v1.12.1 Apache-2.0 NodeMemoryHighUtilization, changed
-          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+          rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
 
       - alert: HostFilesystemReadOnly
         expr: |
@@ -183,7 +184,7 @@ groups:
             {{ with printf "topk(1, node_filesystem_readonly{fleet_collector_id=%[1]q, fstype!~\"tmpfs|ramfs|nfs.*|cifs|smb.*|fuse[.].*\"} == 1 and min_over_time(node_filesystem_readonly{fleet_collector_id=%[1]q}[1d]) == 0)" $labels.fleet_collector_id | query -}}
             {{ with first . }}{{ .Labels.mountpoint }} on {{ .Labels.device }}{{ end }}{{ end }}
           source: ours
-          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+          rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
 
       - alert: NodeFilesystemReadOnly
         expr: |
@@ -209,7 +210,7 @@ groups:
             {{ with printf "topk(1, node_filesystem_readonly{cluster=%[1]q, instance=%[2]q, fleet_collector_id=\"\", fstype!~\"tmpfs|ramfs|nfs.*|cifs|smb.*|fuse[.].*\"} == 1 and min_over_time(node_filesystem_readonly{cluster=%[1]q, instance=%[2]q, fleet_collector_id=\"\"}[1d]) == 0)" $labels.cluster $labels.node | query -}}
             {{ with first . }}{{ .Labels.mountpoint }} on {{ .Labels.device }}{{ end }}{{ end }}
           source: ours
-          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+          rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
 
       - alert: HostClockDrift
         expr: |
@@ -232,7 +233,7 @@ groups:
             Times in its logs, traces and tokens do not fit those of other hosts.
             Thresholds: 0.05 s off, more than a call between two hosts takes, or no source of time and an error of 16 s, at which the kernel itself calls its clock not synchronised; held for 10 minutes, so a correction that is under way ends first.
           source: node-mixin v1.12.1 Apache-2.0 NodeClockSkewDetected, NodeClockNotSynchronising, changed
-          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+          rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5
 
       - alert: NodeClockDrift
         expr: |
@@ -254,4 +255,4 @@ groups:
             Times in its logs, traces and tokens do not fit those of other hosts.
             Thresholds: 0.05 s off, more than a call between two hosts takes, or no source of time and an error of 16 s, at which the kernel itself calls its clock not synchronised; held for 10 minutes, so a correction that is under way ends first.
           source: node-mixin v1.12.1 Apache-2.0 NodeClockSkewDetected, NodeClockNotSynchronising, changed
-          rule_digest: sha256:23c766bd529b8517987f0b352e68e17d69e2bed156187ad0cf2d0bb241a3bd90
+          rule_digest: sha256:4038086887d848dd8e24afc12188766215bf0685d448fc7ffbe279597ef5e1e5

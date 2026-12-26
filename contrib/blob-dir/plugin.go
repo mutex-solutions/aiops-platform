@@ -168,7 +168,10 @@ func place(ctx context.Context, scope string) (string, error) {
 
 // prune removes at and what is above it, up to the first directory that holds something.
 func prune(dir *os.Root, at string) {
-	for at != objects && dir.Remove(at) == nil {
+	for at != objects {
+		if err := dir.Remove(at); err != nil && !absent(err) {
+			break
+		}
 		at = path.Dir(at)
 	}
 }

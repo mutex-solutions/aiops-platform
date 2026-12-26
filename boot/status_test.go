@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -48,6 +49,28 @@ func TestRunPublishesTheRowsAtSettle(t *testing.T) {
 	if r, ok := got["off"]; ok || len(got) != 4 {
 		t.Errorf("rows %+v: a disabled row is listed (%+v)", got, r)
 	}
+	stopAndWait(t, f, done)
+}
+
+// A row that settle left on its way, as on a loaded host, has another state later, which no commit says.
+func TestTheStatusFollowsARowThatWasOnItsWay(t *testing.T) {
+	release := make(chan struct{})
+	late := toy(toySpec{id: "t/late", apply: func(c *kernel.Context, _ any) error {
+		select {
+		case <-release:
+		case <-c.Std().Done():
+		}
+		return c.Std().Err()
+	}})
+	f := newFixture(t, "- insert:\n    - {id: store, plugin: t/store, roles: [api]}\n    - {id: late, plugin: t/late, roles: [api]}\n", late)
+	f.opt.Limits.SettleBound = 40 * time.Millisecond
+	done := f.start(t.Context())
+	f.waitReady(t, done)
+	if got := rowsByID(f.lastStatus().Rows)["late"]; got.State != StateLoading {
+		t.Errorf("the row is %+v at settle, want LOADING", got)
+	}
+	close(release)
+	f.waitFor(t, done, func(s ProcessStatus) bool { return rowsByID(s.Rows)["late"].State == StateActive })
 	stopAndWait(t, f, done)
 }
 

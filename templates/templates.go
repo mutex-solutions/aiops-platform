@@ -2,7 +2,7 @@
 
 // Package templates holds the templates of aiopsctl plugin new, embedded in aiopsctl
 // (ADR-060 decision 24; 07-c4-plugin-sdk.md:1549-1559): a Go template for each registry
-// that exists, echoers, stampers and commands (ADR-061 decision 6), and the template of
+// that exists, echoers, stampers and commands (ADR-061 decision 6) and signals, and the template of
 // a connector pack with no code (ADR-047 decision 12). Every template file carries the
 // suffix .tmpl, so the Go tool builds none of them; each is a text/template rendered
 // with Data, and its path, without the suffix, is the path it is written to.
@@ -37,23 +37,29 @@ import (
 // one directory per registry, remote/ for every remote Go form, in which the directory
 // _name_ is written as the plugin's name, and connector/.
 //
-//go:embed all:shared all:go all:echoers all:stampers all:commands all:connector all:remote all:python all:python-echoers all:python-stampers
+//go:embed all:shared all:go all:echoers all:signals all:stampers all:commands all:connector all:remote all:python all:python-echoers all:python-signals all:python-stampers
 var FS embed.FS
 
 // Registries are the registries that have a Go template, sorted.
-var Registries = []string{"commands", "echoers", "stampers"}
+var Registries = []string{"commands", "echoers", "signals", "stampers"}
 
 // RemoteRegistries are those that have a remote Go form, the registries whose definition
 // is marked contrib (ADR-061 decision 50; ADR-063 decisions 14 and 48), sorted.
-var RemoteRegistries = []string{"echoers", "stampers"}
+var RemoteRegistries = []string{"echoers", "signals", "stampers"}
 
 // PythonRegistries are those that have a Python template, the registries whose definition
 // is marked contrib, which are the ones whose contributions run as remote code (ADR-061
 // decision 51; ADR-063 decision 19), sorted.
-var PythonRegistries = []string{"echoers", "stampers"}
+var PythonRegistries = []string{"echoers", "signals", "stampers"}
 
 // Connector names the template of a connector pack.
 const Connector = "connector"
+
+// names writes a list of registries as a sentence has it.
+func names(regs []string) string {
+	last := len(regs) - 1
+	return strings.Join(regs[:last], ", ") + " and " + regs[last]
+}
 
 // Data is what a template is rendered with.
 type Data struct {
@@ -131,7 +137,7 @@ func Render(registry string, d Data) (map[string][]byte, error) {
 			dirs = []string{"shared", "go", registry}
 			if d.Remote {
 				if !slices.Contains(RemoteRegistries, registry) {
-					return nil, fmt.Errorf("no remote form of the registry %q, which has no remote contribution: the remote forms are those of %s", registry, strings.Join(RemoteRegistries, " and "))
+					return nil, fmt.Errorf("no remote form of the registry %q, which has no remote contribution: the remote forms are those of %s", registry, names(RemoteRegistries))
 				}
 				if word := "./" + d.Name; len(word) > 128 {
 					return nil, fmt.Errorf("the entrypoint of the remote Go form of %s is %s, a word of %d bytes, over the 128-byte bound of a word of an entrypoint: name the plugin otherwise", d.ID, word, len(word))
@@ -140,7 +146,7 @@ func Render(registry string, d Data) (map[string][]byte, error) {
 			}
 		case "python":
 			if !slices.Contains(PythonRegistries, registry) {
-				return nil, fmt.Errorf("no Python template for the registry %q, which is not marked contrib: the Python forms are those of %s", registry, strings.Join(PythonRegistries, " and "))
+				return nil, fmt.Errorf("no Python template for the registry %q, which is not marked contrib: the Python forms are those of %s", registry, names(PythonRegistries))
 			}
 			if len(d.PyPackage) > 128 {
 				return nil, fmt.Errorf("the entrypoint of the Python form of %s is python -m %s, a word of %d bytes, over the 128-byte bound of a word of an entrypoint: name the plugin otherwise", d.ID, d.PyPackage, len(d.PyPackage))

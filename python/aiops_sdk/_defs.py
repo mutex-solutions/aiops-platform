@@ -66,3 +66,14 @@ class Contribution:
     """The base of a generated base class: the registry key that a contribution provides."""
 
     key: Key | None = None
+
+
+class DefinitionError(Exception):
+    """The base of the errors that the proto of a definition declares in its enum ``Error``.
+
+    A caller of a contribution tells such an error from every other one: it crosses as
+    UNKNOWN with its text, and with ``name`` in the trailer ``aiops-error`` of a call of the
+    definition whose module holds the class (ADR-041 decision 10).
+    """
+
+    name = ""

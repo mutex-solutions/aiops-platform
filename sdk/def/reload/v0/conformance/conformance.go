@@ -21,7 +21,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
@@ -151,19 +150,6 @@ func Run(t *testing.T, mount Mount) {
 			}
 		})
 
-		rec.Run(t, "reload.O9 a record of what a person did is no submission", func(t *testing.T) {
-			u := use(t, mount)
-			if err := u.rl.Audit(t.Context(), audit.Record{Actor: "uid 7", Action: "plugin.purge", Object: "acme/ledger"}); err != nil {
-				t.Errorf("Audit = %v", err)
-			}
-			if err := u.rl.Audit(t.Context(), audit.Record{Actor: "uid 7"}); !errors.Is(err, audit.ErrInvalid) {
-				t.Errorf("Audit of a record with no action = %v, want ErrInvalid", err)
-			}
-			if id := u.submit(); id != 1 {
-				t.Errorf("the operation after Audit has the id %d, want 1", id)
-			}
-		})
-
 		rec.Run(t, "reload.O10 a judge whose row is leaving is passed over", func(t *testing.T) {
 			for name, x := range map[string]struct {
 				leaves int32 // the call in which the row leaves, 0 for before the first
@@ -218,9 +204,6 @@ func Run(t *testing.T, mount Mount) {
 			}
 			if err := u.rl.Judge(u.c, "late", func(context.Context, launch.Plan) ([]composition.RowReport, error) { return nil, nil }); !errors.Is(err, reload.ErrClosed) {
 				t.Errorf("Judge after release = %v, want ErrClosed", err)
-			}
-			if err := u.rl.Audit(t.Context(), audit.Record{Action: "late"}); !errors.Is(err, reload.ErrClosed) {
-				t.Errorf("Audit after release = %v, want ErrClosed", err)
 			}
 			if r, ok := u.rl.Result(id); !ok || r.Status != reload.Passed {
 				t.Errorf("Result(%d) after release = %+v, %v; want it passed", id, r, ok)

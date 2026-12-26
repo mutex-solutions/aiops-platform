@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	health "github.com/mutex-solutions/aiops-platform/sdk/def/health/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
@@ -33,7 +34,7 @@ func TestRowProvidesAndInjectsTheAllowedKeys(t *testing.T) {
 	for _, d := range Plugin.Inject {
 		needs = append(needs, d.Key().Name())
 	}
-	if want := []string{launch.ModuleTableKey.Name(), launch.AvailabilityRecheckKey.Name(), kernel.LoggerKey.Name(), metrics.Key.Name()}; !slices.Equal(needs, want) {
+	if want := []string{launch.ModuleTableKey.Name(), launch.AvailabilityRecheckKey.Name(), kernel.LoggerKey.Name(), metrics.Key.Name(), health.Key.Name()}; !slices.Equal(needs, want) {
 		t.Fatalf("Inject = %v, want %v", needs, want)
 	}
 }

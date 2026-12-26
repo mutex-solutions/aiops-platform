@@ -5,6 +5,7 @@ package deploy_test
 import (
 	"crypto/sha256"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,9 +13,17 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/mutex-solutions/aiops-platform/dist"
+	"github.com/mutex-solutions/aiops-platform/test/internal/charts"
 )
 
-const mirrorDir = root + "/deploy/mirror"
+const (
+	mirrorDir  = root + "/deploy/mirror"
+	agentChart = root + "/agent/chart/aiops-agent"
+)
 
 // The list of the mirror script is that of the register: each image that a chart or a compose file
 // has a user pull, by its digest (08-profiles-roadmap-adrs.md section 4.1).
@@ -23,6 +32,11 @@ func TestTheMirrorListIsThatOfTheRegister(t *testing.T) {
 	seen := map[string]bool{}
 	for _, e := range register(t) {
 		if !slices.Contains(texts(e.fields["modes"]), "pull") {
+			continue
+		}
+		// An upstream whose plugin the release holds back has nothing to do at a site (ADR-003 decision 11).
+		bundle, _ := e.fields["bundle"].(string)
+		if _, err := fs.Stat(dist.Withheld(), "bundles/"+bundle+"/bundle.yaml"); err == nil {
 			continue
 		}
 		l, _ := e.fields["images"].([]any)
@@ -94,5 +108,71 @@ func TestTheMirrorScript(t *testing.T) {
 		if out, err := run(strings.Fields(args)...); err == nil || !strings.Contains(out, says) {
 			t.Errorf("%s: %v: %s", args, err, out)
 		}
+	}
+}
+
+// With the values that the script names, every image of both charts comes from the mirror, at the path
+// to which the script copies it.
+func TestTheMirrorServesBothCharts(t *testing.T) {
+	const to = "mirror.example.org/site"
+	list := read(t, mirrorDir+"/images.txt")
+	under := func(chart string, all []charts.Resource) {
+		t.Helper()
+		n := 0
+		for _, image := range charts.Images(all) {
+			if strings.HasPrefix(image, "<nil>@") {
+				continue // of a collector, for which the operator has the repository
+			}
+			n++
+			path, digest, _ := strings.Cut(image, "@")
+			repo, ours := strings.CutPrefix(path, to+"/")
+			repo, _, _ = strings.Cut(repo, ":")
+			i := strings.Index(list, digest)
+			if !ours || i < 0 && !strings.HasPrefix(repo, "aiops/") || i >= 0 && !strings.Contains(list[strings.LastIndex(list[:i], "\n")+1:i], repo) {
+				t.Errorf("%s pulls %s, which is not where the mirror has it", chart, image)
+			}
+		}
+		if n < 4 {
+			t.Errorf("%s has %d images", chart, n)
+		}
+	}
+	out, err := exec.CommandContext(t.Context(), "sh", mirrorDir+"/mirror.sh", "--to", to, "--dry-run").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	h := charts.New(t, serverChart, packaged...)
+	var values map[string]any
+	if err := yaml.Unmarshal([]byte(read(t, serverChart+"/values.yaml")), &values); err != nil {
+		t.Fatal(err)
+	}
+	set := "kernel.image=" + to + "/aiops/aiops@sha256:" + strings.Repeat("2", 64) + ",global.imageRegistry=" + to
+	for _, role := range []string{"gateway", "metricsStore", "profilesStore", "objectStore"} {
+		set += "," + role + ".image=" + to + "/" + strings.TrimPrefix(fmt.Sprint(charts.At(values, role, "image")), "docker.io/")
+	}
+	under("aiops", render(t, h, webhook, "--set", set))
+
+	a := charts.New(t, agentChart, "k8s-monitoring-4.6.0.tgz")
+	for _, key := range []string{"k8s-monitoring.global.image.registry=$to", "k8s-monitoring.global.imageRegistry=$to", "ctl.authorities=$to/grafana/alloy"} {
+		key = strings.ReplaceAll(key, "$to", to)
+		if !strings.Contains(string(out), key) {
+			t.Errorf("the script does not name %s", key)
+		}
+	}
+	all, err := a.Render(t, "aiops-agent", "telemetry", read(t, root+"/test/agent/testdata/cluster/all.yaml"), "--set", "enrol.tokenSecret=a,ctl.image="+to+"/aiops/aiopsctl@sha256:"+strings.Repeat("1", 64)+
+		",k8s-monitoring.global.image.registry="+to+",k8s-monitoring.global.imageRegistry="+to+",ctl.authorities="+to+"/grafana/alloy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	under("aiops-agent", all)
+	collectors := 0
+	for _, r := range all {
+		if r["kind"] == "Alloy" {
+			if collectors++; charts.At(r, "spec", "global", "image", "registry") != to {
+				t.Errorf("the collector %v pulls from %v", charts.At(r, "metadata", "name"), charts.At(r, "spec", "global", "image", "registry"))
+			}
+		}
+	}
+	if collectors != 4 {
+		t.Errorf("%d collectors, want the four", collectors)
 	}
 }

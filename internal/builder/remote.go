@@ -26,7 +26,8 @@ const RemoteBinary = "runtime-remote"
 // decisions 42 and 44; G3-D41). The file runs TestActivation and TestSuites through
 // internal/remotesuite, on the root of sdk/testkit with the fakes of the fixed needs of the
 // proxy fiber, sidecars, launch and tenants, and of pii (decision 32). It passes, of each served major marked
-// contrib, the fake of its registry and the obligations half of its suite, and of each
+// contrib, the fake of its registry and the obligations half of its suite, which for signals reads
+// the payloads of the plugin's fixtures from the run directory (decision 33), and of each
 // marked callback the key, the hooks marked remote at each of their stages, the fake, and
 // the dispatch of each hook marked remote, which step 4 runs once per stage that the run's
 // plugin.yaml lists (ADR-063 decision 51; G4-D44). The value of the fake answers the
@@ -35,7 +36,10 @@ const RemoteBinary = "runtime-remote"
 // itself; the file has the forms of a uses entry that the class of the key has, a want alone
 // for metrics and tracer, which the proxy answers, and a need alone for a key that is
 // provider-bound (ADR-064 decision 39). It leaves out one that is bound on the consumer side,
-// credentials, whose callback is for a call in flight. A definition of sdk/def that marks a hook
+// credentials, whose callback is for a call in flight. The callbacks of llm and of tools are for a run in
+// flight, and the proxy answers them from the runs that it serves: the file has no wire form for them, and
+// for llm the fake alone, since that of tools is the fake of its registry. The suite of harnesses mounts the
+// fakes of tenants and of llm itself (ADR-041, the addition of 2026-12-24 on a remote harness). A definition of sdk/def that marks a hook
 // remote has an entry whose Fake checks the gate of each: an owner of it asks the
 // listeners what Asked<Word> of the fake of the definition returns, scrubbed by the fake of pii
 // (ADR-066 decision 7). The fakes of secrets and tenants hold what the seed
@@ -74,13 +78,20 @@ func RemoteSuiteTest(d boot.Distribution) ([]byte, error) {
 			Fake: func(_ string, seed launch.Seed) (kernel.Plugin, map[string]remotesuite.Dispatch) { return owners(%s) }},
 `, name, strings.Join(hooks, ", "), n, strings.Join(gates, ", "))
 			}
-			if sd.Remote == "contrib" {
+			if sd.Contrib() {
 				fmt.Fprintf(&imports, "\tc%d %q\n\tf%d %q\n", n, pkg+"/conformance", n, pkg+"/fake")
-				fmt.Fprintf(&contribs, `		{Name: %[1]q, Revision: %[2]d, Registry: func() (kernel.Plugin, func() []string) { r, p := f%[3]d.New(); return p, r.Inventory },
+				more, brings := "", ""
+				switch name {
+				case "signals": // what a sender sends is no suite's to say: the plugin's fixtures do
+					more = fmt.Sprintf(`, c%d.Fixtures(t, os.Getenv(remotesuite.RunVar)+"/fixtures/signals")...`, n)
+				case "harnesses": // beside the mint of the run
+					more, brings = ", tenants.MintKey", `Brings: []string{"llm", "tenants"}, `
+				}
+				fmt.Fprintf(&contribs, `		{Name: %[1]q, Revision: %[2]d, %[5]sRegistry: func() (kernel.Plugin, func() []string) { r, p := f%[3]d.New(); return p, r.Inventory },
 			Run: func(t *testing.T, mount func(t *testing.T) (*kernel.Fiber, *kernel.Root)) {
-				c%[3]d.Run(t, func(t *testing.T) (c%[3]d.Subject, *kernel.Root) { f, root := mount(t); return c%[3]d.Contribution(f), root })
+				c%[3]d.Run(t, func(t *testing.T) (c%[3]d.Subject, *kernel.Root) { f, root := mount(t); return c%[3]d.Contribution(f%[4]s), root })
 			}},
-`, name, sd.Suite, n)
+`, name, sd.Suite, n, more, brings)
 				continue
 			}
 			if sd.Remote == "no" {
@@ -108,8 +119,11 @@ func RemoteSuiteTest(d boot.Distribution) ([]byte, error) {
 				if sd.Classes[name].Provider == "bound" {
 					want = ""
 				}
-				if name == "metrics" || name == "tracer" { // the proxy answers both itself
+				switch name {
+				case "metrics", "tracer": // the proxy answers both itself
 					as, need, of = "_", "", ""
+				case "llm": // and these for the runs that it serves
+					as, of = "_", ""
 				}
 				if name == "tenants" { // the mint of the run is Tenants below, and its tenant has a record
 					fake = fmt.Sprintf("_, p := f%d.NewDirectory(seed.Tenant)", n)
@@ -326,7 +340,7 @@ func remoteMarks(d boot.Distribution, graph []Package, others ...[]Package) erro
 			switch pkg, err := defPackage(d, name, sd.Version, "marked "+sd.Remote); {
 			case err != nil:
 				errs = append(errs, err)
-			case sd.Remote == "contrib":
+			case sd.Contrib():
 				need(pkg+"/conformance", why)
 				need(rootModule+"/sdk/remote/def/"+name+"/v"+major, why)
 				if len(marked) > 0 {

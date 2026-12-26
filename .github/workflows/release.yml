@@ -1,0 +1,139 @@
+name: Release
+
+# The artifacts of a release, for a tag that is there (scripts/release/; ADR-044, the addition of 2026-12-25 on the
+# release job). It is started by hand and by nothing else: no push, no tag and no schedule starts it.
+#
+# A release takes two runs. The first one has no confirmation: the job prepare builds, signs and checks everything
+# and publishes nothing. Whoever is logged in can load an artifact of a run of a public repository, so what it keeps is
+# encrypted with the password of the release key, and beside it lie the sums, the provenance and the report of the
+# register, to read. The second run is given the words of the owner, "publish <tag> to <images>", and the id
+# of the first one: the job publish publishes the files of that run and builds none. publish.sh compares the
+# words again, and the sums with the signature of the release key. With any other words neither job runs.
+#
+# The environment release holds the key of the project: RELEASE_KEY, RELEASE_PUBLIC_KEY and RELEASE_KEY_PASSWORD, as
+# cosign generate-key-pair writes them. The owner of the repository sets who may approve a run in it. No run on the
+# runners of a variable gets the key: both jobs run on ubuntu-24.04.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag of the release, which is there, such as v0.1.0 or v0.1.0-rc.1
+        required: true
+      images:
+        description: The repository where the images stand
+        required: true
+        default: ghcr.io/mutex-solutions
+      confirmation:
+        description: "Empty to prepare. The owner's words to publish: publish <tag> to <images>"
+        required: false
+        default: ""
+      prepared:
+        description: "To publish: the id of the run that prepared the files"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  GOTOOLCHAIN: local
+  GOWORK: "off"
+  GOFLAGS: -mod=readonly -tags=grpcnotrace
+
+jobs:
+  prepare:
+    name: Build, sign and check, and publish nothing
+    if: ${{ inputs.confirmation == '' }}
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+          cache: false # a release is built from nothing that another job left
+      - name: The tag is of a commit of main
+        run: git merge-base --is-ancestor HEAD origin/main
+      - name: Pinned container runtime
+        run: |
+          make container-runtime
+          cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
+      - name: Build, sign and check
+        env:
+          TAG: ${{ inputs.tag }}
+          IMAGES: ${{ inputs.images }}
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+          RELEASE_PUBLIC_KEY: ${{ secrets.RELEASE_PUBLIC_KEY }}
+          AIOPS_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          [ -n "$RELEASE_KEY" ] && [ -n "$RELEASE_PUBLIC_KEY" ] && [ -n "$AIOPS_KEY_PASSWORD" ] || { echo "the environment release holds no release key with a password" >&2; exit 1; }
+          umask 077
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          printf '%s\n' "$RELEASE_KEY" > "$keys/release.key"
+          printf '%s\n' "$RELEASE_PUBLIC_KEY" > "$keys/release.pub"
+          unset RELEASE_KEY
+          AIOPS_RELEASE_KEY="$keys/release.key" make release-prepare RELEASE_VERSION="$TAG" RELEASE_IMAGES="$IMAGES" RELEASE_WORK="$RUNNER_TEMP/release"
+          mkdir "$RUNNER_TEMP/kept"
+          cd "$RUNNER_TEMP/release/files"
+          tar -cf - . | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:AIOPS_KEY_PASSWORD -out "$RUNNER_TEMP/kept/files.tar.enc"
+          cp SHA256SUMS SHA256SUMS.sigstore.json provenance.json provenance.json.sigstore.json register-*.txt images.txt release.pub "$RUNNER_TEMP/kept/"
+      - name: Keep the files, which nobody reads without the password
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-${{ inputs.tag }}
+          path: ${{ runner.temp }}/kept
+          if-no-files-found: error
+
+  publish:
+    name: Publish what was prepared, on the word of the owner
+    if: ${{ inputs.confirmation == format('publish {0} to {1}', inputs.tag, inputs.images) }}
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 60
+    permissions:
+      contents: write # the release of the repository
+      packages: write # the images
+      actions: read # the files of the run that prepared them
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+          cache: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-${{ inputs.tag }}
+          path: ${{ runner.temp }}/kept
+          run-id: ${{ inputs.prepared }}
+          github-token: ${{ github.token }}
+      - name: Read the files
+        env:
+          AIOPS_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          RELEASE_PUBLIC_KEY: ${{ secrets.RELEASE_PUBLIC_KEY }}
+        run: |
+          mkdir "$RUNNER_TEMP/files"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:AIOPS_KEY_PASSWORD -in "$RUNNER_TEMP/kept/files.tar.enc" | tar -C "$RUNNER_TEMP/files" -xf -
+          printf '%s\n' "$RELEASE_PUBLIC_KEY" | cmp - "$RUNNER_TEMP/files/release.pub"
+      - name: Publish
+        env:
+          TAG: ${{ inputs.tag }}
+          IMAGES: ${{ inputs.images }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+        run: make release-publish RELEASE_VERSION="$TAG" RELEASE_IMAGES="$IMAGES" RELEASE_FILES="$RUNNER_TEMP/files"

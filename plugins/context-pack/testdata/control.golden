@@ -1,0 +1,29 @@
+[[alerts e8854ee4149d4da9]]
+A control fails firing since 2027-01-12T09:14:00Z
+summary: 2 workloads run as root
+newest cluster: 1 of the alerts started within five minutes of the newest start, the first at 2027-01-12T09:14:00Z
+[[end alerts e8854ee4149d4da9]]
+
+[[group b087ad27543c6cec]]
+alerts of the incident: 1, active: 1, not shown: 0
+[[end group b087ad27543c6cec]]
+
+[[answer 8335701127e51f65]]
+Answer with one JSON object, with no text around it, and with every one of these keys:
+summary: text; what happened and to whom, in one to three sentences.
+cause: text; why it happened and how the evidence shows it. Say so when it is not known.
+rootCause: object with "kind", one of service, workload, host, namespace, cluster, unknown, and "names", a list of {"label", "value"} that name the entity as the alerts spell it; an empty list for unknown.
+evidence: list of {"result", "shows"}; the id of a tool result, such as r7, and what it shows in one sentence.
+suspectChangeId: text; the id of a change of the list that you were given, or empty.
+actionsTaken: list of texts; what you looked at.
+confidence: number from 0 to 1.
+followUps: list of texts; what a person should do or check next.
+[[end answer 8335701127e51f65]]
+
+[[footer 190667bcf1424516]]
+signal platform: tool-kubernetes-read, no Secret and no value of a ConfigMap
+no tool is offered for: metrics, logs, traces, profiles
+no ledger of changes is there, so nobody looked for a change
+nothing serves runbooks here, so nobody looked for one
+the kernel did not read host change evidence; the lines are in the logs, under evidence=change
+[[end footer 190667bcf1424516]]

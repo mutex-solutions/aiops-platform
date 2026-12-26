@@ -1,0 +1,3 @@
+# The row of aiops/loop-compaction as an artifact carries it: one row, disabled.
+- insert:
+    - {id: loop-compaction, plugin: aiops/loop-compaction, roles: [worker], enabled: false}

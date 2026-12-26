@@ -158,6 +158,9 @@ func (s *fleetSite) agent(tenant, id string) fleet.Agent {
 // of each tenant that starts is registered in time, one that polls gets an error, on which it goes
 // on, and what they said is in the inventory once the database is back.
 func TestRegisterSucceedsWithTheDatabaseDown(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	s := newFleetSite(t)
 	ids := map[string]string{"acme": s.enrol("acme", "one"), "globex": s.enrol("globex", "one")}
 	s.advance(time.Hour)

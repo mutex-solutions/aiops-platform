@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
 
 	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
@@ -21,6 +20,7 @@ import (
 	llm "github.com/mutex-solutions/aiops-platform/sdk/def/llm/v0"
 	llmproviders "github.com/mutex-solutions/aiops-platform/sdk/def/llmproviders/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	tenanttrees "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -30,14 +30,20 @@ const (
 	sendWait = 30 * time.Second // for a client to take one part of an answer
 )
 
-// serve opens the surface: the verifier of the keys, and the two routes on the internal listener.
+// serve opens the surface: the verifier of the keys, the two routes of their holders and the two by which
+// an administrator makes and deletes one, on the internal listener.
 // Its one wire format is that of chat completions (ADR-012 decision 13).
 func (g *gateway) serve(c *kernel.Context, mint tenants.Mint, ids identities.Registry, routes httpdef.Routes) error {
 	if err := ids.Register(c, issuer, verifier{g, c, mint}); err != nil {
 		return err
 	}
-	for pattern, h := range map[string]http.HandlerFunc{"POST /v1/llm/chat/completions": g.chat, "GET /v1/llm/models": g.models} {
-		if err := routes.Handle(c, httpdef.Route{Listener: httpdef.Internal, Pattern: pattern, Permission: tenants.ModelsUse, Handler: h}); err != nil && !errors.Is(err, httpdef.ErrListener) {
+	for _, r := range []struct {
+		pattern string
+		asks    tenants.Permission
+		do      http.HandlerFunc
+	}{{"POST /v1/llm/chat/completions", tenants.ModelsUse, g.chat}, {"GET /v1/llm/models", tenants.ModelsUse, g.models},
+		{"PUT /v1/admin/harness-keys/{instance}", tenants.SecretsWrite, g.makeKey}, {"DELETE /v1/admin/harness-keys/{instance}", tenants.SecretsWrite, g.dropKey}} {
+		if err := routes.Handle(c, httpdef.Route{Listener: httpdef.Internal, Pattern: r.pattern, Permission: r.asks, Handler: r.do}); err != nil && !errors.Is(err, httpdef.ErrListener) {
 			return err // a process of a role with no such listener serves the view alone
 		}
 	}
@@ -83,6 +89,8 @@ func faultOf(err error) *fault {
 		return &fault{http.StatusTooManyRequests, "overloaded", "the model is overloaded", full.RetryAfter}
 	case errors.Is(err, llmproviders.ErrRequest):
 		return &fault{http.StatusBadRequest, "request", err.Error(), 0}
+	case errors.Is(err, tenanttrees.ErrNoTree):
+		return &fault{http.StatusServiceUnavailable, "starting", "the rows of the tenant start: try again", time.Second}
 	}
 	// The error may name what is behind the gateway.
 	return &fault{http.StatusBadGateway, "failed", "the model did not answer", 0}
@@ -93,7 +101,7 @@ func (f *fault) body() any {
 }
 
 func (f *fault) write(w http.ResponseWriter) {
-	if f.status == http.StatusTooManyRequests {
+	if f.status == http.StatusTooManyRequests || f.status == http.StatusServiceUnavailable {
 		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(f.after.Seconds())))))
 	}
 	answer(w, f.status, f.body())
@@ -120,7 +128,7 @@ func (g *gateway) visit(ctx context.Context) (*run, func(), error) {
 	}
 	fail := func(err error) (*run, func(), error) { leave(); return nil, nil, err }
 	caller, _ := identities.FromContext(ctx)
-	instance, ours := strings.CutPrefix(caller.Subject(), issuer+"#")
+	instance, ours := llm.InstanceOf(caller.Subject())
 	if !ours || caller.Tenant() != h.Tenant() {
 		return fail(&fault{http.StatusUnauthorized, "key", "the request carries no key of an instance", 0})
 	}

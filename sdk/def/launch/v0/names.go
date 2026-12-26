@@ -35,3 +35,8 @@ func NameForm(name, title string, systems []string) []string {
 	}
 	return out
 }
+
+// Fenced is the registry whose contributors reach the network by a sidecar of their own row alone,
+// since a model steers what they do: gate check 7 and step 1 of plugin check hold it (ADR-051
+// decision 10).
+const Fenced = "harnesses"

@@ -1,0 +1,737 @@
+{
+  "uid": "aiops-changes",
+  "title": "Changes",
+  "description": "The change ledger: what this platform wrote after an approval, and what the controllers and pipelines of the site told of.",
+  "tags": [
+    "aiops"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "refresh": "1m",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "change",
+        "label": "Change",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "options": [
+          {
+            "text": "",
+            "value": "",
+            "selected": true
+          }
+        ],
+        "description": "The id of one change, or nothing for all."
+      }
+    ]
+  },
+  "annotations": {
+    "list": [
+      {
+        "name": "Incidents",
+        "enable": true,
+        "hide": false,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "iconColor": "red",
+        "target": {
+          "type": "tags",
+          "tags": [
+            "aiops",
+            "incident"
+          ],
+          "matchAny": false,
+          "limit": 100
+        }
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "AIOps",
+      "type": "dashboards",
+      "tags": [
+        "aiops"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": false,
+      "icon": "external link",
+      "targetBlank": false
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Changes in the range",
+      "description": "Of both kinds.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT count(*) AS changes FROM change_hub.change_view WHERE $__timeFilter(at)"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Wait for an approval",
+      "description": "Now, whatever the range.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT count(*) AS waiting FROM change_hub.change_view WHERE state = 'pending_approval'"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Failed or uncertain",
+      "description": "In the range. An uncertain one is for a person to look at.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT count(*) AS failed FROM change_hub.change_view WHERE state IN ('failed', 'uncertain', 'degraded') AND $__timeFilter(at)"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Cleared the condition",
+      "description": "Changes of this platform whose checks saw the condition gone, of those with a verdict.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "none",
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT count(*) FILTER (WHERE verdict = 'cleared') || ' of ' || count(*) AS cleared FROM change_hub.change_view WHERE verdict <> '' AND $__timeFilter(updated_at)"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Changes per day",
+      "description": "By where they come from.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "barAlignment": 0,
+            "barWidthFactor": 0.8,
+            "fillOpacity": 80,
+            "lineWidth": 0,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT $__timeGroupAlias(at, '1d', 0), source AS metric, count(*) AS value FROM change_hub.change_view WHERE $__timeFilter(at) GROUP BY 1, 2 ORDER BY 1, 2"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Ledger",
+      "description": "The newest first. One id shows that change alone, of any time.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kernel"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 24,
+        "h": 14
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": ""
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Change"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open",
+                    "url": "/d/aiops-changes?var-change=${__value.raw:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Undoes"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open",
+                    "url": "/d/aiops-changes?var-change=${__value.raw:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "failed": {
+                        "text": "failed",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "uncertain": {
+                        "text": "uncertain",
+                        "color": "red",
+                        "index": 1
+                      },
+                      "escalated": {
+                        "text": "escalated",
+                        "color": "red",
+                        "index": 2
+                      },
+                      "degraded": {
+                        "text": "degraded",
+                        "color": "red",
+                        "index": 3
+                      },
+                      "deaf": {
+                        "text": "deaf",
+                        "color": "red",
+                        "index": 4
+                      },
+                      "awaiting_approval": {
+                        "text": "awaiting_approval",
+                        "color": "orange",
+                        "index": 5
+                      },
+                      "pending_approval": {
+                        "text": "pending_approval",
+                        "color": "orange",
+                        "index": 6
+                      },
+                      "remediating": {
+                        "text": "remediating",
+                        "color": "orange",
+                        "index": 7
+                      },
+                      "applying": {
+                        "text": "applying",
+                        "color": "orange",
+                        "index": 8
+                      },
+                      "verifying": {
+                        "text": "verifying",
+                        "color": "orange",
+                        "index": 9
+                      },
+                      "rolling_back": {
+                        "text": "rolling_back",
+                        "color": "orange",
+                        "index": 10
+                      },
+                      "lapsed": {
+                        "text": "lapsed",
+                        "color": "orange",
+                        "index": 11
+                      },
+                      "open": {
+                        "text": "open",
+                        "color": "blue",
+                        "index": 12
+                      },
+                      "investigating": {
+                        "text": "investigating",
+                        "color": "blue",
+                        "index": 13
+                      },
+                      "running": {
+                        "text": "running",
+                        "color": "blue",
+                        "index": 14
+                      },
+                      "waiting": {
+                        "text": "waiting",
+                        "color": "blue",
+                        "index": 15
+                      },
+                      "planned": {
+                        "text": "planned",
+                        "color": "blue",
+                        "index": 16
+                      },
+                      "approved": {
+                        "text": "approved",
+                        "color": "blue",
+                        "index": 17
+                      },
+                      "applied": {
+                        "text": "applied",
+                        "color": "blue",
+                        "index": 18
+                      },
+                      "new": {
+                        "text": "new",
+                        "color": "blue",
+                        "index": 19
+                      },
+                      "resolved": {
+                        "text": "resolved",
+                        "color": "green",
+                        "index": 20
+                      },
+                      "completed": {
+                        "text": "completed",
+                        "color": "green",
+                        "index": 21
+                      },
+                      "rolled_back": {
+                        "text": "rolled_back",
+                        "color": "green",
+                        "index": 22
+                      },
+                      "synced": {
+                        "text": "synced",
+                        "color": "green",
+                        "index": 23
+                      },
+                      "passed": {
+                        "text": "passed",
+                        "color": "green",
+                        "index": 24
+                      },
+                      "closed": {
+                        "text": "closed",
+                        "color": "green",
+                        "index": 25
+                      },
+                      "polling": {
+                        "text": "polling",
+                        "color": "green",
+                        "index": 26
+                      },
+                      "complete": {
+                        "text": "complete",
+                        "color": "green",
+                        "index": 27
+                      },
+                      "merged": {
+                        "text": "merged",
+                        "color": "text",
+                        "index": 28
+                      },
+                      "denied": {
+                        "text": "denied",
+                        "color": "text",
+                        "index": 29
+                      },
+                      "expired": {
+                        "text": "expired",
+                        "color": "text",
+                        "index": 30
+                      },
+                      "not_evaluated": {
+                        "text": "not_evaluated",
+                        "color": "text",
+                        "index": 31
+                      },
+                      "excepted": {
+                        "text": "excepted",
+                        "color": "text",
+                        "index": 32
+                      },
+                      "revoked": {
+                        "text": "revoked",
+                        "color": "text",
+                        "index": 33
+                      },
+                      "cancelled": {
+                        "text": "cancelled",
+                        "color": "text",
+                        "index": 34
+                      },
+                      "incomplete": {
+                        "text": "incomplete",
+                        "color": "text",
+                        "index": 35
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Verdict"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Source"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tier"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 60
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "At"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "What"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Reason"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "kernel"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT id AS \"Change\", state AS \"State\", verdict AS \"Verdict\", summary AS \"What\", targets AS \"On\", source AS \"Source\", actor AS \"By\", requester AS \"Asked by\", tier AS \"Tier\", approval_id AS \"Approval\", rollback_of AS \"Undoes\", reason AS \"Reason\", at AS \"At\" FROM change_hub.change_view WHERE (${change:sqlstring} = '' OR id = ${change:sqlstring}) AND (${change:sqlstring} <> '' OR $__timeFilter(at)) ORDER BY 13 DESC LIMIT 500"
+        }
+      ]
+    }
+  ]
+}

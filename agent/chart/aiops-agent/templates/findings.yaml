@@ -39,6 +39,14 @@ metadata:
 data:
   profile.yaml: |
     bundles: [aiops-core, aiops-cli, aiops-stack-cli]
+{{- if .ca }}
+  aiops.patch.yml: |
+    - {id: command-findings, config: {caFile: /etc/aiops/ca.pem}}
+  ca.pem: {{ .ca | quote }}
+{{- else }}
+  aiops.patch.yml: |
+    []
+{{- end }}
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -83,7 +91,15 @@ spec:
                 - {name: tmp, mountPath: /tmp}
                 - {name: ingest, mountPath: /run/aiops/ingest, readOnly: true}
           volumes:
-            - {name: home, configMap: {name: {{ $name }}, items: [{key: profile.yaml, path: profiles/cli/profile.yaml}]}}
+            - name: home
+              configMap:
+                name: {{ $name }}
+                items:
+                  - {key: profile.yaml, path: profiles/cli/profile.yaml}
+                  - {key: aiops.patch.yml, path: profiles/cli/aiops.patch.yml}
+                  {{- if .ca }}
+                  - {key: ca.pem, path: ca.pem}
+                  {{- end }}
             - {name: tmp, emptyDir: {}}
             - {name: ingest, secret: {secretName: {{ .tokenSecret }}}}
 {{- end }}

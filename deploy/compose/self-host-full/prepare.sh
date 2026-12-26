@@ -2,22 +2,45 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Writes what the services of self-host-full.yaml read. The script of dev.yaml writes what the two
-# have in common, the secrets and the certificates, and takes every option but the two below; this
+# have in common, the secrets and the certificates, and takes every option but those below; this
 # one adds who hears of a dead kernel, the rule files of the release, the database of the dashboards
-# and the patch of the profile. A later run keeps every secret.
+# and the patch of the profile, with what nobody can guess of a site: its people, its model, its
+# clusters and where its notices go. docs/install/self-host-full.md goes through a new site with it. A later
+# run keeps every secret and every answer that it is not given again, and says what is not set.
 set -eu
 export LC_ALL=C
 umask 077
 
 usage() {
   cat <<'EOF'
-usage: prepare.sh --platform-health <url|file|none> [--telemetry-token <file>] <options of ../prepare.sh>
+usage: prepare.sh --platform-health <url|file|none> [options below] <options of ../prepare.sh>
 
   --platform-health <v>      who hears that the kernel is dead or that no page can leave it: the
                              https address of a webhook, a file with the fields of a receiver of the
                              alert router in YAML, such as email_configs, or none for nobody
   --telemetry-token <file>   a service token of the scope metrics:write, by which the kernel writes
-                             its own series; until it is given, the page path is not watched
+                             its own series; until it is given, the page path is not watched.
+                             connect.sh makes it and gives it
+
+What this site has. Each needs all the options of its line, and none as the first takes it back:
+
+  --issuer <url> --admin <subject>... [--approver <subject>]... [--audience <name>]
+                             the OpenID Connect issuer of your people, as its tokens name it, the
+                             claim sub of each person who gets the roles tenant-admin and operator, and
+                             of each one with the role approver, since nobody approves what he asked for,
+                             and the audience of the tokens (default: aiops)
+  --model-url <url> --model <id> --model-price <input,cached,output> [--model-key <file>] [--model-tokens <context,answer>]
+                             a server of the OpenAI-compatible API, with its version, such as
+                             https://models.example.com/v1; the id of the model there; its price in
+                             dollars for a million tokens, 0,0,0 for one that costs nothing; its key;
+                             and the tokens that it takes and answers (default: 32768,4096)
+  --cluster <name>=<dir>...  a Kubernetes cluster by the name that the label cluster of its alerts has.
+                             The directory holds server, the https address of its API, ca.crt, and
+                             read-token, the token of an account that only reads (cluster-reader.yaml).
+                             With issuer-token, that of the lease issuer (aiopsctl lease accounts),
+                             approved actions are offered on it. The runs of an agent read the first one
+  --notices <url|file>       the web address to which notifier-webhook posts the notices of incidents,
+                             approvals and digests, or a file that holds it, since many hold a token
 
 EOF
   "$here/../prepare.sh" --help
@@ -28,17 +51,34 @@ die() {
 }
 here=.
 case $0 in */*) here=${0%/*} ;; esac
+nl='
+'
 
 health= token= state= last= n=$#
+issuer= audience= admins= approvers= model_url= model= price= key= tokens= clusters= notices=
 while [ "$n" -gt 0 ]; do
   one=$1
   shift
   n=$((n - 1))
   case $one in
   -h | --help) usage; exit 0 ;;
-  --platform-health | --telemetry-token)
-    [ "$n" -gt 0 ] || die "$one needs a value"
-    if [ "$one" = --platform-health ]; then health=$1; else token=$1; fi
+  --platform-health | --telemetry-token | --issuer | --audience | --admin | --approver | --model-url | --model | --model-price | --model-key | --model-tokens | --cluster | --notices)
+    [ "$n" -gt 0 ] && [ -n "$1" ] || die "$one needs a value"
+    case $one in
+    --platform-health) health=$1 ;;
+    --telemetry-token) token=$1 ;;
+    --issuer) issuer=$1 ;;
+    --audience) audience=$1 ;;
+    --admin) admins=$admins$1$nl ;;
+    --approver) approvers=$approvers$1$nl ;;
+    --model-url) model_url=$1 ;;
+    --model) model=$1 ;;
+    --model-price) price=$1 ;;
+    --model-key) key=$1 ;;
+    --model-tokens) tokens=$1 ;;
+    --cluster) clusters=$clusters$1$nl ;;
+    --notices) notices=$1 ;;
+    esac
     shift
     n=$((n - 1))
     continue
@@ -49,20 +89,158 @@ while [ "$n" -gt 0 ]; do
   set -- "$@" "$one"
 done
 [ -n "$state" ] || die "--state is required"
+# Each answer goes into YAML between double quotes, so none holds a quote, a backslash, a $ or a line end.
+# plain VALUE CLASS: VALUE has characters of the pattern CLASS alone.
+plain() { case $1 in '' | *[!$2]*) return 1 ;; esac; }
+address() { # address OPTION VALUE
+  case $2 in http://?* | https://?*) ;; *) return 1 ;; esac
+  case $2 in *[!A-Za-z0-9._~:/?#@!\&\'\(\)*+,\;=%-]*) die "$1 is no address" ;; esac
+}
 router=$state/alert-router.yaml
-[ -n "$health" ] || [ -s "$router" ] || die "--platform-health says who hears of a dead kernel: an https address, a file or none (ADR-021)"
+[ -n "$health" ] || { [ -s "$router" ] && [ -s "$state/refs/platform-health" ]; } || die "--platform-health says who hears of a dead kernel: an https address, a file or none (ADR-021)"
 case $health in
 '' | none) ;;
-https://kernel | https://kernel[:/]* | https://gateway | https://gateway[:/]*) die "--platform-health $health is an address of the kernel, which cannot say that it is dead" ;;
-https://*) case $health in *[!A-Za-z0-9._~:/?#@!\&\'\(\)*+,\;=%-]*) die "--platform-health $health is no address" ;; esac ;;
+https://kernel | https://kernel[:/]* | https://gateway | https://gateway[:/]* | https://alert-path | https://alert-path[:/]*) die "--platform-health $health is an address of the kernel, which cannot say that it is dead" ;;
+https://*) address "--platform-health $health" "$health" ;;
 *) [ -r "$health" ] || die "--platform-health $health is no https address and no file that can be read" ;;
 esac
 [ -z "$token" ] || [ -s "$token" ] || die "cannot read a token in $token"
 
+if [ "$issuer" != none ] && [ -n "$issuer$audience$admins$approvers" ]; then
+  case $issuer in https://?*) address "--issuer $issuer" "$issuer" ;; *) die "--issuer is the https address of the issuer of your people, as its tokens name it, and goes with --admin and --audience" ;; esac
+  [ -n "$admins" ] || die "--issuer goes with --admin, the claim sub of the first person: with none nobody may do anything on the site"
+  audience=${audience:-aiops}
+  plain "$audience" 'A-Za-z0-9._~:/@+-' || die "--audience $audience is no audience"
+  printf %s "$admins$approvers" | while IFS= read -r one; do
+    plain "$one" 'A-Za-z0-9._~:/@|+=-' || die "$one of --admin or --approver is no claim sub"
+  done || exit 1
+fi
+if [ "$model_url" != none ] && [ -n "$model_url$model$price$key$tokens" ]; then
+  [ -n "$model_url" ] && [ -n "$model" ] && [ -n "$price" ] || die "--model-url, --model and --model-price go together: a model with no price does not start"
+  address "--model-url $model_url" "$model_url" || die "--model-url $model_url is no http or https address"
+  plain "$model" 'A-Za-z0-9._:/@+-' || die "--model $model is no id of a model"
+  printf '%s\n' "$price" | grep -Eqx '[0-9]+([.][0-9]+)?(,[0-9]+([.][0-9]+)?){2}' || die "--model-price $price is no three prices such as 0.5,0.05,1.5"
+  tokens=${tokens:-32768,4096}
+  printf '%s\n' "$tokens" | grep -Eqx '[1-9][0-9]*,[1-9][0-9]*' || die "--model-tokens $tokens is no two counts such as 32768,4096"
+  [ -z "$key" ] || [ -s "$key" ] || die "cannot read a key in $key"
+fi
+if [ "$clusters" != "none$nl" ]; then
+  printf %s "$clusters" | while IFS= read -r one; do
+    name=${one%%=*} dir=${one#*=}
+    case $one in *=*) ;; *) die "--cluster $one is no <name>=<directory>" ;; esac
+    printf '%s\n' "$name" | grep -Eqx '[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?' || die "--cluster $name is no name of a cluster"
+    [ "$(printf %s "$clusters" | grep -c "^$(printf %s "$name" | sed 's/[.]/[.]/g')=")" = 1 ] || die "--cluster $name is given twice"
+    for f in server ca.crt read-token; do [ -s "$dir/$f" ] || die "--cluster $name: $dir has no $f"; done
+    case $(tr -d ' \r\n' < "$dir/server") in https://?*) address "$dir/server" "$(tr -d ' \r\n' < "$dir/server")" ;; *) die "--cluster $name: $dir/server holds no https address" ;; esac
+    grep -q 'BEGIN CERTIFICATE' "$dir/ca.crt" || die "--cluster $name: $dir/ca.crt holds no certificate in PEM"
+  done || exit 1
+fi
+if [ -n "$notices" ] && [ "$notices" != none ]; then
+  case $notices in
+  http://* | https://*) ;;
+  *) [ -s "$notices" ] || die "--notices is no address and no file that holds one"; notices=$(tr -d ' \r\n' < "$notices") ;;
+  esac
+  address "what --notices says" "$notices" || die "--notices says no http or https address"
+fi
+
+old= # the patch that the kernel was started with
+[ ! -s "$state/patch/aiops.patch.yml" ] || old=$(cat "$state/patch/aiops.patch.yml")
 said=$("$here/../prepare.sh" "$@")
 
 put() { cat > "$1.new" && mv -f "$1.new" "$1"; }
+
+# The answers, each a part of the patch, which a later run without the option keeps. What the kernel
+# keeps encrypted for a tenant waits in secrets/<plugin>/<name> until connect.sh hands it over.
+mkdir -p "$state/site" "$state/secrets"
+secret() { mkdir -p "$state/secrets/$1" && tr -d '\r\n' | put "$state/secrets/$1/$2"; }
+case $issuer in
+'') ;;
+none) rm -f "$state/site/people.yml" ;;
+*)
+  {
+    echo "# The people of the site and the first of them (--issuer, --admin)."
+    printf -- '- {id: identity-oidc, enabled: true, config: {issuer: "%s", audience: "%s", tenant: default}}\n' "$issuer" "$audience"
+    printf -- '- id: tenant-directory\n  config:\n    admins:\n'
+    printf %s "$admins" | while IFS= read -r one; do
+      printf '      - {subject: "%s#%s", role: tenant-admin}\n      - {subject: "%s#%s", role: operator}\n' "$issuer" "$one" "$issuer" "$one"
+    done
+    printf %s "$approvers" | while IFS= read -r one; do printf '      - {subject: "%s#%s", role: approver}\n' "$issuer" "$one"; done
+  } | put "$state/site/people.yml"
+  ;;
+esac
+case $model_url in
+'') ;;
+none) rm -rf "$state/site/model.yml" "$state/secrets/llm-provider-openai-compatible" ;;
+*)
+  {
+    echo "# The model (--model-url). The key, where the server asks for one, is the secret api-key of the row."
+    printf -- '- {id: llm-provider-openai-compatible, enabled: true, config: {baseURL: "%s"}}\n' "$model_url"
+    printf -- '- id: llm-gateway\n  config:\n    models:\n      - {alias: default, provider: openai-compatible, model: "%s", contextTokens: %s, outputTokens: %s,\n' "$model" "${tokens%,*}" "${tokens#*,}"
+    printf '         price: {inputPerMillion: "%s", cachedInputPerMillion: "%s", outputPerMillion: "%s"}}\n' "${price%%,*}" "$(printf %s "$price" | cut -d, -f2)" "${price##*,}"
+  } | put "$state/site/model.yml"
+  [ -z "$key" ] || secret llm-provider-openai-compatible api-key < "$key"
+  ;;
+esac
+case $clusters in
+'') ;;
+"none$nl") rm -rf "$state/site/clusters.yml" "$state/refs/clusters" "$state/secrets/tool-kubernetes-read" ;;
+*)
+  rm -rf "$state/refs/clusters.new"
+  mkdir "$state/refs/clusters.new"
+  : > "$state/site/executor.new"
+  : > "$state/site/leases.new"
+  printf %s "$clusters" | while IFS= read -r one; do
+    name=${one%%=*} dir=${one#*=}
+    server=$(tr -d ' \r\n' < "$dir/server") at=$state/refs/clusters.new/$name
+    mkdir -p "$at/read"
+    cat "$dir/ca.crt" > "$at/read/ca.crt"
+    tr -d ' \r\n' < "$dir/read-token" > "$at/read/token"
+    if [ -s "$dir/issuer-token" ]; then
+      mkdir "$at/issuer"
+      cat "$dir/ca.crt" > "$at/issuer/ca.crt"
+      tr -d ' \r\n' < "$dir/issuer-token" > "$at/issuer/token"
+      printf '      "%s": {address: "%s", account: "%s"}\n' "$name" "$server" "$state/refs/clusters/$name/read" >> "$state/site/executor.new"
+      printf '      "%s": {address: "%s", account: "%s"}\n' "$name" "$server" "$state/refs/clusters/$name/issuer" >> "$state/site/leases.new"
+    fi
+    [ ! -e "$at/../first" ] || continue
+    : > "$at/../first"
+    mkdir -p "$state/secrets/tool-kubernetes-read"
+    {
+      printf 'apiVersion: v1\nkind: Config\ncurrent-context: site\ncontexts: [{name: site, context: {cluster: site, user: reader}}]\n'
+      printf 'clusters: [{name: site, cluster: {server: "%s", certificate-authority-data: %s}}]\n' "$server" "$(base64 < "$dir/ca.crt" | tr -d '\n')"
+      printf 'users: [{name: reader, user: {token: "' && cat "$at/read/token" && printf '"}}]\n'
+    } | put "$state/secrets/tool-kubernetes-read/cluster"
+  done
+  rm -rf "$state/refs/clusters" "$state/refs/clusters.new/first"
+  mv "$state/refs/clusters.new" "$state/refs/clusters"
+  {
+    echo "# The clusters (--cluster). The read tool reads the first one, by the secret cluster of the row."
+    printf -- '- {id: "pillar-incident:tool-kubernetes-read", config: {kubeconfig: cluster}}\n'
+    if [ -s "$state/site/leases.new" ]; then
+      printf -- '- id: "pillar-incident:remediation-executor-kubernetes"\n  config:\n    clusters:\n' && cat "$state/site/executor.new"
+      printf -- '- id: "pillar-incident:lease-kubernetes"\n  config:\n    clusters:\n' && cat "$state/site/leases.new"
+    fi
+  } | put "$state/site/clusters.yml"
+  rm -f "$state/site/executor.new" "$state/site/leases.new"
+  ;;
+esac
+case $notices in
+'') ;;
+none) rm -f "$state/site/notices.yml" "$state/refs/notices-url" ;;
+*)
+  printf %s "$notices" | put "$state/refs/notices-url"
+  {
+    echo "# Where the notices go (--notices). The classes are those of aiops-base, whose config this one replaces."
+    printf -- '- {id: notifier-webhook, config: {url: "${file:notices-url}", receives: [incidents, approvals, digests, pages]}}\n'
+  } | put "$state/site/notices.yml"
+  ;;
+esac
+before= # what the alert router was started with
+[ ! -s "$router" ] || before=$(cat "$router")
 if [ -n "$health" ]; then
+  # The kernel reads it too: the alert router of a tenant has a configuration of its own, which keeps the
+  # route. An address of alert-path would be one of the kernel.
+  case $health in none | https://*) printf '%s\n' "$health" ;; *) cat "$health" ;; esac | put "$state/refs/platform-health"
   {
     printf 'route:\n  receiver: nobody\n  routes:\n    - receiver: %s\n' "$([ "$health" = none ] && echo nobody || echo platform-health)"
     printf '      matchers: [%s]\n' "'rule_group=\"platform-page-path\"'"
@@ -87,12 +265,17 @@ fi
 if [ -n "$token" ]; then { printf 'Bearer ' && tr -d ' \r\n' < "$token"; } | put "$state/refs/telemetry-authorization"; fi
 patch=$here/kernel.patch.yml files=
 for f in "$here"/../../../dist/bundles/aiops-stack/rules/*.yaml; do [ ! -f "$f" ] || files="$files $f"; done
+rows=
 if [ -s "$state/refs/telemetry-authorization" ]; then
-  { cat "$patch" && cat "$here/telemetry.patch.yml"; } | put "$state/patch/aiops.patch.yml"
+  rows=$here/telemetry.patch.yml
   files="$files $here/../../helm/aiops/files/platform-page-path.yaml"
-else
-  put "$state/patch/aiops.patch.yml" < "$patch"
 fi
+{
+  cat "$patch"
+  [ -z "$rows" ] || cat "$rows"
+  grep -q 'receiver: platform-health' "$router" || cat "$here/nobody.patch.yml"
+  for f in people model clusters notices; do [ ! -s "$state/site/$f.yml" ] || cat "$state/site/$f.yml"; done
+} | put "$state/patch/aiops.patch.yml"
 
 # One file for each group of a rule file, <file>.<group>, which is what the ruler takes.
 rm -rf "$state/rules.new"
@@ -109,15 +292,50 @@ mv "$state/rules.new" "$state/rules"
 
 printf 'AIOPS_ALERT_ROUTER=%s\n' "$router" >> "$state/.env"
 printf '%s\n' "$said" | sed "s|$here/\.\./dev\.yaml|$here/../self-host-full.yaml|g"
+if [ -n "$before" ] && [ "$before" != "$(cat "$router")" ]; then
+  echo "The receiver of --platform-health is another one, and metrics-store reads it at a start alone:"
+  echo "            docker compose --env-file $state/.env -f $here/../self-host-full.yaml up --detach --force-recreate metrics-store"
+fi
 if ! grep -q 'receiver: platform-health' "$router"; then
   echo "NOBODY HEARS that the kernel is dead or that no page can leave it: --platform-health is none."
 elif [ ! -s "$state/refs/telemetry-authorization" ]; then
-  cat <<EOF
-THE PAGE PATH IS NOT WATCHED YET: once the site is up, make a token with
-            aiopsctl service-token create --name kernel-telemetry --scope metrics:write
-            and give it to this script by --telemetry-token, then start kernel and alert-rules again
-EOF
+  echo "THE PAGE PATH IS NOT WATCHED YET: connect.sh, below, makes the token that the kernel needs for it."
 else
-  echo "Prove that the platform-health receiver reaches a person: aiopsctl platform-health test"
+  cat <<'EOF'
+Prove that the platform-health receiver reaches a person, with an aiopsctl whose profile cli lists
+            aiops-stack-cli. The alert router has no port on this host, so take an address of its container:
+            docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' aiops-self-host-full-metrics-store-1
+            aiopsctl platform-health test --url http://<address>:8080/alertmanager
+EOF
 fi
 echo "Both watchers of the page path run on this machine, so its loss tells nobody: a receiver or a monitor outside of it does."
+if [ -n "$old" ] && [ "$old" != "$(cat "$state/patch/aiops.patch.yml")" ]; then
+  echo "The patch of the kernel is another one, which it reads at a start alone:"
+  echo "            docker compose --env-file $state/.env -f $here/../self-host-full.yaml up --detach --force-recreate kernel"
+fi
+
+lacks= # what nobody can guess of a site, and what stands still without it
+if [ ! -s "$state/site/people.yml" ]; then
+  lacks="$lacks
+  --issuer, --admin                      nobody can sign in, so nobody asks, approves or hands over a secret"
+elif ! grep -q 'role: approver' "$state/site/people.yml"; then
+  lacks="$lacks
+  --approver, with --issuer and --admin  nobody approves an action, unless the first administrator names one"
+fi
+[ -s "$state/site/model.yml" ] || lacks="$lacks
+  --model-url, --model, --model-price    no question is answered and no incident is investigated"
+if [ ! -s "$state/site/clusters.yml" ]; then
+  lacks="$lacks
+  --cluster                              no run reads a Kubernetes cluster, and no action is offered"
+elif ! grep -q 'lease-kubernetes' "$state/site/clusters.yml"; then
+  lacks="$lacks
+  --cluster with issuer-token            the clusters are read, and no action is offered"
+fi
+[ -s "$state/site/notices.yml" ] || lacks="$lacks
+  --notices                              the notices of incidents, approvals and digests reach nobody"
+[ -z "$lacks" ] || printf 'NOT SET YET, and a later run of this script takes each:%s\n' "$lacks"
+cat <<EOF
+Once the site is up, connect.sh makes the service tokens that the rows of the kernel and the dashboards read the stores with, and
+            hands over the secrets of this run, with the token of a person of --admin in AIOPS_API_TOKEN:
+            $here/../../helm/aiops/connect.sh --state $state
+EOF

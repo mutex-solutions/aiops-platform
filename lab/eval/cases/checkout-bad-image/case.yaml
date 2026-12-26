@@ -1,0 +1,12 @@
+# A release names an image that nobody built. The front runs one copy at a time, so it is away.
+# It is the case of the demo, leg A.
+version: 1
+id: checkout-bad-image
+target: workload
+tags: [leg-a]
+needs: [cluster]
+path: git
+inject:   {run: inject.sh, timeout: 2m}
+tookHold: {run: took-hold.sh, timeout: 10m}
+heal:     {run: heal.sh, timeout: 5m}
+healed:   {run: healed.sh, timeout: 15m}

@@ -52,6 +52,8 @@ func Serve(c *kernel.Context, f fleet.Fleet) error {
 		serve(c, a.log, fleetv1.FleetService_RevokeAgent_FullMethodName, write, a.RevokeAgent),
 		serve(c, a.log, fleetv1.FleetService_PutPipeline_FullMethodName, write, a.PutPipeline),
 		serve(c, a.log, fleetv1.FleetService_ListPipelines_FullMethodName, view, a.ListPipelines),
+		serve(c, a.log, fleetv1.FleetService_ListRevisions_FullMethodName, view, a.ListRevisions),
+		serve(c, a.log, fleetv1.FleetService_RestoreRevision_FullMethodName, write, a.RestoreRevision),
 		serve(c, a.log, fleetv1.FleetService_CreateBootstrapToken_FullMethodName, write, a.CreateBootstrapToken),
 		serve(c, a.log, fleetv1.FleetService_RevokeBootstrapToken_FullMethodName, write, a.RevokeBootstrapToken),
 		serve(c, a.log, fleetv1.FleetService_CreateServiceToken_FullMethodName, write, a.CreateServiceToken),
@@ -87,7 +89,7 @@ func code(err error) connect.Code {
 		return connect.CodeFailedPrecondition
 	case is(fleet.ErrInvalid, fleettemplates.ErrDocument, tokens.ErrInvalid, tokens.ErrScope):
 		return connect.CodeInvalidArgument
-	case is(fleet.ErrNotFound, tokens.ErrNotFound):
+	case is(fleet.ErrNotFound, fleet.ErrNoRevision, tokens.ErrNotFound):
 		return connect.CodeNotFound
 	case is(tokens.ErrNoKey, kernel.ErrInactive):
 		return connect.CodeUnavailable
@@ -178,15 +180,26 @@ func (a api) ListPipelines(ctx context.Context, _ *fleetv1.ListPipelinesRequest)
 	if err != nil {
 		return nil, err
 	}
-	out := &fleetv1.ListPipelinesReply{}
-	for _, x := range all {
-		p, err := pipeline(x)
-		if err != nil {
-			return nil, err
-		}
-		out.Pipelines = append(out.Pipelines, p)
+	out, err := pipelines(all)
+	return &fleetv1.ListPipelinesReply{Pipelines: out}, err
+}
+
+func (a api) ListRevisions(ctx context.Context, r *fleetv1.ListRevisionsRequest) (*fleetv1.ListRevisionsReply, error) {
+	all, err := a.fleet.Revisions(ctx, r.GetName(), int(r.GetBefore()), cmp.Or(int(r.GetPageSize()), 20))
+	if err != nil {
+		return nil, err
 	}
-	return out, nil
+	out, err := pipelines(all)
+	return &fleetv1.ListRevisionsReply{Revisions: out}, err
+}
+
+func (a api) RestoreRevision(ctx context.Context, r *fleetv1.RestoreRevisionRequest) (*fleetv1.RestoreRevisionReply, error) {
+	made, err := a.fleet.Restore(ctx, r.GetName(), int(r.GetRevision()), r.GetValidateOnly())
+	if err != nil {
+		return nil, err
+	}
+	p, err := pipeline(made)
+	return &fleetv1.RestoreRevisionReply{Pipeline: p}, err
 }
 
 func (a api) CreateBootstrapToken(ctx context.Context, r *fleetv1.CreateBootstrapTokenRequest) (*fleetv1.CreateBootstrapTokenReply, error) {
@@ -241,7 +254,15 @@ func agent(a fleet.Agent) *fleetv1.Agent {
 
 func pipeline(r fleet.Revision) (*fleetv1.Pipeline, error) {
 	doc, err := json.Marshal(r.Document)
-	return &fleetv1.Pipeline{Name: r.Pipeline, Revision: int32(r.Number), Disabled: r.Disabled, Author: r.Author, PublishedAt: text(r.At), Parsed: int32(r.Parsed), Document: string(doc)}, err
+	return &fleetv1.Pipeline{Name: r.Pipeline, Revision: int32(r.Number), Disabled: r.Disabled, Author: r.Author, PublishedAt: text(r.At), Parsed: int32(r.Parsed), Document: string(doc), Operation: r.Operation}, err
+}
+
+func pipelines(all []fleet.Revision) (out []*fleetv1.Pipeline, err error) {
+	for _, r := range all {
+		p, bad := pipeline(r)
+		out, err = append(out, p), errors.Join(err, bad)
+	}
+	return out, err
 }
 
 // text is t in the form of the API, "" for none.

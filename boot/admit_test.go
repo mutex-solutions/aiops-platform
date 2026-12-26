@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package boot
 
 import (
@@ -102,6 +104,42 @@ func TestAdmitFailureMatrixRows(t *testing.T) {
 				t.Error("admission changed the digest")
 			}
 		})
+	}
+}
+
+// A site with the dispatcher of the on-call providers and none of them says so in one line, which is no
+// error (ADR-055 part 2, decision 3).
+func TestNobodyIsPaged(t *testing.T) {
+	const mods = `
+o/loader: {provides: [loader]}
+o/paging: {provides: [oncallProviders]}
+o/pager: {needs: [oncallProviders]}
+`
+	const pager = "id: pager, plugin: o/pager"
+	for name, c := range map[string]struct {
+		rows []string
+		want int
+	}{
+		"no dispatcher":            {nil, 0},
+		"no provider":              {[]string{"id: paging, plugin: o/paging"}, 1},
+		"a provider":               {[]string{"id: paging, plugin: o/paging", pager}, 0},
+		"a provider that is off":   {[]string{"id: paging, plugin: o/paging", pager + ", enabled: false"}, 1},
+		"a dispatcher that is off": {[]string{"id: paging, plugin: o/paging, enabled: false"}, 0},
+	} {
+		table := mustMods(t, mods)
+		e := table["o/pager"]
+		e.Registers = []string{"oncallProviders"}
+		table["o/pager"] = e
+		a := Admit(comp(t, rows(append([]string{admitBase}, c.rows...)...)), table, mustDist(t, "requiredRows: [loader]"), nil)
+		n := 0
+		for _, l := range a.Diagnostics() {
+			if strings.HasPrefix(l, "warning: ") && strings.Contains(l, "nobody is paged by this site") {
+				n++
+			}
+		}
+		if n != c.want || a.Refused() {
+			t.Errorf("%s: %d lines say that nobody is paged, want %d; refused %v:\n%s", name, n, c.want, a.Refused(), strings.Join(a.Diagnostics(), "\n"))
+		}
 	}
 }
 

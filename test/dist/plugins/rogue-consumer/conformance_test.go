@@ -16,6 +16,7 @@ import (
 	jobsfake "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0/fake"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	notifiersfake "github.com/mutex-solutions/aiops-platform/sdk/def/notifiers/v0/fake"
+	secretsfake "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/fake"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/entity"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -44,7 +45,8 @@ func TestConformance(t *testing.T) {
 		_, outbox := eventsfake.New()
 		_, notices := notifiersfake.New()
 		_, launcher := launchfake.New()
-		kerneltest.Mount(root, mint, sqlfake.For(t, p).Plugin, ledger, queue, outbox, notices, launcher)
+		_, store := secretsfake.New()
+		kerneltest.Mount(root, mint, sqlfake.For(t, p).Plugin, ledger, queue, outbox, notices, launcher, store)
 		var gave string
 		far.Admits = func(_, _ string, _ bool, l credentials.Lease) bool { return string(l.Value()) == gave }
 		return conformance.Contribution(root.Plugin(p, nil), conformance.World{

@@ -28,6 +28,7 @@ const schema = `CREATE TABLE approval_request (
 	requester text NOT NULL,
 	state text NOT NULL,
 	reason text NOT NULL,
+	warning text NOT NULL,
 	expires_at timestamptz NOT NULL,
 	created_at timestamptz NOT NULL,
 	updated_at timestamptz NOT NULL,
@@ -59,6 +60,7 @@ type (
 		Requester   string    `sql:"requester"`
 		State       string    `sql:"state"`
 		Reason      string    `sql:"reason"`
+		Warning     string    `sql:"warning"`
 		ExpiresAt   time.Time `sql:"expires_at"`
 		CreatedAt   time.Time `sql:"created_at"`
 		UpdatedAt   time.Time `sql:"updated_at"`
@@ -140,7 +142,7 @@ func Durable() durable.Spec {
 // read is the ticket that x holds, without its decisions.
 func (x record) read() (approval.Ticket, error) {
 	t := approval.Ticket{ID: x.ID, ActionClass: x.ActionClass, Requester: x.Requester, Asked: int(x.Asked), Tier: int(x.Tier), Quorum: int(x.Quorum),
-		State: approval.State(x.State), Reason: x.Reason, Created: x.CreatedAt.UTC(), Expires: x.ExpiresAt.UTC()}
+		State: approval.State(x.State), Reason: x.Reason, Warning: x.Warning, Created: x.CreatedAt.UTC(), Expires: x.ExpiresAt.UTC()}
 	if copy(t.Digest[:], x.Digest) != len(t.Digest) {
 		return approval.Ticket{}, fmt.Errorf("approval: the ticket %s has no digest", x.ID)
 	}
@@ -196,7 +198,7 @@ func add(ctx context.Context, tx sql.Tx, t approval.Ticket) error {
 		return err
 	}
 	_, err = sql.Exec(ctx, tx, addTicket, record{ID: t.ID, Digest: t.Digest[:], ActionClass: t.ActionClass, Targets: string(targets), Asked: int32(t.Asked), Tier: int32(t.Tier), Quorum: int32(t.Quorum),
-		Requester: t.Requester, State: string(t.State), Reason: t.Reason, ExpiresAt: t.Expires, CreatedAt: t.Created, UpdatedAt: t.Created})
+		Requester: t.Requester, State: string(t.State), Reason: t.Reason, Warning: t.Warning, ExpiresAt: t.Expires, CreatedAt: t.Created, UpdatedAt: t.Created})
 	return err
 }
 

@@ -6,6 +6,8 @@
 // listeners of change/pre-dispatch, signs the token of the one call, and records what became of it
 // and the one verdict of the checks. A move of a change commits together with its audit record and
 // its event. It calls no executor. On the api role it serves /v1/changes, over which a person asks for a change.
+// While something provides signals it records what the senders of changes tell of too, and it gives the
+// changes on what an incident is about (05-c3-pillars.md section 5.2).
 //
 // This file holds the row; the provider is in internal/hub.
 package changehub
@@ -20,6 +22,7 @@ import (
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
+	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenanttrees "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0"
@@ -39,7 +42,7 @@ func New() kernel.Plugin {
 	return plugin.Define(plugin.Spec[Config]{
 		ID: ID,
 		Inject: []kernel.Dep{kernel.Need(approval.Key), kernel.Need(sql.Key), kernel.Need(audit.Key), kernel.Need(events.Key), kernel.Need(jobs.Key), kernel.Need(clock.Key),
-			kernel.Need(tenants.Key), kernel.Need(composition.Key), kernel.Need(kernel.LoggerKey), kernel.Want(tenanttrees.Key), kernel.Want(metrics.Key)},
+			kernel.Need(tenants.Key), kernel.Need(composition.Key), kernel.Need(kernel.LoggerKey), kernel.Want(signals.Key), kernel.Want(tenanttrees.Key), kernel.Want(metrics.Key)},
 		Provides: []kernel.AnyKey{changes.Key, verifiers.Key},
 		Durable:  hub.Durable(),
 		Validate: hub.Validate,

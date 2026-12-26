@@ -99,6 +99,16 @@ type Landed struct {
 // (ADR-059 decision 32). Run calls it once per case.
 type Mount func(t *testing.T) (Subject, *kernel.Root)
 
+// Obligations are the ids of the cases of the obligations half, in the order Run runs them.
+var Obligations = ids(obligations)
+
+func ids(cs []check) (out []string) {
+	for _, c := range cs {
+		out = append(out, c.id)
+	}
+	return out
+}
+
 type check struct {
 	id  string
 	run func(e *env)

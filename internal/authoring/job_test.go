@@ -119,6 +119,9 @@ func TestTemplateJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	obligations := map[string][]string{"commands": commands.Obligations, "echoers": echoers.Obligations, "stampers": stampers.Obligations}
+	// The routes and the registration of the parser are whole as the template writes them, and what it owes
+	// its fiber signals.Reader keeps for it, so the parser is what is left to write.
+	obligations["signals"] = []string{"signals/same", "signals/pair", "signals/foreign", "signals/disabled"}
 	if got := slices.Sorted(maps.Keys(obligations)); !slices.Equal(got, templates.Registries) {
 		t.Fatalf("the job covers %v, and the templates are %v", got, templates.Registries)
 	}

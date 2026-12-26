@@ -4,10 +4,13 @@ package deploy_test
 
 import (
 	"bytes"
+	"cmp"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"flag"
 	"fmt"
 	"maps"
@@ -20,11 +23,13 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/dist"
+	oncallproviders "github.com/mutex-solutions/aiops-platform/sdk/def/oncallproviders/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/test/internal/charts"
 )
@@ -105,11 +110,15 @@ func TestTheChartRunsWhatTheComposeFileRuns(t *testing.T) {
 			t.Errorf("%s holds %v, want %v", to, slices.Collect(maps.Keys(got)), slices.Collect(maps.Keys(want)))
 		}
 	}
-	same(root+"/deploy/dashboards", serverChart+"/files/dashboards", "*.json")
+	same(boards, serverChart+"/files/dashboards", "*.json")
 	same(root+"/dist/bundles/aiops-stack/rules", serverChart+"/files/rules", "*.yaml")
 	for _, id := range []string{"gateway-proxy", "grafana", "loki", "mimir", "pyroscope", "seaweedfs", "tempo"} { // the images that it starts
 		same(compose+"/THIRD_PARTY_LICENSES", serverChart+"/THIRD_PARTY_LICENSES", id+"-*")
 	}
+	// The archive has the rules, so it has the notices of the upstreams from which they start (08 section 5.1, L7 and
+	// L17). NOTICE ends with them, and tools/rulelint holds that each is there.
+	_, notices, _ := strings.Cut(read(t, root+"/NOTICE"), "\nAlert rules that start from upstream rules")
+	kept(t, serverChart+"/THIRD_PARTY_LICENSES/rules-NOTICE", "Alert rules that start from upstream rules"+notices)
 }
 
 const (
@@ -280,6 +289,76 @@ func TestTheServerChart(t *testing.T) {
 	}
 }
 
+// ADR-019 decisions 2 and 5: with leases there is an account for each action with the least that it needs, and
+// the lease issuer, which may ask for their tokens, make a Secret and delete it, and read none.
+func TestTheAccountsOfTheLeases(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	may := func(all []charts.Resource, kind, name string) string {
+		var out []string
+		for _, rule := range charts.At(charts.Named(all, kind, name), "rules").([]any) {
+			b, _ := json.Marshal(rule)
+			out = append(out, string(b))
+		}
+		return strings.Join(out, " ")
+	}
+	bound := func(all []charts.Resource, name string) (out []string) {
+		for _, r := range all {
+			if k := fmt.Sprint(r["kind"]); strings.HasSuffix(k, "Binding") && charts.At(r, "roleRef", "name") == name {
+				subject, _ := json.Marshal(charts.At(r, "subjects"))
+				out = append(out, fmt.Sprint(k, " ", charts.At(r, "metadata", "namespace"), " ", string(subject)))
+			}
+		}
+		return out
+	}
+	for _, r := range render(t, h, webhook) {
+		if b, _ := json.Marshal(r); strings.Contains(string(b), "aiops-lease") {
+			t.Errorf("with no leases there is %s", b)
+		}
+	}
+	some := render(t, h, webhook, "--set", "kernel.leases.enabled=true", "--set", "kernel.leases.namespaces={shop,pay}")
+	every := render(t, h, webhook, "--set", "kernel.leases.enabled=true", "--set", "kernel.leases.allNamespaces=true")
+	for account, want := range map[string]string{
+		"lease-restart":    `{"apiGroups":["apps"],"resources":["deployments","statefulsets","daemonsets"],"verbs":["get","patch"]}`,
+		"lease-scale":      `{"apiGroups":["apps"],"resources":["deployments/scale","statefulsets/scale"],"verbs":["get","patch"]}`,
+		"lease-rollback":   `{"apiGroups":["apps"],"resources":["deployments"],"verbs":["get","patch"]}`,
+		"lease-delete-pod": `{"apiGroups":[""],"resources":["pods"],"verbs":["get","delete"]}`,
+		"lease-cordon":     `{"apiGroups":[""],"resources":["nodes"],"verbs":["get","patch"]}`,
+	} {
+		subject := ` [{"kind":"ServiceAccount","name":"` + account + `","namespace":"aiops-leases"}]`
+		listed, all := []string{"RoleBinding shop" + subject, "RoleBinding pay" + subject}, []string{"ClusterRoleBinding <nil>" + subject}
+		if account == "lease-cordon" { // a node is in no namespace
+			listed = all
+		}
+		if got := may(some, "ClusterRole", "aiops-"+account); got != want {
+			t.Errorf("%s may %s, want %s", account, got, want)
+		}
+		if got := bound(some, "aiops-"+account); !slices.Equal(got, listed) {
+			t.Errorf("%s is bound by %q, want %q", account, got, listed)
+		}
+		if got := bound(every, "aiops-"+account); !slices.Equal(got, all) {
+			t.Errorf("with all namespaces %s is bound by %q, want %q", account, got, all)
+		}
+	}
+	if got, want := may(some, "Role", "aiops-lease-issuer"), `{"apiGroups":[""],"resourceNames":["lease-restart","lease-scale","lease-rollback","lease-delete-pod","lease-cordon"],"resources":["serviceaccounts/token"],"verbs":["create"]} `+
+		`{"apiGroups":[""],"resources":["secrets"],"verbs":["create","delete"]}`; got != want {
+		t.Errorf("the issuer may %s, want %s", got, want)
+	}
+	if got := bound(some, "aiops-lease-issuer"); len(got) != 1 || !strings.HasPrefix(got[0], "RoleBinding aiops-leases ") {
+		t.Errorf("the issuer is bound by %q", got)
+	}
+	pod, _ := json.Marshal(charts.At(workloads(some)["aiops/kernel"], "spec", "template", "spec"))
+	for _, want := range []string{`"mountPath":"/etc/aiops/lease-issuer"`, `"secretName":"aiops-lease-issuer"`} {
+		if !strings.Contains(string(pod), want) {
+			t.Errorf("the kernel has not %s", want)
+		}
+	}
+	for _, more := range [][]string{{}, {"--set", "kernel.leases.namespaces={shop}", "--set", "kernel.leases.allNamespaces=true"}} {
+		if _, err := h.Render(t, "aiops", "aiops-backends", webhook, append([]string{"--set", "kernel.image=" + serverImage, "--set", "kernel.leases.enabled=true"}, more...)...); err == nil {
+			t.Errorf("the chart renders leases with %q", more)
+		}
+	}
+}
+
 // The values of make charts-install: the case renders what that job installs, so a value that a
 // template does not take fails here first.
 func TestTheChartAsTheClusterGetsIt(t *testing.T) {
@@ -331,8 +410,13 @@ func TestTheRowsTakeThePatchOfTheChart(t *testing.T) {
 		Patches: []boot.File{{FS: fstest.MapFS{"chart.patch.yml": {Data: []byte(text)}}, Path: "chart.patch.yml"}}}, boot.Options{Server: true}); err != nil || len(warnings) > 0 {
 		t.Errorf("the profile takes the patch of the chart with %v %v", err, warnings)
 	}
-	if len(rows) != 5 {
+	if len(rows) != 10 {
 		t.Errorf("the patch has the rows %v", slices.Collect(maps.Keys(rows)))
+	}
+	health := func(all []charts.Resource) []byte {
+		s, _ := charts.At(charts.Named(all, "Secret", "platform-health"), "stringData", "platform-health").(string)
+		b, _ := json.Marshal(s)
+		return b[1 : len(b)-1]
 	}
 	for id, r := range rows {
 		m, ok := reg.Modules["aiops/"+id]
@@ -343,17 +427,29 @@ func TestTheRowsTakeThePatchOfTheChart(t *testing.T) {
 		// A reference stands for a text, which is a certificate or an address where the row reads one.
 		config := r["config"].(map[string]any)
 		if id == "http-server" {
-			delete(config, "tls") // it reads the pair, which TestTheSecretsOfASite makes
+			delete(config, "tls") // it reads the pairs, which TestTheSecretsOfASite makes
+			delete(config, "internalTLS")
 			config["listen"].(map[string]any)["edge"] = "127.0.0.1:8082"
 		}
 		text, _ := json.Marshal(config)
 		text = bytes.ReplaceAll(text, []byte("${file:edge-url}"), []byte("https://edge.example.com"))
+		text = regexp.MustCompile(`\$\{file:[a-z]+-query-url\}`).ReplaceAll(text, []byte("https://gateway:8443"))
+		text = bytes.ReplaceAll(text, []byte("${file:platform-health}"), health(all))
 		cfg, err := boot.ParseConfig(id, regexp.MustCompile(`\$\{file:[a-z-]+\}`).ReplaceAll(bytes.ReplaceAll(text, []byte("${file:gateway-ca}"), nil), []byte("x")))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := m.Plugin.(kernel.Plugin).Decode(cfg); err != nil {
 			t.Errorf("the row %s: %v", id, err)
+		}
+	}
+	// The configuration of a tenant keeps the receiver of the operator, whatever form it has.
+	for values, want := range map[string]string{webhook: `url: "https://pager.example.org/x?token=t"`, ranges + `platformHealth: {receiver: none}`: "- receiver: nobody",
+		ranges + `platformHealth: {receiver: {email: {to: a@example.com, from: b@example.com, smarthost: "smtp.example.com:587"}}}`: `smarthost: "smtp.example.com:587"`} {
+		said, _ := charts.At(charts.Named(render(t, h, values), "Secret", "platform-health"), "stringData", "platform-health").(string)
+		got, err := oncallproviders.AlertRouter{Ingest: "http://kernel.aiops:8080/v1/ingest/signal-ingest-alert-webhook", Token: "t", PlatformHealth: said, Group: time.Minute, Repeat: 30 * time.Second}.Render()
+		if err != nil || !strings.Contains(got, want) {
+			t.Errorf("with the receiver %q the configuration of a tenant is %s, %v", said, got, err)
 		}
 	}
 }
@@ -392,10 +488,6 @@ func TestThePagePathIsWatchedFromOutsideTheKernel(t *testing.T) {
 	if !strings.Contains(group, "absent_over_time(aiops_inventory_key_up[3m])") || !strings.Contains(group, "{{ $labels.key }}") {
 		t.Errorf("the rules are %v", groups)
 	}
-	args := fmt.Sprint(charts.At(charts.At(charts.Named(all, "Job", "alert-rules"), "spec", "template", "spec", "containers").([]any)[0], "command"))
-	if !strings.Contains(args, "platform-page-path") {
-		t.Errorf("the job hands over %s", args)
-	}
 	// With no token of the kernel, or with its telemetry off, the group would fire for ever.
 	for _, set := range []string{"kernel.telemetryToken=false", "kernel.telemetryToken=true,kernel.telemetryDisabled=true"} {
 		all := render(t, h, webhook, "--set", set)
@@ -409,6 +501,212 @@ func TestThePagePathIsWatchedFromOutsideTheKernel(t *testing.T) {
 	}
 	if s := router(render(t, h, ranges+"platformHealth: {receiver: none}")); strings.Contains(s, "platform-health") {
 		t.Errorf("with nobody to tell, the alert router has\n%s", s)
+	}
+}
+
+// The alert router reads who hears of a dead kernel at a start alone, so another receiver is another pod.
+func TestAnotherReceiverStartsTheAlertRouterAgain(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	pod := func(receiver, role string) string {
+		b, err := json.Marshal(charts.At(charts.Named(render(t, h, ranges+"platformHealth: {receiver: "+receiver+"}"), "StatefulSet", role), "spec", "template"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	const one, two = `{webhook: {url: "https://pager.example.org/x"}}`, `{webhook: {url: "https://pager.example.org/y"}}`
+	none := pod("none", "metrics-store")
+	if a, b := pod(one, "metrics-store"), pod(two, "metrics-store"); a == none || a == b || a != pod(one, "metrics-store") {
+		t.Error("the pod of metrics-store is the same with another receiver, or another one with the same")
+	}
+	if pod(one, "profiles-store") != pod("none", "profiles-store") {
+		t.Error("the receiver starts profiles-store again")
+	}
+}
+
+// What a release has no more leaves the ruler with the upgrade: the alert on the page path once the
+// kernel exports nothing, where it would fire without end, and every rule when the site wants none.
+func TestARuleThatAReleaseDropsLeavesTheRuler(t *testing.T) {
+	h, r := charts.New(t, serverChart, packaged...), newRuler(t)
+	r.kept["of-the-site"] = []string{"theirs"}
+	for _, c := range []struct{ set, want string }{
+		{"kernel.telemetryToken=true", "map[aiops-release-host-basics:[host-basics] aiops-release-kubernetes-workload:[kubernetes-workload] aiops-release-platform-page-path:[platform-page-path] of-the-site:[theirs]]"},
+		{"kernel.telemetryToken=false", "map[aiops-release-host-basics:[host-basics] aiops-release-kubernetes-workload:[kubernetes-workload] of-the-site:[theirs]]"},
+		{"metricsStore.rules=false", "map[of-the-site:[theirs]]"},
+	} {
+		all := render(t, h, webhook, "--set", c.set)
+		if charts.Named(all, "Job", "alert-rules") == nil {
+			t.Errorf("%s: nothing hands the rules over", c.set)
+			continue
+		}
+		files := map[string]string{}
+		data, _ := charts.At(charts.Named(all, "ConfigMap", "alert-rules"), "data").(map[string]any)
+		for name, text := range data {
+			files[name] = text.(string)
+		}
+		if got := r.takes(t, files); got != c.want {
+			t.Errorf("with %s the ruler has %s, want %s", c.set, got, c.want)
+		}
+	}
+}
+
+// A store of the site that runs in the same cluster lies in the ranges that the fences leave out, so its
+// pods are named, or the chart does not render.
+func TestTheFencesLetAStoreOfTheClusterThrough(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	const site = webhook + "objectStore: {bundled: false}\nglobal: {objectStore: {endpoint: \"s3.storage.svc:8080\"}}\n"
+	for _, endpoint := range []string{"s3.storage.svc:8080", "s3.storage.svc.cluster.local:443"} {
+		if _, err := h.Render(t, "aiops", "aiops-backends", site, "--set", "kernel.image="+serverImage+",global.objectStore.endpoint="+endpoint); err == nil || !strings.Contains(err.Error(), "objectStoreEgress") {
+			t.Errorf("the store %s is behind the fence, and the chart says %v", endpoint, err)
+		}
+	}
+	render(t, h, site, "--set", "global.objectStore.endpoint=s3.example.com:443") // which is outside
+	fenced := strings.Replace(site, "198.51.100.0/24]", `198.51.100.0/24], objectStoreEgress: [{to: [{namespaceSelector: {matchLabels: {a: storage}}}], ports: [{port: 8080}]}], databaseEgress: [{to: [{namespaceSelector: {matchLabels: {a: database}}}], ports: [{port: 6432}]}]`, 1)
+	all := render(t, h, fenced)
+	for role, want := range map[string]string{"metrics-store": `{"ports":[{"port":8080}],"to":[{"namespaceSelector":{"matchLabels":{"a":"storage"}}}]}`, "dashboard-ui": `{"ports":[{"port":6432}],"to":[{"namespaceSelector":{"matchLabels":{"a":"database"}}}]}`} {
+		if b, _ := json.Marshal(charts.At(charts.Named(all, "NetworkPolicy", role), "spec", "egress")); strings.Count(string(b), want) != 1 || strings.Contains(string(b), map[string]string{"metrics-store": "6432", "dashboard-ui": "8080"}[role]) {
+			t.Errorf("%s may reach %s, want %s among it", role, b, want)
+		}
+	}
+}
+
+// notes returns what the chart says after an install with the receiver.
+func notes(t *testing.T, h charts.Helm, receiver string) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "values.yaml")
+	if err := os.WriteFile(file, []byte(ranges+"platformHealth: {receiver: "+receiver+"}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := h.Run(t, "install", "aiops", h.Chart, "--dry-run=client", "--namespace", "aiops-backends", "-f", file, "--set", "kernel.image="+serverImage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, out, _ = strings.Cut(out, "\nNOTES:")
+	return out
+}
+
+// Many webhooks have their token in the path, which no pattern tells from a plain one, so the notes
+// ask of every address that stands in the values.
+func TestTheNotesAskOfATokenInAnAddress(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	for receiver, asks := range map[string]bool{`{webhook: {url: "https://hooks.example.com/services/T000/B000/IN-THE-PATH"}}`: true, `{webhook: {url: "https://pager.example.org/x?token=t"}}`: false,
+		"{secret: aiops-alert-router}": false, `{email: {to: a@example.com, from: b@example.com, smarthost: "smtp.example.com:587"}}`: false} {
+		s := notes(t, h, receiver)
+		if strings.Contains(s, "address holds a token") != asks || strings.Contains(s, "--platform-health writes the Secret") != strings.Contains(receiver, "webhook") || strings.Contains(s, "IN-THE-PATH") {
+			t.Errorf("with %s the notes are\n%s", receiver, s)
+		}
+	}
+}
+
+// A receiver with a password or a token is in a Secret of the site, which secrets.sh writes with the
+// routes that the chart writes for the inline form. The notes warn of the inline one.
+func TestAReceiverInASecretOfTheSite(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	all := render(t, h, ranges+"platformHealth: {receiver: {secret: aiops-alert-router}}")
+	b, _ := json.Marshal(charts.At(charts.Named(all, "StatefulSet", "metrics-store"), "spec", "template", "spec", "volumes"))
+	if charts.Named(all, "Secret", "alert-router") != nil || !strings.Contains(string(b), `{"name":"alert-router","secret":{"secretName":"aiops-alert-router"}}`) {
+		t.Errorf("Helm writes a receiver too, or metrics-store mounts %s", b)
+	}
+	if _, err := h.Render(t, "aiops", "aiops-backends", ranges+`platformHealth: {receiver: {secret: a, webhook: {url: "https://pager.example.org/x"}}}`, "--set", "kernel.image="+serverImage); err == nil || !strings.Contains(err.Error(), "whole receiver") {
+		t.Errorf("a Secret beside a webhook: %v", err)
+	}
+	for receiver, warns := range map[string]bool{"{secret: aiops-alert-router}": false, `{webhook: {url: "https://pager.example.org/x"}}`: false, `{webhook: {url: "https://pager.example.org/x?token=t"}}`: true,
+		`{email: {to: a@example.com, from: b@example.com, smarthost: "smtp.example.com:587", username: u, password: p}}`: true, `{email: {to: a@example.com, from: b@example.com, smarthost: "smtp.example.com:587"}}`: false} {
+		if s := notes(t, h, receiver); strings.Contains(s, "A SECRET OF THE RECEIVER") != warns || !strings.Contains(s, "--renew") {
+			t.Errorf("with %s the notes are\n%s", receiver, s)
+		}
+	}
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl is not installed")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/mail.yaml", []byte("email_configs: [{to: a@example.com, from: b@example.com, smarthost: \"smtp.example.com:587\", send_resolved: true, auth_username: u, auth_password: \"p\\\"w\"}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for by, inline := range map[string]string{"https://pager.example.org/x?token=t": `{webhook: {url: "https://pager.example.org/x?token=t"}}`,
+		dir + "/mail.yaml": `{email: {to: a@example.com, from: b@example.com, smarthost: "smtp.example.com:587", username: u, password: "p\"w"}}`} {
+		out, err := secrets(t, "", "--database", "db.example.com:5432", "--platform-health", by, "--passwords", filepath.Join(t.TempDir(), "p.sql"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got, want map[string]any
+		text, _ := charts.At(charts.Named(render(t, h, ranges+"platformHealth: {receiver: "+inline+"}"), "Secret", "alert-router"), "stringData", "alert-router.yaml").(string)
+		if err := errors.Join(yaml.Unmarshal([]byte(secretsOf(t, out)["aiops-backends/aiops-alert-router"]["alert-router.yaml"]), &got), yaml.Unmarshal([]byte(text), &want)); err != nil || want == nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("secrets.sh writes the alert router\n%v\nand the chart\n%v, %v", got, want, err)
+		}
+	}
+}
+
+// The kernel reads the receiver too, for the alert router of each tenant, and makes no tenant without it. With
+// the receiver in a Secret of the site it mounts that, whose key platform-health secrets.sh writes beside the
+// configuration for the alert router.
+func TestTheKernelReadsTheReceiverOfASecret(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl is not installed")
+	}
+	all := render(t, h, ranges+"platformHealth: {receiver: {secret: aiops-alert-router}}")
+	b, _ := json.Marshal(charts.At(workloads(all)["aiops/kernel"], "spec", "template", "spec", "volumes"))
+	if charts.Named(all, "Secret", "platform-health") != nil || !strings.Contains(string(b), `{"secret":{"items":[{"key":"platform-health","path":"platform-health"}],"name":"aiops-alert-router"}}`) {
+		t.Errorf("the chart writes a receiver of its own, or the kernel mounts %s", b)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/mail.yaml", []byte("email_configs: [{to: a@example.com, from: b@example.com, smarthost: \"smtp.example.com:587\"}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for by, want := range map[string]string{"https://pager.example.org/x?token=t": `url: "https://pager.example.org/x?token=t"`, dir + "/mail.yaml": `smarthost: "smtp.example.com:587"`} {
+		out, err := secrets(t, "", "--database", "db.example.com:5432", "--platform-health", by, "--passwords", filepath.Join(t.TempDir(), "p.sql"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		said := secretsOf(t, out)["aiops/aiops-alert-router"]["platform-health"]
+		got, err := oncallproviders.AlertRouter{Ingest: "http://kernel.aiops:8080/v1/ingest/signal-ingest-alert-webhook", Token: "t", PlatformHealth: said, Group: time.Minute, Repeat: 30 * time.Second}.Render()
+		if err != nil || !strings.Contains(got, want) {
+			t.Errorf("with the receiver %q the configuration of a tenant is %s, %v", said, got, err)
+		}
+	}
+}
+
+// An issuer or a model behind an authority of the site needs that one in the kernel, whose image has none.
+func TestTheAuthoritiesOfASite(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	file := filepath.Join(t.TempDir(), "ca.pem")
+	const pem = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+	if err := os.WriteFile(file, []byte(pem), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	all := render(t, h, webhook, "--set-file", "kernel.authorities="+file)
+	if got, _ := charts.At(charts.Named(all, "ConfigMap", "kernel-authorities"), "data", "authorities.pem").(string); got != pem {
+		t.Errorf("the chart has the authorities %q", got)
+	}
+	pod := charts.At(workloads(all)["aiops/kernel"], "spec", "template")
+	b, _ := json.Marshal(pod)
+	for _, want := range []string{`{"name":"SSL_CERT_DIR","value":"/etc/aiops/authorities"}`, `{"mountPath":"/etc/aiops/authorities","name":"authorities","readOnly":true}`, `{"configMap":{"name":"kernel-authorities"},"name":"authorities"}`, `{"name":"SSL_CERT_FILE","value":"/tmp/authorities.pem"}`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("the kernel has no %s: %s", want, b)
+		}
+	}
+	of := func(all []charts.Resource) any {
+		return charts.At(workloads(all)["aiops/kernel"], "spec", "template", "metadata", "annotations", "aiops/patch")
+	}
+	if of(all) == of(render(t, h, webhook)) {
+		t.Error("another authority does not start the kernel again, which reads it at a start alone")
+	}
+	if _, err := h.Render(t, "aiops", "aiops-backends", webhook, "--set", "kernel.image="+serverImage, "--set", "kernel.authorities=ca.pem"); err == nil || !strings.Contains(err.Error(), "kernel.authorities") {
+		t.Errorf("a name of a file as the authorities: %v", err)
+	}
+}
+
+// A probe that opens a connection to a TLS listener and says nothing is an error in the log of the kernel, at
+// each time that it asks.
+func TestNoProbeBreaksAHandshake(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	for _, c := range charts.At(workloads(render(t, h, webhook))["aiops/kernel"], "spec", "template", "spec", "containers").([]any) {
+		for _, probe := range []string{"startupProbe", "readinessProbe", "livenessProbe"} {
+			if b, _ := json.Marshal(charts.At(c, probe)); !strings.Contains(string(b), `"port":"public"`) && !strings.Contains(string(b), `"scheme":"HTTPS"`) {
+				t.Errorf("%s is %s", probe, b)
+			}
+		}
 	}
 }
 
@@ -460,12 +758,24 @@ func TestOptionalProcessesAreOffAndFenced(t *testing.T) {
 	for name, port := range map[string]int{"harness-sidecar": 8080, "oncall-engine": 8081, "remote-plugin-acme--tool": 7443} {
 		p := charts.At(charts.Named(all, "NetworkPolicy", name), "spec")
 		b, _ := json.Marshal(charts.At(p, "ingress"))
-		if want := fmt.Sprintf(`[{"from":[{"podSelector":{"matchLabels":{"app.kubernetes.io/name":"kernel"}}}],"ports":[{"port":%d}]}]`, port); string(b) != want || len(charts.At(p, "egress").([]any)) != 1 {
+		if want := fmt.Sprintf(`[{"from":[{"podSelector":{"matchLabels":{"app.kubernetes.io/name":"kernel"}}}],"ports":[{"port":%d}]}]`, port); string(b) != want || len(charts.At(p, "egress").([]any)) != map[bool]int{true: 2, false: 1}[name == "harness-sidecar"] {
 			t.Errorf("%s is fenced by %v", name, p)
 		}
 		if charts.Named(all, "Deployment", name) == nil || charts.Named(all, "Service", name) == nil {
 			t.Errorf("%s does not run", name)
 		}
+	}
+	// The process of an external harness reaches the internal listener of the kernel, and only with it that
+	// listener has a service and a way in.
+	to, _ := json.Marshal(charts.At(charts.Named(all, "NetworkPolicy", "harness-sidecar"), "spec", "egress"))
+	in, _ := json.Marshal(charts.At(charts.Named(all, "NetworkPolicy", "kernel"), "spec", "ingress"))
+	if !strings.Contains(string(to), `"ports":[{"port":8081}],"to":[{"podSelector":{"matchLabels":{"app.kubernetes.io/name":"kernel"}}}]`) ||
+		!strings.Contains(string(in), `{"from":[{"podSelector":{"matchLabels":{"app.kubernetes.io/name":"harness-sidecar"}}}],"ports":[{"port":"internal"}]}`) || charts.Named(all, "Service", "kernel-internal") == nil {
+		t.Errorf("the way of harness-sidecar to the kernel is %s and %s", to, in)
+	}
+	none := render(t, h, webhook)
+	if in, _ := json.Marshal(charts.At(charts.Named(none, "NetworkPolicy", "kernel"), "spec", "ingress")); charts.Named(none, "Service", "kernel-internal") != nil || strings.Contains(string(in), "internal") {
+		t.Errorf("without the process the internal listener is reached by %s", in)
 	}
 }
 
@@ -473,27 +783,26 @@ func TestEachChartInTheServerChartHasItsLicence(t *testing.T) {
 	charts.CheckPackaged(t, serverChart, packaged...)
 }
 
-// secrets.sh writes every Secret and every key that the chart reads, with certificates that name what
-// the gateway and the kernel are reached by.
-func TestTheSecretsOfASite(t *testing.T) {
-	if _, err := exec.LookPath("openssl"); err != nil {
-		t.Skip("openssl is not installed")
+// secrets runs secrets.sh with in on its standard input.
+func secrets(t *testing.T, in string, args ...string) (string, error) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "sh", append([]string{serverChart + "/secrets.sh"}, args...)...)
+	cmd.Stdin = strings.NewReader(in)
+	out, err := cmd.Output()
+	if ended := (*exec.ExitError)(nil); errors.As(err, &ended) {
+		err = fmt.Errorf("%w: %s", err, ended.Stderr)
 	}
-	dir := t.TempDir()
-	run := func(args ...string) (string, error) {
-		cmd := exec.CommandContext(t.Context(), "sh", append([]string{serverChart + "/secrets.sh"}, args...)...)
-		out, err := cmd.Output()
-		return string(out), err
-	}
-	out, err := run("--database", "db.example.com:5432", "--edge-host", "edge.example.com", "--edge-host", "192.0.2.7", "--passwords", dir+"/passwords.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
+	return string(out), err
+}
+
+// secretsOf returns the Secrets among the manifests, by their namespace and name.
+func secretsOf(t *testing.T, manifests string) map[string]map[string]string {
+	t.Helper()
 	have := map[string]map[string]string{}
-	for d := yaml.NewDecoder(strings.NewReader(out)); ; {
+	for d := yaml.NewDecoder(strings.NewReader(manifests)); ; {
 		var r charts.Resource
 		if d.Decode(&r) != nil {
-			break
+			return have
 		}
 		if r["kind"] != "Secret" {
 			continue
@@ -510,11 +819,92 @@ func TestTheSecretsOfASite(t *testing.T) {
 		}
 		have[fmt.Sprint(charts.At(r, "metadata", "namespace"), "/", charts.At(r, "metadata", "name"))] = data
 	}
+}
+
+// A certificate that ends, or that lacks a name, is made again by the authority that every agent trusts,
+// and nothing else of the site changes: no run of the script replaces the key of its database.
+func TestTheCertificateOfTheGatewayIsRenewedAlone(t *testing.T) {
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl is not installed")
+	}
+	dir := t.TempDir()
+	first, err := secrets(t, "", "--database", "db.example.com:5432", "--edge-host", "edge.example.com", "--passwords", dir+"/passwords.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	was, kept := secretsOf(t, first), read(t, dir+"/passwords.sql")
+	if out, err := secrets(t, "", "--database", "db.example.com:5432", "--passwords", dir+"/passwords.sql"); err == nil || out != "" || read(t, dir+"/passwords.sql") != kept || !strings.Contains(err.Error(), "--renew") {
+		t.Errorf("a second run writes %d bytes over the passwords of a site: %v", len(out), err)
+	}
+	authority := was["aiops/aiops-authority"]
+	encoded := func(k string) string { return base64.StdEncoding.EncodeToString([]byte(authority[k])) }
+	applied := `{"apiVersion":"v1","data":{"ca.key":"` + encoded("ca.key") + `","ca.pem":"` + encoded("ca.pem") + `"},"kind":"Secret"}`
+	for from, in := range map[string]string{"the file of the first run": first, "kubectl in YAML": "apiVersion: v1\ndata:\n  ca.key: " + encoded("ca.key") + "\n  ca.pem: " + encoded("ca.pem") + "\nkind: Secret\nmetadata:\n  annotations:\n    last-applied: |\n      " + applied + "\n",
+		"kubectl in JSON": applied} {
+		out, err := secrets(t, in, "--renew", "-", "--edge-host", "edge.example.com", "--edge-host", "192.0.2.9")
+		if err != nil {
+			t.Errorf("from %s: %v", from, err)
+			continue
+		}
+		now := secretsOf(t, out)
+		pair := now["aiops/aiops-gateway-tls"]
+		if len(now) != 1 || strings.Count(out, "kind:") != 1 || pair["cert.pem"] == was["aiops/aiops-gateway-tls"]["cert.pem"] || pair["edge-ca.pem"] != authority["ca.pem"] {
+			t.Errorf("from %s the script writes %q", from, slices.Collect(maps.Keys(now)))
+		}
+		pool := x509.NewCertPool()
+		pool.AppendCertsFromPEM([]byte(authority["ca.pem"]))
+		cert, err := certificate(pair["cert.pem"], pair["key.pem"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"gateway", "gateway-replicas", "edge.example.com", "192.0.2.9"} {
+			if _, err := cert.Verify(x509.VerifyOptions{Roots: pool, DNSName: name}); err != nil {
+				t.Errorf("from %s the certificate at %s: %v", from, name, err)
+			}
+		}
+	}
+	for says, args := range map[string][]string{"--edge-host": {"--renew", "-"}, "nothing else": {"--renew", "-", "--edge-host", "a", "--database", "db:1"}, "aiops-authority": {"--renew", "-", "--edge-host", "a"}} {
+		if out, err := secrets(t, "kind: Secret\n", args...); err == nil || out != "" || !strings.Contains(err.Error(), says) {
+			t.Errorf("secrets.sh %q: %v", args, err)
+		}
+	}
+}
+
+// certificate returns the certificate, which the key has to be of.
+func certificate(cert, key string) (*x509.Certificate, error) {
+	p, err := tls.X509KeyPair([]byte(cert), []byte(key))
+	if err != nil {
+		return nil, err
+	}
+	return x509.ParseCertificate(p.Certificate[0])
+}
+
+// secrets.sh writes every Secret and every key that the chart reads, with certificates that name what
+// the gateway and the kernel are reached by.
+func TestTheSecretsOfASite(t *testing.T) {
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl is not installed")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) (string, error) { return secrets(t, "", args...) }
+	out, err := run("--database", "db.example.com:5432", "--edge-host", "edge.example.com", "--edge-host", "192.0.2.7", "--passwords", dir+"/passwords.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := secretsOf(t, out)
 	refs := map[string]bool{}
-	for _, m := range regexp.MustCompile(`\$\{file:([a-z0-9-]+)\}`).FindAllStringSubmatch(read(t, root+"/dist/bundles/aiops-base/bundle.yaml")+read(t, serverChart+"/templates/kernel.yaml"), -1) {
-		refs[m[1]] = true
+	files := []string{serverChart + "/templates/kernel.yaml"}
+	for _, b := range texts(mapping(t, root+"/dist/profiles/self-host-full/profile.yaml")["bundles"]) {
+		files = append(files, root+"/dist/bundles/"+b+"/bundle.yaml")
+	}
+	for _, f := range files {
+		for _, ref := range references(read(t, f)) {
+			refs[ref] = true
+		}
 	}
 	delete(refs, "telemetry-authorization") // which a running site issues
+	delete(refs, "platform-health")         // of a Secret that the chart makes from its values
+	delete(refs, "notices-url")             // which --notices writes, for kernel.notices
 	kernel := have["aiops/aiops-kernel"]
 	if kernel["edge-url"] != "https://edge.example.com:8443" {
 		t.Errorf("an enrolment answers the address %q, want that of the first --edge-host", kernel["edge-url"])
@@ -532,7 +922,7 @@ func TestTheSecretsOfASite(t *testing.T) {
 	}
 	pool := x509.NewCertPool()
 	pool.AppendCertsFromPEM([]byte(kernel["gateway-ca"]))
-	for cert, names := range map[string][]string{have["aiops/aiops-gateway-tls"]["cert.pem"]: {"gateway", "gateway-replicas", "gateway.aiops.svc", "edge.example.com", "192.0.2.7"}, kernel["edge-cert"]: {"kernel-edge"}} {
+	for cert, names := range map[string][]string{have["aiops/aiops-gateway-tls"]["cert.pem"]: {"gateway", "gateway-replicas", "gateway.aiops.svc", "edge.example.com", "192.0.2.7"}, kernel["edge-cert"]: {"kernel-edge"}, kernel["internal-cert"]: {"localhost", "127.0.0.1"}} {
 		b, _ := pem.Decode([]byte(cert))
 		c, err := x509.ParseCertificate(b.Bytes)
 		if err != nil {
@@ -545,7 +935,7 @@ func TestTheSecretsOfASite(t *testing.T) {
 		}
 	}
 	sql := read(t, dir+"/passwords.sql")
-	if strings.Count(sql, "ALTER ROLE") != 5 || !strings.Contains(sql, strings.TrimPrefix(strings.Split(kernel["sql-runtime-dsn"], "@")[0], "postgres://aiops_s_runtime_login:")) {
+	if strings.Count(sql, "ALTER ROLE") != 6 || !strings.Contains(sql, strings.TrimPrefix(strings.Split(kernel["sql-runtime-dsn"], "@")[0], "postgres://aiops_s_runtime_login:")) {
 		t.Errorf("the statements are %q", regexp.MustCompile(`'[^']*'`).ReplaceAllString(sql, "'…'"))
 	}
 	for _, args := range [][]string{{}, {"--database", "db", "--passwords", dir + "/x"}, {"--database", "db:1"}, {"--database", "db:1", "--passwords", dir + "/x", "--namespace", "A"}} {
@@ -627,6 +1017,42 @@ func TestTheChartsOfAReleaseArePackaged(t *testing.T) {
 		}
 		if s := string(b); strings.Contains(s, "values.src.yaml") || strings.Contains(s, "values.head.yaml") {
 			t.Errorf("%s holds a source of its values", archive)
+		}
+	}
+}
+
+// An uninstall leaves the volumes of the site, those of the packaged charts too, and the notes say so with a
+// label that each of them has.
+func TestTheNotesSayWhatAnUninstallLeaves(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	keeps := map[string]bool{} // the namespaces with a volume
+	for _, o := range render(t, h, webhook) {
+		claims, labels := charts.At(o, "spec", "volumeClaimTemplates"), charts.At(o, "spec", "selector", "matchLabels")
+		if o["kind"] == "PersistentVolumeClaim" {
+			claims, labels = o["spec"], charts.At(o, "metadata", "labels")
+			if charts.At(o, "metadata", "annotations", "helm.sh/resource-policy") != "keep" {
+				t.Errorf("an uninstall deletes the volume %v", charts.At(o, "metadata", "name"))
+			}
+		}
+		if claims == nil {
+			continue
+		}
+		name := charts.At(o, "metadata", "name")
+		if charts.At(o, "spec", "persistentVolumeClaimRetentionPolicy", "whenDeleted") == "Delete" {
+			t.Errorf("an uninstall deletes the volumes of %v", name)
+		}
+		if of, _ := labels.(map[string]any); of["app.kubernetes.io/instance"] != "aiops" {
+			t.Errorf("the volumes of %v have the labels %v", name, labels)
+		}
+		keeps[fmt.Sprint(cmp.Or(charts.At(o, "metadata", "namespace"), any("aiops-backends")))] = true
+	}
+	if len(keeps) != 2 {
+		t.Errorf("the volumes are in %v, want those of the kernel and of the stores", keeps)
+	}
+	said := notes(t, h, `{webhook: {url: "https://pager.example.org/x"}}`)
+	for ns := range keeps {
+		if !strings.Contains(said, "kubectl get persistentvolumeclaims -n "+ns+" -l app.kubernetes.io/instance=aiops\n") {
+			t.Errorf("the notes do not name the volumes in %s:\n%s", ns, said)
 		}
 	}
 }

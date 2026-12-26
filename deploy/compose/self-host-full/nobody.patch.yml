@@ -1,0 +1,4 @@
+# The operator said that nobody hears of a dead kernel, and each boot says so (ADR-021 decision 8).
+# prepare.sh adds this row for --platform-health none. The keys are those of aiops-base, whose config
+# this one replaces.
+- {id: plugin-inventory, config: {keys: [http, sql, jobs, events, signals, notifiers, pii, audit, oncallProviders], platformHealth: none}}

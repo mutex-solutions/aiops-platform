@@ -43,7 +43,9 @@ import (
 // silent and refuses nothing. The keys in memory are old, and the agent is registered well before it
 // would give up (ADR-068 decisions 33 and 34).
 func TestAnAgentRegistersWithASilentDatabaseOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	clock, clockPlugin := clockfake.NewAt(time.Now().UTC().Truncate(time.Second))
 	keks, decode := keklocalfile.Plugin, keklocalfile.Plugin.Decode
 	keks.Decode = func(any) (any, error) { return decode(map[string]any{"key": "the-32-bytes-of-a-key-for-a-test"}) }
@@ -103,7 +105,9 @@ func TestAnAgentRegistersWithASilentDatabaseOnDSN(t *testing.T) {
 // TestTheFleetEmitsBeforeItAppendsOnDSN: the directory writes the event of a binding and then its record,
 // and so does the fleet, so the two never wait for each other in a ring (ADR-045).
 func TestTheFleetEmitsBeforeItAppendsOnDSN(t *testing.T) {
-	needDSN(t)
+	if inOwnProcess(t) {
+		return
+	}
 	_, httpPlugin := httpfake.New()
 	_, tokensPlugin := tokensfake.New()
 	s := newOneTxWith(t, []string{never}, []string{"4"}, tenantdirectory.Plugin, httpPlugin, tokensPlugin, fleetcomposer.Plugin, fleetrow.Plugin)

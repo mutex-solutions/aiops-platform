@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package pynames_test
 
 import (
@@ -155,6 +157,30 @@ func TestRefusals(t *testing.T) {
 	_ = ok.Attribute("the key probe", "probe")
 	if err := ok.Err(); err != nil {
 		t.Errorf("a module of names that the rule gives: %v", err)
+	}
+}
+
+// The errors that the enum Error of a proto declares have a name on the wire and a class each,
+// which are names of the module as any other (ADR-041 decision 10).
+func TestErrors(t *testing.T) {
+	got, err := pynames.Errors([]string{"ERROR_PAYLOAD", "ERROR_TOO_LONG"})
+	if err != nil || strings.Join(got, " ") != "payload too_long" || pynames.ErrorClass(got[1]) != "TooLongError" {
+		t.Errorf("Errors = %q, %v", got, err)
+	}
+	for _, v := range []string{"PAYLOAD", "ERROR_", "ERROR_Payload"} {
+		if _, err := pynames.Errors([]string{v}); err == nil || !strings.Contains(err.Error(), v) {
+			t.Errorf("the value %s: %v, want a refusal that names it", v, err)
+		}
+	}
+	d := pynames.Definition{Module: "mail_v0", Mark: "contrib", Service: "Postman", Keys: []string{"mail"}, Errors: []string{"lost"}}
+	if err := pynames.Check(d); err != nil {
+		t.Error(err)
+	}
+	for _, m := range []string{"LostError", "DefinitionError"} {
+		d.Messages = []string{m}
+		if err := pynames.Check(d); err == nil || !strings.Contains(err.Error(), m) {
+			t.Errorf("a message %s beside the error lost: %v, want a refusal", m, err)
+		}
 	}
 }
 

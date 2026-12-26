@@ -375,7 +375,8 @@ skeleton `templates/index`, and decision 20.
   minor before.
 - **What a person decides** is a line `review`, a warning: the `allow` list of a row of
   `aiops/tool-mcp`, and keys of a publisher that are not those that the index held. What is not
-  evaluated is said and refuses nothing: the connector scenario until S8b, the previous minor release
+  evaluated is said and refuses nothing: the scenario of a pack where the `aiopsctl` does not carry it (from
+  S8b it is run, ADR-047 decision 97), the previous minor release
   where `--against` names none, and each clause that the gate leaves open for a new version.
 - **Decision 20.** Check 5 admits a pack under `contrib/` whose signer is the release key, and
   denies one under `aiops/`, since the text gives the key the packs of `contrib/` alone. `install`
@@ -501,13 +502,16 @@ no row listens on a Unix socket.
   part may be gone. With no `limiter` a purge is refused.
 - **Files and answers.** An operation asked for by its id answers once the library has kept or restored the files, so a command
   that ends finds the home as it says.
-- **`Reload.Audit`** has no caller in this repository now. It stays in the definition, which is of 0.4.
+- **`Reload.Audit`** has no caller since the manager records a purge itself. It left the definition, its fake and its suite on
+  2026-12-24, inside 0.4, which no release has: what a person does beside the queue is recorded by the row that does it.
 - **Exit, a condition.** Decision 11 wants the route proven on a site with no issuer, for a kernel on the host and for one in a
   container. The first is `TestEnableOutcomesOnARunningProcess`. The second is the S2a and the S2b exit and the cases of the
   unit, which need a container runtime.
 - **Caps, provisional.** `sdk/def/pluginmanager/v0/wire` has 500 lines, `plugins/identity-site-operator` 150 and
   `sdk/testkit/managertest`, the process that a test scripts, 200. The plugin manager rises from 800 to 900, for the use of an approval,
   and `plugins/operations/internal/submit`, now the client of the route, from 500 to 600. Those of `reload-socket` are gone.
+  Later that day `wire` rises to 550: the reader of `run/admin.json` and the TLS that takes its one certificate moved there
+  from `submit`, since `command-signals` calls the internal listener by them too (ADR-047, the commands over decision 88).
 
 ## Note of 2026-12-24: the exit
 
@@ -540,6 +544,8 @@ Docker and on the rootless Podman of the pinned machine of `make systemd-units`.
   internal listener and mounted only `run/` to be written, so `aiopsctl` had no way to the kernel there; it is now as that of `dev`. The
   readiness probe of the server chart asked `/healthz` in clear text, which no pod answers since the listener speaks TLS; it asks over HTTPS.
   In a pod nobody has the home on the host, so a site on a cluster runs its operations as an OIDC subject (decision 10).
+- **2026-12-25: `reload-watch-files` in `dev`.** `00` section 4.4, `03` sections 2 and 9 and `08` section 1.3 have the row on in `dev`, and until this day nothing provided it. It is
+  `plugins/reload-watch-files`, a row of `aiops-dev`; ADR-062 decision 32 has its form and the alternatives. Cap, provisional: 200 lines (133 used).
 
 ## Note of 2026-12-24: the strict review before the merge to `main`
 

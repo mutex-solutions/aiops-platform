@@ -1,0 +1,11 @@
+# The service of the orders is given the name of a database that is not there. Its new copy ends at
+# once, again and again, and the two old ones stay at work.
+version: 1
+id: orders-wrong-database
+target: workload
+needs: [cluster]
+path: git
+inject:   {run: inject.sh, timeout: 2m}
+tookHold: {run: took-hold.sh, timeout: 10m}
+heal:     {run: heal.sh, timeout: 5m}
+healed:   {run: healed.sh, timeout: 15m}

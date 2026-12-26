@@ -218,6 +218,27 @@ func TestNormalized(t *testing.T) {
 	}
 }
 
+func TestAFiringSeparatesTwoResolutions(t *testing.T) {
+	at := func(minute int) time.Time { return time.Date(2026, 1, 1, 10, minute, 0, 0, time.UTC) }
+	end := func(seen int, first time.Time) signals.Stored {
+		return signals.Stored{Signal: signals.Signal{Kind: signals.Alert, State: signals.Resolved}, Seen: at(seen), FirstResolved: first}
+	}
+	var none time.Time
+	for name, c := range map[string]struct {
+		old, next    signals.Stored
+		firing, want time.Time
+	}{
+		"joined across the firing": {end(4, at(0)), end(6, none), at(1), at(1)},
+		"a new occurrence":         {end(2, at(0)), end(6, none), at(5), at(6)},
+		"an older end read late":   {end(6, none), end(0, none), at(5), at(6)},
+		"no firing":                {end(2, at(0)), end(6, none), none, at(0)},
+	} {
+		if got := signals.Joined(c.old, c.next, c.firing); !got.FirstResolved.Equal(c.want) {
+			t.Errorf("%s: first heard at %v, want %v", name, got.FirstResolved, c.want)
+		}
+	}
+}
+
 func TestParsedCheck(t *testing.T) {
 	alert := func() signals.Signal {
 		return signals.Signal{Kind: signals.Alert, State: signals.Resolved, SourceID: "a", IdempotencyKey: "a@1"}
@@ -255,6 +276,27 @@ func TestParsedCheck(t *testing.T) {
 	for name, p := range map[string]*signals.Parsed{"nil": nil, "below zero": {Truncated: -1}, "complete of nothing": {CompleteSnapshot: true}} {
 		if err := p.Check(); !errors.Is(err, signals.ErrPayload) {
 			t.Errorf("%s: %v, want ErrPayload", name, err)
+		}
+	}
+}
+
+// A time that no JSON holds cannot be stored, also where it is one only in UTC.
+func TestATimeThatNothingStores(t *testing.T) {
+	last := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+	if err := (&signals.Parsed{Signals: []signals.Signal{{Kind: signals.Alert, State: signals.Firing, SourceID: "a", IdempotencyKey: "a", StartsAt: time.Unix(0, 0), EndsAt: last}}, Snapshot: &signals.Snapshot{}}).Check(); err != nil {
+		t.Errorf("the last time that there is: %v", err)
+	}
+	{
+		for name, year := range map[string]time.Time{"after the last year": time.Date(9999, 12, 31, 23, 59, 59, 0, time.FixedZone("", -3600)), "before the first": time.Date(0, 1, 1, 0, 0, 0, 0, time.FixedZone("", 3600))} {
+			for field, p := range map[string]*signals.Parsed{
+				"startsAt": {Signals: []signals.Signal{{Kind: signals.Alert, State: signals.Firing, SourceID: "a", IdempotencyKey: "a", StartsAt: year}}},
+				"endsAt":   {Signals: []signals.Signal{{Kind: signals.Alert, State: signals.Resolved, SourceID: "a", IdempotencyKey: "a", EndsAt: year}}},
+				"takenAt":  {Snapshot: &signals.Snapshot{TakenAt: year}},
+			} {
+				if err := p.Check(); !errors.Is(err, signals.ErrPayload) {
+					t.Errorf("%s %s: %v, want ErrPayload", field, name, err)
+				}
+			}
 		}
 	}
 }

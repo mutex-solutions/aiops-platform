@@ -3,6 +3,7 @@
 package deploy_test
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -14,6 +15,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"go.yaml.in/yaml/v3"
@@ -25,15 +27,17 @@ const selfHost = compose + "/self-host-full"
 func TestSelfHostFullIsDevAndNoMoreThanItSays(t *testing.T) {
 	doc := mapping(t, compose+"/self-host-full.yaml")
 	got, dev := doc["services"].(map[string]any), services(t)
-	for _, name := range []string{"alert-rules", "harness-sidecar", "oncall-engine"} {
+	for _, name := range []string{"alert-rules", "alert-path", "harness-sidecar", "oncall-engine"} {
 		s, _ := got[name].(map[string]any)
 		if s == nil {
 			t.Fatalf("no service %s", name)
 		}
-		if optional := name != "alert-rules"; optional != (len(texts(s["profiles"])) == 1) || s["ports"] != nil {
+		if optional := name != "alert-rules" && name != "alert-path"; optional != (len(texts(s["profiles"])) == 1) || s["ports"] != nil {
 			t.Errorf("%s has the profiles %v and the ports %v", name, s["profiles"], s["ports"])
 		}
-		delete(got, name)
+		if name != "alert-path" { // which is on two networks, and counts there
+			delete(got, name)
+		}
 	}
 	for name, want := range dev {
 		s, _ := got[name].(map[string]any)
@@ -43,12 +47,12 @@ func TestSelfHostFullIsDevAndNoMoreThanItSays(t *testing.T) {
 				differs = append(differs, k)
 			}
 		}
-		may := map[string][]string{"kernel": {"command", "networks"}, "kernel-db": {"networks", "volumes"}, "metrics-store": {"command", "networks", "volumes"}, "dashboard-ui": {"depends_on", "environment", "networks"}}[name]
+		may := map[string][]string{"kernel": {"command", "networks"}, "kernel-db": {"volumes"}, "metrics-store": {"command", "networks", "volumes"}, "dashboard-ui": {"environment"}}[name]
 		if !slices.Equal(differs, may) || len(s) != len(want) {
 			t.Errorf("%s differs from dev in %v, want %v", name, differs, may)
 		}
 	}
-	if len(got) != len(dev) {
+	if len(got) != len(dev)+1 {
 		t.Errorf("the services are %v", slices.Collect(maps.Keys(got)))
 	}
 	// A backend is reached by the gateway and the backends, and the alert router alone gets out.
@@ -63,7 +67,7 @@ func TestSelfHostFullIsDevAndNoMoreThanItSays(t *testing.T) {
 	}
 	networks := doc["networks"].(map[string]any)
 	for n, want := range map[string][]string{"outbound": {"metrics-store"}, "dashboards": {"dashboard-ui", "kernel-db"}, "optional": {"kernel"},
-		"stack": {"gateway", "logs-store", "metrics-store", "object-store", "profiles-store", "traces-store"}, "store": {"kernel", "kernel-db", "object-store"}, "routed": {"dashboard-ui", "gateway", "kernel"}} {
+		"stack": {"alert-path", "gateway", "logs-store", "metrics-store", "object-store", "profiles-store", "traces-store"}, "store": {"kernel", "kernel-db", "object-store"}, "routed": {"alert-path", "dashboard-ui", "gateway", "kernel"}} {
 		m, _ := networks[n].(map[string]any)
 		if !slices.Equal(on[n], want) || (m["internal"] == true) != (n != "outbound" && n != "routed") {
 			t.Errorf("the network %s holds %v, internal %v", n, on[n], m["internal"])
@@ -124,6 +128,9 @@ func TestPrepareWritesTheStateOfSelfHostFull(t *testing.T) {
 	if s := fmt.Sprint(router()); !strings.Contains(s, "url:https://pager.example.org/x?a=b&c=d") || !strings.Contains(s, `rule_group="platform-page-path"`) {
 		t.Errorf("the alert router has %s", s)
 	}
+	if got := read(t, state+"/refs/platform-health"); got != "https://pager.example.org/x?a=b&c=d\n" {
+		t.Errorf("the kernel is told that %q hears of its end", got)
+	}
 	db := read(t, state+"/dashboard-ui/database-url")
 	if password := read(t, state+"/db/dashboard-password"); len(password) != 48 || db != "postgres://dashboard:"+password+"@kernel-db:5432/dashboard?sslmode=disable" {
 		t.Error("the dashboards have another password than the database")
@@ -150,6 +157,34 @@ func TestPrepareWritesTheStateOfSelfHostFull(t *testing.T) {
 	if _, err := prepared(t, home, state, "--platform-health", dir+"/mail.yaml"); err != nil || !strings.Contains(fmt.Sprint(router()), "smarthost:smtp.example.com:587") {
 		t.Errorf("%v: by mail the alert router has %v", err, router())
 	}
+	if got := read(t, state+"/refs/platform-health"); got != read(t, dir+"/mail.yaml") {
+		t.Errorf("by mail the kernel is told %q", got)
+	}
+}
+
+// The alert router reads its file at a start alone, and nothing of compose starts a container again for
+// a file that changed. So a run that changes who hears of a dead kernel says how.
+func TestPrepareTellsOfAnotherReceiver(t *testing.T) {
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl is not installed")
+	}
+	dir := t.TempDir()
+	home, state := dir+"/home", dir+"/state"
+	for name, text := range map[string]string{home + "/image.yaml": "image: registry.example.com/aiops@sha256:" + strings.Repeat("2", 64) + "\n", dir + "/bootstrap.sql": "SELECT 1;\n"} {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(name), 0o700), os.WriteFile(name, []byte(text), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		args  []string
+		again bool
+	}{{[]string{"--bootstrap", dir + "/bootstrap.sql", "--platform-health", "none"}, false}, {nil, false}, {[]string{"--platform-health", "https://pager.example.org/x"}, true},
+		{[]string{"--platform-health", "https://pager.example.org/x"}, false}, {[]string{"--platform-health", "none"}, true}} {
+		out, err := prepared(t, home, state, c.args...)
+		if err != nil || strings.Contains(out, "self-host-full.yaml up --detach --force-recreate metrics-store") != c.again {
+			t.Errorf("%q: %v, want a start of metrics-store: %v\n%s", c.args, err, c.again, out)
+		}
+	}
 }
 
 // The rule files of the release are split for the ruler as they are read.
@@ -166,33 +201,110 @@ func TestEachRuleFileIsSplitIntoItsGroups(t *testing.T) {
 	}
 }
 
-// alert-rules.sh makes each namespace of the ruler anew, for the tenant default.
-func TestTheRulesAreHandedOver(t *testing.T) {
+// ruler is that of the metrics store as far as alert-rules.sh asks it: it keeps the groups of the tenant
+// default by namespace, and answers 404 where it has none.
+type ruler struct {
+	*httptest.Server
+	mu   sync.Mutex
+	kept map[string][]string // the names of the groups
+}
+
+func newRuler(t *testing.T) *ruler {
+	t.Helper()
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("curl is not installed")
 	}
-	var asked []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		asked = append(asked, fmt.Sprintf("%s %s %s %s", r.Method, r.URL.Path, r.Header.Get("X-Scope-OrgID"), strings.TrimSpace(string(b))))
-		if r.Method == http.MethodDelete {
-			w.WriteHeader(http.StatusNotFound)
-			return
+	r := &ruler{kept: map[string][]string{}}
+	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		const at = "/prometheus/config/v1/rules"
+		namespace, ok := strings.CutPrefix(q.URL.Path, at)
+		namespace = strings.TrimPrefix(namespace, "/")
+		if !ok || q.Header.Get("X-Scope-OrgID") != "default" {
+			t.Errorf("the ruler is asked %s %s for %q", q.Method, q.URL.Path, q.Header.Get("X-Scope-OrgID"))
 		}
-		w.WriteHeader(http.StatusAccepted)
+		switch q.Method {
+		case http.MethodGet:
+			if len(r.kept) == 0 {
+				http.Error(w, "no rule groups found", http.StatusNotFound)
+				return
+			}
+			all := map[string]any{}
+			for n, groups := range r.kept {
+				var list []any
+				for _, g := range groups {
+					list = append(list, map[string]any{"name": g, "rules": []any{map[string]any{"alert": "A", "expr": "up\naiops-release-text: 1"}}})
+				}
+				all[n] = list
+			}
+			b, _ := yaml.Marshal(all)
+			_, _ = w.Write(b)
+		case http.MethodDelete:
+			if r.kept[namespace] == nil {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			delete(r.kept, namespace)
+			w.WriteHeader(http.StatusAccepted)
+		case http.MethodPost:
+			var g struct{ Name string }
+			b, _ := io.ReadAll(q.Body)
+			if err := yaml.Unmarshal(b, &g); err != nil || g.Name == "" {
+				t.Errorf("the ruler gets the group %s, %v", b, err)
+			}
+			r.kept[namespace] = append(r.kept[namespace], g.Name)
+			w.WriteHeader(http.StatusAccepted)
+		}
 	}))
-	defer srv.Close()
+	t.Cleanup(r.Close)
+	return r
+}
+
+// takes has the script hand over the files, by name, and returns what the ruler has then.
+func (r *ruler) takes(t *testing.T, files map[string]string) string {
+	t.Helper()
 	dir := t.TempDir()
-	for _, n := range []string{"a.one", "a.two", "b.one"} {
-		if err := os.WriteFile(filepath.Join(dir, n), []byte("name: "+n+"\n"), 0o600); err != nil {
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if out, err := exec.CommandContext(t.Context(), "sh", serverChart+"/files/alert-rules.sh", srv.URL, dir).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), "sh", serverChart+"/files/alert-rules.sh", r.URL, dir).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	const at = " /prometheus/config/v1/rules/"
-	if want := []string{"DELETE" + at + "a default ", "POST" + at + "a default name: a.one", "POST" + at + "a default name: a.two", "DELETE" + at + "b default ", "POST" + at + "b default name: b.one"}; !slices.Equal(asked, want) {
-		t.Errorf("the ruler was asked %q, want %q", asked, want)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return fmt.Sprint(r.kept)
+}
+
+// alert-rules.sh makes the namespaces of a release anew, for the tenant default, ends one that a release
+// before had, and leaves those of the site alone.
+func TestTheRulesAreHandedOver(t *testing.T) {
+	r := newRuler(t)
+	of := func(names ...string) map[string]string {
+		out := map[string]string{}
+		for _, n := range names {
+			out[n] = "name: " + n + "\n"
+		}
+		return out
+	}
+	for _, c := range []struct {
+		files []string
+		want  string
+	}{
+		{[]string{"a.one", "a.two", "b.one"}, "map[aiops-release-a:[a.one a.two] aiops-release-b:[b.one]]"},
+		{[]string{"a.one", "b.one"}, "map[aiops-release-a:[a.one] aiops-release-b:[b.one]]"},
+		{[]string{"b.one"}, "map[aiops-release-b:[b.one]]"},
+		{nil, "map[]"},
+	} {
+		if got := r.takes(t, of(c.files...)); got != c.want {
+			t.Errorf("with the files %q the ruler has %s, want %s", c.files, got, c.want)
+		}
+	}
+	r.kept["of-the-site"] = []string{"theirs"}
+	r.takes(t, of("a.one"))
+	if got, want := r.takes(t, nil), "map[of-the-site:[theirs]]"; got != want {
+		t.Errorf("beside a namespace of the site the ruler has %s, want %s", got, want)
 	}
 }

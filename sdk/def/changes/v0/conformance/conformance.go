@@ -53,6 +53,16 @@ type Site struct {
 	Expire, Abandon func(t *testing.T)
 	// Conclude has the checks of an applied change end with v, for the reason of an uncertain one.
 	Conclude func(t *testing.T, tenant, id string, v changes.Verdict, reason string)
+	// Land has a sender tell the tenant of a change. The same App, Revision and Start again is the same
+	// change.
+	Land func(t *testing.T, tenant string, x Landed)
+}
+
+// Landed is a change that a sender tells of. The summary of its candidate begins with App.
+type Landed struct {
+	App, Revision string
+	Start         time.Time
+	Targets       []entity.Ref
 }
 
 // Provider names the fiber of a provider of changes.Key under test.
@@ -102,7 +112,7 @@ var cases = []check{
 	{"changes/propose", func(e *env) {
 		p := Plan()
 		c := e.propose("acme", p)
-		if !changeID.MatchString(c.ID) || c.State != changes.PendingApproval || c.Requester != alice.Subject() || c.Tier != 1 || c.Verdict != "" || c.Receipt != nil || c.Created.IsZero() {
+		if !changeID.MatchString(c.ID) || c.State != changes.PendingApproval || c.Requester != alice.Subject() || c.Tier != 1 || c.Verdict != "" || c.Receipt != nil || c.Created.IsZero() || !c.Applied.IsZero() {
 			e.fail("a proposed change is %+v; want one with an id, pending_approval, for its requester, at the tier of its plan", c)
 		}
 		if c.Plan.Digest() != p.Digest() || string(c.Plan.PreState) != string(p.PreState) {
@@ -156,7 +166,7 @@ var cases = []check{
 			e.fail("a dispatched change is %s with the pre-state %s; want applying with the one of now, %s", got.State, got.Plan.PreState, fresh.PreState)
 		}
 		e.report("acme", t, applied)
-		if got := e.get("acme", c.ID); (got.State != changes.Applied && got.State != changes.Verifying) || got.Receipt == nil || *got.Receipt != *applied.Receipt || got.Verdict != "" {
+		if got := e.get("acme", c.ID); (got.State != changes.Applied && got.State != changes.Verifying) || got.Receipt == nil || *got.Receipt != *applied.Receipt || got.Applied.Before(got.Created) || got.Verdict != "" {
 			e.fail("after a receipt the change is %+v; want it applied or verifying, with the receipt and no verdict", got)
 		}
 	}},
@@ -454,6 +464,57 @@ var cases = []check{
 			}
 		}
 	}},
+	{"changes/withdraw", func(e *env) {
+		withdraw := func(id string) error { return e.led.Withdraw(as(e.t, "acme"), id, alice.Subject(), "nobody wants it") }
+		denied := func(what, id string) {
+			e.t.Helper()
+			for range 2 { // a second call changes nothing
+				if err := withdraw(id); err != nil {
+					e.fail("Withdraw of a change that %s = %v", what, err)
+				}
+			}
+			if got := e.get("acme", id); got.State != changes.Denied || got.Reason != "nobody wants it" || got.Verdict != "" {
+				e.fail("a change that %s and was taken back is %s for %q with the verdict %q; want it denied for the reason", what, got.State, got.Reason, got.Verdict)
+			}
+			if t, err := e.led.Dispatch(as(e.t, "acme"), id, Plan()); t != "" || !errors.Is(err, changes.ErrState) && !errors.Is(err, changes.ErrPlan) {
+				e.fail("Dispatch of a change that was taken back = %v; want no token", err)
+			}
+		}
+		one, other := e.propose("acme", Plan()), e.propose("acme", Plan())
+		denied("waits", one.ID)
+		if got := e.get("acme", other.ID).State; got != changes.PendingApproval {
+			e.fail("another change of the plan is %s, want it to wait on", got)
+		}
+		e.site.Approve(e.t, "acme", other.ID)
+		denied("is approved", other.ID)
+		// Finish the call before the writes whose rollbacks we take back.
+		e.report("acme", e.dispatch("acme", e.approved("acme", Plan()).ID, Plan()), applied)
+
+		for what, approve := range map[string]bool{"undoes another": false, "undoes another and is approved": true} {
+			id := e.concluded("acme", Plan(), changes.VerdictFailed, "")
+			back := e.rollback("acme", id)
+			if approve {
+				e.site.Approve(e.t, "acme", back.ID)
+			}
+			denied(what, back.ID)
+			if got := e.get("acme", id).State; got != changes.Failed {
+				e.fail("with its rollback taken back a change is %s, want failed", got)
+			}
+		}
+
+		c := e.approved("acme", Plan())
+		t := e.dispatch("acme", c.ID, Plan())
+		if err := withdraw(c.ID); !errors.Is(err, changes.ErrState) || e.get("acme", c.ID).State != changes.Applying {
+			e.fail("Withdraw of a change whose token is out = %v; want changes.ErrState and the change as it was", err)
+		}
+		e.report("acme", t, applied)
+		if err := withdraw(c.ID); !errors.Is(err, changes.ErrState) {
+			e.fail("Withdraw of an applied change = %v, want changes.ErrState", err)
+		}
+		if err := e.led.Withdraw(as(e.t, "globex"), e.propose("acme", Plan()).ID, "", "x"); !errors.Is(err, changes.ErrUnknown) {
+			e.fail("Withdraw of a change of another tenant = %v, want changes.ErrUnknown", err)
+		}
+	}},
 	{"changes/once", func(e *env) {
 		// Of many dispatches at once one gets a token.
 		c := e.approved("acme", Plan())
@@ -488,7 +549,10 @@ var cases = []check{
 		_, checked := e.led.Check(none, "x")
 		_, get := e.led.Get(none, c.ID)
 		_, list := e.led.List(none, changes.Filter{})
-		for _, err := range []error{propose, dispatch, checked, get, list, e.led.Report(none, "x", applied)} {
+		_, found := e.led.Candidates(none, changes.Scope{Key: Plan().Target})
+		_, landed := e.led.Landed(none, changes.Window{On: Plan().Target, From: time.Now(), To: time.Now(), Limit: 1})
+		_, told := e.led.Told(none, "x")
+		for _, err := range []error{propose, dispatch, checked, get, list, found, landed, told, e.led.Report(none, "x", applied), e.led.Withdraw(none, c.ID, "", "x")} {
 			if !errors.Is(err, tenants.ErrNoTenant) {
 				e.fail("a call with no handle = %v, want tenants.ErrNoTenant", err)
 			}
@@ -521,6 +585,143 @@ var cases = []check{
 			}
 		}
 	}},
+	{"changes/candidates", func(e *env) {
+		web, other := ref("workload:prod/shop/Deployment/web"), ref("workload:prod/shop/Deployment/other")
+		host, ns := ref("host:agent/n-1"), ref("namespace:prod/shop")
+		scope := changes.Scope{Key: ref("service:prod/shop/cart"), Entities: []entity.Ref{web, host, ns}, Began: time.Now().Truncate(time.Second)}
+		land := func(tenant, app string, before time.Duration, on ...entity.Ref) {
+			e.site.Land(e.t, tenant, Landed{App: app, Revision: "r-1", Start: scope.Began.Add(-before), Targets: on})
+		}
+		is := func(what string, s changes.Scope, want ...string) changes.Candidates {
+			e.t.Helper()
+			got, err := e.led.Candidates(as(e.t, "acme"), s)
+			var list []string
+			for _, c := range got.List {
+				app, _, _ := strings.Cut(c.Summary, " ")
+				list = append(list, app+" by the "+string(c.Match))
+			}
+			if err != nil || !slices.Equal(list, want) {
+				e.fail("the candidates %s are %q, %v; want %q", what, list, err, want)
+			}
+			return got
+		}
+		if got := is("of a ledger with none", scope); !got.Since.Before(scope.Began) {
+			e.fail("the ledger is read from %s on, and the incident began at %s", got.Since, scope.Began)
+		}
+		land("acme", "namespace", time.Minute, ns)
+		land("acme", "neighbour", 2*time.Minute, other) // whose sender does not name its namespace
+		land("acme", "host", time.Hour, host)
+		land("acme", "workload", 2*time.Hour, web, ns)
+		land("acme", "elsewhere", time.Minute, ref("workload:prod/pay/Deployment/web"), ref("cluster:prod"))
+		land("acme", "ancient", 100*24*time.Hour, scope.Key)
+		land("globex", "foreign", time.Minute, scope.Key)
+		is("by their match", scope, "workload by the same entity", "host by the same host", "namespace by the same namespace", "neighbour by the same namespace")
+		land("acme", "old", 3*time.Hour, scope.Key)
+		land("acme", "new", time.Hour, scope.Key, host)
+		land("acme", "new", time.Hour, scope.Key, host) // which the sender tells again
+		got := is("of the key", scope, "new by the same key", "old by the same key", "workload by the same entity", "host by the same host", "namespace by the same namespace")
+		for i, c := range got.List {
+			if text := c.Text(); !changeID.MatchString(c.ID) || c.Source == "" || c.Actor == changes.Platform || c.Outcome == "" || c.Start.IsZero() || len(c.Targets) == 0 || !slices.Equal(changes.CandidateIDs(text), []string{c.ID}) {
+				e.fail("the candidate %d is %+v, with the text %q", i, c, text)
+			}
+		}
+		land("acme", "during", -time.Hour, scope.Key)
+		is("once one landed after the start", scope, "during by the same key", "new by the same key", "old by the same key", "workload by the same entity", "host by the same host")
+		is("of an incident that names nothing", changes.Scope{Key: ref("unmapped:a"), Began: scope.Began})
+	}},
+	{"changes/own-candidates", func(e *env) {
+		p := Plan()
+		scope := changes.Scope{Key: p.Target, Began: time.Now()}
+		found := func() []changes.Candidate {
+			e.t.Helper()
+			got, err := e.led.Candidates(as(e.t, "acme"), scope)
+			if err != nil {
+				e.fail("Candidates = %v", err)
+			}
+			return got.List
+		}
+		c := e.approved("acme", p)
+		if got := found(); len(got) != 0 {
+			e.fail("a change that wrote nothing yet is a candidate: %+v", got)
+		}
+		e.report("acme", e.dispatch("acme", c.ID, p), changes.Outcome{Result: changes.ResultRefused, Reason: "not now"})
+		if got := found(); len(got) != 0 {
+			e.fail("a change that was refused before it wrote is a candidate: %+v", got)
+		}
+		e.site.Approve(e.t, "acme", c.ID)
+		e.report("acme", e.dispatch("acme", c.ID, p), applied)
+		got := found()
+		if len(got) != 1 || got[0].ID != c.ID || got[0].Match != changes.MatchKey || got[0].Actor != changes.Platform || got[0].Start.IsZero() || !slices.Equal(got[0].Targets, []entity.Ref{p.Target}) {
+			e.fail("the candidates are %+v, want the change %s of this platform", got, c.ID)
+		}
+	}},
+	{"changes/landed", func(e *env) {
+		web, ns := ref("workload:prod/shop/Deployment/cart"), ref("namespace:prod/shop")
+		now := time.Now().Truncate(time.Second)
+		for app, x := range map[string]struct {
+			tenant string
+			before time.Duration
+			on     []entity.Ref
+		}{
+			"first": {"acme", 3 * time.Hour, []entity.Ref{web}}, "second": {"acme", 2 * time.Hour, []entity.Ref{ns, web}}, "third": {"acme", time.Hour, []entity.Ref{ns}},
+			"elsewhere": {"acme", time.Hour, []entity.Ref{ref("workload:prod/pay/Deployment/web")}}, "foreign": {"globex", time.Hour, []entity.Ref{ns}},
+		} {
+			e.site.Land(e.t, x.tenant, Landed{App: app, Revision: "r-1", Start: now.Add(-x.before), Targets: x.on})
+		}
+		p := Plan()
+		c := e.approved("acme", p)
+		on := func(what string, w changes.Window, more bool, want ...string) changes.Landed {
+			e.t.Helper()
+			got, err := e.led.Landed(as(e.t, "acme"), w)
+			var list []string
+			for _, c := range got.List {
+				app, _, _ := strings.Cut(c.Summary, " ")
+				list = append(list, app)
+			}
+			if err != nil || !slices.Equal(list, want) || got.More != more {
+				e.fail("what landed %s is %q, more: %v, %v; want %q, more: %v", what, list, got.More, err, want, more)
+			}
+			return got
+		}
+		all := changes.Window{On: ns, From: now.Add(-24 * time.Hour), To: now, Limit: 10}
+		got := on("in the namespace", all, false, "third", "second", "first")
+		for _, c := range got.List {
+			if !changeID.MatchString(c.ID) || c.Match != "" || c.Source == "" || c.Start.IsZero() || len(c.Targets) == 0 {
+				e.fail("a change of the window is %+v", c)
+			}
+			if told, err := e.led.Told(as(e.t, "acme"), c.ID); err != nil || !reflect.DeepEqual(told, c) {
+				e.fail("the change %+v is told as %+v, %v", c, told, err)
+			}
+			if _, err := e.led.Told(as(e.t, "globex"), c.ID); !errors.Is(err, changes.ErrUnknown) {
+				e.fail("Told of a change of another tenant = %v, want changes.ErrUnknown", err)
+			}
+		}
+		few := all
+		few.Limit = 2
+		on("by a limit", few, true, "third", "second")
+		few.Limit = 3
+		on("by a limit that it meets", few, false, "third", "second", "first")
+		at := changes.Window{On: ns, From: now.Add(-2 * time.Hour), To: now.Add(-2 * time.Hour), Limit: 10}
+		on("at one moment", at, false, "second")
+		on("on the workload", changes.Window{On: web, From: all.From, To: now, Limit: 10}, false, "second", "first")
+		own := changes.Window{On: p.Target, From: now.Add(-24 * time.Hour), To: time.Now().Add(time.Hour), Limit: 10}
+		if got, err := e.led.Landed(as(e.t, "acme"), own); err != nil || len(got.List) != 0 {
+			e.fail("a change that wrote nothing yet landed: %+v, %v", got, err)
+		}
+		e.report("acme", e.dispatch("acme", c.ID, p), applied)
+		if got, err := e.led.Landed(as(e.t, "acme"), own); err != nil || len(got.List) != 1 || got.List[0].ID != c.ID || got.List[0].Actor != changes.Platform {
+			e.fail("the change %s of this platform landed as %+v, %v", c.ID, got, err)
+		}
+		if _, err := e.led.Told(as(e.t, "acme"), c.ID); !errors.Is(err, changes.ErrUnknown) {
+			e.fail("Told of a change of this platform = %v, want changes.ErrUnknown", err)
+		}
+		for what, w := range map[string]changes.Window{"nothing": {From: now, To: now, Limit: 1}, "a window that ends before it begins": {On: ns, From: now, To: now.Add(-1), Limit: 1},
+			"no start": {On: ns, To: now, Limit: 1}, "no limit": {On: ns, From: now, To: now}, "a limit that is too high": {On: ns, From: now, To: now, Limit: changes.MaxLanded + 1}} {
+			if got, err := e.led.Landed(as(e.t, "acme"), w); !errors.Is(err, changes.ErrWindow) {
+				e.fail("Landed of %s = %+v, %v; want changes.ErrWindow", what, got, err)
+			}
+		}
+	}},
 	{"changes/ended", func(e *env) {
 		c := e.approved("acme", Plan())
 		ctx, cancel := context.WithCancel(as(e.t, "acme"))
@@ -550,7 +751,10 @@ var cases = []check{
 		_, checked := e.led.Check(ctx, t)
 		_, get := e.led.Get(ctx, c.ID)
 		_, list := e.led.List(ctx, changes.Filter{})
-		for _, err := range []error{propose, dispatch, checked, get, list, e.led.Report(ctx, t, applied)} {
+		_, found := e.led.Candidates(ctx, changes.Scope{Key: Plan().Target})
+		_, landed := e.led.Landed(ctx, changes.Window{On: Plan().Target, From: time.Now(), To: time.Now(), Limit: 1})
+		_, told := e.led.Told(ctx, "x")
+		for _, err := range []error{propose, dispatch, checked, get, list, found, landed, told, e.led.Report(ctx, t, applied), e.led.Withdraw(ctx, c.ID, "", "x")} {
 			if !errors.Is(err, kernel.ErrInactive) {
 				e.fail("a call after the provider was disposed = %v, want kernel.ErrInactive", err)
 			}

@@ -1,0 +1,13 @@
+# The recording of leg B of the first release (00-decisions.md section 7.1): the default pack on stores that
+# the project does not deploy. The answers are those of the corpora of metricsQuery and logsQuery, taken
+# from release 3.13.5 of the server that defines the one dialect and release 3.7.11 of a store that speaks
+# the other, on samples that were written for them. The alert came through an alert router, v0.33.1. No
+# store of traces was there, so the scenario turns off its tool.
+alert: {family: alert-router}
+entity: host:ext/7d1a2c9e4b5f4a0d8c3e6f1029384756
+signals: [logs, metrics]
+calls:
+  tool-metrics-query:
+    - {operation: instant, query: node_load1, at: "2025-12-22T10:42:00Z", limit: 10}
+  tool-logs-query:
+    - {operation: lines, query: '{evidence="change"}', from: "2026-12-23T07:24:00Z", to: "2026-12-23T07:25:00Z", limit: 10}

@@ -32,6 +32,9 @@ func TestConformance(t *testing.T) {
 			for _, fp := range s.Fingerprints {
 				in = f.Apply(s.Tenant, signals.Placement{Key: s.Key, Fingerprint: fp, Rule: correlator.Open})
 			}
+			for _, id := range s.Changes {
+				f.Tie(s.Tenant, in.ID, id, s.Alerts...)
+			}
 			if s.Resolved {
 				f.Resolve(s.Tenant, in.ID)
 			}

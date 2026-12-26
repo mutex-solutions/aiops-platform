@@ -5,7 +5,8 @@ useDefault = true
 
 [allowlist]
 description = """SHA-256 source manifests in recorded evidence: a file name mapped to its digest; and the made-up
-credentials that the tests of the scrubber have it find, each by its own text"""
+credentials that the tests of the scrubber, of the recorder of a connector pack and of the keys of a
+harness have them find or refuse, each by its own text"""
 regexTarget = "line"
 regexes = [
   '''"[^"]+\.go"\s*:\s*"[0-9a-f]{64}"''',
@@ -15,4 +16,6 @@ regexes = [
   '''"examples":\[\{"api_key":"abcdefgh12345678"\}\]''',
   '''KUpRKfFLfRYC9AIKjbJTWit\+CqvjWYzvQwECAwEAAQ==''',
   '''-----BEGIN PRIVATE KEY-----\\nMC4C(AQAwBQYDK2VwBCIEIFJPTkxZLUEtVEVTVC1TRUVE)?\\n-----END PRIVATE KEY-----''',
+  '''"AKIAIOSFODNN7EXAMPLE": true''',
+  '''aiops-vk\.acme\.0123456789012345678901234567890123456789012''',
 ]

@@ -33,7 +33,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-var slots = make(chan struct{}, 4)
+var slots = make(chan struct{}, 6)
 
 // BesideOthers lets t run at once with other cases, each on a database and roles of its own.
 // The cases of smokeboot_test call it too.
@@ -161,6 +161,44 @@ func TestSmokeOfAPluginOfTenantScopeOnDSN(t *testing.T) {
 				i := slices.IndexFunc(rows, func(r launch.RowWait) bool { return r.ID == id })
 				if i < 0 || rows[i].State != c.state || !slices.Equal(rows[i].WaitsFor, c.waits) {
 					t.Errorf("%s is not %s waiting for %q: %+v\n%s", id, c.state, c.waits, rows, &progress)
+				}
+			}
+		})
+	}
+}
+
+// The external on-call provider is the first plugin of the release of tenant scope. Its copies run in the trees
+// of two tenants beside paging: at once with the address of an engine, and with none too, where only their
+// provider waits for the process of the site.
+func TestSmokeOfTheExternalOncallProviderOnDSN(t *testing.T) {
+	dsn := os.Getenv("AIOPS_TEST_DSN")
+	if dsn == "" {
+		t.Skip("AIOPS_TEST_DSN is unset; set it to run this case on PostgreSQL")
+	}
+	aiops := harness.Binary(t)
+	BesideOthers(t)
+	for name, config := range map[string]string{"with an endpoint": `{endpoint: "https://oncall.example.com"}`, "with none": "{}"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			manifest, err := os.ReadFile("../../../plugins/on-call-provider-external/plugin.yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			bundle := "- insert:\n    - {id: on-call-provider-external, plugin: aiops/on-call-provider-external, roles: [worker], enabled: false, config: " + config + "}\n" +
+				"    - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [worker], enabled: false}\n" +
+				"    - {id: spine, plugin: aiops-test/toy-spine, config: {workers: 2}, roles: [worker], enabled: false}\n" + // what the test distribution requires
+				"    - {id: store, plugin: aiops-test/toy-provider, roles: [worker], enabled: false}\n"
+			if err := errors.Join(os.WriteFile(filepath.Join(dir, "plugin.yaml"), manifest, 0o644), os.WriteFile(filepath.Join(dir, "bundle.yaml"), []byte(bundle), 0o644)); err != nil {
+				t.Fatal(err)
+			}
+			var progress bytes.Buffer
+			rows, err := BootWithDSN(t.Context(), aiops, harness.Signed, dir, filepath.Join(dir, "home"), dsn, "http://id:secret@127.0.0.1:9/none", &progress)
+			if err != nil {
+				t.Fatalf("smoke: %v\n%+v\n%s", err, rows, &progress)
+			}
+			for _, id := range []string{"@default/on-call-provider-external", "@acme/on-call-provider-external"} {
+				if i := slices.IndexFunc(rows, func(r launch.RowWait) bool { return r.ID == id }); i < 0 || rows[i].State != kernel.Active {
+					t.Errorf("%s is not ACTIVE: %+v\n%s", id, rows, &progress)
 				}
 			}
 		})

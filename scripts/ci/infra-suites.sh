@@ -4,9 +4,11 @@
 # parts run with the stores up: infra-suites.sh infra-suites | infra-suites-1 to -4.
 # Every case runs, also after one that fails. A case fails its part when go test fails,
 # when a test skips, or when a test that it names leaves no PASS line of its own. The
-# parts need nothing of each other and take about the same time, some three minutes of
-# tests each. A new case goes into the shortest part, and into infraSuites of
-# tools/kernelcheck/cistores_test.go, the full list that the parts must add up to.
+# parts need nothing of each other and take about the same time, some ten minutes on four
+# processors. The cases of one package are one run in a part, in which they run beside each
+# other where they can, and which links the test binary once. A new case goes into the run of its
+# package, or into the shortest part, and into infraSuites of tools/kernelcheck/cistores_test.go,
+# the full list that the parts must add up to.
 set -uo pipefail
 
 part=${1:-}
@@ -58,7 +60,8 @@ part1() {
 		TestAFileReachesTheRowsOfEveryTenantOnDSN TestApplyNamespaceAfterAnEndBetweenStepsOnDSN
 		TestNamespaceVersionsAndRightsOnDSN TestGrantNamespaceRunsAgainAfterADeadlockOnDSN
 		TestTwoInstancesOfAnEventsProviderOnDSN TestBadMigrationRollsBackOnDSN
-		TestForMakesWhatThePluginDeclaresOnDSN TestCloseEndsWhoStillConnectsOnDSN' \
+		TestForMakesWhatThePluginDeclaresOnDSN TestCloseEndsWhoStillConnectsOnDSN TestAReaderSeesTheViewsAloneOnDSN
+		TestAPlainViewShowsAReaderNoOtherTenantOnDSN' \
 		go -C sdk/testkit test -race -count=1 -v -run 'OnDSN$' ./sqlfake
 	# The same cases on the embedded engine, with no DSN.
 	AIOPS_TEST_DSN='' AIOPS_TEST_EMBEDDED=1 module=sdk/testkit suite ./sqlfake/... \
@@ -78,34 +81,34 @@ part1() {
 		TestForMakesWhatThePluginDeclaresOnDSN \
 		TestStopLeavesNoProcess \
 		TestServerEndsWithItsProcess
-	# The suites of sql, kv, limiter, jobs, events, secrets, llm with llmProviders, notifiers, signals and compliance on their real providers.
-	passes=12 suite './plugins/sql-postgres ./plugins/sql-platform ./plugins/kv-postgres ./plugins/limiter ./plugins/jobs-queue ./plugins/events-outbox ./test/dist/plugins/events-poll ./plugins/secrets ./plugins/llm-gateway ./plugins/notifications ./plugins/signal-core ./plugins/compliance' \
+	# The suites of sql, kv, limiter, jobs, events, secrets, llm with llmProviders, notifiers, signals, compliance, harnesses, incidents and oncallProviders on their real providers.
+	passes=15 suite './plugins/sql-postgres ./plugins/sql-platform ./plugins/kv-postgres ./plugins/limiter ./plugins/jobs-queue ./plugins/events-outbox ./test/dist/plugins/events-poll ./plugins/secrets ./plugins/llm-gateway ./plugins/notifications ./plugins/signal-core ./plugins/compliance ./plugins/agent-runs ./plugins/casefile ./plugins/paging' \
 		TestConformance
 	suite ./plugins/blob-s3 TestConformance
 	# The row of blob-s3 as aiops-base ships it, on the files that a deployment writes.
 	suite $smokeboot TestShippedRefsReachTheStoreOnS3
 	# How the exit reads the bucket of a site under load.
 	suite ./test/internal/exitenv TestObjectsOfABusyBucketOnS3
-	suite ./plugins/events-outbox/internal/core TestPassOnDSN TestAttemptGoesOnOnDSN TestAnAttemptThatEndedHoldsUpNoneOnDSN TestAJobThatIsHeldBrieflyHoldsUpNoneOnDSN TestAnUnloadWarnsOfNothingOnDSN TestCallsReadNoBacklogOnDSN
+	suite ./plugins/events-outbox/internal/core TestPassOnDSN TestAttemptGoesOnOnDSN TestAnAttemptThatEndedHoldsUpNoneOnDSN TestAJobThatIsHeldBrieflyHoldsUpNoneOnDSN TestAnEventThatWasTakenMeanwhileIsNotDeliveredOnDSN TestAnUnloadWarnsOfNothingOnDSN TestCallsReadNoBacklogOnDSN
 	suite ./test/dist/plugins/events-poll TestRelayOnDSN TestSubscriberLeavesInAnOutageOnDSN
 	module=sdk suite ./def/sql/v0/driver \
 		TestCheckCatalogRefusesMissingTableAndColumnOnDSN TestUpsertWithoutTenantIndexRefusedOnDSN
-	suite ./plugins/sql-postgres TestRolePoolIsResetOnSchemaNotice
+	suite ./plugins/sql-postgres TestRolePoolIsResetOnSchemaNotice TestTheProbeAsksTheDatabaseOnDSN
 	# The T3 boot includes the remote Python example.
 	suite ./internal/authoring TestBoot
 	suite ./cmd/aiops TestBootsTheShippedDevProfile
 	suite ./test/contrib TestSelfHostFullBootsAlikeOnBothImagesOnDSN TestARowKeepsItsObjectInTheDirectoryOnDSN
 	MATRIX_STEP=S3 suite ./test/failure-matrix TestFailureMatrix TestKernelDBOutage TestGiveUpOnARealProvider
-	# What a purge leaves of its scope, and of the others, in every store.
-	suite ./test/dist \
-		TestResidueOnDSN \
-		TestPurgeIsolationOnDSN \
-		TestDigestCoversConstraintsDefaultsAndTriggersOnDSN \
-		TestPurgeRefusedWhileComposed \
-		TestPurgeBlocksOnAKind \
-		TestPurgeAfterKVSwapOnDSN
-	# The plugin operations over /v1/admin on the built binary (ADR-067 decision 10).
-	suite ./test/dist TestPluginOperationsOnDSN TestAUsedApprovalStaysUsedOnDSN TestAFailedGenerationRestoresTheFiles
+	cases=(
+		# What a purge leaves of its scope, and of the others, in every store.
+		TestResidueOnDSN TestPurgeIsolationOnDSN TestDigestCoversConstraintsDefaultsAndTriggersOnDSN
+		TestPurgeRefusedWhileComposed TestPurgeBlocksOnAKind TestPurgeAfterKVSwapOnDSN
+		# The plugin operations over /v1/admin on the built binary (ADR-067 decision 10).
+		TestPluginOperationsOnDSN TestAUsedApprovalStaysUsedOnDSN TestAFailedGenerationRestoresTheFiles
+	)
+	suite ./test/dist "${cases[@]}"
+	# The connector scenario with the default pack and with the reference pack.
+	suite ./test/connector TestTheDefaultPackOnDSN TestTheReferencePackIsGreenOnDSN TestAPackOfEveryRowOnDSN TestAPackOfLargeAnswersOnDSN TestWhatTheScenarioCatchesOnDSN
 	restart_short sql-postgres
 }
 
@@ -119,120 +122,155 @@ part2() {
 	AIOPS_TEST_DSN='' AIOPS_TEST_EMBEDDED=1 suite ./cmd/aiops TestBootsTheShippedDevProfile
 	AIOPS_TEST_DSN='' AIOPS_TEST_EMBEDDED=1 needs TestPluginCheckOnEveryPlugin/plugins/durable \
 		go test -race -count=1 -v -run '^TestPluginCheckOnEveryPlugin$/^plugins$/^durable$' ./cmd/aiopsctl
-	suite $smokeboot \
-		TestBootstrapOnDSN \
-		TestBootstrapFileOnDSN \
-		TestBootstrapTwoDBConnectIsolationOnDSN \
-		TestBootstrapRoleSwitchingOnDSN
-	suite $smokeboot \
-		TestSQLPlatformOnDSN \
-		TestLeaseDoneClosesOnSessionLossOnDSN \
-		TestReleasedLeaseFreesTheLockOnDSN
-	suite $smokeboot \
-		TestJobsQueueSuiteOnDSN \
-		TestJobsQueueSchemaOnDSN \
-		TestJobsQueueReplicaOnDSN \
-		TestJobsQueueStopKeepsWorkOnDSN \
-		TestJobsQueueRetentionOnDSN \
-		TestJobsQueueRetentionKeepsTheRestOnDSN \
-		TestJobsQueueBucketOnDSN \
-		TestJobsQueueTenantColumnOnDSN \
-		TestJobsQueueRunsAConsumerOnDSN \
-		TestJobsQueueUniqueUnderLoadOnDSN \
-		TestJobsQueueUnloadsInAnOutageOnDSN \
-		TestJobsQueueUnloadsAsItsClientStartsOnDSN \
-		TestJobsQueueCancelsWithTheCommitOnDSN \
-		TestJobsQueueCancelsInOneOrderOnDSN \
-		TestJobsQueueIdleKindOnDSN \
-		TestJobsQueueOldJobIsNotHeldBackOnDSN \
-		TestJobsQueueRescueOnDSN \
-		TestJobsQueueWorksOffABacklogOnDSN \
-		TestJobsQueueGivesBackTheJobsOfAGoneClientOnDSN \
-		TestStatefulTxOnDSN
-	suite ./plugins/jobs-queue/internal/core TestARunIsUniqueInItsMinuteOnDSN
-	# Rule 4 of the transaction contract in its platform form (ADR-065 decisions 10 and 15).
-	suite $smokeboot \
-		TestPlatformEnqueueRunsWithNoHandle \
-		TestPlatformEmitDeliversWithNoHandle \
-		TestSqlTxWithNoHandleIsStillRefused \
-		TestPlatformLoginCannotEnterAnotherRole \
-		TestLimitZeroPausesATenant \
-		TestAPausedBacklogHoldsUpNoOtherTenant \
-		TestPausedTenantsLeaveABusyOneItsRate \
-		TestBusyTenantsHoldUpNoOther \
-		TestPurgeDropsWhatThePlatformHoldsOnDSN
-	suite $smokeboot TestSQLPostgresOnDSN
+	cases=(
+		TestBootstrapOnDSN TestBootstrapFileOnDSN TestBootstrapTwoDBConnectIsolationOnDSN TestBootstrapRoleSwitchingOnDSN
+		TestSQLPlatformOnDSN TestLeaseDoneClosesOnSessionLossOnDSN TestReleasedLeaseFreesTheLockOnDSN
+		TestJobsQueueSuiteOnDSN TestJobsQueueSchemaOnDSN TestJobsQueueReplicaOnDSN TestJobsQueueStopKeepsWorkOnDSN
+		TestJobsQueueRetentionOnDSN TestJobsQueueRetentionKeepsTheRestOnDSN TestJobsQueueBucketOnDSN
+		TestJobsQueueTenantColumnOnDSN TestJobsQueueRunsAConsumerOnDSN TestJobsQueueUniqueUnderLoadOnDSN
+		TestJobsQueueUnloadsInAnOutageOnDSN TestJobsQueueUnloadsAsItsClientStartsOnDSN
+		TestJobsQueueCancelsWithTheCommitOnDSN TestJobsQueueCancelsInOneOrderOnDSN TestJobsQueueTakesNoCommandOfAReaderOnDSN TestJobsQueueIdleKindOnDSN
+		TestJobsQueueIdleJobsHoldNobodyUpOnDSN TestJobsQueueOldJobIsNotHeldBackOnDSN TestJobsQueueRescueOnDSN
+		TestJobsQueueWorksOffABacklogOnDSN TestJobsQueueGivesBackTheJobsOfAGoneClientOnDSN TestStatefulTxOnDSN
+		# Rule 4 of the transaction contract in its platform form (ADR-065 decisions 10 and 15).
+		TestPlatformEnqueueRunsWithNoHandle TestPlatformEmitDeliversWithNoHandle TestSqlTxWithNoHandleIsStillRefused
+		TestPlatformLoginCannotEnterAnotherRole TestLimitZeroPausesATenant TestAPausedBacklogHoldsUpNoOtherTenant
+		TestPausedTenantsLeaveABusyOneItsRate TestBusyTenantsHoldUpNoOther TestPurgeDropsWhatThePlatformHoldsOnDSN
+		TestSQLPostgresOnDSN
+		TestAsRestoresTheCallersRoleOnDSN TestAsRestoresAfterErrorAndPanicOnDSN TestUnloadWaitsForAnAdmittedCommitOnDSN
+		TestCommitRefusedAfterUnloadOnDSN TestMaintainTakesNoCallerLeaseOnDSN TestListenLeavesNoSessionStateOnDSN
+		TestUpsertKeepsTwoTenantsApartOnDSN TestSameTableNameInTwoSchemasOnDSN TestArbitrationOnDSN
+		TestDrainedAnswersAfterUnloadOnDSN TestOneTransactionOnDSN
+		TestSQLDriverWaitsForRolesAndNamespacesOnDSN TestParticipantWithoutSchemaReachesNoTableByNameOnDSN
+		TestCatalogOfTheBinaryIsCheckedOnDSN TestFullPoolHoldsUpNoCheckOnDSN TestNoTenantReachesNoRowOnDSN
+		TestMigrationEndsWithItsConsumerOnDSN
+		TestTwoPacksReadOnlyTheirOwnOnDSN
+	)
+	suite $smokeboot "${cases[@]}"
+	suite ./plugins/jobs-queue/internal/core TestARunIsUniqueInItsMinuteOnDSN TestAClientTakesWhatItCanRunOnDSN
 	# The command that measures ADR-045, in a rehearsal.
 	suite ./test/spike/s3/onetx TestMeasureCommandOnDSN TestProbesSeeAWayOutOnDSN
-	suite $smokeboot \
-		TestAsRestoresTheCallersRoleOnDSN \
-		TestAsRestoresAfterErrorAndPanicOnDSN \
-		TestUnloadWaitsForAnAdmittedCommitOnDSN \
-		TestCommitRefusedAfterUnloadOnDSN \
-		TestMaintainTakesNoCallerLeaseOnDSN \
-		TestListenLeavesNoSessionStateOnDSN \
-		TestUpsertKeepsTwoTenantsApartOnDSN \
-		TestSameTableNameInTwoSchemasOnDSN \
-		TestArbitrationOnDSN \
-		TestDrainedAnswersAfterUnloadOnDSN \
-		TestOneTransactionOnDSN
-	suite $smokeboot \
-		TestSQLDriverWaitsForRolesAndNamespacesOnDSN \
-		TestParticipantWithoutSchemaReachesNoTableByNameOnDSN \
-		TestCatalogOfTheBinaryIsCheckedOnDSN \
-		TestFullPoolHoldsUpNoCheckOnDSN \
-		TestNoTenantReachesNoRowOnDSN \
-		TestMigrationEndsWithItsConsumerOnDSN
-	suite ./test/dist \
-		TestSecretRefResolvesInItsOwnScope \
-		TestSecretRefOfAnotherScopeIsRejected \
-		TestSecretRefWaitsAtBootAndNeedsNoOtherEvent \
-		TestMissingSecretFailsAnOptionalRow \
-		TestMissingSecretStopsBootForARequiredRow \
-		TestSecretRefWithNoResolverComposed \
+	cases=(
+		TestSecretRefResolvesInItsOwnScope TestSecretRefOfAnotherScopeIsRejected
+		TestSecretRefWaitsAtBootAndNeedsNoOtherEvent TestMissingSecretFailsAnOptionalRow
+		TestMissingSecretStopsBootForARequiredRow TestSecretRefWithNoResolverComposed
 		TestSecretRefOfSqlPostgresNamesTheCycle
+		# Two remote Go plugins and a Python one, each a process of its own.
+		TestRemoteCallbacksOnDSN TestResidueRemoteOnDSN TestARemotePluginReadsItsOwnSecret
+		TestPurgeRemovesARemoteScopesSecret
+	)
+	suite ./test/dist "${cases[@]}"
 	suite ./cmd/aiopsctl TestSecretRefInTheCliProfile
-	suite $smokeboot TestTwoPacksReadOnlyTheirOwnOnDSN
-	# Two remote Go plugins and a Python one, each a process of its own.
-	suite ./test/dist TestRemoteCallbacksOnDSN TestResidueRemoteOnDSN \
-		TestARemotePluginReadsItsOwnSecret TestPurgeRemovesARemoteScopesSecret
 	restart_short http-server
 }
 
 # The durable leader, its migrations and purges, kv, limiter, secrets and events, booted.
 part3() {
-	suite $smokeboot \
-		TestDurableOnDSN \
-		TestDurableLeaderLockOnDSN \
-		TestStaticMigratorOnDSN \
-		TestIdleLeaderLosesLockOnDSN \
-		TestKVPostgresOnDSN \
-		TestKVPostgresSuiteOnDSN \
-		TestLimiterSuiteOnDSN \
-		TestLimiterOnDSN \
-		TestSecretsSuiteOnDSN \
-		TestSecretsOnDSN \
-		TestSecretsInATransactionOnDSN \
-		TestSecretsUnloadsUnderALockOnDSN \
-		TestPIIPseudonymSuiteOnDSN \
-		TestPIIPseudonymOnDSN \
-		TestAuditChainOnDSN \
-		TestNotifierWebhookSuiteOnDSN \
-		TestNotifiersOnDSN \
-		TestNotificationsSuiteOnDSN \
-		TestNotificationsTwoWorkersOnDSN \
-		TestNotificationsPeerEndsWindowOnDSN \
-		TestNotificationsCrashOnDSN \
-		TestSignalsTwoReplicasOnDSN \
-		TestSignalsAProcessThatLeavesOnDSN \
-		TestSignalsAcknowledgementOnDSN \
-		TestPlacementOnDSN \
-		TestAStormOnDSN \
-		TestComplianceTwoReplicasOnDSN \
-		TestLLMGatewaySuiteOnDSN \
-		TestLLMGatewayBudgetOnDSN \
-		TestLLMGatewayOutageOnDSN \
-		TestLLMGatewayCrashOnDSN
+	cases=(
+		TestDurableOnDSN TestDurableLeaderLockOnDSN TestStaticMigratorOnDSN TestIdleLeaderLosesLockOnDSN TestKVPostgresOnDSN
+		TestKVPostgresSuiteOnDSN TestLimiterSuiteOnDSN TestLimiterOnDSN TestSecretsSuiteOnDSN TestSecretsOnDSN
+		TestSecretsInATransactionOnDSN TestSecretsUnloadsUnderALockOnDSN TestPIIPseudonymSuiteOnDSN TestPIIPseudonymOnDSN
+		TestAuditChainOnDSN TestNotifierWebhookSuiteOnDSN TestNotifiersOnDSN TestNotificationsSuiteOnDSN
+		TestNotificationsTwoWorkersOnDSN TestNotificationsPeerEndsWindowOnDSN TestNotificationsCrashOnDSN
+		TestSignalsTwoReplicasOnDSN TestAPayloadThatComesAgainAsItsJobEndsOnDSN TestSignalsAProcessThatLeavesOnDSN
+		TestSignalsAParserThatHangsOnDSN TestSignalsAcknowledgementOnDSN TestPlacementOnDSN TestAStormOnDSN
+		TestComplianceTwoReplicasOnDSN TestChatTwoReplicasOnDSN TestChatStopFromAnotherProcessOnDSN TestChatOutageOnDSN
+		TestChatopsSlackTurnOnDSN TestChatopsSlackApprovalOnDSN TestLLMGatewaySuiteOnDSN TestLLMGatewayBudgetOnDSN
+		TestLLMGatewayOutageOnDSN TestLLMGatewayCrashOnDSN TestToolsSuiteOnDSN TestToolsTwoReplicasOnDSN TestReadToolsOnDSN
+		TestAgentRunsSuiteOnDSN TestARunOfTheAPIRoleIsHandedToItsJobOnDSN TestAskOnDSN TestARemoteHarnessRunsOnDSN
+		TestTheLoopAndItsRowsOnDSN TestIncidentsOnDSN TestAnInvestigationOnDSN TestPagingOnDSN TestExternalOncallOnDSN
+		TestAHungProviderHoldsUpNoOtherTenantOnDSN
+		TestKernelDataToolsOnDSN
+		TestIncidentsOnTheBinary
+		TestFirstBootCreatesDefaultOnce TestSecondBootDispatchesNothing TestACrashAfterDispatchRunsAgain
+		TestTenantDirectorySuiteOnDSN TestBindingAuditAndEventCommitTogether TestListNeedsNoHandle
+		TestARoleOfAnotherTenantDoesNotCount TestAuthzReadsNoCache TestTenantsInATransactionOnDSN
+		TestTombstonedAndReservedIdsAreRefused TestACallOfATenantOnTheBinary
+		TestApprovalSuiteOnDSN TestApprovalOnDSN TestApprovalExpiresOnDSN TestVotesAtOnceOnDSN
+		TestApprovalEmitsBeforeItAppendsOnDSN
+		TestChangeHubSuiteOnDSN TestChangeHubOnDSN TestDispatchesAtOnceOnDSN TestVotesAndReportsAtOnceOnDSN
+		TestAnOpenCallShowsSignsOfLifeOnDSN TestALeaseForATokenOfTheLedgerOnDSN TestPlanAndVerifyGetNoLeaseOnDSN
+		TestTheSurfacesOnTheBinary TestAskAndDecideWithAiopsctlOnDSN
+		# The dispatcher of executors with the whole write path around it: a proposal, the vote of a second
+		# person, one write under a lease, the read-back and the rollback of a write that failed.
+		TestRemediationOnDSN TestAFailedWriteIsUndoneOnceApprovedOnDSN TestApplyTwiceIsOneWriteOnDSN
+		TestAHungExecutorIsLostAndTheNextTenantStillRunsOnDSN TestARestartOfTheDispatcherLosesItsCallOnDSN
+		TestAVoteThatIsHeardOfLateIsNotWrittenOnDSN
+		TestTheFiveActionsOnDSN TestTheVerdictsOnAClusterOnDSN
+		TestTenantTreesOnDSN TestATreeRowWithTheProcessFormIsRefused TestSmokeOfAPluginOfTenantScopeOnDSN
+		TestSmokeOfTheExternalOncallProviderOnDSN
+		TestAdminAPIOnTheBinary
+		TestAuthOnDSN TestASecretItsUseAndItsRecordCommitTogether
+		# The callers with a service token, whom auth vouches for, and the bundle of the stack, booted.
+		TestIdentityServiceTokenOnDSN TestAiopsStackOnTheBinary
+		TestFleetOnDSN TestRegisterSucceedsWithTheDatabaseDown TestFleetAuditAndEventCommitTogether
+		TestNoTableOfTheFleetIsReadWithoutAHandle TestFleetWithTheTemplatesOfAgentBase TestARevocationOfTheAPIOnDSN
+		TestAnAgentRegistersWithASilentDatabaseOnDSN TestTheFleetEmitsBeforeItAppendsOnDSN TestTheFleetOnTheBinary
+		TestWhatComesInOnTheBinaryOnDSN
+		TestGatewayRendererOnDSN TestTheGatewayFollowsAuthOnDSN
+		# An agent from its bootstrap token to its access token, and the rotation of the keys.
+		TestEnrolmentOnDSN TestARotationOnDSN
+		TestEventsOutboxSuiteOnDSN TestEventsOutboxOnDSN TestEventsOutboxRegistersAgainOnDSN TestEventsOutboxKeepsUpOnDSN
+		TestEventsOutboxHandsOverOnDSN TestEventsOutboxKeepsUpOnASlowDiskOnDSN TestEventsOutboxRestartsOnDSN
+		TestEventsOutboxTwoProcessesOnDSN TestEventsOutboxGoesOnAfterACleanStopOnDSN TestEventsOutboxJobsStayWithTheRowOnDSN
+		TestEventsOutboxLetsASubscriberGoOnDSN TestEventsOutboxLongHandlerOnTwoProcessesOnDSN
+		TestMigratorSchemaKeepsItsOwnRightsOnDSN TestOldBinaryRunsOnNewerSchemaOnDSN
+		TestParticipantWithoutSchemaGetsItsRoleOnDSN TestBadModuleDoesNotStopTheOthersOnDSN TestMigrationCannotCommitOnDSN
+		TestRegistryKeepsNamespacesOnDSN TestPluginThatLeavesTheDriverAppliesItsNextVersionOnDSN
+		TestStandbyIsActiveAndWithholdsDurableOnDSN TestStandbyTakesOverOnDSN TestLeaderRecoversAfterSessionLossOnDSN
+		TestLeaderReturnsBetweenOperationsOnDSN TestPurgeWhileNobodyLeadsOnDSN TestExpansionRetriesAfterAnOutageOnDSN
+		TestRefusedRowIsNotTriedAgainOnDSN TestDetachIsTriedAgainAfterAnOutageOnDSN TestRestoredCandidateLosesItsRolesOnDSN
+		TestDurableSuiteOnDSN TestRowMountedDuringTheFirstTermOnDSN TestRestoredCandidateOfALostTermOnDSN
+		TestLeaderRefusesACatalogWithoutItsColumnOnDSN TestSlowRowTakesNoTimeOfTheOthersOnDSN
+		TestRowThatNeverEndsHoldsUpNothingOnDSN TestOperationWaitsOnceForSlowRowsOnDSN
+		TestOperationKeepsTheRolesOfItsCandidateOnDSN TestOperationMeetsTheFirstTryOfARowOnDSN
+		TestDurablePurgeOnDSN TestExternalNamespaceIsRecordedOnDSN TestPurgeOfADetachedPluginBlocksOnDSN
+		TestAnAttachedPluginPurgesItsExternalNamespacesOnDSN TestRegistryOfVersionOneIsUpgradedOnDSN
+		TestStackProvisioningOnDSN TestInterruptedPurgeOnDSN TestPurgeRefusesASchemaThatOthersDependOnOnDSN
+		TestRegistryFollowsTheVersionTableOnDSN TestPurgeAfterRestartNamesTheMissingKindOnDSN
+		TestPurgeKeepsTheSchemaOfAnotherTenantOnDSN TestPurgeOfAProviderKeepsTheSharedOutboxOnDSN
+		TestPurgeEndsWithItsContextOnDSN TestPurgeDoesNotWaitForASlowRowOnDSN TestPurgeForAnUnknownTenantDropsNothingOnDSN
+		TestOutboxNamespaceOnDSN TestOutboxSQLOnDSN TestOutboxSQLRelayRegistersAgainOnDSN TestOutboxSQLPassesTheSuiteOnDSN
+	)
+	suite $smokeboot "${cases[@]}"
+	# The views that the plugins show and each panel on them, by the login of the dashboards.
+	suite ./test/dashboards TestEachViewIsOfTheTenantDefaultOnDSN TestEachPanelReadsTheViewsOnDSN
+	# The incidents on their schema, with fakes around the row, and booted with every row on the way from
+	# an alert to its page.
+	suite ./plugins/casefile \
+		TestAnIncidentFromItsFirstAlertToItsLast \
+		TestADeliveryThatComesAgain \
+		TestTheMarkerAndInvestigateAgain \
+		TestWhoIsInvestigated \
+		TestARunThatWaits \
+		TestHowARunEnds \
+		TestTheEndOfAnIncidentEndsItsRun \
+		TestAChangeOnTheIncident \
+		TestTheRoutes \
+		TestWithoutItsNeighbours
+	# The page of an incident, its end and the dead-man watch, on the schema of paging.
+	suite ./plugins/paging \
+		TestWhatAPageSays \
+		TestAPageSurvivesARestart \
+		TestAPageComesSoonAfterAnOutage \
+		TestWhileTheIncidentsAreAway \
+		TestTheEndReachesTheProvider \
+		TestTheBeatStops \
+		TestABeatThatNeverCame \
+		TestAProviderWithAMonitor \
+		TestTheRoutes \
+		TestWithoutItsNeighbours
+	# What the suite of harnesses cannot see of the row: its tables, the job of a run and a process that dies.
+	suite ./plugins/agent-runs \
+		TestTheTranscript \
+		TestARunOfTheAPIRole \
+		TestTheJobOfARun \
+		TestAProcessThatDied \
+		TestARunThatNobodyStartsAgain \
+		TestAnOpenBreaker \
+		TestADispatchThatMeetsTheEnd \
+		TestATenantSelectsWhatItMay \
+		TestNoRunThatWritesStartsAgain
 	suite ./plugins/audit-chain TestConformance TestAppendsOfAnIntervalMakeOneSeal TestAnAppendBehindASealThatRunsIsSealed
 	# The create saga of a tenant: on its schema with fakes around the row, and booted.
 	suite ./plugins/tenant-lifecycle \
@@ -244,49 +282,31 @@ part3() {
 		TestTheRowsOfAnArtifactHearTheSaga \
 		TestAJobThatNamesNoTenantIsDropped \
 		TestReservedIds
-	suite $smokeboot \
-		TestFirstBootCreatesDefaultOnce \
-		TestSecondBootDispatchesNothing \
-		TestACrashAfterDispatchRunsAgain
 	# The directory of the tenants, beside the real providers and with fakes around the row.
 	suite ./plugins/tenant-directory \
 		TestConformance \
 		TestLimitsAreTheConfigOfTheRow \
 		TestTheFirstAdministrators \
 		TestTheStepIsMadeOnceAndUndone
-	suite $smokeboot \
-		TestTenantDirectorySuiteOnDSN \
-		TestBindingAuditAndEventCommitTogether \
-		TestListNeedsNoHandle \
-		TestARoleOfAnotherTenantDoesNotCount \
-		TestAuthzReadsNoCache \
-		TestTenantsInATransactionOnDSN \
-		TestTombstonedAndReservedIdsAreRefused \
-		TestACallOfATenantOnTheBinary
 	# The trees of the tenants: the suites of the bound views on the row, and the row on the
 	# built binary, where plugin smoke mounts a plugin of tenant scope too.
 	suite ./plugins/tenant-trees TestConformance TestConformanceOfTheBoundViews
+	# The lab: its demo application, and its runner over a process of the product (ADR-027 decisions 6 and 33).
+	suite ./lab/app TestTheShopSellsOnDSN TestTheSwitchesOnDSN TestTheArchiveOnDSN TestAWrongSettingEndsTheShopOnDSN
+	suite ./lab/run/live TestALiveReadingOnDSN
 	# The approval floor: the suite on the row over its schema, and beside the real rows of sql,
 	# jobs, events and audit, where a ticket expires by itself.
 	suite ./plugins/approval TestConformance
-	suite $smokeboot TestApprovalSuiteOnDSN TestApprovalOnDSN TestApprovalExpiresOnDSN TestVotesAtOnceOnDSN TestApprovalEmitsBeforeItAppendsOnDSN
 	# The ledger of changes and the leases for its tokens: the suites on the rows over their schemas,
 	# and beside the real rows of approval, sql, jobs, events and audit.
 	suite ./plugins/change-hub TestConformance TestVerifiersConformance TestNothingMovesAChangeOutsideTheTable
 	suite ./plugins/credential-lease TestConformance TestALeaseLeavesNoCredentialBehind TestALeaseOutlivesTheProcessInTheTableAlone
-	suite $smokeboot TestChangeHubSuiteOnDSN TestChangeHubOnDSN TestDispatchesAtOnceOnDSN TestVotesAndReportsAtOnceOnDSN TestAnOpenCallShowsSignsOfLifeOnDSN TestALeaseForATokenOfTheLedgerOnDSN TestPlanAndVerifyGetNoLeaseOnDSN
-	# The routes of the approvals and of the chain: on their rows, and booted.
+	# The routes of the approvals and of the chain: on their rows, and booted, by hand and with aiopsctl.
 	suite ./plugins/audit-chain TestTheRouteExportsTheChainOfTheCaller TestARequestOfNoPageIsRefused TestTheRowRunsWithoutHTTP
-	suite $smokeboot TestTheSurfacesOnTheBinary
-	# The dispatcher of executors with the whole write path around it: a proposal, the vote of a second
-	# person, one write under a lease, the read-back and the rollback of a write that failed.
-	suite $smokeboot TestRemediationOnDSN TestAFailedWriteIsUndoneOnceApprovedOnDSN TestApplyTwiceIsOneWriteOnDSN TestAHungExecutorIsLostAndTheNextTenantStillRunsOnDSN TestARestartOfTheDispatcherLosesItsCallOnDSN TestAVoteThatIsHeardOfLateIsNotWrittenOnDSN
-	suite $smokeboot TestTenantTreesOnDSN TestATreeRowWithTheProcessFormIsRefused TestSmokeOfAPluginOfTenantScopeOnDSN
 	# The operator's write of a secret and the records of secrets and limiter, on their schemas
 	# and, with the routes of admin-api, booted.
 	suite ./plugins/secrets TestPutIsAuditedWithoutTheValue TestAWriteWithNoRecordIsNone TestTheOperatorWritesForATenantOfTheSite
 	suite ./plugins/limiter TestAKeptAmountThatNobodyReleasedIsAudited TestAnExpiredKeptHolderWaitsForItsRecord
-	suite $smokeboot TestAdminAPIOnTheBinary
 	# The tokens of the agents, with fakes around the row and beside the real providers.
 	suite ./plugins/auth \
 		TestConformance \
@@ -299,9 +319,6 @@ part3() {
 		TestNoRowOfATenantIsSeenByAnother \
 		TestAnEndedCallLeavesNothing \
 		TestARevocationEndsALineThatOpensMeanwhile
-	suite $smokeboot TestAuthOnDSN TestASecretItsUseAndItsRecordCommitTogether
-	# The callers with a service token, whom auth vouches for, and the bundle of the stack, booted.
-	suite $smokeboot TestIdentityServiceTokenOnDSN TestAiopsStackOnTheBinary
 	# The fleet of S7, beside the real providers and with fakes around the row.
 	suite ./plugins/fleet \
 		TestConformance \
@@ -317,16 +334,6 @@ part3() {
 		TestASweepSeesWhatHappensMeanwhile \
 		TestASweepKeepsTheCompositionsInUse \
 		TestSweepsAtOnceSayATransitionOnce
-	suite $smokeboot \
-		TestFleetOnDSN \
-		TestRegisterSucceedsWithTheDatabaseDown \
-		TestFleetAuditAndEventCommitTogether \
-		TestNoTableOfTheFleetIsReadWithoutAHandle \
-		TestFleetWithTheTemplatesOfAgentBase \
-		TestARevocationOfTheAPIOnDSN \
-		TestAnAgentRegistersWithASilentDatabaseOnDSN \
-		TestTheFleetEmitsBeforeItAppendsOnDSN \
-		TestTheFleetOnTheBinary
 	# The files of the gateway, the job that writes them and what its replicas serve.
 	suite ./plugins/gateway-renderer \
 		TestConformance \
@@ -336,74 +343,11 @@ part3() {
 		TestARevokedTokenIsRendered \
 		TestAnEmptyKeySet \
 		TestTheReadBackFindsWhatDidNotLand
-	suite $smokeboot TestGatewayRendererOnDSN TestTheGatewayFollowsAuthOnDSN
-	# An agent from its bootstrap token to its access token, and the rotation of the keys.
-	suite $smokeboot TestEnrolmentOnDSN TestARotationOnDSN
 	# The calls of an agent through http-server to the fleet; the pinned agent itself is of
 	# make collector-validate.
 	suite ./test/agent TestTheCallsOfAnAgentOnTheEdge
-	suite $smokeboot \
-		TestEventsOutboxSuiteOnDSN \
-		TestEventsOutboxOnDSN \
-		TestEventsOutboxRegistersAgainOnDSN \
-		TestEventsOutboxKeepsUpOnDSN \
-		TestEventsOutboxHandsOverOnDSN \
-		TestEventsOutboxKeepsUpOnASlowDiskOnDSN \
-		TestEventsOutboxRestartsOnDSN \
-		TestEventsOutboxTwoProcessesOnDSN \
-		TestEventsOutboxGoesOnAfterACleanStopOnDSN \
-		TestEventsOutboxLetsASubscriberGoOnDSN \
-		TestEventsOutboxLongHandlerOnTwoProcessesOnDSN
 	# It ends its server, so it has one of its own.
 	AIOPS_TEST_DSN='' AIOPS_TEST_EMBEDDED=1 suite $smokeboot TestEventsOutboxDatabaseCrashOnEmbedded
-	suite $smokeboot \
-		TestMigratorSchemaKeepsItsOwnRightsOnDSN \
-		TestOldBinaryRunsOnNewerSchemaOnDSN \
-		TestParticipantWithoutSchemaGetsItsRoleOnDSN \
-		TestBadModuleDoesNotStopTheOthersOnDSN \
-		TestMigrationCannotCommitOnDSN \
-		TestRegistryKeepsNamespacesOnDSN \
-		TestPluginThatLeavesTheDriverAppliesItsNextVersionOnDSN
-	suite $smokeboot \
-		TestStandbyIsActiveAndWithholdsDurableOnDSN \
-		TestStandbyTakesOverOnDSN \
-		TestLeaderRecoversAfterSessionLossOnDSN \
-		TestLeaderReturnsBetweenOperationsOnDSN \
-		TestPurgeWhileNobodyLeadsOnDSN \
-		TestExpansionRetriesAfterAnOutageOnDSN \
-		TestRefusedRowIsNotTriedAgainOnDSN \
-		TestDetachIsTriedAgainAfterAnOutageOnDSN \
-		TestRestoredCandidateLosesItsRolesOnDSN \
-		TestDurableSuiteOnDSN \
-		TestRowMountedDuringTheFirstTermOnDSN \
-		TestRestoredCandidateOfALostTermOnDSN \
-		TestLeaderRefusesACatalogWithoutItsColumnOnDSN \
-		TestSlowRowTakesNoTimeOfTheOthersOnDSN \
-		TestRowThatNeverEndsHoldsUpNothingOnDSN \
-		TestOperationWaitsOnceForSlowRowsOnDSN \
-		TestOperationKeepsTheRolesOfItsCandidateOnDSN \
-		TestOperationMeetsTheFirstTryOfARowOnDSN
-	suite $smokeboot \
-		TestDurablePurgeOnDSN \
-		TestExternalNamespaceIsRecordedOnDSN \
-		TestPurgeOfADetachedPluginBlocksOnDSN \
-		TestAnAttachedPluginPurgesItsExternalNamespacesOnDSN \
-		TestRegistryOfVersionOneIsUpgradedOnDSN \
-		TestStackProvisioningOnDSN \
-		TestInterruptedPurgeOnDSN \
-		TestPurgeRefusesASchemaThatOthersDependOnOnDSN \
-		TestRegistryFollowsTheVersionTableOnDSN \
-		TestPurgeAfterRestartNamesTheMissingKindOnDSN \
-		TestPurgeKeepsTheSchemaOfAnotherTenantOnDSN \
-		TestPurgeOfAProviderKeepsTheSharedOutboxOnDSN \
-		TestPurgeEndsWithItsContextOnDSN \
-		TestPurgeDoesNotWaitForASlowRowOnDSN \
-		TestPurgeForAnUnknownTenantDropsNothingOnDSN
-	suite $smokeboot \
-		TestOutboxNamespaceOnDSN \
-		TestOutboxSQLOnDSN \
-		TestOutboxSQLRelayRegistersAgainOnDSN \
-		TestOutboxSQLPassesTheSuiteOnDSN
 	# Each fault that the restart case can plant fails its bound.
 	suite ./test/infra TestRestartFaults
 	# The third-party provider of events of the exit on the SDK of this commit, and what the
@@ -421,18 +365,24 @@ part4() {
 	suite ./plugins/telemetry TestMetricsConformance TestTracerConformance
 	passes=13 module=sdk suite './def/blob/v0/fake ./def/configrefs/v0/fake ./def/durable/v0/fake ./def/events/v0/fake ./def/http/v0/fake ./def/jobs/v0/fake ./def/kek/v0/fake ./def/kv/v0/fake ./def/limiter/v0/fake ./def/metrics/v0/fake ./def/secrets/v0/fake ./def/tenants/v0/fake ./def/tracer/v0/fake' \
 		TestConformance
-	suite ./test/dist \
-		TestRemoveDetachesDisableKeepsOnDSN \
-		TestStandbyBootsAndServesOnDSN \
-		TestRefusedMigrationIsNamedToTheOperatorOnDSN \
-		TestSlowMigrationDoesNotStopBootOnDSN \
-		TestDurableRemountedInAnOutageOnDSN \
-		TestReloadWithAWrongDSNIsRolledBackOnDSN \
-		TestSecretRefBehindTheLeaderNamesTheCycleOnDSN \
-		TestKilledWorkerOnDSN \
-		TestRoleAPIOnAppliedDatabaseOnDSN \
+	cases=(
+		TestRemoveDetachesDisableKeepsOnDSN TestStandbyBootsAndServesOnDSN TestRefusedMigrationIsNamedToTheOperatorOnDSN
+		TestSlowMigrationDoesNotStopBootOnDSN TestDurableRemountedInAnOutageOnDSN TestReloadWithAWrongDSNIsRolledBackOnDSN
+		TestSecretRefBehindTheLeaderNamesTheCycleOnDSN TestKilledWorkerOnDSN TestRoleAPIOnAppliedDatabaseOnDSN
 		TestBootNamesWhatTheDatabaseLacksOnDSN
-	suite ./test/dist TestDurableReloadOnDSN
+		TestDurableReloadOnDSN
+		TestRemoteDurableOnDSN
+		TestKVSwapThatRestartsItsDatabaseOnDSN
+		TestKVSwapOnDSN
+		# The records of an operator and --accept-loss (ADR-066 decision 17).
+		TestAClientCannotNameItsActor TestAcceptLossIsRecordedBeforeTheSwap
+		TestKVSwapOfAStoppedSiteOnDSN
+		TestEventsSwapOnDSN
+		TestEnableEventsPollLiveOnDSN
+		# The profile and the two load rows of the restart suite.
+		TestSelfHostFullShapeBoots TestLoadDriverRestartsOnDSN
+	)
+	suite ./test/dist "${cases[@]}"
 	# The one committer of a process: its lock, its audit records and the judges.
 	suite ./test/recomposition \
 		TestASecondCommitterIsRefusedAndNamesComposer \
@@ -442,18 +392,11 @@ part4() {
 		TestRestoreIsAudited \
 		TestJudgeFailureRollsBack \
 		TestJudgeRunsAgainAfterTheRollback
-	suite ./test/dist TestRemoteDurableOnDSN
-	suite ./test/dist TestKVSwapThatRestartsItsDatabaseOnDSN
-	suite ./test/dist TestKVSwapOnDSN
-	# The records of an operator and --accept-loss (ADR-066 decision 17).
-	suite ./test/dist TestAClientCannotNameItsActor TestAcceptLossIsRecordedBeforeTheSwap
-	suite ./test/dist TestKVSwapOfAStoppedSiteOnDSN
-	suite ./test/dist TestEventsSwapOnDSN
-	suite ./test/dist TestEnableEventsPollLiveOnDSN
-	# The profile and the two load rows of the restart suite.
-	suite ./test/dist TestSelfHostFullShapeBoots TestLoadDriverRestartsOnDSN
 	suite ./test/dist/plugins/load/internal/core TestDoIsIdempotentByID TestRowsShowWhatAProviderLoses TestDoneLeavesNoResultOut TestHoldNeedsEveryPart
 	suite ./cmd/aiopsctl TestBootOfEachPluginsRow
+	# The release without each upstream bundle, a tool in Python that is installed, and the harness of a pillar
+	# that is swapped live and back.
+	suite ./test/independence TestTheReleaseBootsWithoutEachUpstreamBundleOnDSN TestThePythonToolPassesItsSuite TestAPythonToolIsARemotePluginOnDSN TestAHarnessIsSwappedLiveAndBackOnDSN
 	suite $smokeboot TestProvidersRecordTheirSeriesOnDSN TestSeriesHoldNoIdentifier
 	needs 'TestPluginCheckOnEveryPlugin/plugins/durable TestPluginCheckOnEveryPlugin/plugins/sql-postgres
 		TestPluginCheckOnEveryPlugin/plugins/sql-platform TestPluginCheckOnEveryPlugin/plugins/tenant-handle

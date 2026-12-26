@@ -77,7 +77,7 @@ func onDSN(t *testing.T, h events.Handler) (*row, *partMint, *jobsfake.Fake, *sq
 	fake, jobsPlugin := jobsfake.New()
 	_, tenantsPlugin := tenantsfake.New()
 	mint := &partMint{refused: "tenant-a"}
-	r := &row{cfg: Config{Retain: minRetain}, log: slog.New(slog.DiscardHandler), mint: mint, wake: make(chan struct{}, 1), live: map[liveKey]*subscriber{}, last: map[string]string{}}
+	r := &row{cfg: Config{Retain: minRetain}, log: slog.New(slog.DiscardHandler), mint: mint, wake: make(chan struct{}, 1), live: map[liveKey]*subscriber{}, last: map[string]string{}, offers: map[string]time.Time{}}
 	root := kerneltest.New(t)
 	kerneltest.Mount(root, db.Plugin, jobsPlugin, tenantsPlugin)
 	f := root.Plugin(kernel.Define(kernel.Plugin{ID: ID,
@@ -321,6 +321,45 @@ func TestAJobThatIsHeldBrieflyHoldsUpNoneOnDSN(t *testing.T) {
 	}
 }
 
+// meanwhile is a provider of jobs on which the attempt of the job id, on another process, goes on to
+// its end between the look at the head of the subscription and the answer that it runs no more.
+type meanwhile struct {
+	jobs.Jobs
+	id   string
+	ends func() error
+}
+
+func (m meanwhile) Snooze(ctx context.Context, id string, until time.Time) error {
+	if id == m.id {
+		if err := m.ends(); err != nil {
+			return err
+		}
+		return jobs.ErrNotFound
+	}
+	return m.Jobs.Snooze(ctx, id, until)
+}
+
+// An event that the attempt before acknowledged after this one looked at the subscription is not
+// delivered again, behind those that came after it.
+func TestAnEventThatWasTakenMeanwhileIsNotDeliveredOnDSN(t *testing.T) {
+	var calls []int64
+	r, _, _, _, _ := onDSN(t, func(_ context.Context, e events.Event) error {
+		calls = append(calls, e.Seq)
+		return nil
+	})
+	ctx, on := emitted(t, r, 3), subscription(t, r)
+	r.jobs = meanwhile{r.jobs, "1000", func() error {
+		return r.drv.InTx(ctx, func(tx sql.Tx) error {
+			_, err := r.drv.Pgx(tx).Exec(ctx, "SELECT events_outbox.ack($1::uuid, n) FROM unnest(ARRAY[1, 2]::bigint[]) AS n", on)
+			return err
+		})
+	}}
+	w := work{Event: "1", Seq: 1, Subscription: on, After: []string{"1000"}}
+	if err := r.deliver(ctx, w.job(time.Time{})); err != nil || len(calls) != 0 {
+		t.Errorf("the attempt after one that took its event = %v, and the events came as %v, want none", err, calls)
+	}
+}
+
 // An unload of the row can write nothing more, whether it begins in the handler or in the
 // acknowledgement: the events of the batch come again, which is no warning. Nor is it one that
 // a handler returns with its context as its own plugin unloads.
@@ -416,22 +455,32 @@ func subscription(t *testing.T, r *row) string {
 // cell is a row of one column.
 type cell struct{ V string }
 
-// A process that has no live subscriber offers a job at once for longer than another process
-// takes to look for jobs, in every round, and an old job in fewer rounds.
+// A process that has no live subscriber offers a job for longer than another process takes to
+// look for jobs, whenever it comes anew, and keeps an old one back for longer.
 func TestElsewhere(t *testing.T) {
-	for _, c := range []struct{ age, round time.Duration }{
-		{0, offered + withheld}, {10 * withheld, offered + withheld}, {25 * time.Second, offered + 2*withheld}, {time.Hour, offered + longest},
+	r, now := &row{offers: map[string]time.Time{}}, time.Now()
+	made := now
+	for _, step := range []struct {
+		after, age time.Duration
+		id         string
+		want       time.Duration
+	}{
+		{0, 0, "a", 0}, {offered - 1, 0, "a", 0}, {1, 0, "a", withheld}, // as when nobody has the subscriber
+		{time.Second, 0, "a", 0}, {offered, 0, "a", withheld}, // a relay brought it forward
+		{withheld, 0, "a", 0}, {3*offered + 1, 0, "a", 0}, // another process had it meanwhile
+		{offered, 25 * time.Second, "a", 2 * withheld},
+		{0, time.Hour, "b", 0}, {offered, time.Hour, "b", longest},
 	} {
-		for _, at := range []time.Duration{0, offered - 1} {
-			if got := elsewhere(7*c.round+at, c.age); got != 0 {
-				t.Errorf("a job of %s, %s into a round, waits %s", c.age, at, got)
-			}
+		now = now.Add(step.after)
+		if made = now.Add(-step.age); step.age == 0 {
+			made = now.Add(time.Minute) // the claim of an attempt that goes on to the event
 		}
-		for _, at := range []time.Duration{offered, c.round - 1} {
-			if got := elsewhere(7*c.round+at, c.age); got != c.round-at {
-				t.Errorf("a job of %s, %s into a round, waits %s, want %s", c.age, at, got, c.round-at)
-			}
+		if got := r.elsewhere(now, step.id, made); got != step.want {
+			t.Errorf("the job %s, made %s ago, waits %s after %s more, want %s", step.id, step.age, got, step.after, step.want)
 		}
+	}
+	if r.elsewhere(now.Add(time.Hour), "c", made); len(r.offers) != 1 {
+		t.Errorf("offers that are long over are kept: %v", r.offers)
 	}
 }
 

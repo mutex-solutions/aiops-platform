@@ -6,6 +6,7 @@
 //	grade lint <lab>                              the lint, and the hash of the case set
 //	grade run <lab> <records.jsonl >results.jsonl one row for each case-run
 //	grade table <lab> <results.jsonl              the reading
+//	grade accept <lab> <results.jsonl             whether leg E accepts it, condition by condition
 package main
 
 import (
@@ -14,8 +15,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/mutex-solutions/aiops-platform/lab/eval"
+	"github.com/mutex-solutions/aiops-platform/lab/eval/accept"
 )
 
 func main() {
@@ -26,8 +29,8 @@ func main() {
 }
 
 func run(args []string, in io.Reader, out io.Writer) error {
-	if len(args) != 2 || args[0] != "lint" && args[0] != "run" && args[0] != "table" {
-		return errors.New("usage: grade lint <lab> | grade run <lab> | grade table <lab>")
+	if len(args) != 2 || !slices.Contains([]string{"lint", "run", "table", "accept"}, args[0]) {
+		return errors.New("usage: grade lint|run|table|accept <lab>")
 	}
 	set, err := eval.Load(os.DirFS(args[1]))
 	if err != nil {
@@ -40,17 +43,18 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	case "lint":
 		_, err = fmt.Fprintf(out, "%d cases, case set %s\n", len(set.Cases), set.Hash)
 		return err
-	case "table":
+	case "table", "accept":
 		rows, err := eval.Read[eval.Result](in)
 		if err != nil {
 			return err
 		}
-		text, err := eval.Table(set, rows)
-		if err != nil {
-			return err
+		judge := eval.Table
+		if args[0] == "accept" {
+			judge = accept.LegE // its text stands beside its refusal
 		}
-		_, err = io.WriteString(out, text)
-		return err
+		text, err := judge(set, rows)
+		_, bad := io.WriteString(out, text)
+		return errors.Join(err, bad)
 	}
 	records, err := eval.Read[eval.Record](in)
 	if err != nil {

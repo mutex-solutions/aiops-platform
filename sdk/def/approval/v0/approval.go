@@ -79,6 +79,10 @@ type Approval interface {
 	// by then, it is denied for ReasonSuperseded. A write needs a ticket that Recheck returned as
 	// Approved just before it. An error says nothing of the ticket and is no approval.
 	Recheck(ctx context.Context, id string) (Ticket, error)
+	// Withdraw ends the open ticket id, because nobody asks for the write any more: it is denied for
+	// ReasonWithdrawn. It is no vote, and says nothing of the plan. A ticket that has ended is returned as
+	// it is, so that a caller may ask twice.
+	Withdraw(ctx context.Context, id string) (Ticket, error)
 	Get(ctx context.Context, id string) (Ticket, error)
 	// List returns the tickets in state, or in any for "", the newest first and 1000 at most,
 	// without their decisions.
@@ -92,7 +96,13 @@ type Request struct {
 	Targets     []entity.Ref // the target, then the blast radius
 	Tier        int          // of the action, 0 to MaxTier: the size of the blast radius
 	Requester   string       // the platform subject that asks, "<issuer>#<subject>"
+	// Warning is what whoever decides has to know of the write beside its plan, on one line of at most
+	// MaxWarning bytes, "" for nothing. It is shown and changes no rule.
+	Warning string
 }
+
+// MaxWarning bounds Request.Warning, in bytes.
+const MaxWarning = 1000
 
 // State is where a ticket stands. Open is the only one that a ticket leaves, but for Recheck.
 type State string
@@ -108,6 +118,9 @@ const (
 // ReasonSuperseded is the reason of a ticket that Recheck ends because its quorum is gone while another
 // ticket for the plan is open. Who still wants the write asks again, and gets that one.
 const ReasonSuperseded = "approval: the quorum is gone, and another ticket for the plan is open"
+
+// ReasonWithdrawn is the reason of a ticket that Withdraw ends.
+const ReasonWithdrawn = "approval: the request is taken back"
 
 // Vote is what a person says to a ticket.
 type Vote string
@@ -129,7 +142,8 @@ type Ticket struct {
 	Tier        int // the tier that it is decided at: Asked, or a higher one of the table or of Gates
 	Quorum      int // how many distinct people have to approve
 	State       State
-	Reason      string // names the rows of Gates that denied it, or is ReasonSuperseded, "" else
+	Reason      string // names the rows of Gates that denied it, or is ReasonSuperseded or ReasonWithdrawn, "" else
+	Warning     string // of the request
 	Decisions   []Decision
 	Created     time.Time
 	Expires     time.Time // while it is open: nobody decides on it from then on

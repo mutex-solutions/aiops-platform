@@ -18,7 +18,8 @@ import (
 
 // schema is version 1. The ids of a group and of a signal are digests, so what comes again has the
 // row that it had. A token is kept as its hash, and a payload as it came. ingest_day counts what a
-// tenant sent in a day, and its row is the lock that keeps two replicas inside the bound.
+// tenant sent in a day, and its row is the lock that keeps two replicas inside the bound. The defaults
+// of signal are for the moment in which a job holds the row of a new one and has not written it.
 const schema = `CREATE TABLE ingest_token (
 	tenant_id text NOT NULL,
 	id text NOT NULL,
@@ -39,11 +40,12 @@ CREATE TABLE raw_group (
 	body_sha256 text NOT NULL,
 	body bytea NOT NULL,
 	received_at timestamptz NOT NULL,
+	heard_at timestamptz NOT NULL,
 	status text NOT NULL,
 	reason text NOT NULL DEFAULT '',
 	doc text NOT NULL DEFAULT '{}',
 	PRIMARY KEY (tenant_id, id),
-	UNIQUE (tenant_id, row_id, body_sha256)
+	UNIQUE (tenant_id, row_id, suffix, body_sha256)
 );
 CREATE INDEX raw_group_age ON raw_group (tenant_id, received_at);
 CREATE INDEX raw_group_waiting ON raw_group (tenant_id, received_at) WHERE status = 'waiting';
@@ -51,15 +53,15 @@ CREATE TABLE signal (
 	tenant_id text NOT NULL,
 	id text NOT NULL,
 	row_id text NOT NULL,
-	source_id text NOT NULL,
-	kind text NOT NULL,
-	state text NOT NULL,
-	signal_type text NOT NULL,
-	correlation_key text NOT NULL,
-	group_id text NOT NULL,
+	source_id text NOT NULL DEFAULT '',
+	kind text NOT NULL DEFAULT '',
+	state text NOT NULL DEFAULT '',
+	signal_type text NOT NULL DEFAULT '',
+	correlation_key text NOT NULL DEFAULT '',
+	group_id text NOT NULL DEFAULT '',
 	starts_at timestamptz,
-	seen_at timestamptz NOT NULL,
-	doc text NOT NULL,
+	seen_at timestamptz NOT NULL DEFAULT 'epoch',
+	doc text NOT NULL DEFAULT '',
 	created_at timestamptz NOT NULL DEFAULT now(),
 	PRIMARY KEY (tenant_id, id)
 );
@@ -113,6 +115,7 @@ type (
 		Sum      string    `sql:"body_sha256"`
 		Body     []byte    `sql:"body"`
 		Received time.Time `sql:"received_at"`
+		Heard    time.Time `sql:"heard_at"` // first receipt still waiting for a job to end
 		Status   string    `sql:"status"`
 	}
 	groupHead struct {
@@ -123,16 +126,21 @@ type (
 		Status   string    `sql:"status"`
 		Doc      string    `sql:"doc"`
 	}
-	groupAgain struct {
-		ID       string    `sql:"id"`
-		Received time.Time `sql:"received_at"`
-		Status   string    `sql:"status"`
+	groupWaits struct {
+		ID     string    `sql:"id"`
+		Status string    `sql:"status"`
+		Heard  time.Time `sql:"heard_at"`
 	}
 	groupRead struct {
-		ID     string `sql:"id"`
-		Status string `sql:"status"`
-		Reason string `sql:"reason"`
-		Doc    string `sql:"doc"`
+		ID       string    `sql:"id"`
+		Received time.Time `sql:"received_at"` // that the job read
+		Status   string    `sql:"status"`
+		Reason   string    `sql:"reason"`
+		Doc      string    `sql:"doc"`
+	}
+	groupSays struct {
+		ID  string `sql:"id"`
+		Doc string `sql:"doc"`
 	}
 	inState struct {
 		Status string    `sql:"status"`
@@ -153,6 +161,10 @@ type (
 		StartsAt *time.Time `sql:"starts_at"`
 		Seen     time.Time  `sql:"seen_at"`
 		Doc      string     `sql:"doc"`
+	}
+	ofRow struct {
+		ID  string `sql:"id"`
+		Row string `sql:"row_id"`
 	}
 	docRow struct {
 		Doc string `sql:"doc"`
@@ -197,15 +209,18 @@ var (
 	dropToken  = sql.Delete[ofID, none]("drop_token", "ingest_token", []string{"id"})
 	listTokens = sql.List[none, tokenRow]("list_tokens", "ingest_token", nil, []sql.Order{{Column: "name"}, {Column: "id"}}, 1000)
 
-	putGroup   = sql.Upsert[groupRow, none]("put_group", "raw_group", []string{"id"})
+	putGroup   = sql.Upsert[groupRow, groupRead]("put_group", "raw_group", []string{"id"})
 	headGroup  = sql.Get[ofID, groupHead]("head_group", "raw_group", []string{"id"})
 	getGroup   = sql.Get[ofID, groupRow]("get_group", "raw_group", []string{"id"})
-	againGroup = sql.Update[groupAgain, none]("again_group", "raw_group", []string{"id"}, []string{"received_at", "status"})
-	endGroup   = sql.Update[groupRead, none]("end_group", "raw_group", []string{"id"}, []string{"status", "reason", "doc"})
+	againGroup = sql.Update[groupRow, groupWaits]("again_group", "raw_group", []string{"id"}, []string{"name", "family", "received_at"})
+	waitGroup  = sql.Update[groupWaits, none]("wait_group", "raw_group", []string{"id"}, []string{"status", "heard_at"})
+	endGroup   = sql.Update[groupRead, none]("end_group", "raw_group", []string{"id", "received_at"}, []string{"status", "reason", "doc"})
+	sayGroup   = sql.Update[groupSays, none]("say_group", "raw_group", []string{"id"}, []string{"doc"})
 	countGroup = sql.Count[inState]("count_groups", "raw_group", []sql.Filter{{Column: "status", Op: sql.FilterEqual}, {Column: "received_at", Op: sql.FilterGreater}})
 	oldGroups  = sql.List[before, ofID]("old_groups", "raw_group", []sql.Filter{{Column: "received_at", Op: sql.FilterLess}}, []sql.Order{{Column: "received_at"}}, page)
 	dropGroup  = sql.Delete[ofID, none]("drop_group", "raw_group", []string{"id"})
 
+	lockSignal = sql.Upsert[ofRow, docRow]("lock_signal", "signal", []string{"id"}) // "" of a new one
 	putSignal  = sql.Upsert[signalRow, none]("put_signal", "signal", []string{"id"})
 	getSignal  = sql.Get[ofID, docRow]("get_signal", "signal", []string{"id"})
 	lastSignal = sql.List[latest, docRow]("last_signal", "signal", []sql.Filter{{Column: "row_id", Op: sql.FilterEqual}, {Column: "source_id", Op: sql.FilterEqual}},
@@ -232,8 +247,8 @@ func Durable() durable.Spec {
 	return durable.Spec{Secrets: true,
 		JobKinds: []durable.JobKind{{Name: kindIngest, Class: durable.QueueIngest}, {Name: kindExpire, Class: durable.QueueReconcile}},
 		Schema: &durable.Schema{Version: 1, Migrations: []durable.Migration{{Version: 1, Kind: durable.MigrationExpand, SQL: schema}},
-			Catalog: sql.Catalog{Operations: []sql.OperationDecl{addToken, findToken, dropToken, listTokens, putGroup, headGroup, getGroup, againGroup, endGroup, countGroup, oldGroups, dropGroup,
-				putSignal, getSignal, lastSignal, addMap, lastMap, getDay, boundDay, spendDay, oldDays, dropDay}}},
+			Catalog: sql.Catalog{Operations: []sql.OperationDecl{addToken, findToken, dropToken, listTokens, putGroup, headGroup, getGroup, againGroup, waitGroup, endGroup, sayGroup, countGroup, oldGroups, dropGroup,
+				lockSignal, putSignal, getSignal, lastSignal, addMap, lastMap, getDay, boundDay, spendDay, oldDays, dropDay}}},
 	}
 }
 
@@ -248,19 +263,28 @@ func digest(parts ...string) string {
 
 // groupDoc is what a group says beside its signals, and their ids in the order of the payload.
 type groupDoc struct {
-	Truncated int               `json:"truncated,omitempty"`
-	Complete  bool              `json:"complete,omitempty"`
-	Snapshot  *signals.Snapshot `json:"snapshot,omitempty"`
-	Signals   []string          `json:"signals,omitempty"`
+	Read      bool                              `json:"read"` // once, whatever the group waits for since
+	Truncated int                               `json:"truncated,omitempty"`
+	Complete  bool                              `json:"complete,omitempty"`
+	Snapshot  *signals.Snapshot                 `json:"snapshot,omitempty"`
+	Signals   []string                          `json:"signals,omitempty"`
+	Findings  map[string]*signals.FindingDetail `json:"findings,omitempty"`
 }
+
+// errNoJSON refuses a payload that says what cannot be written, now or ever, such as a time in the year
+// 10000. It says nothing of the payload.
+var errNoJSON = fmt.Errorf("%w: it says what cannot be stored", signals.ErrPayload)
 
 func rowOf(s signals.Stored) (signalRow, error) {
 	doc, err := json.Marshal(s)
+	if err != nil {
+		return signalRow{}, errNoJSON
+	}
 	r := signalRow{ID: s.ID, Row: s.Row, SourceID: s.SourceID, Kind: string(s.Kind), State: string(s.State), Type: s.SignalType, Key: s.Placement.Key.String(), Group: s.Group, Seen: s.Seen, Doc: string(doc)}
 	if !s.StartsAt.IsZero() {
 		r.StartsAt = &s.StartsAt
 	}
-	return r, err
+	return r, nil
 }
 
 func (d docRow) signal() (s signals.Stored, err error) {

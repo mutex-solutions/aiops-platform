@@ -21,6 +21,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
 	"github.com/mutex-solutions/aiops-platform/examples/caller"
 	"github.com/mutex-solutions/aiops-platform/examples/scoped"
@@ -124,6 +125,7 @@ func newPackSite(t *testing.T, s3 string) *packSite {
 - {id: durable, config: {rolePrefix: %[1]s}}
 `, s.db.RolePrefix) + smokeboot.AnyPorts + harness.NewOperators(t).PeopleRows() +
 				"- {id: stack-provisioning, enabled: false}\n" + // no gateway proves the stores of the tenant here
+				"- {id: casefile, enabled: false}\n- {id: router, enabled: false}\n" + // the notice of the approval of a purge would leave entries of its own
 				fmt.Sprintf(toys, ", roles: [api]") + `    - {id: state, plugin: aiops-test/test-state, roles: [api]}
     - {id: dispatch, plugin: aiops/example-dispatch, roles: [api], config: {deadline: 30s}}
     - {id: caller, plugin: aiops/example-caller, roles: [api]}
@@ -205,7 +207,7 @@ func (s *packSite) try(args ...string) (int, ctlResult) {
 	}
 	var out, errOut bytes.Buffer
 	code := aiopsctl.Run(s.t.Context(), args, aiopsctl.Process{In: strings.NewReader(""), Out: &out, Err: &errOut, Environ: environ, Dir: s.env["PWD"], Files: os.DirFS("/")},
-		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: d.Limits, Shipped: d.Shipped, Suites: packSuites})
+		aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: boot.DefaultLimits(), Shipped: d.Shipped, Suites: packSuites})
 	return code, ctlResult{out.String(), errOut.String()}
 }
 

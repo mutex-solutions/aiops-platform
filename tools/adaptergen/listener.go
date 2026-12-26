@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package main
 
 import (
@@ -29,11 +31,11 @@ func hookCall(hook string) string {
 }
 
 // crossing is how a field of the payload of a gate crosses: the wire type that it has, whether it
-// is a list, and what follows its name in snake case. The scrub reads every string.
+// is a list or optional, and what follows its name in snake case. The scrub reads every string.
 type crossing struct {
-	typ    descriptorpb.FieldDescriptorProto_Type
-	list   bool
-	suffix string
+	typ            descriptorpb.FieldDescriptorProto_Type
+	list, optional bool
+	suffix         string
 }
 
 // crossings are the Go types that a field of the payload of a gate may have.
@@ -69,7 +71,7 @@ func listener(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files
 	if d.Remote == "callback" {
 		return nil, fmt.Errorf("%sthe definition is marked callback and owns a hook marked remote, for which the generator writes no listener", where)
 	}
-	svc := f.Service[0]
+	svc := f.Service[0] // for one marked both, that of the contribution
 	var hooks []asks
 	for _, h := range remoteHooks(d) {
 		a, err := asksOf(h, files)
@@ -156,7 +158,6 @@ func quoted(hooks []asks) string {
 // []<Verdict>{...}, ...), and reads the fields of its payload, a struct of the same package.
 func asksOf(hook string, files []*ast.File) (asks, error) {
 	a := asks{hook: hook, call: hookCall(hook)}
-	var payload *ast.StructType
 	for _, file := range files {
 		for _, decl := range file.Decls {
 			g, _ := decl.(*ast.GenDecl)
@@ -185,14 +186,7 @@ func asksOf(hook string, files []*ast.File) (asks, error) {
 			}
 		}
 	}
-	for _, file := range files {
-		ast.Inspect(file, func(n ast.Node) bool {
-			if t, ok := n.(*ast.TypeSpec); ok && t.Name.Name == a.payload && a.payload != "" {
-				payload, _ = t.Type.(*ast.StructType)
-			}
-			return true
-		})
-	}
+	payload, _ := typeOf(files, a.payload).(*ast.StructType)
 	if payload == nil {
 		return a, fmt.Errorf("the hook %s is marked remote, and the package declares no gate of gate.New[<payload>](%q, <key>, []<verdict>{...}) whose payload is a struct of its own", hook, hook)
 	}
@@ -221,6 +215,8 @@ func typeName(e ast.Expr) string {
 			size = n.Value
 		}
 		return "[" + size + "]" + typeName(e.Elt)
+	case *ast.MapType:
+		return "map[" + typeName(e.Key) + "]" + typeName(e.Value)
 	}
 	return fmt.Sprintf("%T", e)
 }
@@ -236,13 +232,14 @@ func (a *asks) wire(f *descriptorpb.FileDescriptorProto, pkg string, svc *descri
 		return fmt.Errorf("the rpc %s.%s is no unary call from %sRequest to %sReply", svc.GetName(), a.call, a.call, a.call)
 	}
 	var names []string
-	var types []string
+	var wants []crossing
 	for i, n := range a.names {
-		names, types = append(names, snake(n)+crossings[a.types[i]].suffix), append(types, a.types[i])
+		c := crossings[a.types[i]]
+		names, wants = append(names, snake(n)+c.suffix), append(wants, c)
 	}
-	in, err := crossed(f, a.call+"Request", names, types)
+	in, err := crossed(f, a.call+"Request", names, wants)
 	if err == nil {
-		_, err = crossed(f, a.call+"Reply", []string{"verdict"}, []string{"string"})
+		_, err = crossed(f, a.call+"Reply", []string{"verdict"}, []crossing{crossings["string"]})
 	}
 	if err != nil {
 		return err
@@ -251,9 +248,9 @@ func (a *asks) wire(f *descriptorpb.FileDescriptorProto, pkg string, svc *descri
 	return nil
 }
 
-// crossed returns the message of f with the fields names, of the Go types types, in that order and
+// crossed returns the message of f with the fields names, each as wants has it, in that order and
 // numbered from 1 in that order, and no other.
-func crossed(f *descriptorpb.FileDescriptorProto, message string, names, types []string) (*descriptorpb.DescriptorProto, error) {
+func crossed(f *descriptorpb.FileDescriptorProto, message string, names []string, wants []crossing) (*descriptorpb.DescriptorProto, error) {
 	i := slices.IndexFunc(f.MessageType, func(m *descriptorpb.DescriptorProto) bool { return m.GetName() == message })
 	if i < 0 {
 		return nil, fmt.Errorf("no message %s", message)
@@ -263,14 +260,14 @@ func crossed(f *descriptorpb.FileDescriptorProto, message string, names, types [
 		return nil, fmt.Errorf("%s has %d fields, and the Go type gives it %q", message, len(m.Field), names)
 	}
 	for i, name := range names {
-		want := crossings[types[i]]
+		want := wants[i]
 		j := slices.IndexFunc(m.Field, func(fd *descriptorpb.FieldDescriptorProto) bool { return fd.GetName() == name })
 		if j < 0 {
 			return nil, fmt.Errorf("%s has no field %s", message, name)
 		}
 		fd := m.Field[j]
-		if list := fd.GetLabel() == descriptorpb.FieldDescriptorProto_LABEL_REPEATED; fd.GetNumber() != int32(i+1) || fd.GetType() != want.typ || list != want.list || fd.OneofIndex != nil {
-			return nil, fmt.Errorf("the field %s of %s is not number %d with the wire form of a %s", name, message, i+1, types[i])
+		if list := fd.GetLabel() == descriptorpb.FieldDescriptorProto_LABEL_REPEATED; fd.GetNumber() != int32(i+1) || fd.GetType() != want.typ || list != want.list || (fd.OneofIndex != nil) != want.optional {
+			return nil, fmt.Errorf("the field %s of %s is not number %d of the wire type of the Go field, %s", name, message, i+1, want.typ)
 		}
 	}
 	return m, nil

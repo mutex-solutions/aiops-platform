@@ -25,9 +25,8 @@ type Ask = queryapi.Ask
 // Server is a store that a provider reaches over HTTP. Its Ask is an Ask.
 type Server = queryapi.Server
 
-// BaseURL returns the base of the API at endpoint, the URL that stands before /api/v1. It
-// refuses one that is no http or https URL or that holds a user, a query or a fragment.
-func BaseURL(endpoint string) (string, error) { return queryapi.BaseURL(endpoint, "/api/v1/") }
+// Config is the config of a row that reads a store over HTTP, and its Open gives the Server of the row.
+type Config = queryapi.Config
 
 // Client returns the Querier that speaks the dialect with the store behind ask: it checks a
 // request, writes it as a call and reads the answer. A provider and the fake differ in ask

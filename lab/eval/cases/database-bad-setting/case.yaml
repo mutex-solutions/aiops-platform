@@ -1,0 +1,11 @@
+# The database is told to take more memory than the node has, and does not start. The jobs of the report
+# fail behind it.
+version: 1
+id: database-bad-setting
+target: workload
+needs: [cluster]
+path: git
+inject:   {run: inject.sh, timeout: 2m}
+tookHold: {run: took-hold.sh, timeout: 10m}
+heal:     {run: heal.sh, timeout: 5m}
+healed:   {run: healed.sh, timeout: 15m}

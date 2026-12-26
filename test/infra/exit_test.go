@@ -559,8 +559,9 @@ done
 	}
 }
 
-// The job of the exit runs X1 and the steps on the pinned runtime, starts no store of its own,
-// and keeps the logs of a run (ADR-064 decisions 42 and 55).
+// The job of the exit runs the steps on the pinned runtime, starts no store of its own, and keeps
+// the logs of a run (ADR-064 decisions 42 and 55). X1 is the job infra-suites of the same run, whose
+// parts are the whole of make infra-suites (TestInfraSuitesPartsAreTheFullList), and not run twice.
 func TestS3ExitJob(t *testing.T) {
 	read := func(p ...string) string {
 		data, err := os.ReadFile(filepath.Join(append([]string{"..", ".."}, p...)...))
@@ -577,7 +578,7 @@ func TestS3ExitJob(t *testing.T) {
 		job = job[:i[0]]
 	}
 	at := 0
-	for _, want := range []string{"\n        run: |\n          make container-runtime\n", "\n        run: make infra-suites\n", "\n        run: make s3-exit-steps\n", "\n        if: always()\n", "actions/upload-artifact@", "/s3-exit-logs\n"} {
+	for _, want := range []string{"\n        run: |\n          make container-runtime\n", "\n      - run: make s3-exit-steps\n", "\n        if: always()\n", "actions/upload-artifact@", "/s3-exit-logs\n"} {
 		i := strings.Index(job[at:], want)
 		if i < 0 {
 			t.Errorf("the job s3-exit has no %q, or not in this order", want)
@@ -585,9 +586,9 @@ func TestS3ExitJob(t *testing.T) {
 		}
 		at += i
 	}
-	for _, no := range []string{"make test-stores", "services:"} {
+	for _, no := range []string{"make test-stores", "services:", "run: make infra-suites"} {
 		if strings.Contains(job, no) {
-			t.Errorf("the job s3-exit has %q: the harness starts every store of the exit", no)
+			t.Errorf("the job s3-exit has %q: the harness starts every store of the exit, and X1 is a job of its own", no)
 		}
 	}
 	makefile := read("Makefile")

@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -45,8 +46,8 @@ const (
 // TestS3ExitRestart is step X5 of the exit, which make s3-exit-restart runs (ADR-064 decisions
 // 40, 42 and 55): each provider of S3 restarts in place for ten cycles of a minute under the
 // load, within every bound of decision 40, in the kernel container of the test release and on
-// stores of its own. AIOPS_RESTART_PROVIDER names the one provider of a job of the matrix; with
-// none they take turns, each on a fresh site. No variable makes the run smaller. In the matrix
+// stores of its own. AIOPS_RESTART_PROVIDER names the two providers of a job of the matrix, which
+// take turns, each on a fresh site, on one build of the test release; with none all of them do. No variable makes the run smaller. In the matrix
 // the database keeps its data in memory (databaseVar): a flush of its log is made and costs
 // nothing. The run with it on a disk is that of a dedicated host.
 //
@@ -66,12 +67,15 @@ func TestS3ExitRestart(t *testing.T) {
 	if !hasToolchain(t) {
 		t.Fatalf("the module cache holds no %s@%s; run make s3-exit-restart", builder.Toolchain, builder.ToolchainVersion)
 	}
-	cfg, providers := restartsOf(t, func(name string) string {
+	cfg, providers, err := restartsOf(func(name string) string {
 		if name == "AIOPS_RESTART_PROVIDER" {
 			return os.Getenv(name)
 		}
 		return ""
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	where := os.Getenv(databaseVar)
 	if where != "" && where != inMemory {
 		t.Fatalf("%s is %s or not set, got %q", databaseVar, inMemory, where)
@@ -127,19 +131,18 @@ func TestS3ExitRestart(t *testing.T) {
 }
 
 // restartsOf is the run that get describes and its providers, each of them where it names none.
-func restartsOf(t *testing.T, get func(string) string) (restartgate.Config, []string) {
-	t.Helper()
+func restartsOf(get func(string) string) (restartgate.Config, []string, error) {
 	cfg, err := restartgate.FromEnv(get)
-	if err != nil {
-		t.Fatal(err)
+	names := strings.Fields(cfg.Provider)
+	for _, name := range names {
+		if !slices.Contains(Providers(), name) {
+			err = errors.Join(err, fmt.Errorf("AIOPS_RESTART_PROVIDER names %q, which is none of %q", name, Providers()))
+		}
 	}
-	switch {
-	case cfg.Provider == "":
-		return cfg, Providers()
-	case !slices.Contains(Providers(), cfg.Provider):
-		t.Fatalf("AIOPS_RESTART_PROVIDER is one of %q, got %q", Providers(), cfg.Provider)
+	if len(names) == 0 {
+		names = Providers()
 	}
-	return cfg, []string{cfg.Provider}
+	return cfg, names, err
 }
 
 // testRelease is the part of the pipeline that X5 needs: it installs no artifact.
@@ -328,7 +331,10 @@ func TestExitRestartOnTheHost(t *testing.T) {
 	if !hasToolchain(t) {
 		t.Skipf("the module cache holds no %s@%s: go mod download it to run this case", builder.Toolchain, builder.ToolchainVersion)
 	}
-	cfg, providers := restartsOf(t, os.Getenv)
+	cfg, providers, err := restartsOf(os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
 	e := newExit(t)
 	defer e.keep()()
 	e.Reg = ocitest.New(t, ocitest.Options{NoReferrers: true}).Host // as the pinned image of the exit

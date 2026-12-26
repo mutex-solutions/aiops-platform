@@ -1,0 +1,26 @@
+# The worker, which sends the orders. Two of them would send one order twice.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: worker, labels: {app: worker}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  progressDeadlineSeconds: 180
+  selector: {matchLabels: {app: worker}}
+  template:
+    metadata: {labels: {app: worker}}
+    spec:
+      containers:
+        - name: worker
+          image: shop.example/shop:2.4.0
+          args: [worker, --batch=20]
+          env:
+            - {name: DATABASE_URL, value: "postgres://shop@shop-db:5432/shop?sslmode=disable"}
+            - {name: PGPASSWORD, valueFrom: {secretKeyRef: {name: shop-db, key: password}}}
+            - {name: OTEL_SERVICE_NAME, value: worker}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "service.namespace=shop,k8s.cluster.name=shop-east"}
+            - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://aiops-agent-receiver.telemetry:4318"}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /livez, port: http}, periodSeconds: 10, failureThreshold: 3}
+          resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 128Mi}}
