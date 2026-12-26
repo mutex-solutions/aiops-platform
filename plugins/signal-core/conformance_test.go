@@ -53,6 +53,7 @@ type queue struct {
 	handlers map[string]jobs.Handler
 	held     []held
 	down     error
+	onExpire func()
 }
 
 type held struct {
@@ -75,6 +76,11 @@ func (q *queue) Handle(c *kernel.Context, kind string, h jobs.Handler) error {
 }
 
 func (q *queue) EnqueueTx(tx sql.Tx, j jobs.Job) (string, error) {
+	if j.Kind == "expire" && q.onExpire != nil {
+		fn := q.onExpire
+		q.onExpire = nil // the nested request asks for expiry too
+		fn()
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.down != nil {

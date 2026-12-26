@@ -17,6 +17,7 @@ import (
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	routing "github.com/mutex-solutions/aiops-platform/sdk/def/routing/v0"
+	tenanttrees "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/gate"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -144,6 +145,8 @@ func (i *investigator) work(ctx context.Context, job jobs.Job) error {
 			return err
 		}
 		switch why, denied, err := i.permits(ctx, in); {
+		case errors.Is(err, tenanttrees.ErrNoTree): // the tree of the tenant is away: the job snoozes, and the attempt does not count
+			return i.cannot(ctx, w, run, err)
 		case err != nil:
 			return err
 		case denied:

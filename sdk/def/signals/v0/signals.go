@@ -388,7 +388,7 @@ type Stored struct {
 
 // Joined keeps what the later payload says of the same signal, whichever was read last.
 // A repeat cannot move the end of an alert past a write. Only a firing in between
-// starts another occurrence where the sender reuses the key (ADR-066 decisions 10 and 11).
+// starts another occurrence where the sender reuses the key (ADR-066, the addition of 2026-12-26).
 // Two notices of one change may each name a part of what it landed on.
 func Joined(old, s Stored, firing time.Time) Stored {
 	if old.Seen.After(s.Seen) {
@@ -396,9 +396,19 @@ func Joined(old, s Stored, firing time.Time) Stored {
 	}
 	if s.Kind == Alert && s.State == Resolved {
 		first := s.Seen
-		for _, at := range []time.Time{old.Seen, old.FirstResolved, s.FirstResolved} {
-			if !at.IsZero() && at.Before(first) && !(at.Before(firing) && firing.Before(s.Seen)) {
-				first = at
+		for _, x := range []Stored{old, s} {
+			from := x.FirstResolved
+			if from.IsZero() {
+				from = x.Seen
+			}
+			if firing.Before(s.Seen) && from.Before(firing) {
+				if x.Seen.Before(firing) {
+					continue // the previous occurrence
+				}
+				from = firing // receipts on both sides leave the first one after it unknown
+			}
+			if from.Before(first) {
+				first = from
 			}
 		}
 		s.FirstResolved = first

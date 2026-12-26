@@ -708,6 +708,26 @@ func TestOverlappingWritesAskForNoRollback(t *testing.T) {
 	}
 }
 
+// A wall clock that steps back must not hide a later dispatch, which leaves the order in doubt.
+func TestALaterWriteAheadOfTheClockStillSupersedes(t *testing.T) {
+	s := newSite(t, map[string]any{"verifyWindow": "1m"})
+	s.verifies()
+	a, b := s.approved("acme", plan(5)), s.approved("acme", plan(9))
+	s.finds.Store(a.ID, findings(changes.VerdictFailed, ""))
+	s.finds.Store(b.ID, findings(changes.VerdictCleared, ""))
+	s.report("acme", s.dispatch("acme", a.ID, a.Plan), applied)
+	s.clock.skip(2 * time.Minute)
+	s.clock.skip(10 * time.Second)
+	s.report("acme", s.dispatch("acme", b.ID, b.Plan), applied)
+	s.clock.skip(-10 * time.Second)
+	s.runDue()
+	got := s.get("acme", a.ID)
+	undo, err := s.hub.List(s.as("acme"), changes.Filter{RollbackOf: a.ID})
+	if err != nil || got.State != changes.Uncertain || got.Verdict != changes.VerdictUncertain || got.Reason != changes.Superseded || len(undo) != 0 {
+		t.Errorf("a later write ahead of the clock: %s, %s for %q, rollbacks %+v, %v", got.State, got.Verdict, got.Reason, undo, err)
+	}
+}
+
 // A key is rotated while a token of it is open: that one still opens the way, takes its report, and
 // so does the next.
 func TestRotationKeepsTheLiveToken(t *testing.T) {

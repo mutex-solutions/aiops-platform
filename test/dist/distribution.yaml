@@ -3611,7 +3611,7 @@ plugins:
             type: string
         type: object
       durable:
-        - {catalog: 8924f0130087c64e6d208a8cbadf44d24922417bf6e222b9ac8171d0153812e4, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [installation, installation_grant, installation_workspace, user_link], version: 1}
+        - {catalog: 39d86fbf65fec9f85dd35a4fe815b2b7f63a6c8daf2b224e9e571ee3358d4b51, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [installation, installation_grant, installation_workspace, user_link], version: 1}
         - {kind: kv}
       requires:
         pluginApi: "0.6"
@@ -3626,7 +3626,7 @@ plugins:
           metrics: ["0.1"]
           sql: ["0.2"]
           tenants: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"audit":{"version":"0.1"},"chatsurfaces":{"version":"0.1","suite":1,"halves":["obligations"]},"clock":{"version":"0.1"},"composition":{"version":"0.3"},"dialer":{"version":"0.1"},"kek":{"version":"0.1"},"kv":{"version":"0.2"},"metrics":{"version":"0.1"},"sql":{"version":"0.2"},"tenants":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"da73b8764ef53cec46508469a199ff6b02dbe4dcd46a143bd1cc4470ef50c4a9"},"name":"aiops/chat-surface-slack@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"audit":{"version":"0.1"},"chatsurfaces":{"version":"0.1","suite":1,"halves":["obligations"]},"clock":{"version":"0.1"},"composition":{"version":"0.3"},"dialer":{"version":"0.1"},"kek":{"version":"0.1"},"kv":{"version":"0.2"},"metrics":{"version":"0.1"},"sql":{"version":"0.2"},"tenants":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"21baaae575c771f4aed32d3445d2cdf0a8e90616cd21fa82d369390e04007500"},"name":"aiops/chat-surface-slack@0.1.0"}]}'
   aiops/cli:
     package: github.com/mutex-solutions/aiops-platform/plugins/cli
     manifest: |
@@ -8404,7 +8404,7 @@ plugins:
             type: string
         type: object
       durable:
-        - {catalog: 7052bc5ad1015f737cace538df9e70d4370b7bf3be5a5bc993a9d1329ee473c3, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
+        - {catalog: 669e80604ea624c64878eeb03e6385437eec1f2f6bd0d5d0dc85a6afc449daa8, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
         - {class: reconcile, kind: jobKind, name: expire}
         - {class: ingest, kind: jobKind, name: ingest}
         - {kind: secretScope}
@@ -8424,7 +8424,7 @@ plugins:
           signals: ["0.1"]
           sql: ["0.2"]
           tenants: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"audit":{"version":"0.1"},"clock":{"version":"0.1"},"composition":{"version":"0.3"},"correlator":{"version":"0.1"},"events":{"version":"0.2"},"http":{"version":"0.2"},"jobs":{"version":"0.2"},"limiter":{"version":"0.1"},"metrics":{"version":"0.1"},"secrets":{"version":"0.2"},"signals":{"version":"0.1","suite":1,"halves":["guard"]},"sql":{"version":"0.2"},"tenants":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"b10a0306795db5eed5cc79ba5ed9a7b3e0cf4578c51cfa023672039522292a23"},"name":"aiops/signal-core@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"audit":{"version":"0.1"},"clock":{"version":"0.1"},"composition":{"version":"0.3"},"correlator":{"version":"0.1"},"events":{"version":"0.2"},"http":{"version":"0.2"},"jobs":{"version":"0.2"},"limiter":{"version":"0.1"},"metrics":{"version":"0.1"},"secrets":{"version":"0.2"},"signals":{"version":"0.1","suite":1,"halves":["guard"]},"sql":{"version":"0.2"},"tenants":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"31a4a33df9b30f6face3c5f33e46c6cd55879d39782f3291936660cd106c64ea"},"name":"aiops/signal-core@0.1.0"}]}'
   aiops/signal-ingest-alert-webhook:
     package: github.com/mutex-solutions/aiops-platform/plugins/signal-ingest-alert-webhook
     manifest: |

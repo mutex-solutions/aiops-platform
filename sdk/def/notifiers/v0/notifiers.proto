@@ -49,6 +49,7 @@ message Notification {
   string body = 12;
   repeated Field fields = 13;
   repeated Action actions = 14;
+  repeated string folded = 15;
 }
 
 // One person. This is personal data: it is the one part of a notification that is not scrubbed,

@@ -6312,6 +6312,7 @@ came up in the building; each that was a choice names its options.
     A note of 2026-12-26, decided under the owner's delegation of 2026-12-05, records the repairs at the review: the job of a new
     group is unique on its id while the group waits to be read, and one payload that lists a change twice unions the targets of
     both items before it is stored, as two jobs do.
+    2026-12-26 — Decided under the owner's delegation of 2026-12-05: a group reports what its own payload said about a finding.
 
 86. **The event `signal.received` is one for each group**, with the id of the group and how many
     alerts, changes and findings it has. The consumer reads the group. One for each signal was the

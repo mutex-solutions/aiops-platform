@@ -177,6 +177,29 @@ func TestANewGroupsJobIsUniqueOnIt(t *testing.T) {
 	}
 }
 
+// Both requests saw no group, but one job ended before the other request wrote.
+func TestTwoFirstDeliveriesLeaveAJobForTheWaitingGroup(t *testing.T) {
+	for name, p := range map[string]any{"read": alerts("cart"), "refused": "not JSON"} {
+		t.Run(name, func(t *testing.T) {
+			s := newSite(t, nil)
+			_, token := s.adds("a")
+			var id string
+			s.queue.onExpire = func() {
+				id, _ = s.takes("a", token, p)
+				s.works("acme", id)
+				s.queue.runs("acme", id)
+			}
+			s.takes("a", token, p)
+			if n := s.one("SELECT count(*) FROM raw_group WHERE id = $1 AND status = 'waiting'", id); n != 1 {
+				t.Fatalf("%d groups wait, want one", n)
+			}
+			if got := s.queue.waiting("ingest"); len(got) != 2 || got[0].Unique != id || got[1].Unique != "" || string(got[1].Payload) != id {
+				t.Errorf("the jobs are %+v, want a new job with no key beside the running one for %s", got, id)
+			}
+		})
+	}
+}
+
 // The end of a group, its signals and their event commit together, once.
 func TestTheEventOfAGroup(t *testing.T) {
 	s := newSite(t, nil)
@@ -493,6 +516,42 @@ func TestAnOlderPayloadThatIsReadLate(t *testing.T) {
 	}
 }
 
+func TestEachGroupKeepsItsOwnFinding(t *testing.T) {
+	for _, order := range []string{"older first", "newer first"} {
+		t.Run(order, func(t *testing.T) {
+			s := newSite(t, nil)
+			_, token := s.adds("a")
+			scan := func(result string) string {
+				t.Helper()
+				p := signals.Parsed{Snapshot: &signals.Snapshot{Scope: "shop", TakenAt: s.clk.Now()}, Signals: []signals.Signal{{
+					Kind: signals.Finding, State: signals.Firing, SourceID: "web", IdempotencyKey: "web", Finding: &signals.FindingDetail{Result: result},
+				}}}
+				id, _ := s.takes("a", token, p)
+				return id
+			}
+			first := scan("fail")
+			s.clk.Advance(time.Minute)
+			second := scan("error")
+			if order == "older first" {
+				s.ends("acme", first)
+				s.ends("acme", second)
+			} else {
+				s.ends("acme", second)
+				s.ends("acme", first)
+			}
+			for id, want := range map[string]string{first: "fail", second: "error"} {
+				g, err := s.reg.Group(s.as("acme"), id)
+				if err != nil || g.Snapshot == nil || len(g.Signals) != 1 || g.Signals[0].Finding == nil {
+					t.Fatalf("the group is %+v, %v; want one finding", g, err)
+				}
+				if got := g.Signals[0].Finding.Result; got != want {
+					t.Errorf("the scan at %v says %q, want %q", g.Snapshot.TakenAt, got, want)
+				}
+			}
+		})
+	}
+}
+
 // A sender may give neither a start nor an end. The first receipt of the resolution still counts,
 // even if another job writes first, while the group and text are those of the latest delivery.
 func TestARepeatedResolutionKeepsItsFirstReceipt(t *testing.T) {
@@ -538,6 +597,64 @@ func TestARepeatedResolutionKeepsItsFirstReceipt(t *testing.T) {
 	s.ends("acme", id)
 	if got, err := s.reg.Latest(s.as("acme"), "a", "disk"); err != nil || got.Group != id || !got.FirstResolved.IsZero() && !got.FirstResolved.Equal(s.clk.Now()) {
 		t.Errorf("the next occurrence is %+v, %v; want its own resolution", got, err)
+	}
+}
+
+func TestAResolutionRepeatedBeforeItsJobKeepsItsFirstReceipt(t *testing.T) {
+	s := newSite(t, nil)
+	_, token := s.adds("a")
+	p := alerts("disk")
+	p.Signals[0].State, p.Signals[0].IdempotencyKey = signals.Resolved, "disk"
+	twice := func() {
+		t.Helper()
+		first := s.clk.Now()
+		id, _ := s.takes("a", token, p)
+		s.clk.Advance(time.Minute)
+		s.takes("a", token, p)
+		s.ends("acme", id)
+		got, err := s.reg.Latest(s.as("acme"), "a", "disk")
+		if err != nil || !got.Seen.Equal(s.clk.Now()) || !got.FirstResolved.Equal(first) {
+			t.Errorf("the resolution is %+v, %v; first heard at %v, last at %v", got, err, first, s.clk.Now())
+		}
+	}
+	twice()
+	s.clk.Advance(time.Minute)
+	p.Signals[0].State = signals.Firing
+	on, _ := s.takes("a", token, p)
+	s.ends("acme", on)
+	s.clk.Advance(time.Minute)
+	p.Signals[0].State = signals.Resolved
+	twice()
+}
+
+func TestAFiringReadLateDoesNotMoveAnEndPastTheWrite(t *testing.T) {
+	s := newSite(t, nil)
+	_, token := s.adds("a")
+	p := alerts("disk")
+	p.Signals[0].IdempotencyKey = "disk"
+	resolve := func() {
+		t.Helper()
+		p.Signals[0].State = signals.Resolved
+		id, _ := s.takes("a", token, p)
+		s.ends("acme", id)
+	}
+	resolve()
+	s.clk.Advance(time.Minute)
+	firing := s.clk.Now()
+	p.Signals[0].State = signals.Firing
+	on, _ := s.takes("a", token, p)
+	s.clk.Advance(time.Minute)
+	resolve()
+	s.clk.Advance(time.Minute)
+	write := s.clk.Now()
+	s.clk.Advance(time.Minute)
+	resolve()
+	s.clk.Advance(time.Minute)
+	s.ends("acme", on)
+	s.clk.Advance(time.Minute)
+	resolve()
+	if got, err := s.reg.Latest(s.as("acme"), "a", "disk"); err != nil || !got.FirstResolved.Equal(firing) || got.FirstResolved.After(write) {
+		t.Errorf("the resolution is %+v, %v; want the firing at %v, before the write at %v", got, err, firing, write)
 	}
 }
 

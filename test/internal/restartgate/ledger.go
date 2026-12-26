@@ -73,7 +73,7 @@ func (l *Ledger) Attempt(id string) { l.with(id, func(op *Op) { op.Attempts++ })
 var endpoint = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"]+|` +
 	`(\[[\w:.%-]+\](:\d+)?|([a-f\d]{0,4}:){2,7}[a-f\d.]+(%[\w.-]+)?|` +
 	`\b[\w.-]+:\d+\b|\b\d{1,3}(\.\d{1,3}){3}\b)( \([\w.:%-]+\))?|` +
-	`\blookup [\w.-]+|/[\w.@+~-]+(/[\w.@+~-]+)+`)
+	`\blookup [\w.-]+|/[^\n":]*?\.s\.PGSQL\.\d+( \([^)\n]*\))?|/[\w.@+~-]+(/[\w.@+~-]+)+`)
 
 // Fail keeps the error without its addresses, before either report can name them.
 func (l *Ledger) Fail(id string, f Failure) {

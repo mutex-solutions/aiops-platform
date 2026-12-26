@@ -31,6 +31,7 @@ import (
 	oncallproviders "github.com/mutex-solutions/aiops-platform/sdk/def/oncallproviders/v0"
 	routing "github.com/mutex-solutions/aiops-platform/sdk/def/routing/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	tenanttrees "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0"
 	tokens "github.com/mutex-solutions/aiops-platform/sdk/def/tokens/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -208,7 +209,11 @@ func (r *row) notify(ctx context.Context, job jobs.Job) error {
 		return jobs.SnoozeFor(again)
 	}
 	if w.Target != "" {
-		return r.send(ctx, *d, w)
+		err := r.send(ctx, *d, w)
+		if errors.Is(err, tenanttrees.ErrNoTree) { // the tree of the tenant is away: the job snoozes, and the attempt does not count
+			return jobs.SnoozeFor(again)
+		}
+		return err
 	}
 	class, err := classOf(w.Topic, w.Payload)
 	if err != nil {

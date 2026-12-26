@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -167,13 +166,28 @@ func (r *row) of(ctx context.Context, c *card, t approval.Ticket) (*changes.Chan
 		}
 		return &ch, err
 	}
-	waiting, err := r.ledger.List(ctx, changes.Filter{States: []changes.State{changes.Planned, changes.PendingApproval}})
-	if err != nil {
-		return nil, err
+	var found *changes.Change
+	for after := ""; ; {
+		waiting, err := r.ledger.List(ctx, changes.Filter{States: []changes.State{changes.Planned, changes.PendingApproval}, Limit: 100, After: after})
+		if err != nil {
+			return nil, err
+		}
+		for i := range waiting {
+			if waiting[i].Plan.Digest() == t.Digest && waiting[i].Requester == t.Requester {
+				found = &waiting[i]
+			}
+		}
+		if len(waiting) < 100 {
+			break
+		}
+		after = waiting[len(waiting)-1].ID
 	}
-	slices.Reverse(waiting)
+	if found != nil {
+		c.Change = found.ID
+		return found, nil
+	}
 	all, err := r.ledger.List(ctx, changes.Filter{}) // the newest first, where the vote was faster
-	for _, ch := range append(waiting, all...) {
+	for _, ch := range all {
 		if ch.Plan.Digest() == t.Digest && ch.Requester == t.Requester {
 			c.Change = ch.ID
 			return &ch, err

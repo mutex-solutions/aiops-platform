@@ -446,6 +446,15 @@ func (a *activation) run(ctx context.Context, h tenants.Handle, at *run) (*harne
 		return nil, &harnesses.Wait{Why: harnesses.NoSlot, After: time.Minute}
 	}
 	defer f.set(func() { f.held[h.Tenant()]-- })
+	// The tools are asked before the models open: the clock of the run starts at Open, and the wrap-up
+	// of the harness needs time of its own.
+	as := tools.Run{ID: t.Run, Pillar: t.Agent, Kind: string(t.Kind), Actor: t.Actor, Tools: pillar.Tools, Subject: t.Subject}
+	var offered []tools.ToolSpec
+	if a.tools != nil {
+		if offered, err = a.tools.Specs(ctx, as); err != nil {
+			return nil, err
+		}
+	}
 	tiers := harnesses.TierRange{Lowest: llm.Standard, Highest: llm.Deep}
 	view, err := a.models.Open(a.act, ctx, llm.Run{ID: t.Run, Pillar: t.Agent, Kind: string(t.Kind), Instance: is.Instance, Lowest: tiers.Lowest, Highest: tiers.Highest,
 		Caps: llm.Caps{Steps: budget.Steps, InputTokens: budget.InputTokens, OutputTokens: budget.OutputTokens, Deadline: budget.Deadline}})
@@ -456,13 +465,6 @@ func (a *activation) run(ctx context.Context, h tenants.Handle, at *run) (*harne
 		return nil, err
 	}
 	defer func() { _, _ = view.Close(context.WithoutCancel(ctx)) }()
-	as := tools.Run{ID: t.Run, Pillar: t.Agent, Kind: string(t.Kind), Actor: t.Actor, Tools: pillar.Tools, Subject: t.Subject}
-	var offered []tools.ToolSpec
-	if a.tools != nil {
-		if offered, err = a.tools.Specs(ctx, as); err != nil {
-			return nil, err
-		}
-	}
 	f.set(func() {
 		at.rec.Attempt++
 		at.rec.Started, at.rec.Waits = time.Now(), ""

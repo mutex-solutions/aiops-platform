@@ -261,6 +261,7 @@ var (
 	putWorkspace  = sql.Upsert[workspace, none]("put_workspace", "installation_workspace", []string{"installation_id", "team_id"})
 	listWorkspace = sql.List[ofInstallation, workspace]("list_workspaces", "installation_workspace", equal("installation_id"), []sql.Order{{Column: "team_id"}}, maxRows)
 
+	lockLinks   = sql.Update[installation, none]("lock_links", "installation", []string{"installation_id"}, []string{"owner_tenant_id"})
 	getLink     = sql.Get[ofUser, userLink]("get_link", "user_link", []string{"installation_id", "slack_user_id"})
 	findAccount = sql.Get[ofAccount, userLink]("find_account", "user_link", []string{"installation_id", "platform_user_id"})
 	putLink     = sql.Upsert[userLink, none]("put_link", "user_link", []string{"installation_id", "slack_user_id"})
@@ -287,7 +288,7 @@ func Durable() durable.Spec {
 		Migrations:     []durable.Migration{{Version: 1, Kind: durable.MigrationExpand, SQL: schema}},
 		PlatformTables: []string{"installation", "installation_grant", "installation_workspace", "user_link"},
 		Catalog: sql.Catalog{Operations: []sql.OperationDecl{addInstall, getInstall, renewInstall, revokeInstall, listGrants, listGrantees, listOwned, listGranted, putWorkspace, listWorkspace,
-			getLink, findAccount, putLink, dropLink, listLinks, keepPillar, keepTenant, getChannel, listChannels, listPlaces, putChannel, dropChannel, getThread, putThread, putLine}},
+			lockLinks, getLink, findAccount, putLink, dropLink, listLinks, keepPillar, keepTenant, getChannel, listChannels, listPlaces, putChannel, dropChannel, getThread, putThread, putLine}},
 	}}
 }
 
@@ -430,6 +431,10 @@ func (l links) SetLink(ctx context.Context, id, person string, v chatsurfaces.Li
 		return errors.New("chat-surface-slack: a link names an issuer and a subject")
 	}
 	return l.person(ctx, id, func(ctx context.Context, tx sql.Tx, in installation) error {
+		// Lock the installation before checking the links: both rows may be absent.
+		if _, err := sql.Exec(ctx, tx, lockLinks, in); err != nil {
+			return err
+		}
 		account := v.Issuer + "#" + v.Subject
 		was, _, err := find(ctx, tx, getLink, ofUser{id, person})
 		if err != nil {

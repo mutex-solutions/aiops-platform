@@ -42,8 +42,8 @@ var (
 	ErrRegistration = errors.New("chatsurfaces: the registration is not valid")
 	// ErrNotLinked reports a person whose link the surface does not have.
 	ErrNotLinked = errors.New("chatsurfaces: the person has no link")
-	// ErrLinked refuses a link to an account that another person of the installation has proved to have.
-	ErrLinked = errors.New("chatsurfaces: another person has the account")
+	// ErrLinked refuses a link that cannot replace the person's link or take another person's account.
+	ErrLinked = errors.New("chatsurfaces: the new link conflicts with an existing link")
 	// ErrNoPlace is in the error of a surface that binds no place to the pillar of a message with no place
 	// of its own, for the tenant, or where the place of a call is of another tenant now: nobody gets it.
 	ErrNoPlace = errors.New("chatsurfaces: the surface binds no place to the pillar")
@@ -106,9 +106,9 @@ type Surface interface {
 type Links interface {
 	// Link returns the link of a person, or ErrNotLinked.
 	Link(ctx context.Context, installation, person string) (*Link, error)
-	// SetLink keeps the link of a person in place of the one before. One account has one person in an
-	// installation: a verified link takes it from a person whose link is not verified, and else it is
-	// ErrLinked.
+	// SetLink replaces a person's link. In one installation only a verified link can take an account
+	// from another person, and only if their link is unverified. An unverified link cannot replace a
+	// verified one even for the same person. Both refusals return ErrLinked.
 	SetLink(ctx context.Context, installation, person string, l Link) error
 	// Mail returns the address that the chat service has for a person, "" for none.
 	Mail(ctx context.Context, installation, person string) (string, error)

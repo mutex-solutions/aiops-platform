@@ -372,6 +372,7 @@ type timed struct {
 	read, write time.Time
 	expired     bool
 	onRead      func()
+	onWrite     func()
 }
 
 func (w *timed) SetReadDeadline(at time.Time) error {
@@ -385,6 +386,9 @@ func (w *timed) SetReadDeadline(at time.Time) error {
 func (w *timed) SetWriteDeadline(at time.Time) error {
 	w.expired = w.expired || !time.Now().Before(w.write)
 	w.write = at
+	if w.onWrite != nil {
+		w.onWrite()
+	}
 	return nil
 }
 
@@ -436,6 +440,47 @@ func TestUnloadBetweenFollowerAndWatcherRefusesTheRequest(t *testing.T) {
 		w := question(t, &harnesses.Wait{Why: harnesses.NoHarness}, true)
 		if w.Code != 503 || w.Header().Get("Retry-After") != "1" || w.Flushed {
 			t.Errorf("unload got %d %v %q, want 503 with a second to wait", w.Code, w.Header(), w.Body)
+		}
+	})
+}
+
+// The handler does not return while its watcher is still in the writer.
+func TestTheHandlerWaitsForItsWatcher(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := selecting{wait: &harnesses.Wait{Why: harnesses.NoHarness, After: 5 * time.Second}, left: make(chan struct{})}
+		d, _ := serve(t, kernel.Define(kernel.Plugin{ID: "test/selecting", Provides: []kernel.AnyKey{harnesses.Key},
+			Apply: func(c *kernel.Context, _ any) error { return harnesses.Key.Provide(c, s) }}))
+		until := time.Now().Add(time.Minute)
+		arm, release := make(chan struct{}), make(chan struct{})
+		w := &timed{ResponseRecorder: httptest.NewRecorder(), read: until, write: until}
+		w.onWrite = func() {
+			select {
+			case <-arm:
+				<-release
+			default:
+			}
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		returned := make(chan struct{})
+		go func() {
+			defer close(returned)
+			d.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "POST", "/v1/ask", strings.NewReader(`{"question":"why?"}`)))
+		}()
+		synctest.Wait()
+		close(arm)
+		cancel()
+		synctest.Wait()
+		select {
+		case <-returned:
+			t.Error("the handler returned while its watcher was still in the writer")
+		default:
+		}
+		close(release)
+		synctest.Wait()
+		select {
+		case <-returned:
+		default:
+			t.Error("the handler did not return after its watcher")
 		}
 	})
 }

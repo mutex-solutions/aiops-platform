@@ -247,6 +247,7 @@ func TestFailuresKeepTheReasonWithoutTheAddress(t *testing.T) {
 	l.Start("op", at(0), at(0))
 	for _, text := range []string{
 		"load: transaction: dial unix /run/pg/.s.PGSQL.5432: refused",
+		"load: transaction: /tmp/pg cluster/.s.PGSQL.5432 (/tmp/pg cluster): dial error: dial unix /tmp/pg cluster/.s.PGSQL.5432: refused",
 		"load: transaction: 192.0.2.3:5432 (db.example.test): refused",
 		"load: transaction: [fe80::1%eth0]:5432: refused",
 		"load: transaction: 2001:db8::beef: refused",
@@ -260,11 +261,18 @@ func TestFailuresKeepTheReasonWithoutTheAddress(t *testing.T) {
 		if !strings.HasPrefix(f.Error, "load: transaction:") || !strings.HasSuffix(f.Error, ": refused") || !strings.Contains(f.Error, "<address>") {
 			t.Errorf("the reason is lost: %q", f.Error)
 		}
-		for _, private := range []string{"/run", "5432", "db.example.test", "192.0.2.3", "fe80", "eth0", "db-local", "db8", "beef"} {
+		for _, private := range []string{"/run", "5432", "db.example.test", "192.0.2.3", "fe80", "eth0", "db-local", "db8", "beef", "cluster", "PGSQL"} {
 			if strings.Contains(f.Error, private) {
 				t.Errorf("the error names %q", private)
 			}
 		}
+	}
+	// A path before the socket does not take the reason between them.
+	other := NewLedger()
+	other.Start("op", at(0), at(0))
+	other.Fail("op", Failure{Part: "do", Error: "load: transaction: open /var/data/log.txt: permission denied: dial unix /tmp/pg cluster/.s.PGSQL.5432: refused"})
+	if got := other.Cut(at(1))[0].Failures[0].Error; !strings.Contains(got, "permission denied") || strings.Contains(got, "cluster") || strings.Contains(got, "PGSQL") || strings.Contains(got, "5432") {
+		t.Errorf("the reason or the address is lost: %q", got)
 	}
 }
 

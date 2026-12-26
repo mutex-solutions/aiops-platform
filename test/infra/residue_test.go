@@ -222,8 +222,11 @@ func (s *site) stepX7(t *testing.T, specs map[string]string) {
 	s.refuses(t, "it waits as the approval ", "purge", ledger.ID, "--confirm")
 	s.approves(t)
 	// The audit chain seals at the end of the minute what was written in it, the refusal above too.
-	s.settles(t, "the seal of the audit chain", func() (bool, error) {
-		got, err := s.Column(t.Context(), `SELECT (NOT EXISTS (SELECT 1 FROM jobs_queue.river_job WHERE scope = 'aiops/audit-chain' AND finalized_at IS NULL))::text`)
+	// The notices of the approval come again and again, since no webhook of the site has a url: the
+	// purge has to fit between two of them.
+	s.settles(t, "the seal of the audit chain and a pause of the notices", func() (bool, error) {
+		got, err := s.Column(t.Context(), `SELECT (NOT EXISTS (SELECT 1 FROM jobs_queue.river_job WHERE finalized_at IS NULL AND (scope = 'aiops/audit-chain'
+			OR scope IN ('aiops/events-outbox', 'aiops/router', 'aiops/notifications') AND scheduled_at < now() + interval '30 s')))::text`)
 		return err == nil && slices.Equal(got, []string{"true"}), err
 	})
 	mounted, before := rows(), digest()

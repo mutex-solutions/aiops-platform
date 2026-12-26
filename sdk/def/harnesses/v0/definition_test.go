@@ -353,6 +353,66 @@ func TestACallIsServedOnceItsStepIsWritten(t *testing.T) {
 	})
 }
 
+// late is a registry of tools whose one call answers when the test lets it.
+type late struct {
+	tools.Registry
+	entered, release chan struct{}
+}
+
+func (r late) Invoke(context.Context, tools.Run, *tools.InvokeRequest) (*tools.InvokeResult, error) {
+	close(r.entered)
+	<-r.release
+	return &tools.InvokeResult{Status: tools.OK, Body: "read"}, nil
+}
+
+// A result counts for the checker once it has a step: a call that answers while its ToolResult step is
+// written leaves that step without a result, and the run keeps no result of it.
+func TestAResultCountsOnceItHasAStep(t *testing.T) {
+	const run = "run-1"
+	r := late{entered: make(chan struct{}), release: make(chan struct{})}
+	done := make(chan struct{})
+	l := harnesses.Start(t.Context(), harnesses.LiveRun{Leaves: t.Context(), Handle: harnesses.NewRunHandle(run), Budget: harnesses.BudgetOf(tenants.Limits{}, "", harnesses.Ask),
+		Tools: r, Model: open{}, Offered: []tools.ToolSpec{{Name: "look"}},
+		Keep: func(_ context.Context, s *harnesses.Step, _ string) error {
+			if s.ToolResult != nil {
+				close(r.release) // the call answers while its step is written
+				<-done
+			}
+			return nil
+		}, Dropped: func(string) {}})
+	defer l.End()
+	set := l.Views().Tools
+	a, by, why, broken := l.Do(func(ctx context.Context, out harnesses.Sink) error {
+		if err := out.Send(&harnesses.Step{Run: run, ToolCall: &harnesses.ToolCall{ID: "a", Name: "look", Args: json.RawMessage(`{}`)}}); err != nil {
+			return err
+		}
+		go func() {
+			_, _ = set.Invoke(ctx, &tools.InvokeRequest{ID: "a", Name: "look", Args: json.RawMessage(`{}`)})
+			close(done) // the call has set its result when it returns
+		}()
+		<-r.entered
+		if err := out.Send(&harnesses.Step{Run: run, ToolResult: &harnesses.ToolResult{CallID: "a", Status: tools.Timeout, Seen: "late"}}); err != nil {
+			return err
+		}
+		return out.Send(&harnesses.Step{Run: run, Answer: &harnesses.Answer{Text: "done", StoppedBy: harnesses.Done}})
+	})
+	if a == nil || by != harnesses.Done || why != nil || broken != nil {
+		t.Fatalf("Do = %+v, %s, %v, %v", a, by, why, broken)
+	}
+	var step *harnesses.ToolResult
+	for _, s := range l.Steps() {
+		if s.ToolResult != nil {
+			step = s.ToolResult
+		}
+	}
+	if step == nil || step.Result != "" {
+		t.Errorf("the kept ToolResult step is %+v; want a step with no result of its own", step)
+	}
+	if got := l.Results(); len(got) != 0 {
+		t.Errorf("the run has the results %v, want none: no step holds a result of the late call", got)
+	}
+}
+
 // Whatever a store cannot write ends the run with the error of the store.
 func TestAStoreThatIsAwayEndsTheRun(t *testing.T) {
 	away := errors.New("the store is away")

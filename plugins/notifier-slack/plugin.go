@@ -222,14 +222,15 @@ func (s *sender) uncovered(ctx context.Context, n notifiers.Notification, m *cha
 
 // edits writes the state and buttons of an acknowledged page or a finished incident into its root.
 func (s *sender) edits(ctx context.Context, n notifiers.Notification) {
+	has := func(kind string) bool { return n.Kind == kind || slices.Contains(n.Folded, kind) }
 	var state string
-	switch n.Kind {
-	case oncallproviders.TopicAcked:
-		state = "Acknowledged: "
-	case incidents.TopicResolved:
-		state = "Resolved: "
-	case incidents.TopicMerged:
+	switch {
+	case has(incidents.TopicMerged):
 		state = "Merged: "
+	case has(incidents.TopicResolved):
+		state = "Resolved: "
+	case has(oncallproviders.TopicAcked):
+		state = "Acknowledged: "
 	}
 	if state == "" || n.IncidentKey == "" || n.ReplyTo == "" {
 		return

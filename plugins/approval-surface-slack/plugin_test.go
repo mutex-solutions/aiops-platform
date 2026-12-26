@@ -433,12 +433,24 @@ func (l *answers) Propose(_ context.Context, by identities.Caller, p changes.Pla
 }
 
 func (l *answers) List(_ context.Context, f changes.Filter) (out []changes.Change, _ error) {
-	for _, c := range l.all {
-		if len(f.States) == 0 || slices.Contains(f.States, c.State) {
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	all := l.all
+	if f.After != "" {
+		at := slices.IndexFunc(all, func(c changes.Change) bool { return c.ID == f.After })
+		if at < 0 {
+			return nil, fmt.Errorf("%w: %q", changes.ErrUnknown, f.After)
+		}
+		all = all[at+1:]
+	}
+	for _, c := range all {
+		if len(out) < limit && (len(f.States) == 0 || slices.Contains(f.States, c.State)) && (f.RollbackOf == "" || c.Plan.RollbackOf == f.RollbackOf) {
 			out = append(out, c)
 		}
 	}
-	return out[:min(len(out), max(f.Limit, 1))], nil
+	return out, nil
 }
 
 func (l *answers) plugin() kernel.Plugin {
@@ -589,6 +601,34 @@ func TestTheCardOfARollbackToAReplicaSet(t *testing.T) {
 		Resolved: json.RawMessage(`{"uid":"u","to":{"replicaSet":"api-old","revision":7,"template":"digest"}}`), PreState: json.RawMessage(`{"from":{"replicaSet":"api-now","revision":8}}`)})
 	if c.Title != "Approval needed: rollback-replicaset" || field(c, "ReplicaSet") != "api-old" || field(c, "revision") != "7" || field(c, "undo") != "roll forward" || field(c, "writes back") != "" {
 		t.Errorf("the card is %+v", c)
+	}
+}
+
+// The card of a ticket finds its change past the first page of changes that wait.
+func TestTheCardOfARollbackAfterManyNewerChanges(t *testing.T) {
+	on, err := entity.Parse(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollback := changes.Plan{Executor: "kubernetes", Action: "rollback-replicaset", Target: on, Params: json.RawMessage(`{}`), Tier: 2, Rollback: "roll forward",
+		Resolved: json.RawMessage(`{"uid":"u","to":{"replicaSet":"api-old","revision":7,"template":"digest"}}`), PreState: json.RawMessage(`{"from":{"replicaSet":"api-now","revision":8}}`)}
+	var all []changes.Change
+	for i := range 100 {
+		other := changes.Plan{Executor: "kubernetes", Action: "scale", Target: on, Params: json.RawMessage(fmt.Sprintf(`{"replicas":%d}`, i+1)), Resolved: json.RawMessage(`{"uid":"u"}`), Tier: 1, Rollback: "scale back"}
+		all = append(all, changes.Change{ID: fmt.Sprintf("change-%03d", 200-i), Plan: other, State: changes.PendingApproval, Requester: identitiesfake.Issuer + "#bob"})
+	}
+	requester := identitiesfake.Issuer + "#alice"
+	all = append(all, changes.Change{ID: "change-001", Plan: rollback, State: changes.PendingApproval, Requester: requester})
+	ledger := &answers{all: all}
+	s := around(t, true, ledger.plugin())
+	tk, err := s.appr.Request(s.as(), approval.Request{Digest: rollback.Digest(), ActionClass: rollback.Action, Targets: []entity.Ref{on}, Tier: rollback.Tier, Requester: requester})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.hears(approval.TopicRequested, tk.Event())
+	c := s.card(0)
+	if field(c, "ReplicaSet") != "api-old" || field(c, "revision") != "7" || field(c, "change") == "" || len(c.Actions) != 2 {
+		t.Errorf("the card of a rollback behind 100 newer changes is %+v", c)
 	}
 }
 

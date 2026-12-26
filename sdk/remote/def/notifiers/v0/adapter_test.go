@@ -140,7 +140,7 @@ func TestSuiteThroughTheAdapter(t *testing.T) {
 func TestEveryFieldCrosses(t *testing.T) {
 	full := def.Notification{Class: def.Page, Kind: "a", Target: "b", Recipient: &def.Recipient{Subject: "c", Address: "d"}, Pillar: "e", IncidentKey: "f", Severity: "g",
 		DedupeKey: "h", ReplyTo: "i", Update: true, Title: "j", Body: "k", Fields: []def.Field{{Name: "l", Value: "m"}, {Name: "n", Value: "o"}},
-		Actions: []def.Action{{Kind: def.Ack, Ref: "p"}, {Kind: def.Catalogue, Name: "q", Ref: "r"}}}
+		Actions: []def.Action{{Kind: def.Ack, Ref: "p"}, {Kind: def.Catalogue, Name: "q", Ref: "r"}}, Folded: []string{"s", "t"}}
 	for v, i := reflect.ValueOf(full), 0; i < v.NumField(); i++ {
 		if v.Field(i).IsZero() {
 			t.Fatalf("the case leaves the field %s empty", v.Type().Field(i).Name)

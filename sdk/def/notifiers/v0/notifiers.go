@@ -85,6 +85,8 @@ type Notification struct {
 	Title, Body string
 	Fields      []Field
 	Actions     []Action
+	// Folded lists the kinds of the notices in a digest, in order. Only the dispatcher sets it.
+	Folded []string
 }
 
 // Recipient is a platform user and the address of one of its contact methods: a mail address, the
@@ -207,6 +209,8 @@ func (n Notification) Check() error {
 		return bad("it needs a kind, a target and a dedupe key")
 	case n.ReplyTo != "":
 		return bad("the dispatcher alone sets replyTo")
+	case n.Folded != nil:
+		return bad("the dispatcher alone sets folded")
 	case n.Class == Page && (n.Recipient == nil || n.Recipient.Subject == "" || n.Recipient.Address == ""):
 		return bad("a page needs the subject and the address of its recipient")
 	case n.Class != Page && n.Recipient != nil:
@@ -247,6 +251,7 @@ func (n Notification) Clone() Notification {
 		n.Recipient = &r
 	}
 	n.Fields, n.Actions = slices.Clone(n.Fields), slices.Clone(n.Actions)
+	n.Folded = slices.Clone(n.Folded)
 	return n
 }
 

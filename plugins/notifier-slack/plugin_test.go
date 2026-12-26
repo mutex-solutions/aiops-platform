@@ -188,6 +188,43 @@ func TestTheRootOnAcknowledgementAndResolve(t *testing.T) {
 	}
 }
 
+func TestADigestEditsTheRoot(t *testing.T) {
+	for _, c := range []struct{ kind, title, verbs string }{
+		{"investigation.completed", "Acknowledged: billing is down", "investigate"},
+		{"incident.resolved", "Resolved: billing is down", ""},
+		{"incident.merged", "Merged: billing is down", ""},
+	} {
+		t.Run(c.kind, func(t *testing.T) {
+			root, row, w := mounted(t)
+			reg, p := notifiersfake.New()
+			kerneltest.Mount(root, p)
+			if err := row.Await(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			ctx := tenantsfake.As(t.Context(), "acme")
+			n := notifiers.Notification{Class: notifiers.Incident, Target: notifierslack.Name, Pillar: "incident", IncidentKey: "service:billing#i-1",
+				Title: "billing is down", Actions: []notifiers.Action{{Kind: notifiers.Ack, Ref: "i-1"}, {Kind: notifiers.Investigate, Ref: "i-1"}}}
+			for _, kind := range []string{"incident.opened", "paging.acked", c.kind} {
+				n.Kind, n.DedupeKey = kind, kind
+				if _, err := reg.Notify(ctx, n); err != nil {
+					t.Fatalf("%s: %v", kind, err)
+				}
+				n.Title, n.Actions = "update", nil
+			}
+			if err := reg.Elapse(); err != nil {
+				t.Fatal(err)
+			}
+			posts := w.seen()
+			if len(posts) != 2 || posts[1].ref.At.Thread != posts[0].ref.ID {
+				t.Fatalf("want the root and a digest under it, got %+v", posts)
+			}
+			if m := posts[0].m; m.Title != c.title || verbsOf(m.Actions) != c.verbs {
+				t.Errorf("the root is %q with %q, want %q with %q", m.Title, verbsOf(m.Actions), c.title, c.verbs)
+			}
+		})
+	}
+}
+
 // A failed edit of the root does not fail the notice, and a redelivery edits the root without posting the
 // notice again.
 func TestAFailedRootEditIsRetriedByARedelivery(t *testing.T) {

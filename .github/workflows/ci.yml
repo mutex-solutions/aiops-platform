@@ -57,6 +57,8 @@ jobs:
     name: Build, vet, race tests
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 50
+    env:
+      AIOPS_TEST_DATABASE: memory # as infra-suites: no case of it measures the disk of the runner
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -720,6 +722,8 @@ jobs:
     # packages of RACE_LONG, and race-long runs those alone.
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 45
+    env:
+      AIOPS_TEST_DATABASE: memory # as infra-suites: no case of it measures the disk of the runner
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -756,6 +760,8 @@ jobs:
     # said at the job race.
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 45
+    env:
+      AIOPS_TEST_DATABASE: memory # as infra-suites: no case of it measures the disk of the runner
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5

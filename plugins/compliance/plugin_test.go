@@ -292,6 +292,28 @@ func TestAnOlderPushChangesNothing(t *testing.T) {
 	}
 }
 
+// The relay may see both scans only after the second one has been stored.
+func TestAScannerErrorDoesNotHideAFailure(t *testing.T) {
+	for name, inverted := range map[string]bool{"in order": false, "older error last": true} {
+		t.Run(name, func(t *testing.T) {
+			s := newSite(t, nil)
+			first := s.clk.Now().Add(ago)
+			second := first.Add(15 * time.Minute)
+			if inverted {
+				first, second = second, first
+			}
+			s.emits("acme", listing(reports, "shop", true, first, result{known, web, "fail", ""}))
+			s.emits("acme", listing(reports, "shop", true, second, result{known, web, "error", ""}))
+			if err := s.relay(); err != nil {
+				t.Fatal(err)
+			}
+			if got, want := s.states(), known+" "+web+" open"; got != want {
+				t.Errorf("after both scans the findings are %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // The index closes what is of a scope that is gone, when it is complete, and nothing that came after
 // it was taken (ADR-018 decision 5).
 func TestTheIndexClosesAScopeThatIsGone(t *testing.T) {

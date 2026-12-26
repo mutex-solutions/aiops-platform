@@ -53,6 +53,7 @@ type site struct {
 	release chan struct{}
 	commit  func(rows, unmounted []composition.Row)
 	dir     *tenantsfake.Fake
+	row     *kernel.Fiber
 }
 
 // newSite mounts the row beside the dispatcher of the fakes, or beside the one given.
@@ -89,8 +90,8 @@ func newSite(t *testing.T, other ...kernel.Plugin) *site {
 		}
 		return errors.Join(errs...)
 	}}))
-	row := s.root.Context().Intercept(composition.Key, composition.RowInfo{ID: "tools-mcp-facade"}).Plugin(facade.Plugin, nil)
-	if err := row.Await(t.Context()); err != nil {
+	s.row = s.root.Context().Intercept(composition.Key, composition.RowInfo{ID: "tools-mcp-facade"}).Plugin(facade.Plugin, nil)
+	if err := s.row.Await(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	s.commit = func(rows, unmounted []composition.Row) {
@@ -236,12 +237,42 @@ func TestTheListWhileTheHarnessStarts(t *testing.T) {
 	}
 }
 
-// While nobody can read whether the row of the harness is on for the tenant, its process gets no list.
+// While nobody can read whether the row of the harness is on for the tenant, its process gets no list, and
+// the error says the call was not answered, not what is behind the platform.
 func TestTheListWhileTheDirectoryCannotRead(t *testing.T) {
 	s := newSite(t)
 	s.dir.Break()
-	if got, err := s.list(key["acme"], ""); err == nil {
-		t.Errorf("the list = %v, want an error", got)
+	if _, err := s.list(key["acme"], ""); err == nil || !strings.Contains(err.Error(), "the call was not answered") {
+		t.Errorf("the list = %v, want an error that says the call was not answered", err)
+	}
+}
+
+// noTree is a dispatcher of tools whose listing asks the trees of the tenant and finds none, behind words
+// of its own.
+type noTree struct{ tools.Registry }
+
+func (noTree) Specs(context.Context, tools.Run) ([]tools.ToolSpec, error) {
+	return nil, fmt.Errorf("at 192.0.2.1: %w", tenanttrees.ErrNoTree)
+}
+
+// The listing of a process whose tools ask the trees of a tenant that has none: it is told the rows of the
+// tenant start, and no word of what is behind the platform.
+func TestTheListWhileTheTenantHasNoTree(t *testing.T) {
+	s := newSite(t)
+	if err := errors.Join(s.row.Dispose(s.Context()), s.root.Settle(s.Context())); err != nil { // the route of the row that left is free
+		t.Fatal(err)
+	}
+	within := s.root.Context().Isolate(tools.Key)
+	if err := within.Plugin(kernel.Define(kernel.Plugin{ID: "test/no-tree", Provides: []kernel.AnyKey{tools.Key},
+		Apply: func(c *kernel.Context, _ any) error { return tools.Key.Provide(c, tools.Registry(noTree{})) }}), nil).Await(s.Context()); err != nil {
+		t.Fatal(err)
+	}
+	row := within.Intercept(composition.Key, composition.RowInfo{ID: "tools-mcp-facade"}).Plugin(facade.Plugin, nil)
+	if err := row.Await(s.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.list(key["acme"], ""); err == nil || !strings.Contains(err.Error(), "the rows of the tenant start: try again") || strings.Contains(err.Error(), "192.0.2.1") {
+		t.Errorf("the list = %v, want the rows of the tenant start: try again, and no word of 192.0.2.1", err)
 	}
 }
 

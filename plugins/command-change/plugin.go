@@ -191,7 +191,11 @@ func list(ctx context.Context, c site.Client, inv commands.Invocation) error {
 	}
 	w := tabwriter.NewWriter(inv.Out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "ID\tSTATE\tTIER\tCREATED\tACTION\tTARGET")
-	if err := each(ctx, c, inv, state, limit, func(x change) bool {
+	var states []changes.State
+	if state != "" {
+		states = []changes.State{state}
+	}
+	if err := each(ctx, c, inv, states, limit, func(x change) bool {
 		fmt.Fprintf(w, "%s\t%s\tL%d\t%s\t%s\t%s\n", plain(x.ID), plain(string(x.State)), x.Tier, when(x.Created), plain(x.Plan.Name()), plain(x.Plan.Target.String()))
 		return true
 	}); err != nil {
@@ -204,15 +208,15 @@ func list(ctx context.Context, c site.Client, inv commands.Invocation) error {
 const page = 100
 
 // each reads limit changes in the state at most, the newest first, until do returns false.
-func each(ctx context.Context, c site.Client, inv commands.Invocation, state changes.State, limit int, do func(change) bool) error {
+func each(ctx context.Context, c site.Client, inv commands.Invocation, states []changes.State, limit int, do func(change) bool) error {
 	for after := ""; limit > 0; {
 		size := min(limit, page)
 		q := url.Values{"limit": {strconv.Itoa(size)}}
 		if after != "" {
 			q.Set("after", after)
 		}
-		if state != "" {
-			q.Set("state", string(state))
+		for _, state := range states {
+			q.Add("state", string(state))
 		}
 		var got struct{ Changes []change }
 		if err := c.Call(ctx, inv, http.MethodGet, "/changes", q, nil, &got); err != nil {
@@ -291,7 +295,7 @@ func waiting(ctx context.Context, c site.Client, inv commands.Invocation) error 
 	// A ticket has the action of its plan alone, and that of a rollback is the one that it undoes.
 	name := map[string]string{}
 	if slices.ContainsFunc(got.Approvals, func(t ticket) bool { return t.State == approval.Open }) {
-		if err := each(ctx, c, inv, changes.PendingApproval, 1000, func(x change) bool {
+		if err := each(ctx, c, inv, []changes.State{changes.Planned, changes.PendingApproval, changes.Approved}, 1000, func(x change) bool {
 			d := x.Plan.Digest()
 			name[hex.EncodeToString(d[:])] = x.Plan.Name()
 			return true
@@ -342,12 +346,13 @@ func ticketOf(ctx context.Context, c site.Client, inv commands.Invocation) error
 	}
 	s.line("tier", fmt.Sprintf("L%d, with %d of %d approvals", t.Tier, yes, t.Quorum))
 	// The ticket binds to the plan and does not hold it. The change that waits on it does.
-	state, most := changes.State(""), page
+	var states []changes.State
+	most := page
 	if t.State == approval.Open {
-		state, most = changes.PendingApproval, 1000
+		states, most = []changes.State{changes.Planned, changes.PendingApproval, changes.Approved}, 1000
 	}
 	found := false
-	err := each(ctx, c, inv, state, most, func(x change) bool {
+	err := each(ctx, c, inv, states, most, func(x change) bool {
 		if digest := x.Plan.Digest(); hex.EncodeToString(digest[:]) != t.Digest { // computed here, and not taken from the answer
 			return true
 		}

@@ -26,6 +26,7 @@ import (
 	llm "github.com/mutex-solutions/aiops-platform/sdk/def/llm/v0"
 	llmproviders "github.com/mutex-solutions/aiops-platform/sdk/def/llmproviders/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	treesfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0/fake"
 	tools "github.com/mutex-solutions/aiops-platform/sdk/def/tools/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
@@ -315,6 +316,33 @@ func TestTheJobOfARun(t *testing.T) {
 	work()
 	if rec := record("run-00000003"); rec.Result.StoppedBy != harnesses.Failed || !strings.Contains(rec.Result.Failure, "incident") {
 		t.Errorf("a run whose pillar left is %+v, want it failed with why", rec)
+	}
+}
+
+// A tenant whose tree is not mounted: the job of its run snoozes and no attempt counts, until the tree
+// is there and the run goes on.
+func TestTheJobOfARunSnoozesOnNoTree(t *testing.T) {
+	worker := newSite(t, "worker", nil, nil)
+	api := newSite(t, "api", nil, worker)
+	trees, tp := treesfake.New()
+	kerneltest.Mount(worker.Root, tp)
+	trees.Set("acme", false)
+	worker.harness(defaultHarness, func(_ context.Context, req *harnesses.Request, out harnesses.Sink) error {
+		return answers(req, out, "because")
+	})
+	if _, err := api.reg.Dispatch(api.as("acme"), asked("run-00000001")); err != nil {
+		t.Fatal(err)
+	}
+	worker.jobs.Advance(time.Hour)
+	worker.works()
+	if held := worker.jobs.Held(); len(held) != 1 || held[0].Job.Kind != "run" || held[0].State != jobsfake.Waiting || held[0].Attempts != 0 {
+		t.Fatalf("the jobs are %+v, want one run waiting with no attempt", held)
+	}
+	trees.Set("acme", true)
+	worker.jobs.Advance(time.Hour)
+	worker.works()
+	if rec, err := worker.reg.Get(worker.as("acme"), "run-00000001"); err != nil || rec.Result.StoppedBy != harnesses.Done || rec.Attempt != 1 {
+		t.Errorf("with the tree there the run is %+v, %v; want its answer at the first attempt", rec, err)
 	}
 }
 
@@ -748,6 +776,46 @@ func (f lookedAt) Describe(ctx context.Context) (*tools.ToolSpec, error) {
 
 func (lookedAt) Invoke(context.Context, *tools.InvokeRequest) (*tools.InvokeResult, error) {
 	return &tools.InvokeResult{}, nil
+}
+
+// A slow reading of a tool leaves time for the last request of the wrap-up: the tools are asked before
+// the models open, so the clock of the run does not start until the tools have answered.
+func TestTheWrapUpHasTimeOfItsOwn(t *testing.T) {
+	s := newSite(t, "all", nil, nil)
+	s.Tenants.Put(tenants.Record{ID: "acme", Status: tenants.StatusActive},
+		tenants.Limits{Version: 2, RunBudgets: map[string]tenants.RunBudget{"": {Deadline: 2 * time.Second, WrapUp: 500 * time.Millisecond}}})
+	kerneltest.Mount(s.Root, kernel.Define(kernel.Plugin{ID: "test/tool", Inject: []kernel.Dep{kernel.Need(tools.Key)}, Apply: func(c *kernel.Context, _ any) error {
+		return tools.Key.Of(c).Register(c, "look", tools.Options{Pillars: []string{"incident"}}, lookedAt(func(ctx context.Context) {
+			if h, _ := tenants.FromContext(ctx); h.Tenant() == "" { // the registration
+				return
+			}
+			time.Sleep(700 * time.Millisecond) // the reading of Specs
+		}))
+	}}))
+	s.Models.Answer(func(_ context.Context, r *llmproviders.CompletionRequest, out llmproviders.ChunkSink) error {
+		return out.Send(&llmproviders.Chunk{Model: r.Model, Text: "because", Finish: llmproviders.FinishStop, Usage: &llmproviders.Usage{InputTokens: 10, OutputTokens: 5}})
+	})
+	s.harness(defaultHarness, func(ctx context.Context, req *harnesses.Request, out harnesses.Sink) error {
+		if ends, ok := ctx.Deadline(); ok { // the harness reaches its wrap-up
+			if wait := time.Until(ends) - req.Budget.WrapUp; wait > 0 {
+				timer := time.NewTimer(wait)
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+		}
+		if err := req.Model.Stream(ctx, llm.Standard, &llm.Request{Messages: []llmproviders.Message{{Role: llmproviders.User, Text: "why"}}}, &llmproviders.Collector{}); err != nil {
+			return err
+		}
+		return answers(req, out, "because")
+	})
+	r, err := s.reg.Dispatch(s.as("acme"), asked("run-00000001"))
+	if err != nil || r.Answer == nil {
+		t.Fatalf("Dispatch = %+v, %v; want an answer", r, err)
+	}
 }
 
 // A harness whose places are all held by runs that did not return is not asked, and nor is one that is

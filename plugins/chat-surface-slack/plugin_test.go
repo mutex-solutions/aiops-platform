@@ -17,6 +17,7 @@ import (
 	chatsurfaces "github.com/mutex-solutions/aiops-platform/sdk/def/chatsurfaces/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/chatsurfaces/v0/fake"
 	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
+	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -489,6 +490,44 @@ func TestAnUnverifiedLinkKeepsAVerifiedOne(t *testing.T) {
 	}
 	if got, err := r.links.Link(r.as("acme"), id, user); err != nil || *got != again {
 		t.Errorf("after a sign-in the link is %+v, %v; want %+v", got, err, again)
+	}
+}
+
+func TestALinkByAddressWaitsForASignIn(t *testing.T) {
+	r := runs(t, nil)
+	id, user := slackreplay.Installation, "UALICE"
+	as := r.as("acme")
+	linked := make(chan error, 1)
+	err := r.driver.InTx(as, func(tx sql.Tx) error {
+		return r.driver.As(tx, func(ctx context.Context) error {
+			q := r.driver.Pgx(tx)
+			if _, err := q.Exec(ctx, `UPDATE chat_surface_slack.installation SET owner_tenant_id = owner_tenant_id WHERE installation_id = $1`, id); err != nil {
+				return err
+			}
+			if _, err := q.Exec(ctx, `INSERT INTO chat_surface_slack.user_link VALUES ($1, $2, 'idp#alice', 'oidc', true, '', '', now())`, id, user); err != nil {
+				return err
+			}
+			go func() { linked <- r.links.SetLink(as, id, user, chatsurfaces.Link{Issuer: "idp", Subject: "alice"}) }()
+			// Commit only once the other writer is waiting on this transaction.
+			r.until("the link by address to wait for the sign-in", func() bool {
+				var waits bool
+				if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND transactionid = pg_current_xact_id()::xid)`).Scan(&waits); err != nil {
+					t.Fatal(err)
+				}
+				return waits
+			})
+			return nil
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-linked; !errors.Is(err, chatsurfaces.ErrLinked) {
+		t.Errorf("the link by address = %v, want ErrLinked", err)
+	}
+	want := chatsurfaces.Link{Issuer: "idp", Subject: "alice", Verified: true}
+	if got, err := r.links.Link(as, id, user); err != nil || got == nil || *got != want {
+		t.Errorf("after the sign-in the link is %+v, %v; want %+v", got, err, want)
 	}
 }
 

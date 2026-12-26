@@ -218,6 +218,27 @@ func TestNormalized(t *testing.T) {
 	}
 }
 
+func TestAFiringSeparatesTwoResolutions(t *testing.T) {
+	at := func(minute int) time.Time { return time.Date(2026, 1, 1, 10, minute, 0, 0, time.UTC) }
+	end := func(seen int, first time.Time) signals.Stored {
+		return signals.Stored{Signal: signals.Signal{Kind: signals.Alert, State: signals.Resolved}, Seen: at(seen), FirstResolved: first}
+	}
+	var none time.Time
+	for name, c := range map[string]struct {
+		old, next    signals.Stored
+		firing, want time.Time
+	}{
+		"joined across the firing": {end(4, at(0)), end(6, none), at(1), at(1)},
+		"a new occurrence":         {end(2, at(0)), end(6, none), at(5), at(6)},
+		"an older end read late":   {end(6, none), end(0, none), at(5), at(6)},
+		"no firing":                {end(2, at(0)), end(6, none), none, at(0)},
+	} {
+		if got := signals.Joined(c.old, c.next, c.firing); !got.FirstResolved.Equal(c.want) {
+			t.Errorf("%s: first heard at %v, want %v", name, got.FirstResolved, c.want)
+		}
+	}
+}
+
 func TestParsedCheck(t *testing.T) {
 	alert := func() signals.Signal {
 		return signals.Signal{Kind: signals.Alert, State: signals.Resolved, SourceID: "a", IdempotencyKey: "a@1"}

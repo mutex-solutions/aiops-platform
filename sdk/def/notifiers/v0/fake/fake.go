@@ -238,7 +238,7 @@ func digest(folded []notifiers.Notification) *owed {
 	n.DedupeKey = "digest"
 	var keys []string
 	for _, x := range folded {
-		keys = append(keys, x.DedupeKey)
+		keys, n.Folded = append(keys, x.DedupeKey), append(n.Folded, x.Kind)
 		n.DedupeKey += " " + x.DedupeKey
 		n.Body += x.Severity + " " + x.Title + "\n" + x.Body + "\n"
 		for _, f := range x.Fields {

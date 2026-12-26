@@ -37,6 +37,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/routing/v0/conformance"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
+	tenanttrees "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0"
 	tokens "github.com/mutex-solutions/aiops-platform/sdk/def/tokens/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/entity"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -389,6 +390,33 @@ func TestTheNoticesOfPaging(t *testing.T) {
 	}
 	if n := len(in.sent()); n != 5 || len(pages.sent()) != 0 {
 		t.Errorf("of paging %d notices and %d pages left; want 5 and none", n, len(pages.sent()))
+	}
+}
+
+func TestTheNoticeSnoozesOnNoTree(t *testing.T) {
+	s := newSite(t)
+	mail := s.receives("mail", notifiers.Incident)
+	mail.fails(fmt.Errorf("acme: %w", tenanttrees.ErrNoTree))
+	_, e := s.opens("service:prod/shop/cart")
+	s.tells("acme", incidents.TopicOpened, e)
+	if sent := s.sends.Sent(); len(sent) != 1 || !errors.Is(sent[0].Err, tenanttrees.ErrNoTree) {
+		t.Fatal("want one call to mail that found no tree")
+	}
+	// The job of the event is done. Only the notice waits.
+	held := s.jobs.Held()
+	if len(held) != 2 || held[0].State != jobsfake.Completed || held[1].Job.Kind != "notify" {
+		t.Fatal("want the completed job of the event and one notice")
+	}
+	if j := held[1]; j.State != jobsfake.Waiting || j.Attempts != 0 {
+		t.Fatalf("the notice is %s with %d attempts, want waiting with none", j.State, j.Attempts)
+	}
+	mail.fails(nil)
+	s.later(30 * time.Second)
+	if got := mail.sent(); len(got) != 1 || got[0].Kind != incidents.TopicOpened {
+		t.Error("with the tree back mail should have the opening once")
+	}
+	if n := s.waiting(); n != 0 {
+		t.Errorf("%d jobs wait after the notice left", n)
 	}
 }
 

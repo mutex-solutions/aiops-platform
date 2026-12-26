@@ -335,6 +335,7 @@ func (d *dispatcher) compose(ctx context.Context, at place, batch []string) (not
 	keys, left := []string{string(notifiers.Digest)}, 0
 	for i, m := range all {
 		keys = append(keys, m.N.DedupeKey)
+		n.Folded = append(n.Folded, m.N.Kind)
 		notices = append(notices, m.N)
 		text := strings.TrimSpace(m.N.Severity+" "+m.N.Title) + "\n"
 		if m.N.Body != "" {

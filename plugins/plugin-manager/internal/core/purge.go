@@ -177,7 +177,7 @@ func (m *manager) approved(ctx context.Context, who string, r def.PurgeRequest) 
 	case errors.Is(err, kernel.ErrInactive):
 		return "", nil, err
 	case errors.Is(err, tenanttrees.ErrNoTree):
-		return "", nil, err
+		return "", nil, no("%w", err)
 	case err != nil:
 		return "", nil, no("%v", err)
 	case t.State == approval.Open:

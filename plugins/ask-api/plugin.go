@@ -210,8 +210,9 @@ func (a *api) stream(ctx context.Context, w nethttp.ResponseWriter, r *nethttp.R
 	_ = control.SetReadDeadline(time.Time{})
 	renew()
 	done := make(chan struct{})
-	defer close(done)
+	left := make(chan struct{})
 	if !a.start("the end of a stream", func(std context.Context) error { // a write that waits for the client ends with the row and with its request
+		defer close(left)
 		select {
 		case <-done:
 			return nil
@@ -225,6 +226,7 @@ func (a *api) stream(ctx context.Context, w nethttp.ResponseWriter, r *nethttp.R
 		a.refuse(w, r, kernel.ErrInactive)
 		return
 	}
+	defer func() { close(done); <-left }()
 	send := func(event string, v any) bool {
 		renew()
 		if !begun {

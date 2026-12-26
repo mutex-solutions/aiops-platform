@@ -228,7 +228,10 @@ func (r *row) normalize(ctx context.Context, g groupRow, route signals.Route, p 
 			} else {
 				v = signals.Stored{ID: id, Row: g.Row, Family: g.Family, NoResolve: route.NoResolve}
 			}
-			v.Signal, v.Group, v.Seen = s, g.ID, g.Received
+			v.Signal, v.Group, v.Seen, v.FirstResolved = s, g.ID, g.Received, time.Time{}
+			if s.Kind == signals.Alert && s.State == signals.Resolved && g.Heard.Before(g.Received) {
+				v.FirstResolved = g.Heard
+			}
 			ended, err := over(ctx, tx, v)
 			if err != nil {
 				return err
@@ -263,12 +266,15 @@ func (r *row) normalize(ctx context.Context, g groupRow, route signals.Route, p 
 // store writes the signals, the end of the group and the event that says so. Another job may have
 // written since this one read, so it holds each signal and looks again.
 func (r *row) store(ctx context.Context, g groupRow, p *signals.Parsed, stored []signals.Stored, of []about) error {
-	doc := groupDoc{Read: true, Truncated: p.Truncated, Complete: p.CompleteSnapshot, Snapshot: p.Snapshot}
+	doc := groupDoc{Read: true, Truncated: p.Truncated, Complete: p.CompleteSnapshot, Snapshot: p.Snapshot, Findings: map[string]*signals.FindingDetail{}}
 	said := signals.Received{Group: g.ID, Row: g.Row, Snapshot: p.Snapshot != nil}
 	order := make([]int, len(stored))
 	for i, s := range stored {
 		order[i] = i
 		doc.Signals = append(doc.Signals, s.ID)
+		if s.Finding != nil {
+			doc.Findings[s.ID] = s.Finding
+		}
 		switch s.Kind {
 		case signals.Alert:
 			said.Alerts++

@@ -277,6 +277,10 @@ files, truth files and prompts may enter the repository; each is written new for
     1. *Its licence is Apache-2.0 or MIT, read in the repository at the revision that is used.* The tag
        of a model page is a hint, and the file is the licence. It holds for one repository and one
        revision, never for a family: the same family has members under other terms.
+       *Exception of 2026-12-26, by the owner:* `google/gemma-4-31B-it-qat-w4a16-ct` at
+       `52f3f65bc7a02d555763bc923bd1d9094898219d` has no licence file. Its README at that commit, which
+       states Apache-2.0, and the publisher's page that the README links to, which has the text of the
+       licence, are accepted in its place. This holds for that commit and for no other repository.
     2. *It is pinned to a full commit*, and each file is checked against the hash that the repository
        has for it.
     3. *It comes from the publisher's own repository.* Another party's conversion or quantisation is

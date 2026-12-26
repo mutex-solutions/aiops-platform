@@ -194,7 +194,9 @@ func (m *manage) handler(do func(call) (any, error)) nethttp.HandlerFunc {
 				w.Header().Set("Retry-After", "1")
 				w.WriteHeader(nethttp.StatusServiceUnavailable)
 			}
-			_ = out.Encode(pluginmanager.Answer{Error: wire.NewError("the rows of the tenant start: try again")})
+			e := pluginmanager.Failure(err)
+			e.Text = "the rows of the tenant start: try again"
+			_ = out.Encode(pluginmanager.Answer{Error: e})
 			return
 		}
 		a, _ := answer.(pluginmanager.Answer)

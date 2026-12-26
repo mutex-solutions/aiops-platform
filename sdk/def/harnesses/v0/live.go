@@ -353,8 +353,8 @@ func (t *turn) Send(s *Step) error {
 	if c := is.ToolCall; c != nil {
 		l.calls[c.ID] = &served{id: c.Result, name: c.Name, args: slices.Clone(c.Args)}
 	}
-	if is.ToolResult != nil {
-		if at := l.calls[is.ToolResult.CallID]; at != nil && at.is != nil && !at.told {
+	if r := is.ToolResult; r != nil && r.Result != "" { // a step with no result of its own counts for nobody
+		if at := l.calls[r.CallID]; at != nil && at.is != nil && !at.told {
 			at.told = true
 			l.results = append(l.results, at.is)
 			slices.SortFunc(l.results, func(a, b *ToolResult) int {

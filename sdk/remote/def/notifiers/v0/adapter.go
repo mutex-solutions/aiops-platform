@@ -50,7 +50,7 @@ func (s server) Send(ctx context.Context, in *SendRequest) (*SendReply, error) {
 	}
 	w := in.GetNotification()
 	n := def.Notification{Class: def.Class(w.GetNotificationClass()), Kind: w.GetKind(), Target: w.GetTarget(), Pillar: w.GetPillar(), IncidentKey: w.GetIncidentKey(),
-		Severity: w.GetSeverity(), DedupeKey: w.GetDedupeKey(), ReplyTo: w.GetReplyTo(), Update: w.GetUpdate(), Title: w.GetTitle(), Body: w.GetBody(),
+		Severity: w.GetSeverity(), DedupeKey: w.GetDedupeKey(), ReplyTo: w.GetReplyTo(), Update: w.GetUpdate(), Title: w.GetTitle(), Body: w.GetBody(), Folded: w.GetFolded(),
 		Fields: each(w.GetFields(), func(f *Field) def.Field { return def.Field{Name: f.GetName(), Value: f.GetValue()} }),
 		Actions: each(w.GetActions(), func(a *Action) def.Action {
 			return def.Action{Kind: def.ActionKind(a.GetKind()), Name: a.GetName(), Ref: a.GetRef()}
@@ -85,7 +85,7 @@ func (x notifier) Capabilities() def.Capabilities { return x.can }
 
 func (x notifier) Send(ctx context.Context, n def.Notification) (string, error) {
 	w := &Notification{NotificationClass: string(n.Class), Kind: n.Kind, Target: n.Target, Pillar: n.Pillar, IncidentKey: n.IncidentKey, Severity: n.Severity,
-		DedupeKey: n.DedupeKey, ReplyTo: n.ReplyTo, Update: n.Update, Title: n.Title, Body: n.Body,
+		DedupeKey: n.DedupeKey, ReplyTo: n.ReplyTo, Update: n.Update, Title: n.Title, Body: n.Body, Folded: n.Folded,
 		Fields: each(n.Fields, func(f def.Field) *Field { return &Field{Name: f.Name, Value: f.Value} }), Actions: each(n.Actions, func(a def.Action) *Action { return &Action{Kind: string(a.Kind), Name: a.Name, Ref: a.Ref} })}
 	if r := n.Recipient; r != nil {
 		w.Recipient = &Recipient{Subject: r.Subject, Address: r.Address}

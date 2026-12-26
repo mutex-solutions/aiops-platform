@@ -128,6 +128,15 @@ func none() error {
 	return &jsonrpc.Error{Code: jsonrpc.CodeInvalidRequest, Message: "no run is open for this key by that name"}
 }
 
+// said is the answer for an error that may name what is behind the platform: the tenant's rows start where
+// its tree is not mounted yet, and any other error is only that the call was not answered.
+func said(err error) error {
+	if errors.Is(err, tenanttrees.ErrNoTree) {
+		return errors.New("the rows of the tenant start: try again")
+	}
+	return errors.New("the call was not answered")
+}
+
 func (v *visit) serve(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		switch q := req.(type) {
@@ -155,17 +164,17 @@ func (v *visit) list(ctx context.Context) (mcp.Result, error) {
 		on := false
 		if v.run == "" {
 			if on, err = v.starts(ctx); err != nil {
-				return nil, err
+				return nil, said(err)
 			}
 		}
 		if !on {
 			return nil, none()
 		}
 		if specs, err = v.may(ctx); err != nil {
-			return nil, err
+			return nil, said(err)
 		}
 	default:
-		return nil, err
+		return nil, said(err)
 	}
 	out := &mcp.ListToolsResult{Tools: []*mcp.Tool{}}
 	for _, s := range specs {
@@ -180,9 +189,9 @@ func (v *visit) call(ctx context.Context, name string, args json.RawMessage) (mc
 	views, err := v.runs.Leased(ctx, v.instance, v.run)
 	if err != nil {
 		if errors.Is(err, harnesses.ErrEnded) {
-			err = none()
+			return nil, none()
 		}
-		return nil, err
+		return nil, said(err)
 	}
 	if slices.ContainsFunc(views.Tools.Specs(), func(s tools.ToolSpec) bool { return s.Name == name && s.Effects != tools.Read }) {
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "the tool does more than read"}
@@ -196,10 +205,8 @@ func (v *visit) call(ctx context.Context, name string, args json.RawMessage) (mc
 		return nil, none()
 	case errors.Is(err, harnesses.ErrStep):
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "a call needs the name of a tool and one JSON object"}
-	case errors.Is(err, tenanttrees.ErrNoTree):
-		return nil, errors.New("the rows of the tenant start: try again")
 	case err != nil:
-		return nil, errors.New("the call was not answered") // the error may name what is behind the platform
+		return nil, said(err)
 	}
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: r.Body}}, IsError: r.Status != tools.OK}, nil
 }

@@ -267,7 +267,7 @@ func (v view) Landed(ctx context.Context, w changes.Window) (out changes.Landed,
 // The target shows the last write. Calls are filed at dispatch, not at receipt. Where they
 // overlap either may have written last, so a rollback could undo both.
 func (u *unit) superseded(c held) (bool, error) {
-	rows, err := sql.ExecList(u.ctx, u.tx, listLanded, sinceOn{c.Plan.Target.String(), u.r.now()})
+	rows, err := sql.ExecList(u.ctx, u.tx, listLanded, sinceOn{c.Plan.Target.String(), u.r.now().Add(maxTokenTTL)})
 	if err != nil {
 		return false, err
 	}

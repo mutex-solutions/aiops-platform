@@ -19,6 +19,7 @@ import (
 	llm "github.com/mutex-solutions/aiops-platform/sdk/def/llm/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	tenanttrees "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0"
 	tools "github.com/mutex-solutions/aiops-platform/sdk/def/tools/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/guard"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -142,6 +143,9 @@ func (d *dispatcher) work(ctx context.Context, job jobs.Job) error {
 		return err
 	}
 	_, err = d.do(ctx, h, row.task(), job.Priority, true)
+	if errors.Is(err, tenanttrees.ErrNoTree) { // the tree of the tenant is away: the job snoozes, and the attempt does not count
+		return jobs.SnoozeFor(15 * time.Second)
+	}
 	w := harnesses.Waits(err, d.clk.Now())
 	if w == nil && !errors.Is(err, harnesses.ErrTask) && !errors.Is(err, harnesses.ErrNotFound) {
 		return err
@@ -352,6 +356,13 @@ func (d *dispatcher) do(ctx context.Context, h tenants.Handle, task harnesses.Ta
 		return nil, err
 	}
 	defer back()
+	// The tools are asked before the models open: the clock of the run starts at Open, and the wrap-up
+	// of the harness needs time of its own.
+	as := tools.Run{ID: task.Run, Pillar: task.Agent, Kind: string(task.Kind), Actor: task.Actor, Tools: pillar.Tools, Subject: task.Subject}
+	offered, err := d.tools.Specs(ctx, as)
+	if err != nil {
+		return nil, err
+	}
 	view, err := d.models.Open(d.act, ctx, llm.Run{ID: task.Run, Pillar: task.Agent, Kind: string(task.Kind), Instance: is.Instance, Lowest: d.Tiers.Lowest, Highest: d.Tiers.Highest,
 		Caps: llm.Caps{Steps: budget.Steps, InputTokens: budget.InputTokens, OutputTokens: budget.OutputTokens, Deadline: budget.Deadline}})
 	if errors.Is(err, llm.ErrInstance) {
@@ -370,11 +381,6 @@ func (d *dispatcher) do(ctx context.Context, h tenants.Handle, task harnesses.Ta
 		return used
 	}
 	defer closes()
-	as := tools.Run{ID: task.Run, Pillar: task.Agent, Kind: string(task.Kind), Actor: task.Actor, Tools: pillar.Tools, Subject: task.Subject}
-	offered, err := d.tools.Specs(ctx, as)
-	if err != nil {
-		return nil, err
-	}
 
 	for _, name := range pillar.Tools {
 		if !slices.ContainsFunc(offered, func(o tools.ToolSpec) bool { return o.Name == name }) {

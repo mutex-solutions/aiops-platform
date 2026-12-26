@@ -40,6 +40,7 @@ CREATE TABLE raw_group (
 	body_sha256 text NOT NULL,
 	body bytea NOT NULL,
 	received_at timestamptz NOT NULL,
+	heard_at timestamptz NOT NULL,
 	status text NOT NULL,
 	reason text NOT NULL DEFAULT '',
 	doc text NOT NULL DEFAULT '{}',
@@ -114,6 +115,7 @@ type (
 		Sum      string    `sql:"body_sha256"`
 		Body     []byte    `sql:"body"`
 		Received time.Time `sql:"received_at"`
+		Heard    time.Time `sql:"heard_at"` // first receipt still waiting for a job to end
 		Status   string    `sql:"status"`
 	}
 	groupHead struct {
@@ -124,15 +126,10 @@ type (
 		Status   string    `sql:"status"`
 		Doc      string    `sql:"doc"`
 	}
-	groupAgain struct {
-		ID       string    `sql:"id"`
-		Name     string    `sql:"name"`
-		Family   string    `sql:"family"`
-		Received time.Time `sql:"received_at"`
-	}
 	groupWaits struct {
-		ID     string `sql:"id"`
-		Status string `sql:"status"`
+		ID     string    `sql:"id"`
+		Status string    `sql:"status"`
+		Heard  time.Time `sql:"heard_at"`
 	}
 	groupRead struct {
 		ID       string    `sql:"id"`
@@ -212,11 +209,11 @@ var (
 	dropToken  = sql.Delete[ofID, none]("drop_token", "ingest_token", []string{"id"})
 	listTokens = sql.List[none, tokenRow]("list_tokens", "ingest_token", nil, []sql.Order{{Column: "name"}, {Column: "id"}}, 1000)
 
-	putGroup   = sql.Upsert[groupRow, none]("put_group", "raw_group", []string{"id"})
+	putGroup   = sql.Upsert[groupRow, groupRead]("put_group", "raw_group", []string{"id"})
 	headGroup  = sql.Get[ofID, groupHead]("head_group", "raw_group", []string{"id"})
 	getGroup   = sql.Get[ofID, groupRow]("get_group", "raw_group", []string{"id"})
-	againGroup = sql.Update[groupAgain, groupWaits]("again_group", "raw_group", []string{"id"}, []string{"name", "family", "received_at"})
-	waitGroup  = sql.Update[groupWaits, none]("wait_group", "raw_group", []string{"id"}, []string{"status"})
+	againGroup = sql.Update[groupRow, groupWaits]("again_group", "raw_group", []string{"id"}, []string{"name", "family", "received_at"})
+	waitGroup  = sql.Update[groupWaits, none]("wait_group", "raw_group", []string{"id"}, []string{"status", "heard_at"})
 	endGroup   = sql.Update[groupRead, none]("end_group", "raw_group", []string{"id", "received_at"}, []string{"status", "reason", "doc"})
 	sayGroup   = sql.Update[groupSays, none]("say_group", "raw_group", []string{"id"}, []string{"doc"})
 	countGroup = sql.Count[inState]("count_groups", "raw_group", []sql.Filter{{Column: "status", Op: sql.FilterEqual}, {Column: "received_at", Op: sql.FilterGreater}})
@@ -266,11 +263,12 @@ func digest(parts ...string) string {
 
 // groupDoc is what a group says beside its signals, and their ids in the order of the payload.
 type groupDoc struct {
-	Read      bool              `json:"read"` // once, whatever the group waits for since
-	Truncated int               `json:"truncated,omitempty"`
-	Complete  bool              `json:"complete,omitempty"`
-	Snapshot  *signals.Snapshot `json:"snapshot,omitempty"`
-	Signals   []string          `json:"signals,omitempty"`
+	Read      bool                              `json:"read"` // once, whatever the group waits for since
+	Truncated int                               `json:"truncated,omitempty"`
+	Complete  bool                              `json:"complete,omitempty"`
+	Snapshot  *signals.Snapshot                 `json:"snapshot,omitempty"`
+	Signals   []string                          `json:"signals,omitempty"`
+	Findings  map[string]*signals.FindingDetail `json:"findings,omitempty"`
 }
 
 // errNoJSON refuses a payload that says what cannot be written, now or ever, such as a time in the year

@@ -253,6 +253,7 @@ func (v registry) Group(ctx context.Context, id string) (g signals.Group, err er
 			if s, found, err := find(ctx, tx, id); err != nil {
 				return err
 			} else if found {
+				s.Finding = cmp.Or(doc.Findings[id], s.Finding)
 				g.Signals = append(g.Signals, s)
 			}
 		}

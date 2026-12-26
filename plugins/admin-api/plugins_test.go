@@ -241,10 +241,11 @@ func TestASearchSaysWhichIndexFailed(t *testing.T) {
 type noTree struct{ pluginmanager.Manager }
 
 func (noTree) Purge(context.Context, pluginmanager.PurgeRequest) (operations.Purged, error) {
-	return operations.Purged{}, fmt.Errorf("the directory is away: %w", tenanttrees.ErrNoTree)
+	return operations.Purged{}, fmt.Errorf("the directory is away: %w: %w", pluginmanager.ErrApproval, tenanttrees.ErrNoTree)
 }
 
-// A purge while the rows of the tenant start is told to come again, with no text of the error.
+// A purge while the rows of the tenant start is told to come again, keeps the cause of its
+// refusal, and shows no text of the error.
 func TestAPurgeWhileTheRowsOfTheTenantStart(t *testing.T) {
 	s := newSite(t, nil)
 	s.bind(root, tenants.PlatformAdmin)
@@ -257,9 +258,17 @@ func TestAPurgeWhileTheRowsOfTheTenantStart(t *testing.T) {
 	got := s.http.Do(httpdef.Internal, r)
 	b, _ := io.ReadAll(got.Body)
 	text := string(b)
+	var answer pluginmanager.Answer
+	if err := json.Unmarshal(b, &answer); err != nil {
+		t.Fatalf("the answer %q: %v", text, err)
+	}
 	if got.StatusCode != nethttp.StatusServiceUnavailable || got.Header.Get("Retry-After") != "1" ||
+		!answer.Error.Has(wire.CauseApproval) ||
 		!strings.Contains(text, "the rows of the tenant start: try again") || strings.Contains(text, "the directory is away") || strings.Contains(text, tenanttrees.ErrNoTree.Error()) {
-		t.Errorf("a purge while the tree starts = %d %q %v; want 503, Retry-After 1 and the words alone", got.StatusCode, text, got.Header)
+		t.Errorf("a purge while the tree starts = %d %q %v; want 503, Retry-After 1, CauseApproval and the words alone", got.StatusCode, text, got.Header)
+	}
+	if _, err := operations.PurgeAnswer("acme/ledger", nil, answer.Error); !errors.Is(err, operations.ErrRefused) || errors.Is(err, operations.ErrNotPurged) {
+		t.Errorf("the purge answer with no purge = %v; want ErrRefused and not ErrNotPurged", err)
 	}
 }
 

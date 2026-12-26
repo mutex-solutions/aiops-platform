@@ -86,7 +86,7 @@ configSchema:
       type: string
   type: object
 durable:
-  - {catalog: 7052bc5ad1015f737cace538df9e70d4370b7bf3be5a5bc993a9d1329ee473c3, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
+  - {catalog: 669e80604ea624c64878eeb03e6385437eec1f2f6bd0d5d0dc85a6afc449daa8, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
   - {class: reconcile, kind: jobKind, name: expire}
   - {class: ingest, kind: jobKind, name: ingest}
   - {kind: secretScope}

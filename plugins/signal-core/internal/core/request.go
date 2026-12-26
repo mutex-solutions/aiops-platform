@@ -222,7 +222,7 @@ var errFull = errors.New("signal-core: the tenant has stored what it may in a da
 func (r *row) keep(ctx context.Context, l Limits, g groupRow) (out taken, wait time.Duration, err error) {
 	sum := sha256.Sum256(g.Body)
 	g.Sum, g.Received, g.Status = hex.EncodeToString(sum[:]), r.clk.Now(), waiting
-	g.ID = digest(g.Row, g.Suffix, g.Sum)
+	g.ID, g.Heard = digest(g.Row, g.Suffix, g.Sum), g.Received
 	out.ID = g.ID
 	err = r.db.InTx(ctx, func(tx sql.Tx) error {
 		old, err := sql.Exec(ctx, tx, headGroup, ofID{g.ID})
@@ -246,14 +246,18 @@ func (r *row) keep(ctx context.Context, l Limits, g groupRow) (out taken, wait t
 		if there {
 			var was groupWaits
 			if err = r.spend(ctx, tx, l, g.Received, 0); err == nil {
-				was, err = sql.Exec(ctx, tx, againGroup, groupAgain{g.ID, g.Name, g.Family, g.Received})
+				was, err = sql.Exec(ctx, tx, againGroup, g)
 			}
 			if was.Status != waiting && err == nil {
 				job.Unique = "" // a group that was read gets a new job of its own
-				_, err = sql.Exec(ctx, tx, waitGroup, groupWaits{g.ID, waiting})
+				_, err = sql.Exec(ctx, tx, waitGroup, groupWaits{g.ID, waiting, g.Received})
 			}
 		} else if err = r.spend(ctx, tx, l, g.Received, len(g.Body)); err == nil {
-			_, err = sql.Exec(ctx, tx, putGroup, g)
+			var was groupRead
+			was, err = sql.Exec(ctx, tx, putGroup, g)
+			if err == nil && (was.Doc != "{}" || was.Reason != "") {
+				job.Unique = "" // another request got here first and its job ended
+			}
 		}
 		if err == nil {
 			_, err = r.jobs.EnqueueTx(tx, job)

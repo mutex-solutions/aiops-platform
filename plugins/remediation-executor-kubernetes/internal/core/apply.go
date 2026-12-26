@@ -5,6 +5,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -154,6 +155,9 @@ func (x *executor) write(ctx context.Context, req *executors.ApplyRequest) (*cha
 		}
 		method, media, body := w.body(version, tpl)
 		var after object
+		if !l.Valid(time.Now()) {
+			return nil, refused(errors.New("the lease ended before the write"))
+		}
 		err = a.do(ctx, method, path, nil, media, body, &after)
 		switch code := codeOf(err); {
 		case err == nil && w.action == deletePod:

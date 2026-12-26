@@ -366,6 +366,67 @@ func TestAWriteThatIsNotTakenIsRefused(t *testing.T) {
 	}
 }
 
+// lateLease holds a read until the time given, and refuses every write that reaches it.
+type lateLease struct {
+	next   http.RoundTripper
+	until  time.Time
+	writes int
+}
+
+func (l *lateLease) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method != http.MethodGet {
+		l.writes++
+		return nil, errors.New("the lease has ended")
+	}
+	res, err := l.next.RoundTrip(r)
+	time.Sleep(time.Until(l.until))
+	return res, err
+}
+
+// A lease that ends while an object is read writes nothing after it, so the call is refused.
+func TestAWriteAfterTheLeaseEndsIsRefused(t *testing.T) {
+	for _, undo := range []bool{false, true} {
+		s := mount(t, true, false, nil)
+		path := shop("deployments", "web")
+		p := s.planned("scale", web, `{"replicas":4}`)
+		if undo {
+			s.far.Change(path, func(o object) { o["spec"].(object)["replicas"] = 3.0 })
+		}
+		before := fmt.Sprint(s.far.Get(path))
+		end := time.Now().Add(time.Second)
+		client := &lateLease{next: s.lease(changes.Claims{Action: "scale"}).Client(), until: end}
+		lease := lend(credentials.Through(client, end))
+		var r *changes.Receipt
+		var err error
+		if undo {
+			req := s.undo(p)
+			req.Lease = lease
+			r, err = s.executor().Rollback(s.as("acme"), req)
+		} else {
+			req := s.call(p)
+			req.Lease = lease
+			r, err = s.executor().Apply(s.as("acme"), req)
+		}
+		if r != nil || !errors.Is(err, executors.ErrRefused) {
+			t.Errorf("undo %v after the lease ended = %+v, %v; want executors.ErrRefused", undo, r, err)
+		}
+		if client.writes != 0 {
+			t.Errorf("undo %v after the lease ended sends %d writes", undo, client.writes)
+		}
+		if fmt.Sprint(s.far.Get(path)) != before {
+			t.Errorf("undo %v after the lease ended changed the workload", undo)
+		}
+	}
+	s := mount(t, true, false, nil)
+	p := s.planned("scale", web, `{"replicas":4}`)
+	client := &lateLease{next: s.lease(changes.Claims{Action: "scale"}).Client(), until: time.Now()}
+	req := s.call(p)
+	req.Lease = lend(credentials.Through(client, time.Now().Add(time.Minute)))
+	if r, err := s.executor().Apply(s.as("acme"), req); r != nil || err == nil || errors.Is(err, executors.ErrRefused) || client.writes == 0 {
+		t.Errorf("a write that the client refuses = %+v, %v after %d writes; want an error that is not ErrRefused", r, err, client.writes)
+	}
+}
+
 // An undo goes back to the state of the plan, on whatever version it finds, and a count of zero is one.
 func TestAnUndoGoesBackToTheStateBefore(t *testing.T) {
 	s := mount(t, true, false, nil)

@@ -24,10 +24,13 @@ import (
 	harnessesfake "github.com/mutex-solutions/aiops-platform/sdk/def/harnesses/v0/fake"
 	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
 	incidents "github.com/mutex-solutions/aiops-platform/sdk/def/incidents/v0"
+	jobsfake "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0/fake"
 	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	treesfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/entity"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
 const cart = "service:prod/shop/cart"
@@ -245,6 +248,29 @@ func TestARunByItself(t *testing.T) {
 	s.later(time.Hour)
 	if n := s.dispatched(); n != 1 {
 		t.Errorf("%d runs are dispatched, want one", n)
+	}
+}
+
+// A tenant whose tree is not mounted: the job of the investigation snoozes and no attempt counts, until
+// the tree is there and the investigation goes on.
+func TestTheInvestigationSnoozesOnNoTree(t *testing.T) {
+	s := newSite(t)
+	trees, tp := treesfake.New()
+	kerneltest.Mount(s.root, tp)
+	trees.Set("acme", false)
+	s.register(func(_ context.Context, req *harnesses.Request, out harnesses.Sink) error {
+		return out.Send(&harnesses.Step{Run: req.Run.ID, Answer: &harnesses.Answer{Text: "It is the disk.", StoppedBy: harnesses.Done}})
+	})
+	s.sends("acme", s.alert(cart, "a"))
+	in := s.on(cart)
+	s.works() // the tree is away: the job snoozes, and the attempt does not count
+	if held := s.jobs.Held(); len(held) != 1 || held[0].Job.Kind != "investigate" || held[0].State != jobsfake.Waiting || held[0].Attempts != 0 {
+		t.Fatalf("the jobs are %+v, want one investigate waiting with no attempt", held)
+	}
+	trees.Set("acme", true)
+	s.later(time.Hour) // the tree is there: the investigation goes on
+	if run := s.get(in.ID).Runs[0]; run.State != incidents.RunComplete || run.Text != "It is the disk." {
+		t.Errorf("with the tree there the run is %+v, want it complete", run)
 	}
 }
 

@@ -220,6 +220,7 @@ var guards = append(guarded(), []check{
 		}
 		low, high := notice("a", "low"), notice("a", "high")
 		low.Severity, high.Severity = "P3", "P2"
+		low.Kind, high.Kind = "paging.acked", "incident.resolved"
 		low.Actions = append(low.Actions, notifiers.Action{Kind: notifiers.Investigate, Ref: "i-1"})
 		e.holdsBack("in an open digest window", low)
 		e.holdsBack("in an open digest window", high)
@@ -243,6 +244,9 @@ var guards = append(guarded(), []check{
 		l, h := strings.Index(text, low.Title), strings.Index(text, high.Title)
 		if got.tenant != "acme" || got.n.Target != "a" || got.n.IncidentKey != low.IncidentKey || got.n.ReplyTo != first || h < 0 || l < h || strings.Count(text, low.Title) != 1 {
 			e.fail("the end of the window gives %+v for %s; want one message under %q with both notices once, the higher priority first", got.n, got.tenant, first)
+		}
+		if want := []string{high.Kind, low.Kind}; !slices.Equal(got.n.Folded, want) {
+			e.fail("the digest has the kinds %q, want %q", got.n.Folded, want)
 		}
 		if want := notifiers.Steps(high, low); len(want) != 3 || !slices.Equal(got.n.Actions, want) {
 			e.fail("the end of the window gives the actions %+v; want those of both notices once, %+v", got.n.Actions, want)

@@ -96,6 +96,7 @@ Each process-scope row also passes the generated two-tenant test: it acts as ten
 |---|---|---|
 | `Notification` | `Class` | `incident`, `approval`, `digest` or `page`. It selects the notifier rows that may receive the notification (the target binding below) |
 | | `Kind` | The outbox event it reports, such as `incident.opened` or `approval.decided`; for a page, the escalation step that fired |
+| | `Folded` | The kinds of all notices in a digest, in digest order. Only the dispatcher sets it |
 | | `Target` | The name the receiving notifier registered under. `router` sets it for a notice, one `Notification` per target; for a page it is the notifier named by the responder's contact method. Neither a listener nor a notifier can change it |
 | | `Recipient` | Class `page` only: one platform user and the address of one contact method (a mail address, a chat user id, a URL). Only the on-call provider sets it. The scrub applies to title and body, never to the recipient. It is personal data and is never sent to a model |
 | | `Pillar`, `IncidentKey`, `Severity` | The pillar, the incident and its priority. `Target`, `Severity` and `IncidentKey` are all that a remote listener on `notify/pre-send` receives. The incident is its correlation key and, behind a `#`, its id (ADR-030 decision 25). The key of a host may hold what a foreign sender called it, so the dispatcher scrubs it for the notifier and the listener (ADR-066) |

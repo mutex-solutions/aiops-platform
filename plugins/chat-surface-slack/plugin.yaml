@@ -71,7 +71,7 @@ configSchema:
       type: string
   type: object
 durable:
-  - {catalog: 8924f0130087c64e6d208a8cbadf44d24922417bf6e222b9ac8171d0153812e4, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [installation, installation_grant, installation_workspace, user_link], version: 1}
+  - {catalog: 39d86fbf65fec9f85dd35a4fe815b2b7f63a6c8daf2b224e9e571ee3358d4b51, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [installation, installation_grant, installation_workspace, user_link], version: 1}
   - {kind: kv}
 requires:
   pluginApi: "0.6"
