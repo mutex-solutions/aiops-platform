@@ -33,6 +33,7 @@ while [ $# -gt 1 ]; do
   shift 2
 done
 case $state in /*) ;; *) die "--state is an absolute directory" ;; esac
+[ "$(id -u)" = 0 ] || die "run this as root: it starts a service, and the tree belongs to who made it"
 [ -s "$token" ] || die "--ingest-token names no file with a token: aiopsctl ingest-token create --name shop-deploy"
 here=$(cd "${0%/*}" && pwd)
 root=$(cd "$here/../.." && pwd)

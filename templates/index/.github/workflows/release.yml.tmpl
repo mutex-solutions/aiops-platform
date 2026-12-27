@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # Install the aiopsctl of the newest release under releases/ here, by its version and digest.
-      # No release publishes one to download yet, so the step stops the job when none is on PATH.
+      # The step stops the job, naming that install, when none is on PATH.
       - name: aiopsctl
         run: |
           command -v aiopsctl >/dev/null || {

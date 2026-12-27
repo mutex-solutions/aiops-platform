@@ -2539,15 +2539,15 @@ entries:
     form: process
     behind: none
     images:
-      - {ref: "vllm/vllm-openai:v0.35.0@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56", key: the server of lab/run/live/weights.sh}
-    pin: v0.35.0
+      - {ref: "vllm/vllm-openai:v0.36.0@sha256:690e6f539ad5745f0637f6eb0aff180733778e80c3a15fbed66952b131456aa2", key: the server of lab/run/live/weights.sh}
+    pin: v0.36.0
     licence: Apache-2.0
     verdict: ok-with-conditions
     modes: [tool]
     conditions:
       - {condition: "The unmodified image, pulled by digest from its own registry by a maintainer who starts lab/run/live/weights.sh, with the loading of code from a repository switched off; never shipped, mirrored or baked into an image of ours, since its layers hold parts of a GPU vendor whose terms are not read (ADR-027 decisions 5 and 12)", row: L20}
     evidence:
-      - {source: "github.com/vllm-project/vllm at the tag v0.35.0: LICENSE, the Apache License 2.0, SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4, no NOTICE; the digest of the index of the tag as the image registry serves it; no layer is read", read: "2026-12-25", version: v0.35.0}
+      - {source: "github.com/vllm-project/vllm at the tag v0.36.0: LICENSE, the Apache License 2.0, SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4, no NOTICE; the digest of the index of the tag as the image registry serves it; no layer is read", read: "2026-12-27", version: v0.36.0}
     mark: needs-approval
     default: false
 

@@ -130,7 +130,7 @@ func TestAHostileParserHurtsOnlyItsOwnAnswer(t *testing.T) {
 		t.Cleanup(cancel)
 		return ctx
 	}
-	released := make(chan struct{})
+	released, over := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { close(released) })
 	for name, tc := range map[string]struct {
 		says answers
@@ -145,7 +145,7 @@ func TestAHostileParserHurtsOnlyItsOwnAnswer(t *testing.T) {
 			return sent(s, protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), []byte(strings.Repeat("\x0a\x00", 1<<20))))
 		}, func(err error) bool { return strings.Contains(err.Error(), "bound") }},
 		"late": {func(_ *remotesignals.ParseRequest, s grpc.ServerStream) error {
-			<-s.Context().Done()
+			<-over // the deadline may pass here first, and an answer sent then can still be in time
 			return s.SendMsg(alertOf("late"))
 		}, func(err error) bool { return errors.Is(err, context.DeadlineExceeded) }},
 		"never": {func(*remotesignals.ParseRequest, grpc.ServerStream) error { <-released; return nil },
@@ -193,6 +193,9 @@ func TestAHostileParserHurtsOnlyItsOwnAnswer(t *testing.T) {
 			body := []byte("sig-" + strings.ReplaceAll(name, " ", "-"))
 			says.Store(&tc.says)
 			g, err := rec.Deliver(as("default"), "sample", body)
+			if name == "late" {
+				close(over)
+			}
 			if err == nil || !tc.want(err) || errors.Is(err, signals.ErrPayload) || strings.Contains(err.Error(), "SECRET") {
 				t.Fatalf("Deliver = %+v, %v; want an error of the row that says nothing of the answer", g, err)
 			}

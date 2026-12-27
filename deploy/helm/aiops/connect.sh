@@ -100,13 +100,20 @@ said() { printf '%s %s' "$code" "$(head -c 300 "$tmp/answer" | tr -d '\r' | tr '
 
 # until WHAT CODES CMD...: CMD until its status is one of CODES, for a site that is not there yet.
 until_done() {
-  what=$1 codes=$2 told=
+  what=$1 codes=$2 told= refused=0
   shift 2
   while :; do
     code=000
     : > "$tmp/answer"
     if where; then "$@"; else cp "$tmp/said" "$tmp/answer" 2> /dev/null || :; fi
     case " $codes " in *" $code "*) return 0 ;; esac
+    # A site that starts has no verifier yet and says 401 too, so it gets two minutes.
+    if [ "$code" = 401 ]; then
+      refused=$((refused + 1))
+      [ "$refused" -lt 24 ] || die "the site refuses AIOPS_API_TOKEN (401): it has ended, or is of another issuer or audience; take a new one and run this again, which makes what is missing"
+    else
+      refused=0
+    fi
     [ "$(date +%s)" -lt "$end" ] || die "$what: $(said)"
     [ "$told" = "$code" ] || printf 'connect.sh: waiting for %s: %s\n' "$what" "$(said)" >&2
     told=$code
@@ -213,6 +220,6 @@ if patch aiops-kernel telemetry-authorization kernel-telemetry metrics:write; th
   if [ -n "$had" ]; then # it reads the token at a start alone, and an upgrade with the same values starts nothing
     kubectl -n "$chart" rollout restart deployment kernel
   else
-    printf 'The kernel writes its own series, by which the page path is watched, once you upgrade the release with\n  --set kernel.telemetryToken=true\n'
+    printf 'The kernel writes its own series, by which the page path is watched, once you upgrade the release with\n  --set kernel.telemetryToken=true\nKeep it in your values: a later upgrade without it ends the watch.\n'
   fi
 fi

@@ -91,6 +91,8 @@ func remoteRepo(c def.Caller, ref string) (*remote.Repository, error) {
 	}
 	r.Client = &auth.Client{Client: clientOf(c), Cache: auth.NewCache(), Credential: credentials.Credential(store)}
 	r.ReferrerListMaxPages, r.MaxMetadataBytes = maxReferrers, maxFile // what referrers lists before a trust decision
+	// ghcr.io and other registries refuse DELETE of the old index with 405.
+	r.SkipReferrersGC = true
 	host, _, err := net.SplitHostPort(r.Reference.Registry)
 	if err != nil {
 		host = r.Reference.Registry

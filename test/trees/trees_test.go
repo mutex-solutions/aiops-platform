@@ -305,6 +305,7 @@ func TestACopyThatWasNotActiveIsAWarning(t *testing.T) {
 	s := newSite(t, []kernel.Plugin{p, bad}, each("each", "test/each"))
 	s.trees("acme", "globex")
 	s.is("@acme/each", kernel.Failed)
+	s.is("@globex/each", kernel.Active) // else the way back finds no tree of it to judge
 	r := s.submit(each("each", "test/each"), row("process", "test/bad"))
 	if r.Status != reload.RolledBack || !judged(r.Report, "@acme/each", "warning") || !judged(r.Rollback.Report, "@acme/each", "warning") || !judged(r.Rollback.Report, "@globex/each", "pass") {
 		t.Errorf("a generation that fails elsewhere: %s, %v,\n%+v\n%+v", r.Status, r.Err, r.Report, r.Rollback)

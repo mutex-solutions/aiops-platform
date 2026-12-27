@@ -20,7 +20,7 @@
 # The server gets no option that loads code of the repository, and a file that holds code refuses the arm.
 set -eu
 export LC_ALL=C
-image=vllm/vllm-openai:v0.35.0@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56
+image=vllm/vllm-openai:v0.36.0@sha256:690e6f539ad5745f0637f6eb0aff180733778e80c3a15fbed66952b131456aa2
 hub=${WEIGHTS_HUB:-https://huggingface.co}
 die() { printf 'weights.sh: %s\n' "$*" >&2; exit 1; }
 of() { sed -n "s/^$1: //p" "$file"; }

@@ -377,7 +377,7 @@ func (r Run) Check() error {
 		{repoForm.MatchString(r.Model.Repository), "model.repository, <owner>/<name>"},
 		{commitForm.MatchString(r.Model.Revision), "model.revision, a full commit"},
 		{r.Model.Licence == "Apache-2.0" || r.Model.Licence == "MIT", "model.licence, Apache-2.0 or MIT"},
-		{r.Model.Quantisation != "", "model.quantisation, none for the weights as published"},
+		{r.Model.Quantisation != "", "model.quantisation, none or the one that the publisher made"},
 		{r.Model.Server != "" && r.Model.ServerVersion != "", "model.server and its version"},
 	} {
 		if !f.ok {

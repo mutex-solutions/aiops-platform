@@ -36,6 +36,8 @@ write_files:
     content: "[Socket]\nLogLevelMax=emerg\n"
   - path: /etc/systemd/system/systemd-journald-varlink@aiops-lab-login.socket.d/quiet.conf
     content: "[Socket]\nLogLevelMax=emerg\n"
+  - path: /etc/systemd/system/systemd-journald-sync@aiops-lab-login.service.d/quiet.conf
+    content: "[Service]\nLogLevelMax=emerg\n"
   - path: /etc/ssh/site_login
     content: |
       Port 22

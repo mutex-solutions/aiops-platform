@@ -73,11 +73,12 @@ restates the one of `bundle.yaml`:
 - {id: tool-logs-query, enabled: false}
 ```
 
-The token is a secret of the pack, which an admin of the tenant sets:
+The token is a secret of the pack, which an admin of the tenant sets. The route is on the internal listener, and
+"More people" of docs/install/self-host-full.md says where the certificate and the address come from:
 
 ```sh
-curl -X PUT --data-binary @token -H "Authorization: Bearer $TOKEN" \
-  "$AIOPS_API_URL/v1/admin/secrets/example%2Fconnector-victorialogs/logs-token"
+curl --cacert <certificate> -X PUT --data-binary @token -H "Authorization: Bearer $TOKEN" \
+  "https://localhost:8081/v1/admin/secrets/example%2Fconnector-victorialogs/logs-token"
 ```
 
 ## Record it again
