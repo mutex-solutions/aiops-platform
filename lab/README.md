@@ -13,7 +13,7 @@ part of the work, and whatever they show is mended before the first reading. No 
 | What | Why |
 |---|---|
 | One machine with Linux x86-64, root, `/dev/kvm`, 8 processors, 32 GB of memory and 200 GB of disk, for each estate | It carries the site, the cluster and the host. The change of a firewall rule and of the service manager needs root. It is a maintainer's machine and never a runner of the CI |
-| The pinned container runtime with Compose, QEMU, Git and the client of OpenSSH, at the pins of the register: `container-runtime`, `docker-compose`, `qemu`, `lab-git`, `lab-ssh` | On Ubuntu 24.04: `apt-get install qemu-system-x86=1:8.2.2+ds-0ubuntu1 qemu-utils=1:8.2.2+ds-0ubuntu1 git=1:2.43.0-1ubuntu7 openssh-client=1:9.6p1-3ubuntu13` |
+| The pinned container runtime with Compose, QEMU, Git and the client of OpenSSH, at the pins of the register: `container-runtime`, `docker-compose`, `qemu`, `lab-git`, `lab-ssh` | On Ubuntu 24.04: `apt-get install qemu-system-x86=1:8.2.2+ds-0ubuntu1 qemu-system-common=1:8.2.2+ds-0ubuntu1 qemu-system-data=1:8.2.2+ds-0ubuntu1 qemu-utils=1:8.2.2+ds-0ubuntu1 git=1:2.43.0-1ubuntu7 openssh-client=1:9.6p1-3ubuntu13` |
 | Go and a checkout of the commit that the image of the server was built from | `aiopsctl eval` builds the runner and the grader from it |
 | A machine that serves two sets of weights, one after the other or at once | Each arm is weights that the lab serves itself (decision 11). Private addresses alone: the second arm has no way out |
 | Time | About 60 hours on one estate for 144 case-runs, or 15 on four, by the times of the rules. The first reading shows the real ones: `elapsed` in each record |
@@ -53,7 +53,8 @@ admin() { curl -fsS --cacert $LAB/admin.pem -H "Authorization: Bearer $AIOPS_API
 # The runner reads, and nothing more. Its name tells the product nothing.
 aiopsctl service-token create --name desk --scope metrics:read --scope logs:read --scope traces:read > $LAB/desk.token
 admin "https://127.0.0.1:8081/v1/admin/bindings/aiops-service%23desk/viewer"
-aiopsctl ingest-token create --name shop-deploy > $LAB/shop-deploy.token
+# This command asks the internal listener, the two below the public one.
+SSL_CERT_FILE=$LAB/admin.pem AIOPS_API_URL=https://127.0.0.1:8081 aiopsctl ingest-token create --name shop-deploy > $LAB/shop-deploy.token
 aiopsctl agent token create --ttl 24h --uses 1 > $LAB/web-1.token
 aiopsctl agent token create --ttl 24h --uses 1 > $LAB/shop-east.token
 ```
@@ -98,10 +99,13 @@ Let both send for an hour before the first check: a rule looks back as far as si
 
 Decided before the first reading, and written into ADR-027 decision 12: two repositories of two publishers, each
 with a licence of Apache-2.0 or MIT.
+The files of the arms are `weights/default.txt` and `weights/second.txt`, each made by `weights.sh list` at the
+commit of its arm:
 
 ```sh
 cd lab/run/live && mkdir -p weights
 ./weights.sh list <owner>/<name> <full commit> > weights/default.txt
+./weights.sh list <owner>/<name> <full commit> > weights/second.txt
 ```
 
 Read the licence file of the repository at that commit, write its tag into the file in the place of `READ IT` and
@@ -111,11 +115,31 @@ Commit the file of each arm: it has names and hashes, and no weights. Then, on t
 ```sh
 ./weights.sh fetch weights/default.txt /srv/weights/default
 WEIGHTS_ADDRESS=<private address> WEIGHTS_DEVICES='<the options that give the server its hardware>' \
-  ./weights.sh serve weights/default.txt /srv/weights/default 8000 --enable-auto-tool-choice --tool-call-parser <of the model>
+  ./weights.sh serve weights/default.txt /srv/weights/default 8000 --enable-auto-tool-choice --tool-call-parser <of the model> --reasoning-parser <of the model>
 ```
 
 The server names the model `<owner>/<name>@<commit>`. The runner refuses an arm whose server has no model of
 that name, so a row cannot say what did not run.
+
+The Qwen arm needs vLLM 0.36.0 or later; the pin of weights.sh is v0.36.0. Its repository holds code of its own,
+which weights.sh refuses. Keep in its file `LICENSE`, `config.json`, `generation_config.json`,
+`model.safetensors.index.json`, the 33 `model-*.safetensors`, and `tokenizer-compat/` with its `tokenizer.json`,
+`tokenizer_config.json` and `chat_template.jinja`; take out the `*.py` and the tokenizer and processor files of
+the root. Then serve it:
+
+```sh
+WEIGHTS_ADDRESS=<private address> WEIGHTS_DEVICES='<the options that give the server its hardware>' \
+  ./weights.sh serve weights/default.txt /srv/weights/default 8000 \
+  --tokenizer /weights/tokenizer-compat --tokenizer-mode hf --language-model-only --max-model-len 131072 \
+  --enable-auto-tool-choice --tool-call-parser qwen4 --reasoning-parser qwen4
+```
+
+This is the publisher's form without code, for compatibility, and its token ids can differ from those of the
+publisher's own tokenizer. That the server takes it was read in its source: it has not run yet.
+
+The Gemma arm has no licence file at its commit, so write `licence: Apache-2.0` and `licence-file: README.md` in
+its file, by the owner's exception in ADR-027 decision 12, which holds for that commit alone. Serve it with
+`--enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4 --max-model-len 131072`.
 
 ## 5. The settings and the check
 

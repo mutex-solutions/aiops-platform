@@ -41,8 +41,8 @@ for c in deploy/helm/aiops agent/chart/aiops-agent; do
 done
 notes=docs/release-notes-${bare%-rc.*}.md
 [ -f "$notes" ] || die "there is no $notes"
-# A candidate goes out with a draft, and the release with nothing that is still open in its notes.
-if [ "$bare" = "${bare%-rc.*}" ] && grep -nE '\*\*(Draft|[Oo]pen)' "$notes"; then die "$notes is still a draft"; fi
+# A candidate goes out with a draft, and the release with nothing that is still open in its notes or the README.
+if [ "$bare" = "${bare%-rc.*}" ] && grep -nE '\*\*(Draft|[Oo]pen|Status: before)' "$notes" README.md; then die "$notes or README.md still marks the release as a draft"; fi
 
 step "the modules that the checks read, each at its pin"
 for m in $(git ls-files '*go.mod' | grep -v testdata/); do (cd "$(dirname "$m")" && go mod download); done
@@ -104,14 +104,26 @@ step "the files of the release"
 pack() { # pack ARCHIVE DIRECTORY NAME...
   local archive=$1 dir=$2
   shift 2
-  tar -C "$dir" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" -cf - "$@" | gzip -n > "$files/$archive"
+  tar -C "$dir" --sort=name --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' --mtime="@$(git log -1 --format=%ct)" -cf - "$@" | gzip -n > "$files/$archive"
 }
 digest_of() { # digest_of LAYOUT TAG: of the image that the layout has under the tag
   python3 -I -c 'import json, sys
 for m in json.load(open(sys.argv[1] + "/index.json"))["manifests"]:
     if m.get("annotations", {}).get("org.opencontainers.image.ref.name") == sys.argv[2]: print(m["digest"])' "$1" "$2"
 }
+release_digest() { # Only the release artifact names the builder image.
+  python3 -I -c 'import json, sys
+for m in json.load(open(sys.argv[1] + "/index.json"))["manifests"]:
+    blob = sys.argv[1] + "/blobs/sha256/" + m["digest"].split(":", 1)[1]
+    if json.load(open(blob)).get("annotations", {}).get("vnd.aiops.builder.image"):
+        print(m["digest"])
+        break
+else:
+    sys.exit(sys.argv[1] + " holds no release artifact")' "$1"
+}
 for name in aiops aiops-contrib; do
+  digest=$(release_digest "$work/images/$name/image")
+  printf '%s\n' "$repository/$name@$digest" >> "$files/release-artifacts.txt"
   pack "$name-image-$bare.tar.gz" "$work/images/$name" image
   cp "$work/manifests/$name.yaml" "$files/$name-dist-$bare.yaml"
   cp "$work/manifests/$name.yaml.sigstore.json" "$files/$name-dist-$bare.yaml.sigstore.json"

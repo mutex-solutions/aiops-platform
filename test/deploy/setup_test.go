@@ -96,6 +96,48 @@ func configs(t *testing.T, patch string, refs func(name string) string) map[stri
 	return out
 }
 
+// The rows of each optional bundle enter a site of the chart through kernel.patch, not plugin install.
+func TestTheOptionalBundlesEnterThroughKernelPatch(t *testing.T) {
+	notes := read(t, root+"/docs/release-notes-0.1.0.md")
+	readme := read(t, root+"/plugins/on-call-provider-external/README.md")
+	if !strings.Contains(notes, "kernel.patch") || !strings.Contains(readme, "kernel.patch") {
+		t.Error("the notes or the plugin README does not name kernel.patch")
+	}
+	reg, _, _, err := dist.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for bundle, rows := range map[string][]string{
+		"aiops-oncall-external": {"on-call-provider-external"},
+		"aiops-chatops-slack":   {"approval-surface-slack", "chat-commands-slack", "chat-surface-slack", "identity-link-slack", "notifier-slack"},
+	} {
+		t.Run(bundle, func(t *testing.T) {
+			text, err := fs.ReadFile(dist.Shipped(), "bundles/"+bundle+"/bundle.yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			patch := filepath.Join(t.TempDir(), bundle+".yml")
+			if err := os.WriteFile(patch, text, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			c, warnings, err := boot.Compose(boot.Sources{Profile: "self-host-full", Home: dist.Shipped(), Bundles: dist.Shipped(),
+				Patches: []boot.File{{FS: os.DirFS(filepath.Dir(patch)), Path: filepath.Base(patch)}}}, boot.Options{Server: true, Modules: reg.Modules})
+			if err != nil || len(warnings) > 0 {
+				t.Fatalf("the profile takes the rows of %s with %v %v", bundle, err, warnings)
+			}
+			got := map[string]bool{}
+			for _, r := range c.Rows {
+				got[r.ID] = true
+			}
+			for _, id := range rows {
+				if !got[id] {
+					t.Errorf("the patch of %s inserts no row %s", bundle, id)
+				}
+			}
+		})
+	}
+}
+
 // What nobody can guess of a site is an option of prepare.sh: the people, the model, the clusters and where
 // the notices go. The rows take what it writes, no secret is in the patch or in what it says, and a later
 // run keeps each answer until it is given again or taken back. What is not set is named with what stands
@@ -249,14 +291,14 @@ type aSite struct {
 	secrets    map[string]string // by plugin and name
 	scopes     map[string]string // of each token, by its text
 	made       int
-	early      int // calls that a site which is just starting refuses
+	early      []int // answers of a site that is just starting
 }
 
 func newSite(t *testing.T) *aSite {
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("curl is not installed")
 	}
-	s := &aSite{T: t, secrets: map[string]string{}, scopes: map[string]string{}, early: 1}
+	s := &aSite{T: t, secrets: map[string]string{}, scopes: map[string]string{}, early: []int{http.StatusForbidden}}
 	s.api, s.admin = httptest.NewServer(http.HandlerFunc(s.answer)), httptest.NewTLSServer(http.HandlerFunc(s.answer))
 	t.Cleanup(func() { s.api.Close(); s.admin.Close() })
 	return s
@@ -271,9 +313,9 @@ func (s *aSite) answer(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	scope, name, one := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/v1/admin/secrets/aiops%2F"), "/")
 	switch {
-	case s.early > 0: // the tenant is not there yet, so nobody has a role in it
-		s.early--
-		http.Error(w, "forbidden", http.StatusForbidden)
+	case len(s.early) > 0:
+		http.Error(w, strings.ToLower(http.StatusText(s.early[0])), s.early[0])
+		s.early = s.early[1:]
 	case r.URL.Path == "/aiops.fleet.v1.FleetService/CreateServiceToken" && r.TLS == nil:
 		var q struct {
 			Name   string
@@ -438,6 +480,27 @@ func TestConnectNeedsATokenOfAPerson(t *testing.T) {
 		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "AIOPS_API_TOKEN") {
 			t.Errorf("%s: %v\n%s", name, err, out)
 		}
+	}
+}
+
+// A token that ended does not come back: after two minutes of 401 alone the script says so.
+func TestConnectAsksForANewToken(t *testing.T) {
+	s := newSite(t)
+	s.mu.Lock()
+	s.early = append([]int{401, 403}, slices.Repeat([]int{401}, 24)...)
+	s.mu.Unlock()
+	env, dir := s.cluster()
+	// Skip the wait between calls, not the sleep of the port-forward.
+	if err := os.WriteFile(dir+"/bin/sleep", []byte("#!/bin/sh\n[ \"$1\" = 5 ] && exit 0\nPATH=${PATH#*:}\nexec sleep \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "sh", serverChart+"/connect.sh", "--chart", "control", "--secrets-only", "--wait", "1")
+	cmd.Env = append(append(os.Environ(), "AIOPS_API_TOKEN=of.a.person"), env...)
+	out, err := cmd.CombinedOutput()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil || len(s.early) != 0 || !strings.Contains(string(out), "AIOPS_API_TOKEN (401)") || !strings.Contains(string(out), "take a new one and run this again") {
+		t.Errorf("%d answers left: %v\n%s", len(s.early), err, out)
 	}
 }
 
@@ -619,6 +682,9 @@ func TestTheInstallPageNamesWhatThereIs(t *testing.T) {
 		if _, err := os.Stat(root + "/" + file); err != nil || !strings.Contains(page, file) {
 			t.Errorf("the page does not name %s, or it is gone: %v", file, err)
 		}
+	}
+	if !strings.Contains(page, "aiops-agent") {
+		t.Error("the page does not name the chart aiops-agent")
 	}
 	// The values of part B and those for a site with stores of its own render.
 	h := charts.New(t, serverChart, packaged...)

@@ -27,6 +27,10 @@ done
 (cd "$files" && sha256sum --quiet -c SHA256SUMS)
 commit=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["predicate"]["buildDefinition"]["resolvedDependencies"][0]["digest"]["gitCommit"])' "$files/provenance.json")
 [ "$commit" = "$(git rev-parse "refs/tags/$version^{commit}")" ] || die "the files are of $commit, and the tag $version is of another commit"
+case $(head -n 1 "$files/images.txt") in
+  "$repository/aiops@sha256:"*) ;;
+  *) die "the files were prepared for another repository than $repository" ;;
+esac
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -37,6 +41,11 @@ for name in aiops aiops-contrib; do
 done
 # The charts name the image aiopsctl in a repository of its own.
 go run ./tools/release push "$version" "$tmp/aiops/image:aiopsctl" "$repository/aiopsctl"
+
+mkdir "$tmp/nologin"
+while read -r ref; do
+  DOCKER_CONFIG="$tmp/nologin" docker manifest inspect "$ref" > /dev/null || die "$ref cannot be read without a login: make the package public and start this run again"
+done < "$files/images.txt"
 
 pre=()
 case $version in *-rc.*) pre=(--prerelease) ;; esac

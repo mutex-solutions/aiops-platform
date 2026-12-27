@@ -33,9 +33,8 @@ jobs:
         with:
           go-version: "1.26.8"
 {{- end}}
-      # Install the aiopsctl of the release the plugin is built against here, downloaded
-      # by its version and digest and verified. No release publishes one to download
-      # yet, so the step stops the job, naming that install, when none is on PATH.
+      # Install the aiopsctl of the release the plugin is built against here, by its version and digest.
+      # The step stops the job, naming that install, when none is on PATH.
       - name: aiopsctl
         run: |
           command -v aiopsctl >/dev/null || {

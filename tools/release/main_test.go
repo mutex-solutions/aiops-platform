@@ -67,7 +67,7 @@ func TestTheProvenance(t *testing.T) {
 	}
 }
 
-// layout writes an image layout with one image for each tag, "" for a manifest that no tag names.
+// layout writes one image for each tag, "" for an untagged image and "referrer" for a referrer of the first image.
 func layout(t *testing.T, tags ...string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -79,7 +79,12 @@ func layout(t *testing.T, tags ...string) string {
 	var all []string
 	for i, tag := range tags {
 		config, n := put(fmt.Sprintf(`{"i": %d}`, i))
-		d, size := put(fmt.Sprintf(`{"schemaVersion": 2, "mediaType": %q, "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "digest": %q, "size": %d}, "layers": []}`, ocitest.ManifestType, config, n))
+		subject := ""
+		if tag == "referrer" {
+			tag = ""
+			subject = `, "subject": ` + all[0]
+		}
+		d, size := put(fmt.Sprintf(`{"schemaVersion": 2, "mediaType": %q, "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "digest": %q, "size": %d}, "layers": []%s}`, ocitest.ManifestType, config, n, subject))
 		all = append(all, fmt.Sprintf(`{"mediaType": %q, "digest": %q, "size": %d, "annotations": {"org.opencontainers.image.ref.name": %q}}`, ocitest.ManifestType, d, size, tag))
 	}
 	write(t, filepath.Join(dir, "oci-layout"), `{"imageLayoutVersion": "1.0.0"}`)
@@ -122,6 +127,18 @@ func TestTheCopyToARegistry(t *testing.T) {
 		if _, ok := reg.Fetch("x/aiopsctl", m.Digest); ok != (i == 1) {
 			t.Errorf("the repository of aiopsctl has the manifest %d: %t", i, ok)
 		}
+	}
+}
+
+func TestTheCopyKeepsBothReferrersWithoutTheAPI(t *testing.T) {
+	t.Setenv("REGISTRY_PLAIN_HTTP", "1")
+	reg := ocitest.New(t, ocitest.Options{NoReferrers: true})
+	if err := push(t.Context(), "v0.1.0", layout(t, "latest", "referrer", "referrer"), reg.Host+"/x/aiops", &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	image, ok := reg.Fetch("x/aiops", "0.1.0")
+	if !ok || len(reg.Referrers("x/aiops", ocitest.Digest(image))) != 2 {
+		t.Error("the version has no image with both referrers")
 	}
 }
 

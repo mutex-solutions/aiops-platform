@@ -145,6 +145,7 @@ func push(ctx context.Context, version, from, to string, out io.Writer) error {
 		return err
 	}
 	dst.PlainHTTP = os.Getenv("REGISTRY_PLAIN_HTTP") != ""
+	dst.SkipReferrersGC = true // ghcr.io and other registries refuse DELETE of the old index with 405
 	dst.Client = &auth.Client{Client: retry.DefaultClient, Cache: auth.NewCache(), Credential: auth.StaticCredential(dst.Reference.Registry, auth.Credential{Username: os.Getenv("REGISTRY_USER"), Password: os.Getenv("REGISTRY_PASSWORD")})}
 	var index ocispec.Index
 	b, err := os.ReadFile(filepath.Join(dir, "index.json"))

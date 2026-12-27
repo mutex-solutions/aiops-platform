@@ -34,7 +34,7 @@ const (
 // Options are the forms of a registry.
 type Options struct {
 	User, Password string // with a user, every request needs these Basic credentials
-	NoReferrers    bool   // no referrers API, as Distribution v3.1.2 has none
+	NoReferrers    bool   // no referrers API, and DELETE of a manifest answers 405
 }
 
 // Registry is a running registry.
@@ -256,6 +256,10 @@ func (r *Registry) route(w http.ResponseWriter, q *http.Request, kind string, p 
 		w.Header().Set("Docker-Content-Digest", d)
 		w.WriteHeader(http.StatusCreated)
 	case kind == "/manifests/" && q.Method == http.MethodDelete:
+		if r.opts.NoReferrers {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
 		_, ok := p.manifests[ref]
 		delete(p.manifests, ref)
 		w.WriteHeader(map[bool]int{true: http.StatusAccepted, false: http.StatusNotFound}[ok])

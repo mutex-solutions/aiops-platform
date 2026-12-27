@@ -27,9 +27,8 @@ jobs:
           pip install --no-index --find-links wheels --only-binary=:all: --require-hashes -r constraints.txt -r constraints-test.txt
           pip install --no-index --find-links wheels --no-deps -r requirements.txt
           pip install --no-index --find-links wheels -r requirements-test.txt
-      # Install the aiopsctl of the release the plugin is built against here, downloaded
-      # by its version and digest and verified. No release publishes one to download
-      # yet, so the step stops the job, naming that install, when none is on PATH.
+      # Install the aiopsctl of the release the plugin is built against here, by its version and digest.
+      # The step stops the job, naming that install, when none is on PATH.
       - name: aiopsctl
         run: |
           command -v aiopsctl >/dev/null || {

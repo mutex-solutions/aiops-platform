@@ -3,7 +3,8 @@
 // Package commandlease is the row command-lease of aiopsctl: the command lease accounts, which prints the
 // accounts that lease-kubernetes needs in a cluster for a site without the chart aiops (ADR-019 decisions
 // 2 and 5). They are those of deploy/helm/aiops/templates/leases.yaml: one account for each action, with the
-// least that it needs, and the lease issuer, which may ask for their tokens and nothing else. The operator
+// least that it needs, and the lease issuer, which may ask for their tokens and make and delete Secrets in the
+// namespace aiops-leases, which it cannot read, and nothing else. The operator
 // reads the manifest and applies it. Nothing of ours makes a role.
 package commandlease
 

@@ -61,6 +61,7 @@ kernel.people.admins:
 {{- if and (not .Values.kernel.telemetryDisabled) (not .Values.kernel.telemetryToken) }}
 THE PAGE PATH IS NOT WATCHED YET: the kernel writes its own series by one of those tokens, once you upgrade with
   --set kernel.telemetryToken=true
+Keep it in your values: a later upgrade without it ends the watch.
 {{- end }}
 {{- else -}}
 Each row that reads a store of yours has its credential as a secret, by the name in its auth.secret. This hands over

@@ -1,7 +1,8 @@
 # The profile self-host-full on one VM (02-c2-containers.md section 4.2): the services of dev.yaml with
 # the same images, configurations and networks, and what a site needs beside them. It is one
 # process of each and one disk: the loss of the machine is the loss of the site, so back up the
-# state directory, the database and the object store. docs/install/self-host-full.md goes through it, with the
+# state directory and the home; the database and the object store are live files inside the state
+# directory, so stop the services before a copy. docs/install/self-host-full.md goes through it, with the
 # options for the people, the model, the clusters and the notices of the site. Start:
 #
 #   self-host-full/prepare.sh --home <site home> --state <directory> --bootstrap <release>/bootstrap.sql \

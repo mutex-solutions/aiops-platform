@@ -41,7 +41,10 @@ you have, `dev`, `cli`, `agent-host` and `agent-k8s`.
 ## What you get
 
 The images `aiops`, `aiops-contrib` with the contributed plugins, `aiopsctl` and the builder, for linux/amd64, each by
-its digest. As files: `aiopsctl` with `bootstrap.sql`, the two signed distribution manifests, both charts, the
+its digest (`images.txt`: the first line is the server image). The release artifact names the builder image;
+`release-artifacts.txt` has the reference, by digest, for `release:` in `dist.yaml`, for `plugin smoke --against` and
+for `mirror.sh --release`. As files: `aiopsctl` with `bootstrap.sql`, the two signed distribution manifests, the charts
+`aiops-0.1.0.tgz` and `aiops-agent-0.1.0.tgz`, the
 Compose files with every script and file that the install page names (`deploy-0.1.0.tar.gz`), the rule files, the Go modules and the Python SDK, the SBOMs, the licence
 texts, the sources of what is under MPL-2.0, the sums and the provenance.
 
@@ -54,7 +57,8 @@ sha256sum --ignore-missing -c SHA256SUMS
 aiopsctl dist use <the server image, by digest>     # verifies the manifest and the image with the key it carries
 ```
 
-[Install a site](install/self-host-full.md) has the rest of the way.
+[Install a site](https://github.com/mutex-solutions/aiops-platform/blob/v0.1.0/docs/install/self-host-full.md) has the rest
+of the way. The same page is `docs/install/self-host-full.md` in `deploy-0.1.0.tar.gz`.
 
 **The Go SDK.** The modules of the release are in `go-modules-0.1.0.tar.gz`, in the layout of a module proxy. Unpack it
 and put it first: `GOPROXY=file://<directory>,https://proxy.golang.org`, with `GONOSUMDB=github.com/mutex-solutions/*`.
@@ -67,7 +71,7 @@ Where a ruler of your own loads the rule files, on `aiops-only`, it needs these 
 | File | Series | Labels |
 |---|---|---|
 | `kubernetes-workload.yaml` | The series `kube_*` of kube-state-metrics on deployments, stateful sets, daemon sets, jobs, cron jobs, replica sets and pods | `cluster` on each. Without it no rule fires |
-| `host-basics.yaml` | `node_filesystem_*`, `node_memory_*` and `node_timex_*` of a node exporter, the build series of the agent, and `kube_node_*` for the hosts of a cluster | `fleet_collector_id`, which the agent of a site stamps, on the series of an agent host, and `cluster` on the series of a node exporter of a cluster |
+| `host-basics.yaml` | `node_filesystem_*`, `node_memory_*` and `node_timex_*` of a node exporter, the build series of the agent, and `kube_node_*` for the hosts of a cluster | `fleet_collector_id`, which the agent of a site stamps, on the series of an agent host. On those of a node exporter of a cluster: `cluster`, no `fleet_collector_id`, and as `instance` the name of the node as Kubernetes has it, not its address and port (relabel `__meta_kubernetes_pod_node_name` to `instance`). `cluster` on `kube_node_*` |
 
 Each file names its series in the expressions, and `aiopsctl platform-health snippet` prints the rules and routes by which
 your alert router and the platform watch each other.
@@ -76,6 +80,11 @@ your alert router and the platform watch each other.
 
 `aiopsctl plugin install <bundle>` appends a bundle of this table that is in the release to the profile, with its rows off,
 and `aiopsctl plugin enable <row>` turns a row on.
+
+Both commands are for the machine that holds the home, as with Compose. On a site of the chart put the rows into
+`kernel.patch` and upgrade: `- insert: [...]` with the rows of the `bundle.yaml` of the bundle and their config, or
+`- {id: <row>, enabled: true}` for a row of `aiops-contrib`. The rows of each bundle are in
+[dist/bundles at the tag](https://github.com/mutex-solutions/aiops-platform/tree/v0.1.0/dist/bundles).
 
 | Bundle | What | What was shown |
 |---|---|---|

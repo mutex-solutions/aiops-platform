@@ -45,7 +45,7 @@ running() { [ -s "$state/pid" ] && kill -0 "$(cat "$state/pid")" 2> /dev/null; }
 start() {
   running && return
   qemu-system-x86_64 -machine q35,accel=kvm -cpu host -smp 2 -m 3072 -display none -daemonize -pidfile "$state/pid" -serial "file:$state/console.log" \
-    -drive "if=virtio,file=$state/root.qcow2" \
+    -drive "if=none,id=root,file=$state/root.qcow2" -device virtio-blk,drive=root,bootindex=1 \
     -drive "if=none,id=srv,file=$state/srv.qcow2" -device virtio-blk,drive=srv,serial=srv \
     -drive "if=virtio,format=raw,readonly=on,file.driver=vvfat,file.dir=$state/seed,file.label=CIDATA" -smbios type=1,serial=ds=nocloud \
     -netdev user,id=site -device virtio-net,netdev=site,mac=52:54:00:5e:00:01,romfile= \

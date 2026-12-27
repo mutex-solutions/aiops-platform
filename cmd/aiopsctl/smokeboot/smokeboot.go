@@ -121,7 +121,7 @@ func BootWithDSN(ctx context.Context, aiops string, manifest []byte, dir, home, 
 		expected = append(expected, trees.Entries(r.ID, r.Plugin)...)
 	}
 	files := map[string][]byte{"profiles/smoke/profile.yaml": []byte("bundles: [aiops-core, aiops-base, plugin]\n"), "bundles/plugin/bundle.yaml": bundle,
-		"smoke.patch.yml": []byte(patch), "trust.yaml": []byte(trust),
+		"smoke.patch.yml": []byte(patch), "trust.yaml": []byte(trust), "limits.yaml": []byte("loadDeadline: 10s\n"),
 		fmt.Sprintf("verified/sha256-%x/record.yaml", digest): []byte(record), "verified/current": fmt.Appendf(nil, "sha256:%x\n", digest)}
 	for name, data := range refs {
 		files["refs/"+name] = data
@@ -135,7 +135,8 @@ func BootWithDSN(ctx context.Context, aiops string, manifest []byte, dir, home, 
 	ctx, cancel := context.WithTimeout(ctx, smokeBound)
 	defer cancel()
 	var out bytes.Buffer
-	cmd := exec.Command(aiops, "--profile", "smoke", "--home", home, "--patch", filepath.Join(home, "smoke.patch.yml"), "--refs-dir", filepath.Join(home, "refs"))
+	cmd := exec.Command(aiops, "--profile", "smoke", "--home", home, "--patch", filepath.Join(home, "smoke.patch.yml"), "--refs-dir", filepath.Join(home, "refs"),
+		"--limits", filepath.Join(home, "limits.yaml")) // the defaults of a release, also for a server that embeds shorter ones: durable makes its schemas here
 	cmd.Env, cmd.Stdout, cmd.Stderr = []string{"HOME=" + home}, &out, &out
 	if err := cmd.Start(); err != nil {
 		return nil, err

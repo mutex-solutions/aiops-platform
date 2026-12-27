@@ -20,15 +20,20 @@ the others the site runs, and the set-up says what stands still.
 | For each Kubernetes cluster: its address, the certificate of its authority and the token of an account that only reads | What an investigation reads of a cluster | It reads the metrics, logs and traces alone |
 | A web address that takes a JSON body by POST | The notices of incidents, approvals and digests | They reach nobody |
 
-And the parts of a release: the reference of the server image by digest, `aiopsctl`, `bootstrap.sql`, which lies
-beside it, and the files that this page names: `deploy-<version>.tar.gz` of the release, or this repository at its
+And the parts of a release: the reference of the server image by digest (the first line of `images.txt`), `aiopsctl`, `bootstrap.sql`, which
+lies beside it, and the files that this page names: `deploy-<version>.tar.gz` of the release, or this repository at its
 tag. Run the commands from the directory where you unpacked it. The host needs `curl` and `openssl`.
 
 ## Part A: one virtual machine
 
-The machine is the site: its loss is the loss of the site, so back up the state directory. It wants 8 CPUs, 16 GiB
-of memory, a recent Docker with Compose, and a user of its own, not root, who may use Docker. A machine with the
-rootless Podman of the site user takes one other setting: [a site on rootless Podman](#a-site-on-rootless-podman).
+The machine is the site: its loss is the loss of the site, so back up `/srv/aiops`, which has the
+home and the state directory. The database and the object store are live files in it: stop the services first
+(`docker compose --env-file /srv/aiops/state/.env -f deploy/compose/self-host-full.yaml stop`), copy with the owners
+and modes kept, and start them again. To restore, put both back at the same paths and start.
+
+The machine wants 8 CPUs, 16 GiB of memory, a recent Docker with Compose, and a user of its own, not root, who may
+use Docker. A machine with the rootless Podman of the site user takes one other setting:
+[a site on rootless Podman](#a-site-on-rootless-podman).
 
 **1. The home and the command.** `aiopsctl` keeps what you install in the home.
 
@@ -52,7 +57,8 @@ kubectl -n aiops-reader get secret aiops-reader -o 'jsonpath={.data.token}' | ba
 ```
 
 To have approved actions made there, such as the restart of a workload, add the lease issuer. It may ask for tokens
-of five accounts, one for each action, and do nothing else. Read what the first command prints before you apply it:
+of five accounts, one for each action, and make and delete Secrets in the namespace `aiops-leases`,
+which it cannot read, and nothing else. Read what the first command prints before you apply it:
 
 ```sh
 aiopsctl lease accounts --namespace shop > accounts.yaml
@@ -92,6 +98,7 @@ docker compose --env-file /srv/aiops/state/.env -f deploy/compose/self-host-full
 **5. Connect.** The rows of the kernel, the dashboards and the watch over the page path need service tokens, which
 only a running site can make. The first one is there five to ten minutes after the first start, and the script waits
 for it. `AIOPS_API_TOKEN` is a token of the first administrator, as your issuer gives it for the audience.
+Where your issuer gives tokens for a few minutes only, run it again with a new one when it says 401.
 
 ```sh
 export AIOPS_API_TOKEN=<token>
@@ -135,6 +142,10 @@ reaches no TLS, no token and no route, and the strict forms need a right that th
 
 You bring a PostgreSQL 16 server with the databases `aiops` and `dashboard` and a login `dashboard` that owns the
 second one.
+The kernel and the dashboards connect with `sslmode=verify-full`: the server needs a certificate of a public
+authority for the name in `--database`. With one of your own authority give `secrets.sh` the option
+`--database-tls require`, which encrypts and does not check the server, and for a server with no TLS
+`--database-tls disable`.
 
 On the machine from which you run `kubectl`, set up `aiopsctl` as in the first step of part A, without the last command.
 
@@ -170,6 +181,9 @@ kernel:
   leases: {enabled: true, namespaces: [shop]}
 ```
 
+Hosts and other clusters reach the service `gateway`, port 8443, under the name of `--edge-host`, so set
+`gateway.service.type: LoadBalancer` or forward TCP to it: the TLS ends in the gateway. A cluster that watches itself needs no load balancer.
+
 **3. Start.** The archive of the release has the digest of the server image in its values.
 
 ```sh
@@ -188,7 +202,12 @@ mkdir -p secrets/llm-provider-openai-compatible
 cp <file with the key> secrets/llm-provider-openai-compatible/api-key
 export AIOPS_API_TOKEN=<token of the first administrator>
 sh connect.sh --chart aiops --secrets secrets
-helm upgrade aiops aiops-0.1.0.tgz -n aiops-backends -f values.yaml --set kernel.telemetryToken=true
+```
+
+Now add `telemetryToken: true` under `kernel` in `values.yaml` and keep it there: an upgrade without it ends the watch over the page path.
+
+```sh
+helm upgrade aiops aiops-0.1.0.tgz -n aiops-backends -f values.yaml
 ```
 
 Thirty days before the tokens end, `sh connect.sh --chart aiops --renew` makes the next ones, and starts the dashboards and
@@ -196,6 +215,9 @@ the kernel again, which read them. The notes have the command for the certificat
 
 An uninstall leaves the volumes of the stores and of the kernel, and the Secrets. The notes of the chart say how to
 list and delete the volumes.
+
+Back up the databases `aiops` and `dashboard`, the volumes of the object store and of the kernel, and `secrets.yaml`,
+whose `kek-key` opens what the database holds.
 
 ## Check the site
 
@@ -220,6 +242,20 @@ aiopsctl agent token create
 
 On the host, trust the authority of the site, `tls/ca.pem` of the state directory or the key `ca.pem` of the Secret
 `aiops-authority`, and run `agent/install/install.sh --edge-url https://aiops.example.com:8443 --token-file <file>`.
+
+**The first cluster.** To send the metrics and logs of a Kubernetes cluster, install the chart `aiops-agent` there.
+
+```sh
+aiopsctl agent token create > cluster.token
+kubectl create namespace telemetry
+kubectl -n telemetry create secret generic aiops-agent-token --from-file=token=cluster.token
+aiopsctl agent render --profile agent-k8s --edge-url https://aiops.example.com:8443 --cluster prod --ca <ca.pem> > agent.yaml
+helm install aiops-agent aiops-agent-0.1.0.tgz -n telemetry -f agent.yaml --set enrol.tokenSecret=aiops-agent-token
+```
+
+`--cluster` sets the label `cluster`, so it is the same name as in `prepare.sh --cluster <name>=...` in part A or
+`kernel.clusterName` in part B. The token lives one hour and serves one enrolment by default.
+The operator in the chart has administrator rights on the cluster; the chart's notes say so.
 
 **More people.** The first administrator has the roles `tenant-admin` and `operator`, and gives others `viewer`,
 `operator`, `approver` or `tenant-admin`. The subject is `<issuer>#<sub>` with each character outside of letters,

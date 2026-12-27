@@ -37,11 +37,11 @@ arms:
   - name: default
     bind: [./bind.sh, /srv/shop/site, "<owner>/<name>@<commit>", "http://192.0.2.10:8000/v1", "131072", "8192"]
     server: http://192.0.2.10:8000/v1
-    model: {repository: "<owner>/<name>", revision: "<commit>", licence: "<Apache-2.0 or MIT>", quantisation: none, server: vLLM, serverVersion: 0.35.0}
+    model: {repository: "<owner>/<name>", revision: "<commit>", licence: "<Apache-2.0 or MIT>", quantisation: "<none, or what the publisher made, such as w4a16>", server: vLLM, serverVersion: 0.36.0}
   - name: open
     bind: [./bind.sh, /srv/shop/site, "<owner>/<name>@<commit>", "http://192.0.2.10:8001/v1", "131072", "8192"]
     server: http://192.0.2.10:8001/v1
-    model: {repository: "<owner>/<name>", revision: "<commit>", licence: "<Apache-2.0 or MIT>", quantisation: none, server: vLLM, serverVersion: 0.35.0}
+    model: {repository: "<owner>/<name>", revision: "<commit>", licence: "<Apache-2.0 or MIT>", quantisation: "<none, or what the publisher made, such as w4a16>", server: vLLM, serverVersion: 0.36.0}
     noEgress: true
 
 # waits: {alert: 70m, run: 40m, settle: 3m, quiet: 45m, probe: 5m, poll: 10s}   these are the defaults

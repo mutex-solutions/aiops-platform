@@ -78,6 +78,12 @@ Then at the platform:
            endpoint: https://oncall.example.com
            heartbeat: {monitor: <id>, direct: <id>}
 
+   On a site of the chart, put the row into `kernel.patch` and upgrade:
+
+       kernel:
+         patch: |
+           - insert: [{id: on-call-provider-external, plugin: aiops/on-call-provider-external, roles: [worker], config: {endpoint: https://oncall.example.com, heartbeat: {monitor: <id>, direct: <id>}}}]
+
 2. Store the key as the secret `api-key` of the plugin, for each tenant:
    `PUT /v1/admin/secrets/aiops%2Fon-call-provider-external/api-key`, whose body is the key alone, with no line
    end. A new key counts from the next call on.

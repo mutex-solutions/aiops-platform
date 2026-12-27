@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http/httptest"
@@ -153,7 +154,7 @@ func newSite(t *testing.T) *site {
 	}
 	s.expects()
 	s.fiber = s.root.Plugin(casefile.Plugin, nil)
-	if err := s.fiber.Await(t.Context()); err != nil {
+	if err := errors.Join(s.fiber.Await(t.Context()), s.root.Settle(t.Context())); err != nil { // the readers below need what is beside it
 		t.Fatal(err)
 	}
 	kerneltest.Mount(s.root, kernel.Define(kernel.Plugin{ID: "test/reader", Inject: []kernel.Dep{kernel.Need(incidents.Key), kernel.Need(events.Key), kernel.Need(driver.DriverKey)}, Apply: func(c *kernel.Context, _ any) error {

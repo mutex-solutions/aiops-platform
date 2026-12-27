@@ -6,6 +6,10 @@
 #   ./prepare.sh --home <site home> --state <directory> --bootstrap <release>/bootstrap.sql
 #   docker compose --env-file <directory>/.env -f dev.yaml up --detach
 #
+# Nobody can sign in until $AIOPS_HOME/profiles/dev/aiops.patch.yml has the rows identity-oidc,
+# with an https issuer that the container reaches, and tenant-directory, with its admins. For a
+# trial take self-host-full.yaml, whose prepare.sh asks for both and takes --platform-health none.
+#
 # A service is named by its role. Each upstream image is unmodified and is pulled by digest
 # from its own registry; its licence text is under THIRD_PARTY_LICENSES/ and its entry is in
 # tools/upstream-components.yaml. The server image is the one that aiopsctl dist use wrote

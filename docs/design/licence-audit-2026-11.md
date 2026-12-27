@@ -1061,7 +1061,7 @@ starts each of them on the machine of the lab; no job of the CI does, and nothin
 | Flux: the manifest of the release, with the source, kustomize and notification controllers by digest | v2.10.0; `install.yaml`, SHA-256 `a8c838ccd9be5d30eba9df87cd229b7c4eb80c0049fba1bc3b9840829f267f28` | `LICENSE` of the four repositories at their tags, the Apache License 2.0, SHA-256 `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4`, no `NOTICE` | `lab-gitops` |
 | Git, the package of Ubuntu 24.04 | `1:2.43.0-1ubuntu7`, SHA-256 `664e394169ca5f1643b096059cf45169e360ced9e96ed378465dd03d47309074` | GPL-2.0-only as a whole, by `/usr/share/doc/git/copyright`; parts under LGPL-2.1 and permissive texts. Outside the allow-list of L7, admitted by name | `lab-git` |
 | The client of OpenSSH, the package of Ubuntu 24.04 | `1:9.6p1-3ubuntu13`, SHA-256 `cb275222577a9b0ac65a9ea6e13096779aa56bf42e48478edb72e866547f7688` | The text of OpenSSH and permissive ones beside it, by `/usr/share/doc/openssh-client/copyright`. Outside the allow-list of L7 for the first, admitted by name | `lab-ssh` |
-| vLLM, the model server | v0.35.0, `vllm/vllm-openai` by digest | `LICENSE` at the tag, the Apache License 2.0, no `NOTICE`; the image holds parts of a GPU vendor whose terms are not read | `lab-model-server` |
+| vLLM, the model server | v0.36.0, `vllm/vllm-openai` by digest | `LICENSE` at the tag, the Apache License 2.0, no `NOTICE`; the image holds parts of a GPU vendor whose terms are not read | `lab-model-server` |
 
 kind, its node image, QEMU and Fedora Cloud Base are at the pins of sections 11.3 and 16, and the database of the
 shop is the image of the site. The weights of the two arms are not chosen: their licence files are read at the
