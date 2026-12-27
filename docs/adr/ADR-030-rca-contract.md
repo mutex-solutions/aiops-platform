@@ -505,9 +505,10 @@ id of its agent, as the alert has it, and by a `host_name` that the alert does n
 the right answer was `unresolved`. Decision 10 stays as it is. The block `answer` asks for labels copied from one alert
 and for no other, and names the parts that a service or a workload needs which raised no alert.
 
-**Added 2026-12-27: the rules of the incident agent say what `unknown` is for** where nothing is broken. Decision 8
-has it as the answer to a case with no fault, and no text told a model so: it named the job that ended as it was
-meant to, and the last change as the suspect.
+**Added 2026-12-27: the rules of the incident agent and the block `answer` say what `unknown` is for** where nothing is
+broken. Decision 8 has it as the answer to a case with no fault, and no text told a model so: it named the job that
+ended as it was meant to, and the last change as the suspect. On the evidence of three such investigations the
+rules alone changed little, and the definition in the block did; what three real faults were answered stayed.
 
 ---
 

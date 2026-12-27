@@ -24,17 +24,17 @@ ext-0f3a: same key, by argocd (automation) at 2027-01-12T09:04:00Z, synced, on s
 base/runbooks/cart.md: What the cart needs
 [[end runbooks 34298b2872f47634]]
 
-[[answer 14c26b06d1b26e9e]]
+[[answer 734934d3d208b2fb]]
 Answer with one JSON object, with no text around it, and with every one of these keys:
 summary: text; what happened and to whom, in one to three sentences.
 cause: text; why it happened and how the evidence shows it. Say so when it is not known.
-rootCause: object with "kind", one of service, workload, host, namespace, cluster, unknown, and "names", a list of {"label", "value"} copied from the labels of one alert, with no label that this alert does not have. For a service or a workload that raised no alert: cluster and namespace, with service, or with workload_kind and workload. An empty list for unknown.
+rootCause: what is broken, or unknown where that is not known and where nothing is broken; object with "kind", one of service, workload, host, namespace, cluster, unknown, and "names", a list of {"label", "value"} copied from the labels of one alert, with no label that this alert does not have. For a service or a workload that raised no alert: cluster and namespace, with service, or with workload_kind and workload. An empty list for unknown.
 evidence: list of {"result", "shows"}; the id of a tool result, such as r7, and what it shows in one sentence.
 suspectChangeId: text; the id of a change of the list that you were given, or empty.
 actionsTaken: list of texts; what you looked at.
 confidence: number from 0 to 1.
 followUps: list of texts; what a person should do or check next.
-[[end answer 14c26b06d1b26e9e]]
+[[end answer 734934d3d208b2fb]]
 
 [[footer e570c6eab7bf4b89]]
 signal logs: tool-logs-query, LogQL, the logs of every cluster and host
