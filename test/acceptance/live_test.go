@@ -121,6 +121,9 @@ func (l *live) call(t *testing.T, client *http.Client, method, url, token, body 
 	if token != "" {
 		q.Header.Set("Authorization", "Bearer "+token)
 	}
+	if body != "" {
+		q.Header.Set("Content-Type", "application/json")
+	}
 	res, err := client.Do(q)
 	if err != nil {
 		t.Fatal(err)
@@ -192,7 +195,8 @@ func (l *live) joins(t *testing.T) (string, string, time.Time) {
 
 func (l *live) sends(t *testing.T, id string) map[string]bool {
 	t.Helper()
-	out, fill := map[string]bool{}, strings.NewReplacer("{{.Host}}", id)
+	now := time.Now()
+	out, fill := map[string]bool{}, strings.NewReplacer("{{.Host}}", id, "{{.From}}", fmt.Sprint(now.Add(-time.Hour).UnixMilli()), "{{.To}}", fmt.Sprint(now.UnixMilli()))
 	for name, look := range l.Signals {
 		finds, err := regexp.Compile(fill.Replace(look.Finds))
 		if err != nil {
@@ -218,7 +222,11 @@ func (l *live) look(t *testing.T, look Look, fill *strings.Replacer) (int, strin
 		}
 		client = &http.Client{Timeout: time.Minute, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}, DisableKeepAlives: true}}
 	}
-	return l.call(t, client, http.MethodGet, fill.Replace(look.URL), token, "")
+	method := http.MethodGet
+	if look.Body != "" {
+		method = http.MethodPost
+	}
+	return l.call(t, client, method, fill.Replace(look.URL), token, fill.Replace(look.Body))
 }
 
 func (l *live) broken(what string) string {
@@ -356,6 +364,20 @@ func TestALiveRunReadsTheLatencies(t *testing.T) {
 	}
 	if got := (&live{Live: &Live{}}).measured(t, ""); got != nil {
 		t.Errorf("a map with no store measures %v", got)
+	}
+}
+
+// TestALookWithABodyIsAPost: the store of the profiles answers no GET.
+func TestALookWithABodyIsAPost(t *testing.T) {
+	var asked string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		asked = r.Method + " " + r.Header.Get("Content-Type") + " " + string(b)
+	}))
+	defer srv.Close()
+	l := &live{m: &ProviderMap{}, client: srv.Client(), Live: &Live{Signals: map[string]Look{"profiles": {URL: srv.URL, Body: `["{{.Host}}"]`}}}}
+	if seen := l.sends(t, "acme.1"); asked != `POST application/json ["acme.1"]` || !seen["profiles"] {
+		t.Errorf("the look asks %q, %v", asked, seen)
 	}
 }
 

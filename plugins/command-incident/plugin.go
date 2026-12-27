@@ -12,6 +12,7 @@ package commandincident
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -215,12 +216,50 @@ func answer(say func(string, ...any), run incidents.Run) {
 	if len(run.Flags) > 0 {
 		say("marked %s", strings.Join(run.Flags, ", "))
 	}
-	if text := cmp.Or(run.Text, run.Digest, run.Failure); text != "" {
-		say("\n%s", text)
+	if !analysis(say, run) {
+		if text := cmp.Or(run.Text, run.Digest, run.Failure); text != "" {
+			say("\n%s", text)
+		}
 	}
 	if line := run.Uncovered(); line != "" {
 		say("\n%s\nTo investigate again: aiopsctl incident investigate <incident>", line)
 	}
+}
+
+// analysis says what an answer in the form of the contract holds, and whether it is one: the text of such an
+// answer is a JSON object, which is for programs.
+func analysis(say func(string, ...any), run incidents.Run) bool {
+	var a incidents.RCA
+	if run.Contract != incidents.RCAv1 || slices.Contains(run.Flags, incidents.Degraded) || json.Unmarshal(run.RCA, &a) != nil || a.Summary+a.Cause == "" {
+		return false
+	}
+	say("\n%s\n\ncause\n%s", a.Summary, cmp.Or(a.Cause, "not said"))
+	on := a.Reference.String()
+	if on == "" { // what the model wrote, where code found nothing by it
+		on = a.RootCause.Kind
+		for _, n := range a.RootCause.Names {
+			on += " " + n.Label + "=" + n.Value
+		}
+	}
+	say("\nroot cause  %s", cmp.Or(on, "unknown"))
+	if a.SuspectListed {
+		say("suspect     %s", a.SuspectChangeID)
+	}
+	if a.Confidence != nil {
+		say("confidence  %.2f, by the word of the model", *a.Confidence)
+	}
+	say("\nevidence, %d", len(a.Evidence))
+	for _, e := range a.Evidence {
+		from := "the run has no such result"
+		if e.Found {
+			from = e.Tool + ": " + cmp.Or(e.Query, e.Operation)
+		}
+		say("  [%s] %s\n      %s", e.Result, e.Shows, from)
+	}
+	if len(a.FollowUps) > 0 {
+		say("\nnext\n  - %s", strings.Join(a.FollowUps, "\n  - "))
+	}
+	return true
 }
 
 func timeline(ctx context.Context, c site.Client, inv commands.Invocation) error {

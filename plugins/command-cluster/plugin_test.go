@@ -98,6 +98,10 @@ func (w *world) serveEdge(rw http.ResponseWriter, r *http.Request) {
 			rw.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		if r.PostFormValue("grant_type") != "client_credentials" || r.PostFormValue("scope") != "metrics:write" { // as auth-endpoints has it
+			http.Error(rw, `{"error":"invalid_scope"}`, http.StatusBadRequest)
+			return
+		}
 		_, _ = io.WriteString(rw, `{"access_token":"x","token_type":"Bearer","expires_in":900}`)
 	case "POST /v1/enrol":
 		w.facts = nil

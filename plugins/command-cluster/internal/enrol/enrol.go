@@ -234,9 +234,10 @@ func (x *run) ask(ctx context.Context, id, secret, token string) (made enrolment
 	return made, nil
 }
 
-// token asks whether the client gets a token.
+// token asks whether the client gets a token. The gateway gives none that is for nothing, so it is one of the
+// writes that the collectors ask for.
 func (x *run) token(ctx context.Context, id, secret string) error {
-	_, status, err := x.post(ctx, "/oauth2/token", "application/x-www-form-urlencoded", "grant_type=client_credentials", func(r *http.Request) { r.SetBasicAuth(id, secret) })
+	_, status, err := x.post(ctx, "/oauth2/token", "application/x-www-form-urlencoded", "grant_type=client_credentials&scope=metrics:write", func(r *http.Request) { r.SetBasicAuth(id, secret) })
 	if err == nil && status != http.StatusOK {
 		err = fmt.Errorf("the gateway answers %d to the client", status)
 	}

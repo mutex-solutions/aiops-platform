@@ -281,6 +281,10 @@ func (r *replay) joins(t *testing.T) (string, string, time.Time) {
 		t.Fatalf("the job of the chart says %q", said)
 	}
 	r.clusterID = strings.TrimSpace(cluster)
+	// An upgrade of the chart runs the job again, which finds the client there.
+	if said = r.job(t, "command-cluster", "agent", "cluster", "enrol", "--edge-url="+r.edge, "--cluster="+r.play.Workload.Labels["cluster"], "--pods=4"); !strings.Contains(said, "its client gets a token") {
+		t.Errorf("the job of an upgrade says %q", said)
+	}
 	return h.id, r.clusterID, began
 }
 

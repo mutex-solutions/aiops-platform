@@ -222,6 +222,8 @@ func (a *api) refuse(w nethttp.ResponseWriter, q *nethttp.Request, err error) {
 	}
 	if no.code >= nethttp.StatusInternalServerError && !errors.Is(err, kernel.ErrInactive) && q.Context().Err() == nil {
 		a.r.log.WarnContext(q.Context(), "a request for the changes failed", "route", q.Pattern, "error", err)
+	} else if errors.Is(err, executors.ErrTarget) || errors.Is(err, executors.ErrParams) {
+		a.r.log.InfoContext(q.Context(), "a change is refused, and the caller is not told why", "error", err)
 	}
 	if no.code == nethttp.StatusServiceUnavailable {
 		w.Header().Set("Retry-After", "1")
