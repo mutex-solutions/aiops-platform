@@ -533,7 +533,10 @@ func (x *leg) scores(t *testing.T) string {
 		Findings []compliance.Finding
 		Controls []compliance.Result
 	}
-	// The index of a scanner may be read before the scopes that it names, so its findings are waited for too.
+	listed := func(scanner string) bool {
+		return slices.ContainsFunc(s.Sources, func(o compliance.Source) bool { return o.Scanner == scanner && !o.Listed.IsZero() })
+	}
+	// The index of a scanner and the scopes that it names are read in any order, so both are waited for.
 	x.await(t, "a score and the findings from two scanners", 5*time.Minute, func() (bool, any) {
 		s, page.Findings = compliance.Score{}, nil
 		x.get(t, operator, "/v1/findings?open=true&limit=1000", &page)
@@ -542,15 +545,11 @@ func (x *leg) scores(t *testing.T) string {
 			by[f.Scanner] = true
 		}
 		x.get(t, operator, "/v1/findings/score", &s)
-		return s.Evaluated > 0 && len(s.Sources) >= len(x.m.Scanners) && len(by) >= len(x.m.Scanners), s
+		whole := !slices.ContainsFunc(x.m.Scanners, func(w Scanner) bool { return !listed(w.Name) })
+		return s.Evaluated > 0 && whole && len(by) >= len(x.m.Scanners), s
 	})
 	if s.Name != compliance.NameOf(s.Version) {
 		t.Errorf("the score is named %q, want %q", s.Name, compliance.NameOf(s.Version))
-	}
-	for _, want := range x.m.Scanners {
-		if !slices.ContainsFunc(s.Sources, func(o compliance.Source) bool { return o.Scanner == want.Name && !o.Listed.IsZero() }) {
-			t.Errorf("the score has the sources %+v, and none is a whole listing of %s", s.Sources, want.Name)
-		}
 	}
 	x.get(t, operator, "/v1/findings/controls", &page)
 	of := map[string]int{}

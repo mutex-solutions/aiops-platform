@@ -444,18 +444,30 @@ func TestUnloadBetweenFollowerAndWatcherRefusesTheRequest(t *testing.T) {
 	})
 }
 
-// The handler does not return while its watcher is still in the writer.
+// The handler does not return while its watcher is still in the writer. A watcher that hears of the end of the
+// handler first writes nothing, so the request is made until one does.
 func TestTheHandlerWaitsForItsWatcher(t *testing.T) {
+	for range 200 {
+		if watched(t) {
+			return
+		}
+	}
+	t.Error("no watcher came to the writer")
+}
+
+// watched cancels a request, holds its watcher in the writer and says whether it came there.
+func watched(t *testing.T) (came bool) {
 	synctest.Test(t, func(t *testing.T) {
 		s := selecting{wait: &harnesses.Wait{Why: harnesses.NoHarness, After: 5 * time.Second}, left: make(chan struct{})}
 		d, _ := serve(t, kernel.Define(kernel.Plugin{ID: "test/selecting", Provides: []kernel.AnyKey{harnesses.Key},
 			Apply: func(c *kernel.Context, _ any) error { return harnesses.Key.Provide(c, s) }}))
 		until := time.Now().Add(time.Minute)
-		arm, release := make(chan struct{}), make(chan struct{})
+		arm, release, in := make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
 		w := &timed{ResponseRecorder: httptest.NewRecorder(), read: until, write: until}
 		w.onWrite = func() {
 			select {
 			case <-arm:
+				in <- struct{}{}
 				<-release
 			default:
 			}
@@ -470,9 +482,12 @@ func TestTheHandlerWaitsForItsWatcher(t *testing.T) {
 		close(arm)
 		cancel()
 		synctest.Wait()
+		came = len(in) > 0
 		select {
 		case <-returned:
-			t.Error("the handler returned while its watcher was still in the writer")
+			if came {
+				t.Error("the handler returned while its watcher was still in the writer")
+			}
 		default:
 		}
 		close(release)
@@ -483,6 +498,7 @@ func TestTheHandlerWaitsForItsWatcher(t *testing.T) {
 			t.Error("the handler did not return after its watcher")
 		}
 	})
+	return came
 }
 
 // A client that stops to read holds neither the row nor its connection.
