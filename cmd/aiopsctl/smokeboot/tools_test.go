@@ -62,7 +62,7 @@ func newToolProcess(t *testing.T, s *secretsSite, deadline string) *toolProcess 
 		plugin kernel.Plugin
 		cfg    map[string]any
 	}{{kvpostgres.Plugin, nil}, {jobsqueue.Plugin, nil}, {eventsoutbox.Plugin, nil}, {auditchain.Plugin, map[string]any{"sealEvery": never}}, {limiter.Plugin, nil}, {piipseudonym.Plugin, nil},
-		{toolsrow.Plugin, map[string]any{"leases": map[string]any{"wait": "2s"}, "guard": map[string]any{"deadline": deadline, "rest": "50ms"}}}} {
+		{toolsrow.Plugin, map[string]any{"leases": map[string]any{"wait": "2s"}, "guard": map[string]any{"deadline": deadline, "rest": "1s"}}}} {
 		p.fiber = s.mount(row.plugin, row.cfg, moduleOf(t, row.plugin))
 	}
 	kerneltest.Mount(p.root, kernel.Define(kernel.Plugin{ID: "aiops-test/reader", Inject: []kernel.Dep{kernel.Need(tools.Key), kernel.Need(audit.Key)},

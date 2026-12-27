@@ -777,7 +777,7 @@ jobs:
         run: |
           make test-stores
           cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
-      - run: go test -race -short -count=1 -p 2 $(go list ./... | grep -E "$RACE_LONG")
+      - run: go test -race -short -count=1 -p 1 $(go list ./... | grep -E "$RACE_LONG") # -p 1: smokeboot measures how fast a site is
       - name: Stop test stores
         if: always()
         run: make test-stores-clean

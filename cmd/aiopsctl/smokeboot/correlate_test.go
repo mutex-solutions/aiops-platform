@@ -240,16 +240,20 @@ func TestAStormOnDSN(t *testing.T) {
 	wg.Go(func() { posts(two, "globex", alertsPayload("cut", 10000, cut...)) })
 	wg.Go(func() { posts(two, "initech", routerPayload("calm", 5)) })
 	wg.Wait()
-	// How long all of them take is the machine's: only a stall fails it.
-	for read, since := 0, time.Now(); read < payloads+2; time.Sleep(50 * time.Millisecond) {
+	// How long all of them take is the machine's: only a stall fails it. The alerts of a payload are counted one by
+	// one and stored at its end, so a payload that is under way shows in the counter of the storm.
+	for done, since := 0, time.Now(); ; time.Sleep(50 * time.Millisecond) {
 		seen := map[string]bool{}
 		for _, e := range one.events() {
 			seen[e] = true
 		}
-		if len(seen) > read {
-			read, since = len(seen), time.Now()
+		if len(seen) == payloads+2 {
+			break
+		}
+		if n := len(seen) + one.count("storm_mode.counted") + one.count("signal_core.signal"); n > done {
+			done, since = n, time.Now()
 		} else if time.Since(since) > 10*time.Second {
-			t.Fatalf("no payload was read for 10s, after %d of %d", read, payloads+2)
+			t.Fatalf("nothing was counted, stored or read for 10s, after %d of %d payloads", len(seen), payloads+2)
 		}
 	}
 	t.Logf("%d alerts in %d payloads are placed %s after the first was sent", payloads*alerts+10, payloads+2, time.Since(began))
