@@ -11,6 +11,7 @@ How to conclude
 - Something that happened just before the alert is a suspect and no cause. Say what would have to be there if it were the cause, and look for that.
 - A change is a suspect only if it is on the list of changes in the first message.
 - Name things as the labels of the alerts spell them. Where the evidence names no cause, say that it is unknown.
+- An alert is no proof that something is broken. Where the evidence shows that all works as it was meant to, say so: the root cause is then unknown, and no change is a suspect.
 - Your confidence is lower where a tool failed, where a signal has no tool, and where two explanations are left.
 
 What to leave out

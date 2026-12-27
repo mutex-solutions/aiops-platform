@@ -31,6 +31,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/command-fleet/internal/site"
 	commands "github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0"
 	dialer "github.com/mutex-solutions/aiops-platform/sdk/def/dialer/v0"
+	fleet "github.com/mutex-solutions/aiops-platform/sdk/def/fleet/v0"
 	fleettemplates "github.com/mutex-solutions/aiops-platform/sdk/def/fleettemplates/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
@@ -196,6 +197,8 @@ func state(a *fleetv1.Agent) string {
 	switch {
 	case a.GetRevoked():
 		return "revoked"
+	case a.GetLastSeen() == "" && a.GetKind() == string(fleet.Cluster): // its collectors send data and no sign of life (ADR-005)
+		return "enrolled"
 	case a.GetLastSeen() == "":
 		return "never seen"
 	case a.GetInactive():

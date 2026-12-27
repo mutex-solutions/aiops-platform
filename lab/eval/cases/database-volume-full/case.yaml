@@ -9,3 +9,5 @@ inject:   {run: inject.sh, timeout: 2m}
 tookHold: {run: took-hold.sh, timeout: 15m}
 heal:     {run: heal.sh, timeout: 5m}
 healed:   {run: healed.sh, timeout: 15m}
+# The jobs fail first, and the alert of the database holds for minutes longer.
+settle: 12m

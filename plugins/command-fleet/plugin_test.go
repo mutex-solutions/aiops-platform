@@ -282,21 +282,21 @@ func TestAListIsWholeAndPlain(t *testing.T) {
 	a.fail = func(w http.ResponseWriter) {
 		page++
 		next := `, "nextPageToken": "acme.a-` + fmt.Sprint(page) + `"`
-		if page == 3 {
+		if page == 4 {
 			next = ""
 		}
-		_, _ = fmt.Fprintf(w, `{"agents": [{"id": "acme.a-%d", "name": "web\u001b[2K", "kind": "host", "revoked": %v, "inactive": true, "lastSeen": %q}]%s}`, page, page == 1, map[bool]string{true: "2026-01-02T03:04:05Z"}[page == 2], next)
+		_, _ = fmt.Fprintf(w, `{"agents": [{"id": "acme.a-%d", "name": "web\u001b[2K", "kind": %q, "revoked": %v, "inactive": true, "lastSeen": %q}]%s}`, page, map[bool]string{true: "cluster", false: "host"}[page == 4], page == 1, map[bool]string{true: "2026-01-02T03:04:05Z"}[page == 2], next)
 	}
 	code, out, errOut := dispatch(t, a, nil, at(a), "", "agent", "list")
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if code != 0 || len(lines) != 4 || strings.Contains(out, "\x1b") || !strings.Contains(lines[1], "revoked") || !strings.Contains(lines[2], "inactive") || !strings.Contains(lines[3], "never seen") {
+	if code != 0 || len(lines) != 5 || strings.Contains(out, "\x1b") || !strings.Contains(lines[1], "revoked") || !strings.Contains(lines[2], "inactive") || !strings.Contains(lines[3], "never seen") || !strings.Contains(lines[4], "enrolled") {
 		t.Errorf("exit %d, %q, %s", code, lines, errOut)
 	}
 	var tokens []any
 	for _, q := range a.asked {
 		tokens = append(tokens, q.body["pageToken"])
 	}
-	if !slices.Equal(tokens, []any{nil, "acme.a-1", "acme.a-2"}) {
+	if !slices.Equal(tokens, []any{nil, "acme.a-1", "acme.a-2", "acme.a-3"}) {
 		t.Errorf("the pages were asked with %v", tokens)
 	}
 }

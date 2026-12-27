@@ -1,5 +1,5 @@
-# The rule looks for space that runs out within a day, by the slope of six hours, and then holds for half an
-# hour (ADR-026 decision 1). A step shows in that slope after about a quarter of an hour.
+# Less than 5 % is left, which the rule reports whatever the slope of six hours says, once it held for half an
+# hour (ADR-026 decisions 1 and 26).
 version: 1
 case: web-backup-window
 rootCause: none

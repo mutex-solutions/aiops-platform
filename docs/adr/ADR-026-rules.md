@@ -311,6 +311,7 @@ Each point is decided under the owner's delegation of 2026-12-05.
     | `host-down` | The series `alloy_build_info`, which each agent has of itself | `node_uname_info`, which stops when `hostMetrics` is switched off and would call the host down |
     | `host-down` | Without the collectors of a cluster, whose series have the label `collector`, though they have the id of a client too (ADR-005 decision 12) | A page for a host that does not exist when a cluster is taken away. Nothing alerts on a cluster that falls silent yet: that is a rule of its own, on `cluster:<name>` |
     | `*-filesystem-space` | "Runs out" is less than 1 % left. So a filesystem that is full already, and grows no more, is reported | Zero left, which a full one that stands at a few kilobytes never reaches |
+    | `*-filesystem-space` | Less than 5 % left is reported whatever the trend is (2026-12-27), the threshold of upstream for a filesystem that is almost full. A volume that was full and was cleared within the six hours has a trend that rises, so its second time gave no alert, or one an hour late | The trend alone |
     | `*-filesystem-space`, `*-filesystem-read-only` | Without filesystems in memory and of servers elsewhere | An alert of each host for one full server |
 
 27. **`host-filesystem-read-only` and its twin end after a day**, repaired or not, for the reason of

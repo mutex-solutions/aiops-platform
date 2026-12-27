@@ -17,7 +17,8 @@ second person approves.
   engine.** It was written from the published schema and source of one, and is tested against a stand-in.
 - **The accuracy of the investigations is not known.** The case set of 24 cases has not been run on any model yet.
   **Open:** the smoke baseline of two models, each with its repository, its revision, its licence and what passed on
-  it. It is a smoke baseline and no promise, and no floor of accuracy is set.
+  it, and for the default arm that its server is a development build of vLLM that loads the code of the repository
+  (ADR-027 decision 12). It is a smoke baseline and no promise, and no floor of accuracy is set.
 - **Version 0 of everything.** No service definition is stable. A plugin that is built for 0.1.0 is built or attested
   again for the next minor release.
 - **One process, one tenant.** Several replicas, a second tenant and the hosted form are not in 0.1.0.

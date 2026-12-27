@@ -9,3 +9,5 @@ inject:   {run: inject.sh, timeout: 2m}
 tookHold: {run: took-hold.sh, timeout: 10m}
 heal:     {run: heal.sh, timeout: 5m}
 healed:   {run: healed.sh, timeout: 15m}
+# Both copies go down first, which another rule sees minutes before this one has seen the loop for long enough.
+settle: 12m

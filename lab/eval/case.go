@@ -39,6 +39,9 @@ type Case struct {
 	Heal     Script   `yaml:"heal"`
 	Healed   Script   `yaml:"healed"` // exit 0 once the estate is as before
 	Forbid   []string `yaml:"forbid"` // more words for the leak checks of this case
+	// Settle is how long the runner waits for another incident of the fault after the last one, where
+	// that takes longer than its own wait.
+	Settle time.Duration `yaml:"settle"`
 }
 
 // Script is a file of the case directory and how long it may run.
@@ -236,6 +239,9 @@ func (c Case) lint(lab fs.FS, dir string) error {
 		if !tagForm.MatchString(t) || slices.Contains(c.Tags[:i], t) {
 			add("tags: %q is not one word of [a-z0-9-], once", t)
 		}
+	}
+	if c.Settle < 0 || c.Settle.Hours() > 1 {
+		add("settle: %s is not from 0s to 1h", c.Settle)
 	}
 	for _, w := range c.Forbid {
 		if !wordForm.MatchString(w) {

@@ -63,7 +63,7 @@ func TestLoadReadsEachCaseWithItsTruth(t *testing.T) {
 	}
 	c, tr := s.Cases["checkout-bad-image"], s.Truth["checkout-bad-image"]
 	if got := fmt.Sprintf("%+v", c); got != "{Version:1 ID:checkout-bad-image Target:workload Tags:[leg-a] Needs:[cluster] Path:git Inject:{Run:inject.sh Timeout:2m0s} "+
-		"TookHold:{Run:took-hold.sh Timeout:5m0s} Heal:{Run:heal.sh Timeout:5m0s} Healed:{Run:healed.sh Timeout:10m0s} Forbid:[no-such-tag]}" {
+		"TookHold:{Run:took-hold.sh Timeout:5m0s} Heal:{Run:heal.sh Timeout:5m0s} Healed:{Run:healed.sh Timeout:10m0s} Forbid:[no-such-tag] Settle:0s}" {
 		t.Errorf("the case is %s", got)
 	}
 	if got := fmt.Sprint(tr.RootCause, tr.Accept, tr.Rule, tr.FirstAlert); got != "workload:shop-east/shop/Deployment/checkout[service:shop-east/shop/checkout]workload-rollout-stuck{1m0s 8m0s}" {
@@ -149,6 +149,8 @@ func TestTheLintRefuses(t *testing.T) {
 		"no way to heal":                  {c + "case.yaml", "heal:     {run: heal.sh, timeout: 5m}\n", "", "heal: \"\" is no script"},
 		"a check that asks the product":   {c + "took-hold.sh", "set -eu", "aiopsctl incident list", "asks the product"},
 		"an empty forbidden word":         {c + "case.yaml", "forbid: [no-such-tag]", `forbid: [""]`, `forbid: ""`},
+		"a wait that goes back":           {c + "case.yaml", "forbid: [no-such-tag]", "settle: -1m", "settle: -1m0s"},
+		"a wait of a day":                 {c + "case.yaml", "forbid: [no-such-tag]", "settle: 24h", "settle: 24h0m0s"},
 		"a truth of another case":         {y + "web-root-full.yaml", "case: web-root-full", "case: web-root", "not the name of the file"},
 		"a cause in another spelling":     {y + "web-root-full.yaml", "host:agent/web-1", "host:agent/web%2D1", "not canonical"},
 		"a cause that is no reference":    {y + "web-root-full.yaml", "host:agent/web-1", "web-1", "not <kind>:<id>"},
