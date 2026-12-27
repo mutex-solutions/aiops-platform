@@ -615,8 +615,8 @@ var obligations = []check{
 		// ceiling is a setting of its process ends there with what it read.
 		e.tool("look", nil)
 		b := quick
-		// The wrap-up begins after a second, and a busy machine has five for the answer.
-		b.Deadline, b.WrapUp, b.Steps, b.ToolCalls = 6*time.Second, 5*time.Second, 20, 20 // which it does not reach before the wrap-up
+		// The wrap-up begins after a second, and a busy machine has three for the answer.
+		b.Deadline, b.WrapUp, b.Steps, b.ToolCalls = 4*time.Second, 3*time.Second, 20, 20 // which it does not reach before the wrap-up
 		e.budget("acme", b)
 		e.model(func(ctx context.Context, _ int, r *llmproviders.CompletionRequest) (*llmproviders.Message, error) {
 			if len(r.Tools) == 0 {
