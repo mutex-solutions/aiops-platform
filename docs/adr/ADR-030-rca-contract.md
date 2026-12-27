@@ -502,8 +502,12 @@ three only rise, and an alert that joins raised them all.
 
 **Added 2026-12-27: the message says which labels name a thing** (decision 10). A live investigation gave a host by the
 id of its agent, as the alert has it, and by a `host_name` that the alert does not have, so no alert held each pair and
-the right answer was `unresolved`. Decision 10 stays as it is. The block `answer` asks for labels copied from one alert
+the right answer was `unresolved`. The block `answer` asks for labels copied from one alert
 and for no other, and names the parts that a service or a workload needs which raised no alert.
+A model did it again with that text in front of it, so step 1 of decision 10 has one exception: beside the id of the
+agent, which names a host alone, a label that the alert does not have is passed over. One that it has with another
+value still names nothing, and so does a label of no alert for every other kind: `deployment=payments` beside the
+namespace of the alert would else be the workload that alerts.
 
 **Added 2026-12-27: the rules of the incident agent and the block `answer` say what `unknown` is for** where nothing is
 broken. Decision 8 has it as the answer to a case with no fault, and no text told a model so: it named the job that

@@ -651,6 +651,12 @@ the runner has made a reading on a real process of the product with its database
     | The message did not say which labels name a thing, nor what `unknown` is for | The contract, which the grader reads and the model was not told |
     | The database of the shop writes down who connects, as many do | The estate: without it nothing showed the cause of `orders-hold-connections`, and a right answer was a guess |
 
+    *The reading is no gate of 0.1.0 (the owner, 2026-12-27):* "I only need it to work through the right flow", and
+    which model does well is for users to try and to share. So leg E stays "not run" where it is reported, the notes
+    give no number, and decision 11 holds for a reading of ours whenever one is made. What stands for the flow is leg A,
+    live. One more reason came out of the tries: an answer that repeats the thing in the alert is right in 19 of the 24
+    cases, so a rate over this set says little about how well a model investigates.
+
     No text of the product names a case, a thing of the shop or a cause. An answer that was wrong on evidence that was
     there stays wrong, and nothing is mended for it.
 
