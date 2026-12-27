@@ -204,6 +204,14 @@ func (c *chartAPI) put(path string, o kubetest.Object) {
 	c.n++
 	meta, _ := o["metadata"].(map[string]any)
 	meta["resourceVersion"] = fmt.Sprint(c.n)
+	if text, is := o["stringData"].(map[string]any); is { // which an API server keeps as data
+		data := map[string]any{}
+		for k, v := range text {
+			data[k] = []byte(fmt.Sprint(v))
+		}
+		o["data"] = data
+		delete(o, "stringData")
+	}
 	c.kept[path] = o
 }
 
