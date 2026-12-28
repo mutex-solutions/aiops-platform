@@ -598,8 +598,8 @@ release-publish:
 	COSIGN="$$b/cosign" scripts/release/publish.sh "$(RELEASE_VERSION)" "$(RELEASE_IMAGES)" "$(RELEASE_FILES)" "$${CONFIRMATION:-}"
 
 # How each recipe downloads a file, with its name and its address after it. A transfer that
-# is cut off begins again; the SHA-256 that follows it judges what came.
-DOWNLOAD := curl -fsSL --retry 5 --retry-all-errors -o
+# is cut off, or that stands still for half a minute, begins again; the SHA-256 that follows it judges what came.
+DOWNLOAD := curl -fsSL --connect-timeout 30 --speed-limit 10000 --speed-time 30 --retry 5 --retry-all-errors -o
 
 # The HTTP suite of the gateway definition on the pinned gateway proxy (register entry
 # gateway-proxy): its release binary, fetched by version and by SHA-256 into $(RUNTIME_DIR),
@@ -638,6 +638,8 @@ SENDER_ROUTER_URL        := https://github.com/prometheus/alertmanager/releases/
 SENDER_DASHBOARD_VERSION := 13.3.1
 SENDER_DASHBOARD_SHA256  := 6acf8939dd2f73332cbcafc27a33973fb1115b8867e7ffa3223c6e2ecbed8531
 SENDER_DASHBOARD_URL     := https://dl.grafana.com/oss/release/grafana-$(SENDER_DASHBOARD_VERSION).linux-amd64.tar.gz
+# The posting code has some hundred modules, of which the module proxy broke one or two off in run after run where all
+# came as streams of one connection. What came is kept, so the build begins again with the rest.
 .PHONY: sender-suite connector
 sender-suite:
 	@set -eu; d="$(abspath $(RUNTIME_DIR))/senders"; mkdir -p "$$d"; \
@@ -648,7 +650,7 @@ sender-suite:
 		mkdir -p "$$d/$$1-$$4"; tar xzf "$$d/$$1.tar.gz" -C "$$d/$$1-$$4" --strip-components=1; }; \
 	fetch router $(SENDER_ROUTER_SHA256) $(SENDER_ROUTER_URL) $(SENDER_ROUTER_VERSION); \
 	fetch dashboard $(SENDER_DASHBOARD_SHA256) $(SENDER_DASHBOARD_URL) $(SENDER_DASHBOARD_VERSION); \
-	go -C test/senders/testdata/gitops build -trimpath -o "$$d/gitops" .; \
+	for i in 1 2 3 4; do GODEBUG=http2client=0 go -C test/senders/testdata/gitops build -trimpath -o "$$d/gitops" . && break; [ $$i -lt 4 ]; sleep 10; done; \
 	n=$$(go test -list '^Test' ./test/senders | grep -c '^Test'); s=0; \
 	out=$$(AIOPS_SENDER_ROUTER="$$d/router-$(SENDER_ROUTER_VERSION)/alertmanager" AIOPS_SENDER_DASHBOARD="$$d/dashboard-$(SENDER_DASHBOARD_VERSION)" \
 		AIOPS_SENDER_GITOPS="$$d/gitops" go test -race -count=1 -v -timeout 15m ./test/senders 2>&1) || s=$$?; \
