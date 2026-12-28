@@ -1,6 +1,6 @@
 # aiops-platform 0.1.1
 
-A site now hears of a newer version. Everything else is as in
+A site now hears of a newer version, and two libraries are newer. Everything else is as in
 [0.1.0](https://github.com/mutex-solutions/aiops-platform/blob/main/docs/release-notes-0.1.0.md), whose notes say what the
 platform does, what it does not, and what it needs.
 
@@ -34,6 +34,9 @@ nothing has left.
   sends nothing, and `AIOPS_UPDATE_CHECK=log` writes it to the log in place of sending it. Only the server images of the
   project's releases ask: a distribution that you build, a fork and the profile `dev` never do.
 - **A new README**, which says what the platform is and where to begin.
+- **grpc 1.83.2 and OpenTelemetry 1.47.0**, which close seven advisories of the versions in 0.1.0. The two serious ones let a
+  stranger exhaust or crash a gRPC server. A site of 0.1.0 runs one only for a remote plugin, on a Unix socket or behind mutual
+  TLS, and does not use the other part, xDS.
 
 ## Upgrade, and back
 

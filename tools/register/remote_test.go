@@ -72,9 +72,9 @@ func TestRemoteWire(t *testing.T) {
 		{"the two entries and their importers", func(t testing.TB) {
 			for id, want := range map[string]entry{
 				"grpc-go": {Names: []string{"grpc", "grpc-go"}, Form: "library", Behind: "none", Modules: []string{"google.golang.org/grpc"},
-					Pin: "v1.82.1", Licence: "Apache-2.0", Verdict: "ok-with-conditions", Modes: []string{"link"}, Mark: "needs-approval"},
+					Pin: "v1.83.2", Licence: "Apache-2.0", Verdict: "ok-with-conditions", Modes: []string{"link"}, Mark: "needs-approval"},
 				"protobuf-go": {Names: []string{"protobuf", "protocol-buffers", "protobuf-go", "protoc-gen-go"}, Form: "library", Behind: "none",
-					Modules: []string{"google.golang.org/protobuf"}, Pin: "v1.36.11", Licence: "BSD-3-Clause", Verdict: "ok", Modes: []string{"link", "tool"},
+					Modules: []string{"google.golang.org/protobuf"}, Pin: "v1.36.12", Licence: "BSD-3-Clause", Verdict: "ok", Modes: []string{"link", "tool"},
 					Mark: "needs-approval"},
 			} {
 				i := slices.IndexFunc(r.Entries, func(e entry) bool { return e.ID == id })
@@ -99,11 +99,11 @@ func TestRemoteWire(t *testing.T) {
 			}
 		}},
 		{"a build that selects another version than the pin", func(t testing.TB) {
-			in := inputs{graph: map[string]string{"google.golang.org/grpc": "v1.82.1", "google.golang.org/protobuf": "v1.36.11"},
-				builds: map[string][]string{"google.golang.org/grpc": {"v1.82.1", "v1.81.0"}, "google.golang.org/protobuf": {"v1.36.11", "v1.36.6"}}}
+			in := inputs{graph: map[string]string{"google.golang.org/grpc": "v1.83.2", "google.golang.org/protobuf": "v1.36.12"},
+				builds: map[string][]string{"google.golang.org/grpc": {"v1.83.2", "v1.81.0"}, "google.golang.org/protobuf": {"v1.36.12", "v1.36.6"}}}
 			bad := check(r, in)
-			for _, want := range []string{"google.golang.org/grpc: the build selects v1.81.0, the pin is v1.82.1",
-				"google.golang.org/protobuf: the build selects v1.36.6, the pin is v1.36.11"} {
+			for _, want := range []string{"google.golang.org/grpc: the build selects v1.81.0, the pin is v1.83.2",
+				"google.golang.org/protobuf: the build selects v1.36.6, the pin is v1.36.12"} {
 				if !slices.ContainsFunc(bad, func(b string) bool { return strings.HasPrefix(b, want) }) {
 					t.Errorf("U7 finds %q, want %q", bad, want)
 				}

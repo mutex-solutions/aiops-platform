@@ -178,17 +178,17 @@ func recordsOf(instance string, all []logs.Record) []sdklog.Record {
 		o.SetTimestamp(r.Time)
 		o.SetSeverity(otellog.Severity(min(max(int(r.Level)+int(otellog.SeverityInfo), 1), 24)))
 		o.SetSeverityText(r.Level.String())
-		o.SetBody(otellog.StringValue(text(r.Message)))
+		o.SetBody(attribute.StringValue(text(r.Message)))
 		// The first attribute of a name counts. The logger of a plugin writes plugin before what
 		// the plugin adds, so no line can name another one, nor a tenant.
 		seen := map[string]bool{metrics.LabelTenant: true}
 		if r.Tenant != "" {
-			o.AddAttributes(otellog.String(metrics.LabelTenant, text(r.Tenant)))
+			o.AddAttributes(attribute.String(metrics.LabelTenant, text(r.Tenant)))
 		}
 		for _, a := range r.Attrs {
 			if k := text(a.Key); !seen[k] {
 				seen[k] = true
-				o.AddAttributes(otellog.String(k, text(a.Value)))
+				o.AddAttributes(attribute.String(k, text(a.Value)))
 			}
 		}
 		log.Emit(context.Background(), o)

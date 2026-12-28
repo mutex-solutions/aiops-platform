@@ -226,7 +226,7 @@ func (o *out) send(ctx context.Context, n int, export func(context.Context) erro
 	case o.part != partial{}: // the exporter of the records says it in words alone
 		err = o.part
 	case err == nil && o.status == 0:
-		err = errors.New("nothing was sent") // an exporter that was shut down says nothing of it
+		err = errors.New("nothing was sent") // an exporter may return no error and send nothing
 	}
 	switch {
 	case err == nil:

@@ -130,12 +130,12 @@ func TestFindingNamesTheVersionReadAt(t *testing.T) {
 	exceptions = nil
 	for _, x := range reviewed {
 		if x.module == "google.golang.org/grpc" {
-			x.version = "v1.82.0"
+			x.version = "v1.83.1"
 		}
 		exceptions = append(exceptions, x)
 	}
 	got := scan(t)["google.golang.org/grpc/encoding/proto"]
-	want := "; the exception names it at google.golang.org/grpc v1.82.0, the version it was read at, and this build links v1.82.1 (ADR-044 decisions 21 and 36)"
+	want := "; the exception names it at google.golang.org/grpc v1.83.1, the version it was read at, and this build links v1.83.2 (ADR-044 decisions 21 and 36)"
 	if len(got) != 1 || !strings.HasSuffix(got[0].String(), want) {
 		t.Errorf("the codec of a moved pin: %v, want a finding that ends with %q", got, want)
 	}
@@ -175,7 +175,7 @@ func TestExceptionsHoldReviewedVersions(t *testing.T) {
 	}
 }
 
-// A binary that links gRPC v1.82.1 fails on the default-mux kind without the tag
+// A binary that links gRPC v1.83.2 fails on the default-mux kind without the tag
 // grpcnotrace, through the init of golang.org/x/net/trace, and passes with it and the
 // encoding/proto exception (ADR-044 decision 14; ADR-020 decision 27). It loads the
 // whole program of cmd/aiops twice, so -short skips it.

@@ -97,10 +97,8 @@
 // returns as a *kernel.PanicError, is logged with its value, since the kernel keeps no
 // stack of it, and the ConfigUpdated of its step carries INTERNAL with no reason (answer
 // 2). The host builds on every platform on which grpc-go builds, in place of every
-// platform of the Go modules of the SDK: grpc-go v1.82.1, the version that the register
-// pins, does not build for plan9, whose package syscall does not declare the errors that
-// its clientconn.go names, so neither does the host, a limit of grpc-go at that version
-// (answer 4).
+// platform of the Go modules of the SDK (answer 4). Up to v1.82 grpc-go did not build for
+// plan9; from v1.83.0, and so at the version that the register pins, it does.
 //
 // The owner answers of 2026-12-05, a ninth dated addition under ADR-041 decision 35, read
 // the methods of the error that the plugin's Apply or Decode or an adapter's Provide

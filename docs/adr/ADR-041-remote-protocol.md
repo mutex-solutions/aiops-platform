@@ -2488,6 +2488,9 @@ list against the code and the texts at `bbfd839` shows these facts:
       the Makefile, of `ci.yml`, of the package documentation in `doc.go` and of the
       tests of the module, which say every platform of the SDK modules, say so, and so
       does this ADR at decision 23. This changes comments and no code.
+      Note of 2026-12-29: the register pins grpc-go v1.83.2, and from v1.83.0 grpc-go
+      builds for `GOOS=plan9`, so that limit is gone. The rule of answer 4 stands. The
+      step of CI and the Makefile still build the module for windows and darwin only.
 
     Made with this addition: the status of this ADR, second notes of this date at
     decisions 10 and 23, and the note of this date at ADR-063 decision 30, of answer G.

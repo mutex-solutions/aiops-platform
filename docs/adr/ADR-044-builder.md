@@ -1654,6 +1654,8 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
       no reading under this decision; its licence reading is ADR-063 decision 35's.
     - The deny-list reads server binaries (decision 11). The binary of decision 31, a
       plugin built on `sdk/remotehost` and the process of a remote plugin are none.
+    - Note of 2026-12-29: the pin moved to v1.83.2 for three advisories of grpc-go. The
+      four things were read again at that version, and the exception names it.
 37. **Tests.** A test that is committed before its code is marked as ADR-063 decision
     29 says. Each test of the first list fails on its base.
     - **The modules.** The served `go.mod` of each of the six. The zips of decision 29.
