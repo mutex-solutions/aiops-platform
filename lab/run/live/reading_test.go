@@ -129,6 +129,22 @@ func TestTheOrderOfAReading(t *testing.T) {
 	}
 }
 
+// The alert that a case is about may come well after another one of the same fault, and the case says how long.
+func TestACaseWaitsForItsLaterAlert(t *testing.T) {
+	b := newBench(t)
+	b.script("front-is-away", "inject.sh", "touch "+b.estate+"/fault-front\n(sleep 1; touch "+b.estate+"/fault-late) > /dev/null 2>&1 &\n")
+	b.script("front-is-away", "heal.sh", "rm -f "+b.estate+"/fault-*\n")
+	said, err := os.ReadFile(filepath.Join(b.lab, "eval/cases/front-is-away/case.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.script("front-is-away", "case.yaml", string(said)+"settle: 3s\n")
+	records, err := b.run(t.Context(), "try", "default", "front-is-away")
+	if err != nil || len(records) != 1 || len(records[0].Alerts) != 1 || len(records[0].More) != 1 {
+		t.Fatalf("%+v, %v; want one record with the two incidents\n%s", records, err, &b.log)
+	}
+}
+
 // A case-run that decides nothing is void with its reason and is made again, and an estate that never gets
 // fit ends the reading.
 func TestAVoidRunsAgain(t *testing.T) {
@@ -276,6 +292,23 @@ func TestAStoppedReadingGoesOn(t *testing.T) {
 	b.set["product"].(map[string]any)["commit"] = strings.Repeat("c3", 20)
 	if records, err := b.run(t.Context()); err == nil || !strings.Contains(err.Error(), "of another product") || len(records) != 0 {
 		t.Errorf("records of another product are kept: %q, %v", ids(records), err)
+	}
+}
+
+// A case may be whole only once a later one is healed, as the jobs of the report are that another case broke.
+func TestAnEstateIsHealedAsAWhole(t *testing.T) {
+	b := newBench(t)
+	b.script("front-is-away", "healed.sh", "until test ! -e "+b.estate+"/fault-worker; do sleep 0.1; done\n")
+	for _, id := range []string{"front-is-away", "worker-has-rest"} {
+		said, err := os.ReadFile(filepath.Join(b.lab, "eval/cases", id, "case.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.script(id, "case.yaml", strings.Replace(string(said), "healed.sh, timeout: 9s", "healed.sh, timeout: 2s", 1))
+	}
+	put(b, filepath.Join(b.estate, "fault-worker"), "", 0o644)
+	if records, err := b.run(t.Context(), "try", "default", "front-is-away", "worker-has-rest"); err != nil || len(records) != 2 {
+		t.Fatalf("%q, %v\n%s", ids(records), err, &b.log)
 	}
 }
 

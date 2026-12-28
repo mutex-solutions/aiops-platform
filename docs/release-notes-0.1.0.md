@@ -1,9 +1,5 @@
 # aiops-platform 0.1.0
 
-> **Draft.** 0.1.0 is not released. This text goes with the files of the release, and the lines marked **open** are
-> filled in or struck before the tag. [`release-0.1.0-owner.md`](design/release-0.1.0-owner.md) lists what is decided
-> before that, and [`s8b-report.md`](design/s8b-report.md) says of each clause of the release test what showed it.
-
 The first community release: a site for one organisation that takes in alerts and the telemetry of hosts and
 clusters, puts the alerts on one thing into one incident, investigates it with an agent, and applies a change that a
 second person approves.
@@ -15,9 +11,11 @@ second person approves.
   you need a page, connect a pager that you have: the notices of an incident reach it as a webhook, and the optional
   bundle `aiops-oncall-external` drives an on-call engine that you run. **That bundle was never run against a real
   engine.** It was written from the published schema and source of one, and is tested against a stand-in.
-- **The accuracy of the investigations is not known.** The case set of 24 cases has not been run on any model yet.
-  **Open:** the smoke baseline of two models, each with its repository, its revision, its licence and what passed on
-  it. It is a smoke baseline and no promise, and no floor of accuracy is set.
+- **The accuracy of the investigations is not measured.** You bring the model, and how good an answer is depends on it.
+  Each of our 24 cases was tried once or twice in a lab, and the product and the cases were mended while that went on, so
+  there is no number that means anything, and we give none. Read an analysis as that of a colleague who may be wrong: it
+  cites what it read. The weak spot that the tries showed is an alert where nothing is broken, such as a planned job,
+  which a model likes to blame all the same.
 - **Version 0 of everything.** No service definition is stable. A plugin that is built for 0.1.0 is built or attested
   again for the next minor release.
 - **One process, one tenant.** Several replicas, a second tenant and the hosted form are not in 0.1.0.
@@ -48,8 +46,8 @@ for `mirror.sh --release`. As files: `aiopsctl` with `bootstrap.sql`, the two si
 Compose files with every script and file that the install page names (`deploy-0.1.0.tar.gz`), the rule files, the Go modules and the Python SDK, the SBOMs, the licence
 texts, the sources of what is under MPL-2.0, the sums and the provenance.
 
-**Check what you load.** `release.pub` is the public key of the project; compare it with the one that **open: the
-place where the owner publishes the key** has. No signature is in a public log.
+**Check what you load.** `release.pub` is the public key of the project; compare it with
+[`docs/release.pub`](https://github.com/mutex-solutions/aiops-platform/blob/main/docs/release.pub) of the repository. No signature is in a public log.
 
 ```sh
 cosign verify-blob --key release.pub --insecure-ignore-tlog --bundle SHA256SUMS.sigstore.json SHA256SUMS
@@ -102,6 +100,11 @@ A harness that wraps an outside agent is not in 0.1.0.
   ends: run `connect.sh --renew` then.
 - **A database, a home or a state directory of an earlier commit does not fit.** 0.1.0 is the first form that an upgrade
   starts from.
+- **A change that an executor refuses says that, and not why.** The reason is in the log of the server, on a line with
+  `a change is refused`. A restart of a Deployment with the strategy `Recreate` is one: it would stop the service.
+- **A scan that did not look at everything closes no finding by absence**, and the score is marked stale. The command line
+  of kubescape has such gaps outside of a public cloud with `scan framework nsa`: it asks for the description of a cloud
+  cluster and for the kubelets. Scan the whole cluster, with `scan control` and the controls that it can look at.
 - **A mail and a webhook have no buttons.** The notice of an analysis names the changes that can be asked for, each with its
   `aiopsctl` command. In a thread of the chat bundle they are buttons, and so is the approval.
 - linux/amd64 alone.

@@ -3,10 +3,9 @@
 A page for the maintainer who runs evaluation tier V1, the 24 cases of `lab/eval/cases` on the product as it
 is released (ADR-027). Nothing here ships, and no pull request waits for it.
 
-**State on 2026-12-25.** The cases, the estate, the runner, the grader and the judge of leg E are written and
-tested with stand-ins, and the runner on a real process of the product with its database. No cluster, no virtual
-machine and no model has run any of this. So the first `live check` and the first `live try` of each case are
-part of the work, and whatever they show is mended before the first reading. No weights are chosen.
+**State on 2026-12-27.** The weights of both arms are chosen. Single tries of about half of the cases ran on real
+estates with the default arm, and what they showed is mended in the cases, the runner and the product. The mended
+cases, the other ones and the second arm still need their try, and no reading was made.
 
 ## 1. What is needed
 
@@ -85,7 +84,8 @@ helm install aiops-agent <release>/aiops-agent-0.1.0.tgz -n telemetry --create-n
 ```
 
 Add the row `- {id: "pillar-incident:tool-kubernetes-read", config: {kubeconfig: cluster}}` to
-`$SITE/patch/aiops.patch.yml`. Nothing gives the site a credential that writes to the cluster.
+`$SITE/patch/aiops.patch.yml` after the last run of `prepare.sh`, which writes that file anew, and `connect.sh` runs
+it once more. Start the kernel again. Nothing gives the site a credential that writes to the cluster.
 
 ```sh
 lab/host/machine.sh create --state $HOST --edge-host $EDGE --edge-address <address> --edge-ca $SITE/tls/ca.pem
@@ -94,6 +94,12 @@ aiopsctl agent list                       # the id of web-1, for site.yaml
 ```
 
 Let both send for an hour before the first check: a rule looks back as far as six.
+
+Then make one try of `checkout-bad-image` and read the first message of its transcript. It has to name
+`tool-kubernetes-read` and a change by `kustomize-controller`. Without the first the row is not there: put it above
+the line `# The model of this reading`, since `bind.sh` writes all below that line anew. Without the second the
+webhook of the controller is refused: `kubectl -n flux-system logs deployment/notification-controller`.
+No check of the runner says either, and a reading of a site that lacks one is of a lesser product.
 
 ## 4. The weights
 
@@ -194,7 +200,8 @@ go run ./lab/eval/cmd/grade accept lab < joined/results.jsonl > joined/accepted.
 ## 7. What goes into the repository
 
 `reading.md` and `accepted.md`, and the rows of `results.jsonl`, for the release notes: both models by name, and
-what passed on each. The records hold what the estate of the lab said and stay with the maintainer. No sentence
+what passed on each. The grader does not know an exception of ADR-027 decision 12, so write it below the table of
+`reading.md` by hand. The records hold what the estate of the lab said and stay with the maintainer. No sentence
 compares two readings that are closer than roughly 20 points.
 
 ## 8. Taking it away

@@ -173,9 +173,11 @@ type Live struct {
 	Patience time.Duration `yaml:"patience"`
 }
 
-// Look is a request whose answer has to match Finds. {{.Host}} in either is the id of the agent.
+// Look is a request whose answer has to match Finds. {{.Host}} in each of them is the id of the agent, and
+// {{.From}} and {{.To}} are the last hour in milliseconds.
 type Look struct {
 	URL   string `yaml:"url"`
+	Body  string `yaml:"body"`  // JSON for a route that takes a POST, "" for a GET
 	Token string `yaml:"token"` // a file, "" for none
 	CA    string `yaml:"ca"`    // a file, "" for the authorities of the system
 	Finds string `yaml:"finds"`

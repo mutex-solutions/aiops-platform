@@ -11,10 +11,14 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/entity"
 )
 
+const agentID = "fleet_collector_id"
+
 // Reference builds the entity that n names, the zero value where that is none or more than one (ADR-030
 // decision 10): the one that the alerts which have every name give, or, where no alert has them all, the
 // one of the names alone. A host is on an alert or nowhere, since the id of an agent is nothing that a
 // model should compose. A name is compared as it stands: one that is near is the name of another thing.
+// Beside the id of the agent of a host, which names it alone, a label that the alert does not have is passed
+// over: models add the name of the machine that they read in the text of the alert.
 func Reference(n incidents.Named, alerts []incidents.Told) entity.Ref {
 	kind, names := entity.Kind(n.Kind), map[string]string{}
 	for _, l := range n.Names {
@@ -30,7 +34,8 @@ func Reference(n incidents.Named, alerts []incidents.Told) entity.Ref {
 	held := false
 	for _, a := range alerts {
 		labels := a.Labels()
-		if slices.ContainsFunc(n.Names, func(l incidents.Label) bool { v, ok := labels[l.Label]; return !ok || v != l.Value }) {
+		byAgent := kind == entity.Host && names[agentID] != "" && labels[agentID] == names[agentID]
+		if slices.ContainsFunc(n.Names, func(l incidents.Label) bool { v, ok := labels[l.Label]; return ok && v != l.Value || !ok && !byAgent }) {
 			continue
 		}
 		held = true
@@ -62,7 +67,7 @@ func entityOf(kind entity.Kind, at map[string]string, mapped []entity.Ref) entit
 	case entity.Workload:
 		own = stamped(at["cluster"], at["namespace"], at["workload_kind"], at["workload"])
 	case entity.Host:
-		own = cmp.Or(stamped("agent", at["fleet_collector_id"]), stamped("k8s", at["cluster"], at["node"]), stamped("ext", at["host_id"]))
+		own = cmp.Or(stamped("agent", at[agentID]), stamped("k8s", at["cluster"], at["node"]), stamped("ext", at["host_id"]))
 	case entity.Namespace:
 		own = stamped(at["cluster"], at["namespace"])
 	case entity.Cluster:

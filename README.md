@@ -6,15 +6,19 @@
 An open-source AIOps platform for on-prem estates, built on the Grafana®
 observability stack, where every feature is a plugin.
 
-> **Status: before the first release.** The code of 0.1.0 is built and there is
-> no release of it yet, so there is nothing to install. It ran on test machines
-> alone, with no live model and no site of anybody. The
-> [S8b report](docs/design/s8b-report.md) says what was shown and what is owed, and
-> the [release notes](docs/release-notes-0.1.0.md) are a draft.
+> **Status: 0.1.0, the first community release.** It ran on test machines alone, and
+> no site of anybody runs on it yet. Read the
+> [release notes](docs/release-notes-0.1.0.md) first: they say what it does, what it
+> does not, and how to check what you load. Then
+> [install a site](docs/install/self-host-full.md). The
+> [S8b report](docs/design/s8b-report.md) says what was shown and how.
 
 ![System context, self-hosted profile](docs/architecture/diagrams/png/01-c1-context-self-host-full.png)
 
 ## What it will be
+
+0.1.0 has the pillars Incident, Change and Compliance, for one organisation on one site, and pages nobody by
+itself yet.
 
 - **One agent per host or cluster.** Unmodified Grafana Alloy with a one-command
   install, shipping metrics, logs, traces, profiles and eBPF signals.
@@ -40,7 +44,7 @@ observability stack, where every feature is a plugin.
 | S2 | The authoring path, and remote plugins in Go and Python | [Done](docs/design/s2b-exit-report.md) |
 | S3 | Infrastructure on one process: SQL, jobs, events, secrets, storage | Built; [exit report](docs/design/s3-report.md) |
 | S4 to S8 | Tenancy, policy, telemetry base, agent runtime, incidents | Built; exit reports of [S4a](docs/design/s4a-report.md), [S5](docs/design/s5-report.md), [S6a](docs/design/s6a-report.md), [S7](docs/design/s7-report.md), [S8a](docs/design/s8a-report.md) and [S8b](docs/design/s8b-report.md) |
-| 0.1.0 | First community release: something you can run | Waits for the live runs and the owner |
+| 0.1.0 | First community release: something you can run | [Released](docs/release-notes-0.1.0.md) |
 
 Details are in the [roadmap](docs/architecture/08-profiles-roadmap-adrs.md).
 

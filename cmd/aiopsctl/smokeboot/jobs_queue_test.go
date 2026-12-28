@@ -797,7 +797,7 @@ func TestJobsQueueIdleJobsHoldNobodyUpOnDSN(t *testing.T) {
 	}
 	enqueueJobs(t, c.Jobs, "acme", 1000, jobs.Job{Kind: "hold", Priority: 3, RunAt: time.Now().Add(time.Hour)})
 	s.exec("UPDATE " + jobsTable + " SET scheduled_at = now(), state = 'available'")
-	time.Sleep(5 * time.Second) // each of them was taken once
+	eventually(t, time.Minute, "each of them taken once", func() bool { return s.count(jobsTable+" WHERE attempted_at IS NULL") == 0 })
 	const n = 50
 	var longest time.Duration
 	for i := range n {

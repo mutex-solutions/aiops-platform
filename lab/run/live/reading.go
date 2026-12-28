@@ -128,7 +128,15 @@ func (r *reading) arm(ctx context.Context, a arm, ids []string, n int) error {
 	if err := r.program(ctx, a.Bind); err != nil {
 		return fmt.Errorf("the site does not take the model: %w", err)
 	}
-	// What a reading that broke off left is healed before the first case.
+	// What a reading that broke off left is healed before the first case: all of it before any of it is waited
+	// for, since a case may be whole only once another one is healed.
+	for _, id := range ids {
+		if r.estate.lacks(r.cases[id]) == "" {
+			if _, err := r.mend(ctx, r.cases[id]); err != nil {
+				r.say("%s does not heal: %v", id, err)
+			}
+		}
+	}
 	for _, id := range ids {
 		if r.estate.lacks(r.cases[id]) == "" {
 			if err := r.whole(ctx, r.cases[id]); err != nil {
@@ -318,20 +326,30 @@ func (r *reading) one(ctx context.Context, a arm, c eval.Case, run int) (rec eva
 
 // whole returns once the estate is as before the case, which it heals where it is not.
 func (r *reading) whole(ctx context.Context, c eval.Case) (err error) {
+	if was, err := r.mend(ctx, c); was || err != nil {
+		return err
+	}
 	w, err := r.estate.on(ctx, c)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, w.end()) }()
+	return w.script(ctx, c.Healed, false)
+}
+
+// mend heals the case where the estate is not as before it within a minute, and says whether it was.
+func (r *reading) mend(ctx context.Context, c eval.Case) (was bool, err error) {
+	w, err := r.estate.on(ctx, c)
+	if err != nil {
+		return false, err
+	}
+	defer func() { err = errors.Join(err, w.end()) }()
 	soon := c.Healed
 	soon.Timeout = min(soon.Timeout, time.Minute)
 	if w.script(ctx, soon, false) == nil {
-		return nil
+		return true, nil
 	}
-	if err := w.script(ctx, c.Heal, true); err != nil {
-		return err
-	}
-	return w.script(ctx, c.Healed, false)
+	return false, w.script(ctx, c.Heal, true)
 }
 
 // quiet returns once the estate is whole and the product has no open incident: an alert that still fires
@@ -360,7 +378,7 @@ func (r *reading) quiet(ctx context.Context, c eval.Case) error {
 
 // collect waits for the incidents of the fault and their investigations, and fills the record.
 func (r *reading) collect(ctx context.Context, rec *eval.Record, c eval.Case, began, took time.Time) error {
-	all, err := r.wait(ctx, began)
+	all, err := r.wait(ctx, began, max(r.Waits.Settle, c.Settle))
 	if err != nil {
 		return err
 	}
@@ -394,7 +412,7 @@ func (r *reading) collect(ctx context.Context, rec *eval.Record, c eval.Case, be
 
 // wait returns the incidents that opened since began, once none is investigated any more and no other one
 // came for a while. There may be none.
-func (r *reading) wait(ctx context.Context, began time.Time) ([]incidents.Record, error) {
+func (r *reading) wait(ctx context.Context, began time.Time, settle time.Duration) ([]incidents.Record, error) {
 	end, calm, n := time.Now().Add(r.Waits.Alert), time.Time{}, 0
 	for {
 		all, err := r.since(ctx, began)
@@ -411,7 +429,7 @@ func (r *reading) wait(ctx context.Context, began time.Time) ([]incidents.Record
 		switch {
 		case len(all) != n || busy:
 			calm, n = time.Now(), len(all)
-		case n > 0 && time.Since(calm) >= r.Waits.Settle:
+		case n > 0 && time.Since(calm) >= settle:
 			return all, nil
 		}
 		if !r.pause(ctx, end) {

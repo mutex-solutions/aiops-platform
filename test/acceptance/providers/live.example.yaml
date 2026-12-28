@@ -45,7 +45,8 @@ live:
     scan: [./scan.sh]
     break-host: [./break-host.sh]
     heal-host: [./heal-host.sh]
-  # The four signals of the host, read as the dashboards read them, through the gateway.
+  # The four signals of the host, read as the dashboards read them, through the gateway. {{.From}} and {{.To}} are
+  # the last hour in milliseconds. Its traces are those of a program there that sends them to the agent.
   signals:
     metrics:
       url: https://edge.example.com:8443/prometheus/api/v1/query?query=count(alloy_build_info%7Bfleet_collector_id%3D%22{{.Host}}%22%7D)
@@ -63,10 +64,11 @@ live:
       ca: ./gateway-ca.pem
       finds: '"traceID":'
     profiles:
-      url: https://edge.example.com:8443/pyroscope/render?query=process_cpu%3Acpu%3Ananoseconds%3Acpu%3Ananoseconds%7Bfleet_collector_id%3D%22{{.Host}}%22%7D&from=now-1h
+      url: https://edge.example.com:8443/querier.v1.QuerierService/LabelValues
+      body: '{"name": "__profile_type__", "matchers": ["{fleet_collector_id=\"{{.Host}}\"}"], "start": "{{.From}}", "end": "{{.To}}"}'
       token: ./profiles.token
       ca: ./gateway-ca.pem
-      finds: '"numTicks":[1-9]'
+      finds: '"names":\["'
   # Where the store answers a query of the series that the kernel writes of itself: the ack of a webhook, the way
   # into an incident and the first notice are read there. No url leaves them to a person.
   latencies:

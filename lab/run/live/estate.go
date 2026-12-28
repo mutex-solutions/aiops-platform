@@ -111,7 +111,10 @@ func command(ctx context.Context, c *exec.Cmd, stdin string, log io.Writer) erro
 func (w *work) script(ctx context.Context, s eval.Script, change bool) error {
 	ctx, cancel := context.WithTimeoutCause(ctx, s.Timeout, fmt.Errorf("%s did not end in %s", s.Run, s.Timeout))
 	defer cancel()
-	name := filepath.Join(w.cases, w.ID, s.Run)
+	name, err := filepath.Abs(filepath.Join(w.cases, w.ID, s.Run)) // it runs in the directory of the work
+	if err != nil {
+		return err
+	}
 	if w.Path != "host" {
 		return w.run(ctx, []string{"sh", name}, "")
 	}

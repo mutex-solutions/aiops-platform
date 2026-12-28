@@ -73,6 +73,11 @@ func newAPI(t *testing.T) *api {
 		answer(200, map[string]any{"incidents": []any{in}})(w, r)
 	})
 	mux.HandleFunc("GET /v1/incidents/{id}", answer(200, whole))
+	analysed, half := whole, 0.5
+	rca, _ := json.Marshal(incidents.RCA{Summary: "The cart is down.", Cause: "Its disk is full\x1b[2K [r1].", RootCause: incidents.Named{Kind: "service"}, Reference: key, SuspectChangeID: "c-1", SuspectListed: true, Confidence: &half,
+		Evidence: []incidents.Evidence{{Result: "r1", Shows: "No space is left.", Found: true, Tool: "tool-logs-query", Query: `{app="cart"}`}, {Result: "r9", Shows: "It says so."}}, FollowUps: []string{"Clear the disk."}})
+	analysed.Runs = []incidents.Run{{ID: "run-1", State: incidents.RunComplete, Contract: incidents.RCAv1, Text: string(rca), RCA: rca}}
+	mux.HandleFunc("GET /v1/incidents/analysed", answer(200, analysed))
 	mux.HandleFunc("GET /v1/incidents/{id}/timeline", func(w http.ResponseWriter, r *http.Request) {
 		all := []incidents.Entry{{Seq: 1, At: at, Kind: incidents.TopicOpened, Rule: "open", Text: "The incident opens"}, {Seq: 2, At: at, Kind: incidents.KindRequested, Actor: "amy", Text: "A person asks for an investigation"}}
 		if r.URL.Query().Get("after") != "0" {
@@ -156,6 +161,35 @@ func dispatch(t *testing.T, a *api, cfg map[string]any, env map[string]string, a
 
 func at(a *api) map[string]string {
 	return map[string]string{"AIOPS_API_URL": a.srv.URL, "AIOPS_API_TOKEN": secret}
+}
+
+// A model answers with the object that it was asked for, and a person reads words.
+func TestAnAnalysisIsShownInWords(t *testing.T) {
+	a := newAPI(t)
+	code, out, errOut := dispatch(t, a, nil, at(a), "incident", "show", "analysed")
+	want := `investigation run-1 is complete
+
+The cart is down.
+
+cause
+Its disk is full\uFFFD[2K [r1].
+
+root cause  service:prod/shop/cart
+suspect     c-1
+confidence  0.50, by the word of the model
+
+evidence, 2
+  [r1] No space is left.
+      tool-logs-query: {app="cart"}
+  [r9] It says so.
+      the run has no such result
+
+next
+  - Clear the disk.
+`
+	if want = strings.ReplaceAll(want, `\uFFFD`, "\uFFFD"); code != 0 || !strings.HasSuffix(out, want) {
+		t.Errorf("exit %d, %q, and the incident is shown as\n%s\nwant its end\n%s", code, errOut, out, want)
+	}
 }
 
 // Each step of a person reaches its route, and what a sender wrote changes no terminal.

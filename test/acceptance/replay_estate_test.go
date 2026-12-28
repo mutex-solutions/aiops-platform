@@ -204,6 +204,14 @@ func (c *chartAPI) put(path string, o kubetest.Object) {
 	c.n++
 	meta, _ := o["metadata"].(map[string]any)
 	meta["resourceVersion"] = fmt.Sprint(c.n)
+	if text, is := o["stringData"].(map[string]any); is { // which an API server keeps as data
+		data := map[string]any{}
+		for k, v := range text {
+			data[k] = []byte(fmt.Sprint(v))
+		}
+		o["data"] = data
+		delete(o, "stringData")
+	}
 	c.kept[path] = o
 }
 
@@ -281,6 +289,10 @@ func (r *replay) joins(t *testing.T) (string, string, time.Time) {
 		t.Fatalf("the job of the chart says %q", said)
 	}
 	r.clusterID = strings.TrimSpace(cluster)
+	// An upgrade of the chart runs the job again, which finds the client there.
+	if said = r.job(t, "command-cluster", "agent", "cluster", "enrol", "--edge-url="+r.edge, "--cluster="+r.play.Workload.Labels["cluster"], "--pods=4"); !strings.Contains(said, "its client gets a token") {
+		t.Errorf("the job of an upgrade says %q", said)
+	}
 	return h.id, r.clusterID, began
 }
 

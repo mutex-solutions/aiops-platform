@@ -726,7 +726,6 @@ var guards = append(append(guarded(), departures...), []check{
 	{"harnesses/guard-no-answer", func(e *env) {
 		// A run that gives none has a digest of its steps, and a harness that does not return is left.
 		e.tool("look", nil)
-		e.budget("acme", tenants.RunBudget{Deadline: 300 * time.Millisecond})
 		release, late := make(chan struct{}), make(chan error, 1)
 		e.harness(e.site.Default, is("one"), func(ctx context.Context, req *harnesses.Request, out harnesses.Sink) error {
 			if err := looks(ctx, req, out); err != nil {
@@ -741,6 +740,7 @@ var guards = append(append(guarded(), departures...), []check{
 		if r := e.ran("acme", e.ask("why"), harnesses.Failed); !strings.Contains(r.Digest, "[r1] look: ok, up") || r.Failure == "" {
 			e.fail("a run with no answer = %+v, want a digest of what it read and why", r)
 		}
+		e.budget("acme", tenants.RunBudget{Deadline: 300 * time.Millisecond})
 		t := e.ask("hang")
 		r, err := e.reg.Dispatch(e.as("acme"), t)
 		if err != nil || r.StoppedBy != harnesses.Deadline || r.Answer != nil || r.Digest == "" {

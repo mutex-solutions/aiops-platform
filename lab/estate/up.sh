@@ -98,7 +98,10 @@ secret() {
   printf 'apiVersion: v1\nkind: Secret\nmetadata: {name: %s, namespace: %s}\ndata: {%s: %s}\n' "$2" "$1" "$3" "$(tr -d '\r\n' < "$4" | base64 -w 0)" | kubectl apply -f -
 }
 secret shop shop-db password "$state/shop-db.password"
-secret flux-system aiops token "$token"
+# The provider generic of the controller sends the headers of its Secret, and no key token of it.
+printf 'Authorization: Bearer %s' "$(tr -d '\r\n' < "$token")" > "$state/controller.headers"
+secret flux-system aiops headers "$state/controller.headers"
+rm -f "$state/controller.headers"
 sed "s|@GIT_ADDRESS@|$address|" "$here/controller/shop.yaml" | kubectl apply -f -
 
 i=0

@@ -73,7 +73,7 @@ const rcaSchema = `{
 const RCAKeys = `Answer with one JSON object, with no text around it, and with every one of these keys:
 summary: text; what happened and to whom, in one to three sentences.
 cause: text; why it happened and how the evidence shows it. Say so when it is not known.
-rootCause: object with "kind", one of service, workload, host, namespace, cluster, unknown, and "names", a list of {"label", "value"} that name the entity as the alerts spell it; an empty list for unknown.
+rootCause: what is broken, or unknown where that is not known and where nothing is broken; object with "kind", one of service, workload, host, namespace, cluster, unknown, and "names", a list of {"label", "value"} copied from the labels of one alert, with no label that this alert does not have. For a service or a workload that raised no alert: cluster and namespace, with service, or with workload_kind and workload. An empty list for unknown.
 evidence: list of {"result", "shows"}; the id of a tool result, such as r7, and what it shows in one sentence.
 suspectChangeId: text; the id of a change of the list that you were given, or empty.
 actionsTaken: list of texts; what you looked at.

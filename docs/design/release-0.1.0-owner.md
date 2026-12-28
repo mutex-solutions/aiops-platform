@@ -4,6 +4,12 @@
 - For: the project owner.
 - State: nothing is tagged, pushed or published. The code of S8a and S8b is one pull request, which follows the one of S4a
   to S7, by the lead's decision under the delegation of 2026-12-05. [`s8b-report.md`](s8b-report.md) has the evidence.
+- Answers of 2026-12-27: points 6 to 21 as recommended. Point 1: the release may go out once everything before it is
+  done, the reading of leg E with it, and no further word is needed. Point 2: the key is made by a script that the
+  owner runs, and kept in the password store of the organisation; the environment `release` is declared in its
+  infrastructure repository.
+- Later on 2026-12-27: the reading of leg E is no condition of 0.1.0 (ADR-027 decision 39). It is enough that the flow
+  works, which the live runs of leg A show. Results of models are for users to share, on a board that comes after 0.1.0.
 - How to answer: a word for each number is enough, such as "3: yes". What is said is recorded in the text named in its
   row. A point with no answer keeps what its last column says.
 

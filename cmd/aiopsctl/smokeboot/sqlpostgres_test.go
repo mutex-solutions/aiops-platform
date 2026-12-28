@@ -550,6 +550,7 @@ func openSite(t testing.TB) *pgSite {
 	}
 	s.launcher.AvailabilityRecheckFn = func(k kernel.AnyKey) error { return s.root.Notify(t.Context(), k) }
 	kerneltest.Mount(s.root, p)
+	t.Cleanup(s.tells)
 	return s
 }
 

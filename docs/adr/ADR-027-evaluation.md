@@ -288,6 +288,12 @@ files, truth files and prompts may enter the repository; each is written new for
        is fine.
     4. *Nothing in it is code that runs.* The server starts with the loading of code from the
        repository switched off. A model that needs it is not used.
+       *Exception of 2026-12-27, by the owner:* the first reading of `Qwen/Qwen4-35B-A3B` at
+       `c93e56b88723044caa5fb44d752795e41f7a0cc8` runs on a server that was there before it. That one is a development
+       build of vLLM, `0.1.dev26393+gf247de72b`, and loads the code of the repository. Its 33 files of weights have
+       the hashes that the publisher states. The row has the version of the server, and the report and the release
+       notes say both. This holds for that commit in that reading; whoever repeats it with a released vLLM may see
+       other answers.
     5. *It is in no artifact of ours*: not in the repository, an image, a chart, a mirror, an offline
        bundle or a CI cache. A script holds the name, the revision and the hashes, and fetches from the
        publisher.
@@ -586,7 +592,9 @@ the runner has made a reading on a real process of the product with its database
 
       Taken: (a).
     - *It waits for the investigations of all incidents* and three minutes more for another one, and does not know
-      which alert is meant. The next case waits until no incident is open, but those of a control, which may
+      which alert is meant. A case whose alert comes later than that behind another one of the same fault says so
+      itself (`settle`, 2026-12-27: the jobs of the report fail minutes before the alert of the database holds, and
+      two tries ended as `no-alert` for it). The next case waits until no incident is open, but those of a control, which may
       never end. An incident that stays open makes the next run a `void` of `heal:`.
     - *A void is run again at once*, three times at most. Then the estate is not fit, and the reading ends.
     - *A reading that broke off goes on* from its records in a new directory (`keep`), of the same product and weights
@@ -631,6 +639,26 @@ the runner has made a reading on a real process of the product with its database
       One rule that does not fire leaves 3 of 72 and is a fault that its column shows; three leave a rate of the cases that are left. (a) As
       stated; (b) no graded run at all as the only bound, with which 3 of 72 were a baseline. Taken: (a).
     - *The version of the grader stays*, since no reading was made with it and no outcome is another one.
+
+39. **The cases were tried before the first reading** (2026-12-27; decided under the owner's delegation of 2026-12-05).
+    Each case ran on a real estate first, and what that showed was mended. So the first reading is of a product whose
+    makers saw it on these cases, and its table says so.
+
+    | What was mended | Of what kind |
+    |---|---|
+    | The controller of the estate sent its notices with no token; a case healed before its own alert; a check after a case looked once | The estate and the runner. None is of the product |
+    | The time of an old change was that of the last look of the controller; an almost full filesystem gave no alert the second time | The product, for every site |
+    | The message did not say which labels name a thing, nor what `unknown` is for | The contract, which the grader reads and the model was not told |
+    | The database of the shop writes down who connects, as many do | The estate: without it nothing showed the cause of `orders-hold-connections`, and a right answer was a guess |
+
+    *The reading is no gate of 0.1.0 (the owner, 2026-12-27):* "I only need it to work through the right flow", and
+    which model does well is for users to try and to share. So leg E stays "not run" where it is reported, the notes
+    give no number, and decision 11 holds for a reading of ours whenever one is made. What stands for the flow is leg A,
+    live. One more reason came out of the tries: an answer that repeats the thing in the alert is right in 19 of the 24
+    cases, so a rate over this set says little about how well a model investigates.
+
+    No text of the product names a case, a thing of the shop or a cause. An answer that was wrong on evidence that was
+    there stays wrong, and nothing is mended for it.
 
 ## Part two (open, P2 start)
 

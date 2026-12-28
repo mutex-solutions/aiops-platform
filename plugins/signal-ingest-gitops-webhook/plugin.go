@@ -175,8 +175,8 @@ func (c change) targets() (out []entity.Ref) {
 }
 
 // applied is one line of the message of a controller that applied something:
-// "Deployment/shop/cart-web configured".
-const applied = `(?m)^([A-Z][A-Za-z]+)/([^/\s]+)/([^/\s]+) (?:created|configured|deleted)$`
+// "Deployment/shop/cart-web configured", or "Namespace/shop created" for an object of no namespace.
+const applied = `(?m)^([A-Z][A-Za-z]+)/(?:([^/\s]+)/)?([^/\s]+) (?:created|configured|deleted)$`
 
 // change reads the event, and says whether it reports one: a controller also tells of a new
 // artifact, or that it waits for another object.
@@ -196,6 +196,10 @@ func (e event) change() (change, bool) {
 	}
 	switch {
 	case o.Kind != "Kustomization" && o.Kind != "HelmRelease":
+		return c, false
+	case e.Reason == "ReconciliationSucceeded" && len(c.Resources) == 0:
+		// The controller looked and all was as it should be. It says so at each interval, for the revision
+		// that it applied days ago too. What it applied it told in an event with a line for each object.
 		return c, false
 	case e.Severity == "error" && e.Reason == "HealthCheckFailed":
 		c.Outcome = signals.Degraded

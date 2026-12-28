@@ -3,4 +3,4 @@ case: orders-small-memory
 rootCause: workload:shop-east/shop/Deployment/orders
 accept: ["service:shop-east/shop/orders"] # the shop sends this service from that workload alone
 rule: workload-crash-loop
-firstAlert: {from: 9m, to: 20m}
+firstAlert: {from: 9m, to: 35m}

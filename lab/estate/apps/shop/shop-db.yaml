@@ -36,7 +36,7 @@ spec:
       containers:
         - name: postgres
           image: postgres:16.15-trixie@sha256:43f9275df91e012c3da3d86bea5d7bb5e67a473296cc906c5f9e80b8176b1a37
-          args: [postgres, -c, max_connections=30, -c, shared_buffers=32MB, -c, max_wal_size=64MB, -c, min_wal_size=32MB]
+          args: [postgres, -c, log_connections=on, -c, max_connections=30, -c, shared_buffers=32MB, -c, max_wal_size=64MB, -c, min_wal_size=32MB]
           env:
             - {name: POSTGRES_DB, value: shop}
             - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: shop-db, key: password}}}

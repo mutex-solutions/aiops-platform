@@ -42,7 +42,6 @@ func MountSignals(t *testing.T) (conformance.Subject, *kernel.Root) {
 		{Body: fixture(t, "template-synced"), Outcome: signals.Synced, Targets: append([]string{"workload:prod/shop/Deployment/cart-web"}, where...)},
 		{Body: fixture(t, "template-failed"), Outcome: signals.Failed, Targets: where},
 		{Body: fixture(t, "event-applied"), Outcome: signals.Synced, Targets: append([]string{"workload:prod/shop/Deployment/cart-web"}, where...)},
-		{Body: fixture(t, "event-succeeded"), Outcome: signals.Synced, Targets: where},
 		{Body: fixture(t, "event-unhealthy"), Outcome: signals.Degraded, Targets: where[1:]},
 		{Body: fixture(t, "event-failed"), Outcome: signals.Failed, Targets: where},
 		{Body: fixture(t, "pipeline"), Outcome: signals.Degraded, Targets: []string{"service:prod//orders-db", "host:ext/db01.example.com"}},
@@ -71,9 +70,10 @@ func TestOneChange(t *testing.T) {
 	if _, err := reg.PutMap(ctx, signals.Map{Kind: signals.Labels, Labels: signals.LabelMap{{To: "service", From: []string{"app"}}}}); err != nil {
 		t.Fatal(err)
 	}
-	second, err := f.Deliver(ctx, "gitops-webhook", fixture(t, "event-succeeded"))
-	if err != nil || second.Signals[0].ID != first.Signals[0].ID {
-		t.Errorf("the end of a change is the signal %+v, want that of its begin, %+v; %v", second.Signals, first.Signals, err)
+	again := strings.Replace(string(fixture(t, "event-applied")), "Deployment/shop/cart-web", "Service/shop/cart-web", 1)
+	second, err := f.Deliver(ctx, "gitops-webhook", []byte(again))
+	if err != nil || len(second.Signals) != 1 || second.Signals[0].ID != first.Signals[0].ID {
+		t.Errorf("the second part of a change is the signal %+v, want that of the first, %+v; %v", second.Signals, first.Signals, err)
 	}
 	for _, r := range first.Signals[0].Targets {
 		if r.Kind() == entity.Service {
@@ -110,13 +110,24 @@ func texts(refs []entity.Ref) (out []string) {
 	return out
 }
 
-// An event that reports no change is taken and says nothing.
+// An event that reports no change is taken and says nothing. The controller looks again at each interval, and
+// that would give a change of last week the time of now.
 func TestAnEventThatIsNoChange(t *testing.T) {
 	f, _ := site(t)
-	for _, body := range [][]byte{fixture(t, "event-waiting"), []byte(`{"involvedObject":{"kind":"GitRepository","namespace":"n","name":"a"},"severity":"info","reason":"NewArtifact","reportingController":"source-controller"}`)} {
+	for _, body := range [][]byte{fixture(t, "event-waiting"), fixture(t, "event-succeeded"), []byte(`{"involvedObject":{"kind":"GitRepository","namespace":"n","name":"a"},"severity":"info","reason":"NewArtifact","reportingController":"source-controller"}`)} {
 		if g, err := f.Deliver(tenantsfake.As(t.Context(), "acme"), "gitops-webhook", body); err != nil || len(g.Signals) != 0 {
 			t.Errorf("%.60s gives %+v, %v; want nothing", body, g.Signals, err)
 		}
+	}
+}
+
+// An object of no namespace makes a change too, of no workload.
+func TestAChangeOfTheWholeCluster(t *testing.T) {
+	f, _ := site(t)
+	body := strings.Replace(string(fixture(t, "event-succeeded")), "Reconciliation finished in 1.2s, next run in 10m0s", "ClusterRole/reader configured", 1)
+	g, err := f.Deliver(tenantsfake.As(t.Context(), "acme"), "gitops-webhook", []byte(body))
+	if err != nil || len(g.Signals) != 1 || strings.Join(texts(g.Signals[0].Targets), " ") != "namespace:prod/shop cluster:prod" {
+		t.Errorf("the change is %+v, %v", g.Signals, err)
 	}
 }
 
