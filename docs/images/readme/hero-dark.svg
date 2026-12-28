@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 544" width="1200" height="544" role="img">
+<title>Something breaks, it finds the cause, a person approves, it repairs and checks</title>
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#15352d"/><stop offset="1" stop-color="#0e1614"/></linearGradient></defs>
+<rect x="1.5" y="1.5" width="1197" height="541" rx="32" fill="url(#g)" stroke="#2b4c43" stroke-width="3"/>
+<rect x="48" y="56" width="240" height="312" rx="28" fill="#1a2723" stroke="#2b4c43" stroke-width="3"/>
+<path d="M305 198l14 14-14 14" fill="none" stroke="#43d3ae" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="336" y="56" width="240" height="312" rx="28" fill="#1a2723" stroke="#2b4c43" stroke-width="3"/>
+<path d="M593 198l14 14-14 14" fill="none" stroke="#43d3ae" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="624" y="56" width="240" height="312" rx="28" fill="#43d3ae" stroke="#43d3ae" stroke-width="3"/>
+<path d="M881 198l14 14-14 14" fill="none" stroke="#43d3ae" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="912" y="56" width="240" height="312" rx="28" fill="#1a2723" stroke="#2b4c43" stroke-width="3"/>
+<!-- 1: a server fails -->
+<rect x="80" y="127" width="168" height="48" rx="12" fill="#1a2723" stroke="#3b524b" stroke-width="4"/>
+<circle cx="108" cy="151" r="8" fill="#3b524b"/>
+<path d="M136 151h52" stroke="#3b524b" stroke-width="8" stroke-linecap="round"/>
+<rect x="94" y="189" width="168" height="48" rx="12" fill="#1a2723" stroke="#eef6f3" stroke-width="5" stroke-dasharray="13 10"/>
+<circle cx="122" cy="213" r="8" fill="#eef6f3"/>
+<path d="M150 213h52" stroke="#3b524b" stroke-width="8" stroke-linecap="round"/>
+<rect x="80" y="251" width="168" height="48" rx="12" fill="#1a2723" stroke="#3b524b" stroke-width="4"/>
+<circle cx="108" cy="275" r="8" fill="#3b524b"/>
+<path d="M136 275h84" stroke="#3b524b" stroke-width="8" stroke-linecap="round"/>
+<circle cx="238" cy="126" r="31" fill="#eef6f3" stroke="#1a2723" stroke-width="7"/><path d="M238 110v18" stroke="#1a2723" stroke-width="8" stroke-linecap="round"/><circle cx="238" cy="141" r="5" fill="#1a2723"/>
+<!-- 2: the line that explains it -->
+<path d="M376 116h140" stroke="#3b524b" stroke-width="10" stroke-linecap="round"/>
+<path d="M376 152h100" stroke="#3b524b" stroke-width="10" stroke-linecap="round"/>
+<rect x="356" y="174" width="200" height="44" rx="12" fill="#1f4539"/>
+<path d="M376 196h158" stroke="#43d3ae" stroke-width="10" stroke-linecap="round"/>
+<path d="M376 240h116" stroke="#3b524b" stroke-width="10" stroke-linecap="round"/>
+<path d="M376 276h140" stroke="#3b524b" stroke-width="10" stroke-linecap="round"/>
+<path d="M376 312h82" stroke="#3b524b" stroke-width="10" stroke-linecap="round"/>
+<circle cx="478" cy="206" r="50" fill="#1a2723" fill-opacity=".25" stroke="#eef6f3" stroke-width="10"/><path d="M515 243l28 30" stroke="#eef6f3" stroke-width="15" stroke-linecap="round"/>
+<!-- 3: the question to a person -->
+<path d="M668 96h152a20 20 0 0 1 20 20v150a20 20 0 0 1-20 20h-88l-34 34v-34h-30a20 20 0 0 1-20-20v-150a20 20 0 0 1 20-20z" fill="#1a2723"/>
+<text x="744" y="158" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="35" font-weight="600" text-anchor="middle" fill="#eef6f3">Restart?</text>
+<rect x="664" y="192" width="160" height="66" rx="16" fill="#43d3ae"/><text x="744" y="236" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="33" font-weight="700" text-anchor="middle" fill="#0c1f1a">Approve</text>
+<!-- 4: it runs again -->
+<rect x="948" y="127" width="168" height="48" rx="12" fill="#1a2723" stroke="#43d3ae" stroke-width="4"/>
+<circle cx="976" cy="151" r="8" fill="#43d3ae"/>
+<path d="M1004 151h52" stroke="#3b524b" stroke-width="8" stroke-linecap="round"/>
+<rect x="948" y="189" width="168" height="48" rx="12" fill="#1a2723" stroke="#43d3ae" stroke-width="4"/>
+<circle cx="976" cy="213" r="8" fill="#43d3ae"/>
+<path d="M1004 213h52" stroke="#3b524b" stroke-width="8" stroke-linecap="round"/>
+<rect x="948" y="251" width="168" height="48" rx="12" fill="#1a2723" stroke="#43d3ae" stroke-width="4"/>
+<circle cx="976" cy="275" r="8" fill="#43d3ae"/>
+<path d="M1004 275h84" stroke="#3b524b" stroke-width="8" stroke-linecap="round"/>
+<circle cx="1106" cy="126" r="31" fill="#43d3ae" stroke="#1a2723" stroke-width="7"/><path d="M1093 127l9 10 18-21" fill="none" stroke="#0c1f1a" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<g font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="39" font-weight="700" text-anchor="middle" fill="#eef6f3">
+<text x="168" y="436">Something</text><text x="168" y="484">breaks</text>
+<text x="456" y="436">It finds</text><text x="456" y="484">the cause</text>
+<text x="744" y="436">A person</text><text x="744" y="484">approves</text>
+<text x="1032" y="436">It repairs,</text><text x="1032" y="484">then checks</text>
+</g>
+</svg>
