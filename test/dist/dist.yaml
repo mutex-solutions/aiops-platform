@@ -54,7 +54,7 @@ providers:
 consumers:
   # The toy consumer of tenantMint of the test distribution.
   migrationSql: [aiops/durable]
-  platformSql: [aiops/durable, aiops/reload, aiops/tenant-lifecycle, aiops/auth, aiops/gateway-renderer, aiops/fleet-sweeper, aiops/auth-keys, aiops/plugin-manager, aiops/chat-surface-slack]
+  platformSql: [aiops/durable, aiops/reload, aiops/tenant-lifecycle, aiops/auth, aiops/gateway-renderer, aiops/fleet-sweeper, aiops/auth-keys, aiops/plugin-manager, aiops/chat-surface-slack, aiops/update-check]
   # The consumers of a release come with their rows (ADR-068 decision 6).
   tokens: [aiops-test/tokens-probe, aiops/gateway-renderer, aiops/fleet-agentapi, aiops/fleet, aiops/fleet-sweeper, aiops/stack-provisioning, aiops/auth-endpoints, aiops/auth-keys, aiops/identity-service-token]
   gateway: [aiops-test/gateway-probe, aiops/stack-provisioning, aiops/auth-keys]

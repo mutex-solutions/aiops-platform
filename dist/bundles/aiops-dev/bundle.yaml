@@ -11,9 +11,11 @@
 # costs nothing, so its price is 0. Nobody has to listen there either: a run then ends and says that the
 # model was not reached. llm-provider-replay answers from recorded calls with no model at all: enable it
 # with the files of the recording in cassettes, and name provider: replay in the gateway.
+# The machine of a developer is no installation, so it does not ask the project for a newer version (ADR-069).
 # reload-watch-files applies a layer file as soon as it is saved, with no command (00-decisions.md section
 # 4.4): it submits one generation, which is judged and rolled back as any other, and the log says what
 # became of it. No other bundle has the row: on a server a change goes through aiopsctl.
+- {id: update-check, enabled: false}
 - {id: llm-provider-openai-compatible, enabled: true, config: {baseURL: "http://localhost:8000/v1"}}
 - id: llm-gateway
   config:

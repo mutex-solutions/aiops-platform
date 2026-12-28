@@ -29,6 +29,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/dist"
+	updatecheck "github.com/mutex-solutions/aiops-platform/plugins/update-check"
 	oncallproviders "github.com/mutex-solutions/aiops-platform/sdk/def/oncallproviders/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/test/internal/charts"
@@ -171,6 +172,30 @@ func TestTheChartHasTheServerMakeItsHome(t *testing.T) {
 	for _, e := range charts.At(c, "env").([]any) {
 		if charts.At(e, "name") == "AIOPS_HOME" && charts.At(e, "value") != home {
 			t.Errorf("AIOPS_HOME is %v and --home %s", charts.At(e, "value"), home)
+		}
+	}
+}
+
+// kernel.updateCheck reaches the server, and an off without quotes, which YAML takes for false, is off too
+// (ADR-069 decision 8).
+func TestTheChartPassesTheUpdateCheck(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	for value, want := range map[string]string{"": "on", `"on"`: "on", `"off"`: "off", "off": "off", "log": "log", "null": "on"} {
+		values := webhook
+		if value != "" {
+			values += "kernel: {updateCheck: " + value + "}\n"
+		}
+		env := map[string]string{}
+		c := charts.At(workloads(render(t, h, values))["aiops/kernel"], "spec", "template", "spec", "containers").([]any)[0]
+		for _, e := range charts.At(c, "env").([]any) {
+			v, ok := charts.At(e, "value").(string)
+			if !ok && charts.At(e, "value") != nil {
+				t.Errorf("with %q the variable %v is no text", value, e)
+			}
+			env[fmt.Sprint(charts.At(e, "name"))] = v
+		}
+		if mode, method, _ := updatecheck.Flags(func(n string) string { return env[n] }); mode != want || method != "helm" {
+			t.Errorf("with updateCheck: %s the server is told %s, installed by %s; want %s", value, mode, method, want)
 		}
 	}
 }
@@ -995,7 +1020,7 @@ func TestTheChartsOfAReleaseArePackaged(t *testing.T) {
 	if s, err := run(serverImage); err != nil {
 		t.Fatalf("%v: %s", err, s)
 	}
-	h.Chart = filepath.Join(out, "aiops-0.1.0.tgz")
+	h.Chart = filepath.Join(out, "aiops-0.1.1.tgz")
 	all, err := h.Render(t, "aiops", "aiops-backends", webhook)
 	if err != nil {
 		t.Fatal(err)
@@ -1004,8 +1029,8 @@ func TestTheChartsOfAReleaseArePackaged(t *testing.T) {
 		t.Errorf("the archive runs %v", got)
 	}
 	// Helm unpacks the charts that it packages, with every file as it was.
-	for archive, want := range map[string][]string{"aiops-0.1.0.tgz": {"aiops/THIRD_PARTY_LICENSES/SOURCES", "aiops/secrets.sh", "aiops/values-aiops-only.yaml", "aiops/charts/loki/charts/rollout-operator/Chart.yaml",
-		"aiops/charts/tempo/Chart.yaml", "aiops/charts/grafana/Chart.yaml"}, "aiops-agent-0.1.0.tgz": {"aiops-agent/THIRD_PARTY_LICENSES/Apache-2.0-LICENSE", "aiops-agent/values.schema.json", "aiops-agent/charts/k8s-monitoring/Chart.yaml"}} {
+	for archive, want := range map[string][]string{"aiops-0.1.1.tgz": {"aiops/THIRD_PARTY_LICENSES/SOURCES", "aiops/secrets.sh", "aiops/values-aiops-only.yaml", "aiops/charts/loki/charts/rollout-operator/Chart.yaml",
+		"aiops/charts/tempo/Chart.yaml", "aiops/charts/grafana/Chart.yaml"}, "aiops-agent-0.1.1.tgz": {"aiops-agent/THIRD_PARTY_LICENSES/Apache-2.0-LICENSE", "aiops-agent/values.schema.json", "aiops-agent/charts/k8s-monitoring/Chart.yaml"}} {
 		b, err := exec.CommandContext(t.Context(), "tar", "-tzf", filepath.Join(out, archive)).Output()
 		if err != nil {
 			t.Fatal(err)

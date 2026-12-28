@@ -99,7 +99,7 @@ EOF
   k -n database wait --for=condition=Ready pod/db --timeout=300s
   k apply -f - < "$tmp/secrets.yaml"
   ranges=$(k get nodes -o 'jsonpath={.items[0].spec.podCIDR},{.items[0].status.addresses[?(@.type=="InternalIP")].address}/32'),$(k get service kubernetes -o 'jsonpath={.spec.clusterIP}')/32
-  server() { helm "$@" "$tmp"/out/aiops-0.1.0.tgz -n aiops-backends -f deploy/helm/install-check.yaml --set "networkPolicy.clusterRanges={$ranges}" --timeout 15m --wait; }
+  server() { helm "$@" "$tmp"/out/aiops-0.1.1.tgz -n aiops-backends -f deploy/helm/install-check.yaml --set "networkPolicy.clusterRanges={$ranges}" --timeout 15m --wait; }
   # Ready is said of the rows that the profile requires; here each row is ACTIVE.
   rows() {
     docker exec "$name-control-plane" sh -c 'cat /var/local-path-provisioner/*_aiops_kernel-home/*/run/status.json' > "$tmp/status.json"
@@ -135,11 +135,11 @@ fi
 # The agent chart, with a client that no site gave: the operator makes the three collectors of a
 # cluster with no eBPF, each takes its configuration and mounts the client, and an uninstall leaves
 # the Secret alone, beside the definition of the resource of the operator, which Helm never removes.
-helm template aiops-agent "$tmp"/out/aiops-agent-0.1.0.tgz > /dev/null 2>&1 && { echo "the archive's own values install" >&2; exit 1; }
+helm template aiops-agent "$tmp"/out/aiops-agent-0.1.1.tgz > /dev/null 2>&1 && { echo "the archive's own values install" >&2; exit 1; }
 k create namespace telemetry
 printf %s nobody | k -n telemetry create secret generic aiops-agent-client --from-literal=client_id=default.nobody --from-literal=edge_url=https://gateway.example.com --from-file=client_secret=/dev/stdin
 awk '/^# The values of the chart aiops-agent, written by/ { on = 1 } on' test/agent/testdata/cluster/default.yaml | sed 's#https://edge\.example\.com#https://gateway.example.com#g' > "$tmp/agent.yaml"
-helm install aiops-agent "$tmp"/out/aiops-agent-0.1.0.tgz -n telemetry -f "$tmp/agent.yaml" --no-hooks --timeout 10m --wait
+helm install aiops-agent "$tmp"/out/aiops-agent-0.1.1.tgz -n telemetry -f "$tmp/agent.yaml" --no-hooks --timeout 10m --wait
 for w in statefulset/aiops-agent-metrics daemonset/aiops-agent-node daemonset/aiops-agent-receiver; do
   i=0
   until k -n telemetry get "$w" > /dev/null 2>&1; do

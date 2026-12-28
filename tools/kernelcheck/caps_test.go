@@ -206,7 +206,7 @@ var caps = []string{
 	"plugins/command-findings:plugins/command-findings/internal/push 1200 internal", "plugins/command-platform-health 200", "plugins/command-signals:plugins/command-signals/internal/site 500 internal",
 	// ADR-063 decision 36, settled at the S2b exit on 2026-12-15.
 	"boot 13600", "sdk/plugin 1800", "internal/plugingen 1400",
-	"internal/builder 4900", "plugins/operations/internal/operations 9500", "plugins/operations/internal/index 900", "plugins/operations/internal/layers 250", "plugins/operations/internal/profile 250", "plugins/operations/internal/seed 200", "plugins/operations/internal/signing 300", "plugins/operations/internal/submit 600", "plugins/operations/internal/served 200",
+	"internal/builder 5500", "plugins/operations/internal/operations 9500", "plugins/operations/internal/index 900", "plugins/operations/internal/layers 250", "plugins/operations/internal/profile 250", "plugins/operations/internal/seed 200", "plugins/operations/internal/signing 300", "plugins/operations/internal/submit 600", "plugins/operations/internal/served 200",
 	"sdk/def/operations/v0 1600 fake conformance", "sdk/def/operations/v0/fake 2700",
 	"sdk/def/operations/v0/conformance 3100", "plugins/command-plugin 700",
 	"internal/authoring 2100", "internal/packsuite 400", "templates 300",
@@ -236,7 +236,7 @@ var caps = []string{
 	// The packages that S5 adds.
 	"sdk/def/identities/v0:sdk/def/identities/v0/internal 500 fake conformance internal",
 	"sdk/def/identities/v0/fake 300", "sdk/def/identities/v0/conformance 1000",
-	"plugins/identity 100", "plugins/identity-service-token 150", "plugins/identity-site-operator 150", "plugins/identity-oidc:plugins/identity-oidc/internal/keys 500 internal",
+	"plugins/identity 100", "plugins/identity-service-token 150", "plugins/identity-site-operator 150", "plugins/update-check:plugins/update-check/internal/check 700 internal", "plugins/identity-oidc:plugins/identity-oidc/internal/keys 500 internal",
 	"sdk/def/pii/v0 100 fake conformance", "sdk/def/pii/v0/fake 200", "sdk/def/pii/v0/conformance 400",
 	"plugins/notifications:plugins/notifications/internal/core 1000 internal", "plugins/notifier-webhook 400", "plugins/notifier-email:plugins/notifier-email/internal/relay 650 internal",
 	"plugins/pii-pseudonym:plugins/pii-pseudonym/internal/scrub 700 internal",

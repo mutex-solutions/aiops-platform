@@ -117,7 +117,9 @@ func Run(ctx context.Context, args []string, p Process, d Distribution) int {
 		o.Tools = tools{t}
 	}
 	o.BuildInfo, _ = debug.ReadBuildInfo()
-	return ExitCode(boot.Run(ctx, o), p.Err)
+	code := ExitCode(boot.Run(ctx, o), p.Err)
+	serve.TellNewer(p.Out, p.Err, home)
+	return code
 }
 
 // brokenLayer says what of the home at home, read through layers, stops the cli profile

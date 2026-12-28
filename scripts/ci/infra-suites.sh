@@ -282,6 +282,18 @@ part3() {
 		TestTheRowsOfAnArtifactHearTheSaga \
 		TestAJobThatNamesNoTenantIsDropped \
 		TestReservedIds
+	# The update check, on its table with fakes around the row and a receiver of the test.
+	suite ./plugins/update-check \
+		TestTheWholeRequestIsWhatThePageLists \
+		TestNothingIsSentBeforeADayOfLooking \
+		TestNothingIsEverSentWithTheCheckOff \
+		TestLogModeShowsTheRequestOfTheSite \
+		TestTheDayBeginsAgainAfterAPause \
+		TestReplicasSendOneRequestADay \
+		TestARequestIsClaimedBeforeItLeaves \
+		TestAHostileAnswer \
+		TestASiteWithNoWayOutNoticesNothing \
+		TestANewerVersionIsSaidOnceInEachProcess
 	# The directory of the tenants, beside the real providers and with fakes around the row.
 	suite ./plugins/tenant-directory \
 		TestConformance \

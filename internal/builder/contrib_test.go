@@ -101,7 +101,9 @@ func manifestOf(t testing.TB, data []byte) boot.Distribution {
 // holds it to the import boundary and to plugin vet, runs its suites with those of the
 // first-party plugins and writes its statement; the second links the server and an
 // aiopsctl whose module table holds it and whose built-in record names it. Its command is
-// unknown while its row is disabled, as the two ship it, and runs once the home enables the row. The root module
+// unknown while its row is disabled, as the two ship it, and runs once the home enables the row. The second phase has a
+// key of the update check: the server signs with it and hides it, and the manifest is that of
+// the first phase, which had none (ADR-069 decision 12). The root module
 // is served without the tests of the plugins that need a test store, whose suites the builds
 // of the release and of the test release run.
 func TestReleaseBuildTakesContribModules(t *testing.T) {
@@ -141,10 +143,15 @@ func TestReleaseBuildTakesContribModules(t *testing.T) {
 	q.Out = filepath.Join(t.TempDir(), "release")
 	q.Signed = &builder.Signed{Manifest: first.Manifest, Bundle: []byte(`{"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json"}`),
 		Key: pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), Definition: def}
+	q.UpdateKey = bytes.Repeat([]byte("sixteen bytes ok"), 2)
 	built, err := builder.Build(t.Context(), q)
 	if err != nil {
 		t.Fatalf("the second phase: %v\n%s", err, progress.String())
 	}
+	if !bytes.Equal(built.Manifest, first.Manifest) {
+		t.Error("the manifest with a key of the update check is another one than without it")
+	}
+	signsAndHides(t, built.Aiops, strings.TrimPrefix(contribVersion, "v"), q.UpdateKey)
 	home := t.TempDir()
 	example := func() (int, string) {
 		cmd := exec.Command(built.Aiopsctl, "example")

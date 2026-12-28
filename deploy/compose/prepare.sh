@@ -113,15 +113,19 @@ if [ -z "$roots" ]; then
   done
 fi
 [ -z "$roots" ] || grep -q 'BEGIN CERTIFICATE' "$roots" || die "--authorities $roots holds no certificate in PEM"
-# kept VARIABLE DEFAULT: what an earlier run wrote of it into .env.
+# kept VARIABLE DEFAULT: what an earlier run wrote of it into .env, or the operator behind that.
 kept() {
   was=
-  if [ -r "$state/.env" ]; then was=$(sed -n "s/^$1=//p" "$state/.env"); fi
+  if [ -r "$state/.env" ]; then was=$(sed -n "s/^$1=//p" "$state/.env" | tail -n 1); fi
   printf %s "${was:-$2}"
 }
 port=${AIOPS_EDGE_PORT:-$(kept AIOPS_EDGE_PORT 8443)} address=${AIOPS_EDGE_ADDRESS:-$(kept AIOPS_EDGE_ADDRESS 127.0.0.1)}
 is "$port" '[1-9][0-9]{0,4}' || die "AIOPS_EDGE_PORT is \"$port\", which is no port"
 is "$address" '[0-9.]+|\[[0-9A-Fa-f:.]+\]' || die "AIOPS_EDGE_ADDRESS is \"$address\", which is no address of this machine: 0.0.0.0 is every one, and one of IPv6 stands in brackets"
+# The switch of the update check, which self-host-full.yaml hands to the server. It is written here, with the
+# rest, so that no run that is cut off leaves a .env without it, and with that the check on.
+check=${AIOPS_UPDATE_CHECK:-$(kept AIOPS_UPDATE_CHECK '')} track=${DO_NOT_TRACK:-$(kept DO_NOT_TRACK '')}
+is "$check$track" '[A-Za-z0-9._-]*' || die "AIOPS_UPDATE_CHECK is \"$check\" and DO_NOT_TRACK is \"$track\": each is one word, such as off and 1"
 # What the kernel writes in the home, each a mount of its own: a source that is missing would be
 # made by the daemon, as a directory of root.
 for dir in run profiles bundles content verified remote snapshot index; do mkdir -p "$home/$dir"; done
@@ -330,6 +334,8 @@ AIOPS_UID=$(id -u)
 AIOPS_GID=$(id -g)
 AIOPS_EDGE_ADDRESS=$address
 AIOPS_EDGE_PORT=$port
+AIOPS_UPDATE_CHECK=$check
+DO_NOT_TRACK=$track
 EOF
 mv -f "$state/.env.new" "$state/.env"
 printf '%s\n' "$state/.env" > "$home/.compose.env.new"

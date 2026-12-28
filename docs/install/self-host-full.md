@@ -87,6 +87,9 @@ file, whose name you give in its place. An issuer or a model with a certificate 
 `--authorities <file>`, a file in PEM with every authority that the kernel is to trust, the public ones too where it
 calls a public address. A later run keeps it.
 
+Once a day the site asks the project for its newest version, and first after a whole day.
+`AIOPS_UPDATE_CHECK=off` in the environment of this command [turns that off](#the-update-check).
+
 It ends with `NOT SET YET` and what is missing, if anything is.
 
 **4. Start.**
@@ -187,12 +190,15 @@ Hosts and other clusters reach the service `gateway`, port 8443, under the name 
 **3. Start.** The archive of the release has the digest of the server image in its values.
 
 ```sh
-helm install aiops aiops-0.1.0.tgz -n aiops-backends -f values.yaml
+helm install aiops aiops-0.1.1.tgz -n aiops-backends -f values.yaml
 ```
 
 An issuer or a model with a certificate of your own authority needs `--set-file kernel.authorities=<file in PEM>` here and
 at each later upgrade, or the text under `kernel.authorities` of the values. The public ones stay trusted beside it. The
 notes name each value that is not set, and what stands still without it.
+
+Once a day the site asks the project for its newest version, and first after a whole day. `updateCheck: "off"` under
+`kernel` of the values [turns that off](#the-update-check).
 
 **4. Connect.** As in part A, a running site makes its own tokens. The script reaches it with your `kubectl`. The key
 of the model waits in a directory as `<plugin>/<name of the secret>`.
@@ -207,7 +213,7 @@ sh connect.sh --chart aiops --secrets secrets
 Now add `telemetryToken: true` under `kernel` in `values.yaml` and keep it there: an upgrade without it ends the watch over the page path.
 
 ```sh
-helm upgrade aiops aiops-0.1.0.tgz -n aiops-backends -f values.yaml
+helm upgrade aiops aiops-0.1.1.tgz -n aiops-backends -f values.yaml
 ```
 
 Thirty days before the tokens end, `sh connect.sh --chart aiops --renew` makes the next ones, and starts the dashboards and
@@ -250,7 +256,7 @@ aiopsctl agent token create > cluster.token
 kubectl create namespace telemetry
 kubectl -n telemetry create secret generic aiops-agent-token --from-file=token=cluster.token
 aiopsctl agent render --profile agent-k8s --edge-url https://aiops.example.com:8443 --cluster prod --ca <ca.pem> > agent.yaml
-helm install aiops-agent aiops-agent-0.1.0.tgz -n telemetry -f agent.yaml --set enrol.tokenSecret=aiops-agent-token
+helm install aiops-agent aiops-agent-0.1.1.tgz -n telemetry -f agent.yaml --set enrol.tokenSecret=aiops-agent-token
 ```
 
 `--cluster` sets the label `cluster`, so it is the same name as in `prepare.sh --cluster <name>=...` in part A or
@@ -274,6 +280,27 @@ the address.
 password is in `dashboard-ui/admin-password` of the state directory or in the Secret `aiops-dashboard-ui`. To have
 incidents and changes marked on them, make a service account with the role Editor there, put its token into the file
 `annotator/annotation-token` of a directory, and hand that over with `connect.sh --secrets`.
+
+## The update check
+
+From the second day on, the server asks the project once a day which version is the newest, so that you hear of it in the log
+and behind the output of `aiopsctl`, and the project counts its sites by a random id. Nothing is downloaded, and nothing
+depends on it. [The update check](https://github.com/mutex-solutions/aiops-platform/blob/main/docs/update-check.md) says
+exactly what is sent and what is kept.
+
+| | With Compose, in the environment of the script of step 3, which keeps it in `<state>/.env` | With Helm, under `kernel` of the values |
+|---|---|---|
+| Off | `AIOPS_UPDATE_CHECK=off`, or `DO_NOT_TRACK=1` | `updateCheck: "off"` |
+| The request goes to the log and is not sent | `AIOPS_UPDATE_CHECK=log` | `updateCheck: "log"` |
+| On, the default | `AIOPS_UPDATE_CHECK=on`, and `DO_NOT_TRACK=0` where it was set | `updateCheck: "on"` |
+
+Start the kernel with it as in the step that starts the site. On the machine of part A `aiopsctl plugin disable update-check`
+turns it off at once. `aiops update-check` shows the request with every header and sends nothing:
+
+```sh
+docker compose --env-file /srv/aiops/state/.env -f deploy/compose/self-host-full.yaml exec kernel /aiops update-check
+kubectl -n aiops exec deployment/kernel -- /aiops update-check
+```
 
 ## A site that has its own observability
 

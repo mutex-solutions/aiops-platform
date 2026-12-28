@@ -519,6 +519,7 @@ entries:
       - {dir: tools/spdxcorpus, decision: "ADR-044 decision 26: the h1 sum of the SPDX data that the corpus is written from"}
       - {dir: tools/mplsources, decision: "ADR-044 decision 6: the h1 hash of each zip of the MPL-2.0 archive of a release, for its release check"}
       - {dir: plugins/operations, decision: "ADR-067 decision 15: semver, which both binaries link already, for the order of the versions of an index"}
+      - {dir: internal/serve, decision: "ADR-069 decision 5: semver, which both binaries link already, for the line of aiopsctl that a newer version is out"}
     default: true
 
   # The call graph of the init deny-list scan (ADR-044 decisions 12 and 25): go/packages,

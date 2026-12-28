@@ -16,6 +16,9 @@
 // directory named by flag"): config-refs reads no other, so a file reference never
 // reads the home or the bundles, and without the flag none resolves. It must name an
 // absolute directory that exists; anything else is a usage error.
+//
+// Two flags of the row update-check, update-check and install-method, come from the
+// environment alone, so that no layer of a site says the contrary (ADR-069 decision 8).
 package serve
 
 import (
@@ -38,6 +41,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/runfile"
+	updatecheck "github.com/mutex-solutions/aiops-platform/plugins/update-check"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -202,6 +206,11 @@ func Run(ctx context.Context, name string, e Env, d Distribution) int {
 		// carries no Tools, so each answers ErrNotCarried (ADR-061 decision 21).
 		Shipped: d.Shipped, Files: os.DirFS("/"),
 	}
+	check, method, why := updatecheck.Flags(e.Getenv)
+	if why != "" {
+		check = "off: " + why // the row names the variable in its log line
+	}
+	opts.Flags["update-check"], opts.Flags["install-method"] = check, method
 	opts.BuildInfo, _ = debug.ReadBuildInfo()
 	opts.Stores = stores[*profile]
 	opts.KeepStores = func(m map[string][]string) {

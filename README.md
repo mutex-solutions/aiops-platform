@@ -170,8 +170,9 @@ Next:
 ### The daily update check
 
 Once a day your server asks us for the newest version, and we count sites by it. It begins after the first whole day of
-running, and carries a random id and nothing about your site. `AIOPS_UPDATE_CHECK=off` in front of `prepare.sh` turns it
-off before the first start, and `aiopsctl plugin disable update-check` at any time. [What is sent](docs/update-check.md).
+running. The request carries a random id, the version, and whether you installed with Compose or Helm: no name, address,
+alert or number of yours. `AIOPS_UPDATE_CHECK=off` in front of `prepare.sh` turns it off before the first start, and
+`aiopsctl plugin disable update-check` at any time. [What is sent](docs/update-check.md).
 
 ### On a Kubernetes cluster
 

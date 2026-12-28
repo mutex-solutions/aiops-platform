@@ -93,12 +93,12 @@ func TestLoadHoldsTheCoreRowsAndTheirBindings(t *testing.T) {
 		"aiops/operations", "aiops/remote", "aiops/sidecars-static",
 		"aiops/chat-surface-slack", "aiops/chat-commands-slack", "aiops/identity-link-slack", "aiops/approval-surface-slack", "aiops/notifier-slack", "aiops/command-slack", "aiops/on-call-provider-external",
 		"aiops/sql-postgres", "aiops/sql-platform", "aiops/durable", "aiops/tenant-handle", "aiops/kek-local-file", "aiops/secrets", "aiops/kv-postgres", "aiops/jobs-queue", "aiops/http-server", "aiops/identity", "aiops/identity-oidc", "aiops/identity-service-token", "aiops/identity-site-operator", "aiops/dialer-guarded", "aiops/events-outbox", "aiops/fleet", "aiops/fleet-agentapi", "aiops/fleet-sweeper", "aiops/fleet-composer", "aiops/log-export", "aiops/telemetry-otlp", "aiops/metrics-query-http", "aiops/logs-query-http",
-		"aiops/llm-gateway", "aiops/llm-provider-openai-compatible", "aiops/llm-provider-replay", "aiops/plugin-index", "aiops/plugin-inventory", "aiops/plugin-manager", "aiops/pii-pseudonym", "aiops/audit-chain", "aiops/auth", "aiops/auth-endpoints", "aiops/auth-keys", "aiops/approval", "aiops/change-hub", "aiops/credential-lease", "aiops/approval-surface-api", "aiops/remediation", "aiops/verify-readback", "aiops/gateway-renderer", "aiops/stack-provisioning", "aiops/tenant-lifecycle", "aiops/tenant-directory", "aiops/tenant-trees", "aiops/admin-api", "aiops/notifications", "aiops/notifier-webhook", "aiops/notifier-email", "aiops/signal-core", "aiops/signal-ingest-alert-webhook", "aiops/signal-ingest-generic-json", "aiops/signal-ingest-gitops-webhook", "aiops/signal-ingest-policyreport", "aiops/correlate", "aiops/storm-mode", "aiops/compliance", "aiops/tools", "aiops/agent-runs", "aiops/ask-api", "aiops/casefile", "aiops/router", "aiops/chat", "aiops/tool-kubernetes-read", "aiops/lease-kubernetes", "aiops/remediation-executor-kubernetes", "aiops/verify-alert-cleared", "aiops/paging", "aiops/tool-metrics-query", "aiops/tool-logs-query", "aiops/tool-traces-query", "aiops/tool-mcp", "aiops/harness-native", "aiops/loop-budget", "aiops/loop-compaction", "aiops/loop-repeat-guard", "aiops/loop-tool-failures", "aiops/context-pack", "aiops/rca-contract", "aiops/content", "aiops/tool-change-lookup", "aiops/tool-oncall-who", "aiops/tool-runbook-fetch"} {
+		"aiops/llm-gateway", "aiops/llm-provider-openai-compatible", "aiops/llm-provider-replay", "aiops/plugin-index", "aiops/plugin-inventory", "aiops/plugin-manager", "aiops/pii-pseudonym", "aiops/audit-chain", "aiops/auth", "aiops/auth-endpoints", "aiops/auth-keys", "aiops/approval", "aiops/change-hub", "aiops/credential-lease", "aiops/approval-surface-api", "aiops/remediation", "aiops/verify-readback", "aiops/gateway-renderer", "aiops/stack-provisioning", "aiops/tenant-lifecycle", "aiops/tenant-directory", "aiops/tenant-trees", "aiops/admin-api", "aiops/notifications", "aiops/notifier-webhook", "aiops/notifier-email", "aiops/signal-core", "aiops/signal-ingest-alert-webhook", "aiops/signal-ingest-generic-json", "aiops/signal-ingest-gitops-webhook", "aiops/signal-ingest-policyreport", "aiops/correlate", "aiops/storm-mode", "aiops/compliance", "aiops/tools", "aiops/agent-runs", "aiops/ask-api", "aiops/casefile", "aiops/router", "aiops/chat", "aiops/tool-kubernetes-read", "aiops/lease-kubernetes", "aiops/remediation-executor-kubernetes", "aiops/verify-alert-cleared", "aiops/paging", "aiops/tool-metrics-query", "aiops/tool-logs-query", "aiops/tool-traces-query", "aiops/tool-mcp", "aiops/harness-native", "aiops/loop-budget", "aiops/loop-compaction", "aiops/loop-repeat-guard", "aiops/loop-tool-failures", "aiops/context-pack", "aiops/rca-contract", "aiops/content", "aiops/tool-change-lookup", "aiops/tool-oncall-who", "aiops/tool-runbook-fetch", "aiops/update-check"} {
 		if _, ok := reg.Modules[id]; !ok {
 			t.Errorf("%s is missing from the module table", id)
 		}
 	}
-	if len(reg.Modules) != 130 || reg.LoaderConfig == nil || len(reg.Hooks) != 3 {
+	if len(reg.Modules) != 131 || reg.LoaderConfig == nil || len(reg.Hooks) != 3 {
 		t.Fatalf("%d modules, %d hooks", len(reg.Modules), len(reg.Hooks))
 	}
 	if !slices.Equal(man.RequiredRows, []string{"loader", "readiness", "reload", "restart-policy"}) ||
@@ -205,7 +205,7 @@ func TestAiopsCoreHoldsTheManagerAndAiopsCLIDisablesIt(t *testing.T) {
 	}
 	var ids []string
 	for _, r := range core.Rows {
-		if ids = append(ids, r.ID); r.Enabled == slices.Contains([]string{"telemetry-otlp", "notifier-email", "llm-provider-replay"}, r.ID) { // its receivers, its relay and its recordings are the site's
+		if ids = append(ids, r.ID); r.Enabled == slices.Contains([]string{"telemetry-otlp", "notifier-email", "llm-provider-replay", "update-check"}, r.ID) { // its receivers, its relay and its recordings are the site's, and it is no installation to count
 			t.Errorf("row %s of dev is enabled: %v", r.ID, r.Enabled)
 		}
 	}
@@ -227,7 +227,8 @@ func TestAiopsCoreHoldsTheManagerAndAiopsCLIDisablesIt(t *testing.T) {
 // The release ships the bundle aiops-selfhost, which holds the rows sidecars-static,
 // the provider of sidecars on a self-host, and operations, the library that writes its files
 // (ADR-067 decision 1), and identity-site-operator, by which aiopsctl on the host is known (ADR-067
-// decision 9), enabled with no config, operations in worker and the others in every role, and the
+// decision 9), enabled with no config, operations in worker and the others in every role, and
+// update-check in worker, which dev disables (ADR-069 decision 1). The
 // profile dev lists aiops-core then aiops-selfhost (ADR-063 decisions 22 and 39;
 // 00-decisions.md:292). The cli profile composes no row of it, and aiops-core holds no
 // row of the proxy plugin aiops/remote (ADR-063 decision 41).
@@ -252,12 +253,16 @@ func TestDevListsAiopsSelfhost(t *testing.T) {
 			if profile != "cli" && want != nil && (r.Plugin != "aiops/"+r.ID || !r.Enabled || r.Required || !slices.Equal(r.Roles, want) || len(r.Config.Map) != 0) {
 				t.Errorf("profile %s: the row %s is %+v", profile, r.ID, r.Row)
 			}
+			// The machine of a developer is no installation (ADR-069 decision 1).
+			if r.ID == "update-check" && (r.Plugin != "aiops/update-check" || r.Enabled == (profile == "dev") || r.Required || !slices.Equal(r.Roles, []boot.Role{"worker"})) {
+				t.Errorf("profile %s: the row update-check is %+v", profile, r.Row)
+			}
 		}
 		return out
 	}
 	alone := fstest.MapFS{"profiles/selfhost/profile.yaml": {Data: []byte("bundles: [aiops-selfhost]\n")}}
-	if got := ids("selfhost", alone); !slices.Equal(got, []string{"sidecars-static", "operations", "identity-site-operator"}) {
-		t.Errorf("aiops-selfhost holds the rows %v, want sidecars-static, operations and identity-site-operator", got)
+	if got := ids("selfhost", alone); !slices.Equal(got, []string{"sidecars-static", "operations", "identity-site-operator", "update-check"}) {
+		t.Errorf("aiops-selfhost holds the rows %v, want sidecars-static, operations, identity-site-operator and update-check", got)
 	}
 	want := []string{"clock", "config-refs", "restart-policy", "reload", "readiness", "telemetry", "plugin-inventory", "plugin-index", "plugin-manager", "log-export",
 		"sql-postgres", "sql-platform", "durable", "tenant-handle", "kek-local-file", "secrets", "kv-postgres", "jobs-queue", "identity", "identity-oidc", "identity-service-token", "http-server", "events-outbox", "audit-chain", "tenant-directory", "tenant-lifecycle", "tenant-trees", "admin-api",
@@ -267,7 +272,7 @@ func TestDevListsAiopsSelfhost(t *testing.T) {
 		"auth", "auth-endpoints", "auth-keys", "gateway-renderer", "fleet", "fleet-agentapi", "fleet-sweeper", "stack-provisioning", "annotator",
 		"fleet-composer", "fleet-template-host-metrics", "fleet-template-host-logs", "fleet-template-otlp-receiver", "fleet-template-self-monitoring", "fleet-template-ebpf-traces", "fleet-template-ebpf-profiles",
 		"pillar-incident", "pillar-incident:tool-change-lookup", "pillar-incident:tool-runbook-fetch", "pillar-incident:tool-kubernetes-read", "pillar-incident:remediation-executor-kubernetes", "pillar-incident:lease-kubernetes", "pillar-change", "pillar-change:signal-ingest-gitops-webhook", "pillar-compliance", "pillar-compliance:signal-ingest-policyreport", "pillar-compliance:compliance",
-		"sidecars-static", "operations", "identity-site-operator", "llm-provider-replay", "reload-watch-files"} // the last two are of aiops-dev
+		"sidecars-static", "operations", "identity-site-operator", "update-check", "llm-provider-replay", "reload-watch-files"} // the last two are of aiops-dev
 	if got := ids("dev", s); !slices.Equal(got, want) {
 		t.Errorf("dev composes %v, want %v", got, want)
 	}
@@ -685,7 +690,7 @@ func TestThePrivilegedKeysHaveOneConsumer(t *testing.T) {
 	}
 	for key, want := range map[string][]string{
 		"migrationSql": {"aiops/durable"}, "moduleSchemas": {"aiops/durable"}, "configRefsResolvers": {"aiops/secrets"},
-		"platformSql":  {"aiops/auth", "aiops/auth-keys", "aiops/chat-surface-slack", "aiops/durable", "aiops/fleet-sweeper", "aiops/gateway-renderer", "aiops/plugin-manager", "aiops/reload", "aiops/tenant-lifecycle"},
+		"platformSql":  {"aiops/auth", "aiops/auth-keys", "aiops/chat-surface-slack", "aiops/durable", "aiops/fleet-sweeper", "aiops/gateway-renderer", "aiops/plugin-manager", "aiops/reload", "aiops/tenant-lifecycle", "aiops/update-check"},
 		"durablePurge": {"aiops/plugin-manager"}, "kek": {"aiops/auth", "aiops/chat-surface-slack", "aiops/secrets"},
 	} {
 		if !slices.Equal(bound[key], want) {

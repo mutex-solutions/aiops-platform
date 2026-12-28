@@ -147,6 +147,7 @@ modules:
   - github.com/mutex-solutions/aiops-platform/plugins/tool-runbook-fetch
   - github.com/mutex-solutions/aiops-platform/plugins/tool-traces-query
   - github.com/mutex-solutions/aiops-platform/plugins/tools
+  - github.com/mutex-solutions/aiops-platform/plugins/update-check
   # The toy plugins of the test release, its control row, the provider of probe and the
   # rows of the swap of events.
   - github.com/mutex-solutions/aiops-platform/examples/caller
@@ -238,7 +239,7 @@ consumers:
   logTap: [aiops/log-export]
   logs: [aiops/telemetry-otlp]
   migrationSql: [aiops/durable]
-  platformSql: [aiops/durable, aiops/reload, aiops/tenant-lifecycle, aiops/auth, aiops/gateway-renderer, aiops/fleet-sweeper, aiops/auth-keys, aiops/plugin-manager, aiops/chat-surface-slack]
+  platformSql: [aiops/durable, aiops/reload, aiops/tenant-lifecycle, aiops/auth, aiops/gateway-renderer, aiops/fleet-sweeper, aiops/auth-keys, aiops/plugin-manager, aiops/chat-surface-slack, aiops/update-check]
   tenantMint: [aiops/chat-surface-slack, aiops/identity-link-slack, aiops/chat, aiops/signal-core, aiops/paging, aiops/stack-provisioning, aiops/fleet-sweeper, aiops/durable, aiops/jobs-queue, aiops/events-outbox, aiops-test/events-poll, aiops-test/ledger, aiops-test/ledger-two, aiops-test/load, aiops/secrets, aiops/remote, aiops/example-scoped, aiops/tenant-lifecycle, aiops/tenant-directory, aiops/tenant-trees, aiops/example-caller, aiops/http-server, aiops/llm-gateway, aiops/auth, aiops/fleet-agentapi, aiops/tool-mcp]
   identities: [aiops/identity-link-slack, aiops/http-server, aiops/chat, aiops/identity-oidc, aiops/identity-service-token, aiops/identity-site-operator, aiops/llm-gateway, aiops/approval, aiops/auth-endpoints]
   # A signed key: the ledger asks, the dispatcher of executors works only beside it (03-c3-kernel.md

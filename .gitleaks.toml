@@ -6,7 +6,8 @@ useDefault = true
 [allowlist]
 description = """SHA-256 source manifests in recorded evidence: a file name mapped to its digest; and the made-up
 credentials that the tests of the scrubber, of the recorder of a connector pack and of the keys of a
-harness have them find or refuse, each by its own text"""
+harness have them find or refuse, and the made-up ids, keys and signatures of the worked examples of the
+update check, each by its own text"""
 regexTarget = "line"
 regexes = [
   '''"[^"]+\.go"\s*:\s*"[0-9a-f]{64}"''',
@@ -18,4 +19,11 @@ regexes = [
   '''-----BEGIN PRIVATE KEY-----\\nMC4C(AQAwBQYDK2VwBCIEIFJPTkxZLUEtVEVTVC1TRUVE)?\\n-----END PRIVATE KEY-----''',
   '''"AKIAIOSFODNN7EXAMPLE": true''',
   '''aiops-vk\.acme\.0123456789012345678901234567890123456789012''',
+  '''00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff''',
+  '''a6263ffdc81b463abaf3a5c49001111c703d5d37f5639d9d3a544cc31c93aff3''',
+  '''e1593f3f5bd05f0cf76d8a84beb16e35cde7a9a521f26d46a80a01d85e636164''',
+  '''9c7daf2de0ac64cb2ee5798ef581229f60133a71397a326db1f8ee14731431f4''',
+  '''faa69b2a2503cf29607c34391468a3cbfe2d973231d88d7e71d039c8a6af58e0''',
+  '''3f2b8c1e-9d47-4a6b-8e21-5c0d7f9a1b34''',
+  '''c0a8f6d2-51be-4e07-9b3c-2d94e7a1f058''',
 ]

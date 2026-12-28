@@ -9,10 +9,12 @@ name: Release
 # register, to read. The second run is given the words of the owner, "publish <tag> to <images>", and the id
 # of the first one: the job publish publishes the files of that run and builds none. publish.sh compares the
 # words again, and the sums with the signature of the release key. With any other words neither job runs.
+# Behind it the job announce starts publish-update.yml, by which the sites hear of the version (ADR-069 decision 17).
 #
 # The environment release holds the key of the project: RELEASE_KEY, RELEASE_PUBLIC_KEY and RELEASE_KEY_PASSWORD, as
-# cosign generate-key-pair writes them. The owner of the repository sets who may approve a run in it. No run on the
-# runners of a variable gets the key: both jobs run on ubuntu-24.04.
+# cosign generate-key-pair writes them. It may hold UPDATE_CHECK_MASTER too, from which each version gets its key of the
+# update check; a release that is made without it has no such check. The owner of the repository sets who may
+# approve a run in it. No run on the runners of a variable gets a key: each job runs on ubuntu-24.04.
 on:
   workflow_dispatch:
     inputs:
@@ -63,6 +65,15 @@ jobs:
           cache: false # a release is built from nothing that another job left
       - name: The tag is of a commit of main
         run: git merge-base --is-ancestor HEAD origin/main
+      # The one step that has the master key, before anything of the build runs (ADR-069 decision 14).
+      - name: The key of the update check, for this version alone
+        id: update-key
+        env:
+          TAG: ${{ inputs.tag }}
+          UPDATE_CHECK_MASTER: ${{ secrets.UPDATE_CHECK_MASTER }}
+        run: |
+          [ -f scripts/release/update_check_key.py ] || { echo "$TAG is of a time before the update check"; exit 0; }
+          python3 -I scripts/release/update_check_key.py derive "$TAG" "$RUNNER_TEMP/update-check.key"
       - name: Pinned container runtime
         run: |
           make container-runtime
@@ -74,11 +85,12 @@ jobs:
           RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
           RELEASE_PUBLIC_KEY: ${{ secrets.RELEASE_PUBLIC_KEY }}
           AIOPS_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          AIOPS_RELEASE_UPDATE_KEY: ${{ steps.update-key.outputs.file }}
         run: |
           [ -n "$RELEASE_KEY" ] && [ -n "$RELEASE_PUBLIC_KEY" ] && [ -n "$AIOPS_KEY_PASSWORD" ] || { echo "the environment release holds no release key with a password" >&2; exit 1; }
           umask 077
           keys=$(mktemp -d)
-          trap 'rm -rf "$keys"' EXIT
+          trap 'rm -rf "$keys" ${AIOPS_RELEASE_UPDATE_KEY:+"$AIOPS_RELEASE_UPDATE_KEY"}' EXIT
           printf '%s\n' "$RELEASE_KEY" > "$keys/release.key"
           printf '%s\n' "$RELEASE_PUBLIC_KEY" > "$keys/release.pub"
           unset RELEASE_KEY
@@ -137,3 +149,23 @@ jobs:
           REGISTRY_PASSWORD: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
         run: make release-publish RELEASE_VERSION="$TAG" RELEASE_IMAGES="$IMAGES" RELEASE_FILES="$RUNNER_TEMP/files"
+
+  # The release is out by now, so what goes wrong here is a warning. The update service takes a version from
+  # publish-update.yml on main alone, and this job can start it and do nothing else.
+  announce:
+    name: Tell the update service the newest version
+    needs: publish
+    if: ${{ !contains(inputs.tag, '-rc') }}
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # starts publish-update.yml
+    steps:
+      - name: Start publish-update.yml
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run publish-update.yml --ref main --repo "$GITHUB_REPOSITORY" -f version="${TAG#v}" ||
+            echo "::warning::The release is out, but no site hears of it. Start publish-update.yml by hand with the version ${TAG#v}."

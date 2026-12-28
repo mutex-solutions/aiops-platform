@@ -46,6 +46,12 @@ func TestBootsTheShippedDevProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The same binary shows the request of the update check, on a machine with no site (ADR-069 decision 6).
+	show := exec.Command(bin, "update-check")
+	show.Env = []string{}
+	if out, err := show.CombinedOutput(); err != nil || !strings.Contains(string(out), "\nrequest: GET https://updates.mutex.solutions/v1/aiops-platform/check?method=unknown\n") {
+		t.Errorf("aiops update-check: %v\n%s", err, out)
+	}
 	home := func(files map[string][]byte) string {
 		h := t.TempDir()
 		for name, data := range trusted.Files(t, signed) {

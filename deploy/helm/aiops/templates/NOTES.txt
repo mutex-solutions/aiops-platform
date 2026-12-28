@@ -82,6 +82,10 @@ token of a service account of the dashboards with the role Editor:
 Both watchers of the page path run in this cluster, so its loss tells nobody. A receiver or a monitor
 outside of it does.
 
+kernel.updateCheck is {{ .Values.kernel.updateCheck | quote }}. With "on" the server asks the project once a day for its newest version, and
+first after a whole day of running. "off" ends that, and this says what is sent:
+  https://github.com/mutex-solutions/aiops-platform/blob/main/docs/update-check.md
+
 An uninstall takes no data away: the volumes of the {{ if .Values.metricsStore.enabled }}stores in {{ .Release.Namespace }}, and those of the {{ end }}kernel{{ if .Values.objectStore.bundled }} and of
 the object store{{ end }} in {{ .Values.controlNamespace }}, stay with the Secrets that secrets.sh made, and an install of this name finds them again.
 This lists them, and with delete in place of get they and what they hold are gone:

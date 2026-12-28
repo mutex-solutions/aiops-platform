@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump
-digest sha256:e56aa739cf175d83d38d1b27c215671907d3407076e7121a8577f55c854adabe
+digest sha256:e8c347a5b30ed3bd0bb47d4725539e2c5c8bab36a2303e3b6d4b213e14ada854
 roles all
 
 ##  (layer 0)
@@ -117,7 +117,7 @@ key reload: reload
 key tracer: telemetry
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:540b5e478a76debe69763e0be9fc1fd1892b5f4b4e860b78dbe3bdbc467be00d is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:172b86e4541239669cf060742ff412d1840caa3deb914c2fd873e7516eb5b484 is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)

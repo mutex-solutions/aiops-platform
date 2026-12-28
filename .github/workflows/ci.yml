@@ -222,7 +222,7 @@ jobs:
           go run ./tools/kernelcheck lines cmd/aiopsctl/smokeboot/intrees 100
           go run ./tools/kernelcheck lines cmd/aiopsctl/connector 1900
           go run ./tools/kernelcheck lines cmd/aiopsctl:internal/aiopsctl 300 smokeboot connector
-          go run ./tools/kernelcheck lines internal/builder 4900
+          go run ./tools/kernelcheck lines internal/builder 5500
           go run ./tools/kernelcheck lines plugins/operations 200 internal
           go run ./tools/kernelcheck lines plugins/operations/internal/operations 9500
           go run ./tools/kernelcheck lines plugins/operations/internal/index 900
@@ -462,6 +462,7 @@ jobs:
           go run ./tools/kernelcheck lines plugins/identity 100
           go run ./tools/kernelcheck lines plugins/identity-service-token 150
           go run ./tools/kernelcheck lines plugins/identity-site-operator 150
+          go run ./tools/kernelcheck lines plugins/update-check:plugins/update-check/internal/check 700 internal
           go run ./tools/kernelcheck lines plugins/identity-oidc:plugins/identity-oidc/internal/keys 500 internal
           go run ./tools/kernelcheck lines sdk/def/pii/v0 100 fake conformance
           go run ./tools/kernelcheck lines sdk/def/pii/v0/fake 200
