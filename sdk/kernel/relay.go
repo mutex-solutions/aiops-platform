@@ -51,17 +51,17 @@ func (r *Root) relay(gap bool) {
 func (r *Root) dispatchKernel(ctx context.Context, e LedgerEvent) {
 	switch e.Kind {
 	case "mount":
-		_ = InternalPlugin.emit(ctx, r.aud, e)
+		_ = InternalPlugin.emit(ctx, r, e)
 	case "state":
-		_ = InternalStatus.emit(ctx, r.aud, e)
+		_ = InternalStatus.emit(ctx, r, e)
 		if e.State == Disposed {
-			_ = InternalPlugin.emit(ctx, r.aud, e)
+			_ = InternalPlugin.emit(ctx, r, e)
 		}
 	case "provide", "service", "remove":
-		_ = InternalService.emit(ctx, r.aud, e)
+		_ = InternalService.emit(ctx, r, e)
 	case "overflow":
-		_ = InternalPlugin.emit(ctx, r.aud, e)
-		_ = InternalStatus.emit(ctx, r.aud, e)
-		_ = InternalService.emit(ctx, r.aud, e)
+		_ = InternalPlugin.emit(ctx, r, e)
+		_ = InternalStatus.emit(ctx, r, e)
+		_ = InternalService.emit(ctx, r, e)
 	}
 }

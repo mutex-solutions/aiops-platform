@@ -286,8 +286,11 @@ func hasScope(c *Context) bool {
 	return false
 }
 
-// admits reports whether the audience reaches the listener.
-func (r *listener[F]) admits(a Audience) (ok bool, err error) {
+// admits reports whether the audience reaches the listener in the dispatcher's kernel.
+func (r *listener[F]) admits(root *Root, a Audience) (ok bool, err error) {
+	if r.ctx.root != root {
+		return false, nil
+	}
 	if a.match == nil {
 		return !r.scoped, nil
 	}
@@ -378,11 +381,11 @@ func (t *table[F]) remove(r *listener[F]) {
 // membership for the whole dispatch before any listener runs. When every
 // listener is reached it returns the published slice itself; otherwise it fills
 // buf, which the caller may keep on its stack.
-func (t *table[F]) pick(aud Audience, buf []*listener[F]) ([]*listener[F], error) {
+func (t *table[F]) pick(root *Root, aud Audience, buf []*listener[F]) ([]*listener[F], error) {
 	all := t.load()
 	sel, filtered := all, false
 	for i, r := range all {
-		ok, err := r.admits(aud)
+		ok, err := r.admits(root, aud)
 		if err != nil {
 			return nil, fmt.Errorf("listener %s audience: %w", r.id, err)
 		}
