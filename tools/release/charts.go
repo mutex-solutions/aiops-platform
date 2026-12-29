@@ -22,9 +22,6 @@ import (
 	"oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry"
-
-	"github.com/mutex-solutions/aiops-platform/plugins/operations"
-	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
 
 const (
@@ -35,8 +32,9 @@ const (
 	maxChartYAML    = 1 << 20
 )
 
-// chart writes the Helm manifest without a creation time. The layer is the archive as it came.
-func chart(ctx context.Context, archive, dir string) error {
+// chart writes the Helm manifest without a creation time, and to out the statement that a signature of it signs. The
+// layer is the archive as it came.
+func chart(ctx context.Context, archive, dir, repo string, out io.Writer) error {
 	f, err := os.Open(archive)
 	if err != nil {
 		return err
@@ -91,15 +89,14 @@ func chart(ctx context.Context, archive, dir string) error {
 		return err
 	}
 	d := content.NewDescriptorFromBytes(m.MediaType, raw)
-	for _, blob := range []struct {
-		d ocispec.Descriptor
-		b []byte
-	}{{cfg, config}, {layer, b}, {d, raw}} {
-		if err := s.Push(ctx, blob.d, bytes.NewReader(blob.b)); err != nil && !errors.Is(err, errdef.ErrAlreadyExists) {
-			return err
-		}
+	if err := errors.Join(pushAll(ctx, s, blob{cfg, config}, blob{layer, b}, blob{d, raw}), s.Tag(ctx, d, tag)); err != nil {
+		return err
 	}
-	return s.Tag(ctx, d, tag)
+	st, err := statement(repo+"/charts/"+name, d)
+	if err == nil {
+		_, err = out.Write(st)
+	}
+	return err
 }
 
 // Scan past Chart.yaml so a later entry cannot leave the chart directory either.
@@ -162,16 +159,56 @@ func chartMetadata(archive []byte) (string, map[string]any, error) {
 	return root, metadata, nil
 }
 
-func signChart(ctx context.Context, from, to, key, pub string) error {
+// statement is what cosign sign signs of an image: that the reference of the repository has the digest. cosign
+// signs it as a file, since the layout is in no registry yet (ADR-005 decision 27).
+func statement(name string, d ocispec.Descriptor) ([]byte, error) {
+	return json.Marshal(map[string]any{"_type": "https://in-toto.io/Statement/v1", "predicateType": signatureType, "predicate": map[string]any{},
+		"subject": []any{map[string]any{"name": name, "digest": map[string]string{"sha256": d.Digest.Encoded()}}}})
+}
+
+// addSignature puts the bundle, the signature by cosign of the statement on the chart, into the layout as a referrer
+// in the form of cosign, without a time. The script checked the signature.
+func addSignature(ctx context.Context, from, file string) error {
 	dir, tag, ok := strings.Cut(from, ":")
-	if !ok || tag == "" {
-		return errors.New("sign-chart needs the chart tag")
+	bundle, err := os.ReadFile(file)
+	if err != nil || !ok {
+		return errors.Join(err, errors.New("sign-chart needs <layout>:<tag> and the bundle"))
 	}
-	password, ok := os.LookupEnv(def.KeyPasswordVar)
-	if !ok {
-		return fmt.Errorf("%s must be set, even if empty", def.KeyPasswordVar)
+	if _, _, err := openLayout(ctx, dir); err != nil { // oci.NewWithContext makes one that is not there
+		return err
 	}
-	return operations.SignLayout(ctx, dir, tag, to, key, pub, password)
+	s, err := oci.NewWithContext(ctx, dir)
+	if err != nil {
+		return err
+	}
+	subject, err := s.Resolve(ctx, tag)
+	if err != nil {
+		return err
+	}
+	subject.Annotations = nil // the tag belongs to the index of the layout
+	layer := content.NewDescriptorFromBytes(bundleType, bundle)
+	m := ocispec.Manifest{MediaType: ocispec.MediaTypeImageManifest, ArtifactType: bundleType, Config: ocispec.DescriptorEmptyJSON, Layers: []ocispec.Descriptor{layer}, Subject: &subject,
+		Annotations: map[string]string{predicateKey: signatureType, "dev.sigstore.bundle.content": "dsse-envelope"}}
+	m.SchemaVersion = 2
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return pushAll(ctx, s, blob{ocispec.DescriptorEmptyJSON, ocispec.DescriptorEmptyJSON.Data}, blob{layer, bundle}, blob{content.NewDescriptorFromBytes(m.MediaType, raw), raw})
+}
+
+type blob struct {
+	d ocispec.Descriptor
+	b []byte
+}
+
+func pushAll(ctx context.Context, s *oci.Store, blobs ...blob) error {
+	for _, x := range blobs {
+		if err := s.Push(ctx, x.d, bytes.NewReader(x.b)); err != nil && !errors.Is(err, errdef.ErrAlreadyExists) {
+			return err
+		}
+	}
+	return nil
 }
 
 func checkCharts(ctx context.Context, tag, dir, repo string) error {

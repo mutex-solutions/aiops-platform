@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command release serves scripts/release/ (ADR-020 decision 13; ADR-060 decision 22).
-// For prepare.sh it builds the two server images in phases, lays out and signs the charts,
-// and records where the release files come from. For publish.sh it copies the prepared
-// image, pack and chart layouts, and checks that the charts read without a login.
+// Command release is what the scripts of scripts/release/ run (ADR-020 decision 13; ADR-060 decision 22). For
+// prepare.sh: the two phases of a release build, each for the image aiops and for aiops-contrib, between which
+// the script signs the two manifests with cosign, the layouts of the charts, and the statement of where the files of
+// the release come from. For publish.sh alone, behind the confirmation of the owner: push and push-packs, which copy
+// the prepared layouts to a registry, and check-charts. None of them signs anything.
 //
 //	go run ./tools/release manifest <version> <modules> <work>    work/manifests/<image>.yaml
 //	go run ./tools/release link <version> <modules> <work>        work/images/<image>/, with work/manifests/<image>.yaml.sigstore.json and work/release.pub
 //	go run ./tools/release pack-sources <contrib>                 names of the data packs, before any suite runs
 //	go run ./tools/release packs <layouts> <repository>           packs.json, to the standard output
-//	go run ./tools/release chart <file.tgz> <layout>               a Helm OCI layout, tagged with the chart version
-//	go run ./tools/release sign-chart <layout>:<tag> <repository> <key> <public-key>   a verified signature in the layout
+//	go run ./tools/release chart <file.tgz> <layout> <repository>  a Helm OCI layout, tagged with the chart version, and what is to be signed, to the standard output
+//	go run ./tools/release sign-chart <layout>:<tag> <bundle>      the signature that cosign made of that, in the layout
 //	go run ./tools/release push-packs <layouts> <repository> <packs.json>
 //	go run ./tools/release provenance <version> <commit> <files>  a statement on files/SHA256SUMS, to the standard output
 //	go run ./tools/release push <version> <layout> <repository>   what the layout holds, with the server image under the version
@@ -65,10 +66,10 @@ func run(ctx context.Context, args []string, out, log io.Writer) error {
 		return packSources(args[1], out)
 	case len(args) == 3 && args[0] == "packs":
 		return packs(ctx, args[1], args[2], "", out)
-	case len(args) == 3 && args[0] == "chart":
-		return chart(ctx, args[1], args[2])
-	case len(args) == 5 && args[0] == "sign-chart":
-		return signChart(ctx, args[1], args[2], args[3], args[4])
+	case len(args) == 3 && args[0] == "sign-chart":
+		return addSignature(ctx, args[1], args[2])
+	case len(args) == 4 && args[0] == "chart":
+		return chart(ctx, args[1], args[2], args[3], out)
 	case len(args) == 4 && args[0] == "push-packs":
 		if args[3] == "" {
 			return errors.New("push-packs needs the prepared packs.json")
@@ -76,7 +77,7 @@ func run(ctx context.Context, args []string, out, log io.Writer) error {
 		return packs(ctx, args[1], args[2], args[3], out)
 	}
 	if len(args) != 4 {
-		return errors.New("usage: release manifest|link <version> <modules> <work>, release provenance <version> <commit> <files>, release push <version> <layout>[:<tag>] <repository>, release pack-sources <contrib>, release packs <layouts> <repository>, release push-packs <layouts> <repository> <packs.json>, release chart <file.tgz> <layout>, release sign-chart <layout>:<tag> <repository> <key> <public-key>, or release check-charts <version> <layouts> <repository>")
+		return errors.New("usage: release manifest|link <version> <modules> <work>, release provenance <version> <commit> <files>, release push <version> <layout>[:<tag>] <repository>, release pack-sources <contrib>, release packs <layouts> <repository>, release push-packs <layouts> <repository> <packs.json>, release chart <file.tgz> <layout> <repository>, release sign-chart <layout>:<tag> <bundle>, or release check-charts <version> <layouts> <repository>")
 	}
 	if !version.MatchString(args[1]) {
 		return fmt.Errorf("%q is no version of a release, such as v0.1.0 or v0.1.0-rc.1", args[1])

@@ -16,11 +16,6 @@ import (
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
-	"github.com/mutex-solutions/aiops-platform/plugins/operations"
-	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
-	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -75,32 +70,47 @@ func chartDigest(t *testing.T, dir string) string {
 	return all[0].Digest.String()
 }
 
-func chartKey(t *testing.T) (string, string) {
+// signedChart lays the archive out as prepare.sh does. cosign signs where make cosign names it, and what no cosign
+// reads is a bundle of nothing.
+func signedChart(t *testing.T, archive, layout, repo string) (pub string) {
 	t.Helper()
-	root := kerneltest.New(t)
-	_, launcher := launchfake.New()
-	var ops def.Operations
-	kerneltest.Mount(root, launcher, operations.Plugin, kernel.Define(kernel.Plugin{ID: "aiops-test/chart-key",
-		Inject: []kernel.Dep{kernel.Need(def.Key)}, Apply: func(c *kernel.Context, _ any) error { ops = def.Key.Of(c); return nil }}))
-	const password = "a throwaway key's password"
-	t.Setenv(def.KeyPasswordVar, password)
-	caller := def.Caller{Env: func(n string) (string, bool) { return password, n == def.KeyPasswordVar }}
-	prefix := filepath.Join(t.TempDir(), "release")
-	if _, err := ops.GenerateKey(t.Context(), def.KeyRequest{Caller: caller, Prefix: prefix}); err != nil {
+	var statement bytes.Buffer
+	if err := run(t.Context(), []string{"chart", archive, layout, repo}, &statement, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	return prefix + ".key", prefix + ".pub"
+	dir := t.TempDir()
+	at := func(name string) string { return filepath.Join(dir, name) }
+	write(t, at("bundle"), "{}")
+	if os.Getenv("AIOPS_COSIGN") != "" {
+		write(t, at("statement"), statement.String())
+		write(t, at("signing.json"), `{"mediaType":"application/vnd.dev.sigstore.signingconfig.v0.2+json"}`)
+		cosign(t, "generate-key-pair", "--output-key-prefix", at("release"))
+		cosign(t, "attest-blob", "--yes", "--key", at("release.key"), "--signing-config", at("signing.json"), "--bundle", at("bundle"), "--statement", at("statement"))
+	}
+	if err := releaseCommand(t, "sign-chart", layout+":"+chartTag, at("bundle")); err != nil {
+		t.Fatal(err)
+	}
+	return at("release.pub")
+}
+
+func cosign(t *testing.T, args ...string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), os.Getenv("AIOPS_COSIGN"), args...)
+	home := t.TempDir()
+	cmd.Env = []string{"HOME=" + home, "DOCKER_CONFIG=" + home, "TUF_ROOT=" + filepath.Join(home, "tuf"), "COSIGN_PASSWORD=of a test"}
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("cosign %s: %v\n%s", args[0], err, b)
+	}
 }
 
 func TestTheChartKeepsItsArchiveVersionAndSignature(t *testing.T) {
 	t.Setenv("REGISTRY_PLAIN_HTTP", "1")
 	t.Setenv("REGISTRY_USER", "")
 	t.Setenv("REGISTRY_PASSWORD", "")
-	key, pub := chartKey(t)
 	archive, raw := chartArchive(t, "aiops-"+chartTag+".tgz", [2]string{"aiops/Chart.yaml", chartYAML("aiops", chartTag)})
 	dir, other := t.TempDir(), t.TempDir()
 	for _, layout := range []string{dir, other} {
-		if err := releaseCommand(t, "chart", archive, layout); err != nil {
+		if err := releaseCommand(t, "chart", archive, layout, "registry.example.com/x"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -117,9 +127,7 @@ func TestTheChartKeepsItsArchiveVersionAndSignature(t *testing.T) {
 			layout = other
 		}
 		from := layout + ":" + chartTag
-		if err := releaseCommand(t, "sign-chart", from, repo, key, pub); err != nil {
-			t.Fatal(err)
-		}
+		pub := signedChart(t, archive, layout, reg.Host)
 		for range 2 {
 			if err := releaseCommand(t, "push", "v"+chartTag, from, repo); err != nil {
 				t.Fatal(err)
@@ -156,13 +164,8 @@ func TestTheChartKeepsItsArchiveVersionAndSignature(t *testing.T) {
 		if len(refs) != 1 || refs[0].ArtifactType != bundleType || refs[0].Annotations[predicateKey] != signatureType {
 			t.Fatalf("the chart has no signature referrer: %v", refs)
 		}
-		if bin := os.Getenv("AIOPS_COSIGN"); bin != "" {
-			cmd := exec.CommandContext(t.Context(), bin, "verify", "--key", pub, "--insecure-ignore-tlog=true", repo+":"+chartTag)
-			home := t.TempDir()
-			cmd.Env = []string{"HOME=" + home, "DOCKER_CONFIG=" + home, "TUF_ROOT=" + filepath.Join(home, "tuf")}
-			if b, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("cosign verify: %v\n%s", err, b)
-			}
+		if os.Getenv("AIOPS_COSIGN") != "" {
+			cosign(t, "verify", "--key", pub, "--insecure-ignore-tlog=true", repo+":"+chartTag)
 		}
 	}
 }
@@ -186,7 +189,7 @@ func TestTheChartRefusesInvalidArchives(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			archive, _ := chartArchive(t, "aiops-"+chartTag+".tgz", tc.files...)
-			if err := releaseCommand(t, "chart", archive, t.TempDir()); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if err := releaseCommand(t, "chart", archive, t.TempDir(), "registry.example.com/x"); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("%s: %v", tc.name, err)
 			}
 		})
@@ -199,14 +202,12 @@ func TestBothPrivateChartsAreNamed(t *testing.T) {
 	t.Setenv("REGISTRY_PASSWORD", "test")
 	reg := ocitest.New(t, ocitest.Options{User: "publisher", Password: "test"})
 	repo, dir := reg.Host+"/x", t.TempDir()
-	key, pub := chartKey(t)
 	for _, name := range []string{"aiops", "aiops-agent"} {
 		archive, _ := chartArchive(t, name+"-"+chartTag+".tgz", [2]string{name + "/Chart.yaml", chartYAML(name, chartTag)})
 		layout, to := filepath.Join(dir, name), repo+"/charts/"+name
-		for _, args := range [][]string{{"chart", archive, layout}, {"sign-chart", layout + ":" + chartTag, to, key, pub}, {"push", "v" + chartTag, layout + ":" + chartTag, to}} {
-			if err := releaseCommand(t, args...); err != nil {
-				t.Fatal(err)
-			}
+		signedChart(t, archive, layout, repo)
+		if err := releaseCommand(t, "push", "v"+chartTag, layout+":"+chartTag, to); err != nil {
+			t.Fatal(err)
 		}
 	}
 	err := releaseCommand(t, "check-charts", "v"+chartTag, dir, repo)

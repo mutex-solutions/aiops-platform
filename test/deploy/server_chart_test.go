@@ -1501,7 +1501,7 @@ func TestTheChartsOfAReleaseArePackaged(t *testing.T) {
 			t.Fatalf("release command: %v\n%s", err, b)
 		}
 		repo, layout := reg.Host+"/charts/aiops", filepath.Join(t.TempDir(), "layout")
-		for _, args := range [][]string{{"chart", h.Chart, layout}, {"push", "v" + serverVersion, layout + ":" + serverVersion, repo}} {
+		for _, args := range [][]string{{"chart", h.Chart, layout, reg.Host}, {"push", "v" + serverVersion, layout + ":" + serverVersion, repo}} {
 			cmd := exec.CommandContext(t.Context(), goBin, args...)
 			cmd.Env = append(os.Environ(), "REGISTRY_PLAIN_HTTP=1", "REGISTRY_USER=", "REGISTRY_PASSWORD=")
 			if b, err := cmd.CombinedOutput(); err != nil {

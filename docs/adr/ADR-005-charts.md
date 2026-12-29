@@ -370,7 +370,7 @@ the pinned Helm 4.3.3, and none was installed until 2026-12-25 (decision 19).
       another level. A wrapper must not add the rollout operator's cluster roles or webhooks.
 
 27. **A release publishes both charts to the OCI registry** (2026-12-30, decided under the owner's delegation of
-    2026-12-05). `prepare` writes the layout for each chart and signs and checks it with the release key. The release
+    2026-12-05). `prepare` writes the layout for each chart and has cosign sign its digest with the release key, as a file, since the layout is in no registry yet, and check that. The release
     keeps the original `.tgz` files and `charts-<version>.tar.gz` with the signed layouts. `publish` copies the layouts
     to `ghcr.io/mutex-solutions/charts/aiops` and `ghcr.io/mutex-solutions/charts/aiops-agent` under the chart version,
     with the signatures as referrers. The bundles use key mode, without a transparency log (ADR-020 decision 2).

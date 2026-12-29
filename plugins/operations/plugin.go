@@ -76,8 +76,3 @@ func KeepReplayDraft(ctx context.Context, home, profile, dir, id, version string
 func KeepReplay(ctx context.Context, home, profile string) (bool, error) {
 	return ops.KeepReplay(ctx, home, profile)
 }
-
-// SignLayout writes a signature referrer offline and checks it with the expected public key.
-func SignLayout(ctx context.Context, dir, tag, name, key, pub, password string) error {
-	return ops.SignLayout(ctx, dir, tag, name, key, pub, password)
-}

@@ -171,11 +171,14 @@ contrib=$repository/aiops-contrib@$(digest_of "$work/images/aiops-contrib/image"
 make --no-print-directory charts-package CHARTS_OUT="$files" AIOPS_IMAGE="$server" AIOPSCTL_IMAGE="$ctlimage"
 step "the chart layouts and their signatures"
 chart_version=${bare%-rc.*}
-# Only the signer needs the password, not the layout writer.
+# cosign signs what it would sign of an image in a registry, and the layout gets the bundle as a referrer.
 for name in aiops aiops-agent; do
-  layout=$work/charts/$name
-  go run ./tools/release chart "$files/$name-$chart_version.tgz" "$layout"
-  AIOPS_KEY_PASSWORD=$AIOPS_KEY_PASSWORD go run ./tools/release sign-chart "$layout:$chart_version" "$repository/charts/$name" "$key" "$work/release.pub"
+  layout=$work/charts/$name bundle=$work/$name-chart.sigstore.json
+  go run ./tools/release chart "$files/$name-$chart_version.tgz" "$layout" "$repository" > "$work/$name-chart.json"
+  COSIGN_PASSWORD=$AIOPS_KEY_PASSWORD "$COSIGN" attest-blob --yes --key "$key" --signing-config "$work/signing.json" --bundle "$bundle" --statement "$work/$name-chart.json" > /dev/null
+  digest=$(digest_of "$layout" "$chart_version")
+  "$COSIGN" verify-blob-attestation --key "$pub" --insecure-ignore-tlog --type https://sigstore.dev/cosign/sign/v1 --bundle "$bundle" "$layout/blobs/sha256/${digest#sha256:}"
+  go run ./tools/release sign-chart "$layout:$chart_version" "$bundle"
 done
 pack "charts-$bare.tar.gz" "$work" charts
 make --no-print-directory python-dist AIOPS_RELEASE="$version" PYDIST="$work/python"
