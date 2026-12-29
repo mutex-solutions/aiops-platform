@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -659,8 +658,7 @@ func (l Library) releaseKey(ctx context.Context) []trustKey {
 func (l Library) releaseSigner(ctx context.Context) []trustKey {
 	ks := l.releaseKey(ctx)
 	for i := range ks {
-		der, _ := x509.MarshalPKIXPublicKey(ks[i].pub) // a key that LoadPublicKey read
-		ks[i].id = signing.KeyID(der)
+		ks[i].id = signing.PublicKeyID(ks[i].pub)
 	}
 	return ks
 }

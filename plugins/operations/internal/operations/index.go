@@ -548,7 +548,7 @@ func nameOf(b []byte) string {
 func replace(p string, data []byte) error {
 	tmp := p + ".new"
 	_ = os.Remove(tmp)
-	err := create(tmp, data, 0o644)
+	err := signing.WriteNew(tmp, data, 0o644)
 	if err == nil {
 		err = os.Rename(tmp, p)
 	}

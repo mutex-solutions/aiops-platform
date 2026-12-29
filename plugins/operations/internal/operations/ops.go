@@ -251,7 +251,7 @@ func (l Library) GenerateKey(_ context.Context, r def.KeyRequest) (def.Written, 
 	}
 	paths := []string{r.Prefix + ".key", r.Prefix + ".pub"}
 	for i, data := range [][]byte{priv, pub} {
-		err := create(paths[i], data, []os.FileMode{0o600, 0o644}[i])
+		err := signing.WriteNew(paths[i], data, []os.FileMode{0o600, 0o644}[i])
 		if errors.Is(err, fs.ErrExist) {
 			err = refused("%s exists, and key generate writes over no file", paths[i])
 		}
@@ -265,54 +265,22 @@ func (l Library) GenerateKey(_ context.Context, r def.KeyRequest) (def.Written, 
 	return def.Written{Paths: paths}, nil
 }
 
-// ShowKey is key show: the fingerprint of a public or private key file, the same
-// key id that trust reads, the base64 of the SHA-256 of the DER public key (ADR-020
-// decision 4; ADR-073 decision 17). It writes nothing.
-func (l Library) ShowKey(_ context.Context, r def.KeyShowRequest) (def.KeyShown, error) {
-	if err := absolute("the key file", r.Key); err != nil {
-		return def.KeyShown{}, err
+// ShowKey is key show: the key id, as trust.yaml and the records have it, of a public key file or of a private one
+// with its password (ADR-020 decision 4; ADR-073 decision 17). It writes nothing.
+func (l Library) ShowKey(_ context.Context, r def.KeyShowRequest) (out def.KeyShown, err error) {
+	if err = absolute("the key file", r.Key); err != nil {
+		return out, err
 	}
-	b, err := os.ReadFile(r.Key)
-	if err != nil {
-		return def.KeyShown{}, refused("read the key: %v", err)
-	}
-	_, id, pubErr := signing.LoadPublicKey(b)
-	if pubErr == nil {
-		return def.KeyShown{Fingerprint: id}, nil
-	}
+	b, _ := os.ReadFile(r.Key) // publicKey says why it cannot be read
 	if !signing.IsPrivateKey(b) {
-		return def.KeyShown{}, refused("%s: %v", r.Key, pubErr)
+		_, out.Fingerprint, _, err = publicKey(r.Key)
+		return out, err
 	}
-	pw, err := password(r.Caller)
-	if err != nil {
-		return def.KeyShown{}, err
-	}
-	id, err = signing.KeyFingerprint(b, pw)
-	if err != nil {
-		return def.KeyShown{}, refused("%s: %v", r.Key, err)
-	}
-	return def.KeyShown{Fingerprint: id}, nil
-}
-
-// create writes data to the new file p with mode, which it sets itself: the umask of the
-// host decides the mode that os.OpenFile asks for, and key generate promises the modes
-// that cosign writes (ADR-020 decision 21).
-func create(p string, data []byte, mode os.FileMode) error {
-	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-	if err != nil {
-		return err
-	}
-	err = os.Chmod(p, mode)
+	k, err := privateKey(r.Caller, r.Key)
 	if err == nil {
-		_, err = f.Write(data)
+		out.Fingerprint = signing.PublicKeyID(&k.PublicKey)
 	}
-	if err == nil {
-		err = f.Sync()
-	}
-	if err = errors.Join(err, f.Close()); err != nil {
-		_ = os.Remove(p)
-	}
-	return err
+	return out, err
 }
 
 // recordYAML is record.yaml of a record of a distribution, in the form boot reads
