@@ -725,6 +725,9 @@ const (
 type Operations interface {
 	// Home reads what a home holds; it takes no lock.
 	Home(ctx context.Context, r HomeRequest) (Home, error)
+	// Site says what the site has beside its release (added at 0.9; ADR-073 decision 23). It writes nothing and
+	// connects to nobody, and a file that does not read is an error of the whole.
+	Site(ctx context.Context, r SiteRequest) (Site, error)
 	// Render is profile render: it composes and admits a profile as the server would,
 	// with the toolbox of the launcher, and writes nothing. With a home, its diagnostics
 	// name each durable swap of the profile with what the running process says of the

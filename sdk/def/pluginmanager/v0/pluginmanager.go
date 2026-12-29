@@ -70,6 +70,13 @@ type PurgeRequest struct {
 	ExternalCleared []string
 }
 
+// Site is what the files of the home say, and of the rows of its Added those that are mounted, as List has
+// them: a row that is switched off or denied is in Added alone.
+type Site struct {
+	operations.Site
+	Mounted []plugininventory.Row `json:"mounted"`
+}
+
 // Told is what a caller of an operation gets its results with: each one with an id that is not
 // final, before the method returns. nil drops them.
 type Told func(Result)
@@ -85,6 +92,9 @@ type Told func(Result)
 type Manager interface {
 	// List and Search answer what pluginInventory and pluginIndex say.
 	List(ctx context.Context) ([]plugininventory.Row, error)
+	// Site says what this site has beside its release, with the mounted rows of that (added at 0.2; ADR-073
+	// decision 23). It connects to nobody.
+	Site(ctx context.Context) (Site, error)
 	Search(ctx context.Context, query string) ([]operations.Found, error)
 	// Inspect reads the manifest and the bundle of the artifact of a spec, and runs nothing. No spec
 	// here or in Install is a path.
