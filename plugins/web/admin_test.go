@@ -285,7 +285,7 @@ func TestTrustSaysHowPublishersCanBeAdded(t *testing.T) {
 			shown: []string{"One person asks for it, and another agrees.", "https://identity.example.org#sam", "aiopsctl trust add"}, notShown: []string{"Nobody can agree."}},
 		{mode: "two-people", shown: []string{"One person asks for it, and another agrees.", "Nobody can agree.", "confirmers: [&lt;issuer&gt;#&lt;subject&gt;]", "trust.yaml"}},
 		{mode: "one-person", file: "/etc/aiops/trust.yaml", shown: []string{"One person can add a publisher.", "/etc/aiops/trust.yaml", "kernel.trust"}, notShown: []string{"Nobody can agree.", "aiopsctl trust add"}},
-		{mode: "off", shown: []string{"This site has switched that off."}, notShown: []string{"Nobody can agree.", "One person can add a publisher."}},
+		{mode: "off", shown: []string{"the site has switched that off."}, notShown: []string{"Nobody can agree.", "One person can add a publisher."}},
 	} {
 		d.answer.Trust = operations.SiteTrust{Additions: tc.mode, File: tc.file, Confirmers: tc.confirmers}
 		out := b.do("GET", adminTrust)

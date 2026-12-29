@@ -61,7 +61,7 @@ issuer.
 | `token` | `id_token` | Or `access_token`, see above |
 | `session` | `8h` | How long a session lasts from the sign-in, `24h` at most. Use does not make it longer |
 | `pillar` | `incident` | Whose agent gets a question, as in the row `ask-api` |
-| `administration` | `false` | Enables the read-only [administration pages](#the-administration) |
+| `administration` | `false` | [The administration](#the-administration) in these pages |
 
 ## Links to an incident
 
@@ -117,9 +117,11 @@ group gives this role. A `tenant-admin` does not get it by an upgrade.
 
 ## The administration
 
-Administration is off by default. Set `administration: true` in the `config` of the `web` row, or set
-`AIOPS_REF_ADMINISTRATION=on` when using the reference installer. The pages are on the public listener and require
-`platform-admin`. Open **Admin** in the menu or go to `/ui/admin/`.
+**Admin** in the menu is for a `platform-admin`, below `/ui/admin/` on the public listener. It is off, and its addresses are not there, until
+
+- the installer was given a `platform-admin`: `kernel.people.platformAdmins` of the chart or `--platform-admin` of `prepare.sh` switch it on, by the
+  variable `AIOPS_REF_ADMINISTRATION=on` of the server;
+- or the row `web` has `administration: true`.
 
 The entry opens **Plugins** (`/ui/admin/plugins`), a placeholder. The process's plugin inventory is still on
 [Site](#findings-fleet-and-site). **Trust** (`/ui/admin/trust`) reads the site's trust settings for plugin publishers

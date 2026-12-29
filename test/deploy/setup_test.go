@@ -246,12 +246,13 @@ func TestPrepareDoesNotPromoteATenantAdminOnUpgrade(t *testing.T) {
 	patch := state + "/patch/aiops.patch.yml"
 	before := read(t, patch)
 	out, err := prepared(t, home, state)
-	if err != nil || read(t, patch) != before || strings.Contains(before, "role: platform-admin") ||
+	const on = "\nAIOPS_ADMINISTRATION=on\n"
+	if err != nil || read(t, patch) != before || strings.Contains(before, "role: platform-admin") || strings.Contains(read(t, state+"/.env"), on) ||
 		!strings.Contains(out, "An upgrade does not turn a tenant-admin into a platform-admin") || !strings.Contains(out, "no platform-admin is named to manage plugins") {
 		t.Fatalf("the upgrade without a name: %v\n%s", err, out)
 	}
 	out, err = prepared(t, home, state, append(people, "--platform-admin", "ann")...)
-	if err != nil || !strings.Contains(out, "--force-recreate kernel") || !strings.Contains(read(t, patch), `{subject: "https://login.example.org#ann", role: platform-admin}`) {
+	if err != nil || !strings.Contains(out, "--force-recreate kernel") || !strings.Contains(read(t, patch), `{subject: "https://login.example.org#ann", role: platform-admin}`) || strings.Count(read(t, state+"/.env"), on) != 1 {
 		t.Fatalf("the upgrade with a name: %v\n%s", err, out)
 	}
 }
@@ -841,6 +842,10 @@ func TestTheChartAsksForWhatNobodyCanGuess(t *testing.T) {
 	}
 	if out := patch(old); strings.Contains(out, "role: platform-admin") || !strings.Contains(out, "role: tenant-admin") {
 		t.Errorf("an upgrade without platform admins writes\n%s", out)
+	}
+	const variable = "AIOPS_REF_ADMINISTRATION"
+	if said := fmt.Sprint(render(t, h, old, "--is-upgrade")); strings.Contains(said, variable) || !strings.Contains(fmt.Sprint(render(t, h, site)), variable) {
+		t.Errorf("the administration follows the platform admins: %v", strings.Contains(said, variable))
 	}
 	if out := patch(site); strings.Count(out, "role: platform-admin") != 2 {
 		t.Errorf("an upgrade with platform admins writes\n%s", out)

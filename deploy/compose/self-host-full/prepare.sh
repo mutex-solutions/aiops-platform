@@ -374,6 +374,7 @@ rm -rf "$state/rules"
 mv "$state/rules.new" "$state/rules"
 
 printf 'AIOPS_ALERT_ROUTER=%s\n' "$router" >> "$state/.env"
+if grep -qs 'role: platform-admin' "$state/site/people.yml"; then echo 'AIOPS_ADMINISTRATION=on' >> "$state/.env"; fi
 printf '%s\n' "$said" | sed "s|$here/\.\./dev\.yaml|$here/../self-host-full.yaml|g"
 if [ -n "$before" ] && [ "$before" != "$(cat "$router")" ]; then
   echo "The receiver of --platform-health is another one, and metrics-store reads it at a start alone:"

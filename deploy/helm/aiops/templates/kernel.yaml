@@ -275,6 +275,9 @@ spec:
             {{- end }}
             - {name: AIOPS_UPDATE_CHECK, value: {{ .updateCheck | quote }}}
             - {name: AIOPS_INSTALL_METHOD, value: helm}
+            {{- if .people.platformAdmins }}
+            - {name: AIOPS_REF_ADMINISTRATION, value: "on"} # the row web reads it (ADR-073 decision 1)
+            {{- end }}
           ports:
             - {name: public, containerPort: 8080}
             - {name: internal, containerPort: 8081}
