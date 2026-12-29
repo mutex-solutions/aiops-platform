@@ -72,7 +72,7 @@ func TestTheReleaseJobPublishesOnTheOwnersWordAlone(t *testing.T) {
 		!strings.Contains(w.Jobs["prepare"].Steps[i].Run, `python3 -I scripts/release/update_check_key.py derive "$TAG" `) {
 		t.Errorf("the master key of the update check is not in one step alone, right behind the check of the tag: the step %d", i)
 	}
-	publishes := regexp.MustCompile(`release-publish|publish\.sh|gh release|docker push|release push|twine|cosign sign |npm publish`)
+	publishes := regexp.MustCompile(`release-publish|publish\.sh|gh release|docker push|release push|push-packs|plugin push|twine|cosign sign |npm publish`)
 	for name, j := range w.Jobs {
 		if j.RunsOn != "ubuntu-24.04" || name != "announce" && j.Environment != "release" {
 			t.Errorf("the job %s runs on %q in the environment %q", name, j.RunsOn, j.Environment)
@@ -83,6 +83,9 @@ func TestTheReleaseJobPublishesOnTheOwnersWordAlone(t *testing.T) {
 			}
 			if name == "prepare" && publishes.MatchString(s.Run) {
 				t.Errorf("the job prepare runs %q", s.Run)
+			}
+			if name == "publish" && (s.Env["RELEASE_KEY"] != "" || strings.Contains(s.Run, "plugin sign") || strings.Contains(s.Run, "release-publish") && s.Env["AIOPS_KEY_PASSWORD"] != "") {
+				t.Error("the job publish signs or passes the password on to publication")
 			}
 			if strings.Contains(s.Run, "${{") {
 				t.Errorf("the job %s puts an expression into a shell line: %q", name, s.Run)
@@ -98,6 +101,14 @@ func TestTheReleaseJobPublishesOnTheOwnersWordAlone(t *testing.T) {
 		if !strings.HasPrefix(strings.TrimSpace(line), "#") && publishes.MatchString(line) {
 			t.Errorf("prepare.sh runs %q", line)
 		}
+	}
+	publish, err := os.ReadFile("../../scripts/release/publish.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks, _, ok := strings.Cut(string(publish), "go run ./tools/release push-packs ")
+	if !ok || !strings.Contains(checks, `"$4" = "publish $version to $repository"`) || !strings.Contains(checks, "verify-blob") || !strings.Contains(checks, "sha256sum --quiet -c SHA256SUMS") {
+		t.Error("publish.sh must confirm the release and check the signed files before it pushes packs")
 	}
 	// No other workflow calls the scripts or has the environment.
 	all, err := os.ReadDir("../../.github/workflows")
