@@ -185,3 +185,17 @@ func namedIndexStep(t *testing.T, steps []indexWorkflowStep, name string) indexW
 	}
 	return steps[i]
 }
+
+// A workflow of another branch can have the same name and another content, so the branch comes first in what the approver does.
+func TestTheApproverOfTheIndexLooksAtTheBranchFirst(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile("../../docs/plugin-index.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, steps, _ := strings.Cut(string(b), "## Publish it")
+	branch, page, approve := strings.Index(steps, "has to be of the branch `main`"), strings.Index(steps, "read the page of the job **review**"), strings.Index(steps, "Approve the environment `release`")
+	if branch < 0 || page < branch || approve < page {
+		t.Errorf("the guide names the branch at %d, the page at %d and the approval at %d", branch, page, approve)
+	}
+}

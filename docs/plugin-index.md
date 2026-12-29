@@ -37,7 +37,8 @@ The workflow [Plugin index](../.github/workflows/plugin-index.yml) makes a candi
 45 days, so the index stays in use when one approval is missed. Two in a row let it lapse, about two weeks after the second.
 
 1. For what cannot wait, as a version that is taken down: merge the entry in aiops-plugin-index, then start the workflow. A merge alone publishes nothing.
-2. Open the run and read the page of the job **review**: what changes in words, what the composition found, and the whole difference to the last
+2. Open the run. It has to be of the branch `main`, as the head of its page says: whoever may push a branch can start a workflow of this name from there, with
+   another content. Reject any other. Then read the page of the job **review**: what changes in words, what the composition found, and the whole difference to the last
    document. Ask of each new version who reviewed its entry, and of each taken down version whether its reason is right. On a day without changes the
    serial, the end and the dates of `compat` are all that differ.
 3. Approve the environment `release` for that run. The job **publish** signs the document with the SHA-256 of that page, or nothing. The two files are then one

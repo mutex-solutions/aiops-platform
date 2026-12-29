@@ -609,8 +609,9 @@ decision 20 speaks of, adds no field to format 1.0 and changes no client. [`docs
   minutes and takes a setting and two more rights; the index repository fetches the pair and serves it, a second job that can stop without a word, since GitHub
   ends the schedules of a public repository after 60 days without activity.
 - **What the approver sees** is the page of the job `review`, which runs before the approval on a machine that met no artifact of a publisher: the
-  SHA-256 of the exact candidate, the serial and the end before and after, the commit of the entries, each change in words, what the
-  composition found, and the whole difference to the last publication. The job behind the approval signs the bytes with that SHA-256 or nothing.
+  SHA-256 of the exact candidate, the serial and the end before and after, the commit of the entries, each changed field on a line of its own, what the
+  composition found, and the difference to the last publication. The text of an entry stays on its line, and a character that nobody sees is
+  written as its code. Changes or findings that do not fit end the run, and a difference that is cut says so at the top. The job behind the approval signs the bytes with that SHA-256 or nothing.
 - **Continuity.** The document follows the one on the branch, whose signature is verified first, one that lapsed too. A remote that does not answer, a branch that is
   gone or a signature that does not verify ends the run: a serial that starts again locks out every site that has seen a higher one. Only a person who starts the
   workflow with `first` publishes serial 1, and only where there is no branch. The job with the key judges for itself, beside the composition: the
@@ -621,8 +622,8 @@ decision 20 speaks of, adds no field to format 1.0 and changes no client. [`docs
 - **The rhythm.** A document lasts 1080 hours, 45 days. The workflow makes a candidate on the 1st and the 15th, so there are two approvals a month and one that is
   missed leaves 14 days or more. With the 720 hours of the skeleton it would not: from the 1st of a month to that of the next can be 31 days. What the longer life costs: whoever
   serves an old document, or keeps the new one back, can hide a version that was taken down from a site for up to 45 days instead of 30. Alternative: 30 days and four approvals
-  a month. A new candidate replaces one that waits, and one that waited may be approved until then, with 28 days left at least. A merge in the index repository publishes nothing by itself, since telling this repository would take a secret: a
-  person starts the workflow for what cannot wait, as a version that is taken down. `plugin-index-watch.yml` reads the address each day as a site does, with no key, and
+  a month. A new candidate replaces one that waits, and one that waited may be approved until then, with 28 days left at least. A merge in the index
+  repository publishes nothing by itself, since telling this repository would take a secret: a person starts the workflow for what cannot wait, as a version that is taken down. `plugin-index-watch.yml` reads the address each day as a site does, with no key, and
   opens an issue when fewer than 14 days are left or the pair does not verify.
 - **A plugin from outside** comes by pull request to the index repository, whose check has no secret, reads the artifact and runs no code of it. The owner of its id is that
   of its publisher, `publisher.keys` holds the public keys, and a change of them asks for a review. `aiops/` and `contrib/` stay with the release key. Listing gives no trust: a site

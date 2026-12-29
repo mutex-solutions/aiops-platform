@@ -52,7 +52,7 @@ jobs:
             fi
           elif [ -z "$issue" ]; then
             printf -v body '%s\n\n%s\n\n%s' "$status" \
-              'Start the workflow Plugin index, read the page of the job review, and approve the publication.' \
+              'Start the workflow Plugin index on the branch main and follow docs/plugin-index.md, which also says what to do about a branch that somebody else wrote to.' \
               "[Watch run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
           fi
