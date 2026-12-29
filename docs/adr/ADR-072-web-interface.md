@@ -191,16 +191,16 @@ the fleet, and decide nothing.
 
 18. **The server embeds IBM Plex Sans and IBM Plex Mono, under OFL-1.1, which is admitted by name for these two alone.** Decided on
     2026-12-29 under the owner's delegation of 2026-12-05.
-    - What: four files of 91 KB together in `plugins/web/assets/fonts`, the Latin subsets that Fontsource publishes at 5.3.0, unchanged. They
-      are served at `/ui/assets/` as the stylesheet is, with an `ETag`, so no request leaves the site and `font-src` stays `'self'`.
+    - What: six files of 188 KB together in `plugins/web/assets/fonts`, the Latin parts that the owner itself publishes, `@ibm/plex-sans-variable`
+      1.0.0 and `@ibm/plex-mono` 2.5.0, unchanged. Two of them, with the letters of Vietnamese among others, load only where a page has such a letter.
+      They are served at `/ui/assets/` as the stylesheet is, with an `ETag`, so no request leaves the site and `font-src` stays `'self'`.
     - The policy: L7 of `08` section 5.1 neither allowed nor denied OFL-1.1, and ADR-054 decision 12 asks for an entry of every foreign file
       that a binary embeds. OFL-1.1 permits that a font is bundled, embedded and sold with any software, as long as it is not sold by itself,
       goes with its copyright and licence, and stays under OFL-1.1. It does not reach the program beside it. So L7 and the licence record name
       it, with the entry `ibm-plex`. The lists of `tools/register` and of the builder stay as they are: a module under OFL-1.1 is refused still.
     - The texts are beside the fonts and in `NOTICE`, which the builder puts into every artifact that links the row. A test compares the two.
-    - The name: the owner reserves "Plex" for its own versions, and a subset is a changed one. We change no file. Whether the publisher of
-      the subsets has leave to keep the name was not found out, so it is on the list for the owner's review at the release.
-      The owner publishes Latin files too (`@ibm/plex-mono`, `@ibm/plex-sans-variable`), about 30 KB more, which end the question.
+    - The name: the owner reserves "Plex" for its own versions, and a subset that somebody else cuts is a changed one. So the files are the
+      owner's own and not those of a publisher of subsets, and we change none.
 
     Alternatives: the fonts of the system, with which each machine shows another page; a font service, to which every reader's browser would
     tell its address, and which the policy of decision 12 refuses.

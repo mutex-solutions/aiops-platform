@@ -1481,7 +1481,7 @@ Rules for the list:
 | Copyleft tools | k6, Ansible, Wazuh, ScoutSuite | a separate process the user installed, or network; network only for Wazuh | AGPL-3.0, GPL-3.0, GPL-2.0 | optional-plugin-only | L10; T9 |
 | Framework text | CIS Benchmarks and Controls; SOC 2 criteria; ISO/IEC 27001 | content | Non-commercial and no-derivative terms; all rights reserved | replace-or-rebuild | L17 |
 | Open reference data | NIST SP 800-53 and OSCAL, MITRE ATT&CK, the CVE list, NVD, OSV, CISA KEV, endoflife.date | content | Public domain, CC0-1.0, or royalty-free with a designation | ok or ok-with-conditions | L17 |
-| Fonts of the web interface | IBM Plex Sans and IBM Plex Mono, the Latin subsets of Fontsource 5.3.0 | copy, unmodified, embedded in the server | OFL-1.1 | ok-with-conditions | L7; L17 |
+| Fonts of the web interface | IBM Plex Sans and IBM Plex Mono, the Latin parts of the packages of the owner | copy, unmodified, embedded in the server | OFL-1.1 | ok-with-conditions | L7; L17 |
 | Excluded by name | MinIO; River Pro; SeaweedFS Enterprise Edition; LiteLLM `enterprise/`; the LangGraph Platform server; the archived on-call project of the default stack | none | AGPL-3.0 and unmaintained; proprietary; Elastic-2.0 | replace-or-rebuild | L9, L12, L15 |
 
 **Must be rebuilt or replaced** (licence record §3). Nothing else is rebuilt for a licence.

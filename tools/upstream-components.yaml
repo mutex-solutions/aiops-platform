@@ -872,27 +872,26 @@ entries:
     default: true
 
   # The fonts of the web interface, which the server embeds (ADR-072 decision 18): the Latin subsets
-  # that Fontsource publishes, unchanged. pin is the version of both packages.
+  # that the owner publishes, unchanged. pin is the version of the package of Plex Mono.
   - id: ibm-plex
     names: [plex, ibm-plex]
     form: content
     behind: none
-    pin: 5.3.0
+    pin: v2.5.0
     licence: OFL-1.1
     verdict: ok-with-conditions
     modes: [copy]
     conditions:
       - {condition: "Admitted by name for the files of plugins/web/assets/fonts alone, as data that a browser loads: they are bundled with software and not sold by themselves, and they stay under OFL-1.1", row: L7}
       - {condition: "Every artifact that embeds them carries the copyright lines and the licence: NOTICE has both word for word, with the reserved font name, and a test holds it to the licence files beside the fonts", row: L7}
-      - {condition: "No file is changed here, since the owner reserves the name Plex for its own versions. Whether the subsets of the publisher may keep that name is for the owner's review at the release; the owner's packages have Latin files of their own", row: L17}
+      - {condition: "No file is changed here, since the owner reserves the name Plex for its own versions: they are the Latin parts that the owner publishes", row: L17}
     evidence:
-      - {source: "https://registry.npmjs.org/@fontsource-variable/ibm-plex-sans/5.3.0: LICENSE, SHA-256 d0283623ef57e722fd0eb688a8041589670c608ab780cd3612d06ba6f153d3fd, and files/ibm-plex-sans-latin-wght-normal.woff2, whose name table says Version 3.201, plugins/web/assets/fonts/plex-sans.woff2, SHA-256 e2291e842cf5af167122a22881a740c7f2dda7716f1e8cd76680264f4a859470", read: "2026-12-29", version: 5.3.0}
-      - {source: "https://registry.npmjs.org/@fontsource/ibm-plex-mono/5.3.0: LICENSE, SHA-256 23b0a9d0c6d3f140a0b77e483c5cfa6bba574325ef5cb189ed9f2fec4884533f, and files/ibm-plex-mono-latin-{400,500,600}-normal.woff2, whose name tables say Version 2.3, plugins/web/assets/fonts/plex-mono-400.woff2, SHA-256 08949f728dc52d528e69b1667d15c89a5686a4ee9a296ff90983985f99c380f7, plex-mono-500.woff2, SHA-256 01d285447409c8a588692162439a038b8cbd7871309ee20267b0d2d91c6e8e22, and plex-mono-600.woff2, SHA-256 0d1f0b8d0722224e32e9f28261bdc86c79115be73444ae5eceb73976a1bcdf83", read: "2026-12-29", version: 5.3.0}
-      - {source: "LICENSE.txt of the owner's packages @ibm/plex-mono 2.5.0 and @ibm/plex-sans-variable 1.0.0, one file, SHA-256 7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da: the same licence, with the Reserved Font Name Plex, which the two LICENSE files above leave out", read: "2026-12-29", version: 2.5.0 and 1.0.0}
+      - {source: "https://registry.npmjs.org/@ibm/plex-mono/2.5.0: LICENSE.txt, SHA-256 7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da, with the Reserved Font Name Plex, and fonts/split/woff2/IBMPlexMono-{Regular,Medium,SemiBold}-Latin1.woff2, plugins/web/assets/fonts/plex-mono-400.woff2, SHA-256 e8993d946649b9d01abb1ed06d574b19d8ea3e66b5c3948602db335c44c18e56, plex-mono-500.woff2, SHA-256 41201b658a328b9d00368215c2f1102770f80b15952ab82631e4006255e6365d, and plex-mono-600.woff2, SHA-256 b7acd05041ab65f3b7039e218ddd893065e11a07e85ea85019473152a51b6b7d", read: "2026-12-29", version: v2.5.0}
+      - {source: "https://registry.npmjs.org/@ibm/plex-sans-variable/1.0.0: the same LICENSE.txt, and fonts/split/woff2/IBM Plex Sans Var-Roman-Latin{1,2,3}.woff2, plugins/web/assets/fonts/plex-sans.woff2, SHA-256 c9b893129ff599a5ac0e396344631ba5814bec464b5616b985bdc294c82b44e9, plex-sans-latin2.woff2, SHA-256 9c3d087733ab5cba1672aa3d7ec6c4a5c7cff1b5de880ef9e7c9cadad61698eb, and plex-sans-latin3.woff2, SHA-256 a8e4b2fd8c612da7966668c2506be2cf3f20bcde58093b31851f092da0182972", read: "2026-12-29", version: v2.5.0}
     mark: needs-approval
     contains:
-      - {package: IBM Plex Sans, version: "3.201", licence: OFL-1.1}
-      - {package: IBM Plex Mono, version: "2.3", licence: OFL-1.1}
+      - {package: IBM Plex Sans, version: "1.0.0", licence: OFL-1.1}
+      - {package: IBM Plex Mono, version: "2.5.0", licence: OFL-1.1}
     default: true
 
   # The two open sources of the control catalogue (ADR-018 decisions 10, 11 and 18). An entry of the

@@ -867,8 +867,8 @@ func TestEveryAnswerHasItsHeaders(t *testing.T) {
 	for _, m := range regexp.MustCompile(`url\("([^"]+)"\)`).FindAllStringSubmatch(s.browser().do("GET", "/ui/assets/ui.css").body, -1) {
 		files[m[1]] = "font/woff2"
 	}
-	if len(files) != 6 {
-		t.Errorf("the stylesheet names %d files, want the 4 fonts", len(files)-2)
+	if len(files) != 8 {
+		t.Errorf("the stylesheet names %d files, want the 6 fonts", len(files)-2)
 	}
 	for name, kind := range files {
 		file := "/ui/assets/" + name
@@ -882,7 +882,7 @@ func TestEveryAnswerHasItsHeaders(t *testing.T) {
 			t.Errorf("%s = %d, ETag %q", file, out.code, tag)
 		}
 	}
-	for _, name := range []string{"plugin.go", "none.woff2", "LICENSE-plex-sans"} {
+	for _, name := range []string{"plugin.go", "none.woff2", "LICENSE-plex"} {
 		if out := s.browser().do("GET", "/ui/assets/"+name); out.code != 404 {
 			t.Errorf("%s = %d", name, out.code)
 		}
@@ -896,15 +896,9 @@ func TestTheNoticeHoldsTheLicencesOfTheFonts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"LICENSE-plex-sans", "LICENSE-plex-mono"} {
-		text, err := os.ReadFile("assets/fonts/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		copyright, licence, _ := strings.Cut(string(text), "\n")
-		if licence == "" || !strings.Contains(string(notice), copyright+"\n") || !strings.Contains(string(notice), licence) {
-			t.Errorf("NOTICE does not hold %s word for word", name)
-		}
+	text, err := os.ReadFile("assets/fonts/LICENSE-plex")
+	if err != nil || !strings.Contains(string(notice), strings.TrimRight(string(text), "\n")) {
+		t.Errorf("NOTICE does not hold the licence of the fonts word for word: %v", err)
 	}
 }
 
