@@ -1391,6 +1391,7 @@ The layer order and the per-layer rules are §6.1. A row is `{id, plugin, config
           roles: [worker]
           config:
             actions: [rollout-restart, scale, rollback-replicaset, delete-pod, cordon-node]   # all of them where it names none
+            refuseManaged: false       # true refuses a scale and a rollback of what a GitOps controller owns
 ---
 # bundle aiops-datasources (layer 1): the default connector pack; one dialect provider and the read tool over it (config keys: R14)
 - insert:

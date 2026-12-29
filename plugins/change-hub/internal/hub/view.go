@@ -196,6 +196,9 @@ func (v view) Report(ctx context.Context, t changes.ChangeToken, o changes.Outco
 	if !ok || of.Tenant != h.Tenant() {
 		return changes.ErrToken
 	}
+	if o.Reason != "" {
+		o.Reason = r.words(ctx, o.Reason)
+	}
 	if err := r.write(ctx, func(u *unit) error {
 		c, err := u.hold(of.ID)
 		if err != nil || !c.is(of) {

@@ -640,7 +640,7 @@ func TestARefusedRequest(t *testing.T) {
 		"poke":                      "from its button",
 		"poke" + "|x":               "from its button",
 		"scale|" + target:           "not enabled in this profile",
-		"poke" + "|host:ext/pump-7": "does not take this target",
+		"poke" + "|host:ext/pump-7": `does not take this target: "poke" takes [workload] and not "host:ext/pump-7".`,
 	} {
 		if m, no := s.clicks("alice", chatsurfaces.Action{Verb: "request", Ref: ref}, ""); m != nil || !strings.Contains(no, want) {
 			t.Errorf("a request of %q: %+v %q", ref, m, no)

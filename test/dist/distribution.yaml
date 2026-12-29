@@ -8052,6 +8052,8 @@ plugins:
           maxReplicas:
             default: 100
             type: integer
+          refuseManaged:
+            type: boolean
           window:
             default: 15m
             pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
@@ -8066,7 +8068,7 @@ plugins:
           dialer: ["0.1"]
           executors: ["0.1"]
           secrets: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"credentials":{"version":"0.1"},"dialer":{"version":"0.1"},"executors":{"version":"0.1","suite":1,"halves":["obligations"]},"secrets":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"4a3d4c132c0747947da09110bf9fa6a81fc12a572027e0e985e998446a097589"},"name":"aiops/remediation-executor-kubernetes@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"credentials":{"version":"0.1"},"dialer":{"version":"0.1"},"executors":{"version":"0.1","suite":1,"halves":["obligations"]},"secrets":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"de0cd1173377a9ea195fa75ada028c660de034a9647337f6c88b82fbfe432afd"},"name":"aiops/remediation-executor-kubernetes@0.1.0"}]}'
   aiops/remote:
     package: github.com/mutex-solutions/aiops-platform/plugins/remote
     manifest: |

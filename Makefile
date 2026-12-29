@@ -1801,7 +1801,7 @@ check-steps:
 	$(KC) lines sdk/def/approval/v0/fake 650
 	$(KC) lines sdk/def/approval/v0/conformance 1050
 	$(KC) lines plugins/approval:plugins/approval/internal/floor 900 internal
-	$(KC) lines plugins/change-hub:plugins/change-hub/internal/hub 2300 internal
+	$(KC) lines plugins/change-hub:plugins/change-hub/internal/hub 2400 internal
 	$(KC) lines plugins/credential-lease:plugins/credential-lease/internal/vault 550 internal
 	$(KC) lines plugins/approval-surface-api 300
 	$(KC) lines plugins/remediation:plugins/remediation/internal/dispatch 700 internal

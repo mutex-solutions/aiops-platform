@@ -371,7 +371,8 @@ type depUse struct{ where, call, key, text, in string }
 // http-server, whose listeners outlive it (ADR-066, the addition on P04), http for the route of
 // audit-chain, on which every stateful row rests (ADR-066, the addition on P09), http and executors for
 // the routes of change-hub, whose restart voids every open token and whose ledger the provider of
-// executors needs (ADR-066, the addition on the routes of change-hub), and that of auth
+// executors needs (ADR-066, the addition on the routes of change-hub), and pii, without which the words of an
+// executor stay in its log (ADR-066, the addition on why an executor refuses), and that of auth
 // for identity-service-token, which refuses every token without it (ADR-068 decision 38).
 // compliance keeps the findings and the score with no floor, and refuses a decision that nobody
 // could sign (ADR-018 decision 17). chat takes harnesses for its questions alone, which wait where agent-runs
@@ -400,7 +401,7 @@ var whenAllow = map[string][]string{
 	"aiops/identity-service-token":    {modPath + "/sdk/def/tokens/v0.Key"},
 	"aiops/http-server":               {modPath + "/sdk/def/tenants/v0.Key", modPath + "/sdk/def/tenants/v0.AuthzKey"},
 	"aiops/audit-chain":               {modPath + "/sdk/def/http/v0.Key"},
-	"aiops/change-hub":                {modPath + "/sdk/def/http/v0.Key", modPath + "/sdk/def/executors/v0.Key"},
+	"aiops/change-hub":                {modPath + "/sdk/def/http/v0.Key", modPath + "/sdk/def/executors/v0.Key", modPath + "/sdk/def/pii/v0.Key"},
 	"aiops/plugin-manager":            {modPath + "/sdk/def/dialer/v0.Key", modPath + "/sdk/def/approval/v0.Key"},
 	"aiops/annotator":                 {modPath + "/sdk/def/changes/v0.Key"},
 	"aiops/router":                    {modPath + "/sdk/def/notifiers/v0.Key", modPath + "/sdk/def/executors/v0.Key"},

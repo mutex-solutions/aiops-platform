@@ -43,8 +43,8 @@ func objects(t *testing.T, manifest string) map[string]charts.Resource {
 }
 
 // TestTheLeaseAccountsWithoutTheChart: aiopsctl prints for a site without the chart the accounts of the leases
-// that the chart makes: the same objects with the same rights, for some namespaces and for all of them
-// (ADR-019 decision 2). The template is one of text/template but for a few functions of Helm, which stand
+// that the chart makes: the same objects with the same rights, for some namespaces and for all of them, with the
+// nodes and without (ADR-019 decision 2). The template is one of text/template but for a few functions of Helm, which stand
 // here, so the case needs no Helm.
 func TestTheLeaseAccountsWithoutTheChart(t *testing.T) {
 	d, err := testdist.Distribution()
@@ -59,8 +59,17 @@ func TestTheLeaseAccountsWithoutTheChart(t *testing.T) {
 			aiopsctl.Distribution{Registry: d.Registry, Signed: d.Signed, Limits: boot.DefaultLimits(), Shipped: d.Shipped})
 		return code, out.String(), said.String()
 	}
-	chart, err := template.New("leases").Funcs(template.FuncMap{
-		"include": func(string, any) string { return "{}" },
+	chart := template.New("leases")
+	chart, err = chart.Funcs(template.FuncMap{
+		"include": func(name string, data any) (string, error) {
+			if chart.Lookup(name) == nil { // the labels, which the case leaves out
+				return "{}", nil
+			}
+			var b strings.Builder
+			err := chart.ExecuteTemplate(&b, name, data)
+			return b.String(), err
+		},
+		"kindIs":  func(kind string, v any) bool { return v != nil && reflect.TypeOf(v).Kind().String() == kind },
 		"nindent": func(_ int, s string) string { return s },
 		"dict": func(pairs ...any) map[string]any {
 			out := map[string]any{}
@@ -80,7 +89,8 @@ func TestTheLeaseAccountsWithoutTheChart(t *testing.T) {
 		leases map[string]any
 		args   []string
 	}{
-		"some namespaces": {map[string]any{"enabled": true, "namespaces": []string{"shop", "pay"}}, []string{"--namespace", "shop", "--namespace", "pay", "--kernel-namespace", "aiops"}},
+		"some namespaces": {map[string]any{"enabled": true, "namespaces": []string{"shop", "pay"}}, []string{"--namespace", "shop", "--namespace", "pay", "--no-nodes", "--kernel-namespace", "aiops"}},
+		"and the nodes":   {map[string]any{"enabled": true, "namespaces": []string{"shop"}, "nodes": true}, []string{"--namespace", "shop", "--kernel-namespace", "aiops"}},
 		"all namespaces":  {map[string]any{"enabled": true, "allNamespaces": true}, []string{"--all-namespaces", "--kernel-namespace", "aiops"}},
 	} {
 		var rendered bytes.Buffer

@@ -75,6 +75,22 @@ func TestAChangeThatEndsWhileARunGoesOn(t *testing.T) {
 	}
 }
 
+// A change that an executor refused is denied before anybody was asked for it. The timeline of the incident says why, and
+// the incident stays as it was.
+func TestTheTimelineSaysWhyAChangeIsRefused(t *testing.T) {
+	const web, why = "workload:prod/shop/Deployment/web", "the Recreate strategy stops all pods before replacing them"
+	s := newSite(t)
+	s.sends("acme", s.alert(cart, "a", func(a *signals.Stored) { a.Entities = []entity.Ref{ref(t, web)} }))
+	in := s.on(cart)
+	c, err := s.changes().Propose(s.as("acme"), amy, changes.Plan{Executor: "kubernetes", Action: "rollout-restart", Target: ref(t, web), Tier: 1, Rollback: changes.Noop})
+	must(t, err)
+	must(t, s.changes().Withdraw(s.as("acme"), c.ID, "", why))
+	s.tells(changes.TopicVerdict, s.ledger.Changes("acme")[0])
+	if got, lines := s.get(in.ID), strings.Join(s.lines(in.ID), "\n"); got.State != in.State || got.Change != "" || !strings.Contains(lines, "rollout-restart of "+web+", is denied: "+why) {
+		t.Errorf("the incident was %s and is %s, follows %q, and its timeline is\n%s", in.State, got.State, got.Change, lines)
+	}
+}
+
 // kept is a provider of harnesses that keeps the result of a run: a Dispatch does what the test says
 // until there is one.
 type kept struct {

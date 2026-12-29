@@ -792,3 +792,12 @@ The notifier suite passes for in-process Go, remote Go and remote Python. `make 
   - **The executor looks at its lease once more before it writes.** One that ended while the object was read is a refusal, since nothing was written, and asks for no rollback.
   - **The card and the command find the plan of an open ticket** among all changes that wait, page by page, and while the change is still `planned` or `approved`.
   - **Links of one installation in Slack change one after the other**, so a link by address cannot overwrite a sign-in that commits meanwhile.
+- **2026-12-29: why an executor refuses (the additions on the routes of `change-hub` and on `remediation`).** Decided under the owner's delegation of 2026-12-05:
+  - **Who asks is told.** A refusal of a plan was the text of the definition, and the words of the executor stood in the log. 400 has them behind that text now, and so has the answer of `approval-surface-slack`, which `chat` scrubs.
+  - **A target that is refused leaves a change**, which is `denied` with the words as its `Reason`. So `GET /v1/changes`, `aiopsctl change show` and, by the event `change.verdict`, the timeline of an incident on the target have it. (a) As stated; (b) the answer alone,
+    after which nobody but the one who asked knows that it was tried; (c) a new state or a method of `Changes`, which opens the table of `03` section 8.4 for a change that nobody votes on. Taken: (a). It goes through `pending_approval` in the one transaction,
+    has no ticket, and its plan has what the catalogue says and nothing found. Parameters that do not fit, and a target of a kind that the action does not take, are for the caller to cure and leave no change. The status stays 400: a client that takes 201 for a change that waits is right still.
+  - **The words of an executor are scrubbed, on one line, and cut at 1,000 characters**, in a refused plan and in the report of a call, before they are in the ledger. The contract says that no error of an executor holds a credential, and the ledger does not rest on it alone. `change-hub` takes `pii` in a
+    sub-fiber (`When`), since a restart of the scrub would else void every open token. While nothing scrubs, the words go to the log, and the reason says that. The chain still has none of them.
+  - **What waits.** A refusal on a request from Slack leaves no change: the surface has `Propose`, which takes a plan, and there is none.
+  - The provisional cap of `plugins/change-hub` with its provider rises from 2,300 to 2,400 lines (2,369 used).

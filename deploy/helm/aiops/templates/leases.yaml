@@ -1,11 +1,18 @@
 {{- /* The accounts of the write path to this cluster (ADR-019 decisions 2 and 5). Nothing of ours makes a
 role at run time, and the issuer reads no Secret: one of the type for account tokens would give it a
 credential that never ends. */}}
+{{- /* Whether an approved action may cordon a node, "true" or nothing, by the values kernel.leases. */}}
+{{- define "aiops.leaseNodes" }}
+{{- if kindIs "bool" .nodes }}{{ if .nodes }}true{{ end }}
+{{- else if .nodes }}{{ fail "kernel.leases.nodes: true, false, or \"\" for what allNamespaces says" }}
+{{- else if .allNamespaces }}true{{ end }}
+{{- end }}
 {{- $l := dict "root" $ "role" "leases" }}
 {{- $ns := .Values.controlNamespace }}
 {{- with .Values.kernel.leases }}
 {{- if .enabled }}
 {{- if and .allNamespaces .namespaces }}{{ fail "kernel.leases: list namespaces, or set allNamespaces, and not both" }}{{ end }}
+{{- $nodes := include "aiops.leaseNodes" . }}
 {{- if not (or .allNamespaces .namespaces) }}{{ fail "kernel.leases: list the namespaces whose workloads an approved action may change, or set allNamespaces: true" }}{{ end }}
 apiVersion: v1
 kind: Namespace
@@ -38,7 +45,7 @@ metadata:
   namespace: aiops-leases
   labels: {{ include "aiops.labels" $l | nindent 4 }}
 rules:
-  - {apiGroups: [""], resources: [serviceaccounts/token], resourceNames: [lease-restart, lease-scale, lease-rollback, lease-delete-pod, lease-cordon], verbs: [create]}
+  - {apiGroups: [""], resources: [serviceaccounts/token], resourceNames: [lease-restart, lease-scale, lease-rollback, lease-delete-pod{{ if $nodes }}, lease-cordon{{ end }}], verbs: [create]}
   - {apiGroups: [""], resources: [secrets], verbs: [create, delete]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -58,6 +65,7 @@ subjects: [{kind: ServiceAccount, name: aiops-lease-issuer, namespace: {{ $ns }}
 {{- $spaces := .namespaces }}
 {{- $all := .allNamespaces }}
 {{- range $name, $rule := $rules }}
+{{- if or $nodes (ne $name "lease-cordon") }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -93,6 +101,7 @@ metadata:
   labels: {{ include "aiops.labels" $l | nindent 4 }}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ printf "aiops-%s" $name }}}
 subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: aiops-leases}]
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

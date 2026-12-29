@@ -261,7 +261,7 @@ func TestTheChainAndTheOutboxTellTheWay(t *testing.T) {
 	s := newSite(t, nil)
 	s.verifies()
 	c := s.approved("acme", plan(1))
-	s.report("acme", s.dispatch("acme", c.ID, plan(1)), changes.Outcome{Result: changes.ResultRefused, Reason: "bob@example.org holds it"})
+	s.report("acme", s.dispatch("acme", c.ID, plan(1)), changes.Outcome{Result: changes.ResultRefused, Reason: "bob@node-1 holds it"})
 	s.votes(s.floor.Approve)(t, "acme", c.ID)
 	s.report("acme", s.dispatch("acme", c.ID, plan(1)), applied)
 	s.finds.Store(c.ID, findings(changes.VerdictCleared, ""))
@@ -270,7 +270,7 @@ func TestTheChainAndTheOutboxTellTheWay(t *testing.T) {
 		changes.Applying, changes.Applied, changes.Verifying, changes.Completed}; !slices.Equal(got, want) {
 		t.Errorf("the chain holds %v, want %v", got, want)
 	}
-	if got, want := s.told("acme", c.ID), []string{"change.approved approved", "change.returned pending_approval  bob@example.org holds it", "change.approved approved",
+	if got, want := s.told("acme", c.ID), []string{"change.approved approved", "change.returned pending_approval  bob@node-1 holds it", "change.approved approved",
 		"change.applied applied", "change.verdict completed cleared"}; !slices.Equal(got, want) {
 		t.Errorf("the outbox holds %q, want %q", got, want)
 	}
@@ -458,6 +458,33 @@ func TestAReasonOfAnyBytesIsTaken(t *testing.T) {
 	}
 	if got := s.get("acme", c.ID); got.State != changes.Failed || got.Reason != "a\uFFFDb\uFFFDc" {
 		t.Errorf("the change is %s for the reason %q", got.State, got.Reason)
+	}
+}
+
+// The words of an executor are on one line, bounded and scrubbed before they are cut, and where nothing scrubs
+// they stay out of the ledger, whose change goes its way all the same.
+func TestTheWordsOfAnExecutorAreScrubbedAndBounded(t *testing.T) {
+	s := newSite(t, nil)
+	s.pii.Put("s3cr3t", "token")
+	says := func(n int, reason string) string {
+		t.Helper()
+		c := s.approved("acme", plan(n))
+		s.report("acme", s.dispatch("acme", c.ID, plan(n)), changes.Outcome{Result: changes.ResultRefused, Reason: reason})
+		got := s.get("acme", c.ID)
+		if got.State != changes.PendingApproval {
+			t.Errorf("the change is %s", got.State)
+		}
+		return got.Reason
+	}
+	if got, want := says(1, "it does not take\n\x1b[2Ks3cr3t"), "it does not take \uFFFD[2K"+s.pii.Scrub("acme", "s3cr3t"); got != want {
+		t.Errorf("the reason is %q, want %q", got, want)
+	}
+	if got := says(2, strings.Repeat("é", 996)+"s3cr3t and more"); len([]rune(got)) != 1001 || !strings.HasSuffix(got, "étoke…") {
+		t.Errorf("a long reason ends with %q, after %d characters", got[len(got)-20:], len([]rune(got)))
+	}
+	s.pii.Fail(errors.New("no salt"))
+	if got := says(3, "it does not take s3cr3t"); got == "" || strings.Contains(got, "it does not take") {
+		t.Errorf("with nothing that scrubs the reason is %q", got)
 	}
 }
 

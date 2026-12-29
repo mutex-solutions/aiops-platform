@@ -583,7 +583,7 @@ func TestTheChartAsksForWhatNobodyCanGuess(t *testing.T) {
   model: {url: "https://models.example.com/v1", id: "org/model-1", price: {input: "0", cachedInput: "0", output: "0"}}
   notices: true
   clusterName: prod
-  leases: {enabled: true, namespaces: [shop]}
+  leases: {enabled: true, namespaces: [shop], refuseManaged: true}
 `
 	file := t.TempDir() + "/chart.patch.yml"
 	text, _ := charts.At(charts.Named(render(t, h, site), "ConfigMap", "kernel-patch"), "data", "chart.patch.yml").(string)
@@ -596,7 +596,7 @@ func TestTheChartAsksForWhatNobodyCanGuess(t *testing.T) {
 		"tenant-directory":                                `enabled true {"admins":[{"role":"tenant-admin","subject":"https://login.example.org#ann"},{"role":"operator","subject":"https://login.example.org#ann"},{"role":"approver","subject":"https://login.example.org#bob"}]}`,
 		"llm-provider-openai-compatible":                  `enabled true {"baseURL":"https://models.example.com/v1"}`,
 		"notifier-webhook":                                `enabled true {"receives":["incidents","approvals","digests","pages"],"url":"${file:notices-url}"}`,
-		"pillar-incident:remediation-executor-kubernetes": `enabled true {"clusters":{"prod":{"account":"/var/run/secrets/kubernetes.io/serviceaccount"}}}`,
+		"pillar-incident:remediation-executor-kubernetes": `enabled true {"actions":["rollout-restart","scale","rollback-replicaset","delete-pod"],"clusters":{"prod":{"account":"/var/run/secrets/kubernetes.io/serviceaccount"}},"refuseManaged":true}`,
 		"pillar-incident:lease-kubernetes":                `enabled true {"clusters":{"prod":{"account":"/etc/aiops/lease-issuer"}}}`,
 	} {
 		if got[id] != want {
