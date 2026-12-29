@@ -154,7 +154,8 @@ fi
 cat >&2 <<EOF
 mirror.sh: point the site at $to:
   charts, each image with the same digest:
-    aiops         global.imageRegistry=$to, and the image of each role
+    aiops         global.imageRegistry=$to, and the image of each role, that of objectStore
+                  in tracesStore.initContainers too, or null there for no wait
     aiops-agent   k8s-monitoring.global.image.registry=$to for the collectors and the hooks,
                   k8s-monitoring.global.imageRegistry=$to for the rest of the packaged chart,
                   ctl.authorities=$to/grafana/alloy, and ctl.image
