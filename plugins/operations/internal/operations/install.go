@@ -28,6 +28,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/profile"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/submit"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
@@ -996,7 +997,7 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 // remote, which makes its rows remote rows (ADR-061 decision 52).
 func remoteCode(h Home, id string) bool {
 	var pm pluginYAML
-	return okID(id) && readYAML(h.path("bundles/"+id+"/plugin.yaml"), &pm) == nil && slices.Contains(pm.Runtimes, "remote")
+	return trust.OKID(id) && readYAML(h.path("bundles/"+id+"/plugin.yaml"), &pm) == nil && slices.Contains(pm.Runtimes, "remote")
 }
 
 // revoked is the change that revokes the credential of the remote plugin id: its pin

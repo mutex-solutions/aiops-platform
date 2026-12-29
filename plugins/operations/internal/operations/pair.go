@@ -15,15 +15,10 @@ import (
 	"math/big"
 	"net/url"
 	"os"
-	"regexp"
 	"time"
-)
 
-// okID reports whether id is a plugin id: <owner>/<name>, each segment kebab-case
-// (ADR-048 decisions 4 and 29).
-func okID(id string) bool {
-	return regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*/[a-z][a-z0-9]*(-[a-z0-9]+)*$`).MatchString(id)
-}
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
+)
 
 // Pair makes the key pairs of the remote plugin id in the home dir, in one write under
 // its lock, and writes nothing outside that home (ADR-041 decision 27). Its write waits
@@ -47,7 +42,7 @@ func Pair(ctx context.Context, dir, id string) error {
 // files is missing, and never made again here; the instance's pair is new at each call,
 // so the caller decides when one is due (ADR-041 decision 26).
 func (h Home) pairs(id string) ([]Change, error) {
-	if !okID(id) {
+	if !trust.OKID(id) {
 		return nil, usage("%q is not a plugin id <owner>/<name>, each kebab-case", id)
 	}
 	var changes []Change
