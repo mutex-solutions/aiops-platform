@@ -76,7 +76,9 @@ kernel:
   # costs nothing. Its key, where it asks for one, is handed over by connect.sh --secrets.
   model: {url: "", id: "", price: {input: "", cachedInput: "", output: ""}, contextTokens: 32768, outputTokens: 4096}
   # The key notices-url of the Secret is where notifier-webhook posts the notices of incidents, approvals
-  # and digests. secrets.sh writes it with --notices. Until this is true, no notice leaves.
+  # and digests. secrets.sh writes it with --notices. While this is false, no notice leaves. true sends the JSON
+  # object of this product. For a chat service say what it takes: {preset: discord} or {preset: teams}, for the
+  # incoming webhook of the two, or for any other one {template: '{"text": "{{title}}\n{{body}}"}'}.
   notices: false
   # The name of this cluster, as the label cluster of its alerts has it. With it and leases, below, approved
   # actions are offered on this cluster.

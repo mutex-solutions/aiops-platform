@@ -16,16 +16,16 @@ import (
 )
 
 func TestCycle(t *testing.T) {
-	dialerFake, dialerPlugin := dialerfake.New()
 	tenantsFake, tenantsPlugin := tenantsfake.New()
-	kvFake, kvPlugin := kvfake.New()
 	notifiersFake, notifiersPlugin := notifiersfake.New()
+	dialerFake, dialerPlugin := dialerfake.New()
+	kvFake, kvPlugin := kvfake.New()
 	secretsFake, secretsPlugin := secretsfake.New()
 	cycle.Run(t, zzplugin.Plugin, map[string]any{"receives": []any{"incidents", "approvals", "digests", "pages"}, "url": "http://127.0.0.1:1/hook"}, []string{"notifiers"},
-		cycle.Fake{Plugin: dialerPlugin, Inventory: dialerFake.Inventory},
 		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
-		cycle.Fake{Plugin: kvPlugin, Inventory: kvFake.Inventory},
 		cycle.Fake{Plugin: notifiersPlugin, Inventory: notifiersFake.Inventory},
+		cycle.Fake{Plugin: dialerPlugin, Inventory: dialerFake.Inventory},
+		cycle.Fake{Plugin: kvPlugin, Inventory: kvFake.Inventory},
 		cycle.Fake{Plugin: secretsPlugin, Inventory: secretsFake.Inventory},
 	)
 }

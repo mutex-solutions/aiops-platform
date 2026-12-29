@@ -16,16 +16,16 @@ import (
 )
 
 func TestTwoTenants(t *testing.T) {
-	dialerFake, dialerPlugin := dialerfake.New()
 	tenantsFake, tenantsPlugin := tenantsfake.New()
-	kvFake, kvPlugin := kvfake.New()
 	notifiersFake, notifiersPlugin := notifiersfake.New()
+	dialerFake, dialerPlugin := dialerfake.New()
+	kvFake, kvPlugin := kvfake.New()
 	secretsFake, secretsPlugin := secretsfake.New()
 	twotenants.Run(t, zzplugin.Plugin, map[string]any{"receives": []any{"incidents", "approvals", "digests", "pages"}, "url": "http://127.0.0.1:1/hook"},
-		twotenants.Fake{Plugin: dialerPlugin, Fake: dialerFake},
 		twotenants.Fake{Plugin: tenantsPlugin, Fake: tenantsFake},
-		twotenants.Fake{Plugin: kvPlugin, Fake: kvFake},
 		twotenants.Fake{Plugin: notifiersPlugin, Fake: notifiersFake},
+		twotenants.Fake{Plugin: dialerPlugin, Fake: dialerFake},
+		twotenants.Fake{Plugin: kvPlugin, Fake: kvFake},
 		twotenants.Fake{Plugin: secretsPlugin, Fake: secretsFake},
 	)
 }

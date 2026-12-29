@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -94,6 +95,7 @@ type row struct {
 	cases   atomic.Pointer[incidents.Incidents]
 	actions atomic.Pointer[executors.Registry]
 	first   metrics.Instrument
+	said    sync.Map // the tenants and classes that nobody receives, each once in the log
 }
 
 // view is what the row serves: the methods of routing.Routing and no other.
@@ -177,7 +179,9 @@ type work struct {
 	Since time.Time `json:"since"`
 }
 
-// heard leaves the notice of an event to a job, so that a target that is slow holds up no event.
+// heard leaves the notice of an event to a job, so that a target that is slow holds up no event. For a class that
+// nobody receives there is none, and the log says so once. An error of Targets, and a process that still boots,
+// say that somebody may come, which the job waits for.
 func (r *row) heard(ctx context.Context, e events.Event) error {
 	class, err := classOf(e.Topic, e.Payload)
 	if err != nil {
@@ -185,6 +189,16 @@ func (r *row) heard(ctx context.Context, e events.Event) error {
 	}
 	if class == "" {
 		return nil
+	}
+	if d := r.sends.Load(); d != nil {
+		_, up := r.comp.Committed(composition.ScopeProcess)
+		if to, err := (*d).Targets(ctx, class); up && err == nil && len(to) == 0 {
+			h, _ := tenants.FromContext(ctx)
+			if _, was := r.said.LoadOrStore([2]string{h.Tenant(), string(class)}, true); !was {
+				r.log.WarnContext(ctx, "nobody receives the notices of a class, so none is sent: give a notifier its address, such as the url of notifier-webhook, which counts from the next notice on", "tenant", h.Tenant(), "class", class)
+			}
+			return nil
+		}
 	}
 	return r.leaves(ctx, work{Topic: e.Topic, ID: e.ID, Payload: e.Payload, Since: r.clk.Now()}, e.ID, time.Time{})
 }

@@ -530,7 +530,7 @@ jobs:
           go run ./tools/kernelcheck lines plugins/command-slack 150
           go run ./tools/kernelcheck lines internal/slackreplay 600
           go run ./tools/kernelcheck lines plugins/compliance:plugins/compliance/internal/core:plugins/compliance/internal/catalogue 1900 internal
-          go run ./tools/kernelcheck lines plugins/notifier-webhook 400
+          go run ./tools/kernelcheck lines plugins/notifier-webhook:plugins/notifier-webhook/internal/shape 650 internal
           go run ./tools/kernelcheck lines plugins/notifier-email:plugins/notifier-email/internal/relay 650 internal
           go run ./tools/kernelcheck lines plugins/pii-pseudonym:plugins/pii-pseudonym/internal/scrub 700 internal
           go run ./tools/kernelcheck lines sdk/def/notifiers/v0 350 fake conformance

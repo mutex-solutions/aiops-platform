@@ -1790,7 +1790,7 @@ check-steps:
 	$(KC) lines plugins/command-slack 150
 	$(KC) lines internal/slackreplay 600
 	$(KC) lines plugins/compliance:plugins/compliance/internal/core:plugins/compliance/internal/catalogue 1900 internal
-	$(KC) lines plugins/notifier-webhook 400
+	$(KC) lines plugins/notifier-webhook:plugins/notifier-webhook/internal/shape 650 internal
 	$(KC) lines plugins/notifier-email:plugins/notifier-email/internal/relay 650 internal
 	$(KC) lines plugins/pii-pseudonym:plugins/pii-pseudonym/internal/scrub 700 internal
 	$(KC) lines sdk/def/notifiers/v0 350 fake conformance

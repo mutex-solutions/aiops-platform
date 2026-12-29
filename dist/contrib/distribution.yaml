@@ -4327,10 +4327,18 @@ plugins:
               - digests
             url: https://hooks.example.com/aiops
         properties:
+          preset:
+            type: string
+            x-aiops-tenant: true
+            x-aiops-volatile: true
           receives:
             items:
               type: string
             type: array
+          template:
+            type: string
+            x-aiops-tenant: true
+            x-aiops-volatile: true
           timeout:
             default: 10s
             pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
@@ -4351,7 +4359,7 @@ plugins:
           notifiers: ["0.1"]
           secrets: ["0.2"]
           tenants: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"kv":{"version":"0.2"},"notifiers":{"version":"0.1","suite":1,"halves":["obligations"]},"secrets":{"version":"0.2"},"tenants":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"f93b432075cdd717459cbd566d1f4aeb7103c40c9ccbc23d22fcd35675a1bf9b"},"name":"aiops/notifier-webhook@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"kv":{"version":"0.2"},"notifiers":{"version":"0.1","suite":1,"halves":["obligations"]},"secrets":{"version":"0.2"},"tenants":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"98bf0e3763a841b3ba827c5cad3f619735de768ae631436c02990f33fae6fb47"},"name":"aiops/notifier-webhook@0.1.0"}]}'
   aiops/on-call-provider-external:
     package: github.com/mutex-solutions/aiops-platform/plugins/on-call-provider-external
     manifest: |
@@ -7730,6 +7738,7 @@ packages:
   - github.com/mutex-solutions/aiops-platform/plugins/notifier-email/internal/relay
   - github.com/mutex-solutions/aiops-platform/plugins/notifier-slack
   - github.com/mutex-solutions/aiops-platform/plugins/notifier-webhook
+  - github.com/mutex-solutions/aiops-platform/plugins/notifier-webhook/internal/shape
   - github.com/mutex-solutions/aiops-platform/plugins/on-call-provider-external
   - github.com/mutex-solutions/aiops-platform/plugins/on-call-provider-external/internal/engine
   - github.com/mutex-solutions/aiops-platform/plugins/operations

@@ -41,6 +41,8 @@ What this site has. Each needs all the options of its line, and none as the firs
                              approved actions are offered on it. The runs of an agent read the first one
   --notices <url|file>       the web address to which notifier-webhook posts the notices of incidents,
                              approvals and digests, or a file that holds it, since many hold a token
+  --notices-preset <name>    with --notices: discord or teams, where the address is an incoming webhook of
+                             that service, which refuses the JSON object of this product
 
 Once a day the server asks the project for its newest version, and first after a whole day of running.
 AIOPS_UPDATE_CHECK=off in the environment turns that off, log shows the request in the log and sends nothing, and on
@@ -59,14 +61,14 @@ nl='
 '
 
 health= token= state= last= n=$#
-issuer= audience= admins= approvers= model_url= model= price= key= tokens= clusters= notices=
+issuer= audience= admins= approvers= model_url= model= price= key= tokens= clusters= notices= preset=
 while [ "$n" -gt 0 ]; do
   one=$1
   shift
   n=$((n - 1))
   case $one in
   -h | --help) usage; exit 0 ;;
-  --platform-health | --telemetry-token | --issuer | --audience | --admin | --approver | --model-url | --model | --model-price | --model-key | --model-tokens | --cluster | --notices)
+  --platform-health | --telemetry-token | --issuer | --audience | --admin | --approver | --model-url | --model | --model-price | --model-key | --model-tokens | --cluster | --notices | --notices-preset)
     [ "$n" -gt 0 ] && [ -n "$1" ] || die "$one needs a value"
     case $one in
     --platform-health) health=$1 ;;
@@ -82,6 +84,7 @@ while [ "$n" -gt 0 ]; do
     --model-tokens) tokens=$1 ;;
     --cluster) clusters=$clusters$1$nl ;;
     --notices) notices=$1 ;;
+    --notices-preset) preset=$1 ;;
     esac
     shift
     n=$((n - 1))
@@ -139,6 +142,8 @@ if [ "$clusters" != "none$nl" ]; then
     grep -q 'BEGIN CERTIFICATE' "$dir/ca.crt" || die "--cluster $name: $dir/ca.crt holds no certificate in PEM"
   done || exit 1
 fi
+case $preset in '' | discord | teams) ;; *) die "--notices-preset is discord or teams" ;; esac
+[ -z "$preset" ] || { [ -n "$notices" ] && [ "$notices" != none ]; } || die "--notices-preset goes with the address of --notices: give both"
 if [ -n "$notices" ] && [ "$notices" != none ]; then
   case $notices in
   http://* | https://*) ;;
@@ -235,7 +240,7 @@ none) rm -f "$state/site/notices.yml" "$state/refs/notices-url" ;;
   printf %s "$notices" | put "$state/refs/notices-url"
   {
     echo "# Where the notices go (--notices). The classes are those of aiops-base, whose config this one replaces."
-    printf -- '- {id: notifier-webhook, config: {url: "${file:notices-url}", receives: [incidents, approvals, digests, pages]}}\n'
+    printf -- '- {id: notifier-webhook, config: {url: "${file:notices-url}", %sreceives: [incidents, approvals, digests, pages]}}\n' "${preset:+preset: $preset, }"
   } | put "$state/site/notices.yml"
   ;;
 esac

@@ -64,8 +64,8 @@ type Config struct {
 	TLS string `json:"tls" default:"starttls"`
 	// From is the sender, an address with or without a name.
 	From string `json:"from"`
-	// To are the addresses that the notices of the tenant go to. With none a notice fails, and a
-	// page still reaches its recipient.
+	// To are the addresses that the notices of the tenant go to. With none the tenant gets no notice, and
+	// a page still reaches its recipient.
 	To plugin.Volatile[[]string] `json:"to" aiops:"tenant"`
 	// Username is that of the relay, whose password is the secret password. With none the row
 	// does not log in.
@@ -116,11 +116,12 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 		}
 		log := kernel.LoggerKey.Of(c).For(c)
 		if len(cfg.To.Get()) == 0 && slices.ContainsFunc(o.Receives, func(x notifiers.Class) bool { return x != notifiers.Page }) {
-			log.Warn("notifier-email receives notices and has no address in to: a notice fails for each tenant that sets none")
+			log.Info("notifier-email has no address in to: a tenant that sets none gets no notice from it")
 		}
 		s := &sender{act: c, name: name(c), cfg: tenants.ConfigFor[Config](c), dialer: dialer.Key.Of(c), secrets: secrets.Key.Of(c),
 			kv: kv.Key.Of(c), log: log}
-		return notifiers.Key.Of(c).Register(c, s.name, o, s)
+		var out notifiers.Notifier = s // a Bound too
+		return notifiers.Key.Of(c).Register(c, s.name, o, out)
 	},
 })
 
@@ -146,6 +147,12 @@ type sender struct {
 
 // Capabilities says that a page reaches its recipient, and nothing else.
 func (*sender) Capabilities() notifiers.Capabilities { return notifiers.Capabilities{Direct: true} }
+
+// Reaches reports whether the tenant has an address in to. Where the config does not read, Send says why.
+func (s *sender) Reaches(ctx context.Context) bool {
+	cfg, err := s.cfg(ctx)
+	return err != nil || len(cfg.To.Get()) > 0
+}
 
 // Send mails n and returns the Message-ID. What was delivered is kept in kv, so a repeat mails
 // nothing, or goes to the addresses alone that the relay refused for now. Two repeats at the same time in two processes, and one after a delivery that nobody could

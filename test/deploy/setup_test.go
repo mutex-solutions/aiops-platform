@@ -51,7 +51,7 @@ func answers(t *testing.T) (dir, home, state string, all []string) {
 	return dir, home, state, []string{"--bootstrap", dir + "/bootstrap.sql", "--platform-health", "none", "--authorities", dir + "/authorities.pem",
 		"--issuer", "https://login.example.org/realms/it", "--admin", "ann", "--admin", "auth0|7", "--approver", "bob",
 		"--model-url", "https://models.example.com/v1", "--model", "org/model-1", "--model-price", "0.5,0.05,1.5", "--model-key", dir + "/model.key", "--model-tokens", "65536,8192",
-		"--cluster", "prod=" + dir + "/prod", "--cluster", "lab=" + dir + "/lab", "--notices", dir + "/notices"}
+		"--cluster", "prod=" + dir + "/prod", "--cluster", "lab=" + dir + "/lab", "--notices", dir + "/notices", "--notices-preset", "discord"}
 }
 
 // configs composes the profile self-host-full with a patch, has each row that the patch changes read its
@@ -157,7 +157,7 @@ func TestPrepareAsksForWhatNobodyCanGuess(t *testing.T) {
 			`{"role":"tenant-admin","subject":"https://login.example.org/realms/it#auth0|7"}`, `{"role":"approver","subject":"https://login.example.org/realms/it#bob"}`},
 		"llm-provider-openai-compatible":                  {"enabled true", `"baseURL":"https://models.example.com/v1"`},
 		"llm-gateway":                                     {`"provider":"openai-compatible"`, `"model":"org/model-1"`, `"cachedInputPerMillion":"0.05"`, `"inputPerMillion":"0.5"`, `"outputPerMillion":"1.5"`, `"contextTokens":65536`, `"outputTokens":8192`},
-		"notifier-webhook":                                {`"url":"${file:notices-url}"`, `"receives":["incidents","approvals","digests","pages"]`},
+		"notifier-webhook":                                {`"url":"${file:notices-url}"`, `"preset":"discord"`, `"receives":["incidents","approvals","digests","pages"]`},
 		"pillar-incident:tool-kubernetes-read":            {`{"kubeconfig":"cluster"}`},
 		"pillar-incident:remediation-executor-kubernetes": {`{"clusters":{"prod":{"account":"` + state + `/refs/clusters/prod/read","address":"https://prod.example.com:6443"}}}`},
 		"pillar-incident:lease-kubernetes":                {`{"clusters":{"prod":{"account":"` + state + `/refs/clusters/prod/issuer","address":"https://prod.example.com:6443"}}}`},
@@ -253,6 +253,8 @@ func TestPrepareRefusesHalfAnAnswer(t *testing.T) {
 		"a cluster with no token":        {[]string{"--cluster", "prod=" + home}, "server"},
 		"a cluster of a strange name":    {[]string{"--cluster", "../prod=" + dir + "/prod"}, "--cluster"},
 		"notices to a file that is none": {[]string{"--notices", dir + "/none"}, "--notices"},
+		"a preset with no address":       {[]string{"--notices-preset", "teams"}, "--notices"},
+		"a preset that there is not":     {[]string{"--notices", "https://hooks.example.org/x", "--notices-preset", "pager"}, "--notices-preset"},
 		"authorities that are none":      {[]string{"--authorities", dir + "/notices"}, "--authorities"},
 	} {
 		out, err := prepared(t, home, state, append([]string{"--bootstrap", dir + "/bootstrap.sql", "--platform-health", "none"}, c.args...)...)
@@ -603,6 +605,19 @@ func TestTheChartAsksForWhatNobodyCanGuess(t *testing.T) {
 			t.Errorf("the row %s has %s, want %s", id, got[id], want)
 		}
 	}
+	// The form of a notice goes into the row as it is given.
+	for field, want := range map[string]string{"preset": "discord", "template": `{"text": "<b>{{title}}\n{{body}}"}`} {
+		quoted, _ := json.Marshal(want)
+		text, _ := charts.At(charts.Named(render(t, h, strings.Replace(site, "notices: true", "notices: {"+field+": "+string(quoted)+"}", 1)), "ConfigMap", "kernel-patch"), "data", "chart.patch.yml").(string)
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, raw, _ := strings.Cut(configs(t, file, func(string) string { return "https://hooks.example.org/x" })["notifier-webhook"], "enabled true ")
+		var row map[string]any
+		if err := json.Unmarshal([]byte(raw), &row); err != nil || len(row) != 3 || row[field] != want || row["url"] != "${file:notices-url}" {
+			t.Errorf("with the %s of the values the row has %s, %v", field, raw, err)
+		}
+	}
 	if !strings.Contains(got["llm-gateway"], `"model":"org/model-1"`) || !strings.Contains(got["llm-gateway"], `"contextTokens":32768`) {
 		t.Errorf("the model is %s", got["llm-gateway"])
 	}
@@ -629,7 +644,9 @@ func TestTheChartAsksForWhatNobodyCanGuess(t *testing.T) {
 		}
 	}
 	for name, set := range map[string]string{"an issuer with nobody": "kernel.people.issuer=https://login.example.org", "an issuer in clear": "kernel.people.issuer=http://x,kernel.people.admins={ann}",
-		"a model with no price": "kernel.model.url=https://models.example.com/v1,kernel.model.id=m"} {
+		"an address for the notices": "kernel.notices=https://hooks.example.org/x", "a preset that there is not": "kernel.notices.preset=pager", "two forms of a notice": "kernel.notices.preset=teams,kernel.notices.template=x",
+		"a template that is no text": "kernel.notices.template.text=x",
+		"a model with no price":      "kernel.model.url=https://models.example.com/v1,kernel.model.id=m"} {
 		if _, err := h.Render(t, "aiops", "aiops-backends", webhook, "--set", "kernel.image="+serverImage, "--set", set); err == nil {
 			t.Errorf("the chart renders with %s", name)
 		}

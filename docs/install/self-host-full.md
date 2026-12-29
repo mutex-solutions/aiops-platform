@@ -18,7 +18,7 @@ the others the site runs, and the set-up says what stands still.
 | An OpenID Connect issuer at an https address, an audience for its tokens, and the claim `sub` of the first administrator and of a second person who approves | People, and `aiopsctl` with the token of a person | Nobody can sign in, ask, approve or hand over a secret |
 | A server of the OpenAI-compatible API, with the id of its model, its key and its price | Questions and investigations | None is answered. Incidents open all the same |
 | For each Kubernetes cluster: its address, the certificate of its authority and the token of an account that only reads | What an investigation reads of a cluster | It reads the metrics, logs and traces alone |
-| A web address that takes a JSON body by POST | The notices of incidents, approvals and digests | They reach nobody |
+| A web address that takes a JSON body by POST, or an incoming webhook of [a chat service](#notices-in-a-chat) | The notices of incidents, approvals and digests | They reach nobody |
 
 And the parts of a release: the reference of the server image by digest (the first line of `images.txt`), `aiopsctl`, `bootstrap.sql`, which
 lies beside it, and the files that this page names: `deploy-<version>.tar.gz` of the release, or this repository at its
@@ -280,6 +280,51 @@ the address.
 password is in `dashboard-ui/admin-password` of the state directory or in the Secret `aiops-dashboard-ui`. To have
 incidents and changes marked on them, make a service account with the role Editor there, put its token into the file
 `annotator/annotation-token` of a directory, and hand that over with `connect.sh --secrets`.
+
+## Notices in a chat
+
+A chat service takes a body of its own and refuses the JSON object that this product sends by default. Say what is at
+the address of `--notices`:
+
+| At the address | With Compose, beside `--notices` of `prepare.sh` | With Helm, under `kernel` of the values |
+|---|---|---|
+| Your own receiver | Nothing | `notices: true` |
+| An incoming webhook of Discord | `--notices-preset discord` | `notices: {preset: discord}` |
+| A workflow of Microsoft Teams that posts to a channel when a webhook request is received | `--notices-preset teams` | `notices: {preset: teams}` |
+| Anything else that takes JSON | A row of your own, below | `notices: {template: '<JSON>'}` |
+
+A template is JSON with places inside its strings, such as this one for a service that takes a `text`:
+
+```yaml
+kernel:
+  notices: {template: '{"text": "{{severity}} {{title}}\n{{body}}\n{{fields}}"}'}
+```
+
+The places are `{{title}}`, `{{body}}`, `{{fields}}`, `{{severity}}`, `{{kind}}`, `{{class}}`, `{{pillar}}`, `{{incidentKey}}`,
+`{{id}}`, `{{sentAt}}` and, for a page that the service passes on to a person, `{{recipient}}`. There are no conditions
+and no loops. A long text is cut and says so; `aiopsctl incident show` has the whole of it. No text of an alert or of a
+model calls anybody in the chat. In a template an invisible space stands behind each `@` and `<` for that, so type a
+command that has one of them yourself.
+
+The template stands in the values and in a ConfigMap, which are no place for a secret: a service that wants a key in the
+body needs a receiver of your own between the two.
+
+With Compose a template is a row in `deploy/compose/self-host-full/kernel.patch.yml`. The row that `--notices` writes would
+take its place, also one of an earlier run: where there was one, run `prepare.sh --notices none` first. Then write the
+address into the file `refs/notices-url` of the state directory, add the row, and run `prepare.sh` with no `--notices`:
+
+```yaml
+- id: notifier-webhook
+  config:
+    url: "${file:notices-url}"
+    template: '{"text": "{{title}}\n{{body}}"}'
+    receives: [incidents, approvals, digests]
+```
+
+The address is a secret: hand it over by `--notices`, and never in the values. The presets were written from the
+published formats of the two services and have not been tried against them yet.
+
+A site with no address sends no notice, and the log of the kernel says once for each class that nobody receives it.
 
 ## The update check
 
