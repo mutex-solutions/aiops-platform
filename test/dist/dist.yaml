@@ -58,11 +58,11 @@ consumers:
   # The consumers of a release come with their rows (ADR-068 decision 6).
   tokens: [aiops-test/tokens-probe, aiops/gateway-renderer, aiops/fleet-agentapi, aiops/fleet, aiops/fleet-sweeper, aiops/stack-provisioning, aiops/auth-endpoints, aiops/auth-keys, aiops/identity-service-token]
   gateway: [aiops-test/gateway-probe, aiops/stack-provisioning, aiops/auth-keys]
-  tenantMint: [aiops-test/rogue-consumer, aiops/chat-surface-slack, aiops/identity-link-slack, aiops/chat, aiops/signal-core, aiops/paging, aiops/stack-provisioning, aiops-test/tenant-probe, aiops-test/durable-toy, aiops-test/jobs-probe, aiops-test/events-poll, aiops-test/load, aiops/durable, aiops/jobs-queue, aiops/events-outbox, aiops/secrets, aiops/remote, aiops/example-scoped, aiops-test/ledger, aiops-test/ledger-two, aiops-test/sql-probe, aiops/tenant-lifecycle, aiops/tenant-directory, aiops/tenant-trees, aiops/example-caller, aiops/http-server, aiops/llm-gateway, aiops/auth, aiops/fleet-agentapi, aiops/fleet-sweeper, aiops/tool-mcp]
-  identities: [aiops/identity-link-slack, aiops/http-server, aiops/chat, aiops/identity-oidc, aiops/identity-service-token, aiops/identity-site-operator, aiops/llm-gateway, aiops/approval, aiops/auth-endpoints]
+  tenantMint: [aiops-test/rogue-consumer, aiops/chat-surface-slack, aiops/identity-link-slack, aiops/chat, aiops/signal-core, aiops/paging, aiops/stack-provisioning, aiops-test/tenant-probe, aiops-test/durable-toy, aiops-test/jobs-probe, aiops-test/events-poll, aiops-test/load, aiops/durable, aiops/jobs-queue, aiops/events-outbox, aiops/secrets, aiops/remote, aiops/example-scoped, aiops-test/ledger, aiops-test/ledger-two, aiops-test/sql-probe, aiops/tenant-lifecycle, aiops/tenant-directory, aiops/tenant-trees, aiops/example-caller, aiops/http-server, aiops/llm-gateway, aiops/auth, aiops/fleet-agentapi, aiops/fleet-sweeper, aiops/tool-mcp, aiops/web]
+  identities: [aiops/identity-link-slack, aiops/http-server, aiops/chat, aiops/identity-oidc, aiops/identity-service-token, aiops/identity-site-operator, aiops/llm-gateway, aiops/approval, aiops/auth-endpoints, aiops/web]
   # A signed key: the probe and the ledger ask, the dispatcher works only beside it, and the surfaces of S5 hand on what a verified
   # caller decides, and authorise nothing; the plugin manager asks for a purge, and compliance for a risk that somebody accepts.
-  approval: [aiops/approval-surface-slack, aiops-test/approval-probe, aiops/change-hub, aiops/remediation, aiops/approval-surface-api, aiops/plugin-manager, aiops/compliance]
+  approval: [aiops/approval-surface-slack, aiops-test/approval-probe, aiops/change-hub, aiops/remediation, aiops/approval-surface-api, aiops/plugin-manager, aiops/compliance, aiops/web]
   # A write credential goes to the dispatcher of executors alone (00-decisions.md section 2.2).
   credentials: [aiops/remediation]
   appExit: [aiops/restart-policy, aiops/cli]

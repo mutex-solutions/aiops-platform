@@ -1,0 +1,119 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <div>
+    <a class="up" href="/ui/incidents">All incidents</a>
+    <h1>{{.Title}}</h1>
+  </div>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+<div class="facts">
+  {{template "badge" .Priority}}
+  {{template "mark" .State}}
+  <span>{{if .Ended}}Opened {{template "at" .Opened}}{{else}}Open for {{template "span" .Opened}}{{end}}</span>
+  <span>{{.Firing}} of {{.Total}} alerts firing</span>
+  {{with .Into}}<a href="/ui/incidents/{{.}}">Its alerts are with another incident</a>{{end}}
+</div>
+
+<div class="split">
+  <section class="lead panel" aria-labelledby="cause">
+    {{with .Answer}}
+    <h2 id="cause">What the agent found <span>Ended {{template "at" .Ended}}</span></h2>
+    <div class="body">
+      {{with $.Body.Last}}<div class="notice"><p>{{.}}</p></div>{{end}}
+      {{with .Summary}}<p class="finding">{{.}}</p>{{end}}
+      {{with .Uncovered}}<div class="notice"><p>{{.}}</p></div>{{end}}
+      {{range .Marks}}<div class="notice"><p>{{.}}</p></div>{{end}}
+      <div class="prose">
+        {{with .Cause}}<p>{{.}}</p>{{end}}
+        {{with .Text}}<pre class="log">{{.}}</pre>{{end}}
+        {{if .FollowUps}}<p><strong>What to do next</strong></p>
+        <ol>{{range .FollowUps}}<li>{{.}}</li>{{end}}</ol>{{end}}
+        {{if .CutFollowUps}}<p class="quiet small">The list is cut: the agent named more.</p>{{end}}
+      </div>
+    </div>
+    {{if ge .Sure 0}}<p class="foot">The agent calls itself {{.Sure}} % sure. That is its own word and not a measurement.</p>{{end}}
+    {{else}}
+    <h2 id="cause">What the agent found</h2>
+    {{template "note" .Last}}
+    {{end}}
+  </section>
+
+  <div class="side stack">
+    {{if .Runs}}<section class="panel" aria-labelledby="work">
+      <h2 id="work">Running now</h2>
+      <ul class="rows plain">
+        {{range .Runs}}<li><div class="what">
+          <p><strong>{{if eq .State "running"}}An investigation runs{{else}}An investigation waits{{end}}</strong>{{with .Waits}}: {{.}}{{end}}</p>
+          <p class="quiet small">Asked {{template "at" .Since}}{{with .Harness}}, by the agent {{.}}{{end}}{{if .Steps}}, steps so far: {{.Steps}}{{end}}</p>
+        </div></li>{{end}}
+      </ul>
+    </section>{{end}}
+
+    {{with .Change}}<section class="panel" aria-labelledby="change">
+      <h2 id="change">Change</h2>
+      {{if .Note}}{{template "note" .Note}}{{else}}<div class="body">
+        <p><strong>{{.Action}}</strong></p>
+        <dl class="pairs small">
+          <div><dt>State</dt><dd>{{.State}}{{with .Verdict}}, verdict: {{.}}{{end}}</dd></div>
+          {{with .Reason}}<div><dt>Why</dt><dd>{{.}}</dd></div>{{end}}
+          {{with .Target}}<div><dt>Where</dt><dd>{{.}}</dd></div>{{end}}
+          <div><dt>Asked by</dt><dd>{{name .Requester}} at {{template "at" .Created}}</dd></div>
+          <div><dt>Tier</dt><dd>{{.Tier}}</dd></div>
+          {{with .Undo}}<div><dt>Undo</dt><dd>{{.}}</dd></div>{{end}}
+          <div><dt>Since</dt><dd>{{template "at" .Updated}}</dd></div>
+          {{with .Warning}}<div><dt>Warning</dt><dd>{{.}}</dd></div>{{end}}
+        </dl>
+        <p class="quiet small">A change that is written is not a problem that is solved.</p>
+      </div>{{end}}
+    </section>{{end}}
+
+    <section class="panel" aria-labelledby="page">
+      <h2 id="page">On-call page</h2>
+      {{with .Pages}}{{if .Note}}{{template "note" .Note}}{{else}}<div class="body">
+        {{range .List}}<p>{{template "mark" .State}}{{with .By}} by {{name .}}{{end}}, asked {{template "at" .Asked}}</p>{{else}}<p class="quiet">There is no page for this incident.</p>{{end}}
+        {{if .List}}<p class="quiet small">To acknowledge a page says that it has arrived. It does not say that somebody repairs it.</p>{{end}}
+      </div>{{end}}{{end}}
+    </section>
+  </div>
+
+  <div class="rest stack">
+    {{with .Answer}}{{if .Evidence}}<section class="panel" aria-labelledby="evidence">
+      <h2 id="evidence">Evidence <span>What the agent says that it read</span></h2>
+      <ol class="evidence">
+        {{range .Evidence}}<li>
+          <span class="ref">{{.Result}}</span>
+          <div class="got">
+            <p><strong>{{.Shows}}</strong></p>
+            {{if .Found}}<p class="quiet small">{{.Tool}} {{.Operation}}{{if not .From.IsZero}}, {{template "at" .From}} to {{template "at" .To}}{{end}}. {{if .Link}}<a href="{{.Link}}" rel="noreferrer">Open at {{.Host}}</a>{{end}}</p>
+            {{with .Query}}<details><summary>What was asked</summary><pre>{{.}}</pre></details>{{end}}
+            {{else}}<p><span class="mark warn">The investigation has no result of this name</span></p>{{end}}
+          </div>
+        </li>{{end}}
+      </ol>
+      {{if .CutEvidence}}<p class="foot">The list is cut: the agent named more.</p>{{end}}
+    </section>{{end}}{{end}}
+
+    <section class="panel" aria-labelledby="alerts">
+      <h2 id="alerts">Alerts <span>{{if eq (len .Alerts) .Total}}All {{.Total}}{{else}}{{len .Alerts}} of {{.Total}}, the newest{{end}}</span></h2>
+      <table>
+        <thead><tr><th scope="col">State</th><th scope="col">Alert</th><th scope="col" class="right">Joined</th></tr></thead>
+        <tbody>
+          {{range .Alerts}}<tr><td>{{if .Firing}}<span class="mark error">Firing</span>{{else}}<span class="mark ok">Cleared</span>{{end}}</td><td>{{.Name}}{{with .Severity}} ({{.}}){{end}}</td><td class="right nowrap">{{template "at" .Joined}}</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </section>
+
+    <section class="panel" aria-labelledby="history">
+      <h2 id="history">History <span>{{if .After}}After line {{.After}}, {{else if .Next}}The oldest {{len .History.List}} lines, {{end}}UTC</span></h2>
+      {{with .History}}{{if .Note}}{{template "note" .Note}}{{else}}
+      <ol class="line exact">
+        {{range .List}}<li{{if .Actor}} class="person"{{end}}><time datetime="{{iso .At}}">{{short .At}}</time><div><p>{{.Text}}</p>{{with .Actor}}<p class="quiet small">{{name .}}</p>{{end}}</div></li>
+        {{end}}
+      </ol>{{end}}{{end}}
+      {{if or .After .Next}}<p class="foot">{{if .After}}This list begins after line {{.After}}. <a href="/ui/incidents/{{.ID}}">From the first line</a>. {{end}}{{if .Next}}The list is cut. <a href="/ui/incidents/{{.ID}}?after={{.Next}}">Later lines</a>{{end}}</p>{{end}}
+    </section>
+  </div>
+</div>
+{{end}}{{end}}

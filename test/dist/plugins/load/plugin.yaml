@@ -60,7 +60,7 @@ requires:
   definitions:
     blob: ["0.2"]
     events: ["0.2"]
-    http: ["0.2"]
+    http: ["0.3"]
     jobs: ["0.2"]
     kek: ["0.1"]
     kv: ["0.2"]

@@ -188,15 +188,19 @@ func (f *Fake) Do(l httpdef.Listener, r *nethttp.Request) *nethttp.Response {
 		if identify != nil {
 			if ctx, ok := identify(r); ok {
 				if permit != nil && !permit(ctx, rt.Permission) {
-					nethttp.Error(w, "forbidden", nethttp.StatusForbidden)
+					if !rt.Refused(w, r, nethttp.StatusForbidden) {
+						nethttp.Error(w, "forbidden", nethttp.StatusForbidden)
+					}
 					break
 				}
 				serve.ServeHTTP(w, r.WithContext(ctx))
 				break
 			}
 		}
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		nethttp.Error(w, "unauthorized", nethttp.StatusUnauthorized)
+		if !rt.Refused(w, r, nethttp.StatusUnauthorized) {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			nethttp.Error(w, "unauthorized", nethttp.StatusUnauthorized)
+		}
 	case declared:
 		w.Header().Set("Retry-After", "1")
 		nethttp.Error(w, "the owner of the route is not active", nethttp.StatusServiceUnavailable)

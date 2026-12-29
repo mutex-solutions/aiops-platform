@@ -36,6 +36,6 @@ requires:
   definitions:
     clock: ["0.1"]
     fleet: ["0.1"]
-    http: ["0.2"]
+    http: ["0.3"]
     identities: ["0.1"]
     tokens: ["0.1"]

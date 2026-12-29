@@ -1,0 +1,391 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/*
+ * The one stylesheet of the pages under /ui/, in the theme Terminal: warm paper, square corners, hard
+ * 1px lines, shadows that are offset and never blurred. Rules for whoever adds to it:
+ *
+ *   - Colours come from the tokens below, each with its light and its dark value. No other colour.
+ *   - Mono capitals are for labels alone: heads of panels, buttons, the menu, badges. Text that a
+ *     person reads is Plex Sans in sentence case.
+ *   - Orange (--primary) is the one action of a page, and the marker under its title. Text and focus in
+ *     orange take --primary-text and --ring, which have the contrast.
+ *   - A colour never stands alone: a mark is beside a word that says the same.
+ *   - No page has a style attribute or a style element: the policy of the pages refuses both.
+ */
+
+/* The fonts are in fonts/, with their licences, and hold Latin letters: for any other letter the browser takes
+   the next font of --sans or --mono. */
+@font-face { font-family: "IBM Plex Sans"; font-weight: 100 700; font-display: swap; src: url("plex-sans.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 400; font-display: swap; src: url("plex-mono-400.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 500; font-display: swap; src: url("plex-mono-500.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 600; font-display: swap; src: url("plex-mono-600.woff2") format("woff2"); }
+
+:root {
+  color-scheme: light dark;
+
+  --background: light-dark(#F1F0EA, #0D0D0C);
+  --foreground: light-dark(#141414, #ECEBE4);
+  --card: light-dark(#FBFAF6, #121211);
+  --popover: light-dark(#FFFFFF, #181816);
+  --muted: light-dark(#E7E5DC, #1D1D1B);
+  --muted-foreground: light-dark(#5E5E57, #918F86);
+  --primary: light-dark(#FF5C00, #FF6A1A);
+  --primary-foreground: light-dark(#141414, #0D0D0C);
+  --primary-text: light-dark(#A83B00, #FF8F52);
+  --destructive: light-dark(#B91C1C, #EF4444);
+  --ok: light-dark(#10B981, #34D399);
+  --warn: light-dark(#F59E0B, #FBBF24);
+  --border: light-dark(#CFCCC0, #2D2D2A);
+  --border-strong: light-dark(#1A1A1A, #D9D7CE);
+  --input: light-dark(#807D72, #6B6963);
+  --ring: light-dark(#A83B00, #FF6A1A);
+  --shadow-offset: light-dark(#141414, #FF6A1A);
+
+  --sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
+/* ── Base ─────────────────────────────────────────────────────────────────── */
+
+*, ::before, ::after { box-sizing: border-box; }
+
+html { font-family: var(--sans); text-size-adjust: 100%; scroll-padding-top: 1rem; }
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+h1, h2, h3, p, ul, ol, dl, dd, figure, pre { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+strong { font-weight: 600; }
+
+a { color: var(--primary-text); text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+a:hover { text-decoration-thickness: 2px; }
+
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+time { font-variant-numeric: tabular-nums; }
+
+/* A label: mono capitals. */
+.panel > h2, .button, .menu a, .badge, th, dt {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  line-height: 1.5;
+  text-transform: uppercase;
+}
+
+.quiet { color: var(--muted-foreground); }
+.small { font-size: 0.875rem; }
+
+.skip { position: absolute; left: -100vw; }
+.skip:focus { left: 1rem; top: 1rem; z-index: 1; padding: 0.5rem 1rem; background: var(--popover); }
+
+/* ── Frame: the menu beside the page ──────────────────────────────────────── */
+
+.frame {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  min-height: 100vh;
+  /* The line beside the menu, as long as the page. */
+  background: linear-gradient(var(--border-strong) 0 0) calc(15rem - 1px) 0 / 1px 100% no-repeat;
+}
+
+.bar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  width: calc(15rem - 1px);
+  height: 100vh;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 1.25rem;
+  color: inherit;
+  font-family: var(--mono);
+  font-weight: 600;
+  text-decoration: none;
+}
+.brand::before { content: ""; width: 0.75rem; height: 0.75rem; background: var(--primary); }
+
+/* The menu is a popover on a phone and a plain part of the bar on a wide screen. */
+.menu {
+  position: static;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+.menu a {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.5625rem 1.25rem;
+  color: inherit;
+  text-decoration: none;
+}
+.menu a:hover { background: var(--muted); }
+.menu a[aria-current] { background: var(--foreground); color: var(--background); }
+.menu a:focus-visible { outline-offset: -2px; }
+.menu a[aria-current]:focus-visible { outline-color: var(--primary); }
+
+.me { margin-top: auto; padding: 1.25rem; border-top: 1px solid var(--border); font-size: 0.875rem; }
+.me .button { margin-top: 0.75rem; }
+
+.bar > .open-menu { display: none; }
+
+.page { width: 100%; max-width: 76rem; padding: 1.75rem 2rem 4rem; }
+
+/* ── Head of a page ───────────────────────────────────────────────────────── */
+
+.head { display: flex; flex-wrap: wrap; align-items: end; gap: 0.25rem 2rem; }
+.head > :first-child { flex: 1 1 20rem; min-width: 0; }
+.head > :first-child:has(+ .button) { flex-basis: 8rem; }
+
+h1 { font-family: var(--mono); font-size: 1.625rem; font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; text-wrap: balance; }
+
+.up { display: inline-block; margin-bottom: 0.375rem; font-size: 0.875rem; }
+
+/* The rule under a title: one hard line that starts with an orange mark. */
+.horizon {
+  height: 3px;
+  margin: 0.875rem 0 1.5rem;
+  border: 0;
+  background:
+    linear-gradient(var(--primary), var(--primary)) left bottom / 48px 3px no-repeat,
+    linear-gradient(var(--border-strong), var(--border-strong)) left bottom / 100% 1px no-repeat;
+}
+
+/* Where a thing stands, as short facts on one line. */
+.facts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem; margin-bottom: 1.5rem; }
+
+/* ── Marks ────────────────────────────────────────────────────────────────── */
+
+.mark { display: inline-flex; align-items: baseline; gap: 0.5rem; }
+.mark::before { content: ""; flex: none; width: 0.5rem; height: 0.5rem; background: var(--muted-foreground); }
+.mark.ok::before { background: var(--ok); }
+.mark.warn::before { background: var(--warn); }
+.mark.error::before { background: var(--destructive); }
+
+.badge { display: inline-block; justify-self: start; padding: 0 0.375rem; border: 1px solid var(--border-strong); white-space: nowrap; }
+.badge.top { background: var(--foreground); color: var(--background); }
+
+/* ── Buttons ──────────────────────────────────────────────────────────────── */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.25rem;
+  padding: 0.375rem 0.875rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0;
+  background: var(--card);
+  color: var(--foreground);
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+.button:hover { background: var(--muted); }
+.button.primary { background: var(--primary); color: var(--primary-foreground); font-weight: 600; }
+.button.primary:hover { filter: brightness(1.1); }
+
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+
+/* ── Panels ───────────────────────────────────────────────────────────────── */
+
+.panel { border: 1px solid var(--border-strong); background: var(--card); }
+.panel > h2 {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 1rem;
+  padding: 0.5625rem 1rem;
+  border-bottom: 1px solid var(--border-strong);
+}
+.panel > h2 > span { color: var(--muted-foreground); font-weight: 400; }
+.panel > .body { display: grid; gap: 0.875rem; padding: 1rem; }
+.panel > .foot { padding: 0.625rem 1rem; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: 0.875rem; }
+
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; align-content: start; }
+
+/* One column to read and a narrow one beside it. In the source, and on a phone: lead, side, rest. */
+.split {
+  display: grid;
+  grid-template: "lead side" auto "rest side" 1fr / minmax(0, 1fr) 20rem;
+  gap: 1.5rem;
+  align-items: start;
+}
+.split > .lead { grid-area: lead; }
+.split > .side { grid-area: side; }
+.split > .rest { grid-area: rest; }
+
+/* What a person must not overlook. */
+.notice { padding: 0.75rem 1rem; border: 1px solid var(--border-strong); border-left: 6px solid var(--warn); background: var(--popover); }
+.notice.bad { border-left-color: var(--destructive); }
+.notice.news:not(.warn, .bad) { border-left-color: var(--primary); }
+.notice .actions { margin-top: 0.625rem; }
+/* What ui.js shows while a person reads. It floats, and it moves nothing that they read. */
+.notice.news { position: sticky; top: 1rem; z-index: 2; margin-bottom: 1.5rem; box-shadow: 4px 4px 0 var(--shadow-offset); }
+.notice[hidden] { display: none; }
+
+/* ── Rows: a list of things that open ─────────────────────────────────────── */
+
+.rows > li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 2.75rem minmax(0, 1fr) auto;
+  gap: 0 0.75rem;
+  align-items: center;
+  padding: 0.75rem 1rem;
+}
+.rows > li + li { border-top: 1px solid var(--border); }
+.rows .what { min-width: 0; }
+.rows .what > a:first-child, .rows .what > strong:first-child { display: block; width: fit-content; color: inherit; font-weight: 600; text-decoration-color: var(--input); }
+.rows .what > a:first-child:hover { text-decoration-color: currentColor; }
+/* The link of a row takes all of it, so that a thumb hits it. A button in the row stays above it. */
+.rows > li > a:only-child::after, .rows .what > a:first-child::after { content: ""; position: absolute; inset: 0; }
+.rows > li:has(> a:only-child, .what > a:first-child):hover { background: var(--muted); }
+.rows > li > .button { z-index: 1; }
+.rows .when { text-align: right; color: var(--muted-foreground); font-size: 0.875rem; }
+.rows.plain > li { grid-template-columns: minmax(0, 1fr) auto; }
+
+/* ── Names with their values ──────────────────────────────────────────────── */
+
+.pairs { display: grid; gap: 0.75rem; }
+.pairs dt { color: var(--muted-foreground); }
+
+/* ── Tables ───────────────────────────────────────────────────────────────── */
+
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 0.5625rem 0.5rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+th { color: var(--muted-foreground); overflow-wrap: normal; }
+td .mark { white-space: nowrap; }
+tr > :first-child { padding-left: 1rem; }
+tr > :last-child { padding-right: 1rem; }
+tbody tr:last-child > * { border-bottom: 0; }
+.right { text-align: right; }
+.nowrap { white-space: nowrap; }
+
+/* ── An answer with its evidence ──────────────────────────────────────────── */
+
+.finding { font-size: 1.1875rem; font-weight: 500; line-height: 1.45; text-wrap: pretty; }
+.prose { display: grid; gap: 0.75rem; max-width: 44rem; }
+.prose ul, .prose ol { display: grid; gap: 0.375rem; padding-left: 1.25rem; list-style: square; }
+.prose ol { list-style: decimal; }
+
+/* The mark of a source in a text, and the same mark on the source. */
+.ref {
+  display: inline-block;
+  padding: 0 0.3em;
+  border: 1px solid var(--input);
+  background: var(--popover);
+  color: inherit;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  text-decoration: none;
+}
+
+.evidence > li { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); padding: 1rem; }
+.body + .evidence, .evidence > li + li { border-top: 1px solid var(--border); }
+.evidence .ref { justify-self: start; align-self: start; margin-top: 0.1875rem; }
+.evidence .got { display: grid; gap: 0.5rem; min-width: 0; }
+
+/* What came back, as it came back. Numbers in columns scroll in themselves, and lines of a log wrap. */
+pre {
+  overflow-x: auto;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--border);
+  background: var(--background);
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  overflow-wrap: normal;
+}
+code { font-family: var(--mono); font-size: 0.875em; }
+
+details > summary { width: fit-content; color: var(--muted-foreground); font-size: 0.875rem; cursor: pointer; }
+details[open] > summary { margin-bottom: 0.375rem; }
+pre.log, details > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ── The history of an incident ───────────────────────────────────────────── */
+
+.line > li { position: relative; display: grid; grid-template-columns: 3.75rem minmax(0, 1fr); padding: 0 1rem 0.875rem; }
+.line > li:first-child { padding-top: 1rem; }
+.line > li > time { color: var(--muted-foreground); font-family: var(--mono); font-size: 0.8125rem; line-height: 1.7; }
+.line > li > div { position: relative; padding-left: 1.25rem; }
+.line > li > div::before { content: ""; position: absolute; left: 0; top: 0.5rem; width: 0.4375rem; height: 0.4375rem; background: var(--foreground); }
+.line > li > div::after { content: ""; position: absolute; left: 0.1875rem; top: 1.1875rem; bottom: -1.125rem; width: 1px; background: var(--border); }
+.line > li:last-child > div::after { display: none; }
+.line.exact > li { grid-template-columns: 5rem minmax(0, 1fr); }
+/* A thing that a person did has an open mark. */
+.line > .person > div::before { border: 1px solid var(--foreground); background: var(--card); }
+
+/* ── The page before the sign-in ──────────────────────────────────────────── */
+
+.door { display: grid; place-content: center; min-height: 100vh; padding: 1.5rem; }
+.door > main { width: min(26rem, calc(100vw - 3rem)); border: 1px solid var(--border-strong); background: var(--popover); box-shadow: 6px 6px 0 var(--shadow-offset); }
+.door .brand { border-bottom: 1px solid var(--border-strong); }
+.door .body { display: grid; gap: 1.125rem; padding: 1.5rem 1.25rem; }
+.door .button { width: 100%; min-height: 2.75rem; }
+
+/* ── Narrower, and a phone ────────────────────────────────────────────────── */
+
+@media (max-width: 70rem) {
+  .split { grid-template: "lead" "side" "rest" / minmax(0, 1fr); }
+}
+
+@media (max-width: 48rem) {
+  .frame { display: block; background: none; }
+  .bar { flex-direction: row; padding: 0.375rem 0; align-items: center; justify-content: space-between; position: static; width: auto; height: auto; border-bottom: 1px solid var(--border-strong); }
+  .brand { padding: 0.75rem 1rem; }
+  .bar > .open-menu { display: inline-flex; margin-right: 1rem; }
+
+  .menu:not(:popover-open) { display: none; }
+  .menu:popover-open {
+    position: fixed;
+    inset: 0.5rem 0.5rem auto;
+    max-height: calc(100dvh - 1rem);
+    border: 1px solid var(--border-strong);
+    background: var(--popover);
+    box-shadow: 6px 6px 0 var(--shadow-offset);
+  }
+  .menu::backdrop { background: light-dark(rgb(20 20 20 / 0.3), rgb(0 0 0 / 0.6)); }
+  .menu a { padding: 0.8125rem 1rem; }
+  .me { padding: 1rem; }
+
+  .page { padding: 1.25rem 1rem 3rem; }
+  h1 { font-size: 1.375rem; }
+  .horizon { margin-bottom: 1.25rem; }
+  .facts { gap: 0.375rem 1.25rem; margin-bottom: 1.25rem; }
+  .stack, .split { gap: 1.25rem; }
+
+  .button { min-height: 2.75rem; }
+  .panel .actions > .button { flex: 1 1 auto; }
+
+  /* What is on the right of a row goes below it. */
+  .rows > li { grid-template-columns: 2.75rem minmax(0, 1fr); align-items: start; }
+  .rows > li > .badge { margin-top: 0.125rem; }
+  .rows > li > .when { grid-column: 2; text-align: left; }
+  .rows > li > .button { grid-column: 2; margin-top: 0.625rem; }
+  .rows > li > .button:not(.primary) { display: none; } /* the row itself opens */
+  .rows.plain > li { grid-template-columns: minmax(0, 1fr) auto; }
+}

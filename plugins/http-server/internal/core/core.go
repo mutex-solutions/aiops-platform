@@ -332,7 +332,8 @@ type refusal struct {
 	code int
 	says string
 	err  error
-	anon bool // nobody knows whose request it is
+	anon bool          // nobody knows whose request it is
+	land httpdef.Route // whose Landing a 401 or 403 goes to
 }
 
 func unknown() *refusal { return &refusal{code: nethttp.StatusNotFound, says: "404 page not found"} }
@@ -371,6 +372,10 @@ func (a *active) answer(l httpdef.Listener, w nethttp.ResponseWriter, r *nethttp
 	}
 	ctx, s, rt, no := a.admit(rs, t, l, r)
 	if no != nil {
+		// Before an identity nobody knows whose tree to ask, so a Landing is of a route of the process.
+		if p := a.route(rs, t, process, r); p != nil {
+			no.land = p.Route
+		}
 		return a.refuse(w, r, l, no)
 	}
 	return a.call(ctx, s, rt, l, w, r)
@@ -408,6 +413,9 @@ func (a *active) refuse(w nethttp.ResponseWriter, r *nethttp.Request, l httpdef.
 			level = slog.LevelWarn
 		}
 		a.log.Log(r.Context(), level, "http request refused", "listener", string(l), "code", no.code, "error", no.err.Error())
+	}
+	if no.land.Refused(w, r, no.code) {
+		return nethttp.StatusSeeOther
 	}
 	switch no.code {
 	case nethttp.StatusUnauthorized:

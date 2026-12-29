@@ -36,6 +36,6 @@ requires:
   definitions:
     composition: ["0.3"]
     harnesses: ["0.1"]
-    http: ["0.2"]
+    http: ["0.3"]
     tenants: ["0.2"]
     tools: ["0.1"]

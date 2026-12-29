@@ -98,7 +98,7 @@ requires:
     composition: ["0.3"]
     correlator: ["0.1"]
     events: ["0.2"]
-    http: ["0.2"]
+    http: ["0.3"]
     jobs: ["0.2"]
     limiter: ["0.1"]
     metrics: ["0.1"]

@@ -15,6 +15,8 @@ import (
 	"errors"
 	"fmt"
 	nethttp "net/http"
+	"net/url"
+	"strconv"
 	"strings"
 
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
@@ -62,6 +64,25 @@ type Route struct {
 	Permission tenants.Permission
 	Mint       tenants.Mint
 	Handler    nethttp.Handler
+	// Landing is the path on the same listener to which a request goes that is refused 401 or 403, for a
+	// route that a person opens in a browser: 303, with the code, and the path of a GET. "" answers the code
+	// (added at 0.3).
+	Landing string
+}
+
+// Refused answers a request for this route that is refused with code by a redirect to Landing, and reports
+// whether it did. Every provider calls it in place of its own answer.
+func (r Route) Refused(w nethttp.ResponseWriter, q *nethttp.Request, code int) bool {
+	if r.Landing == "" || code != nethttp.StatusUnauthorized && code != nethttp.StatusForbidden {
+		return false
+	}
+	with := url.Values{"code": {strconv.Itoa(code)}}
+	if q.Method == nethttp.MethodGet {
+		with.Set("to", q.URL.RequestURI())
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	nethttp.Redirect(w, q, r.Landing+"?"+with.Encode(), nethttp.StatusSeeOther)
+	return true
 }
 
 // KeySet is the pattern, on Edge, of the one route that asks nobody who they are and brings no
@@ -165,6 +186,9 @@ func (r Route) AddTo(mux *nethttp.ServeMux) (err error) {
 	}
 	if named, mints := r.Permission != "", r.Mint != nil; named && mints || (named || mints) == r.Open() {
 		return fmt.Errorf("%w: %q names no permission, has the mint of a mint point beside it, or is for everybody and has one of the two", ErrRoute, r.Pattern)
+	}
+	if l := r.Landing; l != "" && (r.Permission == "" || !strings.HasPrefix(l, "/") || strings.HasPrefix(l, "//") || strings.ContainsAny(l, `\?#`)) {
+		return fmt.Errorf("%w: %q has a Landing, which takes a permission and a path of this host", ErrRoute, r.Pattern)
 	}
 	defer func() { // ServeMux.Handle has no other way to refuse a pattern
 		if p := recover(); p != nil {

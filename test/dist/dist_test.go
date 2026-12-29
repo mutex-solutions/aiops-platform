@@ -194,8 +194,8 @@ func TestDistributionHoldsTheReleaseTablePlusTheTestPlugins(t *testing.T) {
 	// scope harness-toy and rogue-agent; and chat with its consumer chat-probe (ADR-066, the addition on chat), the six
 	// rows of the two Slack bundles, and command-findings, command-signals and command-platform-health, command-change and command-lease; annotator with its consumer annotations-probe; reload-watch-files; and the toys of
 	// test/policy-bypass: freeze-toy, freeze-tree, rogue-approval and rogue-consumer; and the three plugins of the
-	// external harness, which the release holds back; and from 0.1.1 update-check (ADR-069).
-	if len(d.Registry.Modules) != 206 {
+	// external harness, which the release holds back; and from 0.1.1 update-check (ADR-069), and web (ADR-072).
+	if len(d.Registry.Modules) != 207 {
 		t.Fatalf("%d modules", len(d.Registry.Modules))
 	}
 	// The test table is the release table plus the test plugins, never the other way.

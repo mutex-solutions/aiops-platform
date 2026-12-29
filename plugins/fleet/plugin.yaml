@@ -41,7 +41,7 @@ requires:
     events: ["0.2"]
     fleet: ["0.1"]
     fleettemplates: ["0.1"]
-    http: ["0.2"]
+    http: ["0.3"]
     metrics: ["0.1"]
     sql: ["0.2"]
     tokens: ["0.1"]

@@ -1583,7 +1583,7 @@ check-steps:
 	$(KC) lines sdk/def/blob/v0/conformance 500
 	$(KC) lines plugins/blob-s3:plugins/blob-s3/internal/s3 700 internal
 	$(KC) lines plugins/jobs-queue:plugins/jobs-queue/internal/core 2000 internal
-	$(KC) lines sdk/def/http/v0 200 fake conformance
+	$(KC) lines sdk/def/http/v0 300 fake conformance
 	$(KC) lines sdk/def/http/v0/fake 300
 	$(KC) lines sdk/def/http/v0/conformance 700
 	$(KC) lines sdk/def/gateway/v0 100 fake conformance
@@ -1788,6 +1788,7 @@ check-steps:
 	$(KC) lines plugins/approval-surface-slack:plugins/approval-surface-slack/internal/core 700 internal
 	$(KC) lines plugins/notifier-slack 300
 	$(KC) lines plugins/command-slack 150
+	$(KC) lines plugins/web:plugins/web/internal/core 1450 internal
 	$(KC) lines internal/slackreplay 600
 	$(KC) lines plugins/compliance:plugins/compliance/internal/core:plugins/compliance/internal/catalogue 1900 internal
 	$(KC) lines plugins/notifier-webhook 400

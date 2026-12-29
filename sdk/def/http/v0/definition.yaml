@@ -6,12 +6,14 @@
 # adds the route of a mint point, which brings its tenantMint in place of a permission (ADR-068
 # decision 34), and that of the public keys, KeySet, which is for everybody (as built, there). It says where
 # the internal listener of a process is, Admin in run/admin.json, and which certificate a request
-# came in on (ADR-067 decisions 9 and 10).
+# came in on (ADR-067 decisions 9 and 10). 0.3 adds Landing, where a refused request of a browser goes (ADR-072
+# decision 11); a route of 0.2 has none, and suite revision 3 runs it.
 key: http
-version: "0.2"
+version: "0.3"
 stability: preview
 class: {provider: bound, consumer: open}
 remote: "no"
-suite: 2
+compatibleFrom: "0.2"
+suite: 3
 hooks:
   http/request: {stages: [default], access: signed, remote: "no"}

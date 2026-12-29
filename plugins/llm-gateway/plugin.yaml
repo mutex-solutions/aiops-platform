@@ -99,7 +99,7 @@ requires:
     audit: ["0.1"]
     clock: ["0.1"]
     composition: ["0.3"]
-    http: ["0.2"]
+    http: ["0.3"]
     identities: ["0.1"]
     launch: ["0.9"]
     limiter: ["0.1"]

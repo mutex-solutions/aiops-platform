@@ -325,7 +325,7 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/blob/v0/conformance 500
           go run ./tools/kernelcheck lines plugins/blob-s3:plugins/blob-s3/internal/s3 700 internal
           go run ./tools/kernelcheck lines plugins/jobs-queue:plugins/jobs-queue/internal/core 2000 internal
-          go run ./tools/kernelcheck lines sdk/def/http/v0 200 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/http/v0 300 fake conformance
           go run ./tools/kernelcheck lines sdk/def/http/v0/fake 300
           go run ./tools/kernelcheck lines sdk/def/http/v0/conformance 700
           go run ./tools/kernelcheck lines sdk/def/gateway/v0 100 fake conformance
@@ -528,6 +528,7 @@ jobs:
           go run ./tools/kernelcheck lines plugins/approval-surface-slack:plugins/approval-surface-slack/internal/core 700 internal
           go run ./tools/kernelcheck lines plugins/notifier-slack 300
           go run ./tools/kernelcheck lines plugins/command-slack 150
+          go run ./tools/kernelcheck lines plugins/web:plugins/web/internal/core 1450 internal
           go run ./tools/kernelcheck lines internal/slackreplay 600
           go run ./tools/kernelcheck lines plugins/compliance:plugins/compliance/internal/core:plugins/compliance/internal/catalogue 1900 internal
           go run ./tools/kernelcheck lines plugins/notifier-webhook 400

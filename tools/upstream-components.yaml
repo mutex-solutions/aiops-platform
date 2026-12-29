@@ -871,6 +871,30 @@ entries:
       - {dir: plugins/operations, decision: "ADR-067 decision 16: the open licences of the list, for the lint of an index entry"}
     default: true
 
+  # The fonts of the web interface, which the server embeds (ADR-072 decision 18): the Latin subsets
+  # that Fontsource publishes, unchanged. pin is the version of both packages.
+  - id: ibm-plex
+    names: [plex, ibm-plex]
+    form: content
+    behind: none
+    pin: 5.3.0
+    licence: OFL-1.1
+    verdict: ok-with-conditions
+    modes: [copy]
+    conditions:
+      - {condition: "Admitted by name for the files of plugins/web/assets/fonts alone, as data that a browser loads: they are bundled with software and not sold by themselves, and they stay under OFL-1.1", row: L7}
+      - {condition: "Every artifact that embeds them carries the copyright lines and the licence: NOTICE has both word for word, with the reserved font name, and a test holds it to the licence files beside the fonts", row: L7}
+      - {condition: "No file is changed here, since the owner reserves the name Plex for its own versions. Whether the subsets of the publisher may keep that name is for the owner's review at the release; the owner's packages have Latin files of their own", row: L17}
+    evidence:
+      - {source: "https://registry.npmjs.org/@fontsource-variable/ibm-plex-sans/5.3.0: LICENSE, SHA-256 d0283623ef57e722fd0eb688a8041589670c608ab780cd3612d06ba6f153d3fd, and files/ibm-plex-sans-latin-wght-normal.woff2, whose name table says Version 3.201, plugins/web/assets/fonts/plex-sans.woff2, SHA-256 e2291e842cf5af167122a22881a740c7f2dda7716f1e8cd76680264f4a859470", read: "2026-12-29", version: 5.3.0}
+      - {source: "https://registry.npmjs.org/@fontsource/ibm-plex-mono/5.3.0: LICENSE, SHA-256 23b0a9d0c6d3f140a0b77e483c5cfa6bba574325ef5cb189ed9f2fec4884533f, and files/ibm-plex-mono-latin-{400,500,600}-normal.woff2, whose name tables say Version 2.3, plugins/web/assets/fonts/plex-mono-400.woff2, SHA-256 08949f728dc52d528e69b1667d15c89a5686a4ee9a296ff90983985f99c380f7, plex-mono-500.woff2, SHA-256 01d285447409c8a588692162439a038b8cbd7871309ee20267b0d2d91c6e8e22, and plex-mono-600.woff2, SHA-256 0d1f0b8d0722224e32e9f28261bdc86c79115be73444ae5eceb73976a1bcdf83", read: "2026-12-29", version: 5.3.0}
+      - {source: "LICENSE.txt of the owner's packages @ibm/plex-mono 2.5.0 and @ibm/plex-sans-variable 1.0.0, one file, SHA-256 7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da: the same licence, with the Reserved Font Name Plex, which the two LICENSE files above leave out", read: "2026-12-29", version: 2.5.0 and 1.0.0}
+    mark: needs-approval
+    contains:
+      - {package: IBM Plex Sans, version: "3.201", licence: OFL-1.1}
+      - {package: IBM Plex Mono, version: "2.3", licence: OFL-1.1}
+    default: true
+
   # The two open sources of the control catalogue (ADR-018 decisions 10, 11 and 18). An entry of the
   # catalogue names a control of the first and a technique of the second by its number alone.
   - id: nist-sp-800-53
@@ -1334,7 +1358,7 @@ entries:
   # until a token names another one.
   - id: go-oidc
     names: [go-oidc]
-    plugins: [identity-oidc, identity-link-slack]
+    plugins: [identity-oidc, identity-link-slack, web]
     bundle: aiops-identity-oidc
     form: library
     behind: identities
@@ -1350,6 +1374,7 @@ entries:
     importers:
       - {dir: plugins/identity-oidc, decision: "ADR-066 decision 4: the one row that wraps it"}
       - {dir: plugins/identity-link-slack, decision: "ADR-066, the addition on the Slack bundle: the client of the sign-in, and the check of the token of Slack"}
+      - {dir: plugins/web, decision: "ADR-072 decision 5: the client of the sign-in of the web interface"}
     contains:
       - {module: github.com/go-jose/go-jose/v4, version: v4.1.6, licence: Apache-2.0 AND BSD-3-Clause}
     default: true
@@ -1496,7 +1521,8 @@ entries:
     mark: needs-approval
     importers:
       - {dir: plugins/identity-link-slack, decision: "ADR-066, the addition on the Slack bundle: the code of the site and of Slack for a token"}
-    default: false
+      - {dir: plugins/web, decision: "ADR-072 decision 5: the code of the sign-in of the web interface for a token"}
+    default: true # by plugins/web, whose row aiops-selfhost has
 
   - id: go-jose
     names: [go-jose]
@@ -1519,6 +1545,7 @@ entries:
       - {dir: plugins/identity-oidc, decision: "ADR-066 decision 4: the key set of the issuer, and the tokens that its tests sign"}
       - {dir: plugins/identity-link-slack, tests: true, decision: "ADR-066, the addition on the Slack bundle: the tokens that its tests sign"}
       - {dir: plugins/auth, decision: "ADR-068 decision 31: the signatures and the key sets of the tokens that the gateway takes"}
+      - {dir: plugins/web, tests: true, decision: "ADR-072 decision 5: the tokens that the issuer of its tests signs"}
     default: true
 
   # The client of the Model Context Protocol (ADR-047 decision 76; ADR-004 decision 7), linked in

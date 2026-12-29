@@ -1,0 +1,55 @@
+{{define "head"}}<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{{.}} - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>{{end}}
+
+{{define "at"}}<time datetime="{{iso .}}">{{when .}}</time>{{end}}
+{{define "span"}}<time datetime="{{iso .}}" data-span>{{when .}}</time>{{end}}
+{{define "note"}}<div class="body"><p class="quiet">{{.}}</p></div>{{end}}
+{{define "badge"}}<span class="badge{{if eq . "P1"}} top{{end}}">{{.}}</span>{{end}}
+{{define "mark"}}<span class="mark{{with .Tone}} {{.}}{{end}}">{{.Word}}</span>{{end}}
+
+{{define "incidentRow"}}<li>
+  {{template "badge" .Priority}}
+  <div class="what">
+    <a href="/ui/incidents/{{.ID}}">{{.Title}}</a>
+    <p>{{template "mark" .State}}</p>
+  </div>
+  <p class="when">{{if .Ended}}Opened {{template "at" .Opened}}{{else}}Open for {{template "span" .Opened}}{{end}}<br>{{.Firing}} of {{.Total}} alerts firing</p>
+</li>{{end}}
+
+{{define "page"}}<!doctype html>
+<html lang="en">
+{{template "head" .Title}}
+<body data-now="{{iso .Now}}">
+<a class="skip" href="#main">Go to the content</a>
+<div class="frame">
+  <header class="bar">
+    <a class="brand" href="/ui/now">aiops</a>
+    <button class="button open-menu" type="button" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Main">
+      <ul>
+        {{range .Menu}}<li><a href="{{.Path}}"{{if eq .Name $.At}} aria-current="page"{{end}}>{{.Name}}</a></li>
+        {{end}}
+      </ul>
+      <div class="me">
+        <p><strong>{{name .Who}}</strong></p>
+        <p class="quiet">in {{.Tenant}}</p>
+        <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>
+      </div>
+    </nav>
+  </header>
+  <main class="page" id="main"{{if .Watch}} data-watch="{{.Watch}}"{{end}}>
+    <div class="notice news" id="news" role="status" hidden><p><strong>This page has news.</strong> Nothing moves until you ask for it.</p><div class="actions"><a class="button" href="">Show it</a></div></div>
+    <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
+    <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
+    {{template "main" .}}
+  </main>
+</div>
+</body>
+</html>
+{{end}}

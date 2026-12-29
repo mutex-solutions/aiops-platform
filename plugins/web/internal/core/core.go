@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package core is what the row web does: its routes, the sign-in, the sessions and the pages.
+package core
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	nethttp "net/http"
+	"net/url"
+	"path"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	approval "github.com/mutex-solutions/aiops-platform/sdk/def/approval/v0"
+	changes "github.com/mutex-solutions/aiops-platform/sdk/def/changes/v0"
+	clock "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0"
+	dialer "github.com/mutex-solutions/aiops-platform/sdk/def/dialer/v0"
+	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
+	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
+	incidents "github.com/mutex-solutions/aiops-platform/sdk/def/incidents/v0"
+	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
+	oncallproviders "github.com/mutex-solutions/aiops-platform/sdk/def/oncallproviders/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+)
+
+// The paths, all but the first below /ui/.
+const (
+	root     = "/ui/"
+	signIn   = "/ui/sign-in"
+	backPath = "/ui/sign-in/back"
+	signOut  = "/ui/sign-out"
+	nowPath  = "/ui/now"
+	listPath = "/ui/incidents"
+)
+
+// callTime bounds one call to the issuer.
+const callTime = 10 * time.Second
+
+// storeTime bounds one call to the store of the sessions: the landing and the sign-out are outside the guard of
+// identities.
+const storeTime = 3 * time.Second
+
+// maxSession is the most that the config may give a session.
+const maxSession = 24 * time.Hour
+
+// Config is the row config.
+type Config struct {
+	// PublicURL is the https address at which the browser of a person reaches the public listener of the
+	// site, with no path: http on this host is taken too.
+	PublicURL string `json:"publicURL"`
+	// Issuer is that of the row identity-oidc, byte for byte. ClientID and ClientSecret are those of a
+	// client there whose redirect URLs have <publicURL>/ui/sign-in/back. The secret is required: the state of
+	// a sign-in under way is sealed under it.
+	Issuer       string `json:"issuer"`
+	ClientID     string `json:"clientID"`
+	ClientSecret string `json:"clientSecret"`
+	// Scopes are asked for beside openid.
+	Scopes []string `json:"scopes"`
+	// Token says which token the site takes: id_token, whose audience is the client, or access_token, for
+	// an API that has an audience of its own.
+	Token string `json:"token" default:"id_token"`
+	// Session is how long a session lasts from the sign-in, 24h at most. Use does not make it longer.
+	Session time.Duration `json:"session" default:"8h"`
+}
+
+// Validate names a field and never its value: one may be a secret.
+func Validate(cfg *Config) error {
+	site, ok := address(cfg.PublicURL)
+	_, ok2 := address(cfg.Issuer)
+	switch {
+	case !ok || strings.TrimRight(site.Path, "/") != "":
+		return errors.New("publicURL must be an https address with a host and no path, or an http one on this host")
+	case !ok2:
+		return errors.New("issuer must be an https address, or an http one on this host")
+	case cfg.ClientID == "" || cfg.ClientSecret == "":
+		return errors.New("clientID and clientSecret must be those of a client of the issuer")
+	case cfg.Token != "id_token" && cfg.Token != "access_token":
+		return errors.New("token is id_token or access_token")
+	case cfg.Session < time.Minute || cfg.Session > maxSession:
+		return fmt.Errorf("session must be from 1m to %s", maxSession)
+	}
+	return nil
+}
+
+// address parses an https address, or an http one on this host, with no user, query or fragment.
+func address(s string) (*url.URL, bool) {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery+u.Fragment != "" {
+		return nil, false
+	}
+	local := slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, u.Hostname())
+	return u, u.Scheme == "https" || u.Scheme == "http" && local
+}
+
+// origin is the Origin that a browser sends from a page of the address: with no default port.
+func origin(u *url.URL) string {
+	host := strings.ToLower(u.Host)
+	if def := map[string]string{"https": ":443", "http": ":80"}[u.Scheme]; def != "" {
+		host = strings.TrimSuffix(host, def)
+	}
+	return u.Scheme + "://" + host
+}
+
+// late holds a definition that the row runs without, while it is there.
+type late[T any] struct{ p atomic.Pointer[T] }
+
+// hold keeps v for the life of w, the scope of the When that found it.
+func (l *late[T]) hold(w *kernel.Context, name string, v T) error {
+	l.p.Store(&v)
+	w.Defer("web "+name, func(context.Context) error { l.p.CompareAndSwap(&v, nil); return nil })
+	return nil
+}
+
+func (l *late[T]) get() (v T, ok bool) {
+	p := l.p.Load()
+	if p == nil {
+		return v, false
+	}
+	return *p, true
+}
+
+type row struct {
+	act    *kernel.Context
+	cfg    Config
+	origin string
+	ids    identities.Registry
+	authz  tenants.Authz
+	mint   tenants.Mint
+	kv     kv.KV
+	clk    clock.Clock
+	log    *slog.Logger
+	seal   seal
+	way    issuer
+	pages  pages
+	files  fs.FS
+
+	incidents late[incidents.Incidents]
+	approval  late[approval.Approval]
+	changes   late[changes.Changes]
+	oncall    late[oncallproviders.Registry]
+}
+
+// Apply registers the verifier of the sessions and the routes of the pages. files holds assets/ and
+// templates/.
+func Apply(c *kernel.Context, cfg *Config, files fs.FS) error {
+	site, _ := address(cfg.PublicURL)
+	client := dialer.Client(dialer.Key.Of(c), callTime)
+	c.Defer("connections to the issuer", func(context.Context) error { client.CloseIdleConnections(); return nil })
+	r := &row{act: c, cfg: *cfg, origin: origin(site), ids: identities.Key.Of(c), authz: tenants.AuthzKey.Of(c), mint: tenants.MintKey.Of(c), kv: kv.Key.Of(c),
+		clk: clock.Key.Of(c), log: kernel.LoggerKey.Of(c).For(c), files: files, way: issuer{http: client}}
+	var err error
+	if r.seal, err = newSeal(cfg.ClientSecret); err != nil {
+		return err
+	}
+	if r.pages, err = parse(files, cfg.Issuer); err != nil {
+		return err
+	}
+	c.When([]kernel.Dep{kernel.Need(incidents.Key)}, func(w *kernel.Context) error { return r.incidents.hold(w, incidents.Key.Name(), incidents.Key.Of(w)) })
+	c.When([]kernel.Dep{kernel.Need(approval.Key)}, func(w *kernel.Context) error { return r.approval.hold(w, approval.Key.Name(), approval.Key.Of(w)) })
+	c.When([]kernel.Dep{kernel.Need(changes.Key)}, func(w *kernel.Context) error { return r.changes.hold(w, changes.Key.Name(), changes.Key.Of(w)) })
+	c.When([]kernel.Dep{kernel.Need(oncallproviders.Key)}, func(w *kernel.Context) error { return r.oncall.hold(w, oncallproviders.Key.Name(), oncallproviders.Key.Of(w)) })
+	if err := r.serve(c, httpdef.Key.Of(c)); err != nil {
+		return err
+	}
+	return r.ids.Register(c, "web-session", verifier{r})
+}
+
+// routes are all the routes of the row. Those with no Permission are routes of a mint point, which ask for
+// no identity (ADR-072 decision 9): a test holds that there are these six and no other.
+func (r *row) routes() []httpdef.Route {
+	open := func(pattern string, do nethttp.HandlerFunc) httpdef.Route {
+		return httpdef.Route{Listener: httpdef.Public, Pattern: pattern, Mint: r.mint, Handler: r.answer(do)}
+	}
+	// A page that a person opens: refused, they land at the landing and not at a line of text.
+	page := func(pattern string, p tenants.Permission, do nethttp.HandlerFunc) httpdef.Route {
+		return httpdef.Route{Listener: httpdef.Public, Pattern: pattern, Permission: p, Landing: root, Handler: r.answer(do)}
+	}
+	return []httpdef.Route{
+		open("GET /{$}", func(w nethttp.ResponseWriter, q *nethttp.Request) {
+			nethttp.Redirect(w, q, root, nethttp.StatusSeeOther)
+		}),
+		open("GET "+root+"{$}", r.landing),
+		open("GET "+signIn, r.start),
+		open("GET "+backPath, r.back),
+		open("POST "+signOut, r.leave),
+		open("GET /ui/assets/{file}", r.asset),
+		// fleet.view is the one permission that all roles of people hold, and each section asks again.
+		page("GET "+nowPath, tenants.FleetView, r.now),
+		page("GET "+listPath, tenants.IncidentsView, r.list),
+		page("GET "+listPath+"/{id}", tenants.IncidentsView, r.incident),
+	}
+}
+
+func (r *row) serve(c *kernel.Context, routes httpdef.Routes) error {
+	for _, rt := range r.routes() {
+		if err := routes.Handle(c, rt); errors.Is(err, httpdef.ErrListener) {
+			return nil // this role has no public listener
+		} else if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// answer sets the headers of every answer of the row and holds the row while do runs.
+func (r *row) answer(do nethttp.HandlerFunc) nethttp.Handler {
+	return nethttp.HandlerFunc(func(w nethttp.ResponseWriter, q *nethttp.Request) {
+		h := w.Header()
+		h.Set("Cache-Control", "no-store")
+		h.Set("X-Content-Type-Options", "nosniff")
+		// Not no-referrer: a browser then sends Origin: null with a form.
+		h.Set("Referrer-Policy", "same-origin")
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		leave, ok := r.act.Enter()
+		if !ok {
+			nethttp.Error(w, "the web interface restarts: try again", nethttp.StatusServiceUnavailable)
+			return
+		}
+		defer leave()
+		do(w, q)
+	})
+}
+
+// ownWrite reports whether q is a write that a page of this site sent: its Origin is that of the site, and
+// Sec-Fetch-Site, where there is one, says the same. A request with neither is refused.
+func (r *row) ownWrite(q *nethttp.Request) bool {
+	site := q.Header.Get("Sec-Fetch-Site")
+	return q.Header.Get("Origin") == r.origin && (site == "" || site == "same-origin")
+}
+
+func (r *row) asset(w nethttp.ResponseWriter, q *nethttp.Request) {
+	name := q.PathValue("file")
+	dir, kind := "assets/", map[string]string{".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2"}[path.Ext(name)]
+	if kind == "font/woff2" {
+		dir = "assets/fonts/" // beside their licences, which the route does not serve
+	}
+	raw, err := fs.ReadFile(r.files, dir+name)
+	if kind == "" || err != nil {
+		nethttp.NotFound(w, q)
+		return
+	}
+	sum := sha256.Sum256(raw)
+	h := w.Header()
+	h.Set("Cache-Control", "no-cache") // kept, and asked for again with its ETag
+	h.Set("ETag", `"`+hex.EncodeToString(sum[:16])+`"`)
+	h.Set("Content-Type", kind)
+	nethttp.ServeContent(w, q, name, time.Time{}, bytes.NewReader(raw))
+}
