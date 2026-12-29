@@ -26,9 +26,10 @@ func Read(ctx context.Context, box launch.Toolbox, r def.SiteRequest, home fs.FS
 	if err != nil {
 		return def.Site{}, err
 	}
-	// The text of the diagnostic can quote a value of a config, and this answer goes to a page.
-	if slices.ContainsFunc(rd.Diagnostics, func(d launch.Diagnostic) bool { return !d.Warning && d.Check == "compose" }) {
-		return def.Site{}, fmt.Errorf("%w: %[2]s does not compose: \"aiopsctl profile render --profile %[2]s\" on the host names the file", def.ErrRefused, r.Profile)
+	for _, d := range rd.Diagnostics {
+		if !d.Warning && d.Check == "compose" {
+			return def.Site{}, fmt.Errorf("%w: %s does not compose: %s", def.ErrRefused, r.Profile, d.Text)
+		}
 	}
 	a, err := additions(ctx, box, r, home, started)
 	if err != nil {

@@ -240,6 +240,27 @@ func TestToolboxRenderNamesTheFileThatStopsComposition(t *testing.T) {
 	}
 }
 
+// What stops a composition goes to the API and to the log, and a value of a config may be a secret
+// that somebody pasted: the message has the file, the line and the row, and never the value.
+func TestADiagnosticNeverQuotesAValue(t *testing.T) {
+	b := newBox(t)
+	tb := b.start(t, nil)
+	for name, value := range map[string]string{
+		"a reference with text around it": "'zz4711${secret:ref}'", "an integer": "04711", "an infinite number": ".inf",
+		"a number out of range": "4711e999", "a word": "Yes", "a type": "!!binary zz4711", "an alias": "*zz4711",
+	} {
+		b.files["bad.yml"] = &fstest.MapFile{Data: []byte("- {id: user, config: {token: " + value + "}}\n")}
+		r, err := tb.Render(t.Context(), launch.RenderRequest{Home: "/h", Profile: "p", Patches: []string{"/h/bad.yml"}})
+		if err != nil || len(r.Diagnostics) != 1 || r.Diagnostics[0].Check != "compose" || r.Diagnostics[0].File != "h/bad.yml" || r.Diagnostics[0].Line != 1 {
+			t.Errorf("%s: %+v, %v", name, r.Diagnostics, err)
+			continue
+		}
+		if x := r.Diagnostics[0].Text; strings.Contains(x, "4711") || strings.Contains(x, ".inf") || strings.Contains(x, "Yes") {
+			t.Errorf("%s: the message quotes the value: %s", name, x)
+		}
+	}
+}
+
 // A home that holds the snapshot of a stopped write renders with a warning that names
 // it, so profile render shows that its files may hold part of that change (ADR-061
 // decision 17).
