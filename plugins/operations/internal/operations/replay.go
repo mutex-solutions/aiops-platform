@@ -12,6 +12,7 @@ import (
 	"oras.land/oras-go/v2/content/memory"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 )
 
@@ -30,13 +31,13 @@ func KeepReplayDraft(ctx context.Context, home, profile, dir, id, version string
 	if err != nil {
 		return err
 	}
-	var release []trustKey
+	var release []trust.Key
 	if key != nil {
 		der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
 		if err != nil {
 			return err
 		}
-		release = []trustKey{{id: signing.KeyID(der), pub: &key.PublicKey}}
+		release = []trust.Key{{ID: signing.KeyID(der), Pub: &key.PublicKey}}
 	}
 	if err := writeStatement(ctx, src, d, key, id+"@"+version, statement(d.Digest.Encoded())); err != nil {
 		return err

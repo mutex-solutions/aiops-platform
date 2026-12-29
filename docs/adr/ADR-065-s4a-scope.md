@@ -683,6 +683,10 @@ Note of 2026-12-29, by the same rule: the roles by group and the sign-in (ADR-07
 `sdk/def/http/v0` has the route of the sign-in, and `Landing` too (ADR-072 decision 11), 234 lines, so its cap is 300 for 200, and
 `sdk/def/tenants/v0/conformance` holds `Roles`, 907 lines, so its cap is 1,000 for 900.
 
+Note of 2026-12-29: `plugins/operations/internal/trust` is new with 500 (403). It is the reader and the writer of `trust.yaml`,
+taken out of `internal/operations`, which was at its cap and keeps it at 9,500. The seam is the file: `boot` has a reader of its own of the same
+file, and one table of verdicts holds the two together. What the administration reads of a site goes beside it, not into the library again (ADR-073).
+
 | Package | Measured | Cap |
 |---|---|---|
 | `internal/builder` | 4,955 | 5,500 |

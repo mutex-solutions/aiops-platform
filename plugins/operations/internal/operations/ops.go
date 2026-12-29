@@ -16,6 +16,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
@@ -83,11 +84,11 @@ func (l Library) Home(_ context.Context, r def.HomeRequest) (def.Home, error) {
 	if err != nil {
 		return def.Home{}, err
 	}
-	t, err := readTrust(h.path("trust.yaml"))
+	t, err := trust.Read(h.path("trust.yaml"))
 	if err != nil {
 		return def.Home{}, err
 	}
-	out := def.Home{Signers: t.signers, Distributions: t.dists, AllowUnsigned: t.allow, Indexes: t.listed()}
+	out := def.Home{Signers: t.Signers, Distributions: t.Dists, AllowUnsigned: t.Allow, Indexes: t.Listed()}
 	profiles := h.glob("profiles/*/profile.yaml")
 	for _, p := range profiles {
 		out.Profiles = append(out.Profiles, filepath.Base(filepath.Dir(p)))
@@ -198,7 +199,7 @@ func (l Library) AddTrust(ctx context.Context, r def.TrustRequest) (def.Change, 
 	if err := absolute("the key file", r.KeyFile); err != nil {
 		return def.Change{}, err
 	}
-	e, err := trustEntry(r)
+	e, err := trust.SignerEntry(r)
 	if err != nil {
 		return def.Change{}, err
 	}
@@ -206,12 +207,12 @@ func (l Library) AddTrust(ctx context.Context, r def.TrustRequest) (def.Change, 
 }
 
 // addTrust appends e to trust.yaml of h, for command.
-func addTrust(ctx context.Context, h Home, command string, e entry) (def.Change, error) {
+func addTrust(ctx context.Context, h Home, command string, e trust.Entry) (def.Change, error) {
 	var ch def.Change
 	done, err := h.Write(ctx, Write{
 		Command: command,
 		Plan: func() ([]Change, error) {
-			data, err := appendTrust(h.path("trust.yaml"), e)
+			data, err := trust.Append(h.path("trust.yaml"), e)
 			return []Change{{Path: "trust.yaml", Data: data}}, err
 		},
 		Submit: func(context.Context) error { ch.Outcome, ch.Reason = submission(h, ""); return nil },
@@ -273,7 +274,7 @@ func (l Library) ShowKey(_ context.Context, r def.KeyShowRequest) (out def.KeySh
 	}
 	b, _ := os.ReadFile(r.Key) // publicKey says why it cannot be read
 	if !signing.IsPrivateKey(b) {
-		_, out.Fingerprint, _, err = publicKey(r.Key)
+		_, out.Fingerprint, _, err = trust.PublicKey(r.Key)
 		return out, err
 	}
 	k, err := privateKey(r.Caller, r.Key)

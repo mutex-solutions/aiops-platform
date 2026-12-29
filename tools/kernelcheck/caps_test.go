@@ -210,7 +210,7 @@ var caps = []string{
 	"plugins/command-findings:plugins/command-findings/internal/push 1200 internal", "plugins/command-platform-health 200", "plugins/command-signals:plugins/command-signals/internal/site 500 internal",
 	// ADR-063 decision 36, settled at the S2b exit on 2026-12-15.
 	"boot 13600", "sdk/plugin 1800", "internal/plugingen 1400",
-	"internal/builder 5500", "plugins/operations/internal/operations 9500", "plugins/operations/internal/index 900", "plugins/operations/internal/layers 250", "plugins/operations/internal/profile 250", "plugins/operations/internal/seed 200", "plugins/operations/internal/signing 300", "plugins/operations/internal/submit 600", "plugins/operations/internal/served 200",
+	"internal/builder 5500", "plugins/operations/internal/operations 9500", "plugins/operations/internal/index 900", "plugins/operations/internal/layers 250", "plugins/operations/internal/profile 250", "plugins/operations/internal/seed 200", "plugins/operations/internal/signing 300", "plugins/operations/internal/submit 600", "plugins/operations/internal/trust 500", "plugins/operations/internal/served 200",
 	"sdk/def/operations/v0 1600 fake conformance", "sdk/def/operations/v0/fake 2700",
 	"sdk/def/operations/v0/conformance 3100", "plugins/command-plugin 700",
 	"internal/authoring 2100", "internal/packsuite 400", "templates 300",

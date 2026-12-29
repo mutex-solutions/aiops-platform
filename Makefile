@@ -1459,6 +1459,7 @@ check-steps:
 	$(KC) lines plugins/operations/internal/seed 200
 	$(KC) lines plugins/operations/internal/signing 300
 	$(KC) lines plugins/operations/internal/submit 600
+	$(KC) lines plugins/operations/internal/trust 500
 	$(KC) lines plugins/operations/internal/served 200
 	@# The other production packages that S2a adds (owner answer (4d) of 2026-11-25), and
 	@# the root package, manifests.go, each directory under the root a tree of its own.

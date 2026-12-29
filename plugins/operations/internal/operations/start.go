@@ -22,6 +22,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
@@ -108,20 +109,20 @@ func (l Library) check5(ctx context.Context, h Home, id string) (locked, string)
 		return in, "the record names no signer, and allowUnsigned covers no remote code"
 	}
 	in.entrypoint, in.pm = pm.Entrypoint, pm
-	t, err := readTrust(h.path("trust.yaml"))
+	t, err := trust.Read(h.path("trust.yaml"))
 	if owner == "aiops" || owner == "contrib" {
 		rel, rerr := l.Box.Release(ctx, "")
 		_, key, kerr := signing.LoadPublicKey(rel.Key)
 		if rerr != nil || kerr != nil || key != rec.Signer {
 			return in, fmt.Sprintf("%s is under the reserved owner %s, and its signer %s is not the release key the binary carries", id, owner, rec.Signer)
 		}
-	} else if err != nil || !slices.ContainsFunc(t.signers, func(s def.Signer) bool { return s.KeyID == rec.Signer && covers(s, id, []string{"remote"}) }) {
+	} else if err != nil || !slices.ContainsFunc(t.Signers, func(s def.Signer) bool { return s.KeyID == rec.Signer && trust.Covers(s, id, []string{"remote"}) }) {
 		return in, fmt.Sprintf("the record names the signer %s, which trust.yaml does not list for %s and the runtime remote", rec.Signer, id)
 	}
 	if err != nil {
 		return in, "trust.yaml does not read"
 	}
-	if why := cmp.Or(t.unlisted(rec.Index, id), t.lacks(rec.Signer, id, []string{"remote"}, rec.Attestations), t.index(rec.Index).lacks(rec.Attestations)); why != "" {
+	if why := cmp.Or(t.Unlisted(rec.Index, id), t.Lacks(rec.Signer, id, []string{"remote"}, rec.Attestations), t.Index(rec.Index).Lacks(rec.Attestations)); why != "" {
 		return in, "the locked artifact " + why
 	}
 	return in, ""
@@ -271,7 +272,7 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 	none := func() error {
 		return refused("%s holds no unit of %s: no remote artifact of that id is installed", h.Dir, r.ID)
 	}
-	if !okID(r.ID) {
+	if !trust.OKID(r.ID) {
 		return out, none()
 	}
 	// A host with no container runtime ends at the state read, before the refusal of an id
@@ -421,7 +422,7 @@ func remoteIDs(h Home) []string {
 	dirs := h.glob("remote/units/*/*")
 	var ids []string
 	for _, d := range dirs {
-		if id := filepath.Base(filepath.Dir(d)) + "/" + filepath.Base(d); okID(id) {
+		if id := filepath.Base(filepath.Dir(d)) + "/" + filepath.Base(d); trust.OKID(id) {
 			ids = append(ids, id)
 		}
 	}
