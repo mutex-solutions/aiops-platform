@@ -47,6 +47,8 @@ fails step 5 with one line per failed obligation of the suites of the registries
 step 8 runs the scenario of the pack: the server of the release boots the profile `aiops-only` with the pack and replays the recording, on the
 PostgreSQL of `AIOPS_TEST_DSN` or on one that `aiopsctl` starts for it.
 
+`contrib/pack-host-disk` and `contrib/pack-service-alerts` of this repository are two small working packs.
+
 ## A remote plugin
 
 The remote form of `echoers` in Go:
@@ -162,7 +164,7 @@ aiopsctl plugin enable echoer:echoer --profile aiops-only
 - `plugin enable` enables one row, whose id is `<name>:<row>`. While a remote instance does not answer the handshake, enable refuses, printing the
   exact command that starts it.
 
-A site can re-run the suites of an artifact with `plugin verify <spec>`; install never runs them.
+A site can re-run the suites of an artifact, and the scenario of a pack, with `plugin verify <spec>`; install never runs them.
 
 What a site needs for a remote plugin, beyond the above:
 
@@ -199,6 +201,8 @@ runs on your machine as on a pull request:
 aiopsctl index compose . --check --against <version>=releases/<version>/dist.yaml
 ```
 
+For a pack the check replays its scenario from the artifact, on the PostgreSQL of `AIOPS_TEST_DSN` or on one that `aiopsctl` starts for it.
+
 An operator of a site adds the index, for the ids it may list:
 
 ```sh
@@ -216,6 +220,24 @@ aiopsctl plugin install acme/connector-x@0.1.0 --index example
 resolves in that index; where two indexes list one id, `--index` names the one, and a private index never falls through to a public one. The CI of
 an index runs `aiopsctl index compose`, `aiopsctl index sign` and `aiopsctl index verify`. A document carries a serial and an expiry; a client
 refuses a lower serial and an expired document.
+
+## Or give a pack to this repository
+
+The project can keep a pack for you, under `contrib/` of this repository, by a pull request. Its id is `contrib/<name>`, its directory is
+`contrib/<name>`, and it has no `go.mod`. From `contrib/` of a checkout:
+
+```sh
+aiopsctl plugin new connector contrib/connector-x --contrib
+aiopsctl plugin check ./connector-x
+```
+
+- Only the release key signs it. You run `plugin check` and `plugin pack`, which sign the replay with a throwaway key, and never `plugin sign`;
+  `plugin verify` refuses the artifact until the release has signed it.
+- CI replays each pack of `contrib/` (`make connector`).
+- Each release checks, packs, signs and publishes the pack as an artifact of its own, at the version of its `plugin.yaml`. The file `packs.json` of
+  the release has its address by digest. A published version does not change, so a pull request that changes the manifest, the bundle, the content or
+  the fixtures raises `version`; otherwise the next release stops at that pack.
+- A site needs no `trust add` for it: `aiopsctl` of the release carries the key.
 
 ## Versions and what breaks a site
 

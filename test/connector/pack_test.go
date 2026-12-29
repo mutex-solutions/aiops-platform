@@ -149,17 +149,29 @@ func newDesk(t *testing.T) *desk {
 	return d
 }
 
+type distribution struct {
+	reg    boot.Registry
+	signed []byte
+	limits boot.Limits
+}
+
+// loaded is the one module table of this process, as a binary has one for all that it does.
+var loaded = sync.OnceValues(func() (d distribution, err error) {
+	d.reg, d.signed, d.limits, err = dist.Load()
+	return d, err
+})
+
 // run runs the aiopsctl of the release in dir, with the suites that a release build gives it.
 func (d *desk) run(dir string, args ...string) (code int, out, errOut string) {
 	d.Helper()
-	reg, signed, lim, err := dist.Load()
+	release, err := loaded()
 	if err != nil {
 		d.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
 	code = aiopsctl.Run(d.Context(), args, aiopsctl.Process{In: strings.NewReader(""), Out: &stdout, Err: &stderr, Dir: dir, Files: os.DirFS("/"),
 		Environ: []string{"PWD=" + dir, "AIOPS_HOME=" + d.home, "AIOPS_KEY_PASSWORD=test"}},
-		aiopsctl.Distribution{Registry: reg, Signed: signed, Release: d.release, Limits: lim, Shipped: dist.Shipped(), Suites: suites(d.T)})
+		aiopsctl.Distribution{Registry: release.reg, Signed: release.signed, Release: d.release, Limits: release.limits, Shipped: dist.Shipped(), Suites: suites(d.T)})
 	return code, stdout.String(), stderr.String()
 }
 

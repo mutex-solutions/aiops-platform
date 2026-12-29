@@ -1,0 +1,1 @@
+{"signals":[{"id":"shop-checkout-41","state":"firing","startsAt":"2026-12-20T10:15:00Z","labels":{"app":"checkout","cluster":"prod","namespace":"shop","severity":"critical"},"annotations":{"summary":"Checkout requests fail","description":"More than 5 % of checkout requests failed for 5 minutes."},"url":"https://alerts.example.com/incident/41"}]}

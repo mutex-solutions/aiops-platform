@@ -462,7 +462,7 @@ var infraSuites = []infraCase{
 	infraSuite("./plugins/sql-postgres", "TestRolePoolIsResetOnSchemaNotice", "TestTheProbeAsksTheDatabaseOnDSN"),
 	infraSuite("./internal/authoring", "TestBoot"),
 	infraSuite("./cmd/aiops", "TestBootsTheShippedDevProfile"),
-	infraSuite("./test/connector", "TestTheDefaultPackOnDSN", "TestTheReferencePackIsGreenOnDSN", "TestContribReplayRequiresTheReleaseSignatureOnDSN", "TestAPackOfEveryRowOnDSN", "TestAPackOfLargeAnswersOnDSN", "TestWhatTheScenarioCatchesOnDSN"),
+	infraSuite("./test/connector", "TestTheDefaultPackOnDSN", "TestTheReferencePackIsGreenOnDSN", "TestContribReplayRequiresTheReleaseSignatureOnDSN", "TestAPackOfEveryRowOnDSN", "TestAPackOfLargeAnswersOnDSN", "TestWhatTheScenarioCatchesOnDSN", "TestTheContribPacksReplayOnDSN"),
 	infraSuite("./test/index", "TestTheIndexReplaysAReleaseSignedContribPackOnDSN"),
 	infraSuite("./lab/app", "TestTheShopSellsOnDSN", "TestTheSwitchesOnDSN", "TestTheArchiveOnDSN", "TestAWrongSettingEndsTheShopOnDSN"),
 	infraSuite("./lab/run/live", "TestALiveReadingOnDSN"),

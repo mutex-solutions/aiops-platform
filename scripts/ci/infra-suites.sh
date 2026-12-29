@@ -107,8 +107,8 @@ part1() {
 		TestPluginOperationsOnDSN TestAUsedApprovalStaysUsedOnDSN TestAFailedGenerationRestoresTheFiles
 	)
 	suite ./test/dist "${cases[@]}"
-	# The connector scenario with the default pack and with the reference pack.
-	suite ./test/connector TestTheDefaultPackOnDSN TestTheReferencePackIsGreenOnDSN TestContribReplayRequiresTheReleaseSignatureOnDSN TestAPackOfEveryRowOnDSN TestAPackOfLargeAnswersOnDSN TestWhatTheScenarioCatchesOnDSN
+	# The connector scenario with the default pack, the reference pack and the packs of contrib/.
+	suite ./test/connector TestTheDefaultPackOnDSN TestTheReferencePackIsGreenOnDSN TestContribReplayRequiresTheReleaseSignatureOnDSN TestAPackOfEveryRowOnDSN TestAPackOfLargeAnswersOnDSN TestWhatTheScenarioCatchesOnDSN TestTheContribPacksReplayOnDSN
 	suite ./test/index TestTheIndexReplaysAReleaseSignedContribPackOnDSN
 	restart_short sql-postgres
 }
