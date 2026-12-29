@@ -2,9 +2,9 @@
 
 // Package core is the provider behind plugins/jobs-queue: core.go holds the row, its
 // config and the purge, view.go what a consumer gets, client.go the client of River that
-// works the jobs, claim.go which of them it takes, beat.go the signs of life of the clients,
-// handlers.go the handler table, schedule.go the periodic schedules, bucket.go the token
-// bucket, kinds.go the names and migrate.go the schema.
+// works the jobs, bell.go when it looks for them, claim.go which of them it takes, beat.go
+// the signs of life of the clients, handlers.go the handler table, schedule.go the periodic
+// schedules, bucket.go the token bucket, kinds.go the names and migrate.go the schema.
 package core
 
 import (
@@ -107,7 +107,9 @@ type row struct {
 	client    *river.Client[pgx.Tx] // the one that works the jobs, once it is made
 	schedules map[scheduleID]*schedule
 	waits     map[waiting]awaited
-	offers    map[int64]offer // by job id
+	offers    map[int64]offer  // by job id
+	bells     map[string]*bell // by queue
+	pace      time.Duration    // between two looks for the jobs of a queue for which nothing rings
 }
 
 // Apply provides jobs. On the worker role the row also works them; on the edge and api
@@ -119,7 +121,9 @@ func Apply(c *kernel.Context, cfg *Config) error {
 			[]float64{.01, .05, .25, 1, 5, 15, 60, 180, 600, 900}, // seconds: a handler may write one row or wait minutes for a model, up to jobTimeout
 			"kind", "outcome")}
 	var err error
-	if r.inserts, err = river.NewClient(riverpgxv5.New(nil), &river.Config{Schema: schema, Logger: r.log, Hooks: []rivertype.Hook{&due{}}}); err != nil {
+	if r.inserts, err = river.NewClient(riverpgxv5.New(nil), &river.Config{Schema: schema, Logger: r.log, Hooks: []rivertype.Hook{&due{}},
+		FetchCooldown: river.FetchCooldownMin, // it fetches nothing, and rings for a queue once in this time
+	}); err != nil {
 		return err
 	}
 	if err := jobs.Key.ProvideFor(c, func(caller *kernel.Context) jobs.Jobs { return &view{r, caller} }); err != nil {
@@ -134,6 +138,7 @@ func Apply(c *kernel.Context, cfg *Config) error {
 	if role, _ := launch.CmdlineKey.Of(c).Flag("role"); role == "" || role == launch.RoleAll || role == "worker" {
 		r.life, r.stop = context.WithCancel(context.WithoutCancel(c.Std()))
 		c.Go("jobs-queue client", r.work)
+		c.Go("jobs-queue doorbell", r.listen)
 		c.Go("jobs-queue end", r.end)
 	}
 	return nil

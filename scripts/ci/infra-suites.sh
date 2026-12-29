@@ -164,7 +164,7 @@ part2() {
 		TestTwoPacksReadOnlyTheirOwnOnDSN
 	)
 	suite $smokeboot "${cases[@]}"
-	suite ./plugins/jobs-queue/internal/core TestARunIsUniqueInItsMinuteOnDSN TestAClientTakesWhatItCanRunOnDSN
+	suite ./plugins/jobs-queue/internal/core TestARunIsUniqueInItsMinuteOnDSN TestAClientTakesWhatItCanRunOnDSN TestAJobRingsAtItsCommitOnDSN
 	# The command that measures ADR-045, in a rehearsal.
 	suite ./test/spike/s3/onetx TestMeasureCommandOnDSN TestProbesSeeAWayOutOnDSN
 	cases=(
@@ -453,6 +453,7 @@ postgres_18() {
 		TestEventsOutboxOnDSN TestEventsOutboxSuiteOnDSN TestEventsOutboxTwoProcessesOnDSN \
 		TestFirstBootCreatesDefaultOnce
 	passes=5 suite './plugins/sql-postgres ./plugins/sql-platform ./plugins/kv-postgres ./plugins/jobs-queue ./plugins/events-outbox' TestConformance
+	suite ./plugins/jobs-queue/internal/core TestAJobRingsAtItsCommitOnDSN
 	dashboard_views
 	suite ./cmd/aiops TestBootsTheShippedDevProfile
 	sqlfake_on_dsn

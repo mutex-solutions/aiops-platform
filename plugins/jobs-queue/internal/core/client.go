@@ -40,6 +40,10 @@ const (
 // waits after a restart there for good. This one gives them 500.
 const fetchCooldown = 20 * time.Millisecond
 
+// glance is between two times that River asks for the jobs of a class. Most of them read nothing: the
+// database is asked after a job was enqueued, and else once in each pace (bell.go).
+const glance = 100 * time.Millisecond
+
 // resultsStop is how long an unload waits for the results of the last attempts.
 const resultsStop = 4 * time.Second
 
@@ -125,6 +129,12 @@ func (r *row) start(ctx context.Context) (*river.Client[pgx.Tx], *pgxpool.Pool, 
 
 // join makes the client with the schedules of now. One registered from here on finds it.
 func (r *row) join(pool *pgxpool.Pool, workers *river.Workers) (*river.Client[pgx.Tx], error) {
+	// Each client looks for jobs at a pace of its own. Two that keep one pace look one just
+	// behind the other for as long as they run, and the second never finds a job that the
+	// first takes and gives back.
+	r.mu.Lock()
+	r.pace = time.Second - rand.N(time.Second/2)
+	r.mu.Unlock()
 	// The other queues join the client once it has started (watch). River starts the queues that it
 	// has here one after the other, and the first run jobs while it starts the last. Where that one
 	// fails, its start waits for the results of those jobs, and the unload of the row for the start.
@@ -133,16 +143,14 @@ func (r *row) join(pool *pgxpool.Pool, workers *river.Workers) (*river.Client[pg
 		ID: "aiops-" + crand.Text(), Schema: schema, Logger: r.log, Queues: queues, Workers: workers, FetchOnlyKnownKinds: true,
 		// Every login of the database may write to a channel, the reader login of the dashboards too, and
 		// River obeys what comes on its own: to cancel a job, to pause the queues, to give up the lead. So
-		// the client listens to none, and reads all of that in its tables (ADR-064, the reader login).
+		// the client listens to none, and reads all of that in its tables (ADR-064, the reader login). What
+		// the row itself hears can only have it look for jobs sooner (bell.go).
 		PollOnly:   true,
 		JobTimeout: r.cfg.JobTimeout, RescueStuckJobsAfter: r.cfg.RescueAfter, SoftStopTimeout: r.cfg.SoftStop,
 		CompletedJobRetentionPeriod: r.cfg.KeepCompleted, CancelledJobRetentionPeriod: r.cfg.KeepCancelled,
 		DiscardedJobRetentionPeriod: r.cfg.KeepDiscarded,
 		FetchCooldown:               fetchCooldown,
-		// Each client looks for jobs at a pace of its own. Two that keep one pace look one just
-		// behind the other for as long as they run, and the second never finds a job that the
-		// first takes and gives back.
-		FetchPollInterval: time.Second - rand.N(time.Second/2),
+		FetchPollInterval:           glance,
 		// To reindex needs the ownership of the indexes, which the jobs role must not have.
 		ReindexerIndexNames: []string{},
 	})
