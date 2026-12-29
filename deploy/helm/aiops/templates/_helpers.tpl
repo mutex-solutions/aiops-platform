@@ -12,6 +12,17 @@ app.kubernetes.io/name: {{ .role }}
 app.kubernetes.io/instance: {{ .root.Release.Name }}
 {{- end }}
 
+{{/* Annotations of a pod of ours: (dict "root" $ "own" (dict "aiops/patch" "…")). The site's
+podAnnotations go on every pod; the chart's own win a clash, so a site cannot still the
+rollout that a changed patch or configuration asks for. Nothing where both are empty. */}}
+{{- define "aiops.podAnnotations" -}}
+{{- $own := .own | default dict }}
+{{- $all := mergeOverwrite (deepCopy (.root.Values.podAnnotations | default dict)) $own }}
+{{- if $all }}
+annotations: {{ toYaml $all | nindent 2 }}
+{{- end }}
+{{- end }}
+
 {{- define "aiops.podSecurity" -}}
 runAsNonRoot: true
 runAsUser: {{ . }}
