@@ -1,5 +1,7 @@
 {{- $l := dict "root" $ "role" "kernel" }}
 {{- $ns := .Values.controlNamespace }}
+{{- $db := .Values.global.database | default dict }}
+{{- $prefix := $db.rolePrefix | default "aiops_" | toString }}
 {{- with .Values.kernel }}
 apiVersion: v1
 kind: ServiceAccount
@@ -117,6 +119,11 @@ data:
     # Each boot says that nobody hears of a dead kernel. The keys are those of aiops-base.
     - {id: plugin-inventory, config: {keys: [http, sql, jobs, events, signals, notifiers, pii, audit, oncallProviders], platformHealth: none}}
     {{- end }}
+    {{- if ne $prefix "aiops_" }}
+    {{- range list "sql-postgres" "sql-platform" "durable" }}
+    - {id: {{ . }}, set: {rolePrefix: {{ $prefix | quote }}}}
+    {{- end }}
+    {{- end }}
     {{- if .people.issuer }}
     {{- /* An upgrade with --reuse-values has none of these three. */}}
     {{- $groups := .people.groups | default dict }}
@@ -127,7 +134,7 @@ data:
       {{- if $login.clientID }}, login: {clientID: {{ $login.clientID | quote }}, scopes: {{ $login.scopes | default (list "openid") | toJson }}}{{ end }}}}
     - id: tenant-directory
       config:
-        {{- if or .people.admins .people.approvers }}
+        {{- if or .people.admins .people.approvers .people.viewers }}
         admins:
           {{- range .people.admins }}
           - {subject: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: tenant-admin}
@@ -135,6 +142,9 @@ data:
           {{- end }}
           {{- range .people.approvers }}
           - {subject: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: approver}
+          {{- end }}
+          {{- range .people.viewers }}
+          - {subject: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: viewer}
           {{- end }}
         {{- end }}
         {{- if or $groups.admins $groups.operators $groups.approvers $groups.viewers }}
@@ -209,7 +219,7 @@ spec:
   template:
     metadata:
       labels: {{ include "aiops.selector" $l | nindent 8 }}
-      {{- include "aiops.podAnnotations" (dict "root" $ "own" (dict "aiops/patch" (printf "%s%v%v%v%v%v%v%v%v%s" .patch .telemetryToken $.Values.gateway (eq (toString $.Values.platformHealth.receiver) "none") .people .model .notices .clusterName .leases .authorities | sha256sum))) | nindent 6 }}
+      {{- include "aiops.podAnnotations" (dict "root" $ "own" (dict "aiops/patch" (printf "%s%v%v%v%v%v%v%v%v%s%s" .patch .telemetryToken $.Values.gateway (eq (toString $.Values.platformHealth.receiver) "none") .people .model .notices .clusterName .leases .authorities $prefix | sha256sum))) | nindent 6 }}
     spec:
       serviceAccountName: kernel
       automountServiceAccountToken: true

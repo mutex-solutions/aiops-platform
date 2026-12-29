@@ -64,7 +64,7 @@ is the same for all, such as `oid`.
 | `admin` | administer the tenant and hand over its secrets (`tenant-admin`), and ask and act (`operator`) |
 | `operator` | ask, and act on incidents |
 | `approver` | approve what somebody else asked for |
-| `viewer` | read |
+| `viewer` | read incidents, changes, findings and the fleet, and no ticket of an approval |
 
 A role by group and one that is bound to a person by his `sub` add up. Who leaves a group loses its role with his next
 token; what he set in motion before, such as a vote on an open ticket, goes on for a day at most. **Who works from Slack
@@ -91,7 +91,7 @@ Five things to know:
 An administrator can bind people by `sub` and make service tokens. Those stay when he leaves the group: look for what he
 did in the chain (`aiopsctl audit export`).
 
-**When somebody leaves.** A role by group ends at the issuer. One that `--admin`, `--approver` or the values of the chart
+**When somebody leaves.** A role by group ends at the issuer. One that `--admin`, `--approver`, `--viewer` or the values of the chart
 gave ends with the next start of the server whose settings name the person no more, also where an administrator bound him
 to the same role by hand. One that was only bound by hand ends by `DELETE` in place of `PUT` on the route under
 [More people](#check-the-site). That route keeps the last person who is bound as `tenant-admin`, also where a group has
@@ -171,7 +171,7 @@ deploy/compose/self-host-full/prepare.sh \
 ```
 
 `--group` is there as often as needed, with `admin=`, `operator=`, `approver=` or `viewer=` and the name of a group.
-Where your issuer has no groups, name people by their claim `sub`: `--admin <sub>` and `--approver <sub>`. Each run with
+Where your issuer has no groups, name people by their claim `sub`: `--admin <sub>`, `--approver <sub>` and `--viewer <sub>`. Each run with
 `--issuer` replaces what the one before said of the people, and whom it names no more has no role by it from the next
 start of the server on. `--groups-claim` is for a claim of another name than
 `groups`, and `--scopes` for other scopes than `openid`.
@@ -243,8 +243,9 @@ reaches no TLS, no token and no route, and the strict forms need a right that th
 
 ## Part B: a Kubernetes cluster
 
-You bring a PostgreSQL server with the databases `aiops` and `dashboard` and a login `dashboard` that owns the
-second one. The tests of the project run on PostgreSQL 16, and one install on 18.7 worked. Other versions are untested. For
+You bring a PostgreSQL server with two databases and a login that owns the dashboards database. By default the databases
+are `aiops` and `dashboard`, the role prefix is `aiops_`, and the dashboards login is `dashboard`. The tests of the project
+run on PostgreSQL 16, and one install on 18.7 worked. Other versions are untested. For
 a server that is not 16 set `global.database.majorVersion` in the values below, by which the dashboards write their queries.
 The kernel and the dashboards connect with `sslmode=verify-full`: the server needs a certificate of a public
 authority for the name in `--database`. With one of your own authority give `secrets.sh` the option
@@ -265,12 +266,39 @@ kubectl -n aiops create secret generic aiops-model --from-file=api-key=<file wit
 ```
 
 Run `bootstrap.sql` of the release and then `passwords.sql` on the database `aiops`, as an administrator of the server.
-The setting names the roles, which `passwords.sql` and the profile expect with this prefix:
+The setting names the roles, which the profile and the passwords file expect with this prefix:
 
 ```sh
 PGOPTIONS='-c aiops.bootstrap_role_prefix=aiops_' psql -v ON_ERROR_STOP=1 -h db.example.com -U <administrator> -d aiops \
   -f <release>/bootstrap.sql -f passwords.sql
 ```
+
+**Two sites on one server.** Give each site its own databases, role prefix and dashboards login. For the second site, run
+these statements as a PostgreSQL administrator:
+
+```sql
+CREATE DATABASE aiops_west;
+CREATE ROLE dashboard_west LOGIN;
+CREATE DATABASE dashboard_west OWNER dashboard_west;
+REVOKE CONNECT ON DATABASE dashboard_west FROM PUBLIC;
+```
+
+Give `secrets.sh` the options `--database-name aiops_west`, `--role-prefix west_`, `--dashboards-database dashboard_west`
+and `--dashboards-login dashboard_west`. Write a separate file with `--passwords passwords-west.sql`.
+Run the bootstrap and passwords files on the second kernel database:
+
+```sh
+PGOPTIONS='-c aiops.bootstrap_role_prefix=west_' psql -v ON_ERROR_STOP=1 -h db.example.com -U <administrator> -d aiops_west \
+  -f <release>/bootstrap.sql -f passwords-west.sql
+```
+
+Use `global.database.name: aiops_west` and `global.database.rolePrefix: west_` in the second site's values. `secrets.sh`
+prints these values on standard error. The dashboards database name and login are in `GF_DATABASE_URL` in its Secret alone;
+the chart has no value for either. Each site has its own two namespaces: the kernel goes in `controlNamespace`, and the
+release goes in the namespace of the backends. Pass the matching `--namespace` and `--backends` to `secrets.sh`. Set
+`dashboardUi.namespaceOverride` to `controlNamespace` and the bundled store's `global.objectStore.endpoint` to
+`object-store.<controlNamespace>.svc:8333`. In one cluster one site alone may have `kernel.leases`, since the namespace
+`aiops-leases` has a fixed name.
 
 **2. The values.**
 
@@ -282,7 +310,7 @@ kernel:
     issuer: "https://login.example.org/realms/it"
     audience: aiops
     login: {clientID: aiops}
-    # Or people by their claim sub, beside the groups or in their place: admins: [<sub>], approvers: [<sub>].
+    # Or people by their claim sub: admins: [<sub>], approvers: [<sub>], viewers: [<sub>].
     groups: {admins: [/platform-admins], approvers: [/change-approvers]}
   model: {url: "https://models.example.com/v1", id: "<id>", price: {input: "0.5", cachedInput: "0.05", output: "1.5"}, apiKey: {secret: aiops-model, key: api-key}}
   notices: true
@@ -345,8 +373,39 @@ says so 30 days before to whoever gets those of incidents, and has the command f
 An uninstall leaves the volumes of the stores and of the kernel, and the Secrets. The notes of the chart say how to
 list and delete the volumes.
 
-Back up the databases `aiops` and `dashboard`, the volumes of the object store and of the kernel, and `secrets.yaml` or your store,
+Back up both databases, the volumes of the object store and of the kernel, and `secrets.yaml` or your store,
 whose `kek-key` opens what the database holds.
+
+### As a dependency of your own chart
+
+Put this in the wrapper's `Chart.yaml`:
+
+```yaml
+apiVersion: v2
+name: site
+version: 0.1.0
+dependencies:
+  - {name: aiops, version: "0.1.1", repository: "oci://ghcr.io/mutex-solutions/charts"}
+```
+
+In its `values.yaml`, put the chart's values below `aiops:`:
+
+```yaml
+aiops:
+  platformHealth: {receiver: {webhook: {url: "https://notify.example.com/aiops"}}}
+  networkPolicy: {clusterRanges: [192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24]}
+  kernel:
+    people: {issuer: "https://login.example.org/realms/it", admins: [<sub>]}
+    model: {url: "https://models.example.com/v1", id: "<id>", price: {input: "0", cachedInput: "0", output: "0"}}
+```
+
+Replace the example ranges with those of your nodes, pods and Services. Values below `global:` of the wrapper reach
+the chart too, as do those below `aiops.global:`. Run `helm dependency update`,
+then install the wrapper as you would the chart: the release goes into the namespace of the backends. Use one install for a
+release name and pair of namespaces. The logs store's rollout operator stays off. With a release up to and including 0.1.1,
+set `aiops: {logsStore: {rollout_operator: {enabled: false}}}` in the wrapper, and put its `.tgz` into the directory `charts/`
+of the wrapper, since the registry has the charts from `0.2.0` on. The scripts `secrets.sh` and `connect.sh` are
+in the packaged chart archive and in the deploy archive of the release.
 
 ## Secrets from GitOps or an external store
 
@@ -354,7 +413,7 @@ The chart reads its Secrets by their names, and it does not matter who wrote the
 `platformHealth.receiver`, whose Secrets the chart makes itself unless the receiver is `{secret: <name>}`, and the token of the
 account `aiops-lease-issuer`, which the cluster writes. So a site may have every Secret from its repository or from an external
 store, and then runs no `secrets.sh`. A pod whose Secret is not there yet waits for it. `aiops` is `controlNamespace` here, and
-`aiops-backends` the namespace of the release.
+`aiops-backends` the namespace of the release. The database and login names in the table are the defaults.
 
 | Secret, and its namespace | Keys | Written by | Form | After a change |
 |---|---|---|---|---|

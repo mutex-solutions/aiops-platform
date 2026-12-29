@@ -257,7 +257,7 @@ var infraSuites = []infraCase{
 	}},
 	infraSuite(smokeboot,
 		"TestBootstrapOnDSN", "TestBootstrapFileOnDSN", "TestBootstrapTwoDBConnectIsolationOnDSN",
-		"TestBootstrapRoleSwitchingOnDSN", "TestSQLPlatformOnDSN", "TestLeaseDoneClosesOnSessionLossOnDSN",
+		"TestBootstrapRoleSwitchingOnDSN", "TestTwoSitesShareOneServerOnDSN", "TestSQLPlatformOnDSN", "TestLeaseDoneClosesOnSessionLossOnDSN",
 		"TestReleasedLeaseFreesTheLockOnDSN", "TestJobsQueueSuiteOnDSN", "TestJobsQueueSchemaOnDSN",
 		"TestJobsQueueReplicaOnDSN", "TestJobsQueueStopKeepsWorkOnDSN", "TestJobsQueueRetentionOnDSN",
 		"TestJobsQueueRetentionKeepsTheRestOnDSN", "TestJobsQueueBucketOnDSN", "TestJobsQueueTenantColumnOnDSN",

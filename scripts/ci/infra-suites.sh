@@ -124,7 +124,7 @@ part2() {
 	AIOPS_TEST_DSN='' AIOPS_TEST_EMBEDDED=1 needs TestPluginCheckOnEveryPlugin/plugins/durable \
 		go test -race -count=1 -timeout 30m -v -run '^TestPluginCheckOnEveryPlugin$/^plugins$/^durable$' ./cmd/aiopsctl
 	cases=(
-		TestBootstrapOnDSN TestBootstrapFileOnDSN TestBootstrapTwoDBConnectIsolationOnDSN TestBootstrapRoleSwitchingOnDSN
+		TestBootstrapOnDSN TestBootstrapFileOnDSN TestBootstrapTwoDBConnectIsolationOnDSN TestBootstrapRoleSwitchingOnDSN TestTwoSitesShareOneServerOnDSN
 		TestSQLPlatformOnDSN TestLeaseDoneClosesOnSessionLossOnDSN TestReleasedLeaseFreesTheLockOnDSN
 		TestJobsQueueSuiteOnDSN TestJobsQueueSchemaOnDSN TestJobsQueueReplicaOnDSN TestJobsQueueStopKeepsWorkOnDSN
 		TestJobsQueueRetentionOnDSN TestJobsQueueRetentionKeepsTheRestOnDSN TestJobsQueueBucketOnDSN
