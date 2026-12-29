@@ -320,7 +320,7 @@ cost, continuous improvement and executive reports. They are on the
 | Run | [On one machine](docs/install/self-host-full.md#part-a-one-virtual-machine), [on rootless Podman](docs/install/self-host-full.md#a-site-on-rootless-podman), [on Kubernetes](docs/install/self-host-full.md#part-b-a-kubernetes-cluster), [beside your own stores](docs/install/self-host-full.md#a-site-that-has-its-own-observability), [check the site, add hosts, clusters and people](docs/install/self-host-full.md#check-the-site) |
 | Limits | [Known limits](docs/release-notes-0.1.0.md#known-limits), [what was tested and how](docs/design/s8b-report.md), [what the update check sends](docs/update-check.md) |
 | Try a model | [Your own model on six made-up faults](docs/leaderboard.md), [the board of what users shared](lab/board/README.md) |
-| Extend | [Plugin system](docs/design/plugin-system-2026-11.md), [example plugins](examples/), [an example connector pack](examples/reference-pack/README.md), [Python SDK](python/README.md), [optional bundles](dist/bundles/) |
+| Extend | [Plugin system](docs/design/plugin-system-2026-11.md), [example plugins](examples/), [an example connector pack](examples/reference-pack/README.md), [the plugin index](docs/plugin-index.md), [Python SDK](python/README.md), [optional bundles](dist/bundles/) |
 | Understand | [Architecture](docs/architecture/README.md), [decisions](docs/architecture/00-decisions.md), [roadmap](docs/architecture/08-profiles-roadmap-adrs.md), [design records](docs/design/) |
 | Help | `aiopsctl help`, [GitHub Issues](https://github.com/mutex-solutions/aiops-platform/issues) |
 

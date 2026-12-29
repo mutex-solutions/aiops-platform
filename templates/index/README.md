@@ -1,8 +1,9 @@
 # A plugin index
 
 This is the skeleton of the repository of a plugin index: one file for each plugin, written by pull
-request and composed by CI into one signed document. The project keeps its own index in this form,
-and a community or a site can run one of its own with nothing but `aiopsctl`.
+request and composed by CI into one signed document. A community or a site runs one of its own with
+nothing but `aiopsctl`. The index of the project has the same entries, and is signed with the release
+key in its main repository (`docs/plugin-index.md` there).
 
 An index is for discovery. It says where the artifact of `<id>@<version>` is, and it gives that
 artifact no trust: a site still verifies the publisher's signature, locks the digest and runs the

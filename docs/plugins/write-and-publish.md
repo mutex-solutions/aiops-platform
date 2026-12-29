@@ -221,6 +221,10 @@ resolves in that index; where two indexes list one id, `--index` names the one, 
 an index runs `aiopsctl index compose`, `aiopsctl index sign` and `aiopsctl index verify`. A document carries a serial and an expiry; a client
 refuses a lower serial and an expired document.
 
+The index of the project is [aiops-plugin-index](https://github.com/mutex-solutions/aiops-plugin-index). Its
+[CONTRIBUTING.md](https://github.com/mutex-solutions/aiops-plugin-index/blob/main/CONTRIBUTING.md) says what an entry needs there, and
+[the page of that index](../plugin-index.md) how a site adds it.
+
 ## Or give a pack to this repository
 
 The project can keep a pack for you, under `contrib/` of this repository, by a pull request as [CONTRIBUTING.md](../../CONTRIBUTING.md) has it: with
