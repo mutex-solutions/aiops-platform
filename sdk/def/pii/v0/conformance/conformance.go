@@ -194,11 +194,17 @@ func keeps(t *testing.T, e *env) {
 func agrees(t *testing.T, e *env) {
 	const n = 16
 	got := make([]string, n)
+	errs := make([]error, n)
 	var wg sync.WaitGroup
 	for i := range n {
-		wg.Go(func() { got[i], _ = e.pii.Scrub(as(t, "globex"), "bob@example.org") })
+		wg.Go(func() { got[i], errs[i] = e.pii.Scrub(as(t, "globex"), "bob@example.org") })
 	}
 	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Errorf("first call %d failed: %v", i, err)
+		}
+	}
 	if len(slices.Compact(got)) != 1 || got[0] == "" {
 		t.Errorf("%d first calls at once gave %v; want one pseudonym", n, got)
 	}

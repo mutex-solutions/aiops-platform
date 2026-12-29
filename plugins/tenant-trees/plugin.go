@@ -39,7 +39,7 @@ const ID = "aiops/tenant-trees"
 type Config struct{ part trees.Part }
 
 // New returns the row. Its activations share what they need to follow a reload operation that
-// restarts the row, so a binary makes one value.
+// restarts the row, so each boot needs its own value.
 //
 // Only the entry of this row may provide a bound key, and a fiber provides a key only in the
 // realm that it was mounted in. So the row mounts its own value in each tree: one fiber gives

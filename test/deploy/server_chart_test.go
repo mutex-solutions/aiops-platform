@@ -14,6 +14,8 @@ import (
 	"flag"
 	"fmt"
 	"maps"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -370,8 +372,17 @@ func TestTheGatewayWaitsForItsFirstFile(t *testing.T) {
 		t.Fatalf("it runs %q with %s", command, mounts)
 	}
 	dir := t.TempDir()
+	waits(t, exec.CommandContext(t.Context(), command[0], command[1], strings.ReplaceAll(command[2], "/etc/gateway", dir)), "waiting for "+dir+"/bootstrap.json", func() {
+		if err := os.WriteFile(dir+"/bootstrap.json", []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// waits holds cmd to a wait: it says what it waits for, goes on until come has made that, and then ends well.
+func waits(t *testing.T, cmd *exec.Cmd, says string, come func()) {
+	t.Helper()
 	var said bytes.Buffer
-	cmd := exec.CommandContext(t.Context(), command[0], command[1], strings.ReplaceAll(command[2], "/etc/gateway", dir))
 	cmd.Stdout = &said
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -380,20 +391,73 @@ func TestTheGatewayWaitsForItsFirstFile(t *testing.T) {
 	go func() { ended <- cmd.Wait() }()
 	select {
 	case err := <-ended:
-		t.Fatalf("with no file it ends: %v", err)
+		t.Fatalf("it ends before there is what it waits for: %v", err)
 	case <-time.After(500 * time.Millisecond):
 	}
-	if err := os.WriteFile(dir+"/bootstrap.json", []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	come()
 	select {
 	case err := <-ended:
-		if err != nil || !strings.Contains(said.String(), "waiting for "+dir+"/bootstrap.json") {
-			t.Errorf("with the file it ends with %v and has said %q", err, said.String())
+		if err != nil || !strings.Contains(said.String(), says) {
+			t.Errorf("it ends with %v and has said %q, want %q", err, said.String(), says)
 		}
 	case <-time.After(20 * time.Second):
-		t.Error("it waits on, and the file is there")
+		t.Error("it waits on, and what it waits for is there")
 	}
+}
+
+// Without an object store the stores of profiles, logs and traces end within seconds, and that of metrics after a
+// minute or two. So each pod waits for it first, in the packaged charts too, and at the address of the values.
+func TestTheStoresWaitForTheObjectStore(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	all := render(t, h, webhook)
+	w := workloads(all)
+	image := charts.At(charts.At(w["aiops/object-store"], "spec", "template", "spec", "containers").([]any)[0], "image")
+	for _, store := range []string{"logs-store", "metrics-store", "profiles-store", "traces-store"} {
+		pod := charts.At(w["aiops-backends/"+store], "spec", "template", "spec")
+		first, _ := charts.At(pod, "initContainers").([]any)
+		if len(first) != 1 || charts.At(first[0], "image") != image {
+			t.Errorf("%s starts behind %v", store, first)
+			continue
+		}
+		c, _ := json.Marshal(first[0])
+		v, _ := json.Marshal(charts.At(pod, "volumes"))
+		for _, want := range []string{`"command":["sh","/etc/aiops-wait/wait.sh"]`, `"readOnlyRootFilesystem":true`, `"volumeMounts":[{"mountPath":"/etc/aiops-wait","name":"wait","readOnly":true}]`} {
+			if !strings.Contains(string(c), want) {
+				t.Errorf("%s waits with %s, want %s", store, c, want)
+			}
+		}
+		if !strings.Contains(string(v), `{"configMap":{"name":"wait-for-object-store"},"name":"wait"}`) {
+			t.Errorf("%s has the volumes %s", store, v)
+		}
+	}
+	script := func(all []charts.Resource) string {
+		s, _ := charts.At(charts.Named(all, "ConfigMap", "wait-for-object-store"), "data", "wait.sh").(string)
+		return s
+	}
+	if own := script(render(t, h, webhook, "--set", "objectStore.bundled=false,global.objectStore.endpoint=s3.example.com:443,global.objectStore.insecure=false")); !strings.Contains(own, "at=https://s3.example.com:443/\n") {
+		t.Errorf("for a store of the site they wait with\n%s", own)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := l.Addr().String()
+	_ = l.Close()
+	const bundled = "object-store.aiops.svc:8333"
+	if !strings.Contains(script(all), "at=http://"+bundled+"/\n") {
+		t.Fatalf("they wait with\n%s", script(all))
+	}
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", strings.ReplaceAll(script(all), bundled, at))
+	cmd.Env = append(os.Environ(), "no_proxy=127.0.0.1")
+	waits(t, cmd, "waiting for the object store at http://"+at+"/", func() {
+		l, err := net.Listen("tcp", at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }), ReadHeaderTimeout: time.Minute}
+		t.Cleanup(func() { _ = srv.Close() })
+		go func() { _ = srv.Serve(l) }()
+	})
 }
 
 // Every pod has the annotations of the site, those of the packaged charts by the values of these, and what the
@@ -962,6 +1026,7 @@ func TestTheServerChartRefuses(t *testing.T) {
 		"the key of the model itself":      {webhook, "kernel.model.apiKey=hidden", "names a Secret"},
 		"half a Secret of the model":       {webhook, "kernel.model.apiKey.secret=aiops-model", "one of the two is missing"},
 		"the key of no model":              {webhook, "kernel.model.apiKey.secret=aiops-model,kernel.model.apiKey.key=api-key", "kernel.model.url"},
+		"a mirror that one pod passes by":  {webhook, "global.imageRegistry=mirror.example.org", "tracesStore.initContainers"},
 		"a database of no major version":   {webhook, "global.database.majorVersion=18.7", "global.database.majorVersion"},
 		"a remote plugin with no identity": {webhook + "plugins: {remote: [{name: a, image: \"r/a@sha256:" + strings.Repeat("3", 64) + "\", entrypoint: [/a]}]}\n", "a=b", "identitySecret"},
 	} {

@@ -1107,6 +1107,14 @@ jobs:
         run: make s6a-exit-docker
       - name: The exit with a kernel in a container of rootless Podman
         run: make s6a-exit-podman
+      - name: What the kernel killed, and the memory that is left
+        # `signal: killed` in the log above names nobody: a test of this job took 13 of 16 GB once.
+        if: failure()
+        run: |
+          log=$(sudo dmesg --ctime)
+          grep -iE 'out of memory|oom-kill' <<< "$log" || echo 'the kernel killed nothing for want of memory'
+          free -m
+          ps -eo rss,etime,args --sort=-rss | cut -c1-160 | head -n 15
       - name: Keep the logs of the exit
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -1949,7 +1957,7 @@ jobs:
           go-version: "1.26.8" # toolchain directive in go.mod
       - name: Install the pinned Node.js runtime
         run: |
-          curl -fsSLO --retry 5 --retry-all-errors https://nodejs.org/dist/v24.22.1/node-v24.22.1-linux-x64.tar.xz
+          scripts/ci/download.sh node-v24.22.1-linux-x64.tar.xz https://nodejs.org/dist/v24.22.1/node-v24.22.1-linux-x64.tar.xz
           echo "$NODE_SHA256  node-v24.22.1-linux-x64.tar.xz" | sha256sum -c -
           mkdir -p "$NODE_HOME"
           tar -xJf node-v24.22.1-linux-x64.tar.xz -C "$NODE_HOME" --strip-components=1

@@ -161,7 +161,7 @@ func (c *cfgCell) prepare(ctx context.Context) (any, error) {
 func runInner[A, R any](ctx context.Context, w *Waterfall[A, R], r *Root, a A, inner func(context.Context, A) (R, error)) (R, error) {
 	own := &listener[WaterfallListener[A, R]]{id: r.ctx.frame.id, stage: len(w.def.stages), ctx: r.ctx,
 		fn: func(ctx context.Context, a A, _ Next[R]) (R, error) { return inner(ctx, a) }}
-	return w.run(ctx, r.aud, a, own)
+	return w.run(ctx, r, r.aud, a, own)
 }
 
 // stageUpdates is the half of every UpdateOpWith and CommitOp of a batch that runs

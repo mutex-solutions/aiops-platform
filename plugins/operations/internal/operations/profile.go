@@ -359,7 +359,7 @@ func (l Library) SanitizeProfile(ctx context.Context, r def.ProfileRequest) (def
 					return !d.Warning && d.Check == "compose" && slices.Contains(layers, d.File) && !slices.Contains(aside, d.File)
 				})
 				if i < 0 {
-					stops = errorsOf(rd.Diagnostics)
+					stops = texts(rd.Diagnostics)
 					break
 				}
 				d := rd.Diagnostics[i]

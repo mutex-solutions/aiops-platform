@@ -3275,3 +3275,16 @@ shared host. A cycle has 121 of them, so its p99 is its second longest.
   operations open, and the call-path gate stays the measure of that case; it is due again
   whenever `sdk/kernel` changes. Alternative: to choose the shard by processor now, a kernel
   change with no measurement of S3 behind it.
+
+## 2026-12-29 addition: dispatch stays in its kernel
+
+Status: decided under the owner's delegation of 2026-12-05.
+
+Hook tables are shared by kernels in the same process. An `Unscoped` dispatch could
+therefore reach unscoped listeners of another kernel, which the tests of `sdk/kernel`
+show with two kernels in one process. A server runs one kernel, so the rule changes
+nothing there. No failure outside those tests was traced to the fault.
+
+Events and waterfalls now select listeners in the dispatching kernel before applying
+the audience. No kernel means no listeners. The kernel's own hooks still use its root
+audience, so they reach scoped as well as unscoped listeners in that kernel.

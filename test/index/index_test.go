@@ -12,11 +12,10 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -32,8 +31,10 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/dist"
 	"github.com/mutex-solutions/aiops-platform/internal/aiopsctl"
 	"github.com/mutex-solutions/aiops-platform/internal/authoring"
+	servepkg "github.com/mutex-solutions/aiops-platform/internal/serve"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
@@ -57,7 +58,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
-	os.Exit(aiopsctlRun(context.Background(), os.Args[1:], os.Environ(), dir, os.Stdout, os.Stderr, nil))
+	os.Exit(aiopsctlRun(context.Background(), os.Args[1:], os.Environ(), dir, os.Stdout, os.Stderr, nil, servepkg.Distribution{}))
 }
 
 // out is where a stream of aiopsctl goes.
@@ -65,7 +66,7 @@ type out interface{ Write([]byte) (int, error) }
 
 // aiopsctlRun runs the aiopsctl of the test distribution, a release binary where release is set,
 // with stand-ins of the suite binaries that a release embeds (ADR-060 decision 46).
-func aiopsctlRun(ctx context.Context, args, environ []string, dir string, stdout, stderr out, release *boot.Release) int {
+func aiopsctlRun(ctx context.Context, args, environ []string, dir string, stdout, stderr out, release *boot.Release, server servepkg.Distribution) int {
 	d, err := testdist.Distribution()
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -74,7 +75,10 @@ func aiopsctlRun(ctx context.Context, args, environ []string, dir string, stdout
 	report := func(text string) *fstest.MapFile {
 		return &fstest.MapFile{Data: []byte("#!/bin/sh\nprintf '%s' '" + text + "' > \"$AIOPS_REPORT\"\n"), Mode: 0o755}
 	}
-	tools := authoring.Tools{Suites: fstest.MapFS{"suites/echoers.test": report(`{"Name":"echoers","Revision":6,"Halves":["obligations"]}`),
+	server.Release = release
+	tools := authoring.Tools{Server: server, Progress: stderr, Suites: fstest.MapFS{
+		"suites/echoers.test": report(`{"Name":"echoers","Revision":6,"Halves":["obligations"]}`),
+		"suites/tools.test":   report(`{"Name":"tools","Revision":1,"Halves":["obligations"]}`),
 		// The scenario passes but for a pack that says of itself that it is broken, where an index reads it.
 		"suites/scenario-echo.test": &fstest.MapFile{Mode: 0o755, Data: []byte("#!/bin/sh\nfails='[]'\ncase $AIOPS_PACK in *aiops-index-*) [ -f \"$AIOPS_PACK/content/broken.md\" ] && fails='[\"the pack is broken\"]' ;; esac\n" +
 			`printf '{"Name":"echo","Version":"1","Halves":["kernel"],"Failures":%s}' "$fails" > "$AIOPS_REPORT"` + "\n")}}}
@@ -96,6 +100,7 @@ type market struct {
 	home    string
 	reg     *ocitest.Registry
 	release *boot.Release
+	server  servepkg.Distribution
 	mu      sync.Mutex
 	packs   int
 }
@@ -128,7 +133,7 @@ func newMarket(t testing.TB) *market {
 func (m *market) run(args ...string) result {
 	m.t.Helper()
 	var stdout, stderr strings.Builder
-	code := aiopsctlRun(m.t.Context(), args, []string{"PWD=" + m.work, "AIOPS_HOME=" + m.home, password + "=test"}, m.work, &stdout, &stderr, m.release)
+	code := aiopsctlRun(m.t.Context(), args, []string{"PWD=" + m.work, "AIOPS_HOME=" + m.home, password + "=test"}, m.work, &stdout, &stderr, m.release, m.server)
 	return result{code, stdout.String(), stderr.String()}
 }
 
@@ -519,13 +524,11 @@ func TestTheReleaseKeySignsContribPacks(t *testing.T) {
 	m.do(0, "key", "generate", "release")
 	// A contrib id packs in this repository alone (ADR-048 decision 23).
 	m.write(map[string]string{"go.mod": "module github.com/mutex-solutions/aiops-platform\n"})
-	m.release = &boot.Release{Key: []byte(m.read("release.pub")), KeyID: keyID(t, m.read("release.pub"))}
+	m.release = trusted.ReleaseKey(t, []byte(m.read("release.pub")))
 	ours := func(key, version string) entry {
 		return m.listAs(pack("id: acme/connector-x", "id: contrib/connector-x", "{id: acme}", "{id: contrib}", "version: 0.1.0", "version: "+version), "contrib/"+key+"-", key)
 	}
 	e, stranger := ours("release", "0.1.0"), ours("author", "0.2.0")
-	served := httptest.NewServer(http.FileServer(http.Dir(m.work)))
-	defer served.Close()
 	m.repo("repo", "", stranger)
 	if r := m.run("index", "compose", "repo", "--check", "--against", "0.1.0="+same); r.code != 1 || !strings.Contains(r.out, "plugins/contrib/connector-x.yaml: signature: 0.2.0: ") {
 		t.Errorf("a contrib pack that another key signed: exit %d, %q, %s", r.code, r.out, r.errOut)
@@ -533,6 +536,11 @@ func TestTheReleaseKeySignsContribPacks(t *testing.T) {
 	m.repo("repo", "", e)
 	m.do(0, "index", "compose", "repo", "--out", "index-v1.json", "--against", "0.1.0="+same)
 	m.do(0, "index", "sign", "index-v1.json", "--key", "release.key")
+	served := httptest.NewServer(http.FileServerFS(fstest.MapFS{
+		"index-v1.json":               {Data: readFile(t, m.path("index-v1.json"))},
+		"index-v1.json.sigstore.json": {Data: readFile(t, m.path("index-v1.json.sigstore.json"))},
+	}))
+	defer served.Close()
 	m.do(0, "index", "add", "project", served.URL+"/index-v1.json", "--key", "release", "--ids", "contrib/*")
 	if r := m.do(0, "plugin", "search", "x"); !strings.HasPrefix(r.out, "contrib/connector-x@0.1.0: ") {
 		t.Errorf("plugin search: %q", r.out)
@@ -553,6 +561,59 @@ func TestTheReleaseKeySignsContribPacks(t *testing.T) {
 	}
 }
 
+func TestTheIndexReplaysAReleaseSignedContribPackOnDSN(t *testing.T) {
+	if os.Getenv("AIOPS_TEST_DSN") == "" {
+		t.Skip("AIOPS_TEST_DSN is unset: the connector scenario boots the server on PostgreSQL")
+	}
+	m := newMarket(t)
+	reg, signed, lim, err := dist.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.server = servepkg.Distribution{Registry: reg, Signed: signed, Limits: lim, Shipped: dist.Shipped()}
+	m.write(map[string]string{"same.yaml": string(signed)})
+	m.do(0, "key", "generate", "release")
+	// A contrib id packs in this repository alone (ADR-048 decision 23).
+	m.write(map[string]string{"go.mod": "module github.com/mutex-solutions/aiops-platform\n"})
+	m.release = trusted.ReleaseKey(t, []byte(m.read("release.pub")))
+	files := map[string]string{}
+	ref := os.DirFS("../../examples/reference-pack")
+	if err := fs.WalkDir(ref, ".", func(name string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			b, err := fs.ReadFile(ref, name)
+			files[name] = string(b)
+			return err
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const id = "contrib/connector-logs"
+	const at = "plugins/" + id + ".yaml"
+	ours := func(key, version string) entry {
+		pack := maps.Clone(files)
+		pack["plugin.yaml"] = strings.NewReplacer("example/connector-victorialogs", id, "{id: example}", "{id: contrib}",
+			"title: Example connector for VictoriaLogs", "title: Recorded logs connector", "version: 0.1.0", "version: "+version).Replace(pack["plugin.yaml"])
+		return m.listAs(pack, "contrib/"+key+"-", key)
+	}
+	// Both drafts and the indexed artifact replay from the same distribution.
+	e, stranger := ours("release", "0.1.0"), ours("author", "0.2.0")
+	m.repo("repo", "", stranger)
+	if r := m.run("index", "compose", "repo", "--check", "--against", "0.1.0=same.yaml"); r.code != 1 || !strings.Contains(r.out, at+": signature: 0.2.0: ") {
+		t.Errorf("a contrib pack that another key signed: exit %d, %q, %s", r.code, r.out, r.errOut)
+	}
+	pretender := dup(stranger)
+	pretender["publisher"].(entry)["keys"] = []any{m.read("release.pub")}
+	m.repo("repo", "", pretender)
+	if r := m.run("index", "compose", "repo", "--check", "--against", "0.1.0=same.yaml"); r.code != 1 || !strings.Contains(r.out, at+": signature: 0.2.0: ") {
+		t.Errorf("listing the release key did not prove the signature: exit %d, %q, %s", r.code, r.out, r.errOut)
+	}
+	m.repo("repo", "", e)
+	if r := m.do(0, "index", "compose", "repo", "--check", "--against", "0.1.0=same.yaml"); !strings.Contains(r.errOut, "connector scenario: replay passed for "+id) {
+		t.Errorf("compose did not finish the connector replay: %s", r.errOut)
+	}
+}
+
 func put(t testing.TB, dir string, files map[string]string) {
 	t.Helper()
 	for name, data := range files {
@@ -561,17 +622,6 @@ func put(t testing.TB, dir string, files map[string]string) {
 			t.Fatal(err)
 		}
 	}
-}
-
-// keyID is the id of a public key: the SHA-256 of its DER form.
-func keyID(t testing.TB, pub string) string {
-	t.Helper()
-	b, _ := pem.Decode([]byte(pub))
-	if b == nil {
-		t.Fatalf("no key in %q", pub)
-	}
-	sum := sha256.Sum256(b.Bytes)
-	return base64.StdEncoding.EncodeToString(sum[:])
 }
 
 // realGit is a git that makes a repository.

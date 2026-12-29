@@ -120,7 +120,8 @@ aiopsctl plugin check ./                                  # the one command befo
 
 For a pack with no code the first line is `aiopsctl plugin new connector <owner>/<name>`. A new plugin compiles and
 fails conformance with one line for each thing left to write. `--contrib` gives it the owner `contrib`, for a pull
-request that adds `contrib/<name>/` here; you may also keep it in a repository of your own. A connector pack to copy:
+request that adds `contrib/<name>/` here; you may also keep it in a repository of your own. The guide from `plugin new`
+to a site that installs it: [write and publish](docs/plugins/write-and-publish.md). A connector pack to copy:
 [examples/reference-pack](examples/reference-pack/README.md). The contract, the templates, the steps of the check and
 the list a `contrib/` pull request is reviewed against: [plugin SDK](docs/architecture/07-c4-plugin-sdk.md), section 8.
 No contract is stable yet.

@@ -73,6 +73,6 @@ requires:
     "metrics":
       - "0.1"
     "secrets":
-      - "0.2"
+      - "0.3"
     "tracer":
       - "0.1"

@@ -141,7 +141,7 @@ func changeState(c changes.Change) mark {
 //kernelcheck:allow-var a table, which nothing writes
 var reasons = map[string]string{
 	changes.Unreadable:   "The checks could not read the target.",
-	changes.ExecutorLost: "Nobody reported what the write did: whoever made it was lost.",
+	changes.ExecutorLost: "Nobody knows whether it was written: the call ended before its executor could say so.",
 	changes.NoData:       "Nothing says whether the problem remains.",
 	changes.Superseded:   "A later change wrote to the same target, which shows that one.",
 }
@@ -163,6 +163,8 @@ func checked(c changes.Change) string {
 		return "The write is there, and the problem that it was for is still there too."
 	case c.Verdict == changes.VerdictFailed:
 		return "The target does not show the write."
+	case c.Verdict == changes.VerdictUncertain && c.Reason == changes.ExecutorLost: // no check ran
+		return "Nothing was checked. A person has to look whether the write is on the target. Nothing is rolled back, and the write is not made again."
 	case c.Verdict == changes.VerdictUncertain:
 		return "The checks cannot tell what became of the write, so a person has to look at the target."
 	}

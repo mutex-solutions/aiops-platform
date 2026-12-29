@@ -1,5 +1,24 @@
 {{- /* The two stores whose upstream charts are not packaged (08-profiles-roadmap-adrs.md section 5.1
 L6), each as one process: a StatefulSet, a Service and the configuration. */}}
+{{- if or .Values.metricsStore.enabled .Values.profilesStore.enabled .Values.logsStore.enabled .Values.tracesStore.enabled }}
+---
+# With no object store a store ends: that of profiles, of logs and of traces after some seconds, that of metrics
+# after a minute or two. So at the first start of a site each pod waits here until the address answers. What
+# it answers is for the store to judge, by its own key and bucket. The packaged charts mount this script too.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wait-for-object-store
+  namespace: {{ .Release.Namespace }}
+  labels: {{ include "aiops.labels" (dict "root" $ "role" "object-store") | nindent 4 }}
+data:
+  wait.sh: |
+    trap 'exit 1' TERM
+    at={{ ternary "http" "https" .Values.global.objectStore.insecure }}://{{ .Values.global.objectStore.endpoint }}/
+    answers() { curl -sk -o /dev/null -m 5 "$at"; }
+    answers || echo "waiting for the object store at $at"
+    until answers; do sleep 2; done
+{{- end }}
 {{- range $role, $s := dict "metrics-store" (dict "values" .Values.metricsStore "port" 8080 "user" 10001) "profiles-store" (dict "values" .Values.profilesStore "port" 4040 "user" 10001) }}
 {{- if $s.values.enabled }}
 {{- $l := dict "root" $ "role" $role }}
@@ -42,6 +61,12 @@ spec:
       terminationGracePeriodSeconds: 300
       securityContext: {{ include "aiops.podSecurity" $s.user | nindent 8 }}
       {{- include "aiops.placement" $s.values | nindent 6 }}
+      initContainers:
+        - name: wait-for-object-store
+          image: {{ $.Values.objectStore.image | quote }}
+          command: [sh, /etc/aiops-wait/wait.sh]
+          securityContext: {{ include "aiops.containerSecurity" . | nindent 12 }}
+          volumeMounts: [{name: wait, mountPath: /etc/aiops-wait, readOnly: true}]
       containers:
         - name: {{ $role }}
           image: {{ $s.values.image | quote }}
@@ -66,6 +91,7 @@ spec:
       volumes:
         - {name: config, configMap: {name: {{ $role }}}}
         - {name: tmp, emptyDir: {}}
+        - {name: wait, configMap: {name: wait-for-object-store}}
         {{- if eq $role "metrics-store" }}
         - {name: alert-router, secret: {secretName: {{ dig "secret" "alert-router" (ternary $.Values.platformHealth.receiver dict (kindIs "map" $.Values.platformHealth.receiver)) }}}}
         {{- end }}

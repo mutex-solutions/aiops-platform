@@ -88,14 +88,12 @@ func (w *Waterfall[A, R]) On(c *Context, stage string, fn WaterfallListener[A, R
 	w.table.add(w.def, c, stage, fn, fn == nil)
 }
 
-// Run calls the chain reached by aud, outermost first, and returns the result of
-// the outermost listener (07-c4-plugin-sdk.md:209, :386, :440). A waterfall fails
-// closed (ADR-034 owner decision 12): a listener that errors or panics fails the
-// dispatch with a *ListenerError naming it, no later listener and not the owner's
-// built-in behaviour runs, and the dispatch never substitutes a successful value
-// for a failed call. An empty chain returns the zero R. A dispatcher whose
-// activation has ended returns an error that matches ErrInactive and calls no
-// listener (decision 10).
+// Run calls the chain reached by aud in the dispatcher's kernel, outermost first,
+// and returns the result of the outermost listener (07-c4-plugin-sdk.md:209,
+// :386, :440). A waterfall fails closed (ADR-034 owner decision 12): a listener
+// that errors or panics fails dispatch with a *ListenerError naming it, and
+// neither later listeners nor the owner's behaviour run. An empty chain returns
+// the zero R. An ended dispatcher returns ErrInactive and calls no listener.
 func (d WaterfallDispatcher[A, R]) Run(ctx context.Context, aud Audience, a A) (R, error) {
 	return d.RunWith(ctx, aud, a, nil)
 }
@@ -125,18 +123,18 @@ func (d WaterfallDispatcher[A, R]) RunWith(ctx context.Context, aud Audience, a 
 		own = &listener[WaterfallListener[A, R]]{id: d.c.frame.id, stage: len(d.w.def.stages), ctx: d.c, own: true,
 			fn: func(ctx context.Context, a A, _ Next[R]) (R, error) { return inner(ctx, a) }}
 	}
-	return d.w.run(ctx, aud, a, own)
+	return d.w.run(ctx, d.c.root, aud, a, own)
 }
 
 // run is Run with no check of a dispatcher and an optional innermost listener: the
 // kernel root's own path (config.go), which plugins cannot reach. The listener is the kernel's own behaviour, which
 // the next of the last listener reaches and which runs alone on an empty chain.
-func (w *Waterfall[A, R]) run(ctx context.Context, aud Audience, a A, inner *listener[WaterfallListener[A, R]]) (R, error) {
+func (w *Waterfall[A, R]) run(ctx context.Context, root *Root, aud Audience, a A, inner *listener[WaterfallListener[A, R]]) (R, error) {
 	var zero R
 	if err := w.def.dispatchable(ctx, aud); err != nil {
 		return zero, err
 	}
-	list, err := w.table.pick(aud, nil)
+	list, err := w.table.pick(root, aud, nil)
 	if err != nil {
 		return zero, err
 	}

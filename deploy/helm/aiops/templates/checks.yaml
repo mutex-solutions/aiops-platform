@@ -71,6 +71,14 @@
 {{- if not $has }}{{ fail (printf "\npodAnnotations does not reach the pod of a packaged chart: give the same annotations as %s, or others." $key) }}{{ end }}
 {{- end }}
 {{- end }}
+{{- /* The chart of the traces store takes this image as it stands, and those of the others follow the registry. */}}
+{{- if and .Values.global.imageRegistry .Values.tracesStore.enabled }}
+{{- range .Values.tracesStore.initContainers }}
+{{- if not (hasPrefix (printf "%s/" $.Values.global.imageRegistry) .image) }}
+{{- fail (printf "\nglobal.imageRegistry does not reach tracesStore.initContainers, whose image is %s: give the list again with the image of your registry, or null for no wait." .image) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- $stack := list .Values.gateway.enabled .Values.metricsStore.enabled .Values.logsStore.enabled .Values.tracesStore.enabled .Values.profilesStore.enabled .Values.dashboardUi.enabled }}
 {{- if and (eq .Values.profile "self-host-full") (has false $stack) }}
 {{- fail "\nthe profile self-host-full needs the gateway, the four stores and the dashboards. For a site that has its own, use -f values-aiops-only.yaml." }}

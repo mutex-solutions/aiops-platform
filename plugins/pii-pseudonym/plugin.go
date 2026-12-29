@@ -8,11 +8,11 @@
 package piipseudonym
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/pii-pseudonym/internal/scrub"
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
@@ -74,9 +74,6 @@ func (r *row) Scrub(ctx context.Context, text string) (string, error) {
 		return "", err
 	}
 	salt, err := r.salt(ctx)
-	for try := 1; try < 5 && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil; try++ { // its draft was later than settle
-		salt, err = r.salt(ctx)
-	}
 	if err != nil {
 		return "", fmt.Errorf("pii-pseudonym: the salt of the tenant: %w", err)
 	}
@@ -86,63 +83,37 @@ func (r *row) Scrub(ctx context.Context, text string) (string, error) {
 const (
 	// saltName is the name of the salt among the secrets of the row.
 	saltName = "salt"
-	// draft stands before a salt that another process may still replace.
+	// draft stands before a salt that a process of 0.1 wrote and did not live to write again without.
 	draft = "draft "
-	// settle is how long a first writer may take, and so how long a draft may change.
-	settle = 300 * time.Millisecond
 )
 
 // salt returns the salt of the tenant of ctx, which the first text of the tenant makes.
 //
-// secrets has no write that spares what is there, and the first texts of a tenant may come to
-// several processes at once, which have to use one salt. So it is written as a draft, and only within
-// settle of the read that found none: settle after a draft is seen, the one that is there is the salt.
-//
-// ponytail: a database that applies a write after its deadline breaks the bound, and gives the texts
-// of that moment pseudonyms of their own. A write of secrets that spares what is there is the cure.
+// The first texts of a tenant may come to several processes at once. PutIfAbsent lets one of their
+// salts win, and every sender uses that one, so no identifier has two pseudonyms.
 func (r *row) salt(ctx context.Context) ([]byte, error) {
-	read := time.Now()
 	held, err := r.secrets.Get(ctx, saltName)
 	if errors.Is(err, secrets.ErrNotFound) {
-		held = append([]byte(draft), make([]byte, scrub.SaltBytes)...)
-		rand.Read(held[len(draft):])
-		within, cancel := context.WithDeadline(ctx, read.Add(settle))
-		err = r.secrets.Put(within, saltName, held)
-		cancel()
+		made := make([]byte, scrub.SaltBytes)
+		rand.Read(made)
+		held, err = r.secrets.PutIfAbsent(ctx, saltName, made)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if salt, isDraft := settled(held); !isDraft {
-		return salt, invalid(salt)
-	}
-	select {
-	case <-time.After(settle):
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	if held, err = r.secrets.Get(ctx, saltName); err != nil {
-		return nil, err
-	}
-	salt, isDraft := settled(held)
-	if err := invalid(salt); err != nil || !isDraft {
-		return salt, err
-	}
-	return salt, r.secrets.Put(ctx, saltName, salt)
+	return saltOf(held)
 }
 
-// settled returns the salt in held, and whether it is a draft.
-func settled(held []byte) (salt []byte, isDraft bool) {
-	if len(held) == len(draft)+scrub.SaltBytes && string(held[:len(draft)]) == draft {
-		return held[len(draft):], true
+// saltOf returns the salt in held and refuses what is none. The row never writes over what is there:
+// a draft is read as the salt that a process of 0.1 would make of it, and whoever put another value
+// there decides.
+func saltOf(held []byte) ([]byte, error) {
+	salt := held
+	if len(held) == len(draft)+scrub.SaltBytes {
+		salt = bytes.TrimPrefix(held, []byte(draft))
 	}
-	return held, false
-}
-
-// invalid refuses what is no salt. The row never writes over it: whoever put it there decides.
-func invalid(salt []byte) error {
 	if len(salt) != scrub.SaltBytes {
-		return fmt.Errorf("the secret %s has %d bytes, want %d", saltName, len(salt), scrub.SaltBytes)
+		return nil, fmt.Errorf("the secret %s has %d bytes, want %d", saltName, len(held), scrub.SaltBytes)
 	}
-	return nil
+	return salt, nil
 }

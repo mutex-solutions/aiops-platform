@@ -598,9 +598,9 @@ release-publish:
 	GOFLAGS= GOTOOLCHAIN=$(COSIGN_TOOLCHAIN) GOBIN=$$b go install -trimpath $(COSIGN) || exit 1; \
 	COSIGN="$$b/cosign" scripts/release/publish.sh "$(RELEASE_VERSION)" "$(RELEASE_IMAGES)" "$(RELEASE_FILES)" "$${CONFIRMATION:-}"
 
-# How each recipe downloads a file, with its name and its address after it. A transfer that
-# is cut off, or that stands still for half a minute, begins again; the SHA-256 that follows it judges what came.
-DOWNLOAD := curl -fsSL --connect-timeout 30 --speed-limit 10000 --speed-time 30 --retry 5 --retry-all-errors -o
+# How each recipe downloads a file, with its name and its address after it. A transfer that is cut off or crawls
+# goes on over another connection, and not for ever; the SHA-256 that follows it judges what came.
+DOWNLOAD := $(CURDIR)/scripts/ci/download.sh
 
 # The HTTP suite of the gateway definition on the pinned gateway proxy (register entry
 # gateway-proxy): its release binary, fetched by version and by SHA-256 into $(RUNTIME_DIR),
@@ -678,7 +678,8 @@ dashboard-suite:
 
 # The connector scenario on the release: the default pack on recorded stores, and the reference pack of
 # examples/, which goes through plugin check, pack, sign, push, install and enable (00-decisions.md section
-# 6.2). It needs PostgreSQL alone, at AIOPS_TEST_DSN. make infra-suites runs the same cases.
+# 6.2), and each data pack of contrib/, checked, packed, signed and verified as a release does it. It
+# needs PostgreSQL alone, at AIOPS_TEST_DSN. make infra-suites runs the same cases.
 connector:
 	@[ -n "$${AIOPS_TEST_DSN:-}" ] || { echo "make connector needs AIOPS_TEST_DSN, a PostgreSQL server" >&2; exit 1; }
 	go test -count=1 -v ./test/connector

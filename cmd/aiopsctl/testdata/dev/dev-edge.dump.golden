@@ -198,7 +198,7 @@ key tokens: auth
 key tracer: telemetry
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:f31fe72570a0c180634357e34f261c6dfe9a24e3657adcd5f3d0ef46d8fd8f5a is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:31ccb79c79c715f3010c0a5de6d9c83ce1dc6bf1a02833e26fa4dcb171adcd08 is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)

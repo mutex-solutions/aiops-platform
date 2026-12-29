@@ -6,8 +6,9 @@
 //	go run ./tools/rulelint [-promtool file] [-was file] [-write] <root>
 //
 // It reads the rule files of dist/bundles/aiops-stack/rules and its own data: ids.txt, the ids that
-// were ever shipped; cases, one file for each group in the test format of Prometheus; and series, the
-// names that a host and a cluster ship. Without -promtool it checks what the files say:
+// were ever shipped; cases, one file for each group in the test format of Prometheus, and one for the
+// rules of a pack of contrib/, which the checker alone reads; and series, the names that a host and a
+// cluster ship. Without -promtool it checks what the files say:
 //
 //   - the group, the labels and the annotations of each rule, and its source against the upstream
 //     register and NOTICE;

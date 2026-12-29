@@ -29,6 +29,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing/fstest"
@@ -180,6 +181,7 @@ func Build(ctx context.Context, q Request) (Result, error) {
 	for _, f := range findings {
 		ferr = errors.Join(ferr, fmt.Errorf("init deny-list: %s (ADR-044 decision 11)", f))
 	}
+	debug.FreeOSMemory() // The scan takes some 2.6 GB, race-built 8, which would stay beside the compiler and the suites.
 	m := Manifest{Graph: pkgs, Licences: l.Modules, Pins: pins, Release: b.input, Site: b.site.Bindings, Accept: b.site.AcceptLicenses, Contrib: b.contrib}
 	var merr, aerr error
 	switch {

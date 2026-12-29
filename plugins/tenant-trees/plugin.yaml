@@ -54,7 +54,7 @@ requires:
     loader: ["0.5"]
     metrics: ["0.1"]
     reload: ["0.4"]
-    secrets: ["0.2"]
+    secrets: ["0.3"]
     sidecars: ["0.2"]
     sql: ["0.2"]
     tenantlifecycle: ["0.1"]

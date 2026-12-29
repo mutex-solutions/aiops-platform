@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -311,11 +310,15 @@ func TestARestartOfTheDispatcherLosesItsCallOnDSN(t *testing.T) {
 	release := s.far.Hang("acme")
 	s.votes(approval.VoteApprove)(t, "acme", c.ID)
 	s.awaits(c.ID, changes.PendingApproval, changes.Approved)
-	s.until("the call is on record", func() bool {
-		return s.count("audit_chain.audit_event WHERE action = 'executor.called' AND object = '"+c.ID+"'") == 1
-	})
-	time.AfterFunc(5*time.Second, release) // later than the row waits, and sooner than the kernel does
-	if err := errors.Join(s.dispatcher.Update(t.Context(), map[string]any{"patience": "1m"}), s.dispatcher.Await(t.Context())); err != nil {
+	defer release()
+	s.until("the executor is at work", func() bool { return s.far.Hanging() == 1 }) // which its record comes before
+	restarted := make(chan error, 1)
+	go func() {
+		restarted <- errors.Join(s.dispatcher.Update(t.Context(), map[string]any{"patience": "1m"}), s.dispatcher.Await(t.Context()))
+	}()
+	s.awaits(c.ID, changes.Applying) // the row gives the call up before the kernel gives up the row
+	release()
+	if err := <-restarted; err != nil {
 		t.Fatal(err)
 	}
 	if got := s.get("acme", c.ID); got.State != changes.Uncertain || got.Reason != changes.ExecutorLost {

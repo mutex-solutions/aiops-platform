@@ -78,7 +78,7 @@ durable:
   - {kind: secretScope}
 requires:
   remoteProtocol: [0]
-  definitions: {audit: ["0.1"], blob: ["0.2"], echoers: ["0.2"], kv: ["0.2"], metrics: ["0.1"], secrets: ["0.2"], tracer: ["0.1"]}
+  definitions: {audit: ["0.1"], blob: ["0.2"], echoers: ["0.2"], kv: ["0.2"], metrics: ["0.1"], secrets: ["0.3"], tracer: ["0.1"]}
 `)
 }
 

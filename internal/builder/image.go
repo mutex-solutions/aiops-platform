@@ -232,50 +232,72 @@ func (y layer) file(name string, data []byte) {
 	y[name] = layerFile{data: data, mode: 0o644}
 }
 
+// write writes the entry name into tw.
+func (y layer) write(tw *tar.Writer, name string) error {
+	f := y[name]
+	h := &tar.Header{Name: name, Mode: f.mode, Size: int64(len(f.data)), Typeflag: tar.TypeReg, Format: tar.FormatPAX}
+	if strings.HasSuffix(name, "/") {
+		h.Typeflag = tar.TypeDir
+	}
+	if f.src == "" {
+		if err := tw.WriteHeader(h); err != nil {
+			return err
+		}
+		_, err := tw.Write(f.data)
+		return err
+	}
+	src, err := os.Open(f.src)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	info, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	h.Size = info.Size()
+	if err := tw.WriteHeader(h); err != nil {
+		return err
+	}
+	_, err = io.Copy(tw, src)
+	return err
+}
+
 // pushImage pushes into s an image for linux/amd64 of the one layer y, on no base layer
 // (ADR-044 decisions 17 and 18), with the config c, and returns its descriptor. Every
 // entry is owned by root and dated at the epoch, so the same files give one digest.
-// ponytail: the layer is built in memory, about 300 MB for the builder image; write it
-// to a file when an image outgrows the memory of a release runner.
+// The layer goes through a file: that of the builder image is as large as the toolchain and every suite.
 func pushImage(ctx context.Context, s *oci.Store, y layer, c ocispec.ImageConfig) (ocispec.Descriptor, error) {
-	var b bytes.Buffer
-	tw := tar.NewWriter(&b)
+	b, err := os.CreateTemp("", "aiopsctl-layer-")
+	if err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	defer os.Remove(b.Name())
+	defer b.Close()
+	ld := content.NewDescriptorFromBytes(ocispec.MediaTypeImageLayer, nil)
+	sum := ld.Digest.Algorithm().Digester()
+	tw := tar.NewWriter(io.MultiWriter(b, sum.Hash()))
 	for _, name := range sortedKeys(y) {
-		f := y[name]
-		h := &tar.Header{Name: name, Mode: f.mode, Typeflag: tar.TypeReg, Format: tar.FormatPAX}
-		data, err := f.data, error(nil)
-		if f.src != "" {
-			data, err = os.ReadFile(f.src)
-		}
-		if strings.HasSuffix(name, "/") {
-			h.Typeflag = tar.TypeDir
-		}
-		h.Size = int64(len(data))
-		if err == nil {
-			err = tw.WriteHeader(h)
-		}
-		if err == nil {
-			_, err = tw.Write(data)
-		}
-		if err != nil {
+		if err := y.write(tw, name); err != nil {
 			return ocispec.Descriptor{}, err
 		}
 	}
 	if err := tw.Close(); err != nil {
 		return ocispec.Descriptor{}, err
 	}
-	ld := content.NewDescriptorFromBytes(ocispec.MediaTypeImageLayer, b.Bytes())
+	ld.Digest = sum.Digest()
+	if ld.Size, err = b.Seek(0, io.SeekCurrent); err == nil {
+		_, err = b.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		return ocispec.Descriptor{}, err
+	}
 	rootfs := ocispec.RootFS{Type: "layers"}
 	rootfs.DiffIDs = append(rootfs.DiffIDs, ld.Digest)
 	cfg, _ := json.Marshal(ocispec.Image{Platform: ocispec.Platform{Architecture: "amd64", OS: "linux"}, Config: c, RootFS: rootfs})
 	cd := content.NewDescriptorFromBytes(ocispec.MediaTypeImageConfig, cfg)
-	for _, p := range []struct {
-		d    ocispec.Descriptor
-		data []byte
-	}{{ld, b.Bytes()}, {cd, cfg}} {
-		if err := s.Push(ctx, p.d, bytes.NewReader(p.data)); err != nil {
-			return ocispec.Descriptor{}, err
-		}
+	if err := errors.Join(s.Push(ctx, ld, b), s.Push(ctx, cd, bytes.NewReader(cfg))); err != nil {
+		return ocispec.Descriptor{}, err
 	}
 	return oras.PackManifest(ctx, s, oras.PackManifestVersion1_1, "", oras.PackManifestOptions{Layers: []ocispec.Descriptor{ld}, ConfigDescriptor: &cd,
 		ManifestAnnotations: map[string]string{ocispec.AnnotationCreated: epoch}})

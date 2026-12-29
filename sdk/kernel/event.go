@@ -57,10 +57,10 @@ func (e *Event[A]) anyHook() *hookDef {
 
 // EventDispatcher dispatches one Event for the activation that bound it. Only
 // Bind makes one, so only the fiber that provides the hook's owning key holds one
-// (07-c4-plugin-sdk.md:208, :439; ADR-034 owner decision 10). It dies with that
-// activation: once the fiber is quiescing, disposed or restarted, every method
-// returns an error that matches ErrInactive and calls no listener. Its zero value
-// is dead. It is a small value and safe for concurrent use.
+// (07-c4-plugin-sdk.md:208, :439; ADR-034 owner decision 10). It reaches only
+// listeners in that fiber's kernel. Once the fiber is quiescing, disposed or
+// restarted, every method returns an error that matches ErrInactive and calls no
+// listener. Its zero value is dead. It is small and safe for concurrent use.
 type EventDispatcher[A any] struct {
 	e *Event[A]
 	c *Context
@@ -121,12 +121,12 @@ func bailed(v any) bool { return v != nil && v != false }
 
 // sequence calls the listeners one after the other in chain order; when bail is
 // set it stops at the first stopping value.
-func (e *Event[A]) sequence(ctx context.Context, aud Audience, a A, bail bool) (any, error) {
+func (e *Event[A]) sequence(ctx context.Context, root *Root, aud Audience, a A, bail bool) (any, error) {
 	if err := e.def.dispatchable(ctx, aud); err != nil {
 		return nil, err
 	}
 	var buf [8]*listener[EventListener[A]]
-	list, err := e.table.pick(aud, buf[:0])
+	list, err := e.table.pick(root, aud, buf[:0])
 	if err != nil {
 		return nil, err
 	}
@@ -155,13 +155,14 @@ func (d EventDispatcher[A]) Emit(ctx context.Context, aud Audience, a A) error {
 		return err
 	}
 	defer leave()
-	return d.e.emit(ctx, aud, a)
+	_, err = d.e.sequence(ctx, d.c.root, aud, a, false)
+	return err
 }
 
 // emit is Emit with no check of a dispatcher: the kernel root's own path
-// (config.go), which plugins cannot reach.
-func (e *Event[A]) emit(ctx context.Context, aud Audience, a A) error {
-	_, err := e.sequence(ctx, aud, a, false)
+// (relay.go), which plugins cannot reach.
+func (e *Event[A]) emit(ctx context.Context, r *Root, a A) error {
+	_, err := e.sequence(ctx, r, r.aud, a, false)
 	return err
 }
 
@@ -174,14 +175,14 @@ func (d EventDispatcher[A]) Parallel(ctx context.Context, aud Audience, a A) err
 		return err
 	}
 	defer leave()
-	return d.e.parallel(ctx, aud, a)
+	return d.e.parallel(ctx, d.c.root, aud, a)
 }
 
-func (e *Event[A]) parallel(ctx context.Context, aud Audience, a A) error {
+func (e *Event[A]) parallel(ctx context.Context, root *Root, aud Audience, a A) error {
 	if err := e.def.dispatchable(ctx, aud); err != nil {
 		return err
 	}
-	list, err := e.table.pick(aud, nil)
+	list, err := e.table.pick(root, aud, nil)
 	if err != nil {
 		return err
 	}
@@ -224,5 +225,5 @@ func (d EventDispatcher[A]) bail(ctx context.Context, aud Audience, a A) (any, e
 		return nil, err
 	}
 	defer leave()
-	return d.e.sequence(ctx, aud, a, true)
+	return d.e.sequence(ctx, d.c.root, aud, a, true)
 }

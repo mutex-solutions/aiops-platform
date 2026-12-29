@@ -34,6 +34,13 @@ esac
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# A file beside the signed set is not a prepared pack.
+for f in packs.json "packs-$bare.tar.gz"; do
+  (cd "$files" && sha256sum "$f") | grep -Fx -f - "$files/SHA256SUMS" > /dev/null || die "$f is not in the signed sums"
+done
+tar -C "$tmp" -xzf "$files/packs-$bare.tar.gz"
+go run ./tools/release push-packs "$tmp/packs" "$repository" "$files/packs.json"
+
 for name in aiops aiops-contrib; do
   mkdir "$tmp/$name"
   tar -C "$tmp/$name" -xzf "$files/$name-image-$bare.tar.gz"

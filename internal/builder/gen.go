@@ -89,8 +89,16 @@ func Load() (boot.Registry, []byte, boot.Limits, error) {
 	if err != nil {
 		return boot.Registry{}, nil, boot.Limits{}, err
 	}
-	reg, err := dist.Table(Remote(), Modules()...)
-	return reg, Signed, lim, err
+	table := func() (boot.Registry, error) { return dist.Table(Remote(), Modules()...) }
+	reg, err := table()
+	if err != nil {
+		return reg, Signed, lim, err
+	}
+	reg.NewModules = func() (boot.ModuleTable, error) {
+		fresh, err := table()
+		return fresh.Modules, err
+	}
+	return reg, Signed, lim, nil
 }
 `, imports.String(), release, embeds.String(), entries.String(), factory)
 }
