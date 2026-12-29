@@ -1,10 +1,10 @@
 name: CI
 
-# A pull request runs once, for its own event. A push runs on main, and on a branch below ci/,
-# which is a run without a pull request.
+# A pull request runs for its own event. The merge queue runs on the group it would merge.
+# A push runs on main and on branches below ci/.
 #
-# The job changes says which jobs a pull request needs (scripts/ci/changes.py): all of them, but for one
-# that changes documents alone. A push runs all. The job gate, "CI passed", is the one check that the
+# The job changes says which jobs a pull request needs (scripts/ci/changes.py): docs, chart or full.
+# A push or merge group runs all. The job gate, "CI passed", is the one check that the
 # branch rules require: it fails unless every job that was needed passed. A new job is named in its needs.
 #
 # The variable CI_RUNNER of the repository, where it is set, is the label of the runners of the
@@ -17,14 +17,15 @@ on:
     branches: [main, "ci/**"]
   pull_request:
     branches: [main]
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
 
 concurrency:
-  # A push to a pull request ends the run before it. Each push to main is a group of its own, since a group
-  # keeps one waiting run alone and drops the others, so every commit of main is run to its end.
-  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  # Superseded runs of a pull request or merge group can stop. Each push has its own group so none is dropped.
+  group: ci-${{ github.event_name }}-${{ github.event_name != 'push' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -44,7 +45,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      tier: ${{ steps.detect.outputs.tier }}
+      # The pull request's copy of the classifier cannot select jobs on the queue.
+      tier: ${{ github.event_name != 'pull_request' && 'full' || steps.detect.outputs.tier }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -68,11 +70,13 @@ jobs:
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
       - name: Title of the pull request
+        if: github.event_name == 'pull_request'
         env:
           EVENT_NAME: ${{ github.event_name }}
           TITLE: ${{ github.event.pull_request.title }}
         run: python3 -I scripts/ci/changes.py title
       - name: Sign-off of each commit from a fork
+        if: github.event_name == 'pull_request'
         env:
           EVENT_NAME: ${{ github.event_name }}
           FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
@@ -1011,7 +1015,7 @@ jobs:
     # tools/teststores; the test starts those of the other two. Race-built, but for the servers, which
     # are those of the release; a race report or a skip fails the job. Nothing is pushed or published
     # outside the job, and no key outlives it.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER_KVM || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER_KVM || 'ubuntu-24.04' }}
     timeout-minutes: 240
     env:
       AIOPS_TEST_DATABASE: memory # no case of it measures the disk of the runner
@@ -1127,7 +1131,7 @@ jobs:
     # outside the job, and no key outlives it.
     needs: [changes, test-release]
     if: needs.changes.outputs.tier == 'full'
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1154,7 +1158,7 @@ jobs:
     # s2a-exit job's.
     needs: [changes, test-release]
     if: needs.changes.outputs.tier == 'full'
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1181,7 +1185,7 @@ jobs:
     # in a container. Its harness starts the stores, as that of the s2a-exit job.
     needs: [changes, test-release]
     if: needs.changes.outputs.tier == 'full'
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 170
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1216,7 +1220,7 @@ jobs:
     # is the job s3-exit-restart.
     needs: [changes, test-release]
     if: needs.changes.outputs.tier == 'full'
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1259,7 +1263,7 @@ jobs:
     # holds the matrix to the providers.
     needs: [changes, test-release]
     if: needs.changes.outputs.tier == 'full'
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -1306,7 +1310,7 @@ jobs:
     # binaries with the real providers of aiops-base. The stores are those of tools/teststores,
     # never a service container (ADR-064 decision 55). Race-built, servers included; a race
     # report or a skip fails the job. Nothing is pushed or published, and no key outlives it.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env:
       AIOPS_TEST_DATABASE: memory # no case of it measures the disk of the runner
@@ -1340,7 +1344,7 @@ jobs:
     # those of tools/teststores, never a service container (ADR-064 decision 55). Race-built,
     # servers included; a race report or a skip fails the job. Nothing is pushed or published, and
     # no key outlives it.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env:
       AIOPS_TEST_DATABASE: memory # no case of it measures the disk of the runner
@@ -1409,7 +1413,7 @@ jobs:
     # runner opens the pages of the dashboards. The harness starts every store, so the job starts
     # none (ADR-064 decision 55). The logs hold each answer that the exit read, from which part 5 of
     # ADR-025 and decision 7 of ADR-053 are written. Nothing is pushed or published outside the job.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER_KVM || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER_KVM || 'ubuntu-24.04' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1452,7 +1456,7 @@ jobs:
     # included; a race report or a skip fails the job. No model is called: the case on a local model is
     # make s8a-exit-model, by hand (ask-model.yml). The logs hold what the traces store answered. Nothing is
     # pushed or published. Each part starts the test stores for itself and removes them, so no step hands some on.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1483,7 +1487,7 @@ jobs:
     # provider ships (ADR-055). It is built as a release is, since it measures the hot path. A skip fails the
     # job. The logs hold the record of each run with its latencies. The part on a real cluster, with a real
     # model and people, is make leg-a-live, by hand. Nothing is pushed or published.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1516,7 +1520,7 @@ jobs:
     # removes them, so no step hands some on.
     needs: [changes, test-release]
     if: needs.changes.outputs.tier == 'full'
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
     env:
       AIOPS_TEST_DATABASE: memory # a server of the test release has a second for each row, and no leg measures the disk of the runner
@@ -1596,7 +1600,7 @@ jobs:
     # alert-router-sender, grafana and gitops-senders), has each meet the busy answer of its family
     # and fails unless the payload comes again and is read by the shipped row, and on a skip. The
     # receiver is the suite's own, on the loopback interface; nothing is pushed or published.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1638,7 +1642,7 @@ jobs:
     # entries helm, cluster-collection-chart, community-charts and agent), lints and renders both
     # charts, holds each image to a digest of the register and each nested chart to its licence, has
     # the agent validate every collector over the feature space of clusters, and fails on a skip.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1694,7 +1698,7 @@ jobs:
     # by version and SHA-256 (register entry fleet-oracle): the same agent and its messages go to
     # both. Agent and oracle run unmodified on this runner and are copied into nothing that is
     # published.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1757,7 +1761,7 @@ jobs:
     # example's image in plugin check; this job does not run that example.
     needs: [changes, test-release]
     if: needs.changes.outputs.tier == 'full'
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1801,7 +1805,7 @@ jobs:
     # The machine's network reaches no other host; nothing is pushed or published outside the job.
     needs: [changes, test-release]
     if: needs.changes.outputs.tier == 'full'
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER_KVM || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER_KVM || 'ubuntu-24.04' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

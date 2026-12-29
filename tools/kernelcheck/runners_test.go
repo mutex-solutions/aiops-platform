@@ -12,7 +12,7 @@ import (
 
 // temporary is where the longer jobs run: on the runners of the variable, but never for a pull request of a fork or
 // of a bot, whoever pushed to it last.
-const temporary = "${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}"
+const temporary = "${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}"
 
 // nested is where a job runs that starts a virtual machine of its own.
 var nested = strings.Replace(temporary, "vars.CI_RUNNER ", "vars.CI_RUNNER_KVM ", 1)

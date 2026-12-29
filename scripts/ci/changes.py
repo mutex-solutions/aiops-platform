@@ -12,7 +12,8 @@
                         sign-off of its author (ADR-050)
   changes.py test       checks itself
 
-A push, any doubt about the diff and any path that DOCUMENT does not name run everything.
+A push, a merge group, any doubt about the diff and any path outside the two smaller tiers run everything.
+A merge group has no single pull request title or fork to check; those checks belong to the pull request.
 """
 import json
 import os
@@ -74,8 +75,8 @@ def commits():
     return [c.split("\n", 2) for c in log.stdout.decode("utf-8", "replace").split("\0") if c]
 
 
-def detect():
-    if os.environ.get("EVENT_NAME") != "pull_request":
+def detect(event):
+    if event != "pull_request":
         return "full"
     # The checkout of a pull request is its merge into the base, so the first parent is the base.
     diff = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"], capture_output=True)
@@ -99,6 +100,7 @@ def gate(needs):
 
 
 def test():
+    assert detect("push") == detect("merge_group") == "full"
     assert classify(["CONTRIBUTING.md", ".github/ISSUE_TEMPLATE/bug.yml", "docs/changelog.d/x.md"]) == "docs"
     assert classify(["docs/adr/ADR-001-x.md", "SECURITY.md"]) == "docs"
     chart = "deploy/helm/aiops/"
@@ -139,7 +141,7 @@ def test():
 
 def main(command):
     if command == "detect":
-        print("tier=" + detect())
+        print("tier=" + detect(os.environ.get("EVENT_NAME")))
     elif command == "classify":
         print("tier=" + classify(sys.stdin.read().splitlines()))
     elif command == "gate":
