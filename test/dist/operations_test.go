@@ -20,7 +20,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/internal/aiopsctl"
 	commands "github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	opsdef "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	pluginmanager "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -54,15 +54,15 @@ func TestSetDoesNotDecideTheSwitch(t *testing.T) {
 	put(patch, "- {id: extra, set: {note: git}}\n")
 	ops := cliOperations(t, home)
 	ctx := t.Context()
-	caller := operations.Caller{Patches: []string{patch}}
-	check := func(c operations.Caller, on bool, enabled, config operations.SiteLayer, want map[string]any) {
+	caller := opsdef.Caller{Patches: []string{patch}}
+	check := func(c opsdef.Caller, on bool, enabled, config opsdef.SiteLayer, want map[string]any) {
 		t.Helper()
-		s, err := ops.Site(ctx, operations.SiteRequest{Caller: c, Home: home, Profile: profile})
+		s, err := ops.Site(ctx, opsdef.SiteRequest{Caller: c, Home: home, Profile: profile})
 		if err != nil || len(s.Added) != 1 || s.Added[0].ID != "smoke" || !s.Added[0].Bundle {
 			t.Fatalf("Site = %+v, %v; want the optional smoke bundle", s, err)
 		}
 		rows := s.Added[0].Rows
-		i := slices.IndexFunc(rows, func(r operations.AddedRow) bool { return r.ID == row })
+		i := slices.IndexFunc(rows, func(r opsdef.AddedRow) bool { return r.ID == row })
 		if i < 0 {
 			t.Fatalf("Site does not list %s of smoke", row)
 		}
@@ -71,7 +71,7 @@ func TestSetDoesNotDecideTheSwitch(t *testing.T) {
 			t.Errorf("Site row = %+v; want enabled %t by %+v, config by %+v and settings %v", r, on, enabled, config, slices.Sorted(maps.Keys(want)))
 		}
 		q := launch.RenderRequest{Home: home, Profile: profile, Server: true, Patches: c.Patches}
-		r, err := ops.Render(ctx, operations.RenderRequest{RenderRequest: q})
+		r, err := ops.Render(ctx, opsdef.RenderRequest{RenderRequest: q})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,22 +83,22 @@ func TestSetDoesNotDecideTheSwitch(t *testing.T) {
 			t.Errorf("rendered config = %v, want %v", got, want)
 		}
 	}
-	profileLayer := operations.SiteLayer{Layer: operations.LayerProfile}
-	bundleLayer := operations.SiteLayer{Layer: operations.LayerBundle}
-	patchLayer := operations.SiteLayer{Layer: operations.LayerPatch, File: patch}
+	profileLayer := opsdef.SiteLayer{Layer: opsdef.LayerProfile}
+	bundleLayer := opsdef.SiteLayer{Layer: opsdef.LayerBundle}
+	patchLayer := opsdef.SiteLayer{Layer: opsdef.LayerPatch, File: patch}
 	merged := map[string]any{"note": "git", "tag": "kept"}
 	check(caller, false, profileLayer, patchLayer, merged)
-	q := operations.RowRequest{Caller: caller, Home: home, Profile: profile, Row: row}
+	q := opsdef.RowRequest{Caller: caller, Home: home, Profile: profile, Row: row}
 	if ch, err := ops.Enable(ctx, q); err != nil || !slices.Equal(ch.Written, []string{layer}) {
 		t.Fatalf("enable under set alone = %+v, %v; want the profile switch written", ch, err)
 	}
 	check(caller, true, profileLayer, patchLayer, merged)
-	check(operations.Caller{}, true, profileLayer, profileLayer, map[string]any{"note": "profile", "tag": "kept"})
+	check(opsdef.Caller{}, true, profileLayer, profileLayer, map[string]any{"note": "profile", "tag": "kept"})
 	if ch, err := ops.Disable(ctx, q); err != nil || !slices.Equal(ch.Written, []string{layer}) {
 		t.Fatalf("disable under set alone = %+v, %v; want the profile switch dropped", ch, err)
 	}
 	check(caller, false, bundleLayer, patchLayer, merged)
-	check(operations.Caller{}, false, bundleLayer, profileLayer, map[string]any{"note": "profile", "tag": "kept"})
+	check(opsdef.Caller{}, false, bundleLayer, profileLayer, map[string]any{"note": "profile", "tag": "kept"})
 
 	const opposed = "- {id: extra, enabled: false, set: {note: git}}\n"
 	put(patch, opposed)
@@ -121,7 +121,7 @@ func TestSetDoesNotDecideTheSwitch(t *testing.T) {
 	}
 	before := files()
 	ch, err := ops.Enable(ctx, q)
-	if cause := pluginmanager.Failure(err); !errors.Is(err, operations.ErrLayer) || !cause.Has(wire.CauseGit) ||
+	if cause := pluginmanager.Failure(err); !errors.Is(err, opsdef.ErrLayer) || !cause.Has(wire.CauseGit) ||
 		!strings.Contains(cause.Text, "extra has enabled: false in "+patch+", a --patch file of the process") {
 		t.Errorf("enable under an opposing patch = %v; want cause git naming the row, value and file", err)
 	}
@@ -130,7 +130,7 @@ func TestSetDoesNotDecideTheSwitch(t *testing.T) {
 	}
 
 	put(layer, "- {id: extra, set: {tag: profile-set}}\n")
-	check(operations.Caller{}, false, bundleLayer, profileLayer, map[string]any{"note": "extra", "tag": "profile-set"})
+	check(opsdef.Caller{}, false, bundleLayer, profileLayer, map[string]any{"note": "extra", "tag": "profile-set"})
 }
 
 type siteCommand func(context.Context, commands.Invocation) error
@@ -138,18 +138,19 @@ type siteCommand func(context.Context, commands.Invocation) error
 func (f siteCommand) Run(ctx context.Context, inv commands.Invocation) error { return f(ctx, inv) }
 
 // cliOperations keeps a command open so the test can use the same operations row as aiopsctl.
-func cliOperations(t *testing.T, home string) operations.Operations {
+func cliOperations(t *testing.T, home string) opsdef.Operations {
 	t.Helper()
 	d, err := Distribution()
 	if err != nil {
 		t.Fatal(err)
 	}
 	trusted.Write(t, home, d.Signed)
-	service, release := make(chan operations.Operations, 1), make(chan struct{})
+	service, release := make(chan opsdef.Operations, 1), make(chan struct{})
 	const id = "aiops/command-plugin"
 	e := d.Registry.Modules[id]
-	e.Plugin.Apply = func(c *kernel.Context, _ any) error {
-		ops := operations.Key.Of(c)
+	inspects := e.Plugin.(kernel.Plugin)
+	inspects.Apply = func(c *kernel.Context, _ any) error {
+		ops := opsdef.Key.Of(c)
 		return commands.Key.Of(c).Register(c, commands.Spec{Path: []string{"inspect-site"}}, siteCommand(func(ctx context.Context, _ commands.Invocation) error {
 			service <- ops
 			select {
@@ -160,6 +161,7 @@ func cliOperations(t *testing.T, home string) operations.Operations {
 			}
 		}))
 	}
+	e.Plugin = inspects
 	d.Registry.Modules[id] = e
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), time.Minute)
 	var stderr bytes.Buffer
