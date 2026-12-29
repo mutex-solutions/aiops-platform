@@ -36,8 +36,10 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 	Inject:   []kernel.Dep{kernel.Need(operations.Key), kernel.Need(launch.CmdlineKey)},
 	Provides: []kernel.AnyKey{pluginindex.Key},
 	Apply: func(c *kernel.Context, _ *Config) error {
-		home, _ := launch.CmdlineKey.Of(c).Flag("home") // with none the library refuses, by a usage error
-		r := &reader{act: c, ops: operations.Key.Of(c), home: home}
+		cmd := launch.CmdlineKey.Of(c)
+		home, _ := cmd.Flag("home") // with none the library refuses, by a usage error
+		trust, _ := cmd.Flag("trust")
+		r := &reader{act: c, ops: operations.Key.Of(c), home: home, trust: trust}
 		r.with = c.When([]kernel.Dep{kernel.Need(dialer.Key)}, func(w *kernel.Context) error {
 			d := dialer.Key.Of(w)
 			r.dialer.Store(&d)
@@ -49,17 +51,17 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 })
 
 type reader struct {
-	act    *kernel.Context
-	ops    operations.Operations
-	home   string
-	with   *kernel.Fiber // ACTIVE while there is a dialer
-	dialer atomic.Pointer[dialer.Dialer]
+	act         *kernel.Context
+	ops         operations.Operations
+	home, trust string
+	with        *kernel.Fiber // ACTIVE while there is a dialer
+	dialer      atomic.Pointer[dialer.Dialer]
 }
 
 // caller hands the library the dialer, or what refuses each dial while there is none, and no
 // environment, where a registry credential would be.
 func (r *reader) caller() operations.Caller {
-	return operations.Caller{Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+	return operations.Caller{Trust: r.trust, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 		if err := r.with.Await(ctx); err != nil { // the row and the dialer may just have been mounted
 			return nil, err
 		}

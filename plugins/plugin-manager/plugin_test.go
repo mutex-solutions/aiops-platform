@@ -62,6 +62,25 @@ func (s *site) until(what string, ok func() bool) {
 	}
 }
 
+func TestInspectAndInstallUseTheProcessTrustFile(t *testing.T) {
+	const trust = "/etc/aiops/operator-trust.yaml"
+	s := newSiteWith(t, map[string]string{"trust": trust})
+	seen := make(chan string, 2)
+	s.lib.recordTrust = func(p string) { seen <- p }
+	m, ctx := s.manager(), as(t.Context(), "ann")
+	_, read := m.Inspect(ctx, s.spec, "")
+	_, write := m.Install(ctx, def.InstallRequest{Spec: s.spec}, nil)
+	if err := errors.Join(read, write); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 2 {
+		t.Fatalf("the library heard %d requests, want two", len(seen))
+	}
+	if inspected, installed := <-seen, <-seen; inspected != trust || installed != trust {
+		t.Errorf("Inspect and Install were given %q and %q; want %q for both", inspected, installed, trust)
+	}
+}
+
 func TestARevokedPermissionStopsWorkBeforeTheLibraryOrApproval(t *testing.T) {
 	s := newSite(t)
 	m, ctx := s.manager(), as(t.Context(), "ann")
@@ -399,7 +418,7 @@ func (l patchLibrary) Purge(_ context.Context, q operations.PurgeRequest) (opera
 
 func TestTheLibraryGetsThePatchesOfTheProcess(t *testing.T) {
 	want := []string{"/site/first,part.yaml", "/site/second part.yaml"}
-	s := newSiteWithPatchFlag(t, strings.Join(want, "\n"), "operations")
+	s := newSiteWith(t, map[string]string{"patch": strings.Join(want, "\n")}, "operations")
 	lib := patchLibrary{seen: make(chan []string, 4)}
 	kerneltest.Mount(s.root, provides("aiops-test/patch-library", operations.Key, operations.Operations(lib)))
 	m, ctx := s.manager(), as(t.Context(), "ann")

@@ -210,8 +210,8 @@ type RunOptions struct {
 	Args  []string
 	Flags map[string]string
 
-	// Home holds profiles/<profile>/; Bundles holds bundles/<name>/bundle.yaml;
-	// Patches are the --patch files in argument order (layers 2 to 4).
+	// Home holds profiles/<profile>/ and trust.yaml (possibly replaced by WithTrust);
+	// Bundles holds bundles/<name>/bundle.yaml; Patches are in argument order (layers 2 to 4).
 	Home, Bundles fs.FS
 	Patches       []File
 
@@ -410,6 +410,9 @@ func (r *run) run(ctx context.Context) int {
 	// (08-profiles-roadmap-adrs.md:455) is satisfied by boot's own mount. The gate
 	// reads what boot holds (bootInput), whose trust state boot prints at every boot.
 	in, lines := bootInput(o.Home, o.Profile, WithLoader(comp), mods, signed, o.Release, tie)
+	if in.trustErr != nil {
+		return r.fail(ExitRefused, "%v", in.trustErr)
+	}
 	for _, l := range append(lines, tied...) {
 		fmt.Fprintln(r.errw, l)
 	}

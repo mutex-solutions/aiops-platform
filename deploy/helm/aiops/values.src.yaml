@@ -64,6 +64,10 @@ kernel:
   # Row patches in YAML, the layer above the profile and the bundles.
   patch: |
     []
+  # Whom the site trusts to sign a plugin: a whole trust.yaml as a map, each list sorted. With it, or with a name in
+  # people.platformAdmins, the server reads this and no trust.yaml of its volume. Without confirmers in it the chart
+  # adds those of people.approvers and people.platformAdmins.
+  trust: {}
   # Authorities in PEM by which the kernel checks what it calls outside of the cluster, such as an issuer or a
   # model with a certificate of your own, beside the public ones: --set-file kernel.authorities=ca.pem
   authorities: ""

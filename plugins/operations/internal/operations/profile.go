@@ -38,6 +38,7 @@ const drainedWait = 10 * time.Second
 // durableSwaps says of it. With no home the toolbox composes the shipped profiles alone
 // (ADR-061 decision 25), which no process runs.
 func (l Library) Render(ctx context.Context, r def.RenderRequest) (launch.Rendered, error) {
+	r.RenderRequest.Trust = cmp.Or(r.Caller.Trust, r.RenderRequest.Trust)
 	rd, err := l.compose(ctx, r)
 	stopped := slices.ContainsFunc(rd.Diagnostics, func(d launch.Diagnostic) bool { return !d.Warning && d.Check == "compose" })
 	if err != nil || r.Home == "" || stopped { // a composition that stopped holds no row
@@ -54,7 +55,7 @@ func (l Library) Render(ctx context.Context, r def.RenderRequest) (launch.Render
 // compose is the render of the toolbox for a request that is well formed.
 func (l Library) compose(ctx context.Context, r def.RenderRequest) (launch.Rendered, error) {
 	if r.Home != "" {
-		if _, err := l.home(r.Home); err != nil {
+		if _, err := l.home(r.Home, r.RenderRequest.Trust); err != nil {
 			return launch.Rendered{}, err
 		}
 	}
@@ -277,13 +278,14 @@ func durableSwap(key string, gone provider, now, next []provider, said string, w
 // (08-profiles-roadmap-adrs.md:366).
 func (l Library) VerifyProfile(ctx context.Context, r def.RenderRequest) (launch.Rendered, error) {
 	r.Profile, r.Dumps = cmp.Or(r.Profile, "cli"), nil
+	r.RenderRequest.Trust = cmp.Or(r.Caller.Trust, r.RenderRequest.Trust)
 	return l.compose(ctx, r)
 }
 
 // InitProfile is profile init: it copies the shipped profiles/<p>/profile.yaml into the
 // home, unless the home holds one, which it keeps (ADR-060 decision 27).
 func (l Library) InitProfile(ctx context.Context, r def.ProfileRequest) (def.Change, error) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err != nil {
 		return def.Change{}, err
 	}
@@ -329,7 +331,7 @@ func (l Library) InitProfile(ctx context.Context, r def.ProfileRequest) (def.Cha
 // plugins.lock where it does not read, whose rows boot detaches. Each file set aside is
 // copied to <name>.bak-<time> and removed, and the profile is submitted.
 func (l Library) SanitizeProfile(ctx context.Context, r def.ProfileRequest) (def.Change, error) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err != nil {
 		return def.Change{}, err
 	}
@@ -351,7 +353,7 @@ func (l Library) SanitizeProfile(ctx context.Context, r def.ProfileRequest) (def
 				notes = append(notes, fmt.Sprintf("%v: set aside as plugins.lock.bak-%s", err, stamp))
 			}
 			for { // each turn sets aside one more layer, so it ends
-				rd, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: p, Server: p != "cli", Aside: aside})
+				rd, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: p, Trust: h.trustFile, Server: p != "cli", Aside: aside})
 				if err != nil {
 					return nil, err
 				}

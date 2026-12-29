@@ -2594,3 +2594,11 @@ signature.
     the process that verified writes the record, and `trust.yaml` stays read-only. A
     kernel can then write a record, and it cannot make a signer of it that the site did not
     list.
+
+## Note of 2026-12-29 (ADR-073 decisions 17 and 19)
+
+`trust.yaml` gets two fields, which both readers hold to the table of verdicts: `additions`, `two-people` where it is absent, `one-person` or
+`off`, and `confirmers`, a set of `<issuer>#<subject>`. They say who may add a publisher in the web interface, and change nothing of
+what the gate admits. `--trust <file>` of the server names a file that is read in place of `trust.yaml` of the home, at boot, by each
+generation and by the library when the manager calls it. One that is missing or does not read refuses the start and each later change: it is
+never read as no file. The server writes neither.

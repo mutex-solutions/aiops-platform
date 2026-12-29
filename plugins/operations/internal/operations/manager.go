@@ -45,7 +45,7 @@ type op struct {
 // process runs it, or the one that does takes no request within the connect window: nothing is done
 // then, and the caller writes the files itself, with no word to the process.
 func (l Library) managed(ctx context.Context, c def.Caller, o op) (ch def.Change, asked bool, err error) {
-	h, err := l.home(o.home)
+	h, err := l.home(o.home, c.Trust)
 	if err == nil {
 		o.profile, err = profileOf(h, o.profile)
 	}

@@ -43,7 +43,7 @@ const issuer = "aiops/identity-oidc"
 // durablePurge, which keeps the checks of ADR-042 decisions 3 and 4.
 func (v view) Purge(ctx context.Context, r def.PurgeRequest) (operations.Purged, error) {
 	m := v.m
-	q := operations.PurgeRequest{Home: m.home, Profile: m.profile, Scope: r.Scope, Confirm: true, ExternalCleared: r.ExternalCleared}
+	q := operations.PurgeRequest{Caller: m.caller, Home: m.home, Profile: m.profile, Scope: r.Scope, Confirm: true, ExternalCleared: r.ExternalCleared}
 	if err := operations.PurgeForm(q); err != nil {
 		return operations.Purged{}, err
 	}
@@ -52,7 +52,7 @@ func (v view) Purge(ctx context.Context, r def.PurgeRequest) (operations.Purged,
 		ticket, use, err := m.approved(ctx, who.Subject(), r)
 		var out operations.Purged
 		if err == nil {
-			q.Patches, q.Reload, q.Purger = m.patches, m.queue, func(ctx context.Context, scope string, cleared []string) (*wire.Purged, *wire.Error) {
+			q.Reload, q.Purger = m.queue, func(ctx context.Context, scope string, cleared []string) (*wire.Purged, *wire.Error) {
 				return m.drop(ctx, who.Subject(), scope, cleared)
 			}
 			out, err = m.ops.Purge(ctx, q)

@@ -136,7 +136,9 @@ func (t *toolbox) sources(q launch.RenderRequest, digest string) (Sources, error
 		src.Home = overlay{fstest.MapFS{path.Join("bundles", q.Append.ID, "bundle.yaml"): {Data: q.Append.Data}}, src.Home}
 		src.Append = []string{q.Append.ID}
 	}
-	return src, nil
+	var err error
+	src.Home, err = WithTrust(src.Home, t.files, q.Trust)
+	return src, err
 }
 
 // patch returns the patch p of a request. A patch relative to dir, with no "..", is read
@@ -321,7 +323,7 @@ func (t *toolbox) Gate(ctx context.Context, q launch.GateRequest) (launch.Verdic
 		if q.Home == "" {
 			return launch.Verdict{}, errors.New("install names the home it writes")
 		}
-		src, err := t.sources(launch.RenderRequest{Home: q.Home, Profile: q.Profile, Append: launch.Bundle{ID: man.ID, Data: q.Bundle}}, t.p.signed.Digest)
+		src, err := t.sources(launch.RenderRequest{Home: q.Home, Profile: q.Profile, Trust: q.Trust, Append: launch.Bundle{ID: man.ID, Data: q.Bundle}}, t.p.signed.Digest)
 		if err == nil {
 			c, _, err = Compose(src, Options{Server: q.Profile != "cli", Modules: t.p.mods, Locks: lockDigests(src.Home, q.Profile)})
 		}

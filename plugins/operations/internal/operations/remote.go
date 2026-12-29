@@ -220,7 +220,7 @@ func (l Library) remoteChanges(h Home, a trusted, repo string) ([]Change, []stri
 // RemoteRow keeps a test artifact without creating its unit. A release key is carried by
 // the binary under test; other keys go in trust.yaml (ADR-020 decisions 32 and 38).
 func (l Library) RemoteRow(ctx context.Context, dir, profile, layout, key string, release bool) error {
-	h, err := l.home(dir)
+	h, err := l.home(dir, "")
 	if err != nil {
 		return err
 	}

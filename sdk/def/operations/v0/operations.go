@@ -113,6 +113,8 @@ type Caller struct {
 	// row that hands over Reload. They apply only to the profile of the request; aiopsctl leaves
 	// them empty (ADR-073 decision 21).
 	Patches []string
+	// Trust is the absolute path to the site's read-only trust.yaml, or "" for the home's.
+	Trust string
 }
 
 // Purger drops what scope stored for the tenant of the site, once the external namespaces that the

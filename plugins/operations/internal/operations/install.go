@@ -56,7 +56,7 @@ func (l Library) Gate(ctx context.Context, r def.GateRequest) (launch.Verdict, e
 	if err != nil {
 		return launch.Verdict{}, err
 	}
-	q.Against = against
+	q.Against, q.Trust = against, r.Trust
 	return l.Box.Gate(ctx, q)
 }
 
@@ -125,7 +125,7 @@ func recordedStatement(ctx context.Context, src source, d ocispec.Descriptor, ms
 // label of the directory of its instance, plugins.lock for a pack and remote code, and
 // the bundle list, and submits.
 func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change, error) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err == nil {
 		r.Profile, err = profileOf(h, r.Profile)
 	}
@@ -451,7 +451,7 @@ func (l Library) profile(ctx context.Context, h Home, p string) ([]byte, string,
 // clauses of the entry point plugin install on the artifact with its verified signer
 // (ADR-060 decision 17; ADR-047 decision 17).
 func (l Library) admit(ctx context.Context, h Home, p string, patches []string, d ocispec.Descriptor, a trusted, bundle []byte, ch *def.Change) error {
-	rd, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: p, Server: p != "cli", Patches: patches, Append: launch.Bundle{ID: a.ID, Data: bundle}})
+	rd, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: p, Trust: h.trustFile, Server: p != "cli", Patches: patches, Append: launch.Bundle{ID: a.ID, Data: bundle}})
 	if err != nil {
 		return err
 	}
@@ -463,7 +463,7 @@ func (l Library) admit(ctx context.Context, h Home, p string, patches []string, 
 	if e := texts(rd.Diagnostics); e != "" {
 		return refused("%s does not compose with the bundle of %s: %s", p, a.ID, e)
 	}
-	ch.Verdict, err = l.Box.Gate(ctx, launch.GateRequest{Entry: "plugin install", Manifest: a.file, Bundle: bundle,
+	ch.Verdict, err = l.Box.Gate(ctx, launch.GateRequest{Entry: "plugin install", Trust: h.trustFile, Manifest: a.file, Bundle: bundle,
 		Attestation: a.statement, Digest: d.Digest.String(), Signer: a.signer, Home: h.Dir, Profile: p, Module: a.mod, Attestations: a.types, Index: a.index})
 	if err != nil {
 		return err
@@ -807,7 +807,7 @@ func (l Library) Disable(ctx context.Context, r def.RowRequest) (def.Change, err
 	if ch, asked, err := l.managed(ctx, r.Caller, rowOp(r, reload.CommandDisable, "disable")); asked {
 		return ch, err
 	}
-	h, _ := l.home(r.Home)
+	h, _ := l.home(r.Home, r.Trust)
 	ch, err := l.row(ctx, r, reload.CommandDisable)
 	return l.narrowed(ctx, h, ch, err, r.Profile, r.Patches)
 }
@@ -831,7 +831,7 @@ func (l Library) narrowed(ctx context.Context, h Home, ch def.Change, err error,
 // remoteRow returns the home of r and the id of the remote code that its row runs, "" for
 // another row or one that does not render, which Enable then refuses.
 func (l Library) remoteRow(ctx context.Context, r def.RowRequest) (Home, string) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err == nil {
 		r.Profile, err = profileOf(h, r.Profile)
 	}
@@ -857,7 +857,7 @@ func (l Library) remoteRow(ctx context.Context, r def.RowRequest) (Home, string)
 // unit the operator may only want to see left. It names a change that a later layer
 // overrides, and refuses one with which a stopped site would not start (stranded).
 func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def.Change, error) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err == nil {
 		r.Profile, err = profileOf(h, r.Profile)
 	}
@@ -924,7 +924,7 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 					return nil, err
 				}
 			}
-			base, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: r.Profile, Server: r.Profile != "cli", Aside: []string{layer, "aiops.patch.yml"}})
+			base, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: r.Profile, Trust: h.trustFile, Server: r.Profile != "cli", Aside: []string{layer, "aiops.patch.yml"}})
 			var patch []byte
 			if x := rowOf(base, r.Row); err == nil && texts(base.Diagnostics) == "" && x != nil && x.Enabled == on {
 				patch, _, err = profile.Forget(h.path(layer), func(id string) bool { return id == r.Row })
@@ -967,7 +967,7 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 			// nothing is renamed before boot would admit the change
 			dir, err := view(h, changes)
 			if err == nil {
-				rd, err = l.composes(ctx, Home{Dir: dir}, r.Profile, r.Patches)
+				rd, err = l.composes(ctx, Home{Dir: dir, trustFile: h.trustFile}, r.Profile, r.Patches)
 				shows(rd)
 			}
 			if err == nil {
@@ -1111,10 +1111,10 @@ func view(h Home, cs []Change) (string, error) {
 	return dir, profile.View(h.Dir, dir, files)
 }
 
-// composes renders the profile p of the home as boot would with the --patch files that a process of it has, and refuses it when it does
-// not compose (ADR-060 decision 17).
+// composes renders the profile p of the home as boot would, with the --patch files that a process of it has, and
+// refuses it when it does not compose (ADR-060 decision 17).
 func (l Library) composes(ctx context.Context, h Home, p string, patches []string) (launch.Rendered, error) {
-	rd, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: p, Server: p != "cli", Patches: patches})
+	rd, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: p, Trust: h.trustFile, Server: p != "cli", Patches: patches})
 	if e := texts(rd.Diagnostics); err == nil && e != "" {
 		err = refused("%s does not compose: %s", p, e)
 	}
@@ -1141,7 +1141,7 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 		body: wire.Request{ID: r.ID, AcceptLoss: r.AcceptLoss}, waits: [2]time.Duration{r.ConnectWait, r.Wait}}); asked {
 		return ch, err
 	}
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err == nil {
 		r.Profile, err = profileOf(h, r.Profile)
 	}
@@ -1177,7 +1177,7 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 				return nil, refused("%s is no installed artifact of %s: plugin remove takes the plugin id of one, with its kept files or its lock entry (ADR-047 decision 10; ADR-062 decision 12); edit profiles/%s/profile.yaml to drop another bundle",
 					r.ID, r.Profile, r.Profile)
 			}
-			rd, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: r.Profile, Server: r.Profile != "cli", Patches: r.Patches})
+			rd, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: r.Profile, Trust: h.trustFile, Server: r.Profile != "cli", Patches: r.Patches})
 			if err == nil {
 				err = def.CannotRemove(rd, r.Profile, r.ID)
 			}

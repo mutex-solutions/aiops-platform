@@ -133,7 +133,7 @@ func (l Library) examine(ctx context.Context, r def.ComposeIndexRequest, d, prev
 				if !gated {
 					break
 				}
-				q.Against = against[a.Version]
+				q.Against, q.Trust = against[a.Version], r.Trust
 				g, err := l.Box.Gate(ctx, q)
 				if err != nil {
 					return nil, nil, fmt.Errorf("the gate of %s@%s against %s: %w", p.ID, v.Version, a.Version, err)

@@ -93,6 +93,7 @@
 # serves them (ADR-053 decision 33). Suite revision 8 has it in O3, the case of the catalog.
 # 0.10 adds Row.EnabledBy and Row.ConfigBy, the layers that set enabled and config
 # (ADR-073 decision 21). compatibleFrom stays 0.1. Suite revision 9 has the case in O23.
+# 0.10 adds Trust to RenderRequest and GateRequest for a site trust.yaml outside the home (ADR-073 decision 19).
 key: launch
 version: "0.10"
 stability: preview

@@ -97,12 +97,13 @@ func (r *recorder) Resolve(_ context.Context, q operations.SpecRequest) (operati
 	return operations.Found{}, nil
 }
 
-// The library is asked for the home of the process, and is handed the dialer and no environment,
-// in which a registry credential would be (ADR-067 decision 4).
+// The library is asked for the home and trust file of the process, and is handed the dialer and no
+// environment, in which a registry credential would be (ADR-067 decision 4).
 func TestTheLibraryDialsThroughTheDialer(t *testing.T) {
 	root, rec := kerneltest.New(t), &recorder{}
 	launch, l := launchfake.New()
-	launch.Flags = map[string]string{"home": "/srv/site"}
+	const trust = "/etc/aiops/trust.yaml"
+	launch.Flags = map[string]string{"home": "/srv/site", "trust": trust}
 	dial, d := dialerfake.New()
 	dial.Refuse("index.example:443")
 	kerneltest.Mount(root, l, d, rec.plugin(), row.Plugin)
@@ -112,8 +113,8 @@ func TestTheLibraryDialsThroughTheDialer(t *testing.T) {
 	_, _ = idx.Resolve(t.Context(), "acme/logs", "", "")
 	search, resolve := rec.search, rec.resolve
 	for _, c := range []operations.Caller{search.Caller, resolve.Caller} {
-		if c.Env != nil || c.Dial == nil {
-			t.Fatalf("the caller %+v; want the dialer and no environment", c)
+		if c.Env != nil || c.Dial == nil || c.Trust != trust {
+			t.Fatalf("the caller %+v; want trust %q, the dialer and no environment", c, trust)
 		}
 		var conn net.Conn
 		if conn, _ = c.Dial(t.Context(), "tcp", "index.example:443"); conn != nil {

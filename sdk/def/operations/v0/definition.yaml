@@ -128,6 +128,7 @@
 # compatibleFrom stays 0.1. Suite revision 27 adds its case, O71, and ShowKey among the methods of G4.
 # 0.9 also carries Caller.Patches, the running profile's --patch files, and ErrLayer, the refusal
 # of a switch that the site layer or a --patch file overrides (ADR-073 decisions 21 and 23).
+# 0.9 also carries Caller.Trust, the read-only site trust.yaml that replaces the home's (ADR-073 decision 19).
 key: operations
 version: "0.9"
 stability: preview

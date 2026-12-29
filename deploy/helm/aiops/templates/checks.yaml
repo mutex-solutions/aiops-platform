@@ -25,6 +25,19 @@
 {{- fail "\nplatformHealth.receiver has a webhook with a url, an email with to, from and smarthost, or a secret." }}
 {{- end }}
 {{- with .Values.kernel }}
+{{- if hasKey . "trust" }}
+{{- if not (kindIs "map" .trust) }}{{ fail "\nkernel.trust is a map of trust.yaml fields." }}{{ end }}
+{{- range $field, $_ := .trust }}
+{{- if not (has $field (list "signers" "distributions" "allowUnsigned" "indexes" "additions" "confirmers")) }}
+{{- fail (printf "\nkernel.trust.%s is not a field of trust.yaml." $field) }}
+{{- end }}
+{{- end }}
+{{- if hasKey .trust "additions" }}
+{{- if not (has .trust.additions (list "two-people" "one-person" "off")) }}
+{{- fail "\nkernel.trust.additions is one of two-people, one-person or off (quoted)." }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- $groups := .people.groups | default dict }}
 {{- $login := .people.login | default dict }}
 {{- if and .people.issuer (not (or .people.admins $groups.admins)) }}
