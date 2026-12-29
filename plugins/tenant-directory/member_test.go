@@ -277,3 +277,50 @@ func TestWithoutGroupsNothingIsKept(t *testing.T) {
 		t.Errorf("the directory keeps %q, and the chain says %v", got, said)
 	}
 }
+
+// TestWhoAdministersByAGroupMayWrite: the directory asks for the right of a writer as authz does, so a site whose
+// administrators are a group is not locked out of its own bindings, nor is one that moves from names to a group.
+// The group ends with the token, counts in its tenant alone, and nobody gets the platform by it.
+func TestWhoAdministersByAGroupMayWrite(t *testing.T) {
+	s := newSite(t, admins(issuer+"#ann", "tenant-admin", issuer+"#root", "platform-admin"))
+	s.made("acme", "globex")
+	config := groups(issuer+"#admins", "tenant-admin")
+	config["admins"] = admins(issuer+"#root", "platform-admin")["admins"]
+	s.again(config)
+	s.until("ann, whom the config names no more, has no role", func() bool {
+		held, err := s.dir.Bindings(s.as("acme"))
+		return err == nil && len(held) == 0
+	})
+	in, ann := s.by("acme", "ann", "admins")
+	b := tenants.Binding{Subject: issuer + "#bob", Role: tenants.TenantAdmin}
+	// The first call of ann with a group is the write itself: its transaction has the record of the group too.
+	if err := s.dir.PutBinding(in, b); err != nil {
+		t.Fatalf("an administrator by group binds: %v", err)
+	}
+	if got := s.changes("acme"); len(got) != 1 || got[0]["roles"] != `["tenant-admin"]` {
+		t.Errorf("the chain says %v of the group", got)
+	}
+	out, _ := s.by("acme", "ann", "others")
+	other, _ := tenants.FromContext(s.as("globex"))
+	self := tenants.PlatformUser{Subject: ann, Role: tenants.PlatformAdmin}
+	root, _ := s.by("acme", "root")
+	for name, err := range map[string]error{
+		"the token of ann without the group":   s.dir.DeleteBinding(out, b),
+		"the group of acme in globex":          s.dir.PutBinding(tenants.With(in, other), b),
+		"an administrator by group, for more":  s.dir.PutPlatformUser(in, self),
+		"the platform-admin, who has no group": s.dir.PutBinding(root, b),
+	} {
+		if !errors.Is(err, tenants.ErrDenied) {
+			t.Errorf("%s: %v, want ErrDenied", name, err)
+		}
+	}
+	if held, err := s.dir.Bindings(s.as("acme")); err != nil || !slices.Equal(held, []tenants.Binding{b}) {
+		t.Errorf("after the refusals the bindings are %v, %v", held, err)
+	}
+	if err := s.dir.DeleteBinding(in, b); err != nil {
+		t.Errorf("an administrator by group takes back: %v", err)
+	}
+	if err := s.dir.DeletePlatformUser(root, tenants.PlatformUser{Subject: issuer + "#root", Role: tenants.PlatformAdmin}); !errors.Is(err, tenants.ErrLast) {
+		t.Errorf("the last platform-admin removes himself: %v, want ErrLast", err)
+	}
+}
