@@ -110,7 +110,7 @@ func TestTheReleaseJobPublishesOnTheOwnersWordAlone(t *testing.T) {
 	if !ok || !strings.Contains(checks, `"$4" = "publish $version to $repository"`) || !strings.Contains(checks, "verify-blob") || !strings.Contains(checks, "sha256sum --quiet -c SHA256SUMS") {
 		t.Error("publish.sh must confirm the release and check the signed files before it pushes packs")
 	}
-	// No other workflow calls the scripts or has the environment.
+	// No other workflow runs the release; ADR-067 lets Plugin index sign its document in that environment.
 	all, err := os.ReadDir("../../.github/workflows")
 	if err != nil {
 		t.Fatal(err)
@@ -120,7 +120,11 @@ func TestTheReleaseJobPublishesOnTheOwnersWordAlone(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if f.Name() != "release.yml" && slices.ContainsFunc([]string{"release-prepare", "release-publish", "RELEASE_KEY", "environment: release", master}, func(s string) bool { return strings.Contains(string(text), s) }) {
+		forbidden := []string{"release-prepare", "release-publish", master}
+		if f.Name() != "plugin-index.yml" {
+			forbidden = append(forbidden, "RELEASE_KEY", "environment: release")
+		}
+		if f.Name() != "release.yml" && slices.ContainsFunc(forbidden, func(s string) bool { return strings.Contains(string(text), s) }) {
 			t.Errorf("%s does a part of a release", f.Name())
 		}
 	}

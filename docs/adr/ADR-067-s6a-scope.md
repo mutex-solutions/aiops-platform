@@ -588,3 +588,49 @@ Decided under the owner's delegation of 2026-12-05.
 - **`contrib/blob-dir`** syncs the directories behind each rename and each removal, so an object that `Put` reported is there after a loss of power.
 - **Caps, provisional.** The suite `sdk/def/pluginmanager/v0/conformance` rises from 350 lines to 400 and the fake from 400 to 450,
   for a purge whose caller leaves (2026-12-25).
+
+## Note of 2026-12-29: the publishing of the project index
+
+Status: decided under the owner's delegation of 2026-12-05, on the owner's choice of the release key for the index. It builds the project index that
+decision 20 speaks of, adds no field to format 1.0 and changes no client. [`docs/plugin-index.md`](../plugin-index.md) is the page for who runs it.
+
+- **The key.** The release key signs the document (ADR-020 decision 48), in a job of this repository in the environment `release`, which a person
+  approves. An index key of its own would need a change of the three readers that ask for `release` where an index may list `contrib/*`, and every
+  site would have to pin it.
+- **Two repositories.** `aiops-plugin-index` holds the entries, their review and the check of a pull request, and has no secret, no key and no
+  document. `plugin-index.yml` of this repository composes, shows, signs and publishes. No file of the other repository is run by it, and the job
+  with the key does not check it out.
+- **The address** is `https://raw.githubusercontent.com/mutex-solutions/aiops-platform/plugin-index/index.json`: the branch `plugin-index` of this
+  repository, which holds the document and its signature and nothing else. The token of the job writes there, so no secret crosses a repository. One
+  commit replaces both files, its parent is the publication that the candidate follows, and the history of the branch is that of the index.
+  The two files are fetched one after the other and each is cached for five minutes, so for up to that long after a publication a
+  client may get one old and one new file. It then refuses the signature, reads nothing, and the next try passes.
+  Alternatives: files of a GitHub release, which are replaced one at a time and leave no history; GitHub Pages, which keeps each file for ten
+  minutes and takes a setting and two more rights; the index repository fetches the pair and serves it, a second job that can stop without a word, since GitHub
+  ends the schedules of a public repository after 60 days without activity.
+- **What the approver sees** is the page of the job `review`, which runs before the approval on a machine that met no artifact of a publisher: the
+  SHA-256 of the exact candidate, the serial and the end before and after, the commit of the entries, each changed field on a line of its own, what the
+  composition found, and the difference to the last publication. The text of an entry stays on its line, and a character that nobody sees is
+  written as its code. Changes or findings that do not fit end the run, and a difference that is cut says so at the top. The job behind the approval signs the bytes with that SHA-256 or nothing.
+- **Continuity.** The document follows the one on the branch, whose signature is verified first, one that lapsed too. A remote that does not answer, a branch that is
+  gone or a signature that does not verify ends the run: a serial that starts again locks out every site that has seen a higher one. Only a person who starts the
+  workflow with `first` publishes serial 1, and only where there is no branch. The job with the key judges for itself, beside the composition: the
+  name, the serial one above the last, an end 28 to 46 days ahead, and no published version gone or changed.
+- **The tools** are those of the newest stable release, `aiopsctl` and the manifests of that release and of the last one of the minor before. Each file is
+  held to the sums of its release and those to `docs/release.pub`, so nobody raises a version or a digest by hand. For the project a
+  scenario that is not evaluated is a refusal.
+- **The rhythm.** A document lasts 1080 hours, 45 days. The workflow makes a candidate on the 1st and the 15th, so there are two approvals a month and one that is
+  missed leaves 14 days or more. With the 720 hours of the skeleton it would not: from the 1st of a month to that of the next can be 31 days. What the longer life costs: whoever
+  serves an old document, or keeps the new one back, can hide a version that was taken down from a site for up to 45 days instead of 30. Alternative: 30 days and four approvals
+  a month. A new candidate replaces one that waits, and one that waited may be approved until then, with 28 days left at least. A merge in the index
+  repository publishes nothing by itself, since telling this repository would take a secret: a person starts the workflow for what cannot wait, as a version that is taken down. `plugin-index-watch.yml` reads the address each day as a site does, with no key, and
+  opens an issue when fewer than 14 days are left or the pair does not verify.
+- **A plugin from outside** comes by pull request to the index repository, whose check has no secret, reads the artifact and runs no code of it. The owner of its id is that
+  of its publisher, `publisher.keys` holds the public keys, and a change of them asks for a review. `aiops/` and `contrib/` stay with the release key. Listing gives no trust: a site
+  adds the publisher with `trust add`.
+- **The first document** follows release 0.2.0, the first that publishes packs of `contrib/` and whose `aiopsctl` replays them. Before that there is nothing to list.
+  No chart, no Compose file and no profile names the index (decision 14: none is configured by default): a site adds it with one command.
+
+What it leaves open. Whoever may write to this repository can push an older signed pair to the branch, or remove it. A site that saw the newer serial refuses the older one, and a site that did not is
+held back. A run and the daily watch read the serials of the whole branch, which count up by one from 1, so an older pair in a new commit ends the run and opens the issue. A branch that was
+forced back to an older commit looks whole: only a ruleset against deletion and forced pushes prevents that. The address names the host and the repository: to move it, every site adds the index again.

@@ -58,7 +58,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
-	os.Exit(aiopsctlRun(context.Background(), os.Args[1:], os.Environ(), dir, os.Stdout, os.Stderr, nil, servepkg.Distribution{}))
+	os.Exit(aiopsctlRun(context.Background(), os.Args[1:], os.Environ(), dir, os.Stdout, os.Stderr, publicationRelease(os.Getenv(publicationKey)), servepkg.Distribution{}))
 }
 
 // out is where a stream of aiopsctl goes.
