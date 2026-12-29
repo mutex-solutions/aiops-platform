@@ -185,6 +185,26 @@ def git(args, problem, *, repo=None, pushing=False, data=None):
     return run([*cmd, *args], problem, env=env, data=data)
 
 
+def blob(repo, commit, suffix, limit):
+    path = f"{commit}:{INDEX}{suffix}"
+    problem = f"the plugin-index commit does not hold {INDEX}{suffix}"
+    if int(git(["cat-file", "-s", path], problem, repo=repo)) > limit:
+        raise Refused(f"the published {INDEX}{suffix} is too large")
+    return git(["cat-file", "blob", path], problem, repo=repo)
+
+
+def counts_up(repo, head):
+    # An older pair still verifies. Whoever puts one back adds a commit, whose serial does not follow. The whole branch is
+    # read, since a few old pairs in a row would follow one another.
+    serial = None
+    for line in git(["rev-list", "--parents", head], "the plugin-index branch could not be read", repo=repo).decode("ascii").splitlines():
+        commit, *parents = line.split(" ")
+        found = document(blob(repo, commit, "", MAX_DOCUMENT))[0]["serial"]
+        if serial not in (None, found + 1) or len(parents) > 1 or not parents and found != 1:
+            raise Refused("the serials on the plugin-index branch do not count up by one from 1: an older document was put back")
+        serial = found
+
+
 def before(work, mode):
     for name in (LAST, LAST + SUFFIX, "parent"):
         (work / name).unlink(missing_ok=True)
@@ -208,16 +228,9 @@ def before(work, mode):
     git(["fetch", "--quiet", "--no-tags", "--", REMOTE, REF], "the plugin-index branch could not be fetched", repo=repo)
     if git(["rev-parse", "--verify", "FETCH_HEAD^{commit}"], "the branch does not name a commit", repo=repo).strip() != found[1]:
         raise Refused("the plugin-index branch moved while it was fetched")
-    def blob(suffix, limit):
-        path = f"{parent}:{INDEX}{suffix}"
-        problem = f"the plugin-index commit does not hold {INDEX}{suffix}"
-        if int(git(["cat-file", "-s", path], problem, repo=repo)) > limit:
-            raise Refused(f"the published {INDEX}{suffix} is too large")
-        return git(["cat-file", "blob", path], problem, repo=repo)
-
-    data, bundle = blob("", MAX_DOCUMENT), blob(SUFFIX, MAX_BUNDLE)
+    data, bundle = blob(repo, parent, "", MAX_DOCUMENT), blob(repo, parent, SUFFIX, MAX_BUNDLE)
     verify_bytes(data, bundle)
-    document(data)
+    counts_up(repo, parent)
     (work / LAST).write_bytes(data)
     (work / (LAST + SUFFIX)).write_bytes(bundle)
     (work / "parent").write_text(parent + "\n", encoding="ascii")
@@ -523,6 +536,13 @@ def watch_once(tmp):
         doc, expires, _ = document(path.read_bytes())
     except Refused:
         return False, "it is no document of the index"
+    try:
+        branch = directory(tmp / "branch")
+        before(branch, "next")
+    except Refused as exc:
+        return False, str(exc)
+    if (branch / LAST).read_bytes() != path.read_bytes():
+        return False, "the address does not serve the last document of the branch plugin-index"
     left = expires - datetime.now(UTC)
     end = expires.isoformat().replace("+00:00", "Z")
     if left < timedelta(days=14):

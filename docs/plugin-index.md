@@ -49,7 +49,7 @@ The workflow [Plugin index](../.github/workflows/plugin-index.yml) makes a candi
 | An issue "The plugin index needs a publication" | Start the workflow and approve it. The issue closes itself on the next day |
 | The candidate has to expire between 28 and 46 days from now | It waited too long for its approval, or `lifetime` in `index.yaml` of the entries is not 1080h. Start the workflow again, or repair that first |
 | There is no branch `plugin-index` | Do not start with `first`. Put the branch back at its last commit, from a clone or from the activity of the repository. A serial that starts again locks out every site that saw a higher one |
-| The branch does not verify | Somebody else wrote to it. Find out who before you put it back |
+| The branch does not verify, or an older document was put back | Somebody else wrote to it. Find out who. Then put the branch back at the last commit of the workflow, for which the ruleset has to be lifted for a moment |
 | The changes or the findings do not fit on the page | Take some entries out of `main` of aiops-plugin-index and publish them in a second run |
 | The document lapsed | Publish as always: the next one follows a document that ended too |
 

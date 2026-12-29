@@ -631,4 +631,5 @@ decision 20 speaks of, adds no field to format 1.0 and changes no client. [`docs
   No chart, no Compose file and no profile names the index (decision 14: none is configured by default): a site adds it with one command.
 
 What it leaves open. Whoever may write to this repository can push an older signed pair to the branch, or remove it. A site that saw the newer serial refuses the older one, and a site that did not is
-held back until it ends. A ruleset on the branch against deletion and forced pushes narrows that to a new commit. The address names the host and the repository: to move it, every site adds the index again.
+held back. A run and the daily watch read the serials of the whole branch, which count up by one from 1, so an older pair in a new commit ends the run and opens the issue. A branch that was
+forced back to an older commit looks whole: only a ruleset against deletion and forced pushes prevents that. The address names the host and the repository: to move it, every site adds the index again.

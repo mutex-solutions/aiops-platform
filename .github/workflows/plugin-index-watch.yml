@@ -1,7 +1,7 @@
 name: Plugin index expiry
 
-# Read the served pair as a site does. After the first publication, open an issue if it does not verify or
-# has fewer than 14 days left; close it when another publication puts it right (docs/plugin-index.md).
+# Read the served pair as a site does, and the branch behind it. After the first publication, open an issue if the pair
+# does not verify, an older one was put back or fewer than 14 days are left; close it when another publication puts it right (docs/plugin-index.md).
 on:
   schedule:
     - cron: '43 5 * * *'

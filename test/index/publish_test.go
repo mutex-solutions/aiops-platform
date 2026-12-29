@@ -679,3 +679,41 @@ func TestOneMissedApprovalLeavesTheIndexInUse(t *testing.T) {
 		t.Errorf("a candidate ends at %s, %v", life.Expires, err)
 	}
 }
+
+// An older pair verifies, so only the serials of the branch show that somebody put one back, one commit after the other or
+// two old ones in a row. Nothing is composed on it, and the watch says so.
+func TestAnOlderDocumentOnTheBranchIsNoticed(t *testing.T) {
+	p := newPublication(t)
+	p.entries()
+	p.publish("first", true)
+	p.publish("second", false)
+	good := strings.TrimSpace(p.branch("rev-parse", indexBranch))
+	first := strings.TrimSpace(p.branch("rev-parse", good+"^"))
+	p.publish("third", false)
+	third := strings.TrimSpace(p.branch("rev-parse", indexBranch))
+	replay, at := p.serves()
+	add := func(tree string, parents ...string) string {
+		args := []string{"commit-tree", tree + "^{tree}", "-m", "put back"}
+		for _, c := range parents {
+			args = append(args, "-p", c)
+		}
+		return strings.TrimSpace(p.branch(args...))
+	}
+	one := add(first, third)
+	for name, head := range map[string]string{"one": one, "two": add(good, one), "again": add(third, third), "merged": add(third, good, first), "cut": add(good)} {
+		p.branch("update-ref", indexBranch, head)
+		p.refuses("back-"+name, "compose", "before", false, "", "do not count up by one from 1: an older document was put back")
+		if said, err := p.watches(at); err == nil || !strings.Contains(said, "an older document was put back") {
+			t.Errorf("%s: the watch says %q, %v", name, said, err)
+		}
+	}
+	p.branch("update-ref", indexBranch, third)
+	p.steps("whole", "compose", false, "", "before")
+	if said, err := p.watches(at); err != nil {
+		t.Errorf("the branch is whole again: %q, %v", said, err)
+	}
+	replay.Store(&indexPair{p.branch("show", first+":"+indexFile), p.branch("show", first+":"+indexSignature)})
+	if said, err := p.watches(at); err == nil || !strings.Contains(said, "does not serve the last document") {
+		t.Errorf("an older pair is served: %q, %v", said, err)
+	}
+}
