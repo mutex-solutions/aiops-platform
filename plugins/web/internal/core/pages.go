@@ -100,6 +100,7 @@ type door struct {
 	SignIn  string // the address of the sign-in, "" for no link
 	Issuer  string
 	Subject string // of who is signed in, whom an administrator binds a role to
+	Share   string // the address of the refused page, without its query
 }
 
 func (r *row) door(w nethttp.ResponseWriter, code int, d door) {
@@ -133,7 +134,7 @@ func (r *row) landing(w nethttp.ResponseWriter, q *nethttp.Request) {
 		}
 		r.door(w, map[string]int{"401": nethttp.StatusUnauthorized, "403": nethttp.StatusForbidden}[code], d)
 	case code == "403" && err == nil:
-		r.door(w, nethttp.StatusForbidden, door{Says: "You have no right to see this page. Ask whoever runs this site for a role.", Subject: claim.PlatformSubject()})
+		r.deniedPage(w, q, to, claim.PlatformSubject())
 	case code == "403":
 		r.door(w, nethttp.StatusForbidden, door{Says: "You have no right to see this page. Sign in with an account that has one.", SignIn: link})
 	case code == "401":
@@ -143,10 +144,52 @@ func (r *row) landing(w nethttp.ResponseWriter, q *nethttp.Request) {
 		}
 		r.door(w, nethttp.StatusUnauthorized, door{Says: says, SignIn: link})
 	case err == nil:
-		nethttp.Redirect(w, q, nowPath, nethttp.StatusSeeOther)
+		r.home(w, q, claim)
 	default:
 		r.door(w, nethttp.StatusOK, door{SignIn: link})
 	}
+}
+
+func (r *row) deniedPage(w nethttp.ResponseWriter, q *nethttp.Request, to, subject string) {
+	u, _ := url.Parse(to)
+	page := q.Clone(q.Context())
+	page.Method, page.URL, page.RequestURI = nethttp.MethodGet, u, u.RequestURI()
+	_, pattern := r.paths.Handler(page)
+	d := door{Says: "You have no right to see this page. Ask whoever runs this site for a role.", Subject: subject}
+	if p := r.perms[pattern]; p != "" {
+		d.Says = "You have no right to see this page. " + rolesFor(p)
+		d.Share = r.origin + u.EscapedPath()
+	}
+	r.door(w, nethttp.StatusForbidden, d)
+}
+
+// home does not send a signed-in person to a page they cannot open.
+func (r *row) home(w nethttp.ResponseWriter, q *nethttp.Request, claim identities.Claim) {
+	subject := claim.PlatformSubject()
+	d := door{Subject: subject, Says: "Ask whoever runs this site for a role."}
+	h, err := r.mint.Mint(claim.Tenant)
+	if err == nil {
+		ctx, stop := context.WithTimeout(tenants.With(q.Context(), h), storeTime)
+		defer stop()
+		err = r.authz.Check(ctx, subject, tenants.FleetView)
+		if err == nil {
+			nethttp.Redirect(w, q, nowPath, nethttp.StatusSeeOther)
+			return
+		}
+		if errors.Is(err, tenants.ErrDenied) {
+			err = r.authz.Check(ctx, subject, tenants.ManagePlugins)
+			if err == nil {
+				d.Says = "You can manage plugins on the internal listener. The Plugins page is not available yet. Ask for a tenant role to open other pages."
+			}
+		}
+	}
+	if err != nil && !errors.Is(err, tenants.ErrDenied) {
+		r.log.WarnContext(q.Context(), "a permission cannot be checked", "error", err)
+		d.Says = "The right to see a page cannot be checked now. Try again in a moment."
+		r.door(w, nethttp.StatusServiceUnavailable, d)
+		return
+	}
+	r.door(w, nethttp.StatusForbidden, d)
 }
 
 // frame is what every page inside the frame has.
@@ -183,22 +226,26 @@ func (a *asker) refused(p tenants.Permission) string {
 	note := ""
 	switch err := a.r.authz.Check(a.ctx, who.Subject(), p); {
 	case errors.Is(err, tenants.ErrDenied):
-		var may []string
-		for _, role := range []tenants.Role{tenants.Viewer, tenants.Operator, tenants.Approver, tenants.TenantAdmin, tenants.PlatformAdmin} {
-			if role.Allows(p) {
-				may = append(may, string(role))
-			}
-		}
-		if note = "This is for the roles "; len(may) == 1 {
-			note = "This is for the role "
-		}
-		note += strings.Join(may, ", ") + "."
+		note = rolesFor(p)
 	case err != nil:
 		a.r.log.WarnContext(a.ctx, "a permission cannot be checked", "permission", p, "error", err)
 		note = "The right to see this cannot be checked now."
 	}
 	a.notes[p] = note
 	return note
+}
+
+func rolesFor(p tenants.Permission) string {
+	var may []string
+	for _, role := range []tenants.Role{tenants.Viewer, tenants.Operator, tenants.Approver, tenants.TenantAdmin, tenants.PlatformAdmin} {
+		if role.Allows(p) {
+			may = append(may, string(role))
+		}
+	}
+	if len(may) == 1 {
+		return "This is for the role " + may[0] + "."
+	}
+	return "This is for the roles " + strings.Join(may, ", ") + "."
 }
 
 // failed logs why a definition gave nothing and returns the sentence of the section.

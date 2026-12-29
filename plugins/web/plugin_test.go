@@ -598,7 +598,7 @@ func TestSignInRefuses(t *testing.T) {
 
 	b, back = begin()
 	kept := b.cookies[pending]
-	if out := b.do("GET", "/ui/sign-in/back?"+back.Encode()); out.code != 303 || out.header.Get("Location") != "/ui/now" {
+	if out := b.do("GET", "/ui/sign-in/back?"+back.Encode()); out.code != 303 || out.header.Get("Location") != "/ui/" {
 		t.Fatalf("callback = %d %s", out.code, out.body)
 	}
 	delete(b.cookies, session)
@@ -611,7 +611,7 @@ func TestSignInRefuses(t *testing.T) {
 	refused("a sign-in that took too long", b, b.do("GET", "/ui/sign-in/back?"+back.Encode()), 400)
 
 	for _, to := range []string{"https://example.com/", "//example.com/ui/", "/v1/incidents", "/ui/../v1/incidents"} {
-		if out := s.browser().signs("alice", to); out.code != 303 || out.header.Get("Location") != "/ui/now" {
+		if out := s.browser().signs("alice", to); out.code != 303 || out.header.Get("Location") != "/ui/" {
 			t.Errorf("to=%q ends at %d %q", to, out.code, out.header.Get("Location"))
 		}
 	}

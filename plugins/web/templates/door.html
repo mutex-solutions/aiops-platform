@@ -8,6 +8,7 @@
       <h1>{{if .Subject}}No right{{else}}Sign in{{end}}</h1>
       {{with .Says}}<div class="notice"><p>{{.}}</p></div>{{end}}
       {{with .Subject}}<p class="quiet small">An administrator binds a role to <code>{{.}}</code></p>
+      {{with $.Share}}<p>Send this link to someone who can open it: <a href="{{.}}">{{.}}</a></p>{{end}}
       <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>{{end}}
       {{with .SignIn}}<a class="button primary" href="{{.}}">Go to {{$.Issuer}}</a>
       <p class="quiet small">You sign in there, with the account of your company. This site never sees your password.</p>{{end}}

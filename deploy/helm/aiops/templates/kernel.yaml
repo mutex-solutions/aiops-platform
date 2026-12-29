@@ -127,7 +127,7 @@ data:
       {{- if $login.clientID }}, login: {clientID: {{ $login.clientID | quote }}, scopes: {{ $login.scopes | default (list "openid") | toJson }}}{{ end }}}}
     - id: tenant-directory
       config:
-        {{- if or .people.admins .people.approvers }}
+        {{- if or .people.admins .people.approvers .people.platformAdmins }}
         admins:
           {{- range .people.admins }}
           - {subject: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: tenant-admin}
@@ -135,6 +135,11 @@ data:
           {{- end }}
           {{- range .people.approvers }}
           - {subject: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: approver}
+          {{- end }}
+          {{- if kindIs "slice" .people.platformAdmins }}
+          {{- range .people.platformAdmins }}
+          - {subject: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: platform-admin}
+          {{- end }}
           {{- end }}
         {{- end }}
         {{- if or $groups.admins $groups.operators $groups.approvers $groups.viewers }}

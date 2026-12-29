@@ -256,7 +256,7 @@ func (r *row) finish(ctx context.Context, w nethttp.ResponseWriter, q *nethttp.R
 	value := by.Tenant() + "." + random
 	nethttp.SetCookie(w, cookie(sessionCookie, value+"."+r.seal.tag(value), int(r.cfg.Session.Seconds())))
 	if f.To == "" {
-		return nowPath, nil
+		return root, nil
 	}
 	return f.To, nil
 }

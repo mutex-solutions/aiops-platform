@@ -24,11 +24,12 @@ usage: prepare.sh --platform-health <url|file|none> [options below] <options of 
 
 What this site has. Each needs all the options of its line, and none as the first takes it back:
 
-  --issuer <url> --admin <subject>... [--approver <subject>]... [--audience <name>]
+  --issuer <url> --admin <subject>... [--approver <subject>]... [--platform-admin <subject>]... [--audience <name>]
                              the OpenID Connect issuer of your people, as its tokens name it, the
                              claim sub of each person who gets the roles tenant-admin and operator, and
                              of each one with the role approver, since nobody approves what he asked for,
-                             and the audience of the tokens (default: aiops)
+                             and the audience of the tokens (default: aiops). Only --platform-admin names
+                             people who may manage plugins, which is to install code: by default nobody
       [--group <kind>=<name>]... [--groups-claim <name>] [--client-id <id>] [--scopes "<a> <b>"]
                              in the same line: the groups of that issuer, by the whole name that its tokens
                              have. The kind is admin, for the roles of --admin and in its place too,
@@ -67,14 +68,16 @@ nl='
 '
 
 health= token= state= last= n=$#
-issuer= audience= admins= approvers= groups= claim= client= scopes= model_url= model= price= key= tokens= clusters= notices= preset=
+issuer= audience= admins= approvers= platform_admins= groups= claim= client= scopes= model_url= model= price= key= tokens= clusters= notices= preset=
+# plain VALUE CLASS: VALUE has characters of the pattern CLASS alone.
+plain() { case $1 in '' | *[!$2]*) return 1 ;; esac; }
 while [ "$n" -gt 0 ]; do
   one=$1
   shift
   n=$((n - 1))
   case $one in
   -h | --help) usage; exit 0 ;;
-  --platform-health | --telemetry-token | --issuer | --audience | --admin | --approver | --group | --groups-claim | --client-id | --scopes | --model-url | --model | --model-price | --model-key | --model-tokens | --cluster | --notices | --notices-preset)
+  --platform-health | --telemetry-token | --issuer | --audience | --admin | --approver | --platform-admin | --group | --groups-claim | --client-id | --scopes | --model-url | --model | --model-price | --model-key | --model-tokens | --cluster | --notices | --notices-preset)
     [ "$n" -gt 0 ] && [ -n "$1" ] || die "$one needs a value"
     case $one in
     --platform-health) health=$1 ;;
@@ -93,6 +96,11 @@ while [ "$n" -gt 0 ]; do
     --groups-claim) claim=$1 ;;
     --client-id) client=$1 ;;
     --scopes) scopes=$1 ;;
+    --platform-admin)
+      plain "$1" 'A-Za-z0-9._~:/@|+=-' || die "--platform-admin needs a claim sub"
+      case "$nl$platform_admins" in *"$nl$1$nl"*) die "--platform-admin names a subject twice" ;; esac
+      platform_admins=$platform_admins$1$nl
+      ;;
     --model-url) model_url=$1 ;;
     --model) model=$1 ;;
     --model-price) price=$1 ;;
@@ -113,8 +121,6 @@ while [ "$n" -gt 0 ]; do
 done
 [ -n "$state" ] || die "--state is required"
 # Each answer goes into YAML between double quotes, so none holds a quote, a backslash, a $ or a line end.
-# plain VALUE CLASS: VALUE has characters of the pattern CLASS alone.
-plain() { case $1 in '' | *[!$2]*) return 1 ;; esac; }
 address() { # address OPTION VALUE
   case $2 in http://?* | https://?*) ;; *) return 1 ;; esac
   case $2 in *[!A-Za-z0-9._~:/?#@!\&\'\(\)*+,\;=%-]*) die "$1 is no address" ;; esac
@@ -129,6 +135,10 @@ https://*) address "--platform-health $health" "$health" ;;
 esac
 [ -z "$token" ] || [ -s "$token" ] || die "cannot read a token in $token"
 
+if [ -n "$platform_admins" ]; then
+  [ -n "$issuer" ] && [ "$issuer" != none ] || die "--platform-admin goes with --issuer"
+  case $issuer in *\?* | *\#*) die "--issuer must have no query or fragment" ;; esac
+fi
 if [ "$issuer" != none ] && [ -n "$issuer$audience$admins$approvers$groups$claim$client$scopes" ]; then
   case $issuer in https://?*) address "--issuer $issuer" "$issuer" ;; *) die "--issuer is the https address of the issuer of your people, as its tokens name it, and goes with --admin and --audience" ;; esac
   [ -n "$admins" ] || case $nl$groups in
@@ -200,11 +210,12 @@ none) rm -f "$state/site/people.yml" ;;
     [ -z "$client" ] || more="$more, login: {clientID: \"$client\", scopes: [${list#, }]}"
     printf -- '- {id: identity-oidc, enabled: true, config: {issuer: "%s", audience: "%s", tenant: default%s}}\n' "$issuer" "$audience" "$more"
     printf -- '- id: tenant-directory\n  config:\n'
-    [ -z "$admins$approvers" ] || printf '    admins:\n'
+    [ -z "$admins$approvers$platform_admins" ] || printf '    admins:\n'
     printf %s "$admins" | while IFS= read -r one; do
       printf '      - {subject: "%s#%s", role: tenant-admin}\n      - {subject: "%s#%s", role: operator}\n' "$issuer" "$one" "$issuer" "$one"
     done
     printf %s "$approvers" | while IFS= read -r one; do printf '      - {subject: "%s#%s", role: approver}\n' "$issuer" "$one"; done
+    printf %s "$platform_admins" | while IFS= read -r one; do printf '      - {subject: "%s#%s", role: platform-admin}\n' "$issuer" "$one"; done
     [ -z "$groups" ] || printf '    groups:\n'
     printf %s "$groups" | while IFS= read -r one; do
       role=${one%%=*} name=${one#*=}
@@ -366,6 +377,12 @@ if [ -n "$old" ] && [ "$old" != "$(cat "$state/patch/aiops.patch.yml")" ]; then
   echo "The patch of the kernel is another one, which it reads at a start alone:"
   echo "            docker compose --env-file $state/.env -f $here/../self-host-full.yaml up --detach --force-recreate kernel"
 fi
+if [ -n "$old" ]; then
+  cat <<'EOF'
+An upgrade does not turn a tenant-admin into a platform-admin. To grant that role, give --platform-admin
+with --issuer and --admin. Omitting it does not revoke an existing grant.
+EOF
+fi
 
 lacks= # what nobody can guess of a site, and what stands still without it
 if [ ! -s "$state/site/people.yml" ]; then
@@ -374,6 +391,10 @@ if [ ! -s "$state/site/people.yml" ]; then
 elif ! grep -q 'role: approver' "$state/site/people.yml"; then
   lacks="$lacks
   --approver, with --issuer and --admin  nobody approves an action, unless the first administrator names one"
+fi
+if [ ! -s "$state/site/people.yml" ] || ! grep -q 'role: platform-admin' "$state/site/people.yml"; then
+  lacks="$lacks
+  --platform-admin, with --issuer and --admin  no platform-admin is named to manage plugins"
 fi
 [ -s "$state/site/model.yml" ] || lacks="$lacks
   --model-url, --model, --model-price    no question is answered and no incident is investigated"
