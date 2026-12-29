@@ -356,7 +356,7 @@ func TestAPageThatShowsLessTakesNoVote(t *testing.T) {
 	}
 }
 
-// noRule has one ticket and a tier table that does not hold.
+// noRule has one ticket and a level table that does not hold.
 type noRule struct{ ticket approval.Ticket }
 
 func (n noRule) Request(context.Context, approval.Request) (approval.Ticket, error) {
@@ -410,7 +410,7 @@ func TestATicketSaysWhatItStandsFor(t *testing.T) {
 	has(t, "a purge", page(), true, "May the data of acme/ledger be dropped?", "all durable data", "nothing brings that back", `name="vote"`)
 
 	s.floor.rule = approval.Tier{Approvers: 2, Roles: []string{"operator"}}
-	has(t, "a tier that asks for more", page(), true, "2 approvals of different people are needed, at the level L1. Whoever has the role approver and the role operator may give one.", "0 of 2 approvals count now.")
+	has(t, "a level that asks for more", page(), true, "2 approvals of different people are needed, at the level L1. Whoever has the role approver and the role operator may give one.", "0 of 2 approvals count now.")
 
 	// A vote that is void may be given again.
 	me := s.idp.server.URL + "#alice"
