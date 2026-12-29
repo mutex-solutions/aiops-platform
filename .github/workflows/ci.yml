@@ -92,6 +92,9 @@ jobs:
         run: |
           GOFLAGS= go install github.com/zricethezav/gitleaks/v8@v8.18.4
           "$(go env GOPATH)/bin/gitleaks" detect --redact --no-banner --verbose --no-color --source .
+      - name: The files of the board
+        # A result comes from outside and is read as data (ADR-070 decision 14). The job test runs the same.
+        run: go test -count=1 -run '^TestTheFilesOfTheBoard$' ./lab/board
 
   test:
     name: Build, vet, race tests
@@ -391,13 +394,15 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/logsquery/v0/conformance 450
           go run ./tools/kernelcheck lines plugins/logs-query-http 100
           go run ./tools/kernelcheck lines sdk/entity 200
-          go run ./tools/kernelcheck lines lab/eval:lab/eval/cmd/grade 1150 cmd accept
+          go run ./tools/kernelcheck lines lab/eval:lab/eval/cmd/grade 1200 cmd accept
           go run ./tools/kernelcheck lines lab/run/collect 250
           go run ./tools/kernelcheck lines lab/run/replay 1100
           go run ./tools/kernelcheck lines lab/eval/accept 200
           go run ./tools/kernelcheck lines lab/run/live 1300
           go run ./tools/kernelcheck lines lab/app 1000
           go run ./tools/kernelcheck lines lab/estate/gitserver 100
+          go run ./tools/kernelcheck lines lab/estate/people 120
+          go run ./tools/kernelcheck lines lab/board 450
           go run ./tools/kernelcheck lines plugins/events-outbox:plugins/events-outbox/internal/core 1200 internal
           go run ./tools/kernelcheck lines sdk/def/jobs/v0 400 fake conformance
           go run ./tools/kernelcheck lines sdk/def/jobs/v0/fake 1100
@@ -458,7 +463,7 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/llmproviders/v0 950 fake conformance
           go run ./tools/kernelcheck lines sdk/def/llmproviders/v0/fake 400
           go run ./tools/kernelcheck lines sdk/def/llmproviders/v0/conformance 900
-          go run ./tools/kernelcheck lines plugins/llm-provider-openai-compatible:plugins/llm-provider-openai-compatible/internal/wire 700 internal
+          go run ./tools/kernelcheck lines plugins/llm-provider-openai-compatible:plugins/llm-provider-openai-compatible/internal/wire 750 internal
           go run ./tools/kernelcheck lines plugins/llm-provider-replay 100
           go run ./tools/kernelcheck lines plugins/config-refs 200 internal
           go run ./tools/kernelcheck lines plugins/config-refs/internal/refs 300

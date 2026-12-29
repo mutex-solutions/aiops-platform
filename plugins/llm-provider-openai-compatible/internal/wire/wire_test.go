@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,57 @@ func answering(t *testing.T, key string, status int, header http.Header, body st
 
 func ask() *llmproviders.CompletionRequest {
 	return &llmproviders.CompletionRequest{Model: "m", Messages: []llmproviders.Message{{Role: llmproviders.User, Text: "a"}}}
+}
+
+// An upstream that takes no schema reads it as text behind what is there, and the request of the caller, which
+// another provider may get next, stays as it was.
+func TestTheFormatOfTheAnswer(t *testing.T) {
+	const schema = `{"type":"object"}`
+	const text = "Answer with one JSON object of this JSON Schema and nothing else:\n" + schema
+	first := llmproviders.Message{Role: llmproviders.User, Text: "a"}
+	call := llmproviders.Message{Role: llmproviders.Assistant, ToolCalls: []llmproviders.ToolCall{{ID: "x", Name: "f", Arguments: "{}"}}}
+	result := llmproviders.Message{Role: llmproviders.Tool, ToolCallID: "x", Text: "b"}
+	const whole = `{"json_schema":{"name":"answer","schema":{"type":"object"}},"type":"json_schema"}`
+	for name, c := range map[string]struct {
+		format   string
+		messages []llmproviders.Message
+		answer   string
+		want     []string // the role and the text of each message
+		as       string
+	}{
+		"no word of it":              {"", []llmproviders.Message{first}, schema, []string{"user a"}, whole},
+		"json_schema":                {"json_schema", []llmproviders.Message{first}, schema, []string{"user a"}, whole},
+		"json_object":                {"json_object", []llmproviders.Message{first}, schema, []string{"user a\n\n" + text}, `{"type":"json_object"}`},
+		"json_object after a result": {"json_object", []llmproviders.Message{first, call, result}, schema, []string{"user a", "assistant ", "tool b", "user " + text}, `{"type":"json_object"}`},
+		"json_object, a free answer": {"json_object", []llmproviders.Message{first}, "", []string{"user a"}, ""},
+	} {
+		for _, stream := range []bool{false, true} {
+			req := &llmproviders.CompletionRequest{Model: "m", Messages: c.messages}
+			if c.answer != "" {
+				req.Answer = json.RawMessage(c.answer)
+			}
+			before, _ := json.Marshal(req)
+			raw, err := json.Marshal(New(http.DefaultClient, Config{LimitField: "max_tokens", AnswerFormat: c.format}).body(req, stream))
+			var sent struct {
+				Messages []struct{ Role, Content string }
+				Format   json.RawMessage `json:"response_format"`
+				Stream   bool
+			}
+			if err = errors.Join(err, json.Unmarshal(raw, &sent)); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, m := range sent.Messages {
+				got = append(got, m.Role+" "+m.Content)
+			}
+			if !reflect.DeepEqual(got, c.want) || string(sent.Format) != c.as || sent.Stream != stream {
+				t.Errorf("%s, streamed %t: %s", name, stream, raw)
+			}
+			if after, _ := json.Marshal(req); string(after) != string(before) {
+				t.Errorf("%s: the request of the caller is now %s", name, after)
+			}
+		}
+	}
 }
 
 // Every form in which a server says that it has no room is an *Overloaded, with the wait that it

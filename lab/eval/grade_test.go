@@ -59,6 +59,68 @@ func record(t testing.TB, id string) eval.Record {
 	return r
 }
 
+// A model that nobody pinned has the texts of its user, so each has a strict form, and the error quotes none.
+func TestTheFormOfAnUnpinnedModel(t *testing.T) {
+	good := eval.Model{Unpinned: true, Repository: "example/model-a", Server: "hosted", ContextTokens: 32768, AnswerTokens: 4096, AnswerFormat: "json_schema"}
+	for _, change := range []func(*eval.Model){
+		func(*eval.Model) {},
+		func(m *eval.Model) { m.Repository, m.Server = "model-a:7b", "own" },
+		func(m *eval.Model) { m.Repository = strings.Repeat("a", 80) },
+		func(m *eval.Model) { m.Quantisation, m.Thinking = "w4a16", "on" },
+		func(m *eval.Model) { m.Repository, m.Thinking = "example/model-1.2.3", "off" },
+		func(m *eval.Model) {
+			m.ContextTokens, m.AnswerTokens, m.AnswerFormat, m.ExtraFields = 9_999_999, 1, "json_object", true
+		},
+	} {
+		m := good
+		if change(&m); m.Check() != nil {
+			t.Errorf("%+v: %v", m, m.Check())
+		}
+	}
+	for name, c := range map[string]struct {
+		change func(*eval.Model)
+		want   string
+	}{
+		"no name":                  {func(m *eval.Model) { m.Repository = "" }, "model.repository"},
+		"a path":                   {func(m *eval.Model) { m.Repository = "/srv/hidden/model-a" }, "model.repository"},
+		"a path of three":          {func(m *eval.Model) { m.Repository = "example/hidden/model-a" }, "model.repository"},
+		"an address":               {func(m *eval.Model) { m.Repository = "192.0.2.10:8000" }, "model.repository"},
+		"an address in a name":     {func(m *eval.Model) { m.Repository = "example/hidden-192.0.2.10" }, "model.repository"},
+		"a port":                   {func(m *eval.Model) { m.Repository = "hidden:8000" }, "model.repository"},
+		"a host name":              {func(m *eval.Model) { m.Repository = "hidden.corp.example/model-a" }, "model.repository"},
+		"no context":               {func(m *eval.Model) { m.ContextTokens = 0 }, "model.contextTokens"},
+		"a large answer":           {func(m *eval.Model) { m.AnswerTokens = 10_000_000 }, "model.contextTokens and answerTokens"},
+		"another format":           {func(m *eval.Model) { m.AnswerFormat = "hidden" }, "model.answerFormat"},
+		"a pipe":                   {func(m *eval.Model) { m.Repository = "hidden|model-a" }, "model.repository"},
+		"a backtick":               {func(m *eval.Model) { m.Repository = "hidden`model-a" }, "model.repository"},
+		"a line end":               {func(m *eval.Model) { m.Repository = "hidden\n" }, "model.repository"},
+		"81 bytes":                 {func(m *eval.Model) { m.Repository = strings.Repeat("a", 81) }, "model.repository"},
+		"another server":           {func(m *eval.Model) { m.Server = "hidden" }, "model.server"},
+		"no server":                {func(m *eval.Model) { m.Server = "" }, "model.server"},
+		"a sentence for one word":  {func(m *eval.Model) { m.Quantisation = "hidden words" }, "model.quantisation"},
+		"a long quantisation":      {func(m *eval.Model) { m.Quantisation = strings.Repeat("a", 25) }, "model.quantisation"},
+		"another word of thought":  {func(m *eval.Model) { m.Thinking = "hidden" }, "model.thinking"},
+		"a revision":               {func(m *eval.Model) { m.Revision = strings.Repeat("c3", 20) }, "no revision"},
+		"a licence":                {func(m *eval.Model) { m.Licence = "MIT" }, "no revision, licence"},
+		"a version of the server":  {func(m *eval.Model) { m.ServerVersion = "1" }, "or serverVersion"},
+		"pinned, and nothing else": {func(m *eval.Model) { m.Unpinned = false }, "model.revision, a full commit"},
+		"pinned, and it thinks": {func(m *eval.Model) {
+			*m = record(t, "checkout-bad-image").Model
+			m.Thinking = "on"
+		}, "model.thinking"},
+		"pinned, and with a setting": {func(m *eval.Model) {
+			*m = record(t, "checkout-bad-image").Model
+			m.ExtraFields = true
+		}, "or a setting of the site"},
+	} {
+		m := good
+		c.change(&m)
+		if err := m.Check(); err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "hidden") {
+			t.Errorf("%s: %v; want an error with %q and nothing of the model", name, err, c.want)
+		}
+	}
+}
+
 func TestEveryOutcome(t *testing.T) {
 	const c, w, o = "checkout-bad-image", "web-root-full", "orders-planned-load"
 	s := load(t)

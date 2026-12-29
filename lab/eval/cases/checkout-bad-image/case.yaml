@@ -3,7 +3,7 @@
 version: 1
 id: checkout-bad-image
 target: workload
-tags: [leg-a]
+tags: [leg-a, short]
 needs: [cluster]
 path: git
 inject:   {run: inject.sh, timeout: 2m}

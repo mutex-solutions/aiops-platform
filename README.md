@@ -235,6 +235,9 @@ next
 <sub>This is a [test case of the project](lab/run/replay/transcripts/checkout-bad-image-1/run.yaml) in the layout of the
 command. The shop is made up, and the answer was written by hand for the test: no model wrote it.</sub>
 
+You choose the model. [Try yours on six made-up faults](docs/leaderboard.md) and, if you like, share how it went on
+[the board](lab/board/README.md).
+
 ### Ask a question in plain words
 
 ```sh
@@ -316,6 +319,7 @@ cost, continuous improvement and executive reports. They are on the
 | Start | [Install guide](docs/install/self-host-full.md), release notes of [0.1.1](docs/release-notes-0.1.1.md) and [0.1.0](docs/release-notes-0.1.0.md), [what you need](docs/install/self-host-full.md#what-you-need) |
 | Run | [On one machine](docs/install/self-host-full.md#part-a-one-virtual-machine), [on rootless Podman](docs/install/self-host-full.md#a-site-on-rootless-podman), [on Kubernetes](docs/install/self-host-full.md#part-b-a-kubernetes-cluster), [beside your own stores](docs/install/self-host-full.md#a-site-that-has-its-own-observability), [check the site, add hosts, clusters and people](docs/install/self-host-full.md#check-the-site) |
 | Limits | [Known limits](docs/release-notes-0.1.0.md#known-limits), [what was tested and how](docs/design/s8b-report.md), [what the update check sends](docs/update-check.md) |
+| Try a model | [Your own model on six made-up faults](docs/leaderboard.md), [the board of what users shared](lab/board/README.md) |
 | Extend | [Plugin system](docs/design/plugin-system-2026-11.md), [example plugins](examples/), [an example connector pack](examples/reference-pack/README.md), [Python SDK](python/README.md), [optional bundles](dist/bundles/) |
 | Understand | [Architecture](docs/architecture/README.md), [decisions](docs/architecture/00-decisions.md), [roadmap](docs/architecture/08-profiles-roadmap-adrs.md), [design records](docs/design/) |
 | Help | `aiopsctl help`, [GitHub Issues](https://github.com/mutex-solutions/aiops-platform/issues) |

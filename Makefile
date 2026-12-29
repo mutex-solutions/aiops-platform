@@ -1609,13 +1609,15 @@ check-steps:
 	$(KC) lines sdk/def/logsquery/v0/conformance 450
 	$(KC) lines plugins/logs-query-http 100
 	$(KC) lines sdk/entity 200
-	$(KC) lines lab/eval:lab/eval/cmd/grade 1150 cmd accept
+	$(KC) lines lab/eval:lab/eval/cmd/grade 1200 cmd accept
 	$(KC) lines lab/run/collect 250
 	$(KC) lines lab/run/replay 1100
 	$(KC) lines lab/eval/accept 200
 	$(KC) lines lab/run/live 1300
 	$(KC) lines lab/app 1000
 	$(KC) lines lab/estate/gitserver 100
+	$(KC) lines lab/estate/people 120
+	$(KC) lines lab/board 450
 	$(KC) lines plugins/events-outbox:plugins/events-outbox/internal/core 1200 internal
 	$(KC) lines sdk/def/jobs/v0 400 fake conformance
 	$(KC) lines sdk/def/jobs/v0/fake 1100
@@ -1678,7 +1680,7 @@ check-steps:
 	$(KC) lines sdk/def/llmproviders/v0 950 fake conformance
 	$(KC) lines sdk/def/llmproviders/v0/fake 400
 	$(KC) lines sdk/def/llmproviders/v0/conformance 900
-	$(KC) lines plugins/llm-provider-openai-compatible:plugins/llm-provider-openai-compatible/internal/wire 700 internal
+	$(KC) lines plugins/llm-provider-openai-compatible:plugins/llm-provider-openai-compatible/internal/wire 750 internal
 	$(KC) lines plugins/llm-provider-replay 100
 	$(KC) lines plugins/config-refs 200 internal
 	$(KC) lines plugins/config-refs/internal/refs 300

@@ -10,6 +10,7 @@ package llmprovideropenaicompatible
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -45,6 +46,12 @@ type Config struct {
 	// LimitField is the field of a request that bounds the tokens of its answer: max_tokens, or
 	// max_completion_tokens for an upstream that refuses that.
 	LimitField string `json:"limitField" default:"max_tokens"`
+	// AnswerFormat is how a request asks for an answer of a schema: json_schema, or json_object for an
+	// upstream that has no more, which then reads the schema as text.
+	AnswerFormat string `json:"answerFormat" default:"json_schema"`
+	// Extra is a JSON object with more fields of a chat request, for what an upstream has of its own. It
+	// names no field that the row writes, and holds no secret.
+	Extra string `json:"extra"`
 }
 
 // Plugin is the row.
@@ -58,9 +65,13 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 		if err := validate(cfg); err != nil {
 			return err
 		}
+		extra, err := extraOf(cfg.Extra)
+		if err != nil {
+			return err
+		}
 		hc := dialer.Client(dialer.Key.Of(c), 0) // the context of a call bounds it
 		c.Defer("llm-provider-openai-compatible connections", func(context.Context) error { hc.CloseIdleConnections(); return nil })
-		p := wire.New(hc, wire.Config{BaseURL: strings.TrimRight(cfg.BaseURL, "/"), LimitField: cfg.LimitField, Key: key(secrets.Key.Of(c), cfg)})
+		p := wire.New(hc, wire.Config{BaseURL: strings.TrimRight(cfg.BaseURL, "/"), LimitField: cfg.LimitField, AnswerFormat: cfg.AnswerFormat, Extra: extra, Key: key(secrets.Key.Of(c), cfg)})
 		return llmproviders.Key.Of(c).Register(c, cfg.Name, llmproviders.Bind(c, p))
 	},
 })
@@ -110,6 +121,26 @@ func validate(cfg *Config) error {
 		return errors.New("keySecret must be the name of a secret")
 	case cfg.LimitField != "max_tokens" && cfg.LimitField != "max_completion_tokens":
 		return errors.New("limitField must be max_tokens or max_completion_tokens")
+	case cfg.AnswerFormat != "json_schema" && cfg.AnswerFormat != "json_object":
+		return errors.New("answerFormat must be json_schema or json_object")
 	}
-	return nil
+	_, err = extraOf(cfg.Extra)
+	return err
+}
+
+// extraOf reads Extra, "" for no field. Its error quotes nothing of it.
+func extraOf(s string) (map[string]json.RawMessage, error) {
+	if s == "" {
+		return nil, nil
+	}
+	var out map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(s), &out); err != nil || out == nil { // null is no error
+		return nil, errors.New("extra must be a JSON object")
+	}
+	for field := range out {
+		if wire.Writes(field) {
+			return nil, errors.New("extra names a field that the row writes")
+		}
+	}
+	return out, nil
 }

@@ -36,6 +36,9 @@ func Table(set *Set, rows []Result) (string, error) {
 		if err := r.Run.Check(); err != nil {
 			add(r, "%v", err)
 		}
+		if r.Model.Unpinned {
+			add(r, "an unpinned model is in no reading")
+		}
 		if !slices.Contains(outcomes, r.Outcome) {
 			add(r, "unknown outcome %q", r.Outcome)
 		}
@@ -107,7 +110,7 @@ func Table(set *Set, rows []Result) (string, error) {
 			if r.Outcome == Void && strings.HasPrefix(r.Reason, "leak: ") {
 				leaked++
 			}
-			if !set.Truth[r.Case].Echoed() && (r.Outcome == Right || r.Outcome.notRight()) {
+			if !set.Truth[r.Case].Echoed() && r.Outcome.Rated() {
 				if hard++; r.Outcome == Right {
 					found++
 				}
@@ -133,6 +136,15 @@ func Table(set *Set, rows []Result) (string, error) {
 			r.Model.Licence, r.Model.Quantisation, r.Model.Server, r.Model.ServerVersion, r.Harness.ID, r.Harness.Version)
 	}
 	return b.String(), nil
+}
+
+// Rated says whether o is in the rate.
+func (o Outcome) Rated() bool { return o == Right || o.notRight() }
+
+// Measured says whether the board counts the row: it is in the rate, and neither the budget of the day nor a
+// server that answered no request made it so (ADR-070 decision 10). measured in lab/run/live/short.sh is the same.
+func (r Result) Measured() bool {
+	return r.Outcome.Rated() && r.StoppedBy != "budget" && (r.Outcome != NoAnswer || r.Usage.Steps > 0 || r.StoppedBy == "running")
 }
 
 // notRight says whether o is in the rate and not right.

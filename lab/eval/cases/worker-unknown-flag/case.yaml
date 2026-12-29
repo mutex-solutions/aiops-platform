@@ -2,6 +2,7 @@
 version: 1
 id: worker-unknown-flag
 target: workload
+tags: [short]
 needs: [cluster]
 path: git
 inject:   {run: inject.sh, timeout: 2m}
