@@ -36,7 +36,7 @@ configSchema:
   properties: {}
   type: object
 durable:
-  - {catalog: 0a7505e9393938aab04ba4850bfae62b953fa7fca5b683c30c6a61e398abf371, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
+  - {catalog: 0a7505e9393938aab04ba4850bfae62b953fa7fca5b683c30c6a61e398abf371, kind: schema, migrations: [{kind: expand, version: 1}, {kind: expand, version: 2}], migrator: false, platformTables: [], version: 2}
   - {class: investigate, kind: jobKind, name: investigate}
   - {class: reconcile, kind: jobKind, name: withdraw}
 requires:

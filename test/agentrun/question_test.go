@@ -174,16 +174,21 @@ func TestTheQuestionOnAReplayedModel(t *testing.T) {
 // tool-kubernetes-read says in its result when it read, so no run makes a request with such a result again:
 // that one is left out, and its answer is for the next request that no other one is.
 func record(file, note string, asked []*llmproviders.CompletionRequest, says func(int, *llmproviders.CompletionRequest) llmproviders.Message) error {
-	c := llmproviders.Cassette{Header: llmproviders.CassetteHeader{Cassette: 1, Kind: llmproviders.CassetteKind,
-		Note: note + "; no output of a model is in it. go test -update writes the requests."}}
+	return writeCassette(file, note+"; no output of a model is in it. go test -update writes the requests.", asked, says, func(q *llmproviders.CompletionRequest) bool {
+		return slices.ContainsFunc(q.Messages, func(m llmproviders.Message) bool {
+			return m.Role == llmproviders.Tool && strings.Contains(m.Text, ", read at ")
+		})
+	})
+}
+
+func writeCassette(file, note string, asked []*llmproviders.CompletionRequest, says func(int, *llmproviders.CompletionRequest) llmproviders.Message, varies func(*llmproviders.CompletionRequest) bool) error {
+	c := llmproviders.Cassette{Header: llmproviders.CassetteHeader{Cassette: 1, Kind: llmproviders.CassetteKind, Note: note}}
 	for i, q := range asked {
 		m, model, finish := says(i, q), q.Model, llmproviders.FinishStop
 		if m.Role = llmproviders.Assistant; len(m.ToolCalls) > 0 {
 			finish = llmproviders.FinishToolCalls
 		}
-		if slices.ContainsFunc(q.Messages, func(m llmproviders.Message) bool {
-			return m.Role == llmproviders.Tool && strings.Contains(m.Text, ", read at ")
-		}) {
+		if varies(q) {
 			q = nil
 		}
 		c.Interactions = append(c.Interactions, llmproviders.Interaction{Completion: &llmproviders.CompletionTake{Request: q,

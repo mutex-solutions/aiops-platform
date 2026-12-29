@@ -78,6 +78,23 @@ func newAPI(t *testing.T) *api {
 		Evidence: []incidents.Evidence{{Result: "r1", Shows: "No space is left.", Found: true, Tool: "tool-logs-query", Query: `{app="cart"}`}, {Result: "r9", Shows: "It says so."}}, FollowUps: []string{"Clear the disk."}})
 	analysed.Runs = []incidents.Run{{ID: "run-1", State: incidents.RunComplete, Contract: incidents.RCAv1, Text: string(rca), RCA: rca}}
 	mux.HandleFunc("GET /v1/incidents/analysed", answer(200, analysed))
+	for _, x := range []struct {
+		incident, suspect string
+		listed            bool
+	}{
+		{"external", "ext-1", true},
+		{"missing", "ext-missing", true},
+		{"unlisted", "ext-1", false},
+	} {
+		r := analysed
+		r.Runs = slices.Clone(analysed.Runs)
+		r.Runs[0].RCA, _ = json.Marshal(incidents.RCA{Summary: "The cart is down.", Cause: "Check the rollout.", SuspectChangeID: x.suspect, SuspectListed: x.listed})
+		mux.HandleFunc("GET /v1/incidents/"+x.incident, answer(200, r))
+	}
+	mux.HandleFunc("GET /v1/changes/ext-1", answer(200, map[string]any{
+		"id": "ext-1", "source": "argocd", "outcome": "synced", "app": "checkout-prod", "revision": "8f3b2d1",
+		"targets": []string{"workload:prod/shop/Deployment/web"}, "at": "2026-01-02T03:55:00+01:00",
+	}))
 	mux.HandleFunc("GET /v1/incidents/{id}/timeline", func(w http.ResponseWriter, r *http.Request) {
 		all := []incidents.Entry{{Seq: 1, At: at, Kind: incidents.TopicOpened, Rule: "open", Text: "The incident opens"}, {Seq: 2, At: at, Kind: incidents.KindRequested, Actor: "amy", Text: "A person asks for an investigation"}}
 		if r.URL.Query().Get("after") != "0" {
@@ -189,6 +206,37 @@ next
 `
 	if want = strings.ReplaceAll(want, `\uFFFD`, "\uFFFD"); code != 0 || !strings.HasSuffix(out, want) {
 		t.Errorf("exit %d, %q, and the incident is shown as\n%s\nwant its end\n%s", code, errOut, out, want)
+	}
+}
+
+func TestIncidentShowReportsOnlyAListedExternalSuspect(t *testing.T) {
+	const details = `suspect     ext-1
+  source    argocd
+  outcome   synced
+  app       checkout-prod
+  revision  8f3b2d1
+  at        2026-01-02T02:55:00Z
+  target    workload:prod/shop/Deployment/web
+`
+	for _, x := range []struct {
+		incident, want, absent, lookup string
+	}{
+		{"external", details, "", "GET /v1/changes/ext-1"},
+		{"missing", "suspect     ext-missing\n\nevidence, 0\n", "checkout-prod", "GET /v1/changes/ext-missing"},
+		{"unlisted", "root cause  unknown\n\nevidence, 0\n", "suspect", ""},
+		{"analysed", "suspect     c-1\n", "checkout-prod", ""},
+	} {
+		t.Run(x.incident, func(t *testing.T) {
+			a := newAPI(t)
+			code, out, errOut := dispatch(t, a, nil, at(a), "incident", "show", x.incident)
+			requests := []string{"GET /v1/incidents/" + x.incident}
+			if x.lookup != "" {
+				requests = append(requests, x.lookup)
+			}
+			if code != 0 || errOut != "" || !strings.Contains(out, x.want) || (x.absent != "" && strings.Contains(out, x.absent)) || !slices.Equal(a.seen(), requests) {
+				t.Errorf("exit %d, stderr %q, requests %q; got\n%swant %q without %q", code, errOut, a.seen(), out, x.want, x.absent)
+			}
+		})
 	}
 }
 

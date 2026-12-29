@@ -141,6 +141,13 @@ CREATE VIEW investigation_view WITH (security_barrier) AS SELECT incident_id, n,
 	coalesce(d -> 'rca' ->> 'followUps', '[]') AS follow_ups, coalesce(d ->> 'text', d ->> 'digest', d ->> 'failure', d ->> 'waits', '') AS text, alerts_after, changes_after
 	FROM (SELECT i.*, doc::json AS d FROM investigation i WHERE tenant_id = 'default') x;`
 
+// investigationEvidence adds the citations and the suspect only when it was on the run's candidate list.
+const investigationEvidence = `CREATE OR REPLACE VIEW investigation_view WITH (security_barrier) AS SELECT incident_id, n, run_id, state, (d ->> 'asked')::timestamptz AS asked_at, (d ->> 'started')::timestamptz AS started_at, (d ->> 'ended')::timestamptz AS ended_at,
+	coalesce(d ->> 'harness', '') AS harness, coalesce((d ->> 'steps')::integer, 0) AS steps, coalesce(d ->> 'flags', '[]') AS flags, d -> 'rca' ->> 'summary' AS summary, d -> 'rca' ->> 'cause' AS cause,
+	coalesce(d -> 'rca' ->> 'followUps', '[]') AS follow_ups, coalesce(d ->> 'text', d ->> 'digest', d ->> 'failure', d ->> 'waits', '') AS text, alerts_after, changes_after,
+	d -> 'rca' ->> 'evidence' AS evidence, CASE WHEN d -> 'rca' ->> 'suspectListed' = 'true' THEN nullif(d -> 'rca' ->> 'suspectChangeId', '') END AS suspect_change_id
+	FROM (SELECT i.*, doc::json AS d FROM investigation i WHERE tenant_id = 'default') x;`
+
 type (
 	none struct{}
 	ofID struct {
@@ -379,7 +386,7 @@ const kindWithdraw = "withdraw"
 // Durable is what the row owns.
 func Durable() durable.Spec {
 	return durable.Spec{JobKinds: []durable.JobKind{{Name: kindInvestigate, Class: durable.QueueInvestigate}, {Name: kindWithdraw, Class: durable.QueueReconcile}},
-		Schema: &durable.Schema{Version: 1, Migrations: []durable.Migration{{Version: 1, Kind: durable.MigrationExpand, SQL: schema}},
+		Schema: &durable.Schema{Version: 2, Migrations: []durable.Migration{{Version: 1, Kind: durable.MigrationExpand, SQL: schema}, {Version: 2, Kind: durable.MigrationExpand, SQL: investigationEvidence}},
 			Catalog: sql.Catalog{Operations: []sql.OperationDecl{holdKey, getKey, setKey, addIncident, getIncident, holdIncident, setIncident, countKind, listAll, listInState, listOpen,
 				putAlert, getAlert, lastAlerts, allAlerts, putHolder, getHolder, putEntity, entitiesOf, dropEntity, onOneOf, putChange, getChange, changesOn, changesIn, withDigest, withRef, addLine, listLines, linesOfA,
 				putRun, getRun, listRuns, putArtifact}}}}

@@ -139,6 +139,10 @@ type change struct {
 	Plan                                   changes.Plan
 	Receipt                                *struct{ Ref, Detail string }
 	Created, Updated                       time.Time
+	Source, App, Revision, Outcome         string
+	Actor, Summary                         string
+	Targets                                []entity.Ref
+	At                                     time.Time
 }
 
 // ticket is one of /v1/approvals.
@@ -266,6 +270,22 @@ func show(ctx context.Context, c site.Client, inv commands.Invocation) error {
 		return err
 	}
 	s := &sheet{}
+	if strings.HasPrefix(x.ID, "ext-") {
+		s.line("change", x.ID)
+		s.line("source", x.Source)
+		s.line("outcome", x.Outcome)
+		s.line("app", x.App)
+		s.line("revision", x.Revision)
+		if !x.At.IsZero() {
+			s.line("at", when(x.At))
+		}
+		for _, r := range x.Targets {
+			s.line("target", r.String())
+		}
+		s.line("actor", x.Actor)
+		s.line("summary", x.Summary)
+		return s.print(inv)
+	}
 	fmt.Fprintf(s, "%s on %s\n\n", x.Plan.Name(), x.Plan.Target)
 	s.line("change", x.ID)
 	s.line("state", words(string(x.State))+", since "+when(x.Updated))

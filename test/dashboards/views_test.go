@@ -31,11 +31,12 @@ type site struct {
 	*testing.T
 	db     *sqlfake.Bundle
 	reader *pgx.Conn
+	syncAt time.Time
 }
 
 func newSite(t *testing.T) *site {
 	t.Helper()
-	ctx, s := t.Context(), &site{T: t, db: sqlfake.New(t)}
+	ctx, s := t.Context(), &site{T: t, db: sqlfake.New(t), syncAt: time.Now().UTC().Truncate(time.Second).Add(-2 * time.Hour)}
 	for _, m := range dist.Modules() {
 		own := plugin.DurableOf(m.Plugin).Schema
 		if own == nil || !slices.ContainsFunc(own.Migrations, func(x durable.Migration) bool { return strings.Contains(x.SQL, "CREATE VIEW") }) {
@@ -91,10 +92,22 @@ func (s *site) fills(admin *pgx.Conn, tenant string) {
 	if err != nil {
 		s.Fatal(err)
 	}
+	syncTargets := []entity.Ref{target}
+	for _, name := range []string{"namespace:eu-1/shop", "cluster:eu-1"} {
+		ref, err := entity.Parse(name)
+		if err != nil {
+			s.Fatal(err)
+		}
+		syncTargets = append(syncTargets, ref)
+	}
 	now := time.Now().UTC().Truncate(time.Second)
+	citation := incidents.Evidence{Result: "r1", Found: true, Tool: "tool-change-lookup",
+		Shows: "storefront synced 4f2c1d9a to eu-1/shop at " + s.syncAt.Format(time.RFC3339)}
 	run := incidents.Run{ID: "r-1", State: incidents.RunComplete, Asked: now.Add(-50 * time.Minute), Started: now.Add(-49 * time.Minute), Ended: now.Add(-45 * time.Minute), Harness: "native", Steps: 7,
-		Flags: []string{"unresolved"}, Text: "{...}", RCA: json.RawMessage(doc(incidents.RCA{Summary: "The disk of " + tenant + " is full.", Cause: "A log grew.", FollowUps: []string{"Rotate it"}}))}
+		Flags: []string{"unresolved"}, Text: "{...}", RCA: json.RawMessage(doc(incidents.RCA{Summary: "The disk of " + tenant + " is full.", Cause: "A log grew.",
+			Evidence: []incidents.Evidence{citation}, SuspectChangeID: "ext-3", SuspectListed: true, FollowUps: []string{"Rotate it"}}))}
 	waits := incidents.Run{ID: "r-2", State: incidents.RunWaiting, Asked: now, Waits: "no slot is free"}
+	unlisted := incidents.Run{ID: "r-3", State: incidents.RunComplete, Asked: now, Ended: now, RCA: json.RawMessage(doc(incidents.RCA{SuspectChangeID: "ext-3"}))}
 	plan := changes.Plan{Executor: "kubernetes", Action: "rollout-restart", Target: target, Tier: 1, Rollback: changes.Noop}
 	digest := plan.Digest()
 	// The plan of c-1 holds a zero character, of which PostgreSQL makes no text: no view reads it as JSON.
@@ -104,13 +117,14 @@ func (s *site) fills(admin *pgx.Conn, tenant string) {
 		into string
 		args []any
 	}{
-		{"casefile.incident", []any{"i-1", "service:prod/shop/cart", "", true, "escalated", "The cart of " + tenant + " is down", "Every request fails", "incident", "P1", "critical", "critical", "high", "", "", "c-1", 3, 2, 2, 1, hour, now, nil, now}},
+		{"casefile.incident", []any{"i-1", "service:prod/shop/cart", "", true, "escalated", "The cart of " + tenant + " is down", "Every request fails", "incident", "P1", "critical", "critical", "high", "", "", "c-1", 3, 2, 3, 1, hour, now, nil, now}},
 		{"casefile.incident", []any{"i-2", "service:prod/shop/pay", "", false, "resolved", "Payments are slow", "", "incident", "P3", "warning", "warning", "", "", "i-1", "", 1, 0, 1, 0, day, hour, hour, hour}},
 		{"casefile.incident_event", []any{"i-1", 1, hour, incidents.TopicOpened, "", "service", "The incident opens", "{}"}},
 		{"casefile.incident_event", []any{"i-1", 2, now, incidents.KindNote, "issuer#amy", "", "amy was paged", "{}"}},
 		{"casefile.incident_change", []any{"i-1", "c-1", "completed", "ab", now}},
 		{"casefile.investigation", []any{"i-1", 1, "r-1", "complete", "j", 1, 7, 1, 1, doc(run)}},
 		{"casefile.investigation", []any{"i-1", 2, "r-2", "waiting", "j", 0, 0, 0, 0, doc(waits)}},
+		{"casefile.investigation", []any{"i-1", 3, "r-3", "complete", "j", 1, 0, 0, 0, doc(unlisted)}},
 		{"change_hub.change_record", []any{"c-1", "completed", "", "cleared", "t-1", "", "issuer#amy", 1, digest[:], "", now, now, now, hour, now}},
 		{"change_hub.change_record", []any{"c-2", "pending_approval", "", "", "t-2", "", "issuer#amy", 1, digest[:], "", now, now, now, now, now}},
 		{"change_hub.change_plan", []any{"c-1", digest[:], strings.Replace(doc(plan), "{", `{"note":"\u0000",`, 1), "", plan.Executor, plan.Action, target.String()}},
@@ -118,6 +132,7 @@ func (s *site) fills(admin *pgx.Conn, tenant string) {
 		{"change_hub.change_receipt", []any{"c-1", "k", doc(changes.Receipt{Ref: "rev-2"}), now.Add(-30 * time.Minute)}},
 		{"change_hub.external_change", []any{"ext-1", "gitops", "shop", "abc", "degraded", "automation", "synced by a push", doc([]entity.Ref{target}), hour}},
 		{"change_hub.external_change", []any{"ext-2", "gitops", "none", "abc", "synced", "unknown", "", "null", day}},
+		{"change_hub.external_change", []any{"ext-3", "argo-cd", "storefront", "4f2c1d9a", "synced", "automation", "successfully synced", doc(syncTargets), s.syncAt}},
 		{"compliance.control", []any{1, control.ID, control.Title, doc(control)}},
 		{"compliance.control_result", []any{control.ID, 1, "failed", 1, 1, day, now, "i-2"}},
 		{"compliance.finding", []any{"f-1", "eu-1", "kyverno", "run-as-non-root", control.ID, "", "shop", "Deployment/cart", target.String(), "A container runs as root", "high", "open", "", day, now, nil}},
@@ -248,6 +263,38 @@ func TestEachPanelReadsTheViewsOnDSN(t *testing.T) {
 		if text := fmt.Sprint(got); err != nil || !strings.Contains(text, c.want) {
 			t.Errorf("%s %q shows %s, %v, without %q", c.uid, c.panel, text, err, c.want)
 		}
+	}
+	s.citedSync(all["aiops-incident"].queries()["Analysis"], all["aiops-changes"].queries()["Ledger"])
+}
+
+func (s *site) citedSync(analysis, ledger string) {
+	s.Helper()
+	analysis, ledger = plain(analysis, true), plain(ledger, true)
+	var id, evidence, what, on string
+	var at time.Time
+	query := `SELECT "Suspect change", "Evidence", "Suspect details", "Suspect targets", "Suspect at" FROM (` + analysis + `) x WHERE "Run" = 'r-1'`
+	if err := s.reader.QueryRow(s.Context(), query).Scan(&id, &evidence, &what, &on, &at); err != nil {
+		s.Fatal(err)
+	}
+	var citations []incidents.Evidence
+	if err := json.Unmarshal([]byte(evidence), &citations); err != nil {
+		s.Fatal(err)
+	}
+	if len(citations) != 1 || !citations[0].Found || citations[0].Shows != "storefront synced 4f2c1d9a to eu-1/shop at "+s.syncAt.Format(time.RFC3339) || id != "ext-3" || !at.Equal(s.syncAt) {
+		s.Errorf("analysis cites %+v and shows change %q at %v, want the sync at %v", citations, id, at, s.syncAt)
+	}
+	var ledgerWhat, ledgerOn string
+	var ledgerAt time.Time
+	query = `SELECT "What", "On", "At" FROM (` + ledger + `) x WHERE "Change" = 'ext-3'`
+	if err := s.reader.QueryRow(s.Context(), query).Scan(&ledgerWhat, &ledgerOn, &ledgerAt); err != nil {
+		s.Fatal(err)
+	}
+	if what != ledgerWhat || on != ledgerOn || !at.Equal(ledgerAt) || !strings.Contains(what, "storefront 4f2c1d9a") || !strings.Contains(on, "namespace:eu-1/shop") || !strings.Contains(on, "cluster:eu-1") {
+		s.Errorf("analysis and ledger show %q / %q at %v and %q / %q at %v, want the same app, revision, destination and time", what, on, at, ledgerWhat, ledgerOn, ledgerAt)
+	}
+	got, _, err := s.rows(`SELECT "Suspect change" IS NULL, "Suspect details" IS NULL FROM (` + analysis + `) x WHERE "Run" = 'r-3'`)
+	if err != nil || !slices.Equal(got, []string{"[true true]"}) {
+		s.Errorf("the unlisted suspect is not hidden: %v, %v", got, err)
 	}
 }
 

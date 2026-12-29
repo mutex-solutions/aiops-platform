@@ -29,6 +29,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0/signin"
 	dialer "github.com/mutex-solutions/aiops-platform/sdk/def/dialer/v0"
 	incidents "github.com/mutex-solutions/aiops-platform/sdk/def/incidents/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/entity"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 )
@@ -200,14 +201,16 @@ func show(ctx context.Context, c site.Client, inv commands.Invocation) error {
 		say("  %s  %s  %s", state, when(a.Joined), a.Name)
 	}
 	if len(r.Runs) > 0 {
-		answer(say, r.Runs[0])
+		answer(say, r.Runs[0], func(id string) {
+			suspectChange(ctx, c, inv, say, id)
+		})
 	}
 	_, err := fmt.Fprint(inv.Out, plain(b.String()))
 	return err
 }
 
 // answer says how the last investigation went, with what it does not know.
-func answer(say func(string, ...any), run incidents.Run) {
+func answer(say func(string, ...any), run incidents.Run, suspect func(string)) {
 	by := ""
 	if run.By != "" {
 		by = ", asked for by " + run.By
@@ -219,7 +222,7 @@ func answer(say func(string, ...any), run incidents.Run) {
 	if len(run.Flags) > 0 {
 		say("marked %s", strings.Join(run.Flags, ", "))
 	}
-	if !analysis(say, run) {
+	if !analysis(say, run, suspect) {
 		if text := cmp.Or(run.Text, run.Digest, run.Failure); text != "" {
 			say("\n%s", text)
 		}
@@ -231,7 +234,7 @@ func answer(say func(string, ...any), run incidents.Run) {
 
 // analysis says what an answer in the form of the contract holds, and whether it is one: the text of such an
 // answer is a JSON object, which is for programs.
-func analysis(say func(string, ...any), run incidents.Run) bool {
+func analysis(say func(string, ...any), run incidents.Run, suspect func(string)) bool {
 	var a incidents.RCA
 	if run.Contract != incidents.RCAv1 || slices.Contains(run.Flags, incidents.Degraded) || json.Unmarshal(run.RCA, &a) != nil || a.Summary+a.Cause == "" {
 		return false
@@ -247,6 +250,7 @@ func analysis(say func(string, ...any), run incidents.Run) bool {
 	say("\nroot cause  %s", cmp.Or(on, "unknown"))
 	if a.SuspectListed {
 		say("suspect     %s", a.SuspectChangeID)
+		suspect(a.SuspectChangeID)
 	}
 	if a.Confidence != nil {
 		say("confidence  %.2f, by the word of the model", *a.Confidence)
@@ -263,6 +267,37 @@ func analysis(say func(string, ...any), run incidents.Run) bool {
 		say("\nnext\n  - %s", strings.Join(a.FollowUps, "\n  - "))
 	}
 	return true
+}
+
+func suspectChange(ctx context.Context, c site.Client, inv commands.Invocation, say func(string, ...any), id string) {
+	if !strings.HasPrefix(id, "ext-") {
+		return
+	}
+	var x struct {
+		ID, Source, Outcome, App, Revision string
+		Targets                            []entity.Ref
+		At                                 time.Time
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := c.Change(ctx, inv, id, &x); err != nil || x.ID != id {
+		return
+	}
+	line := func(label, value string) {
+		if value != "" {
+			say("  %-9s %s", label, value)
+		}
+	}
+	line("source", x.Source)
+	line("outcome", x.Outcome)
+	line("app", x.App)
+	line("revision", x.Revision)
+	if !x.At.IsZero() {
+		line("at", when(x.At))
+	}
+	for _, r := range x.Targets {
+		line("target", r.String())
+	}
 }
 
 func timeline(ctx context.Context, c site.Client, inv commands.Invocation) error {

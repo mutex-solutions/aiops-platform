@@ -31,6 +31,15 @@ type Client struct{ signin.Site }
 // Call makes one request of the path below /v1/incidents, with in as its body where there is one, and
 // reads the answer into out. It follows no redirect, which would carry the token elsewhere.
 func (c Client) Call(ctx context.Context, inv commands.Invocation, method, path string, query url.Values, in, out any) error {
+	return c.call(ctx, inv, method, "/v1/incidents", path, query, in, out)
+}
+
+// Change reads the ledger entry of an incident's suspect from the same site.
+func (c Client) Change(ctx context.Context, inv commands.Invocation, id string, out any) error {
+	return c.call(ctx, inv, http.MethodGet, "/v1/changes", "/"+url.PathEscape(id), nil, nil, out)
+}
+
+func (c Client) call(ctx context.Context, inv commands.Invocation, method, route, path string, query url.Values, in, out any) error {
 	base, token, err := c.Caller(ctx, inv)
 	if err != nil {
 		return err
@@ -41,7 +50,7 @@ func (c Client) Call(ctx context.Context, inv commands.Invocation, method, path 
 			return err
 		}
 	}
-	u := base.JoinPath("v1/incidents" + path)
+	u := base.JoinPath(strings.TrimPrefix(route, "/") + path)
 	u.RawQuery = query.Encode()
 	r, err := http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(body))
 	if err != nil {
@@ -69,7 +78,7 @@ func (c Client) Call(ctx context.Context, inv commands.Invocation, method, path 
 		return nil
 	}
 	if err := json.Unmarshal(answer, out); err != nil {
-		return fmt.Errorf("%s answers what is none of /v1/incidents: %w", base.Host, err)
+		return fmt.Errorf("%s answers what is none of %s: %w", base.Host, route, err)
 	}
 	return nil
 }
