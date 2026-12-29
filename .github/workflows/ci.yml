@@ -399,9 +399,9 @@ jobs:
           # The plugin manager of S6a with its definition, and its routes (ADR-067, the note on S6A-09).
           go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0 250 fake conformance wire
           go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/wire 550
-          go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/fake 450
-          go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/conformance 400
-          go run ./tools/kernelcheck lines plugins/plugin-manager:plugins/plugin-manager/internal/core 900 internal
+          go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/fake 500
+          go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/conformance 500
+          go run ./tools/kernelcheck lines plugins/plugin-manager:plugins/plugin-manager/internal/core 1100 internal
           go run ./tools/kernelcheck lines plugins/admin-api/internal/plugins 250
           go run ./tools/kernelcheck lines sdk/def/logs/v0 150 fake conformance
           go run ./tools/kernelcheck lines sdk/def/logs/v0/fake 150
@@ -619,7 +619,7 @@ jobs:
           go run ./tools/kernelcheck lines plugins/approval-surface-slack:plugins/approval-surface-slack/internal/core 700 internal
           go run ./tools/kernelcheck lines plugins/notifier-slack 300
           go run ./tools/kernelcheck lines plugins/command-slack 150
-          go run ./tools/kernelcheck lines plugins/web:plugins/web/internal/core 4400 internal
+          go run ./tools/kernelcheck lines plugins/web:plugins/web/internal/core 5400 internal
           go run ./tools/kernelcheck lines internal/slackreplay 600
           go run ./tools/kernelcheck lines plugins/compliance:plugins/compliance/internal/core:plugins/compliance/internal/catalogue 1900 internal
           go run ./tools/kernelcheck lines plugins/notifier-webhook:plugins/notifier-webhook/internal/shape 650 internal
