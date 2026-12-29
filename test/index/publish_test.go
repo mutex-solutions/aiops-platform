@@ -183,7 +183,7 @@ func (p *publication) branch(args ...string) string {
 
 func (p *publication) entries(es ...entry) {
 	p.t.Helper()
-	p.repo("index", "name: project\nproject: true\nlifetime: 720h\n", es...)
+	p.repo("index", "name: project\nproject: true\nlifetime: 1080h\n", es...)
 	p.git("-C", "index", "init", "--quiet")
 	p.git("-C", "index", "add", "index.yaml")
 	if len(es) > 0 {
@@ -292,6 +292,14 @@ func (p *publication) published() indexPair {
 
 func (p *publication) site() *atomic.Pointer[indexPair] {
 	p.t.Helper()
+	replay, at := p.serves()
+	p.do(0, "index", "add", "project", at, "--key", "release", "--ids", "contrib/*")
+	return replay
+}
+
+// serves is the address of the branch, or of the pair that replaces it.
+func (p *publication) serves() (*atomic.Pointer[indexPair], string) {
+	p.t.Helper()
 	var replay atomic.Pointer[indexPair]
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		published := replay.Load()
@@ -314,8 +322,7 @@ func (p *publication) site() *atomic.Pointer[indexPair] {
 		}
 	}))
 	p.t.Cleanup(web.Close)
-	p.do(0, "index", "add", "project", web.URL+"/"+indexFile, "--key", "release", "--ids", "contrib/*")
-	return &replay
+	return &replay, web.URL + "/" + indexFile
 }
 
 func (p *publication) finds(v string) {
@@ -454,8 +461,10 @@ func TestPublicationRefusesLossOfContinuityOrUnreviewedBytes(t *testing.T) {
 	data := p.read(file)
 	p.write(map[string]string{file: data + " "})
 	p.refuses(publish, "publish", "sign", true, sha, "the candidate SHA-256 is not the one reviewed")
-	short := p.expires(publish, time.Now().Add(20*24*time.Hour))
-	p.refuses(publish, "publish", "sign", true, short, "must expire between 21 and 31 days")
+	for _, days := range []time.Duration{27, 47} {
+		wrong := p.expires(publish, time.Now().Add(days*24*time.Hour))
+		p.refuses(publish, "publish", "sign", true, wrong, "must expire between 28 and 46 days")
+	}
 	if _, err := os.Stat(p.path(publish + "/plugin-index/" + indexSignature)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a refused candidate has a signature: stat error %v", err)
 	}
@@ -625,5 +634,48 @@ func TestTheReviewKeepsTheTextOfAnEntryOnItsLine(t *testing.T) {
 	}
 	if _, refusal := reviewed(t, last, catalogue(2, append(many, listed("0.2.0", "oci://one.example/x"), listed("0.1.0", "oci://one.example/x"))...), ""); !strings.Contains(refusal, "lines of the part Changes do not fit on the page") {
 		t.Errorf("changes that do not fit are not refused: %q", refusal)
+	}
+}
+
+// watches runs watch as the daily job does, on the pair that at serves.
+func (p *publication) watches(at string) (string, error) {
+	p.t.Helper()
+	cmd := exec.CommandContext(p.t.Context(), "python3", "-I", "platform/scripts/release/plugin_index.py", "watch", "--wait", "0")
+	cmd.Dir, cmd.Env = p.work, []string{"PATH=" + p.bin + string(os.PathListSeparator) + os.Getenv("PATH"), "AIOPS_INDEX_REMOTE=" + p.remote, "AIOPS_INDEX_ADDRESS=" + at}
+	b, err := cmd.Output()
+	return string(b), err
+}
+
+// lasts publishes a document that ends at the time, whatever review would say of it.
+func (p *publication) lasts(run string, at time.Time) {
+	p.t.Helper()
+	p.compose(run, false)
+	p.expires(run, at)
+	p.do(0, "index", "sign", run+"/plugin-index/"+indexFile, "--key", "release.key")
+	p.steps(run, "publish", false, "", "push")
+}
+
+// Two approvals a month are enough where one of them is missed: from the 1st of a month to that of the next are 31 days, and
+// 14 more are left, from which on the watch warns.
+func TestOneMissedApprovalLeavesTheIndexInUse(t *testing.T) {
+	p := newPublication(t)
+	p.entries()
+	p.publish("first", true)
+	_, at := p.serves()
+	if said, err := p.watches(at); err != nil || !strings.HasPrefix(said, "ok: serial 1, ") {
+		t.Errorf("a new document: %q, %v", said, err)
+	}
+	const day = 24 * time.Hour
+	p.lasts("second", time.Now().Add(14*day+time.Hour))
+	if said, err := p.watches(at); err != nil {
+		t.Errorf("more than 14 days are left: %q, %v", said, err)
+	}
+	p.lasts("third", time.Now().Add(14*day-time.Hour))
+	if said, err := p.watches(at); err == nil || !strings.Contains(said, "which is in 13 days") {
+		t.Errorf("fewer than 14 days are left: %q, %v", said, err)
+	}
+	var life struct{ Expires time.Time }
+	if err := json.Unmarshal([]byte(p.read("first/publish/plugin-index/"+indexFile)), &life); err != nil || time.Until(life.Expires) < (31+13)*day {
+		t.Errorf("a candidate ends at %s, %v", life.Expires, err)
 	}
 }

@@ -366,8 +366,9 @@ def judge(work, data):
     serial = old.get("serial", 0)
     if doc["serial"] != serial + 1:
         raise Refused(f"the candidate serial must be {serial + 1}")
-    if not timedelta(days=21) <= expires - datetime.now(UTC) <= timedelta(days=31):
-        raise Refused("the candidate must expire between 21 and 31 days from now")
+    # A document lasts 45 days. The next candidate comes after 17 at most, and until then this one may be approved.
+    if not timedelta(days=28) <= expires - datetime.now(UTC) <= timedelta(days=46):
+        raise Refused("the candidate must expire between 28 and 46 days from now")
     return doc, old, plugins, old_data, changes(before, plugins)
 
 
@@ -524,7 +525,7 @@ def watch_once(tmp):
         return False, "it is no document of the index"
     left = expires - datetime.now(UTC)
     end = expires.isoformat().replace("+00:00", "Z")
-    if left < timedelta(days=10):
+    if left < timedelta(days=14):
         return False, f"it expires at {end}, which is in {left.days} days"
     return True, f"ok: serial {doc['serial']}, expires {end}"
 

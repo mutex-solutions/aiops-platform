@@ -614,14 +614,16 @@ decision 20 speaks of, adds no field to format 1.0 and changes no client. [`docs
 - **Continuity.** The document follows the one on the branch, whose signature is verified first, one that lapsed too. A remote that does not answer, a branch that is
   gone or a signature that does not verify ends the run: a serial that starts again locks out every site that has seen a higher one. Only a person who starts the
   workflow with `first` publishes serial 1, and only where there is no branch. The job with the key judges for itself, beside the composition: the
-  name, the serial one above the last, an end 21 to 31 days ahead, and no published version gone or changed.
+  name, the serial one above the last, an end 28 to 46 days ahead, and no published version gone or changed.
 - **The tools** are those of the newest stable release, `aiopsctl` and the manifests of that release and of the last one of the minor before. Each file is
   held to the sums of its release and those to `docs/release.pub`, so nobody raises a version or a digest by hand. For the project a
   scenario that is not evaluated is a refusal.
-- **The rhythm.** A document lasts 720 hours. The workflow makes a candidate on the 1st and the 15th, so one approval that is missed costs nothing. A new
-  candidate replaces one that waits. A merge in the index repository publishes nothing by itself, since telling this repository would take a secret: a
+- **The rhythm.** A document lasts 1080 hours, 45 days. The workflow makes a candidate on the 1st and the 15th, so there are two approvals a month and one that is
+  missed leaves 14 days or more. With the 720 hours of the skeleton it would not: from the 1st of a month to that of the next can be 31 days. What the longer life costs: whoever
+  serves an old document, or keeps the new one back, can hide a version that was taken down from a site for up to 45 days instead of 30. Alternative: 30 days and four approvals
+  a month. A new candidate replaces one that waits, and one that waited may be approved until then, with 28 days left at least. A merge in the index repository publishes nothing by itself, since telling this repository would take a secret: a
   person starts the workflow for what cannot wait, as a version that is taken down. `plugin-index-watch.yml` reads the address each day as a site does, with no key, and
-  opens an issue when fewer than ten days are left or the pair does not verify.
+  opens an issue when fewer than 14 days are left or the pair does not verify.
 - **A plugin from outside** comes by pull request to the index repository, whose check has no secret, reads the artifact and runs no code of it. The owner of its id is that
   of its publisher, `publisher.keys` holds the public keys, and a change of them asks for a review. `aiops/` and `contrib/` stay with the release key. Listing gives no trust: a site
   adds the publisher with `trust add`.

@@ -34,7 +34,7 @@ aiopsctl plugin install contrib/pack-host-disk@0.1.0 --index project --profile <
 ## Publish it (maintainers)
 
 The workflow [Plugin index](../.github/workflows/plugin-index.yml) makes a candidate on the 1st and the 15th of each month, and by hand. A document lasts
-30 days, so one that is missed costs nothing and two let the index lapse.
+45 days, so the index stays in use when one approval is missed. Two in a row let it lapse, about two weeks after the second.
 
 1. For what cannot wait, as a version that is taken down: merge the entry in aiops-plugin-index, then start the workflow. A merge alone publishes nothing.
 2. Open the run and read the page of the job **review**: what changes in words, what the composition found, and the whole difference to the last
@@ -47,9 +47,10 @@ The workflow [Plugin index](../.github/workflows/plugin-index.yml) makes a candi
 | What you see | What to do |
 |---|---|
 | An issue "The plugin index needs a publication" | Start the workflow and approve it. The issue closes itself on the next day |
-| The candidate lasts less than 21 days | It waited too long for its approval. Start the workflow again |
+| The candidate has to expire between 28 and 46 days from now | It waited too long for its approval, or `lifetime` in `index.yaml` of the entries is not 1080h. Start the workflow again, or repair that first |
 | There is no branch `plugin-index` | Do not start with `first`. Put the branch back at its last commit, from a clone or from the activity of the repository. A serial that starts again locks out every site that saw a higher one |
 | The branch does not verify | Somebody else wrote to it. Find out who before you put it back |
+| The changes or the findings do not fit on the page | Take some entries out of `main` of aiops-plugin-index and publish them in a second run |
 | The document lapsed | Publish as always: the next one follows a document that ended too |
 
 `first` is for the first document alone, after release 0.2.0. Until then the runs of the 1st and the 15th fail and say that there is no branch.
