@@ -74,7 +74,7 @@ func TestChangePages(t *testing.T) {
 	changed(s, "")
 	s.bind("alice", tenants.Approver)
 	b := signedIn(s, "alice")
-	s.golden(map[string]got{"changes": b.do("GET", "/ui/changes"), "change": b.do("GET", "/ui/changes/c-1")})
+	s.golden(map[string]got{"changes": b.do("GET", "/ui/changes"), "change": b.do("GET", "/ui/changes/c-1"), "change-reported": b.do("GET", "/ui/changes/ext-1234")})
 }
 
 func TestWhoReadsAChange(t *testing.T) {
@@ -92,17 +92,164 @@ func TestWhoReadsAChange(t *testing.T) {
 	s.bind("admin", tenants.TenantAdmin)
 	for _, who := range []string{"admin", "nobody"} {
 		b := signedIn(s, who)
-		for _, page := range []string{"/ui/changes", "/ui/changes/c-1"} {
+		for _, page := range []string{"/ui/changes", "/ui/changes/c-1", "/ui/changes/ext-1234"} {
 			if out := b.do("GET", page); out.code != 303 || !strings.HasPrefix(out.header.Get("Location"), "/ui/?code=403") {
 				t.Errorf("%s on %s = %d %q", who, page, out.code, out.header.Get("Location"))
 			}
 		}
 	}
 	eve := s.of("globex", "eve", tenants.Approver)
-	if out := eve.do("GET", "/ui/changes/c-1"); out.code != 404 || !strings.Contains(out.body, "There is no such change.") {
-		t.Errorf("a change of another tenant = %d", out.code)
+	for _, id := range []string{"c-1", "ext-1234"} {
+		if out := eve.do("GET", "/ui/changes/"+id); out.code != 404 || !strings.Contains(out.body, "There is no such change.") {
+			t.Errorf("change %s of another tenant = %d", id, out.code)
+		}
 	}
 	has(t, "the list of another tenant", eve.do("GET", "/ui/changes").body, true, "Nobody has asked for a change.")
+}
+
+func setSuspect(t *testing.T, run *incidents.Run, id string, listed bool) {
+	t.Helper()
+	var rca incidents.RCA
+	if err := json.Unmarshal(run.RCA, &rca); err != nil {
+		t.Fatal(err)
+	}
+	rca.SuspectChangeID, rca.SuspectListed = id, listed
+	raw, err := json.Marshal(rca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.RCA = raw
+}
+
+func TestAnIncidentShowsOnlyItsListedSuspect(t *testing.T) {
+	s := around(t, true)
+	changed(s, "")
+	s.bind("alice", tenants.Viewer)
+	b := signedIn(s, "alice")
+	page := func() string {
+		out := b.do("GET", "/ui/incidents/i-1")
+		if out.code != 200 {
+			t.Fatalf("the incident = %d %s", out.code, out.body)
+		}
+		return out.body
+	}
+	const title = `id="suspect">Suspect change`
+	out := page()
+	has(t, "a reported suspect", out, true, title, `<a href="/ui/changes/ext-1234">checkout at the revision r-42: Sync finished</a>`,
+		"<dt>Source</dt><dd>argo-cd</dd>", "<dt>Outcome</dt><dd>synced</dd>", "Cluster eu-1, namespace shop", "namespace:eu-1/shop", "workload:eu-1/shop/Deployment/checkout", "29 Dec, 02:58 UTC")
+	if n, change := strings.Count(out, "<dt>Target</dt>"), strings.Index(out, `id="change">Change`); n != 2 || change < 0 || strings.Index(out, title) < change {
+		t.Errorf("the suspect panel follows Change and has two targets; got %d targets", n)
+	}
+
+	run := &s.cases.records[0].Runs[1]
+	setSuspect(t, run, "ext-1234", false)
+	has(t, "an unlisted suspect", page(), false, title, "ext-1234")
+	other := s.ledger.change
+	other.ID, other.State = "c-2", changes.Approved
+	s.ledger.more = []changes.Change{other}
+	setSuspect(t, run, "c-2", true)
+	has(t, "a requested suspect", page(), true, title, `<a href="/ui/changes/c-2">scale on Cluster eu-1, namespace shop, deployment checkout</a>`, "Approved, and not written yet")
+
+	setSuspect(t, run, "c-1", true)
+	out = page()
+	has(t, "the same change", out, true, `id="change">Change`, "The agent suspects this change.")
+	has(t, "the same change", out, false, title)
+	if n := strings.Count(out, `href="/ui/changes/c-1"`); n != 1 {
+		t.Errorf("the same change has %d links; want one", n)
+	}
+}
+
+func TestAnUnreadableSuspectDoesNotStopAnIncident(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		noChanges bool
+		err       error
+	}{
+		{name: "not there"},
+		{name: "no ledger", noChanges: true},
+		{name: "the report cannot be read", err: errors.New("synthetic")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := aroundWith(t, true, siteOptions{noChanges: tc.noChanges})
+			seeded(s, "")
+			s.ledger.toldFail = tc.err
+			setSuspect(t, &s.cases.records[0].Runs[1], "ext-missing", true)
+			s.bind("alice", tenants.Viewer)
+			b := signedIn(s, "alice")
+			out := b.do("GET", "/ui/incidents/i-1")
+			if out.code != 200 {
+				t.Fatalf("the incident = %d %s", out.code, out.body)
+			}
+			why := "The service that keeps changes does not answer."
+			if tc.err == nil && !tc.noChanges {
+				why = "The ledger of changes has no entry of this id."
+			}
+			has(t, tc.name, out.body, true, "Suspect change", "<code>ext-missing</code>", why)
+			has(t, tc.name, out.body, false, "synthetic", `href="/ui/changes/ext-missing"`)
+			if tc.err != nil {
+				out = b.do("GET", "/ui/changes/ext-missing")
+				if out.code != 503 || strings.Contains(out.body, "synthetic") {
+					t.Errorf("a report that cannot be read = %d %s", out.code, out.body)
+				}
+			} else if !tc.noChanges {
+				out = b.do("GET", "/ui/changes/ext-missing")
+				if out.code != 404 || !strings.Contains(out.body, "There is no such change.") {
+					t.Errorf("an unknown change = %d %s", out.code, out.body)
+				}
+			}
+		})
+	}
+}
+
+func TestAReportedChangeIsNotInTheList(t *testing.T) {
+	s := around(t, true)
+	changed(s, "")
+	s.bind("alice", tenants.Viewer)
+	b := signedIn(s, "alice")
+	out := b.do("GET", "/ui/changes").body
+	has(t, "the list", out, true, "This list shows only changes asked for here.", `href="/ui/changes/c-1"`)
+	has(t, "the list", out, false, "ext-1234", "Sync finished")
+
+	const path = "/ui/changes/ext-1234"
+	report := b.do("GET", path)
+	if report.code != 200 {
+		t.Fatalf("the reported change = %d %s", report.code, report.body)
+	}
+	has(t, path, report.body, true, "<h1>checkout at the revision r-42: Sync finished</h1>", "<dt>Who</dt><dd>A controller or pipeline of the site</dd>",
+		"<code>ext-1234</code>", "It was neither asked for nor approved here.")
+	has(t, path, report.body, false, `id="why"`, "The plan")
+	s.ledger.reported.Actor = changes.Unknown
+	has(t, path, b.do("GET", path).body, true, "<dt>Who</dt><dd>Not known</dd>")
+	s.ledger.fail = errors.New("synthetic")
+	if out := b.do("GET", path); out.code != 503 {
+		t.Errorf("a failed read is not an unknown ID: %d", out.code)
+	}
+}
+
+func TestReportedChangeTextIsEscapedAndKeptOnOneLine(t *testing.T) {
+	s := around(t, true)
+	changed(s, "")
+	ref, err := entity.New(entity.Cluster, "shop\r\n<img>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &s.ledger.reported
+	c.Summary, c.Source, c.Outcome = "summary\r\n"+hostile, "source\r\n"+hostile, "outcome\r\n"+hostile
+	c.Actor, c.Targets = changes.ActorKind("actor\r\n"+hostile), []entity.Ref{ref}
+	s.bind("alice", tenants.Viewer)
+	b := signedIn(s, "alice")
+	for _, path := range []string{"/ui/incidents/i-1", "/ui/changes/ext-1234"} {
+		out := b.do("GET", path)
+		if out.code != 200 {
+			t.Fatalf("%s = %d %s", path, out.code, out.body)
+		}
+		has(t, path, out.body, true, "summary &lt;script&gt;", "source &lt;script&gt;", "outcome &lt;script&gt;", "Cluster shop &lt;img&gt;", ref.String())
+		has(t, path, out.body, false, "<script>alert", "<img>", "actor", "\r", "summary\n", "source\n", "outcome\n", turned)
+	}
+	setSuspect(t, &s.cases.records[0].Runs[1], "lost\r\n<img>", true)
+	out := b.do("GET", "/ui/incidents/i-1").body
+	has(t, "the unreadable ID", out, true, "<code>lost &lt;img&gt;</code>")
+	has(t, "the unreadable ID", out, false, "<img>", "lost\n")
 }
 
 // Written is not solved, and what nobody knows is said so.
@@ -203,27 +350,41 @@ func TestWhatAPlanHoldsIsText(t *testing.T) {
 	has(t, "the change", b.do("GET", "/ui/changes/c-1").body, true, "&lt;script&gt;")
 }
 
-// What the ledger hands to the pages of the changes, and what of it a person reads: fields of GET /v1/changes/{id}.
+func fillCandidate(c *changes.Candidate) {
+	fill(reflect.ValueOf(c).Elem(), "Candidate")
+	c.ID, c.Start = "zzcandidateid", start.Add(-14*time.Minute)
+	c.Summary += "<report>"
+	c.Source += "<report>"
+	c.Outcome += "<report>"
+}
+
+// What the ledgers hand to the pages of the changes, and what of it a person reads.
 func TestTheChangePagesShowTheseFieldsAlone(t *testing.T) {
 	s := around(t, true)
 	fill(reflect.ValueOf(&s.ledger.change).Elem(), "Change")
 	c := &s.ledger.change
 	c.ID, c.Plan.RollbackOf = "c-1", ""
 	c.Plan.Params, c.Plan.Resolved, c.Plan.PreState = json.RawMessage(`{"a":"zzChange.Plan.Params."}`), json.RawMessage(`{"a":"zzChange.Plan.Resolved."}`), json.RawMessage(`{"a":"zzChange.Plan.PreState."}`)
+	fillCandidate(&s.ledger.reported)
 	s.cases.records = []incidents.Record{}
 	s.bind("alice", tenants.Viewer)
 	b := signedIn(s, "alice")
 	var got []string
-	for _, page := range []string{"/ui/changes", "/ui/changes/c-1"} {
+	for _, page := range []string{"/ui/changes", "/ui/changes/c-1", "/ui/changes/zzcandidateid"} {
 		out := b.do("GET", page)
 		if out.code != 200 {
 			t.Fatalf("%s = %d %s", page, out.code, out.body)
 		}
 		got = append(got, regexp.MustCompile(`zz[A-Za-z]+(\.[A-Za-z]+)*`).FindAllString(out.body, -1)...)
 	}
+	out := b.do("GET", "/ui/changes/zzcandidateid").body
+	has(t, "the report", out, true, "zzCandidate.Summary.&lt;report&gt;", "zzCandidate.Outcome.&lt;report&gt;", "zzCandidate.Source.&lt;report&gt;",
+		"<dt>Who</dt><dd>Not known</dd>", "2026-12-29T02:58:04Z", "<code>zzcandidateid</code>")
+	has(t, "the report", out, false, "<report>", "zzCandidate.Match", "zzCandidate.Actor")
 	slices.Sort(got)
-	want := []string{"zzChange.Plan.Action", "zzChange.Plan.Blast", "zzChange.Plan.Executor", "zzChange.Plan.Params", "zzChange.Plan.Resolved", "zzChange.Plan.Rollback", "zzChange.Plan.Target",
-		"zzChange.Reason", "zzChange.Receipt.Detail", "zzChange.Receipt.Ref", "zzChange.Requester", "zzChange.State"}
+	want := []string{"zzCandidate.Outcome", "zzCandidate.Source", "zzCandidate.Summary", "zzCandidate.Targets",
+		"zzChange.Plan.Action", "zzChange.Plan.Blast", "zzChange.Plan.Executor", "zzChange.Plan.Params", "zzChange.Plan.Resolved", "zzChange.Plan.Rollback", "zzChange.Plan.Target",
+		"zzChange.Reason", "zzChange.Receipt.Detail", "zzChange.Receipt.Ref", "zzChange.Requester", "zzChange.State", "zzcandidateid"}
 	if got = slices.Compact(got); !slices.Equal(got, want) {
 		t.Errorf("the pages show\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}

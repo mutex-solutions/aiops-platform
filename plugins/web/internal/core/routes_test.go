@@ -82,6 +82,17 @@ func TestWhichInvestigationIsShown(t *testing.T) {
 	}
 }
 
+func TestOnlyTheShownAnswerNamesASuspect(t *testing.T) {
+	old := incidents.Run{State: incidents.RunComplete, RCA: []byte(`{"summary":"older","suspectChangeId":"ext-old","suspectListed":true}`)}
+	newer := incidents.Run{State: incidents.RunComplete, RCA: []byte(`{"summary":"newer","suspectChangeId":"ext-new"}`)}
+	if got, _ := found([]incidents.Run{newer, old}); got == nil || got.SuspectID != "" {
+		t.Errorf("the newer answer = %+v; want no suspect", got)
+	}
+	if got, _ := found([]incidents.Run{{State: incidents.RunFailed}, old}); got == nil || got.SuspectID != "ext-old" {
+		t.Errorf("the older answer = %+v; want ext-old", got)
+	}
+}
+
 func TestALinkOfAToolSaysWhereItGoes(t *testing.T) {
 	for link, want := range map[string]string{
 		"https://grafana.example.com/explore?left=1": "grafana.example.com", "http://git.example.com:3000/x": "git.example.com:3000",
