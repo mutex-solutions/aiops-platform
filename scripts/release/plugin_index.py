@@ -18,7 +18,6 @@ import difflib
 import hashlib
 import html
 import http.client
-import io
 import json
 import math
 import os
@@ -29,6 +28,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -44,6 +44,7 @@ PUBLIC_KEY = Path(__file__).resolve().parents[2] / "docs/release.pub"
 REF = f"refs/heads/{BRANCH}"
 INDEX, LAST, SUFFIX = "index.json", "last.json", ".sigstore.json"
 MAX_DOCUMENT, MAX_BUNDLE = 16 << 20, 64 << 10
+MAX_PAGE, MAX_WORD = 900 << 10, 300  # a summary of a step holds 1 MiB
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 COMMIT_ID = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
@@ -370,23 +371,30 @@ def judge(work, data):
     return doc, old, plugins, old_data, changes(before, plugins)
 
 
-def pre(title, lines, budget, kept):
+def visible(text):
+    # Of what a font does not show, such as a mark that turns the direction of a line, the reader sees the code.
+    return "".join(c if unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp") else
+                   f"\\u{ord(c):04x}" if ord(c) < 1 << 16 else f"\\U{ord(c):08x}" for c in text)
+
+
+def one_line(word):
+    text = json.dumps(word)[1:-1]
+    return text if len(text) <= MAX_WORD else f"{text[:MAX_WORD]}... ({len(text) - MAX_WORD} characters more)"
+
+
+def pre(title, lines, budget):
     heading, ending = f"\n### {title}\n\n<pre>\n", "</pre>\n"
-    budget -= len(heading) + len(ending) + 128
+    budget -= len(heading) + len(ending)
     parts, missing = [heading], 0
     for line in lines:
-        if not missing:
-            escaped = html.escape(line).replace("`", "&#96;")
-            size = len(escaped.encode("utf-8"))
-            if size <= budget:
-                parts.append(escaped)
-                budget -= size
-                continue
-        missing += 1
-    parts.append(ending)
-    if missing:
-        parts.append(f"\n{missing} lines omitted; {kept}.\n")
-    return "".join(parts)
+        escaped = html.escape(visible(line)).replace("`", "&#96;") + "\n"
+        size = len(escaped.encode("utf-8"))
+        if missing or size > budget:
+            missing += 1
+            continue
+        parts.append(escaped)
+        budget -= size
+    return "".join([*parts, ending]), missing
 
 
 def candidate(work):
@@ -408,20 +416,19 @@ def review(work, commit):
         if COMMIT_ID.fullmatch(parent):
             page += f"- Previous publication: [{parent}](https://github.com/{PLATFORM}/commit/{parent})\n"
     page += f"- Entries: [{commit}](https://github.com/mutex-solutions/aiops-plugin-index/commit/{commit})\n"
-    diff = difflib.unified_diff(list(io.StringIO(old_data.decode("utf-8"))), list(io.StringIO(data.decode("utf-8"))),
-                                fromfile=LAST, tofile=INDEX)
-    findings = work / "findings.txt"
-    limit = (900 << 10) - 1
-    whole = "the artifact `candidate` has the whole candidate"
-    page += pre("Changes", (line + "\n" for word in words or ["none in the entries"] for line in word.split("\n")), limit - len(page.encode()) - 512, whole)
-    section = limit - len(page.encode()) - 256
-    if findings.is_file():
-        with findings.open(encoding="utf-8", errors="replace") as lines:
-            page += pre("Findings", lines, section, "the artifact `candidate` has all findings")
-    else:
-        page += pre("Findings", [], section, "")
-    page += pre("Diff", diff, limit - len(page.encode()), whole)
-    sys.stdout.buffer.write(page.encode("utf-8"))
+    findings = read(work / "findings.txt", MAX_PAGE, "the findings do not fit on the page").decode("utf-8", errors="replace")
+    parts = ""
+    for title, lines in (("Changes", map(one_line, words or ["none in the entries"])), ("Findings", findings.removesuffix("\n").split("\n"))):
+        part, missing = pre(title, lines, MAX_PAGE - len((page + parts).encode()))
+        if missing:
+            raise Refused(f"{missing} lines of the part {title} do not fit on the page: publish fewer changes at once")
+        parts += part
+    diff = difflib.unified_diff(*(text.decode("utf-8").removesuffix("\n").split("\n") if text else [] for text in (old_data, data)),
+                                fromfile=LAST, tofile=INDEX, lineterm="")
+    part, missing = pre("Diff", diff, MAX_PAGE - len((page + parts).encode()) - 256)
+    if missing:
+        page += f"\n**The difference below is cut: {missing} lines are missing. The artifact `candidate` has the whole document.**\n"
+    sys.stdout.buffer.write((page + parts + part).encode("utf-8"))
     if output := os.environ.get("GITHUB_OUTPUT"):
         with open(output, "a", encoding="utf-8") as file:
             file.write(f"sha256={sha}\n")

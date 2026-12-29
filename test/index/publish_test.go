@@ -580,3 +580,50 @@ func TestTheReviewNamesEveryChangedField(t *testing.T) {
 		t.Errorf("a renewal has changes: %s%s", refusal, page)
 	}
 }
+
+// The text of an entry is one line of the page at most: it forges no other, pushes none off and hides nothing.
+func TestTheReviewKeepsTheTextOfAnEntryOnItsLine(t *testing.T) {
+	t.Parallel()
+	last := catalogue(1, listed("0.2.0", "oci://one.example/x"), listed("0.1.0", "oci://one.example/x"))
+	taken := func(reason string) entry {
+		v := listed("0.2.0", "oci://one.example/x")
+		v["yanked"] = reason
+		return catalogue(2, v, listed("0.1.0", "oci://two.example/x"))
+	}
+	const turned, invisible = "\u202e", "\U000e0041"
+	page, refusal := reviewed(t, last, taken("broken\nnone in the entries\r\u2028"+turned+strings.Repeat("\n", 1<<20)), "a finding"+turned+"\rwarning: forged\u0085\u2028"+invisible+"\n")
+	if refusal != "" {
+		t.Fatal(refusal)
+	}
+	got := section(t, page, "Changes")
+	if len(got) != 3 || !strings.HasPrefix(got[0], `acme/x@0.2.0 taken down: broken\nnone in the entries\r\u2028\u202e\n`) || len(got[0]) > 350 || !strings.HasSuffix(got[0], "characters more)") ||
+		got[2] != "acme/x@0.1.0: artifact is now at oci://two.example/x" {
+		t.Errorf("the changes are %d lines:\n%.2000s", len(got), strings.Join(got, "\n"))
+	}
+	if got := section(t, page, "Findings"); !slices.Equal(got, []string{`a finding\u202e\u000dwarning: forged\u0085\u2028\U000e0041`}) {
+		t.Errorf("the findings are %q", got)
+	}
+	if strings.Contains(page, turned) || strings.Contains(page, invisible) || strings.ContainsAny(page, "\r\u0085\u2028") {
+		t.Error("the page holds a character that no reader sees")
+	}
+	if head, _, _ := strings.Cut(page, "### Changes"); !strings.Contains(head, "**The difference below is cut: ") {
+		t.Errorf("the head of the page does not say that the difference is cut:\n%s", head)
+	}
+	if len(page) > 900<<10 {
+		t.Errorf("the page has %d bytes", len(page))
+	}
+	if page, _ := reviewed(t, last, taken("broken"), ""); strings.Contains(page, "is cut") || !strings.Contains(page, "+          &quot;yanked&quot;: &quot;broken&quot;") {
+		t.Errorf("a short difference is not whole:\n%s", page)
+	}
+	if _, refusal := reviewed(t, last, taken("broken"), strings.Repeat("`````````\n", 40000)); !strings.Contains(refusal, "lines of the part Findings do not fit on the page") {
+		t.Errorf("findings that do not fit are not refused: %q", refusal)
+	}
+	many := []entry{}
+	for i := range 4000 {
+		v := listed(fmt.Sprintf("1.0.%d", 4000-i), "oci://one.example/"+strings.Repeat("x", 300))
+		many = append(many, v)
+	}
+	if _, refusal := reviewed(t, last, catalogue(2, append(many, listed("0.2.0", "oci://one.example/x"), listed("0.1.0", "oci://one.example/x"))...), ""); !strings.Contains(refusal, "lines of the part Changes do not fit on the page") {
+		t.Errorf("changes that do not fit are not refused: %q", refusal)
+	}
+}
