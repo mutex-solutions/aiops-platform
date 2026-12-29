@@ -135,6 +135,8 @@ func faulty(e json.RawMessage) bool { return len(e) > 0 && string(e) != "null" }
 
 // written are the fields of a chat request that a config does not set by Extra: those of body, and n, since one
 // choice is read.
+//
+//kernelcheck:allow-var a list, which nothing writes
 var written = []string{"model", "messages", "tools", "tool_choice", "response_format", "max_tokens", "max_completion_tokens", "temperature", "stop", "stream", "stream_options", "n"}
 
 // Writes reports whether field is one of them, in any case: some servers read a name without regard to it.

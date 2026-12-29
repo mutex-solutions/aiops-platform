@@ -512,6 +512,7 @@ entries:
       - {source: "golang.org/x/mod@v0.42.0 LICENSE (BSD-3-Clause, Copyright 2009 The Go Authors), PATENTS and go.mod", read: "2026-11-24", version: v0.42.0}
     mark: needs-approval
     importers:
+      - {dir: lab/board, decision: "ADR-070 decision 12: the versions of the releases in their order"}
       - {dir: internal/authoring, decision: "ADR-047 decision 1; ADR-044, Consequences: the module zip of the toolbox, for the module layer and the SBOM of in-process code"}
       - {dir: internal/builder, decision: "ADR-044 decisions 7, 8, 10, 16 and 23: the scratch go.mod, the module zips and their h1 sums, the strict versions, the toolchain module and the served go.mod copies"}
       - {dir: cmd/aiopsctl, decision: "ADR-044 decision 9: the case of dist build fills a module source with module zips, as a site does"}
@@ -1350,6 +1351,7 @@ entries:
     importers:
       - {dir: plugins/identity-oidc, decision: "ADR-066 decision 4: the one row that wraps it"}
       - {dir: plugins/identity-link-slack, decision: "ADR-066, the addition on the Slack bundle: the client of the sign-in, and the check of the token of Slack"}
+      - {dir: lab/estate/people, tests: true, decision: "ADR-070 decision 3: the test of the sign-in service of the lab reads its answers as identity-oidc does"}
     contains:
       - {module: github.com/go-jose/go-jose/v4, version: v4.1.6, licence: Apache-2.0 AND BSD-3-Clause}
     default: true
@@ -1519,6 +1521,7 @@ entries:
       - {dir: plugins/identity-oidc, decision: "ADR-066 decision 4: the key set of the issuer, and the tokens that its tests sign"}
       - {dir: plugins/identity-link-slack, tests: true, decision: "ADR-066, the addition on the Slack bundle: the tokens that its tests sign"}
       - {dir: plugins/auth, decision: "ADR-068 decision 31: the signatures and the key sets of the tokens that the gateway takes"}
+      - {dir: lab/estate/people, decision: "ADR-070 decision 3: the issuer of the lab signs its tokens"}
     default: true
 
   # The client of the Model Context Protocol (ADR-047 decision 76; ADR-004 decision 7), linked in
