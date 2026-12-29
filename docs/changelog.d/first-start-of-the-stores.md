@@ -5,3 +5,4 @@
 ### Fixed
 
 - **The stores wait for the object store** in place of ending and starting again until it answers. At the first start of a site, that of profiles, of logs or of traces could end when the object store came up later.
+- **`aiopsctl dist build` gives some 2.5 GB of memory back** before it compiles, which it held after its scan of the program.
