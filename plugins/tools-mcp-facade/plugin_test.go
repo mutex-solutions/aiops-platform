@@ -49,8 +49,7 @@ type site struct {
 	reg     harnesses.Registry
 	reads   tools.Registry
 	url     string
-	entered chan string
-	release chan struct{}
+	entered chan begun
 	commit  func(rows, unmounted []composition.Row)
 	dir     *tenantsfake.Fake
 	row     *kernel.Fiber
@@ -59,7 +58,7 @@ type site struct {
 // newSite mounts the row beside the dispatcher of the fakes, or beside the one given.
 func newSite(t *testing.T, other ...kernel.Plugin) *site {
 	t.Helper()
-	s := &site{T: t, root: kerneltest.New(t), entered: make(chan string), release: make(chan struct{})}
+	s := &site{T: t, root: kerneltest.New(t), entered: make(chan begun)}
 	world := conformance.Around(t, s.root)
 	s.dir = world.Tenants
 	_, dispatcher := harnessesfake.NewOnSite()
@@ -134,14 +133,22 @@ func (s *site) harness() {
 
 type held struct{ *site }
 
+// begun is a run that waits, and what lets that one go on: with one channel for all, the end of one run could
+// let another one go.
+type begun struct {
+	id string
+	on chan struct{}
+}
+
 func (held) Describe() *harnesses.Descriptor {
 	return &harnesses.Descriptor{ID: "test/held", Version: "1", Kinds: harnesses.Kinds(), Instance: "one", Departures: []harnesses.Departure{harnesses.InstanceKey}}
 }
 
 func (h held) Run(ctx context.Context, req *harnesses.Request, out harnesses.Sink) error {
-	h.entered <- req.Run.ID
+	on := make(chan struct{})
+	h.entered <- begun{req.Run.ID, on}
 	select {
-	case <-h.release:
+	case <-on:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -160,12 +167,13 @@ func (s *site) open(tenant string) (run string, end func() *harnesses.Result) {
 		}
 		ended <- r
 	}()
+	var b begun
 	select {
-	case run = <-s.entered:
+	case b = <-s.entered:
 	case r := <-ended:
 		s.Fatalf("the run of %s ends as %+v", tenant, r)
 	}
-	return run, func() *harnesses.Result { s.release <- struct{}{}; return <-ended }
+	return b.id, func() *harnesses.Result { close(b.on); return <-ended }
 }
 
 type keyed struct{ key, run string }
