@@ -563,7 +563,7 @@
     {
       "id": 6,
       "title": "Analysis",
-      "description": "Each investigation, the last one first. What came after it began is not in its answer.",
+      "description": "Each investigation, newest first, with its evidence and any suspect change it was shown. Events after the investigation began are not in its answer.",
       "type": "table",
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -889,6 +889,51 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "Evidence"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Suspect change"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open",
+                    "url": "/d/aiops-changes?var-change=${__value.raw:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Suspect at"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "Next"
             },
             "properties": [
@@ -917,7 +962,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT n AS \"No\", state AS \"State\", coalesce(summary, text) AS \"Summary\", cause AS \"Cause\", follow_ups AS \"Next\", flags AS \"Marks\", alerts_after + changes_after AS \"Came after\", ended_at AS \"Ended\", harness AS \"Harness\", run_id AS \"Run\" FROM casefile.investigation_view WHERE incident_id = ${incident:sqlstring} ORDER BY n DESC"
+          "rawSql": "SELECT i.n AS \"No\", i.state AS \"State\", coalesce(i.summary, i.text) AS \"Summary\", i.cause AS \"Cause\", i.follow_ups AS \"Next\", i.flags AS \"Marks\", i.alerts_after + i.changes_after AS \"Came after\", i.ended_at AS \"Ended\", i.harness AS \"Harness\", i.run_id AS \"Run\", i.evidence AS \"Evidence\", i.suspect_change_id AS \"Suspect change\", c.summary AS \"Suspect details\", c.targets AS \"Suspect targets\", c.at AS \"Suspect at\" FROM casefile.investigation_view i LEFT JOIN change_hub.change_view c ON c.id = i.suspect_change_id WHERE i.incident_id = ${incident:sqlstring} ORDER BY i.n DESC"
         }
       ]
     },

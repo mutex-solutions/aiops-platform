@@ -1027,9 +1027,8 @@ entries:
     form: process
     behind: none
     images:
-      - {ref: "postgres:16.15-trixie@sha256:43f9275df91e012c3da3d86bea5d7bb5e67a473296cc906c5f9e80b8176b1a37", key: "kernel-db of deploy/compose and the default test store of CI"}
-      - {ref: "postgres:18.7-trixie@sha256:07315615d76e42127d2030b527f049d8a0af49e64f2b6fe6fcde26f9ce4bf786", key: postgres-18}
-    pin: 16.15-trixie # default; postgres-18 pins 18.7-trixie above
+      - {ref: "postgres:16.15-trixie@sha256:43f9275df91e012c3da3d86bea5d7bb5e67a473296cc906c5f9e80b8176b1a37", key: "kernel-db of deploy/compose, and the postgres service of the CI jobs"}
+    pin: 16.15-trixie
     # The PostgreSQL licence in the core COPYRIGHT and MIT for the packaging of the
     # Docker Official Image; its base layers are not read, so the image never ships.
     licence: PostgreSQL AND MIT
@@ -1039,9 +1038,27 @@ entries:
       - {condition: "Pulled by digest, by CI and by the user of deploy/compose, never shipped or mirrored, since its base layers are not read; the two licence texts are beside the compose file", row: L5}
     evidence:
       - {source: "s0-reference-pins.md:92-97, the core COPYRIGHT and the packaging LICENSE, each recorded by its hash: SHA-256 3d6af92ff8a4c2cdf69afb1cf44edea727922f5cd0cf8b5f72b11cdecac8fdfd and 87ffd2c45e3f90cfa3407b5c40ef8333e87c3e875e4895f8b64df758198deafc", read: "2026-11-23", version: 16.15-trixie}
-      - {source: "Docker Official Image registry: the linux/amd64 manifest pinned above, with config sha256:d476eb14946f8bdb46d61e914fdba97ba0d471db07f0d96b111235dff4b1489c and PG_VERSION 18.7-1.pgdg13+5; packaging at docker-library/postgres 5f4fd2610c1a678ef1bc7ec2962e39f32d895387. The core COPYRIGHT and packaging LICENSE were not read again for 18", read: "2026-12-30", version: 18.7-trixie}
     mark: needs-approval
     default: true
+
+  # The server of the CI job postgres-18 (ADR-064, the addition of 2026-12-30). No site pulls it, so it is an
+  # entry of its own, which the mirror list leaves out.
+  - id: postgresql-18
+    names: [postgresql-18]
+    form: process
+    behind: none
+    images:
+      - {ref: "postgres:18.7-trixie@sha256:07315615d76e42127d2030b527f049d8a0af49e64f2b6fe6fcde26f9ce4bf786", key: postgres-18}
+    pin: 18.7-trixie
+    licence: PostgreSQL AND MIT
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "Pulled by digest, by CI alone, never shipped or mirrored, since its base layers are not read", row: L5}
+    evidence:
+      - {source: "Docker Official Image registry: the linux/amd64 manifest pinned above, with config sha256:d476eb14946f8bdb46d61e914fdba97ba0d471db07f0d96b111235dff4b1489c and PG_VERSION 18.7-1.pgdg13+5; packaging at docker-library/postgres 5f4fd2610c1a678ef1bc7ec2962e39f32d895387. The core COPYRIGHT and packaging LICENSE were not read again for 18", read: "2026-12-30", version: 18.7-trixie}
+    mark: needs-approval
+    default: false
 
   # The engine of sqlfake on a machine with no container runtime and no DSN (ADR-064
   # decisions 37 and 52): the binaries of PostgreSQL 16.15 for linux/amd64, with the 30

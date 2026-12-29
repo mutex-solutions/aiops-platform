@@ -36,14 +36,14 @@ func repositoryRegister(t testing.TB) register {
 }
 
 func TestThePostgres18StoreUsesTheRegisteredImage(t *testing.T) {
-	e := entryOf(t, repositoryRegister(t), "postgresql")
+	e := entryOf(t, repositoryRegister(t), "postgresql-18")
 	if !slices.Contains(e.Images, image{Ref: container.Postgres18Image, Key: "postgres-18"}) {
-		t.Error("the postgresql entry does not pin the image of the postgres-18 job")
+		t.Error("the entry postgresql-18 does not pin the image of the postgres-18 job")
 	}
 	if !slices.ContainsFunc(e.Evidence, func(ev evidence) bool {
 		return ev.Version == "18.7-trixie" && strings.Contains(ev.Source, container.Postgres18ConfigID)
 	}) {
-		t.Error("the postgresql entry does not record the config ID of the postgres-18 image")
+		t.Error("the entry postgresql-18 does not record the config ID of the postgres-18 image")
 	}
 }
 

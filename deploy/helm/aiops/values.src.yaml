@@ -62,7 +62,8 @@ kernel:
   # object store and the certificates. secrets.sh writes it, or an external store does: the install page
   # (docs/install/self-host-full.md, "Secrets from GitOps or an external store") lists each Secret with its keys.
   secret: aiops-kernel
-  # Row patches in YAML, the layer above the profile and the bundles.
+  # Row patches in YAML, the layer above the profile and the bundles. config replaces the whole config of a row,
+  # with what this chart wrote there, such as the people; set replaces the fields that it names and no other.
   patch: |
     []
   # Authorities in PEM by which the kernel checks what it calls outside of the cluster, such as an issuer or a
