@@ -251,7 +251,7 @@ func TestADiagnosticNeverQuotesAValue(t *testing.T) {
 	} {
 		b.files["bad.yml"] = &fstest.MapFile{Data: []byte("- {id: user, config: {token: " + value + "}}\n")}
 		r, err := tb.Render(t.Context(), launch.RenderRequest{Home: "/h", Profile: "p", Patches: []string{"/h/bad.yml"}})
-		if err != nil || len(r.Diagnostics) != 1 || r.Diagnostics[0].Check != "compose" || r.Diagnostics[0].File != "h/bad.yml" || r.Diagnostics[0].Line != 1 {
+		if err != nil || len(r.Diagnostics) != 1 || r.Diagnostics[0].Check != "compose" || r.Diagnostics[0].File != "h/bad.yml" || r.Diagnostics[0].Line != 1 && name != "an alias" { // of which yaml gives no line
 			t.Errorf("%s: %+v, %v", name, r.Diagnostics, err)
 			continue
 		}
