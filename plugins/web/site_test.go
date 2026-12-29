@@ -183,6 +183,71 @@ func TestEachSectionOfTheSiteAsksForItsPermission(t *testing.T) {
 	}
 }
 
+func TestTheLandingDoesNotSendPeopleToNowWithoutATenantRole(t *testing.T) {
+	l := looked(t)
+	l.platformAdmin("platform")
+	l.platformAdmin("both")
+	l.bind("both", tenants.TenantAdmin)
+	l.bind("tenant", tenants.TenantAdmin)
+	for _, c := range []struct {
+		who, says string
+		code      int
+	}{
+		{"platform", "The Plugins page is not available yet.", 403},
+		{"nobody", "Ask whoever runs this site for a role.", 403},
+		{"tenant", "", 303},
+		{"both", "", 303},
+	} {
+		b := l.browser()
+		if out := b.signs(c.who, ""); out.code != 303 || out.header.Get("Location") != "/ui/" {
+			t.Fatalf("sign-in of %s = %d %q", c.who, out.code, out.header.Get("Location"))
+		}
+		out := b.do("GET", "/ui/")
+		if out.code != c.code || c.code == 303 && out.header.Get("Location") != "/ui/now" || c.code == 403 && out.header.Get("Location") != "" {
+			t.Errorf("landing for %s = %d %q", c.who, out.code, out.header.Get("Location"))
+		}
+		if c.says != "" {
+			has(t, c.who, out.body, true, c.says, l.idp.server.URL+"#"+c.who)
+		}
+	}
+}
+
+func TestARefusedPageNamesItsRolesAndGivesALinkToSend(t *testing.T) {
+	l := looked(t)
+	l.bind("tenant", tenants.TenantAdmin)
+	l.bind("operator", tenants.Operator)
+	l.platformAdmin("platform")
+	const page = "/ui/incidents/i-1"
+	for _, who := range []string{"tenant", "platform", "nobody"} {
+		b := signedIn(l.site, who)
+		first := b.do("GET", page+"?after=123")
+		if first.code != 303 {
+			t.Fatalf("the incident for %s = %d", who, first.code)
+		}
+		out := b.do("GET", first.header.Get("Location"))
+		if out.code != 403 {
+			t.Errorf("the refusal for %s = %d", who, out.code)
+		}
+		has(t, who, out.body, true, "This is for the roles viewer, operator, approver.", `href="`+siteURL+page+`"`, l.idp.server.URL+"#"+who)
+		has(t, who, out.body, false, "after=123")
+	}
+	seeded(l.site, "")
+	if out := signedIn(l.site, "operator").do("GET", page); out.code != 200 {
+		t.Errorf("the link for an operator = %d", out.code)
+	}
+	b := signedIn(l.site, "tenant")
+	if out := b.posts(page+"/resolve", "", ours...); out.code != 303 || out.header.Get("Location") != "/ui/?code=403" {
+		t.Errorf("the refused form = %d %q", out.code, out.header.Get("Location"))
+	}
+	for _, at := range []string{"/ui/?code=403", "/ui/?code=403&to=/ui/sign-out", "/ui/?code=403&to=https://example.org/ui/now"} {
+		out := b.do("GET", at)
+		if out.code != 403 {
+			t.Errorf("%s = %d", at, out.code)
+		}
+		has(t, at, out.body, false, "Send this link")
+	}
+}
+
 func TestTheSiteOfAnotherTenant(t *testing.T) {
 	l := looked(t)
 	seededSite(l, "")

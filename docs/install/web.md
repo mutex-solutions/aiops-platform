@@ -84,6 +84,15 @@ Each section of a page, and each button, asks for the permission of the API rout
 you bind (`viewer`, `operator`, `approver`, `tenant-admin`). Whoever lacks the role reads which one it takes. A person
 with no role gets a page that names the subject to bind.
 
+If a role does not open a page, the refusal names the roles that can open it and gives a link to send, without the
+query. A refused form is not sent again.
+
+Without a requested page, people with a tenant role that opens Now go there after sign-in. A `platform-admin`
+without a tenant role stays at the landing. The Plugins administration page is not available yet; plugin
+management still uses the internal listener. Naming a `platform-admin` does not turn on the web interface.
+See the [installation guide](self-host-full.md) to name a
+`platform-admin`. Existing `tenant-admin` grants do not gain that role on upgrade.
+
 | What | Role |
 |---|---|
 | Incidents, pages, changes, findings; the steps of an investigation | `viewer`, `operator`, `approver` |

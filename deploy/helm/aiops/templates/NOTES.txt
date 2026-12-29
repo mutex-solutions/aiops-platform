@@ -30,13 +30,16 @@ address holds a token, as many have one in the path, move it:
 {{- end }}
 {{- end }}
 {{- with .Values.kernel }}
-{{- if not (and .people.approvers .model.url .notices .leases.enabled .clusterName) }}
+{{- if not (and .people.issuer .people.approvers .people.platformAdmins .model.url .notices .leases.enabled .clusterName) }}
 
 NOT SET YET, each a value of the chart:
 {{- if not .people.issuer }}
   kernel.people            nobody can sign in, so nobody asks, approves or hands over a secret
 {{- else if not .people.approvers }}
   kernel.people.approvers  nobody approves an action, unless the first administrator names one
+{{- end }}
+{{- if not .people.platformAdmins }}
+  kernel.people.platformAdmins  no platform-admin is named to manage plugins
 {{- end }}
 {{- if not .model.url }}
   kernel.model             no question is answered and no incident is investigated
@@ -51,6 +54,9 @@ NOT SET YET, each a value of the chart:
 {{- end }}
 {{- end }}
 {{- end }}
+
+An upgrade does not turn a tenant-admin into a platform-admin. To grant that role, name the claim sub in
+kernel.people.platformAdmins. Leaving the list empty does not revoke an existing grant.
 
 {{ if .Values.gateway.enabled -}}
 Once the first tenant is there, some minutes after the first start, this makes the service tokens by which the

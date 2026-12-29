@@ -69,8 +69,9 @@ kernel:
   # What nobody can guess of a site; the notes name each that is not set, and what stands still without it.
   # The people of the site: the OpenID Connect issuer, as its tokens name it, the audience of the tokens,
   # the claim sub of each person who gets the roles tenant-admin and operator, and of each one with the role
-  # approver, since nobody approves what he asked for himself.
-  people: {issuer: "", audience: aiops, admins: [], approvers: []}
+  # approver, since nobody approves what he asked for himself. Only platformAdmins names people who
+  # can manage plugins. It is empty by default, even on an upgrade.
+  people: {issuer: "", audience: aiops, admins: [], approvers: [], platformAdmins: []}
   # The model: a server of the OpenAI-compatible API, with its version, such as https://models.example.com/v1,
   # the id of the model there, and its price in dollars for a million tokens, each in quotes, "0" for one that
   # costs nothing. Its key, where it asks for one, is handed over by connect.sh --secrets.

@@ -74,7 +74,8 @@ deploy/compose/self-host-full/prepare.sh \
   --home "$AIOPS_HOME" --state /srv/aiops/state --bootstrap <release>/bootstrap.sql \
   --edge-host aiops.example.com \
   --platform-health https://pager.example.org/<token> \
-  --issuer https://login.example.org/realms/it --audience aiops --admin <sub of the first administrator> --approver <sub of another person> \
+  --issuer https://login.example.org/realms/it --audience aiops --admin '<sub of the first administrator>' \
+  --platform-admin '<sub of the first administrator>' --approver '<sub of another person>' \
   --model-url https://models.example.com/v1 --model <id> --model-price 0.5,0.05,1.5 --model-key <file> \
   --cluster prod=prod \
   --notices https://hooks.example.org/<token>
@@ -89,6 +90,11 @@ calls a public address. A later run keeps it.
 
 Once a day the site asks the project for its newest version, and first after a whole day.
 `AIOPS_UPDATE_CHECK=off` in the environment of this command [turns that off](#the-update-check).
+
+`--platform-admin` names who can manage plugins. Give it once for each subject, with `--issuer` and `--admin`.
+It names nobody by default. On an installed site, rerun step 3 with the issuer, audience and full lists of people,
+including the new `--platform-admin` entries, then run the command it prints to restart the kernel. A run without
+people options keeps the old answers and grants no new role on upgrade.
 
 It ends with `NOT SET YET` and what is missing, if anything is.
 
@@ -175,7 +181,12 @@ PGOPTIONS='-c aiops.bootstrap_role_prefix=aiops_' psql -v ON_ERROR_STOP=1 -h db.
 platformHealth: {receiver: {secret: aiops-alert-router}}
 networkPolicy: {clusterRanges: [<nodes>, <pods>, <services>]}
 kernel:
-  people: {issuer: "https://login.example.org/realms/it", audience: aiops, admins: ["<sub of the first administrator>"], approvers: ["<sub of another person>"]}
+  people:
+    issuer: "https://login.example.org/realms/it"
+    audience: aiops
+    admins: ["<sub of the first administrator>"]
+    platformAdmins: ["<sub of the first administrator>"]
+    approvers: ["<sub of another person>"]
   model: {url: "https://models.example.com/v1", id: "<id>", price: {input: "0.5", cachedInput: "0.05", output: "1.5"}}
   notices: true
   # The name that the label cluster of the alerts of this cluster has, and the namespaces whose workloads an
@@ -196,6 +207,10 @@ helm install aiops aiops-0.1.1.tgz -n aiops-backends -f values.yaml
 An issuer or a model with a certificate of your own authority needs `--set-file kernel.authorities=<file in PEM>` here and
 at each later upgrade, or the text under `kernel.authorities` of the values. The public ones stay trusted beside it. The
 notes name each value that is not set, and what stands still without it.
+
+`kernel.people.platformAdmins` names who can manage plugins. It is empty by default. On an existing release, add
+the subjects you choose to the site's values and apply them with `helm upgrade`. An upgrade does not turn anyone
+in `admins` or `approvers` into a `platform-admin`.
 
 Once a day the site asks the project for its newest version, and first after a whole day. `updateCheck: "off"` under
 `kernel` of the values [turns that off](#the-update-check).
@@ -275,6 +290,11 @@ curl --cacert <certificate> -X PUT -H "Authorization: Bearer $AIOPS_API_TOKEN" \
 On the machine of part A the certificate is the field `certificate` of `$AIOPS_HOME/run/admin.json`. On a cluster it
 is the key `ca.pem` of the Secret `aiops-authority`, and `kubectl -n aiops port-forward deployment/kernel 8081` opens
 the address.
+
+**Plugin managers.** The installers grant `platform-admin` at the next start only to the people you name for it. This grant is
+separate from tenant roles. Leaving a name out of later install settings does not revoke a grant, and putting it
+back does not restore a revoked grant. Plugin management is still on the internal listener. See
+[Who sees what](web.md#who-sees-what) for the web landing.
 
 **The dashboards** are at port 3000 of the machine, or behind the service `dashboard-ui`. The user is `admin`, and the
 password is in `dashboard-ui/admin-password` of the state directory or in the Secret `aiops-dashboard-ui`. To have

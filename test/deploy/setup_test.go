@@ -49,7 +49,7 @@ func answers(t *testing.T) (dir, home, state string, all []string) {
 		}
 	}
 	return dir, home, state, []string{"--bootstrap", dir + "/bootstrap.sql", "--platform-health", "none", "--authorities", dir + "/authorities.pem",
-		"--issuer", "https://login.example.org/realms/it", "--admin", "ann", "--admin", "auth0|7", "--approver", "bob",
+		"--issuer", "https://login.example.org/realms/it", "--admin", "ann", "--admin", "auth0|7", "--approver", "bob", "--platform-admin", "ann", "--platform-admin", "release",
 		"--model-url", "https://models.example.com/v1", "--model", "org/model-1", "--model-price", "0.5,0.05,1.5", "--model-key", dir + "/model.key", "--model-tokens", "65536,8192",
 		"--cluster", "prod=" + dir + "/prod", "--cluster", "lab=" + dir + "/lab", "--notices", dir + "/notices"}
 }
@@ -154,7 +154,8 @@ func TestPrepareAsksForWhatNobodyCanGuess(t *testing.T) {
 	for id, want := range map[string][]string{
 		"identity-oidc": {"enabled true", `"issuer":"https://login.example.org/realms/it"`, `"audience":"aiops"`, `"tenant":"default"`},
 		"tenant-directory": {`{"role":"tenant-admin","subject":"https://login.example.org/realms/it#ann"}`, `{"role":"operator","subject":"https://login.example.org/realms/it#ann"}`,
-			`{"role":"tenant-admin","subject":"https://login.example.org/realms/it#auth0|7"}`, `{"role":"approver","subject":"https://login.example.org/realms/it#bob"}`},
+			`{"role":"tenant-admin","subject":"https://login.example.org/realms/it#auth0|7"}`, `{"role":"approver","subject":"https://login.example.org/realms/it#bob"}`,
+			`{"role":"platform-admin","subject":"https://login.example.org/realms/it#ann"}`, `{"role":"platform-admin","subject":"https://login.example.org/realms/it#release"}`},
 		"llm-provider-openai-compatible":                  {"enabled true", `"baseURL":"https://models.example.com/v1"`},
 		"llm-gateway":                                     {`"provider":"openai-compatible"`, `"model":"org/model-1"`, `"cachedInputPerMillion":"0.05"`, `"inputPerMillion":"0.5"`, `"outputPerMillion":"1.5"`, `"contextTokens":65536`, `"outputTokens":8192`},
 		"notifier-webhook":                                {`"url":"${file:notices-url}"`, `"receives":["incidents","approvals","digests","pages"]`},
@@ -167,6 +168,9 @@ func TestPrepareAsksForWhatNobodyCanGuess(t *testing.T) {
 				t.Errorf("the row %s has %s, want %s", id, got[id], w)
 			}
 		}
+	}
+	if n := strings.Count(got["tenant-directory"], `"role":"platform-admin"`); n != 2 {
+		t.Errorf("the directory names %d platform admins, want 2", n)
 	}
 	files := map[string]string{"refs/notices-url": "https://hooks.example.org/aiops?token=of-the-hook", "refs/clusters/prod/read/token": "reads.prod", "refs/clusters/prod/issuer/token": "issues.prod",
 		"refs/clusters/lab/read/token": "reads.lab", "secrets/llm-provider-openai-compatible/api-key": "key-of-the-model"}
@@ -232,6 +236,25 @@ func TestPrepareAsksForWhatNobodyCanGuess(t *testing.T) {
 	}
 }
 
+func TestPrepareDoesNotPromoteATenantAdminOnUpgrade(t *testing.T) {
+	dir, home, state, _ := answers(t)
+	people := []string{"--issuer", "https://login.example.org", "--admin", "ann", "--approver", "bob"}
+	if out, err := prepared(t, home, state, append([]string{"--bootstrap", dir + "/bootstrap.sql", "--platform-health", "none"}, people...)...); err != nil {
+		t.Fatalf("the first run: %v\n%s", err, out)
+	}
+	patch := state + "/patch/aiops.patch.yml"
+	before := read(t, patch)
+	out, err := prepared(t, home, state)
+	if err != nil || read(t, patch) != before || strings.Contains(before, "role: platform-admin") ||
+		!strings.Contains(out, "An upgrade does not turn a tenant-admin into a platform-admin") || !strings.Contains(out, "no platform-admin is named to manage plugins") {
+		t.Fatalf("the upgrade without a name: %v\n%s", err, out)
+	}
+	out, err = prepared(t, home, state, append(people, "--platform-admin", "ann")...)
+	if err != nil || !strings.Contains(out, "--force-recreate kernel") || !strings.Contains(read(t, patch), `{subject: "https://login.example.org#ann", role: platform-admin}`) {
+		t.Fatalf("the upgrade with a name: %v\n%s", err, out)
+	}
+}
+
 // An answer that is half of one, or that could write a line of the patch, is refused before anything is written.
 func TestPrepareRefusesHalfAnAnswer(t *testing.T) {
 	dir, home, state, all := answers(t)
@@ -243,6 +266,12 @@ func TestPrepareRefusesHalfAnAnswer(t *testing.T) {
 		"a person with no issuer":        {[]string{"--admin", "ann"}, "--issuer"},
 		"an issuer in clear":             {[]string{"--issuer", "http://login.example.org", "--admin", "ann"}, "https"},
 		"a person that is YAML":          {[]string{"--issuer", "https://login.example.org", "--admin", `a", role: x`}, "--admin"},
+		"platform admin with no issuer":  {[]string{"--platform-admin", "ann"}, "--issuer"},
+		"platform admin with no admin":   {[]string{"--issuer", "https://login.example.org", "--platform-admin", "ann"}, "--admin"},
+		"platform admin with none":       {[]string{"--issuer", "none", "--admin", "ann", "--platform-admin", "ann"}, "--issuer"},
+		"a fragment in the issuer":       {[]string{"--issuer", "https://login.example.org#other", "--admin", "ann", "--platform-admin", "ann"}, "--issuer"},
+		"a two-line platform admin":      {[]string{"--issuer", "https://login.example.org", "--admin", "ann", "--platform-admin", "ann\nbob"}, "claim sub"},
+		"the same platform admin twice":  {[]string{"--issuer", "https://login.example.org", "--admin", "ann", "--platform-admin", "ann", "--platform-admin", "ann"}, "twice"},
 		"a model with no price":          {[]string{"--model-url", "https://models.example.com/v1", "--model", "m"}, "--model-price"},
 		"a price of two numbers":         {[]string{"--model-url", "https://models.example.com/v1", "--model", "m", "--model-price", "1,2"}, "--model-price"},
 		"a model that is a reference":    {[]string{"--model-url", "https://models.example.com/v1", "--model", "${file:kek-key}", "--model-price", "0,0,0"}, "--model"},
@@ -579,7 +608,7 @@ func TestARenewalOnAClusterStartsTheKernel(t *testing.T) {
 func TestTheChartAsksForWhatNobodyCanGuess(t *testing.T) {
 	h := charts.New(t, serverChart, packaged...)
 	const site = webhook + `kernel:
-  people: {issuer: "https://login.example.org", admins: [ann], approvers: [bob]}
+  people: {issuer: "https://login.example.org", admins: [ann], approvers: [bob], platformAdmins: [ann, release]}
   model: {url: "https://models.example.com/v1", id: "org/model-1", price: {input: "0", cachedInput: "0", output: "0"}}
   notices: true
   clusterName: prod
@@ -593,7 +622,7 @@ func TestTheChartAsksForWhatNobodyCanGuess(t *testing.T) {
 	got := configs(t, file, func(string) string { return "https://hooks.example.org/x" })
 	for id, want := range map[string]string{
 		"identity-oidc":                                   `enabled true {"audience":"aiops","issuer":"https://login.example.org","tenant":"default"}`,
-		"tenant-directory":                                `enabled true {"admins":[{"role":"tenant-admin","subject":"https://login.example.org#ann"},{"role":"operator","subject":"https://login.example.org#ann"},{"role":"approver","subject":"https://login.example.org#bob"}]}`,
+		"tenant-directory":                                `enabled true {"admins":[{"role":"tenant-admin","subject":"https://login.example.org#ann"},{"role":"operator","subject":"https://login.example.org#ann"},{"role":"approver","subject":"https://login.example.org#bob"},{"role":"platform-admin","subject":"https://login.example.org#ann"},{"role":"platform-admin","subject":"https://login.example.org#release"}]}`,
 		"llm-provider-openai-compatible":                  `enabled true {"baseURL":"https://models.example.com/v1"}`,
 		"notifier-webhook":                                `enabled true {"receives":["incidents","approvals","digests","pages"],"url":"${file:notices-url}"}`,
 		"pillar-incident:remediation-executor-kubernetes": `enabled true {"clusters":{"prod":{"account":"/var/run/secrets/kubernetes.io/serviceaccount"}}}`,
@@ -622,6 +651,22 @@ func TestTheChartAsksForWhatNobodyCanGuess(t *testing.T) {
 	if out := notes(site); strings.Contains(out, "NOT SET YET") || !strings.Contains(out, "sh connect.sh --chart aiops --secrets secrets") {
 		t.Errorf("with every answer the notes are\n%s", out)
 	}
+	old := strings.Replace(site, ", platformAdmins: [ann, release]", "", 1)
+	if out := notes(old); !strings.Contains(out, "no platform-admin is named to manage plugins") ||
+		!strings.Contains(out, "An upgrade does not turn a tenant-admin into a platform-admin") {
+		t.Errorf("without platform admins the notes are\n%s", out)
+	}
+	patch := func(values string) string {
+		r := charts.Named(render(t, h, values, "--is-upgrade"), "ConfigMap", "kernel-patch")
+		text, _ := charts.At(r, "data", "chart.patch.yml").(string)
+		return text
+	}
+	if out := patch(old); strings.Contains(out, "role: platform-admin") || !strings.Contains(out, "role: tenant-admin") {
+		t.Errorf("an upgrade without platform admins writes\n%s", out)
+	}
+	if out := patch(site); strings.Count(out, "role: platform-admin") != 2 {
+		t.Errorf("an upgrade with platform admins writes\n%s", out)
+	}
 	out := notes(webhook)
 	for _, v := range []string{"kernel.people ", "kernel.model ", "kernel.notices ", "kernel.leases "} {
 		if !strings.Contains(out, "\n  "+v) {
@@ -629,9 +674,16 @@ func TestTheChartAsksForWhatNobodyCanGuess(t *testing.T) {
 		}
 	}
 	for name, set := range map[string]string{"an issuer with nobody": "kernel.people.issuer=https://login.example.org", "an issuer in clear": "kernel.people.issuer=http://x,kernel.people.admins={ann}",
-		"a model with no price": "kernel.model.url=https://models.example.com/v1,kernel.model.id=m"} {
+		"a model with no price": "kernel.model.url=https://models.example.com/v1,kernel.model.id=m", "a platform admin with no issuer": "kernel.people.platformAdmins={ann}",
+		"a fragment in the issuer": "kernel.people.issuer=https://login.example.org#other,kernel.people.admins={ann},kernel.people.platformAdmins={ann}"} {
 		if _, err := h.Render(t, "aiops", "aiops-backends", webhook, "--set", "kernel.image="+serverImage, "--set", set); err == nil {
 			t.Errorf("the chart renders with %s", name)
+		}
+	}
+	for _, list := range []string{`ann`, `[true]`, `[""]`, `[ann, ann]`} {
+		values := strings.Replace(site, "[ann, release]", list, 1)
+		if _, err := h.Render(t, "aiops", "aiops-backends", values, "--set", "kernel.image="+serverImage); err == nil || !strings.Contains(err.Error(), "kernel.people.platformAdmins") {
+			t.Errorf("platformAdmins %s: %v", list, err)
 		}
 	}
 }

@@ -129,6 +129,11 @@ data:
           {{- range .people.approvers }}
           - {subject: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: approver}
           {{- end }}
+          {{- if kindIs "slice" .people.platformAdmins }}
+          {{- range .people.platformAdmins }}
+          - {subject: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: platform-admin}
+          {{- end }}
+          {{- end }}
     {{- end }}
     {{- with .model }}
     {{- if .url }}

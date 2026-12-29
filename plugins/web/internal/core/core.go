@@ -153,6 +153,8 @@ type row struct {
 	way    issuer
 	pages  pages
 	files  fs.FS
+	paths  *nethttp.ServeMux
+	perms  map[string]tenants.Permission
 
 	incidents late[incidents.Incidents]
 	approval  late[approval.Approval]
@@ -258,7 +260,18 @@ func (r *row) routes() []httpdef.Route {
 }
 
 func (r *row) serve(c *kernel.Context, routes httpdef.Routes) error {
-	for _, rt := range r.routes() {
+	all := r.routes()
+	// The landing reads the permission of the route without calling its handler.
+	r.paths, r.perms = nethttp.NewServeMux(), map[string]tenants.Permission{}
+	for _, rt := range all {
+		if rt.Permission != "" {
+			if err := rt.AddTo(r.paths); err != nil {
+				return err
+			}
+			r.perms[rt.Pattern] = rt.Permission
+		}
+	}
+	for _, rt := range all {
 		if err := routes.Handle(c, rt); errors.Is(err, httpdef.ErrListener) {
 			return nil // this role has no public listener
 		} else if err != nil {

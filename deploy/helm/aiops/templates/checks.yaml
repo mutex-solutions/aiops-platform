@@ -29,6 +29,21 @@
 {{- fail "\nkernel.people has the issuer of your people and in admins the claim sub of the first of them: one without the other lets nobody in." }}
 {{- end }}
 {{- if and .people.issuer (not (hasPrefix "https://" .people.issuer)) }}{{ fail (printf "\nkernel.people.issuer %q is no https address." .people.issuer) }}{{ end }}
+{{- if and (hasKey .people "platformAdmins") (not (kindIs "slice" .people.platformAdmins)) }}
+{{- fail "\nkernel.people.platformAdmins is a list of claim sub strings." }}
+{{- end }}
+{{- if .people.platformAdmins }}
+{{- if not .people.issuer }}{{ fail "\nkernel.people.platformAdmins goes with kernel.people.issuer and kernel.people.admins." }}{{ end }}
+{{- if or (contains "#" .people.issuer) (contains "?" .people.issuer) }}{{ fail "\nkernel.people.issuer must have no query or fragment." }}{{ end }}
+{{- end }}
+{{- range .people.platformAdmins }}
+{{- if not (and (kindIs "string" .) (regexMatch "^[A-Za-z0-9._~:/@|+=-]+$" .)) }}
+{{- fail "\nkernel.people.platformAdmins names each claim sub as a string." }}
+{{- end }}
+{{- end }}
+{{- if and .people.platformAdmins (ne (len .people.platformAdmins) (len (uniq .people.platformAdmins))) }}
+{{- fail "\nkernel.people.platformAdmins names a subject twice." }}
+{{- end }}
 {{- if and .model.url (not (and .model.id .model.price.input .model.price.cachedInput .model.price.output)) }}
 {{- fail "\nkernel.model has a url, an id and a price of three numbers in quotes, each \"0\" for a model that costs nothing: a model with no price does not start (ADR-012 decision 7)." }}
 {{- end }}
