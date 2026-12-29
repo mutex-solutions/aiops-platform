@@ -14,6 +14,11 @@
 # `controlNamespace` holds the kernel, the gateway, the dashboards and the bundled object store.
 controlNamespace: aiops
 
+# Annotations on every pod of ours, for an admission policy, a service mesh or a scanner of the
+# site: {example.com/team: platform}. The chart's own annotations, which roll a pod when its
+# patch or configuration changes, win where a key is the same.
+podAnnotations: {}
+
 # self-host-full or aiops-only.
 profile: self-host-full
 

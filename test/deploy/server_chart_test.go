@@ -200,6 +200,46 @@ func TestTheChartPassesTheUpdateCheck(t *testing.T) {
 	}
 }
 
+// podAnnotations of the site go on every pod of ours, and the chart's own annotations, which
+// roll a pod when its patch or configuration changes, win a clash. Where the chart writes no
+// such key on a pod, the site's value for it stands, so each pod is compared with a render
+// without podAnnotations: every annotation the chart itself sets must be unchanged.
+func TestTheChartAddsThePodAnnotationsOfTheSite(t *testing.T) {
+	ours := map[string]bool{"gateway": true, "kernel": true, "object-store": true,
+		"metrics-store": true, "profiles-store": true, "alert-rules": true}
+	podAnnotations := func(all []charts.Resource) map[string]map[string]any {
+		out := map[string]map[string]any{}
+		for _, r := range all {
+			name, _ := charts.At(r, "metadata", "name").(string)
+			if !ours[name] || (r["kind"] != "Deployment" && r["kind"] != "StatefulSet" && r["kind"] != "Job") {
+				continue
+			}
+			ann, _ := charts.At(r, "spec", "template", "metadata", "annotations").(map[string]any)
+			out[name] = ann
+		}
+		return out
+	}
+	h := charts.New(t, serverChart, packaged...)
+	own := podAnnotations(render(t, h, webhook))
+	all := podAnnotations(render(t, h, webhook+
+		"podAnnotations: {example.com/team: platform, aiops/patch: of-the-site, aiops/config: of-the-site, aiops/alert-router: of-the-site}\n"))
+	for name := range ours {
+		ann, seen := all[name]
+		if !seen {
+			t.Errorf("no pod template of %s was rendered", name)
+			continue
+		}
+		if ann["example.com/team"] != "platform" {
+			t.Errorf("%s has the pod annotations %v, want example.com/team: platform among them", name, ann)
+		}
+		for key, want := range own[name] {
+			if ann[key] != want {
+				t.Errorf("%s lets the site still its rollout: %s is %v, want the chart's own %v", name, key, ann[key], want)
+			}
+		}
+	}
+}
+
 func TestTheServerChart(t *testing.T) {
 	h := charts.New(t, serverChart, packaged...)
 	values := filepath.Join(t.TempDir(), "values.yaml")
