@@ -34,6 +34,7 @@ type read struct {
 	kind    kind
 	now     time.Time
 	since   time.Time
+	until   time.Time
 	over    []string // the note on fields that the operation does not take
 }
 
@@ -153,7 +154,8 @@ func (r *read) list() (answer, error) {
 // event is what the tool reads of an Event of the core API.
 type event struct {
 	Metadata                      metav1.ObjectMeta
-	InvolvedObject                struct{ Kind, Namespace, Name string }
+	InvolvedObject                struct{ Kind, Namespace, Name, UID string }
+	Source                        struct{ Host string }
 	Type, Reason, Message, Action string
 	Count                         int64
 	EventTime                     metav1.MicroTime
@@ -180,6 +182,19 @@ func (e *event) last() time.Time {
 		out = e.Metadata.CreationTimestamp.Time
 	}
 	return out.UTC()
+}
+
+// says is e on one line, without its time.
+func (e *event) says() string {
+	times := e.Count
+	if e.Series != nil {
+		times = max(times, e.Series.Count)
+	}
+	line := fmt.Sprintf("%s %s %s %s", cmp.Or(e.Type, "Normal"), e.InvolvedObject.Kind, at(e.InvolvedObject.Namespace, e.InvolvedObject.Name), e.Reason)
+	if times > 1 {
+		line += fmt.Sprintf(" (%d times)", times)
+	}
+	return line + ": " + oneLine(e.Message)
 }
 
 // events reads every event that matches and sorts them here: the API gives them by name and a page of
@@ -212,15 +227,7 @@ func (r *read) events() (answer, error) {
 	}
 	var lines []string
 	for _, e := range found {
-		times := e.Count
-		if e.Series != nil {
-			times = max(times, e.Series.Count)
-		}
-		line := fmt.Sprintf("%s %s %s %s %s", e.last().Format(time.RFC3339), cmp.Or(e.Type, "Normal"), e.InvolvedObject.Kind, at(e.InvolvedObject.Namespace, e.InvolvedObject.Name), e.Reason)
-		if times > 1 {
-			line += fmt.Sprintf(" (%d times)", times)
-		}
-		lines = append(lines, line+": "+oneLine(e.Message))
+		lines = append(lines, e.last().Format(time.RFC3339)+" "+e.says())
 	}
 	a.body = strings.Join(lines, "\n")
 	return a, nil

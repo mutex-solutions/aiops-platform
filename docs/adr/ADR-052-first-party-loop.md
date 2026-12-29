@@ -335,6 +335,17 @@ a later reading can change with no change of a definition, and each says which c
     Such a site raises the deadline in `runBudgets`. The other harnesses keep the wrap-up of the budget, which the contract asks for as the least.
   - *Cap of the package*: `harness-native` 600 lines.
 
+- **2026-12-29, second: the last answer knows its length** (issue 57; decisions 5 and 12). Decided under the owner's delegation of 2026-12-05.
+  An answer that reached its bound ended in the middle of a sentence, before the next steps. The bound went to the server and the model did not hear of
+  it. The notice `answer-now` now has the place `{tokens}`, and the words of the shipped pillars ask for the cause and the next steps first.
+  - *The number* is the least of three: the bound of a last answer, what is left of the cap on output, which the gateway holds, and half of what the
+    question leaves of the context, which `Fit` keeps free. So the request never allows less than the model was told, as long as `Fit` finds that room.
+  - *What a model reasons counts.* A server counts it as output, so it uses up the same bound, and the provider plugin reads
+    that count. The words say so, since nobody knows before how much a model will reason. (a) As stated; (b) a lower number that leaves
+    some for it, which is a guess for each model; (c) a higher bound, which a slow model has no time for and which only moves the cut. Taken: (a).
+  - *What it leaves*: no server holds a model to the number, so an answer can still be cut, and it says so by `output-tokens` as before. A run that is offered
+    no tool still gets no notice. A harness in another process has its own prompt.
+
 ## Consequences
 
 - The four rows and the loop can be built now. Nothing in the first release waits for decision 3.

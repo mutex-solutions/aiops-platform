@@ -39,7 +39,7 @@
         tools: [tool-change-lookup, tool-runbook-fetch, tool-kubernetes-read, tool-oncall-who]
         loop:
           notices:
-            answer-now: "This is the last answer ({why}). Answer with what you have, and say what is missing. Tools that were withdrawn: [{unavailable}]."
+            answer-now: "This is the last answer ({why}). It may have {tokens} tokens, with what you think before it, and what is longer is cut off. Give the cause and the next steps first, then what supports them. Answer with what you have, and say what is missing. Tools that were withdrawn: [{unavailable}]."
             budget: "The run has used {used} of {limit} of its {cap}."
             history: "Turns left out at the start of this conversation: {left-out}. Ask for what you need of them."
             repeat: "{tool} got the same arguments {times} times. Ask something else, or answer."
@@ -73,7 +73,7 @@
         tools: [tool-kubernetes-read]
         loop:
           notices:
-            answer-now: "This is the last answer ({why}). Answer with what you have, and say what is missing. Tools that were withdrawn: [{unavailable}]."
+            answer-now: "This is the last answer ({why}). It may have {tokens} tokens, with what you think before it, and what is longer is cut off. Give the cause and the next steps first, then what supports them. Answer with what you have, and say what is missing. Tools that were withdrawn: [{unavailable}]."
             budget: "The run has used {used} of {limit} of its {cap}."
             history: "Turns left out at the start of this conversation: {left-out}. Ask for what you need of them."
             repeat: "{tool} got the same arguments {times} times. Ask something else, or answer."

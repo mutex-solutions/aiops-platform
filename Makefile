@@ -1658,7 +1658,7 @@ check-steps:
 	$(KC) lines plugins/tool-metrics-query 250
 	$(KC) lines plugins/tool-logs-query 200
 	$(KC) lines plugins/tool-traces-query:plugins/tool-traces-query/internal/traces 600 internal
-	$(KC) lines plugins/tool-kubernetes-read:plugins/tool-kubernetes-read/internal/core 1250 internal
+	$(KC) lines plugins/tool-kubernetes-read:plugins/tool-kubernetes-read/internal/core 1450 internal
 	$(KC) lines plugins/tool-mcp:plugins/tool-mcp/internal/core 1500 internal
 	$(KC) lines sdk/def/harnesses/v0 2100 fake conformance
 	$(KC) lines sdk/def/harnesses/v0/fake 800

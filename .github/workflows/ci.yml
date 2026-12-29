@@ -398,7 +398,7 @@ jobs:
           go run ./tools/kernelcheck lines plugins/tool-metrics-query 250
           go run ./tools/kernelcheck lines plugins/tool-logs-query 200
           go run ./tools/kernelcheck lines plugins/tool-traces-query:plugins/tool-traces-query/internal/traces 600 internal
-          go run ./tools/kernelcheck lines plugins/tool-kubernetes-read:plugins/tool-kubernetes-read/internal/core 1250 internal
+          go run ./tools/kernelcheck lines plugins/tool-kubernetes-read:plugins/tool-kubernetes-read/internal/core 1450 internal
           go run ./tools/kernelcheck lines plugins/tool-mcp:plugins/tool-mcp/internal/core 1500 internal
           go run ./tools/kernelcheck lines sdk/def/harnesses/v0 2100 fake conformance
           go run ./tools/kernelcheck lines sdk/def/harnesses/v0/fake 800

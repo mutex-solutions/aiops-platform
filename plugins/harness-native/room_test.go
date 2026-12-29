@@ -22,7 +22,7 @@ import (
 )
 
 // spoken has words as long as those of the shipped pillars for what a last request may say.
-const spoken = `{"notices": {"answer-now": "This is the last answer ({why}). Answer with what you have, and say what is missing. Tools that were withdrawn: [{unavailable}].",
+const spoken = `{"notices": {"answer-now": "This is the last answer ({why}). It may have {tokens} tokens, with what you think before it, and what is longer is cut off. Give the cause and the next steps first, then what supports them. Answer with what you have, and say what is missing. Tools that were withdrawn: [{unavailable}].",
 	"budget": "The run has used {used} of {limit} of its {cap}.",
 	"results": "Of what you said and read in this run, {left-out} are left out, the oldest first, since the last request has no room for them. Name what you cannot support any more."}}`
 
