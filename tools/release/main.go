@@ -3,11 +3,14 @@
 // Command release is what the scripts of scripts/release/ run (ADR-020 decision 13; ADR-060 decision 22). For
 // prepare.sh: the two phases of a release build, each for the image aiops and for aiops-contrib, between which
 // the script signs the two manifests with cosign, and the statement of where the files of the release come
-// from. For publish.sh alone, behind the confirmation of the owner: push, which copies the images of a layout
-// to a registry. It signs nothing and reads no key but the public one.
+// from. For publish.sh alone, behind the confirmation of the owner: push and push-packs, which copy the
+// prepared layouts to a registry. Neither signs anything.
 //
 //	go run ./tools/release manifest <version> <modules> <work>    work/manifests/<image>.yaml
 //	go run ./tools/release link <version> <modules> <work>        work/images/<image>/, with work/manifests/<image>.yaml.sigstore.json and work/release.pub
+//	go run ./tools/release pack-sources <contrib>                 names of the data packs, before any suite runs
+//	go run ./tools/release packs <layouts> <repository>           packs.json, to the standard output
+//	go run ./tools/release push-packs <layouts> <repository> <packs.json>
 //	go run ./tools/release provenance <version> <commit> <files>  a statement on files/SHA256SUMS, to the standard output
 //	go run ./tools/release push <version> <layout> <repository>   what the layout holds, with the server image under the version
 //	go run ./tools/release push <version> <layout>:<tag> <repository>   the one image that the layout has under the tag
@@ -54,8 +57,19 @@ func main() {
 var version = regexp.MustCompile(`^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-rc\.[1-9]\d*)?$`) //kernelcheck:allow-var a compiled pattern, which nothing writes
 
 func run(ctx context.Context, args []string, out, log io.Writer) error {
+	switch {
+	case len(args) == 2 && args[0] == "pack-sources":
+		return packSources(args[1], out)
+	case len(args) == 3 && args[0] == "packs":
+		return packs(ctx, args[1], args[2], "", out)
+	case len(args) == 4 && args[0] == "push-packs":
+		if args[3] == "" {
+			return errors.New("push-packs needs the prepared packs.json")
+		}
+		return packs(ctx, args[1], args[2], args[3], out)
+	}
 	if len(args) != 4 {
-		return errors.New("usage: release manifest|link <version> <modules> <work>, release provenance <version> <commit> <files>, or release push <version> <layout> <repository>")
+		return errors.New("usage: release manifest|link <version> <modules> <work>, release provenance <version> <commit> <files>, release push <version> <layout> <repository>, release pack-sources <contrib>, release packs <layouts> <repository>, or release push-packs <layouts> <repository> <packs.json>")
 	}
 	if !version.MatchString(args[1]) {
 		return fmt.Errorf("%q is no version of a release, such as v0.1.0 or v0.1.0-rc.1", args[1])
@@ -158,10 +172,36 @@ func push(ctx context.Context, version, from, to string, out io.Writer) error {
 	if !one {
 		image = "latest"
 	}
-	src, err := oci.NewFromFS(ctx, os.DirFS(dir))
+	src, all, err := openLayout(ctx, dir)
 	if err != nil {
 		return err
 	}
+	tag := strings.TrimPrefix(version, "v")
+	i := slices.IndexFunc(all, func(d ocispec.Descriptor) bool { return d.Annotations[ocispec.AnnotationRefName] == image })
+	if i < 0 {
+		return fmt.Errorf("%s holds no image tagged %s", dir, image)
+	}
+	tagged := all[i]
+	if one {
+		all = []ocispec.Descriptor{tagged}
+	}
+	return copyLayout(ctx, src, to, tag, tagged, all, out)
+}
+
+func openLayout(ctx context.Context, dir string) (*oci.ReadOnlyStore, []ocispec.Descriptor, error) {
+	src, err := oci.NewFromFS(ctx, os.DirFS(dir))
+	if err != nil {
+		return nil, nil, err
+	}
+	var index ocispec.Index
+	b, err := os.ReadFile(filepath.Join(dir, ocispec.ImageIndexFile))
+	if err := errors.Join(err, json.Unmarshal(b, &index)); err != nil {
+		return nil, nil, err
+	}
+	return src, index.Manifests, nil
+}
+
+func copyLayout(ctx context.Context, src *oci.ReadOnlyStore, to, tag string, tagged ocispec.Descriptor, all []ocispec.Descriptor, out io.Writer) error {
 	dst, err := remote.NewRepository(to)
 	if err != nil {
 		return err
@@ -169,20 +209,6 @@ func push(ctx context.Context, version, from, to string, out io.Writer) error {
 	dst.PlainHTTP = os.Getenv("REGISTRY_PLAIN_HTTP") != ""
 	dst.SkipReferrersGC = true // ghcr.io and other registries refuse DELETE of the old index with 405
 	dst.Client = &auth.Client{Client: retry.DefaultClient, Cache: auth.NewCache(), Credential: auth.StaticCredential(dst.Reference.Registry, auth.Credential{Username: os.Getenv("REGISTRY_USER"), Password: os.Getenv("REGISTRY_PASSWORD")})}
-	var index ocispec.Index
-	b, err := os.ReadFile(filepath.Join(dir, "index.json"))
-	if err := errors.Join(err, json.Unmarshal(b, &index)); err != nil {
-		return err
-	}
-	tag := strings.TrimPrefix(version, "v")
-	i := slices.IndexFunc(index.Manifests, func(d ocispec.Descriptor) bool { return d.Annotations[ocispec.AnnotationRefName] == image })
-	if i < 0 {
-		return fmt.Errorf("%s holds no image tagged %s", dir, image)
-	}
-	tagged, all := index.Manifests[i], index.Manifests
-	if one {
-		all = []ocispec.Descriptor{tagged}
-	}
 	if there, err := dst.Resolve(ctx, tag); err == nil && there.Digest != tagged.Digest {
 		return fmt.Errorf("%s:%s is there with the digest %s, and a published version does not change", to, tag, there.Digest)
 	} else if err != nil && !errors.Is(err, errdef.ErrNotFound) {

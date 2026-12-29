@@ -25,6 +25,9 @@ version=$1 repository=$2 bare=${1#v}
 [[ $repository =~ ^[a-z0-9][a-z0-9.:-]*(/[a-z0-9][a-z0-9._-]*)+$ ]] || die "$repository is no repository of a registry"
 : "${AIOPS_TEST_DSN:?the suites need the test stores}" "${AIOPS_TEST_S3:?the suites need the test stores}"
 : "${COSIGN:?names the program cosign}" "${AIOPS_RELEASE_KEY:?names the file of the release key}" "${AIOPS_KEY_PASSWORD?is the password of the release key, which may be empty}"
+# No suite inherits the signing password, including in a rehearsal.
+export -n AIOPS_KEY_PASSWORD AIOPS_RELEASE_KEY
+unset COSIGN_PASSWORD
 key=$(cd "$(dirname "$AIOPS_RELEASE_KEY")" && pwd)/$(basename "$AIOPS_RELEASE_KEY")
 pub=${key%.key}.pub
 [ -f "$key" ] && [ -f "$pub" ] || die "$key or $pub is not there"
@@ -36,7 +39,6 @@ work=$(cd "$3" && pwd)
 files=$work/files
 mkdir "$files" "$work/manifests"
 cp "$pub" "$work/release.pub"
-export COSIGN_PASSWORD=$AIOPS_KEY_PASSWORD
 
 # The charts carry the version of the release, which a candidate of it has too.
 for c in deploy/helm/aiops agent/chart/aiops-agent; do
@@ -70,7 +72,7 @@ go run ./tools/release manifest "$version" "$modules" "$work"
 # A signature is a bundle in key mode with no entry in a transparency log and no timestamp (ADR-020 decision 2).
 printf '{"mediaType":"application/vnd.dev.sigstore.signingconfig.v0.2+json"}' > "$work/signing.json"
 sign_blob() {
-  "$COSIGN" sign-blob --yes --key "$key" --signing-config "$work/signing.json" --bundle "$1.sigstore.json" "$1" > /dev/null
+  COSIGN_PASSWORD=$AIOPS_KEY_PASSWORD "$COSIGN" sign-blob --yes --key "$key" --signing-config "$work/signing.json" --bundle "$1.sigstore.json" "$1" > /dev/null
   "$COSIGN" verify-blob --key "$pub" --insecure-ignore-tlog --bundle "$1.sigstore.json" "$1"
 }
 step "the signatures of the manifests, by cosign and checked by it"
@@ -84,7 +86,7 @@ ctl=$work/images/aiops/aiopsctl/aiopsctl
 for name in aiops aiops-contrib; do
   at=$work/images/$name
   home=$(mktemp -d)
-  AIOPS_HOME=$home "$at/aiopsctl/aiopsctl" dist sign "$at/image" --key "$key"
+  (export AIOPS_KEY_PASSWORD; AIOPS_HOME=$home "$at/aiopsctl/aiopsctl" dist sign "$at/image" --key "$key")
   # With no trust.yaml the aiopsctl of the release trusts the key that it carries, and no other (ADR-020 decision 13).
   AIOPS_HOME=$home "$at/aiopsctl/aiopsctl" dist use "$at/image"
   AIOPS_HOME=$home "$at/aiopsctl/aiopsctl" profile verify
@@ -132,6 +134,25 @@ for name in aiops aiops-contrib; do
   cp "$work/manifests/$name.yaml.sigstore.json" "$files/$name-dist-$bare.yaml.sigstore.json"
   cp "$work/images/$name/aiops/aiops.spdx.json" "$files/$name-$bare.spdx.json"
 done
+
+step "the data packs of contrib, each at its own version"
+(
+  unset AIOPS_RELEASE_UPDATE_KEY
+  export AIOPS_HOME=$work/pack-home
+  mkdir "$AIOPS_HOME" "$work/source" "$work/packs"
+  # An untracked file must not enter a signed pack. Step 1 needs the root go.mod.
+  git archive "$commit" go.mod contrib | tar -C "$work/source" -xf -
+  go run ./tools/release pack-sources "$work/source/contrib" > "$work/pack-names"
+  while read -r name <&3; do
+    dir=$work/source/contrib/$name layout=$work/packs/$name
+    "$ctl" plugin check "$dir"
+    "$ctl" plugin pack "$dir" --out "$layout"
+    (export AIOPS_KEY_PASSWORD; "$ctl" plugin sign --key "$key" --out "$layout")
+    "$ctl" plugin verify "$layout"
+  done 3< "$work/pack-names"
+  go run ./tools/release packs "$work/packs" "$repository" > "$files/packs.json"
+  pack "packs-$bare.tar.gz" "$work" packs
+)
 pack "aiopsctl-$bare-linux-amd64.tar.gz" "$work/images/aiops" aiopsctl
 pack "mpl-sources-$bare.tar.gz" "$work/images/aiops-contrib" mpl-sources
 mkdir "$work/own"
@@ -157,7 +178,7 @@ python3 -I scripts/release/update_check_key.py check "$version" "$work"
 
 step "the sums, where the files come from, and their signatures"
 # The files are packed from these directories. The programs know the word of a private key, so its body is looked for.
-! grep -rlFf <(sed -n 3p "$key") "$work/images" "$work/manifests" "$work/python" "$work/own" "$files" || die "a file holds the private key"
+! grep -rlFf <(sed -n 3p "$key") "$work/images" "$work/manifests" "$work/python" "$work/own" "$work/packs" "$files" || die "a file holds the private key"
 (cd "$files" && find . -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs sha256sum > SHA256SUMS)
 go run ./tools/release provenance "$version" "$commit" "$files" > "$files/provenance.json"
 for f in SHA256SUMS provenance.json; do sign_blob "$files/$f"; done

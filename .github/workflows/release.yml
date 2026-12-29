@@ -5,10 +5,11 @@ name: Release
 #
 # A release takes two runs. The first one has no confirmation: the job prepare builds, signs and checks everything
 # and publishes nothing. Whoever is logged in can load an artifact of a run of a public repository, so what it keeps is
-# encrypted with the password of the release key, and beside it lie the sums, the provenance and the report of the
-# register, to read. The second run is given the words of the owner, "publish <tag> to <images>", and the id
-# of the first one: the job publish publishes the files of that run and builds none. publish.sh compares the
-# words again, and the sums with the signature of the release key. With any other words neither job runs.
+# encrypted with the password of the release key. The sums, provenance, register report, images.txt and packs.json
+# lie beside it. The signed layouts in packs-<version>.tar.gz stay encrypted. The second run takes the words of
+# the owner, "publish <tag> to <images>", and the id of the first run. It publishes those files and builds none.
+# publish.sh compares the words again, and the sums with the signature of the release key. With any other
+# words neither job runs.
 # Behind it the job announce starts publish-update.yml, by which the sites hear of the version (ADR-069 decision 17).
 #
 # The environment release holds the key of the project: RELEASE_KEY, RELEASE_PUBLIC_KEY and RELEASE_KEY_PASSWORD, as
@@ -98,7 +99,7 @@ jobs:
           mkdir "$RUNNER_TEMP/kept"
           cd "$RUNNER_TEMP/release/files"
           tar -cf - . | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:AIOPS_KEY_PASSWORD -out "$RUNNER_TEMP/kept/files.tar.enc"
-          cp SHA256SUMS SHA256SUMS.sigstore.json provenance.json provenance.json.sigstore.json register-*.txt images.txt release.pub "$RUNNER_TEMP/kept/"
+          cp SHA256SUMS SHA256SUMS.sigstore.json provenance.json provenance.json.sigstore.json register-*.txt images.txt packs.json release.pub "$RUNNER_TEMP/kept/"
       - name: Keep the files, which nobody reads without the password
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -114,7 +115,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write # the release of the repository
-      packages: write # the images
+      packages: write # the images and data packs
       actions: read # the files of the run that prepared them
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

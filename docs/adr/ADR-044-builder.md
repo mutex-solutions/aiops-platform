@@ -2708,3 +2708,16 @@ reasons and the alternatives.
   `TestTheReleaseJobPublishesOnTheOwnersWordAlone` holds the workflow to this.
 - **Not verified:** no run of the step, of `announce` or of `publish-update.yml`. They need the default branch, the secret and
   a service that knows the app.
+
+## Addition of 2026-12-29 (data packs of contrib)
+
+Status: **decided under the owner's delegation of 2026-12-05** (ADR-020 decision 49).
+
+`prepare` takes `contrib/<name>/` with `plugin.yaml` and no `go.mod` from the tagged commit. The release `aiopsctl`
+checks and packs it, signs the artifact and its conformance attestation, then verifies both. Of these commands only
+`plugin sign` gets the password. The signed sums cover `packs.json` and `packs-<version>.tar.gz`. Only the list of
+names and digests lies beside the encrypted files, as `images.txt` does.
+
+On the owner's confirmation `publish` copies those layouts to `<images>/contrib/<name>` under the pack's version,
+not the server's. It refuses to change a published version and reads the artifact and both referrers back without a
+login. With no packs the list is `[]`, the archive holds an empty `packs/`, and no pack repository is contacted.
