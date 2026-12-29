@@ -1,8 +1,8 @@
 # ADR-073: Administration in the web interface
 
 - Status: **decided 2026-12-29 under the owner's delegation of 2026-12-05**. The requirement is the owner's own, of that day: the web interface has
-  the administration too, users add plugins of their own, and there is a catalogue from which they install what they like. Pull request 1 is
-  built, and there is no page yet: until pull request 2 the landing says so to whoever is `platform-admin` alone.
+  the administration too, users add plugins of their own, and there is a catalogue from which they install what they like. Pull requests 1 and 2
+  are built: the pages Plugins, one plugin and Trust are there, and they read only.
   Two reviews of the same day, one by an attacker and one by a first user, changed decisions 3 to 23 and the order of the work.
 - It changes ADR-072 (decision 3, step 9 and one line of "Refused for ever"), ADR-067 decisions 2 (who writes trust) and 4 (a registry that asks
   for a password), and `08` section 2.5 (which part of a marketplace waits). Billing and entitlement stay with the enterprise edition. Related:
@@ -34,7 +34,8 @@
 
 1. **The pages are in the row `web`, on the public listener, below `/ui/admin/`.** The menu gets an eighth entry, Admin, for whoever holds one of its
    permissions. A page calls the definitions in this process and never the internal listener. **`administration` in the config of `web` is `false`
-   by default**, and the routes are then not there: 404. The installers write `true` where they name a `platform-admin`. So no upgrade puts the
+   by default**, and the routes are then not there: 404. The installers switch it on where they name a `platform-admin`, by the variable
+   `AIOPS_REF_ADMINISTRATION`: a patch of theirs would replace the whole config that the site wrote for the row. So no upgrade puts the
    power to install on the public listener by itself. What the network kept is now kept by the role and by decisions 4 and 17.
    Alternative: the internal listener, with a certificate that the server made for itself, a port-forward for each visit and a second sign-in.
 2. **No new role.** `platform-admin` has the plugins and the trust, `tenant-admin` the secrets and people. Whoever is `platform-admin` alone lands on
@@ -272,6 +273,7 @@ By road and not by layer. The sizes S, M and L are a guess, and an L is cut agai
 1. **Ground (M).** This record; the installers name a `platform-admin`; the landing; the definitions ask for the permission; the three commands print
    a fingerprint.
 2. **To read (L).** The library reads the `--patch` files; `--trust`, `kernel.trust` and `additions`; `Site`; `plugins`, one plugin and `trust`.
+   `Site` has the names of the settings and of the secrets, and no value. The schemas come with 4, and the shelf of the release with 6.
 3. **By address (L).** Records of acts, the fresh sign-in, `activity`; `add` with `registries`; on, off, remove and purge.
 4. **Settings and secrets (L).** Decisions 13 to 16, with the marks in each schema and the mended manifests. *A pack of a publisher whom `kernel.trust`
    names is finished in the browser.*
