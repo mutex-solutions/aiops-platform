@@ -66,6 +66,9 @@ is the same for all, such as `oid`.
 | `approver` | approve what somebody else asked for |
 | `viewer` | read |
 
+These roles count in the platform and not in the dashboards: see
+[the people of the dashboards](#the-people-of-the-dashboards).
+
 A role by group and one that is bound to a person by his `sub` add up. Who leaves a group loses its role with his next
 token; what he set in motion before, such as a vote on an open ticket, goes on for a day at most. **Who works from Slack
 is bound by `sub`**, as [More people](#check-the-site) has it: a Slack account brings no token, so it has no groups.
@@ -482,6 +485,52 @@ the address.
 password is in `dashboard-ui/admin-password` of the state directory or in the Secret `aiops-dashboard-ui`. To have
 incidents and changes marked on them, make a service account with the role Editor there, put its token into the file
 `annotator/annotation-token` of a directory, and hand that over with `connect.sh --secrets`.
+See [the next section](#the-people-of-the-dashboards) for the sign-in.
+
+## The people of the dashboards
+
+The dashboard server is Grafana. The sign-in of the dashboards is one of its own: a user name and a password that
+the dashboard server keeps in its own database. It is not the sign-in of the platform. `aiopsctl login`, the
+issuer, and the groups and roles of `kernel.people` or of `prepare.sh --group` do not count there. Neither the
+Compose files nor the chart connects the dashboards to the issuer. A site can set that up itself in the settings of
+the dashboard server (with the chart below `dashboardUi`); this project has not tried it. Nobody sees a dashboard
+without a sign-in, and nobody can make an account for himself.
+
+| The role | What he may do |
+|---|---|
+| `Viewer` | reads every dashboard and changes none; cannot see the list of the accounts |
+| `Editor` | as `Viewer`, and makes and edits dashboards of his own; the five dashboards of the release are files and cannot be saved in the server |
+| `Admin` | as `Editor`, and also sets the role of each account and manages the data sources |
+
+The account `admin` of the install is the administrator of the server too, so it is the one that makes and disables
+accounts.
+
+**A role there does not limit what somebody can read**: a `Viewer` can send a query of his own to every data source,
+so he can read all the metrics, logs, traces and profiles of the site and the views of the incidents and changes.
+Give an account to nobody who may not see all that.
+
+**To add a person in the pages.** Sign in as `admin`, open Administration, then Users and access, then Users, then
+New user; give a name, a user name and a first password, and hand that over in a safe way. He changes it in his
+profile. A new account has the role `Viewer`; another one is chosen on the page of the user under Organizations.
+
+**The same by a call.** It asks for the password of `admin` and shows it to no other user of the machine:
+
+```sh
+curl -u admin -H 'Content-Type: application/json' http://127.0.0.1:3000/api/admin/users -d @person.json
+```
+
+Here `person.json` is `{"name": "Ann Lee", "login": "ann", "email": "ann@example.com", "password": "<a first password>"}`;
+delete it afterwards. The answer has the id, by which this changes the role:
+`curl -u admin -X PATCH -H 'Content-Type: application/json' http://127.0.0.1:3000/api/org/users/<id> -d '{"role": "Editor"}'`.
+On a cluster `kubectl -n aiops port-forward service/dashboard-ui 3000:80` opens that address.
+
+**When somebody leaves.** Disable or delete the account there. Leaving a group of the issuer does nothing to it.
+By a call: `curl -u admin -X POST http://127.0.0.1:3000/api/admin/users/<id>/disable`.
+
+**What is not there yet.** The groups of the issuer give roles in the platform
+([issue 50](https://github.com/mutex-solutions/aiops-platform/issues/50)); the same for the dashboards is not built.
+The web interface of the server ([web.md](web.md)) is the way to give somebody the incidents without an account of
+the dashboards: there people sign in at the issuer and their platform roles count.
 
 ## Notices in a chat
 
