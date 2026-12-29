@@ -22,7 +22,9 @@ import (
 	harnesses "github.com/mutex-solutions/aiops-platform/sdk/def/harnesses/v0"
 	incidents "github.com/mutex-solutions/aiops-platform/sdk/def/incidents/v0"
 	llmproviders "github.com/mutex-solutions/aiops-platform/sdk/def/llmproviders/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	tools "github.com/mutex-solutions/aiops-platform/sdk/def/tools/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 	"github.com/mutex-solutions/aiops-platform/test/agentrun/agentsite"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
@@ -146,13 +148,23 @@ func TestASyncIsCitedInTheAnswer(t *testing.T) {
 	post(fixture("template-synced.json"))
 	post(strings.ReplaceAll(fixture("event-applied.json"), "shop", "backoffice"))
 	s.holds("both syncs reach the ledger", "SELECT app FROM change_hub.external_change WHERE tenant_id = 'default' ORDER BY app", "flux-system/apps", syncApp)
-	column := func(query string) string {
+	only := func(db *sqlfake.Bundle, query string) string {
 		t.Helper()
-		rows, err := smokeboot.Column(t.Context(), s.db, query)
+		rows, err := smokeboot.Column(t.Context(), db, query)
 		if err != nil || len(rows) != 1 {
 			t.Fatalf("%s returns %q, %v; want one row", query, rows, err)
 		}
 		return rows[0]
+	}
+	column := func(query string) string { t.Helper(); return only(s.db, query) }
+	// view reads a view as the dashboards do, by their login.
+	view := func(query string) string {
+		t.Helper()
+		dsn, err := smokeboot.BootstrapDSN(s.db.DSN, s.db.RolePrefix, driver.PrincipalReaderLogin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return only(&sqlfake.Bundle{DSN: dsn}, query)
 	}
 	id := column("SELECT id FROM change_hub.external_change WHERE tenant_id = 'default' AND app = 'storefront'")
 	other := column("SELECT id FROM change_hub.external_change WHERE tenant_id = 'default' AND app = 'flux-system/apps'")
@@ -279,10 +291,10 @@ func TestASyncIsCitedInTheAnswer(t *testing.T) {
 	// The Analysis and Ledger panels read the same reported change.
 	const ledger = `concat_ws('|', c.id, c.source, c.state, c.summary, c.targets, to_char(c.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))`
 	want := strings.Join([]string{id, "argo-cd", "synced", "storefront 4f2c1d9a successfully synced (all tasks run)", "workload:prod/shop/Deployment/cart-web namespace:prod/shop cluster:prod", syncAt}, "|")
-	if got := column("SELECT " + ledger + " FROM change_hub.change_view c WHERE c.id = '" + id + "'"); got != want {
+	if got := view("SELECT " + ledger + " FROM change_hub.change_view c WHERE c.id = '" + id + "'"); got != want {
 		t.Errorf("the ledger shows %q, want %q", got, want)
 	}
-	if got := column(fmt.Sprintf("SELECT %s || '|' || (i.evidence::jsonb->0->>'shows') FROM casefile.investigation_view i JOIN change_hub.change_view c ON c.id = i.suspect_change_id WHERE i.incident_id = '%s' AND i.run_id = '%s'", ledger, one.ID, one.Runs[0].ID)); got != want+"|"+evidence {
+	if got := view(fmt.Sprintf("SELECT %s || '|' || (i.evidence::jsonb->0->>'shows') FROM casefile.investigation_view i JOIN change_hub.change_view c ON c.id = i.suspect_change_id WHERE i.incident_id = '%s' AND i.run_id = '%s'", ledger, one.ID, one.Runs[0].ID)); got != want+"|"+evidence {
 		t.Errorf("the investigation view shows %q, want the sync and its citation", got)
 	}
 	if code := s.Stop(30 * time.Second); code != 0 {
