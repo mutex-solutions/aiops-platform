@@ -6,7 +6,7 @@
 // hands the library what that takes in a server: the reload queue, to which it submits, the
 // dialer, through which alone it pulls, and durablePurge. No registry credential is among it.
 //
-// Every operation that changes something needs a caller. It ends with its request until it has an id,
+// Every call needs a caller with platform.plugins. A change ends with its request until it has an id,
 // which a purge never gets, and goes on without it from then on, as a purge does. It has one row on the
 // audit chain of the platform and, once it completed, one plugin-manager/changed
 // (internal/core/journal.go). A purge needs an approval too, whose one use is a lease of limiter
@@ -29,6 +29,7 @@ import (
 	pluginmanager "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 )
@@ -46,7 +47,7 @@ func New() kernel.Plugin {
 	return plugin.Define(plugin.Spec[Config]{
 		ID: ID,
 		Inject: []kernel.Dep{kernel.Need(operations.Key), kernel.Need(reload.Key), kernel.Need(plugininventory.Key), kernel.Need(pluginindex.Key),
-			kernel.Need(composition.Key), kernel.Need(audit.Key), kernel.Need(sql.PlatformKey), kernel.Need(launch.CmdlineKey), kernel.Need(kernel.LoggerKey), kernel.Want(limiter.Key)},
+			kernel.Need(composition.Key), kernel.Need(tenants.AuthzKey), kernel.Need(audit.Key), kernel.Need(sql.PlatformKey), kernel.Need(launch.CmdlineKey), kernel.Need(kernel.LoggerKey), kernel.Want(limiter.Key)},
 		Provides: []kernel.AnyKey{pluginmanager.Key},
 		Apply:    func(c *kernel.Context, _ *Config) error { return core.Apply(c, j) },
 	})

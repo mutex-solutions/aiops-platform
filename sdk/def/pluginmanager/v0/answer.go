@@ -10,6 +10,7 @@ import (
 
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -73,6 +74,9 @@ func Failure(err error) *wire.Error {
 		if errors.Is(err, c.err) {
 			e.Causes = append(e.Causes, c.cause)
 		}
+	}
+	if errors.Is(err, tenants.ErrDenied) {
+		e.Causes = append(e.Causes, wire.CausePeer)
 	}
 	if len(e.Causes) == 0 && errors.Is(err, kernel.ErrInactive) {
 		e.Causes = append(e.Causes, wire.CauseClosed)

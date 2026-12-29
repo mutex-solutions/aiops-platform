@@ -82,6 +82,9 @@ type RunBudget struct {
 // for a tenant that the directory does not hold. Once the provider's activation is released,
 // every method returns kernel.ErrInactive and Enabled returns false. A value that a method
 // returns is the caller's own copy.
+//
+// Both puts and deletes check the caller in ctx: BindingsWrite in the tenant for a binding,
+// ManagePlatform for a platform user. A write without a caller is site config (ADR-073 decision 3).
 type Tenants interface {
 	// Record returns the record of the tenant.
 	Record(ctx context.Context) (Record, error)

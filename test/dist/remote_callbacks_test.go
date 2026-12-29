@@ -39,7 +39,7 @@ const (
 
 // attested are the definitions of the three manifests, as an attestation names them.
 const attested = `{"audit": {"version": "0.1", "suite": 2}, "blob": {"version": "0.2", "suite": 1}, "echoers": {"version": "0.2", "suite": 6}, "kv": {"version": "0.2", "suite": 1},
-	"metrics": {"version": "0.1", "suite": 1}, "secrets": {"version": "0.2", "suite": 2}, "tracer": {"version": "0.1", "suite": 1}}`
+	"metrics": {"version": "0.1", "suite": 1}, "secrets": {"version": "0.2", "suite": 3}, "tracer": {"version": "0.1", "suite": 1}}`
 
 // call is the message of one call of the plugins: To names one of them, and none is all.
 type call struct {

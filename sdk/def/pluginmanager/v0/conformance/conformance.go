@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package conformance is the suite of the pluginmanager definition (08-profiles-roadmap-adrs.md
-// §1.5; ADR-067 decisions 2 to 8, 10 and 12): each operation has one row on the audit chain with who
-// asked, and one plugin-manager/changed where it completed, ends as the queue says, and once it
-// has an id goes on without its caller, as a purge does from its approval. What the files hold is what the suite of operations proves. Each case mounts
-// a provider of its own.
+// Package conformance holds the manager to its permissions, audit, events and the life of an
+// operation (ADR-067 decisions 2 to 8, 10 and 12; ADR-073 decision 3). The suite of operations
+// checks the files. Each case mounts a provider of its own.
 package conformance
 
 import (
@@ -27,6 +25,7 @@ import (
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	reloadfake "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -41,7 +40,7 @@ const (
 // Stored is what a purge of Scope drops.
 var Stored = wire.Namespace{Kind: "kv", Name: Scope}
 
-// Site is a mounted provider.
+// Site is a mounted provider with a directory on its root.
 type Site struct {
 	Root     *kernel.Root
 	Provider *kernel.Fiber // ACTIVE
@@ -63,7 +62,7 @@ type Site struct {
 // Mount mounts a provider on a root of its own.
 type Mount func(t *testing.T) Site
 
-// Ann is who asks.
+// Ann is a platform administrator of each Site.
 var Ann = identitiesfake.Caller("default", "ann", true)
 
 // user is a consumer, and what it heard of plugin-manager/changed.
@@ -168,7 +167,7 @@ func Run(t *testing.T, mount Mount) {
 		})
 		rec.Run(t, "pluginmanager.O2 an operation of nobody is refused and does nothing", func(t *testing.T) {
 			u := use(t, mount)
-			for name, err := range u.each(identities.With(tenantsfake.As(t.Context(), "default"), identities.Caller{})) {
+			for name, err := range u.all(tenantsfake.As(t.Context(), "default")) {
 				if !errors.Is(err, pluginmanager.ErrCaller) {
 					t.Errorf("%s: %v, want ErrCaller", name, err)
 				}
@@ -227,12 +226,12 @@ func Run(t *testing.T, mount Mount) {
 				t.Errorf("%d rows before the end", n-1)
 			}
 			time.AfterFunc(50*time.Millisecond, func() { u.Queue.Finish(told[0].ID, reload.Result{Status: reload.Passed, Generation: 9}) })
-			if r, err := u.Operation(t.Context(), told[0].ID); err != nil || r.Status != reload.Passed || r.Generation != 9 {
+			if r, err := u.Operation(u.asks(), told[0].ID); err != nil || r.Status != reload.Passed || r.Generation != 9 {
 				t.Errorf("Operation = %+v, %v; want its final result", r, err)
 			}
 			u.recorded(2)
 			u.left(2, pluginmanager.Disable, Row, "passed", true)
-			if _, err := u.Operation(t.Context(), 99); !errors.Is(err, reload.ErrUnknown) {
+			if _, err := u.Operation(u.asks(), 99); !errors.Is(err, reload.ErrUnknown) {
 				t.Errorf("an operation that nobody asked for: %v; want ErrUnknown", err)
 			}
 		})
@@ -282,14 +281,14 @@ func Run(t *testing.T, mount Mount) {
 		rec.Run(t, "pluginmanager.O7 no request names a path", func(t *testing.T) {
 			u := use(t, mount)
 			for _, spec := range []string{"/etc", "../x", "", "file:///etc", "relative"} {
-				if in, err := u.Inspect(t.Context(), spec, ""); !errors.Is(err, operations.ErrUsage) || in.Digest != "" {
+				if in, err := u.Inspect(u.asks(), spec, ""); !errors.Is(err, operations.ErrUsage) || in.Digest != "" {
 					t.Errorf("Inspect(%q) = %+v, %v; want ErrUsage", spec, in, err)
 				}
 				if ch, err := u.Install(u.asks(), pluginmanager.InstallRequest{Spec: spec}, nil); !errors.Is(err, operations.ErrUsage) || len(ch.Written) != 0 {
 					t.Errorf("Install(%q) = %+v, %v; want ErrUsage", spec, ch, err)
 				}
 			}
-			if in, err := u.Inspect(t.Context(), u.Spec, ""); err != nil || in.ID != u.ID || in.Digest != u.Digest {
+			if in, err := u.Inspect(u.asks(), u.Spec, ""); err != nil || in.ID != u.ID || in.Digest != u.Digest {
 				t.Errorf("Inspect(%q) = %+v, %v", u.Spec, in, err)
 			}
 			if ch, err := u.Install(u.asks(), pluginmanager.InstallRequest{Incoming: u.Digest}, nil); err != nil || ch.Artifact.ID != u.ID {
@@ -298,7 +297,7 @@ func Run(t *testing.T, mount Mount) {
 		})
 		rec.Run(t, "pluginmanager.O8 it lists the rows and says what is drained", func(t *testing.T) {
 			u := use(t, mount)
-			rows, err := u.List(t.Context())
+			rows, err := u.List(u.asks())
 			var ids []string
 			for _, r := range rows {
 				ids = append(ids, r.ID)
@@ -306,10 +305,10 @@ func Run(t *testing.T, mount Mount) {
 			if err != nil || !slices.Contains(ids, Row) || !slices.Contains(ids, Manager) {
 				t.Errorf("List = %q, %v", ids, err)
 			}
-			if d, err := u.Drained(t.Context()); err != nil || d == nil || len(d) != 0 {
+			if d, err := u.Drained(u.asks()); err != nil || d == nil || len(d) != 0 {
 				t.Errorf("Drained = %+v, %v; want none, as a list", d, err)
 			}
-			if fs, err := u.Search(t.Context(), ""); !errors.Is(err, operations.ErrNoIndex) || len(fs) != 0 {
+			if fs, err := u.Search(u.asks(), ""); !errors.Is(err, operations.ErrNoIndex) || len(fs) != 0 {
 				t.Errorf("Search = %+v, %v; want ErrNoIndex", fs, err)
 			}
 		})
@@ -336,17 +335,31 @@ func Run(t *testing.T, mount Mount) {
 			u.recorded(2)
 			u.left(2, pluginmanager.Purge, Scope, "purged", true)
 		})
+		rec.Run(t, "pluginmanager.O10 every call checks platform.plugins before any work", func(t *testing.T) {
+			u := use(t, mount)
+			_, _, dir := deftest.Consume(t, u.Root, tenants.Key)
+			ctx, who := tenantsfake.As(t.Context(), "default"), identitiesfake.Caller("default", "eve", true)
+			if err := dir.PutBinding(ctx, tenants.Binding{Subject: who.Subject(), Role: tenants.TenantAdmin}); err != nil {
+				t.Fatal(err)
+			}
+			for name, err := range u.all(identities.With(ctx, who)) {
+				if !errors.Is(err, tenants.ErrDenied) {
+					t.Errorf("%s by a tenant administrator: %v, want ErrDenied", name, err)
+				}
+			}
+			if len(u.Queue.Submissions()) != 0 || len(u.Records()) != 0 {
+				t.Error("a refused call submitted or wrote a record")
+			}
+			if _, err := u.Disable(identities.With(ctx, identitiesfake.SiteOperator()), Row, nil); err != nil {
+				t.Errorf("Disable by the site operator: %v", err)
+			}
+		})
 	})
 	rec.Run(t, "guard", func(t *testing.T) {
 		rec.Run(t, "pluginmanager.G1 after release every method fails with ErrInactive", func(t *testing.T) {
 			u := use(t, mount)
 			deftest.Dispose(t, u.Root, u.Provider)
-			all := u.each(u.asks())
-			_, all["List"] = u.List(t.Context())
-			_, all["Search"] = u.Search(t.Context(), "")
-			_, all["Inspect"] = u.Inspect(t.Context(), u.Spec, "")
-			_, all["Operation"] = u.Operation(t.Context(), 1)
-			_, all["Drained"] = u.Drained(t.Context())
+			all := u.all(u.asks())
 			if len(all) != reflect.TypeFor[pluginmanager.Manager]().NumMethod() {
 				t.Errorf("the case calls %d methods of the definition", len(all))
 			}
@@ -364,7 +377,17 @@ func Run(t *testing.T, mount Mount) {
 	})
 }
 
-// each asks for every operation once under ctx.
+func (u *user) all(ctx context.Context) map[string]error {
+	all := u.each(ctx)
+	_, all["List"] = u.List(ctx)
+	_, all["Search"] = u.Search(ctx, "")
+	_, all["Inspect"] = u.Inspect(ctx, u.Spec, "")
+	_, all["Operation"] = u.Operation(ctx, 1)
+	_, all["Drained"] = u.Drained(ctx)
+	return all
+}
+
+// each asks for every change once under ctx.
 func (u *user) each(ctx context.Context) map[string]error {
 	errs := map[string]error{}
 	_, errs["Install"] = u.Install(ctx, pluginmanager.InstallRequest{Spec: u.Spec}, nil)

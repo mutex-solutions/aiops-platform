@@ -55,6 +55,7 @@ func obligations() []directoryCase {
 		{"tenants.D6 a permission is checked in the tenant of the handle, at each call", checks},
 		{"tenants.D7 a hook dispatched for A is not observed from B's tree", audience},
 		{"tenants.D8 the site operator holds the plugin operations and nothing else, by who verified it", siteOperator},
+		{"tenants.D9 bindings and platform users need separate permissions", writers},
 	}
 }
 
@@ -267,6 +268,36 @@ func platformUsers(t *testing.T, s *site) {
 			t.Fatalf("of two who are removed at once stay %v, %v; want one", left, err)
 		}
 	}
+}
+
+func writers(t *testing.T, s *site) {
+	ann, bob := identitiesfake.Caller(acme, "ann", true), identitiesfake.Caller(acme, "bob", true)
+	ctx := as(t, acme)
+	local, platform := identities.With(ctx, ann), identities.With(ctx, bob)
+	b := tenants.Binding{Subject: ann.Subject(), Role: tenants.TenantAdmin}
+	u := tenants.PlatformUser{Subject: bob.Subject(), Role: tenants.PlatformAdmin}
+	if err := errors.Join(s.dir.PutBinding(ctx, b), s.dir.PutPlatformUser(t.Context(), u)); err != nil {
+		t.Fatal(err)
+	}
+	other := tenants.Binding{Subject: bob.Subject(), Role: tenants.TenantAdmin}
+	second := tenants.PlatformUser{Subject: ann.Subject(), Role: tenants.PlatformAdmin}
+	refused(t, "a platform user grants himself a binding", s.dir.PutBinding(platform, other), tenants.ErrDenied)
+	refused(t, "a platform user removes a binding", s.dir.DeleteBinding(platform, b), tenants.ErrDenied)
+	refused(t, "a tenant administrator promotes herself", s.dir.PutPlatformUser(local, second), tenants.ErrDenied)
+	refused(t, "a tenant administrator removes a platform user", s.dir.DeletePlatformUser(local, u), tenants.ErrDenied)
+	refused(t, "a binding in another tenant", s.dir.PutBinding(identities.With(as(t, globex), ann), other), tenants.ErrDenied)
+	if got, err := s.dir.Bindings(ctx); err != nil || !slices.Equal(got, []tenants.Binding{b}) {
+		t.Fatalf("after refusals, bindings = %v, %v", got, err)
+	}
+	if got, err := s.dir.PlatformUsers(ctx); err != nil || !slices.Equal(got, []tenants.PlatformUser{u}) {
+		t.Fatalf("after refusals, platform users = %v, %v", got, err)
+	}
+	if err := errors.Join(s.dir.PutBinding(local, other), s.dir.DeleteBinding(local, b),
+		s.dir.PutPlatformUser(platform, second), s.dir.DeletePlatformUser(platform, u)); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, "a binding after revocation", s.dir.DeleteBinding(local, other), tenants.ErrDenied)
+	refused(t, "a platform user after revocation", s.dir.DeletePlatformUser(platform, second), tenants.ErrDenied)
 }
 
 func checks(t *testing.T, s *site) {

@@ -391,6 +391,9 @@ func (d roots) Tree(h tenants.Handle) (*kernel.Context, error) {
 
 func (d directory) PutBinding(ctx context.Context, b tenants.Binding) error {
 	return d.bind(ctx, "PutBinding", func(t *tenant) error {
+		if err := d.checkWrite(ctx, tenants.BindingsWrite); err != nil {
+			return err
+		}
 		if err := b.Validate(); err != nil {
 			return err
 		}
@@ -400,7 +403,13 @@ func (d directory) PutBinding(ctx context.Context, b tenants.Binding) error {
 }
 
 func (d directory) DeleteBinding(ctx context.Context, b tenants.Binding) error {
-	return d.bind(ctx, "DeleteBinding", func(t *tenant) error { delete(t.bindings, b); return nil })
+	return d.bind(ctx, "DeleteBinding", func(t *tenant) error {
+		if err := d.checkWrite(ctx, tenants.BindingsWrite); err != nil {
+			return err
+		}
+		delete(t.bindings, b)
+		return nil
+	})
 }
 
 func (d directory) bind(ctx context.Context, method string, write func(*tenant) error) error {
@@ -432,6 +441,9 @@ func (d directory) PutPlatformUser(ctx context.Context, u tenants.PlatformUser) 
 		return err
 	}
 	defer leave()
+	if err := d.checkWrite(ctx, tenants.ManagePlatform); err != nil {
+		return err
+	}
 	if err := u.Validate(); err != nil {
 		return err
 	}
@@ -445,6 +457,9 @@ func (d directory) DeletePlatformUser(ctx context.Context, u tenants.PlatformUse
 		return err
 	}
 	defer leave()
+	if err := d.checkWrite(ctx, tenants.ManagePlatform); err != nil {
+		return err
+	}
 	if d.f.users[u] && len(d.f.users) == 1 {
 		return tenants.ErrLast
 	}
@@ -465,21 +480,37 @@ func (d directory) PlatformUsers(ctx context.Context) ([]tenants.PlatformUser, e
 
 type authz struct{ view }
 
+func (d directory) checkWrite(ctx context.Context, p tenants.Permission) error {
+	if who, ok := identities.FromContext(ctx); ok {
+		return d.check(ctx, who.Subject(), p)
+	}
+	return nil
+}
+
 func (a authz) Check(ctx context.Context, subject string, p tenants.Permission) error {
 	method := "Check"
 	if p.Platform() {
 		method = checkPlatform
 	}
-	h, leave, err := a.enter(ctx, method)
+	_, leave, err := a.enter(ctx, method)
 	if err != nil {
 		return err
 	}
 	defer leave()
+	return a.check(ctx, subject, p)
+}
+
+// check reads the roles with the lock held, also during a write.
+func (a view) check(ctx context.Context, subject string, p tenants.Permission) error {
+	h, _ := tenants.FromContext(ctx)
 	if who, _ := identities.FromContext(ctx); identities.IsSiteOperator(who) && who.Subject() == subject {
 		if p == tenants.ManagePlugins {
 			return nil
 		}
 		return fmt.Errorf("%w: %s", tenants.ErrDenied, p)
+	}
+	if a.f.broken {
+		return errors.New("tenants fake: the store does not answer")
 	}
 	if p.Platform() {
 		for u := range a.f.users {

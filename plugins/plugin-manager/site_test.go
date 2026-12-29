@@ -31,6 +31,8 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/conformance"
 	reloadfake "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
@@ -98,6 +100,8 @@ type site struct {
 	lib    *library
 	queue  *reloadfake.Reload
 	chain  *chain
+	dir    tenants.Tenants
+	people *tenantsfake.Fake
 	rows   *compositionfake.Reader
 	stores *durablefake.Fake
 	floor  *approvalfake.Fake
@@ -148,6 +152,15 @@ func newSite(t testing.TB, less ...string) *site {
 	comp.Commit(composition.Generation{Scope: composition.ScopeProcess, Rows: []composition.Row{issuerRow}})
 	stores, dp := durablefake.New()
 	floor, ap := approvalfake.New()
+	people, directory := tenantsfake.New()
+	s.people = people
+	people.Bind("default", "fake#person-1", tenants.Approver) // the vote of floor.Approve
+	kerneltest.Mount(s.root, directory, kernel.Define(kernel.Plugin{ID: "aiops-test/admins", Inject: []kernel.Dep{kernel.Need(tenants.Key)},
+		Apply: func(c *kernel.Context, _ any) error {
+			s.dir = tenants.Key.Of(c)
+			return errors.Join(s.dir.PutPlatformUser(t.Context(), tenants.PlatformUser{Subject: conformance.Ann.Subject(), Role: tenants.PlatformAdmin}),
+				s.dir.PutPlatformUser(t.Context(), tenants.PlatformUser{Subject: "fake#bob", Role: tenants.PlatformAdmin}))
+		}}))
 	dial, dialp := dialerfake.New()
 	_, xp := pluginindexfake.New()
 	uses, up := limiterfake.New()

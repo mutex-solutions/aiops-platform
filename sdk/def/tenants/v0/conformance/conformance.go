@@ -47,27 +47,24 @@ func Run(t *testing.T, mount Mount) {
 		runDirectory(t, rec, mount)
 		return
 	}
+	mint := func(t *testing.T) tenants.Mint {
+		_, _, m := deftest.Consume(t, mount(t).Root, tenants.MintKey)
+		return m
+	}
 	rec.Run(t, "obligations", func(t *testing.T) {
 		rec.Run(t, "tenants.O1 mint returns a handle of the tenant", func(t *testing.T) {
-			u := use(t, mount)
-			h, err := u.mint.Mint("acme")
+			h, err := mint(t).Mint("acme")
 			if err != nil || h.Tenant() != "acme" {
 				t.Errorf("Mint(acme) = %q, %v; want a handle of acme", h.Tenant(), err)
 			}
 		})
 
 		rec.Run(t, "tenants.O2 handles of one tenant are equal and another tenant differs", func(t *testing.T) {
-			u := use(t, mount)
-			a, err := u.mint.Mint("acme")
-			if err != nil {
-				t.Fatal(err)
-			}
-			b, err := u.mint.Mint("acme")
-			if err != nil {
-				t.Fatal(err)
-			}
-			c, err := u.mint.Mint("other")
-			if err != nil {
+			m := mint(t)
+			a, first := m.Mint("acme")
+			b, second := m.Mint("acme")
+			c, other := m.Mint("other")
+			if err := errors.Join(first, second, other); err != nil {
 				t.Fatal(err)
 			}
 			if a != b || a == c {
@@ -76,8 +73,7 @@ func Run(t *testing.T, mount Mount) {
 		})
 
 		rec.Run(t, "tenants.O3 a handle travels in the context", func(t *testing.T) {
-			u := use(t, mount)
-			h, err := u.mint.Mint("default")
+			h, err := mint(t).Mint("default")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -94,24 +90,23 @@ func Run(t *testing.T, mount Mount) {
 
 	rec.Run(t, "guard", func(t *testing.T) {
 		rec.Run(t, "tenants.G1 mint after release returns ErrInactive", func(t *testing.T) {
-			u := use(t, mount)
-			deftest.Dispose(t, u.root, u.provider)
-			if h, err := u.mint.Mint("acme"); !errors.Is(err, kernel.ErrInactive) || h.Tenant() != "" {
+			s := mount(t)
+			_, _, m := deftest.Consume(t, s.Root, tenants.MintKey)
+			deftest.Dispose(t, s.Root, s.Provider)
+			if h, err := m.Mint("acme"); !errors.Is(err, kernel.ErrInactive) || h.Tenant() != "" {
 				t.Errorf("Mint after release = %q, %v; want ErrInactive and no handle", h.Tenant(), err)
 			}
 		})
 
 		rec.Run(t, "tenants.G2 the key after release returns ErrInactive", func(t *testing.T) {
-			u := use(t, mount)
-			deftest.Dispose(t, u.root, u.provider)
-			if err := deftest.ReadError(func() { _ = tenants.MintKey.Of(u.c) }); !errors.Is(err, kernel.ErrInactive) {
-				t.Errorf("a read of the key after release = %v, want ErrInactive", err)
-			}
+			s := mount(t)
+			_, c, _ := deftest.Consume(t, s.Root, tenants.MintKey)
+			deftest.Dispose(t, s.Root, s.Provider)
+			refused(t, "a read of the key after release", deftest.ReadError(func() { tenants.MintKey.Of(c) }), kernel.ErrInactive)
 		})
 
 		rec.Run(t, "tenants.G3 no side door", func(t *testing.T) {
-			u := use(t, mount)
-			if doors := deftest.SideDoors[tenants.Mint](u.mint); len(doors) > 0 {
+			if doors := deftest.SideDoors[tenants.Mint](mint(t)); len(doors) > 0 {
 				t.Errorf("the provided value has methods outside tenants.Mint: %v", doors)
 			}
 		})
@@ -123,8 +118,7 @@ func Run(t *testing.T, mount Mount) {
 		})
 
 		rec.Run(t, "tenants.G6 the empty tenant id gets no handle", func(t *testing.T) {
-			u := use(t, mount)
-			if h, err := u.mint.Mint(""); !errors.Is(err, tenants.ErrNoTenant) || h != (tenants.Handle{}) {
+			if h, err := mint(t).Mint(""); !errors.Is(err, tenants.ErrNoTenant) || h != (tenants.Handle{}) {
 				t.Errorf("Mint of the empty id = %q, %v; want ErrNoTenant and no handle", h.Tenant(), err)
 			}
 		})
@@ -136,32 +130,4 @@ func Run(t *testing.T, mount Mount) {
 			}
 		})
 	})
-}
-
-type user struct {
-	t        *testing.T
-	root     *kernel.Root
-	provider *kernel.Fiber
-	c        *kernel.Context
-	mint     tenants.Mint
-}
-
-func use(t *testing.T, mount Mount) *user {
-	t.Helper()
-	u := &user{t: t}
-	s := mount(t)
-	u.root, u.provider = s.Root, s.Provider
-	u.c, u.mint = consume(t, u.root)
-	return u
-}
-
-func consume(t *testing.T, root *kernel.Root) (*kernel.Context, tenants.Mint) {
-	t.Helper()
-	var c *kernel.Context
-	var m tenants.Mint
-	f := root.Plugin(kernel.Define(kernel.Plugin{ID: "conformance/tenant-mint-consumer",
-		Inject: []kernel.Dep{kernel.Need(tenants.MintKey)},
-		Apply:  func(cc *kernel.Context, _ any) error { c, m = cc, tenants.MintKey.Of(cc); return nil }}), nil)
-	deftest.Active(t, f)
-	return c, m
 }

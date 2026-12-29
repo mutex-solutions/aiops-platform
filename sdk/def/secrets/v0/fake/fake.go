@@ -18,6 +18,7 @@ import (
 	"sync"
 
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
+	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/calllog"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
@@ -76,7 +77,9 @@ func New() (*Fake, kernel.Plugin) {
 		ID:       "aiops/secrets-fake",
 		Provides: []kernel.AnyKey{secrets.Key, secrets.AdminKey},
 		Apply: func(c *kernel.Context, _ any) error {
-			return errors.Join(secrets.AdminKey.Provide(c, admin{f, c}),
+			a := &admin{f: f, act: c}
+			a.authz.Follow(c, tenants.AuthzKey)
+			return errors.Join(secrets.AdminKey.Provide(c, a),
 				secrets.Key.ProvideFor(c, func(caller *kernel.Context) secrets.Secrets { return view{f, c, f.scopeOf(caller)} }))
 		},
 	})
@@ -232,33 +235,49 @@ func (v view) Delete(ctx context.Context, name string) error {
 
 // admin is what AdminKey serves: the view of any scope.
 type admin struct {
-	f   *Fake
-	act *kernel.Context
+	f     *Fake
+	act   *kernel.Context
+	authz calllog.Followed[tenants.Authz]
 }
 
-func (a admin) of(name string) (view, error) {
-	return view{a.f, a.act, scope{name: name}}, secrets.CheckScope(name)
+func (a *admin) write(ctx context.Context, name string) (view, error) {
+	v := view{a.f, a.act, scope{name: name}}
+	leave, ok := a.act.Enter()
+	if !ok {
+		return v, kernel.ErrInactive
+	}
+	defer leave()
+	if who, ok := identities.FromContext(ctx); ok {
+		check := a.authz.Get()
+		if check == nil {
+			return v, tenants.ErrDenied
+		}
+		if err := (*check).Check(ctx, who.Subject(), tenants.SecretsWrite); err != nil {
+			return v, err
+		}
+	}
+	return v, secrets.CheckScope(name)
 }
 
-func (a admin) Put(ctx context.Context, scope, name string, value []byte) error {
-	v, err := a.of(scope)
+func (a *admin) Put(ctx context.Context, scope, name string, value []byte) error {
+	v, err := a.write(ctx, scope)
 	if err != nil {
 		return err
 	}
 	return v.Put(ctx, name, value)
 }
 
-func (a admin) Delete(ctx context.Context, scope, name string) error {
-	v, err := a.of(scope)
+func (a *admin) Delete(ctx context.Context, scope, name string) error {
+	v, err := a.write(ctx, scope)
 	if err != nil {
 		return err
 	}
 	return v.Delete(ctx, name)
 }
 
-func (a admin) Names(ctx context.Context, scope string) (names []string, _ error) {
-	v, err := a.of(scope)
-	at, leave, err := v.enter(ctx, "Names", "", nil, err)
+func (a *admin) Names(ctx context.Context, id string) (names []string, _ error) {
+	v := view{a.f, a.act, scope{name: id}}
+	at, leave, err := v.enter(ctx, "Names", "", nil, secrets.CheckScope(id))
 	if err != nil {
 		return nil, err
 	}

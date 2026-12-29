@@ -132,6 +132,8 @@ func (a *api) refuse(w nethttp.ResponseWriter, r *nethttp.Request, err error) {
 	case errors.As(err, &no):
 	case errors.As(err, &long):
 		no = fault{nethttp.StatusRequestEntityTooLarge, fmt.Sprintf("the body is over %d bytes", long.Limit)}
+	case errors.Is(err, tenants.ErrDenied):
+		no = fault{nethttp.StatusForbidden, "forbidden"}
 	case errors.Is(err, tenants.ErrBinding), errors.Is(err, secrets.ErrScopeRequired), errors.Is(err, secrets.ErrNameRequired):
 		no = fault{nethttp.StatusBadRequest, err.Error()}
 	case errors.Is(err, tenants.ErrLast):

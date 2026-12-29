@@ -151,6 +151,9 @@ func (d directory) Audience(ctx context.Context) ([]kernel.Audience, error) {
 
 func (d directory) PutBinding(ctx context.Context, b tenants.Binding) error {
 	return d.s.of(ctx, func(id string) error {
+		if err := d.checkWrite(ctx, tenants.BindingsWrite); err != nil {
+			return err
+		}
 		if err := b.Validate(); err != nil {
 			return err
 		}
@@ -163,6 +166,9 @@ func (d directory) PutBinding(ctx context.Context, b tenants.Binding) error {
 
 func (d directory) DeleteBinding(ctx context.Context, b tenants.Binding) error {
 	return d.s.of(ctx, func(id string) error {
+		if err := d.checkWrite(ctx, tenants.BindingsWrite); err != nil {
+			return err
+		}
 		d.s.bound[id] = slices.DeleteFunc(d.s.bound[id], func(o tenants.Binding) bool { return o == b })
 		return nil
 	})
@@ -177,8 +183,11 @@ func (d directory) Bindings(ctx context.Context) (out []tenants.Binding, err err
 	})
 }
 
-func (d directory) PutPlatformUser(_ context.Context, u tenants.PlatformUser) error {
+func (d directory) PutPlatformUser(ctx context.Context, u tenants.PlatformUser) error {
 	return d.s.locked(func() error {
+		if err := d.checkWrite(ctx, tenants.ManagePlatform); err != nil {
+			return err
+		}
 		if err := u.Validate(); err != nil {
 			return err
 		}
@@ -189,8 +198,11 @@ func (d directory) PutPlatformUser(_ context.Context, u tenants.PlatformUser) er
 	})
 }
 
-func (d directory) DeletePlatformUser(_ context.Context, u tenants.PlatformUser) error {
+func (d directory) DeletePlatformUser(ctx context.Context, u tenants.PlatformUser) error {
 	return d.s.locked(func() error {
+		if err := d.checkWrite(ctx, tenants.ManagePlatform); err != nil {
+			return err
+		}
 		if slices.Contains(d.s.users, u) && len(d.s.users) == 1 {
 			return tenants.ErrLast
 		}
@@ -217,20 +229,31 @@ func (r roots) Tree(h tenants.Handle) (*kernel.Context, error) {
 
 type authz struct{ s *store }
 
+func (d directory) checkWrite(ctx context.Context, p tenants.Permission) error {
+	if who, ok := identities.FromContext(ctx); ok {
+		return d.s.check(ctx, who.Subject(), p)
+	}
+	return nil
+}
+
 func (a authz) Check(ctx context.Context, subject string, p tenants.Permission) error {
+	return a.s.locked(func() error { return a.s.check(ctx, subject, p) })
+}
+
+func (s *store) check(ctx context.Context, subject string, p tenants.Permission) error {
 	h, _ := tenants.FromContext(ctx)
-	return a.s.locked(func() error {
-		if who, _ := identities.FromContext(ctx); identities.IsSiteOperator(who) && who.Subject() == subject {
-			if p == tenants.ManagePlugins {
-				return nil
-			}
-		} else if p.Platform() {
-			if slices.ContainsFunc(a.s.users, func(u tenants.PlatformUser) bool { return u.Subject == subject && u.Role.Allows(p) }) {
-				return nil
-			}
-		} else if slices.ContainsFunc(a.s.bound[h.Tenant()], func(b tenants.Binding) bool { return b.Subject == subject && b.Role.Allows(p) }) {
+	if who, _ := identities.FromContext(ctx); identities.IsSiteOperator(who) && who.Subject() == subject {
+		if p == tenants.ManagePlugins {
 			return nil
 		}
-		return fmt.Errorf("%w: %s", tenants.ErrDenied, p)
-	})
+	} else if s.broken {
+		return errors.New("tenants-test: broken")
+	} else if p.Platform() {
+		if slices.ContainsFunc(s.users, func(u tenants.PlatformUser) bool { return u.Subject == subject && u.Role.Allows(p) }) {
+			return nil
+		}
+	} else if slices.ContainsFunc(s.bound[h.Tenant()], func(b tenants.Binding) bool { return b.Subject == subject && b.Role.Allows(p) }) {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", tenants.ErrDenied, p)
 }

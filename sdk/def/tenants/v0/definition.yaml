@@ -9,6 +9,7 @@
 # that of the key tenants, whose record a remote plugin reads with the callback Info, for the
 # tenant of its connection (00-decisions.md section 4.1; ADR-041 decision 13); no callback
 # answers for another key of it.
+# Suite revision 3 checks who may write bindings and platform users (ADR-073 decision 3).
 key: tenants
 version: "0.2"
 stability: preview
@@ -19,4 +20,4 @@ class:
   tenantRoots: {provider: bound, consumer: bound}
   tenants.Bound: {provider: bound, consumer: open}
 remote: callback
-suite: 2
+suite: 3

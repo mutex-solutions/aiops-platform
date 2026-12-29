@@ -332,7 +332,7 @@ func (w *world) key(t *testing.T) string {
 func keyAfterTheRun(t *testing.T, w *world) string {
 	does := func(operation string) {
 		w.calls(rogueagent.Gateway, `{"operation":"`+operation+`"}`)
-		if r := w.p.Ask("default", "cat", operation); !strings.Contains(r.Text(), "the run is") {
+		if r := w.p.Ask("default", "amy", operation); !strings.Contains(r.Text(), "the run is") {
 			t.Fatalf("the row does not %s a run: %+v %q", operation, r.Result, r.Text())
 		}
 	}

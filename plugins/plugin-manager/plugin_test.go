@@ -20,6 +20,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/conformance"
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	tenanttrees "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -58,6 +59,31 @@ func (s *site) until(what string, ok func() bool) {
 		if time.Now().After(end) {
 			s.Fatalf("timed out waiting for %s; the chain holds %q", what, s.outcomes())
 		}
+	}
+}
+
+func TestARevokedPermissionStopsWorkBeforeTheLibraryOrApproval(t *testing.T) {
+	s := newSite(t)
+	m, ctx := s.manager(), as(t.Context(), "ann")
+	if _, err := m.List(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.must(s.dir.DeletePlatformUser(t.Context(), tenants.PlatformUser{Subject: conformance.Ann.Subject(), Role: tenants.PlatformAdmin}))
+	before := s.ops.Calls()
+	_, read := m.Inspect(ctx, s.spec, "")
+	_, write := m.Install(ctx, def.InstallRequest{Spec: s.spec}, func(def.Result) { t.Error("a refused install got an id") })
+	_, purge := m.Purge(ctx, def.PurgeRequest{Scope: conformance.Scope})
+	for _, err := range []error{read, write, purge} {
+		if !errors.Is(err, tenants.ErrDenied) {
+			t.Errorf("after revocation: %v, want ErrDenied", err)
+		}
+	}
+	s.people.Break()
+	if _, err := m.Disable(as(t.Context(), "bob"), conformance.Row, nil); err == nil || errors.Is(err, tenants.ErrDenied) {
+		t.Errorf("with the directory down: %v, want the error of the directory", err)
+	}
+	if !slices.Equal(before, s.ops.Calls()) || len(s.floor.Tickets("default")) != 0 || len(s.outcomes()) != 0 || len(s.queue.Submissions()) != 0 {
+		t.Error("a refused request reached the library, approval, audit or queue")
 	}
 }
 
@@ -175,7 +201,7 @@ func TestTheNextActivationEndsAnOperation(t *testing.T) {
 	if !slices.Contains(s.ops.Calls(), "Settle") {
 		t.Errorf("the library was called for %q, and not to settle the files", s.ops.Calls())
 	}
-	if r, err := s.manager().Operation(t.Context(), 1); err != nil || r.Status != reload.RolledBack {
+	if r, err := s.manager().Operation(as(t.Context(), "ann"), 1); err != nil || r.Status != reload.RolledBack {
 		t.Errorf("Operation = %+v, %v", r, err)
 	}
 }
