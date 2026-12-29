@@ -66,7 +66,7 @@ model, the stores and the cluster, and `make acceptance` runs all of that test w
 |---|---|
 | `docs`: Documents alone, with this guide, the change log and the issue forms | Hygiene and secret scan, and the jobs whose tests read documents |
 | `chart`: Server chart sources and deployment tests, with or without documents, except inputs shared with other checks | The `docs` jobs, plus chart rendering and live install and upgrade |
-| `full`: Anything else, and every push to `main` | Every job of [ci.yml](.github/workflows/ci.yml) |
+| `full`: Anything else, and every push to `main` that the merge queue has not tested | Every job of [ci.yml](.github/workflows/ci.yml) |
 
 The one required check is **CI passed**: it is green when every job that your change needed passed. To see which
 tier yours is:
@@ -75,17 +75,20 @@ tier yours is:
 git diff --name-only --no-renames origin/main...HEAD | scripts/ci/changes.py classify
 ```
 
-The merge queue tests reviewed pull requests together with the current `main`, running every job of CI
-regardless of the pull request tier. It merges a group only after that group's **CI passed** check passes.
+Where the merge queue is on, a pull request of the tier `full` runs `quick` instead: the `docs` jobs, the plugin,
+Python, template, dashboard and alert rule checks, and the chart jobs if you touched what they read. The queue then runs
+every job on your change on top of the current `main` and of what is queued before it, and merges it only if **CI passed**
+is green there. Ask a maintainer for the label `full-ci` to run every job on the pull request itself.
 
 A release is another workflow, [release.yml](.github/workflows/release.yml), started by hand and approved by the
 owner.
 
 **From a fork**, every job runs on GitHub's own runners, with a read-only token and no secret. A maintainer starts
-the run after reading the diff, and again after each push, so expect a wait. The whole run is long, well over an
-hour: the longest jobs start machines and build releases. A job that fails for lack of room or time on those runners
-is ours to repair, not yours: say so in the pull request. The list of private terms of the hygiene check is not
-there for a fork and applies when the change reaches `main`.
+the run after reading the diff, and again after each push, so expect a wait. `quick` does not apply to a fork, since
+GitHub does not tell its run that the queue is on. The whole run is long, well over an hour: the longest jobs start
+machines and build releases. A job that fails for lack of room or time on those runners is ours to repair, not yours:
+say so in the pull request. The list of private terms of the hygiene check is not there for a fork and applies when the
+change reaches `main`.
 
 ## What a maintainer looks at
 

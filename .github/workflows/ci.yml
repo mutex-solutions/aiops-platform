@@ -3,9 +3,11 @@ name: CI
 # A pull request runs for its own event. The merge queue runs on the group it would merge.
 # A push runs on main and on branches below ci/.
 #
-# The job changes says which jobs a pull request needs (scripts/ci/changes.py): docs, chart or full.
-# A push or merge group runs all. The job gate, "CI passed", is the one check that the
-# branch rules require: it fails unless every job that was needed passed. A new job is named in its needs.
+# The job changes says which jobs a pull request needs (scripts/ci/changes.py): docs, chart or full. The merge queue
+# and a push run all. Where the variable MERGE_QUEUE of the repository is on, a pull request runs quick in place of
+# full, unless it has the label full-ci, and a push to main runs little when the queue has tested the same files
+# (scripts/ci/merge_group.py). The job gate, "CI passed", is the one check that the branch rules require: it fails
+# unless every job that was needed passed. A new job is named in its needs.
 #
 # The variable CI_RUNNER of the repository, where it is set, is the label of the runners of the
 # longer jobs: one virtual machine for each job, thrown away after it. The jobs systemd-units,
@@ -17,6 +19,7 @@ on:
     branches: [main, "ci/**"]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, labeled]
   merge_group:
     types: [checks_requested]
 
@@ -24,8 +27,9 @@ permissions:
   contents: read
 
 concurrency:
-  # Superseded runs of a pull request or merge group can stop. Each push has its own group so none is dropped.
-  group: ci-${{ github.event_name }}-${{ github.event_name != 'push' && github.ref || github.run_id }}
+  # Superseded runs of a pull request or merge group can stop. Each push has its own group so none is dropped, and so
+  # has each label but full-ci: its run skips every job and must not stop another.
+  group: ci-${{ github.event_name }}-${{ (github.event_name == 'push' || (github.event.action == 'labeled' && github.event.label.name != 'full-ci')) && github.run_id || github.ref }}
   cancel-in-progress: true
 
 # A timeout ends a job that hangs and measures nothing. It is about three times the longest run seen, or more,
@@ -45,30 +49,60 @@ env:
 jobs:
   changes:
     name: What this pull request needs
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # the step lookup reads the runs of the merge queue
     outputs:
-      # The pull request's copy of the classifier cannot select jobs on the queue.
-      tier: ${{ github.event_name != 'pull_request' && 'full' || steps.detect.outputs.tier }}
+      # The merge queue always runs full: neither a file of the pull request nor a label selects its jobs.
+      tier: ${{ github.event_name == 'pull_request' && steps.detect.outputs.tier || steps.lookup.outputs.tier || 'full' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: github.event_name == 'pull_request'
         with:
           fetch-depth: 2 # the merge commit of a pull request and its base
+          persist-credentials: false
       - id: detect
+        if: github.event_name == 'pull_request'
         env:
           EVENT_NAME: ${{ github.event_name }}
-        run: |
-          python3 -I scripts/ci/changes.py test
-          python3 -I scripts/ci/changes.py detect | tee -a "$GITHUB_OUTPUT"
+          MERGE_QUEUE: ${{ vars.MERGE_QUEUE }} # empty for a fork, which therefore runs full
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: python3 -I scripts/ci/changes.py detect | tee -a "$GITHUB_OUTPUT"
+      # A push to main of what the merge queue has tested is not tested again. The commit before it asks, so that no
+      # commit skips its own jobs. Without an answer, for whatever reason, the push runs full.
+      - id: before
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.MERGE_QUEUE == 'on'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.before }}
+          persist-credentials: false
+      - id: lookup
+        if: steps.before.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ github.event.head_commit.tree_id }}
+        run: python3 -I scripts/ci/merge_group.py | tee -a "$GITHUB_OUTPUT"
 
   hygiene:
     name: Hygiene and secret scan
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+      - name: The scripts that choose the jobs
+        run: |
+          python3 -I scripts/ci/changes.py test
+          python3 -I scripts/ci/merge_group.py test
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
@@ -105,6 +139,8 @@ jobs:
 
   test:
     name: Build, vet, race tests
+    needs: changes
+    if: needs.changes.outputs.tier != 'verified'
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 75
     env:
@@ -772,6 +808,8 @@ jobs:
 
   race:
     name: Race tests of the root module
+    needs: changes
+    if: needs.changes.outputs.tier != 'verified'
     # A job of its own since 2026-12-24, as race-long is (the note of that date in ADR-064): the race
     # tests of the root module left the test job with the packages of S4a to S7. It leaves out the
     # packages of RACE_LONG, and race-long runs those alone.
@@ -810,6 +848,8 @@ jobs:
 
   race-long:
     name: Race tests of the root module, the four long packages
+    needs: changes
+    if: needs.changes.outputs.tier != 'verified'
     # The packages with the most cases that wait or build, each with a bound of its own in place of the
     # ten minutes of go test, which smokeboot has reached. -short is said at the job race.
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
@@ -840,7 +880,7 @@ jobs:
   plugin-check:
     name: plugin check and boot of every plugin
     needs: changes
-    if: needs.changes.outputs.tier == 'full'
+    if: needs.changes.outputs.tier == 'full' || startsWith(needs.changes.outputs.tier, 'quick')
     # A job of its own since 2026-12-24: the step took ten minutes of the test job, which
     # passed its 50 minutes (the note of that date in ADR-064).
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
@@ -882,6 +922,8 @@ jobs:
 
   s1-suites:
     name: S1 exit suites on the built binary
+    needs: changes
+    if: needs.changes.outputs.tier != 'verified'
     # ADR-059 decisions 3 and 5, 08-profiles-roadmap-adrs.md:693: the failure matrix
     # (process-scope columns), the recomposition suite and the loader smoke test build
     # test/dist/cmd/aiops-test and run it. A cell that does not do what the table says fails
@@ -911,7 +953,7 @@ jobs:
   python:
     name: "Python SDK on CPython 3.12: tests, fixture, manifest parity, line count"
     needs: changes
-    if: needs.changes.outputs.tier == 'full'
+    if: needs.changes.outputs.tier == 'full' || startsWith(needs.changes.outputs.tier, 'quick')
     # ADR-063 decisions 18, 36 and 37; ADR-041 decisions 30 and 34: the pinned interpreter
     # in a job of its own, fetched by URL and SHA-256 into a cache outside the tree
     # (G4-D2); the line cap of the hand-written Python counted here as in make check
@@ -1622,7 +1664,7 @@ jobs:
   dashboard-suite:
     name: The dashboards on the pinned server
     needs: changes
-    if: needs.changes.outputs.tier == 'full'
+    if: needs.changes.outputs.tier == 'full' || startsWith(needs.changes.outputs.tier, 'quick')
     # ADR-053 decision 47: make dashboard-suite fetches the dashboard server by version and SHA-256
     # (register entry grafana), has it load the provisioning files of the release and answer each query
     # of a panel on the kernel from PostgreSQL by the reader login, and runs the suite of annotations on it.
@@ -1646,7 +1688,7 @@ jobs:
   charts:
     name: The charts on the pinned Helm and agent
     needs: changes
-    if: needs.changes.outputs.tier == 'full' || needs.changes.outputs.tier == 'chart'
+    if: needs.changes.outputs.tier == 'full' || endsWith(needs.changes.outputs.tier, 'chart')
     # 08-profiles-roadmap-adrs.md sections 4.1 and 5.1 L5, L6 and L15; ADR-005: make charts fetches
     # Helm, the packaged charts and the package of the agent, each by version and SHA-256 (register
     # entries helm, cluster-collection-chart, community-charts and agent), lints and renders both
@@ -1664,7 +1706,7 @@ jobs:
   charts-install:
     name: The charts on a cluster
     needs: changes
-    if: needs.changes.outputs.tier == 'full' || needs.changes.outputs.tier == 'chart'
+    if: needs.changes.outputs.tier == 'full' || endsWith(needs.changes.outputs.tier, 'chart')
     # ADR-005, "What the chart run confirms": make charts-install makes a cluster of the pinned kind
     # and node image on the pinned container runtime, builds the images of this tree, installs the
     # server chart and the agent chart with them, and removes the cluster. Every row of the server
@@ -1721,7 +1763,7 @@ jobs:
   rule-lint:
     name: Alert rules on the pinned rule checker
     needs: changes
-    if: needs.changes.outputs.tier == 'full'
+    if: needs.changes.outputs.tier == 'full' || startsWith(needs.changes.outputs.tier, 'quick')
     runs-on: ubuntu-24.04
     # make rule-lint fetches the rule checker by version and SHA-256 and runs tools/rulelint
     # with it (ADR-026 decision 8). It reads the ids of the commit before.
@@ -1738,7 +1780,7 @@ jobs:
   templates:
     name: Templates of plugin new
     needs: changes
-    if: needs.changes.outputs.tier == 'full'
+    if: needs.changes.outputs.tier == 'full' || startsWith(needs.changes.outputs.tier, 'quick')
     # ADR-060 decisions 24 and 36 (08-profiles-roadmap-adrs.md:1263; 07-c4-plugin-sdk.md:1563):
     # through the built aiopsctl on a home that trusts it with a throwaway key, a plugin
     # generated from the template of each registry compiles, passes T0 and the generated
@@ -1891,6 +1933,8 @@ jobs:
 
   oracle:
     name: Reference oracle comparison
+    needs: changes
+    if: needs.changes.outputs.tier != 'verified'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -1921,8 +1965,9 @@ jobs:
         run: go test -race -count=1 ./test/spike/s0/replay
 
   gate:
-    name: CI passed
-    if: ${{ always() }}
+    # A skipped job counts as passed, so for another label it must not have the name of the required check.
+    name: ${{ (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && 'CI passed' || 'Unrelated label' }}
+    if: ${{ always() && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') }}
     needs:
       - changes
       - hygiene

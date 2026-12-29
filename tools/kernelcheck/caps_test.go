@@ -94,9 +94,9 @@ func commandsOf(t testing.TB, file, start string) []string {
 	return out
 }
 
-// tiered is the one condition of a job that the reading takes: it leaves the job out of a pull request of
-// documents alone, which TestTheGate and scripts/ci/changes.py hold.
-var tiered = regexp.MustCompile(`^ needs\.changes\.outputs\.tier == 'full'$`)
+// tiered is the one condition of a job that the reading takes: it leaves the job out by the tier of the run, which
+// TestTheGate and scripts/ci/changes.py hold.
+var tiered = regexp.MustCompile(`^ needs\.changes\.outputs\.tier (!= 'verified'|== 'full'( \|\| (startsWith|endsWith)\(needs\.changes\.outputs\.tier, '(quick|chart)'\))?)$`)
 
 // uncomment returns l up to the # that starts a comment of the shell: one outside quotes,
 // at the start of l or after a blank.
