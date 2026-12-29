@@ -272,26 +272,36 @@ var guards = append(guarded(), []check{
 		e.got(s, 2)
 	}},
 	{"notifiers/guard-digest-overtakes", func(e *env) {
-		// So is it for one that was with a listener when the window ended.
-		_, s := e.adds("a", all, every)
+		// So is it for one that was with a listener when the window ended. A listener has a second to answer, and
+		// the job of a window may begin later than that, so the listener gets the notice once the digest leaves.
+		digest, asked := newHeld(), newHeld()
+		var calls, asks atomic.Int32
+		_, s := e.does("a", func(ctx context.Context, n notifiers.Notification) error {
+			if calls.Add(1) == 2 {
+				return digest.send(ctx, n)
+			}
+			return nil
+		})
 		e.notifies("acme", notice("a", "k1"))
 		e.holdsBack("in an open digest window", notice("a", "k2"))
-		h := newHeld()
-		var asked atomic.Bool
 		e.listens(func(ctx context.Context, _ notifiers.PreSendRequest) (notifiers.SendVerdict, error) {
-			if !asked.Swap(true) {
-				return notifiers.Allow, h.send(ctx, notifiers.Notification{})
+			if asks.Add(1) == 1 {
+				return notifiers.Allow, asked.send(ctx, notifiers.Notification{})
 			}
 			return notifiers.Allow, nil
 		})
 		again := make(chan string, 1)
 		go func() {
-			id, err := e.reg.Notify(as(e.t, "acme"), notice("a", "k2"))
-			again <- fmt.Sprint(id, err)
+			<-digest.entered
+			go func() {
+				id, err := e.reg.Notify(as(e.t, "acme"), notice("a", "k2"))
+				again <- fmt.Sprint(id, err)
+			}()
+			<-asked.entered
+			digest.free()
 		}()
-		<-h.entered
 		e.s.site.Elapse(e.t)
-		h.free()
+		asked.free()
 		if got, want := <-again, fmt.Sprint(e.got(s, 2)[1].id, nil); got != want {
 			e.fail("a notice that a digest delivered while a listener had it gets %q, want %q", got, want)
 		}
