@@ -307,6 +307,7 @@ func TestAStreamEndsWithTheSessionAndTheRole(t *testing.T) {
 				if err := row.Await(t.Context()); err != nil {
 					t.Fatal(err)
 				}
+				synctest.Wait() // the row takes the definitions that it runs without, the agent among them, after it is ACTIVE
 				routes.Identify(func(r *http.Request) (context.Context, bool) {
 					by, err := registry.Verify(r.Context(), r)
 					return identities.With(tenantsfake.As(r.Context(), by.Tenant()), by), err == nil
