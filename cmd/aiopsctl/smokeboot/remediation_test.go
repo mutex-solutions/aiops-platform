@@ -24,6 +24,7 @@ import (
 	credentials "github.com/mutex-solutions/aiops-platform/sdk/def/credentials/v0"
 	executors "github.com/mutex-solutions/aiops-platform/sdk/def/executors/v0"
 	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
+	piifake "github.com/mutex-solutions/aiops-platform/sdk/def/pii/v0/fake"
 	secretsfake "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/fake"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
@@ -53,8 +54,9 @@ func newWriteSite(t *testing.T, noop map[string]any) *writeSite {
 			dir.Bind(tenant, "fake#"+who, tenants.Approver)
 		}
 	}
+	_, scrub := piifake.New() // without which the ledger keeps no words of an executor
 	row := changehub.New()
-	s := &writeSite{hubSite: &hubSite{approvalSite: newApprovalSite(t, approvalsuite.Config(approvalsuite.Table()), func(root *kernel.Root) { kerneltest.Mount(root, tp) },
+	s := &writeSite{hubSite: &hubSite{approvalSite: newApprovalSite(t, approvalsuite.Config(approvalsuite.Table()), func(root *kernel.Root) { kerneltest.Mount(root, tp, scrub) },
 		ahead(row), ahead(credentiallease.Plugin), ahead(remediation.Plugin))}}
 	_, store := secretsfake.New()
 	var mechanism, executor kernel.Plugin

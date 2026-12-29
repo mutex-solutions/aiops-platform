@@ -146,7 +146,9 @@ kubectl -n aiops-reader get secret aiops-reader -o 'jsonpath={.data.token}' | ba
 
 To have approved actions made there, such as the restart of a workload, add the lease issuer. It may ask for tokens
 of five accounts, one for each action, and make and delete Secrets in the namespace `aiops-leases`,
-which it cannot read, and nothing else. Read what the first command prints before you apply it:
+which it cannot read, and nothing else. One of the five cordons a node, in whatever namespace its workloads are:
+`--no-nodes` leaves it out, and `actions` of the row `remediation-executor-kubernetes` then names the four other actions, so
+that this one is not offered. Read what the first command prints before you apply it:
 
 ```sh
 aiopsctl lease accounts --namespace shop > accounts.yaml
@@ -285,7 +287,8 @@ kernel:
   model: {url: "https://models.example.com/v1", id: "<id>", price: {input: "0.5", cachedInput: "0.05", output: "1.5"}, apiKey: {secret: aiops-model, key: api-key}}
   notices: true
   # The name that the label cluster of the alerts of this cluster has, and the namespaces whose workloads an
-  # approved action may change. This cluster is read without it.
+  # approved action may change. This cluster is read without it. nodes: true beside the namespaces lets an approved
+  # action cordon a node, and refuseManaged: true refuses what a GitOps controller would undo.
   clusterName: prod
   leases: {enabled: true, namespaces: [shop]}
 ```

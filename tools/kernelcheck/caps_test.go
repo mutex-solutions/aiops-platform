@@ -255,7 +255,7 @@ var caps = []string{
 	"sdk/def/internal/callguard 100",
 	"sdk/def/approval/v0 550 fake conformance", "sdk/def/approval/v0/fake 650", "sdk/def/approval/v0/conformance 1050",
 	"plugins/approval:plugins/approval/internal/floor 900 internal", "plugins/approval-surface-api 300",
-	"plugins/change-hub:plugins/change-hub/internal/hub 2300 internal",
+	"plugins/change-hub:plugins/change-hub/internal/hub 2400 internal",
 	"plugins/credential-lease:plugins/credential-lease/internal/vault 550 internal",
 	"plugins/remediation:plugins/remediation/internal/dispatch 700 internal", "plugins/verify-readback 100", "plugins/lease-kubernetes:plugins/lease-kubernetes/internal/lease 900 internal", "plugins/remediation-executor-kubernetes:plugins/remediation-executor-kubernetes/internal/core 1300 internal", "plugins/verify-alert-cleared 150",
 	"sdk/def/changes/v0 850 fake conformance", "sdk/def/changes/v0/fake 650", "sdk/def/changes/v0/conformance 1000",

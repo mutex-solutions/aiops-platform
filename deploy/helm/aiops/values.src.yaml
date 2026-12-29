@@ -110,8 +110,11 @@ kernel:
   # for their tokens and make and delete Secrets in the namespace aiops-leases, which it cannot read, and
   # nothing else. Its Secret is mounted at /etc/aiops/lease-issuer. In the
   # namespaces that are listed the workloads can be restarted, scaled, rolled back and lose a pod;
-  # allNamespaces: true is all of them. A node can be cordoned wherever leases are on.
-  leases: {enabled: false, namespaces: [], allNamespaces: false}
+  # allNamespaces: true is all of them. A node is in no namespace, so nodes: true lets any node be cordoned and
+  # false none; "" is true with allNamespaces and false with a list of namespaces. What the accounts cannot do is not
+  # offered. refuseManaged: true refuses a scale and a rollback of a workload that a GitOps controller owns, which
+  # would undo them; with false the plan carries a warning.
+  leases: {enabled: false, namespaces: [], allNamespaces: false, nodes: "", refuseManaged: false}
   service: {type: ClusterIP, annotations: {}}
   resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {memory: 2Gi}}
   nodeSelector: {kubernetes.io/os: linux}

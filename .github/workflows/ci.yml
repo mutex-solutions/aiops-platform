@@ -582,7 +582,7 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/approval/v0/fake 650
           go run ./tools/kernelcheck lines sdk/def/approval/v0/conformance 1050
           go run ./tools/kernelcheck lines plugins/approval:plugins/approval/internal/floor 900 internal
-          go run ./tools/kernelcheck lines plugins/change-hub:plugins/change-hub/internal/hub 2300 internal
+          go run ./tools/kernelcheck lines plugins/change-hub:plugins/change-hub/internal/hub 2400 internal
           go run ./tools/kernelcheck lines plugins/credential-lease:plugins/credential-lease/internal/vault 550 internal
           go run ./tools/kernelcheck lines plugins/approval-surface-api 300
           go run ./tools/kernelcheck lines plugins/remediation:plugins/remediation/internal/dispatch 700 internal

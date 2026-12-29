@@ -176,7 +176,7 @@ data:
     {{- end }}
     {{- if and .leases.enabled .clusterName }}
     # This cluster, read with the account of the pod and changed with the leases of its issuer (ADR-019).
-    - {id: "pillar-incident:remediation-executor-kubernetes", config: {clusters: { {{- .clusterName | quote }}: {account: /var/run/secrets/kubernetes.io/serviceaccount}}}}
+    - {id: "pillar-incident:remediation-executor-kubernetes", config: {clusters: { {{- .clusterName | quote }}: {account: /var/run/secrets/kubernetes.io/serviceaccount}}{{ if not (include "aiops.leaseNodes" .leases) }}, actions: [rollout-restart, scale, rollback-replicaset, delete-pod]{{ end }}{{ if .leases.refuseManaged }}, refuseManaged: true{{ end }}}}
     - {id: "pillar-incident:lease-kubernetes", config: {clusters: { {{- .clusterName | quote }}: {account: /etc/aiops/lease-issuer}}}}
     {{- end }}
   site.patch.yml: |
@@ -209,7 +209,7 @@ spec:
   template:
     metadata:
       labels: {{ include "aiops.selector" $l | nindent 8 }}
-      {{- include "aiops.podAnnotations" (dict "root" $ "own" (dict "aiops/patch" (printf "%s%v%v%v%v%v%v%v%s" .patch .telemetryToken $.Values.gateway (eq (toString $.Values.platformHealth.receiver) "none") .people .model .notices .clusterName .authorities | sha256sum))) | nindent 6 }}
+      {{- include "aiops.podAnnotations" (dict "root" $ "own" (dict "aiops/patch" (printf "%s%v%v%v%v%v%v%v%v%s" .patch .telemetryToken $.Values.gateway (eq (toString $.Values.platformHealth.receiver) "none") .people .model .notices .clusterName .leases .authorities | sha256sum))) | nindent 6 }}
     spec:
       serviceAccountName: kernel
       automountServiceAccountToken: true

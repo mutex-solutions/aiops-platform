@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	commands "github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0"
@@ -40,6 +41,7 @@ func spec() commands.Spec {
 		Flags: []commands.Flag{
 			{Name: "namespace", Kind: commands.List, Value: "<namespace>", Usage: "a namespace whose workloads an approved action may change; repeat it for more"},
 			{Name: "all-namespaces", Kind: commands.Bool, Usage: "let an approved action change the workloads of every namespace"},
+			{Name: "no-nodes", Kind: commands.Bool, Usage: "leave out the account that cordons a node; name the four other actions in actions of the row remediation-executor-kubernetes then"},
 			{Name: "kernel-namespace", Kind: commands.String, Value: "<namespace>", Default: namespace, Usage: "where the lease issuer is: the namespace of the kernel, where that runs in this cluster"},
 		}}
 }
@@ -56,9 +58,12 @@ func accounts() [][2]string {
 		{"lease-scale", "{apiGroups: [apps], resources: [deployments/scale, statefulsets/scale], verbs: [get, patch]}"},
 		{"lease-rollback", "{apiGroups: [apps], resources: [deployments], verbs: [get, patch]}"},
 		{"lease-delete-pod", `{apiGroups: [""], resources: [pods], verbs: [get, delete]}`},
-		{"lease-cordon", `{apiGroups: [""], resources: [nodes], verbs: [get, patch]}`}, // a node is in no namespace
+		{cordons, `{apiGroups: [""], resources: [nodes], verbs: [get, patch]}`},
 	}
 }
+
+// cordons is the account whose rights are on nodes.
+const cordons = "lease-cordon"
 
 // dnsLabel is the name of a namespace, so no name writes a line of the manifest.
 //
@@ -83,11 +88,11 @@ func (command) Run(ctx context.Context, inv commands.Invocation) error {
 			return fmt.Errorf("%w: %q is no name of a namespace", commands.ErrUsage, n)
 		}
 	}
-	_, err := fmt.Fprint(inv.Out, manifest(spaces, all, home))
+	_, err := fmt.Fprint(inv.Out, manifest(spaces, all, !inv.Bool("no-nodes"), home))
 	return err
 }
 
-func manifest(spaces []string, all bool, home string) string {
+func manifest(spaces []string, all, nodes bool, home string) string {
 	var b strings.Builder
 	object := func(group, kind, name, in, more string) {
 		at := ""
@@ -110,7 +115,11 @@ func manifest(spaces []string, all bool, home string) string {
 	b.WriteString("# Deleting this Secret ends the lease issuer at once.\n")
 	fmt.Fprintf(&b, "---\napiVersion: v1\nkind: Secret\ntype: kubernetes.io/service-account-token\nmetadata: {name: %s, namespace: %s, labels: %s, annotations: {kubernetes.io/service-account.name: %[1]s}}\n", issuer, home, labels)
 	var names []string
-	for _, a := range accounts() {
+	accounts := accounts()
+	if !nodes {
+		accounts = slices.DeleteFunc(accounts, func(a [2]string) bool { return a[0] == cordons })
+	}
+	for _, a := range accounts {
 		names = append(names, a[0])
 	}
 	object(rbac, "Role", issuer, namespace, fmt.Sprintf(`rules:
@@ -118,10 +127,10 @@ func manifest(spaces []string, all bool, home string) string {
   - {apiGroups: [""], resources: [secrets], verbs: [create, delete]}
 `, strings.Join(names, ", ")))
 	binding("RoleBinding", issuer, namespace, "Role", issuer, home)
-	for _, a := range accounts() {
+	for _, a := range accounts {
 		object("v1", "ServiceAccount", a[0], namespace, "automountServiceAccountToken: false\n")
 		object(rbac, "ClusterRole", "aiops-"+a[0], "", "rules: ["+a[1]+"]\n")
-		if all || a[0] == "lease-cordon" {
+		if all || a[0] == cordons { // a node is in no namespace
 			binding("ClusterRoleBinding", "aiops-"+a[0], "", "ClusterRole", a[0], namespace)
 			continue
 		}

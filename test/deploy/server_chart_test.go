@@ -452,13 +452,9 @@ func TestTheAccountsOfTheLeases(t *testing.T) {
 		"lease-scale":      `{"apiGroups":["apps"],"resources":["deployments/scale","statefulsets/scale"],"verbs":["get","patch"]}`,
 		"lease-rollback":   `{"apiGroups":["apps"],"resources":["deployments"],"verbs":["get","patch"]}`,
 		"lease-delete-pod": `{"apiGroups":[""],"resources":["pods"],"verbs":["get","delete"]}`,
-		"lease-cordon":     `{"apiGroups":[""],"resources":["nodes"],"verbs":["get","patch"]}`,
 	} {
 		subject := ` [{"kind":"ServiceAccount","name":"` + account + `","namespace":"aiops-leases"}]`
 		listed, all := []string{"RoleBinding shop" + subject, "RoleBinding pay" + subject}, []string{"ClusterRoleBinding <nil>" + subject}
-		if account == "lease-cordon" { // a node is in no namespace
-			listed = all
-		}
 		if got := may(some, "ClusterRole", "aiops-"+account); got != want {
 			t.Errorf("%s may %s, want %s", account, got, want)
 		}
@@ -469,7 +465,37 @@ func TestTheAccountsOfTheLeases(t *testing.T) {
 			t.Errorf("with all namespaces %s is bound by %q, want %q", account, got, all)
 		}
 	}
-	if got, want := may(some, "Role", "aiops-lease-issuer"), `{"apiGroups":[""],"resourceNames":["lease-restart","lease-scale","lease-rollback","lease-delete-pod","lease-cordon"],"resources":["serviceaccounts/token"],"verbs":["create"]} `+
+	// Whether a node may be cordoned is a value of its own, by default as allNamespaces. Without it there is no right
+	// on a node and the action is not offered.
+	for name, c := range map[string]struct {
+		set   []string
+		nodes bool
+	}{"some namespaces": {[]string{"namespaces={shop}"}, false}, "and the nodes": {[]string{"namespaces={shop}", "nodes=true"}, true},
+		"all namespaces": {[]string{"allNamespaces=true"}, true}, "and no node": {[]string{"allNamespaces=true", "nodes=false"}, false}} {
+		args := []string{"--set", "kernel.leases.enabled=true", "--set", "kernel.clusterName=prod"}
+		for _, v := range c.set {
+			args = append(args, "--set", "kernel.leases."+v)
+		}
+		got := render(t, h, webhook, args...)
+		if bound := bound(got, "aiops-lease-cordon"); c.nodes != slices.Equal(bound, []string{`ClusterRoleBinding <nil> [{"kind":"ServiceAccount","name":"lease-cordon","namespace":"aiops-leases"}]`}) || !c.nodes && len(bound) > 0 {
+			t.Errorf("%s: lease-cordon is bound by %q", name, bound)
+		}
+		if c.nodes {
+			if got, want := may(got, "ClusterRole", "aiops-lease-cordon"), `{"apiGroups":[""],"resources":["nodes"],"verbs":["get","patch"]}`; got != want {
+				t.Errorf("%s: lease-cordon may %s, want %s", name, got, want)
+			}
+		}
+		for _, r := range got {
+			if b, _ := json.Marshal(r); !c.nodes && strings.Contains(string(b), "lease-cordon") {
+				t.Errorf("%s: there is %s", name, b)
+			}
+		}
+		patch, _ := charts.At(charts.Named(got, "ConfigMap", "kernel-patch"), "data", "chart.patch.yml").(string)
+		if offers := !strings.Contains(patch, "actions: [rollout-restart, scale, rollback-replicaset, delete-pod]"); offers != c.nodes {
+			t.Errorf("%s: the executor offers to cordon a node: %v", name, offers)
+		}
+	}
+	if got, want := may(every, "Role", "aiops-lease-issuer"), `{"apiGroups":[""],"resourceNames":["lease-restart","lease-scale","lease-rollback","lease-delete-pod","lease-cordon"],"resources":["serviceaccounts/token"],"verbs":["create"]} `+
 		`{"apiGroups":[""],"resources":["secrets"],"verbs":["create","delete"]}`; got != want {
 		t.Errorf("the issuer may %s, want %s", got, want)
 	}
@@ -482,7 +508,7 @@ func TestTheAccountsOfTheLeases(t *testing.T) {
 			t.Errorf("the kernel has not %s", want)
 		}
 	}
-	for _, more := range [][]string{{}, {"--set", "kernel.leases.namespaces={shop}", "--set", "kernel.leases.allNamespaces=true"}} {
+	for _, more := range [][]string{{}, {"--set", "kernel.leases.namespaces={shop}", "--set", "kernel.leases.allNamespaces=true"}, {"--set", "kernel.leases.namespaces={shop}", "--set-string", "kernel.leases.nodes=false"}} {
 		if _, err := h.Render(t, "aiops", "aiops-backends", webhook, append([]string{"--set", "kernel.image=" + serverImage, "--set", "kernel.leases.enabled=true"}, more...)...); err == nil {
 			t.Errorf("the chart renders leases with %q", more)
 		}

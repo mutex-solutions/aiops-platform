@@ -30,6 +30,7 @@ import (
 	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
 	jobsfake "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0/fake"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	piifake "github.com/mutex-solutions/aiops-platform/sdk/def/pii/v0/fake"
 	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
@@ -212,6 +213,7 @@ type site struct {
 	comp    *compositionfake.Reader
 	jobs    *jobsfake.Fake
 	outbox  *eventsfake.Fake
+	pii     *piifake.Fake
 	board   *board
 	chain   audit.Audit
 	emit    events.Events
@@ -270,7 +272,8 @@ func newSite(t *testing.T, config map[string]any) *site {
 	comp, compPlugin := compositionfake.New()
 	comp.Commit(composition.Generation{Scope: composition.ScopeProcess})
 	s.comp = comp
-	var dir, queue, floor kernel.Plugin
+	var dir, queue, floor, scrub kernel.Plugin
+	s.pii, scrub = piifake.New()
 	s.tenants, dir = tenantsfake.New()
 	s.jobs, queue = jobsfake.NewWith(s.clock.Now)
 	s.floor, floor = approvalfake.New()
@@ -297,7 +300,7 @@ func newSite(t *testing.T, config map[string]any) *site {
 		}}))
 	kerneltest.Mount(s.root, kernel.Define(kernel.Plugin{ID: "test/board", Provides: []kernel.AnyKey{signals.Key},
 		Apply: func(c *kernel.Context, _ any) error { return signals.Key.Provide(c, signals.Registry(s.board)) }}))
-	kerneltest.Mount(s.root, db.Plugin, dir, compPlugin, queue, floor, kernel.Define(kernel.Plugin{ID: "test/site", Provides: []kernel.AnyKey{audit.Key, events.Key, clock.Key},
+	kerneltest.Mount(s.root, db.Plugin, dir, compPlugin, queue, floor, scrub, kernel.Define(kernel.Plugin{ID: "test/site", Provides: []kernel.AnyKey{audit.Key, events.Key, clock.Key},
 		Inject: []kernel.Dep{kernel.Need(driver.DriverKey)}, Apply: func(c *kernel.Context, _ any) error {
 			s.driver = driver.DriverKey.Of(c)
 			return errors.Join(audit.Key.Provide(c, audit.Audit(brokenAudit{s.chain, s})), events.Key.Provide(c, events.Events(brokenEvents{s.emit, s})), clock.Key.Provide(c, clock.Clock(s.clock)))

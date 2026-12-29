@@ -28,6 +28,7 @@ import (
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	executors "github.com/mutex-solutions/aiops-platform/sdk/def/executors/v0"
 	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
+	piifake "github.com/mutex-solutions/aiops-platform/sdk/def/pii/v0/fake"
 	secretsfake "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/fake"
 	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
@@ -68,12 +69,13 @@ func newHubSite(t *testing.T, more ...kernel.Plugin) *hubSite {
 			dir.Bind(tenant, "fake#"+who, tenants.Approver)
 		}
 	}
+	_, scrub := piifake.New()
 	row := changehub.New()
 	schemas := []kernel.Plugin{ahead(row)}
 	for _, p := range more {
 		schemas = append(schemas, ahead(p))
 	}
-	s := &hubSite{approvalSite: newApprovalSite(t, approvalsuite.Config(approvalsuite.Table()), func(root *kernel.Root) { kerneltest.Mount(root, tp) }, schemas...)}
+	s := &hubSite{approvalSite: newApprovalSite(t, approvalsuite.Config(approvalsuite.Table()), func(root *kernel.Root) { kerneltest.Mount(root, tp, scrub) }, schemas...)}
 	s.hub = s.mount(row, nil, moduleOf(t, row))
 	kerneltest.Mount(s.root, kernel.Define(kernel.Plugin{ID: "aiops-test/ledger-reader", Inject: []kernel.Dep{kernel.Need(changes.Key), kernel.Need(tenants.Key), kernel.Need(verifiers.Key)},
 		Apply: func(c *kernel.Context, _ any) error {

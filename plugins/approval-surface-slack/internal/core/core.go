@@ -208,9 +208,9 @@ func (r *row) request(ctx context.Context, inv *chatsurfaces.Invocation) (*chats
 	p, err := r.actions.Plan(ctx, &executors.PlanRequest{Executor: spec.Executor, Action: spec.Name, Target: target, Params: params})
 	switch {
 	case errors.Is(err, executors.ErrParams):
-		return nil, no("The values do not fit the action.")
+		return nil, no("The values do not fit the action%s.", why(err, executors.ErrParams))
 	case errors.Is(err, executors.ErrTarget), errors.Is(err, executors.ErrAction):
-		return nil, no("The action does not take this target.")
+		return nil, no("The action does not take this target%s.", why(err, executors.ErrTarget))
 	case err != nil:
 		return nil, err
 	}
@@ -264,6 +264,15 @@ func (r *row) request(ctx context.Context, inv *chatsurfaces.Invocation) (*chats
 		return nil, no("The change %s is %s. %s", c.ID, c.State, c.Reason)
 	}
 	return alone(inv, "The change "+c.ID+" is asked for, and waits for its approval."), nil
+}
+
+// why is what the executor says behind the refusal is, "" for nothing. The dispatcher of chat scrubs it, and the
+// surface cuts it after that: half of a credential would not look like one.
+func why(err, is error) string {
+	if _, says, ok := strings.Cut(err.Error(), is.Error()+": "); ok {
+		return ": " + says
+	}
+	return ""
 }
 
 // action finds an action of the catalogue by its name, with its executor before a slash where two have it.

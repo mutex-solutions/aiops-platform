@@ -55,7 +55,8 @@ func (x *scaler) Plan(_ context.Context, req *executors.PlanRequest) (*executors
 	return &executors.Plan{Resolved: p.Resolved, PreState: json.RawMessage(fmt.Sprintf(`{"replicas":%d}`, x.replicas.Load())), Blast: p.Blast}, nil
 }
 
-// detail is what an executor says of a refusal, which nobody outside is told.
+// detail is what an executor says of a refusal. It holds a credential, against the contract of the definition, and
+// the scrub of these tests knows it.
 const detail = "the token of the cluster is s3cr3t"
 
 // routed is the row with http and a dispatcher of executors beside it. A request names its caller in
@@ -74,6 +75,7 @@ type routed struct {
 func newRouted(t *testing.T) *routed {
 	t.Helper()
 	s := &routed{site: newSite(t, nil), world: &scaler{}}
+	s.pii.Put("s3cr3t", "token")
 	s.http, s.httpRow = httpfake.New()
 	s.http.Identify(func(r *nethttp.Request) (context.Context, bool) {
 		tenant, subject, ok := strings.Cut(r.Header.Get("As"), " ")
@@ -256,8 +258,8 @@ func TestABodyNamesTheActionAlone(t *testing.T) {
 	}
 }
 
-// What the request gets wrong is told to who sent it, with the texts of the definitions alone, and
-// leaves no change. A request that is no plan does not reach the executor, whose breaker counts what
+// What the request gets wrong is told to who sent it, with the texts of the definitions and the words of the
+// executor, scrubbed, and leaves no change. A request that is no plan does not reach the executor, whose breaker counts what
 // its plans fail on.
 func TestARequestThatDoesNotFitIsRefused(t *testing.T) {
 	s := newRouted(t)
@@ -269,8 +271,8 @@ func TestARequestThatDoesNotFitIsRefused(t *testing.T) {
 		"no executor":              {`"world"`, `""`, "changes: the plan is not valid: it needs the name of an executor and of an action", 0},
 		"another executor":         {`"world"`, `"moon"`, "the tenant has no such executor", 0},
 		"another action":           {`"scale"`, `"restart"`, executors.ErrAction.Error(), 0},
-		"a target of another kind": {"workload:prod/shop/Deployment/web", "namespace:prod/shop", executors.ErrTarget.Error(), 0},
-		"no parameter":             {`{"replicas": 3}`, `null`, executors.ErrParams.Error(), 1},
+		"a target of another kind": {"workload:prod/shop/Deployment/web", "namespace:prod/shop", executors.ErrTarget.Error() + `: "scale" takes [workload] and not "namespace:prod/shop"`, 0},
+		"no parameter":             {`{"replicas": 3}`, `null`, executors.ErrParams.Error() + ": " + s.pii.Scrub("acme", detail), 1},
 		"parameters that are none": {`{"replicas": 3}`, `[3]`, "changes: the plan is not valid: params: it is no JSON object", 0},
 		"a parameter twice":        {`{"replicas": 3}`, `{"replicas": 3, "Replicas": 30}`, "changes: the plan is not valid: params: a key is there twice, or once more in another case", 0},
 	} {
@@ -281,6 +283,41 @@ func TestARequestThatDoesNotFitIsRefused(t *testing.T) {
 		}
 	}
 	s.nothing("after refusals")
+}
+
+// What an executor refuses to do on a target that its action takes is a change that is denied for the reason of the
+// executor: who asked is told, and whoever reads the change, its event and so the timeline of an incident. Nobody
+// is asked for an approval, and the chain does not hold the words.
+func TestAnExecutorThatRefusesSaysWhy(t *testing.T) {
+	s := newRouted(t)
+	err := fmt.Errorf("%w: the Recreate strategy stops all pods before replacing them: %s", executors.ErrTarget, detail)
+	s.world.fails.Store(&err)
+	why := s.pii.Scrub("acme", "the Recreate strategy stops all pods before replacing them: "+detail)
+	code, text := s.asks("acme alice", post, scale)
+	l := answers[struct{ Changes []entry }](s, "acme vic", "GET /v1/changes", "", 200)
+	if len(l.Changes) != 1 {
+		t.Fatalf("%d %s leaves the changes %+v", code, text, l.Changes)
+	}
+	c := l.Changes[0]
+	if want := executors.ErrTarget.Error() + ": " + why + " (on record as the change " + c.ID + ")"; code != 400 || strings.TrimSpace(text) != want {
+		t.Errorf("the refusal is %d %q, want 400 %q", code, text, want)
+	}
+	if c = answers[entry](s, "acme vic", "GET /v1/changes/"+c.ID, "", 200); c.State != "denied" || c.Reason != why || c.Requester != "fake#alice" || c.Tier != 2 || c.Plan.Action != "scale" || strings.Contains(why, "s3cr3t") {
+		t.Errorf("the change reads %+v", c)
+	}
+	s.runDue()
+	if got, want := s.told("acme", c.ID), []string{"change.verdict denied  " + why}; !slices.Equal(got, want) {
+		t.Errorf("the outbox holds %q, want %q", got, want)
+	}
+	if k := s.floor.Tickets("acme"); len(k) != 0 {
+		t.Errorf("somebody is asked to approve it: %+v", k)
+	}
+	if got := fmt.Sprint(s.records("acme", c.ID)); strings.Contains(got, "Recreate") || !strings.Contains(got, "change.denied") {
+		t.Errorf("the chain has %s", got)
+	}
+	if c := answers[struct{ Changes []entry }](s, "globex vic", "GET /v1/changes", "", 200); len(c.Changes) != 0 {
+		t.Errorf("another tenant reads %+v", c)
+	}
 }
 
 // An executor that cannot plan, and a process with no dispatcher, are no fault of the request.

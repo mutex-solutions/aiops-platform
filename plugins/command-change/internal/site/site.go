@@ -23,6 +23,8 @@ import (
 const (
 	callWait  = time.Minute
 	maxAnswer = 32 << 20
+	// maxRefusal has room for the reason of an executor, which the site cuts at 1,000 characters.
+	maxRefusal = 4 << 10
 )
 
 // Client calls one site, whose address and token are those of signin.
@@ -76,7 +78,7 @@ func (c Client) Call(ctx context.Context, inv commands.Invocation, method, path 
 
 // refused is an answer that is no success, in the words of the route or of the server before it.
 func refused(got *http.Response, answer []byte) error {
-	text := strings.TrimSpace(string(answer[:min(len(answer), 300)]))
+	text := strings.TrimSpace(strings.ToValidUTF8(string(answer[:min(len(answer), maxRefusal)]), ""))
 	switch got.StatusCode {
 	case http.StatusUnauthorized:
 		text = "the site does not know the token, or it has expired"

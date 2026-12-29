@@ -263,6 +263,9 @@ func TestARefusalSaysWhy(t *testing.T) {
 			w.Header().Set("Retry-After", "1")
 			http.Error(w, "no dispatcher runs", 503)
 		}, "no dispatcher runs; try again in 1 s"},
+		"an executor": {func(w http.ResponseWriter) {
+			http.Error(w, "executors: the action does not take this target: "+strings.Repeat("é", 1000)+" (on record as the change c7)", 400)
+		}, "on record as the change c7"},
 		"no identity":   {func(w http.ResponseWriter) { http.Error(w, "", 401) }, "has expired"},
 		"no permission": {func(w http.ResponseWriter) { http.Error(w, "no", 403) }, "incidents.act"},
 		"no change":     {func(w http.ResponseWriter) { http.Error(w, "changes: no such change", 404) }, "no such change"},

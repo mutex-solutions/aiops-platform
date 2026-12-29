@@ -216,6 +216,24 @@ the plan pins:
     template must have the revision the Deployment reports. On a return to an earlier template a retained ReplicaSet
     already matches it, before the controller has made it current. Until then the previous revision is not known.
 
+- **2026-12-29: the nodes, and what a GitOps controller owns.** Decided under the owner's delegation of 2026-12-05.
+  - **The right on nodes is a value of its own**, `kernel.leases.nodes` of the chart. A node is in no namespace, so a site
+    that listed the one namespace in which it allows changes had every node beside it. (a) Off where namespaces are
+    listed and on with `allNamespaces`, unless the value says it; (b) on wherever leases are on, as before, with a value
+    that turns it off; (c) off for everybody. Taken: (a). (b) gives a right that nobody asked for, and (c) takes one
+    from a site that asked for all. An upgrade takes the action from a site that lists namespaces, which the change note says.
+  - **What the accounts cannot do is not offered.** Without the right the chart renders no account `lease-cordon`, does not
+    name it to the issuer, and gives the executor the four other actions in `actions`.
+  - **`aiopsctl lease accounts` prints the five accounts still**, and `--no-nodes` leaves out that one. The command does not
+    write the config of the executor, so with another default a site without the chart would offer what it cannot do.
+  - **`refuseManaged` of the executor**, `kernel.leases.refuseManaged` of the chart, refuses a scale and a rollback of a workload
+    with the mark of a GitOps controller, off by default. It is `ErrTarget`, before the parameters are read, so neither
+    is offered. A restart, a deleted pod and a cordon go on, since such a controller does not undo them (`05` section 6.2).
+    The undo of a write that was made is not planned again, and is not refused.
+  - **The marks** are those that belong to one controller: the label or annotation `argocd.argoproj.io/instance`, the annotation
+    `argocd.argoproj.io/tracking-id`, and the labels of a Kustomization and of a HelmRelease of Flux. The label
+    `app.kubernetes.io/instance`, by which Argo CD can track too, is on what plain Helm installs as well, so it says nothing.
+
 ## Proof
 
 - The obligations half of the `executors` suite runs on a recording API server: `noop` rollbacks
