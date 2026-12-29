@@ -217,7 +217,7 @@ func (o trustOverlay) Open(name string) (fs.File, error) {
 	}
 	f, err := o.file.FS.Open(o.file.Path)
 	if err != nil {
-		return nil, fmt.Errorf("--trust %s does not open: %v", o.name, err) // and is no absent file, which is no trust.yaml
+		return nil, errors.New(err.Error()) // one that is missing is no home without a trust.yaml
 	}
 	return f, nil
 }
@@ -227,10 +227,14 @@ func (o trustOverlay) Open(name string) (fs.File, error) {
 func ReadTrust(home fs.FS) (Trust, error) {
 	t := Trust{Distributions: []string{ReleaseRoot}, Additions: "two-people"}
 	r, root, err := readHome(home, "trust.yaml", RuleTrust)
+	o, named := home.(trustOverlay)
+	if named && err != nil {
+		err = fmt.Errorf("--trust %s: %w", o.name, err)
+	}
 	if r == nil {
 		return t, err
 	}
-	if o, named := home.(trustOverlay); named {
+	if named {
 		r.file = o.name
 	}
 	f := r.fields(root, "trust.yaml", []string{"signers", "distributions", "allowUnsigned", "indexes", "additions", "confirmers"})

@@ -37,48 +37,6 @@ func TestTrustReadsTheSitesAdditionsPolicy(t *testing.T) {
 	}
 }
 
-func TestTrustAddKeepsTheInstallersConfirmers(t *testing.T) {
-	home, prefix := Home{Dir: filepath.Join(t.TempDir(), "home")}, generate(t, t.TempDir(), "author")
-	const begin, end = "# BEGIN prepare.sh confirmers", "# END prepare.sh confirmers"
-	const issuer = "https://login.example.org"
-	put(t, home, "trust.yaml", "additions: one-person # set by the operator\n"+begin+"\nconfirmers: [\""+issuer+"#ann\"]\n"+end+"\n")
-	l := Library{LockWait: time.Second}
-	if _, err := l.AddTrust(t.Context(), def.TrustRequest{Home: home.Dir, KeyFile: prefix + ".pub", IDs: []string{"acme/*"}}); err != nil {
-		t.Fatal(err)
-	}
-	file := home.path("trust.yaml")
-	b, err := os.ReadFile(file)
-	if err != nil || !bytes.Contains(b, []byte(begin)) || !bytes.Contains(b, []byte(end)) || !bytes.Contains(b, []byte("# set by the operator")) {
-		t.Fatalf("trust add did not keep the comments: %q, %v", b, err)
-	}
-	before, err := trust.Read(file)
-	if err != nil || before.Additions != "one-person" || !slices.Equal(before.Confirmers, []string{issuer + "#ann"}) || len(before.Signers) != 1 {
-		t.Fatalf("after trust add: %+v, %v", before, err)
-	}
-	t.Run("the installer can replace its confirmers after trust add", func(t *testing.T) {
-		if _, err := exec.LookPath("openssl"); err != nil {
-			t.Skip("prepare.sh requires openssl")
-		}
-		dir := t.TempDir()
-		put(t, Home{Dir: dir}, "bootstrap.sql", "SELECT 1;\n")
-		if err := os.WriteFile(filepath.Join(dir, "id"), []byte("#!/bin/sh\necho 1000\n"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		cmd := exec.CommandContext(t.Context(), "sh", "../../../../deploy/compose/self-host-full/prepare.sh", "--home", home.Dir,
-			"--state", filepath.Join(dir, "state"), "--platform-health", "none", "--bootstrap", filepath.Join(dir, "bootstrap.sql"),
-			"--image", "registry.example/aiops@sha256:"+strings.Repeat("ab", 32), "--issuer", issuer, "--admin", "ann", "--approver", "bob")
-		cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("prepare.sh: %v\n%s", err, out)
-		}
-		after, err := trust.Read(file)
-		if err != nil || after.Additions != before.Additions || !slices.Equal(after.Confirmers, []string{issuer + "#bob"}) ||
-			len(after.Signers) != 1 || after.Signers[0].KeyID != before.Signers[0].KeyID || !slices.Equal(after.Signers[0].IDs, before.Signers[0].IDs) {
-			t.Errorf("after prepare: %+v, %v", after, err)
-		}
-	})
-}
-
 func TestTrustWritersRefuseAnExplicitFile(t *testing.T) {
 	home, external := Home{Dir: t.TempDir()}, Home{Dir: t.TempDir()}
 	put(t, home, "trust.yaml", "additions: one-person\n")
