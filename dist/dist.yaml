@@ -208,7 +208,7 @@ providers:
 # host among them (ADR-067 decision 11), and reload-watch-files of aiops-dev a layer file that
 # changed (03-c3-kernel.md section 2). The manager has
 # operations write the files, durablePurge drop a scope and platformSql carry its audit rows, and
-# admin-api alone reaches it, so no contributed tool can (ADR-067 decisions 2, 6 and 8). The command
+# admin-api and web alone reach the manager (ADR-067 decisions 2, 6 and 8; ADR-073 decision 23). The command
 # rows resolve operations, the one key they call besides commands (ADR-061 decisions 15
 # and 20), and so does plugin-index, for the indexes of the site (ADR-067 decision 14). From S2b the proxy plugin alone resolves remoteHandshake, the handshake entry
 # of the gate, and sidecars-static alone sidecarsRecheck, by which it asks the kernel to
@@ -227,7 +227,7 @@ consumers:
   reload: [aiops/tenant-trees, aiops/plugin-manager, aiops/reload-watch-files]
   durablePurge: [aiops/plugin-manager]
   operations: [aiops/command-profile, aiops/command-plugin, aiops/command-dist, aiops/command-trust, aiops/command-key, aiops/command-agent, aiops/command-index, aiops/plugin-index, aiops/plugin-manager]
-  pluginManager: [aiops/admin-api]
+  pluginManager: [aiops/admin-api, aiops/web]
   remoteHandshake: [aiops/remote]
   sidecarsRecheck: [aiops/sidecars-static]
   moduleTable: [aiops/sql-postgres, aiops/sql-platform, aiops/durable, aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops/audit-chain, aiops/telemetry, aiops/http-server, aiops/secrets, aiops/blob-s3, contrib/blob-dir]

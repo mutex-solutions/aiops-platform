@@ -61,6 +61,7 @@ issuer.
 | `token` | `id_token` | Or `access_token`, see above |
 | `session` | `8h` | How long a session lasts from the sign-in, `24h` at most. Use does not make it longer |
 | `pillar` | `incident` | Whose agent gets a question, as in the row `ask-api` |
+| `administration` | `false` | Enables the read-only [administration pages](#the-administration) |
 
 ## Links to an incident
 
@@ -90,8 +91,8 @@ If a role does not open a page, the refusal names the roles that can open it and
 query. A refused form is not sent again.
 
 Without a requested page, people with a tenant role that opens Now go there after sign-in. A `platform-admin`
-without a tenant role stays at the landing. The Plugins administration page is not available yet; plugin
-management still uses the internal listener. Naming a `platform-admin` does not turn on the web interface.
+without a tenant role goes to Plugins when administration is on, and stays at the landing otherwise.
+Naming a `platform-admin` does not turn on the web interface.
 See the [installation guide](self-host-full.md#check-the-site) to name a `platform-admin`: by the claim `sub`, since no
 group gives this role. A `tenant-admin` does not get it by an upgrade.
 
@@ -104,6 +105,7 @@ group gives this role. A `tenant-admin` does not get it by an upgrade.
 | To acknowledge, investigate, resolve, merge or rate | `operator` |
 | To ask the agent; what the tools gave back to an investigation | `operator` |
 | Site | each section [its own](#findings-fleet-and-site) |
+| [Administration](#the-administration) | `platform-admin` |
 
 - **A merge cannot be undone**, and it takes back the changes that wait for an approval on the incident that ends. The
   page before it says so.
@@ -112,6 +114,17 @@ group gives this role. A `tenant-admin` does not get it by an upgrade.
   is no list, and no page can stop a question that is under way.
 - **What the tools gave back** can hold lines of your logs. If a person asked for the investigation, only that person
   sees it. Whoever else sees the incident sees what was read, when, by which query, and what the agent said of it.
+
+## The administration
+
+Administration is off by default. Set `administration: true` in the `config` of the `web` row, or set
+`AIOPS_REF_ADMINISTRATION=on` when using the reference installer. The pages are on the public listener and require
+`platform-admin`. Open **Admin** in the menu or go to `/ui/admin/`.
+
+The entry opens **Plugins** (`/ui/admin/plugins`), a placeholder. The process's plugin inventory is still on
+[Site](#findings-fleet-and-site). **Trust** (`/ui/admin/trust`) reads the site's trust settings for plugin publishers
+and indexes from the plugin manager in the same process. There is no catalogue page. These pages are read-only:
+they cannot install plugins or change trust settings. Plugin management still uses the internal listener.
 
 ## The live steps
 

@@ -54,7 +54,7 @@ func parse(files fs.FS, issuer string) (pages, error) {
 	// name is a person as the issuer of the site calls them. Every other subject stands whole: two issuers may
 	// give one name to two people.
 	name := template.FuncMap{"name": func(subject string) string { return strings.TrimPrefix(subject, issuer+"#") }}
-	for _, page := range []string{"door", "now", "incidents", "incident", "message", "merge", "refused", "ask", "question", "changes", "change", "tickets", "ticket", "findings", "finding", "control", "fleet", "agent", "site"} {
+	for _, page := range []string{"door", "now", "incidents", "incident", "message", "merge", "refused", "ask", "question", "changes", "change", "tickets", "ticket", "findings", "finding", "control", "fleet", "agent", "site", "admin-plugins", "trust"} {
 		set := []string{"templates/layout.html", "templates/plan.html", "templates/steps.html", "templates/" + page + ".html"}
 		t, err := template.New(page).Funcs(funcs).Funcs(name).ParseFS(files, set...)
 		if err != nil {
@@ -176,15 +176,17 @@ func (r *row) home(w nethttp.ResponseWriter, q *nethttp.Request) {
 	if err == nil {
 		ctx, stop := context.WithTimeout(identities.With(tenants.With(q.Context(), h), who), storeTime)
 		defer stop()
-		err = r.authz.Check(ctx, d.Subject, tenants.FleetView)
-		if err == nil {
+		switch err = r.authz.Check(ctx, d.Subject, tenants.FleetView); {
+		case err == nil:
 			nethttp.Redirect(w, q, nowPath, nethttp.StatusSeeOther)
 			return
-		}
-		if errors.Is(err, tenants.ErrDenied) {
-			err = r.authz.Check(ctx, d.Subject, tenants.ManagePlugins)
-			if err == nil {
-				d.Says = "You can manage plugins on the internal listener. The Plugins page is not available yet. Ask for a tenant role to open other pages."
+		case errors.Is(err, tenants.ErrDenied):
+			switch err = r.authz.Check(ctx, d.Subject, tenants.ManagePlugins); {
+			case err == nil && r.cfg.Administration:
+				nethttp.Redirect(w, q, adminPluginsPath, nethttp.StatusSeeOther)
+				return
+			case err == nil:
+				d.Says = "You can manage plugins on the internal listener. The administration is switched off in these pages. Ask for a tenant role to open other pages."
 			}
 		}
 	}
@@ -199,14 +201,12 @@ func (r *row) home(w nethttp.ResponseWriter, q *nethttp.Request) {
 
 // frame is what every page inside the frame has.
 type frame struct {
-	Title  string
-	At     string // the entry of the menu
-	Now    time.Time
-	Watch  int
-	Menu   []entry
-	Who    string
-	Tenant string
-	Body   any
+	Title, At, Who, Tenant string // At is the entry of the menu.
+	Now                    time.Time
+	Watch                  int
+	Menu, Parts            []entry
+	HasNow                 bool
+	Body                   any
 }
 
 type entry struct{ Name, Path string }
@@ -263,8 +263,8 @@ func (a *asker) failed(what string, err error) string {
 
 func (a *asker) frame(title, at string, body any) frame {
 	who, _ := identities.FromContext(a.ctx)
-	f := frame{Title: title, At: at, Now: a.r.clk.Now(), Watch: watch, Who: who.Subject(), Tenant: who.Tenant(), Body: body}
-	if a.refused(tenants.FleetView) == "" {
+	f := frame{Title: title, At: at, Now: a.r.clk.Now(), Watch: watch, Who: who.Subject(), Tenant: who.Tenant(), Body: body, HasNow: a.refused(tenants.FleetView) == ""}
+	if f.HasNow {
 		f.Menu = append(f.Menu, entry{"Now", nowPath})
 	}
 	if _, ok := a.r.incidents.get(); ok && a.refused(tenants.IncidentsView) == "" {
@@ -282,11 +282,17 @@ func (a *asker) frame(title, at string, body any) frame {
 	if _, ok := a.r.compliance.get(); ok && a.refused(tenants.ReportView) == "" {
 		f.Menu = append(f.Menu, entry{"Findings", findingsPath})
 	}
-	if a.refused(tenants.FleetView) == "" {
+	if f.HasNow {
 		if _, ok := a.r.fleet.get(); ok {
 			f.Menu = append(f.Menu, entry{"Fleet", fleetPath})
 		}
 		f.Menu = append(f.Menu, entry{"Site", sitePath})
+	}
+	if a.r.cfg.Administration && a.refused(tenants.ManagePlugins) == "" {
+		f.Menu = append(f.Menu, entry{"Admin", adminPluginsPath})
+	}
+	if at == "Admin" {
+		f.Watch, f.Parts = 0, []entry{{"Plugins", adminPluginsPath}, {"Trust", trustPath}}
 	}
 	return f
 }

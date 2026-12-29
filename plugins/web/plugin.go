@@ -22,6 +22,7 @@ import (
 	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
 	incidents "github.com/mutex-solutions/aiops-platform/sdk/def/incidents/v0"
 	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	oncallproviders "github.com/mutex-solutions/aiops-platform/sdk/def/oncallproviders/v0"
 	plugininventory "github.com/mutex-solutions/aiops-platform/sdk/def/plugininventory/v0"
 	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
@@ -44,7 +45,7 @@ var files embed.FS
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID: ID,
 	Inject: []kernel.Dep{kernel.Need(identities.Key), kernel.Need(tenants.AuthzKey), kernel.Need(tenants.MintKey), kernel.Need(kv.Key), kernel.Need(httpdef.Key),
-		kernel.Need(dialer.Key), kernel.Need(clock.Key), kernel.Need(kernel.LoggerKey), kernel.Want(incidents.Key), kernel.Want(oncallproviders.Key),
+		kernel.Need(dialer.Key), kernel.Need(clock.Key), kernel.Need(kernel.LoggerKey), kernel.Need(launch.CmdlineKey), kernel.Want(incidents.Key), kernel.Want(oncallproviders.Key),
 		kernel.Need(tenants.Key), kernel.Want(compliance.Key), kernel.Want(fleet.Key), kernel.Want(signals.Key), kernel.Want(plugininventory.Key)},
 	Registers: []kernel.AnyKey{identities.Key},
 	Validate:  core.Validate,

@@ -80,17 +80,15 @@ type look struct {
 	trail   *trail
 	senders *senders
 	mounted *mounted
-	people  tenants.Tenants
 }
 
 // looked mounts the row with them beside those of around.
 func looked(t *testing.T) *look {
 	t.Helper()
 	l := &look{site: around(t, true), scans: &scans{}, agents: &agents{}, trail: &trail{}, senders: &senders{}, mounted: &mounted{}}
-	kerneltest.Mount(l.root, kernel.Define(kernel.Plugin{ID: "aiops-test/look", Inject: []kernel.Dep{kernel.Need(tenants.Key)},
+	kerneltest.Mount(l.root, kernel.Define(kernel.Plugin{ID: "aiops-test/look",
 		Provides: []kernel.AnyKey{compliance.Key, fleet.Key, audit.Key, signals.Key, plugininventory.Key},
 		Apply: func(c *kernel.Context, _ any) error {
-			l.people = tenants.Key.Of(c)
 			return errors.Join(compliance.Key.Provide(c, compliance.Compliance(l.scans)), fleet.Key.Provide(c, fleet.Fleet(l.agents)), audit.Key.Provide(c, audit.Audit(l.trail)),
 				signals.Key.Provide(c, signals.Registry(l.senders)), plugininventory.Key.Provide(c, plugininventory.Inventory(l.mounted)))
 		}}))
@@ -98,14 +96,6 @@ func looked(t *testing.T) *look {
 		t.Fatal(err)
 	}
 	return l
-}
-
-// platformAdmin gives who the role over the platform, beside those of the tenant.
-func (l *look) platformAdmin(who string) {
-	l.Helper()
-	if err := l.people.PutPlatformUser(l.Context(), tenants.PlatformUser{Subject: l.idp.server.URL + "#" + who, Role: tenants.PlatformAdmin}); err != nil {
-		l.Fatal(err)
-	}
 }
 
 // markers are the fields that fill wrote and that a reader of pages sees, compared with want.
@@ -199,7 +189,7 @@ func TestTheLandingDoesNotSendPeopleToNowWithoutATenantRole(t *testing.T) {
 		who, says string
 		code      int
 	}{
-		{"platform", "The Plugins page is not available yet.", 403},
+		{"platform", "The administration is switched off in these pages.", 403},
 		{"nobody", "Ask whoever runs this site for a role.", 403},
 		{"tenant", "", 303},
 		{"both", "", 303},
