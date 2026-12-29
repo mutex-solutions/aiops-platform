@@ -8,6 +8,8 @@
   changes.py gate       reads NEEDS, toJSON(needs) of the job gate, and fails unless each job passed, or was
                         skipped and the tier did not ask for it
   changes.py title      fails when the title of a pull request (EVENT_NAME, TITLE) cannot be a commit of main
+  changes.py commits    fails when a commit of a pull request has a marker that skips CI, or, where FORK is true, no
+                        sign-off of its author (ADR-050)
   changes.py test       checks itself
 
 A push, any doubt about the diff and any path that DOCUMENT does not name run everything.
@@ -40,6 +42,24 @@ def classify(paths):
 
 def titled(title):
     return bool(TITLE.fullmatch(title)) and not any(s in title.lower() for s in SKIPS)
+
+
+def unfit(commits, fork):
+    """What is wrong with the commits, each its hash, the address of its author and its message."""
+    bad = []
+    for commit, author, message in commits:
+        if any(s in message.lower() for s in SKIPS):
+            bad.append(f"{commit}: the message has a marker that skips CI")
+        signed = re.findall(r"(?m)^Signed-off-by: \S.* <([^<>]+)>\s*$", message)
+        if fork and author.lower() not in (a.lower() for a in signed):
+            bad.append(f"{commit}: no line \"Signed-off-by: Name <{author}>\"")
+    return bad
+
+
+def commits():
+    # The checkout of a pull request is its merge into the base: the second parent is the head of the pull request.
+    log = subprocess.run(["git", "log", "--no-merges", "-z", "--format=%h%n%ae%n%B", "HEAD^1..HEAD^2"], capture_output=True, check=True)
+    return [c.split("\n", 2) for c in log.stdout.decode("utf-8", "replace").split("\0") if c]
 
 
 def detect():
@@ -86,6 +106,11 @@ def test():
     assert gate({"changes": {"result": "failure", "outputs": {}}}) == ["changes"]
     for title in ("fix(router): keep the last route", "feat!: x", "chore(deps): Bump a from 1 to 2"):
         assert titled(title), title
+    signed = "fix: x\n\nSigned-off-by: Ann Lee <Ann@example.com>\n"
+    assert unfit([["a1", "ann@example.com", signed]], True) == []
+    assert unfit([["a1", "ann@example.com", "fix: x\n"]], False) == []
+    assert len(unfit([["a1", "ann@example.com", "fix: x\n"], ["a2", "bob@example.com", signed]], True)) == 2
+    assert len(unfit([["a1", "ann@example.com", "fix: x [Skip CI]\n"]], False)) == 1
     for title in ("Fix the router", "fix:x", "wip: x", "docs: repair a link [skip ci]", "docs: x [CI Skip]", "fix: a\nb"):
         assert not titled(title), title
 
@@ -107,6 +132,10 @@ def main(command):
         if os.environ.get("EVENT_NAME") == "pull_request" and not titled(title):
             sys.exit(f"{title!r} becomes the commit on main: make it a Conventional Commit, such as \"fix(router): keep "
                      "the last route\", with no marker that skips CI; then push, or close and reopen the pull request")
+    elif command == "commits":
+        bad = os.environ.get("EVENT_NAME") == "pull_request" and unfit(commits(), os.environ.get("FORK") == "true")
+        if bad:
+            sys.exit("\n".join(bad) + "\nsign off with: git rebase --signoff origin/main (CONTRIBUTING.md says what that means)")
     elif command == "test":
         test()
     else:

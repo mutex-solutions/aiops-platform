@@ -8,6 +8,7 @@
 
 ## Before the review
 
+- [ ] Each commit is signed off (`git commit -s`)
 - [ ] The title is a [Conventional Commit](https://www.conventionalcommits.org): it becomes the commit on `main`
 - [ ] A change of the product has an entry in `docs/changelog.d/<slug>.md`
 - [ ] `gofmt` is clean, and the tests of what changed pass

@@ -3,9 +3,10 @@
 Thank you for looking. This guide takes you from a clone to a pull request. By taking part you agree to the
 [Code of Conduct](CODE_OF_CONDUCT.md). A weakness is reported in private, as the [security policy](SECURITY.md) says.
 
-**Before you write code from outside the project:** the terms under which contributed code is taken are not decided
-yet (ADR-050, a sign-off or an agreement). Issues, questions and design feedback are welcome now, and you may open
-a pull request, but no outside code is merged, `contrib/` included, until that record is decided.
+**Sign your commits off** with `git commit -s`. The line `Signed-off-by: Name <address>` says that you may give this code to
+the project under its licence, Apache-2.0, by the [Developer Certificate of Origin](https://developercertificate.org/).
+You keep your copyright, and there is nothing else to sign ([ADR-050](docs/adr/ADR-050-contributions.md)). The address has to be that of the
+author of the commit, and both stay public for good: the private address that GitHub gives you does.
 
 For anything larger than a repair, open an issue first: many choices here are already recorded.
 
@@ -19,7 +20,7 @@ which the tests start PostgreSQL and an object store. Without a container runtim
 2. Build once: `go build ./...`
 3. Change something, and run the tests of that package (see below).
 4. If the product changed, add `docs/changelog.d/<slug>.md` ([how](docs/changelog.d/README.md)).
-5. Push to your fork and open a pull request against `main`. Its title is a
+5. Commit with `git commit -s`, push to your fork and open a pull request against `main`. Its title is a
    [Conventional Commit](https://www.conventionalcommits.org), such as `fix(router): keep the last route`: a pull
    request is squashed, and the title becomes the commit. CI reads it when you open, reopen or push.
 
