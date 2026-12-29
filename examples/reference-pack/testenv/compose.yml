@@ -2,7 +2,7 @@
 # to record again; the project deploys neither, and CI replays the recording. Both listen on this host alone.
 services:
   store:
-    image: victoriametrics/victoria-logs:v1.53.0@sha256:251121fa882af99b95ba0c230a4a2f412ea602d2698c64a96c58dc9842bb755d
+    image: victoriametrics/victoria-logs:v1.56.0@sha256:66f069eca6c23ac2480e4344df62e70875834d90659d54897ab8ab46380ab673
     command: [-retentionPeriod=100y]
     ports: ["127.0.0.1:9428:9428"]
   mcp:
