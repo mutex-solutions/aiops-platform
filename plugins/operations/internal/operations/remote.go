@@ -23,6 +23,7 @@ import (
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
@@ -50,6 +51,17 @@ type line struct {
 type table struct {
 	TableVersion int    `json:"tableVersion"`
 	Endpoints    []line `json:"endpoints"`
+}
+
+func (h Home) hasPin(id string) bool {
+	_, err := os.Stat(h.path("remote/pins/" + id + "/cert.pem"))
+	return err == nil
+}
+
+// started checks the files that enable requires, not the state of the instance.
+func (h Home) started(id string) bool {
+	t, err := readTable(h)
+	return err == nil && slices.ContainsFunc(t.Endpoints, func(e line) bool { return e.Name == id }) && h.hasPin(id)
 }
 
 // readTable reads the endpoint table of h; an absent file is an empty table. It reads
@@ -219,7 +231,7 @@ func (l Library) remoteChanges(h Home, a trusted, repo string) ([]Change, []stri
 // RemoteRow keeps a test artifact without creating its unit. A release key is carried by
 // the binary under test; other keys go in trust.yaml (ADR-020 decisions 32 and 38).
 func (l Library) RemoteRow(ctx context.Context, dir, profile, layout, key string, release bool) error {
-	h, err := l.home(dir)
+	h, err := l.home(dir, "")
 	if err != nil {
 		return err
 	}
@@ -228,11 +240,11 @@ func (l Library) RemoteRow(ctx context.Context, dir, profile, layout, key string
 		return err
 	}
 	if release {
-		pub, id, _, err := publicKey(key)
+		pub, id, _, err := trust.PublicKey(key)
 		if err != nil {
 			return err
 		}
-		return h.keepLocked(ctx, profile, src, d, false, trustKey{id: id, pub: pub})
+		return h.keepLocked(ctx, profile, src, d, false, trust.Key{ID: id, Pub: pub})
 	}
 	m, err := manifest(ctx, src, d)
 	if err != nil {
@@ -249,7 +261,7 @@ func (l Library) RemoteRow(ctx context.Context, dir, profile, layout, key string
 }
 
 // keepLocked uses install's verification and kept files without submitting a profile change.
-func (h Home) keepLocked(ctx context.Context, profile string, src source, d ocispec.Descriptor, wantPack bool, rel ...trustKey) error {
+func (h Home) keepLocked(ctx context.Context, profile string, src source, d ocispec.Descriptor, wantPack bool, rel ...trust.Key) error {
 	_, err := h.Write(ctx, Write{Command: "keep " + d.Digest.String(), Plan: func() ([]Change, error) {
 		a, err := verified(ctx, h, src, d, rel...)
 		if err == nil && wantPack && len(a.Runtimes) != 0 {
@@ -342,11 +354,11 @@ func remoteOf(h Home) (def.Remote, error) {
 		dirs := h.glob(pattern)
 		for _, d := range dirs {
 			id := filepath.Base(filepath.Dir(d)) + "/" + filepath.Base(d)
-			ids[id] = okID(id) // not what a cut-off write left
+			ids[id] = trust.OKID(id) // not what a cut-off write left
 		}
 	}
 	for name := range lines {
-		ids[name] = okID(name)
+		ids[name] = trust.OKID(name)
 	}
 	for id, ok := range ids {
 		if !ok {

@@ -54,8 +54,17 @@ func parse(files fs.FS, issuer string) (pages, error) {
 	// name is a person as the issuer of the site calls them. Every other subject stands whole: two issuers may
 	// give one name to two people.
 	name := template.FuncMap{"name": func(subject string) string { return strings.TrimPrefix(subject, issuer+"#") }}
-	for _, page := range []string{"door", "now", "incidents", "incident", "message", "merge", "refused", "ask", "question", "changes", "change", "tickets", "ticket", "findings", "finding", "control", "fleet", "agent", "site"} {
+	for _, page := range []string{"door", "now", "incidents", "incident", "message", "merge", "refused", "ask", "question", "changes", "change", "tickets", "ticket", "findings", "finding", "control", "fleet", "agent", "site", "admin-plugins", "admin-plugin", "trust"} {
 		set := []string{"templates/layout.html", "templates/plan.html", "templates/steps.html", "templates/" + page + ".html"}
+		if page == "admin-plugins" || page == "admin-plugin" {
+			set = append(set, "templates/blocked.html")
+		}
+		if page == "admin-plugins" || page == "site" {
+			set = append(set, "templates/inventory.html")
+		}
+		if page == "admin-plugin" || page == "trust" {
+			set = append(set, "templates/key.html")
+		}
 		t, err := template.New(page).Funcs(funcs).Funcs(name).ParseFS(files, set...)
 		if err != nil {
 			return nil, err
@@ -100,6 +109,7 @@ type door struct {
 	SignIn  string // the address of the sign-in, "" for no link
 	Issuer  string
 	Subject string // of who is signed in, whom an administrator binds a role to
+	Share   string // the address of the refused page, without its query
 }
 
 func (r *row) door(w nethttp.ResponseWriter, code int, d door) {
@@ -133,7 +143,7 @@ func (r *row) landing(w nethttp.ResponseWriter, q *nethttp.Request) {
 		}
 		r.door(w, map[string]int{"401": nethttp.StatusUnauthorized, "403": nethttp.StatusForbidden}[code], d)
 	case code == "403" && err == nil:
-		r.door(w, nethttp.StatusForbidden, door{Says: "You have no right to see this page. Ask whoever runs this site for a role.", Subject: claim.PlatformSubject()})
+		r.deniedPage(w, q, to, claim.PlatformSubject())
 	case code == "403":
 		r.door(w, nethttp.StatusForbidden, door{Says: "You have no right to see this page. Sign in with an account that has one.", SignIn: link})
 	case code == "401":
@@ -143,22 +153,70 @@ func (r *row) landing(w nethttp.ResponseWriter, q *nethttp.Request) {
 		}
 		r.door(w, nethttp.StatusUnauthorized, door{Says: says, SignIn: link})
 	case err == nil:
-		nethttp.Redirect(w, q, nowPath, nethttp.StatusSeeOther)
+		r.home(w, q)
 	default:
 		r.door(w, nethttp.StatusOK, door{SignIn: link})
 	}
 }
 
+func (r *row) deniedPage(w nethttp.ResponseWriter, q *nethttp.Request, to, subject string) {
+	u, _ := url.Parse(to)
+	page := q.Clone(q.Context())
+	page.Method, page.URL, page.RequestURI = nethttp.MethodGet, u, u.RequestURI()
+	_, pattern := r.paths.Handler(page)
+	d := door{Says: "You have no right to see this page. Ask whoever runs this site for a role.", Subject: subject}
+	if p := r.perms[pattern]; p != "" {
+		d.Says = "You have no right to see this page. " + rolesFor(p)
+		d.Share = r.origin + u.EscapedPath()
+	}
+	r.door(w, nethttp.StatusForbidden, d)
+}
+
+// home does not send a signed-in person to a page they cannot open. It asks as the route of that page does, with
+// the caller of the session: a group gives its role to no other.
+func (r *row) home(w nethttp.ResponseWriter, q *nethttp.Request) {
+	d := door{Says: "Ask whoever runs this site for a role."}
+	who, err := r.ids.Verify(q.Context(), q)
+	var h tenants.Handle
+	if err == nil {
+		d.Subject = who.Subject()
+		h, err = r.mint.Mint(who.Tenant())
+	}
+	if err == nil {
+		ctx, stop := context.WithTimeout(identities.With(tenants.With(q.Context(), h), who), storeTime)
+		defer stop()
+		switch err = r.authz.Check(ctx, d.Subject, tenants.FleetView); {
+		case err == nil:
+			nethttp.Redirect(w, q, nowPath, nethttp.StatusSeeOther)
+			return
+		case errors.Is(err, tenants.ErrDenied):
+			switch err = r.authz.Check(ctx, d.Subject, tenants.ManagePlugins); {
+			case err == nil && r.cfg.Administration:
+				nethttp.Redirect(w, q, adminPluginsPath, nethttp.StatusSeeOther)
+				return
+			case err == nil:
+				d.Says = "You can manage plugins on the internal listener. The administration is switched off in these pages. Ask for a tenant role to open other pages."
+			}
+		}
+	}
+	if err != nil && !errors.Is(err, tenants.ErrDenied) {
+		r.log.WarnContext(q.Context(), "a permission cannot be checked", "error", err)
+		d.Says = "The right to see a page cannot be checked now. Try again in a moment."
+		r.door(w, nethttp.StatusServiceUnavailable, d)
+		return
+	}
+	r.door(w, nethttp.StatusForbidden, d)
+}
+
 // frame is what every page inside the frame has.
 type frame struct {
-	Title  string
-	At     string // the entry of the menu
-	Now    time.Time
-	Watch  int
-	Menu   []entry
-	Who    string
-	Tenant string
-	Body   any
+	Title, At, Who, Tenant string // At is the entry of the menu.
+	Part                   string // the entry of the administration strip
+	Now                    time.Time
+	Watch                  int
+	Menu, Parts            []entry
+	HasNow                 bool
+	Body                   any
 }
 
 type entry struct{ Name, Path string }
@@ -183,22 +241,26 @@ func (a *asker) refused(p tenants.Permission) string {
 	note := ""
 	switch err := a.r.authz.Check(a.ctx, who.Subject(), p); {
 	case errors.Is(err, tenants.ErrDenied):
-		var may []string
-		for _, role := range []tenants.Role{tenants.Viewer, tenants.Operator, tenants.Approver, tenants.TenantAdmin, tenants.PlatformAdmin} {
-			if role.Allows(p) {
-				may = append(may, string(role))
-			}
-		}
-		if note = "This is for the roles "; len(may) == 1 {
-			note = "This is for the role "
-		}
-		note += strings.Join(may, ", ") + "."
+		note = rolesFor(p)
 	case err != nil:
 		a.r.log.WarnContext(a.ctx, "a permission cannot be checked", "permission", p, "error", err)
 		note = "The right to see this cannot be checked now."
 	}
 	a.notes[p] = note
 	return note
+}
+
+func rolesFor(p tenants.Permission) string {
+	var may []string
+	for _, role := range []tenants.Role{tenants.Viewer, tenants.Operator, tenants.Approver, tenants.TenantAdmin, tenants.PlatformAdmin} {
+		if role.Allows(p) {
+			may = append(may, string(role))
+		}
+	}
+	if len(may) == 1 {
+		return "This is for the role " + may[0] + "."
+	}
+	return "This is for the roles " + strings.Join(may, ", ") + "."
 }
 
 // failed logs why a definition gave nothing and returns the sentence of the section.
@@ -211,8 +273,8 @@ func (a *asker) failed(what string, err error) string {
 
 func (a *asker) frame(title, at string, body any) frame {
 	who, _ := identities.FromContext(a.ctx)
-	f := frame{Title: title, At: at, Now: a.r.clk.Now(), Watch: watch, Who: who.Subject(), Tenant: who.Tenant(), Body: body}
-	if a.refused(tenants.FleetView) == "" {
+	f := frame{Title: title, At: at, Now: a.r.clk.Now(), Watch: watch, Who: who.Subject(), Tenant: who.Tenant(), Body: body, HasNow: a.refused(tenants.FleetView) == ""}
+	if f.HasNow {
 		f.Menu = append(f.Menu, entry{"Now", nowPath})
 	}
 	if _, ok := a.r.incidents.get(); ok && a.refused(tenants.IncidentsView) == "" {
@@ -230,11 +292,18 @@ func (a *asker) frame(title, at string, body any) frame {
 	if _, ok := a.r.compliance.get(); ok && a.refused(tenants.ReportView) == "" {
 		f.Menu = append(f.Menu, entry{"Findings", findingsPath})
 	}
-	if a.refused(tenants.FleetView) == "" {
+	if f.HasNow {
 		if _, ok := a.r.fleet.get(); ok {
 			f.Menu = append(f.Menu, entry{"Fleet", fleetPath})
 		}
 		f.Menu = append(f.Menu, entry{"Site", sitePath})
+	}
+	if a.r.cfg.Administration && a.refused(tenants.ManagePlugins) == "" {
+		f.Menu = append(f.Menu, entry{"Admin", adminPluginsPath})
+	}
+	if at == "Admin" {
+		f.Watch, f.Parts = 0, []entry{{"Plugins", adminPluginsPath}, {"Trust", trustPath}}
+		f.Part = title
 	}
 	return f
 }

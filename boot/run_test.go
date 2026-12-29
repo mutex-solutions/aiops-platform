@@ -359,6 +359,45 @@ func TestLaunchServices(t *testing.T) {
 	}
 }
 
+func TestRunRefusesAnUnreadableTrustOverride(t *testing.T) {
+	for _, name := range []string{"missing", "malformed"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, happyBundle)
+			f.sign()
+			f.opt.Release = &Release{KeyID: "K"}
+			files := fstest.MapFS{"malformed": {Data: []byte("signers: [")}}
+			var err error
+			f.opt.Home, err = WithTrust(f.files, files, "/"+name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if code := Run(t.Context(), f.opt); code != ExitRefused || !strings.Contains(f.errb.String(), "error: denied: gate check 5 (Trust)") || !strings.Contains(f.errb.String(), "--trust /"+name) {
+				t.Fatalf("exit %d, status %+v, stderr %s", code, f.lastStatus(), f.errb.String())
+			}
+		})
+	}
+}
+
+func TestLiveAdmissionRereadsTheNamedTrustFile(t *testing.T) {
+	b := newBox(t)
+	b.extra["site.yaml"] = &fstest.MapFile{Data: []byte("{}")}
+	b.opt.Release = &Release{KeyID: "K"}
+	var err error
+	b.opt.Home, err = WithTrust(b.files, b.opt.Files, "/x/site.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.start(t, nil)
+	c, err := b.l.profile.Compose(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(b.extra, "site.yaml")
+	if a, err := b.l.profile.Admit(t.Context(), c); err == nil || !strings.Contains(err.Error(), "/x/site.yaml") || len(a.Denied) == 0 {
+		t.Fatalf("admission with a missing trust override: %+v, %v", a, err)
+	}
+}
+
 func TestRunRefusals(t *testing.T) {
 	cyc1 := toy(toySpec{id: "t/cyc1", provides: []kernel.AnyKey{storeKey}, needs: []kernel.AnyKey{cacheKey}})
 	cyc2 := toy(toySpec{id: "t/cyc2", provides: []kernel.AnyKey{cacheKey}, needs: []kernel.AnyKey{storeKey}})

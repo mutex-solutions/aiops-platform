@@ -50,7 +50,7 @@ func answers(t *testing.T) (dir, home, state string, all []string) {
 		}
 	}
 	return dir, home, state, []string{"--bootstrap", dir + "/bootstrap.sql", "--platform-health", "none", "--authorities", dir + "/authorities.pem",
-		"--issuer", "https://login.example.org/realms/it", "--admin", "ann", "--admin", "auth0|7", "--approver", "bob", "--viewer", "vic", "--viewer", "auth0|8",
+		"--issuer", "https://login.example.org/realms/it", "--admin", "ann", "--admin", "auth0|7", "--approver", "bob", "--viewer", "vic", "--viewer", "auth0|8", "--platform-admin", "ann", "--platform-admin", "release",
 		"--model-url", "https://models.example.com/v1", "--model", "org/model-1", "--model-price", "0.5,0.05,1.5", "--model-key", dir + "/model.key", "--model-tokens", "65536,8192",
 		"--cluster", "prod=" + dir + "/prod", "--cluster", "lab=" + dir + "/lab", "--notices", dir + "/notices", "--notices-preset", "discord"}
 }
@@ -156,7 +156,8 @@ func TestPrepareAsksForWhatNobodyCanGuess(t *testing.T) {
 		"identity-oidc": {"enabled true", `"issuer":"https://login.example.org/realms/it"`, `"audience":"aiops"`, `"tenant":"default"`},
 		"tenant-directory": {`{"role":"tenant-admin","subject":"https://login.example.org/realms/it#ann"}`, `{"role":"operator","subject":"https://login.example.org/realms/it#ann"}`,
 			`{"role":"tenant-admin","subject":"https://login.example.org/realms/it#auth0|7"}`, `{"role":"approver","subject":"https://login.example.org/realms/it#bob"}`,
-			`{"role":"viewer","subject":"https://login.example.org/realms/it#vic"}`, `{"role":"viewer","subject":"https://login.example.org/realms/it#auth0|8"}`},
+			`{"role":"viewer","subject":"https://login.example.org/realms/it#vic"}`, `{"role":"viewer","subject":"https://login.example.org/realms/it#auth0|8"}`,
+			`{"role":"platform-admin","subject":"https://login.example.org/realms/it#ann"}`, `{"role":"platform-admin","subject":"https://login.example.org/realms/it#release"}`},
 		"llm-provider-openai-compatible":                  {"enabled true", `"baseURL":"https://models.example.com/v1"`},
 		"llm-gateway":                                     {`"provider":"openai-compatible"`, `"model":"org/model-1"`, `"cachedInputPerMillion":"0.05"`, `"inputPerMillion":"0.5"`, `"outputPerMillion":"1.5"`, `"contextTokens":65536`, `"outputTokens":8192`},
 		"notifier-webhook":                                {`"url":"${file:notices-url}"`, `"preset":"discord"`, `"receives":["incidents","approvals","digests","pages"]`},
@@ -169,6 +170,9 @@ func TestPrepareAsksForWhatNobodyCanGuess(t *testing.T) {
 				t.Errorf("the row %s has %s, want %s", id, got[id], w)
 			}
 		}
+	}
+	if n := strings.Count(got["tenant-directory"], `"role":"platform-admin"`); n != 2 {
+		t.Errorf("the directory names %d platform admins, want 2", n)
 	}
 	files := map[string]string{"refs/notices-url": "https://hooks.example.org/aiops?token=of-the-hook", "refs/clusters/prod/read/token": "reads.prod", "refs/clusters/prod/issuer/token": "issues.prod",
 		"refs/clusters/lab/read/token": "reads.lab", "secrets/llm-provider-openai-compatible/api-key": "key-of-the-model"}
@@ -234,6 +238,26 @@ func TestPrepareAsksForWhatNobodyCanGuess(t *testing.T) {
 	}
 }
 
+func TestPrepareDoesNotPromoteATenantAdminOnUpgrade(t *testing.T) {
+	dir, home, state, _ := answers(t)
+	people := []string{"--issuer", "https://login.example.org", "--admin", "ann", "--approver", "bob"}
+	if out, err := prepared(t, home, state, append([]string{"--bootstrap", dir + "/bootstrap.sql", "--platform-health", "none"}, people...)...); err != nil {
+		t.Fatalf("the first run: %v\n%s", err, out)
+	}
+	patch := state + "/patch/aiops.patch.yml"
+	before := read(t, patch)
+	out, err := prepared(t, home, state)
+	const on = "\nAIOPS_ADMINISTRATION=on\n"
+	if err != nil || read(t, patch) != before || strings.Contains(before, "role: platform-admin") || strings.Contains(read(t, state+"/.env"), on) ||
+		!strings.Contains(out, "An upgrade does not turn a tenant-admin into a platform-admin") || !strings.Contains(out, "no platform-admin is named to manage plugins") {
+		t.Fatalf("the upgrade without a name: %v\n%s", err, out)
+	}
+	out, err = prepared(t, home, state, append(people, "--platform-admin", "ann")...)
+	if err != nil || !strings.Contains(out, "--force-recreate kernel") || !strings.Contains(read(t, patch), `{subject: "https://login.example.org#ann", role: platform-admin}`) || strings.Count(read(t, state+"/.env"), on) != 1 {
+		t.Fatalf("the upgrade with a name: %v\n%s", err, out)
+	}
+}
+
 // An answer that is half of one, or that could write a line of the patch, is refused before anything is written.
 func TestPrepareRefusesHalfAnAnswer(t *testing.T) {
 	dir, home, state, all := answers(t)
@@ -258,6 +282,13 @@ func TestPrepareRefusesHalfAnAnswer(t *testing.T) {
 		"a group of a strange kind":      {[]string{"--issuer", "https://login.example.org", "--admin", "ann", "--group", "owner=a"}, "--group"},
 		"scopes with no client":          {[]string{"--issuer", "https://login.example.org", "--admin", "ann", "--scopes", "openid"}, "--client-id"},
 		"a sign-in with no ID token":     {[]string{"--issuer", "https://login.example.org", "--admin", "ann", "--client-id", "aiops", "--scopes", "offline_access"}, "openid"},
+		"platform admin with no issuer":  {[]string{"--platform-admin", "ann"}, "--issuer"},
+		"platform admin with no admin":   {[]string{"--issuer", "https://login.example.org", "--platform-admin", "ann"}, "--admin"},
+		"platform admin with none":       {[]string{"--issuer", "none", "--admin", "ann", "--platform-admin", "ann"}, "--issuer"},
+		"a fragment in the issuer":       {[]string{"--issuer", "https://login.example.org#other", "--admin", "ann", "--platform-admin", "ann"}, "--issuer"},
+		"a two-line platform admin":      {[]string{"--issuer", "https://login.example.org", "--admin", "ann", "--platform-admin", "ann\nbob"}, "claim sub"},
+		"the same viewer twice":          {[]string{"--issuer", "https://login.example.org", "--admin", "ann", "--viewer", "vic", "--viewer", "vic"}, "twice"},
+		"the same platform admin twice":  {[]string{"--issuer", "https://login.example.org", "--admin", "ann", "--platform-admin", "ann", "--platform-admin", "ann"}, "twice"},
 		"a model with no price":          {[]string{"--model-url", "https://models.example.com/v1", "--model", "m"}, "--model-price"},
 		"a price of two numbers":         {[]string{"--model-url", "https://models.example.com/v1", "--model", "m", "--model-price", "1,2"}, "--model-price"},
 		"a model that is a reference":    {[]string{"--model-url", "https://models.example.com/v1", "--model", "${file:kek-key}", "--model-price", "0,0,0"}, "--model"},
@@ -305,6 +336,8 @@ func TestPrepareTakesGroupsAndASignIn(t *testing.T) {
       - {subject: "`+id+`#bob", role: approver}
       - {subject: "`+id+`#vic", role: viewer}
       - {subject: "`+id+`#auth0|8", role: viewer}
+      - {subject: "`+id+`#ann", role: platform-admin}
+      - {subject: "`+id+`#release", role: platform-admin}
 `; got != want {
 		t.Errorf("without a group the people are\n%s\nwant\n%s", got, want)
 	}
@@ -323,6 +356,19 @@ func TestPrepareTakesGroupsAndASignIn(t *testing.T) {
 	if strings.Contains(out, "--approver") || !strings.Contains(out, "aiopsctl login") {
 		t.Errorf("with a group of approvers and a client it says\n%s", out)
 	}
+	// A group administers, and beside it one person manages plugins, whom no group can name.
+	if out, err := prepared(t, home, state, "--issuer", id, "--group", "admin=/admins", "--platform-admin", "root"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	got = configs(t, state+"/patch/aiops.patch.yml", func(name string) string { return strings.TrimSpace(read(t, state+"/refs/"+name)) })
+	if want := besideRoot(id); got["tenant-directory"] != want {
+		t.Errorf("a group and a platform-admin are %s, want %s", got["tenant-directory"], want)
+	}
+}
+
+// besideRoot is the row tenant-directory of a site that the group /admins administers and whose plugins root manages.
+func besideRoot(issuer string) string {
+	return strings.Replace(groupRows(issuer, "/admins", "tenant-admin", "/admins", "operator"), "{", `{"admins":[{"role":"platform-admin","subject":"`+issuer+`#root"}],`, 1)
 }
 
 // groupRows is the row tenant-directory with a role for each group, as configs shows it.
@@ -735,7 +781,7 @@ func TestARenewalOnAClusterStartsTheKernel(t *testing.T) {
 func TestTheChartAsksForWhatNobodyCanGuess(t *testing.T) {
 	h := charts.New(t, serverChart, packaged...)
 	const site = webhook + `kernel:
-  people: {issuer: "https://login.example.org", admins: [ann], approvers: [bob], viewers: [vic, "auth0|8"]}
+  people: {issuer: "https://login.example.org", admins: [ann], approvers: [bob], viewers: [vic, "auth0|8"], platformAdmins: [ann, release]}
   model: {url: "https://models.example.com/v1", id: "org/model-1", price: {input: "0", cachedInput: "0", output: "0"}}
   notices: true
   clusterName: prod
@@ -749,7 +795,7 @@ func TestTheChartAsksForWhatNobodyCanGuess(t *testing.T) {
 	got := configs(t, file, func(string) string { return "https://hooks.example.org/x" })
 	for id, want := range map[string]string{
 		"identity-oidc":                                   `enabled true {"audience":"aiops","issuer":"https://login.example.org","tenant":"default"}`,
-		"tenant-directory":                                `enabled true {"admins":[{"role":"tenant-admin","subject":"https://login.example.org#ann"},{"role":"operator","subject":"https://login.example.org#ann"},{"role":"approver","subject":"https://login.example.org#bob"},{"role":"viewer","subject":"https://login.example.org#vic"},{"role":"viewer","subject":"https://login.example.org#auth0|8"}]}`,
+		"tenant-directory":                                `enabled true {"admins":[{"role":"tenant-admin","subject":"https://login.example.org#ann"},{"role":"operator","subject":"https://login.example.org#ann"},{"role":"approver","subject":"https://login.example.org#bob"},{"role":"viewer","subject":"https://login.example.org#vic"},{"role":"viewer","subject":"https://login.example.org#auth0|8"},{"role":"platform-admin","subject":"https://login.example.org#ann"},{"role":"platform-admin","subject":"https://login.example.org#release"}]}`,
 		"llm-provider-openai-compatible":                  `enabled true {"baseURL":"https://models.example.com/v1"}`,
 		"notifier-webhook":                                `enabled true {"receives":["incidents","approvals","digests","pages"],"url":"${file:notices-url}"}`,
 		"pillar-incident:remediation-executor-kubernetes": `enabled true {"actions":["rollout-restart","scale","rollback-replicaset","delete-pod"],"clusters":{"prod":{"account":"/var/run/secrets/kubernetes.io/serviceaccount"}},"refuseManaged":true}`,
@@ -791,6 +837,26 @@ func TestTheChartAsksForWhatNobodyCanGuess(t *testing.T) {
 	if out := notes(site); strings.Contains(out, "NOT SET YET") || !strings.Contains(out, "sh connect.sh --chart aiops --secrets secrets") {
 		t.Errorf("with every answer the notes are\n%s", out)
 	}
+	old := strings.Replace(site, ", platformAdmins: [ann, release]", "", 1)
+	if out := notes(old); !strings.Contains(out, "no platform-admin is named to manage plugins") ||
+		!strings.Contains(out, "An upgrade does not turn a tenant-admin into a platform-admin") {
+		t.Errorf("without platform admins the notes are\n%s", out)
+	}
+	patch := func(values string) string {
+		r := charts.Named(render(t, h, values, "--is-upgrade"), "ConfigMap", "kernel-patch")
+		text, _ := charts.At(r, "data", "chart.patch.yml").(string)
+		return text
+	}
+	if out := patch(old); strings.Contains(out, "role: platform-admin") || !strings.Contains(out, "role: tenant-admin") {
+		t.Errorf("an upgrade without platform admins writes\n%s", out)
+	}
+	const variable = "AIOPS_REF_ADMINISTRATION"
+	if said := fmt.Sprint(render(t, h, old, "--is-upgrade")); strings.Contains(said, variable) || !strings.Contains(fmt.Sprint(render(t, h, site)), variable) {
+		t.Errorf("the administration follows the platform admins: %v", strings.Contains(said, variable))
+	}
+	if out := patch(site); strings.Count(out, "role: platform-admin") != 2 {
+		t.Errorf("an upgrade with platform admins writes\n%s", out)
+	}
 	out := notes(webhook)
 	for _, v := range []string{"kernel.people ", "kernel.model ", "kernel.notices ", "kernel.leases "} {
 		if !strings.Contains(out, "\n  "+v) {
@@ -800,9 +866,16 @@ func TestTheChartAsksForWhatNobodyCanGuess(t *testing.T) {
 	for name, set := range map[string]string{"an issuer with nobody": "kernel.people.issuer=https://login.example.org", "an issuer in clear": "kernel.people.issuer=http://x,kernel.people.admins={ann}",
 		"an address for the notices": "kernel.notices=https://hooks.example.org/x", "a preset that there is not": "kernel.notices.preset=pager", "two forms of a notice": "kernel.notices.preset=teams,kernel.notices.template=x",
 		"a template that is no text": "kernel.notices.template.text=x",
-		"a model with no price":      "kernel.model.url=https://models.example.com/v1,kernel.model.id=m"} {
+		"a model with no price":      "kernel.model.url=https://models.example.com/v1,kernel.model.id=m", "a platform admin with no issuer": "kernel.people.platformAdmins={ann}",
+		"a fragment in the issuer": "kernel.people.issuer=https://login.example.org#other,kernel.people.admins={ann},kernel.people.platformAdmins={ann}"} {
 		if _, err := h.Render(t, "aiops", "aiops-backends", webhook, "--set", "kernel.image="+serverImage, "--set", set); err == nil {
 			t.Errorf("the chart renders with %s", name)
+		}
+	}
+	for _, list := range []string{`ann`, `[true]`, `[""]`, `[ann, ann]`} {
+		values := strings.Replace(site, "[ann, release]", list, 1)
+		if _, err := h.Render(t, "aiops", "aiops-backends", values, "--set", "kernel.image="+serverImage); err == nil || !strings.Contains(err.Error(), "kernel.people.platformAdmins") {
+			t.Errorf("platformAdmins %s: %v", list, err)
 		}
 	}
 }
@@ -833,8 +906,12 @@ func TestTheChartTakesGroupsAndASignIn(t *testing.T) {
 	if want := `enabled true {"audience":"aiops","issuer":"` + id + `","tenant":"default"}`; got["identity-oidc"] != want || strings.Contains(got["tenant-directory"], "groups") {
 		t.Errorf("with the values of before the rows are %s and %s", got["identity-oidc"], got["tenant-directory"])
 	}
+	if got := rows("platformAdmins: [root], groups: {admins: [/admins]}"); got["tenant-directory"] != besideRoot(id) {
+		t.Errorf("a group and a platform-admin are %s, want %s", got["tenant-directory"], besideRoot(id))
+	}
 	const issuer = "kernel.people.issuer=" + id
 	for name, set := range map[string]string{"no group of administrators": issuer + ",kernel.people.groups.approvers={a}", "a group with no issuer": "kernel.people.groups.viewers={a}",
+		"the same viewer twice": issuer + ",kernel.people.admins={ann},kernel.people.viewers={vic,vic}", "a viewer that is YAML": issuer + `,kernel.people.admins={ann},kernel.people.viewers={a"b}`,
 		"a viewer with no administrator": issuer + ",kernel.people.viewers={vic}", "a viewer with no issuer": "kernel.people.viewers={vic}",
 		"a client with no issuer": "kernel.people.login.clientID=aiops", "a group with a quote": issuer + `,kernel.people.groups.admins={a"b}`,
 		"a sign-in with no ID token": issuer + ",kernel.people.admins={ann},kernel.people.login.clientID=aiops,kernel.people.login.scopes={offline_access}"} {
@@ -883,6 +960,135 @@ func TestASiteSetsOneLimitAndKeepsItsPeople(t *testing.T) {
 	}
 	if _, err := reg.Modules["aiops/tenant-directory"].Plugin.(kernel.Plugin).Decode(cfg); err != nil {
 		t.Error("the row refuses the limit:", err)
+	}
+}
+
+func TestTheChartWritesTheTrustOfASite(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	const trustPath = "/etc/aiops/patch/trust.yaml"
+	const issuer = "https://login.example.org"
+	const people = "kernel:\n  people: {issuer: " + issuer + ", admins: [ann], approvers: [zoe, bob, bob], platformAdmins: [zoe, ann]}\n"
+	patchData := func(all []charts.Resource) map[string]any {
+		data, _ := charts.At(charts.Named(all, "ConfigMap", "kernel-patch"), "data").(map[string]any)
+		return data
+	}
+	pod := func(all []charts.Resource) any { return charts.At(workloads(all)["aiops/kernel"], "spec", "template") }
+	readTrust := func(text string) (boot.Trust, error) {
+		return boot.ReadTrust(fstest.MapFS{"trust.yaml": {Data: []byte(text)}})
+	}
+	trustText := func(all []charts.Resource) string {
+		t.Helper()
+		text, _ := patchData(all)["trust.yaml"].(string)
+		if text == "" {
+			t.Fatal("kernel-patch has no trust.yaml")
+		}
+		return text
+	}
+	args := func(all []charts.Resource) []any {
+		containers := charts.At(pod(all), "spec", "containers").([]any)
+		return charts.At(containers[0], "args").([]any)
+	}
+	checksum := func(all []charts.Resource) any { return charts.At(pod(all), "metadata", "annotations", "aiops/trust") }
+	for _, values := range []string{webhook, webhook + "kernel: {trust: {}}\n", webhook + strings.Replace(people, ", platformAdmins: [zoe, ann]", "", 1)} {
+		old := render(t, h, values, "--is-upgrade")
+		data := patchData(old)
+		if _, present := data["trust.yaml"]; present || len(data) != 2 || data["chart.patch.yml"] == nil || data["site.patch.yml"] == nil {
+			t.Error("without trust or platformAdmins kernel-patch must have only the two row patches")
+		}
+		want := []any{"--profile", "self-host-full", "--home", "/var/lib/aiops/home", "--refs-dir", "/etc/aiops/refs",
+			"--patch", "/etc/aiops/patch/chart.patch.yml", "--patch", "/etc/aiops/patch/site.patch.yml"}
+		if got := args(old); !slices.Equal(got, want) || checksum(old) != nil {
+			t.Errorf("without trust or platformAdmins the kernel has args %v and trust checksum %v", got, checksum(old))
+		}
+	}
+
+	derived := render(t, h, webhook+strings.Replace(people, "approvers: [zoe, bob, bob], ", "", 1))
+	if got := args(derived); len(got) < 2 || !slices.Equal(got[len(got)-2:], []any{"--trust", trustPath}) {
+		t.Errorf("the kernel has args %v, want --trust %s", got, trustPath)
+	}
+	if got, err := readTrust(trustText(derived)); err != nil || !slices.Equal(got.Confirmers, []string{issuer + "#ann", issuer + "#zoe"}) {
+		t.Errorf("boot reads the trust inferred from platform admins as %+v, %v", got, err)
+	}
+	b, _ := json.Marshal(charts.At(pod(derived), "spec"))
+	for _, want := range []string{`{"mountPath":"/etc/aiops/patch","name":"patch","readOnly":true}`, `{"configMap":{"name":"kernel-patch"},"name":"patch"}`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("the kernel has no %s", want)
+		}
+	}
+	text := trustText(render(t, h, webhook+people))
+	want := []string{issuer + "#ann", issuer + "#bob", issuer + "#zoe"}
+	if got, err := readTrust(text); err != nil || !slices.Equal(got.Confirmers, want) || got.Additions != "two-people" || strings.Contains(text, "additions:") {
+		t.Errorf("the inferred trust is %+v, %v; want confirmers %v and no additions field", got, err, want)
+	}
+
+	const key = `-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDPUA/g3IPqH6QTcfQ0jRwcMFM0tN
+7yQPBey7pje6bz/JcApeDVyUU/8pRp2KZLPoQlYINAMey7QYvuqN7/5CSg==
+-----END PUBLIC KEY-----
+
+`
+	const keyID = "pgDZjw/2WEDWgSL8kX/2FuBZeWTq7P62DET/4n/nGbE="
+	policy := `  trust:
+    additions: one-person
+    confirmers: [https://other.example.org#cara]
+    signers:
+      - ids: [acme/*, beta/echoer]
+        key: |+
+          ` + strings.ReplaceAll(strings.TrimRight(key, "\n"), "\n", "\n          ") + "\n\n"
+	explicit := render(t, h, webhook+"kernel:\n"+policy)
+	text = trustText(explicit)
+	var raw struct {
+		Signers []struct{ Key string }
+	}
+	if err := yaml.Unmarshal([]byte(text), &raw); err != nil || len(raw.Signers) != 1 || raw.Signers[0].Key != key {
+		t.Errorf("the signer's public key did not survive rendering byte for byte: %v", err)
+	}
+	if got, err := readTrust(text); err != nil || len(got.Signers) != 1 || got.Signers[0].KeyID != keyID || got.Additions != "one-person" || !slices.Equal(got.Confirmers, []string{"https://other.example.org#cara"}) {
+		t.Errorf("boot reads the explicit trust as %+v, %v", got, err)
+	}
+	if got := args(explicit); !slices.Contains(got, "--trust") {
+		t.Errorf("the trust map alone did not add --trust to %v", got)
+	}
+	withPeople := render(t, h, webhook+people+policy)
+	if got := trustText(withPeople); got != text {
+		t.Error("explicit confirmers are not replaced by the people of the site")
+	}
+	empty := render(t, h, webhook+people+"  trust: {additions: 'off', confirmers: []}\n")
+	if text := trustText(empty); !strings.Contains(text, "confirmers: []") {
+		t.Errorf("explicitly empty confirmers are not preserved: %s", text)
+	} else if got, err := readTrust(text); err != nil || got.Additions != "off" || len(got.Confirmers) != 0 {
+		t.Errorf("boot reads the policy with no confirmers as %+v, %v", got, err)
+	}
+	if checksum(empty) == nil || checksum(withPeople) == nil || checksum(empty) == checksum(withPeople) {
+		t.Error("editing trust without editing the people does not start the kernel again")
+	}
+	withoutPeople := trustText(render(t, h, webhook+"kernel: {trust: {additions: two-people}}\n"))
+	if strings.Contains(withoutPeople, "confirmers:") {
+		t.Errorf("the chart wrote confirmers without any people: %s", withoutPeople)
+	}
+	withApprovers := trustText(render(t, h, webhook+strings.Replace(people, ", platformAdmins: [zoe, ann]", "", 1)+"  trust: {additions: two-people}\n"))
+	if got, err := readTrust(withApprovers); err != nil || !slices.Equal(got.Confirmers, []string{issuer + "#bob", issuer + "#zoe"}) {
+		t.Errorf("boot reads the policy with only approvers as %+v, %v", got, err)
+	}
+	unsorted := trustText(render(t, h, webhook+"kernel: {trust: {allowUnsigned: [beta/b, acme/a]}}\n"))
+	if _, err := readTrust(unsorted); err == nil || !strings.Contains(err.Error(), "allowUnsigned is a set: each entry once, sorted") {
+		t.Errorf("operator-authored lists must still reach the reader unsorted: %v", err)
+	}
+}
+
+func TestTheChartRefusesBadTrustValues(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	for value, says := range map[string]string{
+		`"not a map"`:           "kernel.trust is a map",
+		`false`:                 "kernel.trust is a map",
+		`[]`:                    "kernel.trust is a map",
+		`{addition: off}`:       "kernel.trust.addition is not a field",
+		`{additions: everyone}`: "kernel.trust.additions is one of",
+		`{additions: []}`:       "kernel.trust.additions is one of",
+	} {
+		if _, err := h.Render(t, "aiops", "aiops-backends", webhook+"kernel: {trust: "+value+"}\n", "--set", "kernel.image="+serverImage); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("kernel.trust %s: %v; want %q", value, err, says)
+		}
 	}
 }
 

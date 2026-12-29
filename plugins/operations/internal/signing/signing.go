@@ -22,6 +22,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -76,7 +77,7 @@ func GenerateKeyPair(password []byte) (priv, pub []byte, err error) {
 // (ADR-020 decision 2).
 func LoadPrivateKey(data, password []byte) (*ecdsa.PrivateKey, error) {
 	b, _ := pem.Decode(data)
-	if b == nil || b.Type != privateKeyType && b.Type != olderKeyType {
+	if b == nil || !IsPrivateKey(data) {
 		return nil, fmt.Errorf("not a private key in cosign's format: no PEM block %s (ADR-020 decision 4)", privateKeyType)
 	}
 	der, err := encrypted.Decrypt(b.Bytes, password)
@@ -116,6 +117,39 @@ func LoadPublicKey(data []byte) (*ecdsa.PublicKey, string, error) {
 func KeyID(der []byte) string {
 	sum := sha256.Sum256(der)
 	return base64.StdEncoding.EncodeToString(sum[:])
+}
+
+// PublicKeyID is KeyID of k, a key that this package read or made: each of those has a DER form.
+func PublicKeyID(k *ecdsa.PublicKey) string {
+	der, _ := x509.MarshalPKIXPublicKey(k)
+	return KeyID(der)
+}
+
+// IsPrivateKey reports whether data holds the PEM block that LoadPrivateKey reads.
+func IsPrivateKey(data []byte) bool {
+	b, _ := pem.Decode(data)
+	return b != nil && (b.Type == privateKeyType || b.Type == olderKeyType)
+}
+
+// WriteNew writes data to the new file p with mode, which it sets itself: the umask of the
+// host decides the mode that os.OpenFile asks for, and key generate promises the modes
+// that cosign writes (ADR-020 decision 21).
+func WriteNew(p string, data []byte, mode os.FileMode) error {
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	err = os.Chmod(p, mode)
+	if err == nil {
+		_, err = f.Write(data)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		_ = os.Remove(p)
+	}
+	return err
 }
 
 // SignBlob signs data into a bundle that holds a message signature over the SHA-256

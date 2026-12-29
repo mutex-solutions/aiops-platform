@@ -1,3 +1,4 @@
 [
-  {"path": "key generate", "summary": "Write a signing key pair, <prefix>.key and <prefix>.pub; the password of the private key is AIOPS_KEY_PASSWORD."}
+  {"path": "key generate", "summary": "Write a signing key pair, <prefix>.key and <prefix>.pub; the password of the private key is AIOPS_KEY_PASSWORD."},
+  {"path": "key show", "summary": "Print the fingerprint of a public or private key file; the password of a private key is AIOPS_KEY_PASSWORD."}
 ]

@@ -368,7 +368,7 @@ Scope of the figure: the `aiops-only` profile of one self-host site, with the de
 - The `config` origin names the last item that wrote any of a row's config. After `set`, the dump also shows `config.<field>` origins for all top-level fields: the fields named by `set` get that item's origin, and untouched fields keep theirs. A later whole `config` replacement clears the per-field origins. Without `set` the dump is unchanged.
 - The dump also shows capability coverage, derived from the composition: which signals have an enabled read tool, which rows take payloads in, read for the kernel and page, and which bundle or artifact each row came from. There is no coverage descriptor: the signal of a tool is the `signal` in the config of its row, or else that of the dialect key it needs, or else the word in the name of its plugin, and a test holds the tools of the release to what their code states.
 - `--tenant <id>` adds layer 5 for that tenant, from S4b.
-- `--dump-config-schema` emits one JSON Schema for the composition, merged from each plugin's `configSchema`. It feeds the docs and, from P2, the admin pages of `aiops-app` where the optional bundle `aiops-dashboard-app` is enabled.
+- `--dump-config-schema` emits one JSON Schema for the composition, merged from each plugin's `configSchema`. It feeds the docs. The administration of the web interface makes its forms from the same `configSchema` of a plugin, for rows that are off too (ADR-073 decision 14).
 - `--dump-hooks` prints every hook chain in dispatch order: declared stage, then plugin id.
 - `aiopsctl profile verify` reports every departure of a distribution from the release bindings.
 - CI stores the dump and the hook dump of every shipped profile and role as golden files, so a bundle change that alters a profile, a role split or a hook chain shows up in review.
@@ -378,6 +378,7 @@ Scope of the figure: the `aiops-only` profile of one self-host site, with the de
 | Operation | Does | From |
 |---|---|---|
 | `list`, `inspect` | Rows with plugin, version, runtime, scope, state, fiber and count of its activations (ADR-059, the addition of 2026-12-23), what each waits for, health, effects, signer and origin artifact; what a spec names, with every row config and content path of a pack, fetching only the artifact's manifest and bundle, never its content, module or image, and running nothing (ADR-060 decision 58). Per tenant with `--tenant` from S4b | S6a |
+| `Site` | Reads local additions, their mounted rows, layer ownership and trust without contacting a registry or index | `pluginManager` 0.2 (ADR-073 decision 23) |
 | `install`, `remove`, `purge` | Install as below; a failure restores a snapshot of the profile definition, `plugins.lock` and the profile patch. `remove` detaches the row and keeps durable state; `purge` drops the durable namespaces of a plugin or an installed artifact through `durable`, needs `--confirm`, and is refused while a row of it, disabled ones included, is in the composition; from S3 `aiopsctl plugin purge` sends it to the running process (ADR-042), from S7 with `--external-cleared <name>` for each `external` namespace that the operator cleared by hand, and for one tenant with `--tenant <id>` from S4b | S6a |
 | `enable`, `disable` | Writes only a departure from the bundle layers into the profile layer, and submits the layers as they stand where there is none (ADR-061 decision 17); one generation, forward; a result that refuses or fails the generation restores the snapshot of the profile definition, `plugins.lock` and the profile patch, as for `install` (ADR-062 decision 11). With `--tenant <id>` it writes a tenant overlay | S6a; `--tenant` from S4b |
 | `search`; `index add`, `compose`, `sign`, `verify` | Resolve an `<id>@<version>` spec in a configured index after verifying its signature; compose, sign and verify an index document, the commands our own index CI uses | S6a |
@@ -652,7 +653,7 @@ The figure shows the main path: the sixteen steps in order in twelve boxes (S0 w
 | P2 Second wave and hosted | S6b | Cohort update, quarantine, exemptions by version, scope rollback | Two faulty remote versions are each contained to one tenant and rolled back | §2.3 |
 | P2 Second wave and hosted | S9b | Hosted runtime and operations | First hosted tenants on the canary cohort | §2.3 |
 | P3 Breadth | S10 | Further pillars, hosted scale, triggered items | The 100-tenant load test | §2.4 |
-| Enterprise edition | not planned | The marketplace service with billing, entitlement, publisher verification, review and its UI | Not set | §2.5, §2.6 |
+| Enterprise edition | not planned | The marketplace service with billing, entitlement, publisher verification, review and the UI of that shop. The catalogue of signed indexes in the web interface is community (ADR-073) | Not set | §2.5, §2.6 |
 
 P0 and P1 are the planned order of work.
 
@@ -958,7 +959,7 @@ The end goal is a plugin marketplace where users contribute and sell plugins to 
 | Every release | The gate on manifests for the latest version of every listed plugin against the release's `serves`; `compat` is written | S6a |
 | Every release candidate | Third-party suites in an isolated runner; a regression of a `suite-passed` plugin on stable definitions blocks our release | On its trigger: the first listed plugin with code outside `contrib/` that uses a stable definition (`00-decisions.md` §7.3) |
 
-**What a third-party index or marketplace gets.** A third party does not get our signing keys, a place in our index without a pull request, or a code path in the kernel that calls its service; the kernel contacts an index only on an operator's manager command.
+**What a third-party index or marketplace gets.** A third party does not get our signing keys, a place in our index without a pull request, or a code path in the kernel that calls its service; the kernel contacts an index only on an operator's manager command. In the web interface that is a button: to open the catalogue shows the document that the home keeps, and calls nobody (ADR-073 decision 7).
 
 | Need | What we publish | From |
 |---|---|---|
@@ -978,7 +979,7 @@ The end goal is a plugin marketplace where users contribute and sell plugins to 
 | Usage metering | State-change events in the outbox with tenant and row; the metric labels `plugin` and `tenant`. Durable per-call usage records arrive with a meter row | None |
 | Publisher verification | `publisher.id` equal to the id owner; signers limited to id patterns; the index document as the place for a verification statement | None |
 | Review and curation | Typed attestations; required attestations per signer or index | None |
-| The marketplace UI, ratings, featured lists | Index format 1.0; `plugin search` and `plugin inspect` | None |
+| The UI of a shop, ratings, featured lists | Index format 1.0; `plugin search` and `plugin inspect`; the catalogue of the web interface, which is community since 2026-12-29 (owner; ADR-073) and shows signed indexes that the site trusts | None |
 | WebAssembly | `wasm` as a reserved value of `runtimes`; the proxy-row pattern of `remote` | None |
 | Third-party plugins on hosted | Gate check 9; `sidecars`; owner decision W4; S4b and S6b | None |
 | First-party enterprise plugins | The builder and `dist.yaml`: an enterprise edition is one more distribution (§5.1 L19) | None |
@@ -997,6 +998,7 @@ Decided by the owner: phase 1 is the community edition, and the marketplace with
 | OIDC sign-on, permission checks, audit export; the pillars of P2 and P3 | Community | One organisation needs them |
 | Several replicas with canary generations (S4b); the remote runtime and the Python SDK; a private index | Community | High availability and contribution |
 | Connector packs for self-host, for any vendor | Community | Owner decision |
+| The administration in the web interface: plugins of one's own, the catalogue of signed indexes, trust | Community | Owner decision of 2026-12-29 (ADR-073) |
 | More than one tenant on a self-host | The mechanism is community; the tenant lifecycle API is open | Isolation code must be in the core to be tested by every plugin |
 | The `hosted` profile and the rows of `aiops-hosted` | Enterprise by the principle; open | `00-decisions.md` ships them in the Apache-2.0 repository today |
 | A key-management provider such as `kek-kms` | Community; open | One organisation with a KMS needs it |
@@ -1228,6 +1230,7 @@ Records `00-decisions.md` §2.1 row 19.
 | ADR-067 | Scope of S6a: where the rows of the manager sit and what it writes from inside the kernel; registry credentials kept out of it; the end of `reload-socket`, with a site operator key for a site that has no identity issuer; index format 1.0, its composition and its lint; `indexes` and `requireAttestations` of `trust.yaml` and their clause of gate check 5; contrib modules; decided under the owner's delegation of 2026-12-05 | §2.2 | the manager and index rows, `aiops-contrib`, the S6a exit | S6a | accepted 2026-12-23 |
 | ADR-068 | Scope and working rules of S7: the lookup of a credential before its tenant is known, the signing keys as a platform table under `kek`, the order of `Enrol`, the consumers of `tokens`; what the gateway renders, its two issuers, limits, margin and alert, and TLS on both of its hops to and from the kernel; the interface of `fleetTemplates` and what the templates collect; the installer and the `dev` compose; the exit made checkable. The images, the agent, the exporter and the suite of `gateway` are the S7 addition to ADR-054 | §2.1 | S7 | S7 start | accepted 2026-12-23 under the owner's delegation of 2026-12-05 |
 | ADR-072 | The web interface: pages that the server renders in the optional row `web` under `/ui/`, in place of `aiops-app`; sign-in by the server with a session in `kv` and a cookie that opens `/ui/` alone; the routes that ask for no identity, as those of a mint point; `Route.Landing` in `http` 0.3; a check of the permission and a choice of the fields for each section; the page of a ticket and the revision that a vote names; the order of the pull requests | DR-08 | the row `web`, `http` 0.3, a minor of `approval` | before the row `web` | decided 2026-12-29 under the owner's delegation of 2026-12-05 |
+| ADR-073 | Administration in the web interface: its pages below `/ui/admin/` on the public listener, with a fresh sign-in before each act; a plugin of one's own and a catalogue of signed indexes; an act as a record; the form from `configSchema`; trust that a page adds in a file of its own, by fingerprint and with a second person; what a site that is run from Git shows; remote code on a cluster; the order of the pull requests | DR-01, DR-08 | `pluginManager` 0.2, the pages of the administration | before the first of those pages | decided 2026-12-29 under the owner's delegation of 2026-12-05 |
 
 Decide-by values are on the phases of §2: the round-1 P0 is S7, and the round-1 P1 is S8a for the agent runtime and S8b for the incident loop. The values of ADR-020, ADR-036, ADR-038, ADR-041 and ADR-044 are restated on the order of 2026-11-11, ADR-047 to ADR-050 come from community record §9, and ADR-051 to ADR-055 from harness record §12. A "P2" or "P2 start" value is read on the track of the row it blocks (§2.3).
 

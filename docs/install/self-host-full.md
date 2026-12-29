@@ -94,9 +94,10 @@ Five things to know:
 An administrator can bind people by `sub` and make service tokens. Those stay when he leaves the group: look for what he
 did in the chain (`aiopsctl audit export`).
 
-**When somebody leaves.** A role by group ends at the issuer. One that `--admin`, `--approver`, `--viewer` or the values of the chart
-gave ends with the next start of the server whose settings name the person no more, also where an administrator bound him
-to the same role by hand. One that was only bound by hand ends by `DELETE` in place of `PUT` on the route under
+**When somebody leaves.** A role by group ends at the issuer. One that `--admin`, `--approver`, `--viewer`,
+`--platform-admin` or a list of `kernel.people` gave ends with the next start of the server whose settings name the person
+no more, also where an administrator bound him to the same role by hand. The last platform-admin alone stays until there
+is another one. One that was only bound by hand ends by `DELETE` in place of `PUT` on the route under
 [More people](#check-the-site). That route keeps the last person who is bound as `tenant-admin`, also where a group has
 administrators, so that a site whose issuer stops sending groups still has one: bind another person first, such as
 yourself, and then delete.
@@ -168,6 +169,7 @@ deploy/compose/self-host-full/prepare.sh \
   --edge-host aiops.example.com \
   --platform-health https://pager.example.org/<token> \
   --issuer https://login.example.org/realms/it --audience aiops --client-id aiops --group admin=/platform-admins --group approver=/change-approvers \
+  --platform-admin '<sub of the first administrator>' \
   --model-url https://models.example.com/v1 --model <id> --model-price 0.5,0.05,1.5 --model-key <file> \
   --cluster prod=prod \
   --notices https://hooks.example.org/<token>
@@ -188,6 +190,16 @@ calls a public address. A later run keeps it.
 
 Once a day the site asks the project for its newest version, and first after a whole day.
 `AIOPS_UPDATE_CHECK=off` in the environment of this command [turns that off](#the-update-check).
+
+`--platform-admin` names who may manage plugins, which is to install code. Give it once for each subject, with
+`--issuer`. It names nobody by default, and no group gives it. On an installed site, run step 3 again with the issuer,
+the audience and all the people and groups, the new `--platform-admin` among them, and then the command that it prints,
+which starts the kernel again. A run without the options of people keeps the old answers and gives no new role.
+
+Which publishers the site trusts stands in `$AIOPS_HOME/trust.yaml`, to which `aiopsctl trust add` adds a key. A run with
+`--issuer` writes the people of `--approver` and `--platform-admin` into it as `confirmers`, in one line of its own: those who may
+later agree when somebody adds a publisher in the web interface. Nothing reads that line today. If you write `confirmers`
+yourself, the script leaves the file alone.
 
 It ends with `NOT SET YET` and what is missing, if anything is.
 
@@ -313,7 +325,9 @@ kernel:
     issuer: "https://login.example.org/realms/it"
     audience: aiops
     login: {clientID: aiops}
-    # Or people by their claim sub: admins: [<sub>], approvers: [<sub>], viewers: [<sub>].
+    # Or people by their claim sub, beside the groups or in their place: admins, approvers and viewers: [<sub>].
+    # platformAdmins may manage plugins. No group gives that, so each is named by the claim sub.
+    platformAdmins: ["<sub of the first administrator>"]
     groups: {admins: [/platform-admins], approvers: [/change-approvers]}
   model: {url: "https://models.example.com/v1", id: "<id>", price: {input: "0.5", cachedInput: "0.05", output: "1.5"}, apiKey: {secret: aiops-model, key: api-key}}
   notices: true
@@ -383,6 +397,10 @@ An issuer or a model with a certificate of your own authority needs `--set-file 
 at each later upgrade, or the text under `kernel.authorities` of the values. The public ones stay trusted beside it. The
 notes name each value that is not set, and what stands still without it.
 
+`kernel.people.platformAdmins` names who may manage plugins, which is to install code. It is empty by default, and no
+group gives it. On an existing release, add the subjects you choose to the values of the site and run `helm upgrade`. An
+upgrade does not turn anyone in `admins`, `approvers` or a group into a `platform-admin`.
+
 Once a day the site asks the project for its newest version, and first after a whole day. `updateCheck: "off"` under
 `kernel` of the values [turns that off](#the-update-check).
 
@@ -422,6 +440,28 @@ list and delete the volumes.
 
 Back up both databases, the volumes of the object store and of the kernel, and `secrets.yaml` or your store,
 whose `kek-key` opens what the database holds.
+
+### Who may sign a plugin
+
+On a cluster nobody edits the volume of the server, so the values name whom the site trusts. `kernel.trust` is a whole
+`trust.yaml` as a map:
+
+```yaml
+kernel:
+  trust:
+    signers:
+      - key: |
+          -----BEGIN PUBLIC KEY-----
+          <the key of the publisher>
+          -----END PUBLIC KEY-----
+        ids: [acme/*]
+        runtimes: [remote] # leave it out for plugins without code alone
+```
+
+Compare the key with the fingerprint that the publisher shows: `aiopsctl key show <file>` prints it. Each list is sorted, and has each entry
+once. Where `kernel.trust` or `kernel.people.platformAdmins` is set, the server reads this file and no `trust.yaml` of its volume.
+The chart adds `confirmers` from `approvers` and `platformAdmins` where you write none. They and `additions` (`two-people`, `one-person` or
+`"off"`, in quotes) are for the web interface, which cannot add a publisher yet.
 
 ### As a dependency of your own chart
 
@@ -579,6 +619,13 @@ printf 'Authorization: Bearer %s\n' "$(aiopsctl token)" | curl --cacert <certifi
 On the machine of part A the certificate is the field `certificate` of `$AIOPS_HOME/run/admin.json`. On a cluster it
 is the key `ca.pem` of the Secret `aiops-authority`, and `kubectl -n aiops port-forward deployment/kernel 8081` opens
 the address.
+
+**Plugin managers.** At the next start the people whom you name for it are `platform-admin`, and nobody else becomes one. The
+role is apart from those of a tenant. Whom the settings name no more loses it at the start after that, also where somebody gave
+him the same role by hand. The last `platform-admin` stays, with a warning in the log at each start, until there is another
+one: so an empty list takes the role from all but one, and to take it from him too, name somebody else. Who was taken off
+by `DELETE /v1/admin/platform-users/…` while the settings still name him stays off. Plugin management is still on the
+internal listener. See [Who sees what](web.md#who-sees-what) for the web landing.
 
 **The dashboards** are at port 3000 of the machine, or behind the service `dashboard-ui`. The user is `admin`, and the
 password is in `dashboard-ui/admin-password` of the state directory or in the Secret `aiops-dashboard-ui`. To have

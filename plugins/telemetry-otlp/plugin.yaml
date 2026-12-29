@@ -82,7 +82,7 @@ requires:
   definitions:
     clock: ["0.1"]
     dialer: ["0.1"]
-    launch: ["0.9"]
+    launch: ["0.10"]
     logs: ["0.1"]
     metrics: ["0.1"]
     tracer: ["0.1"]

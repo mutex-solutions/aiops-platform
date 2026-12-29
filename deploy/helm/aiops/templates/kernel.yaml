@@ -3,6 +3,24 @@
 {{- $db := .Values.global.database | default dict }}
 {{- $prefix := $db.rolePrefix | default "aiops_" | toString }}
 {{- with .Values.kernel }}
+{{- /* Leave the release values alone; only the inferred set is sorted. */}}
+{{- $trust := dict }}
+{{- if kindIs "map" .trust }}{{ $trust = deepCopy .trust }}{{ end }}
+{{- $trustYaml := "" }}
+{{- if or $trust .people.platformAdmins }}
+{{- if and .people.issuer (not (hasKey $trust "confirmers")) }}
+{{- $confirmers := list }}
+{{- range list .people.approvers .people.platformAdmins }}
+{{- if kindIs "slice" . }}
+{{- range . }}
+{{- $confirmers = append $confirmers (printf "%s#%s" $.Values.kernel.people.issuer .) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if $confirmers }}{{ $_ := set $trust "confirmers" ($confirmers | uniq | sortAlpha) }}{{ end }}
+{{- end }}
+{{- $trustYaml = toYaml $trust }}
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -55,6 +73,11 @@ metadata:
   namespace: {{ $ns }}
   labels: {{ include "aiops.labels" $l | nindent 4 }}
 data:
+  {{- if $trustYaml }}
+  {{- /* Preserve trailing lines of any nested block string, such as a PEM public key. */}}
+  trust.yaml: |+
+    {{- $trustYaml | nindent 4 }}
+  {{- end }}
   chart.patch.yml: |
     - id: http-server
       config:
@@ -134,7 +157,7 @@ data:
       {{- if $login.clientID }}, login: {clientID: {{ $login.clientID | quote }}, scopes: {{ $login.scopes | default (list "openid") | toJson }}}{{ end }}}}
     - id: tenant-directory
       config:
-        {{- if or .people.admins .people.approvers .people.viewers }}
+        {{- if or .people.admins .people.approvers .people.viewers .people.platformAdmins }}
         admins:
           {{- range .people.admins }}
           - {subject: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: tenant-admin}
@@ -145,6 +168,11 @@ data:
           {{- end }}
           {{- range .people.viewers }}
           - {subject: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: viewer}
+          {{- end }}
+          {{- if kindIs "slice" .people.platformAdmins }}
+          {{- range .people.platformAdmins }}
+          - {subject: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: platform-admin}
+          {{- end }}
           {{- end }}
         {{- end }}
         {{- if or $groups.admins $groups.operators $groups.approvers $groups.viewers }}
@@ -219,7 +247,9 @@ spec:
   template:
     metadata:
       labels: {{ include "aiops.selector" $l | nindent 8 }}
-      {{- include "aiops.podAnnotations" (dict "root" $ "own" (dict "aiops/patch" (printf "%s%v%v%v%v%v%v%v%v%s%s" .patch .telemetryToken $.Values.gateway (eq (toString $.Values.platformHealth.receiver) "none") .people .model .notices .clusterName .leases .authorities $prefix | sha256sum))) | nindent 6 }}
+      {{- $annotations := dict "aiops/patch" (printf "%s%v%v%v%v%v%v%v%v%s%s" .patch .telemetryToken $.Values.gateway (eq (toString $.Values.platformHealth.receiver) "none") .people .model .notices .clusterName .leases .authorities $prefix | sha256sum) }}
+      {{- if $trustYaml }}{{ $_ := set $annotations "aiops/trust" ($trustYaml | sha256sum) }}{{ end }}
+      {{- include "aiops.podAnnotations" (dict "root" $ "own" $annotations) | nindent 6 }}
     spec:
       serviceAccountName: kernel
       automountServiceAccountToken: true
@@ -242,7 +272,7 @@ spec:
           imagePullPolicy: {{ .pullPolicy }}
           # The root of a volume belongs to root, whatever fsGroup says, and the server takes a home of
           # its own user alone (ADR-047 decision 14). So the home is below it, and the server makes it.
-          args: [--profile, {{ $.Values.profile }}, --home, /var/lib/aiops/home, --refs-dir, /etc/aiops/refs, --patch, /etc/aiops/patch/chart.patch.yml, --patch, /etc/aiops/patch/site.patch.yml]
+          args: [--profile, {{ $.Values.profile }}, --home, /var/lib/aiops/home, --refs-dir, /etc/aiops/refs, --patch, /etc/aiops/patch/chart.patch.yml, --patch, /etc/aiops/patch/site.patch.yml{{ if $trustYaml }}, --trust, /etc/aiops/patch/trust.yaml{{ end }}]
           env:
             - {name: AIOPS_HOME, value: /var/lib/aiops/home}
             - {name: HOME, value: /tmp}
@@ -255,6 +285,9 @@ spec:
             {{- end }}
             - {name: AIOPS_UPDATE_CHECK, value: {{ .updateCheck | quote }}}
             - {name: AIOPS_INSTALL_METHOD, value: helm}
+            {{- if .people.platformAdmins }}
+            - {name: AIOPS_REF_ADMINISTRATION, value: "on"} # the row web reads it (ADR-073 decision 1)
+            {{- end }}
           ports:
             - {name: public, containerPort: 8080}
             - {name: internal, containerPort: 8081}

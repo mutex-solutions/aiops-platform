@@ -19,10 +19,11 @@ import (
 func mount(t *testing.T) (*fake.Fake, *conformance.Env) {
 	f, p := fake.New()
 	_, dp := durablefake.New()
+	_, directory := tenantsfake.NewDirectory(conformance.Tenants()...)
 	root := kerneltest.New(t)
 	rows := conformance.NewRows(t, root)
 	f.Modules(rows.Table("aiops/secrets-fake"))
-	kerneltest.Mount(root, dp, kernel.Define(kernel.Plugin{ID: "aiops-test/declares", Inject: []kernel.Dep{kernel.Need(durable.Key)},
+	kerneltest.Mount(root, directory, dp, kernel.Define(kernel.Plugin{ID: "aiops-test/declares", Inject: []kernel.Dep{kernel.Need(durable.Key)},
 		Apply: func(c *kernel.Context, _ any) error {
 			return durable.Key.Of(c).Declare(c, durable.KindSecrets, f.Reconcile)
 		}}))

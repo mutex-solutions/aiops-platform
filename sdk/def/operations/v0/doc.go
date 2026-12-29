@@ -26,4 +26,9 @@
 // Agent, added at 0.8, is agent render and agent check, through the parts Run and Agent of the
 // toolbox (ADR-061 decisions 89 and 90). AddIndex, ComposeIndex, SignIndex, VerifyIndex, Search
 // and Resolve, of 0.8 too, are the index commands and plugin search (ADR-061 decision 88).
+// ShowKey, added at 0.9, is key show: the fingerprint of a key file (ADR-073 decision 17).
+// Caller.Patches, of 0.9 too, carries the running profile's --patch files into the composition;
+// ErrLayer refuses a switch that the site layer or a --patch file overrides (ADR-073 decision 21).
+// Site, also of 0.9, reads the site's additions, their rows and layers, and trust without writing or
+// reporting config values (ADR-073 decisions 21 and 23). Suite revision 28 adds O72 and Site to G4.
 package operations

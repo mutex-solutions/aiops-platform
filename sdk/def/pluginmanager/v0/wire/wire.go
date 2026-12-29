@@ -55,7 +55,7 @@ type Request struct {
 
 // The causes of an error, a closed list. The first eleven are the errors of reload, one for each
 // that the error matches; the next four are those of the route and of a purge that its approval
-// does not let through; then come those of a purge, and the last five are what the library says of an
+// does not let through; then come those of a purge, and the rest are what the library says of an
 // operation. An error may have none.
 const (
 	CauseQueueFull    = "queue-full"
@@ -92,6 +92,7 @@ const (
 	CauseSubmission = "submission"       // operations.ErrSubmission: no result shows the change
 	CauseNotStopped = "not-stopped"      // operations.ErrNotStopped: the unit of the change has the command
 	CauseNotPurged  = "not-purged"       // operations.ErrNotPurged: the same purge finishes it
+	CauseGit        = "git"              // operations.ErrLayer: a later layer controls the row (ADR-073 decision 21)
 )
 
 // causes maps each error of reload to its cause, in the order of the list.

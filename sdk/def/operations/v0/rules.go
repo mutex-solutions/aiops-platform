@@ -217,7 +217,7 @@ func PurgeAnswer(scope string, p *wire.Purged, e *wire.Error) (Purged, error) {
 	switch {
 	case e != nil:
 		for _, c := range []string{wire.CauseInUse, wire.CauseNoReconciler, wire.CauseUnavailable, wire.CauseNotRecorded,
-			wire.CausePeer, wire.CauseBusy, wire.CauseRequest, wire.CauseClosed, wire.CauseApproval, wire.CauseRefused} {
+			wire.CausePeer, wire.CauseBusy, wire.CauseRequest, wire.CauseClosed, wire.CauseApproval, wire.CauseRefused, wire.CauseGit} {
 			if e.Has(c) {
 				return Purged{}, refused("nothing was purged of %s: %s", scope, e.Text)
 			}

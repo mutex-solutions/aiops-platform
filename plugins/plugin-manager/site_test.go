@@ -31,6 +31,8 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/conformance"
 	reloadfake "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
@@ -98,6 +100,8 @@ type site struct {
 	lib    *library
 	queue  *reloadfake.Reload
 	chain  *chain
+	dir    tenants.Tenants
+	people *tenantsfake.Fake
 	rows   *compositionfake.Reader
 	stores *durablefake.Fake
 	floor  *approvalfake.Fake
@@ -113,14 +117,25 @@ type site struct {
 // library is the fake of operations with one registry more, silent, which answers nothing.
 type library struct {
 	operations.Operations
-	asked chan struct{} // closed by the one install that asks silent
+	asked       chan struct{} // closed by the one install that asks silent
+	recordTrust func(string)
 }
 
 const silent = "oci://silent.test/x:1"
 
 func (l *library) silence() (string, <-chan struct{}) { return silent, l.asked }
 
+func (l *library) Inspect(ctx context.Context, q operations.SpecRequest) (operations.Inspected, error) {
+	if l.recordTrust != nil {
+		l.recordTrust(q.Trust)
+	}
+	return l.Operations.Inspect(ctx, q)
+}
+
 func (l *library) Install(ctx context.Context, q operations.InstallRequest) (operations.Change, error) {
+	if l.recordTrust != nil {
+		l.recordTrust(q.Trust)
+	}
 	if q.Spec != silent {
 		return l.Operations.Install(ctx, q)
 	}
@@ -135,19 +150,41 @@ var issuerRow = composition.Row{ID: "operators", Plugin: "aiops/identity-oidc", 
 // newSite mounts everything but, of what the row runs without, what less names.
 func newSite(t testing.TB, less ...string) *site {
 	t.Helper()
+	return newSiteWith(t, nil, less...)
+}
+
+// newSiteWith is newSite in a process with these flags too.
+func newSiteWith(t testing.TB, flags map[string]string, less ...string) *site {
+	t.Helper()
 	s := &site{TB: t, home: filepath.Join(t.TempDir(), "home"), root: kerneltest.New(t), chain: &chain{}}
 	l, lp := launchfake.New()
 	l.Flags = map[string]string{"home": s.home, "profile": "dev"}
+	for name, v := range flags {
+		l.Flags[name] = v
+	}
 	rows := launch.Rendered{Composition: launch.Composition{Rows: []launch.Row{{ID: conformance.Row, Plugin: "aiops/metrics-query-http", Enabled: true},
 		{ID: conformance.Manager, Plugin: manager.ID, Enabled: true}, {ID: "admin-api", Plugin: "aiops/admin-api", Enabled: true},
 		{ID: issuerRow.ID, Plugin: issuerRow.Plugin, Enabled: true}}}}
 	ops, op := operationsfake.NewWith(operationsfake.Config{Rendered: map[string]launch.Rendered{"dev": rows},
+		Site: func(context.Context, operations.SiteRequest) (operations.Site, error) {
+			return operations.Site{Added: []operations.Added{{ID: conformance.Scope,
+				Rows: []operations.AddedRow{{ID: conformance.Row, Enabled: true}, {ID: conformance.OffRow}}}}}, nil
+		},
 		Shipped: map[string][]byte{"profiles/dev/profile.yaml": []byte("bundles: [aiops-core]\n")}, Artifact: operations.Inspected{ID: artifact, Version: "0.1.0"}})
 	queue, qp := reloadfake.New()
 	comp, cp := compositionfake.New()
 	comp.Commit(composition.Generation{Scope: composition.ScopeProcess, Rows: []composition.Row{issuerRow}})
 	stores, dp := durablefake.New()
 	floor, ap := approvalfake.New()
+	people, directory := tenantsfake.New()
+	s.people = people
+	people.Bind("default", "fake#person-1", tenants.Approver) // the vote of floor.Approve
+	kerneltest.Mount(s.root, directory, kernel.Define(kernel.Plugin{ID: "aiops-test/admins", Inject: []kernel.Dep{kernel.Need(tenants.Key)},
+		Apply: func(c *kernel.Context, _ any) error {
+			s.dir = tenants.Key.Of(c)
+			return errors.Join(s.dir.PutPlatformUser(t.Context(), tenants.PlatformUser{Subject: conformance.Ann.Subject(), Role: tenants.PlatformAdmin}),
+				s.dir.PutPlatformUser(t.Context(), tenants.PlatformUser{Subject: "fake#bob", Role: tenants.PlatformAdmin}))
+		}}))
 	dial, dialp := dialerfake.New()
 	_, xp := pluginindexfake.New()
 	uses, up := limiterfake.New()

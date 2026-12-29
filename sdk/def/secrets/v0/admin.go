@@ -17,11 +17,11 @@ var AdminKey = kernel.NewKey[Admin]("secretsAdmin", 0, kernel.ProviderBound(), k
 // ErrScopeRequired refuses a scope that CheckScope refuses.
 var ErrScopeRequired = errors.New("secrets: a scope is the id of a plugin or of an installed artifact, <publisher>/<name>")
 
-// Admin is the operator's write of a secret. It alone names a scope, in which the rows of
-// that scope read the secret with Get. The scope need not have a row yet: a row whose config
-// refers to a secret loads once the secret is there. The tenant is that of the handle in ctx.
-// No method returns a value, and no error holds one. Every method returns kernel.ErrInactive
-// once the provider is released.
+// Admin is the operator's write of a secret. It alone names a scope, in which the rows of that scope
+// read the secret with Get. The scope need not have a row yet: a row whose config refers to a secret loads
+// once the secret is there. The tenant is that of the handle in ctx, in which Put and Delete ask authz for
+// secrets.write of the caller; one without a caller is config of the site (ADR-073 decision 3). No method
+// returns a value, no error holds one, and each returns kernel.ErrInactive once the provider is released.
 type Admin interface {
 	// Put stores a copy of value under name in the scope, as Secrets.Put does in the own one. A
 	// provider that knows the tenants of the site refuses any other with tenants.ErrNotFound.

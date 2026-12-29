@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Till watch - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>
+<body data-now="2026-12-29T03:12:04Z">
+<a class="skip" href="#main">Go to the content</a>
+<div class="frame">
+  <header class="bar">
+    <a class="brand" href="/ui/">aiops</a>
+    <button class="button open-menu" type="button" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Main">
+      <ul>
+        <li class="apart"><a href="/ui/admin/plugins" aria-current="page">Admin</a></li>
+        
+      </ul>
+      <div class="me">
+        <p><strong>root</strong></p>
+        <p class="quiet">in acme</p>
+        <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>
+      </div>
+    </nav>
+  </header>
+  <main class="page" id="main">
+    <div class="notice news" id="news" role="status" hidden><p><strong>This page has news.</strong> Nothing moves until you ask for it.</p><div class="actions"><a class="button" href="">Show it</a></div></div>
+    <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
+    <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
+    <nav class="parts" aria-label="Admin">
+      <a href="/ui/admin/plugins" aria-current="page">Plugins</a>
+      <a href="/ui/admin/trust">Trust</a>
+      
+    </nav>
+    
+<div class="head">
+  <div><a class="up" href="/ui/admin/plugins">Plugins</a><h1>Till watch</h1></div>
+  <p class="quiet small">As of <time data-asof datetime="2026-12-29T03:12:04Z">29 Dec, 03:12 UTC</time></p>
+</div>
+<hr class="horizon">
+
+<div class="facts">
+  <span class="mark ok">On</span>
+  
+  <span>Version 0.3.0</span>
+  <span>By Brinewood</span>
+  
+  <span class="tag">Settings in Git</span>
+  
+</div>
+<div class="split">
+  <div class="lead stack">
+    
+
+    <section class="panel" aria-labelledby="settings">
+      <h2 id="settings">Settings</h2>
+      <dl class="paper">
+        <div><dt><code>till-watch</code></dt><dd>
+          <p><code>after</code>, <code>endpoint</code></p>
+          <p class="quiet small">Set in Git, <code>/etc/aiops/patches/stores.yaml</code></p>
+        </dd></div>
+      </dl>
+      <p class="foot">Their values are not shown yet.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="knows">
+      <h2 id="knows">What this site knows</h2>
+      <dl class="paper">
+        <div><dt>Whole name</dt><dd><p class="main"><code>acme/till-watch</code></p></dd></div>
+        <div><dt>Signed by</dt><dd>
+          <p><span class="mark ok"><span>A key that may sign <code>acme/*</code> here</span></span></p>
+          
+          <p><code class="key"><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span></code></p>
+        </dd></div>
+        
+        
+        <div><dt>Installed</dt><dd><p>By its address</p></dd></div>
+      </dl>
+    </section>
+
+    <section class="panel" aria-labelledby="what">
+      <h2 id="what">What the publisher says</h2>
+      <div class="body">
+        <p class="finding as-written">Says which tills are offline.</p>
+        
+      </div>
+      <p class="foot">A signature says who made it and that nobody changed it since. It does not say that it is good.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="may">
+      <h2 id="may">What it may do <span>By its description, version 0.3.0</span></h2>
+      <dl class="paper">
+        
+        <div><dt>It adds</dt><dd><p>Sources of alerts</p></dd></div>
+        <div><dt>It reaches</dt><dd><p>It names no address: its settings may</p></dd></div>
+        
+        
+        <div><dt>It runs as</dt><dd><p>Code inside the server</p></dd></div>
+      </dl>
+      
+    </section>
+  </div>
+
+  <div class="side stack">
+    <section class="panel" aria-labelledby="health">
+      <h2 id="health">How it is</h2>
+      <ul class="rows plain high">
+        <li><div class="what">
+          <strong><code>till-watch</code></strong>
+          <p><span class="mark ok">On</span></p>
+          
+          <dl class="pairs small">
+            <div><dt>Health</dt><dd>ok</dd></div>
+            <div><dt>Started</dt><dd>3 times</dd></div>
+          </dl>
+        </div></li>
+      </ul>
+    </section>
+    <section class="panel" aria-labelledby="holds">
+      <h2 id="holds">Where it is decided</h2>
+      <table>
+        <thead><tr><th scope="col">What</th><th scope="col">Where</th></tr></thead>
+        <tbody>
+          <tr><td>Settings<p class="quiet small"><code>till-watch</code></p></td><td>Git<p class="quiet small"><code>/etc/aiops/patches/stores.yaml</code></p></td></tr>
+          <tr><td>On or off<p class="quiet small"><code>till-watch</code></p></td><td><code>aiops.patch.yml</code> of the home</td></tr>
+          
+        </tbody>
+      </table>
+      <p class="foot">What Git says wins over what is set here.</p>
+    </section>
+  </div>
+</div>
+
+  </main>
+</div>
+</body>
+</html>

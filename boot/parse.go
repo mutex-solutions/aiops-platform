@@ -78,7 +78,11 @@ func parseDocument(file string, data []byte) (*yaml.Node, error) {
 		return nil, &Error{File: file, Rule: RuleEmpty, Msg: "file is empty; write [] to disable a layer"}
 	}
 	if err != nil {
-		return nil, &Error{File: file, Line: yamlLine(err), Rule: RuleSyntax, Msg: err.Error(), Err: err}
+		msg := err.Error()
+		if at := strings.Index(msg, "anchor '"); at > 0 { // an unquoted value that begins with a *
+			msg = msg[:at] + "anchor"
+		}
+		return nil, &Error{File: file, Line: yamlLine(err), Rule: RuleSyntax, Msg: msg, Err: err}
 	}
 	var next yaml.Node
 	if err := dec.Decode(&next); err != io.EOF {
@@ -195,6 +199,7 @@ func (p *parser) value(n *yaml.Node, row string, depth int) (Value, error) {
 	return Value{Kind: KindMap, Map: fields}, nil
 }
 
+// scalar never repeats a value in an error: it may be a secret that somebody pasted.
 func (p *parser) scalar(n *yaml.Node, row string) (Value, error) {
 	const quoted = yaml.DoubleQuotedStyle | yaml.SingleQuotedStyle | yaml.LiteralStyle | yaml.FoldedStyle
 	text := n.Value
@@ -209,13 +214,13 @@ func (p *parser) scalar(n *yaml.Node, row string) (Value, error) {
 	case "!!int":
 		i, err := strconv.ParseInt(text, 10, 64)
 		if err != nil || !decimal(text) {
-			return Value{}, p.err(n, RuleType, row, "integer %q is not plain decimal int64; quote it to keep a string", text)
+			return Value{}, p.err(n, RuleType, row, "an integer is not plain decimal int64; quote it to keep a string")
 		}
 		return Value{Kind: KindInt, Int: i}, nil
 	case "!!float":
 		f, err := strconv.ParseFloat(text, 64)
 		if err != nil || strings.Trim(text, "0123456789.eE+-") != "" || !strings.ContainsAny(text, ".eE") {
-			return Value{}, p.err(n, RuleType, row, "number %q is not a finite decimal float or an int64; quote it to keep a string", text)
+			return Value{}, p.err(n, RuleType, row, "a number is not a finite decimal float or an int64; quote it to keep a string")
 		}
 		if f == 0 {
 			f = 0 // folds negative zero
@@ -225,15 +230,15 @@ func (p *parser) scalar(n *yaml.Node, row string) (Value, error) {
 		return Value{Kind: KindString, Str: text}, nil
 	case "!!str":
 		if _, err := strconv.ParseFloat(text, 64); errors.Is(err, strconv.ErrRange) {
-			return Value{}, p.err(n, RuleType, row, "number %q is out of range; quote it to keep a string", text)
+			return Value{}, p.err(n, RuleType, row, "a number is out of range; quote it to keep a string")
 		}
 		switch strings.ToLower(text) {
 		case "y", "n", "yes", "no", "on", "off":
-			return Value{}, p.err(n, RuleType, row, "plain %q is ambiguous between a string and a boolean; quote it or use true/false", text)
+			return Value{}, p.err(n, RuleType, row, "a plain word such as yes, on or n is ambiguous between a string and a boolean; quote it or use true/false")
 		}
 		return p.str(n, row)
 	}
-	return Value{}, p.err(n, RuleType, row, "scalar %q has an unsupported type %s", text, n.ShortTag())
+	return Value{}, p.err(n, RuleType, row, "a scalar has an unsupported type %s", n.ShortTag())
 }
 
 // decimal reports whether s is an optional sign and a decimal integer with no
@@ -258,7 +263,7 @@ func (p *parser) str(n *yaml.Node, row string) (Value, error) {
 	}
 	ref, ok := parseRef(n.Value)
 	if !ok {
-		return Value{}, p.err(n, RuleReference, row, "malformed reference %q: write the whole value as ${env|file|secret|flag:name}", n.Value)
+		return Value{}, p.err(n, RuleReference, row, "malformed reference: write the whole value as ${env|file|secret|flag:name}")
 	}
 	return Value{Kind: KindRef, Ref: ref}, nil
 }

@@ -41,7 +41,7 @@ requires:
   definitions:
     events: ["0.2"]
     jobs: ["0.2"]
-    launch: ["0.9"]
+    launch: ["0.10"]
     metrics: ["0.1"]
     sql: ["0.2"]
     tenants: ["0.3"]

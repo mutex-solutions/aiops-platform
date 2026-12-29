@@ -40,6 +40,6 @@ requires:
   pluginApi: "0.6"
   definitions:
     agentloop: ["0.1"]
-    launch: ["0.9"]
+    launch: ["0.10"]
     llm: ["0.1"]
     tools: ["0.1"]

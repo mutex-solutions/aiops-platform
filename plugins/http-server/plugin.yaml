@@ -63,6 +63,6 @@ requires:
     composition: ["0.4"]
     http: ["0.3"]
     identities: ["0.2"]
-    launch: ["0.9"]
+    launch: ["0.10"]
     metrics: ["0.1"]
     tenants: ["0.3"]

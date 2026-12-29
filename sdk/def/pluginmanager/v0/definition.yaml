@@ -3,11 +3,16 @@
 # 8, 10 and 12. The consumer side is bound, so no contributed tool can wrap it. The event is open
 # and carries no name of a person. The package wire has the bodies of the route, which operations names too,
 # and the token of the site operator (ADR-067 decisions 9 to 11).
+# Suite revision 2 checks platform.plugins on every call with a caller (ADR-073 decision 3).
+# The wire adds the git cause to a refusal when the site layer or a --patch file controls the row (ADR-073 decisions 21 and 23).
+# 0.2 adds Site, a local read of site additions, their mounted rows and trust (ADR-073 decision 23).
+# Existing 0.1 calls are unchanged. Suite revision 3 checks the Site answer and guards.
 key: pluginManager
-version: "0.1"
+version: "0.2"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
-suite: 1
+compatibleFrom: "0.1"
+suite: 3
 hooks:
   plugin-manager/changed: {stages: [default], access: open, remote: "no"}

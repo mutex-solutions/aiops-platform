@@ -151,7 +151,7 @@ key tenants.Bound: tenant-trees
 key tracer: telemetry
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:8d61ee775d9d38bf3fc1515d676ff36a5cba6adf5fe48c5196ccbdd8ed19a3e1 is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:c7bc52fcc47e64f71e7988b3b3866e76c359d1f9d5ac453ce3b82271ed1848d8 is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)

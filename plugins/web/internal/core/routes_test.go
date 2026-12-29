@@ -8,24 +8,31 @@ import (
 	"strings"
 	"testing"
 
+	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
 	incidents "github.com/mutex-solutions/aiops-platform/sdk/def/incidents/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 )
 
 // The routes that ask for no identity are six and no other: the consumer binding of tenantMint would let the
 // row have more (ADR-072 decision 9). Every other one names a permission and lands.
 func TestTheRoutesThatAskForNoIdentity(t *testing.T) {
-	var open []string
-	for _, r := range (&row{}).routes() {
-		switch {
-		case r.Permission == "":
-			open = append(open, r.Pattern)
-		case r.Landing != root || r.Mint != nil:
-			t.Errorf("%s: a page lands at %s and brings no mint", r.Pattern, root)
-		}
-	}
 	want := []string{"GET /{$}", "GET /ui/{$}", "GET /ui/sign-in", "GET /ui/sign-in/back", "POST /ui/sign-out", "GET /ui/assets/{file}"}
-	if !slices.Equal(open, want) {
-		t.Errorf("the open routes are %q, want %q", open, want)
+	for _, on := range []bool{false, true} {
+		var open []string
+		for _, r := range (&row{cfg: Config{Administration: on}}).routes() {
+			switch {
+			case r.Permission == "":
+				open = append(open, r.Pattern)
+			case r.Landing != root || r.Mint != nil:
+				t.Errorf("%s: a page lands at %s and brings no mint", r.Pattern, root)
+			}
+			if strings.Contains(r.Pattern, "/ui/admin/") && (!on || r.Listener != httpdef.Public || r.Permission != tenants.ManagePlugins) {
+				t.Errorf("%s: an administration page is public, off by default, and asks for %s", r.Pattern, tenants.ManagePlugins)
+			}
+		}
+		if !slices.Equal(open, want) {
+			t.Errorf("with administration = %t, the open routes are %q, want %q", on, open, want)
+		}
 	}
 }
 

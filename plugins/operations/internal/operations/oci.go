@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -35,6 +34,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/retry"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
 
@@ -491,7 +491,7 @@ func privateKey(c def.Caller, p string) (*ecdsa.PrivateKey, error) {
 // with no trust.yaml at all, the key that a release binary carries verifies too, and
 // the record names the signer release (ADR-020 decision 13).
 func (l Library) UseDist(ctx context.Context, r def.UseRequest) (def.Change, error) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err != nil {
 		return def.Change{}, err
 	}
@@ -525,16 +525,16 @@ func (l Library) UseDist(ctx context.Context, r def.UseRequest) (def.Change, err
 				return nil, err
 			}
 			compose = f
-			t, err := readTrust(h.path("trust.yaml"))
+			t, err := h.readTrust()
 			if err != nil {
 				return nil, err
 			}
-			if t.dists == nil || slices.Contains(t.dists, def.Release) {
-				t.distKeys = append(t.distKeys, l.releaseKey(ctx)...)
+			if t.Dists == nil || slices.Contains(t.Dists, def.Release) {
+				t.DistKeys = append(t.DistKeys, l.releaseKey(ctx)...)
 			}
 			for _, d := range dists {
-				i := slices.IndexFunc(t.distKeys, func(k trustKey) bool {
-					return d.bundle != nil && signing.VerifyBlob(k.pub, d.bundle, d.manifest) == nil && signs(k.pub)
+				i := slices.IndexFunc(t.DistKeys, func(k trust.Key) bool {
+					return d.bundle != nil && signing.VerifyBlob(k.Pub, d.bundle, d.manifest) == nil && signs(k.Pub)
 				})
 				if i < 0 {
 					continue
@@ -543,7 +543,7 @@ func (l Library) UseDist(ctx context.Context, r def.UseRequest) (def.Change, err
 				dg := "sha256:" + hex.EncodeToString(sum[:])
 				return []Change{
 					{Path: "verified/sha256-" + hex.EncodeToString(sum[:]), Files: map[string][]byte{
-						"record.yaml": recordYAML("distribution", dg, t.distKeys[i].id), "manifest": d.manifest, bundleFile: d.bundle}},
+						"record.yaml": recordYAML("distribution", dg, t.DistKeys[i].ID), "manifest": d.manifest, bundleFile: d.bundle}},
 					{Path: "verified/current", Data: []byte(dg + "\n")},
 					{Path: "image.yaml", Data: fmt.Appendf(nil, "image: %s\n", ref)},
 				}, nil
@@ -642,7 +642,7 @@ func (f composeFile) move(d *Done) error {
 
 // releaseKey returns the default release root, the key that this binary carries if it
 // is a release binary, or none.
-func (l Library) releaseKey(ctx context.Context) []trustKey {
+func (l Library) releaseKey(ctx context.Context) []trust.Key {
 	if l.Box == nil {
 		return nil
 	}
@@ -651,16 +651,15 @@ func (l Library) releaseKey(ctx context.Context) []trustKey {
 	if err != nil || r.Key == nil || kerr != nil {
 		return nil
 	}
-	return []trustKey{{id: def.Release, pub: pub}}
+	return []trust.Key{{ID: def.Release, Pub: pub}}
 }
 
 // releaseSigner is releaseKey as the signer of an artifact, by the id of the key, which the record
 // states and boot compares (ADR-067 decision 20).
-func (l Library) releaseSigner(ctx context.Context) []trustKey {
+func (l Library) releaseSigner(ctx context.Context) []trust.Key {
 	ks := l.releaseKey(ctx)
 	for i := range ks {
-		der, _ := x509.MarshalPKIXPublicKey(ks[i].pub) // a key that LoadPublicKey read
-		ks[i].id = signing.KeyID(der)
+		ks[i].ID = signing.PublicKeyID(ks[i].Pub)
 	}
 	return ks
 }

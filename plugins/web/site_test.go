@@ -80,17 +80,15 @@ type look struct {
 	trail   *trail
 	senders *senders
 	mounted *mounted
-	people  tenants.Tenants
 }
 
 // looked mounts the row with them beside those of around.
 func looked(t *testing.T) *look {
 	t.Helper()
 	l := &look{site: around(t, true), scans: &scans{}, agents: &agents{}, trail: &trail{}, senders: &senders{}, mounted: &mounted{}}
-	kerneltest.Mount(l.root, kernel.Define(kernel.Plugin{ID: "aiops-test/look", Inject: []kernel.Dep{kernel.Need(tenants.Key)},
+	kerneltest.Mount(l.root, kernel.Define(kernel.Plugin{ID: "aiops-test/look",
 		Provides: []kernel.AnyKey{compliance.Key, fleet.Key, audit.Key, signals.Key, plugininventory.Key},
 		Apply: func(c *kernel.Context, _ any) error {
-			l.people = tenants.Key.Of(c)
 			return errors.Join(compliance.Key.Provide(c, compliance.Compliance(l.scans)), fleet.Key.Provide(c, fleet.Fleet(l.agents)), audit.Key.Provide(c, audit.Audit(l.trail)),
 				signals.Key.Provide(c, signals.Registry(l.senders)), plugininventory.Key.Provide(c, plugininventory.Inventory(l.mounted)))
 		}}))
@@ -98,14 +96,6 @@ func looked(t *testing.T) *look {
 		t.Fatal(err)
 	}
 	return l
-}
-
-// platformAdmin gives who the role over the platform, beside those of the tenant.
-func (l *look) platformAdmin(who string) {
-	l.Helper()
-	if err := l.people.PutPlatformUser(l.Context(), tenants.PlatformUser{Subject: l.idp.server.URL + "#" + who, Role: tenants.PlatformAdmin}); err != nil {
-		l.Fatal(err)
-	}
 }
 
 // markers are the fields that fill wrote and that a reader of pages sees, compared with want.
@@ -180,6 +170,78 @@ func TestEachSectionOfTheSiteAsksForItsPermission(t *testing.T) {
 	}
 	if out := l.browser().do("GET", "/ui/site"); out.code != 303 || !strings.HasPrefix(out.header.Get("Location"), "/ui/?code=401") {
 		t.Errorf("the site with no session = %d %q", out.code, out.header.Get("Location"))
+	}
+}
+
+func TestTheLandingDoesNotSendPeopleToNowWithoutATenantRole(t *testing.T) {
+	l := looked(t)
+	l.platformAdmin("platform")
+	l.platformAdmin("both")
+	l.bind("both", tenants.TenantAdmin)
+	l.bind("tenant", tenants.TenantAdmin)
+	l.dir.BindGroup("acme", l.idp.server.URL+"#/readers", tenants.Viewer)
+	l.idp.lies = func(claims map[string]any) {
+		if claims["sub"] == "grouped" {
+			claims["groups"] = []string{"/readers"}
+		}
+	}
+	for _, c := range []struct {
+		who, says string
+		code      int
+	}{
+		{"platform", "The administration is switched off in these pages.", 403},
+		{"nobody", "Ask whoever runs this site for a role.", 403},
+		{"tenant", "", 303},
+		{"both", "", 303},
+		{"grouped", "", 303},
+	} {
+		b := l.browser()
+		if out := b.signs(c.who, ""); out.code != 303 || out.header.Get("Location") != "/ui/" {
+			t.Fatalf("sign-in of %s = %d %q", c.who, out.code, out.header.Get("Location"))
+		}
+		out := b.do("GET", "/ui/")
+		if out.code != c.code || c.code == 303 && out.header.Get("Location") != "/ui/now" || c.code == 403 && out.header.Get("Location") != "" {
+			t.Errorf("landing for %s = %d %q", c.who, out.code, out.header.Get("Location"))
+		}
+		if c.says != "" {
+			has(t, c.who, out.body, true, c.says, l.idp.server.URL+"#"+c.who)
+		}
+	}
+}
+
+func TestARefusedPageNamesItsRolesAndGivesALinkToSend(t *testing.T) {
+	l := looked(t)
+	l.bind("tenant", tenants.TenantAdmin)
+	l.bind("operator", tenants.Operator)
+	l.platformAdmin("platform")
+	const page = "/ui/incidents/i-1"
+	for _, who := range []string{"tenant", "platform", "nobody"} {
+		b := signedIn(l.site, who)
+		first := b.do("GET", page+"?after=123")
+		if first.code != 303 {
+			t.Fatalf("the incident for %s = %d", who, first.code)
+		}
+		out := b.do("GET", first.header.Get("Location"))
+		if out.code != 403 {
+			t.Errorf("the refusal for %s = %d", who, out.code)
+		}
+		has(t, who, out.body, true, "This is for the roles viewer, operator, approver.", `href="`+siteURL+page+`"`, l.idp.server.URL+"#"+who)
+		has(t, who, out.body, false, "after=123")
+	}
+	seeded(l.site, "")
+	if out := signedIn(l.site, "operator").do("GET", page); out.code != 200 {
+		t.Errorf("the link for an operator = %d", out.code)
+	}
+	b := signedIn(l.site, "tenant")
+	if out := b.posts(page+"/resolve", "", ours...); out.code != 303 || out.header.Get("Location") != "/ui/?code=403" {
+		t.Errorf("the refused form = %d %q", out.code, out.header.Get("Location"))
+	}
+	for _, at := range []string{"/ui/?code=403", "/ui/?code=403&to=/ui/sign-out", "/ui/?code=403&to=https://example.org/ui/now"} {
+		out := b.do("GET", at)
+		if out.code != 403 {
+			t.Errorf("%s = %d", at, out.code)
+		}
+		has(t, at, out.body, false, "Send this link")
 	}
 }
 

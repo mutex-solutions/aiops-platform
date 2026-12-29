@@ -1469,7 +1469,9 @@ check-steps:
 	$(KC) lines plugins/operations/internal/profile 250
 	$(KC) lines plugins/operations/internal/seed 200
 	$(KC) lines plugins/operations/internal/signing 300
+	$(KC) lines plugins/operations/internal/site 400
 	$(KC) lines plugins/operations/internal/submit 600
+	$(KC) lines plugins/operations/internal/trust 500
 	$(KC) lines plugins/operations/internal/served 200
 	@# The other production packages that S2a adds (owner answer (4d) of 2026-11-25), and
 	@# the root package, manifests.go, each directory under the root a tree of its own.
@@ -1581,9 +1583,9 @@ check-steps:
 	@# The plugin manager of S6a with its definition, and its routes (ADR-067, the note on S6A-09).
 	$(KC) lines sdk/def/pluginmanager/v0 250 fake conformance wire
 	$(KC) lines sdk/def/pluginmanager/v0/wire 550
-	$(KC) lines sdk/def/pluginmanager/v0/fake 450
-	$(KC) lines sdk/def/pluginmanager/v0/conformance 400
-	$(KC) lines plugins/plugin-manager:plugins/plugin-manager/internal/core 900 internal
+	$(KC) lines sdk/def/pluginmanager/v0/fake 500
+	$(KC) lines sdk/def/pluginmanager/v0/conformance 500
+	$(KC) lines plugins/plugin-manager:plugins/plugin-manager/internal/core 1100 internal
 	$(KC) lines plugins/admin-api/internal/plugins 250
 	$(KC) lines sdk/def/logs/v0 150 fake conformance
 	$(KC) lines sdk/def/logs/v0/fake 150
@@ -1803,7 +1805,7 @@ check-steps:
 	$(KC) lines plugins/approval-surface-slack:plugins/approval-surface-slack/internal/core 700 internal
 	$(KC) lines plugins/notifier-slack 300
 	$(KC) lines plugins/command-slack 150
-	$(KC) lines plugins/web:plugins/web/internal/core 4400 internal
+	$(KC) lines plugins/web:plugins/web/internal/core 5400 internal
 	$(KC) lines internal/slackreplay 600
 	$(KC) lines plugins/compliance:plugins/compliance/internal/core:plugins/compliance/internal/catalogue 1900 internal
 	$(KC) lines plugins/notifier-webhook:plugins/notifier-webhook/internal/shape 650 internal

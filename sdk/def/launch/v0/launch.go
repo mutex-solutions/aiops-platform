@@ -96,24 +96,31 @@ func (r Ref) String() string { return "${" + r.Scheme + ":" + r.Name + "}" }
 // disabled; Hooks, the hooks that the manifest of its plugin names, once for each stage, which
 // is nil where none reads; Registers, the registries that the plugin contributes to, by key
 // name; and Revision, a hash of Config. The provider of composition reads them (ADR-066 decision 6).
+// EnabledBy and ConfigBy, added at 0.10, name the layers that set enabled and config
+// (ADR-073 decision 21). They are zero when provenance is absent, and admission does not
+// change them. They are not part of the digest or the row's serialized form.
+// InsertedBy likewise names the layer that brought the row, even after both fields change.
 type Row struct {
-	ID        string
-	Plugin    string // "<owner>/<name>", "core:group" or "core:include"
-	Parent    string
-	Config    any
-	Enabled   bool
-	Required  bool
-	Group     bool
-	Roles     []string
-	Inject    []string
-	Isolate   []string
-	Intercept map[string]any
-	Origin    string
-	Scoped    bool
-	Denied    bool
-	Hooks     []string
-	Registers []string
-	Revision  string
+	ID         string
+	Plugin     string // "<owner>/<name>", "core:group" or "core:include"
+	Parent     string
+	Config     any
+	Enabled    bool
+	Required   bool
+	Group      bool
+	Roles      []string
+	Inject     []string
+	Isolate    []string
+	Intercept  map[string]any
+	Origin     string
+	Scoped     bool
+	Denied     bool
+	Hooks      []string
+	Registers  []string
+	Revision   string
+	EnabledBy  Layer `json:"-" yaml:"-"`
+	ConfigBy   Layer `json:"-" yaml:"-"`
+	InsertedBy Layer `json:"-" yaml:"-"`
 }
 
 // Composition is one immutable composed tree: rows in final order, parents before

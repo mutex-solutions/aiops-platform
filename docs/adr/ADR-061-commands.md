@@ -471,6 +471,7 @@
     | `Start`, from S2b | `plugin start <id>` | Yes, in its write phase alone: the pin of the id with its key pair, where the pin is absent, and the line of the id in the endpoint table, where the table lacks it (decision 60) | None | `Unit` | `08:1293`; `ADR-063:401-403`; decision 45 |
     | `AddTrust` | Both forms of `trust add` | Yes | None | None | `07:1861`; ADR-020 decisions 5, 6 and 13 |
     | `GenerateKey` | `key generate <prefix>` | No; writes `<prefix>.key` and `<prefix>.pub` | None | None | ADR-020 decisions 4 and 21 |
+    | `ShowKey`, from 2026-12-29 | `key show <file>`; the fingerprint that `key generate` and `plugin sign` print | No | None | None | ADR-020 decision 4; ADR-073 decision 17 |
     | `Build` | `dist build` | No | `dist build`, run by the builder | `Build` | `08:402`; ADR-060 decision 22 |
     | `SignDist` | `dist sign` | No | None | None | `07:1868`; ADR-020 decision 1 |
     | `UseDist` | `dist use <image>` | Yes | None | None | `07:1869`; ADR-020 decision 12; ADR-047 decision 13 |
@@ -1056,6 +1057,7 @@
     | `plugin start`, from S2b | `plugin start <id>` | `08:1293` at `bbfd839`; decision 45 |
     | `trust add` | `trust add <public key file> --ids <pattern>[,...] [--runtimes <runtime>[,...]] [--signed <key or hook>[,...]]`; `trust add <public key file> --distribution` | ADR-020 decision 5 |
     | `key generate` | `key generate <prefix>` | ADR-020 decision 21, which leaves the name to this spec |
+    | `key show`, from 2026-12-29 | `key show <file>` | ADR-073 decision 17 |
     | `dist build` | `dist build <dist.yaml> [--modcache <dir>] [--mirror <prefix>=<site prefix>]... [--allow-bump <module>]... [--builder image\|local]` | `08:402`; ADR-044 decisions 1, 7, 9 and 10 |
     | `dist sign` | `dist sign <image> --key <file>` | `07:1868`; ADR-020 decision 12 |
     | `dist use` | `dist use <image>` | `07:1869`; ADR-020 decision 12 |

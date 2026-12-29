@@ -48,7 +48,7 @@ requires:
     events: ["0.2"]
     incidents: ["0.1"]
     jobs: ["0.2"]
-    launch: ["0.9"]
+    launch: ["0.10"]
     metrics: ["0.1"]
     routing: ["0.1"]
     signals: ["0.1"]

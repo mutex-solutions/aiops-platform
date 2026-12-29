@@ -340,6 +340,7 @@ func revoked(t *testing.T, e boot.Expect) result {
 	p := s.Start("", rogueOn)
 	p.Ready("ask-api", "harness-native", "rogue-agent", rogueRow, "pillar-outside")
 	s.operators()
+	s.Bind("default", "ann", "tenant-admin") // opening the instance makes its binding
 	held := make(chan struct{}, 1)
 	s.model.Answer(func(r *http.Request, q *llmproviders.CompletionRequest) llmproviders.Message {
 		switch last := q.Messages[len(q.Messages)-1]; {

@@ -24,6 +24,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/index"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/layers"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
@@ -95,7 +96,7 @@ func (l Library) examine(ctx context.Context, r def.ComposeIndexRequest, d, prev
 			finding := func(check string, warning bool, format string, a ...any) {
 				ds = append(ds, launch.Diagnostic{Check: check, File: file, Text: v.Version + ": " + fmt.Sprintf(format, a...), Warning: warning})
 			}
-			if keys := keysBefore(prev, p); !same && !asked && keys != nil && !slices.Equal(set(keys), set(p.Publisher.Keys)) {
+			if keys := keysBefore(prev, p); !same && !asked && keys != nil && !slices.Equal(trust.Set(keys), trust.Set(p.Publisher.Keys)) {
 				asked = true
 				ds = append(ds, launch.Diagnostic{Check: checkReview, File: file, Warning: true,
 					Text: fmt.Sprintf("the keys of the publisher %s are not those that the index held before: a reviewer asks the publisher", p.Publisher.ID)})
@@ -132,7 +133,7 @@ func (l Library) examine(ctx context.Context, r def.ComposeIndexRequest, d, prev
 				if !gated {
 					break
 				}
-				q.Against = against[a.Version]
+				q.Against, q.Trust = against[a.Version], r.Trust
 				g, err := l.Box.Gate(ctx, q)
 				if err != nil {
 					return nil, nil, fmt.Errorf("the gate of %s@%s against %s: %w", p.ID, v.Version, a.Version, err)
@@ -364,7 +365,7 @@ func (l Library) publisherKey(ctx context.Context, p index.Plugin, o opened) (*e
 	id := o.ID + "@" + o.Version
 	for _, k := range p.Publisher.Keys {
 		pub, _, err := signing.LoadPublicKey([]byte(k))
-		if err != nil || reserved && (len(release) == 0 || !release[0].pub.Equal(pub)) {
+		if err != nil || reserved && (len(release) == 0 || !release[0].Pub.Equal(pub)) {
 			continue
 		}
 		for _, b := range sigs {

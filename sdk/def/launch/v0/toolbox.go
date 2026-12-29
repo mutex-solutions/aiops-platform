@@ -203,6 +203,7 @@ type Bundle struct {
 // the request is absolute.
 type RenderRequest struct {
 	Home, Profile, Bundles string
+	Trust                  string // absolute trust.yaml override, or "" for the home's
 	Patches                []string
 	Roles                  []string
 	Server                 bool
@@ -278,6 +279,7 @@ type GateRequest struct {
 	Digest                        string
 	Signer                        string
 	Home, Profile                 string
+	Trust                         string // absolute trust.yaml override at install, or "" for the home's
 	Against                       []byte
 	Module                        *Module
 	Attestations                  []string

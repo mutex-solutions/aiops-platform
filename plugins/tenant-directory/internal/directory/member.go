@@ -25,21 +25,39 @@ const lastSeenFor, seenAgain = 24 * time.Hour, time.Hour
 func (r *row) roles(ctx context.Context, subject string) (out []tenants.Role, err error) {
 	h, _ := tenants.FromContext(ctx)
 	who, _ := identities.FromContext(ctx)
-	is := who.Subject() == subject
-	if h.Tenant() == "" || h == r.platform || is && identities.IsSiteOperator(who) {
+	if h.Tenant() == "" || h == r.platform || who.Subject() == subject && identities.IsSiteOperator(who) {
 		return nil, nil
 	}
-	is = is && who.Tenant() == h.Tenant()
-	var kept member
-	if err := r.db.InTx(ctx, func(tx sql.Tx) error {
-		held, err := grants(ctx, tx, rolesOf, ofSubject{subject})
-		out = named(held)
-		if err == nil && len(r.cfg.Groups) > 0 && (is || tenants.OfLastSeen(ctx)) {
-			kept, err = memberOf(ctx, tx, subject)
-		}
+	var bound []tenants.Role
+	var now *member
+	if err := r.db.InTx(ctx, func(tx sql.Tx) (err error) {
+		bound, out, now, err = r.rolesIn(ctx, tx, subject)
 		return err
-	}); err != nil {
+	}); err != nil || now == nil {
+		return out, err
+	}
+	if err := r.change(ctx, func(w *writes) error { return w.keep(ctx, *now) }); errors.Is(err, tenants.ErrNotFound) {
+		return bound, nil // the directory does not hold the tenant, where nobody has a group
+	} else if err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+// rolesIn is roles by what tx reads, and the bound ones alone beside it. now is the line that the table has to
+// have before a role by group counts, and nil where it needs no write.
+func (r *row) rolesIn(ctx context.Context, tx sql.Tx, subject string) (bound, out []tenants.Role, now *member, err error) {
+	h, _ := tenants.FromContext(ctx)
+	who, _ := identities.FromContext(ctx)
+	is := who.Subject() == subject && who.Tenant() == h.Tenant()
+	held, err := grants(ctx, tx, rolesOf, ofSubject{subject})
+	bound = named(held)
+	if err != nil || len(r.cfg.Groups) == 0 || !is && !tenants.OfLastSeen(ctx) {
+		return bound, bound, nil, err
+	}
+	kept, err := memberOf(ctx, tx, subject)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	var groups []string
 	var said []tenants.Role // by the record of the chain that came with the line
@@ -50,23 +68,18 @@ func (r *row) roles(ctx context.Context, subject string) (out []tenants.Role, er
 		}
 	} else if time.Since(kept.SeenAt) <= lastSeenFor { // never for no line, whose time is the zero one
 		if err := errors.Join(json.Unmarshal([]byte(kept.Groups), &groups), json.Unmarshal([]byte(kept.Roles), &said)); err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 	}
 	groups, roles := r.mapped(groups)
 	if !is { // a role that the config gives since waits for the next request of the person, which records it
 		roles = slices.DeleteFunc(roles, func(role tenants.Role) bool { return !slices.Contains(said, role) })
+	} else if m := newMember(subject, groups, roles); !kept.stands(m) {
+		now = &m
 	}
-	if is && len(r.cfg.Groups) > 0 {
-		if err := r.keep(ctx, kept, newMember(subject, groups, roles)); errors.Is(err, tenants.ErrNotFound) {
-			return out, nil // the directory does not hold the tenant, where nobody has a group
-		} else if err != nil {
-			return nil, err
-		}
-	}
-	out = append(out, roles...)
+	out = append(slices.Clone(bound), roles...)
 	slices.Sort(out)
-	return slices.Compact(out), nil
+	return bound, slices.Compact(out), now, nil
 }
 
 // mapped returns those of groups that the config names, and the roles that it gives them, both sorted. Every other
@@ -104,26 +117,21 @@ func (m member) stands(now member) bool {
 	return m.Groups == now.Groups && m.Roles == now.Roles && (m.Groups == "" || now.SeenAt.Sub(m.SeenAt) < seenAgain)
 }
 
-// keep has the table say now where had, the line that was read, does not. A change of the groups or the roles is a
+// keep has the table say now where the line that is there does not. A change of the groups or the roles is a
 // record of the chain and an event, before the role counts, and somebody who has no group any more has no line. The
-// line is read again once the transaction has its turn, so requests at once say a change once.
-func (r *row) keep(ctx context.Context, had, now member) error {
-	if had.stands(now) {
-		return nil
-	}
-	return r.change(ctx, func(w *writes) error {
-		had, err := memberOf(ctx, w.tx, now.Subject)
-		if err != nil || had.stands(now) {
-			return err
-		}
-		if now.Groups == "" {
-			_, err = sql.Exec(ctx, w.tx, dropMember, ofSubject{now.Subject})
-		} else {
-			_, err = sql.Exec(ctx, w.tx, putMember, now)
-		}
-		if err == nil && (had.Groups != now.Groups || had.Roles != now.Roles) {
-			w.said("tenant_member.changed", now.Subject, map[string]string{"groups": now.Groups, "roles": now.Roles})
-		}
+// line is read in the turn of w, so requests at once say a change once.
+func (w *writes) keep(ctx context.Context, now member) error {
+	had, err := memberOf(ctx, w.tx, now.Subject)
+	if err != nil || had.stands(now) {
 		return err
-	})
+	}
+	if now.Groups == "" {
+		_, err = sql.Exec(ctx, w.tx, dropMember, ofSubject{now.Subject})
+	} else {
+		_, err = sql.Exec(ctx, w.tx, putMember, now)
+	}
+	if err == nil && (had.Groups != now.Groups || had.Roles != now.Roles) {
+		w.said("tenant_member.changed", now.Subject, map[string]string{"groups": now.Groups, "roles": now.Roles})
+	}
+	return err
 }

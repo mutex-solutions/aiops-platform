@@ -144,7 +144,7 @@ func swapDistribution(t *testing.T, one, two *holder) serve.Distribution {
 	t.Helper()
 	users := kernel.Define(kernel.Plugin{ID: "aiops-test/swap-user", Inject: []kernel.Dep{kernel.Need(kv.Key)},
 		Apply: func(c *kernel.Context, _ any) error { _ = kv.Key.Of(c); return nil }})
-	const ran = `{"kv": {"version": "0.2", "suite": 1}, "launch": {"version": "0.9"}}`
+	const ran = `{"kv": {"version": "0.2", "suite": 1}, "launch": {"version": "0.10"}}`
 	d := distributionWith(t, extra{one.plugin("aiops-test/swap-one"), []string{"kv", "launch"}, ran},
 		extra{two.plugin("aiops-test/swap-two"), []string{"kv", "launch"}, ran}, extra{users, []string{"kv"}, `{"kv": {"version": "0.2"}}`})
 	for _, id := range []string{"aiops-test/swap-one", "aiops-test/swap-two"} {
@@ -272,7 +272,7 @@ func TestNoSwapTakesTheLocalKeyAway(t *testing.T) {
 				kek.Key.Provide(c, struct{ kek.KEK }{}))
 		}})
 	d := distributionWith(t, extra{user, []string{"kek"}, `{"kek": {"version": "0.1"}}`},
-		extra{two, []string{"kek", "launch"}, `{"kek": {"version": "0.1", "suite": 1}, "launch": {"version": "0.9"}}`})
+		extra{two, []string{"kek", "launch"}, `{"kek": {"version": "0.1", "suite": 1}, "launch": {"version": "0.10"}}`})
 	d.Signed = bind(t, bind(t, d.Signed, "kek", user.ID), "drained", two.ID)
 	const provider = "\n    kek:\n      - "
 	d.Signed = bytes.Replace(d.Signed, []byte(provider+"aiops/kek-local-file\n"), []byte(provider+two.ID+"\n      - aiops/kek-local-file\n"), 1)

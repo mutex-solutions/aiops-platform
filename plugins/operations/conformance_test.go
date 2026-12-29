@@ -8,11 +8,13 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -98,7 +100,36 @@ func MountOperations(t *testing.T, s conformance.Setup) conformance.Subject {
 		t.Fatalf("the operations row is %v, %v", st, err)
 	}
 	return conformance.Subject{Root: root, Provider: f, Home: home, Dir: t.TempDir(), Registry: reg.Host,
-		Runtime: func(r conformance.Runtime) { *tools = runtime(r, s); tools.Images = images(home) }, Units: func() []string { return units(tools) }, Serve: indexServer(t), Attestation: attestationOf(reg)}
+		Runtime: func(r conformance.Runtime) { *tools = runtime(r, s); tools.Images = images(home) }, Units: func() []string { return units(tools) }, Serve: indexServer(t), Attestation: attestationOf(reg),
+		HomeFiles: func() string { return homeFiles(t, home) }}
+}
+
+// homeFiles observes even writes that do not change the Home report, without
+// returning any file's content to the suite.
+func homeFiles(t *testing.T, home string) string {
+	t.Helper()
+	h := sha256.New()
+	if err := filepath.WalkDir(home, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(h, "%q %d %d\n", path, info.Mode(), info.ModTime().UnixNano())
+		if info.Mode().IsRegular() {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(h, "%x\n", sha256.Sum256(b))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return string(h.Sum(nil))
 }
 
 // runtime is the launch fake's toolbox that answers as r: a kernel container in the
@@ -299,7 +330,11 @@ func (b box) Agent(ctx context.Context, q launch.AgentRequest) ([]string, error)
 }
 
 func (b box) Render(ctx context.Context, q launch.RenderRequest) (launch.Rendered, error) {
-	return b.s.Rendered[q.Profile], ctx.Err()
+	rd := b.s.Rendered[q.Profile]
+	if b.s.PatchRender != nil {
+		rd = b.s.PatchRender(q, rd)
+	}
+	return rd, ctx.Err()
 }
 
 func (b box) Shipped(ctx context.Context) (map[string][]byte, error) { return b.s.Shipped, ctx.Err() }

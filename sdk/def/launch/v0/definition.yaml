@@ -91,8 +91,12 @@
 # an operator lets a provider go whose store still holds rows (ADR-066 decision 17).
 # 0.9 adds Catalog.Content, the files that the bundles of a composition carry, for the row that
 # serves them (ADR-053 decision 33). Suite revision 8 has it in O3, the case of the catalog.
+# 0.10 adds Row.EnabledBy and Row.ConfigBy, the layers that set enabled and config
+# (ADR-073 decision 21). compatibleFrom stays 0.1. Suite revision 9 has the case in O23.
+# It also adds Row.InsertedBy so Site can tell which bundle brought a row (decision 23).
+# 0.10 adds Trust to RenderRequest and GateRequest for a site trust.yaml outside the home (ADR-073 decision 19).
 key: launch
-version: "0.9"
+version: "0.10"
 stability: preview
 class:
   profileContext: {provider: bound, consumer: bound}
@@ -110,4 +114,4 @@ class:
   logTap: {provider: bound, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 8
+suite: 9

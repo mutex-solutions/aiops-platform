@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"time"
@@ -37,6 +38,9 @@ var (
 	// keeps the pair, the pin, the line of the endpoint table and the label that its write
 	// phase wrote (ADR-061 decision 45). A Purge writes no file of the home either way.
 	ErrRefused = errors.New("operations: refused")
+	// ErrLayer is a change that the site layer or a --patch file overrides. It matches
+	// ErrRefused: nothing is written, and the text names the row and the layer (ADR-073 decision 21).
+	ErrLayer = fmt.Errorf("%w: a later layer controls the row", ErrRefused)
 	// ErrLocked is a write that did not get the write lock of the home within its
 	// bound; its text names the holder from the record in write.lock (ADR-061
 	// decision 19).
@@ -105,6 +109,12 @@ type Caller struct {
 	// AcceptLoss names the definitions whose rows the caller accepts to lose where Install, Enable,
 	// Disable, Remove or the candidate of Render takes their provider away (added at 0.8).
 	AcceptLoss []string
+	// Patches are the absolute paths of the running process's --patch files, in order, from the
+	// row that hands over Reload. They apply only to the profile of the request; aiopsctl leaves
+	// them empty (ADR-073 decision 21).
+	Patches []string
+	// Trust is the absolute path to the site's read-only trust.yaml, or "" for the home's.
+	Trust string
 }
 
 // Purger drops what scope stored for the tenant of the site, once the external namespaces that the
@@ -215,6 +225,19 @@ type TrustRequest struct {
 type KeyRequest struct {
 	Caller
 	Prefix string
+}
+
+// KeyShowRequest is key show: the key file Key, public or private, whose fingerprint
+// the answer carries. A private key is decrypted with the password of KeyPasswordVar.
+type KeyShowRequest struct {
+	Caller
+	Key string
+}
+
+// KeyShown is what key show answers: Fingerprint is the key id, the base64 of the
+// SHA-256 of the DER public key (ADR-020 decision 4).
+type KeyShown struct {
+	Fingerprint string
 }
 
 // An image is an OCI image reference, <registry>/<repository> with :<tag> or
@@ -712,6 +735,9 @@ const (
 type Operations interface {
 	// Home reads what a home holds; it takes no lock.
 	Home(ctx context.Context, r HomeRequest) (Home, error)
+	// Site says what the site has beside its release (added at 0.9; ADR-073 decision 23). It writes nothing and
+	// connects to nobody, and a file that does not read is an error of the whole.
+	Site(ctx context.Context, r SiteRequest) (Site, error)
 	// Render is profile render: it composes and admits a profile as the server would,
 	// with the toolbox of the launcher, and writes nothing. With a home, its diagnostics
 	// name each durable swap of the profile with what the running process says of the
@@ -734,6 +760,10 @@ type Operations interface {
 	AddTrust(ctx context.Context, r TrustRequest) (Change, error)
 	// GenerateKey is key generate. It writes no home.
 	GenerateKey(ctx context.Context, r KeyRequest) (Written, error)
+	// ShowKey is key show (added at 0.9): the fingerprint of a public key file, or
+	// of a private key file with the password of KeyPasswordVar (ADR-020 decision 4;
+	// ADR-073 decision 17). It writes no home.
+	ShowKey(ctx context.Context, r KeyShowRequest) (KeyShown, error)
 	// Build is dist build (added at 0.3): what the toolbox's builder built, the image,
 	// the signed manifest and the site's aiopsctl. It writes no home; it refuses a
 	// dist.yaml path or a module cache that is not absolute.

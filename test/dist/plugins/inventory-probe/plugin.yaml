@@ -41,5 +41,5 @@ requires:
   pluginApi: "0.6"
   definitions:
     health: ["0.1"]
-    launch: ["0.9"]
+    launch: ["0.10"]
     plugininventory: ["0.1"]

@@ -128,12 +128,12 @@ func TestLoadHoldsTheCoreRowsAndTheirBindings(t *testing.T) {
 	}
 	// operations is consumer-bound: the release lists the command rows that call the
 	// operations library (ADR-061 decisions 15 and 20), and the two rows of the manager (ADR-067
-	// decisions 2 and 14), of which admin-api alone reaches plugin-manager.
+	// decisions 2 and 14), of which admin-api and the administration of web alone reach plugin-manager (ADR-073 decision 23).
 	if i := slices.IndexFunc(man.Consumers, func(b boot.Binding) bool { return b.Key == "operations" }); i < 0 ||
 		!slices.Equal(man.Consumers[i].Plugins, []string{"aiops/command-agent", "aiops/command-dist", "aiops/command-index", "aiops/command-key", "aiops/command-plugin", "aiops/command-profile", "aiops/command-trust", "aiops/plugin-index", "aiops/plugin-manager"}) {
 		t.Fatalf("consumers %+v", man.Consumers)
 	}
-	if i := slices.IndexFunc(man.Consumers, func(b boot.Binding) bool { return b.Key == "pluginManager" }); i < 0 || !slices.Equal(man.Consumers[i].Plugins, []string{"aiops/admin-api"}) {
+	if i := slices.IndexFunc(man.Consumers, func(b boot.Binding) bool { return b.Key == "pluginManager" }); i < 0 || !slices.Equal(man.Consumers[i].Plugins, []string{"aiops/admin-api", "aiops/web"}) {
 		t.Fatalf("consumers %+v", man.Consumers)
 	}
 	// The operations library reaches the toolbox of the launcher through profileContext,

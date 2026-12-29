@@ -15,6 +15,7 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -44,6 +45,7 @@ import (
 	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
 	kvfake "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0/fake"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	oncallproviders "github.com/mutex-solutions/aiops-platform/sdk/def/oncallproviders/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
@@ -288,6 +290,7 @@ type site struct {
 	http     *httpfake.Fake
 	dir      *tenantsfake.Fake
 	clock    *clockfake.Clock
+	dial     *dialerfake.Fake
 	idp      *idp
 	cases    *cases
 	floor    *floor
@@ -295,34 +298,54 @@ type site struct {
 	rota     *rota
 	book     *book // what cases and rota were asked to do
 	registry identities.Registry
+	people   tenants.Tenants
 	authz    tenants.Authz
 	kv       kv.KV
 	kvs      *kvfake.Fake
+}
+
+type siteOptions struct {
+	config map[string]any
+	env    map[string]string
+	flags  map[string]string
+	log    slog.Handler
 }
 
 // around mounts the row. With ids false nothing provides identities, so that the suite of identities brings
 // its own. more is mounted before the row.
 func around(t *testing.T, ids bool, more ...kernel.Plugin) *site {
 	t.Helper()
+	return aroundWith(t, ids, siteOptions{}, more...)
+}
+
+func aroundWith(t *testing.T, ids bool, opts siteOptions, more ...kernel.Plugin) *site {
+	t.Helper()
 	asked := &book{}
-	s := &site{T: t, root: kerneltest.New(t), cases: &cases{book: asked}, floor: &floor{}, ledger: &ledger{}, rota: &rota{book: asked}, book: asked}
-	var dir, routes, clk, store kernel.Plugin
+	root := kerneltest.New(t, kerneltest.WithConfig(func(c *kernel.Config) { c.LogHandler = opts.log }))
+	s := &site{T: t, root: root, cases: &cases{book: asked}, floor: &floor{}, ledger: &ledger{}, rota: &rota{book: asked}, book: asked}
+	var dir, routes, clk, store, dial kernel.Plugin
 	s.dir, dir = tenantsfake.New()
 	s.http, routes = httpfake.New()
 	s.clock, clk = clockfake.NewAt(start)
 	s.kvs, store = kvfake.NewWith(s.clock.Now)
 	// One scope for all, so that a test can write the session that the row reads.
 	s.kvs.Modules(func(kernel.Entry, string) (launch.ModuleInfo, bool) { return launch.ModuleInfo{Scope: "web"}, true })
-	_, dial := dialerfake.New()
+	s.dial, dial = dialerfake.New()
+	launcher, lp := launchfake.New()
+	launcher.Environment = opts.env
+	launcher.Flags = opts.flags
 	s.idp = newIDP(t, s.clock.Now)
-	kerneltest.Mount(s.root, dir, routes, clk, store, dial,
+	kerneltest.Mount(s.root, dir, routes, clk, store, dial, lp,
 		kernel.Define(kernel.Plugin{ID: "aiops-test/defs", Provides: []kernel.AnyKey{incidents.Key, approval.Key, changes.Key, oncallproviders.Key},
 			Apply: func(c *kernel.Context, _ any) error {
 				return errors.Join(incidents.Key.Provide(c, incidents.Incidents(s.cases)), approval.Key.Provide(c, approval.Approval(s.floor)),
 					changes.Key.Provide(c, changes.Changes(s.ledger)), oncallproviders.Key.Provide(c, oncallproviders.Registry(s.rota)))
 			}}),
-		kernel.Define(kernel.Plugin{ID: "aiops-test/reads", Inject: []kernel.Dep{kernel.Need(tenants.AuthzKey), kernel.Need(kv.Key)},
-			Apply: func(c *kernel.Context, _ any) error { s.authz, s.kv = tenants.AuthzKey.Of(c), kv.Key.Of(c); return nil }}))
+		kernel.Define(kernel.Plugin{ID: "aiops-test/reads", Inject: []kernel.Dep{kernel.Need(tenants.AuthzKey), kernel.Need(tenants.Key), kernel.Need(kv.Key)},
+			Apply: func(c *kernel.Context, _ any) error {
+				s.authz, s.people, s.kv = tenants.AuthzKey.Of(c), tenants.Key.Of(c), kv.Key.Of(c)
+				return nil
+			}}))
 	kerneltest.Mount(s.root, more...)
 	if ids {
 		_, p := identitiesfake.New()
@@ -344,8 +367,11 @@ func around(t *testing.T, ids bool, more ...kernel.Plugin) *site {
 			return s.authz.Check(ctx, by.Subject(), p) == nil
 		})
 	}
-	s.row = s.root.Context().Intercept(composition.Key, composition.RowInfo{ID: "web"}).Plugin(web.Plugin,
-		map[string]any{"publicURL": siteURL, "issuer": s.idp.server.URL, "clientID": "aiops", "clientSecret": "synthetic"})
+	config := map[string]any{"publicURL": siteURL, "issuer": s.idp.server.URL, "clientID": "aiops", "clientSecret": "synthetic"}
+	for field, value := range opts.config {
+		config[field] = value
+	}
+	s.row = s.root.Context().Intercept(composition.Key, composition.RowInfo{ID: "web"}).Plugin(web.Plugin, config)
 	if ids {
 		settled(t, s.root, s.row)
 	}
@@ -364,6 +390,14 @@ func settled(t *testing.T, root *kernel.Root, row *kernel.Fiber) {
 func (s *site) bind(who string, roles ...tenants.Role) {
 	for _, r := range roles {
 		s.dir.Bind("acme", s.idp.server.URL+"#"+who, r)
+	}
+}
+
+// platformAdmin gives who the role over the platform, beside those of the tenant.
+func (s *site) platformAdmin(who string) {
+	s.Helper()
+	if err := s.people.PutPlatformUser(s.Context(), tenants.PlatformUser{Subject: s.idp.server.URL + "#" + who, Role: tenants.PlatformAdmin}); err != nil {
+		s.Fatal(err)
 	}
 }
 
@@ -605,7 +639,7 @@ func TestSignInRefuses(t *testing.T) {
 
 	b, back = begin()
 	kept := b.cookies[pending]
-	if out := b.do("GET", "/ui/sign-in/back?"+back.Encode()); out.code != 303 || out.header.Get("Location") != "/ui/now" {
+	if out := b.do("GET", "/ui/sign-in/back?"+back.Encode()); out.code != 303 || out.header.Get("Location") != "/ui/" {
 		t.Fatalf("callback = %d %s", out.code, out.body)
 	}
 	delete(b.cookies, session)
@@ -618,7 +652,7 @@ func TestSignInRefuses(t *testing.T) {
 	refused("a sign-in that took too long", b, b.do("GET", "/ui/sign-in/back?"+back.Encode()), 400)
 
 	for _, to := range []string{"https://example.com/", "//example.com/ui/", "/v1/incidents", "/ui/../v1/incidents"} {
-		if out := s.browser().signs("alice", to); out.code != 303 || out.header.Get("Location") != "/ui/now" {
+		if out := s.browser().signs("alice", to); out.code != 303 || out.header.Get("Location") != "/ui/" {
 			t.Errorf("to=%q ends at %d %q", to, out.code, out.header.Get("Location"))
 		}
 	}
@@ -713,6 +747,7 @@ func (s *site) golden(pages map[string]got) {
 			s.Errorf("the page %s = %d", name, out.code)
 		}
 		body, file := strings.ReplaceAll(out.body, issuer.Host, "idp.example.com"), "testdata/"+name+".golden" // the port changes with each run
+		body = regexp.MustCompile(`(What aiops brings) <span>[^<]*</span>`).ReplaceAllString(body, "$1")       // a binary of a release knows its version
 		if *update {
 			if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
 				s.Fatal(err)

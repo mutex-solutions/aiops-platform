@@ -10,6 +10,7 @@ import (
 
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -61,6 +62,7 @@ var named = []struct {
 	{operations.ErrUsage, wire.CauseRequest}, {operations.ErrRefused, wire.CauseRefused}, {operations.ErrLocked, wire.CauseBusy},
 	{operations.ErrRebuildRequired, wire.CauseRebuild}, {operations.ErrSubmission, wire.CauseSubmission}, {operations.ErrNotStopped, wire.CauseNotStopped},
 	{operations.ErrNotPurged, wire.CauseNotPurged}, {ErrApproval, wire.CauseApproval}, {ErrCaller, wire.CausePeer},
+	{operations.ErrLayer, wire.CauseGit},
 }
 
 // Failure is err as an answer carries it, with every cause that it matches, nil for nil.
@@ -73,6 +75,9 @@ func Failure(err error) *wire.Error {
 		if errors.Is(err, c.err) {
 			e.Causes = append(e.Causes, c.cause)
 		}
+	}
+	if errors.Is(err, tenants.ErrDenied) {
+		e.Causes = append(e.Causes, wire.CausePeer)
 	}
 	if len(e.Causes) == 0 && errors.Is(err, kernel.ErrInactive) {
 		e.Causes = append(e.Causes, wire.CauseClosed)
@@ -119,8 +124,8 @@ func (a answered) Error() string { return a.e.Text }
 
 func (a answered) Is(target error) bool {
 	for _, c := range named {
-		if c.err == target {
-			return a.e.Has(c.cause)
+		if a.e.Has(c.cause) && errors.Is(c.err, target) {
+			return true
 		}
 	}
 	return false

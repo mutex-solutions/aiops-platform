@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -30,26 +31,27 @@ import (
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
-// askWait bounds the answers of the providers to Drained (ADR-062 decision 28).
-const askWait = 5 * time.Second
-
-// tellWait bounds the wait for the id of an operation that was submitted as its caller left. The queue
-// gives one at once, so only a process that has stopped is late.
-const tellWait = time.Second
-
-// maxText bounds a string of a request, in bytes.
-const maxText = 512
+const (
+	askWait  = 5 * time.Second // for the answers to Drained
+	tellWait = time.Second     // for the id of a submission as its caller left
+	maxText  = 512             // bytes of a request string
+)
 
 // Apply provides the manager on c, whose activations share j.
 func Apply(c *kernel.Context, j *Journal) error {
-	home, _ := launch.CmdlineKey.Of(c).Flag("home") // with none the library refuses, by a usage error
-	profile, _ := launch.CmdlineKey.Of(c).Flag("profile")
+	cmd := launch.CmdlineKey.Of(c)
+	home, _ := cmd.Flag("home") // with none the library refuses, by a usage error
+	profile, _ := cmd.Flag("profile")
+	trust, _ := cmd.Flag("trust")
+	patches, _ := cmd.Flag("patch")
 	m := &manager{act: c, ops: operations.Key.Of(c), queue: reload.Key.Of(c), inventory: plugininventory.Key.Of(c), index: pluginindex.Key.Of(c),
 		rows: composition.Key.Of(c), chain: audit.Key.Of(c), platform: sql.PlatformKey.Of(c), log: kernel.LoggerKey.Of(c).For(c),
-		home: home, profile: profile, journal: j}
+		home: home, profile: profile, journal: j, authz: tenants.AuthzKey.Of(c)}
+	m.caller = operations.Caller{Dial: m.dial, Trust: trust, Patches: lines(patches)}
 	// None of the four is a need: the row serves the rest without them.
 	m.dialer.on = c.When([]kernel.Dep{kernel.Need(dialer.Key)}, func(w *kernel.Context) error { return m.dialer.hold(w, dialer.Key.Of(w)) })
 	m.stores.on = c.When([]kernel.Dep{kernel.Need(durable.PurgeKey)}, func(w *kernel.Context) error { return m.stores.hold(w, durable.PurgeKey.Of(w)) })
@@ -58,6 +60,14 @@ func Apply(c *kernel.Context, j *Journal) error {
 	changed := def.Changed.Bind(c)
 	c.Go("plugin-manager journal", func(ctx context.Context) error { m.write(ctx, changed); return nil })
 	return def.Key.Provide(c, view{m})
+}
+
+// lines are the paths of a flag that holds one on each line.
+func lines(flag string) []string {
+	if flag == "" {
+		return nil
+	}
+	return strings.Split(flag, "\n")
 }
 
 // maybe is a service that the row runs without.
@@ -88,10 +98,12 @@ type manager struct {
 	inventory     plugininventory.Inventory
 	index         pluginindex.Index
 	rows          composition.Reader
+	authz         tenants.Authz
 	chain         audit.Audit
 	platform      sql.Platform
 	log           *slog.Logger
 	home, profile string
+	caller        operations.Caller // of each call: how this process dials, and what it was started with
 	journal       *Journal
 
 	dialer maybe[dialer.Dialer]
@@ -134,6 +146,13 @@ type end[T any] struct {
 // track runs fn on a goroutine of the row, with the values of ctx and until the activation ends, or
 // returns kernel.ErrInactive where that is unloading already, which Context.Go panics with.
 func track[T any](m *manager, ctx context.Context, fn func(context.Context) (T, error)) (done chan end[T], err error) {
+	who, ok := identities.FromContext(ctx)
+	if !ok {
+		return nil, def.ErrCaller
+	}
+	if err := m.authz.Check(ctx, who.Subject(), tenants.ManagePlugins); err != nil {
+		return nil, err
+	}
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("%w: %v", kernel.ErrInactive, p)
@@ -177,6 +196,28 @@ func (v view) List(ctx context.Context) ([]plugininventory.Row, error) {
 	return read(v, ctx, v.m.inventory.List)
 }
 
+// Site has the library read the files, and adds the rows of the additions that are mounted.
+func (v view) Site(ctx context.Context) (def.Site, error) {
+	m := v.m
+	return read(v, ctx, func(ctx context.Context) (def.Site, error) {
+		site, err := m.ops.Site(ctx, operations.SiteRequest{Caller: m.caller, Home: m.home, Profile: m.profile})
+		if err != nil {
+			return def.Site{}, err
+		}
+		ids := map[string]bool{}
+		for _, a := range site.Added {
+			for _, row := range a.Rows {
+				ids[row.ID] = row.Enabled && row.Denied == ""
+			}
+		}
+		rows, err := m.inventory.List(ctx)
+		if err != nil {
+			return def.Site{}, err
+		}
+		return def.Site{Site: site, Mounted: slices.DeleteFunc(append([]plugininventory.Row{}, rows...), func(row plugininventory.Row) bool { return !ids[row.ID] })}, nil
+	})
+}
+
 func (v view) Search(ctx context.Context, query string) ([]operations.Found, error) {
 	return read(v, ctx, func(ctx context.Context) ([]operations.Found, error) { return v.m.index.Search(ctx, query) })
 }
@@ -186,7 +227,7 @@ func (v view) Inspect(ctx context.Context, spec, index string) (operations.Inspe
 		if err := noPath(spec); err != nil {
 			return operations.Inspected{}, err
 		}
-		return v.m.ops.Inspect(ctx, operations.SpecRequest{Caller: operations.Caller{Dial: v.m.dial}, Home: v.m.home, Spec: spec, Index: index})
+		return v.m.ops.Inspect(ctx, operations.SpecRequest{Caller: v.m.caller, Home: v.m.home, Spec: spec, Index: index})
 	})
 }
 
@@ -253,7 +294,8 @@ func (m *manager) change(ctx context.Context, command, target string, acceptLoss
 	results := make(chan def.Result, 2)   // one of each submission
 	who, _ := identities.FromContext(ctx) // run refuses a request of nobody
 	queue := &following{Reload: m.queue, j: m.journal}
-	caller := operations.Caller{Dial: m.dial, Reload: queue, Actor: who.Subject(), AcceptLoss: acceptLoss, Told: func(r def.Result) { results <- r }}
+	caller := m.caller
+	caller.Reload, caller.Actor, caller.AcceptLoss, caller.Told = queue, who.Subject(), acceptLoss, func(r def.Result) { results <- r }
 	return run(m, ctx, command, target, results, told, queue, func(ctx context.Context) (operations.Change, entry, error) {
 		ch, err := fn(ctx, caller)
 		return ch, ended(command, target, ch, err), err

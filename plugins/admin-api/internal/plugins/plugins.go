@@ -7,6 +7,7 @@
 // operation, as one does whose row restarts, has no last line, and the connection is cut.
 //
 //	GET  /v1/admin/plugins                    the rows of the inventory
+//	GET  /v1/admin/plugins/site               {"site": ...}, local additions and trust (ADR-073 decision 23)
 //	POST /v1/admin/plugins/inspect            {"spec", "index"}
 //	POST /v1/admin/plugins/search             {"query"}
 //	POST /v1/admin/plugins/install            {"spec", "digest", "index", "acceptLoss"}; the digest is under incoming/
@@ -68,6 +69,10 @@ func Mount(c *kernel.Context, log *slog.Logger) error {
 		"GET " + root: func(q call) (any, error) {
 			rows, err := q.List(q.Context())
 			return map[string]any{"plugins": rows}, err
+		},
+		"GET " + root + "/site": func(q call) (any, error) {
+			site, err := q.Site(q.Context())
+			return map[string]any{"site": site}, err
 		},
 		"POST " + root + "/inspect": func(q call) (any, error) { return q.Inspect(q.Context(), q.body.Spec, q.body.Index) },
 		"POST " + root + "/search": func(q call) (any, error) {
@@ -176,8 +181,7 @@ func (m *manage) handler(do func(call) (any, error)) nethttp.HandlerFunc {
 				return
 			}
 		}
-		// An operation lasts as long as its generation, and its answer waits for it.
-		_ = errors.Join(rc.SetReadDeadline(time.Time{}), rc.SetWriteDeadline(time.Time{}))
+		_ = errors.Join(rc.SetReadDeadline(time.Time{}), rc.SetWriteDeadline(time.Time{})) // a generation may outlast the route's deadline
 		answer, err := do(q)
 		if err == nil {
 			_ = out.Encode(answer)
@@ -222,7 +226,7 @@ func status(a pluginmanager.Answer) int {
 		{nethttp.StatusNotFound, []string{wire.CauseUnknown}},
 		{nethttp.StatusTooManyRequests, []string{wire.CauseBusy, wire.CauseQueueFull}},
 		{nethttp.StatusServiceUnavailable, []string{wire.CauseClosed, wire.CauseNotCommitter, wire.CauseStateUnknown}},
-		{nethttp.StatusConflict, []string{wire.CauseRefused, wire.CauseRebuild, wire.CauseApproval, wire.CauseSubmission}},
+		{nethttp.StatusConflict, []string{wire.CauseRefused, wire.CauseRebuild, wire.CauseApproval, wire.CauseSubmission, wire.CauseGit}},
 	} {
 		if slices.ContainsFunc(x.causes, a.Error.Has) {
 			return x.code

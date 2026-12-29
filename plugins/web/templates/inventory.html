@@ -1,0 +1,7 @@
+{{define "inventory"}}<table>
+            <thead><tr><th scope="col">Plugin</th><th scope="col">Version</th><th scope="col">State</th></tr></thead>
+            <tbody>
+              {{range .}}<tr><td>{{.ID}}<p class="quiet small">{{.Plugin}}</p></td><td>{{with .Version}}{{.}}{{else}}Not known{{end}}</td><td><span class="mark long {{.State.Tone}}">{{.State.Word}}</span></td></tr>
+              {{end}}
+            </tbody>
+          </table>{{end}}

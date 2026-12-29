@@ -10,8 +10,11 @@ import (
 	"strings"
 	"testing"
 
+	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
+	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
 	secrets "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -114,6 +117,40 @@ func operatorRefused(t *testing.T, env *Env) {
 	if got, err := a.Names(as(t, tenantA), One); err != nil || len(got) != 0 {
 		t.Errorf("the refused calls left %q, %v", got, err)
 	}
+}
+
+func operatorPermission(t *testing.T, env *Env) {
+	_, a := adminOf(t, env)
+	_, own := env.Rows.Mount(One, "")
+	_, _, dir := deftest.Consume(t, env.Root, tenants.Key)
+	ctx := as(t, tenantA)
+	ann := identitiesfake.Caller(tenantA, "ann", true)
+	root := identitiesfake.Caller(tenantA, "root", true)
+	b := tenants.Binding{Subject: ann.Subject(), Role: tenants.TenantAdmin}
+	must(t, dir.PutBinding(as(t, tenantB), b))
+	must(t, dir.PutPlatformUser(t.Context(), tenants.PlatformUser{Subject: root.Subject(), Role: tenants.PlatformAdmin}))
+	by := identities.With(ctx, ann)
+	must(t, own.Put(by, "k", []byte("held"))) // a row still writes in its own scope
+	denied := func(c context.Context) {
+		t.Helper()
+		if err := a.Put(c, One, "k", []byte("new")); !errors.Is(err, tenants.ErrDenied) {
+			t.Error("Put without secrets.write did not return ErrDenied")
+		}
+		reads(t, own, tenantA, "k", "held")
+		if err := a.Delete(c, One, "k"); !errors.Is(err, tenants.ErrDenied) {
+			t.Error("Delete without secrets.write did not return ErrDenied")
+		}
+		reads(t, own, tenantA, "k", "held")
+	}
+	denied(by)
+	denied(identities.With(ctx, root))
+	denied(identities.With(ctx, identitiesfake.SiteOperator()))
+	must(t, dir.PutBinding(ctx, b))
+	must(t, a.Delete(by, One, "k"))
+	refused(t, own, tenantA, "k", secrets.ErrNotFound)
+	must(t, a.Put(by, One, "k", []byte("held")))
+	must(t, dir.DeleteBinding(ctx, b))
+	denied(by)
 }
 
 func operatorReleased(t *testing.T, env *Env) {

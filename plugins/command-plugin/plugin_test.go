@@ -85,6 +85,10 @@ func (s *stub) Sign(ctx context.Context, r operations.SignRequest) (operations.W
 	return operations.Written{Paths: []string{r.Out}}, s.record(ctx, r)
 }
 
+func (s *stub) ShowKey(ctx context.Context, _ operations.KeyShowRequest) (operations.KeyShown, error) {
+	return operations.KeyShown{Fingerprint: "pgDZjw/2WEDWgSL8kX/2FuBZeWTq7P62DET/4n/nGbE="}, cmp.Or(ctx.Err(), s.err)
+}
+
 func (s *stub) Push(ctx context.Context, r operations.PushRequest) (operations.Pushed, error) {
 	return operations.Pushed{Spec: "oci://" + r.Registry + "@sha256:ab"}, s.record(ctx, r)
 }
@@ -271,6 +275,9 @@ func TestPackSignAndPushCallTheLibrary(t *testing.T) {
 		code, out, errOut := dispatch(t, rec, c.argv...)
 		if code != 0 || out != c.out || !strings.Contains(errOut, c.err) {
 			t.Errorf("%q: exit %d, stdout %q, stderr %q", c.argv, code, out, errOut)
+		}
+		if len(c.argv) > 1 && c.argv[1] == "sign" && !strings.Contains(errOut, "fingerprint pgDZjw/2WEDWgSL8kX/2FuBZeWTq7P62DET/4n/nGbE=") {
+			t.Errorf("%q: stderr %q names no fingerprint of the key", c.argv, errOut)
 		}
 		if got := fmt.Sprintf("%+v", strip(s.last())); got != fmt.Sprintf("%+v", c.want) {
 			t.Errorf("%q: request %s, want %+v", c.argv, got, c.want)

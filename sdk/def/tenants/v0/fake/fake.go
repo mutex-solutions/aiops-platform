@@ -3,7 +3,7 @@
 // Package fake is the in-memory provider of the tenants definition: tenantMint, tenants and
 // authz over fixed tenants (default, acme and globex, all active), which a test adds to with
 // Put. A test mints handles with As, through the internal constructor closed to packages
-// outside sdk/def/tenants/v0 (ADR-064 decision 7), and says with Disable, Config and Bind
+// outside sdk/def/tenants/v0 (ADR-064 decision 7), and says with Disable, Config, Bind and BindGroup
 // what a tenant has. It imports the standard library, sdk/kernel and definitions only.
 package fake
 
@@ -43,6 +43,7 @@ type tenant struct {
 	record   tenants.Record
 	limits   tenants.Limits
 	bindings map[tenants.Binding]bool
+	groups   map[tenants.Binding]bool // the subject is <issuer>#<group>
 }
 
 // rowOf is a row for one tenant.
@@ -141,22 +142,30 @@ func (f *Fake) Put(r tenants.Record, l tenants.Limits) {
 		t.record, t.limits = r, l
 		return
 	}
-	f.tenants[r.ID] = &tenant{record: r, limits: l, bindings: map[tenants.Binding]bool{}}
+	f.tenants[r.ID] = &tenant{record: r, limits: l, bindings: map[tenants.Binding]bool{}, groups: map[tenants.Binding]bool{}}
 }
 
 // Bind gives subject the role in the tenant, which exists. It panics otherwise, and for a
 // binding that no provider stores.
-func (f *Fake) Bind(tenant, subject string, role tenants.Role) {
-	b := tenants.Binding{Subject: subject, Role: role}
+func (f *Fake) Bind(id, subject string, role tenants.Role) {
+	f.give(id, tenants.Binding{Subject: subject, Role: role}, func(t *tenant) map[tenants.Binding]bool { return t.bindings })
+}
+
+// BindGroup is Bind for whoever is in group, "<issuer>#<name>", by the token of the request alone.
+func (f *Fake) BindGroup(id, group string, role tenants.Role) {
+	f.give(id, tenants.Binding{Subject: group, Role: role}, func(t *tenant) map[tenants.Binding]bool { return t.groups })
+}
+
+func (f *Fake) give(id string, b tenants.Binding, in func(*tenant) map[tenants.Binding]bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.tenants[tenant] == nil {
-		panic(fmt.Errorf("tenants fake: %w: %q", tenants.ErrNotFound, tenant))
+	if f.tenants[id] == nil {
+		panic(fmt.Errorf("tenants fake: %w: %q", tenants.ErrNotFound, id))
 	}
 	if err := b.Validate(); err != nil {
 		panic(err)
 	}
-	f.tenants[tenant].bindings[b] = true
+	in(f.tenants[id])[b] = true
 }
 
 // Disable makes row not enabled for the tenant. The row is its composed id, and "" is the row
@@ -391,6 +400,9 @@ func (d roots) Tree(h tenants.Handle) (*kernel.Context, error) {
 
 func (d directory) PutBinding(ctx context.Context, b tenants.Binding) error {
 	return d.bind(ctx, "PutBinding", func(t *tenant) error {
+		if err := d.checkWrite(ctx, tenants.BindingsWrite); err != nil {
+			return err
+		}
 		if err := b.Validate(); err != nil {
 			return err
 		}
@@ -400,7 +412,13 @@ func (d directory) PutBinding(ctx context.Context, b tenants.Binding) error {
 }
 
 func (d directory) DeleteBinding(ctx context.Context, b tenants.Binding) error {
-	return d.bind(ctx, "DeleteBinding", func(t *tenant) error { delete(t.bindings, b); return nil })
+	return d.bind(ctx, "DeleteBinding", func(t *tenant) error {
+		if err := d.checkWrite(ctx, tenants.BindingsWrite); err != nil {
+			return err
+		}
+		delete(t.bindings, b)
+		return nil
+	})
 }
 
 func (d directory) bind(ctx context.Context, method string, write func(*tenant) error) error {
@@ -432,6 +450,9 @@ func (d directory) PutPlatformUser(ctx context.Context, u tenants.PlatformUser) 
 		return err
 	}
 	defer leave()
+	if err := d.checkWrite(ctx, tenants.ManagePlatform); err != nil {
+		return err
+	}
 	if err := u.Validate(); err != nil {
 		return err
 	}
@@ -445,6 +466,9 @@ func (d directory) DeletePlatformUser(ctx context.Context, u tenants.PlatformUse
 		return err
 	}
 	defer leave()
+	if err := d.checkWrite(ctx, tenants.ManagePlatform); err != nil {
+		return err
+	}
 	if d.f.users[u] && len(d.f.users) == 1 {
 		return tenants.ErrLast
 	}
@@ -463,10 +487,9 @@ func (d directory) PlatformUsers(ctx context.Context) ([]tenants.PlatformUser, e
 	}), nil
 }
 
-// authz reads the bindings alone: the fake knows no group.
 type authz struct{ view }
 
-func (a authz) Roles(ctx context.Context, subject string) (out []tenants.Role, err error) {
+func (a authz) Roles(ctx context.Context, subject string) ([]tenants.Role, error) {
 	h, leave, err := a.enter(ctx, "Roles")
 	if err != nil {
 		return nil, err
@@ -475,16 +498,38 @@ func (a authz) Roles(ctx context.Context, subject string) (out []tenants.Role, e
 	if _, err := a.of(h); a.f.broken && h.Tenant() != "" {
 		return nil, err
 	}
+	return a.roles(ctx, subject), nil
+}
+
+// roles are those that are bound to subject in the tenant of ctx, and those of its groups where the caller in
+// ctx is the subject. The lock is held.
+func (v view) roles(ctx context.Context, subject string) (out []tenants.Role) {
+	h, _ := tenants.FromContext(ctx)
 	who, _ := identities.FromContext(ctx)
-	if t := a.f.tenants[h.Tenant()]; t != nil && !(identities.IsSiteOperator(who) && who.Subject() == subject) {
-		for b := range t.bindings {
-			if b.Subject == subject {
-				out = append(out, b.Role)
-			}
+	t, is := v.f.tenants[h.Tenant()], who.Subject() == subject
+	if t == nil || is && identities.IsSiteOperator(who) {
+		return nil
+	}
+	for b := range t.bindings {
+		if b.Subject == subject {
+			out = append(out, b.Role)
+		}
+	}
+	issuer, _, _ := strings.Cut(subject, "#")
+	for g := range t.groups {
+		if name, ok := strings.CutPrefix(g.Subject, issuer+"#"); ok && is && who.Tenant() == h.Tenant() && slices.Contains(who.Groups(), name) {
+			out = append(out, g.Role)
 		}
 	}
 	slices.Sort(out)
-	return out, nil
+	return slices.Compact(out)
+}
+
+func (d directory) checkWrite(ctx context.Context, p tenants.Permission) error {
+	if who, ok := identities.FromContext(ctx); ok {
+		return d.check(ctx, who.Subject(), p)
+	}
+	return nil
 }
 
 func (a authz) Check(ctx context.Context, subject string, p tenants.Permission) error {
@@ -492,16 +537,24 @@ func (a authz) Check(ctx context.Context, subject string, p tenants.Permission) 
 	if p.Platform() {
 		method = checkPlatform
 	}
-	h, leave, err := a.enter(ctx, method)
+	_, leave, err := a.enter(ctx, method)
 	if err != nil {
 		return err
 	}
 	defer leave()
+	return a.check(ctx, subject, p)
+}
+
+// check reads the roles with the lock held, also during a write.
+func (a view) check(ctx context.Context, subject string, p tenants.Permission) error {
 	if who, _ := identities.FromContext(ctx); identities.IsSiteOperator(who) && who.Subject() == subject {
 		if p == tenants.ManagePlugins {
 			return nil
 		}
 		return fmt.Errorf("%w: %s", tenants.ErrDenied, p)
+	}
+	if a.f.broken {
+		return errors.New("tenants fake: the store does not answer")
 	}
 	if p.Platform() {
 		for u := range a.f.users {
@@ -509,12 +562,8 @@ func (a authz) Check(ctx context.Context, subject string, p tenants.Permission) 
 				return nil
 			}
 		}
-	} else if t := a.f.tenants[h.Tenant()]; t != nil {
-		for b := range t.bindings {
-			if b.Subject == subject && b.Role.Allows(p) {
-				return nil
-			}
-		}
+	} else if slices.ContainsFunc(a.roles(ctx, subject), func(r tenants.Role) bool { return r.Allows(p) }) {
+		return nil
 	}
 	return fmt.Errorf("%w: %s", tenants.ErrDenied, p)
 }

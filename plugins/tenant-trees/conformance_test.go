@@ -356,8 +356,10 @@ func (v secretsView) Delete(ctx context.Context, name string) error {
 // MountSecrets mounts the fake of secrets, whose rows call through the doors.
 func MountSecrets(t *testing.T) *secretssuite.Env {
 	f, p := secretsfake.New()
+	_, directory := tenantsfake.NewDirectory(secretssuite.Tenants()...)
 	_, dp := durablefake.New()
 	h, root := newHouse(t), kerneltest.New(t)
+	kerneltest.Mount(root, directory)
 	rows := secretssuite.NewRows(t, root)
 	f.Modules(rows.Table("aiops/secrets-fake"))
 	var purge durable.Purge

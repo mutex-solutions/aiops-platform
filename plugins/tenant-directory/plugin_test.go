@@ -268,7 +268,7 @@ func TestAnAdministratorNamedWronglyIsCorrected(t *testing.T) {
 // where somebody bound him by hand as well. Whom the config never named keeps what he has, and the last platform
 // user stays, with a warning. Who is named again later is named anew.
 func TestWhoLeavesTheConfigLosesTheRole(t *testing.T) {
-	all := admins("i#ann", "tenant-admin", "i#ann", "operator", "i#bob", "tenant-admin", "i#ann", "platform-admin", "i#bob", "platform-admin")
+	all := admins("i#ann", "tenant-admin", "i#ann", "operator", "i#bob", "tenant-admin", "i#vic", "viewer", "i#ann", "platform-admin", "i#bob", "platform-admin")
 	s := newSite(t, all)
 	s.made("acme", "globex")
 	byHand := tenants.Binding{Subject: "i#eve", Role: tenants.Approver}
@@ -288,7 +288,7 @@ func TestWhoLeavesTheConfigLosesTheRole(t *testing.T) {
 	bob, operator := tenants.Binding{Subject: "i#bob", Role: tenants.TenantAdmin}, tenants.Binding{Subject: "i#ann", Role: tenants.Operator}
 	s.again(admins("i#bob", "tenant-admin", "i#bob", "platform-admin", "i#ann", "operator"))
 	has("ann is an operator alone", []tenants.Binding{operator, bob, byHand}, []tenants.Binding{operator, bob}, "i#bob")
-	if got := s.actions("globex"); len(got) != 6 || got[5] != "tenant_binding.removed" {
+	if got := s.actions("globex"); len(got) != 8 || got[6] != "tenant_binding.removed" || got[7] != got[6] {
 		t.Errorf("the chain of globex holds %q", got)
 	}
 	const stays = "names a platform user no more, who stays"
