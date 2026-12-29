@@ -79,7 +79,7 @@ func (c Client) token(inv commands.Invocation) (string, error) {
 	}
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", fmt.Errorf("no token of an operator: set %s, or tokenFile of the row command-signals", TokenVariable)
+		return "", fmt.Errorf("no token of an operator: set %[1]s, or tokenFile of the row command-signals; for a sign-in, %[1]s=$(aiopsctl token)", TokenVariable)
 	}
 	if strings.ContainsFunc(raw, func(r rune) bool { return r <= ' ' || r > '~' }) {
 		return "", errors.New("the token of the operator is no token: it holds a space or a character that is not ASCII")

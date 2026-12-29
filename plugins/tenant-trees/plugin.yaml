@@ -58,5 +58,5 @@ requires:
     sidecars: ["0.2"]
     sql: ["0.2"]
     tenantlifecycle: ["0.1"]
-    tenants: ["0.2"]
+    tenants: ["0.3"]
     tenanttrees: ["0.1"]

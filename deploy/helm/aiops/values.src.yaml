@@ -78,7 +78,19 @@ kernel:
   # The people of the site: the OpenID Connect issuer, as its tokens name it, the audience of the tokens,
   # the claim sub of each person who gets the roles tenant-admin and operator, and of each one with the role
   # approver, since nobody approves what he asked for himself.
-  people: {issuer: "", audience: aiops, admins: [], approvers: []}
+  people:
+    issuer: ""
+    audience: aiops
+    admins: []
+    approvers: []
+    # The groups of the issuer that give a role, each by the whole name that the tokens have, such as
+    # "/platform-admins": one of admins gives tenant-admin and operator. Who may edit a group there gives out
+    # its role here. groupsClaim is the claim that lists them.
+    groups: {admins: [], operators: [], approvers: [], viewers: []}
+    groupsClaim: groups
+    # The public client of the issuer with the device grant by which `aiopsctl login` signs a person in. Where it
+    # is the audience too, the scopes have openid.
+    login: {clientID: "", scopes: [openid]}
   # The model: a server of the OpenAI-compatible API, with its version, such as https://models.example.com/v1,
   # the id of the model there, and its price in dollars for a million tokens, each in quotes, "0" for one that
   # costs nothing. Its key, where it asks for one, stands in no value: apiKey names a Secret of controlNamespace and

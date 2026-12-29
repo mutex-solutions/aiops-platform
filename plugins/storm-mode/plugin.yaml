@@ -37,4 +37,4 @@ requires:
     correlator: ["0.1"]
     incidents: ["0.1"]
     sql: ["0.2"]
-    tenants: ["0.2"]
+    tenants: ["0.3"]

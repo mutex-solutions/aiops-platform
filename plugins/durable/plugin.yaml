@@ -54,4 +54,4 @@ requires:
     metrics: ["0.1"]
     reload: ["0.4"]
     sql: ["0.2"]
-    tenants: ["0.2"]
+    tenants: ["0.3"]

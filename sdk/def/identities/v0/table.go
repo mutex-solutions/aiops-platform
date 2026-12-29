@@ -151,6 +151,9 @@ func (t *Table) Ask(ctx context.Context, r *http.Request) (Claim, error) {
 			if got.Permission != claim.Permission {
 				claim.Permission = ""
 			}
+			if !slices.Equal(got.Groups, claim.Groups) {
+				claim.Groups = nil
+			}
 		}
 	}
 	switch {

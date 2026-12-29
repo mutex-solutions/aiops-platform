@@ -24,8 +24,10 @@ usage: connect.sh --state <dir> [--renew] [--wait <minutes>]
   --wait <minutes>    how long to wait for the site (default: 25). The first tenant is there some minutes
                       after the first start, once the first signing key is in use
 
-AIOPS_API_TOKEN of the environment is the token of a person with the role tenant-admin, from the
-issuer of the site.
+It acts as a person with the role tenant-admin who signed in to this site on this machine with aiopsctl login
+<address>, and asks aiopsctl token before each call. AIOPS_API_URL is that address: --chart needs it, and for
+--state it is http://127.0.0.1:8080 where it is not set. AIOPS_API_TOKEN of the environment, a token of such a
+person from the issuer of the site, goes before that and needs no address.
 EOF
 }
 die() {
@@ -53,16 +55,36 @@ done
 [ -n "$state$chart" ] && { [ -z "$state" ] || [ -z "$chart" ]; } || { usage >&2; exit 2; }
 case $wait in *[!0-9]* | '') die "--wait $wait is no number of minutes" ;; esac
 command -v curl > /dev/null || die "curl is not installed"
-case ${AIOPS_API_TOKEN:-} in
-'') die "AIOPS_API_TOKEN is not set: it is the token of a person with the role tenant-admin, from the issuer of the site" ;;
-*[!A-Za-z0-9._~+/=-]*) die "AIOPS_API_TOKEN is no token: it has a space, a line end or a character that no token has" ;;
-esac
+of=AIOPS_API_TOKEN # whose token it is
+if [ -z "${AIOPS_API_TOKEN:-}" ]; then
+  unset AIOPS_API_TOKEN # which aiopsctl would take for a token that is wrong
+  command -v aiopsctl > /dev/null || die "aiopsctl is not on the PATH, and AIOPS_API_TOKEN is not set: the token of a person with the role tenant-admin, from the issuer of the site"
+  of="aiopsctl token"
+  # The token of a sign-in goes to its own site alone, and aiopsctl would take that of the last login.
+  [ -n "${AIOPS_API_URL:-}" ] || [ -z "$state" ] || AIOPS_API_URL=http://127.0.0.1:${AIOPS_API_PORT:-8080}
+  [ -n "${AIOPS_API_URL:-}" ] || die "set AIOPS_API_URL to the address of this site that you gave to aiopsctl login: nothing here says which of your sign-ins is that of --chart $chart"
+  export AIOPS_API_URL
+fi
 
 forward= tmp=$(mktemp -d)
 trap '[ -z "$forward" ] || kill "$forward" 2> /dev/null || :; rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 end=$(($(date +%s) + wait * 60))
-printf 'Authorization: Bearer %s\n' "$AIOPS_API_TOKEN" > "$tmp/header" # printf is of the shell, so no secret is in an argument
+
+# signed writes the token of the person into the header file of the next call. A sign-in renews its token, which
+# may live for a few minutes, so it is asked each time.
+signed() {
+  bearer=${AIOPS_API_TOKEN:-}
+  [ -n "$bearer" ] || bearer=$(aiopsctl token 2> "$tmp/said") || return 1
+  case $bearer in
+  '' | *[!A-Za-z0-9._~+/=-]*)
+    echo "$of is no token: it has a space, a line end or a character that no token has" > "$tmp/said"
+    return 1
+    ;;
+  esac
+  printf 'Authorization: Bearer %s\n' "$bearer" > "$tmp/header" # printf is of the shell, so no secret is in an argument
+}
+signed || die "$(cat "$tmp/said")"
 
 # where finds the two listeners and the certificate of the internal one. It is asked again until the
 # site answers, since a kernel that starts again has another certificate.
@@ -105,12 +127,12 @@ until_done() {
   while :; do
     code=000
     : > "$tmp/answer"
-    if where; then "$@"; else cp "$tmp/said" "$tmp/answer" 2> /dev/null || :; fi
+    if where && signed; then "$@"; else cp "$tmp/said" "$tmp/answer" 2> /dev/null || :; fi
     case " $codes " in *" $code "*) return 0 ;; esac
     # A site that starts has no verifier yet and says 401 too, so it gets two minutes.
     if [ "$code" = 401 ]; then
       refused=$((refused + 1))
-      [ "$refused" -lt 24 ] || die "the site refuses AIOPS_API_TOKEN (401): it has ended, or is of another issuer or audience; take a new one and run this again, which makes what is missing"
+      [ "$refused" -lt 24 ] || die "the site refuses $of (401): it has ended, or is of another site, issuer or audience; take a new one and run this again, which makes what is missing"
     else
       refused=0
     fi

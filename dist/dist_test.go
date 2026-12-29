@@ -89,7 +89,7 @@ func TestLoadHoldsTheCoreRowsAndTheirBindings(t *testing.T) {
 	}
 	man := bindings(t, signed)
 	for _, id := range []string{"aiops/loader", "aiops/clock", "aiops/config-refs", "aiops/readiness", "aiops/reload", "aiops/reload-watch-files", "aiops/restart-policy",
-		"aiops/cli", "aiops/command-profile", "aiops/command-plugin", "aiops/command-trust", "aiops/command-dist", "aiops/command-key", "aiops/command-agent", "aiops/command-index", "aiops/command-audit", "aiops/command-ask", "aiops/command-eval", "aiops/command-incident", "aiops/command-dead-man", "aiops/command-change", "aiops/command-lease", "aiops/command-fleet", "aiops/command-findings", "aiops/command-platform-health", "aiops/command-signals", "aiops/command-cluster",
+		"aiops/cli", "aiops/command-profile", "aiops/command-plugin", "aiops/command-trust", "aiops/command-dist", "aiops/command-key", "aiops/command-agent", "aiops/command-index", "aiops/command-audit", "aiops/command-ask", "aiops/command-eval", "aiops/command-incident", "aiops/command-dead-man", "aiops/command-change", "aiops/command-lease", "aiops/command-login", "aiops/command-fleet", "aiops/command-findings", "aiops/command-platform-health", "aiops/command-signals", "aiops/command-cluster",
 		"aiops/operations", "aiops/remote", "aiops/sidecars-static",
 		"aiops/chat-surface-slack", "aiops/chat-commands-slack", "aiops/identity-link-slack", "aiops/approval-surface-slack", "aiops/notifier-slack", "aiops/command-slack", "aiops/on-call-provider-external",
 		"aiops/sql-postgres", "aiops/sql-platform", "aiops/durable", "aiops/tenant-handle", "aiops/kek-local-file", "aiops/secrets", "aiops/kv-postgres", "aiops/jobs-queue", "aiops/http-server", "aiops/identity", "aiops/identity-oidc", "aiops/identity-service-token", "aiops/identity-site-operator", "aiops/dialer-guarded", "aiops/events-outbox", "aiops/fleet", "aiops/fleet-agentapi", "aiops/fleet-sweeper", "aiops/fleet-composer", "aiops/log-export", "aiops/telemetry-otlp", "aiops/metrics-query-http", "aiops/logs-query-http",
@@ -98,7 +98,7 @@ func TestLoadHoldsTheCoreRowsAndTheirBindings(t *testing.T) {
 			t.Errorf("%s is missing from the module table", id)
 		}
 	}
-	if len(reg.Modules) != 131 || reg.LoaderConfig == nil || len(reg.Hooks) != 3 {
+	if len(reg.Modules) != 132 || reg.LoaderConfig == nil || len(reg.Hooks) != 3 {
 		t.Fatalf("%d modules, %d hooks", len(reg.Modules), len(reg.Hooks))
 	}
 	if !slices.Equal(man.RequiredRows, []string{"loader", "readiness", "reload", "restart-policy"}) ||
@@ -169,7 +169,7 @@ func TestShipsTheCLIProfile(t *testing.T) {
 		}
 	}
 	want := []string{"clock", "config-refs", "restart-policy", "reload", "readiness", "telemetry", "plugin-inventory", "plugin-index", "plugin-manager", "log-export",
-		"cli", "operations", "command-profile", "command-plugin", "command-trust", "command-dist", "command-key", "command-agent", "command-index", "command-audit", "command-ask", "command-eval", "command-incident", "command-dead-man", "command-change", "command-lease", "dialer-guarded"}
+		"cli", "operations", "command-profile", "command-plugin", "command-trust", "command-dist", "command-key", "command-agent", "command-index", "command-audit", "command-ask", "command-eval", "command-incident", "command-dead-man", "command-change", "command-lease", "command-login", "dialer-guarded"}
 	if !slices.Equal(ids, want) {
 		t.Fatalf("rows %v, want %v", ids, want)
 	}

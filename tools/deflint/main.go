@@ -169,9 +169,10 @@ func lint(root string, plugins []plugin) ([]string, int, error) {
 }
 
 // beside are the packages that a definition has beside its fake and its suite: the driver of sql
-// (ADR-064 decision 1), and the bodies of the route of pluginManager with the token of its caller on
-// the host, which operations names too (ADR-067 decision 10).
-var beside = map[string]string{"sql": "driver", "pluginmanager": "wire"}
+// (ADR-064 decision 1), the bodies of the route of pluginManager with the token of its caller on
+// the host, which operations names too (ADR-067 decision 10), and the sign-in of a person, which
+// each command of the public listener uses (ADR-071 decision 20).
+var beside = map[string]string{"sql": "driver", "pluginmanager": "wire", "commands": "signin"}
 
 // patterns are what go list lists for the side-door check: the distributions, the
 // toy plugins, and each definition with its fake and its suite, so that what a fake

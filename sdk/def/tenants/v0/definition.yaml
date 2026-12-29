@@ -8,9 +8,10 @@
 # site operator the plugin operations alone (ADR-067 decision 9). The mark is
 # that of the key tenants, whose record a remote plugin reads with the callback Info, for the
 # tenant of its connection (00-decisions.md section 4.1; ADR-041 decision 13); no callback
-# answers for another key of it.
+# answers for another key of it. 0.3 adds Roles to authz and the mark LastSeen, so whoever provides
+# authz has one method more to bring, and a plugin that reads it runs as it is (ADR-071).
 key: tenants
-version: "0.2"
+version: "0.3"
 stability: preview
 class:
   tenantMint: {provider: bound, consumer: bound}
@@ -19,4 +20,5 @@ class:
   tenantRoots: {provider: bound, consumer: bound}
   tenants.Bound: {provider: bound, consumer: open}
 remote: callback
+compatibleFrom: "0.2"
 suite: 2

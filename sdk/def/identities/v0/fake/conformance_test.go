@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -135,7 +136,7 @@ func TestRecords(t *testing.T) {
 	if _, err := reg.Verify(t.Context(), request()); err == nil {
 		t.Error("a request with no credential passed")
 	}
-	if calls := f.Calls(); len(calls) != 2 || calls[0].Claim != alice || calls[0].Err != nil || calls[1].Err == nil {
+	if calls := f.Calls(); len(calls) != 2 || !reflect.DeepEqual(calls[0].Claim, alice) || calls[0].Err != nil || calls[1].Err == nil {
 		t.Errorf("Calls = %+v", calls)
 	}
 	if names := f.Inventory(); !slices.Equal(names, []string{"fake"}) {

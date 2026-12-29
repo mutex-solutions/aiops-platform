@@ -15,7 +15,7 @@ the others the site runs, and the set-up says what stands still.
 | What | For | Without it |
 |---|---|---|
 | Somebody who hears that the kernel is dead: the https address of a webhook outside of this site, or a mail relay | The alert router tells it with no help of the kernel | Nothing is installed. `none` has to be said |
-| An OpenID Connect issuer at an https address, an audience for its tokens, and the claim `sub` of the first administrator and of a second person who approves | People, and `aiopsctl` with the token of a person | Nobody can sign in, ask, approve or hand over a secret |
+| An OpenID Connect issuer at an https address, with [a client for this site](#the-people-and-their-issuer), and the names of the groups that administer and approve, or the claim `sub` of one person for each | People, and `aiopsctl` as a person | Nobody can sign in, ask, approve or hand over a secret |
 | A server of the OpenAI-compatible API, with the id of its model, its key and its price | Questions and investigations | None is answered. Incidents open all the same |
 | For each Kubernetes cluster: its address, the certificate of its authority and the token of an account that only reads | What an investigation reads of a cluster | It reads the metrics, logs and traces alone |
 | A web address that takes a JSON body by POST | The notices of incidents, approvals and digests | They reach nobody |
@@ -25,6 +25,92 @@ And the parts of a release: the reference of the server image by digest (the fir
 files that this page names: `deploy-<version>.tar.gz` of the release, or this repository at its tag. Where a command says
 `<release>/bootstrap.sql`, it means the file in that directory. Run the commands from the directory where you unpacked the
 `deploy` archive. The host needs `curl` and `openssl`.
+
+## The people and their issuer
+
+A person signs in at your OpenID Connect issuer, and the groups that the issuer names in the token say what he may do
+here. Each site needs a client of its own, since two sites with one audience take each other's tokens. For Keycloak,
+import this one into the realm. It is public, so it has no secret, and the device grant is the one way to sign in with
+it.
+
+```json
+{
+  "clientId": "aiops",
+  "name": "aiopsctl",
+  "protocol": "openid-connect",
+  "publicClient": true,
+  "standardFlowEnabled": false,
+  "implicitFlowEnabled": false,
+  "directAccessGrantsEnabled": false,
+  "serviceAccountsEnabled": false,
+  "attributes": {"oauth2.device.authorization.grant.enabled": "true"},
+  "protocolMappers": [{
+    "name": "groups",
+    "protocol": "openid-connect",
+    "protocolMapper": "oidc-group-membership-mapper",
+    "config": {"claim.name": "groups", "full.path": "true", "id.token.claim": "true", "access.token.claim": "true", "userinfo.token.claim": "false"}
+  }]
+}
+```
+
+Any other issuer needs the same: a public client with the device grant (RFC 8628), tokens signed with RS256, ES256 or
+EdDSA, a refresh token, and the groups in the token as a list of texts under one claim. An issuer that gives each client
+another `sub`, as Entra ID does, makes two people of one who also signs in by a second client, such as that of a chat
+link, and he could then approve what he asked for. There set `subjectClaim` of the row `identity-oidc` to a claim that
+is the same for all, such as `oid`.
+
+| A group of the kind | Its people may |
+|---|---|
+| `admin` | administer the tenant and hand over its secrets (`tenant-admin`), and ask and act (`operator`) |
+| `operator` | ask, and act on incidents |
+| `approver` | approve what somebody else asked for |
+| `viewer` | read |
+
+A role by group and one that is bound to a person by his `sub` add up. Who leaves a group loses its role with his next
+token; what he set in motion before, such as a vote on an open ticket, goes on for a day at most. **Who works from Slack
+is bound by `sub`**, as [More people](#check-the-site) has it: a Slack account brings no token, so it has no groups.
+
+Five things to know:
+
+- **A group is its full path.** With the mapper above a group at the top is `/platform-admins`, with the slash, and the
+  name is compared as it stands. Do not turn full paths off: with short names `/guests/platform-admins` is
+  `platform-admins` too, and whoever may make a group below `/guests` could then make administrators.
+- **No claim that a person can edit.** Whoever may name groups at the issuer gives out these roles. A mapper that writes
+  an attribute of a person's own profile into the claim gives him each role that he types.
+- **A long list of groups.** The token goes into a header, and many proxies take 8 KiB of one and answer 400 for more.
+  Some issuers leave out a claim that is too long, and then the person has no group here. Have the issuer send what this
+  site needs alone. At Keycloak: make roles of the client, give them to the groups, and take the mapper
+  `oidc-usermodel-client-role-mapper` with the claim name `groups` in place of the one above. The name of a group is
+  then that of the role.
+- **Each client whose tokens the site takes sends the claim.** A token without it says that the person is in no group,
+  so his next ticket or run goes on without his roles.
+- **Finish only a sign-in that you began.** Whoever talks you into opening his address and confirming his code acts as
+  you then, and can approve as you. Leave `offline_access` out of the scopes where people approve: it makes a sign-in
+  last for weeks.
+
+An administrator can bind people by `sub` and make service tokens. Those stay when he leaves the group: look for what he
+did in the chain (`aiopsctl audit export`).
+
+**When somebody leaves.** A role by group ends at the issuer. One that `--admin`, `--approver` or the values of the chart
+gave ends with the next start of the server whose settings name the person no more, also where an administrator bound him
+to the same role by hand. One that was only bound by hand ends by `DELETE` in place of `PUT` on the route under
+[More people](#check-the-site). That route keeps the last person who is bound as `tenant-admin`, also where a group has
+administrators, so that a site whose issuer stops sending groups still has one: bind another person first, such as
+yourself, and then delete.
+
+**To sign in**, once the site is up, on any machine that has `aiopsctl`:
+
+```sh
+aiopsctl login https://aiops.example.com
+aiopsctl whoami
+```
+
+`login` prints an https address and a code. Open the address in any browser, on this machine or on a phone, and confirm
+the code; over ssh it is the same. The command keeps the sign-in in `~/.config/aiops`, for you alone, and renews it by
+itself until the session at the issuer ends. `whoami` prints your subject, `<issuer>#<sub>`, and your groups as the
+token has them, which is the first thing to look at where a role is missing. `aiopsctl token` prints the token, for a
+script and for `curl`, and `aiopsctl logout` ends the sign-in. A site whose rules forbid the device grant leaves the
+client out, and people put a token of the issuer into `AIOPS_API_TOKEN`, which goes before a sign-in everywhere.
 
 ## Part A: one virtual machine
 
@@ -76,11 +162,17 @@ deploy/compose/self-host-full/prepare.sh \
   --home "$AIOPS_HOME" --state /srv/aiops/state --bootstrap <release>/bootstrap.sql \
   --edge-host aiops.example.com \
   --platform-health https://pager.example.org/<token> \
-  --issuer https://login.example.org/realms/it --audience aiops --admin <sub of the first administrator> --approver <sub of another person> \
+  --issuer https://login.example.org/realms/it --audience aiops --client-id aiops --group admin=/platform-admins --group approver=/change-approvers \
   --model-url https://models.example.com/v1 --model <id> --model-price 0.5,0.05,1.5 --model-key <file> \
   --cluster prod=prod \
   --notices https://hooks.example.org/<token>
 ```
+
+`--group` is there as often as needed, with `admin=`, `operator=`, `approver=` or `viewer=` and the name of a group.
+Where your issuer has no groups, name people by their claim `sub`: `--admin <sub>` and `--approver <sub>`. Each run with
+`--issuer` replaces what the one before said of the people, and whom it names no more has no role by it from the next
+start of the server on. `--groups-claim` is for a claim of another name than
+`groups`, and `--scopes` for other scopes than `openid`.
 
 `--edge-host` is the name by which hosts reach the gateway. To let other machines reach it, set
 `AIOPS_EDGE_ADDRESS=0.0.0.0` in the environment of this command. `--model-price` has the dollars for a million tokens
@@ -102,13 +194,16 @@ docker compose --env-file /srv/aiops/state/.env -f deploy/compose/self-host-full
 
 **5. Connect.** The rows of the kernel, the dashboards and the watch over the page path need service tokens, which
 only a running site can make. The first one is there five to ten minutes after the first start, and the script waits
-for it. `AIOPS_API_TOKEN` is a token of the first administrator, as your issuer gives it for the audience.
-Where your issuer gives tokens for a few minutes only, run it again with a new one when it says 401.
+for it. Sign in as an administrator first. Until the site has started, `login` says that it is not there: try again.
 
 ```sh
-export AIOPS_API_TOKEN=<token>
+aiopsctl login http://127.0.0.1:8080
 deploy/helm/aiops/connect.sh --state /srv/aiops/state
 ```
+
+The script asks `aiopsctl token` before each call, so a token of a few minutes does. It takes the sign-in to
+`http://127.0.0.1:8080`; if you signed in at another address of this site, set `AIOPS_API_URL` to that. With a token in `AIOPS_API_TOKEN` it takes that one, and says
+so when it ends.
 
 It hands over the key of the model and the credential of the cluster too, removes them from the disk, and prints the
 one command that starts what has to read a new token. Run that. The tokens live for 365 days. Thirty days before one
@@ -181,7 +276,12 @@ PGOPTIONS='-c aiops.bootstrap_role_prefix=aiops_' psql -v ON_ERROR_STOP=1 -h db.
 platformHealth: {receiver: {secret: aiops-alert-router}}
 networkPolicy: {clusterRanges: [<nodes>, <pods>, <services>]}
 kernel:
-  people: {issuer: "https://login.example.org/realms/it", audience: aiops, admins: ["<sub of the first administrator>"], approvers: ["<sub of another person>"]}
+  people:
+    issuer: "https://login.example.org/realms/it"
+    audience: aiops
+    login: {clientID: aiops}
+    # Or people by their claim sub, beside the groups or in their place: admins: [<sub>], approvers: [<sub>].
+    groups: {admins: [/platform-admins], approvers: [/change-approvers]}
   model: {url: "https://models.example.com/v1", id: "<id>", price: {input: "0.5", cachedInput: "0.05", output: "1.5"}, apiKey: {secret: aiops-model, key: api-key}}
   notices: true
   # The name that the label cluster of the alerts of this cluster has, and the namespaces whose workloads an
@@ -211,11 +311,16 @@ notes name each value that is not set, and what stands still without it.
 Once a day the site asks the project for its newest version, and first after a whole day. `updateCheck: "off"` under
 `kernel` of the values [turns that off](#the-update-check).
 
-**4. Connect.** As in part A, a running site makes its own tokens. The script reaches it with your `kubectl`.
+**4. Connect.** As in part A, a running site makes its own tokens. The script reaches it with your `kubectl`. The key
+of the model waits in a directory as `<plugin>/<name of the secret>`. Sign in as an administrator first, at the address
+where people reach the site, or at `http://127.0.0.1:8080` beside `kubectl -n aiops port-forward service/kernel 8080`.
+`AIOPS_API_URL` is that address, by which the script knows which of your sign-ins is the one of this site.
 
 ```sh
-export AIOPS_API_TOKEN=<token of the first administrator>
-sh connect.sh --chart aiops
+mkdir -p secrets/llm-provider-openai-compatible
+cp <file with the key> secrets/llm-provider-openai-compatible/api-key
+aiopsctl login https://aiops.example.com
+AIOPS_API_URL=https://aiops.example.com sh connect.sh --chart aiops --secrets secrets
 ```
 
 With `--secrets secrets` it also hands over the secrets of the plugins, each in a file `secrets/<plugin>/<name of the secret>`.
@@ -302,11 +407,13 @@ the store, which are as good.
 
 ## Check the site
 
-`AIOPS_API_URL` is where people reach the public listener. On the machine of part A it is this address; on a cluster
-it is that of your ingress in front of the service `kernel`, port 8080.
+`AIOPS_API_URL` is where people reach the public listener. On the machine of part A it is this address; on a cluster it
+is that of your ingress in front of the service `kernel`, port 8080. Without it `aiopsctl` takes the site of the last
+login.
 
 ```sh
 export AIOPS_API_URL=http://127.0.0.1:8080
+aiopsctl login
 aiopsctl ask 'Which hosts do you see?'
 aiopsctl incident list
 ```
@@ -338,12 +445,14 @@ helm install aiops-agent aiops-agent-0.1.1.tgz -n telemetry -f agent.yaml --set 
 `kernel.clusterName` in part B. The token lives one hour and serves one enrolment by default.
 The operator in the chart has administrator rights on the cluster; the chart's notes say so.
 
-**More people.** The first administrator has the roles `tenant-admin` and `operator`, and gives others `viewer`,
-`operator`, `approver` or `tenant-admin`. The subject is `<issuer>#<sub>` with each character outside of letters,
-digits and `-._~` written as `%XX`, and the route is on the internal listener:
+**More people.** Give somebody a role at your issuer, by [a group](#the-people-and-their-issuer). For one person, such
+as one who works from Slack, an administrator binds `viewer`, `operator`, `approver` or `tenant-admin` to his subject.
+That is `<issuer>#<sub>`, as `aiopsctl whoami` prints it, with each character outside of letters, digits and `-._~`
+written as `%XX`, and the route is on the internal listener. The token goes in by a pipe, since every user of the machine
+can read the arguments of a command:
 
 ```sh
-curl --cacert <certificate> -X PUT -H "Authorization: Bearer $AIOPS_API_TOKEN" \
+printf 'Authorization: Bearer %s\n' "$(aiopsctl token)" | curl --cacert <certificate> -X PUT -H @- \
   "https://localhost:8081/v1/admin/bindings/<subject>/operator"
 ```
 
@@ -391,7 +500,7 @@ kernel:
 ```
 
 The credentials are yours, so no token is made: put each into `secrets/<plugin>/store-token` and run
-`sh connect.sh --chart aiops --secrets secrets --secrets-only`. `aiopsctl profile render --profile aiops-only --dump`
+`sh connect.sh --chart aiops --secrets secrets --secrets-only`, with `AIOPS_API_URL` as in part B. `aiopsctl profile render --profile aiops-only --dump`
 prints which row covers which signal.
 
 Your alert router watches the kernel, and the kernel your alert router. This prints the rules for your ruler, the routes
@@ -407,11 +516,12 @@ aiopsctl platform-health snippet --ingest https://aiops.example.com/v1/ingest/si
 kernel writes there by the row `telemetry-otlp` of the patch. Without the address they are left out, since a rule on a
 series that nobody writes fires for ever. Where the store asks for a credential, the printed patch says how the row gets it.
 
-The route reads its token from a file, which `--token-file` names. With the port-forward of
-[More people](#check-the-site) this makes one:
+The route reads its token from a file, which `--token-file` names. With the port-forward of [More
+people](#check-the-site) this makes one. The internal listener has no sign-in of its own, so the command gets the token
+of yours:
 
 ```sh
-SSL_CERT_FILE=ca.pem AIOPS_API_URL=https://localhost:8081 aiopsctl ingest-token create --name site-alert-router
+AIOPS_API_TOKEN=$(aiopsctl token) SSL_CERT_FILE=ca.pem AIOPS_API_URL=https://localhost:8081 aiopsctl ingest-token create --name site-alert-router
 ```
 
 Any name but `alert-router` does, in each profile. In `self-host-full` the platform makes a token of that name for its own

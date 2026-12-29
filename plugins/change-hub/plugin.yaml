@@ -87,6 +87,6 @@ requires:
     metrics: ["0.1"]
     signals: ["0.1"]
     sql: ["0.2"]
-    tenants: ["0.2"]
+    tenants: ["0.3"]
     tenanttrees: ["0.1"]
     verifiers: ["0.1"]

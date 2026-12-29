@@ -1583,7 +1583,7 @@ check-steps:
 	$(KC) lines sdk/def/blob/v0/conformance 500
 	$(KC) lines plugins/blob-s3:plugins/blob-s3/internal/s3 700 internal
 	$(KC) lines plugins/jobs-queue:plugins/jobs-queue/internal/core 2000 internal
-	$(KC) lines sdk/def/http/v0 200 fake conformance
+	$(KC) lines sdk/def/http/v0 300 fake conformance
 	$(KC) lines sdk/def/http/v0/fake 300
 	$(KC) lines sdk/def/http/v0/conformance 700
 	$(KC) lines sdk/def/gateway/v0 100 fake conformance
@@ -1694,14 +1694,14 @@ check-steps:
 	$(KC) lines plugins/sidecars-static 700
 	$(KC) lines sdk/def/tenants/v0:sdk/def/tenants/v0/internal 900 fake conformance internal
 	$(KC) lines sdk/def/tenants/v0/fake 600
-	$(KC) lines sdk/def/tenants/v0/conformance 900
+	$(KC) lines sdk/def/tenants/v0/conformance 1000
 	$(KC) lines plugins/tenant-handle 100
 	$(KC) lines sdk/def/tenantlifecycle/v0 250 fake conformance
 	$(KC) lines sdk/def/tenantlifecycle/v0/fake 200
 	$(KC) lines sdk/def/tenantlifecycle/v0/conformance 300
 	$(KC) lines plugins/tenant-lifecycle 500
 	$(KC) lines plugins/stack-provisioning:plugins/stack-provisioning/internal/stores 750 internal
-	$(KC) lines plugins/tenant-directory:plugins/tenant-directory/internal/directory 1200 internal
+	$(KC) lines plugins/tenant-directory:plugins/tenant-directory/internal/directory 1600 internal
 	$(KC) lines sdk/def/tenanttrees/v0 100 fake conformance
 	$(KC) lines sdk/def/tenanttrees/v0/fake 250
 	$(KC) lines sdk/def/tenanttrees/v0/conformance 300
@@ -1715,14 +1715,14 @@ check-steps:
 	$(KC) lines plugins/auth-keys 250
 	$(KC) lines sdk/gate 600
 	$(KC) lines sdk/guard 300
-	$(KC) lines sdk/def/identities/v0:sdk/def/identities/v0/internal 500 fake conformance internal
+	$(KC) lines sdk/def/identities/v0:sdk/def/identities/v0/internal 600 fake conformance internal
 	$(KC) lines sdk/def/identities/v0/fake 300
 	$(KC) lines sdk/def/identities/v0/conformance 1000
 	$(KC) lines plugins/identity 100
 	$(KC) lines plugins/identity-service-token 150
 	$(KC) lines plugins/identity-site-operator 150
 	$(KC) lines plugins/update-check:plugins/update-check/internal/check 700 internal
-	$(KC) lines plugins/identity-oidc:plugins/identity-oidc/internal/keys 500 internal
+	$(KC) lines plugins/identity-oidc:plugins/identity-oidc/internal/keys 600 internal
 	$(KC) lines sdk/def/pii/v0 100 fake conformance
 	$(KC) lines sdk/def/pii/v0/fake 200
 	$(KC) lines sdk/def/pii/v0/conformance 400
@@ -1767,6 +1767,7 @@ check-steps:
 	$(KC) lines plugins/command-dead-man 150
 	$(KC) lines plugins/command-change:plugins/command-change/internal/site 650 internal
 	$(KC) lines plugins/command-lease 200
+	$(KC) lines plugins/command-login 350
 	$(KC) lines plugins/command-incident:plugins/command-incident/internal/site 500 internal
 	$(KC) lines plugins/signal-core:plugins/signal-core/internal/core 1650 internal
 	$(KC) lines plugins/signal-ingest-alert-webhook 200
@@ -1893,7 +1894,8 @@ check-steps:
 	@# ADR-060 decision 35 and ADR-061, Consequences: the commands definition, its fake and its
 	@# suite; the cli row and each command row. command-plugin has its cap of the S3 exit
 	@# (ADR-064 decision 54).
-	$(KC) lines sdk/def/commands/v0 700 fake conformance
+	$(KC) lines sdk/def/commands/v0 700 fake conformance signin
+	$(KC) lines sdk/def/commands/v0/signin 400
 	$(KC) lines sdk/def/commands/v0/fake 200
 	$(KC) lines sdk/def/commands/v0/conformance 800
 	$(KC) lines plugins/cli 200

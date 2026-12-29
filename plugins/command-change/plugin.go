@@ -30,6 +30,7 @@ import (
 	approval "github.com/mutex-solutions/aiops-platform/sdk/def/approval/v0"
 	changes "github.com/mutex-solutions/aiops-platform/sdk/def/changes/v0"
 	commands "github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0/signin"
 	dialer "github.com/mutex-solutions/aiops-platform/sdk/def/dialer/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/entity"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -60,13 +61,15 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 		if cfg.URL == "" {
 			return nil
 		}
-		_, err := site.Address(cfg.URL)
-		return err
+		if _, err := signin.Address(cfg.URL); err != nil {
+			return fmt.Errorf("command-change: url: %w", err)
+		}
+		return nil
 	},
 	Apply: func(c *kernel.Context, cfg *Config) error {
 		r := commands.Key.Of(c)
 		for _, x := range specs() {
-			if err := r.Register(c, x.spec, command{site.Client{Dial: dialer.Key.Of(c), URL: cfg.URL, TokenFile: cfg.TokenFile}, x.run}); err != nil {
+			if err := r.Register(c, x.spec, command{site.Client{Site: signin.Site{Dial: dialer.Key.Of(c), URL: cfg.URL, TokenFile: cfg.TokenFile}}, x.run}); err != nil {
 				return err
 			}
 		}

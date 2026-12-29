@@ -85,7 +85,8 @@ type ticks struct{ clock.Clock }
 
 func (ticks) Now() time.Time { return time.Now() }
 
-func newSite(t *testing.T, config map[string]any) *site {
+// newSite mounts the row with config. authz is a provider of that key in place of the fake.
+func newSite(t *testing.T, config map[string]any, authz ...kernel.Plugin) *site {
 	t.Helper()
 	db := sqlfake.For(t, approval.Plugin)
 	s := &site{t: t, heard: map[string][]events.Event{}}
@@ -115,15 +116,18 @@ func newSite(t *testing.T, config map[string]any) *site {
 
 	root := kerneltest.New(t)
 	dir, tenantsPlugin := tenantsfake.New()
+	if len(authz) > 0 {
+		dir, tenantsPlugin = tenantsfake.NewFor(authz[0])
+	}
 	comp, compPlugin := compositionfake.New()
 	queue, jobsPlugin := jobsfake.New()
 	series, metricsPlugin := metricsfake.New()
 	_, identitiesPlugin := identitiesfake.New()
 	s.jobs, s.metrics = queue, series
-	kerneltest.Mount(root, db.Plugin, tenantsPlugin, compPlugin, jobsPlugin, metricsPlugin, identitiesPlugin, kernel.Define(kernel.Plugin{ID: "conformance/site",
+	kerneltest.Mount(root, append(authz, db.Plugin, tenantsPlugin, compPlugin, jobsPlugin, metricsPlugin, identitiesPlugin, kernel.Define(kernel.Plugin{ID: "conformance/site",
 		Provides: []kernel.AnyKey{audit.Key, events.Key, clock.Key}, Apply: func(c *kernel.Context, _ any) error {
 			return errors.Join(audit.Key.Provide(c, watchedAudit{s.chain, s}), events.Key.Provide(c, watchedEvents{emit, s}), clock.Key.Provide(c, ticks{}))
-		}}))
+		}}))...)
 	s.Site = conformance.Site{Root: root, Provider: root.Plugin(approval.Plugin, config), Config: config, Tenants: dir, Composition: comp,
 		Store: func(t *testing.T, tenant string, table def.Table) { dir.Config("", tenant, conformance.Overlay(table)) },
 		Lapse: func(t *testing.T, tenant, id string) {

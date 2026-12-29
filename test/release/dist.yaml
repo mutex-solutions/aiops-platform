@@ -50,6 +50,7 @@ modules:
   - github.com/mutex-solutions/aiops-platform/plugins/command-index
   - github.com/mutex-solutions/aiops-platform/plugins/command-key
   - github.com/mutex-solutions/aiops-platform/plugins/command-lease
+  - github.com/mutex-solutions/aiops-platform/plugins/command-login
   - github.com/mutex-solutions/aiops-platform/plugins/command-platform-health
   - github.com/mutex-solutions/aiops-platform/plugins/command-plugin
   - github.com/mutex-solutions/aiops-platform/plugins/command-profile

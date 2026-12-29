@@ -86,5 +86,5 @@ requires:
     oncallproviders: ["0.1"]
     signals: ["0.1"]
     tenantlifecycle: ["0.1"]
-    tenants: ["0.2"]
+    tenants: ["0.3"]
     tokens: ["0.1"]

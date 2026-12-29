@@ -273,21 +273,22 @@ func (d view) PutPlatformUser(ctx context.Context, u tenants.PlatformUser) error
 
 // DeletePlatformUser looks for another one in the turn of the platform, so of two at once one stays.
 func (d view) DeletePlatformUser(ctx context.Context, u tenants.PlatformUser) error {
-	return d.r.writePlatform(ctx, func(ctx context.Context, w *writes) error {
-		g := grant{u.Subject, string(u.Role)}
-		held, err := grants(ctx, w.tx, listUsers, none{})
-		if err != nil || !slices.Contains(held, g) {
-			return err
-		}
-		if len(held) == 1 {
-			return tenants.ErrLast
-		}
-		if _, err := sql.Exec(ctx, w.tx, dropUser, g); err != nil {
-			return err
-		}
-		w.said("platform_user.removed", g.Subject, map[string]string{"role": g.Role})
-		return nil
-	})
+	return d.r.writePlatform(ctx, func(ctx context.Context, w *writes) error { return expel(ctx, w, grant{u.Subject, string(u.Role)}) })
+}
+
+func expel(ctx context.Context, w *writes, g grant) error {
+	held, err := grants(ctx, w.tx, listUsers, none{})
+	if err != nil || !slices.Contains(held, g) {
+		return err
+	}
+	if len(held) == 1 {
+		return tenants.ErrLast
+	}
+	if _, err := sql.Exec(ctx, w.tx, dropUser, g); err != nil {
+		return err
+	}
+	w.said("platform_user.removed", g.Subject, map[string]string{"role": g.Role})
+	return nil
 }
 
 func admit(ctx context.Context, w *writes, u tenants.PlatformUser) error {
@@ -352,18 +353,39 @@ func (a authz) Check(ctx context.Context, subject string, p tenants.Permission) 
 		}
 		return denied
 	}
-	op := rolesOf
-	if p.Platform() {
-		ctx, op = a.r.asPlatform(ctx), usersOf
-	} else if h, _ := tenants.FromContext(ctx); h.Tenant() == "" || h == a.r.platform {
-		return denied
+	var held []tenants.Role
+	if p.Platform() { // by who is named for it alone, and by no group
+		ctx = a.r.asPlatform(ctx)
+		err = a.r.db.InTx(ctx, func(tx sql.Tx) error {
+			users, err := grants(ctx, tx, usersOf, ofSubject{subject})
+			held = named(users)
+			return err
+		})
+	} else {
+		held, err = a.r.roles(ctx, subject)
 	}
-	var held []grant
-	if err := a.r.db.InTx(ctx, func(tx sql.Tx) error { held, err = grants(ctx, tx, op, ofSubject{subject}); return err }); err != nil {
+	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(held, func(g grant) bool { return tenants.Role(g.Role).Allows(p) }) {
+	if !slices.ContainsFunc(held, func(r tenants.Role) bool { return r.Allows(p) }) {
 		return denied
 	}
 	return nil
+}
+
+func (a authz) Roles(ctx context.Context, subject string) ([]tenants.Role, error) {
+	leave, err := a.r.enter()
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	return a.r.roles(ctx, subject)
+}
+
+// named are the roles of held.
+func named(held []grant) (out []tenants.Role) {
+	for _, g := range held {
+		out = append(out, tenants.Role(g.Role))
+	}
+	return out
 }

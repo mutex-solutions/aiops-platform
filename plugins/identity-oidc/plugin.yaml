@@ -30,8 +30,21 @@ configSchema:
       default: 1m
       pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
       type: string
+    groupsClaim:
+      default: groups
+      type: string
     issuer:
       type: string
+    login:
+      additionalProperties: false
+      properties:
+        clientID:
+          type: string
+        scopes:
+          items:
+            type: string
+          type: array
+      type: object
     subjectClaim:
       default: sub
       type: string
@@ -43,4 +56,4 @@ requires:
   pluginApi: "0.6"
   definitions:
     dialer: ["0.1"]
-    identities: ["0.1"]
+    identities: ["0.2"]

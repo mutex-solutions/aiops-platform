@@ -93,7 +93,7 @@ func Run(t *testing.T, mount Mount) {
 			{"http.O7 a handler runs under the tenant of the caller", served},
 			{"http.O8 no handler runs without the permission of the route", forbidden},
 			{"http.O9 the handler of a mint point runs for whoever asks, under no tenant", minting},
-			{"http.O10 the public keys of the tokens are for everybody, and no other route is", open},
+			{"http.O10 the public keys and the way to sign in are for everybody, each on its listener, and no other route is", open},
 		} {
 			rec.Run(t, c.name, func(t *testing.T) { c.run(t, mount(t)) })
 		}
@@ -486,32 +486,43 @@ func minting(t *testing.T, s *Subject) {
 
 func open(t *testing.T, s *Subject) {
 	s.Keep(app, "", true)
-	a := s.row(t, app, "")
-	keys := httpdef.Route{Listener: httpdef.Edge, Pattern: httpdef.KeySet, Handler: nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
-		h, handled := tenants.FromContext(r.Context())
-		_, called := identities.FromContext(r.Context())
-		_, _ = fmt.Fprint(w, "keys ", h.Tenant(), handled, called)
-	})}
-	named, minted, elsewhere, other := keys, keys, keys, keys
-	named.Permission, minted.Mint, elsewhere.Listener, other.Pattern = tenants.IncidentsView, mint(t), httpdef.Public, "GET /.well-known/other.json"
-	for name, r := range map[string]httpdef.Route{"with a permission": named, "with a mint": minted, "on another listener": elsewhere, "under another path": other} {
-		if err := a.view.Handle(a.c, r); !errors.Is(err, httpdef.ErrRoute) {
-			t.Errorf("Handle of the public keys %s = %v; want ErrRoute", name, err)
+	m := mint(t)
+	for l, pattern := range map[httpdef.Listener]string{httpdef.Edge: httpdef.KeySet, httpdef.Public: httpdef.SignIn} {
+		a, path := s.row(t, app, ""), strings.TrimPrefix(pattern, "GET ")
+		s.answers(t, l, "GET", path, 404) // until the row has registered it
+		all := httpdef.Route{Listener: l, Pattern: pattern, Handler: nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+			h, handled := tenants.FromContext(r.Context())
+			_, called := identities.FromContext(r.Context())
+			_, _ = fmt.Fprint(w, "open ", h.Tenant(), handled, called)
+		})}
+		named, minted, other := all, all, all
+		named.Permission, minted.Mint, other.Pattern = tenants.IncidentsView, m, pattern+"/other"
+		closed := map[string]httpdef.Route{"with a permission": named, "with a mint": minted, "under another path": other}
+		for _, on := range []httpdef.Listener{httpdef.Public, httpdef.Internal, httpdef.Edge} {
+			if elsewhere := all; on != l {
+				elsewhere.Listener = on
+				closed["on "+string(on)] = elsewhere
+			}
 		}
-	}
-	a.handle(t, keys)
-	const path = "/.well-known/jwks.json"
-	for _, r := range []*nethttp.Request{httptest.NewRequest("GET", path, nil), s.As(httptest.NewRequest("GET", path, nil), "acme", "alice")} {
-		res := s.Do(httpdef.Edge, r)
-		b, _ := io.ReadAll(res.Body)
-		res.Body.Close()
-		if want := "keys false false"; res.StatusCode != nethttp.StatusOK || string(b) != want {
-			t.Errorf("the public keys = %d %q; want %q", res.StatusCode, b, want)
+		for name, r := range closed {
+			if err := a.view.Handle(a.c, r); !errors.Is(err, httpdef.ErrRoute) {
+				t.Errorf("Handle of %s for everybody %s = %v; want ErrRoute", pattern, name, err)
+			}
 		}
+		a.handle(t, all)
+		for _, r := range []*nethttp.Request{httptest.NewRequest("GET", path, nil), s.As(httptest.NewRequest("GET", path, nil), "acme", "alice")} {
+			res := s.Do(l, r)
+			b, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			if want := "open false false"; res.StatusCode != nethttp.StatusOK || string(b) != want {
+				t.Errorf("%s = %d %q; want %q", pattern, res.StatusCode, b, want)
+			}
+		}
+		s.answers(t, l, "POST", path, 404)
+		s.answers(t, httpdef.Internal, "GET", path, 404)
+		a.leave(t)
+		s.answers(t, l, "GET", path, 503)
 	}
-	s.answers(t, httpdef.Edge, "POST", path, 404)
-	a.leave(t)
-	s.answers(t, httpdef.Edge, "GET", path, 503)
 }
 
 func refused(t *testing.T, s *Subject) {

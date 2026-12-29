@@ -244,7 +244,7 @@ func TestAToolThatIsAway(t *testing.T) {
 	s.ends("r-1", "a", tools.OK)
 }
 
-type noAuthz struct{}
+type noAuthz struct{ tenants.Authz }
 
 func (noAuthz) Check(context.Context, string, tenants.Permission) error { return errDown }
 
@@ -261,6 +261,36 @@ func TestAuthzIsDown(t *testing.T) {
 	}
 	if got := s.records("acme"); len(got) != 1 || got[0].Detail["run"] != "r-1" || got[0].Detail["status"] != "unasked" || strings.Contains(line(got[0]), "SECRET") {
 		t.Errorf("the records are %v, want one for r-1 with the status unasked and no text of the call", got)
+	}
+}
+
+// marked is an authz that keeps whether each check asked for what was seen last.
+type marked struct {
+	tenants.Authz
+	seen *[]bool
+}
+
+func (m marked) Check(ctx context.Context, _ string, _ tenants.Permission) error {
+	*m.seen = append(*m.seen, tenants.OfLastSeen(ctx))
+	return nil
+}
+
+// The actor of a run is behind his request, so what his groups were last counts for the check of a tool, and
+// for nothing that the tool asks (ADR-071 decision 6).
+func TestTheMarkIsOfTheCheckAlone(t *testing.T) {
+	var seen []bool
+	s := newSite(t, map[string]any{}, nil, false, kernel.Define(kernel.Plugin{ID: "test/authz", Provides: []kernel.AnyKey{tenants.AuthzKey},
+		Apply: func(c *kernel.Context, _ any) error {
+			return tenants.AuthzKey.Provide(c, tenants.Authz(marked{seen: &seen}))
+		}}))
+	handed := true
+	s.adds("a", "").does(func(ctx context.Context) (*tools.InvokeResult, error) {
+		handed = tenants.OfLastSeen(ctx)
+		return &tools.InvokeResult{Body: "read"}, nil
+	})
+	s.ends("r-1", "a", tools.OK)
+	if len(seen) == 0 || slices.Contains(seen, false) || handed {
+		t.Errorf("the checks have the mark %v, and the tool has it: %t", seen, handed)
 	}
 }
 

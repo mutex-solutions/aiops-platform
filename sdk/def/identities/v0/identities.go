@@ -35,7 +35,7 @@ import (
 // Key is the identities key, class Ps (00-decisions.md section 4.1).
 var Key = kernel.NewKey[Registry]("identities", 0, kernel.ProviderBound(), kernel.Signed())
 
-// Caller is who a request is from: Tenant, Subject, Verified, Permission and Verifier. The zero Caller is nobody.
+// Caller is who a request is from: Tenant, Subject, Verified, Permission, Verifier and Groups. The zero Caller is nobody.
 type Caller = internal.Caller
 
 // Claim is what a verifier reads from a valid credential: the tenant and the subject that
@@ -50,11 +50,15 @@ type Caller = internal.Caller
 //
 // Verifier is written by the dispatcher over whatever a verifier says there: the composed id of the
 // row of the site that vouched, "" where several did.
+//
+// Groups are those that the credential itself says the subject is in, by the names of its issuer.
+// They are text of a stranger, and authz says what one of them gives (added at 0.2; ADR-071).
 type Claim struct {
 	Tenant, Issuer, Subject string
 	Verified                bool
 	Permission              tenants.Permission
 	Verifier                string
+	Groups                  []string
 }
 
 // SiteOperator is the row of aiops-selfhost whose verifier knows the site operator, aiopsctl as the
@@ -128,7 +132,7 @@ type Registry interface {
 	Register(c *kernel.Context, name string, v Verifier) error
 	// Verify asks every verifier that knows a credential of r who r is from. They must agree
 	// on the tenant, the issuer and the subject, and the caller is verified when each of them
-	// says so; it has the permission of the credential on the same terms. Every error is a refusal: ErrUnavailable, that of a ctx that is done, or
+	// says so; it has the permission of the credential, and its groups, on the same terms. Every error is a refusal: ErrUnavailable, that of a ctx that is done, or
 	// ErrRejected. It leaves r as it is, its body unread.
 	Verify(ctx context.Context, r *http.Request) (Caller, error)
 	// Inventory returns every registration, sorted by name, then tenant.
@@ -166,7 +170,7 @@ func (r registry) Verify(ctx context.Context, req *http.Request) (Caller, error)
 	if err != nil {
 		return Caller{}, err
 	}
-	return internal.New(claim.Tenant, claim.PlatformSubject(), claim.Verified, claim.Permission, claim.Verifier), nil
+	return internal.New(claim.Tenant, claim.PlatformSubject(), claim.Verified, claim.Permission, claim.Verifier, claim.Groups), nil
 }
 
 // tenantID is the format of a tenant id (00-decisions.md section 5.1). It admits none of what

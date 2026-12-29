@@ -133,12 +133,12 @@ func (r *row) may(ctx context.Context, subject string, roles []string) error {
 	if err := r.authz.Check(ctx, subject, tenants.ApprovalsDecide); err != nil || len(roles) == 0 {
 		return err
 	}
-	bound, err := r.dir.Bindings(ctx)
+	held, err := r.authz.Roles(ctx, subject)
 	if err != nil {
 		return err
 	}
 	for _, role := range roles {
-		if !slices.Contains(bound, tenants.Binding{Subject: subject, Role: tenants.Role(role)}) {
+		if !slices.Contains(held, tenants.Role(role)) {
 			return fmt.Errorf("%w: the tier asks for the role %s", tenants.ErrDenied, role)
 		}
 	}
