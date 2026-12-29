@@ -223,7 +223,8 @@ refuses a lower serial and an expired document.
 
 ## Or give a pack to this repository
 
-The project can keep a pack for you, under `contrib/` of this repository, by a pull request. Its id is `contrib/<name>`, its directory is
+The project can keep a pack for you, under `contrib/` of this repository, by a pull request as [CONTRIBUTING.md](../../CONTRIBUTING.md) has it: with
+signed-off commits and an entry for the change log. Its id is `contrib/<name>`, its directory is
 `contrib/<name>`, and it has no `go.mod`. From `contrib/` of a checkout:
 
 ```sh
