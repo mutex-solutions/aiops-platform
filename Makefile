@@ -598,9 +598,9 @@ release-publish:
 	GOFLAGS= GOTOOLCHAIN=$(COSIGN_TOOLCHAIN) GOBIN=$$b go install -trimpath $(COSIGN) || exit 1; \
 	COSIGN="$$b/cosign" scripts/release/publish.sh "$(RELEASE_VERSION)" "$(RELEASE_IMAGES)" "$(RELEASE_FILES)" "$${CONFIRMATION:-}"
 
-# How each recipe downloads a file, with its name and its address after it. A transfer that
-# is cut off, or that stands still for half a minute, begins again; the SHA-256 that follows it judges what came.
-DOWNLOAD := curl -fsSL --connect-timeout 30 --speed-limit 10000 --speed-time 30 --retry 5 --retry-all-errors -o
+# How each recipe downloads a file, with its name and its address after it. A transfer that is cut off or crawls
+# goes on over another connection, and not for ever; the SHA-256 that follows it judges what came.
+DOWNLOAD := $(CURDIR)/scripts/ci/download.sh
 
 # The HTTP suite of the gateway definition on the pinned gateway proxy (register entry
 # gateway-proxy): its release binary, fetched by version and by SHA-256 into $(RUNTIME_DIR),
