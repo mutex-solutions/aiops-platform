@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Which jobs of ci.yml a pull request needs, the verdict of the required check over them, and its title.
 
-  changes.py detect     prints tier=full|chart|docs for the job changes (EVENT_NAME; in a checkout of the merge commit)
-  changes.py classify   the same for a list of paths on stdin, to try a change:
+  changes.py detect     prints the tier of a pull request for the job changes (EVENT_NAME, MERGE_QUEUE, FULL_CI; in a
+                        checkout of the merge commit)
+  changes.py classify   prints tier=full|chart|docs for a list of paths on stdin, to try a change:
                         git diff --name-only --no-renames origin/main...HEAD | scripts/ci/changes.py classify
   changes.py gate       reads NEEDS, toJSON(needs) of the job gate, and fails unless each job passed, or was
                         skipped and the tier did not ask for it
@@ -12,7 +13,9 @@
                         sign-off of its author (ADR-050)
   changes.py test       checks itself
 
-A push, a merge group, any doubt about the diff and any path outside the two smaller tiers run everything.
+A push, a merge group, any doubt about the diff and any path outside the two smaller tiers run everything. Where the
+merge queue is on, it does that for a pull request, which itself runs the tier quick, or quick-chart, in place of full.
+A push of what the queue has tested is the tier verified (merge_group.py).
 A merge group has no single pull request title or fork to check; those checks belong to the pull request.
 """
 import json
@@ -39,6 +42,17 @@ CHART = re.compile(
 # TestTheGate holds these sets to the job conditions in ci.yml.
 ALWAYS = {"hygiene", "test", "race", "race-long", "s1-suites", "oracle"}
 CHART_JOBS = {"charts", "charts-install"}
+QUICK_JOBS = {"plugin-check", "python", "dashboard-suite", "rule-lint", "templates"}
+# The jobs of each tier; full is all of them.
+TIERS = {
+    "verified": {"hygiene"},
+    "docs": ALWAYS,
+    "chart": ALWAYS | CHART_JOBS,
+    "quick": ALWAYS | QUICK_JOBS,
+    "quick-chart": ALWAYS | QUICK_JOBS | CHART_JOBS,
+}
+# What the chart jobs read, on the list CHART or not.
+CHART_INPUT = re.compile(r"(deploy/helm|agent/chart|test/deploy|test/internal/charts)/.*|docs/install/self-host-full\.md")
 # A pull request is squashed and its title is the commit. GitHub runs nothing for a commit with one of SKIPS.
 TITLE = re.compile(r"(feat|fix|chore|test|refactor|docs|style|perf|build|ci|revert)(\([^()]+\))?!?: \S.*")
 SKIPS = ("[skip ci]", "[ci skip]", "[no ci]", "[skip actions]", "[actions skip]")
@@ -51,6 +65,15 @@ def classify(paths):
     if paths and all(DOCUMENT.fullmatch(p) or CHART.fullmatch(p) for p in paths):
         return "chart"
     return "full"
+
+
+def pull_request(paths, merge_queue, full_ci):
+    tier = classify(paths)
+    if full_ci == "true":
+        return "full"
+    if tier != "full" or merge_queue != "on" or not any(paths):
+        return tier
+    return "quick-chart" if any(CHART_INPUT.fullmatch(p) for p in paths) else "quick"
 
 
 def titled(title):
@@ -75,32 +98,32 @@ def commits():
     return [c.split("\n", 2) for c in log.stdout.decode("utf-8", "replace").split("\0") if c]
 
 
-def detect(event):
+def detect(event, merge_queue=None, full_ci=None):
     if event != "pull_request":
         return "full"
     # The checkout of a pull request is its merge into the base, so the first parent is the base.
     diff = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"], capture_output=True)
     if diff.returncode:
         return "full"
-    return classify(diff.stdout.decode("utf-8", "replace").split("\0"))
+    return pull_request(diff.stdout.decode("utf-8", "replace").split("\0"), merge_queue, full_ci)
 
 
 def gate(needs):
-    """The jobs that hold the pull request back; empty when it may be merged."""
+    """The jobs that hold the run back; empty when the check passes."""
     changes = needs.get("changes", {})
     tier = changes.get("outputs", {}).get("tier")
-    if changes.get("result") != "success" or tier not in ("full", "chart", "docs"):
+    if changes.get("result") != "success" or tier not in ("full", *TIERS):
         return ["changes"]
     bad = []
     for job, n in needs.items():
-        asked = tier == "full" or job in ALWAYS or (tier == "chart" and job in CHART_JOBS)
+        asked = tier == "full" or job in TIERS[tier]
         if job != "changes" and not (n.get("result") == "success" or (n.get("result") == "skipped" and not asked)):
             bad.append(job)
     return sorted(bad)
 
 
 def test():
-    assert detect("push") == detect("merge_group") == "full"
+    assert detect("push", "on") == detect("merge_group", "on") == "full"
     assert classify(["CONTRIBUTING.md", ".github/ISSUE_TEMPLATE/bug.yml", "docs/changelog.d/x.md"]) == "docs"
     assert classify(["docs/adr/ADR-001-x.md", "SECURITY.md"]) == "docs"
     chart = "deploy/helm/aiops/"
@@ -113,6 +136,15 @@ def test():
                  chart + "files/alert-rules.sh", chart + "files/platform-page-path.yaml"):
         assert classify(["README.md", "test/deploy/setup_test.go", path]) == "full", path
     assert classify([]) == "full"
+    code, page = ["go.mod", "README.md"], "docs/install/self-host-full.md"
+    for paths, tier, queued in (([], "full", "full"), ([""], "full", "full"), (["README.md"], "docs", "docs"),
+                                ([chart + "Chart.yaml"], "chart", "chart"), (code, "full", "quick"),
+                                ([page], "full", "quick-chart"), (code + [chart + "connect.sh"], "full", "quick-chart"),
+                                (code + ["test/deploy/setup_test.go"], "full", "quick-chart")):
+        for off in (None, "", "off", "ON", "true"):
+            assert pull_request(paths, off, "false") == tier, (paths, off)
+        assert pull_request(paths, "on", "false") == queued, paths
+        assert pull_request(paths, "on", "true") == pull_request(paths, "", "true") == "full", paths
 
     def needs(tier, **results):
         return {"changes": {"result": "success", "outputs": {"tier": tier}}, **{j: {"result": r} for j, r in results.items()}}
@@ -123,6 +155,12 @@ def test():
     assert gate(needs("chart", charts="success", **{"charts-install": "success", "builder": "skipped"})) == []
     assert gate(needs("chart", charts="skipped", **{"charts-install": "skipped", "race": "skipped"})) == [
         "charts", "charts-install", "race"]
+    assert gate(needs("quick", python="success", builder="skipped", charts="skipped")) == []
+    assert gate(needs("quick", python="skipped", race="cancelled", oracle="skipped", builder="failure")) == [
+        "builder", "oracle", "python", "race"]
+    assert gate(needs("quick-chart", python="skipped", charts="skipped", builder="skipped")) == ["charts", "python"]
+    assert gate(needs("verified", hygiene="success", race="skipped", builder="skipped")) == []
+    assert gate(needs("verified", hygiene="skipped", race="cancelled")) == ["hygiene", "race"]
     assert gate(needs("full", builder="skipped")) == ["builder"]
     assert gate(needs("docs", builder="failure")) == ["builder"]
     assert gate(needs("none", hygiene="success")) == ["changes"]
@@ -141,11 +179,12 @@ def test():
 
 def main(command):
     if command == "detect":
-        print("tier=" + detect(os.environ.get("EVENT_NAME")))
+        print("tier=" + detect(*(os.environ.get(name) for name in ("EVENT_NAME", "MERGE_QUEUE", "FULL_CI"))))
     elif command == "classify":
         print("tier=" + classify(sys.stdin.read().splitlines()))
     elif command == "gate":
         needs = json.loads(os.environ["NEEDS"])
+        print("tier:", needs.get("changes", {}).get("outputs", {}).get("tier"))
         for job, n in sorted(needs.items()):
             print(f"{job}: {n.get('result')}")
         bad = gate(needs)
