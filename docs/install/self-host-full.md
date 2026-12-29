@@ -156,13 +156,15 @@ authority for the name in `--database`. With one of your own authority give `sec
 
 On the machine from which you run `kubectl`, set up `aiopsctl` as in the first step of part A, without the last command.
 
-**1. The secrets.** Run this once and keep `secrets.yaml` like a password.
+**1. The secrets.** Run this once and keep `secrets.yaml` like a password. A site whose Secrets come from GitOps or an
+external store applies no file: see [its section](#secrets-from-gitops-or-an-external-store).
 
 ```sh
 cd deploy/helm/aiops
 sh secrets.sh --database db.example.com:5432 --edge-host aiops.example.com --passwords passwords.sql \
   --platform-health https://pager.example.org/<token> --notices https://hooks.example.org/<token> > secrets.yaml
 kubectl apply -f secrets.yaml
+kubectl -n aiops create secret generic aiops-model --from-file=api-key=<file with the key of the model>
 ```
 
 Run `bootstrap.sql` of the release and then `passwords.sql` on the database `aiops`, as an administrator of the server.
@@ -180,13 +182,18 @@ platformHealth: {receiver: {secret: aiops-alert-router}}
 networkPolicy: {clusterRanges: [<nodes>, <pods>, <services>]}
 kernel:
   people: {issuer: "https://login.example.org/realms/it", audience: aiops, admins: ["<sub of the first administrator>"], approvers: ["<sub of another person>"]}
-  model: {url: "https://models.example.com/v1", id: "<id>", price: {input: "0.5", cachedInput: "0.05", output: "1.5"}}
+  model: {url: "https://models.example.com/v1", id: "<id>", price: {input: "0.5", cachedInput: "0.05", output: "1.5"}, apiKey: {secret: aiops-model, key: api-key}}
   notices: true
   # The name that the label cluster of the alerts of this cluster has, and the namespaces whose workloads an
   # approved action may change. This cluster is read without it.
   clusterName: prod
   leases: {enabled: true, namespaces: [shop]}
 ```
+
+`kernel.model.apiKey` names the Secret of the namespace `aiops` with the key of the model, and the key in it. For a model
+that asks for none leave out both this and the Secret. The kernel reads it at a start, so after a change run
+`kubectl -n aiops rollout restart deployment/kernel`. The value counts before a key that `connect.sh --secrets` handed
+over, so a site that did that may set it at any time.
 
 Hosts and other clusters reach the service `gateway`, port 8443, under the name of `--edge-host`, so set
 `gateway.service.type: LoadBalancer` or forward TCP to it: the TLS ends in the gateway. A cluster that watches itself needs no load balancer.
@@ -207,15 +214,15 @@ notes name each value that is not set, and what stands still without it.
 Once a day the site asks the project for its newest version, and first after a whole day. `updateCheck: "off"` under
 `kernel` of the values [turns that off](#the-update-check).
 
-**4. Connect.** As in part A, a running site makes its own tokens. The script reaches it with your `kubectl`. The key
-of the model waits in a directory as `<plugin>/<name of the secret>`.
+**4. Connect.** As in part A, a running site makes its own tokens. The script reaches it with your `kubectl`.
 
 ```sh
-mkdir -p secrets/llm-provider-openai-compatible
-cp <file with the key> secrets/llm-provider-openai-compatible/api-key
 export AIOPS_API_TOKEN=<token of the first administrator>
-sh connect.sh --chart aiops --secrets secrets
+sh connect.sh --chart aiops
 ```
+
+With `--secrets secrets` it also hands over the secrets of the plugins, each in a file `secrets/<plugin>/<name of the secret>`.
+Without `kernel.model.apiKey` the key of the model is one of them, `secrets/llm-provider-openai-compatible/api-key`.
 
 Now add `telemetryToken: true` under `kernel` in `values.yaml` and keep it there: an upgrade without it ends the watch over the page path.
 
@@ -230,8 +237,71 @@ says so 30 days before to whoever gets those of incidents, and has the command f
 An uninstall leaves the volumes of the stores and of the kernel, and the Secrets. The notes of the chart say how to
 list and delete the volumes.
 
-Back up the databases `aiops` and `dashboard`, the volumes of the object store and of the kernel, and `secrets.yaml`,
+Back up the databases `aiops` and `dashboard`, the volumes of the object store and of the kernel, and `secrets.yaml` or your store,
 whose `kek-key` opens what the database holds.
+
+## Secrets from GitOps or an external store
+
+The chart reads its Secrets by their names, and it does not matter who wrote them. The two exceptions are the receiver of
+`platformHealth.receiver`, whose Secrets the chart makes itself unless the receiver is `{secret: <name>}`, and the token of the
+account `aiops-lease-issuer`, which the cluster writes. So a site may have every Secret from its repository or from an external
+store, and then runs no `secrets.sh`. A pod whose Secret is not there yet waits for it. `aiops` is `controlNamespace` here, and
+`aiops-backends` the namespace of the release.
+
+| Secret, and its namespace | Keys | Written by | Form | After a change |
+|---|---|---|---|---|
+| `aiops-kernel` in `aiops` | `kek-key` | You, once | 32 random bytes, or their text in base64 as `openssl rand -base64 32` prints it, and never a password | Never change it: what the database holds sealed opens with this key alone. From the bytes to their base64 text is no change |
+| `aiops-kernel` in `aiops` | `sql-runtime-dsn`, `sql-platform-dsn`, `sql-migration-dsn`, `sql-role-admin-dsn` | You | `postgres://<login>:<password>@<host:port>/aiops?sslmode=verify-full`, with the logins `aiops_s_runtime_login`, `aiops_s_platform_login`, `aiops_s_migration_login` and `aiops_s_role_admin`, each with its password in the database | Start `kernel` |
+| `aiops-kernel` in `aiops` | `s3-endpoint`, `s3-bucket`, `s3-access-key`, `s3-secret-key` | You | For the bundled store `http://object-store.aiops.svc:8333` and `kernel`. The two keys are those of `aiops-object-store` | Start `kernel` |
+| `aiops-kernel` in `aiops` | `gateway-ca` | You | PEM: the authorities of the certificate of the gateway, and that of `internal-cert`, by which `connect.sh` checks the kernel | Start `kernel` |
+| `aiops-kernel` in `aiops` | `edge-cert`, `edge-key`, `internal-cert`, `internal-key` | You | PEM: a server certificate for `kernel-edge`, and one for `localhost` and `127.0.0.1`, each with its key | Start `kernel` |
+| `aiops-kernel` in `aiops` | `edge-url`, `metrics-query-url`, `logs-query-url`, `traces-query-url` | You | `https://<edge host>:8443`, by which agents reach the gateway; `https://gateway:8443/prometheus`; and twice `https://gateway:8443` | Start `kernel` |
+| `aiops-kernel` in `aiops` | `notices-url` | You, for `kernel.notices: true` | An http or https address | Start `kernel` |
+| `aiops-kernel` in `aiops` | `telemetry-authorization` | `connect.sh`, or you as below | `Bearer <service token>` | Start `kernel` |
+| The one that `kernel.model.apiKey` names, in `aiops` | The one that it names | You | The key of the model | Start `kernel` |
+| `aiops-gateway-tls` in `aiops` | `cert.pem`, `key.pem`, `edge-ca.pem` | You, or a certificate controller | PEM: a server certificate for `gateway`, `gateway-replicas` and each name by which agents come, its key, and the authority of `edge-cert`. `gateway.secretKeys` takes other names, such as `tls.crt` | The certificate and its key count at once. For `edge-ca.pem` start `gateway` |
+| `aiops-object-store` in `aiops` and in `aiops-backends` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | You | The same two texts in both, and in `aiops-kernel` | Start `object-store`, `kernel` and the four stores |
+| `aiops-alert-router` in `aiops-backends` | `alert-router.yaml` | You | The whole configuration of the alert router, as `secrets.sh --platform-health` writes it | Start `metrics-store` |
+| `aiops-alert-router` in `aiops` | `platform-health` | You | The https address of the webhook, or the fields of the receiver in YAML | Start `kernel` |
+| `aiops-dashboard-ui` in `aiops` | `admin-user`, `admin-password` | You | Text | Nothing: they count at the very first start alone |
+| `aiops-dashboard-ui` in `aiops` | `GF_DATABASE_URL`, `kernel-db-address`, `kernel-db-sslmode`, `kernel-db-password` | You | `postgres://dashboard:<password>@<host:port>/dashboard?sslmode=verify-full`; then `<host:port>`, `verify-full` and the password of the login `aiops_s_reader_login` | Start `dashboard-ui` |
+| `aiops-dashboard-ui` in `aiops` | `ca.pem` | You | PEM: the authority of the certificate of the gateway | Start `dashboard-ui` |
+| `aiops-dashboard-ui` in `aiops` | `service-token` | `connect.sh`, or you as below | A service token | Start `dashboard-ui` |
+| `aiops-authority` in `aiops` | `ca.pem`, `ca.key` | You, where `secrets.sh --renew` is to make the next certificate | PEM: the authority of the site with its key | No pod reads it |
+
+A value that is neither PEM nor YAML is one line with no line end behind it. `kek-key` in base64 and the key of the model may have
+one. "Start" is `kubectl -n <namespace> rollout restart deployment/<name>`, or `statefulset/<name>` for a store. A pod reads these
+values at a start, so a new one counts from then on.
+
+Keep the names of the table: `connect.sh` and the notes of the chart go by them. Where one has to differ, `kernel.secret`,
+`gateway.secret`, `objectStore.secret` and `platformHealth.receiver.secret` name it. That of the object store stands at
+`logsStore.singleBinary.extraEnvFrom` and `tracesStore.tempo.extraEnvFrom` too, and that of the dashboards at four places below
+`dashboardUi`. The profile `aiops-only` needs two of these Secrets, both in `aiops`: `aiops-object-store`, and `aiops-kernel` without
+`edge-cert`, `edge-key`, `edge-url`, `telemetry-authorization` and the address of a signal whose row your `kernel.patch` sets.
+
+What is off by default names a Secret of `aiops` in its own value, and you write each: `kernel.pullSecrets`, `envSecret` and `files.secret`
+of `harnessSidecar` and `oncallEngine`, and `identitySecret` of an entry of `plugins.remote`.
+
+**The first values.** The shortest way is one run of `secrets.sh` as in step 1 of part B, on a machine that may hold them. Put each value of
+`secrets.yaml` into your store and delete the file. The file has them in base64, so decode each. Take the text of `kek-key` as it
+stands there: that is its text form. `passwords.sql` still goes into the database.
+
+**The tokens.** Only a running site can make its service tokens, so this part is by hand once and again each year. Give `service-token` and
+`telemetry-authorization` any text at first, such as `none`. `connect.sh` leaves a key that has a text as it is, so it waits for the
+site, makes the tokens of the kernel's own rows, which are in the database, and patches no Secret. The two others you make, with
+`kubectl -n aiops port-forward deployment/kernel 8080` beside it, and put them into the store:
+
+```sh
+export AIOPS_API_URL=http://127.0.0.1:8080 AIOPS_API_TOKEN=<token of the first administrator>
+sh connect.sh --chart aiops
+aiopsctl service-token create --name dashboards --scope metrics:read --scope logs:read --scope traces:read --scope profiles:read
+aiopsctl service-token create --name kernel-telemetry --scope metrics:write
+```
+
+The first is `service-token`, and the second, behind the word `Bearer` and a space, `telemetry-authorization`. Once the Secrets have them, start
+`dashboard-ui` and set `kernel.telemetryToken: true`, which starts the kernel. A year later make the two again, store them, and then run
+`sh connect.sh --chart aiops --renew`. It writes tokens of its own into the two Secrets as well, and your controller puts back those of
+the store, which are as good.
 
 ## Check the site
 
@@ -349,3 +419,5 @@ SSL_CERT_FILE=ca.pem AIOPS_API_URL=https://localhost:8081 aiopsctl ingest-token 
 
 Any name but `alert-router` does, in each profile. In `self-host-full` the platform makes a token of that name for its own
 alert router and revokes every other one that has it, so a sender of yours with that name is refused there.
+
+The Grafana Labs Marks are trademarks of Grafana Labs, and are used with Grafana Labs' permission. We are not affiliated with, endorsed or sponsored by Grafana Labs or its affiliates.

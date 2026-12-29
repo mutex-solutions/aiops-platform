@@ -562,6 +562,25 @@ func TestConnectOnACluster(t *testing.T) {
 	}
 }
 
+// Where a store of the site writes the two Secrets, each key has a text from the start. The script then makes the tokens of the
+// kernel's own rows alone, and touches neither a Secret nor a workload.
+func TestConnectLeavesTheSecretsOfAStore(t *testing.T) {
+	s := newSite(t)
+	env, dir := s.cluster()
+	for _, name := range []string{"aiops-dashboard-ui", "aiops-kernel"} {
+		if err := os.WriteFile(dir+"/kube/"+name, []byte("bm9uZQ=="), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.connect(env, "--chart", "control")
+	if _, scopes, _ := s.has(); len(scopes) != len(queryRows) || !maps.Equal(s.tokens(), queryRows) {
+		t.Errorf("it makes %d tokens, and the query rows have %v", len(scopes), s.tokens())
+	}
+	if calls := read(t, dir+"/kube/calls"); strings.Contains(calls, "patch") || strings.Contains(calls, "rollout") {
+		t.Errorf("it asks\n%s", calls)
+	}
+}
+
 // A new token of the kernel is of no use before the kernel starts again, which an upgrade with the values that
 // the release has already does not do.
 func TestARenewalOnAClusterStartsTheKernel(t *testing.T) {

@@ -27,6 +27,8 @@ configSchema:
   properties:
     baseURL:
       type: string
+    key:
+      type: string
     keySecret:
       default: api-key
       type: string

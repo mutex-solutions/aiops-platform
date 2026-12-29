@@ -132,7 +132,7 @@ data:
     {{- end }}
     {{- with .model }}
     {{- if .url }}
-    - {id: llm-provider-openai-compatible, enabled: true, config: {baseURL: {{ .url | quote }}}}
+    - {id: llm-provider-openai-compatible, enabled: true, config: {baseURL: {{ .url | quote }}{{ if include "aiops.modelSecret" $ }}, key: "${file:model-api-key}"{{ end }}}}
     - id: llm-gateway
       config:
         models:
@@ -247,11 +247,17 @@ spec:
             - {name: tmp, mountPath: /tmp}
       volumes:
         - {name: home, persistentVolumeClaim: {claimName: kernel-home}}
-        {{- if $.Values.metricsStore.enabled }}
-        - {name: refs, projected: {defaultMode: 0440, sources: [{secret: {name: {{ .secret }}}}, {secret: {name: {{ dig "secret" "platform-health" (ternary $.Values.platformHealth.receiver dict (kindIs "map" $.Values.platformHealth.receiver)) }}, items: [{key: platform-health, path: platform-health}]}}]}}
-        {{- else }}
-        - {name: refs, secret: {secretName: {{ .secret }}, defaultMode: 0440}}
-        {{- end }}
+        - name: refs
+          projected:
+            defaultMode: 0440
+            sources:
+              - {secret: {name: {{ .secret }}}}
+              {{- if $.Values.metricsStore.enabled }}
+              - {secret: {name: {{ dig "secret" "platform-health" (ternary $.Values.platformHealth.receiver dict (kindIs "map" $.Values.platformHealth.receiver)) }}, items: [{key: platform-health, path: platform-health}]}}
+              {{- end }}
+              {{- with include "aiops.modelSecret" $ }}
+              - {secret: {name: {{ . | quote }}, items: [{key: {{ $.Values.kernel.model.apiKey.key | quote }}, path: model-api-key}]}}
+              {{- end }}
         - {name: patch, configMap: {name: kernel-patch}}
         {{- if .authorities }}
         - {name: authorities, configMap: {name: kernel-authorities}}

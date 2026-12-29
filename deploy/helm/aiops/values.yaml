@@ -58,7 +58,8 @@ kernel:
   pullPolicy: IfNotPresent
   pullSecrets: []
   # The Secret of the references of the profile: the connection strings, the key-encryption key, the
-  # object store and the certificates. secrets.sh writes it.
+  # object store and the certificates. secrets.sh writes it, or an external store does: the install page
+  # (docs/install/self-host-full.md, "Secrets from GitOps or an external store") lists each Secret with its keys.
   secret: aiops-kernel
   # Row patches in YAML, the layer above the profile and the bundles.
   patch: |
@@ -86,8 +87,10 @@ kernel:
   people: {issuer: "", audience: aiops, admins: [], approvers: []}
   # The model: a server of the OpenAI-compatible API, with its version, such as https://models.example.com/v1,
   # the id of the model there, and its price in dollars for a million tokens, each in quotes, "0" for one that
-  # costs nothing. Its key, where it asks for one, is handed over by connect.sh --secrets.
-  model: {url: "", id: "", price: {input: "", cachedInput: "", output: ""}, contextTokens: 32768, outputTokens: 4096}
+  # costs nothing. Its key, where it asks for one, stands in no value: apiKey names a Secret of controlNamespace and
+  # the key in it, {secret: model, key: api-key}, which the kernel reads when it starts. Without apiKey
+  # connect.sh --secrets hands it over.
+  model: {url: "", id: "", price: {input: "", cachedInput: "", output: ""}, contextTokens: 32768, outputTokens: 4096, apiKey: {secret: "", key: ""}}
   # The key notices-url of the Secret is where notifier-webhook posts the notices of incidents, approvals
   # and digests. secrets.sh writes it with --notices. Until this is true, no notice leaves.
   notices: false
