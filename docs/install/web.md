@@ -1,7 +1,7 @@
 # The web interface
 
 The server has pages for people, under `/ui/` of its public listener. The design is
-[ADR-072](../adr/ADR-072-web-interface.md).
+[ADR-072](https://github.com/mutex-solutions/aiops-platform/blob/main/docs/adr/ADR-072-web-interface.md).
 
 - **Now**: tickets that wait, pages that nobody acknowledged, whether anybody can be paged at all, open incidents.
 - **Incidents**: one incident with its alerts, what the investigation found, its change, its pages and its history. A
