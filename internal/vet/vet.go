@@ -383,6 +383,7 @@ type depUse struct{ where, call, key, text, in string }
 // decision 4). plugin-manager is the other, and refuses a purge where nothing can approve it (ADR-067
 // decisions 4 and 12). command-audit takes the dialer for audit export, beside audit verify, which needs none. content serves
 // the texts of the bundles without the two, and says that it cannot read a repository (ADR-053 decision 41).
+// stack-provisioning does its work while no notice can leave (ADR-068, the addition of 2026-12-29).
 // operations needs the registry of
 // agent compose in the composition of an agent host, which the launcher boots for it on a root
 // of its own. The proxy, aiops/remote, takes what the manifest of its row names, which the gate
@@ -412,6 +413,7 @@ var whenAllow = map[string][]string{
 	"aiops/plugin-inventory":          {modPath + "/sdk/def/harnesses/v0.Key"},
 	"aiops/plugin-index":              {modPath + "/sdk/def/dialer/v0.Key"},
 	"aiops/command-audit":             {modPath + "/sdk/def/dialer/v0.Key"},
+	"aiops/stack-provisioning":        {modPath + "/sdk/def/notifiers/v0.Key"},
 	"aiops/content":                   {modPath + "/sdk/def/dialer/v0.Key", modPath + "/sdk/def/secrets/v0.Key"},
 }
 
