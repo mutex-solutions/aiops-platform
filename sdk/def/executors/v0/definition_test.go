@@ -101,6 +101,8 @@ func TestOutcome(t *testing.T) {
 		{r, nil, changes.Outcome{Result: changes.ResultApplied, Receipt: r}}, {nil, nil, changes.Outcome{Result: changes.ResultLost}},
 		{r, errors.New("x"), changes.Outcome{Result: changes.ResultFailed, Reason: "x"}}, {nil, errors.New(""), changes.Outcome{Result: changes.ResultFailed, Reason: "the executor does not say why"}},
 		{nil, fmt.Errorf("%w: y", executors.ErrRefused), changes.Outcome{Result: changes.ResultRefused, Reason: "executors: the call wrote nothing: y"}},
+		{nil, fmt.Errorf("x after release: %w", kernel.ErrInactive), changes.Outcome{Result: changes.ResultLost}},
+		{nil, fmt.Errorf("%w: %w", executors.ErrRefused, kernel.ErrInactive), changes.Outcome{Result: changes.ResultRefused, Reason: "executors: the call wrote nothing: inactive context"}},
 	} {
 		if got := executors.Outcome(c.r, c.err); got != c.want || got.Check() != nil {
 			t.Errorf("Outcome(%v, %v) = %+v, want %+v", c.r, c.err, got, c.want)

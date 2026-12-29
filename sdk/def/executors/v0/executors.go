@@ -41,8 +41,8 @@ var (
 	// ErrParams refuses parameters outside the schema of the action.
 	ErrParams = errors.New("executors: the parameters do not fit the action")
 	// ErrRefused is the error of an Apply or a Rollback that wrote nothing, for a conflict or for a
-	// lease that it did not get: the change goes back for approval. Every other error says that the
-	// executor began to act.
+	// lease that it did not get: the change goes back for approval. kernel.ErrInactive leaves open
+	// whether it wrote. Every other error says that the executor began to act.
 	ErrRefused = errors.New("executors: the call wrote nothing")
 	// ErrSpec reports an executor whose catalogue or plan is not valid.
 	ErrSpec = errors.New("executors: the executor does not say what it does")
@@ -240,11 +240,14 @@ func Request(p changes.Plan) *PlanRequest {
 
 // Outcome is what an Apply or a Rollback that was called, and that returned in time, reports to the
 // ledger. A call that did not return in time or that panicked is changes.ResultLost, and one that
-// was never made changes.ResultRefused, which its dispatcher knows.
+// was never made changes.ResultRefused, which its dispatcher knows. kernel.ErrInactive is lost too: the
+// row of the executor ended before the write, or cut it, and the error does not say which.
 func Outcome(r *changes.Receipt, err error) changes.Outcome {
 	switch {
 	case errors.Is(err, ErrRefused):
 		return changes.Outcome{Result: changes.ResultRefused, Reason: reason(err)}
+	case errors.Is(err, kernel.ErrInactive):
+		return changes.Outcome{Result: changes.ResultLost}
 	case err != nil:
 		return changes.Outcome{Result: changes.ResultFailed, Reason: reason(err)}
 	case r == nil: // it may have written and does not say so

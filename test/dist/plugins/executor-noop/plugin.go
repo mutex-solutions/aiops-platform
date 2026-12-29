@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	changes "github.com/mutex-solutions/aiops-platform/sdk/def/changes/v0"
@@ -102,6 +103,7 @@ type Far struct {
 	blind       bool
 	stalled     chan struct{}
 	hung        map[string]chan struct{} // by tenant
+	hanging     atomic.Int32
 }
 
 // Traffic returns how many requests reached the far end, and how many of them write.
@@ -139,6 +141,9 @@ func (f *Far) Hang(tenant string) (release func()) {
 	return sync.OnceFunc(func() { f.mu.Lock(); defer f.mu.Unlock(); delete(f.hung, tenant); close(stop) })
 }
 
+// Hanging returns how many writes hang so now.
+func (f *Far) Hanging() int { return int(f.hanging.Load()) }
+
 var errFar = errors.New("executor-noop: the far end does not answer")
 
 // request is one request to the far end about a target of the tenant of ctx.
@@ -148,7 +153,9 @@ func (f *Far) request(ctx context.Context, target entity.Ref, write bool, do fun
 	stalled, hung := f.stalled, f.hung[h.Tenant()]
 	f.mu.Unlock()
 	if write && hung != nil {
+		f.hanging.Add(1)
 		<-hung
+		f.hanging.Add(-1)
 	}
 	if stalled != nil {
 		select {
