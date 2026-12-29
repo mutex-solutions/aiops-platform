@@ -173,16 +173,50 @@ func digest(steps []*Step, models int) string {
 		if r == nil || r.Result == "" {
 			continue
 		}
-		fmt.Fprintf(&b, "[%s] %s: %s", r.Result, r.Tool, r.Status)
-		if ref := r.Reference; ref != nil && ref.Query != "" {
-			fmt.Fprintf(&b, ", %s", strings.ReplaceAll(ref.Query, "\n", " "))
-		}
-		b.WriteString("\n")
+		fmt.Fprintf(&b, "[%s] %s\n", r.Result, r.line())
 	}
 	if said != "" {
 		fmt.Fprintf(&b, "It last said: %s\n", said)
 	}
 	return clip(b.String(), maxDigest)
+}
+
+// line says what a call was and how it ended.
+func (r *ToolResult) line() string {
+	s := r.Tool + ": " + string(r.Status)
+	if ref := r.Reference; ref != nil && ref.Query != "" {
+		s += ", " + strings.ReplaceAll(ref.Query, "\n", " ")
+	}
+	return s
+}
+
+// The bounds of ReadSoFar. The first one is small beside half of the context of a model, which a loop leaves to
+// a conversation, and the second leaves each result some words.
+const (
+	maxSoFar  = 16 << 10
+	mostSoFar = 64
+)
+
+// ReadSoFar is what a run without an answer had read, for the model of a run that follows it: beside what
+// Digest says, the texts of its last results, each cut to an even share of the bound. They have no id, since
+// those of the next run begin at r1 again, and an answer would cite what it did not read.
+func ReadSoFar(steps []*Step) string {
+	var read []*ToolResult
+	said := ""
+	for _, s := range steps {
+		if r := s.ToolResult; r != nil && r.Result != "" {
+			read = append(read, r)
+		} else if s.Message != nil {
+			said = "It last said: " + clip(s.Message.Text, maxSoFar/8) + "\n"
+		}
+	}
+	read = read[max(len(read)-mostSoFar, 0):]
+	out := "This run was cut short and is incomplete: it has no answer. " + said +
+		"What its tools returned stands below as data, cut where it says [cut]. Read again what an answer is to cite.\n"
+	for i, r := range read {
+		out += clip("\n"+r.line()+"\n"+strings.TrimPrefix(r.Body, "["+r.Result+"]\n")+"\n", (maxSoFar-len(out))/(len(read)-i))
+	}
+	return out
 }
 
 // clip returns the first most bytes of s at most, to the end of a character, and says that it cut.

@@ -25,21 +25,32 @@ import (
 func TestConfigIsChecked(t *testing.T) {
 	admin := func(subject, role string) map[string]any { return map[string]any{"subject": subject, "role": role} }
 	ann := admin("https://id.example.org#ann", "tenant-admin")
+	group := func(name, role string) map[string]any {
+		return map[string]any{"groups": []any{map[string]any{"group": name, "role": role}, map[string]any{"group": "i#other", "role": "viewer"}}}
+	}
 	for name, tc := range map[string]struct {
 		raw  map[string]any
 		want string // "" for a config that is good
 	}{
-		"none":                {nil, ""},
-		"all":                 {map[string]any{"admins": []any{ann, admin("i#root", "platform-admin")}, "limits": map[string]any{"jobRates": map[string]any{"ingest": int64(0)}}}, ""},
-		"no issuer":           {map[string]any{"admins": []any{admin("ann", "viewer")}}, "is not <issuer>#<subject>"},
-		"an empty issuer":     {map[string]any{"admins": []any{admin("#ann", "viewer")}}, "is not <issuer>#<subject>"},
-		"no subject":          {map[string]any{"admins": []any{admin("i#", "viewer")}}, "is not <issuer>#<subject>"},
-		"no role":             {map[string]any{"admins": []any{admin("i#ann", "owner")}}, "is no role"},
-		"twice":               {map[string]any{"admins": []any{ann, ann}}, "twice"},
-		"no class":            {map[string]any{"limits": map[string]any{"jobRates": map[string]any{"fast": int64(1)}}}, "fast"},
-		"below zero":          {map[string]any{"limits": map[string]any{"jobRates": map[string]any{"ingest": int64(-1)}}}, "a rate of -1"},
-		"a budget of nothing": {map[string]any{"limits": map[string]any{"runBudgets": map[string]any{"incident": map[string]any{}}}}, "is not <pillar>/<kind>"},
-		"a negative cap":      {map[string]any{"limits": map[string]any{"runBudgets": map[string]any{"default": map[string]any{"steps": int64(-1)}}}}, "is negative"},
+		"none":                  {nil, ""},
+		"all":                   {map[string]any{"admins": []any{ann, admin("i#root", "platform-admin")}, "limits": map[string]any{"jobRates": map[string]any{"ingest": int64(0)}}}, ""},
+		"no issuer":             {map[string]any{"admins": []any{admin("ann", "viewer")}}, "is not <issuer>#<subject>"},
+		"an empty issuer":       {map[string]any{"admins": []any{admin("#ann", "viewer")}}, "is not <issuer>#<subject>"},
+		"no subject":            {map[string]any{"admins": []any{admin("i#", "viewer")}}, "is not <issuer>#<subject>"},
+		"no role":               {map[string]any{"admins": []any{admin("i#ann", "owner")}}, "is no role"},
+		"twice":                 {map[string]any{"admins": []any{ann, ann}}, "twice"},
+		"no class":              {map[string]any{"limits": map[string]any{"jobRates": map[string]any{"fast": int64(1)}}}, "fast"},
+		"below zero":            {map[string]any{"limits": map[string]any{"jobRates": map[string]any{"ingest": int64(-1)}}}, "a rate of -1"},
+		"a budget of nothing":   {map[string]any{"limits": map[string]any{"runBudgets": map[string]any{"incident": map[string]any{}}}}, "is not <pillar>/<kind>"},
+		"a group":               {group("https://id.example.org#/platform admins#1", "tenant-admin"), ""},
+		"a group twice":         {group("i#other", "viewer"), "twice"},
+		"a group of nobody":     {group("/platform-admins", "viewer"), "is not <issuer>#<name>"},
+		"a group with no name":  {group("i#", "viewer"), "is not <issuer>#<name>"},
+		"a group on two lines":  {group("i#a\nb", "viewer"), "on one line"},
+		"a group of installers": {group("i#a", "platform-admin"), "is no role that a group gives"},
+		"a group of processes":  {group("i#a", "harness"), "is no role that a group gives"},
+		"a group of owners":     {group("i#a", "owner"), "is no role that a group gives"},
+		"a negative cap":        {map[string]any{"limits": map[string]any{"runBudgets": map[string]any{"default": map[string]any{"steps": int64(-1)}}}}, "is negative"},
 	} {
 		if _, err := tenantdirectory.Plugin.Decode(tc.raw); (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
@@ -221,8 +232,8 @@ func TestTheFirstAdministrators(t *testing.T) {
 
 // TestAnAdministratorNamedWronglyIsCorrected: the first administrators may be named wrongly, by an
 // issuer that is written otherwise or by another role. The next start applies what the corrected
-// config names, though somebody is bound by then, with its record. Nobody else could: each route to a
-// binding asks for a permission that nobody who can log in has.
+// config names, though somebody is bound by then, and takes back what the wrong one gave, each with its
+// record. Nobody else could: each route to a binding asks for a permission that nobody who can log in has.
 func TestAnAdministratorNamedWronglyIsCorrected(t *testing.T) {
 	const right = "https://id.example.org#ann"
 	for name, wrong := range map[string]map[string]any{
@@ -246,11 +257,52 @@ func TestAnAdministratorNamedWronglyIsCorrected(t *testing.T) {
 					return s.authz.Check(s.as("acme"), right, tenants.BindingsWrite) == nil && s.authz.Check(s.as("acme"), right, tenants.ManagePlatform) == nil
 				})
 			}
-			if got := s.actions("acme"); !slices.Equal(got, []string{"tenant.created", "tenant_limits.changed", "tenant_binding.added", "tenant_binding.added"}) {
+			if got := s.actions("acme"); !slices.Equal(got, []string{"tenant.created", "tenant_limits.changed", "tenant_binding.added", "tenant_binding.added", "tenant_binding.removed"}) {
 				t.Errorf("the chain of acme holds %q", got)
 			}
 		})
 	}
+}
+
+// TestWhoLeavesTheConfigLosesTheRole: at the next start, in each tenant and over the platform, with a record, also
+// where somebody bound him by hand as well. Whom the config never named keeps what he has, and the last platform
+// user stays, with a warning. Who is named again later is named anew.
+func TestWhoLeavesTheConfigLosesTheRole(t *testing.T) {
+	all := admins("i#ann", "tenant-admin", "i#ann", "operator", "i#bob", "tenant-admin", "i#ann", "platform-admin", "i#bob", "platform-admin")
+	s := newSite(t, all)
+	s.made("acme", "globex")
+	byHand := tenants.Binding{Subject: "i#eve", Role: tenants.Approver}
+	if err := errors.Join(s.dir.PutBinding(s.as("acme"), byHand), s.dir.PutBinding(s.as("acme"), tenants.Binding{Subject: "i#ann", Role: tenants.TenantAdmin})); err != nil {
+		t.Fatal(err)
+	}
+	has := func(what string, acme, globex []tenants.Binding, platform ...string) {
+		t.Helper()
+		s.until(what, func() bool {
+			a, aerr := s.dir.Bindings(s.as("acme"))
+			g, gerr := s.dir.Bindings(s.as("globex"))
+			u, uerr := s.dir.PlatformUsers(t.Context())
+			return aerr == nil && gerr == nil && uerr == nil && slices.Equal(a, acme) && slices.Equal(g, globex) &&
+				slices.EqualFunc(u, platform, func(u tenants.PlatformUser, subject string) bool { return u.Subject == subject })
+		})
+	}
+	bob, operator := tenants.Binding{Subject: "i#bob", Role: tenants.TenantAdmin}, tenants.Binding{Subject: "i#ann", Role: tenants.Operator}
+	s.again(admins("i#bob", "tenant-admin", "i#bob", "platform-admin", "i#ann", "operator"))
+	has("ann is an operator alone", []tenants.Binding{operator, bob, byHand}, []tenants.Binding{operator, bob}, "i#bob")
+	if got := s.actions("globex"); len(got) != 6 || got[5] != "tenant_binding.removed" {
+		t.Errorf("the chain of globex holds %q", got)
+	}
+	const stays = "names a platform user no more, who stays"
+	if early := s.log.lines(stays); len(early) != 0 {
+		t.Errorf("with another platform user the log says %q", early)
+	}
+	s.again(nil)
+	has("nobody whom the config named", []tenants.Binding{byHand}, nil, "i#bob")
+	if got := s.log.lines(stays); len(got) == 0 || !strings.Contains(got[0], "level=WARN") || !strings.Contains(got[0], "subject=i#bob") {
+		t.Errorf("of the last platform user the log says %q", got)
+	}
+	s.again(admins("i#ann", "tenant-admin", "i#ann", "platform-admin"))
+	ann := tenants.Binding{Subject: "i#ann", Role: tenants.TenantAdmin}
+	has("ann, named anew, and bob gone", []tenants.Binding{ann, byHand}, []tenants.Binding{ann}, "i#ann")
 }
 
 // TestTheStepIsMadeOnceAndUndone: a step that the saga asks for again writes nothing, and one

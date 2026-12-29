@@ -88,7 +88,15 @@ func TestATableNeverMixes(t *testing.T) {
 			}
 			return r
 		}, "that of the lab is"},
-		"a fourth run":                   {func(r []eval.Result) []eval.Result { r[0].Run.Run = 4; return r }, "no run of a reading"},
+		"a fourth run": {func(r []eval.Result) []eval.Result { r[0].Run.Run = 4; return r }, "no run of a reading"},
+		"a model that nobody pinned": {func(r []eval.Result) []eval.Result {
+			for i := range r {
+				if r[i].Arm == "open" {
+					r[i].Model = eval.Model{Unpinned: true, Repository: "example/model-a", Server: "hosted"}
+				}
+			}
+			return r
+		}, "an unpinned model is in no reading"},
 		"weights with no licence":        {func(r []eval.Result) []eval.Result { r[0].Model.Licence = ""; return r }, "model.licence"},
 		"an outcome of no list":          {func(r []eval.Result) []eval.Result { r[0].Outcome = "partly"; return r }, `unknown outcome "partly"`},
 		"a skip with no reason":          {func(r []eval.Result) []eval.Result { r[8].Reason = ""; return r }, "skipped with the reason"},

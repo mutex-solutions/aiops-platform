@@ -149,8 +149,24 @@ type Authz interface {
 	// The site operator (identities.IsSiteOperator), where the caller in ctx is that and has the
 	// subject, holds ManagePlugins and nothing else, whatever is bound to the subject (ADR-067
 	// decision 9).
+	//
+	// A provider may give a subject roles by the groups of its issuer too: by those of the caller in
+	// ctx where that is the subject, and by those that it saw last where ctx is of LastSeen (ADR-071).
 	Check(ctx context.Context, subject string, p Permission) error
+	// Roles returns the roles of the tenant of ctx by which Check answers for subject, sorted and
+	// each once: none for a ctx with no handle and for the site operator (added at 0.3).
+	Roles(ctx context.Context, subject string) ([]Role, error)
 }
+
+type lastSeen struct{}
+
+// LastSeen returns ctx for the one Check of somebody who acts behind his request: the actor of a run,
+// or who voted before. The groups that a provider of authz saw last of him count there for a while.
+// It is for no context that a tool or a handler gets (added at 0.3; ADR-071 decision 6).
+func LastSeen(ctx context.Context) context.Context { return context.WithValue(ctx, lastSeen{}, true) }
+
+// OfLastSeen reports to a provider of authz whether ctx is one of LastSeen.
+func OfLastSeen(ctx context.Context) bool { return ctx.Value(lastSeen{}) != nil }
 
 // BoundTenant is the view of one tenant inside its tree. It takes no tenant, and a handle in
 // the ctx of a call changes nothing.

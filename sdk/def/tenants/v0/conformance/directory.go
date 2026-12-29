@@ -285,6 +285,11 @@ func checks(t *testing.T, s *site) {
 	refused(t, "another subject", s.authz.Check(as(t, acme), "bob", tenants.ChatAsk), tenants.ErrDenied)
 	refused(t, "the role in another tenant", s.authz.Check(as(t, globex), "ann", tenants.ChatAsk), tenants.ErrDenied)
 	refused(t, "no handle", s.authz.Check(t.Context(), "ann", tenants.ChatAsk), tenants.ErrDenied)
+	for ctx, want := range map[context.Context][]tenants.Role{as(t, acme): {tenants.Operator}, as(t, globex): nil, t.Context(): nil} {
+		if roles, err := s.authz.Roles(ctx, "ann"); err != nil || !slices.Equal(roles, want) {
+			t.Errorf("Roles = %q, %v; want %q", roles, err, want)
+		}
+	}
 	if err := s.dir.DeleteBinding(as(t, acme), b); err != nil {
 		t.Fatal(err)
 	}
@@ -705,6 +710,8 @@ func afterRelease(t *testing.T, s *site) {
 	_, err = s.dir.PlatformUsers(t.Context())
 	refused(t, "PlatformUsers after release", err, kernel.ErrInactive)
 	refused(t, "Check after release", s.authz.Check(as(t, acme), "ann", tenants.ChatAsk), kernel.ErrInactive)
+	_, err = s.authz.Roles(as(t, acme), "ann")
+	refused(t, "Roles after release", err, kernel.ErrInactive)
 	if !s.dir.Enabled(as(t, acme), "row") {
 		t.Error("Enabled after release is false: a gate takes that for a listener that is off")
 	}

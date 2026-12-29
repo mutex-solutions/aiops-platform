@@ -92,7 +92,7 @@ func (v view) Request(ctx context.Context, q approval.Request) (approval.Ticket,
 		return approval.Ticket{}, err
 	}
 	now := r.now()
-	t := approval.Ticket{ID: strings.ToLower(rand.Text()), Digest: q.Digest, ActionClass: q.ActionClass, Targets: slices.Clone(q.Targets), Requester: q.Requester, Warning: q.Warning, Asked: q.Tier, State: approval.Open, Created: now}
+	t := approval.Ticket{ID: strings.ToLower(rand.Text()), Digest: q.Digest, ActionClass: q.ActionClass, Targets: slices.Clone(q.Targets), Requester: q.Requester, Warning: q.Warning, For: q.For, Asked: q.Tier, State: approval.Open, Created: now}
 	verdict, reason, err := r.ask(ctx, t)
 	if err != nil {
 		return approval.Ticket{}, err
@@ -165,7 +165,22 @@ func (r *row) joins(ctx context.Context, tx sql.Tx, t approval.Ticket, verdict a
 	return at, true, err
 }
 
-func (v view) Decide(ctx context.Context, id string, by identities.Caller, vote approval.Vote, digest [32]byte, source string) (approval.Ticket, error) {
+func (v view) Rule(ctx context.Context, t approval.Ticket) (approval.Tier, error) {
+	_, leave, err := v.r.enter(ctx)
+	if err != nil {
+		return approval.Tier{}, err
+	}
+	defer leave()
+	table, err := v.r.table(ctx)
+	if err != nil {
+		return approval.Tier{}, err
+	}
+	_, rule := table.At(t.ActionClass, t.Tier, false)
+	rule.Roles = slices.Clone(rule.Roles)
+	return rule, nil
+}
+
+func (v view) Decide(ctx context.Context, id string, by identities.Caller, vote approval.Vote, digest [32]byte, source string, read approval.Revision) (approval.Ticket, error) {
 	r := v.r
 	tenant, leave, err := r.enter(ctx)
 	if err != nil {
@@ -184,7 +199,7 @@ func (v view) Decide(ctx context.Context, id string, by identities.Caller, vote 
 		return approval.Ticket{}, err
 	}
 	for { // each turn but the last has met a vote or a raise that came in between, of which a ticket takes few
-		t, err := r.decide(ctx, table, id, who, vote, digest, source)
+		t, err := r.decide(ctx, table, id, who, vote, digest, source, read)
 		if err == nil {
 			return t, nil
 		}
@@ -198,8 +213,9 @@ func (v view) Decide(ctx context.Context, id string, by identities.Caller, vote 
 var errMoved = errors.New("approval: the ticket has changed since it was read")
 
 // decide is one attempt at the vote. The bindings and the gate are read before the transaction, which
-// holds a connection. A role that goes in between is what Recheck is for.
-func (r *row) decide(ctx context.Context, table approval.Table, id, who string, vote approval.Vote, digest [32]byte, source string) (approval.Ticket, error) {
+// holds a connection. A role that goes in between is what Recheck is for. seen is the revision that the
+// person read, "" for none.
+func (r *row) decide(ctx context.Context, table approval.Table, id, who string, vote approval.Vote, digest [32]byte, source string, seen approval.Revision) (approval.Ticket, error) {
 	t, err := view{r}.get(ctx, id)
 	if err == nil {
 		err = t.Admits(who, digest, r.now())
@@ -235,6 +251,10 @@ func (r *row) decide(ctx context.Context, table approval.Table, id, who string, 
 		if err := t.Admits(who, digest, now); err != nil {
 			return err
 		}
+		// Nobody changes the ticket from here to the end of the transaction, so what counts is what was read.
+		if seen != "" && t.Revision() != seen {
+			return approval.ErrRevision
+		}
 		if t.Tier > tier || len(rule.Roles) > 0 && !slices.Equal(t.Approvers(), read.Approvers()) {
 			return errMoved
 		}
@@ -265,10 +285,11 @@ func (r *row) decide(ctx context.Context, table approval.Table, id, who string, 
 }
 
 // gone are the people whose approval counts for t and who have no vote any more, or lack one of roles.
+// They are behind their requests, so what their groups were last counts (ADR-071 decision 6).
 func (r *row) gone(ctx context.Context, t approval.Ticket, roles []string) (map[string]bool, error) {
 	gone := map[string]bool{}
 	for _, who := range t.Approvers() {
-		if err := r.may(ctx, who, roles); errors.Is(err, tenants.ErrDenied) {
+		if err := r.may(tenants.LastSeen(ctx), who, roles); errors.Is(err, tenants.ErrDenied) {
 			gone[who] = true
 		} else if err != nil {
 			return nil, err

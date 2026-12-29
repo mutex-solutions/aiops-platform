@@ -463,7 +463,29 @@ func (d directory) PlatformUsers(ctx context.Context) ([]tenants.PlatformUser, e
 	}), nil
 }
 
+// authz reads the bindings alone: the fake knows no group.
 type authz struct{ view }
+
+func (a authz) Roles(ctx context.Context, subject string) (out []tenants.Role, err error) {
+	h, leave, err := a.enter(ctx, "Roles")
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	if _, err := a.of(h); a.f.broken && h.Tenant() != "" {
+		return nil, err
+	}
+	who, _ := identities.FromContext(ctx)
+	if t := a.f.tenants[h.Tenant()]; t != nil && !(identities.IsSiteOperator(who) && who.Subject() == subject) {
+		for b := range t.bindings {
+			if b.Subject == subject {
+				out = append(out, b.Role)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
 
 func (a authz) Check(ctx context.Context, subject string, p tenants.Permission) error {
 	method := "Check"

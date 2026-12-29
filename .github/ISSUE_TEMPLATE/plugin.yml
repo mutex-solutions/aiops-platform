@@ -1,0 +1,28 @@
+name: Plugin or connector
+description: A system the platform should work with, by a plugin or a connector pack
+title: "[plugin] "
+labels: [enhancement]
+body:
+  - type: input
+    id: system
+    attributes: {label: The system and its versions}
+    validations: {required: true}
+  - type: dropdown
+    id: form
+    attributes:
+      label: "Form, if you know it"
+      options: [I do not know, Connector pack with no code, Go plugin, Python plugin]
+    validations: {required: true}
+  - type: textarea
+    id: use
+    attributes: {label: What the platform should read from it or send to it}
+    validations: {required: true}
+  - type: textarea
+    id: api
+    attributes: {label: "Its API or MCP server, its licence, and what a read-only credential may do"}
+  - type: checkboxes
+    id: who
+    attributes:
+      label: Who writes it
+      options:
+        - label: I would like to write it

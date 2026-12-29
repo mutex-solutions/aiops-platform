@@ -1,0 +1,14 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <h1>Incidents</h1>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+<section class="panel" aria-label="Incidents, the newest first">
+  {{with .Incidents}}{{if .Note}}{{template "note" .Note}}{{else}}
+  {{if .List}}<ul class="rows">
+    {{range .List}}{{template "incidentRow" .}}{{end}}
+  </ul>{{else}}{{template "note" "There is no incident."}}{{end}}{{end}}{{end}}
+  {{if or .After .Older}}<p class="foot">{{if .After}}<a href="/ui/incidents">The newest</a> {{end}}{{if .Older}}The list is cut. <a href="/ui/incidents?after={{.Older}}">Older incidents</a>{{end}}</p>{{end}}
+</section>
+{{end}}{{end}}

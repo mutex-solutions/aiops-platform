@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +30,8 @@ import (
 
 	identityoidc "github.com/mutex-solutions/aiops-platform/plugins/identity-oidc"
 	dialerfake "github.com/mutex-solutions/aiops-platform/sdk/def/dialer/v0/fake"
+	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
+	httpfake "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0/fake"
 	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/conformance"
 	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
@@ -196,6 +199,9 @@ func MountIdentities(t *testing.T) (conformance.Subject, *kernel.Root) {
 		valid["a token of "+string(s.alg)] = conformance.Valid{Request: bearer(s.sign(i.claims(nil))), Claim: i.alice()}
 	}
 	valid["a token for us among others"] = conformance.Valid{Request: bearer(rs.sign(i.claims(map[string]any{"aud": []string{"other", "aiops"}, "tenant": "globex"}))), Claim: i.alice()}
+	grouped := i.alice()
+	grouped.Groups = []string{"/platform-admins", "a,b"}
+	valid["a token with groups"] = conformance.Valid{Request: bearer(rs.sign(i.claims(map[string]any{"groups": grouped.Groups}))), Claim: grouped}
 	refused := map[string]*http.Request{}
 	for name, token := range i.bad(rs) {
 		refused[name] = bearer(token)
@@ -460,24 +466,117 @@ func TestTheSubjectIsTheClaimOfTheRow(t *testing.T) {
 	}
 }
 
+// The groups are the list of texts of the one claim that the row names, in the token that it verified. With
+// anything else there the token is as good as before and names none.
+func TestTheGroupsAreThoseOfTheToken(t *testing.T) {
+	k := newSigner(t, "a", jose.ES256)
+	i := newIssuer(t, k)
+	who, admins := i.alice().PlatformSubject(), []string{"/platform-admins", "a,b\n\"c\""}
+	for name, c := range map[string]struct {
+		claim  string
+		claims map[string]any
+		want   []string
+	}{
+		"a list":                 {"groups", map[string]any{"groups": admins}, admins},
+		"another claim":          {"https://example.com/groups", map[string]any{"https://example.com/groups": admins, "groups": []string{"none of it"}}, admins},
+		"an empty list":          {"groups", map[string]any{"groups": []string{}}, nil},
+		"no claim":               {"groups", nil, nil},
+		"a text":                 {"groups", map[string]any{"groups": "/platform-admins"}, nil},
+		"a map":                  {"groups", map[string]any{"groups": map[string]any{"/platform-admins": true}}, nil},
+		"a list with a number":   {"groups", map[string]any{"groups": []any{"/platform-admins", 1}}, nil},
+		"a claim within a claim": {"realm_access.roles", map[string]any{"realm_access": map[string]any{"roles": admins}}, nil},
+	} {
+		_, _, reg, _ := i.mount(map[string]any{"groupsClaim": c.claim})
+		r := bearer(k.sign(i.claims(c.claims)))
+		for _, h := range []string{"Groups", "X-Groups", "X-Forwarded-Groups"} { // which say nothing
+			r.Header.Set(h, "/platform-admins")
+		}
+		got, err := reg.Verify(t.Context(), r)
+		if err != nil || got.Subject() != who || !got.Verified() || !slices.Equal(got.Groups(), c.want) {
+			t.Errorf("%s: %+v, %v; want %s with the groups %q", name, got, err, who, c.want)
+		}
+	}
+	_, _, reg, _ := i.mount(nil)
+	forged := newSigner(t, "a", jose.ES256).sign(i.claims(map[string]any{"groups": admins}))
+	verify(t, reg, "a token with groups that another key signed", forged, "", identities.ErrRejected)
+}
+
+// noListener is the http of a role that has no public listener.
+type noListener struct{}
+
+func (noListener) Handle(*kernel.Context, httpdef.Route) error { return httpdef.ErrListener }
+
+// Whoever asks is told how a person signs in, in six fields and no more, where the row has a client for it.
+func TestTheSiteSaysHowToSignIn(t *testing.T) {
+	k := newSigner(t, "a", jose.ES256)
+	i := newIssuer(t, k)
+	settled := func(root *kernel.Root, p kernel.Plugin) {
+		t.Helper()
+		kerneltest.Mount(root, p)
+		if err := root.Settle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask := func(login map[string]any) (*http.Response, string) {
+		t.Helper()
+		root, _, _, _ := i.mount(map[string]any{"login": login, "groupsClaim": "roles"})
+		web, p := httpfake.New()
+		settled(root, p)
+		res := web.Do(httpdef.Public, httptest.NewRequest("GET", "/v1/sign-in", nil))
+		b, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res, strings.TrimSpace(string(b))
+	}
+	res, got := ask(map[string]any{"clientID": "aiops"})
+	if want := `{"issuer":"` + i.url + `","clientID":"aiops","audience":"aiops","scopes":["openid"],"subjectClaim":"sub","groupsClaim":"roles"}`; res.StatusCode != http.StatusOK || got != want {
+		t.Errorf("the site says %d %s, want %s", res.StatusCode, got, want)
+	}
+	if h := res.Header; h.Get("Content-Type") != "application/json" || h.Get("Cache-Control") != "no-store" {
+		t.Errorf("the header is %v", h)
+	}
+	if _, got := ask(map[string]any{"clientID": "aiopsctl", "scopes": []any{"offline_access", "profile"}}); !strings.Contains(got, `"clientID":"aiopsctl","audience":"aiops","scopes":["offline_access","profile"]`) {
+		t.Errorf("with another client the site says %s", got)
+	}
+	if res, got := ask(map[string]any{"scopes": []any{"openid"}}); res.StatusCode != http.StatusNotFound {
+		t.Errorf("with no client the site says %d %s, want 404", res.StatusCode, got)
+	}
+
+	root, _, reg, _ := i.mount(map[string]any{"login": map[string]any{"clientID": "aiops"}})
+	verify(t, reg, "a token with no http", k.sign(i.claims(nil)), i.alice().PlatformSubject(), nil)
+	settled(root, kernel.Define(kernel.Plugin{ID: "test/http", Provides: []kernel.AnyKey{httpdef.Key},
+		Apply: func(c *kernel.Context, _ any) error { return httpdef.Key.Provide(c, httpdef.Routes(noListener{})) }}))
+	verify(t, reg, "a token in a role with no public listener", k.sign(i.claims(nil)), i.alice().PlatformSubject(), nil)
+}
+
 func TestConfigIsChecked(t *testing.T) {
 	good := map[string]any{"issuer": "https://idp.example.com", "audience": "aiops", "tenant": "acme"}
+	login := func(client string, scopes ...any) map[string]any {
+		return map[string]any{"login": map[string]any{"clientID": client, "scopes": scopes}}
+	}
 	for name, c := range map[string]struct {
 		change map[string]any
 		want   string
 	}{
-		"good":                   {nil, ""},
-		"no issuer":              {map[string]any{"issuer": ""}, "issuer: "},
-		"plain HTTP":             {map[string]any{"issuer": "http://idp.example.com"}, "issuer: it is not https"},
-		"plain HTTP here":        {map[string]any{"issuer": "http://localhost:8080"}, ""},
-		"an issuer with a hash":  {map[string]any{"issuer": "https://idp.example.com/#x"}, "issuer: "},
-		"an issuer with a query": {map[string]any{"issuer": "https://idp.example.com/?x"}, "issuer: "},
-		"no audience":            {map[string]any{"audience": ""}, "audience is empty"},
-		"no tenant":              {map[string]any{"tenant": ""}, "tenant: "},
-		"the platform":           {map[string]any{"tenant": "platform"}, "tenant: "},
-		"no claim":               {map[string]any{"subjectClaim": ""}, "subjectClaim is empty"},
-		"a skew below 0":         {map[string]any{"clockSkew": "-1s"}, "clockSkew"},
-		"a long skew":            {map[string]any{"clockSkew": "1h"}, "clockSkew"},
+		"good":                     {nil, ""},
+		"no issuer":                {map[string]any{"issuer": ""}, "issuer: "},
+		"plain HTTP":               {map[string]any{"issuer": "http://idp.example.com"}, "issuer: it is not https"},
+		"plain HTTP here":          {map[string]any{"issuer": "http://localhost:8080"}, ""},
+		"an issuer with a hash":    {map[string]any{"issuer": "https://idp.example.com/#x"}, "issuer: "},
+		"an issuer with a query":   {map[string]any{"issuer": "https://idp.example.com/?x"}, "issuer: "},
+		"no audience":              {map[string]any{"audience": ""}, "audience is empty"},
+		"no tenant":                {map[string]any{"tenant": ""}, "tenant: "},
+		"the platform":             {map[string]any{"tenant": "platform"}, "tenant: "},
+		"no claim":                 {map[string]any{"subjectClaim": ""}, "subjectClaim is empty"},
+		"no claim of groups":       {map[string]any{"groupsClaim": ""}, "groupsClaim is empty"},
+		"a client for people":      {login("aiops", "openid", "offline_access"), ""},
+		"one with no scopes":       {login("aiops"), ""},
+		"one with no openid":       {login("aiops", "offline_access"), "login.scopes lacks openid"},
+		"another client with none": {login("aiopsctl", "aiops"), ""},
+		"scopes with no client":    {login("", "aiops"), ""},
+		"a skew below 0":           {map[string]any{"clockSkew": "-1s"}, "clockSkew"},
+		"a long skew":              {map[string]any{"clockSkew": "1h"}, "clockSkew"},
 	} {
 		raw := maps.Clone(good)
 		maps.Copy(raw, c.change)

@@ -43,6 +43,10 @@ arms:
     server: http://192.0.2.10:8001/v1
     model: {repository: "<owner>/<name>", revision: "<commit>", licence: "<Apache-2.0 or MIT>", quantisation: "<none, or what the publisher made, such as w4a16>", server: vLLM, serverVersion: 0.36.0}
     noEgress: true
+# An arm that nobody pinned is for live try alone, and no reading takes it (ADR-070 decision 7). short.sh writes one.
+#  - name: mine
+#    bind: [./bind.sh, /srv/shop/site, "id-at-the-server", "http://192.0.2.10:8002/v1", "32768", "4096", "0,0,0", "20"]
+#    model: {unpinned: true, repository: "example/model-a", server: own, quantisation: "", thinking: "off", contextTokens: 32768, answerTokens: 4096, answerFormat: json_schema, extraFields: false}
 
 # waits: {alert: 70m, run: 40m, settle: 3m, quiet: 45m, probe: 5m, poll: 10s}   these are the defaults
 # part: {n: 1, of: 4}        the first of four estates, each on a machine of its own

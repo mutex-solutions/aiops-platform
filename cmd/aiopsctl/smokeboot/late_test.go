@@ -11,6 +11,12 @@ import (
 	"time"
 )
 
+// withProcessorAllowance keeps the bound d on eight processors and more, and gives a machine with fewer the
+// time in proportion, twice d at most (ADR-064, the note of 2026-12-29).
+func withProcessorAllowance(d time.Duration) time.Duration {
+	return max(d, min(2*d, 8*d/time.Duration(runtime.GOMAXPROCS(0))))
+}
+
 // tells writes with a failed case what sets a site that stands still apart from one on a machine that is slow
 // (ADR-064, the note of 2026-12-27): when jobs were taken and what became of them, what each session of the
 // server waits for, and how short the machine is of processors.

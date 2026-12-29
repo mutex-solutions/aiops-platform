@@ -10,11 +10,12 @@
 # Row.Scoped, Row.Registers (ADR-065 decisions 5 and 8) and Row.Denied, the mark of a row
 # that admission detached (ADR-066 decision 6), and Generation.Uncomposed, the artifacts whose
 # bundle did not compose (ADR-042 decision 3). compatibleFrom is 0.2, whose methods and
-# fields stay as they are. Suite revision 4 checks them: O6 and O8.
+# fields stay as they are. Suite revision 4 checks them: O6 and O8. 0.4 adds Row.Elsewhere, the mark of
+# a row that a process of another role runs (ADR-072, step 3). Suite revision 5 checks it: O6.
 key: composition
-version: "0.3"
+version: "0.4"
 stability: preview
 class: {provider: open, consumer: open}
 remote: "no"
 compatibleFrom: "0.2"
-suite: 4
+suite: 5

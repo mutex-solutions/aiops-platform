@@ -44,7 +44,7 @@ func (r reader) Committed(scope composition.Scope) (composition.Generation, bool
 		byID[row.ID] = row
 	}
 	g := composition.Generation{Scope: scope, Uncomposed: slices.Clone(committed.Uncomposed)}
-	on, kept, origins := map[string]bool{"": true}, map[string]bool{"": true}, map[string]string{} // kept: on, but for the denials
+	on, kept, lit, origins := map[string]bool{"": true}, map[string]bool{"": true}, map[string]bool{"": true}, map[string]string{} // kept: on, but for the denials; lit: on, but for the roles
 	for _, s := range committed.Rows {
 		origin := s.Origin
 		if s.Parent != "" {
@@ -52,11 +52,11 @@ func (r reader) Committed(scope composition.Scope) (composition.Generation, bool
 		}
 		origins[s.ID] = origin
 		kept[s.ID] = kept[s.Parent] && (s.Enabled || s.Denied) && (r.t.role == launch.RoleAll || slices.Contains(s.Roles, r.t.role))
-		on[s.ID] = on[s.Parent] && kept[s.ID] && s.Enabled
+		on[s.ID], lit[s.ID] = on[s.Parent] && kept[s.ID] && s.Enabled, lit[s.Parent] && s.Enabled && len(s.Roles) > 0
 		row := byID[s.ID]
 		if !on[s.ID] || s.Scoped || row.ID != s.ID || row.Plugin != s.Plugin || row.Parent != s.Parent || row.Origin != origin {
 			row = composition.Row{ID: s.ID, Plugin: s.Plugin, Parent: s.Parent, Origin: origin, State: kernel.Pending,
-				Scoped: kept[s.ID] && s.Scoped, Denied: kept[s.ID] && !on[s.ID]}
+				Scoped: kept[s.ID] && s.Scoped, Denied: kept[s.ID] && !on[s.ID], Elsewhere: lit[s.ID] && !on[s.ID]}
 			r.hooks(&row)
 		}
 		if s.Hooks != nil { // what the manifest says holds for a value that was not built too

@@ -51,5 +51,5 @@ requires:
     launch: ["0.9"]
     metrics: ["0.1"]
     sql: ["0.2"]
-    tenants: ["0.2"]
+    tenants: ["0.3"]
     tokens: ["0.1"]

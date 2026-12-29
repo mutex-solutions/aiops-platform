@@ -3,7 +3,7 @@
 // Package fake is the in-memory provider of the http definition: a router over net/http/
 // httptest with no socket (07-c4-plugin-sdk.md:1476; ADR-064 decision 17). It fails closed
 // as the real provider does until a test names who a request is with Identify, and Permit says
-// what that subject may do; the route of a mint point and that of the public keys run for every request. It checks no gate and
+// what that subject may do; the route of a mint point and those that are for everybody (Route.Open) run for every request. It checks no gate and
 // knows no tree of a tenant: every route is one of the process. It imports the standard library, sdk/kernel and sdk/def only.
 package fake
 
@@ -188,15 +188,19 @@ func (f *Fake) Do(l httpdef.Listener, r *nethttp.Request) *nethttp.Response {
 		if identify != nil {
 			if ctx, ok := identify(r); ok {
 				if permit != nil && !permit(ctx, rt.Permission) {
-					nethttp.Error(w, "forbidden", nethttp.StatusForbidden)
+					if !rt.Refused(w, r, nethttp.StatusForbidden) {
+						nethttp.Error(w, "forbidden", nethttp.StatusForbidden)
+					}
 					break
 				}
 				serve.ServeHTTP(w, r.WithContext(ctx))
 				break
 			}
 		}
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		nethttp.Error(w, "unauthorized", nethttp.StatusUnauthorized)
+		if !rt.Refused(w, r, nethttp.StatusUnauthorized) {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			nethttp.Error(w, "unauthorized", nethttp.StatusUnauthorized)
+		}
 	case declared:
 		w.Header().Set("Retry-After", "1")
 		nethttp.Error(w, "the owner of the route is not active", nethttp.StatusServiceUnavailable)

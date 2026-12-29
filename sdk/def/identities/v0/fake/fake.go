@@ -204,18 +204,18 @@ const Issuer = "fake"
 // Caller returns a caller that no request stands behind, with the subject of Issuer. Only a
 // test can make one.
 func Caller(tenant, subject string, verified bool) identities.Caller {
-	return internal.New(tenant, identities.Claim{Issuer: Issuer, Subject: subject}.PlatformSubject(), verified, "", "")
+	return internal.New(tenant, identities.Claim{Issuer: Issuer, Subject: subject}.PlatformSubject(), verified, "", "", nil)
 }
 
-// CallerOf returns the caller of any claim, for one whose issuer matters, such as the process of a harness.
+// CallerOf returns the caller of any claim, for one whose issuer or groups matter, such as the process of a harness.
 func CallerOf(tenant string, c identities.Claim) identities.Caller {
-	return internal.New(tenant, c.PlatformSubject(), c.Verified, "", "")
+	return internal.New(tenant, c.PlatformSubject(), c.Verified, "", "", c.Groups)
 }
 
 // SiteOperator returns the caller that aiops/identity-site-operator makes, of the tenant default,
 // which no request stands behind.
 func SiteOperator() identities.Caller {
-	return internal.New("default", identities.Claim{Issuer: "aiops-site:0123", Subject: "site-operator"}.PlatformSubject(), false, "", identities.SiteOperator)
+	return internal.New("default", identities.Claim{Issuer: "aiops-site:0123", Subject: "site-operator"}.PlatformSubject(), false, "", identities.SiteOperator, nil)
 }
 
 // scheme is the scheme of the Authorization header that Verifier knows.

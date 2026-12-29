@@ -109,6 +109,19 @@ func TestBudgetOf(t *testing.T) {
 	}
 }
 
+// The time that is kept for the last request follows what the requests of the run took, between what the
+// budget says and half of the deadline.
+func TestTheTimeOfTheLastRequest(t *testing.T) {
+	for _, c := range []struct{ deadline, wrapUp, longest, want time.Duration }{
+		{5 * time.Minute, time.Minute, 0, time.Minute}, {5 * time.Minute, time.Minute, 20 * time.Second, time.Minute}, {5 * time.Minute, time.Minute, 30 * time.Second, 90 * time.Second},
+		{5 * time.Minute, time.Minute, 70 * time.Second, 150 * time.Second}, {4 * time.Second, 3 * time.Second, time.Minute, 3 * time.Second}, {0, 0, time.Minute, 0},
+	} {
+		if got := (harnesses.Budget{RunBudget: tenants.RunBudget{Deadline: c.deadline, WrapUp: c.wrapUp}}).Kept(c.longest); got != c.want {
+			t.Errorf("of %s, with a wrap-up of %s, %s are kept after a request of %s, want %s", c.deadline, c.wrapUp, got, c.longest, c.want)
+		}
+	}
+}
+
 func TestPillarOf(t *testing.T) {
 	rows := func(cfg map[string]any) composition.Generation {
 		return composition.Generation{Rows: []composition.Row{{ID: "pillar-incident", State: kernel.Active, Config: cfg}, {ID: "pillar-incident:mine", State: kernel.Active}, {ID: "shared", State: kernel.Active}},
@@ -195,6 +208,55 @@ func TestDigest(t *testing.T) {
 	steps = append(steps, &harnesses.Step{Message: &harnesses.Message{Text: strings.Repeat("é", 9000)}})
 	if got := harnesses.Digest(steps); len(got) > 8<<10 || !strings.HasSuffix(got, "[cut]") {
 		t.Errorf("a long digest has %d bytes and ends in %q", len(got), got[len(got)-9:])
+	}
+}
+
+// What a run without an answer hands on has the text of each result, whatever the length of the others, and
+// no id that an answer could cite.
+func TestReadSoFar(t *testing.T) {
+	steps := []*harnesses.Step{{Message: &harnesses.Message{Text: "the disk is full"}}, {ToolResult: &harnesses.ToolResult{CallID: "nobody", Seen: "UNKNOWN"}}}
+	for i := 1; i <= 100; i++ {
+		body := fmt.Sprintf("[r%d]\nBODY%d ", i, i)
+		if i%2 == 0 {
+			body += strings.Repeat("é", 9000)
+		}
+		steps = append(steps, &harnesses.Step{ToolResult: &harnesses.ToolResult{Result: fmt.Sprint("r", i), Tool: "look", Status: tools.OK, Body: body, Reference: &tools.Reference{Query: "up\n== 0"}}})
+	}
+	got := harnesses.ReadSoFar(steps)
+	if len(got) > 16<<10 || !strings.Contains(got, "incomplete") || !strings.Contains(got, "the disk is full") || strings.Contains(got, "[r") || strings.Contains(got, "UNKNOWN") {
+		t.Errorf("ReadSoFar has %d bytes and begins with %.400q", len(got), got)
+	}
+	for i := 37; i <= 100; i++ {
+		if !strings.Contains(got, fmt.Sprintf("\nlook: ok, up == 0\nBODY%d ", i)) {
+			t.Errorf("ReadSoFar lacks the result %d of the last 64", i)
+		}
+	}
+}
+
+func TestHistoryOf(t *testing.T) {
+	first := []harnesses.Block{{Text: "why?"}}
+	task := harnesses.Task{Kind: harnesses.Ask, Agent: "incident", Actor: "alice", Follows: "run-1"}
+	for name, c := range map[string]struct {
+		rec  harnesses.Record
+		want string // the answer of the turn, "" for a refusal
+	}{
+		"an answer":                 {harnesses.Record{First: first, Result: harnesses.Result{StoppedBy: harnesses.Done, Answer: &harnesses.Answer{Text: "because"}}}, "because"},
+		"what it read":              {harnesses.Record{First: first, ReadSoFar: "BODY", Result: harnesses.Result{StoppedBy: harnesses.Deadline}}, "BODY"},
+		"a run that goes on":        {harnesses.Record{First: first}, ""},
+		"a run that never began":    {harnesses.Record{ReadSoFar: "BODY", Result: harnesses.Result{StoppedBy: harnesses.Failed}}, ""},
+		"no history of the harness": {harnesses.Record{First: first, ReadSoFar: "BODY", Opaque: []byte("half"), Result: harnesses.Result{StoppedBy: harnesses.Failed}}, "BODY"},
+	} {
+		c.rec.Task = harnesses.Task{Kind: task.Kind, Agent: task.Agent, Actor: task.Actor, Run: "run-1"}
+		h, stays, err := harnesses.HistoryOf(&task, func(string) (*harnesses.Record, error) { return &c.rec, nil })
+		if c.want == "" {
+			if !errors.Is(err, harnesses.ErrTask) {
+				t.Errorf("%s: HistoryOf = %+v, %v; want ErrTask", name, h, err)
+			}
+			continue
+		}
+		if err != nil || stays != nil || h.Opaque != nil || len(h.Turns) != 1 || h.Turns[0].Answer != c.want || harnesses.Text(h.Turns[0].FirstMessage) != "why?" {
+			t.Errorf("%s: HistoryOf = %+v, %+v, %v; want the turn with %q", name, h, stays, err, c.want)
+		}
 	}
 }
 
@@ -523,7 +585,7 @@ func costs(t testing.TB, stream func(ctx context.Context, out llmproviders.Chunk
 				soon, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 				defer cancel()
 				_ = r.Model.Stream(soon, llm.Standard, ask, &llmproviders.Collector{})
-				if err := out.Send(&harnesses.Step{Run: "run-1", ModelCall: &harnesses.ModelCall{Request: 1, Usage: says}}); err != nil {
+				if err := out.Send(&harnesses.Step{Run: "run-1", ModelCall: &harnesses.ModelCall{Request: 1, Usage: says, Took: 30 * time.Second}}); err != nil {
 					return err
 				}
 			}
@@ -531,6 +593,9 @@ func costs(t testing.TB, stream func(ctx context.Context, out llmproviders.Chunk
 		}})
 	if err != nil || len(got) != 2 {
 		t.Fatalf("the run has %d turns, %v; want two", len(got), err)
+	}
+	if got[1].WrapUp != 90*time.Second {
+		t.Errorf("behind a request of 30 s the follow-up keeps %s for its last one, want 90 s", got[1].WrapUp)
 	}
 	return all.InputTokens - got[1].InputTokens, all.OutputTokens - got[1].OutputTokens
 }

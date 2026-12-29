@@ -243,7 +243,7 @@ decided when the six cassettes are there, by an addition to this record, before
     `plugin check` has the same test in its step 1, with that on the secrets; the check of an index has the gate and the
     latter. As no departure has a fallback yet, no secret is explained, and each is refused.
   - *`ask-api` answers with a stream of events*, and shows a run to the person who asked it alone, since what it read is what
-    that person may. A client that leaves cancels a run of its own process. One that stops to read has thirty seconds for an event,
+    that person may. A client that leaves cancels a run of its own process (no longer: the addition of 2026-12-29). One that stops to read has thirty seconds for an event,
     and one second once the row leaves, since the stream holds the row.
   - *`aiopsctl ask` is a command of every `aiopsctl`*: its row is in `aiops-cli`, as `ask-api` is a row of every server profile,
     and with it `dialer-guarded`, which leaves `aiops-stack-cli`. (a) As stated; (b) a companion bundle, which would have to
@@ -362,6 +362,28 @@ decided when the six cassettes are there, by an addition to this record, before
   - *A heartbeat is not admission.* Until the run has a row, selection can still end in an HTTP refusal with `Retry-After`.
     The handler renews the write deadline while it waits, without sending an event. If the row unloads while either worker
     of the stream starts, the handler stops following and returns 503.
+
+- **2026-12-29: a question outlives its client, and a run without an answer can be followed** (issues 14, 15 and 16; decision 6 and the
+  additions of 2026-12-24 and 2026-12-26). Decided under the owner's delegation of 2026-12-05:
+  - *A client that leaves no longer cancels its run.* The rule kept a server from runs that nobody reads. What it cost was more: a question
+    takes minutes, and a dropped connection, a proxy or a timeout in a script threw them away. The bounds do not need the client: a run
+    has its deadline and its caps, a tenant has two slots and the budget of the day, and a question that finds no slot is refused and not
+    kept. (One that a process with no worker role hands over waits as a job, and did so before, with its client or without.) Whoever wants to
+    use up the slots could always keep the connections open. (a) The run goes on, `GET` has it, and `DELETE /v1/ask/{run}` or `aiopsctl ask --cancel`
+    ends it; (b) as before; (c) the run goes on for some minutes after the client left, a second deadline beside the one of the run. Taken: (a). What it leaves:
+    a run that nobody waits for keeps its slot until it ends, five minutes at most with the initial caps, also from an incident.
+  - *The client gets the id of its run first.* The route asks each second whether the run has begun and then sends the event `run`, which came with the
+    first step or after 15 seconds. A client that leaves before it cancels the run, since nobody could find that one. `aiopsctl ask` prints the id at once.
+  - *A cancel is for the person who asked, in the process that works the run.* Where another process works it, `DELETE` answers 409 and the deadline
+    ends the run, as before. S9b, which splits the roles, settles that with the doorbell. The run still ends when the row unloads.
+  - *A run without an answer is a turn that a question can follow.* `HistoryOf` takes what the run had read in the place of its answer. Only a run
+    that has not ended, or that never got its first message, is refused. (a) `Digest` as that turn, which names each query and not what came back, so the model would
+    read everything again; (b) the texts of the results in `Digest`, which also goes to notices and into chat; (c) a text of its own, `ReadSoFar`, made from the
+    steps when a run is followed, for the model alone. Taken: (c). It has the last 64 results in 16 KiB, each with an even share, since a loop drops a turn
+    that has no room in half of the context. It has no ids: those of the next run begin at `r1` again, and an answer would cite another result.
+  - *The digest goes to the client as before*, in the event `end`, and `aiopsctl ask` now says below it how to go on.
+  - *The budget of a second turn* keeps the time of its last request by the requests of the first one too (ADR-052, the addition of this day).
+  - *Caps of the packages*: the definition 2,100 lines and `agent-runs` 1,400.
 
 ## Consequences
 

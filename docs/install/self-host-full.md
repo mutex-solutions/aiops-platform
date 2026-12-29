@@ -15,14 +15,102 @@ the others the site runs, and the set-up says what stands still.
 | What | For | Without it |
 |---|---|---|
 | Somebody who hears that the kernel is dead: the https address of a webhook outside of this site, or a mail relay | The alert router tells it with no help of the kernel | Nothing is installed. `none` has to be said |
-| An OpenID Connect issuer at an https address, an audience for its tokens, and the claim `sub` of the first administrator and of a second person who approves | People, and `aiopsctl` with the token of a person | Nobody can sign in, ask, approve or hand over a secret |
+| An OpenID Connect issuer at an https address, with [a client for this site](#the-people-and-their-issuer), and the names of the groups that administer and approve, or the claim `sub` of one person for each | People, and `aiopsctl` as a person | Nobody can sign in, ask, approve or hand over a secret |
 | A server of the OpenAI-compatible API, with the id of its model, its key and its price | Questions and investigations | None is answered. Incidents open all the same |
 | For each Kubernetes cluster: its address, the certificate of its authority and the token of an account that only reads | What an investigation reads of a cluster | It reads the metrics, logs and traces alone |
-| A web address that takes a JSON body by POST | The notices of incidents, approvals and digests | They reach nobody |
+| A web address that takes a JSON body by POST, or an incoming webhook of [a chat service](#notices-in-a-chat) | The notices of incidents, approvals and digests | They reach nobody |
 
-And the parts of a release: the reference of the server image by digest (the first line of `images.txt`), `aiopsctl`, `bootstrap.sql`, which
-lies beside it, and the files that this page names: `deploy-<version>.tar.gz` of the release, or this repository at its
-tag. Run the commands from the directory where you unpacked it. The host needs `curl` and `openssl`.
+And the parts of a release: the reference of the server image by digest (the first line of `images.txt`),
+`aiopsctl-<version>-linux-amd64.tar.gz`, whose directory `aiopsctl` holds the command `aiopsctl` and `bootstrap.sql`, and the
+files that this page names: `deploy-<version>.tar.gz` of the release, or this repository at its tag. Where a command says
+`<release>/bootstrap.sql`, it means the file in that directory. Run the commands from the directory where you unpacked the
+`deploy` archive. The host needs `curl` and `openssl`.
+
+## The people and their issuer
+
+A person signs in at your OpenID Connect issuer, and the groups that the issuer names in the token say what he may do
+here. Each site needs a client of its own, since two sites with one audience take each other's tokens. For Keycloak,
+import this one into the realm. It is public, so it has no secret, and the device grant is the one way to sign in with
+it.
+
+```json
+{
+  "clientId": "aiops",
+  "name": "aiopsctl",
+  "protocol": "openid-connect",
+  "publicClient": true,
+  "standardFlowEnabled": false,
+  "implicitFlowEnabled": false,
+  "directAccessGrantsEnabled": false,
+  "serviceAccountsEnabled": false,
+  "attributes": {"oauth2.device.authorization.grant.enabled": "true"},
+  "protocolMappers": [{
+    "name": "groups",
+    "protocol": "openid-connect",
+    "protocolMapper": "oidc-group-membership-mapper",
+    "config": {"claim.name": "groups", "full.path": "true", "id.token.claim": "true", "access.token.claim": "true", "userinfo.token.claim": "false"}
+  }]
+}
+```
+
+Any other issuer needs the same: a public client with the device grant (RFC 8628), tokens signed with RS256, ES256 or
+EdDSA, a refresh token, and the groups in the token as a list of texts under one claim. An issuer that gives each client
+another `sub`, as Entra ID does, makes two people of one who also signs in by a second client, such as that of a chat
+link, and he could then approve what he asked for. There set `subjectClaim` of the row `identity-oidc` to a claim that
+is the same for all, such as `oid`.
+
+| A group of the kind | Its people may |
+|---|---|
+| `admin` | administer the tenant and hand over its secrets (`tenant-admin`), and ask and act (`operator`) |
+| `operator` | ask, and act on incidents |
+| `approver` | approve what somebody else asked for |
+| `viewer` | read |
+
+A role by group and one that is bound to a person by his `sub` add up. Who leaves a group loses its role with his next
+token; what he set in motion before, such as a vote on an open ticket, goes on for a day at most. **Who works from Slack
+is bound by `sub`**, as [More people](#check-the-site) has it: a Slack account brings no token, so it has no groups.
+
+Five things to know:
+
+- **A group is its full path.** With the mapper above a group at the top is `/platform-admins`, with the slash, and the
+  name is compared as it stands. Do not turn full paths off: with short names `/guests/platform-admins` is
+  `platform-admins` too, and whoever may make a group below `/guests` could then make administrators.
+- **No claim that a person can edit.** Whoever may name groups at the issuer gives out these roles. A mapper that writes
+  an attribute of a person's own profile into the claim gives him each role that he types.
+- **A long list of groups.** The token goes into a header, and many proxies take 8 KiB of one and answer 400 for more.
+  Some issuers leave out a claim that is too long, and then the person has no group here. Have the issuer send what this
+  site needs alone. At Keycloak: make roles of the client, give them to the groups, and take the mapper
+  `oidc-usermodel-client-role-mapper` with the claim name `groups` in place of the one above. The name of a group is
+  then that of the role.
+- **Each client whose tokens the site takes sends the claim.** A token without it says that the person is in no group,
+  so his next ticket or run goes on without his roles.
+- **Finish only a sign-in that you began.** Whoever talks you into opening his address and confirming his code acts as
+  you then, and can approve as you. Leave `offline_access` out of the scopes where people approve: it makes a sign-in
+  last for weeks.
+
+An administrator can bind people by `sub` and make service tokens. Those stay when he leaves the group: look for what he
+did in the chain (`aiopsctl audit export`).
+
+**When somebody leaves.** A role by group ends at the issuer. One that `--admin`, `--approver` or the values of the chart
+gave ends with the next start of the server whose settings name the person no more, also where an administrator bound him
+to the same role by hand. One that was only bound by hand ends by `DELETE` in place of `PUT` on the route under
+[More people](#check-the-site). That route keeps the last person who is bound as `tenant-admin`, also where a group has
+administrators, so that a site whose issuer stops sending groups still has one: bind another person first, such as
+yourself, and then delete.
+
+**To sign in**, once the site is up, on any machine that has `aiopsctl`:
+
+```sh
+aiopsctl login https://aiops.example.com
+aiopsctl whoami
+```
+
+`login` prints an https address and a code. Open the address in any browser, on this machine or on a phone, and confirm
+the code; over ssh it is the same. The command keeps the sign-in in `~/.config/aiops`, for you alone, and renews it by
+itself until the session at the issuer ends. `whoami` prints your subject, `<issuer>#<sub>`, and your groups as the
+token has them, which is the first thing to look at where a role is missing. `aiopsctl token` prints the token, for a
+script and for `curl`, and `aiopsctl logout` ends the sign-in. A site whose rules forbid the device grant leaves the
+client out, and people put a token of the issuer into `AIOPS_API_TOKEN`, which goes before a sign-in everywhere.
 
 ## Part A: one virtual machine
 
@@ -58,7 +146,9 @@ kubectl -n aiops-reader get secret aiops-reader -o 'jsonpath={.data.token}' | ba
 
 To have approved actions made there, such as the restart of a workload, add the lease issuer. It may ask for tokens
 of five accounts, one for each action, and make and delete Secrets in the namespace `aiops-leases`,
-which it cannot read, and nothing else. Read what the first command prints before you apply it:
+which it cannot read, and nothing else. One of the five cordons a node, in whatever namespace its workloads are:
+`--no-nodes` leaves it out, and `actions` of the row `remediation-executor-kubernetes` then names the four other actions, so
+that this one is not offered. Read what the first command prints before you apply it:
 
 ```sh
 aiopsctl lease accounts --namespace shop > accounts.yaml
@@ -74,11 +164,17 @@ deploy/compose/self-host-full/prepare.sh \
   --home "$AIOPS_HOME" --state /srv/aiops/state --bootstrap <release>/bootstrap.sql \
   --edge-host aiops.example.com \
   --platform-health https://pager.example.org/<token> \
-  --issuer https://login.example.org/realms/it --audience aiops --admin <sub of the first administrator> --approver <sub of another person> \
+  --issuer https://login.example.org/realms/it --audience aiops --client-id aiops --group admin=/platform-admins --group approver=/change-approvers \
   --model-url https://models.example.com/v1 --model <id> --model-price 0.5,0.05,1.5 --model-key <file> \
   --cluster prod=prod \
   --notices https://hooks.example.org/<token>
 ```
+
+`--group` is there as often as needed, with `admin=`, `operator=`, `approver=` or `viewer=` and the name of a group.
+Where your issuer has no groups, name people by their claim `sub`: `--admin <sub>` and `--approver <sub>`. Each run with
+`--issuer` replaces what the one before said of the people, and whom it names no more has no role by it from the next
+start of the server on. `--groups-claim` is for a claim of another name than
+`groups`, and `--scopes` for other scopes than `openid`.
 
 `--edge-host` is the name by which hosts reach the gateway. To let other machines reach it, set
 `AIOPS_EDGE_ADDRESS=0.0.0.0` in the environment of this command. `--model-price` has the dollars for a million tokens
@@ -100,18 +196,22 @@ docker compose --env-file /srv/aiops/state/.env -f deploy/compose/self-host-full
 
 **5. Connect.** The rows of the kernel, the dashboards and the watch over the page path need service tokens, which
 only a running site can make. The first one is there five to ten minutes after the first start, and the script waits
-for it. `AIOPS_API_TOKEN` is a token of the first administrator, as your issuer gives it for the audience.
-Where your issuer gives tokens for a few minutes only, run it again with a new one when it says 401.
+for it. Sign in as an administrator first. Until the site has started, `login` says that it is not there: try again.
 
 ```sh
-export AIOPS_API_TOKEN=<token>
+aiopsctl login http://127.0.0.1:8080
 deploy/helm/aiops/connect.sh --state /srv/aiops/state
 ```
+
+The script asks `aiopsctl token` before each call, so a token of a few minutes does. It takes the sign-in to
+`http://127.0.0.1:8080`; if you signed in at another address of this site, set `AIOPS_API_URL` to that. With a token in `AIOPS_API_TOKEN` it takes that one, and says
+so when it ends.
 
 It hands over the key of the model and the credential of the cluster too, removes them from the disk, and prints the
 one command that starts what has to read a new token. Run that. The tokens live for 365 days. Thirty days before one
 ends, a notice says so to whoever gets those of incidents: run `connect.sh --renew` then, and the command that it
 prints. The certificates of the site are as old, so that run may make new ones, and then the command starts the gateway too.
+The same people get a notice 30 days before the certificate of the gateway ends, unless it was renewed by then.
 
 Go on with [the check](#check-the-site).
 
@@ -143,8 +243,9 @@ reaches no TLS, no token and no route, and the strict forms need a right that th
 
 ## Part B: a Kubernetes cluster
 
-You bring a PostgreSQL 16 server with the databases `aiops` and `dashboard` and a login `dashboard` that owns the
-second one.
+You bring a PostgreSQL server with the databases `aiops` and `dashboard` and a login `dashboard` that owns the
+second one. The tests of the project run on PostgreSQL 16, and one install on 18.7 worked. Other versions are untested. For
+a server that is not 16 set `global.database.majorVersion` in the values below, by which the dashboards write their queries.
 The kernel and the dashboards connect with `sslmode=verify-full`: the server needs a certificate of a public
 authority for the name in `--database`. With one of your own authority give `secrets.sh` the option
 `--database-tls require`, which encrypts and does not check the server, and for a server with no TLS
@@ -152,13 +253,15 @@ authority for the name in `--database`. With one of your own authority give `sec
 
 On the machine from which you run `kubectl`, set up `aiopsctl` as in the first step of part A, without the last command.
 
-**1. The secrets.** Run this once and keep `secrets.yaml` like a password.
+**1. The secrets.** Run this once and keep `secrets.yaml` like a password. A site whose Secrets come from GitOps or an
+external store applies no file: see [its section](#secrets-from-gitops-or-an-external-store).
 
 ```sh
 cd deploy/helm/aiops
 sh secrets.sh --database db.example.com:5432 --edge-host aiops.example.com --passwords passwords.sql \
   --platform-health https://pager.example.org/<token> --notices https://hooks.example.org/<token> > secrets.yaml
 kubectl apply -f secrets.yaml
+kubectl -n aiops create secret generic aiops-model --from-file=api-key=<file with the key of the model>
 ```
 
 Run `bootstrap.sql` of the release and then `passwords.sql` on the database `aiops`, as an administrator of the server.
@@ -175,17 +278,31 @@ PGOPTIONS='-c aiops.bootstrap_role_prefix=aiops_' psql -v ON_ERROR_STOP=1 -h db.
 platformHealth: {receiver: {secret: aiops-alert-router}}
 networkPolicy: {clusterRanges: [<nodes>, <pods>, <services>]}
 kernel:
-  people: {issuer: "https://login.example.org/realms/it", audience: aiops, admins: ["<sub of the first administrator>"], approvers: ["<sub of another person>"]}
-  model: {url: "https://models.example.com/v1", id: "<id>", price: {input: "0.5", cachedInput: "0.05", output: "1.5"}}
+  people:
+    issuer: "https://login.example.org/realms/it"
+    audience: aiops
+    login: {clientID: aiops}
+    # Or people by their claim sub, beside the groups or in their place: admins: [<sub>], approvers: [<sub>].
+    groups: {admins: [/platform-admins], approvers: [/change-approvers]}
+  model: {url: "https://models.example.com/v1", id: "<id>", price: {input: "0.5", cachedInput: "0.05", output: "1.5"}, apiKey: {secret: aiops-model, key: api-key}}
   notices: true
   # The name that the label cluster of the alerts of this cluster has, and the namespaces whose workloads an
-  # approved action may change. This cluster is read without it.
+  # approved action may change. This cluster is read without it. nodes: true beside the namespaces lets an approved
+  # action cordon a node, and refuseManaged: true refuses what a GitOps controller would undo.
   clusterName: prod
   leases: {enabled: true, namespaces: [shop]}
 ```
 
+`kernel.model.apiKey` names the Secret of the namespace `aiops` with the key of the model, and the key in it. For a model
+that asks for none leave out both this and the Secret. The kernel reads it at a start, so after a change run
+`kubectl -n aiops rollout restart deployment/kernel`. The value counts before a key that `connect.sh --secrets` handed
+over, so a site that did that may set it at any time.
+
 Hosts and other clusters reach the service `gateway`, port 8443, under the name of `--edge-host`, so set
 `gateway.service.type: LoadBalancer` or forward TCP to it: the TLS ends in the gateway. A cluster that watches itself needs no load balancer.
+
+`podAnnotations` puts annotations of yours on every pod, such as those of a service mesh. The comment at the value
+in `values.yaml` of the chart shows how the three packaged charts get them.
 
 **3. Start.** The archive of the release has the digest of the server image in its values.
 
@@ -201,14 +318,19 @@ Once a day the site asks the project for its newest version, and first after a w
 `kernel` of the values [turns that off](#the-update-check).
 
 **4. Connect.** As in part A, a running site makes its own tokens. The script reaches it with your `kubectl`. The key
-of the model waits in a directory as `<plugin>/<name of the secret>`.
+of the model waits in a directory as `<plugin>/<name of the secret>`. Sign in as an administrator first, at the address
+where people reach the site, or at `http://127.0.0.1:8080` beside `kubectl -n aiops port-forward service/kernel 8080`.
+`AIOPS_API_URL` is that address, by which the script knows which of your sign-ins is the one of this site.
 
 ```sh
 mkdir -p secrets/llm-provider-openai-compatible
 cp <file with the key> secrets/llm-provider-openai-compatible/api-key
-export AIOPS_API_TOKEN=<token of the first administrator>
-sh connect.sh --chart aiops --secrets secrets
+aiopsctl login https://aiops.example.com
+AIOPS_API_URL=https://aiops.example.com sh connect.sh --chart aiops --secrets secrets
 ```
+
+With `--secrets secrets` it also hands over the secrets of the plugins, each in a file `secrets/<plugin>/<name of the secret>`.
+Without `kernel.model.apiKey` the key of the model is one of them, `secrets/llm-provider-openai-compatible/api-key`.
 
 Now add `telemetryToken: true` under `kernel` in `values.yaml` and keep it there: an upgrade without it ends the watch over the page path.
 
@@ -217,21 +339,87 @@ helm upgrade aiops aiops-0.1.1.tgz -n aiops-backends -f values.yaml
 ```
 
 Thirty days before the tokens end, `sh connect.sh --chart aiops --renew` makes the next ones, and starts the dashboards and
-the kernel again, which read them. The notes have the command for the certificate of the gateway.
+the kernel again, which read them. The certificate of the gateway ends after a year too, and then no agent gets in. A notice
+says so 30 days before to whoever gets those of incidents, and has the command for the next one, as the notes do.
 
 An uninstall leaves the volumes of the stores and of the kernel, and the Secrets. The notes of the chart say how to
 list and delete the volumes.
 
-Back up the databases `aiops` and `dashboard`, the volumes of the object store and of the kernel, and `secrets.yaml`,
+Back up the databases `aiops` and `dashboard`, the volumes of the object store and of the kernel, and `secrets.yaml` or your store,
 whose `kek-key` opens what the database holds.
+
+## Secrets from GitOps or an external store
+
+The chart reads its Secrets by their names, and it does not matter who wrote them. The two exceptions are the receiver of
+`platformHealth.receiver`, whose Secrets the chart makes itself unless the receiver is `{secret: <name>}`, and the token of the
+account `aiops-lease-issuer`, which the cluster writes. So a site may have every Secret from its repository or from an external
+store, and then runs no `secrets.sh`. A pod whose Secret is not there yet waits for it. `aiops` is `controlNamespace` here, and
+`aiops-backends` the namespace of the release.
+
+| Secret, and its namespace | Keys | Written by | Form | After a change |
+|---|---|---|---|---|
+| `aiops-kernel` in `aiops` | `kek-key` | You, once | 32 random bytes, or their text in base64 as `openssl rand -base64 32` prints it, and never a password | Never change it: what the database holds sealed opens with this key alone. From the bytes to their base64 text is no change |
+| `aiops-kernel` in `aiops` | `sql-runtime-dsn`, `sql-platform-dsn`, `sql-migration-dsn`, `sql-role-admin-dsn` | You | `postgres://<login>:<password>@<host:port>/aiops?sslmode=verify-full`, with the logins `aiops_s_runtime_login`, `aiops_s_platform_login`, `aiops_s_migration_login` and `aiops_s_role_admin`, each with its password in the database | Start `kernel` |
+| `aiops-kernel` in `aiops` | `s3-endpoint`, `s3-bucket`, `s3-access-key`, `s3-secret-key` | You | For the bundled store `http://object-store.aiops.svc:8333` and `kernel`. The two keys are those of `aiops-object-store` | Start `kernel` |
+| `aiops-kernel` in `aiops` | `gateway-ca` | You | PEM: the authorities of the certificate of the gateway, and that of `internal-cert`, by which `connect.sh` checks the kernel | Start `kernel` |
+| `aiops-kernel` in `aiops` | `edge-cert`, `edge-key`, `internal-cert`, `internal-key` | You | PEM: a server certificate for `kernel-edge`, and one for `localhost` and `127.0.0.1`, each with its key | Start `kernel` |
+| `aiops-kernel` in `aiops` | `edge-url`, `metrics-query-url`, `logs-query-url`, `traces-query-url` | You | `https://<edge host>:8443`, by which agents reach the gateway; `https://gateway:8443/prometheus`; and twice `https://gateway:8443` | Start `kernel` |
+| `aiops-kernel` in `aiops` | `notices-url` | You, for `kernel.notices: true` | An http or https address | Start `kernel` |
+| `aiops-kernel` in `aiops` | `telemetry-authorization` | `connect.sh`, or you as below | `Bearer <service token>` | Start `kernel` |
+| The one that `kernel.model.apiKey` names, in `aiops` | The one that it names | You | The key of the model | Start `kernel` |
+| `aiops-gateway-tls` in `aiops` | `cert.pem`, `key.pem`, `edge-ca.pem` | You, or a certificate controller | PEM: a server certificate for `gateway`, `gateway-replicas` and each name by which agents come, its key, and the authority of `edge-cert`. `gateway.secretKeys` takes other names, such as `tls.crt` | The certificate and its key count at once. For `edge-ca.pem` start `gateway` |
+| `aiops-object-store` in `aiops` and in `aiops-backends` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | You | The same two texts in both, and in `aiops-kernel` | Start `object-store`, `kernel` and the four stores |
+| `aiops-alert-router` in `aiops-backends` | `alert-router.yaml` | You | The whole configuration of the alert router, as `secrets.sh --platform-health` writes it | Start `metrics-store` |
+| `aiops-alert-router` in `aiops` | `platform-health` | You | The https address of the webhook, or the fields of the receiver in YAML | Start `kernel` |
+| `aiops-dashboard-ui` in `aiops` | `admin-user`, `admin-password` | You | Text | Nothing: they count at the very first start alone |
+| `aiops-dashboard-ui` in `aiops` | `GF_DATABASE_URL`, `kernel-db-address`, `kernel-db-sslmode`, `kernel-db-password` | You | `postgres://dashboard:<password>@<host:port>/dashboard?sslmode=verify-full`; then `<host:port>`, `verify-full` and the password of the login `aiops_s_reader_login` | Start `dashboard-ui` |
+| `aiops-dashboard-ui` in `aiops` | `ca.pem` | You | PEM: the authority of the certificate of the gateway | Start `dashboard-ui` |
+| `aiops-dashboard-ui` in `aiops` | `service-token` | `connect.sh`, or you as below | A service token | Start `dashboard-ui` |
+| `aiops-authority` in `aiops` | `ca.pem`, `ca.key` | You, where `secrets.sh --renew` is to make the next certificate | PEM: the authority of the site with its key | No pod reads it |
+
+A value that is neither PEM nor YAML is one line with no line end behind it. `kek-key` in base64 and the key of the model may have
+one. "Start" is `kubectl -n <namespace> rollout restart deployment/<name>`, or `statefulset/<name>` for a store. A pod reads these
+values at a start, so a new one counts from then on.
+
+Keep the names of the table: `connect.sh` and the notes of the chart go by them. Where one has to differ, `kernel.secret`,
+`gateway.secret`, `objectStore.secret` and `platformHealth.receiver.secret` name it. That of the object store stands at
+`logsStore.singleBinary.extraEnvFrom` and `tracesStore.tempo.extraEnvFrom` too, and that of the dashboards at four places below
+`dashboardUi`. The profile `aiops-only` needs two of these Secrets, both in `aiops`: `aiops-object-store`, and `aiops-kernel` without
+`edge-cert`, `edge-key`, `edge-url`, `telemetry-authorization` and the address of a signal whose row your `kernel.patch` sets.
+
+What is off by default names a Secret of `aiops` in its own value, and you write each: `kernel.pullSecrets`, `envSecret` and `files.secret`
+of `harnessSidecar` and `oncallEngine`, and `identitySecret` of an entry of `plugins.remote`.
+
+**The first values.** The shortest way is one run of `secrets.sh` as in step 1 of part B, on a machine that may hold them. Put each value of
+`secrets.yaml` into your store and delete the file. The file has them in base64, so decode each. Take the text of `kek-key` as it
+stands there: that is its text form. `passwords.sql` still goes into the database.
+
+**The tokens.** Only a running site can make its service tokens, so this part is by hand once and again each year. Give `service-token` and
+`telemetry-authorization` any text at first, such as `none`. `connect.sh` leaves a key that has a text as it is, so it waits for the
+site, makes the tokens of the kernel's own rows, which are in the database, and patches no Secret. The two others you make, with
+`kubectl -n aiops port-forward deployment/kernel 8080` beside it, and put them into the store:
+
+```sh
+export AIOPS_API_URL=http://127.0.0.1:8080 AIOPS_API_TOKEN=<token of the first administrator>
+sh connect.sh --chart aiops
+aiopsctl service-token create --name dashboards --scope metrics:read --scope logs:read --scope traces:read --scope profiles:read
+aiopsctl service-token create --name kernel-telemetry --scope metrics:write
+```
+
+The first is `service-token`, and the second, behind the word `Bearer` and a space, `telemetry-authorization`. Once the Secrets have them, start
+`dashboard-ui` and set `kernel.telemetryToken: true`, which starts the kernel. A year later make the two again, store them, and then run
+`sh connect.sh --chart aiops --renew`. It writes tokens of its own into the two Secrets as well, and your controller puts back those of
+the store, which are as good.
 
 ## Check the site
 
-`AIOPS_API_URL` is where people reach the public listener. On the machine of part A it is this address; on a cluster
-it is that of your ingress in front of the service `kernel`, port 8080.
+`AIOPS_API_URL` is where people reach the public listener. On the machine of part A it is this address; on a cluster it
+is that of your ingress in front of the service `kernel`, port 8080. Without it `aiopsctl` takes the site of the last
+login.
 
 ```sh
 export AIOPS_API_URL=http://127.0.0.1:8080
+aiopsctl login
 aiopsctl ask 'Which hosts do you see?'
 aiopsctl incident list
 ```
@@ -263,12 +451,14 @@ helm install aiops-agent aiops-agent-0.1.1.tgz -n telemetry -f agent.yaml --set 
 `kernel.clusterName` in part B. The token lives one hour and serves one enrolment by default.
 The operator in the chart has administrator rights on the cluster; the chart's notes say so.
 
-**More people.** The first administrator has the roles `tenant-admin` and `operator`, and gives others `viewer`,
-`operator`, `approver` or `tenant-admin`. The subject is `<issuer>#<sub>` with each character outside of letters,
-digits and `-._~` written as `%XX`, and the route is on the internal listener:
+**More people.** Give somebody a role at your issuer, by [a group](#the-people-and-their-issuer). For one person, such
+as one who works from Slack, an administrator binds `viewer`, `operator`, `approver` or `tenant-admin` to his subject.
+That is `<issuer>#<sub>`, as `aiopsctl whoami` prints it, with each character outside of letters, digits and `-._~`
+written as `%XX`, and the route is on the internal listener. The token goes in by a pipe, since every user of the machine
+can read the arguments of a command:
 
 ```sh
-curl --cacert <certificate> -X PUT -H "Authorization: Bearer $AIOPS_API_TOKEN" \
+printf 'Authorization: Bearer %s\n' "$(aiopsctl token)" | curl --cacert <certificate> -X PUT -H @- \
   "https://localhost:8081/v1/admin/bindings/<subject>/operator"
 ```
 
@@ -280,6 +470,51 @@ the address.
 password is in `dashboard-ui/admin-password` of the state directory or in the Secret `aiops-dashboard-ui`. To have
 incidents and changes marked on them, make a service account with the role Editor there, put its token into the file
 `annotator/annotation-token` of a directory, and hand that over with `connect.sh --secrets`.
+
+## Notices in a chat
+
+A chat service takes a body of its own and refuses the JSON object that this product sends by default. Say what is at
+the address of `--notices`:
+
+| At the address | With Compose, beside `--notices` of `prepare.sh` | With Helm, under `kernel` of the values |
+|---|---|---|
+| Your own receiver | Nothing | `notices: true` |
+| An incoming webhook of Discord | `--notices-preset discord` | `notices: {preset: discord}` |
+| A workflow of Microsoft Teams that posts to a channel when a webhook request is received | `--notices-preset teams` | `notices: {preset: teams}` |
+| Anything else that takes JSON | A row of your own, below | `notices: {template: '<JSON>'}` |
+
+A template is JSON with places inside its strings, such as this one for a service that takes a `text`:
+
+```yaml
+kernel:
+  notices: {template: '{"text": "{{severity}} {{title}}\n{{body}}\n{{fields}}"}'}
+```
+
+The places are `{{title}}`, `{{body}}`, `{{fields}}`, `{{severity}}`, `{{kind}}`, `{{class}}`, `{{pillar}}`, `{{incidentKey}}`,
+`{{id}}`, `{{sentAt}}` and, for a page that the service passes on to a person, `{{recipient}}`. There are no conditions
+and no loops. A long text is cut and says so; `aiopsctl incident show` has the whole of it. No text of an alert or of a
+model calls anybody in the chat. In a template an invisible space stands behind each `@` and `<` for that, so type a
+command that has one of them yourself.
+
+The template stands in the values and in a ConfigMap, which are no place for a secret: a service that wants a key in the
+body needs a receiver of your own between the two.
+
+With Compose a template is a row in `deploy/compose/self-host-full/kernel.patch.yml`. The row that `--notices` writes would
+take its place, also one of an earlier run: where there was one, run `prepare.sh --notices none` first. Then write the
+address into the file `refs/notices-url` of the state directory, add the row, and run `prepare.sh` with no `--notices`:
+
+```yaml
+- id: notifier-webhook
+  config:
+    url: "${file:notices-url}"
+    template: '{"text": "{{title}}\n{{body}}"}'
+    receives: [incidents, approvals, digests]
+```
+
+The address is a secret: hand it over by `--notices`, and never in the values. The presets were written from the
+published formats of the two services and have not been tried against them yet.
+
+A site with no address sends no notice, and the log of the kernel says once for each class that nobody receives it.
 
 ## The update check
 
@@ -302,6 +537,12 @@ docker compose --env-file /srv/aiops/state/.env -f deploy/compose/self-host-full
 kubectl -n aiops exec deployment/kernel -- /aiops update-check
 ```
 
+## The web interface
+
+The server has pages for people: incidents, questions to the agent, changes, tickets, findings, the fleet and the
+site. They are switched off until you name the address of your site and a client of your issuer:
+[the web interface](web.md).
+
 ## A site that has its own observability
 
 The profile `aiops-only` is the server alone. Install the chart as in part B with `-f values-aiops-only.yaml` before your
@@ -316,7 +557,7 @@ kernel:
 ```
 
 The credentials are yours, so no token is made: put each into `secrets/<plugin>/store-token` and run
-`sh connect.sh --chart aiops --secrets secrets --secrets-only`. `aiopsctl profile render --profile aiops-only --dump`
+`sh connect.sh --chart aiops --secrets secrets --secrets-only`, with `AIOPS_API_URL` as in part B. `aiopsctl profile render --profile aiops-only --dump`
 prints which row covers which signal.
 
 Your alert router watches the kernel, and the kernel your alert router. This prints the rules for your ruler, the routes
@@ -332,9 +573,15 @@ aiopsctl platform-health snippet --ingest https://aiops.example.com/v1/ingest/si
 kernel writes there by the row `telemetry-otlp` of the patch. Without the address they are left out, since a rule on a
 series that nobody writes fires for ever. Where the store asks for a credential, the printed patch says how the row gets it.
 
-The route reads its token from a file, which `--token-file` names. With the port-forward of
-[More people](#check-the-site) this makes one:
+The route reads its token from a file, which `--token-file` names. With the port-forward of [More
+people](#check-the-site) this makes one. The internal listener has no sign-in of its own, so the command gets the token
+of yours:
 
 ```sh
-SSL_CERT_FILE=ca.pem AIOPS_API_URL=https://localhost:8081 aiopsctl ingest-token create --name alert-router
+AIOPS_API_TOKEN=$(aiopsctl token) SSL_CERT_FILE=ca.pem AIOPS_API_URL=https://localhost:8081 aiopsctl ingest-token create --name site-alert-router
 ```
+
+Any name but `alert-router` does, in each profile. In `self-host-full` the platform makes a token of that name for its own
+alert router and revokes every other one that has it, so a sender of yours with that name is refused there.
+
+The Grafana Labs Marks are trademarks of Grafana Labs, and are used with Grafana Labs' permission. We are not affiliated with, endorsed or sponsored by Grafana Labs or its affiliates.

@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -50,6 +51,24 @@ const ID = "aiops/gateway-renderer"
 //
 //kernelcheck:allow-var a compiled pattern, which nothing writes
 var object = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// released is the version of a release, and neither that of a commit nor (devel).
+//
+//kernelcheck:allow-var a compiled pattern, which nothing writes
+var released = regexp.MustCompile(`^v([0-9]+\.[0-9]+\.[0-9]+)$`)
+
+// release returns the version of the project in this binary, empty where the build is of no release.
+func release(info *debug.BuildInfo, ok bool) string {
+	if !ok {
+		return ""
+	}
+	for _, m := range append(info.Deps, &info.Main) {
+		if v := released.FindStringSubmatch(m.Version); m.Path == "github.com/mutex-solutions/aiops-platform" && v != nil {
+			return v[1]
+		}
+	}
+	return ""
+}
 
 // kind is the one job of the row, and its unique key.
 const kind = "render"
@@ -125,7 +144,7 @@ func (c *Config) input() render.Input {
 		up = map[string]string{"metrics-store": "metrics-store:8080", "logs-store": "logs-store:3100", "traces-store": "traces-store:3200",
 			"traces-store.distributor": "traces-store:4318", "profiles-store": "profiles-store:4040", render.Edge: "kernel:8082"}
 	}
-	return render.Input{Routes: render.Table(), Upstreams: up, EdgeAuthority: c.TLS.EdgeAuthority, CacheSize: c.CacheSize, AuthRate: c.AuthRate, Dir: c.Dir, Node: c.Node, Admin: c.Admin, MaxConnections: c.MaxConnections,
+	return render.Input{Routes: render.Table(), Upstreams: up, EdgeAuthority: c.TLS.EdgeAuthority, CacheSize: c.CacheSize, AuthRate: c.AuthRate, Dir: c.Dir, Node: c.Node, Admin: c.Admin, MaxConnections: c.MaxConnections, Release: release(debug.ReadBuildInfo()),
 		Listeners: render.Listeners{Public: c.Listen.Public, Internal: c.Listen.Internal, Cert: c.TLS.Cert, Key: c.TLS.Key, Watch: c.TLS.Watch, ProxyProtocol: c.Listen.ProxyProtocol}}
 }
 

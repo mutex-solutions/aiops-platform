@@ -70,9 +70,12 @@ Helm](#on-a-kubernetes-cluster), or [beside the stores you already have](#beside
 
 - a machine (linux/amd64) with 8 CPUs, 16 GiB of memory and a recent Docker with Compose, and a user on it who is not
   root and may use Docker;
-- a sign-in service that speaks OpenID Connect, and two people in it: one who administers, and another who approves;
+- a sign-in service that speaks OpenID Connect, such as Keycloak, with [a client for this
+  site](docs/install/self-host-full.md#the-people-and-their-issuer) and two groups in it: who administers, and who
+  approves;
 - a model behind an OpenAI-compatible API, hosted or your own, with its key and price;
-- a web address that takes a JSON message by POST, for the notices of incidents and approvals;
+- a web address that takes a JSON message by POST, or an incoming webhook of Discord or Microsoft Teams, for the
+  notices of incidents and approvals;
 - an https webhook outside of this machine, or a mail relay, that tells somebody when the platform itself is down.
 
 The install stops without the last one, unless you say `none`. Without the sign-in service nobody can use the site.
@@ -116,8 +119,8 @@ AIOPS_EDGE_ADDRESS=0.0.0.0 deploy/compose/self-host-full/prepare.sh \
   --home "$AIOPS_HOME" --state /srv/aiops/state --bootstrap aiopsctl/bootstrap.sql \
   --edge-host aiops.example.com \
   --platform-health https://pager.example.org/<token> \
-  --issuer https://login.example.org/realms/it --audience aiops \
-  --admin <sub of the first administrator> --approver <sub of another person> \
+  --issuer https://login.example.org/realms/it --audience aiops --client-id aiops \
+  --group admin=/platform-admins --group approver=/change-approvers \
   --model-url https://models.example.com/v1 --model <id> --model-price 0.5,0.05,1.5 --model-key <file> \
   --notices https://hooks.example.org/<token>
 ```
@@ -126,16 +129,18 @@ AIOPS_EDGE_ADDRESS=0.0.0.0 deploy/compose/self-host-full/prepare.sh \
 the platform itself is down. `--model-price` is in dollars for a million tokens: in, in from the cache, and out. [Each
 option](docs/install/self-host-full.md#part-a-one-virtual-machine) is in step 3 of the guide.
 
-**4. Start it and connect it.** `AIOPS_API_TOKEN` is a token of the first administrator, from your sign-in service.
+**4. Start it and connect it.** `aiopsctl login` prints an address and a code: open it in any browser and sign in as an
+administrator. Until the server has started it finds nothing there, so try again after a minute.
 
 ```sh
 docker compose --env-file /srv/aiops/state/.env -f deploy/compose/self-host-full.yaml up --detach
-export AIOPS_API_TOKEN=<token>
+aiopsctl login http://127.0.0.1:8080
 deploy/helm/aiops/connect.sh --state /srv/aiops/state
 ```
 
-The first start takes five to ten minutes, and the script waits for it. If it says 401, your token has ended: take a new
-one and run the script again. It prints one last command: run that too.
+The first start takes five to ten minutes, and the script waits for it. It prints one last command: run that too. If a
+role is missing, `aiopsctl whoami` shows which groups your sign-in service sent. A site with no such client takes a
+token in `AIOPS_API_TOKEN` instead.
 
 **5. Add your first server.** On the machine of the site, make a token that lets one server join within an hour:
 
@@ -230,14 +235,18 @@ next
 <sub>This is a [test case of the project](lab/run/replay/transcripts/checkout-bad-image-1/run.yaml) in the layout of the
 command. The shop is made up, and the answer was written by hand for the test: no model wrote it.</sub>
 
+You choose the model. [Try yours on six made-up faults](docs/leaderboard.md) and, if you like, share how it went on
+[the board](lab/board/README.md).
+
 ### Ask a question in plain words
 
 ```sh
 aiopsctl ask 'Which hosts do you see?'
 ```
 
-The answer cites what the agent read. Add `--follows <run>` to go on from an earlier answer, or `--about` to ask about one
-incident, server or workload.
+The answer cites what the agent read. Add `--follows <run>` to go on from an earlier run, or `--about` to ask about one
+incident, server or workload. A question goes on when the command is cut off: `--run <run>` shows it again, and
+`--cancel <run>` ends it.
 
 ### Repairs that wait for a second person
 
@@ -310,6 +319,7 @@ cost, continuous improvement and executive reports. They are on the
 | Start | [Install guide](docs/install/self-host-full.md), release notes of [0.1.1](docs/release-notes-0.1.1.md) and [0.1.0](docs/release-notes-0.1.0.md), [what you need](docs/install/self-host-full.md#what-you-need) |
 | Run | [On one machine](docs/install/self-host-full.md#part-a-one-virtual-machine), [on rootless Podman](docs/install/self-host-full.md#a-site-on-rootless-podman), [on Kubernetes](docs/install/self-host-full.md#part-b-a-kubernetes-cluster), [beside your own stores](docs/install/self-host-full.md#a-site-that-has-its-own-observability), [check the site, add hosts, clusters and people](docs/install/self-host-full.md#check-the-site) |
 | Limits | [Known limits](docs/release-notes-0.1.0.md#known-limits), [what was tested and how](docs/design/s8b-report.md), [what the update check sends](docs/update-check.md) |
+| Try a model | [Your own model on six made-up faults](docs/leaderboard.md), [the board of what users shared](lab/board/README.md) |
 | Extend | [Plugin system](docs/design/plugin-system-2026-11.md), [example plugins](examples/), [an example connector pack](examples/reference-pack/README.md), [Python SDK](python/README.md), [optional bundles](dist/bundles/) |
 | Understand | [Architecture](docs/architecture/README.md), [decisions](docs/architecture/00-decisions.md), [roadmap](docs/architecture/08-profiles-roadmap-adrs.md), [design records](docs/design/) |
 | Help | `aiopsctl help`, [GitHub Issues](https://github.com/mutex-solutions/aiops-platform/issues) |

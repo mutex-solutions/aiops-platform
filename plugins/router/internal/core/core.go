@@ -11,9 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -40,11 +42,26 @@ import (
 type Config struct {
 	// DefaultPillar is the one that gets what names no pillar, or one that the composition does not have.
 	DefaultPillar string `json:"defaultPillar" default:"incident"`
+	// PublicURL is the address of the public listener as people reach it, as that of the row paging. With it a notice
+	// of an incident has a link: to its page where the row of the web interface is on, and else to the API.
+	PublicURL string `json:"publicUrl" default:""`
+}
+
+// Validate refuses a config with which a notice names no pillar, or a link that leads nowhere.
+func Validate(cfg *Config) error {
+	u, err := url.Parse(cfg.PublicURL)
+	switch {
+	case cfg.DefaultPillar == "":
+		return errors.New("defaultPillar is empty")
+	case cfg.PublicURL != "" && (err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != ""):
+		return errors.New("publicUrl is the address of the public listener, with no user, query or fragment")
+	}
+	return nil
 }
 
 // Apply provides routing on c.
 func Apply(c *kernel.Context, cfg *Config) error {
-	r := &row{act: c, log: kernel.LoggerKey.Of(c).For(c), comp: composition.Key.Of(c), jobs: jobs.Key.Of(c), kv: kv.Key.Of(c), clk: clock.Key.Of(c), pillar: cfg.DefaultPillar,
+	r := &row{act: c, log: kernel.LoggerKey.Of(c).For(c), comp: composition.Key.Of(c), jobs: jobs.Key.Of(c), kv: kv.Key.Of(c), clk: clock.Key.Of(c), pillar: cfg.DefaultPillar, site: cfg.PublicURL,
 		first: metrics.For(c).Histogram("aiops_notify_first_seconds", "The time from the opening of an incident until its notice left for a target, or was held back for a place in its pace or by a listener.", []float64{.1, .25, .5, 1, 2, 5, 10, 30, 60, 300}, "outcome")}
 	out := events.Key.Of(c)
 	// The subscriptions outlive a dispatcher that is away: the outbox keeps what they missed.
@@ -90,10 +107,12 @@ type row struct {
 	kv      kv.KV
 	clk     clock.Clock
 	pillar  string
+	site    string // Config.PublicURL
 	sends   atomic.Pointer[notifiers.Registry]
 	cases   atomic.Pointer[incidents.Incidents]
 	actions atomic.Pointer[executors.Registry]
 	first   metrics.Instrument
+	said    sync.Map // the tenants and classes that nobody receives, each once in the log
 }
 
 // view is what the row serves: the methods of routing.Routing and no other.
@@ -177,7 +196,9 @@ type work struct {
 	Since time.Time `json:"since"`
 }
 
-// heard leaves the notice of an event to a job, so that a target that is slow holds up no event.
+// heard leaves the notice of an event to a job, so that a target that is slow holds up no event. For a class that
+// nobody receives there is none, and the log says so once. An error of Targets, and a process that still boots,
+// say that somebody may come, which the job waits for.
 func (r *row) heard(ctx context.Context, e events.Event) error {
 	class, err := classOf(e.Topic, e.Payload)
 	if err != nil {
@@ -185,6 +206,16 @@ func (r *row) heard(ctx context.Context, e events.Event) error {
 	}
 	if class == "" {
 		return nil
+	}
+	if d := r.sends.Load(); d != nil {
+		_, up := r.comp.Committed(composition.ScopeProcess)
+		if to, err := (*d).Targets(ctx, class); up && err == nil && len(to) == 0 {
+			h, _ := tenants.FromContext(ctx)
+			if _, was := r.said.LoadOrStore([2]string{h.Tenant(), string(class)}, true); !was {
+				r.log.WarnContext(ctx, "nobody receives the notices of a class, so none is sent: give a notifier its address, such as the url of notifier-webhook, which counts from the next notice on", "tenant", h.Tenant(), "class", class)
+			}
+			return nil
+		}
 	}
 	return r.leaves(ctx, work{Topic: e.Topic, ID: e.ID, Payload: e.Payload, Since: r.clk.Now()}, e.ID, time.Time{})
 }

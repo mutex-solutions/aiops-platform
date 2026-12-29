@@ -1,0 +1,30 @@
+{{define "came"}}{{with .Query}}<p class="quiet small"><code>{{.}}</code></p>{{end}}
+{{if or .Came .Link (not .From.IsZero)}}<p class="quiet small">{{.Came}}{{if not .From.IsZero}} From {{template "at" .From}} to {{template "at" .To}}.{{end}}{{if .Link}} <a href="{{.Link}}" rel="noreferrer">Open at {{.Host}}</a>{{end}}</p>{{end}}{{end}}
+
+{{define "back"}}{{with .Back}}<pre tabindex="0" class="log" aria-label="What came back for {{$.Ref}}">{{.}}</pre>{{end}}
+{{with .Part}}<p class="quiet small">{{.}}</p>{{end}}{{end}}
+
+{{define "step"}}<li id="{{.ID}}"{{if .Said}} class="said"{{end}}><time datetime="{{iso .At}}">{{clock .At}}</time><div>
+  <p{{if .Going}} class="cursor"{{else if .Said}} class="as-written"{{end}}>{{.Says}}</p>
+  {{template "came" .}}
+  {{if .Back}}<details><summary>What came back{{with .Ref}} for {{.}}{{end}}</summary>{{template "back" .}}</details>{{else}}{{template "back" .}}{{end}}
+</div></li>{{end}}
+
+{{define "work"}}<section class="lead panel" aria-labelledby="doing">
+  <h2 id="doing">What the agent does now{{if not .Since.IsZero}} <span>For {{template "span" .Since}}</span>{{end}}</h2>
+  {{with .Before}}{{template "note" .}}{{end}}
+  {{with .Note}}{{template "note" .}}{{end}}
+  {{with .Live}}<ol class="line exact" data-live="{{.}}">
+    {{range $.Steps}}{{template "step" .}}
+    {{end}}
+  </ol>{{end}}
+  <p class="foot">{{if not .Waits}}This is work that goes on. {{end}}The answer comes at the end.{{with .NoBack}} What the tools gave back is not shown. {{.}}{{end}}</p>
+</section>{{end}}
+
+{{define "askForm"}}<form class="body" method="post" action="/ui/ask">
+  <input type="hidden" name="once" value="{{.Once}}">
+  {{with .Follows}}<input type="hidden" name="follows" value="{{.}}">{{end}}
+  {{with .About}}<input type="hidden" name="about" value="{{.}}">{{end}}
+  <label class="field"><span>{{if .Follows}}The agent knows what was said before.{{else}}What do you want to know?{{end}}</span><textarea name="question" rows="{{if .Follows}}3{{else}}5{{end}}" required maxlength="8000">{{.Question}}</textarea></label>
+  <div class="actions"><button class="button primary" type="submit">Ask</button><span class="quiet small">The agent reads and never writes.</span></div>
+</form>{{end}}

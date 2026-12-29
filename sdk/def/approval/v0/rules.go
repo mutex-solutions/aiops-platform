@@ -4,6 +4,9 @@ package approval
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -33,6 +36,8 @@ func (r Request) Check() error {
 		return bad("the requester is no platform subject")
 	case len(r.Warning) > MaxWarning || !text(r.Warning):
 		return bad("its warning is no line of %d bytes at most", MaxWarning)
+	case !r.For.valid():
+		return bad("what it stands for is of no kind, or no text of %d bytes at most", MaxSays)
 	case len(r.Targets) == 0:
 		return bad("it names no target")
 	}
@@ -42,6 +47,33 @@ func (r Request) Check() error {
 		}
 	}
 	return nil
+}
+
+func (m Matter) valid() bool {
+	all := m.ID
+	for _, x := range m.Says {
+		all += x[0] + x[1]
+	}
+	lines := strings.NewReplacer("\n", "", "\t", "").Replace(all) // a reason that a person wrote has them
+	return slices.Contains([]Kind{"", ForChange, ForRisk, ForPurge}, m.Kind) && (m.Kind != "" || all == "") && len(all) <= MaxSays && text(lines)
+}
+
+// Revision names a ticket as somebody read it. Two readings with one revision ask for the same: the plan, the
+// tier asked for and in force, the quorum, the warning, the end, and the votes that count.
+type Revision string
+
+// Revision returns that of t, which has its decisions: a ticket out of List has another one.
+func (t Ticket) Revision() Revision {
+	votes := []string{}
+	for _, d := range t.Decisions {
+		if !d.Void {
+			votes = append(votes, string(d.Vote)+" "+d.Subject)
+		}
+	}
+	slices.Sort(votes)
+	raw, _ := json.Marshal([]any{t.Digest, t.Asked, t.Tier, t.Quorum, t.Warning, t.For, t.Expires.UnixMicro(), votes}) // of numbers and texts: no error
+	sum := sha256.Sum256(raw)
+	return Revision(hex.EncodeToString(sum[:]))
 }
 
 // CheckVote refuses a vote before the ticket is read: ErrCaller for a voter whom the provider of

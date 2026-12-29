@@ -17,9 +17,9 @@ import (
 )
 
 // Definition is the definition of the listeners, as Identify and a Register name it.
-const Definition = "approval@0.1"
+const Definition = "approval@0.2"
 
-// Adapter is the adapter of approval@0.1 that the main of a remote Go plugin which listens on a
+// Adapter is the adapter of approval@0.2 that the main of a remote Go plugin which listens on a
 // hook of it passes to sdk/remotehost. It provides no key in the plugin process: On of the
 // gate crosses as a Register. It serves the service Approval, each call on the listener that it
 // names.
@@ -37,7 +37,7 @@ func (adapter) Serve(r grpc.ServiceRegistrar, target func(context.Context, strin
 	RegisterApprovalServer(r, server{target})
 }
 
-// Hooks are the hooks of approval@0.1 on which a remote plugin may listen.
+// Hooks are the hooks of approval@0.2 on which a remote plugin may listen.
 func (adapter) Hooks() []string { return []string{"approval/gates"} }
 
 // server serves the calls of the kernel, each on the registration that it names. A
@@ -82,7 +82,7 @@ func (s server) Gates(ctx context.Context, in *GatesRequest) (*GatesReply, error
 	return reply, nil
 }
 
-// Listeners puts the listeners of a remote plugin on the hooks of approval@0.1. Every text of what
+// Listeners puts the listeners of a remote plugin on the hooks of approval@0.2. Every text of what
 // crosses is what scrub returned for it, under the tenant of the check.
 func Listeners(scrub pii.PII) remote.ListenServer { return listeners{scrub} }
 

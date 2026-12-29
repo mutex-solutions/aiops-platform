@@ -1,0 +1,13 @@
+{{define "main"}}{{with .Body}}
+<div class="head"><h1>Ask</h1></div>
+<hr class="horizon">
+<div class="stack">
+  {{with .Says}}<div class="notice bad" role="alert"><p>{{.}}</p></div>{{end}}
+  <section class="panel" aria-labelledby="q">
+    <h2 id="q">{{if .Form.Follows}}Ask further{{else}}Your question{{end}}</h2>
+    {{if .Form.About}}<div class="body"><p class="quiet small">About the incident <a href="/ui/incidents/{{.Form.About}}">{{or .Title .Form.About}}</a></p></div>{{end}}
+    {{template "askForm" .Form}}
+    <p class="foot">The question gets a page of its own, which nobody but you sees. Keep its address: there is no list of your questions here.</p>
+  </section>
+</div>
+{{end}}{{end}}

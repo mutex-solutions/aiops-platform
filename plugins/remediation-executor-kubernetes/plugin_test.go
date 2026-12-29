@@ -276,6 +276,53 @@ func TestWhatAPlanHolds(t *testing.T) {
 	}
 }
 
+// The plan of a scale and of a rollback warns that a GitOps controller owns the workload, with the application that
+// it is of, and a site may have the executor refuse the two, before their parameters are read. What such a
+// controller does not undo goes on.
+func TestAWorkloadThatAGitOpsControllerOwns(t *testing.T) {
+	marks := map[string]object{
+		"argocd.argoproj.io/tracking-id=mail-app:apps/Deployment:shop/mail": {"annotations": object{"argocd.argoproj.io/tracking-id": "mail-app:apps/Deployment:shop/mail"}},
+		"argocd.argoproj.io/instance=mail-app":                              {"labels": object{"argocd.argoproj.io/instance": "mail-app"}},
+		"kustomize.toolkit.fluxcd.io/name=mail-app":                         {"labels": object{"kustomize.toolkit.fluxcd.io/name": "mail-app"}},
+		"helm.toolkit.fluxcd.io/name=mail-app":                              {"labels": object{"helm.toolkit.fluxcd.io/name": "mail-app"}},
+	}
+	for mark, on := range marks {
+		s := mount(t, true, false, nil)
+		if w := s.planned("scale", mail, `{"replicas":4}`).Warning(); w != "" {
+			t.Errorf("with no mark the plan warns %q", w)
+		}
+		s.far.Change(shop("deployments", "mail"), func(o object) {
+			for where, keys := range on {
+				for k, v := range keys.(object) {
+					if meta(o)[where] == nil {
+						meta(o)[where] = object{}
+					}
+					meta(o)[where].(object)[k] = v
+				}
+			}
+		})
+		for action, params := range map[string]string{"scale": `{"replicas":4}`, "rollback-replicaset": ``} {
+			if w := s.planned(action, mail, params).Warning(); !strings.Contains(w, mark) || !strings.Contains(w, "undoes this write") {
+				t.Errorf("the plan of %s on a workload with %s warns %q", action, mark, w)
+			}
+		}
+		if err := errors.Join(s.row.Dispose(t.Context()), s.root.Settle(t.Context())); err != nil { // the name is free then
+			t.Fatal(err)
+		}
+		s.row = s.root.Plugin(remediationexecutorkubernetes.Plugin, map[string]any{"clusters": map[string]any{"prod": s.cluster()}, "refuseManaged": true})
+		for _, req := range [][2]string{{"scale", `{"replicas":4}`}, {"scale", ``}, {"rollback-replicaset", ``}} {
+			if _, err := s.plans(request(t, req[0], mail, req[1])); !errors.Is(err, executors.ErrTarget) || !strings.Contains(err.Error(), mark) {
+				t.Errorf("a site that refuses it, %s with %q: %v", req[0], req[1], err)
+			}
+		}
+		s.planned("rollout-restart", mail, ``)
+		s.planned("scale", web, `{"replicas":4}`)
+		if _, err := s.plans(request(t, "scale", "workload:prod/shop/Deployment/none", `{"replicas":4}`)); !errors.Is(err, executors.ErrTarget) || !strings.Contains(err.Error(), "is not there") {
+			t.Errorf("a workload that is not there: %v", err)
+		}
+	}
+}
+
 // A cordon says which workloads get no new pod on the node: those whose pod would come back.
 func TestTheBlastRadiusOfACordon(t *testing.T) {
 	s := mount(t, true, false, nil)

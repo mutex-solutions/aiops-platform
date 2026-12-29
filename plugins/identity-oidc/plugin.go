@@ -5,6 +5,9 @@
 // names one issuer and one tenant: whoever the issuer signs for is a subject of that tenant,
 // and what the subject may do there is authz's. It wraps go-oidc and dials through dialer.
 //
+// It hands on the groups that a token names, whose roles are authz's too, and says how a person signs in,
+// where its config names a client for that (ADR-071).
+//
 // The keys of the issuer are read with the first token, so the row is ACTIVE while the issuer
 // is away, and says of a token that it cannot tell until they are there.
 package identityoidc
@@ -17,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,6 +29,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/identity-oidc/internal/keys"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	dialer "github.com/mutex-solutions/aiops-platform/sdk/def/dialer/v0"
+	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
 	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -48,8 +53,27 @@ type Config struct {
 	// SubjectClaim is the claim that names the subject. One that a person can change makes him
 	// another subject. The claim email counts only beside a true email_verified.
 	SubjectClaim string `default:"sub"`
+	// GroupsClaim is the claim that lists the groups of the subject, by its whole name: a dot in it is
+	// none of a path. One that a person can edit gives him each role that he types.
+	GroupsClaim string `default:"groups"`
+	// Login is how a person signs in with aiopsctl. Without a client nothing says so.
+	Login Login
 	// ClockSkew is how far the clocks of the issuer and of this host may be apart.
 	ClockSkew time.Duration `default:"1m"`
+}
+
+// Login is the public client of the issuer that aiopsctl signs in with.
+type Login struct {
+	ClientID string
+	// Scopes are what it asks for, openid alone where none is named.
+	Scopes []string
+}
+
+func (l Login) scopes() []string {
+	if len(l.Scopes) == 0 { // a list has no default of its own in a config
+		return []string{"openid"}
+	}
+	return l.Scopes
 }
 
 func (c *Config) check() error {
@@ -65,6 +89,10 @@ func (c *Config) check() error {
 		return fmt.Errorf("tenant: %q is no tenant", c.Tenant)
 	case c.SubjectClaim == "":
 		return errors.New("subjectClaim is empty")
+	case c.GroupsClaim == "":
+		return errors.New("groupsClaim is empty")
+	case c.Login.ClientID == c.Audience && !slices.Contains(c.Login.scopes(), "openid"):
+		return errors.New("login.scopes lacks openid: the client is the audience, so a person signs in with an ID token, and the issuer gives none without it")
 	case c.ClockSkew < 0 || c.ClockSkew > maxSkew:
 		return fmt.Errorf("clockSkew must be from 0 to %s", maxSkew)
 	}
@@ -82,9 +110,30 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 		c.Defer("connections to the issuer", func(context.Context) error { client.CloseIdleConnections(); return nil })
 		// A site has a row for each issuer, so the row names its verifier.
 		row, _ := composition.RowOf(c)
+		if cfg.Login.ClientID != "" {
+			signIn(c, httpdef.SignInAnswer{Issuer: cfg.Issuer, ClientID: cfg.Login.ClientID, Audience: cfg.Audience, Scopes: cfg.Login.scopes(),
+				SubjectClaim: cfg.SubjectClaim, GroupsClaim: cfg.GroupsClaim})
+		}
 		return identities.Key.Of(c).Register(c, cmp.Or(tenants.RowID(row), "oidc"), verifier{c, *cfg, keys.New(cfg.Issuer, client, time.Now)})
 	},
 })
+
+// signIn answers everybody on the public listener, where the role has it, with how a person signs in. It takes
+// http in a sub-fiber: the row vouches for whoever asks http-server, and not the other way round. One site has
+// one answer, so the route of a second row is refused.
+func signIn(c *kernel.Context, answer httpdef.SignInAnswer) {
+	c.When([]kernel.Dep{kernel.Need(httpdef.Key)}, func(w *kernel.Context) error {
+		err := httpdef.Key.Of(w).Handle(w, httpdef.Route{Listener: httpdef.Public, Pattern: httpdef.SignIn, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			_ = json.NewEncoder(w).Encode(answer) // or the caller has left
+		})})
+		if errors.Is(err, httpdef.ErrListener) {
+			return nil
+		}
+		return err
+	})
+}
 
 type verifier struct {
 	c    *kernel.Context
@@ -168,19 +217,33 @@ func (v verifier) Verify(ctx context.Context, r *http.Request) (identities.Claim
 	case err != nil:
 		return identities.Claim{}, err
 	}
-	subject, err := v.subject(token, time.Now())
+	var claims map[string]any
+	if err := token.Claims(&claims); err != nil {
+		return identities.Claim{}, errors.New("the claims of the token do not parse")
+	}
+	subject, err := v.subject(token, claims, time.Now())
 	if err != nil {
 		return identities.Claim{}, err
 	}
-	return identities.Claim{Tenant: v.cfg.Tenant, Issuer: v.cfg.Issuer, Subject: subject, Verified: true}, nil
+	return identities.Claim{Tenant: v.cfg.Tenant, Issuer: v.cfg.Issuer, Subject: subject, Verified: true, Groups: texts(claims[v.cfg.GroupsClaim])}, nil
+}
+
+// texts are those of a claim that is a list of texts, and none of anything else: such a token is good for its
+// subject, and names no groups.
+func texts(claim any) (out []string) {
+	list, _ := claim.([]any)
+	for _, one := range list {
+		text, ok := one.(string)
+		if !ok {
+			return nil
+		}
+		out = append(out, text)
+	}
+	return out
 }
 
 // subject checks the times of a token that the issuer signed for us and reads who it is of.
-func (v verifier) subject(token *oidc.IDToken, now time.Time) (string, error) {
-	var claims map[string]any
-	if err := token.Claims(&claims); err != nil {
-		return "", errors.New("the claims of the token do not parse")
-	}
+func (v verifier) subject(token *oidc.IDToken, claims map[string]any, now time.Time) (string, error) {
 	if !now.Add(-v.cfg.ClockSkew).Before(token.Expiry) { // the zero time for a token that has none
 		return "", errors.New("the token has ended, or names no end")
 	}

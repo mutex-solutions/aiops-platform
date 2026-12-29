@@ -8,7 +8,8 @@
 //
 // # The request
 //
-// The body is one JSON object, the type payload below. The header Idempotency-Key has its id,
+// The body is one JSON object, the type payload below, or what preset or template of the row makes of the
+// notice, for a chat service that takes a form of its own (internal/shape). The header Idempotency-Key has its id,
 // the same each time that a message is sent again, so that a receiver takes it once. Where the
 // tenant has the secret signing-key, the header X-Aiops-Signature is "sha256=" and the hex form of
 // the HMAC-SHA-256 of the body under it, and sentAt in the body says how old the request is. An
@@ -38,6 +39,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/notifier-webhook/internal/shape"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	dialer "github.com/mutex-solutions/aiops-platform/sdk/def/dialer/v0"
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
@@ -70,9 +72,16 @@ const (
 // Config is the row config.
 type Config struct {
 	// URL is where the notices of the tenant go, http or https. It is often a credential, so it
-	// may be ${secret:webhook-url}, and no error or log line holds it. With none a notice fails,
-	// and a page still reaches a recipient whose address is a URL.
+	// may be ${secret:webhook-url}, and no error or log line holds it. With none the tenant gets no
+	// notice, and a page still reaches a recipient whose address is a URL.
 	URL plugin.Volatile[string] `json:"url" aiops:"tenant"`
+	// Preset is the form of the body for the service at the URL: discord, or teams, the incoming webhooks of the
+	// two. With none the body is the JSON object of this product. A form goes with the url: a tenant that sets its
+	// own url sets its own form, and one that does not has that of the site.
+	Preset plugin.Volatile[string] `json:"preset" aiops:"tenant"`
+	// Template is the body for any other service: a text of JSON with {{title}}, {{body}}, {{fields}}, {{severity}},
+	// {{kind}}, {{class}}, {{pillar}}, {{incidentKey}}, {{id}}, {{sentAt}} or {{recipient}} inside its strings.
+	Template plugin.Volatile[string] `json:"template" aiops:"tenant"`
 	// Timeout bounds one request, its answer included.
 	Timeout time.Duration `json:"timeout" default:"10s"`
 	// Receives are the classes that the row takes: incidents, approvals, digests, pages.
@@ -85,6 +94,9 @@ func validate(cfg *Config) error {
 	}
 	if u := cfg.URL.Get(); u != "" && !isURL(u) {
 		return errors.New("url must be an http or https URL with a host")
+	}
+	if err := shape.Check(cfg.Preset.Get(), cfg.Template.Get()); err != nil {
+		return err
 	}
 	_, err := notifiers.Receives(cfg.Receives)
 	return err
@@ -110,15 +122,16 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 		}
 		log := kernel.LoggerKey.Of(c).For(c)
 		if cfg.URL.Get() == "" && slices.ContainsFunc(o.Receives, func(x notifiers.Class) bool { return x != notifiers.Page }) {
-			log.Warn("notifier-webhook receives notices and has no url: a notice fails for each tenant that sets none")
+			log.Info("notifier-webhook has no url: a tenant that sets none gets no notice from it")
 		}
 		hc := dialer.Client(dialer.Key.Of(c), cfg.Timeout)
 		// A redirect would carry the message, and its signature, to where no config points.
 		hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		c.Defer("connections to webhooks", func(context.Context) error { hc.CloseIdleConnections(); return nil })
-		s := &sender{act: c, name: name(c), cfg: tenants.ConfigFor[Config](c), http: hc, secrets: secrets.Key.Of(c), kv: kv.Key.Of(c),
+		s := &sender{act: c, name: name(c), site: cfg, cfg: tenants.ConfigFor[Config](c), http: hc, secrets: secrets.Key.Of(c), kv: kv.Key.Of(c),
 			log: log, wait: map[place]time.Time{}}
-		return notifiers.Key.Of(c).Register(c, s.name, o, s)
+		var out notifiers.Notifier = s // a Bound too
+		return notifiers.Key.Of(c).Register(c, s.name, o, out)
 	},
 })
 
@@ -135,6 +148,7 @@ func name(c *kernel.Context) string {
 type sender struct {
 	act     *kernel.Context
 	name    string
+	site    *Config // with the fields of no tenant
 	cfg     func(context.Context) (*Config, error)
 	http    *http.Client
 	secrets secrets.Secrets
@@ -153,7 +167,29 @@ type place struct{ tenant, url string }
 // Capabilities says that a page reaches its recipient, and nothing else.
 func (*sender) Capabilities() notifiers.Capabilities { return notifiers.Capabilities{Direct: true} }
 
-// payload is the body of a request. A receiver ignores a field that it does not know.
+// Reaches reports whether the tenant has a url. Where the config does not read, Send says why.
+func (s *sender) Reaches(ctx context.Context) bool {
+	cfg, err := s.cfg(ctx)
+	return err != nil || cfg.URL.Get() != ""
+}
+
+// form returns the preset and the template for the url of cfg, each of who set that url. The template of the site may
+// hold a key, which is not for the address of a tenant, and a tenant gives the address of the site no other body. A
+// field that the tenant does not set is the Volatile of the site.
+func (s *sender) form(cfg *Config) (preset, template string) {
+	if cfg.URL == s.site.URL {
+		return s.site.Preset.Get(), s.site.Template.Get()
+	}
+	if cfg.Preset != s.site.Preset {
+		preset = cfg.Preset.Get()
+	}
+	if cfg.Template != s.site.Template {
+		template = cfg.Template.Get()
+	}
+	return preset, template
+}
+
+// payload is the body of a request with no preset and no template. A receiver ignores a field that it does not know.
 type payload struct {
 	ID          string  `json:"id"`     // of the message, as in Idempotency-Key
 	SentAt      string  `json:"sentAt"` // of this request, in RFC 3339
@@ -218,12 +254,15 @@ func (s *sender) Send(ctx context.Context, n notifiers.Notification) (id string,
 		p.Fields[i] = field(f)
 	}
 	to := cfg.URL.Get()
+	preset, template := s.form(cfg)
 	if n.Recipient != nil {
 		switch a := n.Recipient.Address; {
 		case isURL(a):
-			to = a
+			to, preset, template = a, "", "" // the two are the form of what is at the url of the tenant
 		case strings.Contains(a, "://"):
 			return "", fmt.Errorf("notifier-webhook: %w: that of the recipient is a URL that is not http or https, or has no host", notifiers.ErrAddress)
+		case !shape.Passes(preset, template): // everybody in the channel would read who is paged, and nobody would be
+			return "", fmt.Errorf("notifier-webhook: %w: the url of the tenant is that of a chat, which passes no page on", notifiers.ErrAddress)
 		default:
 			p.Recipient = &recipient{a}
 		}
@@ -231,13 +270,20 @@ func (s *sender) Send(ctx context.Context, n notifiers.Notification) (id string,
 	if to == "" {
 		return "", errors.New("notifier-webhook: the row has no url for the tenant")
 	}
+	body, err := json.Marshal(p)
+	if preset != "" || template != "" {
+		body, err = shape.Body(preset, template, n, p.ID, p.SentAt)
+	}
+	if err != nil {
+		return "", fmt.Errorf("notifier-webhook: %w", err)
+	}
 	at := place{h.Tenant(), to}
 	if n.Class != notifiers.Page { // a page is never held back
 		if err := s.held(at); err != nil {
 			return "", err
 		}
 	}
-	if err := s.post(ctx, at, p); err != nil && n.Recipient != nil && p.Recipient == nil { // at a URL of one person
+	if err := s.post(ctx, at, id, body); err != nil && n.Recipient != nil && p.Recipient == nil { // at a URL of one person
 		return "", fmt.Errorf("%w: %w", notifiers.ErrAddress, err)
 	} else if err != nil {
 		return "", err
@@ -267,18 +313,14 @@ func messageID(parts ...string) string {
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 
-func (s *sender) post(ctx context.Context, to place, p payload) error {
-	body, err := json.Marshal(p)
-	if err != nil {
-		return fmt.Errorf("notifier-webhook: %w", err)
-	}
+func (s *sender) post(ctx context.Context, to place, id string, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, to.url, bytes.NewReader(body))
 	if err != nil {
 		return errors.New("notifier-webhook: the url makes no request")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "aiops-notifier-webhook")
-	req.Header.Set("Idempotency-Key", p.ID)
+	req.Header.Set("Idempotency-Key", id)
 	switch key, err := s.secrets.Get(ctx, signingKey); {
 	case errors.Is(err, secrets.ErrNotFound):
 	case err != nil:
@@ -313,8 +355,8 @@ func (s *sender) post(ctx context.Context, to place, p payload) error {
 // is a number of seconds or a date, and returns for how long.
 func (s *sender) hold(at place, after string) time.Duration {
 	wait := time.Duration(0)
-	if n, err := strconv.ParseUint(after, 10, 31); err == nil {
-		wait = time.Duration(n) * time.Second
+	if n, err := strconv.ParseFloat(after, 64); err == nil && n > 0 { // some services send a fraction
+		wait = time.Duration(min(n, maxWait.Seconds()) * float64(time.Second))
 	} else if t, err := http.ParseTime(after); err == nil {
 		wait = time.Until(t)
 	}

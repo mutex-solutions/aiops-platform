@@ -1,0 +1,18 @@
+{{define "door"}}<!doctype html>
+<html lang="en">
+{{template "head" "Sign in"}}
+<body class="door">
+  <main>
+    <p class="brand">aiops</p>
+    <div class="body">
+      <h1>{{if .Subject}}No right{{else}}Sign in{{end}}</h1>
+      {{with .Says}}<div class="notice"><p>{{.}}</p></div>{{end}}
+      {{with .Subject}}<p class="quiet small">An administrator binds a role to <code>{{.}}</code></p>
+      <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>{{end}}
+      {{with .SignIn}}<a class="button primary" href="{{.}}">Go to {{$.Issuer}}</a>
+      <p class="quiet small">You sign in there, with the account of your company. This site never sees your password.</p>{{end}}
+    </div>
+  </main>
+</body>
+</html>
+{{end}}

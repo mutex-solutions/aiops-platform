@@ -24,6 +24,7 @@ import (
 	credentials "github.com/mutex-solutions/aiops-platform/sdk/def/credentials/v0"
 	executors "github.com/mutex-solutions/aiops-platform/sdk/def/executors/v0"
 	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
+	piifake "github.com/mutex-solutions/aiops-platform/sdk/def/pii/v0/fake"
 	secretsfake "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/fake"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
@@ -53,8 +54,9 @@ func newWriteSite(t *testing.T, noop map[string]any) *writeSite {
 			dir.Bind(tenant, "fake#"+who, tenants.Approver)
 		}
 	}
+	_, scrub := piifake.New() // without which the ledger keeps no words of an executor
 	row := changehub.New()
-	s := &writeSite{hubSite: &hubSite{approvalSite: newApprovalSite(t, approvalsuite.Config(approvalsuite.Table()), func(root *kernel.Root) { kerneltest.Mount(root, tp) },
+	s := &writeSite{hubSite: &hubSite{approvalSite: newApprovalSite(t, approvalsuite.Config(approvalsuite.Table()), func(root *kernel.Root) { kerneltest.Mount(root, tp, scrub) },
 		ahead(row), ahead(credentiallease.Plugin), ahead(remediation.Plugin))}}
 	_, store := secretsfake.New()
 	var mechanism, executor kernel.Plugin
@@ -134,7 +136,7 @@ func TestRemediationOnDSN(t *testing.T) {
 	s := newWriteSite(t, map[string]any{"window": "1s"})
 	c := s.proposes("acme", executornoop.Mark, `{"mark":"a"}`)
 	k := s.ticket("acme", c.ID)
-	if _, err := s.floor.Decide(s.as("acme"), k.ID, identitiesfake.Caller("acme", "alice", true), approval.VoteApprove, k.Digest, "test"); !errors.Is(err, approval.ErrRequester) {
+	if _, err := s.floor.Decide(s.as("acme"), k.ID, identitiesfake.Caller("acme", "alice", true), approval.VoteApprove, k.Digest, "test", ""); !errors.Is(err, approval.ErrRequester) {
 		t.Errorf("the vote of who asks = %v", err)
 	}
 	if all, writes := s.far.Traffic(); all != 1 || writes != 0 {
@@ -338,7 +340,7 @@ func TestAVoteThatIsHeardOfLateIsNotWrittenOnDSN(t *testing.T) {
 	c := s.proposes("acme", executornoop.Mark, `{"mark":"a"}`)
 	k := s.ticket("acme", c.ID)
 	s.unload(s.hub)
-	if got, err := s.floor.Decide(s.as("acme"), k.ID, identitiesfake.Caller("acme", "ann", true), approval.VoteApprove, k.Digest, "test"); err != nil || got.State != approval.Approved {
+	if got, err := s.floor.Decide(s.as("acme"), k.ID, identitiesfake.Caller("acme", "ann", true), approval.VoteApprove, k.Digest, "test", ""); err != nil || got.State != approval.Approved {
 		t.Fatalf("the vote gives %+v, %v", got, err)
 	}
 	s.sql("UPDATE approval.approval_request SET created_at = created_at - interval '1 day', updated_at = updated_at - interval '1 day'")

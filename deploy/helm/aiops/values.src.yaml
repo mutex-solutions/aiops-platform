@@ -15,6 +15,12 @@ controlNamespace: aiops
 # Annotations on every pod of ours, for an admission policy, a service mesh or a scanner of the
 # site: {example.com/team: platform}. The chart's own annotations, which roll a pod when its
 # patch or configuration changes, win where a key is the same.
+# The three packaged charts read their own values alone, so give them the same ones, or others. The chart does not
+# render while one has none:
+#   podAnnotations: &pods {example.com/team: platform}
+#   logsStore: {loki: {podAnnotations: *pods}}
+#   tracesStore: {podAnnotations: *pods}
+#   dashboardUi: {podAnnotations: *pods}
 podAnnotations: {}
 
 # self-host-full or aiops-only.
@@ -37,6 +43,8 @@ platformHealth:
   receiver: # none is not the default
 
 global:
+  # The major version of the PostgreSQL server of the site, by which the dashboards write their queries on it.
+  database: {majorVersion: 16}
   # The S3-compatible object store. With objectStore.bundled the chart runs one.
   objectStore:
     endpoint: object-store.aiops.svc:8333 # host:port
@@ -50,7 +58,8 @@ kernel:
   pullPolicy: IfNotPresent
   pullSecrets: []
   # The Secret of the references of the profile: the connection strings, the key-encryption key, the
-  # object store and the certificates. secrets.sh writes it.
+  # object store and the certificates. secrets.sh writes it, or an external store does: the install page
+  # (docs/install/self-host-full.md, "Secrets from GitOps or an external store") lists each Secret with its keys.
   secret: aiops-kernel
   # Row patches in YAML, the layer above the profile and the bundles.
   patch: |
@@ -75,13 +84,29 @@ kernel:
   # The people of the site: the OpenID Connect issuer, as its tokens name it, the audience of the tokens,
   # the claim sub of each person who gets the roles tenant-admin and operator, and of each one with the role
   # approver, since nobody approves what he asked for himself.
-  people: {issuer: "", audience: aiops, admins: [], approvers: []}
+  people:
+    issuer: ""
+    audience: aiops
+    admins: []
+    approvers: []
+    # The groups of the issuer that give a role, each by the whole name that the tokens have, such as
+    # "/platform-admins": one of admins gives tenant-admin and operator. Who may edit a group there gives out
+    # its role here. groupsClaim is the claim that lists them.
+    groups: {admins: [], operators: [], approvers: [], viewers: []}
+    groupsClaim: groups
+    # The public client of the issuer with the device grant by which `aiopsctl login` signs a person in. Where it
+    # is the audience too, the scopes have openid.
+    login: {clientID: "", scopes: [openid]}
   # The model: a server of the OpenAI-compatible API, with its version, such as https://models.example.com/v1,
   # the id of the model there, and its price in dollars for a million tokens, each in quotes, "0" for one that
-  # costs nothing. Its key, where it asks for one, is handed over by connect.sh --secrets.
-  model: {url: "", id: "", price: {input: "", cachedInput: "", output: ""}, contextTokens: 32768, outputTokens: 4096}
+  # costs nothing. Its key, where it asks for one, stands in no value: apiKey names a Secret of controlNamespace and
+  # the key in it, {secret: model, key: api-key}, which the kernel reads when it starts. Without apiKey
+  # connect.sh --secrets hands it over.
+  model: {url: "", id: "", price: {input: "", cachedInput: "", output: ""}, contextTokens: 32768, outputTokens: 4096, apiKey: {secret: "", key: ""}}
   # The key notices-url of the Secret is where notifier-webhook posts the notices of incidents, approvals
-  # and digests. secrets.sh writes it with --notices. Until this is true, no notice leaves.
+  # and digests. secrets.sh writes it with --notices. While this is false, no notice leaves. true sends the JSON
+  # object of this product. For a chat service say what it takes: {preset: discord} or {preset: teams}, for the
+  # incoming webhook of the two, or for any other one {template: '{"text": "{{title}}\n{{body}}"}'}.
   notices: false
   # The name of this cluster, as the label cluster of its alerts has it. With it and leases, below, approved
   # actions are offered on this cluster.
@@ -93,8 +118,11 @@ kernel:
   # for their tokens and make and delete Secrets in the namespace aiops-leases, which it cannot read, and
   # nothing else. Its Secret is mounted at /etc/aiops/lease-issuer. In the
   # namespaces that are listed the workloads can be restarted, scaled, rolled back and lose a pod;
-  # allNamespaces: true is all of them. A node can be cordoned wherever leases are on.
-  leases: {enabled: false, namespaces: [], allNamespaces: false}
+  # allNamespaces: true is all of them. A node is in no namespace, so nodes: true lets any node be cordoned and
+  # false none; "" is true with allNamespaces and false with a list of namespaces. What the accounts cannot do is not
+  # offered. refuseManaged: true refuses a scale and a rollback of a workload that a GitOps controller owns, which
+  # would undo them; with false the plan carries a warning.
+  leases: {enabled: false, namespaces: [], allNamespaces: false, nodes: "", refuseManaged: false}
   service: {type: ClusterIP, annotations: {}}
   resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {memory: 2Gi}}
   nodeSelector: {kubernetes.io/os: linux}
@@ -104,6 +132,7 @@ kernel:
 # The tenant gateway: the one way to a backend, and where agents write.
 gateway:
   enabled: true
+  # The init containers of the gateway and of the kernel run sh and cp of this image, so one with no shell does not do.
   image: docker.io/envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
   replicas: 2
   # The Secret with cert.pem, key.pem and edge-ca.pem, which secrets.sh writes. The gateway reads a

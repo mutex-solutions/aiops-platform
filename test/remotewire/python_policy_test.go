@@ -38,7 +38,7 @@ func TestPythonListensOnTheGatesOfAWrite(t *testing.T) {
 	if err := conn.Activate(ctx, "g", []byte(`{}`)); err != nil {
 		t.Fatalf("the activation: %v", err)
 	}
-	if want := []string{"approval@0.1 approval/gates@window", "changes@0.1 change/pre-dispatch@policy"}; !slices.Equal(regs, want) {
+	if want := []string{"approval@0.2 approval/gates@window", "changes@0.1 change/pre-dispatch@policy"}; !slices.Equal(regs, want) {
 		t.Fatalf("the plugin registered %q, want %q", regs, want)
 	}
 

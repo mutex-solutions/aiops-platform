@@ -1,0 +1,37 @@
+name: Comment on released issues
+
+# After a release, each issue that it closes hears which release has it (scripts/release/comment-issues.sh). It runs
+# behind the workflow Release, whose own release event starts no workflow, and by hand for a tag. After a run that
+# only prepared files it finds the newest release commented already and says nothing.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: A stable release, such as v0.2.0. Empty for the newest.
+        required: false
+
+permissions: {}
+
+jobs:
+  comment:
+    name: Comment on the issues of the release
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0 # the tags and the commits between them
+          persist-credentials: false
+      - name: Comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: bash scripts/release/comment-issues.sh $TAG

@@ -3,10 +3,12 @@
 # Contract: 00-decisions.md sections 4.1 and 5.1 (class Ps), 03-c3-kernel.md section 3,
 # 07-c4-plugin-sdk.md sections 4.3 and 8.2, ADR-066 decisions 2 and 3. A claim may bring a
 # permission that no role holds (ADR-068, as built, "auth-endpoints"). A caller says which row verified it,
-# by which authz knows the site operator (ADR-067 decision 9).
+# by which authz knows the site operator (ADR-067 decision 9). 0.2 adds the groups that the credential
+# names to a claim and a caller, which a verifier of 0.1 leaves out (ADR-071 decision 1).
 key: identities
-version: "0.1"
+version: "0.2"
 stability: preview
 class: {provider: bound, consumer: signed}
 remote: "no"
+compatibleFrom: "0.1"
 suite: 1

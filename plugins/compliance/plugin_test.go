@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -518,6 +519,9 @@ func TestADecisionIsAppended(t *testing.T) {
 	ticket := s.floor.Tickets("acme")[0]
 	if ticket.ActionClass != "accept-risk" || len(ticket.Targets) != 1 || ticket.Targets[0].String() != "workload:prod/"+web || ticket.Requester != d.Requester {
 		t.Errorf("the ticket is %+v", ticket)
+	}
+	if says := fmt.Sprint(ticket.For.Says); ticket.For.Kind != approval.ForRisk || ticket.For.ID != f.ID || !strings.Contains(says, "accept the risk") || !strings.Contains(says, "it goes") || !strings.Contains(says, d.Expires.Format(time.RFC3339)) {
+		t.Errorf("who signs reads %+v; want the finding, the decision, its reason and its end", ticket.For)
 	}
 	if err := s.floor.Approve("acme", ticket.ID); err != nil {
 		t.Fatal(err)

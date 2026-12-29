@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>web-1 - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>
+<body data-now="2026-12-29T03:12:04Z">
+<a class="skip" href="#main">Go to the content</a>
+<div class="frame">
+  <header class="bar">
+    <a class="brand" href="/ui/now">aiops</a>
+    <button class="button open-menu" type="button" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Main">
+      <ul>
+        <li><a href="/ui/now">Now</a></li>
+        <li><a href="/ui/incidents">Incidents</a></li>
+        <li><a href="/ui/changes">Changes</a></li>
+        <li><a href="/ui/findings">Findings</a></li>
+        <li><a href="/ui/fleet" aria-current="page">Fleet</a></li>
+        <li><a href="/ui/site">Site</a></li>
+        
+      </ul>
+      <div class="me">
+        <p><strong>alice</strong></p>
+        <p class="quiet">in acme</p>
+        <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>
+      </div>
+    </nav>
+  </header>
+  <main class="page" id="main" data-watch="60">
+    <div class="notice news" id="news" role="status" hidden><p><strong>This page has news.</strong> Nothing moves until you ask for it.</p><div class="actions"><a class="button" href="">Show it</a></div></div>
+    <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
+    <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
+    
+<div class="head">
+  <div>
+    <a class="up" href="/ui/fleet">All agents</a>
+    <h1>web-1</h1>
+  </div>
+  <p class="quiet small">As of <time data-asof datetime="2026-12-29T03:12:04Z">29 Dec, 03:12 UTC</time></p>
+</div>
+<hr class="horizon">
+<div class="facts">
+  <span class="mark ok">Heard</span>
+  <span>Last contact <time datetime="2026-12-29T03:11:04Z" data-asof data-span="ago">29 Dec, 03:11 UTC</time></span>
+  <span>Version 1.21.3</span>
+</div>
+<div class="split">
+  <section class="lead panel" aria-labelledby="config">
+    <h2 id="config">Configuration</h2>
+    <div class="body">
+      <p><span class="mark error">Refused its configuration</span></p>
+      <div class="notice bad"><p><strong>The agent says why</strong></p><p>the address is in use</p></div>
+      <div class="notice"><p><strong>A new configuration is withheld, and the agent keeps what it runs</strong></p><p>two documents set one port</p></div>
+      <dl class="pairs small"><div><dt>Served last</dt><dd><code>9f9f</code></dd></div></dl>
+    </div>
+  </section>
+
+  <div class="side stack">
+    <section class="panel" aria-labelledby="facts">
+      <h2 id="facts">What it is</h2>
+      <div class="body"><dl class="pairs small">
+        <div><dt>Kind</dt><dd>host</dd></div>
+        <div><dt>System</dt><dd>linux, 6.12, amd64</dd></div>
+        
+        <div><dt>Enrolled</dt><dd><time datetime="2026-11-21T15:12:04Z">21 Nov, 15:12 UTC</time></dd></div>
+        <div><dt>Id</dt><dd><code>acme.a-1</code></dd></div>
+      </dl></div>
+    </section>
+  </div>
+
+  <div class="rest stack">
+    <section class="panel" aria-labelledby="documents">
+      <h2 id="documents">Documents that select it</h2>
+      <table>
+  <thead><tr><th scope="col">Document</th><th scope="col">Revision</th><th scope="col" class="right">Since</th></tr></thead>
+  <tbody>
+    <tr><td>base</td><td><span class="num">2</span><p class="quiet small">kim</p></td><td class="right"><time datetime="2026-12-28T19:12:04Z">28 Dec, 19:12 UTC</time></td></tr>
+    <tr><td>prod</td><td><span class="num">3</span><p class="quiet small">kim</p></td><td class="right"><time datetime="2026-12-28T20:12:04Z">28 Dec, 20:12 UTC</time></td></tr>
+    
+  </tbody>
+</table>
+    </section>
+
+    <section class="panel" aria-labelledby="history">
+      <h2 id="history">History <span>UTC, the newest first</span></h2>
+      
+      <ol class="line exact">
+        <li class="person"><time datetime="2026-12-28T20:12:04Z">28 Dec 20:12</time><div><p>prod, revision 3: restored</p><p class="quiet small">kim</p></div></li>
+        <li class="person"><time datetime="2026-12-28T19:12:04Z">28 Dec 19:12</time><div><p>base, revision 2: changed</p><p class="quiet small">kim</p></div></li>
+        <li class="person"><time datetime="2026-12-28T18:12:04Z">28 Dec 18:12</time><div><p>base, revision 1: published</p><p class="quiet small">kim</p></div></li>
+        <li><time datetime="2026-11-21T15:12:04Z">21 Nov 15:12</time><div><p>The agent is enrolled</p></div></li>
+        
+      </ol>
+      <p class="foot">These are the revisions of the documents that select it now, and its enrolment. A revision here may not have reached the agent: what it said last stands above.</p>
+    </section>
+  </div>
+</div>
+
+  </main>
+</div>
+</body>
+</html>

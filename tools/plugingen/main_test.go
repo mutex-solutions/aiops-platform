@@ -107,6 +107,7 @@ var dirs = map[string]string{
 	"aiops/admin-api":                       "plugins/admin-api",
 	"aiops/tenant-lifecycle":                "plugins/tenant-lifecycle",
 	"aiops/update-check":                    "plugins/update-check",
+	"aiops/web":                             "plugins/web",
 	"aiops/tenant-trees":                    "plugins/tenant-trees",
 	"aiops/identity":                        "plugins/identity",
 	"aiops/auth":                            "plugins/auth",
@@ -250,6 +251,7 @@ var dirs = map[string]string{
 	"aiops/command-dead-man":               "plugins/command-dead-man",
 	"aiops/command-change":                 "plugins/command-change",
 	"aiops/command-lease":                  "plugins/command-lease",
+	"aiops/command-login":                  "plugins/command-login",
 }
 
 // Every plugin of the module tables, the release table of dist, the test plugins of

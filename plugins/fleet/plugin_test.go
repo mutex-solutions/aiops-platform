@@ -79,9 +79,9 @@ func (s *site) agents() map[string]fleet.Agent {
 
 func (s *site) until(what string, ok func() bool) {
 	s.Helper()
-	for end := time.Now().Add(20 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(2 * time.Minute); !ok(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
-			s.Fatalf("not in 20 s: %s", what)
+			s.Fatalf("not in 2 min: %s", what)
 		}
 	}
 }

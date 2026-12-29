@@ -5,7 +5,6 @@
 package site
 
 import (
-	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -13,24 +12,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/netip"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	commands "github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0/signin"
 	dialer "github.com/mutex-solutions/aiops-platform/sdk/def/dialer/v0"
-)
-
-// The environment of a call, as command-fleet has it. The token is that of an identity provider of
-// the site, and is in no flag, since the arguments of a process are for every user of the host to
-// read.
-const (
-	URLVariable   = "AIOPS_API_URL"
-	TokenVariable = "AIOPS_API_TOKEN"
 )
 
 // PageSize is the events of one page. A record has at most 64 KiB, which JSON may write twice as
@@ -42,59 +32,13 @@ const (
 	maxAnswer = 32 << 20
 )
 
-// Client asks one site. URL and TokenFile stand for what the environment does not say.
-type Client struct {
-	Dial           dialer.Dialer
-	URL, TokenFile string
-}
-
-// Address reads the base address of a site. A token goes over TLS, or stays on this host.
-func Address(raw string) (*url.URL, error) {
-	u, err := url.Parse(raw)
-	switch {
-	case err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "":
-		return nil, fmt.Errorf("command-audit: %q is no address of a site, such as https://aiops.example.com", raw)
-	case u.Scheme == "https":
-		return u, nil
-	}
-	ip, _ := netip.ParseAddr(u.Hostname())
-	if u.Scheme == "http" && (u.Hostname() == "localhost" || ip.IsLoopback()) {
-		return u, nil
-	}
-	return nil, fmt.Errorf("command-audit: %q is not https, and a token would go over the network in clear", raw)
-}
-
-func (c Client) token(inv commands.Invocation) (string, error) {
-	raw, ok := inv.Env(TokenVariable)
-	if !ok && c.TokenFile != "" {
-		b, err := os.ReadFile(c.TokenFile)
-		if err != nil {
-			return "", fmt.Errorf("the token of the operator: %w", err)
-		}
-		raw = string(b)
-	}
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return "", fmt.Errorf("no token of an operator: set %s, or tokenFile of the row command-audit", TokenVariable)
-	}
-	if strings.ContainsFunc(raw, func(r rune) bool { return r <= ' ' || r > '~' }) {
-		return "", errors.New("the token of the operator is no token: it holds a space or a character that is not ASCII")
-	}
-	return raw, nil
-}
+// Client asks one site, whose address and token are those of signin.
+type Client struct{ signin.Site }
 
 // Page asks for the page of a chain behind the event after, and returns it on one line as the site
 // wrote it. It follows no redirect, which could take the token elsewhere.
 func (c Client) Page(ctx context.Context, inv commands.Invocation, path string, after int64) ([]byte, error) {
-	at, _ := inv.Env(URLVariable)
-	if at = cmp.Or(at, c.URL); at == "" {
-		return nil, fmt.Errorf("no address of a site: set %s, or url of the row command-audit", URLVariable)
-	}
-	base, err := Address(at)
-	if err != nil {
-		return nil, err
-	}
-	token, err := c.token(inv)
+	base, token, err := c.Caller(ctx, inv)
 	if err != nil {
 		return nil, err
 	}

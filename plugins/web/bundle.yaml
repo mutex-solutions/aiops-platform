@@ -1,0 +1,4 @@
+# The row of aiops/web as an artifact carries it: one row, disabled, since a site names its own address,
+# issuer and client (ADR-072; docs/install/web.md).
+- insert:
+    - {id: web, plugin: aiops/web, roles: [api], enabled: false, config: {publicURL: "https://aiops.example.com", issuer: "https://idp.example.com", clientID: aiops, clientSecret: "${secret:client-secret}"}}

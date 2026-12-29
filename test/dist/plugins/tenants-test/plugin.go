@@ -217,6 +217,21 @@ func (r roots) Tree(h tenants.Handle) (*kernel.Context, error) {
 
 type authz struct{ s *store }
 
+func (a authz) Roles(ctx context.Context, subject string) (out []tenants.Role, err error) {
+	h, _ := tenants.FromContext(ctx)
+	who, _ := identities.FromContext(ctx)
+	err = a.s.locked(func() error {
+		for _, b := range a.s.bound[h.Tenant()] {
+			if b.Subject == subject && !(identities.IsSiteOperator(who) && who.Subject() == subject) {
+				out = append(out, b.Role)
+			}
+		}
+		slices.Sort(out)
+		return nil
+	})
+	return out, err
+}
+
 func (a authz) Check(ctx context.Context, subject string, p tenants.Permission) error {
 	h, _ := tenants.FromContext(ctx)
 	return a.s.locked(func() error {

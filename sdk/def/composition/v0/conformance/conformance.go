@@ -13,7 +13,7 @@
 // next minor. O5 checks Mounted beside Committed, and from suite revision 3 O6 checks the
 // rows that are composed and not mounted and O7 the audience of the artifact rows, and from
 // revision 4 O6 the mark of the rows of tenant scope with the artifacts that did not compose
-// and O8 the id that a row reads. Each obligation has an id, the first word of its case's
+// and O8 the id that a row reads, and from revision 5 O6 the mark of a row of another role. Each obligation has an id, the first word of its case's
 // name. The package imports the standard library, sdk/kernel and definitions only.
 package conformance
 
@@ -240,6 +240,9 @@ func Run(t *testing.T, mount Mount) {
 				}
 				if want := r.ID == "t"; r.Scoped != want {
 					t.Errorf("row %s: Scoped %v; want it on the row alone that its scope keeps from a fiber", r.ID, r.Scoped)
+				}
+				if want := r.ID == "w"; r.Elsewhere != want {
+					t.Errorf("row %s: Elsewhere %v; want it on the row alone that its role keeps from a fiber", r.ID, r.Elsewhere)
 				}
 			}
 		})

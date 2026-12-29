@@ -149,9 +149,10 @@ func again(req *Request, said *Answer, more string) *Request {
 const maxTurns = 20
 
 // HistoryOf returns the conversation that t continues, from the records that get returns. It is
-// ErrNotFound for a run of another agent, kind or actor, as for one that is not there, and ErrTask for
-// one that has no answer to go on from. get gives the Opaque of the run that t follows, and where that is
-// one, the conversation stays with the harness that is returned.
+// ErrNotFound for a run of another agent, kind or actor, as for one that is not there. What a run without an
+// answer had read stands in the place of its answer, and the error is ErrTask for one that has not ended or
+// never got its first message. get gives the Opaque and the ReadSoFar of a run, and where the run that t follows
+// has the first, the conversation stays with the harness that is returned.
 func HistoryOf(t *Task, get func(run string) (*Record, error)) (History, *Stays, error) {
 	out, stays := History{}, (*Stays)(nil)
 	for id := t.Follows; id != "" && len(out.Turns) < maxTurns; {
@@ -162,13 +163,17 @@ func HistoryOf(t *Task, get func(run string) (*Record, error)) (History, *Stays,
 		if r.Task.Agent != t.Agent || r.Task.Kind != t.Kind || r.Task.Actor != t.Actor {
 			return History{}, nil, ErrNotFound
 		}
-		if r.Result.Answer == nil {
-			return History{}, nil, fmt.Errorf("%w: the run %s has no answer to go on from", ErrTask, id)
+		said := r.ReadSoFar
+		switch {
+		case r.Result.Answer != nil:
+			said = r.Result.Answer.Text
+			if id == t.Follows && len(r.Opaque) > 0 {
+				out.Opaque, stays = r.Opaque, &Stays{r.Result.Harness, r.Result.Version, r.Result.Upstream}
+			}
+		case said == "" || len(r.First) == 0:
+			return History{}, nil, fmt.Errorf("%w: the run %s has nothing to go on from: it has not ended, or it never began", ErrTask, id)
 		}
-		if id == t.Follows && len(r.Opaque) > 0 {
-			out.Opaque, stays = r.Opaque, &Stays{r.Result.Harness, r.Result.Version, r.Result.Upstream}
-		}
-		out.Turns = append(out.Turns, Turn{r.First, r.Result.Answer.Text})
+		out.Turns = append(out.Turns, Turn{r.First, said})
 		id = r.Task.Follows
 	}
 	slices.Reverse(out.Turns)

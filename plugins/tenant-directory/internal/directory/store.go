@@ -75,6 +75,17 @@ CREATE TABLE named_admin (
 	PRIMARY KEY (tenant_id, subject, role)
 );`
 
+// members is version 2: what the token of a person said last of the groups that the config maps, and the roles that
+// they gave, each a JSON list (ADR-071 decision 6). It has rows of the tenants alone.
+const members = `CREATE TABLE group_member (
+	tenant_id text NOT NULL,
+	subject text NOT NULL,
+	groups text NOT NULL,
+	roles text NOT NULL,
+	seen_at timestamptz NOT NULL,
+	PRIMARY KEY (tenant_id, subject)
+);`
+
 type (
 	none   struct{}
 	record struct {
@@ -114,6 +125,12 @@ type (
 		Subject   string    `sql:"subject"`
 		Role      string    `sql:"role"`
 		CreatedAt time.Time `sql:"created_at"`
+	}
+	member struct {
+		Subject string    `sql:"subject"`
+		Groups  string    `sql:"groups"`
+		Roles   string    `sql:"roles"`
+		SeenAt  time.Time `sql:"seen_at"`
 	}
 	ofRow struct {
 		Row string `sql:"row_id"`
@@ -165,6 +182,11 @@ var (
 	listBindings = sql.List[none, grant]("list_bindings", "tenant_binding", nil, []sql.Order{{Column: "subject"}, {Column: "role"}}, grantsMax+1)
 	rolesOf      = sql.List[ofSubject, grant]("roles_of", "tenant_binding", []sql.Filter{{Column: "subject", Op: sql.FilterEqual}}, []sql.Order{{Column: "role"}}, grantsMax+1)
 
+	getMember   = sql.Get[ofSubject, member]("get_member", "group_member", []string{"subject"})
+	putMember   = sql.Upsert[member, none]("put_member", "group_member", []string{"subject"})
+	dropMember  = sql.Delete[ofSubject, none]("drop_member", "group_member", []string{"subject"})
+	listMembers = sql.List[none, ofSubject]("list_members", "group_member", nil, []sql.Order{{Column: "subject"}}, pageSize)
+
 	getOverlay = sql.Get[ofRow, overlay]("get_overlay", "profile_overlay", []string{"row_id"})
 
 	getIndex  = sql.Get[ofID, listed]("get_index", "tenant_index", []string{"id"})
@@ -189,10 +211,10 @@ var (
 // Schema is what the row declares to durable.
 func Schema() *durable.Schema {
 	return &durable.Schema{
-		Version:    1,
-		Migrations: []durable.Migration{{Version: 1, Kind: durable.MigrationExpand, SQL: schema}},
+		Version:    2,
+		Migrations: []durable.Migration{{Version: 1, Kind: durable.MigrationExpand, SQL: schema}, {Version: 2, Kind: durable.MigrationExpand, SQL: members}},
 		Catalog: sql.Catalog{Operations: []sql.OperationDecl{putTurn, dropTurn, getTenant, addTenant, dropTenant, getLimits, addLimits, dropLimits,
-			getBinding, putBinding, dropBinding, listBindings, rolesOf, getOverlay, getIndex, addIndex, dropIndex, listIndex, getTombstone,
-			getUser, putUser, dropUser, listUsers, usersOf, getNamed, addNamed, dropNamed, listNamed}},
+			getBinding, putBinding, dropBinding, listBindings, rolesOf, getMember, putMember, dropMember, listMembers, getOverlay, getIndex, addIndex, dropIndex, listIndex,
+			getTombstone, getUser, putUser, dropUser, listUsers, usersOf, getNamed, addNamed, dropNamed, listNamed}},
 	}
 }

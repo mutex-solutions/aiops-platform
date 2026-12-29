@@ -118,9 +118,16 @@ data:
     - {id: plugin-inventory, config: {keys: [http, sql, jobs, events, signals, notifiers, pii, audit, oncallProviders], platformHealth: none}}
     {{- end }}
     {{- if .people.issuer }}
-    - {id: identity-oidc, enabled: true, config: {issuer: {{ .people.issuer | quote }}, audience: {{ .people.audience | quote }}, tenant: default}}
+    {{- /* An upgrade with --reuse-values has none of these three. */}}
+    {{- $groups := .people.groups | default dict }}
+    {{- $login := .people.login | default dict }}
+    {{- $claim := .people.groupsClaim | default "groups" }}
+    - {id: identity-oidc, enabled: true, config: {issuer: {{ .people.issuer | quote }}, audience: {{ .people.audience | quote }}, tenant: default
+      {{- if ne $claim "groups" }}, groupsClaim: {{ $claim | quote }}{{ end }}
+      {{- if $login.clientID }}, login: {clientID: {{ $login.clientID | quote }}, scopes: {{ $login.scopes | default (list "openid") | toJson }}}{{ end }}}}
     - id: tenant-directory
       config:
+        {{- if or .people.admins .people.approvers }}
         admins:
           {{- range .people.admins }}
           - {subject: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: tenant-admin}
@@ -129,10 +136,29 @@ data:
           {{- range .people.approvers }}
           - {subject: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: approver}
           {{- end }}
+        {{- end }}
+        {{- if or $groups.admins $groups.operators $groups.approvers $groups.viewers }}
+        groups:
+          {{- range $groups.admins | default list | uniq }}
+          - {group: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: tenant-admin}
+          - {group: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: operator}
+          {{- end }}
+          {{- range $groups.operators | default list | uniq }}
+          {{- if not (has . $groups.admins) }}
+          - {group: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: operator}
+          {{- end }}
+          {{- end }}
+          {{- range $groups.approvers | default list | uniq }}
+          - {group: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: approver}
+          {{- end }}
+          {{- range $groups.viewers | default list | uniq }}
+          - {group: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: viewer}
+          {{- end }}
+        {{- end }}
     {{- end }}
     {{- with .model }}
     {{- if .url }}
-    - {id: llm-provider-openai-compatible, enabled: true, config: {baseURL: {{ .url | quote }}}}
+    - {id: llm-provider-openai-compatible, enabled: true, config: {baseURL: {{ .url | quote }}{{ if include "aiops.modelSecret" $ }}, key: "${file:model-api-key}"{{ end }}}}
     - id: llm-gateway
       config:
         models:
@@ -146,11 +172,11 @@ data:
     {{- end }}
     {{- if .notices }}
     # The classes are those of aiops-base.
-    - {id: notifier-webhook, config: {url: "${file:notices-url}", receives: [incidents, approvals, digests, pages]}}
+    - {id: notifier-webhook, config: {url: "${file:notices-url}", {{ range $k, $v := kindIs "map" .notices | ternary .notices dict }}{{ $k }}: {{ toJson $v }}, {{ end }}receives: [incidents, approvals, digests, pages]}}
     {{- end }}
     {{- if and .leases.enabled .clusterName }}
     # This cluster, read with the account of the pod and changed with the leases of its issuer (ADR-019).
-    - {id: "pillar-incident:remediation-executor-kubernetes", config: {clusters: { {{- .clusterName | quote }}: {account: /var/run/secrets/kubernetes.io/serviceaccount}}}}
+    - {id: "pillar-incident:remediation-executor-kubernetes", config: {clusters: { {{- .clusterName | quote }}: {account: /var/run/secrets/kubernetes.io/serviceaccount}}{{ if not (include "aiops.leaseNodes" .leases) }}, actions: [rollout-restart, scale, rollback-replicaset, delete-pod]{{ end }}{{ if .leases.refuseManaged }}, refuseManaged: true{{ end }}}}
     - {id: "pillar-incident:lease-kubernetes", config: {clusters: { {{- .clusterName | quote }}: {account: /etc/aiops/lease-issuer}}}}
     {{- end }}
   site.patch.yml: |
@@ -183,7 +209,7 @@ spec:
   template:
     metadata:
       labels: {{ include "aiops.selector" $l | nindent 8 }}
-      {{- include "aiops.podAnnotations" (dict "root" $ "own" (dict "aiops/patch" (printf "%s%v%v%v%v%v%v%v%s" .patch .telemetryToken $.Values.gateway (eq (toString $.Values.platformHealth.receiver) "none") .people .model .notices .clusterName .authorities | sha256sum))) | nindent 6 }}
+      {{- include "aiops.podAnnotations" (dict "root" $ "own" (dict "aiops/patch" (printf "%s%v%v%v%v%v%v%v%v%s" .patch .telemetryToken $.Values.gateway (eq (toString $.Values.platformHealth.receiver) "none") .people .model .notices .clusterName .leases .authorities | sha256sum))) | nindent 6 }}
     spec:
       serviceAccountName: kernel
       automountServiceAccountToken: true
@@ -246,11 +272,17 @@ spec:
             - {name: tmp, mountPath: /tmp}
       volumes:
         - {name: home, persistentVolumeClaim: {claimName: kernel-home}}
-        {{- if $.Values.metricsStore.enabled }}
-        - {name: refs, projected: {defaultMode: 0440, sources: [{secret: {name: {{ .secret }}}}, {secret: {name: {{ dig "secret" "platform-health" (ternary $.Values.platformHealth.receiver dict (kindIs "map" $.Values.platformHealth.receiver)) }}, items: [{key: platform-health, path: platform-health}]}}]}}
-        {{- else }}
-        - {name: refs, secret: {secretName: {{ .secret }}, defaultMode: 0440}}
-        {{- end }}
+        - name: refs
+          projected:
+            defaultMode: 0440
+            sources:
+              - {secret: {name: {{ .secret }}}}
+              {{- if $.Values.metricsStore.enabled }}
+              - {secret: {name: {{ dig "secret" "platform-health" (ternary $.Values.platformHealth.receiver dict (kindIs "map" $.Values.platformHealth.receiver)) }}, items: [{key: platform-health, path: platform-health}]}}
+              {{- end }}
+              {{- with include "aiops.modelSecret" $ }}
+              - {secret: {name: {{ . | quote }}, items: [{key: {{ $.Values.kernel.model.apiKey.key | quote }}, path: model-api-key}]}}
+              {{- end }}
         - {name: patch, configMap: {name: kernel-patch}}
         {{- if .authorities }}
         - {name: authorities, configMap: {name: kernel-authorities}}

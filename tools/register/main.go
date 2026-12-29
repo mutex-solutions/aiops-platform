@@ -29,7 +29,8 @@
 // manifests, templates, bundles, profiles and the list StdNotices writes) or third-party
 // data covered by an entry of form content that names its directory or file: the SPDX
 // License List data, internal/authoring/spdx.txt and
-// internal/builder/spdx-corpus.tar.gz, under spdx-license-list. The embedded
+// internal/builder/spdx-corpus.tar.gz, under spdx-license-list, and the fonts of the web
+// interface, plugins/web/assets/fonts, under ibm-plex. The embedded
 // internal/builder/stdnotices.txt is first-party: it is our list of the Go standard
 // library file paths whose headers carry third-party notices, produced by StdNotices
 // (ADR-044 decision 27), not the notice content of the toolchain; the go-toolchain
@@ -1190,6 +1191,8 @@ func gather(root string) (inputs, error) {
 var firstPartyEmbedded = []struct{ pattern, reason string }{
 	{"loader/plugin.yaml", "the loader's own manifest"},
 	{"plugins/*/plugin.yaml", "the manifest of each plugin of the repository"},
+	{"plugins/web/assets/ui.*", "the stylesheet and the script of the web interface, written here (ADR-072); its fonts are of the entry ibm-plex"},
+	{"plugins/web/templates/*", "the pages of the web interface, written here (ADR-072)"},
 	{"contrib/*/plugin.yaml", "the manifest of each plugin of contrib/"},
 	{"plugins/fleet-template-*/internal/*.tmpl", "the text of a fleet template, written here (04-c3-agent-fleet-gateway.md section 2.4)"},
 	{"dist/distribution.yaml", "the distribution manifest that dist build signs"},

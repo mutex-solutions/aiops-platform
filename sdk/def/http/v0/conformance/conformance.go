@@ -93,7 +93,8 @@ func Run(t *testing.T, mount Mount) {
 			{"http.O7 a handler runs under the tenant of the caller", served},
 			{"http.O8 no handler runs without the permission of the route", forbidden},
 			{"http.O9 the handler of a mint point runs for whoever asks, under no tenant", minting},
-			{"http.O10 the public keys of the tokens are for everybody, and no other route is", open},
+			{"http.O10 the public keys and the way to sign in are for everybody, each on its listener, and no other route is", open},
+			{"http.O11 a refused request of a route with a Landing is sent there", landing},
 		} {
 			rec.Run(t, c.name, func(t *testing.T) { c.run(t, mount(t)) })
 		}
@@ -486,32 +487,83 @@ func minting(t *testing.T, s *Subject) {
 
 func open(t *testing.T, s *Subject) {
 	s.Keep(app, "", true)
+	m := mint(t)
+	for l, pattern := range map[httpdef.Listener]string{httpdef.Edge: httpdef.KeySet, httpdef.Public: httpdef.SignIn} {
+		a, path := s.row(t, app, ""), strings.TrimPrefix(pattern, "GET ")
+		s.answers(t, l, "GET", path, 404) // until the row has registered it
+		all := httpdef.Route{Listener: l, Pattern: pattern, Handler: nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+			h, handled := tenants.FromContext(r.Context())
+			_, called := identities.FromContext(r.Context())
+			_, _ = fmt.Fprint(w, "open ", h.Tenant(), handled, called)
+		})}
+		named, minted, other := all, all, all
+		named.Permission, minted.Mint, other.Pattern = tenants.IncidentsView, m, pattern+"/other"
+		closed := map[string]httpdef.Route{"with a permission": named, "with a mint": minted, "under another path": other}
+		for _, on := range []httpdef.Listener{httpdef.Public, httpdef.Internal, httpdef.Edge} {
+			if elsewhere := all; on != l {
+				elsewhere.Listener = on
+				closed["on "+string(on)] = elsewhere
+			}
+		}
+		for name, r := range closed {
+			if err := a.view.Handle(a.c, r); !errors.Is(err, httpdef.ErrRoute) {
+				t.Errorf("Handle of %s for everybody %s = %v; want ErrRoute", pattern, name, err)
+			}
+		}
+		a.handle(t, all)
+		for _, r := range []*nethttp.Request{httptest.NewRequest("GET", path, nil), s.As(httptest.NewRequest("GET", path, nil), "acme", "alice")} {
+			res := s.Do(l, r)
+			b, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			if want := "open false false"; res.StatusCode != nethttp.StatusOK || string(b) != want {
+				t.Errorf("%s = %d %q; want %q", pattern, res.StatusCode, b, want)
+			}
+		}
+		s.answers(t, l, "POST", path, 404)
+		s.answers(t, httpdef.Internal, "GET", path, 404)
+		a.leave(t)
+		s.answers(t, l, "GET", path, 503)
+	}
+}
+
+func landing(t *testing.T, s *Subject) {
+	var calls atomic.Int32
+	counted := nethttp.HandlerFunc(func(nethttp.ResponseWriter, *nethttp.Request) { calls.Add(1) })
+	s.Keep(app, "", true)
 	a := s.row(t, app, "")
-	keys := httpdef.Route{Listener: httpdef.Edge, Pattern: httpdef.KeySet, Handler: nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
-		h, handled := tenants.FromContext(r.Context())
-		_, called := identities.FromContext(r.Context())
-		_, _ = fmt.Fprint(w, "keys ", h.Tenant(), handled, called)
-	})}
-	named, minted, elsewhere, other := keys, keys, keys, keys
-	named.Permission, minted.Mint, elsewhere.Listener, other.Pattern = tenants.IncidentsView, mint(t), httpdef.Public, "GET /.well-known/other.json"
-	for name, r := range map[string]httpdef.Route{"with a permission": named, "with a mint": minted, "on another listener": elsewhere, "under another path": other} {
-		if err := a.view.Handle(a.c, r); !errors.Is(err, httpdef.ErrRoute) {
-			t.Errorf("Handle of the public keys %s = %v; want ErrRoute", name, err)
+	a.handle(t,
+		httpdef.Route{Listener: httpdef.Public, Pattern: "GET /page", Permission: tenants.IncidentsAct, Handler: counted, Landing: "/in"},
+		httpdef.Route{Listener: httpdef.Public, Pattern: "POST /page", Permission: tenants.IncidentsAct, Handler: counted, Landing: "/in"})
+	s.Grant("acme", "alice", tenants.Viewer)
+	for _, c := range []struct{ method, path, name, to string }{
+		{"GET", "/page?a=b", "", "/in?code=401&to=%2Fpage%3Fa%3Db"},
+		{"POST", "/page", "", "/in?code=401"},
+		{"GET", "/page", "alice", "/in?code=403&to=%2Fpage"},
+	} {
+		req := httptest.NewRequest(c.method, c.path, nil)
+		if c.name != "" {
+			req = s.As(req, "acme", c.name)
 		}
-	}
-	a.handle(t, keys)
-	const path = "/.well-known/jwks.json"
-	for _, r := range []*nethttp.Request{httptest.NewRequest("GET", path, nil), s.As(httptest.NewRequest("GET", path, nil), "acme", "alice")} {
-		res := s.Do(httpdef.Edge, r)
-		b, _ := io.ReadAll(res.Body)
+		res := s.Do(httpdef.Public, req)
 		res.Body.Close()
-		if want := "keys false false"; res.StatusCode != nethttp.StatusOK || string(b) != want {
-			t.Errorf("the public keys = %d %q; want %q", res.StatusCode, b, want)
+		if got := res.Header.Get("Location"); res.StatusCode != nethttp.StatusSeeOther || got != c.to {
+			t.Errorf("%s %s of %q = %d %q; want 303 %q", c.method, c.path, c.name, res.StatusCode, got, c.to)
 		}
 	}
-	s.answers(t, httpdef.Edge, "POST", path, 404)
-	a.leave(t)
-	s.answers(t, httpdef.Edge, "GET", path, 503)
+	if n := calls.Load(); n != 0 {
+		t.Errorf("%d handlers ran; want none", n)
+	}
+	for _, to := range []string{"in", "//example.com/in", "https://example.com/in", `/\example.com`, "/in?x=1", "/in#x"} {
+		r := on(httpdef.Public, "GET /other")
+		r.Landing = to
+		if err := a.view.Handle(a.c, r); !errors.Is(err, httpdef.ErrRoute) {
+			t.Errorf("Handle with the Landing %q = %v; want ErrRoute", to, err)
+		}
+	}
+	bare := httpdef.Route{Listener: httpdef.Public, Pattern: "GET /bare", Mint: mint(t), Handler: counted, Landing: "/in"}
+	if err := a.view.Handle(a.c, bare); !errors.Is(err, httpdef.ErrRoute) {
+		t.Errorf("Handle of a route of a mint point with a Landing = %v; want ErrRoute", err)
+	}
 }
 
 func refused(t *testing.T, s *Subject) {

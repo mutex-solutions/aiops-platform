@@ -326,6 +326,46 @@
            "routes": [
             {
              "direct_response": {
+              "body": {
+               "inline_string": "\u003c!doctype html\u003e\n\u003chtml lang=\"en\"\u003e\n\u003cmeta charset=\"utf-8\"\u003e\n\u003cmeta name=\"viewport\" content=\"width=device-width, initial-scale=1\"\u003e\n\u003ctitle\u003eAIOps Platform\u003c/title\u003e\n\u003ch1\u003eAIOps Platform\u003c/h1\u003e\n\u003cp\u003eThis is the gateway of a site, and it runs. Agents send their telemetry here, and there is nothing to sign in to.\u003c/p\u003e\n\u003cp\u003eVersion 0.2.0\u003c/p\u003e\n\u003cul\u003e\n\u003cli\u003e\u003ca href=\"https://github.com/mutex-solutions/aiops-platform/blob/main/docs/install/self-host-full.md\"\u003eInstall a site and check it\u003c/a\u003e\u003c/li\u003e\n\u003cli\u003e\u003ca href=\"https://github.com/mutex-solutions/aiops-platform#readme\"\u003eThe project and its documents\u003c/a\u003e\u003c/li\u003e\n\u003c/ul\u003e\n\u003c/html\u003e\n"
+              },
+              "status": 200
+             },
+             "match": {
+              "headers": [
+               {
+                "name": ":method",
+                "string_match": {
+                 "safe_regex": {
+                  "regex": "GET|HEAD"
+                 }
+                }
+               }
+              ],
+              "path": "/"
+             },
+             "name": "front",
+             "response_headers_to_add": [
+              {
+               "append_action": "OVERWRITE_IF_EXISTS_OR_ADD",
+               "header": {
+                "key": "Content-Type",
+                "value": "text/html; charset=utf-8"
+               }
+              }
+             ],
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "disabled": true
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute"
+              }
+             }
+            },
+            {
+             "direct_response": {
               "status": 413
              },
              "match": {
@@ -1459,6 +1499,46 @@
            "routes": [
             {
              "direct_response": {
+              "body": {
+               "inline_string": "\u003c!doctype html\u003e\n\u003chtml lang=\"en\"\u003e\n\u003cmeta charset=\"utf-8\"\u003e\n\u003cmeta name=\"viewport\" content=\"width=device-width, initial-scale=1\"\u003e\n\u003ctitle\u003eAIOps Platform\u003c/title\u003e\n\u003ch1\u003eAIOps Platform\u003c/h1\u003e\n\u003cp\u003eThis is the gateway of a site, and it runs. Agents send their telemetry here, and there is nothing to sign in to.\u003c/p\u003e\n\u003cp\u003eVersion 0.2.0\u003c/p\u003e\n\u003cul\u003e\n\u003cli\u003e\u003ca href=\"https://github.com/mutex-solutions/aiops-platform/blob/main/docs/install/self-host-full.md\"\u003eInstall a site and check it\u003c/a\u003e\u003c/li\u003e\n\u003cli\u003e\u003ca href=\"https://github.com/mutex-solutions/aiops-platform#readme\"\u003eThe project and its documents\u003c/a\u003e\u003c/li\u003e\n\u003c/ul\u003e\n\u003c/html\u003e\n"
+              },
+              "status": 200
+             },
+             "match": {
+              "headers": [
+               {
+                "name": ":method",
+                "string_match": {
+                 "safe_regex": {
+                  "regex": "GET|HEAD"
+                 }
+                }
+               }
+              ],
+              "path": "/"
+             },
+             "name": "front",
+             "response_headers_to_add": [
+              {
+               "append_action": "OVERWRITE_IF_EXISTS_OR_ADD",
+               "header": {
+                "key": "Content-Type",
+                "value": "text/html; charset=utf-8"
+               }
+              }
+             ],
+             "typed_per_filter_config": {
+              "envoy.filters.http.jwt_authn": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.PerRouteConfig",
+               "disabled": true
+              },
+              "gateway.scope": {
+               "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute"
+              }
+             }
+            },
+            {
+             "direct_response": {
               "status": 413
              },
              "match": {
@@ -2265,7 +2345,7 @@
        }
       }
      ],
-     "name": "public-twin 42b8eaf89db855b58dcba50cf7cef03d0cdcd3a8466dc31b1c2af8d100aecb48",
+     "name": "public-twin 977c25deffaecb92bcf575ee5e21f5f5cad04aad13e886e6c5d8baaf3974ff64",
      "transport_socket": {
       "name": "envoy.transport_sockets.tls",
       "typed_config": {
@@ -2501,7 +2581,7 @@
             {
              "direct_response": {
               "body": {
-               "inline_string": "42b8eaf89db855b58dcba50cf7cef03d0cdcd3a8466dc31b1c2af8d100aecb48"
+               "inline_string": "977c25deffaecb92bcf575ee5e21f5f5cad04aad13e886e6c5d8baaf3974ff64"
               },
               "status": 200
              },
@@ -2698,5 +2778,5 @@
    "per_connection_buffer_limit_bytes": 65536
   }
  ],
- "version_info": "42b8eaf89db855b58dcba50cf7cef03d0cdcd3a8466dc31b1c2af8d100aecb48"
+ "version_info": "977c25deffaecb92bcf575ee5e21f5f5cad04aad13e886e6c5d8baaf3974ff64"
 }

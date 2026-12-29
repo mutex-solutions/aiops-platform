@@ -31,7 +31,7 @@ var (
 	ErrNotification = errors.New("notifiers: the notification is not valid")
 	// ErrOptions refuses a registration whose Options are not valid.
 	ErrOptions = errors.New("notifiers: the options are not valid")
-	// ErrNotReceived refuses a target that does not receive the class.
+	// ErrNotReceived refuses a target that does not receive the class, or has no place for it (Bound).
 	ErrNotReceived = errors.New("notifiers: the target does not receive this class")
 	// ErrNotDirect refuses a page to a target that cannot deliver to one person.
 	ErrNotDirect = errors.New("notifiers: the target does not deliver to one person")
@@ -139,6 +139,21 @@ type Notifier interface {
 	Capabilities() Capabilities
 }
 
+// Bound is what a Notifier is too where each tenant sets the place that its notices go to, such as the URL of a
+// webhook. The dispatcher sends no notice to one that has none, and Targets does not name it.
+type Bound interface {
+	// Reaches reports whether a notice for the tenant of the handle in ctx has a place to go to. It is asked for
+	// each notice, so a place that is set later counts with no restart. It is true where it cannot tell, and Send
+	// says why. It is not asked for a page, which goes to its recipient.
+	Reaches(ctx context.Context) bool
+}
+
+// Reaches reports whether n has a place for a notification of class, for the tenant of the handle in ctx.
+func Reaches(ctx context.Context, n Notifier, class Class) bool {
+	b, ok := n.(Bound)
+	return !ok || class == Page || b.Reaches(ctx)
+}
+
 // Options are what a registration says beside the notifier: the target binding.
 type Options struct {
 	// Receives are the classes that the target takes. The router sends each notice to every
@@ -165,7 +180,7 @@ type Registry interface {
 	// once and gets the same id.
 	Notify(ctx context.Context, n Notification) (id string, err error)
 	// Targets returns, sorted, the names that receive class for the tenant of the handle in ctx:
-	// what is registered, ACTIVE and enabled for it. For Page they also deliver to one person. An
+	// what is registered, ACTIVE and enabled for it, and Reaches. For Page they also deliver to one person. An
 	// error says that there may be more than these: ErrAway where a row that contributes here is
 	// enabled and away, tenants.ErrNoTenant, kernel.ErrInactive, or that of a tree that cannot be
 	// made. So no name and no error is a tenant that has no such notifier, and who has a notice to

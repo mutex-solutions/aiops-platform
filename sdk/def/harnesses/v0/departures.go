@@ -55,7 +55,7 @@ func (d *Descriptor) Asks(ctx context.Context, t *Task, authz tenants.Authz) (bo
 		return false, nil
 	}
 	for _, p := range d.Reads {
-		if err := authz.Check(ctx, t.Actor, p); errors.Is(err, tenants.ErrDenied) {
+		if err := authz.Check(tenants.LastSeen(ctx), t.Actor, p); errors.Is(err, tenants.ErrDenied) {
 			return false, nil
 		} else if err != nil {
 			return false, err

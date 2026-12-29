@@ -371,8 +371,11 @@ type depUse struct{ where, call, key, text, in string }
 // http-server, whose listeners outlive it (ADR-066, the addition on P04), http for the route of
 // audit-chain, on which every stateful row rests (ADR-066, the addition on P09), http and executors for
 // the routes of change-hub, whose restart voids every open token and whose ledger the provider of
-// executors needs (ADR-066, the addition on the routes of change-hub), and that of auth
+// executors needs (ADR-066, the addition on the routes of change-hub), and pii, without which the words of an
+// executor stay in its log (ADR-066, the addition on why an executor refuses), and that of auth
 // for identity-service-token, which refuses every token without it (ADR-068 decision 38).
+// identity-oidc vouches for people with no listener, and takes http for the route that says how they sign in
+// (ADR-071 decision 13).
 // compliance keeps the findings and the score with no floor, and refuses a decision that nobody
 // could sign (ADR-018 decision 17). chat takes harnesses for its questions alone, which wait where agent-runs
 // is not (ADR-051 decision 5). casefile opens incidents while no agent, no ledger and no listener
@@ -383,6 +386,9 @@ type depUse struct{ where, call, key, text, in string }
 // decision 4). plugin-manager is the other, and refuses a purge where nothing can approve it (ADR-067
 // decisions 4 and 12). command-audit takes the dialer for audit export, beside audit verify, which needs none. content serves
 // the texts of the bundles without the two, and says that it cannot read a repository (ADR-053 decision 41).
+// stack-provisioning does its work while no notice can leave (ADR-068, the addition of 2026-12-29).
+// web shows the rest of a page where no ticket, no change and no audit chain can be read and no agent runs (ADR-072
+// decision 12).
 // operations needs the registry of
 // agent compose in the composition of an agent host, which the launcher boots for it on a root
 // of its own. The proxy, aiops/remote, takes what the manifest of its row names, which the gate
@@ -397,10 +403,11 @@ var whenAllow = map[string][]string{
 	"aiops/compliance":                {modPath + "/sdk/def/approval/v0.Key"},
 	"aiops/chat":                      {modPath + "/sdk/def/harnesses/v0.Key"},
 	"aiops/context-pack":              {modPath + "/sdk/def/changes/v0.Key"},
+	"aiops/identity-oidc":             {modPath + "/sdk/def/http/v0.Key"},
 	"aiops/identity-service-token":    {modPath + "/sdk/def/tokens/v0.Key"},
 	"aiops/http-server":               {modPath + "/sdk/def/tenants/v0.Key", modPath + "/sdk/def/tenants/v0.AuthzKey"},
 	"aiops/audit-chain":               {modPath + "/sdk/def/http/v0.Key"},
-	"aiops/change-hub":                {modPath + "/sdk/def/http/v0.Key", modPath + "/sdk/def/executors/v0.Key"},
+	"aiops/change-hub":                {modPath + "/sdk/def/http/v0.Key", modPath + "/sdk/def/executors/v0.Key", modPath + "/sdk/def/pii/v0.Key"},
 	"aiops/plugin-manager":            {modPath + "/sdk/def/dialer/v0.Key", modPath + "/sdk/def/approval/v0.Key"},
 	"aiops/annotator":                 {modPath + "/sdk/def/changes/v0.Key"},
 	"aiops/router":                    {modPath + "/sdk/def/notifiers/v0.Key", modPath + "/sdk/def/executors/v0.Key"},
@@ -412,6 +419,8 @@ var whenAllow = map[string][]string{
 	"aiops/plugin-inventory":          {modPath + "/sdk/def/harnesses/v0.Key"},
 	"aiops/plugin-index":              {modPath + "/sdk/def/dialer/v0.Key"},
 	"aiops/command-audit":             {modPath + "/sdk/def/dialer/v0.Key"},
+	"aiops/stack-provisioning":        {modPath + "/sdk/def/notifiers/v0.Key"},
+	"aiops/web":                       {modPath + "/sdk/def/approval/v0.Key", modPath + "/sdk/def/changes/v0.Key", modPath + "/sdk/def/audit/v0.Key", modPath + "/sdk/def/harnesses/v0.Key"},
 	"aiops/content":                   {modPath + "/sdk/def/dialer/v0.Key", modPath + "/sdk/def/secrets/v0.Key"},
 }
 

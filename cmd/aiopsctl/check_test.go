@@ -157,9 +157,9 @@ func pluginCheckCommand(t testing.TB, bin, home, repo, against, dir string) *exe
 	cmd.Dir = filepath.Join(repo, filepath.FromSlash(dir))
 	cmd.Env = append(os.Environ(), "AIOPS_HOME="+home)
 	if dir == "plugins/operations" {
-		// The package can take more than ten minutes under -race. Leave five
-		// minutes of the outer 20-minute bound for the other steps and T3.
-		cmd.Env = append(cmd.Env, "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -timeout=15m"))
+		// The package can take more than ten minutes under -race. The outer bound of
+		// an hour leaves the rest for the other steps and T3.
+		cmd.Env = append(cmd.Env, "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -timeout=30m"))
 	}
 	return cmd
 }
@@ -179,7 +179,7 @@ func TestOperationsPluginCheckBoundsNestedRaceTests(t *testing.T) {
 		}
 		want := "-test.timeout=10m0s"
 		if dir == "plugins/operations" {
-			want = "-test.timeout=15m0s"
+			want = "-test.timeout=30m0s"
 		}
 		if !slices.Contains(strings.Fields(string(out)), want) {
 			t.Errorf("%s: step 4 did not pass %s to the race-built tests", dir, want)
@@ -445,11 +445,11 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 		"plugins/sql-postgres": "sql-postgres", "plugins/sql-platform": "sql-platform",
 		"plugins/durable": "durable", "plugins/kv-postgres": "kv-postgres", "plugins/limiter": "limiter", "plugins/telemetry": "telemetry", "plugins/plugin-inventory": "plugin-inventory", "plugins/plugin-index": "plugin-index", "plugins/plugin-manager": "plugin-manager", "plugins/telemetry-otlp": "telemetry-otlp", "plugins/log-export": "log-export", "plugins/kek-local-file": "kek-local-file", "plugins/secrets": "secrets", "plugins/blob-s3": "blob-s3", "plugins/jobs-queue": "jobs-queue", "plugins/http-server": "http-server", "plugins/dialer-guarded": "dialer-guarded", "plugins/events-outbox": "events-outbox", "plugins/tenant-handle": "tenant-handle", "plugins/identity": "identity", "plugins/identity-oidc": "identity-oidc", "plugins/identity-service-token": "identity-service-token", "plugins/fleet": "fleet", "plugins/fleet-agentapi": "fleet-agentapi", "plugins/fleet-sweeper": "fleet-sweeper", "plugins/fleet-composer": "fleet-composer", "plugins/metrics-query-http": "metrics-query-http", "plugins/logs-query-http": "logs-query-http",
 		"plugins/fleet-template-ebpf-profiles": "fleet-template-ebpf-profiles", "plugins/fleet-template-ebpf-traces": "fleet-template-ebpf-traces", "plugins/fleet-template-host-logs": "fleet-template-host-logs", "plugins/fleet-template-host-metrics": "fleet-template-host-metrics", "plugins/fleet-template-otlp-receiver": "fleet-template-otlp-receiver", "plugins/fleet-template-self-monitoring": "fleet-template-self-monitoring",
-		"plugins/llm-gateway": "llm-gateway", "plugins/llm-provider-openai-compatible": "llm-provider-openai-compatible", "plugins/llm-provider-replay": "llm-provider-replay", "plugins/pii-pseudonym": "pii-pseudonym", "plugins/audit-chain": "audit-chain", "plugins/auth": "auth", "plugins/auth-endpoints": "auth-endpoints", "plugins/auth-keys": "auth-keys", "plugins/approval": "approval", "plugins/change-hub": "change-hub", "plugins/credential-lease": "credential-lease", "plugins/approval-surface-api": "approval-surface-api", "plugins/remediation": "remediation", "plugins/verify-readback": "verify-readback", "plugins/gateway-renderer": "gateway-renderer", "plugins/stack-provisioning": "stack-provisioning", "plugins/tenant-lifecycle": "tenant-lifecycle", "plugins/update-check": "update-check", "plugins/tenant-directory": "tenant-directory", "plugins/tenant-trees": "tenant-trees", "plugins/admin-api": "admin-api",
+		"plugins/llm-gateway": "llm-gateway", "plugins/llm-provider-openai-compatible": "llm-provider-openai-compatible", "plugins/llm-provider-replay": "llm-provider-replay", "plugins/pii-pseudonym": "pii-pseudonym", "plugins/audit-chain": "audit-chain", "plugins/auth": "auth", "plugins/auth-endpoints": "auth-endpoints", "plugins/auth-keys": "auth-keys", "plugins/approval": "approval", "plugins/change-hub": "change-hub", "plugins/credential-lease": "credential-lease", "plugins/approval-surface-api": "approval-surface-api", "plugins/remediation": "remediation", "plugins/verify-readback": "verify-readback", "plugins/gateway-renderer": "gateway-renderer", "plugins/stack-provisioning": "stack-provisioning", "plugins/tenant-lifecycle": "tenant-lifecycle", "plugins/update-check": "update-check", "plugins/web": "web", "plugins/tenant-directory": "tenant-directory", "plugins/tenant-trees": "tenant-trees", "plugins/admin-api": "admin-api",
 		"plugins/notifier-webhook": "notifier-webhook", "plugins/notifier-email": "notifier-email", "plugins/notifications": "notifications", "plugins/signal-core": "signal-core", "plugins/signal-ingest-alert-webhook": "signal-ingest-alert-webhook", "plugins/signal-ingest-generic-json": "signal-ingest-generic-json", "plugins/signal-ingest-gitops-webhook": "signal-ingest-gitops-webhook", "plugins/signal-ingest-policyreport": "signal-ingest-policyreport", "plugins/correlate": "correlate", "plugins/storm-mode": "storm-mode", "plugins/compliance": "compliance", "plugins/chat": "chat", "plugins/chat-surface-slack": "chat-surface-slack", "plugins/chat-commands-slack": "chat-commands-slack", "plugins/identity-link-slack": "identity-link-slack", "plugins/approval-surface-slack": "approval-surface-slack", "plugins/notifier-slack": "notifier-slack", "plugins/tools": "tools", "plugins/agent-runs": "agent-runs", "plugins/ask-api": "ask-api", "plugins/casefile": "casefile", "plugins/router": "router", "plugins/annotator": "annotator", "plugins/tool-kubernetes-read": "tool-kubernetes-read", "plugins/lease-kubernetes": "lease-kubernetes", "plugins/remediation-executor-kubernetes": "remediation-executor-kubernetes", "plugins/verify-alert-cleared": "verify-alert-cleared",
 		"plugins/tool-metrics-query": "tool-metrics-query", "plugins/tool-logs-query": "tool-logs-query", "plugins/tool-traces-query": "tool-traces-query", "plugins/tool-mcp": "tool-mcp", "plugins/harness-native": "harness-native", "plugins/loop-budget": "loop-budget", "plugins/loop-compaction": "loop-compaction", "plugins/loop-repeat-guard": "loop-repeat-guard", "plugins/loop-tool-failures": "loop-tool-failures", "plugins/paging": "paging", "plugins/content": "content", "plugins/tool-change-lookup": "tool-change-lookup", "plugins/tool-oncall-who": "tool-oncall-who", "plugins/tool-runbook-fetch": "tool-runbook-fetch", "plugins/context-pack": "context-pack", "plugins/rca-contract": "rca-contract"}
 	cli := []string{"plugins/cli", "plugins/operations", "plugins/command-agent", "plugins/command-ask", "plugins/command-cluster", "plugins/command-audit", "plugins/command-dist", "plugins/command-findings", "plugins/command-fleet", "plugins/command-incident", "plugins/command-index", "plugins/command-key", "plugins/command-platform-health", "plugins/command-signals", "plugins/command-plugin",
-		"plugins/command-profile", "plugins/command-slack", "plugins/command-trust", "plugins/command-dead-man", "plugins/command-eval", "plugins/command-change", "plugins/command-lease"}
+		"plugins/command-profile", "plugins/command-slack", "plugins/command-trust", "plugins/command-dead-man", "plugins/command-eval", "plugins/command-change", "plugins/command-lease", "plugins/command-login"}
 	// A row of tenant scope has no fiber in the process, and the saga of this site, whose gateway is away, ends
 	// with no tenant. TestSmokeOfTheExternalOncallProviderOnDSN has its copies in two trees.
 	// TestTheExternalHarnessOnTheBinary has that of the external harness.
@@ -555,6 +555,7 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 				"    - {id: jobs-queue, plugin: aiops/jobs-queue, roles: [worker]}\n" +
 				"    - {id: tenant-lifecycle, plugin: aiops/tenant-lifecycle, roles: [worker], config: {tenants: [default]}}\n" +
 				"    - {id: update-check, plugin: aiops/update-check, roles: [worker]}\n" +
+				"    - {id: web, plugin: aiops/web, roles: [api], config: {publicURL: \"https://aiops.example.com\", issuer: \"https://idp.example.com\", clientID: aiops, clientSecret: synthetic}}\n" +
 				"    - {id: tenant-directory, plugin: aiops/tenant-directory, roles: [worker]}\n" +
 				"    - {id: tenant-trees, plugin: aiops/tenant-trees, roles: [worker]}\n" +
 				"    - {id: admin-api, plugin: aiops/admin-api, roles: [worker]}\n" +

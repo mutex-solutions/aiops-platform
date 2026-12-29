@@ -13,6 +13,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -30,7 +31,7 @@ const ID = "aiops/kek-local-file"
 
 // Config is the row config.
 type Config struct {
-	// Key is the 32 bytes of the key as they are, with no text form, normally the reference
+	// Key is the 32 bytes of the key as they are or their text in base64, normally the reference
 	// ${file:kek-key}. Whoever loses the file loses every secret.
 	Key string `json:"key"`
 }
@@ -40,14 +41,13 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID:       ID,
 	Inject:   []kernel.Dep{kernel.Need(launch.DrainedKey), kernel.Want(metrics.Key)},
 	Provides: []kernel.AnyKey{kek.Key},
-	Validate: func(cfg *Config) error {
-		if len(cfg.Key) != keySize {
-			return fmt.Errorf("kek-local-file: key must be %d bytes, and has %d", keySize, len(cfg.Key))
-		}
-		return nil
-	},
+	Validate: func(cfg *Config) error { _, err := keyOf(cfg.Key); return err },
 	Apply: func(c *kernel.Context, cfg *Config) error {
-		v, err := newView(c, []byte(cfg.Key))
+		key, err := keyOf(cfg.Key)
+		if err != nil {
+			return err
+		}
+		v, err := newView(c, key)
 		if err != nil {
 			return err
 		}
@@ -65,6 +65,20 @@ const (
 	idSize  = 8
 	head    = 1 + idSize // what stands before the nonce
 )
+
+// keyOf returns the key that text holds. 32 bytes are the key itself. A store of secrets that takes text alone
+// has their standard base64, which is longer, so no text is read in two ways, and both forms of one key open the
+// same secrets (ADR-064 decision 14, the note of 2026-12-29). A line end behind the base64 is no part of it.
+func keyOf(text string) ([]byte, error) {
+	if len(text) == keySize {
+		return []byte(text), nil
+	}
+	key, err := base64.StdEncoding.Strict().DecodeString(text)
+	if err != nil || len(key) != keySize {
+		return nil, fmt.Errorf("kek-local-file: key must be %d bytes, or their text in base64, and has %d", keySize, len(text))
+	}
+	return key, nil
+}
 
 // view is what an activation provides.
 type view struct {

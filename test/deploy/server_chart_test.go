@@ -74,7 +74,9 @@ func onCluster(t *testing.T, file, data string) string {
 func TestTheChartRunsWhatTheComposeFileRuns(t *testing.T) {
 	values := read(t, serverChart+"/values.src.yaml")
 	for name, text := range map[string]string{"logs-store.yaml": onCluster(t, "logs-store.yaml", "/var/loki"), "traces-store.yaml": onCluster(t, "traces-store.yaml", "/var/tempo"),
-		"datasources.yaml": read(t, compose+"/config/dashboard-ui/datasources/datasources.yaml"), "dashboards.yaml": read(t, compose+"/config/dashboard-ui/dashboards/dashboards.yaml")} {
+		// The 1 stands outside of the template: the packaged chart writes a text that begins with a brace in quotes, and the
+		// dashboards want a number. templates/checks.yaml takes the versions 10 to 19.
+		"datasources.yaml": strings.Replace(read(t, compose+"/config/dashboard-ui/datasources/datasources.yaml"), "postgresVersion: 1600", "postgresVersion: 1{{ sub (int .Values.global.database.majorVersion) 10 }}00", 1), "dashboards.yaml": read(t, compose+"/config/dashboard-ui/dashboards/dashboards.yaml")} {
 		mark := "@@" + name + "@@\n"
 		if strings.Count(values, mark) != 1 {
 			t.Fatalf("values.src.yaml has %q %d times", mark, strings.Count(values, mark))
@@ -222,7 +224,8 @@ func TestTheChartAddsThePodAnnotationsOfTheSite(t *testing.T) {
 	h := charts.New(t, serverChart, packaged...)
 	own := podAnnotations(render(t, h, webhook))
 	all := podAnnotations(render(t, h, webhook+
-		"podAnnotations: {example.com/team: platform, aiops/patch: of-the-site, aiops/config: of-the-site, aiops/alert-router: of-the-site}\n"))
+		"podAnnotations: &pods {example.com/team: platform, aiops/patch: of-the-site, aiops/config: of-the-site, aiops/alert-router: of-the-site}\n"+
+		"logsStore: {loki: {podAnnotations: *pods}}\ntracesStore: {podAnnotations: *pods}\ndashboardUi: {podAnnotations: *pods}\n")) // the chart does not render without them
 	for name := range ours {
 		ann, seen := all[name]
 		if !seen {
@@ -354,6 +357,103 @@ func TestTheServerChart(t *testing.T) {
 	}
 }
 
+// The first start of a site has no file for the proxy until the kernel has rendered one. The pod waits for it, and
+// says so, where the proxy would end and be started again.
+func TestTheGatewayWaitsForItsFirstFile(t *testing.T) {
+	pod := charts.At(workloads(render(t, charts.New(t, serverChart, packaged...), webhook))["aiops/gateway"], "spec", "template", "spec")
+	first, _ := charts.At(pod, "initContainers").([]any)
+	if len(first) != 1 || charts.At(first[0], "image") != charts.At(charts.At(pod, "containers").([]any)[0], "image") {
+		t.Fatalf("the gateway starts behind %v", first)
+	}
+	command := texts(charts.At(first[0], "command"))
+	if mounts, _ := json.Marshal(charts.At(first[0], "volumeMounts")); len(command) != 3 || !strings.Contains(string(mounts), `{"mountPath":"/etc/gateway","name":"files","readOnly":true}`) {
+		t.Fatalf("it runs %q with %s", command, mounts)
+	}
+	dir := t.TempDir()
+	var said bytes.Buffer
+	cmd := exec.CommandContext(t.Context(), command[0], command[1], strings.ReplaceAll(command[2], "/etc/gateway", dir))
+	cmd.Stdout = &said
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	select {
+	case err := <-ended:
+		t.Fatalf("with no file it ends: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := os.WriteFile(dir+"/bootstrap.json", []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-ended:
+		if err != nil || !strings.Contains(said.String(), "waiting for "+dir+"/bootstrap.json") {
+			t.Errorf("with the file it ends with %v and has said %q", err, said.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("it waits on, and the file is there")
+	}
+}
+
+// Every pod has the annotations of the site, those of the packaged charts by the values of these, and what the
+// chart writes on a pod itself stays.
+func TestTheAnnotationsOfTheSiteAreOnEveryPod(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	const site = webhook + "podAnnotations: &pods {example.com/team: platform, aiops/patch: theirs, aiops/config: theirs}\nlogsStore: {loki: {podAnnotations: *pods}}\ntracesStore: {podAnnotations: *pods}\ndashboardUi: {podAnnotations: *pods}\n"
+	more := []string{"--set", "oncallEngine.image=r/a@sha256:" + strings.Repeat("3", 64)}
+	of := func(all []charts.Resource) map[string]map[string]any {
+		out := map[string]map[string]any{}
+		for _, r := range all {
+			if charts.At(r, "spec", "template", "spec") != nil {
+				out[fmt.Sprint(charts.At(r, "metadata", "name"))], _ = charts.At(r, "spec", "template", "metadata", "annotations").(map[string]any)
+			}
+		}
+		return out
+	}
+	plain, with := of(render(t, h, webhook, more...)), of(render(t, h, site, more...))
+	if len(with) != 10 {
+		t.Errorf("the pods are %v", slices.Sorted(maps.Keys(with)))
+	}
+	for name, has := range with {
+		if has["example.com/team"] != "platform" {
+			t.Errorf("%s has the annotations %v", name, has)
+		}
+		for k, v := range plain[name] {
+			if has[k] != v {
+				t.Errorf("%s had %s: %v, and with those of the site %v", name, k, v, has[k])
+			}
+		}
+	}
+	if _, err := h.Render(t, "aiops", "aiops-backends", webhook+"podAnnotations: {a: b}\n", "--set", "kernel.image="+serverImage); err == nil || !strings.Contains(err.Error(), "podAnnotations does not reach") {
+		t.Errorf("a packaged chart with none of them: %v", err)
+	}
+}
+
+// The dashboards write their queries for the version of the server that the site names, as a number.
+func TestTheDashboardsKnowTheVersionOfTheDatabase(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	for set, want := range map[string]int{"a=b": 1600, "global.database.majorVersion=18": 1800} {
+		text, _ := charts.At(charts.Named(render(t, h, webhook, "--set", set), "ConfigMap", "dashboard-ui"), "data", "datasources.yaml").(string)
+		var file struct {
+			Datasources []struct {
+				Name string
+				Data map[string]any `yaml:"jsonData"`
+			}
+		}
+		if err := yaml.Unmarshal([]byte(text), &file); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]any{}
+		for _, d := range file.Datasources {
+			got[d.Name] = d.Data["postgresVersion"]
+		}
+		if got["Kernel"] != want {
+			t.Errorf("with %s the versions of the data sources are %v, want %d", set, got, want)
+		}
+	}
+}
+
 // ADR-019 decisions 2 and 5: with leases there is an account for each action with the least that it needs, and
 // the lease issuer, which may ask for their tokens, make a Secret and delete it, and read none.
 func TestTheAccountsOfTheLeases(t *testing.T) {
@@ -387,13 +487,9 @@ func TestTheAccountsOfTheLeases(t *testing.T) {
 		"lease-scale":      `{"apiGroups":["apps"],"resources":["deployments/scale","statefulsets/scale"],"verbs":["get","patch"]}`,
 		"lease-rollback":   `{"apiGroups":["apps"],"resources":["deployments"],"verbs":["get","patch"]}`,
 		"lease-delete-pod": `{"apiGroups":[""],"resources":["pods"],"verbs":["get","delete"]}`,
-		"lease-cordon":     `{"apiGroups":[""],"resources":["nodes"],"verbs":["get","patch"]}`,
 	} {
 		subject := ` [{"kind":"ServiceAccount","name":"` + account + `","namespace":"aiops-leases"}]`
 		listed, all := []string{"RoleBinding shop" + subject, "RoleBinding pay" + subject}, []string{"ClusterRoleBinding <nil>" + subject}
-		if account == "lease-cordon" { // a node is in no namespace
-			listed = all
-		}
 		if got := may(some, "ClusterRole", "aiops-"+account); got != want {
 			t.Errorf("%s may %s, want %s", account, got, want)
 		}
@@ -404,7 +500,37 @@ func TestTheAccountsOfTheLeases(t *testing.T) {
 			t.Errorf("with all namespaces %s is bound by %q, want %q", account, got, all)
 		}
 	}
-	if got, want := may(some, "Role", "aiops-lease-issuer"), `{"apiGroups":[""],"resourceNames":["lease-restart","lease-scale","lease-rollback","lease-delete-pod","lease-cordon"],"resources":["serviceaccounts/token"],"verbs":["create"]} `+
+	// Whether a node may be cordoned is a value of its own, by default as allNamespaces. Without it there is no right
+	// on a node and the action is not offered.
+	for name, c := range map[string]struct {
+		set   []string
+		nodes bool
+	}{"some namespaces": {[]string{"namespaces={shop}"}, false}, "and the nodes": {[]string{"namespaces={shop}", "nodes=true"}, true},
+		"all namespaces": {[]string{"allNamespaces=true"}, true}, "and no node": {[]string{"allNamespaces=true", "nodes=false"}, false}} {
+		args := []string{"--set", "kernel.leases.enabled=true", "--set", "kernel.clusterName=prod"}
+		for _, v := range c.set {
+			args = append(args, "--set", "kernel.leases."+v)
+		}
+		got := render(t, h, webhook, args...)
+		if bound := bound(got, "aiops-lease-cordon"); c.nodes != slices.Equal(bound, []string{`ClusterRoleBinding <nil> [{"kind":"ServiceAccount","name":"lease-cordon","namespace":"aiops-leases"}]`}) || !c.nodes && len(bound) > 0 {
+			t.Errorf("%s: lease-cordon is bound by %q", name, bound)
+		}
+		if c.nodes {
+			if got, want := may(got, "ClusterRole", "aiops-lease-cordon"), `{"apiGroups":[""],"resources":["nodes"],"verbs":["get","patch"]}`; got != want {
+				t.Errorf("%s: lease-cordon may %s, want %s", name, got, want)
+			}
+		}
+		for _, r := range got {
+			if b, _ := json.Marshal(r); !c.nodes && strings.Contains(string(b), "lease-cordon") {
+				t.Errorf("%s: there is %s", name, b)
+			}
+		}
+		patch, _ := charts.At(charts.Named(got, "ConfigMap", "kernel-patch"), "data", "chart.patch.yml").(string)
+		if offers := !strings.Contains(patch, "actions: [rollout-restart, scale, rollback-replicaset, delete-pod]"); offers != c.nodes {
+			t.Errorf("%s: the executor offers to cordon a node: %v", name, offers)
+		}
+	}
+	if got, want := may(every, "Role", "aiops-lease-issuer"), `{"apiGroups":[""],"resourceNames":["lease-restart","lease-scale","lease-rollback","lease-delete-pod","lease-cordon"],"resources":["serviceaccounts/token"],"verbs":["create"]} `+
 		`{"apiGroups":[""],"resources":["secrets"],"verbs":["create","delete"]}`; got != want {
 		t.Errorf("the issuer may %s, want %s", got, want)
 	}
@@ -417,7 +543,7 @@ func TestTheAccountsOfTheLeases(t *testing.T) {
 			t.Errorf("the kernel has not %s", want)
 		}
 	}
-	for _, more := range [][]string{{}, {"--set", "kernel.leases.namespaces={shop}", "--set", "kernel.leases.allNamespaces=true"}} {
+	for _, more := range [][]string{{}, {"--set", "kernel.leases.namespaces={shop}", "--set", "kernel.leases.allNamespaces=true"}, {"--set", "kernel.leases.namespaces={shop}", "--set-string", "kernel.leases.nodes=false"}} {
 		if _, err := h.Render(t, "aiops", "aiops-backends", webhook, append([]string{"--set", "kernel.image=" + serverImage, "--set", "kernel.leases.enabled=true"}, more...)...); err == nil {
 			t.Errorf("the chart renders leases with %q", more)
 		}
@@ -732,6 +858,49 @@ func TestTheKernelReadsTheReceiverOfASecret(t *testing.T) {
 	}
 }
 
+// The key of the model stands in a Secret of the site. The kernel mounts that one key beside its other references, in each
+// profile, and the row of the provider takes it from there. A site that names none has the row as before.
+func TestTheKeyOfTheModelIsInASecretOfTheSite(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	reg, _, _, err := dist.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const model = "kernel: {model: {url: \"https://models.example.com/v1\", id: m, price: {input: \"0\", cachedInput: \"0\", output: \"0\"}%s}}\n"
+	for profile, values := range map[string]string{"self-host-full": webhook, "aiops-only": read(t, serverChart+"/values-aiops-only.yaml")} {
+		for key, want := range map[string]string{", apiKey: {secret: aiops-model, key: token}": "${file:model-api-key}", "": "", ", apiKey: null": ""} {
+			in := map[string]any{}
+			if err := errors.Join(yaml.Unmarshal([]byte(values), &in), yaml.Unmarshal(fmt.Appendf(nil, model, key), &in)); err != nil {
+				t.Fatal(err)
+			}
+			text, err := yaml.Marshal(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			all := render(t, h, string(text))
+			volumes, _ := json.Marshal(charts.At(workloads(all)["aiops/kernel"], "spec", "template", "spec", "volumes"))
+			if has := strings.Contains(string(volumes), `{"secret":{"items":[{"key":"token","path":"model-api-key"}],"name":"aiops-model"}}`); has != (want != "") || !strings.Contains(string(volumes), `{"secret":{"name":"aiops-kernel"}}`) {
+				t.Errorf("%s with %q: the kernel mounts %s", profile, key, volumes)
+			}
+			config, _ := patch(t, all, "chart.patch.yml")["llm-provider-openai-compatible"]["config"].(map[string]any)
+			if got, _ := config["key"].(string); got != want {
+				t.Errorf("%s with %q: the key of the row is %q", profile, key, got)
+			}
+			if want != "" {
+				config["key"] = "the-key\n"
+			}
+			if _, err := reg.Modules["aiops/llm-provider-openai-compatible"].Plugin.(kernel.Plugin).Decode(config); err != nil {
+				t.Errorf("%s with %q: the row says %v", profile, key, err)
+			}
+		}
+	}
+}
+
+// helm upgrade --reuse-values gives the templates the values of the older release, which lack what is new since.
+func TestTheValuesOfAnOlderReleaseRender(t *testing.T) {
+	render(t, charts.New(t, serverChart, packaged...), read(t, serverChart+"/values-aiops-only.yaml"), "--set", "global.database=null,kernel.model.apiKey=null")
+}
+
 // An issuer or a model behind an authority of the site needs that one in the kernel, whose image has none.
 func TestTheAuthoritiesOfASite(t *testing.T) {
 	h := charts.New(t, serverChart, packaged...)
@@ -790,6 +959,10 @@ func TestTheServerChartRefuses(t *testing.T) {
 		"another profile":                  {webhook, "profile=dev", "profile"},
 		"a namespace with everything":      {webhook, "controlNamespace=aiops-backends", "namespace of its own"},
 		"the bundled store somewhere else": {webhook, "global.objectStore.endpoint=s3.example.com:443", "objectStore.bundled"},
+		"the key of the model itself":      {webhook, "kernel.model.apiKey=hidden", "names a Secret"},
+		"half a Secret of the model":       {webhook, "kernel.model.apiKey.secret=aiops-model", "one of the two is missing"},
+		"the key of no model":              {webhook, "kernel.model.apiKey.secret=aiops-model,kernel.model.apiKey.key=api-key", "kernel.model.url"},
+		"a database of no major version":   {webhook, "global.database.majorVersion=18.7", "global.database.majorVersion"},
 		"a remote plugin with no identity": {webhook + "plugins: {remote: [{name: a, image: \"r/a@sha256:" + strings.Repeat("3", 64) + "\", entrypoint: [/a]}]}\n", "a=b", "identitySecret"},
 	} {
 		if _, err := h.Render(t, "aiops", "aiops-backends", c.values, "--set", "kernel.image="+serverImage, "--set", c.set); err == nil || !strings.Contains(err.Error(), c.says) {
@@ -970,6 +1143,7 @@ func TestTheSecretsOfASite(t *testing.T) {
 	delete(refs, "telemetry-authorization") // which a running site issues
 	delete(refs, "platform-health")         // of a Secret that the chart makes from its values
 	delete(refs, "notices-url")             // which --notices writes, for kernel.notices
+	delete(refs, "model-api-key")           // of the Secret that kernel.model.apiKey names
 	kernel := have["aiops/aiops-kernel"]
 	if kernel["edge-url"] != "https://edge.example.com:8443" {
 		t.Errorf("an enrolment answers the address %q, want that of the first --edge-host", kernel["edge-url"])
@@ -1007,6 +1181,49 @@ func TestTheSecretsOfASite(t *testing.T) {
 		if out, err := run(args...); err == nil || out != "" {
 			t.Errorf("secrets.sh %q wrote %d bytes, %v", args, len(out), err)
 		}
+	}
+}
+
+// A site with a store of its own for secrets makes each Secret by the table of the install page, which has every key that
+// secrets.sh writes and the one that a running site issues, and no other. The page has it that the text of kek-key in the
+// file of secrets.sh is a form that the kernel takes.
+func TestTheInstallPageListsEverySecret(t *testing.T) {
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl is not installed")
+	}
+	out, err := secrets(t, "", "--database", "db.example.com:5432", "--passwords", filepath.Join(t.TempDir(), "p.sql"), "--platform-health", "https://pager.example.org/x", "--notices", "https://hooks.example.org/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"aiops/aiops-kernel telemetry-authorization": true}
+	for secret, data := range secretsOf(t, out) {
+		for key := range data {
+			want[secret+" "+key] = true
+		}
+	}
+	got, name := map[string]bool{}, regexp.MustCompile("`([^`]+)`")
+	for _, line := range strings.Split(read(t, root+"/docs/install/self-host-full.md"), "\n") {
+		cells := strings.Split(line, "|")
+		if !strings.HasPrefix(line, "| `aiops-") || len(cells) != 7 {
+			continue
+		}
+		where := name.FindAllStringSubmatch(cells[1], -1) // the Secret, then its namespaces
+		for _, ns := range where[1:] {
+			for _, key := range name.FindAllStringSubmatch(cells[2], -1) {
+				got[ns[1]+"/"+where[0][1]+" "+key[1]] = true
+			}
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("the page lists\n%q\nand the chart reads\n%q", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
+	}
+	reg, _, _, err := dist.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := base64.StdEncoding.EncodeToString([]byte(secretsOf(t, out)["aiops/aiops-kernel"]["kek-key"]))
+	if _, err := reg.Modules["aiops/kek-local-file"].Plugin.(kernel.Plugin).Decode(map[string]any{"key": text}); err != nil {
+		t.Errorf("the text of kek-key: %v", err)
 	}
 }
 

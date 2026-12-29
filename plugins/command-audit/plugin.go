@@ -27,6 +27,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/command-audit/internal/site"
 	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	commands "github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0/signin"
 	dialer "github.com/mutex-solutions/aiops-platform/sdk/def/dialer/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
@@ -57,8 +58,10 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 		if cfg.URL == "" {
 			return nil
 		}
-		_, err := site.Address(cfg.URL)
-		return err
+		if _, err := signin.Address(cfg.URL); err != nil {
+			return fmt.Errorf("command-audit: url: %w", err)
+		}
+		return nil
 	},
 	Apply: func(c *kernel.Context, cfg *Config) error {
 		var dials atomic.Pointer[dialer.Dialer]
@@ -78,7 +81,7 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 				if d == nil {
 					return errors.New("the profile composes no dialer, through which alone a command reaches a site: insert {id: dialer-guarded, plugin: aiops/dialer-guarded} in the layer of the profile cli")
 				}
-				return export(ctx, site.Client{Dial: *d, URL: cfg.URL, TokenFile: cfg.TokenFile}, inv)
+				return export(ctx, site.Client{Site: signin.Site{Dial: *d, URL: cfg.URL, TokenFile: cfg.TokenFile}}, inv)
 			})),
 			r.Register(c, verifySpec(), command(verify)))
 	},

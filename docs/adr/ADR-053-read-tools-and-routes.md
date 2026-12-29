@@ -165,12 +165,32 @@ query. Each point below that was a choice is decided under the owner's delegatio
    | | `events` | `since`, `limit`; `namespace`, `name` | 24 hours; 200 events, the newest first |
    | | `logs` | `namespace`, `pod`, `since`, `limit`; `container`, `previous` | 24 hours; 500 lines |
    | | `rollout` | `kind`, `namespace`, `name` | One object with its replica sets or revisions |
+   | | `node` (2026-12-29) | `name`, `since`, `limit`; `until` | 24 hours; the last 100 starts and ends, the oldest first |
 
    A read of the state of an object has no time range, since it has one state. So the sentence
    "refuses a call without a time range and a limit" is a rule of tools that read a store of
    things that happened, `events` and `logs` of the cluster among them, and **every tool has a
    bound on size**. A read tool for something else, such as a repository or a tracker, follows
    the second half (delivery bundle, row 30).
+
+   Added 2026-12-29: **`node`, what started, ended or restarted on one node** (issue 56). Decided under the owner's
+   delegation of 2026-12-05. An investigation of a container that was killed for memory read 25 results and did not find the
+   trigger: two other pods had started on the same node 6 and 21 seconds before the two kills, and the program that was killed
+   attaches to every new process of its node. Nothing about the killed pod shows that, and `list` and `events` have no node.
+
+   | Option | |
+   |---|---|
+   | (a) An operation that reads the pods of the node and the events of its kubelet, and orders by time | One call. The state of a pod has the last two runs of each container for as long as the pod is there, and the events have the pods that are gone, for an hour by default |
+   | (b) A field `node` of `list` and of `events` | Two calls and a join by the model, and the table of the API server says when a pod was made and not when a container started or ended |
+   | (c) A query of a metrics store | A site with no such store, or whose store does not keep the start of a container, has none |
+
+   Taken: (a). It reads no kind that is not on the list of decision 12, so the role of the chart stays as it is. Of a container it
+   shows the name, the times, the reason and the exit code. The message of an end is left out, since it may be the last lines of a
+   log. A `Started` of a pod that is still there is not said twice. Where the credential does not read the events, the answer has the pods and
+   says so. When the window has more than the limit, the end of it is kept, which is where the kill is. The limit
+   is 100 and not the 200 of `events`: an answer above 32 KiB loses its end (decision 10), and 200 lines with long names are above it.
+   The model reads when to ask it in the description of the tool, and the operating rules of the pillars say to look at the node; they name no tool, as before.
+   Cap: `tool-kubernetes-read` with its internal package 1,450 lines.
 
 10. **What each call may cost.** The client of a tool reads at most 8 MiB of an answer (`maxBytes`
     of the query rows) and gives up after 30 seconds. A result that the model sees is at most
@@ -279,7 +299,7 @@ query. Each point below that was a choice is decided under the owner's delegatio
     the rule above, which is its prerequisite (decision 21).
 
 15. **The methods of the two dialect keys** are those of ADR-028 decision 8. Each operation of this
-    part is one call of one method, but for `rollout`.
+    part is one call of one method, but for `rollout` and `node`.
 
 16. **Which tools a remote harness gets** is no matter of this record: the offered set is the same,
     and the callback is that of ADR-041.

@@ -292,4 +292,6 @@ func (p *shared) config(ctx context.Context, from content.Content, over map[stri
 	return out, out.Load(ctx, from)
 }
 
-func (m model) weights() eval.Model { return eval.Model(m) }
+func (m model) weights() eval.Model { // a recording is of pinned weights
+	return eval.Model{Repository: m.Repository, Revision: m.Revision, Licence: m.Licence, Quantisation: m.Quantisation, Server: m.Server, ServerVersion: m.ServerVersion}
+}

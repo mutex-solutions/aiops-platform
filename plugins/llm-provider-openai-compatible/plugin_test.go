@@ -49,7 +49,8 @@ func TestValidate(t *testing.T) {
 	good := map[string]any{"baseURL": "https://models.example.com/v1"}
 	for field, values := range map[string][]any{
 		"baseURL": {"", "models.example.com", "ftp://models.example.com", "https://", "https://u:hidden@models.example.com", "https://models.example.com?key=hidden", "https://models.example.com?", "https://models.example.com#hidden"},
-		"name":    {""}, "keySecret": {"", "a\nhidden"}, "limitField": {"", "hidden"},
+		"name":    {""}, "key": {"\n", "hidden hidden", "hid\nden\n"}, "keySecret": {"", "a\nhidden"}, "limitField": {"", "hidden"}, "answerFormat": {"", "hidden"},
+		"extra": {"hidden", "null", `["hidden"]`, `{"a":"hidden"`, `{"a":"hidden"} {}`, `{"model":"hidden"}`, `{"a":1,"Stream":"hidden"}`, `{"n":2}`},
 	} {
 		for _, v := range values {
 			cfg := map[string]any{"baseURL": good["baseURL"]}
@@ -104,6 +105,28 @@ func TestTheKeyIsTheTenants(t *testing.T) {
 	}
 }
 
+// A key in the row config, the content of a file that the deployment mounts, is that of every tenant. A secret that was
+// handed over before does not stand in for it.
+func TestTheKeyOfTheRowConfig(t *testing.T) {
+	var got []string
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("Authorization"))
+		_, _ = io.WriteString(w, done)
+	}))
+	defer s.Close()
+	r := around(t)
+	r.secrets.Seed("acme", llmprovideropenaicompatible.ID, "", "api-key", []byte("key-of-before"))
+	p, _ := provider(t, r, "openai-compatible", map[string]any{"baseURL": s.URL, "key": "key-of-the-site\n"})
+	for _, tenant := range []string{"acme", "globex"} {
+		if _, err := p.Complete(as(t, tenant), ask("a")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := "Bearer key-of-the-site|Bearer key-of-the-site"; strings.Join(got, "|") != want {
+		t.Errorf("the calls carried %q, want %q", strings.Join(got, "|"), want)
+	}
+}
+
 // An address that dialer refuses is not reached, and a redirect is not followed: the prompt goes
 // to the one upstream that the row config names.
 func TestThePromptGoesNowhereElse(t *testing.T) {
@@ -140,6 +163,26 @@ func TestTheLimitFieldOfTheConfig(t *testing.T) {
 			t.Errorf("limitField %s: %v with the body %s", field, err, body)
 		}
 		s.Close()
+	}
+}
+
+// What an upstream has of its own goes into each request beside what the row writes.
+func TestTheRequestTakesTheSettingsOfTheConfig(t *testing.T) {
+	var body string
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		_, _ = io.WriteString(w, done)
+	}))
+	defer s.Close()
+	p, _ := provider(t, around(t), "openai-compatible", map[string]any{"baseURL": s.URL, "answerFormat": "json_object", "extra": `{"example_field": {"on": false}, "other": [1]}`})
+	req := ask("a")
+	req.Answer = []byte(`{"type":"object"}`)
+	_, err := p.Complete(as(t, "acme"), req)
+	for _, want := range []string{`"example_field":{"on":false}`, `"other":[1]`, `"model":"m"`, `"max_tokens":5`, `"response_format":{"type":"json_object"}`} {
+		if err != nil || !strings.Contains(body, want) {
+			t.Errorf("%v with the body %s, want %s in it", err, body, want)
+		}
 	}
 }
 

@@ -172,7 +172,8 @@ func (m *manager) approved(ctx context.Context, who string, r def.PurgeRequest) 
 	if err != nil {
 		return "", nil, err
 	}
-	t, err := (*floor).Request(ctx, approval.Request{Digest: digest, ActionClass: purgeClass, Targets: []entity.Ref{target}, Tier: purgeTier, Requester: who})
+	says := approval.Matter{Kind: approval.ForPurge, ID: r.Scope, Says: [][2]string{{"drops", "all durable data of the tenant " + tenant + ", which cannot be recovered"}, {"cleared by hand", strings.Join(cleared, ", ")}}}
+	t, err := (*floor).Request(ctx, approval.Request{Digest: digest, ActionClass: purgeClass, Targets: []entity.Ref{target}, Tier: purgeTier, Requester: who, For: says})
 	switch {
 	case errors.Is(err, kernel.ErrInactive):
 		return "", nil, err

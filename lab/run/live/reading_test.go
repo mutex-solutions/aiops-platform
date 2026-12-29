@@ -361,6 +361,38 @@ func TestNothingIsClaimedThatWasNotSeen(t *testing.T) {
 	}
 }
 
+// A model that nobody pinned is tried, and its server is not asked for what it serves. No reading takes it, and it
+// says so before anything of the site or the estate is touched.
+func TestAnUnpinnedArmIsInNoReading(t *testing.T) {
+	b := newBench(t)
+	b.arm(1)["model"] = map[string]any{"unpinned": true, "repository": "example/model-a", "server": "hosted", "thinking": "off", "contextTokens": 32768, "answerTokens": 4096, "answerFormat": "json_schema", "extraFields": true}
+	b.arm(1)["server"] = "http://127.0.0.1:1/v1" // nobody answers there
+	if records, err := b.run(t.Context()); err == nil || !strings.Contains(err.Error(), "the arm open is unpinned: a reading has pinned weights alone, and try takes it") || len(records) != 0 {
+		t.Errorf("a reading: %q, %v", ids(records), err)
+	}
+	if _, err := os.Stat(filepath.Join(b.dir, "calls")); err == nil {
+		t.Errorf("a reading that is refused ran %q", b.calls())
+	}
+	records, err := b.run(t.Context(), "try", "open", "front-is-away")
+	if err != nil || len(records) != 1 || records[0].Model != (eval.Model{Unpinned: true, Repository: "example/model-a", Server: "hosted", Thinking: "off", ContextTokens: 32768, AnswerTokens: 4096, AnswerFormat: "json_schema", ExtraFields: true}) {
+		t.Fatalf("a try: %+v, %v\n%s", records, err, &b.log)
+	}
+	if !strings.Contains(b.log.String(), "the arm open: example/model-a not pinned\n") {
+		t.Errorf("the runner says %s", &b.log)
+	}
+	// An investigation that still waits when the runner gives it up has no budget or no server, and the next case
+	// would have none either. The record is kept.
+	b.set["waits"].(map[string]string)["run"] = "1s"
+	k, err := entity.Parse("workload:shop-east/shop/Deployment/other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.stores.also = &incidents.Record{Incident: incidents.Incident{ID: "i-waits", Key: k}, State: incidents.Open, Title: "waits", Policy: "automatic", Runs: []incidents.Run{{ID: "run-waits", State: incidents.RunWaiting}}, Opened: time.Now().Add(time.Hour)}
+	if records, err := b.run(t.Context(), "try", "open", "front-is-away", "worker-has-rest"); err == nil || !strings.Contains(err.Error(), "case front-is-away, run 1: the budget of the day is spent") || len(records) != 1 || !records[0].Spent() {
+		t.Errorf("with no budget: %q, %v", ids(records), err)
+	}
+}
+
 func (b *bench) arm(i int) map[string]any { return b.set["arms"].([]any)[i].(map[string]any) }
 
 // A store that is away for a moment does not end a reading of two days.
@@ -385,15 +417,28 @@ func TestTheFileOfTheSettings(t *testing.T) {
 		"weights with no licence":  {func(c config) { c["arms"].([]any)[1].(map[string]any)["model"].(map[string]string)["licence"] = "" }, "the arm open: no valid model.licence"},
 		"another model server":     {func(c config) { c["arms"].([]any)[1].(map[string]any)["model"].(map[string]string)["server"] = "x" }, "the arm open is not on vLLM"},
 		"two arms of one name":     {func(c config) { c["arms"].([]any)[1].(map[string]any)["name"] = "default" }, "no name of its own"},
-		"no way to shut it off":    {func(c config) { delete(c, "egress") }, "egress names no program"},
-		"a fifth part of four":     {func(c config) { c["part"] = map[string]int{"n": 5, "of": 4} }, "part is n of of"},
-		"a wait below zero":        {func(c config) { c["waits"].(map[string]string)["run"] = "-1s" }, "a wait is above zero"},
+		"an arm that is half pinned": {func(c config) {
+			c["arms"].([]any)[0].(map[string]any)["model"] = map[string]any{"unpinned": true, "repository": "example/model-a", "server": "hosted", "revision": revision, "contextTokens": 32768, "answerTokens": 4096, "answerFormat": "json_schema"}
+		}, "the arm default: no valid model: an unpinned one has no revision"},
+		"an unpinned arm of nobody": {func(c config) {
+			c["arms"].([]any)[0].(map[string]any)["model"] = map[string]any{"unpinned": true, "repository": "example/model-a", "server": "vLLM"}
+		}, "the arm default: no valid model.server, hosted or own"},
+		"no way to shut it off": {func(c config) { delete(c, "egress") }, "egress names no program"},
+		"a fifth part of four":  {func(c config) { c["part"] = map[string]int{"n": 5, "of": 4} }, "part is n of of"},
+		"a wait below zero":     {func(c config) { c["waits"].(map[string]string)["run"] = "-1s" }, "a wait is above zero"},
 	} {
 		set := good()
 		c.change(set)
 		if _, err := read(set.write(t, t.TempDir())); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v; want an error with %q", name, err, c.want)
 		}
+	}
+	free := good()
+	mine := free["arms"].([]any)[0].(map[string]any)
+	mine["model"] = map[string]any{"unpinned": true, "repository": "example/model-a", "server": "own", "quantisation": "w4a16", "thinking": "on", "contextTokens": 32768, "answerTokens": 4096, "answerFormat": "json_schema"}
+	delete(mine, "server")
+	if got, err := read(free.write(t, t.TempDir())); err != nil || got.Arms[0].weights() != (eval.Model{Unpinned: true, Repository: "example/model-a", Server: "own", Quantisation: "w4a16", Thinking: "on", ContextTokens: 32768, AnswerTokens: 4096, AnswerFormat: "json_schema"}) {
+		t.Errorf("an unpinned arm with no server: %+v, %v", got, err)
 	}
 	// The example is refused as it is, for the weights that nobody chose, and has every key right.
 	text := read1(t, "example.yaml")

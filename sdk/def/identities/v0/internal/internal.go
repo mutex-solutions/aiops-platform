@@ -5,7 +5,11 @@
 // provider of the key, and its fake make a caller (ADR-066 decision 2).
 package internal
 
-import tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+import (
+	"encoding/json"
+
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+)
 
 // Caller is who a request is from, as the provider of identities verified it.
 type Caller struct {
@@ -13,11 +17,17 @@ type Caller struct {
 	verified        bool
 	permission      tenants.Permission
 	verifier        string
+	groups          string // a JSON list, "" for none: callers are compared, and no name in it can end another
 }
 
 // New returns a caller. It is internal to the definition's package tree.
-func New(tenant, subject string, verified bool, p tenants.Permission, verifier string) Caller {
-	return Caller{tenant: tenant, subject: subject, verified: verified, permission: p, verifier: verifier}
+func New(tenant, subject string, verified bool, p tenants.Permission, verifier string, groups []string) Caller {
+	c := Caller{tenant: tenant, subject: subject, verified: verified, permission: p, verifier: verifier}
+	if len(groups) > 0 {
+		b, _ := json.Marshal(groups) // texts always have a form
+		c.groups = string(b)
+	}
+	return c
 }
 
 // Tenant returns the id of the tenant that the credential names.
@@ -38,3 +48,10 @@ func (c Caller) Permission() tenants.Permission { return c.permission }
 // Verifier returns the composed id of the row whose verifier vouched for the caller, "" where
 // several did, where the row is of a tenant's tree and where no loader mounted it.
 func (c Caller) Verifier() string { return c.verifier }
+
+// Groups returns the groups of the subject, as its issuer names them in the credential, none where
+// several verifiers name others.
+func (c Caller) Groups() (out []string) {
+	_ = json.Unmarshal([]byte(c.groups), &out) // nil for ""
+	return out
+}

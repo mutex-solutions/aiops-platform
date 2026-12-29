@@ -34,4 +34,4 @@ requires:
     launch: ["0.9"]
     metrics: ["0.1"]
     sidecars: ["0.2"]
-    tenants: ["0.2"]
+    tenants: ["0.3"]

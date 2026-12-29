@@ -659,9 +659,14 @@ func TestEveryEmbeddedFileIsClassified(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"internal/authoring/spdx.txt", "internal/builder/spdx-corpus.tar.gz", "internal/builder/stdnotices.txt"} {
+	for _, want := range []string{"internal/authoring/spdx.txt", "internal/builder/spdx-corpus.tar.gz", "internal/builder/stdnotices.txt", "plugins/web/assets/fonts/plex-sans.woff2"} {
 		if !slices.Contains(embedded, want) {
 			t.Errorf("readEmbedded of the repository returns %v, which lacks %s", embedded, want)
+		}
+	}
+	for _, foreign := range []string{"plugins/web/assets/fonts/plex-sans.woff2", "plugins/web/assets/other.woff2"} {
+		if isFirstPartyEmbedded(foreign) {
+			t.Errorf("%s passes as a file of our own", foreign)
 		}
 	}
 	if bad := check(repositoryRegister(t), inputs{embedded: embedded}); len(bad) > 0 {

@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"maps"
 	"math"
 	"net"
@@ -87,6 +88,8 @@ type Input struct {
 	Admin     int
 	// MaxConnections is how many connections of clients a replica holds at once; 0 is no limit.
 	MaxConnections int
+	// Release is the version that the page at / names, empty where nobody knows it.
+	Release string
 }
 
 // Listeners says where the proxy listens.
@@ -429,7 +432,7 @@ func listeners(in Input, agents, admins []jwk, version string) obj {
 	chain := func(in Input, authority string) obj {
 		return obj{"transport_socket": listenTLS(in, authority), "filters": list{manager(in, "public",
 			obj{"agent": provider(in, in.Issuer, agents, false), "agent-fleet": provider(in, in.Issuer, agents, true)},
-			"agent", public, nil)}}
+			"agent", public, front(in.Release))}}
 	}
 	pub := listener("public", in.Listeners.Public, chain(in, ""))
 	if in.Listeners.ProxyProtocol {
@@ -593,6 +596,35 @@ func route(in Input, r Route) list {
 		forward["regex_rewrite"] = obj{"pattern": obj{"regex": "^/admin/" + backend + "/"}, "substitution": "/"}
 	}
 	return append(out, entry(matchOf(r), "route", forward))
+}
+
+// front answers exactly / of the public listener: a person who opens the address of a site sees that it runs
+// (ADR-068, the addition of 2026-12-29). The page is one of ours alone, with no script and no data of the
+// site, and an interface for people takes its place later.
+func front(release string) obj {
+	const project = "https://github.com/mutex-solutions/aiops-platform"
+	if release != "" {
+		release = "<p>Version " + html.EscapeString(release) + "</p>\n"
+	}
+	page := `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIOps Platform</title>
+<h1>AIOps Platform</h1>
+<p>This is the gateway of a site, and it runs. Agents send their telemetry here, and there is nothing to sign in to.</p>
+` + release + `<ul>
+<li><a href="` + project + `/blob/main/docs/install/self-host-full.md">Install a site and check it</a></li>
+<li><a href="` + project + `#readme">The project and its documents</a></li>
+</ul>
+</html>
+`
+	return obj{
+		"name": "front", "match": matchOf(Route{Path: "/", Methods: []string{"GET", "HEAD"}}),
+		"direct_response":         obj{"status": 200, "body": obj{"inline_string": page}},
+		"response_headers_to_add": list{header("Content-Type", "text/html; charset=utf-8")},
+		"typed_per_filter_config": open(),
+	}
 }
 
 // open is the filter config of a route that takes no token.

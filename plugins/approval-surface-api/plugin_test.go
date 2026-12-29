@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	nethttp "net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -163,7 +164,8 @@ func says(vote approval.Vote, digest [32]byte) string {
 // ticket is the contract of an answer: a client reads these names.
 type ticket struct {
 	ID, Digest, ActionClass, Requester, State, Reason, Warning string
-	Targets                                                    []string
+	Targets, Roles                                             []string
+	For                                                        approval.Matter
 	Asked, Tier, Quorum                                        int
 	Decisions                                                  []struct {
 		Subject, Vote, Source string
@@ -196,12 +198,28 @@ func TestTwoPeopleApproveThroughTheRoutes(t *testing.T) {
 	// Who decides reads what the ledger warns of.
 	warned := conformance.Request(9, 1)
 	warned.Warning = "A GitOps controller owns the target"
+	warned.For = approval.Matter{Kind: approval.ForRisk, ID: "f-1", Says: [][2]string{{"reason", "nobody uses it"}}}
+	table := approvalfake.Floor()
+	table.Tiers["3"] = approval.Tier{Approvers: 2, Roles: []string{"operator"}, TTL: time.Hour}
+	s.book.Store("globex", table)
 	w, err := s.floor.Request(tenantsfake.As(s.Context(), "globex"), warned)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := answer[ticket](s, "globex ann", "GET /v1/approvals/"+w.ID, ""); got.Warning != warned.Warning || seen.Warning != "" {
-		t.Errorf("the warnings read %q and %q", got.Warning, seen.Warning)
+	if got := answer[ticket](s, "globex ann", "GET /v1/approvals/"+w.ID, ""); got.Warning != warned.Warning || seen.Warning != "" || !reflect.DeepEqual(got.For, warned.For) || seen.For.Kind != "" || got.Roles == nil || len(got.Roles) != 0 {
+		t.Errorf("the ticket %+v reads %+v, and one with no warning %+v", w, got, seen)
+	}
+	high, err := s.floor.Request(tenantsfake.As(s.Context(), "globex"), conformance.Request(8, 3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := answer[ticket](s, "globex ann", "GET /v1/approvals/"+high.ID, ""); !slices.Equal(got.Roles, []string{"operator"}) {
+		t.Errorf("the roles of the tier 3 read %q", got.Roles)
+	}
+	table.Tiers["3"] = approval.Tier{Approvers: 1}
+	s.book.Store("globex", table)
+	if got := answer[ticket](s, "globex ann", "GET /v1/approvals/"+high.ID, ""); got.Roles != nil || got.ID != high.ID {
+		t.Errorf("with a table that does not hold the ticket reads %+v; want it, with no word on the roles", got)
 	}
 	if got := answer[ticket](s, "acme ann", votes(k), says("approve", k.Digest)); got.State != "open" || len(got.Decisions) != 1 {
 		t.Errorf("the first vote gives %+v", got)
@@ -338,8 +356,11 @@ type broken struct{ err error }
 func (b broken) Request(context.Context, approval.Request) (approval.Ticket, error) {
 	return approval.Ticket{}, b.err
 }
-func (b broken) Decide(context.Context, string, identities.Caller, approval.Vote, [32]byte, string) (approval.Ticket, error) {
+func (b broken) Decide(context.Context, string, identities.Caller, approval.Vote, [32]byte, string, approval.Revision) (approval.Ticket, error) {
 	return approval.Ticket{}, b.err
+}
+func (b broken) Rule(context.Context, approval.Ticket) (approval.Tier, error) {
+	return approval.Tier{}, b.err
 }
 func (b broken) Recheck(context.Context, string) (approval.Ticket, error) {
 	return approval.Ticket{}, b.err

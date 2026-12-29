@@ -29,6 +29,12 @@ What this site has. Each needs all the options of its line, and none as the firs
                              claim sub of each person who gets the roles tenant-admin and operator, and
                              of each one with the role approver, since nobody approves what he asked for,
                              and the audience of the tokens (default: aiops)
+      [--group <kind>=<name>]... [--groups-claim <name>] [--client-id <id>] [--scopes "<a> <b>"]
+                             in the same line: the groups of that issuer, by the whole name that its tokens
+                             have. The kind is admin, for the roles of --admin and in its place too,
+                             operator, approver or viewer. Then the claim that lists the groups (default:
+                             groups), the public client by which aiopsctl login signs a person in, and what
+                             it asks for (default: openid)
   --model-url <url> --model <id> --model-price <input,cached,output> [--model-key <file>] [--model-tokens <context,answer>]
                              a server of the OpenAI-compatible API, with its version, such as
                              https://models.example.com/v1; the id of the model there; its price in
@@ -41,6 +47,8 @@ What this site has. Each needs all the options of its line, and none as the firs
                              approved actions are offered on it. The runs of an agent read the first one
   --notices <url|file>       the web address to which notifier-webhook posts the notices of incidents,
                              approvals and digests, or a file that holds it, since many hold a token
+  --notices-preset <name>    with --notices: discord or teams, where the address is an incoming webhook of
+                             that service, which refuses the JSON object of this product
 
 Once a day the server asks the project for its newest version, and first after a whole day of running.
 AIOPS_UPDATE_CHECK=off in the environment turns that off, log shows the request in the log and sends nothing, and on
@@ -59,14 +67,14 @@ nl='
 '
 
 health= token= state= last= n=$#
-issuer= audience= admins= approvers= model_url= model= price= key= tokens= clusters= notices=
+issuer= audience= admins= approvers= groups= claim= client= scopes= model_url= model= price= key= tokens= clusters= notices= preset=
 while [ "$n" -gt 0 ]; do
   one=$1
   shift
   n=$((n - 1))
   case $one in
   -h | --help) usage; exit 0 ;;
-  --platform-health | --telemetry-token | --issuer | --audience | --admin | --approver | --model-url | --model | --model-price | --model-key | --model-tokens | --cluster | --notices)
+  --platform-health | --telemetry-token | --issuer | --audience | --admin | --approver | --group | --groups-claim | --client-id | --scopes | --model-url | --model | --model-price | --model-key | --model-tokens | --cluster | --notices | --notices-preset)
     [ "$n" -gt 0 ] && [ -n "$1" ] || die "$one needs a value"
     case $one in
     --platform-health) health=$1 ;;
@@ -75,6 +83,16 @@ while [ "$n" -gt 0 ]; do
     --audience) audience=$1 ;;
     --admin) admins=$admins$1$nl ;;
     --approver) approvers=$approvers$1$nl ;;
+    --group)
+      case $1 in
+      *[[:cntrl:]\"\\\$]*) die "--group $1 has a quote, a backslash, a \$ or a line end" ;;
+      admin=?* | operator=?* | approver=?* | viewer=?*) case $nl$groups in *"$nl$1$nl"*) ;; *) groups=$groups$1$nl ;; esac ;;
+      *) die "--group $1 is no admin=, operator=, approver= or viewer= with the name of a group" ;;
+      esac
+      ;;
+    --groups-claim) claim=$1 ;;
+    --client-id) client=$1 ;;
+    --scopes) scopes=$1 ;;
     --model-url) model_url=$1 ;;
     --model) model=$1 ;;
     --model-price) price=$1 ;;
@@ -82,6 +100,7 @@ while [ "$n" -gt 0 ]; do
     --model-tokens) tokens=$1 ;;
     --cluster) clusters=$clusters$1$nl ;;
     --notices) notices=$1 ;;
+    --notices-preset) preset=$1 ;;
     esac
     shift
     n=$((n - 1))
@@ -110,14 +129,24 @@ https://*) address "--platform-health $health" "$health" ;;
 esac
 [ -z "$token" ] || [ -s "$token" ] || die "cannot read a token in $token"
 
-if [ "$issuer" != none ] && [ -n "$issuer$audience$admins$approvers" ]; then
+if [ "$issuer" != none ] && [ -n "$issuer$audience$admins$approvers$groups$claim$client$scopes" ]; then
   case $issuer in https://?*) address "--issuer $issuer" "$issuer" ;; *) die "--issuer is the https address of the issuer of your people, as its tokens name it, and goes with --admin and --audience" ;; esac
-  [ -n "$admins" ] || die "--issuer goes with --admin, the claim sub of the first person: with none nobody may do anything on the site"
+  [ -n "$admins" ] || case $nl$groups in
+  *"${nl}admin="*) ;;
+  *) die "--issuer goes with --admin, the claim sub of the first person, or with --group admin=<name>: with none nobody may do anything on the site" ;;
+  esac
   audience=${audience:-aiops}
   plain "$audience" 'A-Za-z0-9._~:/@+-' || die "--audience $audience is no audience"
   printf %s "$admins$approvers" | while IFS= read -r one; do
     plain "$one" 'A-Za-z0-9._~:/@|+=-' || die "$one of --admin or --approver is no claim sub"
   done || exit 1
+  [ -z "$claim" ] || plain "$claim" 'A-Za-z0-9._~:/@+-' || die "--groups-claim $claim is no name of a claim"
+  if [ -n "$client$scopes" ]; then
+    plain "$client" 'A-Za-z0-9._~:/@|+=-' || die "--client-id \"$client\" is no id of a client, and --scopes goes with one"
+    scopes=${scopes:-openid}
+    plain "$scopes" 'A-Za-z0-9._~:/@+ -' || die "--scopes $scopes is no list of scopes"
+    case " $scopes " in *" openid "*) ;; *) [ "$client" != "$audience" ] || die "--scopes lacks openid: the client is the audience too, so a person signs in with an ID token, and the issuer gives none without it" ;; esac
+  fi
 fi
 if [ "$model_url" != none ] && [ -n "$model_url$model$price$key$tokens" ]; then
   [ -n "$model_url" ] && [ -n "$model" ] && [ -n "$price" ] || die "--model-url, --model and --model-price go together: a model with no price does not start"
@@ -139,6 +168,8 @@ if [ "$clusters" != "none$nl" ]; then
     grep -q 'BEGIN CERTIFICATE' "$dir/ca.crt" || die "--cluster $name: $dir/ca.crt holds no certificate in PEM"
   done || exit 1
 fi
+case $preset in '' | discord | teams) ;; *) die "--notices-preset is discord or teams" ;; esac
+[ -z "$preset" ] || { [ -n "$notices" ] && [ "$notices" != none ]; } || die "--notices-preset goes with the address of --notices: give both"
 if [ -n "$notices" ] && [ "$notices" != none ]; then
   case $notices in
   http://* | https://*) ;;
@@ -163,12 +194,28 @@ none) rm -f "$state/site/people.yml" ;;
 *)
   {
     echo "# The people of the site and the first of them (--issuer, --admin)."
-    printf -- '- {id: identity-oidc, enabled: true, config: {issuer: "%s", audience: "%s", tenant: default}}\n' "$issuer" "$audience"
-    printf -- '- id: tenant-directory\n  config:\n    admins:\n'
+    more= list= # nothing for what is not given, so the rows of a site without groups stay as they are
+    case $claim in '' | groups) ;; *) more=", groupsClaim: \"$claim\"" ;; esac
+    for one in $scopes; do list="$list, \"$one\""; done
+    [ -z "$client" ] || more="$more, login: {clientID: \"$client\", scopes: [${list#, }]}"
+    printf -- '- {id: identity-oidc, enabled: true, config: {issuer: "%s", audience: "%s", tenant: default%s}}\n' "$issuer" "$audience" "$more"
+    printf -- '- id: tenant-directory\n  config:\n'
+    [ -z "$admins$approvers" ] || printf '    admins:\n'
     printf %s "$admins" | while IFS= read -r one; do
       printf '      - {subject: "%s#%s", role: tenant-admin}\n      - {subject: "%s#%s", role: operator}\n' "$issuer" "$one" "$issuer" "$one"
     done
     printf %s "$approvers" | while IFS= read -r one; do printf '      - {subject: "%s#%s", role: approver}\n' "$issuer" "$one"; done
+    [ -z "$groups" ] || printf '    groups:\n'
+    printf %s "$groups" | while IFS= read -r one; do
+      role=${one%%=*} name=${one#*=}
+      if [ "$role" = admin ]; then
+        printf '      - {group: "%s#%s", role: tenant-admin}\n' "$issuer" "$name"
+        role=operator
+      elif [ "$role" = operator ]; then
+        case $nl$groups in *"${nl}admin=$name$nl"*) continue ;; esac # which has it already
+      fi
+      printf '      - {group: "%s#%s", role: %s}\n' "$issuer" "$name" "$role"
+    done
   } | put "$state/site/people.yml"
   ;;
 esac
@@ -235,7 +282,7 @@ none) rm -f "$state/site/notices.yml" "$state/refs/notices-url" ;;
   printf %s "$notices" | put "$state/refs/notices-url"
   {
     echo "# Where the notices go (--notices). The classes are those of aiops-base, whose config this one replaces."
-    printf -- '- {id: notifier-webhook, config: {url: "${file:notices-url}", receives: [incidents, approvals, digests, pages]}}\n'
+    printf -- '- {id: notifier-webhook, config: {url: "${file:notices-url}", %sreceives: [incidents, approvals, digests, pages]}}\n' "${preset:+preset: $preset, }"
   } | put "$state/site/notices.yml"
   ;;
 esac
@@ -340,8 +387,10 @@ fi
 [ -s "$state/site/notices.yml" ] || lacks="$lacks
   --notices                              the notices of incidents, approvals and digests reach nobody"
 [ -z "$lacks" ] || printf 'NOT SET YET, and a later run of this script takes each:%s\n' "$lacks"
+who="with the token of an administrator of the site in AIOPS_API_TOKEN"
+[ ! -s "$state/site/people.yml" ] || ! grep -q ', login: ' "$state/site/people.yml" || who="as an administrator who signed in before with aiopsctl login http://127.0.0.1:${AIOPS_API_PORT:-8080}"
 cat <<EOF
 Once the site is up, connect.sh makes the service tokens that the rows of the kernel and the dashboards read the stores with, and
-            hands over the secrets of this run, with the token of a person of --admin in AIOPS_API_TOKEN:
+            hands over the secrets of this run, $who:
             $here/../../helm/aiops/connect.sh --state $state
 EOF

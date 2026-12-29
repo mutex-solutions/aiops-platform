@@ -1,0 +1,72 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <h1>Ask</h1>
+  <a class="button" href="/ui/ask">New question</a>
+</div>
+<hr class="horizon">
+
+<div class="split">
+  <div class="lead stack">
+    <section class="panel" aria-labelledby="q">
+      <h2 id="q">Your question <span>{{template "at" .Asked}}</span></h2>
+      <div class="body">
+        <p class="finding as-written">{{.Question}}</p>
+        {{if .About}}<p class="quiet small">About the incident <a href="/ui/incidents/{{.About}}">{{or .Title .About}}</a></p>{{end}}
+        {{with .Follows}}<p class="quiet small">It goes on from <a href="/ui/ask/{{.}}">a question before it</a></p>{{end}}
+      </div>
+    </section>
+
+    {{if .Work}}
+    {{with .Work.Waits}}<div class="notice"><p>The run waits: {{.}}. It may not go on by itself: if nothing comes within some minutes, ask again.</p></div>{{end}}
+    {{template "work" .Work}}
+    {{else}}
+    <section class="panel" aria-labelledby="a">
+      <h2 id="a">The answer <span>After {{.Count}} {{if eq .Count 1}}step{{else}}steps{{end}}, in {{.Took}}</span></h2>
+      <div class="body">
+        {{with .Says}}<div class="notice"><p>{{.}}</p></div>{{end}}
+        {{range .Marks}}<div class="notice"><p>{{.}}</p></div>{{end}}
+        {{if .Answer}}<div class="prose">
+          {{range .Answer}}<p class="as-written">{{range .}}{{.Text}}{{with .Ref}}<a class="ref" href="#{{.}}">{{.}}</a>{{end}}{{end}}</p>
+          {{end}}
+        </div>{{end}}
+      </div>
+      {{if .Evidence}}<ol class="evidence">
+        {{range .Evidence}}<li id="{{.Ref}}">
+          <span class="ref">{{.Ref}}</span>
+          <div class="got">
+            <p><strong>{{.Says}}</strong></p>
+            {{template "back" .}}
+            {{template "came" .}}
+          </div>
+        </li>
+        {{end}}
+      </ol>{{end}}
+    </section>
+
+    {{with .Form}}<section class="panel" aria-labelledby="further">
+      <h2 id="further">Ask further</h2>
+      {{template "askForm" .}}
+    </section>{{end}}
+
+    <section class="panel" aria-labelledby="did">
+      <h2 id="did">What the agent did <span>UTC</span></h2>
+      {{if .Note}}{{template "note" .Note}}{{else if .Steps}}<ol class="line exact">
+        {{range .Steps}}{{template "step" .}}
+        {{end}}
+      </ol>{{else}}{{template "note" "It read nothing."}}{{end}}
+    </section>
+    {{end}}
+  </div>
+
+  <aside class="side stack">
+    <section class="panel" aria-labelledby="this">
+      <h2 id="this">This page</h2>
+      <div class="body">
+        {{if .Work}}<p>You can close this page. The question does not need it, and this address shows how it ended.</p>{{end}}
+        <p class="quiet small">Nobody but you sees it here. Keep its address: there is no list of your questions.</p>
+        {{with .By}}<p class="quiet small">By the agent {{.}}{{with $.Body.Absent}}, in place of {{.}}, which did not come{{end}}.</p>{{end}}
+      </div>
+    </section>
+  </aside>
+</div>
+{{end}}{{end}}

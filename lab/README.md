@@ -3,6 +3,9 @@
 A page for the maintainer who runs evaluation tier V1, the 24 cases of `lab/eval/cases` on the product as it
 is released (ADR-027). Nothing here ships, and no pull request waits for it.
 
+**You have a model and want to see how it does?** Then read [the guide of the leaderboard](../docs/leaderboard.md): six of
+the cases on one machine, by one script. [The last section](#9-the-short-way) says what that script leaves out.
+
 **State on 2026-12-27.** The weights of both arms are chosen. Single tries of about half of the cases ran on real
 estates with the default arm, and what they showed is mended in the cases, the runner and the product. The mended
 cases, the other ones and the second arm still need their try, and no reading was made.
@@ -42,18 +45,18 @@ docker compose --env-file $SITE/.env -f deploy/compose/self-host-full.yaml up --
 ```
 
 Its people come from an identity issuer of yours, as at any site, and one of them is `tenant-admin`. As that
-person, with `AIOPS_API_URL` and `AIOPS_API_TOKEN` set:
+person, with `AIOPS_API_URL` set and after `aiopsctl login`:
 
 ```sh
 umask 077
 # The routes of an operator are on the internal listener, which has another certificate after each start.
 python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["certificate"])' <home>/run/admin.json > $LAB/admin.pem
-admin() { curl -fsS --cacert $LAB/admin.pem -H "Authorization: Bearer $AIOPS_API_TOKEN" -X PUT "$@"; }
+admin() { printf 'Authorization: Bearer %s\n' "$(aiopsctl token)" | curl -fsS --cacert $LAB/admin.pem -H @- -X PUT "$@"; }
 # The runner reads, and nothing more. Its name tells the product nothing.
 aiopsctl service-token create --name desk --scope metrics:read --scope logs:read --scope traces:read > $LAB/desk.token
 admin "https://127.0.0.1:8081/v1/admin/bindings/aiops-service%23desk/viewer"
-# This command asks the internal listener, the two below the public one.
-SSL_CERT_FILE=$LAB/admin.pem AIOPS_API_URL=https://127.0.0.1:8081 aiopsctl ingest-token create --name shop-deploy > $LAB/shop-deploy.token
+# This command asks the internal listener, which has no sign-in of its own, and the two below the public one.
+AIOPS_API_TOKEN=$(aiopsctl token) SSL_CERT_FILE=$LAB/admin.pem AIOPS_API_URL=https://127.0.0.1:8081 aiopsctl ingest-token create --name shop-deploy > $LAB/shop-deploy.token
 aiopsctl agent token create --ttl 24h --uses 1 > $LAB/web-1.token
 aiopsctl agent token create --ttl 24h --uses 1 > $LAB/shop-east.token
 ```
@@ -93,7 +96,8 @@ lab/host/machine.sh enrol --state $HOST --edge-url https://$EDGE:8443 --token-fi
 aiopsctl agent list                       # the id of web-1, for site.yaml
 ```
 
-Let both send for an hour before the first check: a rule looks back as far as six.
+Let the host send for an hour before the first check: a rule of a host looks back as far as six. Those of a workload look
+back ten minutes at most, so a cluster alone needs no such wait.
 
 Then make one try of `checkout-bad-image` and read the first message of its transcript. It has to name
 `tool-kubernetes-read` and a change by `kustomize-controller`. Without the first the row is not there: put it above
@@ -211,3 +215,19 @@ lab/host/machine.sh remove --state $HOST
 lab/estate/down.sh $ESTATE
 lab/estate/egress.sh allow
 ```
+
+## 9. The short way
+
+`lab/run/live/short.sh` makes sections 2, 3 and 5 for a user in one directory, runs the six cases with the tag `short`
+by `live try`, and writes the file to share (ADR-070 decisions 1 to 5). It has run on no machine yet.
+
+| | In this page | By `short.sh` |
+|---|---|---|
+| The people | Your issuer | `lab/estate/people`, an issuer of the site alone, with one person, `admin`. The site is told to trust its certificate |
+| The estate | The cluster and the host | The cluster alone, so no KVM. It reaches the gateway by its name on the network of the site, and no port is open to other machines |
+| The model | Two sets of weights at a full commit, on vLLM | One of any server, `unpinned: true`: the runner does not ask what the server has loaded |
+| The way out of the site | Closed for the second arm | Open |
+| The rounds | Three, of 24 cases, in one go | One to three, of six cases. What is void, had no alert or says nothing of the model is made again by the same command |
+| The result | `reading.md` and `accepted.md` | One file for the leaderboard. `eval.Table`, `live run` and leg E refuse such an arm |
+
+`down` leaves the images in Docker, and what `up` built and fetched as root in the caches of Go below `/root`.

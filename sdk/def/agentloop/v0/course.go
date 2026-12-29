@@ -267,7 +267,7 @@ func (r *Course) tell(n Notice) {
 }
 
 // Move moves the directive on, for the row by or, with "", for the loop itself. To AnswerNow it adds
-// the notice that says so. A directive that stands already stays.
+// the notice that says so, and how many tokens the answer may have. A directive that stands already stays.
 func (r *Course) Move(by string, to Directive, why harnesses.StoppedBy) error {
 	if to <= r.Plan.Directive {
 		return nil
@@ -282,7 +282,9 @@ func (r *Course) Move(by string, to Directive, why harnesses.StoppedBy) error {
 		told = "" // the model ended by itself
 	}
 	gone := slices.DeleteFunc(slices.Clone(r.Plan.Offered), func(t string) bool { return slices.Contains(r.Plan.Tools, t) })
-	text := r.Plan.Say(sayAnswerNow, "why", told, "unavailable", strings.Join(gone, " "))
+	p := &r.Plan // Fit leaves the answer half of what the question leaves of the context, and the gateway the rest of the cap
+	room := min(p.LastTokens(), p.Budget.OutputTokens-p.Spent.OutputTokens, (p.Limits.ContextTokens-llm.Estimate(p.History.Bytes))/2)
+	text := p.Say(sayAnswerNow, "why", told, "unavailable", strings.Join(gone, " "), "tokens", strconv.FormatInt(max(room, 1), 10))
 	r.tell(Notice{By: by, About: sayAnswerNow, Text: text})
 	return r.note(harnesses.Note{Kind: harnesses.AnswerNow, By: by, Text: text})
 }

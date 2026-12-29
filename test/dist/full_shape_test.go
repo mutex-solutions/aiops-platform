@@ -202,7 +202,9 @@ func TestProvidersAreTheRowsOfAiopsBase(t *testing.T) {
 		"dialer-guarded", "pii-pseudonym", "approval", "approval-surface-api", "change-hub", "credential-lease", "remediation", "verify-readback", "verify-alert-cleared", "notifications", "notifier-webhook", "notifier-email", // and the policy spine: the load asks for no write and sends no
 		"signal-core", "signal-ingest-generic-json", "storm-mode", "correlate", "casefile", "router", "chat", "paging", "content", // of S8b: they wait for alerts and for people, and the load has neither
 		"identity-site-operator", // of S6a: a verifier that reads one file of the home (ADR-067 decision 9)
-		"update-check"}           // of 0.1.1: with no key it registers no job (ADR-069 decision 13)
+		"update-check",           // of 0.1.1: with no key it registers no job (ADR-069 decision 13)
+		// The web interface is disabled: a site names its address and its client (ADR-072).
+		"web"}
 	c, _, err := boot.Compose(boot.Sources{Profile: fullShape, Bundles: d.Shipped, Home: d.Shipped}, boot.Options{})
 	if err != nil {
 		t.Fatal(err)

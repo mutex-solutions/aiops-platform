@@ -80,7 +80,7 @@ func TestTheTenantThroughTheCallback(t *testing.T) {
 	if !far.Enabled(ctx, "echo") {
 		t.Error("Enabled answers false in a process that cannot read it")
 	}
-	if len(calls) != sent || sent != 3 || next(t, calls) != "tenants@0.2 Info" {
+	if len(calls) != sent || sent != 3 || next(t, calls) != "tenants@0.3 Info" {
 		t.Errorf("%d callbacks for 3 records and %d for the other methods", sent, len(calls)-sent)
 	}
 

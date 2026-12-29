@@ -316,6 +316,32 @@ func (p *proxy) stat(t *testing.T, name string) int {
 	return n
 }
 
+// A person sees a page at /, with no token, and nothing at any other path of no route.
+func TestTheProxyShowsThePage(t *testing.T) {
+	in, _ := fixture(t)
+	in.Release = "0.2.0"
+	p := launch(t, in, nil)
+	for call, want := range map[string]int{"GET /": 200, "GET /?a=b": 200, "HEAD /": 200, "POST /": 404, "GET /index.html": 404, "GET /ui/": 404} {
+		method, path, _ := strings.Cut(call, " ")
+		req, err := http.NewRequestWithContext(t.Context(), method, "https://"+p.in.Listeners.Public+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := p.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != want {
+			t.Errorf("%s: %d, %v, want %d", call, resp.StatusCode, err, want)
+		}
+		if kind := resp.Header.Get("Content-Type"); want == 200 && kind != "text/html; charset=utf-8" || strings.Contains(string(b), "Version 0.2.0") != (want == 200 && method == "GET") {
+			t.Errorf("%s: %q as %q", call, b, kind)
+		}
+	}
+}
+
 func withAdmin(t *testing.T) func(*Input) {
 	return func(in *Input) {
 		_, port, _ := net.SplitHostPort(freeAddr(t))

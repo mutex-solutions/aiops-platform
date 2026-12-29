@@ -111,7 +111,8 @@ type Change struct {
 	Plan  Plan
 	State State
 	// Reason says why the change is in State, for its timeline: a refusal, an error, or one of
-	// Unreadable, ExecutorLost, NoData and Superseded where it is uncertain.
+	// Unreadable, ExecutorLost, NoData and Superseded where it is uncertain. The words of an executor are
+	// in it as the provider keeps them, which scrubs and bounds them.
 	Reason string
 	// Verdict is the one verdict of a change that was applied or may have been, "" before it.
 	Verdict Verdict

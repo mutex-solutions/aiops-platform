@@ -265,9 +265,11 @@ type Record struct {
 	Asked, Started, Closed time.Time
 	Waits                  string  // why the run waits to start, "" for one that does not
 	First                  []Block // the first message, once there is one
-	// Opaque is the conversation in the form of the harness that ran, for one with OpaqueHistory. Get
-	// leaves it out.
-	Opaque []byte
+	// Opaque is the conversation in the form of the harness that ran, for one with OpaqueHistory, and
+	// ReadSoFar what a run that ended with no answer had read (the function ReadSoFar). They are for the run
+	// that follows this one, and Get leaves both out.
+	Opaque    []byte
+	ReadSoFar string
 }
 
 // Written is a step as it is kept. Seq counts the steps of a run from 1, over all of its attempts.
