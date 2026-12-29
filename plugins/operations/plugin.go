@@ -12,6 +12,7 @@ package operations
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"errors"
 	"time"
 
@@ -64,4 +65,14 @@ func Pair(ctx context.Context, home, id string) error { return ops.Pair(ctx, hom
 // alone signs an id under aiops/ or contrib/, and trust.yaml gains nothing.
 func RemoteRow(ctx context.Context, home, profile, layout, key string, release bool) error {
 	return ops.Library{LockWait: 2 * time.Minute}.RemoteRow(ctx, home, profile, layout, key, release)
+}
+
+// KeepReplayDraft verifies and keeps a draft pack for the connector scenario.
+func KeepReplayDraft(ctx context.Context, home, profile, dir, id, version string, statement func(string) []byte, key *ecdsa.PrivateKey) error {
+	return ops.KeepReplayDraft(ctx, home, profile, dir, id, version, statement, key)
+}
+
+// KeepReplay writes a published pack when the scenario was given one.
+func KeepReplay(ctx context.Context, home, profile string) (bool, error) {
+	return ops.KeepReplay(ctx, home, profile)
 }

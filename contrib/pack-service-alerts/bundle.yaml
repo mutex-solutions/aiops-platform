@@ -1,0 +1,10 @@
+# The one row of the pack, disabled as every row of a pack is. It reads the generic JSON shape
+# that an application sends and maps its app label to the canonical service label.
+- insert:
+    - id: alerts
+      plugin: aiops/signal-ingest-generic-json
+      roles: [api, worker]
+      enabled: false
+      config:
+        labelMap:
+          - {to: service, from: [app]}

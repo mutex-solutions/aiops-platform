@@ -44,14 +44,16 @@ var (
 // called in a transaction of sql.
 //
 // A provider that keeps an audit chain appends a record of each change to that of the tenant,
-// in the commit of Put or Delete. So a caller whose own transaction has appended to that chain
+// in the commit of the write. So a caller whose own transaction has appended to that chain
 // ends it first: each would wait for the other (audit.Audit.AppendTx).
 type Secrets interface {
 	// Get returns a copy of the secret, or ErrNotFound.
 	Get(ctx context.Context, name string) ([]byte, error)
-	// Put stores a copy of value under name in place of what is there. An empty value is a
-	// secret as any other.
+	// Put stores a copy of value under name in place of what is there. An empty value is a secret too.
 	Put(ctx context.Context, name string, value []byte) error
+	// PutIfAbsent is Put where there is no secret of that name, and changes none that is there. It
+	// returns a copy of the one that is there after it, so callers at one time all get one value.
+	PutIfAbsent(ctx context.Context, name string, value []byte) ([]byte, error)
 	// Delete removes the secret. One that is not there is no error.
 	Delete(ctx context.Context, name string) error
 }

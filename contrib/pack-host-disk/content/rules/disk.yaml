@@ -1,0 +1,48 @@
+# Original alert rules for a local filesystem of a host that fills, by level and by speed. Both are
+# static Prometheus rules on the series of node_exporter and name one host by host_id, which is the
+# scrape label instance without its port. Memory, overlay and network filesystems are left out, and
+# so is one that is mounted read-only, whose space nobody uses up.
+# A site loads this file in its ruler; the pack does not run a ruler.
+groups:
+  - name: host-disk
+    rules:
+      - alert: HostDiskLevelLow
+        expr: |
+          min by (host_id) (
+            label_replace(
+              node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|overlay|nfs.*|cifs|smb.*|fuse[.].*"} / node_filesystem_size_bytes < 0.08
+              and node_filesystem_readonly == 0,
+              "host_id", "$1", "instance", "(.+?)(:[0-9]+)?"
+            )
+          )
+        for: 10m
+        labels:
+          rule_id: host-disk-level-low
+          rule_pack: host-disk
+          signal_type: saturated
+          severity: warning
+        annotations:
+          summary: "Host {{ $labels.host_id }} has little free space"
+          description: "Less than 8 % of a local filesystem has been free for 10 minutes. A host has one alert however many of its filesystems are low: ask the metrics store which one is worst."
+          source: ours
+
+      - alert: HostDiskFillingFast
+        expr: |
+          min by (host_id) (
+            label_replace(
+              predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|overlay|nfs.*|cifs|smb.*|fuse[.].*"}[2h], 14400) < 0
+              and node_filesystem_avail_bytes / node_filesystem_size_bytes < 0.35
+              and node_filesystem_readonly == 0,
+              "host_id", "$1", "instance", "(.+?)(:[0-9]+)?"
+            )
+          )
+        for: 15m
+        labels:
+          rule_id: host-disk-filling-fast
+          rule_pack: host-disk
+          signal_type: saturated
+          severity: warning
+        annotations:
+          summary: "Host {{ $labels.host_id }} is filling a filesystem fast"
+          description: "At the rate of the last 2 hours a local filesystem is full within 4 hours, and less than 35 % of it is free now. This has held for 15 minutes."
+          source: ours

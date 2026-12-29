@@ -45,6 +45,15 @@ func (b bound) Put(ctx context.Context, name string, value []byte) error {
 	return b.inner.Put(tenants.With(ctx, b.h), name, value)
 }
 
+func (b bound) PutIfAbsent(ctx context.Context, name string, value []byte) ([]byte, error) {
+	leave, ok := b.owner.Enter()
+	if !ok {
+		return nil, kernel.ErrInactive
+	}
+	defer leave()
+	return b.inner.PutIfAbsent(tenants.With(ctx, b.h), name, value)
+}
+
 func (b bound) Delete(ctx context.Context, name string) error {
 	leave, ok := b.owner.Enter()
 	if !ok {

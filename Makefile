@@ -678,7 +678,8 @@ dashboard-suite:
 
 # The connector scenario on the release: the default pack on recorded stores, and the reference pack of
 # examples/, which goes through plugin check, pack, sign, push, install and enable (00-decisions.md section
-# 6.2). It needs PostgreSQL alone, at AIOPS_TEST_DSN. make infra-suites runs the same cases.
+# 6.2), and each data pack of contrib/, checked, packed, signed and verified as a release does it. It
+# needs PostgreSQL alone, at AIOPS_TEST_DSN. make infra-suites runs the same cases.
 connector:
 	@[ -n "$${AIOPS_TEST_DSN:-}" ] || { echo "make connector needs AIOPS_TEST_DSN, a PostgreSQL server" >&2; exit 1; }
 	go test -count=1 -v ./test/connector

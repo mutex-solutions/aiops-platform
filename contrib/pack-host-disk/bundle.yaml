@@ -1,0 +1,11 @@
+# The alert intake row of the pack, disabled as every row of a pack is. A sender posts disk alerts
+# in the generic JSON shape; its host label is mapped to the host_id identity label, so an incident
+# opens on host:ext/<host>.
+- insert:
+    - id: alerts
+      plugin: aiops/signal-ingest-generic-json
+      roles: [api, worker]
+      enabled: false
+      config:
+        labelMap:
+          - {to: host_id, from: [host]}

@@ -155,6 +155,19 @@ The notifier suite passes for in-process Go, remote Go and remote Python. `make 
     is found that applies a write after its deadline. A salt that is not 32 bytes long is refused and never written over.
     Since 2026-12-24 a text whose draft was later than the 300 ms reads again and writes another, five in all: before, a slow database cost the
     first texts of a tenant, and the requests that they were in.
+  - **Note of 2026-12-29: (b) replaces (a), and there is no draft any more.** On a loaded machine 14 of 16 first texts of a tenant were refused. The
+    test did not keep their errors; the one time limit on their way was the 300 ms of the draft, and five tries did not cure it. A write that a
+    database applies after its deadline could still leave a second salt. `Secrets.PutIfAbsent` stores a value where none is there and returns the one that is there after the call. The primary
+    key of the table decides which of several first writers it is, so all of them use one salt and nobody waits for a clock. Decided with it:
+    - **The definition of `secrets` goes to 0.3**, with suite revision 3 and `compatibleFrom` still 0.1. No callback offers the method, as none offers `Put`.
+    - **The schema of `secrets` goes to version 2**, which changes no table: an operation joins the catalog with a version alone (ADR-064 decision 21), and
+      a database of 0.1 would else refuse the row for the digest of its catalog.
+    - **A draft that a process of 0.1 left behind is the salt that follows its prefix**, which is what 0.1 would have made of it. It is read as that and not
+      written again. (a) As stated; (b) the row writes it without the prefix, a write that could come over a salt that somebody put there meanwhile;
+      (c) it is refused as no salt, by which that tenant has no text until somebody deletes it. Taken: (a).
+    - **What holds while a process of 0.1 runs beside a newer one**: a salt that is there, or a draft, is one salt for both. The first text of a new tenant is the
+      exception: a process of 0.1 that found no salt writes its draft over whatever came within its 300 ms, so the texts of that moment may have
+      pseudonyms that do not come again. The chart and the compose files stop the old process before the new one starts.
   - **No salt, no text**, for a text that holds no identifier too: a consumer that sees no error may send what it got.
   - **What is recognised.** Beside the five kinds, the password of a URL and the value of a field named as a token or a key count as bearer tokens and key
     material. A telephone number needs a mark of one: a plus sign, a trunk 0, groups, or `tel:`. A bare run of ten digits is a time or an id more often,
@@ -233,7 +246,7 @@ The notifier suite passes for in-process Go, remote Go and remote Python. `make 
   - **`Leases` has `End`**, which `07` section 4.3 did not have: ADR-019 decision 4 ends the lease with the call, and only the dispatcher of executors knows when that is. It ends the lease before it reports, and a call that never came back is ended by a sweep of
     `credential-lease` over the changes that are lost. A token has one lease, ended or not.
   - **What an executor cannot say.** `Plan` returns what it found, and the registry adds the tier and the rollback of the catalogue, so a single plan has no other tier. An `Apply` that wrote nothing says so with `ErrRefused`; every other error counts as begun, and no answer, a
-    panic and a missing receipt as lost. An executor that ignores its deadline is given up at it. The dispatcher takes the lease before the call (`03` section 6), so with no mechanism there is no `Apply` (decision 9), and an accessor gives nothing after the call.
+    panic, a missing receipt and, since 2026-12-29, `kernel.ErrInactive` as lost. An executor that ignores its deadline is given up at it. The dispatcher takes the lease before the call (`03` section 6), so with no mechanism there is no `Apply` (decision 9), and an accessor gives nothing after the call.
   - **The topics of the outbox events** of the ledger and their payload are in `changes`: `change.approved`, `change.applied`, `change.verdict` and `change.returned`, with the id, the state, the verdict and the reason.
   - **A definition, a plugin and an example may import `sdk/entity`** (`07` section 1.1): the messages hold entity references. `entity.HostForms` lists the forms of a host, so that no other package names one. The fakes do not take `sdk/guard`, so that a suite judges two guards.
   - **What waits.** For P17: the mark `remote` of `change/pre-dispatch`, as for `notify/pre-send`, and the mark `callback` of `credentials`, with its proto and the handle of the call in flight (both built on 2026-12-24, the addition on P17). For S8b: the candidates, `external_change`, and what ties a change to an incident (decision 11).
@@ -636,6 +649,9 @@ The notifier suite passes for in-process Go, remote Go and remote Python. `make 
     executor, its row, the action and the digest, after the lease is there and before the call. With no record there is no call. (a) As stated; (b) a table of calls, which would say what `change_hub` says already. Taken: (a).
   - **What a restart leaves.** Where the row unloads, a call has three seconds to end by itself, then its context ends, and half a second later it is lost. The lease is ended and the ledger is told before the kernel gives the row up, so the change does not stay
     `applying`. Of a process that is killed the ledger finds the calls itself (the addition on P10 and P11). A report that the ledger does not take is tried again until it does, or until it has ended the call.
+    Note of 2026-12-29, decided under the owner's delegation of 2026-12-05: an `Apply` or a `Rollback` that ends with `kernel.ErrInactive` is lost, and no longer failed. The rows of the executors unload before that of the dispatcher, which they need. A call that came
+    just then was turned away, and one of `remediation-executor-kubernetes` was cut at once. Both give that error, which does not say whether the write is there, and `failed` asked people to approve a rollback. (a) As stated; (b) refused, which is wrong for a write
+    that was cut. Taken: (a).
   - **An executor that ignores its deadline** is given up half a second after it. Its goroutine is tracked by the kernel and keeps its place, so eight of them withhold the row for that tenant and nobody else. Such a row cannot be unloaded in time, and then the process is
     replaced, as with any fiber that leaks.
   - `remediation` injects `approval` and calls nothing of it: the ledger asks for the decision and checks it again at the dispatch. Without the floor there is no dispatcher (`03` section 8.3, rule 7).

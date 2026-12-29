@@ -3,7 +3,6 @@
 package operations
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -12,7 +11,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net"
 	"net/netip"
@@ -24,9 +22,7 @@ import (
 	"syscall"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"oras.land/oras-go/v2/content/oci"
 
-	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
@@ -79,47 +75,38 @@ func readTable(h Home) (table, error) {
 	return t, nil
 }
 
-// parseTable reads the closed form of the endpoint table into t.
 func parseTable(b []byte, t *table) error {
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(b, &top); err != nil {
-		return fmt.Errorf("not JSON of the closed form: %w", err)
-	}
-	if err := onceTable(b); err != nil {
+	var version int
+	var endpoints []json.RawMessage
+	if err := members(b, map[string]any{"tableVersion": &version, "endpoints": &endpoints}); err != nil {
 		return err
 	}
-	if len(top) != 2 || top["tableVersion"] == nil || top["endpoints"] == nil {
-		return errors.New("the table is not one object with exactly tableVersion and endpoints")
+	if version != 1 {
+		return fmt.Errorf("tableVersion is %d, not 1", version)
 	}
-	if v := string(bytes.TrimSpace(top["tableVersion"])); v != "1" {
-		return fmt.Errorf("tableVersion is %.20s, not 1", v)
-	}
-	if e := bytes.TrimSpace(top["endpoints"]); len(e) == 0 || e[0] != '[' {
+	if endpoints == nil {
 		return errors.New("endpoints is not a list")
 	}
-	var es []map[string]string
-	if err := json.Unmarshal(top["endpoints"], &es); err != nil {
-		return fmt.Errorf("endpoints: %w", err)
-	}
 	seen := map[string]bool{}
-	for i, e := range es {
-		name, hasName := e["name"]
-		address, hasAddress := e["address"]
-		attempt, hasAttempt := e["attempt"]
-		if len(e) != 3 || !hasName || !hasAddress || !hasAttempt || name == "" {
-			return fmt.Errorf("endpoint %d is not an object with exactly name, address and attempt", i+1)
+	for i, raw := range endpoints {
+		var e line
+		if err := members(raw, map[string]any{"name": &e.Name, "address": &e.Address, "attempt": &e.Attempt}); err != nil {
+			return fmt.Errorf("endpoint %d: %w", i+1, err)
 		}
-		if !tableHostPort(address) {
+		if e.Name == "" {
+			return fmt.Errorf("endpoint %d has no name", i+1)
+		}
+		if !tableHostPort(e.Address) {
 			return fmt.Errorf("endpoint %d: the address is not <host>:<port>", i+1)
 		}
-		if len(attempt) != 32 || strings.Trim(attempt, "0123456789abcdef") != "" {
+		if len(e.Attempt) != 32 || strings.Trim(e.Attempt, "0123456789abcdef") != "" {
 			return fmt.Errorf("endpoint %d: the attempt is not 32 lower-case hexadecimal digits", i+1)
 		}
-		if seen[name] {
+		if seen[e.Name] {
 			return fmt.Errorf("endpoint %d: another line has its name", i+1)
 		}
-		seen[name] = true
-		t.Endpoints = append(t.Endpoints, line{Name: name, Address: address, Attempt: attempt})
+		seen[e.Name] = true
+		t.Endpoints = append(t.Endpoints, e)
 	}
 	return nil
 }
@@ -135,42 +122,6 @@ func tableHostPort(address string) bool {
 	_, notIP := netip.ParseAddr(host)
 	name := host != "" && strings.Trim(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == ""
 	return err == nil && perr == nil && n != 0 && (notIP == nil || name)
-}
-
-// onceTable refuses a member name given twice in one object of b, a JSON value: it walks
-// the tokens with one set of names for each object that is open, and none for a list.
-func onceTable(b []byte) error {
-	d := json.NewDecoder(bytes.NewReader(b))
-	var open []map[string]bool
-	name := false // the next token of the innermost object is a member name
-	for {
-		tok, err := d.Token()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if s, ok := tok.(string); ok && name {
-			if open[len(open)-1][s] {
-				return errors.New("an object names a member twice")
-			}
-			open[len(open)-1][s], name = true, false
-			continue
-		}
-		switch tok {
-		case json.Delim('{'):
-			open, name = append(open, map[string]bool{}), true
-			continue
-		case json.Delim('['):
-			open, name = append(open, nil), false
-			continue
-		case json.Delim('}'), json.Delim(']'):
-			open = open[:len(open)-1]
-		}
-		// A value has ended: an object that holds it reads a member name next.
-		name = len(open) > 0 && open[len(open)-1] != nil
-	}
 }
 
 // withLine returns the endpoint table of h with the line of the plugin id, whose address
@@ -265,46 +216,45 @@ func (l Library) remoteChanges(h Home, a trusted, repo string) ([]Change, []stri
 	return append(changes, Change{Path: tableFile, Data: t}), notes, nil
 }
 
-// RemoteRow writes into the home dir, for the profile, what install of remote code
-// keeps, records and locks of the signed artifact of the OCI image layout `layout`,
-// through the code of Install, and nothing of its unit: the writer of a remote row that
-// no install made, for a test harness (ADR-020 decisions 32 and 38; G3-D20). Where
-// release is false, trust.yaml first gains the public key file key for the id and the
-// runtime remote, as trust add writes it; where it is true, key is the release key of
-// the binary under test, which alone signs an id under a reserved owner, as install
-// does not at S2b (ADR-020 decision 43, reading 5), and trust.yaml gains nothing.
+// RemoteRow keeps a test artifact without creating its unit. A release key is carried by
+// the binary under test; other keys go in trust.yaml (ADR-020 decisions 32 and 38).
 func (l Library) RemoteRow(ctx context.Context, dir, profile, layout, key string, release bool) error {
 	h, err := l.home(dir)
-	var src *oci.ReadOnlyStore
-	var d ocispec.Descriptor
-	if err == nil {
-		src, d, err = openLayout(ctx, layout)
-	}
-	var m ocispec.Manifest
-	if err == nil {
-		m, err = manifest(ctx, src, d)
-	}
-	var pm pluginYAML
-	if err == nil {
-		pm, err = pluginOf(ctx, src, m)
-	}
-	var rel []trustKey
-	switch b, rerr := os.ReadFile(key); {
-	case err != nil:
-		return err
-	case release && rerr == nil:
-		pub, id, lerr := signing.LoadPublicKey(b)
-		rel, err = []trustKey{{id: id, pub: pub}}, lerr
-	case release:
-		err = rerr
-	default:
-		_, err = l.AddTrust(ctx, def.TrustRequest{Home: dir, KeyFile: key, IDs: []string{pm.ID}, Runtimes: []string{"remote"}})
-	}
 	if err != nil {
 		return err
 	}
-	_, err = h.Write(ctx, Write{Command: "remote row " + pm.ID, Plan: func() ([]Change, error) {
+	src, d, err := openLayout(ctx, layout)
+	if err != nil {
+		return err
+	}
+	if release {
+		pub, id, _, err := publicKey(key)
+		if err != nil {
+			return err
+		}
+		return h.keepLocked(ctx, profile, src, d, false, trustKey{id: id, pub: pub})
+	}
+	m, err := manifest(ctx, src, d)
+	if err != nil {
+		return err
+	}
+	pm, err := pluginOf(ctx, src, m)
+	if err != nil {
+		return err
+	}
+	if _, err := l.AddTrust(ctx, def.TrustRequest{Home: dir, KeyFile: key, IDs: []string{pm.ID}, Runtimes: []string{"remote"}}); err != nil {
+		return err
+	}
+	return h.keepLocked(ctx, profile, src, d, false)
+}
+
+// keepLocked uses install's verification and kept files without submitting a profile change.
+func (h Home) keepLocked(ctx context.Context, profile string, src source, d ocispec.Descriptor, wantPack bool, rel ...trustKey) error {
+	_, err := h.Write(ctx, Write{Command: "keep " + d.Digest.String(), Plan: func() ([]Change, error) {
 		a, err := verified(ctx, h, src, d, rel...)
+		if err == nil && wantPack && len(a.Runtimes) != 0 {
+			return nil, refused("connector replay takes a pack with no code")
+		}
 		if err == nil {
 			a.image, err = imageOf(ctx, src, a)
 		}

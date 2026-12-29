@@ -62,7 +62,7 @@ func TestThePinnedCheckerRunsTheCases(t *testing.T) {
 func tree(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	for _, d := range []string{rulesDir, data + "/cases", data + "/series"} {
+	for _, d := range []string{rulesDir, "contrib/pack-host-disk/content/rules", data + "/cases", data + "/series"} {
 		if err := os.CopyFS(filepath.Join(dir, d), os.DirFS(filepath.Join(root, d))); err != nil {
 			t.Fatal(err)
 		}

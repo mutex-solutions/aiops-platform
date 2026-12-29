@@ -414,9 +414,14 @@ A remote plugin is a set of contributions, not a full plugin: it registers with 
 | Tier | Source | Id owner | Enters a profile by | Who checks it |
 |---|---|---|---|---|
 | First-party | `plugins/<name>/`; a first-party plugin that wraps an optional upstream lives here too (W8) | `aiops` | The release distribution; a plugin that wraps an optional upstream sits in an optional bundle that no shipped profile lists | Maintainers |
-| Contrib | `contrib/<name>/` in this repository: a Go module of its own, or no module for a data pack | `contrib` | Code: the `aiops-contrib` image, built from `dist/contrib.yaml`, rows disabled. Data packs: a signed artifact published by release CI and listed in the index | Maintainers review; CI runs its suites on every commit |
+| Contrib | `contrib/<name>/` in this repository: a Go module of its own, or no module for a data pack | `contrib` | Code: the `aiops-contrib` image, built from `dist/contrib.yaml`, rows disabled. Data packs: a signed OCI artifact per pack. Listing in a plugin index is separate | Maintainers review; CI runs its suites on every commit |
 | Indexed | The author's repository | The author's publisher id | A distribution the site builds, a remote install or a pack install | The index checks only |
 | Unlisted | Anywhere | Any | An OCI reference the site trusts | The site |
+
+For each data pack, `packs.json` of the release gives `id`, `version`, the `artifact` reference by digest for
+`aiopsctl plugin verify`, `manifestDigest` of `plugin.yaml` and `attestationDigest` of the signed conformance bundle.
+`packs-<version>.tar.gz` holds the same signed layouts under `packs/<name>/`. With no packs the list is `[]` and
+the directory is empty. Both files are in the signed `SHA256SUMS` (ADR-044, addition of 2026-12-29 on data packs).
 
 A contributor needs the SDK module, or `aiops-sdk` for Python, and `aiopsctl`, and never a kernel checkout. `aiopsctl plugin new <registry>` or `plugin new connector` writes a plugin or pack skeleton from a template that CI regenerates for every registry (it compiles, passes T0 and the generated tests, and fails conformance with one line per obligation left to write). One command before a pull request, `aiopsctl plugin check ./`, runs T0 to T2 in every runtime the manifest lists, manifest parity and, for a pack, the connector scenario (`00-decisions.md` §4.5). The owners `aiops` and `contrib` are reserved to artifacts built by the release pipeline. No review time is promised for `contrib/` until the maintainers are named (ADR-050).
 
@@ -1253,7 +1258,7 @@ aiops-platform/
   boot/                         launcher library: flags, layers and dumps, the module table, the gate, the required audit, prepare, signals
   loader/                       the loader plugin with core:group and core:include; provides composition
   plugins/<id>/                 one plugin: plugin.go, plugin.yaml, internal/, generated zz_cycle_test.go and zz_tenants_test.go; a first-party plugin that wraps an optional upstream lives here too and keeps that upstream's cassettes (W8)
-  contrib/<name>/               community plugins kept in this repository, id owner contrib: a Go module of its own, or no module for a data pack; shipped disabled in aiops-contrib (S6a)
+  contrib/<name>/               a Go module shipped disabled in aiops-contrib, or a data pack without a module, signed and published on its own (ADR-020 decision 49)
   templates/                    one plugin template per registry and one for a connector pack, used by aiopsctl plugin new; CI regenerates a plugin from each (S2a)
   examples/                     the toy plugins of the S2a test release: the dispatcher, a toy instantiable echoer and the toy caller; their definitions are sdk/def/echoers/v0 and sdk/def/stampers/v0 (S2a); the reference data pack and the sample sender family of the release test (S8b)
   dist/                         the release dist.yaml (module table, pins, both binding maps, the required set, serves), dist/contrib.yaml for aiops-contrib (S6a) and the builder image
@@ -1507,7 +1512,7 @@ The figure shows the main path of the boundary that the verdicts draw: what our 
 
 | Element | Responsibility |
 |---|---|
-| Release artifacts | The images `aiops` and `aiops-contrib`, the builder image, `aiopsctl` and the SDK modules: Apache-2.0, with notices, an SBOM and the MPL-2.0 source lines written by the builder |
+| Release artifacts | The images `aiops` and `aiops-contrib`, the builder image, `aiopsctl` and the SDK modules: Apache-2.0, with notices, an SBOM and the MPL-2.0 source lines written by the builder. The data packs of `contrib/` are separate OCI artifacts, listed in `packs.json` and kept in `packs-<version>.tar.gz` |
 | Linked libraries | Permissive libraries, River (MPL-2.0, unmodified) and the Cordis port with both MIT notices; nothing AGPL, GPL or LGPL |
 | First-party content | Rule files, runbooks, personas, case files and the control catalogue, written new; no framework text |
 | Chart and compose file | Name every upstream image by digest and ship each component's licence text; role-named keys |

@@ -474,6 +474,42 @@ func TestAWriteAfterTheLeaseEndsIsRefused(t *testing.T) {
 	}
 }
 
+// cutLease has the cluster take a write, and then the row unloads before the answer is back.
+type cutLease struct {
+	next   http.RoundTripper
+	unload func()
+}
+
+func (l cutLease) RoundTrip(r *http.Request) (*http.Response, error) {
+	res, err := l.next.RoundTrip(r)
+	if err != nil || r.Method == http.MethodGet {
+		return res, err
+	}
+	_ = res.Body.Close()
+	l.unload()
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+// A write that the end of the row cuts may be there, so its call is lost, and has not failed.
+func TestAWriteThatTheRowCutsIsLost(t *testing.T) {
+	s := mount(t, true, false, nil)
+	x, req := s.executor(), s.call(s.planned("scale", web, `{"replicas":4}`))
+	gone := make(chan error, 1)
+	client := cutLease{s.lease(changes.Claims{Action: "scale"}).Client(), func() { go func() { gone <- s.row.Dispose(s.Context()) }() }}
+	req.Lease = lend(credentials.Through(client, time.Now().Add(time.Minute)))
+	r, err := x.Apply(s.as("acme"), req)
+	if o := executors.Outcome(r, err); o.Result != changes.ResultLost {
+		t.Errorf("a write that was cut is %+v", o)
+	}
+	if n := s.far.Get(shop("deployments", "web"))["spec"].(object)["replicas"]; n != 4.0 {
+		t.Errorf("the workload has %v replicas", n)
+	}
+	if err := <-gone; err != nil {
+		t.Error(err)
+	}
+}
+
 // An undo goes back to the state of the plan, on whatever version it finds, and a count of zero is one.
 func TestAnUndoGoesBackToTheStateBefore(t *testing.T) {
 	s := mount(t, true, false, nil)

@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
@@ -114,7 +115,8 @@ func Run(t *testing.T, mount Mount) {
 			{"secrets.O10 the operator writes in the scope and the tenant that the call names", operatorWrites},
 			{"secrets.O11 the operator sees the names of a scope of the tenant", operatorLists},
 			{"secrets.O12 the operator names a scope, a name and a tenant", operatorRefused},
-			{"secrets.O13 only an administrator of this tenant may write across scopes", operatorPermission},
+			{"secrets.O13 the first PutIfAbsent of a name decides and every caller reads it", firstPut},
+			{"secrets.O14 only an administrator of this tenant may write across scopes", operatorPermission},
 		} {
 			rec.Run(t, c.name, func(t *testing.T) { c.run(t, mount(t)) })
 		}
@@ -256,13 +258,48 @@ func otherFiber(t *testing.T, env *Env) {
 	reads(t, one, tenantA, "k", "of one")
 }
 
+func firstPut(t *testing.T, env *Env) {
+	_, v := env.Rows.Mount(One, "")
+	ctx := as(t, tenantA)
+	const n = 16
+	got := make([][]byte, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() { got[i], errs[i] = v.PutIfAbsent(ctx, "k", []byte{'a' + byte(i)}) })
+	}
+	wg.Wait()
+	for i := range n {
+		if errs[i] != nil || len(got[i]) != 1 || got[i][0] < 'a' || got[i][0] >= 'a'+n {
+			t.Errorf("PutIfAbsent of caller %d = %d bytes, %v; want the one value that won", i, len(got[i]), errs[i])
+		} else if !bytes.Equal(got[i], got[0]) {
+			t.Errorf("caller %d reads %q and caller 0 reads %q; want one value", i, got[i], got[0])
+		}
+	}
+	if len(got[0]) != 1 {
+		return
+	}
+	reads(t, v, tenantA, "k", string(got[0]))
+	if again, err := v.PutIfAbsent(ctx, "k", []byte("later")); err != nil || !bytes.Equal(again, got[0]) {
+		t.Errorf("PutIfAbsent over a secret = %q, %v; want %q", again, err, got[0])
+	}
+	reads(t, v, tenantA, "k", string(got[0]))
+	must(t, v.Put(ctx, "k", []byte("replaced")))
+	if again, err := v.PutIfAbsent(ctx, "k", []byte("later")); err != nil || string(again) != "replaced" {
+		t.Errorf("PutIfAbsent over a replaced secret = %q, %v; want replaced", again, err)
+	}
+	reads(t, v, tenantA, "k", "replaced")
+}
+
 func refusals(t *testing.T, env *Env) {
 	_, v := env.Rows.Mount(One, "")
 	must(t, v.Put(as(t, tenantA), "k", []byte("v")))
 	check := func(what string, ctx context.Context, name string, want error) {
 		t.Helper()
 		got, err := v.Get(ctx, name)
-		for method, err := range map[string]error{"Get": err, "Put": v.Put(ctx, name, []byte("w")), "Delete": v.Delete(ctx, name)} {
+		for method, err := range map[string]error{"Get": err, "Put": v.Put(ctx, name, []byte("w")),
+			"PutIfAbsent": func() error { _, err := v.PutIfAbsent(ctx, name, []byte("w")); return err }(),
+			"Delete":      v.Delete(ctx, name)} {
 			if !errors.Is(err, want) || got != nil {
 				t.Errorf("%s with %s = %v; want %v and no value", method, what, err, want)
 			}
@@ -335,7 +372,10 @@ func released(t *testing.T, env *Env) {
 		t.Error("Get returned a value after the release")
 	}
 	for what, err := range map[string]error{"the key": deftest.ReadError(func() { secrets.Key.Of(c) }), "Get": getErr,
-		"Put": v.Put(as(t, tenantA), "k", nil), "Delete": v.Delete(as(t, tenantA), "k")} {
+		"Put": v.Put(as(t, tenantA), "k", nil), "PutIfAbsent": func() error {
+			_, err := v.PutIfAbsent(as(t, tenantA), "k", nil)
+			return err
+		}(), "Delete": v.Delete(as(t, tenantA), "k")} {
 		if !errors.Is(err, kernel.ErrInactive) {
 			t.Errorf("%s = %v, want ErrInactive", what, err)
 		}

@@ -89,6 +89,10 @@ type Registry struct {
 	// kernel.Plugin value returned by kernel.Define: the kernel names an entry by
 	// that value, never by an id (03-c3-kernel.md:81).
 	Modules ModuleTable
+	// NewModules builds a table for a separate kernel. Some entries keep state
+	// across restarts of their row and must not carry it into another boot.
+	// Constructors must have no side effects outside the table, since replay calls them again.
+	NewModules func() (ModuleTable, error)
 	// Keys adds keys that no plugin of the table declares to the key table. The
 	// table is otherwise built from the keys the plugins provide and inject, the
 	// launch keys, the keys of the loader and composition definitions and the

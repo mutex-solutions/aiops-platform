@@ -33,9 +33,14 @@ func Load() (boot.Registry, []byte, boot.Limits, error) {
 	if err != nil {
 		return boot.Registry{}, nil, boot.Limits{}, err
 	}
-	reg, err := dist.Table(dist.Remote(), Modules()...)
+	table := func() (boot.Registry, error) { return dist.Table(dist.Remote(), Modules()...) }
+	reg, err := table()
 	if err != nil {
 		return boot.Registry{}, nil, boot.Limits{}, fmt.Errorf("dist/contrib: %w", err)
+	}
+	reg.NewModules = func() (boot.ModuleTable, error) {
+		fresh, err := table()
+		return fresh.Modules, err
 	}
 	return reg, signed, lim, nil
 }

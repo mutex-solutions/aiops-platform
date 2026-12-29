@@ -9,6 +9,7 @@
 package secrets
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -56,6 +57,10 @@ CREATE TABLE secret (
 	PRIMARY KEY (tenant_id, scope, name)
 );`
 
+// operations is version 2, which changes no table: it is that of the operation add_secret, since a
+// catalog changes with the version of its schema alone (ADR-064 decision 21).
+const operations = `-- The operation add_secret; no table changes.`
+
 type (
 	none    struct{}
 	dataKey struct {
@@ -101,6 +106,7 @@ var (
 	getDEK       = sql.List[none, wrappedKey]("get_dek", "tenant_dek", nil, []sql.Order{{Column: "dek_id"}}, 1)
 	addDEK       = sql.Insert[dataKey, none]("add_dek", "tenant_dek")
 	getSecret    = sql.Get[place, sealed]("get_secret", "secret", []string{"scope", "name"})
+	addSecret    = sql.Insert[secret, none]("add_secret", "secret")
 	putSecret    = sql.Upsert[secret, none]("put_secret", "secret", []string{"scope", "name"})
 	deleteSecret = sql.Delete[place, none]("delete_secret", "secret", []string{"scope", "name"})
 	listNames    = sql.List[page, named]("list_names", "secret",
@@ -118,9 +124,9 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 		kernel.Need(configrefs.ResolversKey), kernel.Need(tenants.Key), kernel.Need(tenants.AuthzKey), kernel.Need(audit.Key), kernel.Want(metrics.Key)},
 	Provides: []kernel.AnyKey{secrets.Key, secrets.AdminKey},
 	Durable: sd.Spec{Schema: &sd.Schema{
-		Version:    1,
-		Migrations: []sd.Migration{{Version: 1, Kind: sd.MigrationExpand, SQL: migration}},
-		Catalog:    sql.Catalog{Operations: []sql.OperationDecl{getDEK, addDEK, getSecret, putSecret, deleteSecret, listNames, purgeScope}},
+		Version:    2,
+		Migrations: []sd.Migration{{Version: 1, Kind: sd.MigrationExpand, SQL: migration}, {Version: 2, Kind: sd.MigrationExpand, SQL: operations}},
+		Catalog:    sql.Catalog{Operations: []sql.OperationDecl{getDEK, addDEK, getSecret, addSecret, putSecret, deleteSecret, listNames, purgeScope}},
 	}},
 	Apply: apply,
 })
@@ -330,6 +336,46 @@ func (v view) Put(ctx context.Context, name string, value []byte) error {
 		}
 		return v.r.said(ctx, tx, "secret.put", to)
 	})
+}
+
+// PutIfAbsent leaves it to the primary key which of several writers is first. The insert of
+// another waits for the commit of the first and then fails, with its transaction and so with
+// no record, and what it returns is read in a transaction of its own. An insert that failed for
+// another cause is told by the read too: where nothing is there, its error is the answer. That is
+// also what a caller hears whose rival's secret was deleted before the read, and who may call again.
+func (v view) PutIfAbsent(ctx context.Context, name string, value []byte) ([]byte, error) {
+	to, leave, err := v.enter(ctx, name, secrets.CheckName(name))
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	id, key, err := v.r.dataKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(key)
+	to.KeyID = id
+	ciphertext, err := envelope.Seal(key, to, value)
+	if err != nil {
+		return nil, err
+	}
+	err = v.r.db.InTx(ctx, func(tx sql.Tx) error {
+		if _, err := sql.Exec(ctx, tx, addSecret, secret{to.Scope, to.Name, id, ciphertext}); err != nil {
+			return err
+		}
+		return v.r.said(ctx, tx, "secret.put", to)
+	})
+	if err == nil {
+		return bytes.Clone(value), nil
+	}
+	held, readErr := v.Get(ctx, name)
+	if readErr != nil {
+		if errors.Is(readErr, secrets.ErrNotFound) {
+			return nil, err
+		}
+		return nil, errors.Join(err, readErr)
+	}
+	return held, nil
 }
 
 func (v view) Delete(ctx context.Context, name string) error {

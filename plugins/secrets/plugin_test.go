@@ -27,10 +27,13 @@ import (
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/conformance"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 )
 
 // kekPlugin provides the view v, so two roots share one key as two processes do.
@@ -405,6 +408,8 @@ func TestPutIsAuditedWithoutTheValue(t *testing.T) {
 		func() error { _, err := v.Get(ann, "own"); return err },
 		func() error { return a.Delete(ann, conformance.Two, "token") },
 		func() error { return a.Delete(ann, conformance.Two, "token") }, // which is gone
+		func() error { _, err := v.PutIfAbsent(ann, "first", []byte(value)); return err },
+		func() error { _, err := v.PutIfAbsent(ann, "first", []byte(value+value)); return err }, // which is there
 		func() error { return v.Delete(ctx, "own") },
 		func() error { return v.Delete(ctx, "missing") },
 	} {
@@ -431,7 +436,8 @@ func TestPutIsAuditedWithoutTheValue(t *testing.T) {
 	}
 	const who = " fake#ann"
 	want := []string{"secret.put own conformance/one ", "secret.put asked conformance/one" + who, "secret.put own acme/a ",
-		"secret.put token conformance/two" + who, "secret.put token conformance/two" + who, "secret.deleted token conformance/two" + who, "secret.deleted own conformance/one "}
+		"secret.put token conformance/two" + who, "secret.put token conformance/two" + who, "secret.deleted token conformance/two" + who,
+		"secret.put first conformance/one" + who, "secret.deleted own conformance/one "}
 	if !slices.Equal(got, want) {
 		t.Errorf("the chain of the tenant holds\n%q, want\n%q", got, want)
 	}
@@ -460,14 +466,53 @@ func TestAWriteWithNoRecordIsNone(t *testing.T) {
 		Apply: func(c *kernel.Context, _ any) error { return audit.Key.Provide(c, deaf{}) }}))
 	_, v = s.Rows.Mount(conformance.One, "")
 	a, ctx := s.admin(t), as(t, "acme")
-	for what, err := range map[string]error{"Put": v.Put(ctx, "new", []byte("v")), "Put over another": v.Put(ctx, "held", []byte("w")), "Delete": v.Delete(ctx, "held"),
+	_, absent := v.PutIfAbsent(ctx, "newest", []byte("v"))
+	for what, err := range map[string]error{"PutIfAbsent": absent, "Put": v.Put(ctx, "new", []byte("v")), "Put over another": v.Put(ctx, "held", []byte("w")), "Delete": v.Delete(ctx, "held"),
 		"the operator's Put": a.Put(ctx, conformance.One, "newer", []byte("v")), "the operator's Delete": a.Delete(ctx, conformance.One, "held")} {
 		if !errors.Is(err, errDeaf) {
 			t.Errorf("%s with no record = %v", what, err)
 		}
 	}
-	if got, err := v.Get(ctx, "held"); err != nil || string(got) != "v" || s.stored(t, "acme", conformance.One, "new", "newer") != 0 {
+	if got, err := v.Get(ctx, "held"); err != nil || string(got) != "v" || s.stored(t, "acme", conformance.One, "new", "newer", "newest") != 0 {
 		t.Errorf("the writes with no record are there: %v", err)
+	}
+}
+
+// A database of 0.1 has version 1 of the schema with the catalog of that version, which has no
+// add_secret. The row brings it to its own version, and a secret that is there stays the one.
+func TestADatabaseOfTheFirstReleaseTakesTheRow(t *testing.T) {
+	db := sqlfake.New(t)
+	module, err := plugin.DurableModule(secrets.Plugin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, err := driver.ParseMigrations(module.Migrations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := module.Catalog.(sql.Catalog)
+	then := sql.Catalog{Operations: slices.DeleteFunc(slices.Clone(now.Operations), func(op sql.OperationDecl) bool {
+		_, err := sql.Catalog{Operations: []sql.OperationDecl{op}}.Lookup("add_secret")
+		return err == nil
+	})}
+	for version, catalog := range []sql.Catalog{then, now} {
+		digest, err := catalog.Digest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if version == 0 && digest != "72237d478fe6af6cc779ab96bc8b56e0d910352ff532bee6be2dc986569f4ed9" {
+			t.Fatalf("the catalog without add_secret has the digest %s, not that of 0.1", digest)
+		}
+		if _, _, err := db.ProvisionSchema(t.Context(), sqlfake.SchemaRequest{Name: "secrets", Migrations: ms[:version+1], Catalog: catalog, CatalogDigest: digest}); err != nil {
+			t.Fatalf("version %d: %v", version+1, err)
+		}
+	}
+	_, kp := kekfake.New()
+	_, v := replica(t, db, kp).Rows.Mount(conformance.One, "")
+	for _, value := range []string{"first", "second"} {
+		if got, err := v.PutIfAbsent(as(t, "acme"), "k", []byte(value)); err != nil || string(got) != "first" {
+			t.Errorf("PutIfAbsent of %s = %q, %v; want first", value, got, err)
+		}
 	}
 }
 

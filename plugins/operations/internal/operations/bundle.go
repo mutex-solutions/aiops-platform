@@ -147,7 +147,7 @@ func (l Library) brings(ctx context.Context, h Home, p string, less, more []byte
 		if err == nil {
 			rows[i], err = l.Box.Render(ctx, launch.RenderRequest{Home: dir, Profile: p, Server: p != "cli", Aside: []string{"profiles/" + p + "/aiops.patch.yml", "aiops.patch.yml"}})
 		}
-		if e := errorsOf(rows[i].Diagnostics); err == nil && e != "" {
+		if e := texts(rows[i].Diagnostics); err == nil && e != "" {
 			err = refused("%s does not compose: %s", p, e)
 		}
 		if err = errors.Join(err, h.drop()); err != nil {

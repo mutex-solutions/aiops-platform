@@ -404,10 +404,10 @@ func writeLayout(ctx context.Context, dir string, d ocispec.Descriptor, raw []by
 	if err == nil {
 		err = s.Tag(ctx, d, version)
 	}
-	if err == nil {
-		_, err = pushArtifact(ctx, s, signing.StatementType, &d, nil, blob{signing.StatementType, st, nil})
+	if err != nil {
+		return err
 	}
-	return err
+	return writeStatement(ctx, s, d, nil, "", st)
 }
 
 // layoutArtifact returns the one manifest of artifactType that index.json of the
@@ -666,15 +666,7 @@ func (l Library) Sign(ctx context.Context, r def.SignRequest) (def.Written, erro
 	if err != nil {
 		return def.Written{}, err
 	}
-	var st []byte
-	if len(unsigned) > 0 && len(unsigned[0].Layers) == 1 {
-		st, err = fetch(ctx, s, unsigned[0].Layers[0])
-	} else if bs, berr := bundles(ctx, s, d, attestationURI); berr == nil && len(bs) > 0 {
-		b, lerr := signing.Load(bs[0])
-		if err = lerr; err == nil {
-			st = b.GetDsseEnvelope().GetPayload()
-		}
-	}
+	st, err := recordedStatement(ctx, s, d, unsigned)
 	name, pt := statementOf(st)
 	if err != nil || pt != attestationURI {
 		return def.Written{}, refused("the layout %s holds no attestation that pack recorded: %v", r.Out, err)
@@ -688,18 +680,8 @@ func (l Library) Sign(ctx context.Context, r def.SignRequest) (def.Written, erro
 		return def.Written{}, refused("the attestation in %s names %s at %x, and the artifact is %s@%s at %s (ADR-020 decisions 9 and 24): %v",
 			r.Out, name, got, pm.ID, pm.Version, d.Digest, errors.Join(err, serr))
 	}
-	sig := signatureOf(name, d.Digest.Encoded())
-	for _, b := range []struct {
-		predicateType string
-		statement     []byte
-	}{{signURI, sig}, {attestationURI, st}} {
-		signed, err := signing.SignStatement(k, b.statement)
-		if err != nil {
-			return def.Written{}, refused("%v", err)
-		}
-		if _, err := pushBundle(ctx, s, &d, b.predicateType, signed); err != nil {
-			return def.Written{}, err
-		}
+	if err := writeStatement(ctx, s, d, k, name, st); err != nil {
+		return def.Written{}, err
 	}
 	for _, u := range unsigned {
 		if err := s.Delete(ctx, u.desc); err != nil {
@@ -707,6 +689,26 @@ func (l Library) Sign(ctx context.Context, r def.SignRequest) (def.Written, erro
 		}
 	}
 	return def.Written{Paths: []string{r.Out}}, nil
+}
+
+func writeStatement(ctx context.Context, dst content.Pusher, d ocispec.Descriptor, k *ecdsa.PrivateKey, name string, st []byte) error {
+	if k == nil {
+		_, err := pushArtifact(ctx, dst, signing.StatementType, &d, nil, blob{signing.StatementType, st, nil})
+		return err
+	}
+	for _, b := range []struct {
+		kind string
+		data []byte
+	}{{signURI, signatureOf(name, d.Digest.Encoded())}, {attestationURI, st}} {
+		signed, err := signing.SignStatement(k, b.data)
+		if err != nil {
+			return refused("%v", err)
+		}
+		if _, err := pushBundle(ctx, dst, &d, b.kind, signed); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Push is plugin push: the artifact of the layout and its referrers copied to the
@@ -752,13 +754,7 @@ func covers(s def.Signer, id string, runtimes []string) bool {
 		!slices.ContainsFunc(runtimes, func(rt string) bool { return !slices.Contains(s.Runtimes, rt) })
 }
 
-// Verify is plugin verify (ADR-047 decision 2; ADR-020 decision 14): the signature
-// with each signer of trust.yaml, then the attestation with the key that verified it,
-// before any other blob but plugin.yaml, which names the runtimes the signer must
-// cover and is fetched only once a signature verified or where allowUnsigned lists an
-// id; an id that allowUnsigned lists may carry neither and is read with the statement
-// that pack recorded. The suites then run as plugin check runs them, and the verdict
-// passes when they pass.
+// Verify checks trust and then runs the suites as plugin check does (ADR-047 decision 2).
 func (l Library) Verify(ctx context.Context, r def.SpecRequest) (_ def.Verified, err error) {
 	h, err := l.home(r.Home)
 	if err != nil {
@@ -804,7 +800,7 @@ func (l Library) Verify(ctx context.Context, r def.SpecRequest) (_ def.Verified,
 	if r.Seed != "" {
 		return def.Verified{}, seed.OtherCode()
 	}
-	st, err := l.verifySuites(ctx, r, src, a)
+	st, err := l.verifySuites(ctx, r, src, d, a)
 	v.Steps = append(v.Steps, st)
 	v.Passed = st.Outcome == "pass"
 	return v, err
@@ -889,7 +885,7 @@ func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor, rel
 		return (f.name == id || f.name == "") && covers(t.signers[f.signer], a.ID, a.Runtimes)
 	})
 	owner, _, _ := strings.Cut(a.ID, "/")
-	reserved := !slices.Contains(a.Runtimes, "inproc") && (owner == "aiops" || owner == "contrib")
+	reserved := !slices.Contains(a.Runtimes, "inproc") && reservedOwner(a.ID)
 	if reserved { // only the release key signs it, and no pack under aiops/
 		i = slices.IndexFunc(found, func(f signed) bool {
 			return f.signer >= listed && (f.name == id || f.name == "") && (owner == "contrib" || slices.Contains(a.Runtimes, "remote"))
@@ -977,15 +973,9 @@ func unpack(dir, of string, b []byte) error {
 	})
 }
 
-// verifySuites is the step suites of plugin verify: the suites of plugin check, run as
-// plugin check runs them on the pack that the artifact carries, its manifest, bundle, content
-// and fixtures unpacked into a directory of its own (ADR-060 decisions 46 and 49). It
-// fails where boot's strict reader refuses that manifest, or reads it as another plugin
-// than pm, the one that the signature and the attestation name. In-process code is
-// built by the builder of the toolbox from the module that module.json records, on the
-// release that r names, which runs its tests and step 5 of plugin check on that build
-// list; the step then holds the manifest of that build to the artifact (ranSuites).
-func (l Library) verifySuites(ctx context.Context, r def.SpecRequest, src source, a trusted) (def.VerifyStep, error) {
+// verifySuites checks the unpacked pack, or compares an in-process build's suite results to
+// the artifact (ADR-060 decisions 46 and 49).
+func (l Library) verifySuites(ctx context.Context, r def.SpecRequest, src source, d ocispec.Descriptor, a trusted) (def.VerifyStep, error) {
 	m, pm := a.m, a.pluginYAML
 	st := def.VerifyStep{Name: "suites", Outcome: "not-built"}
 	if len(pm.Runtimes) > 0 {
@@ -1045,7 +1035,11 @@ func (l Library) verifySuites(ctx context.Context, r def.SpecRequest, src source
 		st.Outcome, st.Reason = "fail", fmt.Sprintf("boot's reader reads plugin.yaml as %s@%s, and the artifact is %s@%s", sum.ID, sum.Version, pm.ID, pm.Version)
 		return st, nil
 	}
-	ran, ds, err := (&checkRun{l: l, ctx: ctx, r: def.CheckRequest{Caller: r.Caller, Dir: dir}, sum: sum}).attested()
+	if reservedOwner(sum.ID) {
+		ctx = l.replayArtifact(ctx, src, d)
+	}
+	c := checkRun{l: l, ctx: ctx, r: def.CheckRequest{Caller: r.Caller, Dir: dir}, sum: sum}
+	ran, ds, err := c.attested()
 	switch {
 	case err != nil:
 	case hasError(ds):

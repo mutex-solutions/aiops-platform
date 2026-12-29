@@ -1,0 +1,5 @@
+# A host disk alert opens one incident on host:ext/shop-db-1 and a resolve clears it. The pack has
+# no read tool of its own, so the first message binds no signal of the pack.
+alert: {family: generic-json}
+entity: host:ext/shop-db-1
+signals: []

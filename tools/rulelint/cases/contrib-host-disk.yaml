@@ -1,0 +1,60 @@
+# The cases of the rules of contrib/pack-host-disk in the test format of Prometheus, with the labels
+# that node_exporter gives its series. The checker runs them with those of aiops-stack.
+rule_files: [../../../contrib/pack-host-disk/content/rules/disk.yaml]
+evaluation_interval: 1m
+tests:
+  - name: one alert for a host with two filesystems that are low
+    interval: 1m
+    input_series:
+      - {series: 'node_filesystem_avail_bytes{instance="shop-db-1:9100", job="node", device="/dev/sdb1", fstype="ext4", mountpoint="/srv"}', values: '50x60'}
+      - {series: 'node_filesystem_size_bytes{instance="shop-db-1:9100", job="node", device="/dev/sdb1", fstype="ext4", mountpoint="/srv"}', values: '1000x60'}
+      - {series: 'node_filesystem_readonly{instance="shop-db-1:9100", job="node", device="/dev/sdb1", fstype="ext4", mountpoint="/srv"}', values: '0x60'}
+      - {series: 'node_filesystem_avail_bytes{instance="shop-db-1:9100", job="node", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '70x60'}
+      - {series: 'node_filesystem_size_bytes{instance="shop-db-1:9100", job="node", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '1000x60'}
+      - {series: 'node_filesystem_readonly{instance="shop-db-1:9100", job="node", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '0x60'}
+    alert_rule_test:
+      - {eval_time: 9m, alertname: HostDiskLevelLow, exp_alerts: []}
+      - eval_time: 11m
+        alertname: HostDiskLevelLow
+        exp_alerts:
+          - exp_labels: {host_id: shop-db-1, rule_id: host-disk-level-low, rule_pack: host-disk, signal_type: saturated, severity: warning}
+            exp_annotations:
+              summary: 'Host shop-db-1 has little free space'
+              description: 'Less than 8 % of a local filesystem has been free for 10 minutes. A host has one alert however many of its filesystems are low: ask the metrics store which one is worst.'
+              source: ours
+      - {eval_time: 60m, alertname: HostDiskFillingFast, exp_alerts: []}
+  - name: a read-only image, a network share and a host with room are quiet
+    interval: 1m
+    input_series:
+      - {series: 'node_filesystem_avail_bytes{instance="shop-db-1:9100", job="node", device="/dev/loop0", fstype="squashfs", mountpoint="/snap/core"}', values: '0x60'}
+      - {series: 'node_filesystem_size_bytes{instance="shop-db-1:9100", job="node", device="/dev/loop0", fstype="squashfs", mountpoint="/snap/core"}', values: '1000x60'}
+      - {series: 'node_filesystem_readonly{instance="shop-db-1:9100", job="node", device="/dev/loop0", fstype="squashfs", mountpoint="/snap/core"}', values: '1x60'}
+      - {series: 'node_filesystem_avail_bytes{instance="shop-db-1:9100", job="node", device="files:/share", fstype="nfs4", mountpoint="/share"}', values: '10x60'}
+      - {series: 'node_filesystem_size_bytes{instance="shop-db-1:9100", job="node", device="files:/share", fstype="nfs4", mountpoint="/share"}', values: '1000x60'}
+      - {series: 'node_filesystem_readonly{instance="shop-db-1:9100", job="node", device="files:/share", fstype="nfs4", mountpoint="/share"}', values: '0x60'}
+      - {series: 'node_filesystem_avail_bytes{instance="shop-db-2:9100", job="node", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '100x60'}
+      - {series: 'node_filesystem_size_bytes{instance="shop-db-2:9100", job="node", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '1000x60'}
+      - {series: 'node_filesystem_readonly{instance="shop-db-2:9100", job="node", device="/dev/sda1", fstype="ext4", mountpoint="/"}', values: '0x60'}
+    alert_rule_test:
+      - {eval_time: 60m, alertname: HostDiskLevelLow, exp_alerts: []}
+      - {eval_time: 60m, alertname: HostDiskFillingFast, exp_alerts: []}
+  - name: a filesystem that loses a thousandth a minute fires by speed, and one that loses a tenth of that does not
+    interval: 1m
+    input_series:
+      - {series: 'node_filesystem_avail_bytes{instance="shop-db-1:9100", job="node", device="/dev/sdb1", fstype="xfs", mountpoint="/srv"}', values: '3400-10x240'}
+      - {series: 'node_filesystem_size_bytes{instance="shop-db-1:9100", job="node", device="/dev/sdb1", fstype="xfs", mountpoint="/srv"}', values: '10000x240'}
+      - {series: 'node_filesystem_readonly{instance="shop-db-1:9100", job="node", device="/dev/sdb1", fstype="xfs", mountpoint="/srv"}', values: '0x240'}
+      - {series: 'node_filesystem_avail_bytes{instance="shop-db-2:9100", job="node", device="/dev/sdb1", fstype="xfs", mountpoint="/srv"}', values: '3400-1x240'}
+      - {series: 'node_filesystem_size_bytes{instance="shop-db-2:9100", job="node", device="/dev/sdb1", fstype="xfs", mountpoint="/srv"}', values: '10000x240'}
+      - {series: 'node_filesystem_readonly{instance="shop-db-2:9100", job="node", device="/dev/sdb1", fstype="xfs", mountpoint="/srv"}', values: '0x240'}
+    alert_rule_test:
+      - {eval_time: 90m, alertname: HostDiskFillingFast, exp_alerts: []}
+      - eval_time: 120m
+        alertname: HostDiskFillingFast
+        exp_alerts:
+          - exp_labels: {host_id: shop-db-1, rule_id: host-disk-filling-fast, rule_pack: host-disk, signal_type: saturated, severity: warning}
+            exp_annotations:
+              summary: 'Host shop-db-1 is filling a filesystem fast'
+              description: 'At the rate of the last 2 hours a local filesystem is full within 4 hours, and less than 35 % of it is free now. This has held for 15 minutes.'
+              source: ours
+      - {eval_time: 120m, alertname: HostDiskLevelLow, exp_alerts: []}

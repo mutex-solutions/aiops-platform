@@ -3,7 +3,6 @@
 package connector
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
 	"crypto"
@@ -21,13 +20,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"math/big"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -44,6 +41,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
 	"github.com/mutex-solutions/aiops-platform/internal/runfile"
 	"github.com/mutex-solutions/aiops-platform/internal/serve"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations"
 	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
 	incidents "github.com/mutex-solutions/aiops-platform/sdk/def/incidents/v0"
 	tools "github.com/mutex-solutions/aiops-platform/sdk/def/tools/v0"
@@ -73,7 +71,8 @@ type site struct {
 	ended  chan int
 	tools  atomic.Pointer[tools.Registry]
 
-	patience time.Duration // of until
+	patience  time.Duration // of until
+	published bool
 }
 
 type output struct {
@@ -93,6 +92,13 @@ func (s *site) issuer() string { return s.far.url + "/issuer" }
 
 // start boots the profile with the pack p. What it made is removed where it fails.
 func start(ctx context.Context, q Request, p *pack) (s *site, err error) {
+	server := q.Site
+	// A replay is a new boot, not a restart of the command's rows or of another replay.
+	if fresh := server.Registry.NewModules; fresh != nil {
+		if server.Registry.Modules, err = fresh(); err != nil {
+			return nil, fmt.Errorf("connector scenario: module table: %w", err)
+		}
+	}
 	s = &site{patience: bound, far: &far{p: p}, out: &output{}, stop: make(chan os.Signal, 1), ended: make(chan int, 1), client: &http.Client{Timeout: 30 * time.Second}}
 	defer func() {
 		if err != nil {
@@ -100,6 +106,9 @@ func start(ctx context.Context, q Request, p *pack) (s *site, err error) {
 		}
 	}()
 	if s.dir, err = os.MkdirTemp("", "aiopsctl-scenario-"); err != nil {
+		return s, err
+	}
+	if err = s.preparePack(ctx, &server, p); err != nil {
 		return s, err
 	}
 	if s.key, err = rsa.GenerateKey(rand.Reader, 2048); err != nil {
@@ -118,20 +127,14 @@ func start(ctx context.Context, q Request, p *pack) (s *site, err error) {
 	if err = smokeboot.ApplyBootstrap(ctx, s.db.DSN, s.db.RolePrefix); err != nil {
 		return s, err
 	}
-	files, err := s.files(q.Site, p)
-	for name, data := range files {
-		f := filepath.Join(s.dir, filepath.FromSlash(name))
-		err = errors.Join(err, os.MkdirAll(filepath.Dir(f), 0o700), os.WriteFile(f, data, 0o600))
-	}
-	if err != nil {
+	if err = s.configure(p); err != nil {
 		return s, err
 	}
-	site := q.Site
-	site.Kernel = s.probe
+	server.Kernel = s.probe
 	go func() {
 		// The server gets no variable of the environment: a pack is replayed the same everywhere.
 		s.ended <- serve.Run(context.WithoutCancel(ctx), "aiops", serve.Env{Args: []string{"--profile", Profile, "--home", s.home(), "--refs-dir", filepath.Join(s.dir, "refs")},
-			Getenv: func(string) string { return "" }, Stdin: strings.NewReader(""), Stdout: s.out, Stderr: s.out, Signals: s.stop}, site)
+			Getenv: func(string) string { return "" }, Stdin: strings.NewReader(""), Stdout: s.out, Stderr: s.out, Signals: s.stop}, server)
 	}()
 	return s, nil
 }
@@ -178,154 +181,118 @@ func (s *site) token() (string, error) {
 	return text + "." + segment(sig), err
 }
 
-// files are those of the site, by path: the references, the layer of the operator, the trust of the
-// distribution, and the pack as install keeps it.
-func (s *site) files(d serve.Distribution, p *pack) (map[string][]byte, error) {
-	out := map[string][]byte{}
-	refs, err := smokeboot.Refs(s.db.DSN, s.db.RolePrefix, "http://scenario:scenario@127.0.0.1:9/scenario") // no step of the script needs an object
-	if err != nil {
-		return nil, err
-	}
-	for name, data := range refs {
-		out["refs/"+name] = data
-	}
+// preparePack sets up the replay home before starting any store or listener.
+func (s *site) preparePack(ctx context.Context, d *serve.Distribution, p *pack) error {
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	der, err := x509.MarshalPKIXPublicKey(&k.PublicKey)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	pub, id := strings.TrimSpace(string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))), sha256.Sum256(der)
+	pub := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
+	sum := sha256.Sum256(der)
+	id := base64.StdEncoding.EncodeToString(sum[:])
 	// As plugin smoke does: boot takes the word of dist use, which this home never ran (ADR-020 decisions
 	// 10 and 12).
-	trust := "distributions:\n  - key: |\n      " + strings.ReplaceAll(pub, "\n", "\n      ") + "\n"
+	trust := "distributions:\n  - key: |\n      " + strings.ReplaceAll(strings.TrimSpace(string(pub)), "\n", "\n      ") + "\n"
 	signed := digest(d.Signed)
-	out["home/verified/current"] = []byte(signed + "\n")
-	out["home/verified/"+strings.Replace(signed, ":", "-", 1)+"/record.yaml"] = fmt.Appendf(nil, "kind: distribution\ndigest: %s\nsigner: %s\n", signed, base64.StdEncoding.EncodeToString(id[:]))
-	if p.id != "" {
-		kept, err := p.kept(d)
-		if err != nil {
-			return nil, err
-		}
-		for name, data := range kept {
-			out["home/"+name] = data
-		}
+	out := map[string][]byte{
+		"home/verified/current": []byte(signed + "\n"),
+		"home/verified/" + strings.Replace(signed, ":", "-", 1) + "/record.yaml": fmt.Appendf(nil, "kind: distribution\ndigest: %s\nsigner: %s\n", signed, id),
+	}
+	owner, _, _ := strings.Cut(p.id, "/")
+	reserved := owner == "aiops" || owner == "contrib"
+	if p.id != "" && !reserved {
 		trust += "allowUnsigned: [" + p.id + "]\n"
 	}
 	out["home/trust.yaml"] = []byte(trust)
-	out["home/profiles/"+Profile+"/aiops.patch.yml"], err = s.layer(p)
-	return out, err
-}
-
-func digest(b []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(b)) }
-
-// kept are the files by which boot finds the pack installed: what install writes of an artifact that
-// allowUnsigned admits (ADR-047 decisions 5, 8 and 18), under the bundles of the profile. Its statement
-// names the suites of this binary, which step 5 ran, and the scenario that runs now.
-func (p *pack) kept(d serve.Distribution) (map[string][]byte, error) {
-	out := map[string][]byte{}
+	if p.id == "" {
+		return s.write(out)
+	}
 	var profile struct{ Bundles []string }
 	b, err := fs.ReadFile(d.Shipped, "profiles/"+Profile+"/profile.yaml")
 	if err == nil {
 		err = yaml.Unmarshal(b, &profile)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("this binary ships no profile %s: %w", Profile, err)
+		return fmt.Errorf("this binary ships no profile %s: %w", Profile, err)
 	}
-	out["profiles/"+Profile+"/profile.yaml"] = fmt.Appendf(nil, "bundles: %s\n", shown(append(profile.Bundles, p.id)))
+	out["home/profiles/"+Profile+"/profile.yaml"] = fmt.Appendf(nil, "bundles: %s\n", shown(append(profile.Bundles, p.id)))
+	if err := s.write(out); err != nil {
+		return err
+	}
+	s.published, err = operations.KeepReplay(ctx, s.home(), Profile)
+	if err != nil || s.published {
+		return err
+	}
+	if owner != "contrib" {
+		return s.keepDraft(ctx, *d, p, nil)
+	}
+	// A draft has no release signature yet. This key belongs to this home alone.
+	d.Release = &boot.Release{Key: pub, KeyID: id}
+	return s.keepDraft(ctx, *d, p, k)
+}
 
-	content, err := tree(filepath.Join(p.dir, "content"))
-	if err != nil {
-		return nil, err
-	}
-	layer := func(media string, b []byte) map[string]any {
-		return map[string]any{"mediaType": media, "digest": digest(b), "size": len(b)}
-	}
-	layers := []any{layer("application/vnd.aiops.plugin.manifest.v1+yaml", p.manifest), layer("application/vnd.aiops.plugin.bundle.v1+yaml", p.bundle)}
-	locked := map[string]string{"id": p.id}
-	if len(content) > 0 {
-		b, err := archive(content)
-		if err != nil {
-			return nil, err
-		}
-		layers, locked["content"] = append(layers, layer("application/vnd.aiops.plugin.content.v1.tar", b)), digest(b)
-	}
-	for name, data := range content {
-		out["content/"+p.id+"/"+name] = data
-	}
-	art := []byte(shown(map[string]any{"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json", "artifactType": "application/vnd.aiops.plugin.v1",
-		"config": layer("application/vnd.oci.empty.v1+json", []byte("{}")), "layers": layers}))
-	locked["digest"] = digest(art)
-	out["bundles/"+p.id+"/artifact.json"], out["bundles/"+p.id+"/plugin.yaml"], out["bundles/"+p.id+"/bundle.yaml"] = art, p.manifest, p.bundle
-	out["profiles/"+Profile+"/plugins.lock"] = []byte("lockVersion: 1\nartifacts: [" + shown(locked) + "]\n")
+func digest(b []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(b)) }
 
+// keepDraft gives boot a statement for the suites of this binary and the scenario about to run.
+func (s *site) keepDraft(ctx context.Context, d serve.Distribution, p *pack, key *ecdsa.PrivateKey) error {
 	var m struct {
 		Version  string
 		Requires struct{ Definitions map[string][]string }
 	}
 	if err := yaml.Unmarshal(p.manifest, &m); err != nil {
-		return nil, err
+		return err
 	}
 	dist, err := boot.ReadDistribution("the signed manifest of this binary", d.Signed)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defs := map[string]any{}
 	for name, versions := range m.Requires.Definitions {
+		if len(versions) == 0 {
+			continue
+		}
 		of := map[string]any{"version": versions[len(versions)-1]}
 		for _, served := range dist.Serves.Definitions[name] {
 			of["suite"], of["halves"] = served.Suite, []string{"obligations"}
 		}
 		defs[name] = of
 	}
-	at := "verified/" + strings.Replace(digest(art), ":", "-", 1)
-	out[at+"/record.yaml"] = fmt.Appendf(nil, "kind: artifact\ndigest: %s\nsigner: %s\nid: %s\nversion: %s\nruntimes: []\n", digest(art), boot.Unsigned, p.id, m.Version)
-	out[at+"/attestation.json"] = []byte(shown(map[string]any{"_type": "https://in-toto.io/Statement/v1",
-		"subject":       []any{map[string]any{"name": p.id + "@" + m.Version, "digest": map[string]string{"sha256": strings.TrimPrefix(digest(art), "sha256:")}}},
-		"predicateType": boot.AttestationType,
-		"predicate":     map[string]any{"definitions": defs, "scenario": map[string]any{"name": Name, "version": 1, "halves": []string{Half}}}}))
-	return out, nil
+	return operations.KeepReplayDraft(ctx, s.home(), Profile, p.dir, p.id, m.Version, func(hex string) []byte {
+		return []byte(shown(map[string]any{"_type": "https://in-toto.io/Statement/v1",
+			"subject":       []any{map[string]any{"name": p.id + "@" + m.Version, "digest": map[string]string{"sha256": hex}}},
+			"predicateType": boot.AttestationType,
+			"predicate":     map[string]any{"definitions": defs, "scenario": map[string]any{"name": Name, "version": 1, "halves": []string{Half}}}}))
+	}, key)
 }
 
-// tree reads the files below dir, by path, none where there is no such directory.
-func tree(dir string) (map[string][]byte, error) {
-	out := map[string][]byte{}
-	err := filepath.WalkDir(dir, func(f string, e fs.DirEntry, err error) error {
-		if err != nil || e.IsDir() {
-			if errors.Is(err, fs.ErrNotExist) && f == dir {
-				return nil
-			}
+func (s *site) configure(p *pack) error {
+	refs, err := smokeboot.Refs(s.db.DSN, s.db.RolePrefix, "http://scenario:scenario@127.0.0.1:9/scenario") // no step needs an object
+	if err != nil {
+		return err
+	}
+	layer, err := s.layer(p)
+	if err != nil {
+		return err
+	}
+	out := map[string][]byte{"home/profiles/" + Profile + "/aiops.patch.yml": layer}
+	for name, data := range refs {
+		out["refs/"+name] = data
+	}
+	return s.write(out)
+}
+
+func (s *site) write(files map[string][]byte) error {
+	for name, data := range files {
+		f := filepath.Join(s.dir, filepath.FromSlash(name))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(f), 0o700), os.WriteFile(f, data, 0o600)); err != nil {
 			return err
 		}
-		if !e.Type().IsRegular() {
-			return fmt.Errorf("%s is no regular file", e.Name())
-		}
-		rel, err := filepath.Rel(dir, f)
-		if err == nil {
-			out[filepath.ToSlash(rel)], err = os.ReadFile(f)
-		}
-		return err
-	})
-	return out, err
-}
-
-// archive is the content layer in the form of ADR-047 decision 3, over which boot takes the digest.
-func archive(files map[string][]byte) ([]byte, error) {
-	var b bytes.Buffer
-	w := tar.NewWriter(&b)
-	var err error
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		if err == nil {
-			err = w.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: path.Clean(name), Mode: 0o644, Size: int64(len(files[name])), ModTime: time.Unix(0, 0)})
-		}
-		if err == nil {
-			_, err = w.Write(files[name])
-		}
 	}
-	err = errors.Join(err, w.Close()) // which writes the end of the archive
-	return b.Bytes(), err
+	return nil
 }
 
 // layer is what the operator of the site writes (07-c4-plugin-sdk.md section 7.1): the stores, one issuer

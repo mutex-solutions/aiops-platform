@@ -47,5 +47,5 @@ requires:
   definitions:
     dialer: ["0.1"]
     oncallproviders: ["0.1"]
-    secrets: ["0.2"]
+    secrets: ["0.3"]
     sidecars: ["0.2"]

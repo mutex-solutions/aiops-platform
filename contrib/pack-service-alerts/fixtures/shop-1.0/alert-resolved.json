@@ -1,0 +1,1 @@
+{"signals":[{"id":"shop-checkout-41","state":"resolved","startsAt":"2026-12-20T10:15:00Z","endsAt":"2026-12-20T10:48:00Z","labels":{"app":"checkout","cluster":"prod","namespace":"shop","severity":"critical"},"annotations":{"summary":"Checkout requests fail"}}]}

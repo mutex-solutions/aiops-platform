@@ -1,0 +1,5 @@
+# An alert of the application shop opens one incident on service:prod/shop/checkout and a
+# resolve clears it. The pack has no read tool of its own, so the first message binds no signal.
+alert: {family: generic-json}
+entity: service:prod/shop/checkout
+signals: []

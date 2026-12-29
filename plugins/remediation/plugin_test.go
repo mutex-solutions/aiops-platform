@@ -490,6 +490,25 @@ func TestAnExecutorThatUnloadsLosesItsCall(t *testing.T) {
 	}
 }
 
+// The row of an executor is gone when its call comes, or cuts it: the error is the same, and does not say
+// whether anything was written. So the call is lost: nobody is asked to undo it, and it is not made again.
+func TestACallThatEndsWithItsExecutorIsLost(t *testing.T) {
+	s := newSite(t, nil)
+	x := &arm{apply: func(context.Context, *executors.ApplyRequest) (*changes.Receipt, error) {
+		return nil, fmt.Errorf("a after release: %w", kernel.ErrInactive)
+	}}
+	s.has("a", x)
+	id := s.approved("acme", plan("a", 3))
+	for range 2 {
+		s.tells("acme", id)
+		s.runDue()
+	}
+	s.is("acme", id, changes.Uncertain, changes.ExecutorLost)
+	if backs, err := s.ledger.List(s.as("acme"), changes.Filter{RollbackOf: id}); err != nil || len(backs) != 0 || x.writes.Load() != 1 {
+		t.Errorf("after %d calls the change has the rollbacks %+v, %v", x.writes.Load(), backs, err)
+	}
+}
+
 // The ledger does not answer for a while after a write. The receipt is not lost, and nothing is
 // written again.
 func TestAReportIsTriedAgain(t *testing.T) {

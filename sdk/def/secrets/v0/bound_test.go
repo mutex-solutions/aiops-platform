@@ -25,13 +25,21 @@ type inner struct{ calls []string }
 
 func (i *inner) Get(ctx context.Context, _ string) ([]byte, error) { i.of(ctx); return nil, nil }
 func (i *inner) Put(ctx context.Context, _ string, _ []byte) error { i.of(ctx); return nil }
-func (i *inner) Delete(ctx context.Context, _ string) error        { i.of(ctx); return nil }
+func (i *inner) PutIfAbsent(ctx context.Context, _ string, _ []byte) ([]byte, error) {
+	i.of(ctx)
+	return nil, nil
+}
+func (i *inner) Delete(ctx context.Context, _ string) error { i.of(ctx); return nil }
 
 // calls has one call of each method.
 func calls(v secrets.Secrets) map[string]func(context.Context) error {
 	return map[string]func(context.Context) error{
-		"Get":    func(ctx context.Context) error { _, err := v.Get(ctx, "k"); return err },
-		"Put":    func(ctx context.Context) error { return v.Put(ctx, "k", nil) },
+		"Get": func(ctx context.Context) error { _, err := v.Get(ctx, "k"); return err },
+		"Put": func(ctx context.Context) error { return v.Put(ctx, "k", nil) },
+		"PutIfAbsent": func(ctx context.Context) error {
+			_, err := v.PutIfAbsent(ctx, "k", nil)
+			return err
+		},
 		"Delete": func(ctx context.Context) error { return v.Delete(ctx, "k") },
 	}
 }
@@ -138,6 +146,10 @@ func (p perTenant) Get(ctx context.Context, name string) ([]byte, error) {
 func (p perTenant) Put(ctx context.Context, name string, value []byte) error {
 	ctx, b := p.bind(ctx)
 	return b.Put(ctx, name, value)
+}
+func (p perTenant) PutIfAbsent(ctx context.Context, name string, value []byte) ([]byte, error) {
+	ctx, b := p.bind(ctx)
+	return b.PutIfAbsent(ctx, name, value)
 }
 func (p perTenant) Delete(ctx context.Context, name string) error {
 	ctx, b := p.bind(ctx)

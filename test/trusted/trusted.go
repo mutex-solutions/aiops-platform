@@ -212,6 +212,41 @@ func Sign(tb testing.TB, manifest []byte) (bundle, pub []byte) {
 	return signer.bundles[digest(manifest)], signer.pub
 }
 
+// Release returns the throwaway release key carried by the test binary.
+func Release(tb testing.TB, manifest []byte) *boot.Release {
+	tb.Helper()
+	bundle, pub := Sign(tb, manifest)
+	r := ReleaseKey(tb, pub)
+	r.Bundle = bundle
+	return r
+}
+
+// ReleaseKey names the public key a test binary carries.
+func ReleaseKey(tb testing.TB, pub []byte) *boot.Release {
+	tb.Helper()
+	b, _ := pem.Decode(pub)
+	if b == nil || b.Type != "PUBLIC KEY" {
+		tb.Fatal("expected a release public key")
+	}
+	sum := sha256.Sum256(b.Bytes)
+	return &boot.Release{Key: pub, KeyID: base64.StdEncoding.EncodeToString(sum[:])}
+}
+
+// SignPack signs the layout with the throwaway release key without handing out that key.
+func SignPack(tb testing.TB, layout string) {
+	tb.Helper()
+	ops := mount(tb)
+	key := func() string {
+		signer.Lock()
+		defer signer.Unlock()
+		key, _ := keys(tb, ops)
+		return key
+	}()
+	if _, err := ops.Sign(tb.Context(), def.SignRequest{Caller: caller(), Out: layout, Key: key}); err != nil {
+		tb.Fatal(err)
+	}
+}
+
 // ReleaseKeyCheck returns a predicate over the throwaway signing key, not
 // the key itself. Match even a body without its PEM framing. Neither the
 // operator nor the author gets the signer's bytes (ADR-063 decision 28).

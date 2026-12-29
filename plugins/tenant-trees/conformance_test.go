@@ -321,6 +321,9 @@ func (secretsRelay) Get(ctx context.Context, name string) ([]byte, error) {
 func (secretsRelay) Put(ctx context.Context, name string, v []byte) error {
 	return from[secrets.Secrets](ctx).Put(ctx, name, v)
 }
+func (secretsRelay) PutIfAbsent(ctx context.Context, name string, v []byte) ([]byte, error) {
+	return from[secrets.Secrets](ctx).PutIfAbsent(ctx, name, v)
+}
 func (secretsRelay) Delete(ctx context.Context, name string) error {
 	return from[secrets.Secrets](ctx).Delete(ctx, name)
 }
@@ -340,6 +343,10 @@ func (v secretsView) Get(ctx context.Context, name string) ([]byte, error) {
 func (v secretsView) Put(ctx context.Context, name string, val []byte) error {
 	ctx, b := v.at(ctx)
 	return b.Put(ctx, name, val)
+}
+func (v secretsView) PutIfAbsent(ctx context.Context, name string, val []byte) ([]byte, error) {
+	ctx, b := v.at(ctx)
+	return b.PutIfAbsent(ctx, name, val)
 }
 func (v secretsView) Delete(ctx context.Context, name string) error {
 	ctx, b := v.at(ctx)
