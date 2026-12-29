@@ -16,6 +16,7 @@ capabilities: {network: ["config:/issuer"]}
 uses:
   - {key: authz, major: 0, as: need}
   - {key: clock, major: 0, as: need}
+  - {key: cmdline, major: 0, as: need}
   - {key: compliance, major: 0, as: want}
   - {key: dialer, major: 0, as: need}
   - {key: fleet, major: 0, as: want}
@@ -37,6 +38,8 @@ configSchema:
   $schema: https://json-schema.org/draft/2020-12/schema
   additionalProperties: false
   properties:
+    administration:
+      type: boolean
     clientID:
       type: string
     clientSecret:
@@ -72,6 +75,7 @@ requires:
     identities: ["0.2"]
     incidents: ["0.1"]
     kv: ["0.2"]
+    launch: ["0.10"]
     oncallproviders: ["0.1"]
     plugininventory: ["0.1"]
     signals: ["0.1"]

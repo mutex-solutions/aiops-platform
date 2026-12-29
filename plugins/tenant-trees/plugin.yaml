@@ -50,7 +50,7 @@ requires:
     blob: ["0.2"]
     composition: ["0.4"]
     kv: ["0.2"]
-    launch: ["0.9"]
+    launch: ["0.10"]
     loader: ["0.5"]
     metrics: ["0.1"]
     reload: ["0.4"]

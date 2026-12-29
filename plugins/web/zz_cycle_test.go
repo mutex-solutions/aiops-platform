@@ -15,6 +15,7 @@ import (
 	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
 	incidentsfake "github.com/mutex-solutions/aiops-platform/sdk/def/incidents/v0/fake"
 	kvfake "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0/fake"
+	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	oncallprovidersfake "github.com/mutex-solutions/aiops-platform/sdk/def/oncallproviders/v0/fake"
 	plugininventoryfake "github.com/mutex-solutions/aiops-platform/sdk/def/plugininventory/v0/fake"
 	signalsfake "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0/fake"
@@ -33,6 +34,8 @@ func TestCycle(t *testing.T) {
 	signalsFake, signalsPlugin := signalsfake.New()
 	incidentsFake, incidentsPlugin := incidentsfake.New()
 	kvFake, kvPlugin := kvfake.New()
+	launchFake, launchPlugin := launchfake.New()
+	launchFake.Flags = map[string]string{"home": t.TempDir()}
 	oncallprovidersFake, oncallprovidersPlugin := oncallprovidersfake.New()
 	plugininventoryFake, plugininventoryPlugin := plugininventoryfake.New()
 	cycle.Run(t, zzplugin.Plugin, map[string]any{"clientID": "aiops", "clientSecret": "synthetic", "issuer": "http://127.0.0.1:1", "publicURL": "https://aiops.example.com"}, []string{"identities"},
@@ -46,6 +49,7 @@ func TestCycle(t *testing.T) {
 		cycle.Fake{Plugin: signalsPlugin, Inventory: signalsFake.Inventory},
 		cycle.Fake{Plugin: incidentsPlugin, Inventory: incidentsFake.Inventory},
 		cycle.Fake{Plugin: kvPlugin, Inventory: kvFake.Inventory},
+		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
 		cycle.Fake{Plugin: oncallprovidersPlugin, Inventory: oncallprovidersFake.Inventory},
 		cycle.Fake{Plugin: plugininventoryPlugin, Inventory: plugininventoryFake.Inventory},
 	)

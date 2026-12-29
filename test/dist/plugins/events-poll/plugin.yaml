@@ -42,6 +42,6 @@ requires:
   pluginApi: "0.6"
   definitions:
     events: ["0.2"]
-    launch: ["0.9"]
+    launch: ["0.10"]
     sql: ["0.2"]
     tenants: ["0.3"]

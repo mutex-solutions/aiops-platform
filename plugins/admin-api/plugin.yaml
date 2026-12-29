@@ -33,6 +33,6 @@ requires:
   definitions:
     http: ["0.3"]
     limiter: ["0.1"]
-    pluginmanager: ["0.1"]
+    pluginmanager: ["0.2"]
     secrets: ["0.3"]
     tenants: ["0.3"]

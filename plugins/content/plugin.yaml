@@ -70,5 +70,5 @@ requires:
   definitions:
     clock: ["0.1"]
     content: ["0.1"]
-    launch: ["0.9"]
+    launch: ["0.10"]
     tenants: ["0.3"]

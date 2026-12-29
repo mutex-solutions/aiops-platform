@@ -82,7 +82,7 @@ requires:
     durable: ["0.2"]
     gateway: ["0.1"]
     kv: ["0.2"]
-    launch: ["0.9"]
+    launch: ["0.10"]
     oncallproviders: ["0.1"]
     signals: ["0.1"]
     tenantlifecycle: ["0.1"]
