@@ -207,7 +207,7 @@ func TestListNeedsNoHandle(t *testing.T) {
 			return err
 		}
 		tables, err := pgx.CollectRows(names, pgx.RowTo[string])
-		if err != nil || len(tables) != 9 {
+		if err != nil || len(tables) != 10 {
 			return fmt.Errorf("the tables %q, %w", tables, err)
 		}
 		if _, err := tx.Exec(t.Context(), "SET LOCAL ROLE "+pgx.Identifier{role}.Sanitize()); err != nil {

@@ -42,18 +42,18 @@ docker compose --env-file $SITE/.env -f deploy/compose/self-host-full.yaml up --
 ```
 
 Its people come from an identity issuer of yours, as at any site, and one of them is `tenant-admin`. As that
-person, with `AIOPS_API_URL` and `AIOPS_API_TOKEN` set:
+person, with `AIOPS_API_URL` set and after `aiopsctl login`:
 
 ```sh
 umask 077
 # The routes of an operator are on the internal listener, which has another certificate after each start.
 python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["certificate"])' <home>/run/admin.json > $LAB/admin.pem
-admin() { curl -fsS --cacert $LAB/admin.pem -H "Authorization: Bearer $AIOPS_API_TOKEN" -X PUT "$@"; }
+admin() { printf 'Authorization: Bearer %s\n' "$(aiopsctl token)" | curl -fsS --cacert $LAB/admin.pem -H @- -X PUT "$@"; }
 # The runner reads, and nothing more. Its name tells the product nothing.
 aiopsctl service-token create --name desk --scope metrics:read --scope logs:read --scope traces:read > $LAB/desk.token
 admin "https://127.0.0.1:8081/v1/admin/bindings/aiops-service%23desk/viewer"
-# This command asks the internal listener, the two below the public one.
-SSL_CERT_FILE=$LAB/admin.pem AIOPS_API_URL=https://127.0.0.1:8081 aiopsctl ingest-token create --name shop-deploy > $LAB/shop-deploy.token
+# This command asks the internal listener, which has no sign-in of its own, and the two below the public one.
+AIOPS_API_TOKEN=$(aiopsctl token) SSL_CERT_FILE=$LAB/admin.pem AIOPS_API_URL=https://127.0.0.1:8081 aiopsctl ingest-token create --name shop-deploy > $LAB/shop-deploy.token
 aiopsctl agent token create --ttl 24h --uses 1 > $LAB/web-1.token
 aiopsctl agent token create --ttl 24h --uses 1 > $LAB/shop-east.token
 ```

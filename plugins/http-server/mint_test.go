@@ -87,19 +87,21 @@ func TestATreeHasNoMintPoint(t *testing.T) {
 	}
 }
 
-// Whoever asks for the public keys names no tenant, so no tree answers them.
-func TestATreeDoesNotServeThePublicKeys(t *testing.T) {
+// Whoever asks for the public keys, or how to sign in, names no tenant, so no tree answers.
+func TestATreeServesNotEverybody(t *testing.T) {
 	s := newSite(t, "")
 	s.active(httpserver.New())
 	c, err := s.roots.Tree(handle(t.Context(), "acme"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := kernel.Define(kernel.Plugin{ID: "aiops-test/keys", Inject: []kernel.Dep{kernel.Need(httpdef.Key)}, Apply: func(c *kernel.Context, _ any) error {
-		return httpdef.Key.Of(c).Handle(c, says(httpdef.Edge, httpdef.KeySet))
-	}})
-	if err := c.Plugin(keys, nil).Await(t.Context()); !errors.Is(err, httpdef.ErrRoute) {
-		t.Errorf("the public keys in the tree of a tenant: %v; want ErrRoute", err)
+	for _, r := range []httpdef.Route{says(httpdef.Edge, httpdef.KeySet), says(httpdef.Public, httpdef.SignIn)} {
+		p := kernel.Define(kernel.Plugin{ID: "aiops-test/open", Inject: []kernel.Dep{kernel.Need(httpdef.Key)}, Apply: func(c *kernel.Context, _ any) error {
+			return httpdef.Key.Of(c).Handle(c, r)
+		}})
+		if err := c.Plugin(p, nil).Await(t.Context()); !errors.Is(err, httpdef.ErrRoute) {
+			t.Errorf("%s in the tree of a tenant: %v; want ErrRoute", r.Pattern, err)
+		}
 	}
 }
 

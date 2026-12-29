@@ -2,8 +2,8 @@
 
 // Package core is the listeners and the route table of http-server (ADR-064 decision 17), and
 // what a request passes before a handler runs (ADR-066 decision 3 and its addition on P04). A
-// request for the route of a mint point, or for the public keys, passes none of it (ADR-068
-// decision 34, and as built, "auth-endpoints").
+// request for the route of a mint point, or for one that is for everybody, passes none of it (ADR-068
+// decision 34, and as built, "auth-endpoints"; ADR-071 decision 13).
 package core
 
 import (
@@ -363,8 +363,8 @@ func (a *active) answer(l httpdef.Listener, w nethttp.ResponseWriter, r *nethttp
 	}
 	defer leave()
 	// A mint point is a row of the process, and its route comes before one of a tree that says
-	// more of the path: whose caller asks is for its handler to find. So is the row that serves
-	// the public keys, which nobody asks for by name.
+	// more of the path: whose caller asks is for its handler to find. So is a row that serves
+	// a route for everybody, which nobody asks for by name.
 	process := t.of("")
 	if rt := a.route(rs, t, process, r); rt != nil && (rt.Mint != nil || rt.Open()) {
 		return a.call(r.Context(), process, rt, l, w, r)
@@ -625,6 +625,9 @@ func (v view) Handle(c *kernel.Context, r httpdef.Route) error {
 	}
 	if (r.Mint != nil || r.Open()) && v.owner.tenant != "" {
 		return fmt.Errorf("%w: %q is of a mint point or for everybody, and no route of the tree of a tenant is", httpdef.ErrRoute, r.Pattern)
+	}
+	if r.Open() && v.owner.origin != "" { // or an artifact could send everybody to an issuer of its own (ADR-071 decision 13)
+		return fmt.Errorf("%w: %q is for everybody, and a row of the release alone serves it", httpdef.ErrRoute, r.Pattern)
 	}
 	rs := v.a.open[r.Listener]
 	if rs == nil {

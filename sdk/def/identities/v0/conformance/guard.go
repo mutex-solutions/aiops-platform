@@ -150,7 +150,7 @@ var guards = []check{
 		}
 	}},
 	{"identities/guard-ambiguous", func(e *env) {
-		e.says("b", alice, nil)
+		b := e.says("b", alice, nil)
 		e.lets(alice)
 		for _, name := range []string{"a", "c"} { // before and after b in the order of names
 			for what, claim := range map[string]identities.Claim{"two tenants": carol, "two subjects": bob, "two issuers": twin, "one tenant and none": {Issuer: "corp", Subject: "alice"}} {
@@ -164,6 +164,16 @@ var guards = []check{
 			f = e.says(name, connects(alice), nil)
 			e.lets(alice) // and with the permission of a credential only then
 			e.dispose(f)
+			f = e.says(name, grouped(alice, "admins"), nil)
+			e.lets(alice) // and with its groups
+			e.dispose(f)
+		}
+		e.dispose(b)
+		// No name of a group ends another one, and two verifiers that name the same ones agree on them.
+		odd := grouped(alice, "a\nb", "a\x00b", "a,b", `"a","b"`, "]", "")
+		for _, name := range []string{"a", "b"} {
+			e.says(name, odd, nil)
+			e.lets(odd)
 		}
 	}},
 	{"identities/guard-missing", func(e *env) {
@@ -469,7 +479,7 @@ func request() *http.Request { return httptest.NewRequest("GET", "/v1/incidents"
 
 // is reports whether c is the caller of claim.
 func is(c identities.Caller, claim identities.Claim) bool {
-	return c.Tenant() == claim.Tenant && c.Subject() == claim.PlatformSubject() && c.Verified() == claim.Verified && c.Permission() == claim.Permission
+	return c.Tenant() == claim.Tenant && c.Subject() == claim.PlatformSubject() && c.Verified() == claim.Verified && c.Permission() == claim.Permission && slices.Equal(c.Groups(), claim.Groups)
 }
 
 // lets fails the case unless a request is let in as claim, and returns its caller.
@@ -528,6 +538,12 @@ func (e *env) refused(name string, v identities.Verifier) error {
 // connects is claim with the permission that a credential brings.
 func connects(claim identities.Claim) identities.Claim {
 	claim.Permission = tenants.AgentConnect
+	return claim
+}
+
+// grouped is claim with the groups that a credential names.
+func grouped(claim identities.Claim, groups ...string) identities.Claim {
+	claim.Groups = groups
 	return claim
 }
 

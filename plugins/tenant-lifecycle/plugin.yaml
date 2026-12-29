@@ -48,4 +48,4 @@ requires:
     metrics: ["0.1"]
     sql: ["0.2"]
     tenantlifecycle: ["0.1"]
-    tenants: ["0.2"]
+    tenants: ["0.3"]

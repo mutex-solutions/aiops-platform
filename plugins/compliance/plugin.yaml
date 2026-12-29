@@ -52,7 +52,7 @@ requires:
     compliance: ["0.1"]
     composition: ["0.3"]
     events: ["0.2"]
-    http: ["0.2"]
+    http: ["0.3"]
     incidents: ["0.1"]
     jobs: ["0.2"]
     metrics: ["0.1"]

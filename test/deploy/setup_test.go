@@ -243,6 +243,16 @@ func TestPrepareRefusesHalfAnAnswer(t *testing.T) {
 		"a person with no issuer":        {[]string{"--admin", "ann"}, "--issuer"},
 		"an issuer in clear":             {[]string{"--issuer", "http://login.example.org", "--admin", "ann"}, "https"},
 		"a person that is YAML":          {[]string{"--issuer", "https://login.example.org", "--admin", `a", role: x`}, "--admin"},
+		"no group of administrators":     {[]string{"--issuer", "https://login.example.org", "--group", "approver=/approvers"}, "--group admin="},
+		"a group with no issuer":         {[]string{"--group", "admin=/platform-admins"}, "--issuer"},
+		"a client with no issuer":        {[]string{"--client-id", "aiops"}, "--issuer"},
+		"a group with a quote":           {[]string{"--issuer", "https://login.example.org", "--group", `admin=a", role: x`}, "--group"},
+		"a group with a backslash":       {[]string{"--issuer", "https://login.example.org", "--group", `admin=a\b`}, "--group"},
+		"a group that is a reference":    {[]string{"--issuer", "https://login.example.org", "--group", "admin=${file:kek-key}"}, "--group"},
+		"a group on two lines":           {[]string{"--issuer", "https://login.example.org", "--group", "admin=a\nadmin=b"}, "--group"},
+		"a group of a strange kind":      {[]string{"--issuer", "https://login.example.org", "--admin", "ann", "--group", "owner=a"}, "--group"},
+		"scopes with no client":          {[]string{"--issuer", "https://login.example.org", "--admin", "ann", "--scopes", "openid"}, "--client-id"},
+		"a sign-in with no ID token":     {[]string{"--issuer", "https://login.example.org", "--admin", "ann", "--client-id", "aiops", "--scopes", "offline_access"}, "openid"},
 		"a model with no price":          {[]string{"--model-url", "https://models.example.com/v1", "--model", "m"}, "--model-price"},
 		"a price of two numbers":         {[]string{"--model-url", "https://models.example.com/v1", "--model", "m", "--model-price", "1,2"}, "--model-price"},
 		"a model that is a reference":    {[]string{"--model-url", "https://models.example.com/v1", "--model", "${file:kek-key}", "--model-price", "0,0,0"}, "--model"},
@@ -268,6 +278,53 @@ func TestPrepareRefusesHalfAnAnswer(t *testing.T) {
 	}
 }
 
+// The groups of the issuer, their claim and the client for people are answers too. Without them the rows are
+// those of a site that has none, byte for byte.
+func TestPrepareTakesGroupsAndASignIn(t *testing.T) {
+	_, home, state, all := answers(t)
+	if out, err := prepared(t, home, state, all...); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	const id = "https://login.example.org/realms/it"
+	if got, want := read(t, state+"/site/people.yml"), `# The people of the site and the first of them (--issuer, --admin).
+- {id: identity-oidc, enabled: true, config: {issuer: "`+id+`", audience: "aiops", tenant: default}}
+- id: tenant-directory
+  config:
+    admins:
+      - {subject: "`+id+`#ann", role: tenant-admin}
+      - {subject: "`+id+`#ann", role: operator}
+      - {subject: "`+id+`#auth0|7", role: tenant-admin}
+      - {subject: "`+id+`#auth0|7", role: operator}
+      - {subject: "`+id+`#bob", role: approver}
+`; got != want {
+		t.Errorf("without a group the people are\n%s\nwant\n%s", got, want)
+	}
+	out, err := prepared(t, home, state, "--issuer", id, "--group", "admin=/platform admins", "--group", "operator=/platform admins", "--group", "operator=/on-call", "--group", "operator=/on-call",
+		"--group", "approver=/a,b#c", "--group", "viewer=/everybody", "--groups-claim", "roles", "--client-id", "aiops", "--scopes", "openid offline_access")
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	got := configs(t, state+"/patch/aiops.patch.yml", func(name string) string { return strings.TrimSpace(read(t, state+"/refs/"+name)) })
+	if want := `enabled true {"audience":"aiops","groupsClaim":"roles","issuer":"` + id + `","login":{"clientID":"aiops","scopes":["openid","offline_access"]},"tenant":"default"}`; got["identity-oidc"] != want {
+		t.Errorf("the issuer is %s, want %s", got["identity-oidc"], want)
+	}
+	if want := groupRows(id, "/platform admins", "tenant-admin", "/platform admins", "operator", "/on-call", "operator", "/a,b#c", "approver", "/everybody", "viewer"); got["tenant-directory"] != want {
+		t.Errorf("the groups are %s, want %s", got["tenant-directory"], want)
+	}
+	if strings.Contains(out, "--approver") || !strings.Contains(out, "aiopsctl login") {
+		t.Errorf("with a group of approvers and a client it says\n%s", out)
+	}
+}
+
+// groupRows is the row tenant-directory with a role for each group, as configs shows it.
+func groupRows(issuer string, of ...string) string {
+	var list []string
+	for i := 0; i < len(of); i += 2 {
+		list = append(list, fmt.Sprintf(`{"group":"%s#%s","role":"%s"}`, issuer, of[i], of[i+1]))
+	}
+	return `enabled true {"groups":[` + strings.Join(list, ",") + `]}`
+}
+
 // The account that reads a cluster beside a compose site is the one of the chart.
 func TestTheReaderOfAClusterIsThatOfTheChart(t *testing.T) {
 	rules := func(text string) (out []string) {
@@ -291,7 +348,8 @@ type aSite struct {
 	secrets    map[string]string // by plugin and name
 	scopes     map[string]string // of each token, by its text
 	made       int
-	early      []int // answers of a site that is just starting
+	early      []int           // answers of a site that is just starting
+	signed     map[string]bool // where set, each request has a token of its own, and these were used
 }
 
 func newSite(t *testing.T) *aSite {
@@ -307,8 +365,12 @@ func newSite(t *testing.T) *aSite {
 func (s *aSite) answer(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if r.Header.Get("Authorization") != "Bearer of.a.person" {
-		s.Errorf("%s has the authorization %q", r.URL, r.Header.Get("Authorization"))
+	who := r.Header.Get("Authorization")
+	if ok := who == "Bearer of.a.person"; s.signed == nil && !ok || s.signed != nil && (s.signed[who] || !strings.HasPrefix(who, "Bearer of.a.person.")) {
+		s.Errorf("%s has the authorization %q", r.URL, who)
+	}
+	if s.signed != nil {
+		s.signed[who] = true
 	}
 	body, _ := io.ReadAll(r.Body)
 	scope, name, one := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/v1/admin/secrets/aiops%2F"), "/")
@@ -474,11 +536,77 @@ func TestConnectTellsOfANewCertificate(t *testing.T) {
 }
 
 func TestConnectNeedsATokenOfAPerson(t *testing.T) {
-	for name, token := range map[string]string{"none": "", "two lines": "a\nHost: elsewhere"} {
+	bin := t.TempDir()
+	if err := os.WriteFile(bin+"/aiopsctl", []byte("#!/bin/sh\necho 'nobody is signed in: aiopsctl login <address>' >&2\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for token, says := range map[string]string{"": "connect.sh: nobody is signed in: aiopsctl login <address>\n", "a\nHost: elsewhere": "AIOPS_API_TOKEN is no token"} {
 		cmd := exec.CommandContext(t.Context(), "sh", serverChart+"/connect.sh", "--state", t.TempDir())
-		cmd.Env = append(os.Environ(), "AIOPS_API_TOKEN="+token)
-		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "AIOPS_API_TOKEN") {
-			t.Errorf("%s: %v\n%s", name, err, out)
+		cmd.Env = append(os.Environ(), "AIOPS_API_TOKEN="+token, "PATH="+bin+":"+os.Getenv("PATH"))
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), says) {
+			t.Errorf("%q: %v\n%s", token, err, out)
+		}
+	}
+}
+
+// Without the variable, or with an empty one, each call has the token that aiopsctl gives then: one of a few
+// minutes no longer ends a run that waits for a site. A renewal that fails is waited for. No token is in an argument.
+func TestConnectRenewsTheToken(t *testing.T) {
+	s := newSite(t)
+	s.signed = map[string]bool{}
+	env, dir := s.cluster()
+	curl, err := exec.LookPath("curl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{
+		"aiopsctl": `[ "$*" = token ] && [ -z "${AIOPS_API_TOKEN+set}" ] && [ "$AIOPS_API_URL" = https://aiops.example.com ] || exit 9
+n=$(($(cat "$KUBE/n" 2> /dev/null || echo 0) + 1))
+echo "$n" > "$KUBE/n"
+[ "$n" != 3 ] || { echo "the issuer cannot be reached" >&2; exit 1; }
+echo "of.a.person.$n"
+`,
+		"curl": `echo "$*" >> "$KUBE/args"
+exec ` + curl + ` "$@"
+`,
+	} {
+		if err := os.WriteFile(dir+"/bin/"+name, []byte("#!/bin/sh\n"+text), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := s.connect(append(env, "AIOPS_API_TOKEN=", "AIOPS_API_URL=https://aiops.example.com"), "--chart", "control", "--secrets", dir+"/secrets")
+	if got := s.tokens(); !maps.Equal(got, queryRows) {
+		t.Errorf("the query rows have the tokens %v, want %v", got, queryRows)
+	}
+	if !strings.Contains(out, "000 the issuer cannot be reached") {
+		t.Errorf("of a renewal that fails it says\n%s", out)
+	}
+	if args := read(t, dir+"/kube/args"); args == "" || strings.Contains(args+out, "of.a.person") {
+		t.Errorf("a token is in an argument or in what it says:\n%s\n%s", args, out)
+	}
+}
+
+// Of several sign-ins the one of this site is asked for a token: at the address that --state has, or that the operator
+// names. For --chart nobody else knows it, so without it no token is asked for.
+func TestConnectAsksTheSignInOfThisSite(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(bin+"/aiopsctl", []byte("#!/bin/sh\necho \"asked for $AIOPS_API_URL.\" >&2\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		env, args []string
+		says      string
+	}{
+		"a state":               {nil, []string{"--state", t.TempDir()}, "asked for http://127.0.0.1:8080."},
+		"a state, another port": {[]string{"AIOPS_API_PORT=9"}, []string{"--state", t.TempDir()}, "asked for http://127.0.0.1:9."},
+		"a state by its name":   {[]string{"AIOPS_API_URL=https://a.example"}, []string{"--state", t.TempDir()}, "asked for https://a.example."},
+		"a chart":               {nil, []string{"--chart", "control"}, "set AIOPS_API_URL"},
+		"a chart by its name":   {[]string{"AIOPS_API_URL=https://a.example"}, []string{"--chart", "control"}, "asked for https://a.example."},
+	} {
+		cmd := exec.CommandContext(t.Context(), "sh", append([]string{serverChart + "/connect.sh"}, c.args...)...)
+		cmd.Env = append(append(os.Environ(), "AIOPS_API_TOKEN=", "AIOPS_API_URL=", "AIOPS_API_PORT=", "PATH="+bin+":"+os.Getenv("PATH")), c.env...)
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), c.says) {
+			t.Errorf("%s: %v\n%s; want %q", name, err, out, c.says)
 		}
 	}
 }
@@ -632,6 +760,42 @@ func TestTheChartAsksForWhatNobodyCanGuess(t *testing.T) {
 		"a model with no price": "kernel.model.url=https://models.example.com/v1,kernel.model.id=m"} {
 		if _, err := h.Render(t, "aiops", "aiops-backends", webhook, "--set", "kernel.image="+serverImage, "--set", set); err == nil {
 			t.Errorf("the chart renders with %s", name)
+		}
+	}
+}
+
+// The groups of the issuer, their claim and the client for people are values too. A release that an upgrade
+// gives the values of before has none of them, and the rows that it had.
+func TestTheChartTakesGroupsAndASignIn(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	const id = "https://login.example.org"
+	rows := func(people string) map[string]string {
+		t.Helper()
+		file := t.TempDir() + "/chart.patch.yml"
+		text, _ := charts.At(charts.Named(render(t, h, webhook+"kernel:\n  people: {issuer: \""+id+"\", "+people+"}\n"), "ConfigMap", "kernel-patch"), "data", "chart.patch.yml").(string)
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return configs(t, file, func(string) string { return "" })
+	}
+	// A group that is there twice, as after a merge of two files, is there once: the row refuses the repetition.
+	got := rows(`groupsClaim: roles, login: {clientID: aiops, scopes: [openid, offline_access]}, groups: {admins: ["/platform admins", "/platform admins"], operators: ["/platform admins", /on-call, /on-call], approvers: ["/a,b#c", "/a,b#c"], viewers: [/everybody, /everybody]}`)
+	if want := `enabled true {"audience":"aiops","groupsClaim":"roles","issuer":"` + id + `","login":{"clientID":"aiops","scopes":["openid","offline_access"]},"tenant":"default"}`; got["identity-oidc"] != want {
+		t.Errorf("the issuer is %s, want %s", got["identity-oidc"], want)
+	}
+	if want := groupRows(id, "/platform admins", "tenant-admin", "/platform admins", "operator", "/on-call", "operator", "/a,b#c", "approver", "/everybody", "viewer"); got["tenant-directory"] != want {
+		t.Errorf("the groups are %s, want %s", got["tenant-directory"], want)
+	}
+	got = rows("admins: [ann], groups: null, groupsClaim: null, login: null")
+	if want := `enabled true {"audience":"aiops","issuer":"` + id + `","tenant":"default"}`; got["identity-oidc"] != want || strings.Contains(got["tenant-directory"], "groups") {
+		t.Errorf("with the values of before the rows are %s and %s", got["identity-oidc"], got["tenant-directory"])
+	}
+	const issuer = "kernel.people.issuer=" + id
+	for name, set := range map[string]string{"no group of administrators": issuer + ",kernel.people.groups.approvers={a}", "a group with no issuer": "kernel.people.groups.viewers={a}",
+		"a client with no issuer": "kernel.people.login.clientID=aiops", "a group with a quote": issuer + `,kernel.people.groups.admins={a"b}`,
+		"a sign-in with no ID token": issuer + ",kernel.people.admins={ann},kernel.people.login.clientID=aiops,kernel.people.login.scopes={offline_access}"} {
+		if _, err := h.Render(t, "aiops", "aiops-backends", webhook, "--set", "kernel.image="+serverImage, "--set", set); err == nil || !strings.Contains(err.Error(), "kernel.people") {
+			t.Errorf("the chart takes %s: %v", name, err)
 		}
 	}
 }

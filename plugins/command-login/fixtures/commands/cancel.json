@@ -1,0 +1,6 @@
+[
+  {"argv": ["login"], "delay": "0s"},
+  {"argv": ["logout"], "delay": "0s"},
+  {"argv": ["whoami"], "delay": "0s"},
+  {"argv": ["token"], "delay": "0s"}
+]

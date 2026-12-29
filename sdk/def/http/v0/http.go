@@ -7,7 +7,8 @@
 // the permission of the route, in this order (ADR-066, the addition on P04). A route that the
 // committed generation declares while its owner is not ACTIVE answers 503
 // (00-decisions.md:264). The route of a mint point is the one that passes no step but the last
-// (Route.Mint), and so is the one that serves the public keys (Route.Open).
+// (Route.Mint), and so are the two that are for everybody: that of the public keys and the one that
+// says how a person signs in (Route.Open).
 package http
 
 import (
@@ -64,15 +65,31 @@ type Route struct {
 	Handler    nethttp.Handler
 }
 
-// KeySet is the pattern, on Edge, of the one route that asks nobody who they are and brings no
-// mint: the public keys of the tokens (04-c3-agent-fleet-gateway.md section 3.1 jwks), which hold
-// nothing of a tenant. Its handler runs as that of a mint point does (added at 0.2; ADR-068, as
-// built, "auth-endpoints").
+// KeySet is the pattern, on Edge, of the route of the public keys of the tokens
+// (04-c3-agent-fleet-gateway.md section 3.1 jwks), which hold nothing of a tenant. It asks nobody who
+// they are and brings no mint, and its handler runs as that of a mint point does (added at 0.2;
+// ADR-068, as built, "auth-endpoints").
 const KeySet = "GET /.well-known/jwks.json"
 
-// Open reports whether r is the route of KeySet. The answer is of this definition, so no row
-// opens a route of its own to everybody.
-func (r Route) Open() bool { return r.Listener == Edge && r.Pattern == KeySet }
+// SignIn is the pattern, on Public, of the route that says how a person signs in to the site, for
+// aiopsctl, which has no credential yet (added at 0.3; ADR-071 decision 13).
+const SignIn = "GET /v1/sign-in"
+
+// SignInAnswer is its answer, as JSON. It holds what the login page of any site shows.
+type SignInAnswer struct {
+	Issuer       string   `json:"issuer"`
+	ClientID     string   `json:"clientID"`
+	Audience     string   `json:"audience"`
+	Scopes       []string `json:"scopes"`
+	SubjectClaim string   `json:"subjectClaim"`
+	GroupsClaim  string   `json:"groupsClaim"`
+}
+
+// Open reports whether r is the route of KeySet or of SignIn, each on its listener alone. The answer
+// is of this definition, so no row opens a route of its own to everybody.
+func (r Route) Open() bool {
+	return r.Listener == Edge && r.Pattern == KeySet || r.Listener == Public && r.Pattern == SignIn
+}
 
 // AdminFile is the file under run/ of the home in which a process says where its internal listener
 // is, an Admin as JSON with mode 0600: aiopsctl on the same host dials it there and takes the one
@@ -137,7 +154,7 @@ var Request = gate.New[Admission]("http/request", Key, []Verdict{Allow, Deny}).P
 
 // Errors of the http definition.
 var (
-	// ErrRoute refuses a route that is malformed, names no permission and brings no mint (Open),
+	// ErrRoute refuses a route that is malformed, names no permission and brings no mint (but for Open),
 	// conflicts with another one or is taken.
 	ErrRoute = errors.New("http: the route is invalid, conflicts or is taken")
 	// ErrListener refuses a route on a listener that this process does not open.
@@ -149,7 +166,7 @@ func Label(r Route) string { return "http:" + string(r.Listener) + " " + r.Patte
 
 // AddTo adds r to mux, which holds the other routes of its listener, or returns what every
 // provider refuses: ErrListener, or ErrRoute for no handler, not one of Permission and Mint (none
-// for the one of Open), a pattern that is malformed or names a host, and one that conflicts with a pattern of mux.
+// for one of Open), a pattern that is malformed or names a host, and one that conflicts with a pattern of mux.
 func (r Route) AddTo(mux *nethttp.ServeMux) (err error) {
 	switch r.Listener {
 	case Public, Internal, Edge:

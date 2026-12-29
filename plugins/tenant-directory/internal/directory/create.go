@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -122,6 +123,20 @@ func (r *row) unmake(ctx context.Context, id string) error {
 			}
 		}
 		for {
+			seen, err := sql.ExecList(ctx, w.tx, listMembers, none{})
+			if err != nil {
+				return err
+			}
+			if len(seen) == 0 {
+				break
+			}
+			for _, m := range seen {
+				if _, err := sql.Exec(ctx, w.tx, dropMember, m); err != nil {
+					return err
+				}
+			}
+		}
+		for {
 			old, err := sql.ExecList(ctx, w.tx, getLimits, none{})
 			if err != nil {
 				return err
@@ -144,7 +159,8 @@ func (r *row) unmake(ctx context.Context, id string) error {
 }
 
 // configure gives the tenant of w, which has its record, what the config says: the limits as
-// the next version where they are others, and each administrator that it names for the first time.
+// the next version where they are others, and each administrator that it names for the first time. Whom it names no
+// more loses the role.
 func (r *row) configure(ctx context.Context, w *writes) error {
 	held, err := sql.ExecList(ctx, w.tx, getLimits, none{})
 	if err != nil {
@@ -176,16 +192,41 @@ func (r *row) configure(ctx context.Context, w *writes) error {
 			}
 		}
 	}
-	return nil
+	return r.forget(ctx, w, func(g grant) error { return unbind(ctx, w, g) })
 }
 
-// configurePlatform admits each platform user that the config names for the first time.
+// configurePlatform admits each platform user that the config names for the first time, and then removes whom it
+// names no more, but for the last one.
 func (r *row) configurePlatform(ctx context.Context, w *writes) error {
 	for _, a := range r.cfg.Admins {
 		if u := a.user(); u.Validate() == nil {
 			if err := r.name(ctx, w, a, getUser, func() error { return admit(ctx, w, u) }); err != nil {
 				return err
 			}
+		}
+	}
+	return r.forget(ctx, w, func(g grant) error { return expel(ctx, w, g) })
+}
+
+// forget has take take back the role of each administrator that an earlier config named and this one does not. One
+// who was bound by hand as well loses it too, since a binding does not say who made it (ADR-071 decision 9).
+func (r *row) forget(ctx context.Context, w *writes, take func(grant) error) error {
+	named, err := grants(ctx, w.tx, listNamed, none{})
+	if err != nil {
+		return err
+	}
+	for _, g := range named {
+		if slices.Contains(r.cfg.Admins, Admin(g)) {
+			continue
+		}
+		if err := take(g); errors.Is(err, tenants.ErrLast) {
+			r.log.Warn("the config names a platform user no more, who stays, since there is no other one", "subject", g.Subject, "role", g.Role)
+			continue
+		} else if err != nil {
+			return err
+		}
+		if _, err := sql.Exec(ctx, w.tx, dropNamed, g); err != nil {
+			return err
 		}
 	}
 	return nil

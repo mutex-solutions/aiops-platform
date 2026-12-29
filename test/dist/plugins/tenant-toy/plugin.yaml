@@ -47,4 +47,4 @@ requires:
     kv: ["0.2"]
     secrets: ["0.2"]
     sql: ["0.2"]
-    tenants: ["0.2"]
+    tenants: ["0.3"]

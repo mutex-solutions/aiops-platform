@@ -49,5 +49,5 @@ requires:
     composition: ["0.3"]
     echoers: ["0.2"]
     stampers: ["0.2"]
-    tenants: ["0.2"]
+    tenants: ["0.3"]
     tenanttrees: ["0.1"]

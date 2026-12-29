@@ -57,6 +57,7 @@ type site struct {
 	jobs   *jobsfake.Fake
 	driver driver.Driver // of the role of the row
 	broken atomic.Bool
+	mute   atomic.Bool // the chain takes no record
 	log    *logs
 
 	dir    tenants.Tenants
@@ -104,6 +105,19 @@ func (w watched) InTx(ctx context.Context, fn func(sql.Tx) error) error {
 	return w.DB.InTx(ctx, fn)
 }
 
+// watchedAudit is the chain of the row, which takes nothing when the test says so.
+type watchedAudit struct {
+	audit.Audit
+	s *site
+}
+
+func (w watchedAudit) AppendTx(tx sql.Tx, r audit.Record) error {
+	if w.s.mute.Load() {
+		return errBroken
+	}
+	return w.Audit.AppendTx(tx, r)
+}
+
 func newSite(t *testing.T, config map[string]any) *site {
 	t.Helper()
 	db := sqlfake.For(t, tenantdirectory.Plugin)
@@ -122,8 +136,13 @@ func newSite(t *testing.T, config map[string]any) *site {
 	_, eventsPlugin := eventsfake.New()
 	_, mintPlugin := tenantsfake.NewFor(tenantdirectory.Plugin)
 	s.comp, s.life, s.jobs = comp, life, queue
-	kerneltest.Mount(s.root, compPlugin, lifePlugin, jobsPlugin, auditPlugin, eventsPlugin, mintPlugin, kernel.Define(kernel.Plugin{ID: "conformance/site",
-		Provides: []kernel.AnyKey{sql.Key}, Apply: func(c *kernel.Context, _ any) error { return sql.Key.Provide(c, watched{rows, s}) }}))
+	var chain audit.Audit
+	kerneltest.Mount(kerneltest.New(t), auditPlugin, kernel.Define(kernel.Plugin{ID: "conformance/chain", Inject: []kernel.Dep{kernel.Need(audit.Key)},
+		Apply: func(c *kernel.Context, _ any) error { chain = audit.Key.Of(c); return nil }}))
+	kerneltest.Mount(s.root, compPlugin, lifePlugin, jobsPlugin, eventsPlugin, mintPlugin, kernel.Define(kernel.Plugin{ID: "conformance/site",
+		Provides: []kernel.AnyKey{sql.Key, audit.Key}, Apply: func(c *kernel.Context, _ any) error {
+			return errors.Join(sql.Key.Provide(c, watched{rows, s}), audit.Key.Provide(c, watchedAudit{chain, s}))
+		}}))
 	s.root.Plugin(kernel.Define(kernel.Plugin{ID: "aiops-test/reader",
 		Inject: []kernel.Dep{kernel.Need(tenants.Key), kernel.Need(tenants.AuthzKey), kernel.Need(audit.Key), kernel.Need(jobs.Key)},
 		Apply: func(c *kernel.Context, _ any) error {

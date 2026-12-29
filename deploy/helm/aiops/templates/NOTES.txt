@@ -29,13 +29,15 @@ address holds a token, as many have one in the path, move it:
   sh secrets.sh --help says how --platform-health writes the Secret for platformHealth.receiver.secret
 {{- end }}
 {{- end }}
+{{- $groups := .Values.kernel.people.groups | default dict }}
+{{- $login := .Values.kernel.people.login | default dict }}
 {{- with .Values.kernel }}
-{{- if not (and .people.approvers .model.url .notices .leases.enabled .clusterName) }}
+{{- if not (and (or .people.approvers $groups.approvers) .model.url .notices .leases.enabled .clusterName) }}
 
 NOT SET YET, each a value of the chart:
 {{- if not .people.issuer }}
   kernel.people            nobody can sign in, so nobody asks, approves or hands over a secret
-{{- else if not .people.approvers }}
+{{- else if not (or .people.approvers $groups.approvers) }}
   kernel.people.approvers  nobody approves an action, unless the first administrator names one
 {{- end }}
 {{- if not .model.url }}
@@ -55,9 +57,12 @@ NOT SET YET, each a value of the chart:
 {{ if .Values.gateway.enabled -}}
 Once the first tenant is there, some minutes after the first start, this makes the service tokens by which the
 kernel and the dashboards read the stores, and hands over the secrets of the directory, such as the key of the
-model in secrets/llm-provider-openai-compatible/api-key. AIOPS_API_TOKEN is the token of a person of
-kernel.people.admins:
-  sh connect.sh --chart {{ .Values.controlNamespace }} --secrets secrets
+model in secrets/llm-provider-openai-compatible/api-key. It is for an administrator of kernel.people
+{{- if $login.clientID }}, who signs in first:
+  aiopsctl login {{ .Values.kernel.publicUrl | default "https://<this site>" }}
+{{- else }}, whose token is AIOPS_API_TOKEN:
+{{- end }}
+  {{ if $login.clientID }}AIOPS_API_URL={{ .Values.kernel.publicUrl | default "https://<this site>" | squote }} {{ end }}sh connect.sh --chart {{ .Values.controlNamespace }} --secrets secrets
 {{- if and (not .Values.kernel.telemetryDisabled) (not .Values.kernel.telemetryToken) }}
 THE PAGE PATH IS NOT WATCHED YET: the kernel writes its own series by one of those tokens, once you upgrade with
   --set kernel.telemetryToken=true
@@ -65,8 +70,12 @@ Keep it in your values: a later upgrade without it ends the watch.
 {{- end }}
 {{- else -}}
 Each row that reads a store of yours has its credential as a secret, by the name in its auth.secret. This hands over
-secrets/<plugin>/<name>, with the token of a person of kernel.people.admins in AIOPS_API_TOKEN:
-  sh connect.sh --chart {{ .Values.controlNamespace }} --secrets secrets --secrets-only
+secrets/<plugin>/<name>. It is for an administrator of kernel.people
+{{- if $login.clientID }}, who signs in first:
+  aiopsctl login {{ .Values.kernel.publicUrl | default "https://<this site>" }}
+{{- else }}, whose token is AIOPS_API_TOKEN:
+{{- end }}
+  {{ if $login.clientID }}AIOPS_API_URL={{ .Values.kernel.publicUrl | default "https://<this site>" | squote }} {{ end }}sh connect.sh --chart {{ .Values.controlNamespace }} --secrets secrets --secrets-only
 {{- end }}
 {{- if and .Values.gateway.enabled (eq .Values.gateway.secret "aiops-gateway-tls") }}
 The certificate of the gateway ends 365 days after secrets.sh made it, and then no agent gets in. This

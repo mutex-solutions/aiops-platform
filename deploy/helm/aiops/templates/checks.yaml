@@ -25,8 +25,21 @@
 {{- fail "\nplatformHealth.receiver has a webhook with a url, an email with to, from and smarthost, or a secret." }}
 {{- end }}
 {{- with .Values.kernel }}
-{{- if or (and .people.issuer (not .people.admins)) (and .people.admins (not .people.issuer)) }}
-{{- fail "\nkernel.people has the issuer of your people and in admins the claim sub of the first of them: one without the other lets nobody in." }}
+{{- $groups := .people.groups | default dict }}
+{{- $login := .people.login | default dict }}
+{{- if and .people.issuer (not (or .people.admins $groups.admins)) }}
+{{- fail "\nkernel.people has the issuer of your people and nobody who administers: admins has the claim sub of the first of them, or groups.admins the name of a group. One without the other lets nobody in." }}
+{{- end }}
+{{- if and (not .people.issuer) (or .people.admins $groups.admins $groups.operators $groups.approvers $groups.viewers $login.clientID) }}
+{{- fail "\nkernel.people has admins, groups or a login.clientID and no issuer, whose they are: one without the other lets nobody in." }}
+{{- end }}
+{{- range $kind, $names := $groups }}
+{{- range $names }}
+{{- if regexMatch "[\"\\\\$\\r\\n]" (toString .) }}{{ fail (printf "\nkernel.people.groups.%s has %q: a name with a quote, a backslash, a $ or a line end is not taken." $kind .) }}{{ end }}
+{{- end }}
+{{- end }}
+{{- if and $login.clientID (eq (toString $login.clientID) (toString .people.audience)) (not (has "openid" ($login.scopes | default (list "openid")))) }}
+{{- fail "\nkernel.people.login.scopes lacks openid: the client is the audience too, so a person signs in with an ID token, and the issuer gives none without it." }}
 {{- end }}
 {{- if and .people.issuer (not (hasPrefix "https://" .people.issuer)) }}{{ fail (printf "\nkernel.people.issuer %q is no https address." .people.issuer) }}{{ end }}
 {{- if and .model.url (not (and .model.id .model.price.input .model.price.cachedInput .model.price.output)) }}

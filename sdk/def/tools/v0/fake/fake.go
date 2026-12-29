@@ -82,7 +82,7 @@ func dispatcher(needs ...kernel.Dep) (*Fake, kernel.Plugin) {
 	return f, kernel.Define(kernel.Plugin{ID: "aiops/tools-fake", Provides: []kernel.AnyKey{tools.Key},
 		Inject: append(needs, kernel.Need(kernel.LoggerKey), kernel.Want(metrics.Key)),
 		Apply: func(c *kernel.Context, _ any) error {
-			a := &activation{f: f, act: c, tenants: everyRow{f: f}, authz: everyActor{f}, caps: tools.PostExecute.Bind(c)}
+			a := &activation{f: f, act: c, tenants: everyRow{f: f}, authz: everyActor{f: f}, caps: tools.PostExecute.Bind(c)}
 			if len(needs) > 0 {
 				a.tenants, a.authz = tenants.Key.Of(c), tenants.AuthzKey.Of(c)
 			}
@@ -116,8 +116,11 @@ func (everyRow) Audience(context.Context) ([]kernel.Audience, error) {
 	return []kernel.Audience{kernel.Unscoped}, nil
 }
 
-// everyActor is the authz of New.
-type everyActor struct{ f *Fake }
+// everyActor is the authz of New: what of it the dispatcher asks.
+type everyActor struct {
+	tenants.Authz
+	f *Fake
+}
 
 func (e everyActor) Check(_ context.Context, subject string, p tenants.Permission) error {
 	e.f.mu.Lock()
@@ -392,7 +395,7 @@ func (a *activation) offers(ctx context.Context, run tools.Run, e tenants.Entry[
 		if !tenants.Viewer.Allows(s.Permission) {
 			return false, nil
 		}
-	} else if err := a.authz.Check(ctx, run.Actor, s.Permission); err != nil {
+	} else if err := a.authz.Check(tenants.LastSeen(ctx), run.Actor, s.Permission); err != nil {
 		if errors.Is(err, tenants.ErrDenied) {
 			err = nil
 		}

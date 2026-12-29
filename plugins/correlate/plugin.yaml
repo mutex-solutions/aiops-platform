@@ -35,4 +35,4 @@ requires:
     clock: ["0.1"]
     correlator: ["0.1"]
     incidents: ["0.1"]
-    tenants: ["0.2"]
+    tenants: ["0.3"]

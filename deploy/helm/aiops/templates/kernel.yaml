@@ -118,9 +118,16 @@ data:
     - {id: plugin-inventory, config: {keys: [http, sql, jobs, events, signals, notifiers, pii, audit, oncallProviders], platformHealth: none}}
     {{- end }}
     {{- if .people.issuer }}
-    - {id: identity-oidc, enabled: true, config: {issuer: {{ .people.issuer | quote }}, audience: {{ .people.audience | quote }}, tenant: default}}
+    {{- /* An upgrade with --reuse-values has none of these three. */}}
+    {{- $groups := .people.groups | default dict }}
+    {{- $login := .people.login | default dict }}
+    {{- $claim := .people.groupsClaim | default "groups" }}
+    - {id: identity-oidc, enabled: true, config: {issuer: {{ .people.issuer | quote }}, audience: {{ .people.audience | quote }}, tenant: default
+      {{- if ne $claim "groups" }}, groupsClaim: {{ $claim | quote }}{{ end }}
+      {{- if $login.clientID }}, login: {clientID: {{ $login.clientID | quote }}, scopes: {{ $login.scopes | default (list "openid") | toJson }}}{{ end }}}}
     - id: tenant-directory
       config:
+        {{- if or .people.admins .people.approvers }}
         admins:
           {{- range .people.admins }}
           - {subject: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: tenant-admin}
@@ -129,6 +136,25 @@ data:
           {{- range .people.approvers }}
           - {subject: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: approver}
           {{- end }}
+        {{- end }}
+        {{- if or $groups.admins $groups.operators $groups.approvers $groups.viewers }}
+        groups:
+          {{- range $groups.admins | default list | uniq }}
+          - {group: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: tenant-admin}
+          - {group: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: operator}
+          {{- end }}
+          {{- range $groups.operators | default list | uniq }}
+          {{- if not (has . $groups.admins) }}
+          - {group: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: operator}
+          {{- end }}
+          {{- end }}
+          {{- range $groups.approvers | default list | uniq }}
+          - {group: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: approver}
+          {{- end }}
+          {{- range $groups.viewers | default list | uniq }}
+          - {group: {{ printf "%s#%s" $.Values.kernel.people.issuer . | quote }}, role: viewer}
+          {{- end }}
+        {{- end }}
     {{- end }}
     {{- with .model }}
     {{- if .url }}

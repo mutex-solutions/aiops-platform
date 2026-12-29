@@ -313,16 +313,16 @@ func (l floor) ask(ctx context.Context, t approval.Ticket) (approval.Verdict, st
 
 // may returns why subject has no vote at a tier that asks for roles.
 func (l floor) may(ctx context.Context, subject string, roles []string) error {
-	dir, authz := l.f.dir.Get(), l.f.authz.Get()
-	if authz == nil || dir == nil {
+	authz := l.f.authz.Get()
+	if authz == nil || l.f.dir.Get() == nil {
 		return nil
 	}
 	if err := (*authz).Check(ctx, subject, tenants.ApprovalsDecide); err != nil {
 		return err
 	}
-	bound, err := (*dir).Bindings(ctx)
+	held, err := (*authz).Roles(ctx, subject)
 	for _, r := range roles {
-		if err == nil && !slices.Contains(bound, tenants.Binding{Subject: subject, Role: tenants.Role(r)}) {
+		if err == nil && !slices.Contains(held, tenants.Role(r)) {
 			err = fmt.Errorf("%w: the role %s", tenants.ErrDenied, r)
 		}
 	}
@@ -462,10 +462,11 @@ func (l floor) decide(ctx context.Context, tenant, id string, by identities.Call
 }
 
 // gone are the people whose approval counts for t and who have no vote any more, or lack one of roles.
+// They are behind their requests, so what their groups were last counts (ADR-071 decision 6).
 func (l floor) gone(ctx context.Context, t approval.Ticket, roles []string) (map[string]bool, error) {
 	gone := map[string]bool{}
 	for _, who := range t.Approvers() {
-		if err := l.may(ctx, who, roles); errors.Is(err, tenants.ErrDenied) {
+		if err := l.may(tenants.LastSeen(ctx), who, roles); errors.Is(err, tenants.ErrDenied) {
 			gone[who] = true
 		} else if err != nil {
 			return nil, err

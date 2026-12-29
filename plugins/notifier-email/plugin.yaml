@@ -75,4 +75,4 @@ requires:
     kv: ["0.2"]
     notifiers: ["0.1"]
     secrets: ["0.2"]
-    tenants: ["0.2"]
+    tenants: ["0.3"]

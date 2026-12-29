@@ -1,0 +1,10 @@
+[
+  {"argv": ["login", "HTTP://LocalHost:8080/"], "outcome": "ok", "stdout": "", "stderr": "The code is WDJB-MJHT."},
+  {"argv": ["whoami"], "outcome": "ok", "stdout": "site: http://localhost:8080\nsubject: http://localhost:8080/realms/it#ann\ngroups, by the claim \"groups\": 2\n  \"/ops, all\"\n  \"/platform-admins\"\nends: 2026-01-02T03:05:00Z\n", "stderr": ""},
+  {"argv": ["token"], "outcome": "ok", "stdout": "e30.eyJhdWQiOiJhaW9wcyIsImV4cCI6MTc2NzMyMzEwMCwiZ3JvdXBzIjpbIi9vcHMsIGFsbCIsIi9wbGF0Zm9ybS1hZG1pbnMiXSwiaWF0IjoxNzY3MzIyODAwLCJpc3MiOiJodHRwOi8vbG9jYWxob3N0OjgwODAvcmVhbG1zL2l0Iiwic3ViIjoiYW5uIn0.c2ln\n", "stderr": ""},
+  {"argv": ["token", "x"], "outcome": "usage", "stdout": "", "stderr": "usage: aiopsctl token"},
+  {"argv": ["login", "site.example"], "outcome": "error", "stdout": "", "stderr": "is no address of a site"},
+  {"argv": ["login", "a", "b"], "outcome": "usage", "stdout": "", "stderr": "usage: aiopsctl login [<address>]"},
+  {"argv": ["logout"], "outcome": "ok", "stdout": "", "stderr": "You are signed out of http://localhost:8080"},
+  {"argv": ["token"], "outcome": "error", "stdout": "", "stderr": "aiopsctl login <address>"}
+]

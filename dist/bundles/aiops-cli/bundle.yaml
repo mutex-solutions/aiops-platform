@@ -17,6 +17,8 @@
 # person asks for a change and decides on one where no chat is (09-c3-estate-and-troubleshooting.md section 9.3).
 # command-lease prints the accounts that a cluster needs for the leases, for a site without the chart (ADR-019
 # decision 2). It calls no site either.
+# command-login signs a person in to a site with a browser on any machine, and keeps the sign-in for that site
+# alone (ADR-071 decisions 11 to 19). The rows above use it where neither AIOPS_API_TOKEN nor their patch has a token.
 - insert:
     - {id: cli, plugin: aiops/cli, required: true}
     - {id: operations, plugin: aiops/operations}
@@ -34,5 +36,6 @@
     - {id: command-dead-man, plugin: aiops/command-dead-man}
     - {id: command-change, plugin: aiops/command-change}
     - {id: command-lease, plugin: aiops/command-lease}
+    - {id: command-login, plugin: aiops/command-login}
     - {id: dialer-guarded, plugin: aiops/dialer-guarded}
 - {id: plugin-manager, enabled: false}

@@ -70,7 +70,9 @@ Helm](#on-a-kubernetes-cluster), or [beside the stores you already have](#beside
 
 - a machine (linux/amd64) with 8 CPUs, 16 GiB of memory and a recent Docker with Compose, and a user on it who is not
   root and may use Docker;
-- a sign-in service that speaks OpenID Connect, and two people in it: one who administers, and another who approves;
+- a sign-in service that speaks OpenID Connect, such as Keycloak, with [a client for this
+  site](docs/install/self-host-full.md#the-people-and-their-issuer) and two groups in it: who administers, and who
+  approves;
 - a model behind an OpenAI-compatible API, hosted or your own, with its key and price;
 - a web address that takes a JSON message by POST, for the notices of incidents and approvals;
 - an https webhook outside of this machine, or a mail relay, that tells somebody when the platform itself is down.
@@ -116,8 +118,8 @@ AIOPS_EDGE_ADDRESS=0.0.0.0 deploy/compose/self-host-full/prepare.sh \
   --home "$AIOPS_HOME" --state /srv/aiops/state --bootstrap aiopsctl/bootstrap.sql \
   --edge-host aiops.example.com \
   --platform-health https://pager.example.org/<token> \
-  --issuer https://login.example.org/realms/it --audience aiops \
-  --admin <sub of the first administrator> --approver <sub of another person> \
+  --issuer https://login.example.org/realms/it --audience aiops --client-id aiops \
+  --group admin=/platform-admins --group approver=/change-approvers \
   --model-url https://models.example.com/v1 --model <id> --model-price 0.5,0.05,1.5 --model-key <file> \
   --notices https://hooks.example.org/<token>
 ```
@@ -126,16 +128,18 @@ AIOPS_EDGE_ADDRESS=0.0.0.0 deploy/compose/self-host-full/prepare.sh \
 the platform itself is down. `--model-price` is in dollars for a million tokens: in, in from the cache, and out. [Each
 option](docs/install/self-host-full.md#part-a-one-virtual-machine) is in step 3 of the guide.
 
-**4. Start it and connect it.** `AIOPS_API_TOKEN` is a token of the first administrator, from your sign-in service.
+**4. Start it and connect it.** `aiopsctl login` prints an address and a code: open it in any browser and sign in as an
+administrator. Until the server has started it finds nothing there, so try again after a minute.
 
 ```sh
 docker compose --env-file /srv/aiops/state/.env -f deploy/compose/self-host-full.yaml up --detach
-export AIOPS_API_TOKEN=<token>
+aiopsctl login http://127.0.0.1:8080
 deploy/helm/aiops/connect.sh --state /srv/aiops/state
 ```
 
-The first start takes five to ten minutes, and the script waits for it. If it says 401, your token has ended: take a new
-one and run the script again. It prints one last command: run that too.
+The first start takes five to ten minutes, and the script waits for it. It prints one last command: run that too. If a
+role is missing, `aiopsctl whoami` shows which groups your sign-in service sent. A site with no such client takes a
+token in `AIOPS_API_TOKEN` instead.
 
 **5. Add your first server.** On the machine of the site, make a token that lets one server join within an hour:
 

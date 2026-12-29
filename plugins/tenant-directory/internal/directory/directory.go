@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package directory is the provider behind plugins/tenant-directory: directory.go holds the row
-// and its config, store.go its schema, view.go what a consumer gets, and create.go the step of
-// the row in the saga that makes a tenant.
+// and its config, store.go its schema, view.go what a consumer gets, member.go the roles by group, and
+// create.go the step of the row in the saga that makes a tenant.
 package directory
 
 import (
@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
@@ -39,8 +40,12 @@ type Config struct {
 	// tenant when it is made, and those with the role platform-admin become platform users. One that
 	// the config names for the first time later gets its role at the next start of the row, so
 	// a site that named none, or named one wrongly, can correct it. Each gets it once: what the admin
-	// API takes back since stays so.
+	// API takes back since stays so. One that the config names no more loses the role at that start,
+	// but for the last platform user.
 	Admins []Admin `json:"admins"`
+	// Groups are the groups of an issuer that give a role in the tenant of whoever is in one, beside
+	// what is bound to him. An edit counts at the next request of each person.
+	Groups []Group `json:"groups"`
 	// Limits are the limits of every tenant. An edit is the next version of each of them.
 	Limits Limits `json:"limits"`
 }
@@ -50,6 +55,15 @@ type Admin struct {
 	// Subject is "<issuer>#<subject>", as identities names the caller of a request.
 	Subject string `json:"subject"`
 	Role    string `json:"role"`
+}
+
+// Group is one group with a role that it gives.
+type Group struct {
+	// Group is "<issuer>#<name>", the name as the tokens of the issuer have it, byte for byte.
+	Group string `json:"group"`
+	// Role is viewer, operator, approver or tenant-admin: those that somebody gives by hand. harness is
+	// that of a process, and who is platform-admin installs code, so the config names each person.
+	Role string `json:"role"`
 }
 
 // Limits are the limits of a tenant.
@@ -105,6 +119,17 @@ func Validate(cfg *Config) error {
 		}
 		if slices.Contains(cfg.Admins[:i], a) {
 			return fmt.Errorf("admins names %q as %s twice", a.Subject, a.Role)
+		}
+	}
+	for i, g := range cfg.Groups {
+		if issuer, name, ok := strings.Cut(g.Group, "#"); !ok || issuer == "" || name == "" || strings.ContainsFunc(g.Group, unicode.IsControl) {
+			return fmt.Errorf("groups: the group %q is not <issuer>#<name> on one line", g.Group)
+		}
+		if !slices.Contains([]tenants.Role{tenants.Viewer, tenants.Operator, tenants.Approver, tenants.TenantAdmin}, tenants.Role(g.Role)) {
+			return fmt.Errorf("groups: %q is no role that a group gives: viewer, operator, approver or tenant-admin", g.Role)
+		}
+		if slices.Contains(cfg.Groups[:i], g) {
+			return fmt.Errorf("groups names %q as %s twice", g.Group, g.Role)
 		}
 	}
 	for _, of := range slices.Sorted(maps.Keys(cfg.Limits.RunBudgets)) {

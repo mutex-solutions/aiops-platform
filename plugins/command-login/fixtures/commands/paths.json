@@ -1,0 +1,6 @@
+[
+  {"path": "login", "summary": "Sign in to a site with a browser, on this machine or on another one."},
+  {"path": "logout", "summary": "End the sign-in to a site, at its issuer and here."},
+  {"path": "whoami", "summary": "Print the site, the subject and the groups that your token has, and when it ends."},
+  {"path": "token", "summary": "Print your token, renewed, for a script."}
+]

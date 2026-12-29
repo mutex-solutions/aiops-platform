@@ -154,7 +154,7 @@ func call(ctx context.Context, d site, inv commands.Invocation, method string, o
 		token = string(b)
 	}
 	if token = strings.TrimSpace(token); token == "" || strings.ContainsFunc(token, func(r rune) bool { return r <= ' ' || r > '~' }) {
-		return nil, fmt.Errorf("no token: set %s to that of an administrator of the tenant", TokenVariable)
+		return nil, fmt.Errorf("no token: set %[1]s to that of an administrator of the tenant; for a sign-in, %[1]s=$(aiopsctl token)", TokenVariable)
 	}
 	r, err := http.NewRequestWithContext(ctx, method, at.JoinPath("v1/admin/harness-keys", instance).String(), nil)
 	if err != nil {

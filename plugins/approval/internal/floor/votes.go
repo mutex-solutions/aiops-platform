@@ -197,7 +197,7 @@ func (v view) Decide(ctx context.Context, id string, by identities.Caller, vote 
 // errMoved is a ticket that has got votes or a tier since it was read.
 var errMoved = errors.New("approval: the ticket has changed since it was read")
 
-// decide is one attempt at the vote. The bindings and the gate are read before the transaction, which
+// decide is one attempt at the vote. The roles and the gate are read before the transaction, which
 // holds a connection. A role that goes in between is what Recheck is for.
 func (r *row) decide(ctx context.Context, table approval.Table, id, who string, vote approval.Vote, digest [32]byte, source string) (approval.Ticket, error) {
 	t, err := view{r}.get(ctx, id)
@@ -265,10 +265,11 @@ func (r *row) decide(ctx context.Context, table approval.Table, id, who string, 
 }
 
 // gone are the people whose approval counts for t and who have no vote any more, or lack one of roles.
+// They are behind their requests, so what their groups were last counts (ADR-071 decision 6).
 func (r *row) gone(ctx context.Context, t approval.Ticket, roles []string) (map[string]bool, error) {
 	gone := map[string]bool{}
 	for _, who := range t.Approvers() {
-		if err := r.may(ctx, who, roles); errors.Is(err, tenants.ErrDenied) {
+		if err := r.may(tenants.LastSeen(ctx), who, roles); errors.Is(err, tenants.ErrDenied) {
 			gone[who] = true
 		} else if err != nil {
 			return nil, err

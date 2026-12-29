@@ -3,7 +3,7 @@
 // Package fake is the in-memory provider of the http definition: a router over net/http/
 // httptest with no socket (07-c4-plugin-sdk.md:1476; ADR-064 decision 17). It fails closed
 // as the real provider does until a test names who a request is with Identify, and Permit says
-// what that subject may do; the route of a mint point and that of the public keys run for every request. It checks no gate and
+// what that subject may do; the route of a mint point and those that are for everybody (Route.Open) run for every request. It checks no gate and
 // knows no tree of a tenant: every route is one of the process. It imports the standard library, sdk/kernel and sdk/def only.
 package fake
 

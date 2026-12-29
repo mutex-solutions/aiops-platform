@@ -5,6 +5,7 @@ package commandask_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ import (
 	commands "github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0/fake"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0/signin"
 	dialerfake "github.com/mutex-solutions/aiops-platform/sdk/def/dialer/v0/fake"
 	harnesses "github.com/mutex-solutions/aiops-platform/sdk/def/harnesses/v0"
 	tools "github.com/mutex-solutions/aiops-platform/sdk/def/tools/v0"
@@ -202,6 +204,28 @@ func TestARefusalSaysWhy(t *testing.T) {
 		if code, out, errOut := dispatch(t, a, nil, at(a), "ask", "why?"); code != 1 || out != "" || !strings.Contains(errOut, c.want) || len(a.asked) != 1 {
 			t.Errorf("%s: exit %d, %q, %q after %d calls; want %q", name, code, out, errOut, len(a.asked), c.want)
 		}
+	}
+}
+
+// With nothing in the environment the site and the token are those of aiopsctl login.
+func TestTheSignInIsUsed(t *testing.T) {
+	a, env := newAPI(t), map[string]string{"HOME": t.TempDir()}
+	inv := commands.Invocation{Env: func(name string) (string, bool) { v, ok := env[name]; return v, ok }}
+	dir, unlock, err := signin.Lock(t.Context(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	at, err := signin.Address(a.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(signin.Kept{Token: secret, Ends: time.Now().Add(time.Hour)})
+	if err := errors.Join(err, signin.Write(signin.File(dir, at), b), signin.Write(signin.Last(dir), []byte(at.String()))); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := dispatch(t, a, nil, env, "ask", "why?"); code != 0 || len(a.asked) != 1 || a.asked[0].token != "Bearer "+secret {
+		t.Errorf("exit %d, %s; asked %+v", code, errOut, a.asked)
 	}
 }
 

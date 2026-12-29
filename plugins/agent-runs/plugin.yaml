@@ -94,6 +94,6 @@ requires:
     llm: ["0.1"]
     metrics: ["0.1"]
     sql: ["0.2"]
-    tenants: ["0.2"]
+    tenants: ["0.3"]
     tenanttrees: ["0.1"]
     tools: ["0.1"]

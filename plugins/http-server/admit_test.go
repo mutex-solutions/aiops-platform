@@ -380,6 +380,7 @@ func (d directory) Audience(ctx context.Context) ([]kernel.Audience, error) {
 	return tenants.AudienceFor(d.c, d.comp, h)
 }
 func (directory) Check(context.Context, string, tenants.Permission) error { return nil }
+func (directory) Roles(context.Context, string) ([]tenants.Role, error)   { return nil, nil }
 
 // The row runs without tenant-directory, so a restart of that one, which a restart of the
 // database brings, closes no listener. Nobody is let in meanwhile.

@@ -373,6 +373,8 @@ type depUse struct{ where, call, key, text, in string }
 // the routes of change-hub, whose restart voids every open token and whose ledger the provider of
 // executors needs (ADR-066, the addition on the routes of change-hub), and that of auth
 // for identity-service-token, which refuses every token without it (ADR-068 decision 38).
+// identity-oidc vouches for people with no listener, and takes http for the route that says how they sign in
+// (ADR-071 decision 13).
 // compliance keeps the findings and the score with no floor, and refuses a decision that nobody
 // could sign (ADR-018 decision 17). chat takes harnesses for its questions alone, which wait where agent-runs
 // is not (ADR-051 decision 5). casefile opens incidents while no agent, no ledger and no listener
@@ -397,6 +399,7 @@ var whenAllow = map[string][]string{
 	"aiops/compliance":                {modPath + "/sdk/def/approval/v0.Key"},
 	"aiops/chat":                      {modPath + "/sdk/def/harnesses/v0.Key"},
 	"aiops/context-pack":              {modPath + "/sdk/def/changes/v0.Key"},
+	"aiops/identity-oidc":             {modPath + "/sdk/def/http/v0.Key"},
 	"aiops/identity-service-token":    {modPath + "/sdk/def/tokens/v0.Key"},
 	"aiops/http-server":               {modPath + "/sdk/def/tenants/v0.Key", modPath + "/sdk/def/tenants/v0.AuthzKey"},
 	"aiops/audit-chain":               {modPath + "/sdk/def/http/v0.Key"},
