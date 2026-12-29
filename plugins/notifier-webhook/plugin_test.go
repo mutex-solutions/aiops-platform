@@ -320,6 +320,105 @@ func TestWebhookUsesTheTenantsURL(t *testing.T) {
 	if len(s.requests()) != 1 {
 		t.Error("the notice of globex is posted to acme")
 	}
+	// The dispatcher learns who has a place for a notice, and of a url that is set later, with no restart.
+	reaches := func(tenant string) bool {
+		return notifiers.Reaches(tenantsfake.As(t.Context(), tenant), n, notifiers.Incident)
+	}
+	if !reaches("acme") || reaches("globex") || !notifiers.Reaches(tenantsfake.As(t.Context(), "globex"), n, notifiers.Page) {
+		t.Error("the notices reach acme, whose tenant has a url, and a page reaches its recipient")
+	}
+	s.tenants.Config("notifier-webhook", "globex", `{"url": "`+hook+`"}`)
+	if !reaches("globex") {
+		t.Error("a url that globex sets later does not count")
+	}
+}
+
+// service is an endpoint that takes the form of one chat service alone, and answers 400 to any other body.
+func (s *site) service(takes func(body map[string]any) bool) {
+	s.answers(func(w http.ResponseWriter, _ *http.Request) {
+		got := s.requests()
+		var body map[string]any
+		if json.Unmarshal(got[len(got)-1].raw, &body) != nil || !takes(body) {
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+}
+
+// A chat service refuses the object of the product and takes the preset or the template of the row. Everything
+// else of a request stays: the id, the signature, one delivery for each message.
+func TestTheFormsOfAChatService(t *testing.T) {
+	for name, c := range map[string]struct {
+		cfg   map[string]any
+		takes func(map[string]any) bool
+	}{
+		"discord":  {map[string]any{"preset": "discord"}, func(b map[string]any) bool { return b["content"] == "**Checkout is slow**" && b["embeds"] != nil }},
+		"teams":    {map[string]any{"preset": "teams"}, func(b map[string]any) bool { return b["type"] == "message" && b["attachments"] != nil }},
+		"template": {map[string]any{"template": `{"text": "{{severity}} {{title}}: {{body}}"}`}, func(b map[string]any) bool { return b["text"] == "P1 Checkout is slow: p99 is 4 s" }},
+	} {
+		s := around(t)
+		s.service(c.takes)
+		f, np := notifiersfake.New()
+		kerneltest.Mount(s.root, np)
+		fails(t, s.row(t, f, "plain", "plain", map[string]any{"url": hook, "receives": all}), notice("k"), "answers 400")
+		c.cfg["url"], c.cfg["receives"] = hook, all
+		n := s.row(t, f, "notifier-webhook", "webhook", c.cfg)
+		s.secrets.Seed("acme", notifierwebhook.ID, "", "signing-key", []byte("key"))
+		id := sends(t, n, "acme", notice("k"))
+		sends(t, n, "acme", notice("k"))
+		got := s.requests()
+		if len(got) != 2 {
+			t.Fatalf("%s: %d requests, want the one that is refused and one more", name, len(got))
+		}
+		mac := hmac.New(sha256.New, []byte("key"))
+		mac.Write(got[1].raw)
+		if h := got[1].header; h.Get("Idempotency-Key") != id || h.Get("Content-Type") != "application/json" || h.Get("X-Aiops-Signature") != "sha256="+hex.EncodeToString(mac.Sum(nil)) {
+			t.Errorf("%s: the headers are %v", name, h)
+		}
+		// A channel is not one person: a page with an address that is no URL is not told to everybody in it.
+		if err := fails(t, n, page("p1", "+15550100"), "passes no page on"); !errors.Is(err, notifiers.ErrAddress) {
+			t.Errorf("%s: a page to a number = %v, want ErrAddress", name, err)
+		}
+		// The form is that of the url of the row, and what a person names gets the object of the product.
+		s.answers(nil)
+		s.dialer.Route("push.example.com:80", s.addr)
+		sends(t, n, "acme", page("p2", "http://push.example.com/alice"))
+		if got := s.requests(); len(got) != 3 || got[2].body(t)["class"] != "page" {
+			t.Errorf("%s: %d requests, the last %s; want a page in the form of the product", name, len(got), got[len(got)-1].raw)
+		}
+	}
+}
+
+// The form goes with the url: that of the site may hold a key, which no address of a tenant learns, and no tenant
+// has the address of the site get another body.
+func TestTheFormGoesWithTheURL(t *testing.T) {
+	const own = "http://own.example.com/globex"
+	for name, c := range map[string]struct {
+		overlay string
+		class   any // what the product calls its field class
+		text    any
+	}{
+		"nothing of its own":    {`{}`, nil, "KEY Checkout is slow"},
+		"a template alone":      {`{"template": "{\"text\": \"@everyone\"}"}`, nil, "KEY Checkout is slow"},
+		"a url alone":           {`{"url": "` + own + `"}`, "incident", nil},
+		"a url and a template":  {`{"url": "` + own + `", "template": "{\"text\": \"mine\"}"}`, nil, "mine"},
+		"a url and a preset":    {`{"url": "` + own + `", "preset": "discord", "template": ""}`, nil, nil},
+		"the form of the site":  {`{"url": "` + own + `", "template": "{\"text\": \"KEY {{title}}\"}"}`, nil, "KEY Checkout is slow"},
+		"a url that is no more": {`{"url": ""}`, nil, nil},
+	} {
+		s := around(t)
+		s.dialer.Route("own.example.com:80", s.addr)
+		n := s.open(t, map[string]any{"url": hook, "receives": all, "template": `{"text": "KEY {{title}}"}`})
+		s.tenants.Config("notifier-webhook", "acme", c.overlay)
+		if name == "a url that is no more" {
+			fails(t, n, notice("k"), "no url for the tenant")
+			continue
+		}
+		sends(t, n, "acme", notice("k"))
+		got := s.requests()[0]
+		if b := got.body(t); b["class"] != c.class || b["text"] != c.text || (name == "a url and a preset") != (b["content"] != nil) || (got.host == "own.example.com") != strings.Contains(c.overlay, own) {
+			t.Errorf("%s: %s gets %s", name, got.host, got.raw)
+		}
+	}
 }
 
 func TestATargetThatIsNotReached(t *testing.T) {
@@ -402,7 +501,7 @@ func TestNothingOfAMessageBecomesAHeader(t *testing.T) {
 // A target that asks for time with Retry-After gets it from the notices of that tenant. A page
 // is never held back.
 func TestATargetGetsTheTimeThatItAsksFor(t *testing.T) {
-	for after, wait := range map[string]string{"60": "1m0s", time.Now().Add(time.Hour / 2).UTC().Format(http.TimeFormat): "", "31536000": "1h0m0s"} {
+	for after, wait := range map[string]string{"60": "1m0s", time.Now().Add(time.Hour / 2).UTC().Format(http.TimeFormat): "", "31536000": "1h0m0s", "29.7": "30s"} {
 		s := around(t)
 		n := s.open(t, map[string]any{"url": hook, "receives": all})
 		s.answers(func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Retry-After", after); w.WriteHeader(429) })
@@ -503,6 +602,9 @@ func TestRefusedConfigs(t *testing.T) {
 		{"url", map[string]any{"url": "http://:80/" + hidden}},
 		{"url", map[string]any{"url": "http://a b/" + hidden}},
 		{"timeout", map[string]any{"timeout": "0s"}},
+		{"preset", map[string]any{"preset": "pager"}},
+		{"preset", map[string]any{"preset": "discord", "template": `{"` + hidden + `": "{{title}}"}`}},
+		{"template", map[string]any{"template": `{"` + hidden + `": {{title}}}`}},
 		{"receives[1]", map[string]any{"receives": []any{"pages", "page"}}},
 		{"receives[1]", map[string]any{"receives": []any{"pages", "pages"}}},
 	} {

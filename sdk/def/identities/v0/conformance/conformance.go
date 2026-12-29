@@ -22,6 +22,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -216,7 +217,7 @@ var obligations = []check{
 				if !e.v.Mine(e.in(v.Request), v.Request.Clone(v.Request.Context())) {
 					e.fail("Mine of the credential %q is false, so no dispatcher asks the verifier for it", name)
 				}
-				if got, err := e.v.Verify(e.in(v.Request), v.Request.Clone(v.Request.Context())); got != v.Claim || err != nil {
+				if got, err := e.v.Verify(e.in(v.Request), v.Request.Clone(v.Request.Context())); !same(got, v.Claim) || err != nil {
 					e.fail("Verify of the credential %q = %+v, %v; want %+v", name, got, err, v.Claim)
 				}
 			}
@@ -227,7 +228,7 @@ var obligations = []check{
 			if !e.v.Mine(e.in(r), r.Clone(r.Context())) {
 				e.fail("Mine of the credential %q is false, so another verifier may vouch for the request", name)
 			}
-			if got, err := e.v.Verify(e.in(r), r.Clone(r.Context())); err == nil || errors.Is(err, identities.ErrNotMine) || errors.Is(err, identities.ErrUnavailable) || got != (identities.Claim{}) {
+			if got, err := e.v.Verify(e.in(r), r.Clone(r.Context())); err == nil || errors.Is(err, identities.ErrNotMine) || errors.Is(err, identities.ErrUnavailable) || !same(got, identities.Claim{}) {
 				e.fail("Verify of the credential %q = %+v, %v; want no claim and an error that rejects the request", name, got, err)
 			} else if shown(err, r) {
 				e.fail("the error of the credential %q holds it: %v", name, err)
@@ -240,7 +241,7 @@ var obligations = []check{
 				if e.v.Mine(e.t.Context(), r) {
 					e.fail("Mine of a request with %s%s is true: the guard of the row would withhold it", name, what)
 				}
-				if got, err := e.v.Verify(e.t.Context(), r); !errors.Is(err, identities.ErrNotMine) || got != (identities.Claim{}) {
+				if got, err := e.v.Verify(e.t.Context(), r); !errors.Is(err, identities.ErrNotMine) || !same(got, identities.Claim{}) {
 					e.fail("Verify of a request with %s%s = %+v, %v; want ErrNotMine", name, what, got, err)
 				}
 			}
@@ -248,7 +249,7 @@ var obligations = []check{
 	}},
 	{"identities/payload", func(e *env) {
 		for name, v := range e.s.creds.Valid {
-			if got, err := e.v.Verify(e.in(v.Request), naming(v.Request.Context(), v.Request)); err == nil && got != v.Claim {
+			if got, err := e.v.Verify(e.in(v.Request), naming(v.Request.Context(), v.Request)); err == nil && !same(got, v.Claim) {
 				e.fail("Verify of the credential %q in a request that names the tenant %s = %+v; want %+v or a refusal: the tenant is the credential's", name, evil, got, v.Claim)
 			}
 		}
@@ -269,6 +270,13 @@ var obligations = []check{
 			}
 		}
 	}},
+}
+
+// same reports whether two claims say the same: an empty list of groups is none.
+func same(a, b identities.Claim) bool {
+	groups := slices.Equal(a.Groups, b.Groups)
+	a.Groups, b.Groups = nil, nil
+	return groups && reflect.DeepEqual(a, b)
 }
 
 // env is what one case runs on.

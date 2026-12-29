@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump
-digest sha256:edad6f48cc25310b92c60b8d78df42bce1044cb44bb0178f984a2620058a8136
+digest sha256:a5f3653ebc8972b774578c0a2d72f4e1eefa95c9423b38b4569e077fe64f3c53
 roles api
 
 ##  (layer 0)
@@ -201,7 +201,7 @@ row fleet-template-ebpf-profiles plugin=aiops/fleet-template-ebpf-profiles enabl
 ## bundle:aiops-pillars-mvp (layer 1)
 
 row pillar-incident plugin=core:group enabled=true required=false group=true roles=api,worker
-  config {kinds: {ask: {}, investigate: {answer: "rca-contract", firstMessage: "context-pack"}}, loop: {notices: {answer-now: "This is the last answer ({why}). Answer with what you have, and say what is missing. Tools that were withdrawn: [{unavailable}].", budget: "The run has used {used} of {limit} of its {cap}.", history: "Turns left out at the start of this conversation: {left-out}. Ask for what you need of them.", repeat: "{tool} got the same arguments {times} times. Ask something else, or answer.", results: "Of what you said and read in this run, {left-out} are left out, the oldest first, since the last request has no room for them. Name what you cannot support any more.", withdrawn: "{tool} is withdrawn for the rest of the run: {failure}.", withheld: "The result is the one that you have: {tool} got the same arguments {times} times."}}, operatingRules: "rules/incident.md", persona: "personas/incident.md", tools: ["tool-change-lookup", "tool-runbook-fetch", "tool-kubernetes-read", "tool-oncall-who"]}
+  config {kinds: {ask: {}, investigate: {answer: "rca-contract", firstMessage: "context-pack"}}, loop: {notices: {answer-now: "This is the last answer ({why}). It may have {tokens} tokens, with what you think before it, and what is longer is cut off. Give the cause and the next steps first, then what supports them. Answer with what you have, and say what is missing. Tools that were withdrawn: [{unavailable}].", budget: "The run has used {used} of {limit} of its {cap}.", history: "Turns left out at the start of this conversation: {left-out}. Ask for what you need of them.", repeat: "{tool} got the same arguments {times} times. Ask something else, or answer.", results: "Of what you said and read in this run, {left-out} are left out, the oldest first, since the last request has no room for them. Name what you cannot support any more.", withdrawn: "{tool} is withdrawn for the rest of the run: {failure}.", withheld: "The result is the one that you have: {tool} got the same arguments {times} times."}}, operatingRules: "rules/incident.md", persona: "personas/incident.md", tools: ["tool-change-lookup", "tool-runbook-fetch", "tool-kubernetes-read", "tool-oncall-who"]}
   inject signals, tools
 
 row pillar-change plugin=core:group enabled=true required=false group=false roles=api,worker
@@ -212,7 +212,7 @@ row pillar-change:signal-ingest-gitops-webhook plugin=aiops/signal-ingest-gitops
   config {}
 
 row pillar-compliance plugin=core:group enabled=true required=false group=true roles=api,worker
-  config {kinds: {ask: {}, investigate: {answer: "rca-contract", firstMessage: "context-pack"}}, loop: {notices: {answer-now: "This is the last answer ({why}). Answer with what you have, and say what is missing. Tools that were withdrawn: [{unavailable}].", budget: "The run has used {used} of {limit} of its {cap}.", history: "Turns left out at the start of this conversation: {left-out}. Ask for what you need of them.", repeat: "{tool} got the same arguments {times} times. Ask something else, or answer.", results: "Of what you said and read in this run, {left-out} are left out, the oldest first, since the last request has no room for them. Name what you cannot support any more.", withdrawn: "{tool} is withdrawn for the rest of the run: {failure}.", withheld: "The result is the one that you have: {tool} got the same arguments {times} times."}}, operatingRules: "rules/incident.md", persona: "personas/compliance.md", tools: ["tool-kubernetes-read"]}
+  config {kinds: {ask: {}, investigate: {answer: "rca-contract", firstMessage: "context-pack"}}, loop: {notices: {answer-now: "This is the last answer ({why}). It may have {tokens} tokens, with what you think before it, and what is longer is cut off. Give the cause and the next steps first, then what supports them. Answer with what you have, and say what is missing. Tools that were withdrawn: [{unavailable}].", budget: "The run has used {used} of {limit} of its {cap}.", history: "Turns left out at the start of this conversation: {left-out}. Ask for what you need of them.", repeat: "{tool} got the same arguments {times} times. Ask something else, or answer.", results: "Of what you said and read in this run, {left-out} are left out, the oldest first, since the last request has no room for them. Name what you cannot support any more.", withdrawn: "{tool} is withdrawn for the rest of the run: {failure}.", withheld: "The result is the one that you have: {tool} got the same arguments {times} times."}}, operatingRules: "rules/incident.md", persona: "personas/compliance.md", tools: ["tool-kubernetes-read"]}
   inject signals
 
 row pillar-compliance:signal-ingest-policyreport plugin=aiops/signal-ingest-policyreport enabled=true required=false group=false roles=api,worker parent=pillar-compliance
@@ -227,6 +227,9 @@ row sidecars-static plugin=aiops/sidecars-static enabled=true required=false gro
   config {}
 
 row identity-site-operator plugin=aiops/identity-site-operator enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row web plugin=aiops/web enabled=false required=false group=false roles=api
   config {}
 
 ## required set
@@ -307,7 +310,7 @@ logs, read by the kernel: logs-query-http (bundle:aiops-datasources)
 on-call: none
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:7627b2b55aa727261177b6626558df055bf5215952879e022cdda5297da3a035 is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:31ccb79c79c715f3010c0a5de6d9c83ce1dc6bf1a02833e26fa4dcb171adcd08 is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)

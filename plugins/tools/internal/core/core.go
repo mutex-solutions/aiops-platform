@@ -198,7 +198,7 @@ func (d *dispatcher) offers(ctx context.Context, tenant string, run tools.Run, e
 		if !tenants.Viewer.Allows(s.Permission) {
 			return tools.Refused, nil
 		}
-	} else if err := d.authz.Check(ctx, run.Actor, s.Permission); errors.Is(err, tenants.ErrDenied) {
+	} else if err := d.authz.Check(tenants.LastSeen(ctx), run.Actor, s.Permission); errors.Is(err, tenants.ErrDenied) {
 		return tools.Refused, nil
 	} else if err != nil {
 		return "", err

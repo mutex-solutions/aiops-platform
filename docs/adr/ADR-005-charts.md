@@ -271,7 +271,7 @@ the pinned Helm 4.3.3, and none was installed until 2026-12-25 (decision 19).
     | Point | The compose file | The chart |
     |---|---|---|
     | People | `prepare.sh --issuer --admin --approver` | `kernel.people` |
-    | The model | `--model-url --model --model-price --model-key` | `kernel.model`; the key by `connect.sh --secrets` |
+    | The model | `--model-url --model --model-price --model-key` | `kernel.model`; the key by `kernel.model.apiKey` (decision 25) or `connect.sh --secrets` |
     | Clusters | `--cluster <name>=<directory>`, once for each, with the token of a reader and of a lease issuer | The one that it runs in: `kernel.readCluster`, and `kernel.clusterName` with `kernel.leases` |
     | Notices | `--notices` | `secrets.sh --notices` and `kernel.notices` |
     | What is not set | The end of each run of `prepare.sh` | The notes |
@@ -314,6 +314,48 @@ the pinned Helm 4.3.3, and none was installed until 2026-12-25 (decision 19).
     - **`connect.sh --renew` says what `prepare.sh` renewed.** The certificates of the site are as old as its tokens, and a run that made new ones said so to
       nobody. The gateway is then in the list of what to start again. On a cluster it restarts the kernel itself, which reads the
       token of its own series at a start alone.
+24. **What the first install on a cluster of a site found** (2026-12-29, under the owner's delegation of 2026-12-05).
+    - **`podAnnotations`** is on every pod of the templates of the chart, below what the chart itself writes there. A packaged chart reads its
+      own values alone, so its pod gets them by a value of its own, and the chart does not render while a packaged chart has none
+      beside `podAnnotations`. (a) As stated; (b) a sentence in the values alone, by which an admission policy refuses those pods after the
+      install; (c) templates of our own in their place, where `08` section 4.1 packages the three charts unmodified. Taken: (a).
+    - **`global.database.majorVersion`** is the version by which the dashboards write their queries, 16 where nobody says another. The chart
+      takes 10 to 19: the packaged chart writes a text that begins with a brace in quotes, and the dashboards want a number, so the 1 stands
+      outside of the template.
+    - **No pod is started again at the first start**, which `make charts-install` now checks. ADR-068 has how the gateway waits. That check has
+      not run yet.
+25. **A site may bring every Secret itself** (2026-12-29, decided under the owner's delegation of 2026-12-05), from GitOps or from an
+    external store, with no run of `secrets.sh`.
+    - **The chart makes none of the Secrets that `secrets.sh` writes**, so each may be there already. What was missing was the list. The
+      install page has it in one table: the name, the keys, who writes each, its form and what a change needs. A test holds the table to
+      what `secrets.sh` writes, key by key. The names stay those of `secrets.sh`, since `connect.sh` and the notes go by them.
+    - **`kek-key` has a text form**, base64 (ADR-064 decision 14, the note of 2026-12-29). Every other key is text already.
+    - **`kernel.model.apiKey: {secret, key}`** names the Secret with the key of the model. The chart projects that one key as the file
+      `model-api-key` beside the other references of the kernel, and the row reads it as `${file:model-api-key}` (ADR-012 decision 12, the
+      note of 2026-12-29).
+
+      | Option | |
+      |---|---|
+      | (a) `${file:}`, the resolver that every other Secret of the kernel goes through | Taken. No new way to a file. A new value counts from the next start of the kernel, which the page names as a step |
+      | (b) `${secret:}` | Resolves from the database of the kernel, into which somebody has to hand the key first. That is `connect.sh` again |
+      | (c) A path in the row config, read for each call | A new value would count with no restart. It is a second way for a row to read a file, past the one directory and the bounds of `config-refs` |
+
+      A text in place of the map is refused at the render, since a key in the values stays in the release that Helm keeps. Without the value
+      nothing changes, so an installed site goes on with the key that `connect.sh` handed over.
+    - **Open: the service tokens.** A running site alone can make them (ADR-028 decision 2). There are five: those of the three query rows,
+      which are in the database, and those of the dashboards and of the kernel's own series, each in a Secret. Where the two Secrets have a
+      text from the start, `connect.sh` patches neither, and the page says how to make those two for the store. So nobody fights over a
+      Secret any more, but a person still acts once, and once a year. What was looked at to end that:
+
+      | Option | What it needs |
+      |---|---|
+      | (a) The kernel makes them by itself, in the round of `stack-provisioning`, which may take `tokens` | The right to write a secret into the scope of another row, which `admin-api` alone has (`secretsAdmin`) and ADR-028 decision 2 refused to this row. For the two others a Secret that Helm makes empty and the kernel fills, as it does the ConfigMap of the gateway, with a role that names that object, where no role of the chart touches a Secret by default. Then `telemetry-otlp` has to read a token that comes after its start, and the dashboards have to wait for theirs and start again at each renewal |
+      | (b) A Job of the chart that runs `connect.sh` | An identity with the role `tenant-admin` that lies in the cluster and may write every secret of the tenant, which decision 21 refused, and a role that patches the two Secrets, which the controller of the site then puts back |
+
+      Neither is small. (a) is the better one: it leaves no credential in the cluster that can do more than its token. It needs a record
+      of its own, which settles a right narrower than `secretsAdmin`, the renewal, and what `connect.sh` does beside it. Until then a renewed
+      token needs a restart of the pod that reads it.
+    - Not run on a cluster yet: a site with every Secret from a store, and an install with `kernel.model.apiKey`.
 
 ## What the chart run confirms
 

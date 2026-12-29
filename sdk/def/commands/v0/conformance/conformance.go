@@ -44,6 +44,7 @@ type Subject struct {
 	guard    bool
 	pend     func(commands.Pending)
 	fixtures string
+	env      map[string]string
 }
 
 // Dispatcher names the fiber of a dispatcher under test, which provides commands.Key,
@@ -57,9 +58,16 @@ func Dispatcher(f *kernel.Fiber, pend func(p commands.Pending)) Subject {
 // nothing provides commands.Key, and the directory of its fixtures, "fixtures" for the
 // one beside the plugin: Run runs the obligations half on it, with the recording fake
 // as its dispatcher. The fake gives every invocation an empty home and an empty
-// working directory of its own, and no environment.
+// working directory of its own, and no environment but that of WithEnv.
 func Contribution(f *kernel.Fiber, fixtures string) Subject {
 	return Subject{fiber: f, fixtures: fixtures}
+}
+
+// WithEnv has the fake give every invocation env, for a command that does nothing without a
+// variable, such as the home of a person.
+func (s Subject) WithEnv(env map[string]string) Subject {
+	s.env = env
+	return s
 }
 
 // Mount mounts the implementation under test on a root of its own and returns it with
@@ -549,7 +557,7 @@ func (e *env) read(name string, v any) {
 func (e *env) obligation() {
 	e.t.Helper()
 	rec, p := fake.New()
-	rec.Home, rec.Dir = e.t.TempDir(), e.t.TempDir()
+	rec.Home, rec.Dir, rec.Env = e.t.TempDir(), e.t.TempDir(), e.s.env
 	e.mount(p)
 	if err := e.root.Settle(e.t.Context()); err != nil {
 		e.fail("the kernel did not settle: %v", err)

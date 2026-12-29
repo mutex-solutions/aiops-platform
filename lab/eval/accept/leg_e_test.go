@@ -3,6 +3,7 @@
 package accept_test
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,6 +46,32 @@ func TestTheCaseSetOfLegE(t *testing.T) {
 		t.Errorf("no reading at all is accepted:\n%s", text)
 	}
 	t.Logf("%d cases, case set %s: a reading is %d case-runs", len(set.Cases), set.Hash, 2*3*len(set.Cases))
+}
+
+// TestTheShortSet: the cases that a user runs for the board are those of ADR-070 decision 2. Each needs the cluster
+// alone, and an answer that repeats the alert is right in half of them.
+func TestTheShortSet(t *testing.T) {
+	set := theCases(t)
+	var ids, echoed []string
+	for _, id := range slices.Sorted(maps.Keys(set.Cases)) {
+		c := set.Cases[id]
+		if !slices.Contains(c.Tags, eval.Short) {
+			continue
+		}
+		ids = append(ids, id)
+		if !slices.Equal(c.Needs, []string{"cluster"}) {
+			t.Errorf("%s needs %q", id, c.Needs)
+		}
+		if set.Truth[id].Echoed() {
+			echoed = append(echoed, id)
+		}
+	}
+	if want := []string{"checkout-bad-image", "orders-hold-connections", "report-old-table", "report-shop-closed", "worker-stock-take", "worker-unknown-flag"}; !slices.Equal(ids, want) {
+		t.Errorf("the tag %s is on %q, want %q", eval.Short, ids, want)
+	}
+	if want := []string{"checkout-bad-image", "report-old-table", "worker-unknown-flag"}; !slices.Equal(echoed, want) {
+		t.Errorf("to repeat the alert is right in %q, want %q", echoed, want)
+	}
 }
 
 // TestLegE is leg E on a reading that a maintainer made with aiopsctl eval on lab/run/live, whose directory

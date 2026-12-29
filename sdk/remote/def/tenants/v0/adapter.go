@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package tenants maps the callback of tenants@0.2 to the tenants definition by hand, over
+// Package tenants maps the callback of tenants@0.3 to the tenants definition by hand, over
 // the wire form that the adapter generator writes from sdk/def/tenants/v0/tenants.proto
 // (ADR-041 decision 13). It is read-only.
 package tenants

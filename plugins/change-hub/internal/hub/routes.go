@@ -22,6 +22,7 @@ import (
 	executors "github.com/mutex-solutions/aiops-platform/sdk/def/executors/v0"
 	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
 	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
+	pii "github.com/mutex-solutions/aiops-platform/sdk/def/pii/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/entity"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -43,14 +44,21 @@ type api struct {
 	plans atomic.Pointer[executors.Registry] // nil while no dispatcher runs here
 }
 
-// serve takes http and executors in sub-fibers. A restart of http-server would else void every open
-// token with this activation, and remediation, which provides executors, needs the ledger itself.
+// serve takes http, executors and pii in sub-fibers. A restart of http-server would else void every open
+// token with this activation, and so would one of the scrub; and remediation, which provides executors, needs
+// the ledger itself.
 func (r *row) serve(c *kernel.Context) {
 	a := &api{view: view{r}}
 	c.When([]kernel.Dep{kernel.Need(executors.Key)}, func(w *kernel.Context) error {
 		x := executors.Key.Of(w)
 		a.plans.Store(&x)
 		w.Defer("change-hub plans", func(context.Context) error { a.plans.CompareAndSwap(&x, nil); return nil })
+		return nil
+	})
+	c.When([]kernel.Dep{kernel.Need(pii.Key)}, func(w *kernel.Context) error {
+		p := pii.Key.Of(w)
+		r.pii.Store(&p)
+		w.Defer("change-hub scrub", func(context.Context) error { r.pii.CompareAndSwap(&p, nil); return nil })
 		return nil
 	})
 	c.When([]kernel.Dep{kernel.Need(httpdef.Key)}, func(w *kernel.Context) error {
@@ -130,13 +138,50 @@ func (a *api) request(q *nethttp.Request) (any, error) {
 	if x == nil {
 		return nil, fault{nethttp.StatusServiceUnavailable, "no dispatcher of executors runs in this process"}
 	}
-	p, err := (*x).Plan(q.Context(), &executors.PlanRequest{Executor: body.Executor, Action: body.Action, Target: body.Target, Params: body.Params})
-	if err != nil {
+	ask := &executors.PlanRequest{Executor: body.Executor, Action: body.Action, Target: body.Target, Params: body.Params}
+	by, _ := identities.FromContext(q.Context()) // Propose refuses nobody
+	p, err := (*x).Plan(q.Context(), ask)
+	switch {
+	case errors.Is(err, executors.ErrTarget):
+		return nil, a.refused(q.Context(), *x, ask, by, executors.ErrTarget, err)
+	case errors.Is(err, executors.ErrParams):
+		return nil, a.refused(q.Context(), nil, ask, by, executors.ErrParams, err)
+	case err != nil:
 		return nil, fmt.Errorf("%w: %w", errPlan, err)
 	}
-	by, _ := identities.FromContext(q.Context()) // Propose refuses nobody
 	c, err := a.Propose(q.Context(), by, p)
 	return shown(c), err
+}
+
+// refused is the answer to a request that the executor refuses: the text of the definition with the reason
+// behind it. With x, a target that the action takes by its kind and that the executor does not write to leaves
+// a change as well, which is denied for that reason, so the timeline of an incident on the target has it.
+// Parameters that do not fit are for the caller to cure, and leave none.
+func (a *api) refused(ctx context.Context, x executors.Registry, ask *executors.PlanRequest, by identities.Caller, is, err error) error {
+	_, why, _ := strings.Cut(err.Error(), is.Error()+": ")
+	why = a.r.words(ctx, cmp.Or(why, "the executor does not say why"))
+	out := fault{nethttp.StatusBadRequest, is.Error() + ": " + why}
+	if x == nil {
+		return out
+	}
+	all, _ := x.Catalogue(ctx) // the other executors may fail
+	i := slices.IndexFunc(all, func(s executors.ActionSpec) bool {
+		return s.Executor == ask.Executor && s.Name == ask.Action && s.Takes(ask.Target) == nil
+	})
+	if i < 0 {
+		return out
+	}
+	p, err := all[i].Plan(ask, &executors.Plan{}) // with nothing found
+	id := ""
+	if err == nil {
+		id, err = a.r.denied(ctx, by, p, why)
+	}
+	if err != nil {
+		a.r.log.WarnContext(ctx, "a change that an executor refuses is not on record", "error", err)
+		return out
+	}
+	out.says += " (on record as the change " + id + ")"
+	return out
 }
 
 // isChange reports whether id has the form of changes.Change.ID. What has another one is no change,
@@ -200,7 +245,8 @@ func (a *api) handler(code int, do func(*nethttp.Request) (any, error)) nethttp.
 }
 
 // refuse says to the caller what the caller can cure, in the text of the definition, and the rest to
-// the log: what an executor or a store adds may quote what nobody outside is told.
+// the log: what a store adds may quote what nobody outside is told. The words of an executor that refuses come
+// through refused.
 func (a *api) refuse(w nethttp.ResponseWriter, q *nethttp.Request, err error) {
 	no := fault{nethttp.StatusInternalServerError, "the request failed"}
 	says := func(code int, one ...error) bool { // no takes the first of them that err is
@@ -216,14 +262,12 @@ func (a *api) refuse(w nethttp.ResponseWriter, q *nethttp.Request, err error) {
 		no = fault{nethttp.StatusServiceUnavailable, "a provider restarts: try again"}
 	case errors.Is(err, tenants.ErrUnknown), errors.Is(err, tenants.ErrDisabled):
 		no = bad("the tenant has no such executor")
-	case says(nethttp.StatusBadRequest, executors.ErrAction, executors.ErrTarget, executors.ErrParams):
+	case says(nethttp.StatusBadRequest, executors.ErrAction):
 	case says(nethttp.StatusServiceUnavailable, errPlan): // before ErrPlan, which a plan of an executor may be too
 	case says(nethttp.StatusBadRequest, changes.ErrPlan), says(nethttp.StatusForbidden, changes.ErrCaller), says(nethttp.StatusNotFound, changes.ErrUnknown):
 	}
 	if no.code >= nethttp.StatusInternalServerError && !errors.Is(err, kernel.ErrInactive) && q.Context().Err() == nil {
 		a.r.log.WarnContext(q.Context(), "a request for the changes failed", "route", q.Pattern, "error", err)
-	} else if errors.Is(err, executors.ErrTarget) || errors.Is(err, executors.ErrParams) {
-		a.r.log.InfoContext(q.Context(), "a change is refused, and the caller is not told why", "error", err)
 	}
 	if no.code == nethttp.StatusServiceUnavailable {
 		w.Header().Set("Retry-After", "1")

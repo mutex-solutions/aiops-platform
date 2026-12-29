@@ -2,8 +2,8 @@
 
 // Package core is the listeners and the route table of http-server (ADR-064 decision 17), and
 // what a request passes before a handler runs (ADR-066 decision 3 and its addition on P04). A
-// request for the route of a mint point, or for the public keys, passes none of it (ADR-068
-// decision 34, and as built, "auth-endpoints").
+// request for the route of a mint point, or for one that is for everybody, passes none of it (ADR-068
+// decision 34, and as built, "auth-endpoints"; ADR-071 decision 13).
 package core
 
 import (
@@ -332,7 +332,8 @@ type refusal struct {
 	code int
 	says string
 	err  error
-	anon bool // nobody knows whose request it is
+	anon bool          // nobody knows whose request it is
+	land httpdef.Route // whose Landing a 401 or 403 goes to
 }
 
 func unknown() *refusal { return &refusal{code: nethttp.StatusNotFound, says: "404 page not found"} }
@@ -363,14 +364,18 @@ func (a *active) answer(l httpdef.Listener, w nethttp.ResponseWriter, r *nethttp
 	}
 	defer leave()
 	// A mint point is a row of the process, and its route comes before one of a tree that says
-	// more of the path: whose caller asks is for its handler to find. So is the row that serves
-	// the public keys, which nobody asks for by name.
+	// more of the path: whose caller asks is for its handler to find. So is a row that serves
+	// a route for everybody, which nobody asks for by name.
 	process := t.of("")
 	if rt := a.route(rs, t, process, r); rt != nil && (rt.Mint != nil || rt.Open()) {
 		return a.call(r.Context(), process, rt, l, w, r)
 	}
 	ctx, s, rt, no := a.admit(rs, t, l, r)
 	if no != nil {
+		// Before an identity nobody knows whose tree to ask, so a Landing is of a route of the process.
+		if p := a.route(rs, t, process, r); p != nil {
+			no.land = p.Route
+		}
 		return a.refuse(w, r, l, no)
 	}
 	return a.call(ctx, s, rt, l, w, r)
@@ -408,6 +413,9 @@ func (a *active) refuse(w nethttp.ResponseWriter, r *nethttp.Request, l httpdef.
 			level = slog.LevelWarn
 		}
 		a.log.Log(r.Context(), level, "http request refused", "listener", string(l), "code", no.code, "error", no.err.Error())
+	}
+	if no.land.Refused(w, r, no.code) {
+		return nethttp.StatusSeeOther
 	}
 	switch no.code {
 	case nethttp.StatusUnauthorized:
@@ -625,6 +633,9 @@ func (v view) Handle(c *kernel.Context, r httpdef.Route) error {
 	}
 	if (r.Mint != nil || r.Open()) && v.owner.tenant != "" {
 		return fmt.Errorf("%w: %q is of a mint point or for everybody, and no route of the tree of a tenant is", httpdef.ErrRoute, r.Pattern)
+	}
+	if r.Open() && v.owner.origin != "" { // or an artifact could send everybody to an issuer of its own (ADR-071 decision 13)
+		return fmt.Errorf("%w: %q is for everybody, and a row of the release alone serves it", httpdef.ErrRoute, r.Pattern)
 	}
 	rs := v.a.open[r.Listener]
 	if rs == nil {

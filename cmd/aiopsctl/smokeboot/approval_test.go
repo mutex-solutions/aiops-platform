@@ -214,7 +214,7 @@ func TestApprovalOnDSN(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, who := range []string{"ann", "bob"} {
-		got, err := s.floor.Decide(ctx, k.ID, identitiesfake.Caller("acme", who, true), def.VoteApprove, k.Digest, "approval-surface-api")
+		got, err := s.floor.Decide(ctx, k.ID, identitiesfake.Caller("acme", who, true), def.VoteApprove, k.Digest, "approval-surface-api", "")
 		if want := []def.State{def.Open, def.Approved}[i]; err != nil || got.State != want {
 			t.Fatalf("the vote of %s: %+v, %v; want it %s", who, got, err, want)
 		}
@@ -314,7 +314,7 @@ func TestApprovalEmitsBeforeItAppendsOnDSN(t *testing.T) {
 		"a ticket": func(n byte) error {
 			k, err := s.floor.Request(ctx, conformance.Request(n+1, 1))
 			if err == nil {
-				_, err = s.floor.Decide(ctx, k.ID, identitiesfake.Caller("acme", "ann", true), def.VoteApprove, k.Digest, "test")
+				_, err = s.floor.Decide(ctx, k.ID, identitiesfake.Caller("acme", "ann", true), def.VoteApprove, k.Digest, "test", "")
 			}
 			return err
 		},
@@ -348,7 +348,7 @@ func TestVotesAtOnceOnDSN(t *testing.T) {
 		for i := range 6 {
 			all.Go(func() {
 				who := []string{"ann", "bob", "bob"}[i%3]
-				if _, err := s.floor.Decide(ctx, k.ID, identitiesfake.Caller("acme", who, true), def.VoteApprove, k.Digest, "test"); err != nil && !errors.Is(err, def.ErrVoted) && !errors.Is(err, def.ErrClosed) {
+				if _, err := s.floor.Decide(ctx, k.ID, identitiesfake.Caller("acme", who, true), def.VoteApprove, k.Digest, "test", ""); err != nil && !errors.Is(err, def.ErrVoted) && !errors.Is(err, def.ErrClosed) {
 					t.Errorf("the vote of %s: %v", who, err)
 				}
 			})

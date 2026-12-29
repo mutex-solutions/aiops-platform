@@ -411,6 +411,28 @@ var guards = append(guarded(), []check{
 		e.notifies("acme", page("pages", "k1", alice))
 		e.got(pages, 1)
 	}},
+	{"notifiers/guard-bound", func(e *env) {
+		// A notifier with no place for the notices of a tenant is no target of them, and one of its pages. A place
+		// that is set later counts from the next notice on.
+		s := &bound{sink: sink{can: all}, place: map[string]bool{"globex": true}}
+		e.mount(files("a", every, s))
+		is := func(tenant string, class notifiers.Class, want ...string) {
+			if got, err := e.reg.Targets(as(e.t, tenant), class); err != nil || !slices.Equal(got, want) {
+				e.fail("Targets(%s) of %s = %v, %v, want %v", class, tenant, got, err, want)
+			}
+		}
+		is("acme", notifiers.Incident)
+		is("acme", notifiers.Page, "a")
+		is("globex", notifiers.Incident, "a")
+		e.refuses("to a target with no place for it", notice("a", "k1"), notifiers.ErrNotReceived)
+		e.got(&s.sink, 0)
+		e.notifies("acme", page("a", "p1", alice))
+		e.notifies("globex", notice("a", "k1"))
+		s.set("acme")
+		is("acme", notifiers.Incident, "a")
+		e.notifies("acme", notice("a", "k1"))
+		e.got(&s.sink, 3)
+	}},
 	{"notifiers/guard-dedupe", func(e *env) {
 		_, s := e.adds("a", all, every)
 		for i, n := range []notifiers.Notification{notice("a", "k1"), page("a", "p1", alice)} {
@@ -709,6 +731,21 @@ type sent struct {
 }
 
 func (s *sink) Capabilities() notifiers.Capabilities { return s.can }
+
+// bound is a sink whose notices have a place for some tenants alone.
+type bound struct {
+	sink
+	place map[string]bool // under the mutex of the sink
+}
+
+func (b *bound) Reaches(ctx context.Context) bool {
+	h, _ := tenants.FromContext(ctx)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.place[h.Tenant()]
+}
+
+func (b *bound) set(tenant string) { b.mu.Lock(); defer b.mu.Unlock(); b.place[tenant] = true }
 
 func (s *sink) Send(ctx context.Context, n notifiers.Notification) (string, error) {
 	if s.do != nil {

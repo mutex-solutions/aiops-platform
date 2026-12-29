@@ -45,4 +45,4 @@ requires:
     limiter: ["0.1"]
     metrics: ["0.1"]
     sql: ["0.2"]
-    tenants: ["0.2"]
+    tenants: ["0.3"]

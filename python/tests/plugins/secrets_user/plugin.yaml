@@ -54,4 +54,4 @@ requires:
     "secrets":
       - "0.3"
     "tenants":
-      - "0.2"
+      - "0.3"

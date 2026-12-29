@@ -14,7 +14,7 @@ from ._approval_v0_pb2 import GatesReply, GatesRequest
 
 
 #: The definition of this module, as Identify and the manifest name it.
-DEFINITION = Definition(name="approval", major=0, minor=1, mark="no")
+DEFINITION = Definition(name="approval", major=0, minor=2, mark="no")
 
 #: The hooks that a plugin listens on, with the stages of each in chain order.
 APPROVAL_GATES = Hook(name="approval/gates", stages=("window", "policy"))

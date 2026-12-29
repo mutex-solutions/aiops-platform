@@ -117,6 +117,15 @@ func (x *executor) plan(ctx context.Context, req *executors.PlanRequest) (*execu
 		return nil, err
 	}
 	defer a.close()
+	if x.cfg.RefuseManaged && (req.Action == scale || req.Action == rollback) {
+		o, err := a.get(ctx, at.path())
+		if by := managedBy(o); by != "" {
+			return nil, no(executors.ErrTarget, "a GitOps controller owns the workload (%s) and would undo the change, which this site refuses: make it in the source", by)
+		}
+		if err != nil && codeOf(err) != http.StatusNotFound { // which is said below
+			return nil, err
+		}
+	}
 	// The parameters come last: whoever offers the action asks with none, and hears of the target first.
 	in, err := x.check(req.Action, req.Params)
 	if err != nil {

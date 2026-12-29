@@ -322,6 +322,30 @@ a later reading can change with no change of a definition, and each says which c
   beyond the cap gets a refusal and a note, not an invocation. A follow-up gets no place back for a call refused locally.
   The independent cap at `Invoke` still holds whatever the harness reports.
 
+- **2026-12-29: the time of the last request follows the model** (issue 14; decision 12). Decided under the owner's delegation of 2026-12-05.
+  A question on a model that took 30 seconds for a request made 23 good calls and had no answer: the last request, which writes the whole answer, took
+  more than the minute that the wrap-up keeps. `Budget.Kept` now says how much is kept: three times the longest request of the run until then, never
+  less than the wrap-up, and by itself never more than half of the deadline. The loop reads it after each request.
+  The calls of an answer have ten seconds even where that time has come, as far as the wrap-up leaves them: a model whose first request took more than
+  half of the run would else answer from nothing.
+  - (a) As stated; (b) a longer wrap-up for everybody, which takes the time to read from the models that are fast; (c) a history of the times for each model, over
+    all runs, which is state that a process has to keep and that is wrong after each change of the server. Taken: (a). The longest and not the mean, since
+    the last request is never the shortest one. Three times, since in the run above it took more than twice as long as the others.
+  - What it leaves: the first request is not measured before it ends, and a model that needs more than half of the deadline for one answer has none.
+    Such a site raises the deadline in `runBudgets`. The other harnesses keep the wrap-up of the budget, which the contract asks for as the least.
+  - *Cap of the package*: `harness-native` 600 lines.
+
+- **2026-12-29, second: the last answer knows its length** (issue 57; decisions 5 and 12). Decided under the owner's delegation of 2026-12-05.
+  An answer that reached its bound ended in the middle of a sentence, before the next steps. The bound went to the server and the model did not hear of
+  it. The notice `answer-now` now has the place `{tokens}`, and the words of the shipped pillars ask for the cause and the next steps first.
+  - *The number* is the least of three: the bound of a last answer, what is left of the cap on output, which the gateway holds, and half of what the
+    question leaves of the context, which `Fit` keeps free. So the request never allows less than the model was told, as long as `Fit` finds that room.
+  - *What a model reasons counts.* A server counts it as output, so it uses up the same bound, and the provider plugin reads
+    that count. The words say so, since nobody knows before how much a model will reason. (a) As stated; (b) a lower number that leaves
+    some for it, which is a guess for each model; (c) a higher bound, which a slow model has no time for and which only moves the cut. Taken: (a).
+  - *What it leaves*: no server holds a model to the number, so an answer can still be cut, and it says so by `output-tokens` as before. A run that is offered
+    no tool still gets no notice. A harness in another process has its own prompt.
+
 ## Consequences
 
 - The four rows and the loop can be built now. Nothing in the first release waits for decision 3.

@@ -7,9 +7,11 @@
 # their role, worker. sidecars-static runs in every role, and so does identity-site-operator, by which
 # aiopsctl on the host is known as the user who owns the home (ADR-067 decision 9). From 0.1.1 it holds
 # update-check, which asks the project once a day for the newest version. Its switch is the environment of the
-# server, and enabled of this row (docs/update-check.md; ADR-069).
+# server, and enabled of this row (docs/update-check.md; ADR-069). web is the web interface (ADR-072): it is
+# disabled, since each site names its own address and its client of the issuer (docs/install/web.md).
 - insert:
     - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [edge, api, worker]}
     - {id: operations, plugin: aiops/operations, roles: [worker]}
     - {id: identity-site-operator, plugin: aiops/identity-site-operator, roles: [edge, api, worker]}
     - {id: update-check, plugin: aiops/update-check, roles: [worker]}
+    - {id: web, plugin: aiops/web, roles: [api], enabled: false}

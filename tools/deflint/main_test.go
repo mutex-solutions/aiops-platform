@@ -84,7 +84,7 @@ func TestFiles(t *testing.T) {
 func TestStrays(t *testing.T) {
 	root := t.TempDir()
 	for _, rel := range []string{"sdk/def/x/v0/x.go", "sdk/def/x/v0/fake/fake.go", "sdk/def/x/v0/conformance/c.go",
-		"sdk/def/internal/deftest/d.go", "sdk/def/tenants/v0/internal/i.go", "sdk/def/pluginmanager/v0/wire/w.go", "sdk/def/x/v0/wire/w.go", "sdk/def/identities/v0/internal/i.go", "sdk/def/x/v0/testdata/t.go", "sdk/def/x/v0/fake/notes.txt", "sdk/def/x/v0/internal/i.go",
+		"sdk/def/internal/deftest/d.go", "sdk/def/tenants/v0/internal/i.go", "sdk/def/pluginmanager/v0/wire/w.go", "sdk/def/commands/v0/signin/s.go", "sdk/def/x/v0/wire/w.go", "sdk/def/identities/v0/internal/i.go", "sdk/def/x/v0/testdata/t.go", "sdk/def/x/v0/fake/notes.txt", "sdk/def/x/v0/internal/i.go",
 		"sdk/def/widgets/widgets.go", "sdk/def/widgets/V1/widgets.go", "sdk/def/x/v0/fake/sub/sub.go", "sdk/def/x/v01/x.go"} {
 		write := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(write), 0o755); err != nil {

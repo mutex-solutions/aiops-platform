@@ -724,10 +724,15 @@ var guards = append(append(guarded(), departures...), []check{
 		e.waits("acme", e.ask("why"), harnesses.NoPillar)
 	}},
 	{"harnesses/guard-no-answer", func(e *env) {
-		// A run that gives none has a digest of its steps, and a harness that does not return is left.
+		// A run that gives none has a digest of its steps, and a harness that does not return is left. The run
+		// that follows goes on from what the first one read.
 		e.tool("look", nil)
-		release, late := make(chan struct{}), make(chan error, 1)
+		release, late, history := make(chan struct{}), make(chan error, 1), make(chan harnesses.History, 1)
 		e.harness(e.site.Default, is("one"), func(ctx context.Context, req *harnesses.Request, out harnesses.Sink) error {
+			if req.Task.Follows != "" {
+				history <- req.History
+				return says("because")(ctx, req, out)
+			}
 			if err := looks(ctx, req, out); err != nil {
 				return err
 			}
@@ -749,6 +754,16 @@ var guards = append(append(guarded(), departures...), []check{
 		close(release)
 		if err := <-late; !errors.Is(err, harnesses.ErrEnded) {
 			e.fail("the answer after the end of the run = %v, want ErrEnded", err)
+		}
+		e.budget("acme", quick)
+		next := e.ask("and now")
+		next.Follows = t.Run
+		e.ran("acme", next, harnesses.Done)
+		if h := <-history; len(h.Turns) != 1 || !strings.Contains(harnesses.Text(h.Turns[0].FirstMessage), "hang") || !strings.Contains(h.Turns[0].Answer, "look: ok, up\nlook of acme") {
+			e.fail("a run that follows one with no answer has the history %+v, want what that one read", h)
+		}
+		if rec, err := e.reg.Get(e.as("acme"), t.Run); err != nil || rec.ReadSoFar != "" {
+			e.fail("Get shows what is for the next run: %+v, %v", rec, err)
 		}
 	}},
 	{"harnesses/guard-again", func(e *env) {

@@ -43,4 +43,4 @@ requires:
     echoers: ["0.2"]
     launch: ["0.9"]
     stampers: ["0.2"]
-    tenants: ["0.2"]
+    tenants: ["0.3"]

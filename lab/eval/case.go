@@ -81,6 +81,9 @@ type Set struct {
 	Hash string
 }
 
+// Short is the tag of the cases that a user runs for the board (ADR-070 decision 2).
+const Short = "short"
+
 const (
 	casesDir = "eval/cases"
 	truthDir = "eval/truth"

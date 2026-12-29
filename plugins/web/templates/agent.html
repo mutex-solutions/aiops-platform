@@ -1,0 +1,56 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <div>
+    <a class="up" href="/ui/fleet">All agents</a>
+    <h1>{{.Name}}</h1>
+  </div>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+<div class="facts">
+  {{template "mark" .Heard}}
+  <span>{{if .Seen.IsZero}}No contact yet{{else}}Last contact {{template "seen" .Seen}}{{end}}</span>
+  <span>{{with .Version}}Version {{.}}{{else}}Version not known{{end}}</span>
+</div>
+<div class="split">
+  <section class="lead panel" aria-labelledby="config">
+    <h2 id="config">Configuration</h2>
+    <div class="body">
+      <p>{{template "mark" .Config}}</p>
+      {{with .Error}}<div class="notice bad"><p><strong>The agent says why</strong></p><p>{{.}}</p></div>{{end}}
+      {{with .Withheld}}<div class="notice"><p><strong>A new configuration is withheld, and the agent keeps what it runs</strong></p><p>{{.}}</p></div>{{end}}
+      {{with .Hash}}<dl class="pairs small"><div><dt>Served last</dt><dd><code>{{.}}</code></dd></div></dl>{{end}}
+    </div>
+  </section>
+
+  <div class="side stack">
+    <section class="panel" aria-labelledby="facts">
+      <h2 id="facts">What it is</h2>
+      <div class="body"><dl class="pairs small">
+        <div><dt>Kind</dt><dd>{{.Kind}}</dd></div>
+        {{with .System}}<div><dt>System</dt><dd>{{.}}</dd></div>{{end}}
+        {{with .Cluster}}<div><dt>Cluster</dt><dd>{{.}}</dd></div>{{end}}
+        <div><dt>Enrolled</dt><dd>{{template "at" .Enrolled}}</dd></div>
+        <div><dt>Id</dt><dd><code>{{.ID}}</code></dd></div>
+      </dl></div>
+    </section>
+  </div>
+
+  <div class="rest stack">
+    <section class="panel" aria-labelledby="documents">
+      <h2 id="documents">Documents that select it</h2>
+      {{with .Documents}}{{if .Note}}{{template "note" .Note}}{{else if .List}}{{template "documents" .List}}{{else}}{{template "note" "No published document selects this agent, by what it said of itself last."}}{{end}}{{end}}
+    </section>
+
+    <section class="panel" aria-labelledby="history">
+      <h2 id="history">History <span>UTC, the newest first</span></h2>
+      {{with .History.Note}}{{template "note" .}}{{end}}
+      <ol class="line exact">
+        {{range .History.List}}<li{{if .Author}} class="person"{{end}}><time datetime="{{iso .At}}">{{short .At}}</time><div><p>{{if .Name}}{{.Name}}, revision {{.Number}}: {{.Did}}{{if .Off}}, switched off{{end}}{{else}}The agent is enrolled{{end}}</p>{{with .Author}}<p class="quiet small">{{name .}}</p>{{end}}</div></li>
+        {{end}}
+      </ol>
+      <p class="foot">{{if .History.Capped}}The list is cut: older revisions are not here. {{end}}These are the revisions of the documents that select it now, and its enrolment. A revision here may not have reached the agent: what it said last stands above.</p>
+    </section>
+  </div>
+</div>
+{{end}}{{end}}

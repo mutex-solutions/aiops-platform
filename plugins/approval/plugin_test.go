@@ -14,6 +14,7 @@ import (
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/approval/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/approval/v0/conformance"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
+	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
 	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
 	jobsfake "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0/fake"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
@@ -55,7 +56,16 @@ func TestConfigIsChecked(t *testing.T) {
 // running is a site with a consumer of the row, for which ann and bob may decide.
 func running(t *testing.T) (*site, def.Approval) {
 	t.Helper()
-	s := newSite(t, conformance.Config(conformance.Table()))
+	s, floor := runningWith(t, conformance.Table())
+	for _, who := range []string{"fake#ann", "fake#bob"} {
+		s.Tenants.Bind("acme", who, tenants.Approver)
+	}
+	return s, floor
+}
+
+func runningWith(t *testing.T, table def.Table, authz ...kernel.Plugin) (*site, def.Approval) {
+	t.Helper()
+	s := newSite(t, conformance.Config(table), authz...)
 	s.Composition.Commit(composition.Generation{Scope: composition.ScopeProcess})
 	var floor def.Approval
 	f := s.Root.Plugin(kernel.Define(kernel.Plugin{ID: "aiops-test/consumer", Inject: []kernel.Dep{kernel.Need(def.Key)},
@@ -63,10 +73,75 @@ func running(t *testing.T) (*site, def.Approval) {
 	if err := f.Await(t.Context()); err != nil || floor == nil {
 		t.Fatalf("the consumer: %v", err)
 	}
-	for _, who := range []string{"fake#ann", "fake#bob"} {
-		s.Tenants.Bind("acme", who, tenants.Approver)
-	}
 	return s, floor
+}
+
+// byGroup is an authz in which the group approvers makes an approver: that of the caller for himself, and behind
+// his request what was seen last, as aiops/tenant-directory has it (ADR-071 decisions 5 and 6).
+type byGroup map[string]bool // who was seen in it last
+
+func (g byGroup) Roles(ctx context.Context, subject string) ([]tenants.Role, error) {
+	if who, _ := identities.FromContext(ctx); who.Subject() == subject {
+		g[subject] = slices.Contains(who.Groups(), "approvers")
+	} else if !tenants.OfLastSeen(ctx) {
+		return nil, nil
+	}
+	if !g[subject] {
+		return nil, nil
+	}
+	return []tenants.Role{tenants.Approver}, nil
+}
+
+func (g byGroup) Check(ctx context.Context, subject string, p tenants.Permission) error {
+	if held, _ := g.Roles(ctx, subject); !slices.ContainsFunc(held, func(r tenants.Role) bool { return r.Allows(p) }) {
+		return tenants.ErrDenied
+	}
+	return nil
+}
+
+// A vote that somebody has by his group holds while others vote and until the action, at a tier that asks for the
+// role too, and lapses once what was seen of him does. Who asks has no vote by a group either, and one that nobody
+// saw in a request, as from a chat service, has none by what was seen last.
+func TestAVoteByGroup(t *testing.T) {
+	seen := byGroup{}
+	table := conformance.Table()
+	for n, tier := range table.Tiers {
+		tier.Roles = []string{string(tenants.Approver)}
+		table.Tiers[n] = tier
+	}
+	_, floor := runningWith(t, table, kernel.Define(kernel.Plugin{ID: "aiops-test/authz", Provides: []kernel.AnyKey{tenants.AuthzKey},
+		Apply: func(c *kernel.Context, _ any) error { return tenants.AuthzKey.Provide(c, tenants.Authz(seen)) }}))
+	as := tenantsfake.As(t.Context(), "acme")
+	k, err := floor.Request(as, conformance.Request(1, 3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	votes := func(name string, groups ...string) (def.Ticket, error) {
+		by := identitiesfake.CallerOf("acme", identities.Claim{Issuer: identitiesfake.Issuer, Subject: name, Verified: true, Groups: groups})
+		return floor.Decide(identities.With(as, by), k.ID, by, def.VoteApprove, k.Digest, "test", "")
+	}
+	if _, err := votes("alice", "approvers"); !errors.Is(err, def.ErrRequester) {
+		t.Errorf("the vote of who asks, by a group = %v, want ErrRequester", err)
+	}
+	if _, err := votes("cat", "others"); !errors.Is(err, tenants.ErrDenied) {
+		t.Errorf("a vote with no group = %v, want ErrDenied", err)
+	}
+	if got, err := votes("ann", "approvers"); err != nil || got.State != def.Open {
+		t.Fatalf("the first vote leaves %+v, %v", got, err)
+	}
+	if _, err := floor.Decide(as, k.ID, identitiesfake.Caller("acme", "bob", true), def.VoteApprove, k.Digest, "chat", ""); !errors.Is(err, tenants.ErrDenied) {
+		t.Errorf("a vote with no request behind it = %v, want ErrDenied", err)
+	}
+	if got, err := votes("bob", "approvers"); err != nil || got.State != def.Approved {
+		t.Fatalf("the second vote leaves %+v, %v; want the first one to count", got, err)
+	}
+	if got, err := floor.Recheck(as, k.ID); err != nil || got.State != def.Approved {
+		t.Errorf("before the action the ticket is %+v, %v", got, err)
+	}
+	seen["fake#ann"] = false // her line is older than a day, or a newer token of hers lacks the group
+	if got, err := floor.Recheck(as, k.ID); err != nil || got.State != def.Open || !slices.Equal(got.Approvers(), []string{"fake#bob"}) {
+		t.Errorf("once a vote lapsed the ticket is %+v, %v; want it open with that of bob", got, err)
+	}
 }
 
 // Each ticket has a sweep of its own at the end of its time, written with it, and one that is open
@@ -98,7 +173,7 @@ func TestEachTicketIsSweptAtItsEnd(t *testing.T) {
 	if got, err := floor.Get(ctx, a.ID); err != nil || got.State != def.Open || len(waiting()) != 2 {
 		t.Errorf("a sweep that came early leaves %+v, %v and %d sweeps", got, err, len(waiting()))
 	}
-	if _, err := floor.Decide(ctx, a.ID, identitiesfake.Caller("acme", "ann", true), def.VoteApprove, a.Digest, "test"); err != nil {
+	if _, err := floor.Decide(ctx, a.ID, identitiesfake.Caller("acme", "ann", true), def.VoteApprove, a.Digest, "test", ""); err != nil {
 		t.Fatal(err)
 	}
 	s.Tenants.Bind("acme", "fake#ann", tenants.Viewer)
@@ -122,6 +197,26 @@ func (s *site) directory(t *testing.T) (d tenants.Tenants) {
 		t.Fatal(err)
 	}
 	return d
+}
+
+// A ticket from before version 2 of the schema says of nothing what it stands for, and is voted on as before.
+func TestATicketOfTheVersionBefore(t *testing.T) {
+	s, floor := running(t)
+	ctx := tenantsfake.As(t.Context(), "acme")
+	q := conformance.Request(1, 1)
+	q.For = def.Matter{Kind: def.ForChange, ID: "c-1"}
+	a, err := floor.Request(ctx, q)
+	if err != nil || a.For.ID != "c-1" {
+		t.Fatalf("Request = %+v, %v", a, err)
+	}
+	s.exec("acme", "UPDATE approval_request SET stands_for = DEFAULT")
+	old, err := floor.Get(ctx, a.ID)
+	if err != nil || old.For.Kind != "" || old.For.ID != "" {
+		t.Fatalf("Get = %+v, %v; want a ticket that says nothing", old, err)
+	}
+	if got, err := floor.Decide(ctx, a.ID, identitiesfake.Caller("acme", "ann", true), def.VoteApprove, a.Digest, "test", old.Revision()); err != nil || got.State != def.Approved {
+		t.Errorf("a vote on it = %+v, %v", got, err)
+	}
 }
 
 // A sweep ends more tickets than one page holds, each once.
@@ -161,7 +256,7 @@ func TestTheWaitIsMeasured(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, who := range []string{"ann", "bob"} {
-		if _, err := floor.Decide(ctx, a.ID, identitiesfake.Caller("acme", who, true), def.VoteApprove, a.Digest, "test"); err != nil {
+		if _, err := floor.Decide(ctx, a.ID, identitiesfake.Caller("acme", who, true), def.VoteApprove, a.Digest, "test", ""); err != nil {
 			t.Fatal(err)
 		}
 	}

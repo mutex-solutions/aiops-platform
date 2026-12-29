@@ -211,7 +211,7 @@ func TestConformance(t *testing.T) { conformance.Run(t, MountIdentities) }
 func MountIdentities(t *testing.T) (conformance.Subject, *kernel.Root) {
 	s := around(t, nil, false)
 	s.people.links["UALICE"] = chatsurfaces.Link{Issuer: "idp", Subject: "alice", Verified: true}
-	s.people.mails["UBOB"] = "bob@example.com"
+	s.people.mails["UROBERTSON"] = "bob@example.com"
 	s.dir.Bind("globex", "idp#bob@example.com", tenants.Operator)
 	stands := func(who string) *http.Request {
 		r := httptest.NewRequest("GET", "/", nil)
@@ -221,7 +221,7 @@ func MountIdentities(t *testing.T) (conformance.Subject, *kernel.Root) {
 	return conformance.Contribution(s.row, conformance.Credentials{
 		Valid: map[string]conformance.Valid{
 			"a verified link":     {Request: stands("acme UALICE"), Claim: identities.Claim{Tenant: "acme", Issuer: "idp", Subject: "alice", Verified: true}},
-			"a link by address":   {Request: stands("globex UBOB"), Claim: identities.Claim{Tenant: "globex", Issuer: "idp", Subject: "bob@example.com"}},
+			"a link by address":   {Request: stands("globex UROBERTSON"), Claim: identities.Claim{Tenant: "globex", Issuer: "idp", Subject: "bob@example.com"}},
 			"the same in another": {Request: stands("globex UALICE"), Claim: identities.Claim{Tenant: "globex", Issuer: "idp", Subject: "alice", Verified: true}},
 		},
 		Expired: conformance.Bad{Absent: "a link has no end"}, Forged: conformance.Bad{Absent: "nobody but chat says who sent an envelope"},
@@ -460,6 +460,7 @@ func (s *site) address(person string) string {
 	if err := r.Message.Check(); err != nil {
 		s.Error(err)
 	}
+	// The address is random text, so a name of four letters stood in it by chance once.
 	if strings.Contains(r.Message.Actions[0].URL, person) {
 		s.Error("the address names the person")
 	}
@@ -493,8 +494,8 @@ func TestSignIn(t *testing.T) {
 		t.Errorf("alice is %+v, %v", by, err)
 	}
 	// The same account for another user of Slack.
-	s.slack.who["sub"] = "UBOB"
-	if code, page := s.signs(&browser{s: s}, s.address("UBOB")); code != http.StatusConflict || s.people.link("UBOB") != (chatsurfaces.Link{}) {
+	s.slack.who["sub"] = "UROBERTSON"
+	if code, page := s.signs(&browser{s: s}, s.address("UROBERTSON")); code != http.StatusConflict || s.people.link("UROBERTSON") != (chatsurfaces.Link{}) {
 		t.Errorf("a second user with the account of alice: %d %s", code, page)
 	}
 }

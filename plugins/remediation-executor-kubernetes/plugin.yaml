@@ -47,6 +47,8 @@ configSchema:
     maxReplicas:
       default: 100
       type: integer
+    refuseManaged:
+      type: boolean
     window:
       default: 15m
       pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$

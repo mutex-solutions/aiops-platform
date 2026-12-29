@@ -5,6 +5,7 @@ package commandask_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ import (
 	commands "github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0/fake"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0/signin"
 	dialerfake "github.com/mutex-solutions/aiops-platform/sdk/def/dialer/v0/fake"
 	harnesses "github.com/mutex-solutions/aiops-platform/sdk/def/harnesses/v0"
 	tools "github.com/mutex-solutions/aiops-platform/sdk/def/tools/v0"
@@ -68,6 +70,10 @@ func newAPI(t *testing.T) *api {
 			return
 		}
 		a.asked = append(a.asked, q)
+		if r.Method == http.MethodDelete && a.fail == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if a.fail != nil {
 			a.fail(w)
 			return
@@ -164,7 +170,7 @@ func TestTheEndOfARun(t *testing.T) {
 	}{
 		"another harness": {harnesses.Result{Run: "run-1", StoppedBy: harnesses.Done, Harness: "harness-native", Instead: "harness-external", Answer: &harnesses.Answer{Text: "a\x1b[2Kb"}}, 0, "a\uFFFD[2Kb\n", "in place of harness-external"},
 		"a cap":           {harnesses.Result{Run: "run-1", StoppedBy: harnesses.Steps, Answer: &harnesses.Answer{Text: "so far"}}, 0, "so far\n", "incomplete: the run was stopped by steps"},
-		"no answer":       {harnesses.Result{Run: "run-1", StoppedBy: harnesses.Failed, Digest: "It read [r1].", Failure: "the far end\x1b"}, 1, "", "It read [r1].\n"},
+		"no answer":       {harnesses.Result{Run: "run-1", StoppedBy: harnesses.Failed, Digest: "It read [r1].", Failure: "the far end\x1b"}, 1, "", "It read [r1].\naiopsctl ask --follows run-1 goes on from what it read\n"},
 	} {
 		a := newAPI(t)
 		a.end = &c.end
@@ -172,6 +178,26 @@ func TestTheEndOfARun(t *testing.T) {
 		if code != c.code || out != c.out || !strings.Contains(errOut, c.err) || strings.Contains(out+errOut, "\x1b") {
 			t.Errorf("%s: exit %d, %q, %q; want %d, %q and %q", name, code, out, errOut, c.code, c.out, c.err)
 		}
+	}
+}
+
+// A person knows from the start how to come back to a run, and may end one.
+func TestARunThatGoesOn(t *testing.T) {
+	a := newAPI(t)
+	if code, _, errOut := dispatch(t, a, nil, at(a), "ask", "why?"); code != 0 || !strings.HasPrefix(errOut, "run run-1: it goes on without this command; --run shows it again, and --cancel ends it\n") {
+		t.Errorf("a question: exit %d, %q; want the id of the run first", code, errOut)
+	}
+	if code, out, errOut := dispatch(t, a, nil, at(a), "ask", "--cancel", "run-1"); code != 0 || out != "" || errOut != "the run run-1 has ended\n" || !reflect.DeepEqual(a.asked[1], asked{"DELETE /v1/ask/run-1", "Bearer " + secret, nil}) {
+		t.Errorf("--cancel: exit %d, %q, %q; asked %+v", code, out, errOut, a.asked[1:])
+	}
+	for _, argv := range [][]string{{"ask", "why?", "--cancel", "run-1"}, {"ask", "--run", "run-1", "--cancel", "run-1"}} {
+		if code, _, errOut := dispatch(t, a, nil, at(a), argv...); code != 2 || len(a.asked) != 2 {
+			t.Errorf("%q: exit %d, %q; want a usage error", argv, code, errOut)
+		}
+	}
+	a.fail = func(w http.ResponseWriter) { http.Error(w, "another process works the run", http.StatusConflict) }
+	if code, _, errOut := dispatch(t, a, nil, at(a), "ask", "--cancel", "run-1"); code != 1 || !strings.Contains(errOut, "another process works the run") {
+		t.Errorf("a run elsewhere: exit %d, %q; want why it goes on", code, errOut)
 	}
 }
 
@@ -202,6 +228,28 @@ func TestARefusalSaysWhy(t *testing.T) {
 		if code, out, errOut := dispatch(t, a, nil, at(a), "ask", "why?"); code != 1 || out != "" || !strings.Contains(errOut, c.want) || len(a.asked) != 1 {
 			t.Errorf("%s: exit %d, %q, %q after %d calls; want %q", name, code, out, errOut, len(a.asked), c.want)
 		}
+	}
+}
+
+// With nothing in the environment the site and the token are those of aiopsctl login.
+func TestTheSignInIsUsed(t *testing.T) {
+	a, env := newAPI(t), map[string]string{"HOME": t.TempDir()}
+	inv := commands.Invocation{Env: func(name string) (string, bool) { v, ok := env[name]; return v, ok }}
+	dir, unlock, err := signin.Lock(t.Context(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	at, err := signin.Address(a.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(signin.Kept{Token: secret, Ends: time.Now().Add(time.Hour)})
+	if err := errors.Join(err, signin.Write(signin.File(dir, at), b), signin.Write(signin.Last(dir), []byte(at.String()))); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := dispatch(t, a, nil, env, "ask", "why?"); code != 0 || len(a.asked) != 1 || a.asked[0].token != "Bearer "+secret {
+		t.Errorf("exit %d, %s; asked %+v", code, errOut, a.asked)
 	}
 }
 

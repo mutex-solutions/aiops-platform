@@ -1,12 +1,13 @@
-usage: aiopsctl ask [<question>] [--pillar <id>] [--about <reference>] [--follows <run>] [--run <run>] [--quiet]
+usage: aiopsctl ask [<question>] [--pillar <id>] [--about <reference>] [--follows <run>] [--run <run>] [--cancel <run>] [--quiet]
 
 Ask the agent of a pillar a question, and print its answer with what it cites.
 
 Flags:
   --pillar <id>        whose agent is asked (default: that of the site)
   --about <reference>  what the question is about, an entity or an incident
-  --follows <run>      go on from the question and the answer of this run
+  --follows <run>      go on from this run: its question, and its answer or what it read without one
   --run <run>          ask nothing, and show this run again, from its start to its end
+  --cancel <run>       ask nothing, and end this run, which else goes on when this command is cut off
   --quiet              say nothing of what the run does
 
 Exit codes:

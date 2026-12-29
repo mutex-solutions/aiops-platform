@@ -79,6 +79,7 @@ func TestNoSecretIsRead(t *testing.T) {
 		{"operation": "get", "kind": "Pod", "namespace": "shop/secrets/db?x=", "name": "x"},
 		{"operation": "get", "kind": "Namespace", "name": "shop/secrets"},
 		{"operation": "logs", "namespace": "shop", "pod": "../secrets/db", "container": "app", "since": "2026-12-23T07:00:00Z", "limit": 1},
+		{"operation": "node", "name": "../secrets/db", "since": "2026-12-23T07:00:00Z", "limit": 1},
 	} {
 		if err := spec.CheckArgs(requests([]object{args})[0].Args); err == nil {
 			t.Errorf("the spec takes %v", args)
@@ -243,6 +244,11 @@ func TestTheAnswerOfEachOperation(t *testing.T) {
 			"- revision 40, checkout-old, made 2026-12-20T07:00:00Z, 0 of 0 ready\n  app: image checkout:2.8.1, limits memory:1Gi",
 			"https://k.example.com/shop/Deployment/checkout?op=rollout&from=&to=", nil,
 			[]string{"GET /apis/apps/v1/namespaces/shop/deployments/checkout", "GET /apis/apps/v1/namespaces/shop/replicasets?labelSelector=app=checkout"}},
+		{"starts and ends on the node node-1 from 2026-12-23T07:00:00Z to 2026-12-23T08:00:00Z", "2026-12-23T07:41:10Z Pod infra/agent-1, container agent: ended, OOMKilled, exit code 137\n" +
+			"2026-12-23T07:41:12Z Pod infra/agent-1, container agent: restarted (restart 2)",
+			"https://k.example.com//Node/node-1?op=node&from=2026-12-23T07%3A00%3A00Z&to=2026-12-23T08%3A00%3A00Z",
+			[]string{"Of a container the cluster keeps the last two runs, and of a pod that is gone the events alone, for an hour by default."},
+			[]string{"GET /api/v1/pods?fieldSelector=spec.nodeName=node-1", "GET /api/v1/events?fieldSelector=source=kubelet"}},
 	} {
 		before := len(srv.requests())
 		r, err := s.call(t.Context(), "acme", c[i])
@@ -271,6 +277,63 @@ func TestTheAnswerOfEachOperation(t *testing.T) {
 			t.Fatalf("%v outlived the calls", s.dialer.Inventory())
 		}
 	}
+}
+
+// A program that attaches to every new process of its node was killed for its memory each time that other pods started there. The
+// killed pod shows none of that. One of the two others is gone, and the events alone have it.
+func TestWhatStartedOnTheNodeOfAKill(t *testing.T) {
+	event := func(uid, kind, name, host, reason, message, at string) string {
+		return fmt.Sprintf(`{"metadata":{"name":"e","namespace":"jobs"},"involvedObject":{"kind":%q,"name":%q,"uid":%q},"source":{"component":"kubelet","host":%q},"type":"Normal","reason":%q,"message":%q,"lastTimestamp":%q}`,
+			kind, name, uid, host, reason, message, at)
+	}
+	job := func(uid, name, node, started, ended string) string {
+		return fmt.Sprintf(`{"metadata":{"name":%q,"namespace":"jobs","uid":%q},"spec":{"nodeName":%q},"status":{"initContainerStatuses":[{"name":"wait","state":{"waiting":{"reason":"PodInitializing"}}}],`+
+			`"containerStatuses":[{"name":"run","state":{"terminated":{"exitCode":0,"reason":"Completed","startedAt":%q,"finishedAt":%q}}}]}}`, name, uid, node, started, ended)
+	}
+	srv := serve(t)
+	srv.add("/api/v1/pods", agent, job("j1", "report", "node-1", "2026-12-23T07:41:04Z", "2026-12-23T07:43:00Z"), job("j2", "elsewhere", "node-2", "2026-12-23T07:41:05Z", "2026-12-23T07:41:06Z"),
+		`{"metadata":{"name":"loops","namespace":"jobs","uid":"j3"},"spec":{"nodeName":"node-1"},"status":{"containerStatuses":[{"name":"run","restartCount":4,"state":{"waiting":{"reason":"CrashLoopBackOff"}},`+
+			`"lastState":{"terminated":{"exitCode":1,"startedAt":"2026-12-23T07:20:00Z","finishedAt":"2026-12-23T07:20:01Z"}}}]}}`)
+	srv.add("/api/v1/events", event("j1", "Pod", "report", "node-1", "Started", "Started container run", "2026-12-23T07:41:04Z"),
+		event("j9", "Pod", "sync", "node-1", "Started", "Started container run", "2026-12-23T07:40:49Z"), event("j9", "Pod", "sync", "node-1", "Pulled", "pulled", "2026-12-23T07:40:48Z"),
+		event("j8", "Pod", "other", "node-2", "Started", "Started container run", "2026-12-23T07:40:50Z"),
+		event("node-1", "Node", "node-1", "node-1", "SystemOOM", "System OOM encountered,\nvictim process: agent", "2026-12-23T07:41:10Z"))
+	s := open(t, srv, nil)
+	asks := func(more object) object {
+		out := object{"operation": "node", "name": "node-1", "since": "2026-12-23T07:20:00Z", "limit": 20}
+		for k, v := range more {
+			out[k] = v
+		}
+		return out
+	}
+	const kill = "2026-12-23T07:41:10Z Pod infra/agent-1, container agent: ended, OOMKilled, exit code 137\n2026-12-23T07:41:10Z Normal Node node-1 SystemOOM: System OOM encountered, victim process: agent\n"
+	got := s.ends(tools.OK, asks(object{"until": "2026-12-23T07:41:12Z"}))
+	holdsAll(t, got, "from 2026-12-23T07:20:00Z to 2026-12-23T07:41:12Z, read at", "\n2026-12-23T07:20:00Z Pod jobs/loops, container run: restarted (restart 4)\n"+
+		"2026-12-23T07:20:01Z Pod jobs/loops, container run: ended, no reason given, exit code 1\n"+
+		"2026-12-23T07:40:49Z Normal Pod sync Started: Started container run\n2026-12-23T07:41:04Z Pod jobs/report, container run: started\n"+kill+
+		"2026-12-23T07:41:12Z Pod infra/agent-1, container agent: restarted (restart 2)\n")
+	holdsNone(t, got, "hunter2", "elsewhere", "other", "Completed", "Pulled")
+
+	got = s.ends(tools.OK, asks(object{"until": "2026-12-23T09:00:00Z", "limit": 1})) // the future is now
+	holdsAll(t, got, "to 2026-12-23T08:00:00Z", "\n2026-12-23T07:43:00Z Pod jobs/report, container run: ended, Completed, exit code 0\n", "The last 1 are shown, and the node has 7 earlier ones in this time.")
+	holdsAll(t, s.ends(tools.OK, asks(object{"since": "2026-12-23T07:50:00Z"})), tools.Nothing, "Nothing started or ended on the node in this time.")
+	holdsAll(t, s.ends(tools.OK, asks(object{"name": "node-9"})), tools.Nothing, "No pod is on a node of this name.")
+
+	// Without the events the pods still say when they started, and without the pods there is no answer.
+	refuses := func(what string) {
+		srv.answers(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, what) {
+				status(w, 403, "Forbidden", `User "reader" cannot list resource `+what)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"items":[` + agent + `]}`))
+		})
+	}
+	refuses("/events")
+	holdsAll(t, s.ends(tools.OK, asks(nil)), "ended, OOMKilled", "The events are not read. ", "cannot list resource /events")
+	refuses("/pods")
+	holdsAll(t, s.ends(tools.Refused, asks(nil)), "cannot list resource /pods")
 }
 
 // The rest of what an answer says: that there is more, that there is nothing, and what was left out.

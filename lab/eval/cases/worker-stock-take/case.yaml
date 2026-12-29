@@ -2,6 +2,7 @@
 version: 1
 id: worker-stock-take
 target: none
+tags: [short]
 needs: [cluster]
 path: app
 inject:   {run: inject.sh, timeout: 2m}

@@ -49,6 +49,12 @@ affinity: {{ toYaml . | nindent 2 }}
 {{- end }}
 {{- end }}
 
+{{/* The Secret of the site with the key of the model, empty where the values name none. The values of an
+older release have no apiKey, and checks.yaml refuses what is no map. */}}
+{{- define "aiops.modelSecret" -}}
+{{- with .Values.kernel.model.apiKey }}{{ if kindIs "map" . }}{{ .secret }}{{ end }}{{ end }}
+{{- end }}
+
 {{- define "aiops.claim" -}}
 accessModes: [ReadWriteOnce]
 {{- with .storageClass }}

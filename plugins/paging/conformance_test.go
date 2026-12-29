@@ -140,6 +140,7 @@ type site struct {
 	fiber   *kernel.Fiber
 	tenants *tenantsfake.Fake
 	clk     *clockfake.Clock
+	comp    *compositionfake.Reader
 	jobs    *jobsfake.Fake
 	http    *httpfake.Fake
 	outbox  *eventsfake.Fake
@@ -177,7 +178,8 @@ func newSite(t *testing.T, cfg map[string]any) *site {
 	s.http, web = httpfake.New()
 	s.tenants, dir = tenantsfake.New()
 	s.outbox, outbox = eventsfake.New()
-	_, comp := compositionfake.New()
+	var comp kernel.Plugin
+	s.comp, comp = compositionfake.New()
 	_, store := kvfake.NewWith(s.clk.Now)
 	_, well := healthfake.New()
 	kerneltest.Mount(s.root, clk, work, dir, outbox, comp, store, well, db.Plugin)

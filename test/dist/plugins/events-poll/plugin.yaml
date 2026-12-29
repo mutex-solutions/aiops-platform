@@ -44,4 +44,4 @@ requires:
     events: ["0.2"]
     launch: ["0.9"]
     sql: ["0.2"]
-    tenants: ["0.2"]
+    tenants: ["0.3"]

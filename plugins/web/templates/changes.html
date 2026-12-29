@@ -1,0 +1,24 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <h1>Changes</h1>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+<section class="panel" aria-label="Changes, the newest first">
+  {{with .Changes}}{{if .Note}}{{template "note" .Note}}{{else}}
+  {{if .List}}<ul class="rows">
+    {{range .List}}{{template "changeRow" .}}{{end}}
+  </ul>{{else}}{{template "note" "Nobody has asked for a change."}}{{end}}{{end}}{{end}}
+  <p class="foot">{{if .After}}<a href="/ui/changes">The newest</a>. {{end}}{{if .Older}}The list is cut. <a href="/ui/changes?after={{.Older}}">Older changes</a>. {{end}}A change that is written is not a problem that is solved.{{if .Tickets}} <a href="/ui/approvals">Tickets that wait for a vote</a>{{end}}</p>
+</section>
+{{end}}{{end}}
+
+{{define "changeRow"}}<li>
+      <span class="badge" title="Level {{.Tier}}">L{{.Tier}}</span>
+      <div class="what">
+        <a href="/ui/changes/{{.ID}}">{{.Action}}</a>
+        <p class="quiet">{{.Where}}</p>
+        <p>{{template "mark" .State}}</p>
+      </div>
+      <p class="when">Asked {{template "at" .Created}}</p>
+    </li>{{end}}

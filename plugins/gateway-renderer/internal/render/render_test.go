@@ -35,7 +35,7 @@ func sample() Input {
 			"traces-store": "traces-store:3200", "traces-store.distributor": "traces-store:4318", "profiles-store": "profiles-store:4040", "kernel-edge": "kernel:8082"},
 		EdgeAuthority: "/etc/gateway-tls/edge-ca.pem",
 		Listeners:     Listeners{Public: "0.0.0.0:8443", Internal: "0.0.0.0:8444", Cert: "/etc/gateway-tls/tls.crt", Key: "/etc/gateway-tls/tls.key", ProxyProtocol: true},
-		CacheSize:     250000, AuthRate: 500, Dir: "/etc/gateway", Node: "gateway", Admin: 9901,
+		CacheSize:     250000, AuthRate: 500, Dir: "/etc/gateway", Node: "gateway", Admin: 9901, Release: "0.2.0",
 	}
 }
 
@@ -134,6 +134,7 @@ func TestTheVersionNamesTheContent(t *testing.T) {
 		"the authority":    func(in *Input) { in.EdgeAuthority = "/etc/gateway-tls/next-ca.pem" },
 		"the cache":        func(in *Input) { in.CacheSize++ },
 		"the certificates": func(in *Input) { in.Listeners.Cert = "/etc/gateway-tls/next.crt" },
+		"the release":      func(in *Input) { in.Release = "0.2.1" },
 	} {
 		in := sample()
 		change(&in)
@@ -219,6 +220,60 @@ func TestRenderRefuses(t *testing.T) {
 		change(&in)
 		if f, err := Render(in); err == nil || f.Version != "" {
 			t.Errorf("Render with %s = %q, %v; want an error", name, f.Version, err)
+		}
+	}
+}
+
+// The page stands at / of the public listener alone, and every path that no route has keeps its 404.
+func TestThePageAtTheRoot(t *testing.T) {
+	routes := func(in Input) (public, internal []map[string]any) {
+		var file struct {
+			Resources []struct {
+				Name   string
+				Chains []struct {
+					Filters []struct {
+						Config struct {
+							Routes struct {
+								Hosts []struct{ Routes []map[string]any } `json:"virtual_hosts"`
+							} `json:"route_config"`
+						} `json:"typed_config"`
+					}
+				} `json:"filter_chains"`
+			}
+		}
+		if err := json.Unmarshal(render(t, in).Listener, &file); err != nil {
+			t.Fatal(err)
+		}
+		last := func(i int) []map[string]any {
+			c := file.Resources[i].Chains
+			return c[len(c)-1].Filters[0].Config.Routes.Hosts[0].Routes
+		}
+		return last(0), last(1)
+	}
+	at := func(routes []map[string]any) (page string) {
+		for _, r := range routes {
+			if m := r["match"].(map[string]any); m["path"] == "/" {
+				page = fmt.Sprint(r["direct_response"], r["response_headers_to_add"])
+			}
+		}
+		if none := fmt.Sprint(routes[len(routes)-1]["match"], routes[len(routes)-1]["direct_response"]); none != "map[prefix:/] map[status:404]" {
+			t.Errorf("a path of no route is answered by %s", none)
+		}
+		return page
+	}
+	in := sample()
+	public, internal := routes(in)
+	if page := at(public); !strings.Contains(page, "status:200") || !strings.Contains(page, "text/html") || !strings.Contains(page, "<p>Version 0.2.0</p>") || !strings.Contains(page, "/docs/install/self-host-full.md") {
+		t.Errorf("the page is %s", page)
+	}
+	if page := at(internal); page != "" {
+		t.Errorf("the internal listener has the page %s", page)
+	}
+	for release, want := range map[string]string{"": "", "<b>": "<p>Version &lt;b&gt;</p>"} {
+		in.Release = release
+		public, _ = routes(in)
+		if page := at(public); !strings.Contains(page, want) || strings.Contains(page, "Version") != (want != "") {
+			t.Errorf("with the release %q the page is %s", release, page)
 		}
 	}
 }

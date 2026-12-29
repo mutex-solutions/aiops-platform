@@ -4,6 +4,8 @@ package keklocalfile_test
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
@@ -77,8 +79,26 @@ func TestDrainedStaysFalseAcrossARestart(t *testing.T) {
 	}
 }
 
+// A store of secrets that takes text alone holds the key in base64. It is the same key, so a site may go from one
+// form to the other.
+func TestTheKeyInBase64IsTheSameKey(t *testing.T) {
+	ctx, dek := tenantsfake.As(t.Context(), "acme"), []byte("the data key of a tenant")
+	wrapped, err := use(t, mountKey(t, key(1)).Root).Wrap(ctx, dek)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := base64.StdEncoding.EncodeToString([]byte(key(1)))
+	for _, form := range []string{text, text + "\n", text + "\r\n"} {
+		if got, err := use(t, mountKey(t, form).Root).Unwrap(ctx, wrapped); err != nil || !bytes.Equal(got, dek) {
+			t.Errorf("Unwrap under the key as a text of %d characters = %d bytes, %v; want the data key", len(form), len(got), err)
+		}
+	}
+}
+
 func TestShortKeyIsRefusedWithoutItsValue(t *testing.T) {
-	for _, bad := range []string{"", "seven-7", strings.Repeat("k", 31), strings.Repeat("k", 33), strings.Repeat("ab", 32)} {
+	text := base64.StdEncoding.EncodeToString([]byte(key(1)))
+	for _, bad := range []string{"", "seven-7", strings.Repeat("k", 31), strings.Repeat("k", 33), strings.Repeat("ab", 32),
+		hex.EncodeToString([]byte(key(1))), strings.TrimRight(text, "="), text[:42] + "B=", " " + text, base64.StdEncoding.EncodeToString([]byte(key(1) + "k"))} {
 		_, err := keklocalfile.Plugin.Decode(map[string]any{"key": bad})
 		if err == nil || !strings.Contains(err.Error(), "key must be 32 bytes") {
 			t.Errorf("Decode of a key of %d bytes = %v; want a refusal", len(bad), err)

@@ -646,6 +646,7 @@ N5 a second process on the same database is not ready and names `composer`.
   - **The config names an administrator once** (decision 12). A site whose first boot named a wrong issuer, or gave the right person the role `viewer`, was locked out for good: the tenant had a binding, so the corrected config was passed over without a word, and no route lets in anybody who could repair it. A pair is
     now given its role at the first start whose config names it, with its record, whatever else the tenant or the platform has. `named_admin` keeps which pairs were named, so a role that the API took back stays so, and each start warns of a pair of the config that is not bound any more. (a) As stated; (b) the pairs of `tenant-admin` alone while
     nobody has that role, which leaves a wrong issuer as it is; (c) a permission of the site operator to name an administrator, which ADR-067 decision 9 does not give. Taken: (a): who writes the config of the site owns the profile, as decision 12 has it, and a pair that is added to it reaches every tenant, as one at create does.
+    Note of 2026-12-29, decided under the owner's delegation of 2026-12-05: a pair that leaves the config now loses its role at the next start, as ADR-071 decision 9 has it. Until then it kept the role for good, and nothing said so.
   - **`write_turn` and `named_admin` hold rows of the reserved id too**, beside the three tables of decision 3, and rows of each tenant.
   - **A plugin with a schema that lacks one of `sql`, `tenants` and `audit`** is named with its reason in `03` section 3, and `TestStatefulPluginsFollowTheConvention` reads the manifests. The test has the needs that each of them lacks (2026-12-25), so one that loses another is found though the text names it for some other reason. (a) As stated; (b) a need for each, which nothing in the plugin reads and which restarts it with the provider. Taken: (a).
   - **A remote row in a site of two tenants that does not say `multiTenant`** (decisions 5 and 17) passed check 9, which reads the profile alone, and its one instance heard the checks and got the notices of both. The proxy now refuses every call for a tenant that is not that of its connection, `default`, before it leaves the kernel: a gate denies, and a registry gets the error. (a) As stated;
@@ -678,6 +679,10 @@ of 2026-12-24 and 2026-12-25), 1,752 lines, so its cap is 2,000 for 1,700.
 Note of 2026-12-29, by the same rule: `internal/builder` is measured with the file that gives a release
 the key of its update check (ADR-069 decision 12), 4,955 lines, so its cap is 5,500 for 4,900.
 
+Note of 2026-12-29, by the same rule: the roles by group and the sign-in (ADR-071) grow two of them.
+`sdk/def/http/v0` has the route of the sign-in, and `Landing` too (ADR-072 decision 11), 234 lines, so its cap is 300 for 200, and
+`sdk/def/tenants/v0/conformance` holds `Roles`, 907 lines, so its cap is 1,000 for 900.
+
 | Package | Measured | Cap |
 |---|---|---|
 | `internal/builder` | 4,955 | 5,500 |
@@ -691,6 +696,7 @@ the key of its update check (ADR-069 decision 12), 4,955 lines, so its cap is 5,
 | `sdk/def/blob/v0` | 148 | 200 |
 | `sdk/def/durable/v0/conformance` | 495 | 600 |
 | `sdk/def/durable/v0/fake` | 402 | 500 |
+| `sdk/def/http/v0` | 234 | 300 |
 | `sdk/def/http/v0/conformance` | 583 | 700 |
 | `sdk/def/jobs/v0/fake` | 917 | 1,100 |
 | `sdk/def/kv/v0` | 166 | 200 |
@@ -701,7 +707,7 @@ the key of its update check (ADR-069 decision 12), 4,955 lines, so its cap is 5,
 | `sdk/def/reload/v0/conformance` | 256 | 300 |
 | `sdk/def/secrets/v0` | 162 | 200 |
 | `sdk/def/secrets/v0/conformance` | 475 | 600 |
-| `sdk/def/tenants/v0/conformance` | 761 | 900 |
+| `sdk/def/tenants/v0/conformance` | 907 | 1,000 |
 | `sdk/def/tenants/v0/fake` | 456 | 600 |
 | `sdk/def/tenants/v0:sdk/def/tenants/v0/internal` | 803 | 900 |
 | `tools/adaptergen` | 2,936 | 3,300 |

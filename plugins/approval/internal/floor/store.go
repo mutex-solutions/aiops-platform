@@ -47,6 +47,10 @@ CREATE TABLE approval_decision (
 	PRIMARY KEY (tenant_id, request_id, subject)
 );`
 
+// matter is version 2: what a ticket stands for, as JSON, and "" for a ticket from before it and for one
+// that a process of the version before writes meanwhile.
+const matter = `ALTER TABLE approval_request ADD COLUMN stands_for text NOT NULL DEFAULT '';`
+
 type (
 	none   struct{}
 	record struct {
@@ -61,6 +65,7 @@ type (
 		State       string    `sql:"state"`
 		Reason      string    `sql:"reason"`
 		Warning     string    `sql:"warning"`
+		StandsFor   string    `sql:"stands_for"` // a JSON object, or ""
 		ExpiresAt   time.Time `sql:"expires_at"`
 		CreatedAt   time.Time `sql:"created_at"`
 		UpdatedAt   time.Time `sql:"updated_at"`
@@ -132,8 +137,8 @@ func Durable() durable.Spec {
 	return durable.Spec{
 		JobKinds: []durable.JobKind{{Name: SweepKind, Class: durable.QueueReconcile}},
 		Schema: &durable.Schema{
-			Version:    1,
-			Migrations: []durable.Migration{{Version: 1, Kind: durable.MigrationExpand, SQL: schema}},
+			Version:    2,
+			Migrations: []durable.Migration{{Version: 1, Kind: durable.MigrationExpand, SQL: schema}, {Version: 2, Kind: durable.MigrationExpand, SQL: matter}},
 			Catalog:    sql.Catalog{Operations: []sql.OperationDecl{addTicket, getTicket, openTicket, holdTicket, setTicket, allTickets, someTickets, overdue, putDecision, getDecisions}},
 		},
 	}
@@ -148,6 +153,11 @@ func (x record) read() (approval.Ticket, error) {
 	}
 	if err := json.Unmarshal([]byte(x.Targets), &t.Targets); err != nil {
 		return approval.Ticket{}, fmt.Errorf("approval: the targets of the ticket %s: %w", x.ID, err)
+	}
+	if x.StandsFor != "" {
+		if err := json.Unmarshal([]byte(x.StandsFor), &t.For); err != nil {
+			return approval.Ticket{}, fmt.Errorf("approval: what the ticket %s stands for: %w", x.ID, err)
+		}
 	}
 	return t, nil
 }
@@ -194,11 +204,12 @@ func full(ctx context.Context, tx sql.Tx, id string, x record, err error) (appro
 
 func add(ctx context.Context, tx sql.Tx, t approval.Ticket) error {
 	targets, err := json.Marshal(t.Targets)
-	if err != nil {
+	stands, serr := json.Marshal(t.For)
+	if err := errors.Join(err, serr); err != nil {
 		return err
 	}
 	_, err = sql.Exec(ctx, tx, addTicket, record{ID: t.ID, Digest: t.Digest[:], ActionClass: t.ActionClass, Targets: string(targets), Asked: int32(t.Asked), Tier: int32(t.Tier), Quorum: int32(t.Quorum),
-		Requester: t.Requester, State: string(t.State), Reason: t.Reason, Warning: t.Warning, ExpiresAt: t.Expires, CreatedAt: t.Created, UpdatedAt: t.Created})
+		Requester: t.Requester, State: string(t.State), Reason: t.Reason, Warning: t.Warning, StandsFor: string(stands), ExpiresAt: t.Expires, CreatedAt: t.Created, UpdatedAt: t.Created})
 	return err
 }
 

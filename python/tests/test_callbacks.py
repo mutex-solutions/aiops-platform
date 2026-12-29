@@ -143,7 +143,7 @@ def test_the_tenant_is_read_and_never_named():
     record = tenants_v0.InfoReply(id="acme", plan="team", status="active", cohort="early")
     value, (call,) = answered(lambda ctx: ctx.tenants.info(), record)
     assert value == ("acme", "team", "active", "early")
-    assert (call.definition, call.method, call.payload) == ("tenants@0.2", "Info", b"") and not call.HasField("handle")
+    assert (call.definition, call.method, call.payload) == ("tenants@0.3", "Info", b"") and not call.HasField("handle")
     assert not tenants_v0.InfoRequest.DESCRIPTOR.fields
 
     def named(ctx):

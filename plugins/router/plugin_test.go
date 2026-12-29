@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -100,9 +102,14 @@ type site struct {
 	sinks  map[string]*sink
 }
 
-func newSite(t *testing.T) *site {
+func newSite(t *testing.T, opts ...kerneltest.Option) *site {
 	t.Helper()
-	s := &site{T: t, root: kerneltest.New(t), sinks: map[string]*sink{}}
+	return newSiteWith(t, map[string]any{}, opts...)
+}
+
+func newSiteWith(t *testing.T, cfg map[string]any, opts ...kerneltest.Option) *site {
+	t.Helper()
+	s := &site{T: t, root: kerneltest.New(t, opts...), sinks: map[string]*sink{}}
 	var clk, comp, work, cases, sends kernel.Plugin
 	s.clk, clk = clockfake.New()
 	s.comp, comp = compositionfake.New()
@@ -118,7 +125,7 @@ func newSite(t *testing.T) *site {
 	kerneltest.Mount(s.root, clk, comp, work, relay, store, meters, kits, cases, sqlfake.New(t).Plugin)
 	s.floor = s.root.Plugin(sends, nil)
 	s.pillars(map[string]string{"incident": ""})
-	s.fiber = s.root.Plugin(router.Plugin, nil)
+	s.fiber = s.root.Plugin(router.Plugin, cfg)
 	if err := s.fiber.Await(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -235,6 +242,56 @@ func MountRouting(t *testing.T) *conformance.Env {
 func TestConfig(t *testing.T) {
 	if _, err := router.Plugin.Decode(map[string]any{"defaultPillar": ""}); err == nil || !strings.Contains(err.Error(), "defaultPillar") {
 		t.Errorf("no default pillar: %v", err)
+	}
+	if _, err := router.Plugin.Decode(map[string]any{"publicUrl": "aiops.example.com"}); err == nil || !strings.Contains(err.Error(), "publicUrl") {
+		t.Errorf("an address with no scheme: %v", err)
+	}
+}
+
+// A notice of an incident, and one of its page, has a link where the site says its address: to the page of the
+// incident where the web interface is on, also in a process of another role, and else to the API (ADR-072, step 3).
+func TestTheLinkOfANotice(t *testing.T) {
+	web := composition.Row{ID: "web", Plugin: "aiops/web"}
+	elsewhere := web
+	elsewhere.Elsewhere = true
+	for name, c := range map[string]struct {
+		site string
+		row  *composition.Row
+		want string // before the id, "" for no link
+	}{
+		"no address":     {"", &elsewhere, ""},
+		"no such row":    {"https://aiops.example.com/", nil, "https://aiops.example.com/v1/incidents/"},
+		"switched off":   {"https://aiops.example.com", &web, "https://aiops.example.com/v1/incidents/"},
+		"on, by the api": {"https://aiops.example.com/", &elsewhere, "https://aiops.example.com/ui/incidents/"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSiteWith(t, map[string]any{"publicUrl": c.site})
+			g := composition.Generation{Scope: composition.ScopeProcess, Rows: []composition.Row{{ID: harnesses.PillarRow("incident"), Plugin: "core:group"}}}
+			if c.row != nil {
+				g.Unmounted = []composition.Row{*c.row}
+			}
+			s.comp.Commit(g)
+			k := s.receives("mail", notifiers.Incident)
+			in, e := s.opens("service:prod/shop/cart")
+			s.tells("acme", incidents.TopicOpened, e)
+			s.tells("acme", oncallproviders.TopicFailed, oncallproviders.PageEvent{Incident: in.ID, Key: in.Key, Priority: "P2", Provider: "pager"})
+			if err := s.sends.Elapse(); err != nil {
+				t.Fatal(err)
+			}
+			all := k.sent()
+			if len(all) == 0 {
+				t.Fatal("nothing is sent")
+			}
+			for _, n := range all {
+				said := n.Body // a digest has the fields of its notices there
+				for _, f := range n.Fields {
+					said += "\n" + f.Name + ": " + f.Value
+				}
+				if want := "link: " + c.want + in.ID; strings.Contains(said, "link: ") != (c.want != "") || c.want != "" && !strings.Contains(said, want) {
+					t.Errorf("the notice %s says %q, want %q", n.Title, said, want)
+				}
+			}
+		})
 	}
 }
 
@@ -455,6 +512,61 @@ func TestATargetThatIsAway(t *testing.T) {
 		t.Errorf("%d jobs wait for a target that never came", held)
 	}
 }
+
+// unbound is a target that has no place for a notice until it is given one, as a webhook with no url.
+type unbound struct {
+	sink
+	placed atomic.Bool
+}
+
+func (u *unbound) Reaches(context.Context) bool { return u.placed.Load() }
+
+// A class that nobody receives makes no job, and the log says so once. A place that is set later counts from the
+// next notice on.
+func TestAClassThatNobodyReceives(t *testing.T) {
+	log := new(logs)
+	s := newSite(t, kerneltest.WithConfig(func(c *kernel.Config) { c.LogHandler = slog.NewTextHandler(log, nil) }))
+	k := &unbound{}
+	kerneltest.Mount(s.root, kernel.Define(kernel.Plugin{ID: "test/unbound", Inject: []kernel.Dep{kernel.Need(notifiers.Key)}, Apply: func(c *kernel.Context, _ any) error {
+		return notifiers.Key.Of(c).Register(c, "hook", notifiers.Options{Receives: []notifiers.Class{notifiers.Incident}}, k)
+	}}))
+	for i := range 3 {
+		_, e := s.opens(fmt.Sprint("service:prod/shop/cart-", i))
+		s.tells("acme", incidents.TopicOpened, e)
+	}
+	if held := s.jobs.Held(); len(held) != 0 || len(s.sends.Sent()) != 0 {
+		t.Errorf("with nobody who receives incidents there are %d jobs and %d messages", len(held), len(s.sends.Sent()))
+	}
+	if said := strings.Count(log.String(), "nobody receives the notices"); said != 1 {
+		t.Errorf("the log says %d times that nobody receives incidents, want once:\n%s", said, log)
+	}
+	// Another class is another line, and an outage is none: somebody may come.
+	s.tells("acme", approval.TopicRequested, approval.Event{ApprovalID: "t1", Digest: "ab", State: approval.Open, Tier: 2})
+	s.sends.Away(notifiers.ErrAway)
+	_, e := s.opens("service:prod/shop/till")
+	s.tells("acme", incidents.TopicOpened, e)
+	if said := strings.Count(log.String(), "nobody receives the notices"); said != 2 || s.waiting() != 1 {
+		t.Errorf("with incidents and approvals the log says it %d times, and %d jobs wait for the row that is away; want 2 and 1", said, s.waiting())
+	}
+	k.placed.Store(true)
+	s.sends.Away(nil)
+	s.later(time.Minute)
+	_, e = s.opens("service:prod/shop/shelf")
+	s.tells("acme", incidents.TopicOpened, e)
+	if got := k.sent(); len(got) != 2 {
+		t.Errorf("with a place there are %d notices, want that of the incident that waited and the next one", len(got))
+	}
+}
+
+// logs is what the row says.
+type logs struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *logs) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock(); return l.b.Write(p) }
+
+func (l *logs) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
 
 // With no dispatcher of notifiers the pillars are answered for, and what happens meanwhile is told once
 // it is there.

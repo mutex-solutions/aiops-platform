@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Sign in - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>
+<body class="door">
+  <main>
+    <p class="brand">aiops</p>
+    <div class="body">
+      <h1>Sign in</h1>
+      
+      
+      <a class="button primary" href="/ui/sign-in">Go to idp.example.com</a>
+      <p class="quiet small">You sign in there, with the account of your company. This site never sees your password.</p>
+    </div>
+  </main>
+</body>
+</html>

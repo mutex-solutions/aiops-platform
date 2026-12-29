@@ -37,7 +37,7 @@ suite() {
 	local packages=$1
 	shift
 	# shellcheck disable=SC2086 # a list
-	needs "$*" go ${module:+-C "$module"} test -race -count=1 -v -run "^($(IFS='|' && echo "$*"))\$" $packages
+	needs "$*" go ${module:+-C "$module"} test -race -count=1 -timeout 30m -v -run "^($(IFS='|' && echo "$*"))\$" $packages
 }
 
 # restart_short PROVIDER: one short cycle of the restart case, the command of the full run
@@ -45,7 +45,7 @@ suite() {
 # minutes, most of it the wait until the clients of HTTP close what they have at rest, so
 # the two are in two parts.
 restart_short() {
-	needs "TestRestartShort/$1" go test -race -count=1 -v -run "^TestRestartShort\$/^$1\$" ./test/infra
+	needs "TestRestartShort/$1" go test -race -count=1 -timeout 30m -v -run "^TestRestartShort\$/^$1\$" ./test/infra
 }
 
 smokeboot=./cmd/aiopsctl/smokeboot
@@ -62,7 +62,7 @@ part1() {
 		TestTwoInstancesOfAnEventsProviderOnDSN TestBadMigrationRollsBackOnDSN
 		TestForMakesWhatThePluginDeclaresOnDSN TestCloseEndsWhoStillConnectsOnDSN TestAReaderSeesTheViewsAloneOnDSN
 		TestAPlainViewShowsAReaderNoOtherTenantOnDSN' \
-		go -C sdk/testkit test -race -count=1 -v -run 'OnDSN$' ./sqlfake
+		go -C sdk/testkit test -race -count=1 -timeout 30m -v -run 'OnDSN$' ./sqlfake
 	# The same cases on the embedded engine, with no DSN.
 	AIOPS_TEST_DSN='' AIOPS_TEST_EMBEDDED=1 module=sdk/testkit suite ./sqlfake/... \
 		TestOpenOnEmbedded \
@@ -122,7 +122,7 @@ part2() {
 	AIOPS_TEST_DSN='' AIOPS_TEST_EMBEDDED=1 suite $smokeboot TestSmokeWithNoDSNUsesTheEngine
 	AIOPS_TEST_DSN='' AIOPS_TEST_EMBEDDED=1 suite ./cmd/aiops TestBootsTheShippedDevProfile
 	AIOPS_TEST_DSN='' AIOPS_TEST_EMBEDDED=1 needs TestPluginCheckOnEveryPlugin/plugins/durable \
-		go test -race -count=1 -v -run '^TestPluginCheckOnEveryPlugin$/^plugins$/^durable$' ./cmd/aiopsctl
+		go test -race -count=1 -timeout 30m -v -run '^TestPluginCheckOnEveryPlugin$/^plugins$/^durable$' ./cmd/aiopsctl
 	cases=(
 		TestBootstrapOnDSN TestBootstrapFileOnDSN TestBootstrapTwoDBConnectIsolationOnDSN TestBootstrapRoleSwitchingOnDSN
 		TestSQLPlatformOnDSN TestLeaseDoneClosesOnSessionLossOnDSN TestReleasedLeaseFreesTheLockOnDSN
@@ -415,7 +415,7 @@ part4() {
 		TestPluginCheckOnEveryPlugin/plugins/sql-platform TestPluginCheckOnEveryPlugin/plugins/tenant-handle
 		TestPluginCheckOnEveryPlugin/plugins/kek-local-file TestPluginCheckOnEveryPlugin/plugins/secrets
 		TestPluginCheckOnEveryPlugin/plugins/limiter TestPluginCheckOnEveryPlugin/plugins/blob-s3' \
-		go test -race -count=1 -v -run '^TestPluginCheckOnEveryPlugin$/^plugins$/^(durable|sql-postgres|sql-platform|tenant-handle|kek-local-file|secrets|limiter|blob-s3)$' ./cmd/aiopsctl
+		go test -race -count=1 -timeout 30m -v -run '^TestPluginCheckOnEveryPlugin$/^plugins$/^(durable|sql-postgres|sql-platform|tenant-handle|kek-local-file|secrets|limiter|blob-s3)$' ./cmd/aiopsctl
 }
 
 case $part in

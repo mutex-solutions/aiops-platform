@@ -104,6 +104,28 @@ func TestTheRoutesOfAnArtifactThatDidNotComposeAreKept(t *testing.T) {
 	}
 }
 
+// A route for everybody is of a row of the release alone: an artifact could send who signs in to an issuer
+// of its own (ADR-071 decision 13).
+func TestARowOfAnArtifactServesNotEverybody(t *testing.T) {
+	root := kerneltest.New(t)
+	var c *kernel.Context
+	if err := root.Plugin(kernel.Define(kernel.Plugin{ID: "test/row", Apply: func(cc *kernel.Context, _ any) error { c = cc; return nil }}), nil).Await(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	a := &active{act: c, open: map[httpdef.Listener]*routes{httpdef.Public: newRoutes(), httpdef.Edge: newRoutes()}}
+	for l, pattern := range map[httpdef.Listener]string{httpdef.Edge: httpdef.KeySet, httpdef.Public: httpdef.SignIn} {
+		r := httpdef.Route{Listener: l, Pattern: pattern, Handler: nethttp.NotFoundHandler()}
+		for _, row := range []struct {
+			origin string
+			want   error
+		}{{"acme/pack", httpdef.ErrRoute}, {"", nil}} {
+			if err := (view{a, owner{plugin: "test/row", origin: row.origin}, true}).Handle(c, r); !errors.Is(err, row.want) {
+				t.Errorf("Handle of %s for a row under %q = %v; want %v", pattern, row.origin, err, row.want)
+			}
+		}
+	}
+}
+
 // bounded is a writer that keeps the deadlines of its connection.
 type bounded struct {
 	*httptest.ResponseRecorder

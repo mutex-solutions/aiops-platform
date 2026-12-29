@@ -407,6 +407,14 @@ client, since none of them knows a run.
   The first upstream event that is not a fault counts even where it says nothing visible. A later fault, an overload
   included, is a broken stream: the request stays charged and is not tried again. A fault at the first event keeps its kind.
 
+- **2026-12-29: the key of the upstream may stand in the row config** (decision 12). Decided under the owner's delegation of 2026-12-05.
+  A site that gets its secrets from outside mounts the key as a file, and `key: "${file:...}"` of the provider row takes it (ADR-005
+  decision 25). It is the key of every tenant of the process, as the upstream is, and what each may spend is held by its own budget as before.
+  With it the row does not read the secret of the tenant. (a) As stated; (b) the secret first and the file where there is none, by
+  which a key that `connect.sh` handed over long ago goes on in place of the one that the operator just changed; (c) for the tenant
+  `default` alone, as ADR-028 decision 5 has a store with no credential, where the reason is the data of others, which a model does not
+  hold. Taken: (a). A tenant's own key at P2 needs a rule for the two together.
+
 ## Consequences
 
 - One tenant can spend at most its amount in a day, whatever runs at once and whatever dies.

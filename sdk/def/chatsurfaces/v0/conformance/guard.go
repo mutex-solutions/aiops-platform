@@ -709,7 +709,7 @@ var guards = append(guarded(), []check{
 						got = append(got, *inv)
 						t, err := approvals.Get(ctx, inv.Ref)
 						if err == nil {
-							_, err = approvals.Decide(ctx, inv.Ref, inv.By, approval.VoteApprove, t.Digest, inv.Surface)
+							_, err = approvals.Decide(ctx, inv.Ref, inv.By, approval.VoteApprove, t.Digest, inv.Surface, "")
 						}
 						if errors.Is(err, approval.ErrVoted) || errors.Is(err, approval.ErrClosed) {
 							return nil, &chatsurfaces.Refusal{Text: "You have decided."}

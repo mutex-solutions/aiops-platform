@@ -582,9 +582,10 @@ func outside(t *testing.T, s *site) {
 		scopes = append(scopes, r.Scope)
 	}
 	token := s.key.Sign(TokenOf(issuer, tenant, strings.Join(scopes, " ")))
-	for _, r := range append(slices.Clone(s.table.Outside), Route{Method: "GET", Path: "/"}, Route{Method: "GET", Path: s.first(Write).Path}) {
+	for _, r := range append(slices.Clone(s.table.Outside), Route{Method: "GET", Path: "/"}, Route{Method: "GET", Path: "/no-such-path"}, Route{Method: "GET", Path: s.first(Write).Path}) {
 		resp, calls := s.do(t, s.request(t.Context(), t, r, token, nil))
-		if len(calls) != 0 || resp.StatusCode < 400 || resp.StatusCode > 499 {
+		// At / a provider may show a page of its own.
+		if page := r.Method == http.MethodGet && r.Path == "/" && resp.StatusCode == http.StatusOK; len(calls) != 0 || !page && (resp.StatusCode < 400 || resp.StatusCode > 499) {
 			t.Errorf("%s %s: %d with %d calls of an upstream, want a 4xx with none", r.Method, r.Path, resp.StatusCode, len(calls))
 		}
 	}

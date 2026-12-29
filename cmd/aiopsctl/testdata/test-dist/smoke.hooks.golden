@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump-hooks
-digest sha256:f35be759d5f3edf36a00b9fd89ea15a947cd4e8ee5107027766d171f2c06ccf5
+digest sha256:56a9aec6c0da4d71c7b75af6eb2eebebb8dba110ff48247ae8e7d207f810ac7a
 roles all
 
 hook composition/applied

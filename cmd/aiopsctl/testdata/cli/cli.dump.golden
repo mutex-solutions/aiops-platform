@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump
-digest sha256:e8c347a5b30ed3bd0bb47d4725539e2c5c8bab36a2303e3b6d4b213e14ada854
+digest sha256:f17c861fc95ff620cf45c123c65ac796610f6431bea56f64a209e4e3655e4a32
 roles all
 
 ##  (layer 0)
@@ -35,7 +35,7 @@ row plugin-index plugin=aiops/plugin-index enabled=true required=false group=fal
 
 row plugin-manager plugin=aiops/plugin-manager enabled=false required=false group=false roles=worker
   config {}
-  # enabled set by layer 1 (bundle:aiops-cli) bundles/aiops-cli/bundle.yaml:38
+  # enabled set by layer 1 (bundle:aiops-cli) bundles/aiops-cli/bundle.yaml:41
 
 row log-export plugin=aiops/log-export enabled=true required=false group=false roles=api,edge,worker
   config {}
@@ -90,6 +90,9 @@ row command-change plugin=aiops/command-change enabled=true required=false group
 row command-lease plugin=aiops/command-lease enabled=true required=false group=false roles=-
   config {}
 
+row command-login plugin=aiops/command-login enabled=true required=false group=false roles=-
+  config {}
+
 row dialer-guarded plugin=aiops/dialer-guarded enabled=true required=false group=false roles=-
   config {}
 
@@ -117,7 +120,7 @@ key reload: reload
 key tracer: telemetry
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:7627b2b55aa727261177b6626558df055bf5215952879e022cdda5297da3a035 is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:31ccb79c79c715f3010c0a5de6d9c83ce1dc6bf1a02833e26fa4dcb171adcd08 is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)

@@ -245,6 +245,9 @@ func TestATicketIsForOnePurge(t *testing.T) {
 	if first.Tier != 2 || first.Requester != "fake#ann" || first.ActionClass != "plugin-purge" || len(first.Targets) != 1 || !strings.Contains(first.Targets[0].String(), "acme%2Fledger") {
 		t.Errorf("the ticket is %+v", first)
 	}
+	if first.For.Kind != "purge" || first.For.ID != conformance.Scope || len(first.For.Says) != 2 || !strings.Contains(first.For.Says[0][1], "cannot be recovered") {
+		t.Errorf("who approves reads %+v; want the plugin and that its data goes", first.For)
+	}
 	refused("a second call, for which there is one ticket", purge("ann", it))
 	if n := len(s.floor.Tickets("default")); n != 1 {
 		t.Errorf("%d tickets", n)

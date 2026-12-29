@@ -32,6 +32,6 @@ requires:
     - 0
   definitions:
     "approval":
-      - "0.1"
+      - "0.2"
     "changes":
       - "0.1"

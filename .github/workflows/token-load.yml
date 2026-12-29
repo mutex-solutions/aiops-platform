@@ -1,0 +1,76 @@
+name: Token load
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# Two failures must not open two issues.
+concurrency:
+  group: token-load-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  token-load:
+    name: 300 tokens a second for five minutes
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    # ADR-002 and ADR-068, X5: the release runs behind the pinned gateway over PostgreSQL.
+    # The figure is in the log and in token-load.json; it has no pass threshold before S9b.
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    env:
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly -tags=grpcnotrace
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - name: Start test stores
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
+      - run: make token-load
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: token-load-logs
+          path: ${{ runner.temp }}/aiops-runtime/s7-exit-logs
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
+
+  report:
+    name: Report a token load failure
+    needs: token-load
+    # A job that ran out of its time counts as cancelled.
+    if: ${{ always() && (needs.token-load.result == 'failure' || needs.token-load.result == 'cancelled') }}
+    permissions:
+      issues: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title='Nightly token load failed'
+          marker='<!-- nightly-token-load -->'
+          body="$marker
+
+          Latest failure: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (attempt $GITHUB_RUN_ATTEMPT)."
+          issues=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&per_page=100" \
+            --jq '.[] | select(.pull_request == null and .user.login == "github-actions[bot]" and ((.body // "") | contains("<!-- nightly-token-load -->"))) | .number')
+          issue=${issues%%$'\n'*}
+          if [ -n "$issue" ]; then
+            gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/issues/$issue" -f body="$body" -f state=open
+          else
+            gh api --silent -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body="$body"
+          fi

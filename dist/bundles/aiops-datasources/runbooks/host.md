@@ -251,8 +251,9 @@ series have the name of the node as `instance`:
 node_filesystem_avail_bytes{cluster="CLUSTER", instance="NODE"}
 ```
 
-Read the conditions, the events and the pods of the node with `tool-kubernetes-read`. What runs on a node
-comes from the cluster, so its changes are in the ledger, which `tool-change-lookup` reads.
+Read the conditions and the events of the node with `tool-kubernetes-read`, and with its operation `node`
+what started, ended or restarted there in the minutes before the alert. What runs on a node comes from the
+cluster, so its changes are in the ledger, which `tool-change-lookup` reads.
 
 ## 6. What goes into the answer
 

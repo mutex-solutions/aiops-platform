@@ -100,5 +100,5 @@ requires:
   definitions:
     dialer: ["0.1"]
     secrets: ["0.3"]
-    tenants: ["0.2"]
+    tenants: ["0.3"]
     tools: ["0.1"]

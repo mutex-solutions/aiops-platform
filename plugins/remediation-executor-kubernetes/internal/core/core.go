@@ -43,6 +43,9 @@ type Config struct {
 	// Window is how long the checks after a write of any action go on. It has room for a rollout, and for
 	// the sender of an alert, which says in its own time that it is over.
 	Window time.Duration `json:"window" default:"15m"`
+	// RefuseManaged refuses a scale and a rollback of a workload that a GitOps controller owns, which would undo
+	// them. Without it the plan carries a warning, and whoever approves decides.
+	RefuseManaged bool `json:"refuseManaged"`
 }
 
 // Cluster is one cluster, with the read credential of a plan and of a read-back (ADR-019 decision 6): get

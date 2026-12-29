@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/paging"
+	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	health "github.com/mutex-solutions/aiops-platform/sdk/def/health/v0"
 	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
@@ -72,6 +73,32 @@ func TestWhatAPageSays(t *testing.T) {
 	want := oncallproviders.PageRequest{IncidentID: "i-1", Policy: "night", Key: cart, Priority: "P1", Title: "P1: an incident on " + cart, URL: "https://aiops.example.com/v1/incidents/i-1"}
 	if n != 1 || req != want {
 		t.Errorf("the provider was asked %d times, for %+v; want once for %+v", n, req, want)
+	}
+}
+
+// The link of a page opens the page of the incident where the web interface is on, also where another role has it,
+// and the API where it is off (ADR-072, step 3). It is read as each page is asked for.
+func TestWhereTheLinkOfAPageLeads(t *testing.T) {
+	s := newSite(t, quick(map[string]any{"publicUrl": "https://aiops.example.com"}))
+	p := s.pager(false)
+	web := composition.Row{ID: "web", Plugin: "aiops/web"}
+	elsewhere := web
+	elsewhere.Elsewhere = true
+	for id, c := range map[string]struct {
+		g    composition.Generation
+		want string
+	}{
+		"i-here":      {composition.Generation{Rows: []composition.Row{web}}, "/ui/incidents/i-here"},
+		"i-elsewhere": {composition.Generation{Unmounted: []composition.Row{elsewhere}}, "/ui/incidents/i-elsewhere"},
+		"i-off":       {composition.Generation{Unmounted: []composition.Row{web}}, "/v1/incidents/i-off"},
+		"i-none":      {composition.Generation{}, "/v1/incidents/i-none"},
+	} {
+		c.g.Scope = composition.ScopeProcess
+		s.comp.Commit(c.g)
+		must(t, s.tell(s.as("acme"), incidents.TopicOpened, opened(t, id, cart, "P1")))
+		if req, n := p.Asked("acme", id); n != 1 || req.URL != "https://aiops.example.com"+c.want {
+			t.Errorf("%s: asked %d times, with the link %q; want once, with that to %s", id, n, req.URL, c.want)
+		}
 	}
 }
 

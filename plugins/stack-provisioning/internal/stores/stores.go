@@ -8,6 +8,7 @@ package stores
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,6 +69,22 @@ type Admin struct {
 func New(client *http.Client, base string) Admin {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return Admin{client, base}
+}
+
+// Certificate returns the one that the gateway shows on both of its listeners, which the client has checked. The
+// route takes no token, and what it answers does not matter here.
+func (a Admin) Certificate(ctx context.Context) (*x509.Certificate, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.base+"/ready", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Close = true // a connection that stays has the certificate of its beginning
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrGateway, err)
+	}
+	_ = resp.Body.Close()
+	return resp.TLS.PeerCertificates[0], nil
 }
 
 // Probe returns nil when the store name answers the gateway.

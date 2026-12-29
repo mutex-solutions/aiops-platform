@@ -67,7 +67,7 @@ func commandsOf(t testing.TB, file, start string) []string {
 		if !in(l) {
 			break
 		}
-		if m := job.FindStringSubmatch(l); m != nil && yml && !holds(m[1], m[2]) {
+		if m := job.FindStringSubmatch(l); m != nil && yml && !holds(m[1], m[2]) && !(m[1] == "if" && tiered.MatchString(m[2])) {
 			return nil
 		}
 		if m := key.FindStringSubmatch(l); m != nil && yml {
@@ -93,6 +93,10 @@ func commandsOf(t testing.TB, file, start string) []string {
 	flush()
 	return out
 }
+
+// tiered is the one condition of a job that the reading takes: it leaves the job out by the tier of the run, which
+// TestTheGate and scripts/ci/changes.py hold.
+var tiered = regexp.MustCompile(`^ needs\.changes\.outputs\.tier (!= 'verified'|== 'full'( \|\| (startsWith|endsWith)\(needs\.changes\.outputs\.tier, '(quick|chart)'\))?)$`)
 
 // uncomment returns l up to the # that starts a comment of the shell: one outside quotes,
 // at the start of l or after a blank.
@@ -200,7 +204,7 @@ var caps = []string{
 	"sdk/testkit/ocitest 400", "sdk/testkit/kubetest 650", `. 100 $(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')`, "sdk/kernel 8200",
 	"loader 1300", "sdk/def/echoers/v0 100 fake conformance", "sdk/def/stampers/v0 100 fake conformance",
 	"sdk/def/clock/v0/conformance 200", "sdk/def/composition/v0/conformance 400", "sdk/def/configrefs/v0/conformance 400",
-	"sdk/def/reload/v0/conformance 300", "sdk/def/commands/v0 700 fake conformance",
+	"sdk/def/reload/v0/conformance 300", "sdk/def/commands/v0 700 fake conformance signin", "sdk/def/commands/v0/signin 400",
 	"sdk/def/commands/v0/fake 200", "sdk/def/commands/v0/conformance 800", "plugins/cli 200", "plugins/command-profile 300",
 	"plugins/command-trust 100", "plugins/command-dist 200", "plugins/command-key 100", "plugins/command-agent 200 internal", "plugins/command-agent/internal/cluster 450", "plugins/command-cluster:plugins/command-cluster/internal/enrol 500 internal", "plugins/command-index 300", "plugins/command-audit 260 internal", "plugins/command-audit/internal/site 240", "plugins/command-fleet:plugins/command-fleet/internal/site 600 internal",
 	"plugins/command-findings:plugins/command-findings/internal/push 1200 internal", "plugins/command-platform-health 200", "plugins/command-signals:plugins/command-signals/internal/site 500 internal",
@@ -222,10 +226,10 @@ var caps = []string{
 	// The packages that S3 adds or grows, settled at its exit (ADR-064 decision 54), with those
 	// of the two exits before it, and those that a later step adds or grows.
 	"sdk/def/tenants/v0:sdk/def/tenants/v0/internal 900 fake conformance internal",
-	"sdk/def/tenants/v0/fake 600", "sdk/def/tenants/v0/conformance 900",
+	"sdk/def/tenants/v0/fake 600", "sdk/def/tenants/v0/conformance 1000",
 	"plugins/tenant-handle 100", "sdk/gate 600", "sdk/guard 300",
 	"sdk/def/tenantlifecycle/v0 250 fake conformance", "sdk/def/tenantlifecycle/v0/fake 200",
-	"sdk/def/tenantlifecycle/v0/conformance 300", "plugins/tenant-lifecycle 500", "plugins/stack-provisioning:plugins/stack-provisioning/internal/stores 750 internal", "plugins/tenant-directory:plugins/tenant-directory/internal/directory 1200 internal", "plugins/admin-api 400 internal",
+	"sdk/def/tenantlifecycle/v0/conformance 300", "plugins/tenant-lifecycle 500", "plugins/stack-provisioning:plugins/stack-provisioning/internal/stores 750 internal", "plugins/tenant-directory:plugins/tenant-directory/internal/directory 1600 internal", "plugins/admin-api 400 internal",
 	"sdk/def/tenanttrees/v0 100 fake conformance", "sdk/def/tenanttrees/v0/fake 250", "sdk/def/tenanttrees/v0/conformance 300",
 	"plugins/tenant-trees:plugins/tenant-trees/internal/trees 1100 internal", "cmd/aiopsctl/smokeboot/intrees 100",
 	// The packages that S7 adds for the tokens.
@@ -234,24 +238,24 @@ var caps = []string{
 	// The generated two-tenant case (ADR-065 decision 16).
 	"sdk/testkit/twotenants 200", "sdk/def/internal/calllog 200",
 	// The packages that S5 adds.
-	"sdk/def/identities/v0:sdk/def/identities/v0/internal 500 fake conformance internal",
+	"sdk/def/identities/v0:sdk/def/identities/v0/internal 600 fake conformance internal",
 	"sdk/def/identities/v0/fake 300", "sdk/def/identities/v0/conformance 1000",
-	"plugins/identity 100", "plugins/identity-service-token 150", "plugins/identity-site-operator 150", "plugins/update-check:plugins/update-check/internal/check 700 internal", "plugins/identity-oidc:plugins/identity-oidc/internal/keys 500 internal",
+	"plugins/identity 100", "plugins/identity-service-token 150", "plugins/identity-site-operator 150", "plugins/update-check:plugins/update-check/internal/check 700 internal", "plugins/identity-oidc:plugins/identity-oidc/internal/keys 600 internal",
 	"sdk/def/pii/v0 100 fake conformance", "sdk/def/pii/v0/fake 200", "sdk/def/pii/v0/conformance 400",
-	"plugins/notifications:plugins/notifications/internal/core 1000 internal", "plugins/notifier-webhook 400", "plugins/notifier-email:plugins/notifier-email/internal/relay 650 internal",
+	"plugins/notifications:plugins/notifications/internal/core 1000 internal", "plugins/notifier-webhook:plugins/notifier-webhook/internal/shape 650 internal", "plugins/notifier-email:plugins/notifier-email/internal/relay 650 internal",
 	"plugins/pii-pseudonym:plugins/pii-pseudonym/internal/scrub 700 internal",
 	"sdk/def/signals/v0 1000 fake conformance", "sdk/def/signals/v0/fake 700", "sdk/def/signals/v0/conformance 1150",
-	"sdk/def/correlator/v0 100 fake conformance", "sdk/def/correlator/v0/fake 200", "sdk/def/correlator/v0/conformance 200", "sdk/def/incidents/v0 800 fake conformance", "sdk/def/incidents/v0/fake 600", "sdk/def/incidents/v0/conformance 560", "sdk/def/annotations/v0 150 fake conformance", "sdk/def/annotations/v0/fake 120", "sdk/def/annotations/v0/conformance 200", "plugins/annotator:plugins/annotator/internal/core 600 internal", "sdk/def/routing/v0 120 fake conformance", "sdk/def/routing/v0/fake 120", "sdk/def/routing/v0/conformance 150", "plugins/casefile:plugins/casefile/internal/core 2800 internal", "sdk/def/content/v0 200 fake conformance", "sdk/def/content/v0/fake 200", "sdk/def/content/v0/conformance 250", "plugins/content:plugins/content/internal/core 850 internal", "plugins/tool-change-lookup 200", "plugins/tool-runbook-fetch 200", "plugins/tool-oncall-who 200", "plugins/context-pack:plugins/context-pack/internal/pack 500 internal", "plugins/rca-contract:plugins/rca-contract/internal/answer 400 internal", "plugins/router:plugins/router/internal/core 800 internal", "sdk/def/oncallproviders/v0 700 fake conformance", "sdk/def/oncallproviders/v0/fake 900", "sdk/def/oncallproviders/v0/conformance 1200", "plugins/paging:plugins/paging/internal/core 1700 internal", "plugins/on-call-provider-external:plugins/on-call-provider-external/internal/engine 750 internal", "internal/oncallreplay 950", "plugins/harness-external:plugins/harness-external/internal/process 850 internal", "internal/harnessreplay 850", "plugins/tools-mcp-facade 300", "plugins/command-harness:plugins/command-harness/internal/settings 450 internal", "plugins/command-dead-man 150", "plugins/command-change:plugins/command-change/internal/site 650 internal", "plugins/command-lease 200", "plugins/command-incident:plugins/command-incident/internal/site 500 internal", "plugins/signal-core:plugins/signal-core/internal/core 1650 internal", "plugins/signal-ingest-alert-webhook 200",
+	"sdk/def/correlator/v0 100 fake conformance", "sdk/def/correlator/v0/fake 200", "sdk/def/correlator/v0/conformance 200", "sdk/def/incidents/v0 800 fake conformance", "sdk/def/incidents/v0/fake 600", "sdk/def/incidents/v0/conformance 560", "sdk/def/annotations/v0 150 fake conformance", "sdk/def/annotations/v0/fake 120", "sdk/def/annotations/v0/conformance 200", "plugins/annotator:plugins/annotator/internal/core 600 internal", "sdk/def/routing/v0 120 fake conformance", "sdk/def/routing/v0/fake 120", "sdk/def/routing/v0/conformance 150", "plugins/casefile:plugins/casefile/internal/core 2800 internal", "sdk/def/content/v0 200 fake conformance", "sdk/def/content/v0/fake 200", "sdk/def/content/v0/conformance 250", "plugins/content:plugins/content/internal/core 850 internal", "plugins/tool-change-lookup 200", "plugins/tool-runbook-fetch 200", "plugins/tool-oncall-who 200", "plugins/context-pack:plugins/context-pack/internal/pack 500 internal", "plugins/rca-contract:plugins/rca-contract/internal/answer 400 internal", "plugins/router:plugins/router/internal/core 900 internal", "sdk/def/oncallproviders/v0 700 fake conformance", "sdk/def/oncallproviders/v0/fake 900", "sdk/def/oncallproviders/v0/conformance 1200", "plugins/paging:plugins/paging/internal/core 1700 internal", "plugins/on-call-provider-external:plugins/on-call-provider-external/internal/engine 750 internal", "internal/oncallreplay 950", "plugins/harness-external:plugins/harness-external/internal/process 850 internal", "internal/harnessreplay 850", "plugins/tools-mcp-facade 300", "plugins/command-harness:plugins/command-harness/internal/settings 450 internal", "plugins/command-dead-man 150", "plugins/command-change:plugins/command-change/internal/site 650 internal", "plugins/command-lease 200", "plugins/command-login 350", "plugins/command-incident:plugins/command-incident/internal/site 500 internal", "plugins/signal-core:plugins/signal-core/internal/core 1650 internal", "plugins/signal-ingest-alert-webhook 200",
 	"plugins/signal-ingest-generic-json 200", "plugins/signal-ingest-gitops-webhook 270", "plugins/signal-ingest-policyreport 280", "plugins/correlate 300", "plugins/storm-mode 300",
 	"sdk/def/compliance/v0 360 fake conformance", "sdk/def/compliance/v0/fake 360", "sdk/def/compliance/v0/conformance 360",
 	"sdk/def/chatsurfaces/v0 550 fake conformance", "sdk/def/chatsurfaces/v0/fake 800", "sdk/def/chatsurfaces/v0/conformance 1500", "plugins/chat:plugins/chat/internal/core 1200 internal",
-	"plugins/chat-surface-slack:plugins/chat-surface-slack/internal/slackapi:plugins/chat-surface-slack/internal/surface 2600 internal", "plugins/chat-commands-slack 200", "plugins/identity-link-slack:plugins/identity-link-slack/internal/core 700 internal", "plugins/approval-surface-slack:plugins/approval-surface-slack/internal/core 700 internal", "plugins/notifier-slack 300", "plugins/command-slack 150", "internal/slackreplay 600",
+	"plugins/chat-surface-slack:plugins/chat-surface-slack/internal/slackapi:plugins/chat-surface-slack/internal/surface 2600 internal", "plugins/chat-commands-slack 200", "plugins/identity-link-slack:plugins/identity-link-slack/internal/core 700 internal", "plugins/approval-surface-slack:plugins/approval-surface-slack/internal/core 700 internal", "plugins/notifier-slack 300", "plugins/command-slack 150", "plugins/web:plugins/web/internal/core 4400 internal", "internal/slackreplay 600",
 	"plugins/compliance:plugins/compliance/internal/core:plugins/compliance/internal/catalogue 1900 internal",
 	"sdk/def/notifiers/v0 350 fake conformance", "sdk/def/notifiers/v0/fake 600", "sdk/def/notifiers/v0/conformance 1300",
 	"sdk/def/internal/callguard 100",
-	"sdk/def/approval/v0 550 fake conformance", "sdk/def/approval/v0/fake 650", "sdk/def/approval/v0/conformance 1050",
-	"plugins/approval:plugins/approval/internal/floor 900 internal", "plugins/approval-surface-api 300",
-	"plugins/change-hub:plugins/change-hub/internal/hub 2300 internal",
+	"sdk/def/approval/v0 600 fake conformance", "sdk/def/approval/v0/fake 650", "sdk/def/approval/v0/conformance 1100",
+	"plugins/approval:plugins/approval/internal/floor 950 internal", "plugins/approval-surface-api 300",
+	"plugins/change-hub:plugins/change-hub/internal/hub 2400 internal",
 	"plugins/credential-lease:plugins/credential-lease/internal/vault 550 internal",
 	"plugins/remediation:plugins/remediation/internal/dispatch 700 internal", "plugins/verify-readback 100", "plugins/lease-kubernetes:plugins/lease-kubernetes/internal/lease 900 internal", "plugins/remediation-executor-kubernetes:plugins/remediation-executor-kubernetes/internal/core 1300 internal", "plugins/verify-alert-cleared 150",
 	"sdk/def/changes/v0 850 fake conformance", "sdk/def/changes/v0/fake 650", "sdk/def/changes/v0/conformance 1000",
@@ -291,13 +295,13 @@ var caps = []string{
 	"sdk/def/blob/v0 200 fake conformance", "sdk/def/blob/v0/fake 200",
 	"sdk/def/blob/v0/conformance 500", "plugins/blob-s3:plugins/blob-s3/internal/s3 700 internal",
 	"plugins/jobs-queue:plugins/jobs-queue/internal/core 2000 internal",
-	"sdk/def/http/v0 200 fake conformance", "sdk/def/http/v0/fake 300",
+	"sdk/def/http/v0 300 fake conformance", "sdk/def/http/v0/fake 300",
 	"sdk/def/gateway/v0 100 fake conformance", "sdk/def/gateway/v0/fake 200",
 	"sdk/def/gateway/v0/conformance 1100", "plugins/gateway-renderer/internal/render 900", "plugins/gateway-renderer:plugins/gateway-renderer/internal/readback 700 internal", "plugins/gateway-renderer/internal/files 200",
 	"sdk/def/http/v0/conformance 700",
 	"plugins/http-server:plugins/http-server/internal/core 1100 internal",
 	"sdk/def/dialer/v0 200 fake conformance", "sdk/def/dialer/v0/fake 300", "sdk/def/dialer/v0/conformance 400",
-	"plugins/dialer-guarded 300", "sdk/entity 200", "lab/eval:lab/eval/cmd/grade 1150 cmd accept", "lab/run/collect 250", "lab/run/replay 1100", "lab/eval/accept 200", "lab/run/live 1300", "lab/app 1000", "lab/estate/gitserver 100",
+	"plugins/dialer-guarded 300", "sdk/entity 200", "lab/eval:lab/eval/cmd/grade 1200 cmd accept", "lab/run/collect 250", "lab/run/replay 1100", "lab/eval/accept 200", "lab/run/live 1300", "lab/app 1000", "lab/estate/gitserver 100", "lab/estate/people 120", "lab/board 450",
 	"sdk/def/internal/queryapi 450", "sdk/def/internal/queryreplay 250", "sdk/def/metricsquery/v0 500 fake conformance", "sdk/def/metricsquery/v0/fake 100",
 	"sdk/def/metricsquery/v0/conformance 450", "plugins/metrics-query-http 100", "sdk/def/logsquery/v0 500 fake conformance", "sdk/def/logsquery/v0/fake 100",
 	"sdk/def/logsquery/v0/conformance 450", "plugins/logs-query-http 100",
@@ -311,11 +315,11 @@ var caps = []string{
 	"plugins/fleet-template-ebpf-profiles 70", "plugins/fleet-template-ebpf-traces 70", "plugins/fleet-template-host-logs 100", "plugins/fleet-template-host-metrics 70", "plugins/fleet-template-otlp-receiver 70", "plugins/fleet-template-self-monitoring 70",
 	"sdk/def/llm/v0 600 fake conformance", "sdk/def/llm/v0/fake 500", "sdk/def/llm/v0/conformance 800", "plugins/llm-gateway:plugins/llm-gateway/internal/core 2300 internal",
 	"sdk/def/tools/v0 850 fake conformance", "sdk/def/tools/v0/fake 600", "sdk/def/tools/v0/conformance 1200", "plugins/tools:plugins/tools/internal/core 650 internal",
-	"sdk/readtool 350", "plugins/tool-metrics-query 250", "plugins/tool-logs-query 200", "plugins/tool-traces-query:plugins/tool-traces-query/internal/traces 600 internal", "plugins/tool-kubernetes-read:plugins/tool-kubernetes-read/internal/core 1250 internal", "plugins/tool-mcp:plugins/tool-mcp/internal/core 1500 internal",
-	"sdk/def/harnesses/v0 2000 fake conformance", "sdk/def/harnesses/v0/fake 800", "sdk/def/harnesses/v0/conformance 1900", "plugins/agent-runs:plugins/agent-runs/internal/core 1350 internal", "plugins/ask-api 400", "plugins/command-ask:plugins/command-ask/internal/site 450 internal", "plugins/command-eval 300",
-	"sdk/def/agentloop/v0 800 fake conformance", "sdk/def/agentloop/v0/fake 300", "sdk/def/agentloop/v0/conformance 550", "plugins/harness-native:plugins/harness-native/internal/loop 550 internal", "plugins/loop-budget 200", "plugins/loop-compaction 200", "plugins/loop-repeat-guard 200", "plugins/loop-tool-failures 200",
+	"sdk/readtool 350", "plugins/tool-metrics-query 250", "plugins/tool-logs-query 200", "plugins/tool-traces-query:plugins/tool-traces-query/internal/traces 600 internal", "plugins/tool-kubernetes-read:plugins/tool-kubernetes-read/internal/core 1450 internal", "plugins/tool-mcp:plugins/tool-mcp/internal/core 1500 internal",
+	"sdk/def/harnesses/v0 2100 fake conformance", "sdk/def/harnesses/v0/fake 800", "sdk/def/harnesses/v0/conformance 1900", "plugins/agent-runs:plugins/agent-runs/internal/core 1400 internal", "plugins/ask-api 400", "plugins/command-ask:plugins/command-ask/internal/site 450 internal", "plugins/command-eval 300",
+	"sdk/def/agentloop/v0 800 fake conformance", "sdk/def/agentloop/v0/fake 300", "sdk/def/agentloop/v0/conformance 550", "plugins/harness-native:plugins/harness-native/internal/loop 600 internal", "plugins/loop-budget 200", "plugins/loop-compaction 200", "plugins/loop-repeat-guard 200", "plugins/loop-tool-failures 200",
 	"sdk/def/llmproviders/v0 950 fake conformance", "sdk/def/llmproviders/v0/fake 400", "sdk/def/llmproviders/v0/conformance 900",
-	"plugins/llm-provider-openai-compatible:plugins/llm-provider-openai-compatible/internal/wire 700 internal", "plugins/llm-provider-replay 100",
+	"plugins/llm-provider-openai-compatible:plugins/llm-provider-openai-compatible/internal/wire 750 internal", "plugins/llm-provider-replay 100",
 	"plugins/config-refs 200 internal", "plugins/config-refs/internal/refs 300",
 	"sdk/def/configrefs/v0 300 fake conformance", "sdk/def/launch/v0 1600 fake conformance",
 	"sdk/def/loader/v0 600 fake conformance", "sdk/def/composition/v0 200 fake conformance",

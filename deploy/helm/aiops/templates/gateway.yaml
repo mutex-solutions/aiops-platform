@@ -48,9 +48,21 @@ spec:
       terminationGracePeriodSeconds: 60
       securityContext: {{ include "aiops.podSecurity" 65532 | nindent 8 }}
       {{- include "aiops.placement" . | nindent 6 }}
+      # With no file the proxy ends, so the first start of a site waits here until the kernel has rendered the
+      # first ones (ADR-068 decision 13). A mount of a ConfigMap shows a change after a minute or so.
+      initContainers:
+        - name: wait-for-files
+          image: {{ .image | quote }}
+          command:
+            - sh
+            - -c
+            - |
+              trap 'exit 1' TERM
+              [ -s /etc/gateway/bootstrap.json ] || echo "waiting for /etc/gateway/bootstrap.json, which the kernel writes some minutes after its first start"
+              until [ -s /etc/gateway/bootstrap.json ]; do sleep 2; done
+          securityContext: {{ include "aiops.containerSecurity" . | nindent 12 }}
+          volumeMounts: [{name: files, mountPath: /etc/gateway, readOnly: true}]
       containers:
-        # With no file it ends and is started again, until the kernel has rendered the first ones
-        # (ADR-068 decision 13).
         - name: gateway
           image: {{ .image | quote }}
           command: [envoy]

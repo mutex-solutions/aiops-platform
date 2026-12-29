@@ -1,0 +1,10 @@
+{{define "main"}}{{with .Body}}
+<div class="head"><h1>{{$.Title}}</h1></div>
+<hr class="horizon">
+<section class="panel"><div class="body">
+  <p>{{.Says}}</p>
+  {{with .Wrote}}<p class="quiet">This is what you wrote. Copy it if you want to send it again:</p>
+  <pre class="log">{{.}}</pre>{{end}}
+  <p><a href="{{.Back}}">Go back</a></p>
+</div></section>
+{{end}}{{end}}

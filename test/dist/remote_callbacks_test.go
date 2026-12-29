@@ -313,7 +313,7 @@ func (s *remoteSite) ownChain(ids ...string) {
 func (s *remoteSite) outsideUses(ids ...string) {
 	s.t.Helper()
 	for _, id := range ids {
-		if got := s.does(id, call{Op: "tenants.info"}); !strings.Contains(got, "uses lists no key of tenants at 0.2") {
+		if got := s.does(id, call{Op: "tenants.info"}); !strings.Contains(got, "uses lists no key of tenants at 0.3") {
 			s.t.Errorf("the callback of tenants by %s = %q, want the refusal of check 9", id, got)
 		}
 	}

@@ -62,4 +62,4 @@ requires:
     notifiers: ["0.1"]
     secrets: ["0.3"]
     sql: ["0.2"]
-    tenants: ["0.2"]
+    tenants: ["0.3"]

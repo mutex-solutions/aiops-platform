@@ -191,7 +191,8 @@ func (a *api) putBinding(r *nethttp.Request) (any, error) {
 
 // deleteBinding keeps the last administrator of the tenant, without whom nobody could bind
 // another. Two requests that each remove one of two would each see the other, on two replicas
-// too, so an administrator is removed under a lease that one request has at a time.
+// too, so an administrator is removed under a lease that one request has at a time. One by a group
+// does not count, whoever asks: an issuer that drops the claim would leave nobody (ADR-071 decision 9).
 func (a *api) deleteBinding(r *nethttp.Request) (any, error) {
 	ctx, b := r.Context(), tenants.Binding(ofPath(r))
 	if b.Role != tenants.TenantAdmin {

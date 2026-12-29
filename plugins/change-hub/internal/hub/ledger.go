@@ -12,11 +12,13 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	approval "github.com/mutex-solutions/aiops-platform/sdk/def/approval/v0"
 	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	changes "github.com/mutex-solutions/aiops-platform/sdk/def/changes/v0"
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
+	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/entity"
@@ -215,6 +217,63 @@ func (u *unit) add(p changes.Plan, requester string, tier int) (held, error) {
 	return c, errors.Join(u.say(c, "", requester), u.later(id))
 }
 
+// denied writes a change that is over as it begins: the one that an executor refuses to plan, for the reason why.
+// Nobody is asked for its approval.
+func (r *row) denied(ctx context.Context, by identities.Caller, p changes.Plan, why string) (id string, err error) {
+	h, leave, err := r.enter(ctx)
+	defer leave()
+	if err == nil && (by.Tenant() != h.Tenant() || by.Subject() == "") {
+		err = changes.ErrCaller
+	}
+	if err != nil {
+		return "", err
+	}
+	err = r.write(ctx, func(u *unit) error {
+		c, err := u.add(p, by.Subject(), p.Tier)
+		if err == nil {
+			err = u.move(&c, changes.PendingApproval, "", "")
+		}
+		if err != nil {
+			return err
+		}
+		id, u.foreign = c.ID, true
+		return u.move(&c, changes.Denied, why, "")
+	})
+	return id, err
+}
+
+const (
+	maxWords = 1000 // of a reason of an executor, in characters: a line of a timeline has as many
+	withheld = "the reason is in the log of the server alone, since nothing scrubs it now"
+)
+
+// words is what an executor says of a refusal or a failure as the ledger keeps it and everybody who sees
+// the change reads it: scrubbed of credentials and personal data, on one line and bounded. Where nothing scrubs
+// it goes to the log. It is called before a transaction, since a scrub may read a secret.
+func (r *row) words(ctx context.Context, why string) string {
+	err := errors.New("no provider of pii is there")
+	if p := r.pii.Load(); p != nil {
+		var out string
+		if out, err = (*p).Scrub(ctx, strings.ToValidUTF8(why, "\uFFFD")); err == nil {
+			line := []rune(strings.Map(func(c rune) rune {
+				switch {
+				case unicode.IsSpace(c):
+					return ' '
+				case !unicode.IsPrint(c):
+					return '\uFFFD'
+				}
+				return c
+			}, out))
+			if len(line) > maxWords {
+				line = append(line[:maxWords], '…')
+			}
+			return string(line)
+		}
+	}
+	r.log.WarnContext(ctx, "the reason of an executor stays out of the ledger, since nothing scrubs it", "reason", why, "error", err)
+	return withheld
+}
+
 // later leaves the approval of a change to ask for, or to look at, to this process and to a job in case
 // it does not come to it.
 func (u *unit) later(id string) error {
@@ -277,7 +336,8 @@ func (r *row) gone(ctx context.Context, id, token string) error {
 
 func request(c held) approval.Request {
 	q := c.Request(c.Plan)
-	return approval.Request{Digest: q.Digest, ActionClass: q.ActionClass, Targets: q.Targets, Tier: c.Tier, Requester: c.Requester, Warning: c.Plan.Warning()}
+	return approval.Request{Digest: q.Digest, ActionClass: q.ActionClass, Targets: q.Targets, Tier: c.Tier, Requester: c.Requester, Warning: c.Plan.Warning(),
+		For: approval.Matter{Kind: approval.ForChange, ID: c.ID}}
 }
 
 // unasked reports whether c waits for an approval that nobody was asked for yet.

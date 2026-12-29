@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	approval "github.com/mutex-solutions/aiops-platform/sdk/def/approval/v0"
@@ -23,6 +24,7 @@ import (
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	metrics "github.com/mutex-solutions/aiops-platform/sdk/def/metrics/v0"
+	pii "github.com/mutex-solutions/aiops-platform/sdk/def/pii/v0"
 	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
@@ -104,6 +106,7 @@ type row struct {
 	checked  metrics.Instrument
 	keys     ring
 	open     *Memory
+	pii      atomic.Pointer[pii.PII] // nil while nothing scrubs
 }
 
 // Apply provides changes and verifiers. Every role answers; the jobs run where the provider of jobs

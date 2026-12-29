@@ -34,6 +34,7 @@ import (
 	gateway "github.com/mutex-solutions/aiops-platform/sdk/def/gateway/v0"
 	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	notifiers "github.com/mutex-solutions/aiops-platform/sdk/def/notifiers/v0"
 	oncallproviders "github.com/mutex-solutions/aiops-platform/sdk/def/oncallproviders/v0"
 	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
 	lifecycle "github.com/mutex-solutions/aiops-platform/sdk/def/tenantlifecycle/v0"
@@ -135,6 +136,7 @@ type row struct {
 	turn    sync.Mutex                       // of watch: of two tokens one would end the other's
 	senders atomic.Pointer[signals.Registry] // nil while the key has no provider, as the next
 	oncall  atomic.Pointer[oncallproviders.Registry]
+	notices atomic.Pointer[notifiers.Registry]
 	pages   *kernel.Fiber // it takes oncallProviders up
 	rows    composition.Reader
 	catalog launch.Catalog
@@ -262,13 +264,14 @@ const (
 
 // watches follows the two keys that the configuration of an alert router needs, and compares that of each
 // tenant once a minute: a site may name another receiver for a dead kernel, and a provider another target
-// for the beat, long after the saga of the tenant.
+// for the beat, long after the saga of the tenant. The same round looks when the certificate of the gateway ends.
 func (r *row) watches(c *kernel.Context, dir tenants.Tenants, mint tenants.Mint) {
 	c.When([]kernel.Dep{kernel.Need(signals.Key)}, func(w *kernel.Context) error { return hold(w, &r.senders, signals.Key.Of(w)) })
 	r.pages = c.When([]kernel.Dep{kernel.Need(oncallproviders.Key)}, func(w *kernel.Context) error { return hold(w, &r.oncall, oncallproviders.Key.Of(w)) })
+	// A bound key is no Want: the row runs without it, as router does.
+	c.When([]kernel.Dep{kernel.Need(notifiers.Key)}, func(w *kernel.Context) error { return hold(w, &r.notices, notifiers.Key.Of(w)) })
 	if r.router.Ingest == "" {
 		r.log.Warn("alertRouter.ingest is not set: the alerts of no tenant reach the platform, and nobody watches that they would")
-		return
 	}
 	c.Go("alert routers", func(ctx context.Context) error {
 		for {
@@ -281,18 +284,20 @@ func (r *row) watches(c *kernel.Context, dir tenants.Tenants, mint tenants.Mint)
 			case <-ctx.Done():
 				return nil
 			}
+			ends := r.ending(ctx)
 			ids, err := dir.List(ctx)
 			for _, id := range ids {
 				h, failed := mint.Mint(id)
 				if failed == nil {
-					failed = r.watch(tenants.With(ctx, h))
+					of := tenants.With(ctx, h)
+					failed = errors.Join(r.watch(of), r.tells(of, ends))
 				}
 				if failed != nil {
 					err = errors.Join(err, fmt.Errorf("the tenant %s: %w", id, failed))
 				}
 			}
 			if err != nil && ctx.Err() == nil {
-				r.log.WarnContext(ctx, "an alert router has not its configuration yet", "tried again in", look, "error", err)
+				r.log.WarnContext(ctx, "a tenant has not the configuration of its alert router, or a notice, yet", "tried again in", look, "error", err)
 			}
 		}
 	})
@@ -304,6 +309,45 @@ func hold[T any](w *kernel.Context, at *atomic.Pointer[T], v T) error {
 		at.Store(&v)
 		return func(context.Context) error { at.Store(nil); return nil }, nil
 	})
+}
+
+// ending returns when the certificate of the gateway ends, where that is near, and else the zero time. Near is
+// tokens.Warn, as for a service token, and the last quarter of a shorter life: a controller that renews one
+// each few months has done so by then (ADR-068, the addition of 2026-12-29).
+func (r *row) ending(ctx context.Context) time.Time {
+	c, err := r.admin.Certificate(ctx)
+	if err != nil || c.NotAfter.Sub(r.clk.Now()) > min(tokens.Warn, c.NotAfter.Sub(c.NotBefore)/4) {
+		return time.Time{} // gateway-renderer says it where the gateway does not answer
+	}
+	return c.NotAfter
+}
+
+// tells sends each target for the notices of incidents, who are told of a service token that ends too, one
+// notice that the certificate of the gateway ends.
+func (r *row) tells(ctx context.Context, ends time.Time) error {
+	reg := r.notices.Load()
+	if reg == nil || ends.IsZero() {
+		return nil
+	}
+	var errs []error
+	at := ends.UTC().Format(time.RFC3339)
+	to, _ := (*reg).Targets(ctx, notifiers.Incident) // a target that is away is told in a later round
+	for _, target := range to {
+		key := "certificate/" + target
+		has, _, err := r.kv.Get(ctx, key)
+		if err == nil && string(has) != at {
+			if _, err = (*reg).Notify(ctx, notifiers.Notification{Class: notifiers.Incident, Kind: "gateway_certificate.expiring", Target: target, Pillar: "incident", Severity: "P3",
+				DedupeKey: strings.Join([]string{"gateway-certificate", at, target}, "/"),
+				Title:     "The certificate of the gateway ends at " + at,
+				Body: "From then on no agent gets in, and nothing reads or writes the stores. With the chart this makes the next one, with every name of the gateway given again: " +
+					"kubectl -n <namespace> get secret aiops-authority -o yaml | sh secrets.sh --renew - --namespace <namespace> --edge-host <name> | kubectl apply -f - " +
+					"With the compose files run prepare.sh again, and then the command that it prints. A certificate that the site brought is renewed where it was made."}); err == nil {
+				err = r.kv.Set(ctx, key, []byte(at), 0)
+			}
+		}
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // away reports whether the committed composition has a provider of oncallProviders that is to run here and

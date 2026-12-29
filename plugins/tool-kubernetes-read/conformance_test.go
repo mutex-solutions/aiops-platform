@@ -140,10 +140,9 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for k, v := range asObject(meta["labels"]) {
 			set[k] = fmt.Sprint(v)
 		}
-		field := q.Get("fieldSelector")
 		switch {
 		case namespace != "" && meta["namespace"] != namespace, name != "" && meta["name"] != name, !match.Matches(set):
-		case field != "" && field != "involvedObject.name="+fmt.Sprint(asObject(o["involvedObject"])["name"]):
+		case !selects(q.Get("fieldSelector"), o):
 		case name != "":
 			reply(w, o)
 			return
@@ -174,6 +173,14 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	reply(w, object{"kind": "Table", "apiVersion": "meta.k8s.io/v1", "metadata": meta, "rows": rows,
 		"columnDefinitions": []any{object{"name": "Name", "type": "string"}, object{"name": "Data", "type": "integer"}, object{"name": "Age", "type": "string"}}})
+}
+
+// selects reports whether o has the value that a field selector asks for, of the fields that the API has of a pod
+// and of an event.
+func selects(field string, o object) bool {
+	name, value, _ := strings.Cut(field, "=")
+	has := object{"involvedObject.name": asObject(o["involvedObject"])["name"], "source": asObject(o["source"])["component"], "spec.nodeName": asObject(o["spec"])["nodeName"]}
+	return field == "" || fmt.Sprint(has[name]) == value
 }
 
 func asObject(v any) object { o, _ := v.(object); return o }
@@ -348,13 +355,18 @@ func (s *site) ends(want tools.Status, args object) string {
 
 const pod = `{"apiVersion":"v1","kind":"Pod","metadata":{"name":"checkout-1","namespace":"shop","uid":"p1","labels":{"app":"checkout"}},"status":{"phase":"Running"}}`
 
+// agent is a pod that was killed for its memory and is there again.
+const agent = `{"metadata":{"name":"agent-1","namespace":"infra","uid":"p2"},"spec":{"nodeName":"node-1","containers":[{"name":"agent","env":[{"name":"KEY","value":"hunter2"}]}]},` +
+	`"status":{"containerStatuses":[{"name":"agent","restartCount":2,"state":{"running":{"startedAt":"2026-12-23T07:41:12Z"}},` +
+	`"lastState":{"terminated":{"reason":"OOMKilled","exitCode":137,"message":"hunter2","startedAt":"2026-12-23T06:30:03Z","finishedAt":"2026-12-23T07:41:10Z"}}}]}}`
+
 const deployment = `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"checkout","namespace":"shop","uid":"d1"},` +
 	`"spec":{"replicas":4,"selector":{"matchLabels":{"app":"checkout"}},"template":{"spec":{"containers":[{"name":"app","image":"checkout:2.9.0"}]}}},` +
 	`"status":{"replicas":4,"updatedReplicas":4,"readyReplicas":3}}`
 
 // shop fills srv with an application.
 func shop(srv *server) {
-	srv.add("/api/v1/pods", pod)
+	srv.add("/api/v1/pods", pod, agent)
 	srv.add("/api/v1/nodes", `{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1"}}`)
 	srv.add("/apis/apps/v1/deployments", deployment)
 	srv.add("/apis/apps/v1/replicasets",
@@ -378,6 +390,7 @@ func calls() []object {
 		{"operation": "events", "since": "2026-12-23T07:00:00Z", "limit": 10},
 		{"operation": "logs", "namespace": "shop", "pod": "checkout-1", "container": "app", "since": "2026-12-23T07:00:00Z", "limit": 2},
 		{"operation": "rollout", "kind": "Deployment", "namespace": "shop", "name": "checkout"},
+		{"operation": "node", "name": "node-1", "since": "2026-12-23T07:00:00Z", "limit": 10},
 	}
 }
 
@@ -395,6 +408,10 @@ func refused() []object {
 		{"operation": "logs", "namespace": "shop", "pod": "checkout-1", "since": "2026-12-23T07:00:00Z", "limit": 10},
 		{"operation": "rollout", "kind": "CronJob", "namespace": "shop", "name": "checkout"},
 		{"operation": "list", "kind": "Pod", "selector": object{"no label": "x"}},
+		{"operation": "node", "name": "node-1", "since": "2026-12-23T07:00:00Z", "limit": 101},
+		{"operation": "node", "name": "node-1", "since": "2026-12-22T07:59:59Z", "limit": 10},
+		{"operation": "node", "name": "node-1", "since": "2026-12-23T07:00:00Z", "until": "2026-12-23T06:59:59Z", "limit": 10},
+		{"operation": "node", "name": "node-1", "since": "2026-12-23T07:00:00Z", "until": "at noon", "limit": 10},
 		{"operation": "list", "kind": "Ingress"}, // which the stand-in does not serve
 	}
 }

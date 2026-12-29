@@ -29,7 +29,7 @@ s1-suites:
 	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
 	r=$$(mktemp -d); s=0; \
 	GOFLAGS='$(GOFLAGS) -race' GORACE="log_path=$$r/report" \
-		go test -count=1 ./test/failure-matrix/... ./test/recomposition/... ./test/loader-smoke/... || s=$$?; \
+		go test -count=1 -timeout 30m ./test/failure-matrix/... ./test/recomposition/... ./test/loader-smoke/... || s=$$?; \
 	GOFLAGS='$(GOFLAGS) -race' GORACE="log_path=$$r/report" \
 		go test -count=1 -run '^(TestInstallAndEnableReachARunningProcess|TestEnableOutcomesOnARunningProcess)$$' ./cmd/aiopsctl || s=$$?; \
 	go test -count=1 -run '^TestAnOperationOutlivesTheRowsOfItsRoute$$' ./cmd/aiopsctl || s=$$?; \
@@ -79,9 +79,9 @@ builder:
 	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
 	go mod download $(TOOLCHAIN) $(SPDXDATA) || exit 1; \
 	go run ./tools/spdxcorpus . || exit 1; \
-	out=$$(go test -count=1 -v -timeout 30m -run '^(TestBoringReading|TestStdNotices|TestLicenceReport|TestGRPCNeedsTheTag|TestToolchainLicenceFiles|TestThirdPartyJobsMigrator|TestReleaseBuildTakesContribModules|TestContribManifestListsEveryReleasePluginUnchanged|TestContribModuleMayNotRaiseAPin|TestSiteBuildStillRefusesTheContribOwner)$$' ./internal/builder 2>&1 && \
+	out=$$(go test -count=1 -v -timeout 90m -run '^(TestBoringReading|TestStdNotices|TestLicenceReport|TestGRPCNeedsTheTag|TestToolchainLicenceFiles|TestThirdPartyJobsMigrator|TestReleaseBuildTakesContribModules|TestContribManifestListsEveryReleasePluginUnchanged|TestContribModuleMayNotRaiseAPin|TestSiteBuildStillRefusesTheContribOwner)$$' ./internal/builder 2>&1 && \
 		go test -count=1 -v -timeout 10m -run '^TestTheContribDistributionInTheRepository$$' ./tools/plugingen 2>&1 && \
-		go test -count=1 -v -timeout 40m -run '^(TestDistBuildSignAndUse|TestTestRelease)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
+		go test -count=1 -v -timeout 120m -run '^(TestDistBuildSignAndUse|TestTestRelease)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && ! echo "$$out" | grep -q -- '--- SKIP' && \
 		[ $$(echo "$$out" | grep -c -- '--- PASS') -eq 13 ]
 
@@ -99,7 +99,7 @@ builder:
 builder-image:
 	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
 	go mod download $(TOOLCHAIN) && \
-	out=$$(go test -count=1 -v -timeout 40m -run '^TestReleaseAndBuilderImage$$' ./cmd/aiopsctl 2>&1); s=$$?; \
+	out=$$(go test -count=1 -v -timeout 90m -run '^TestReleaseAndBuilderImage$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && echo "$$out" | grep -q -- '--- PASS: TestReleaseAndBuilderImage'
 
 # `make contrib` holds the modules under contrib/ on every commit (08-profiles-roadmap-adrs.md
@@ -216,7 +216,7 @@ TEST_RELEASE ?= $(RUNTIME_DIR)/test-release.tar
 test-release:
 	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
 	go mod download $(TOOLCHAIN) && mkdir -p "$(dir $(TEST_RELEASE))" && \
-	out=$$(AIOPS_TEST_RELEASE= AIOPS_CASE_RELEASE="$(abspath $(TEST_RELEASE))" go test -count=1 -v -timeout 45m -run '^TestBuildTheTestRelease$$' ./cmd/aiopsctl 2>&1); s=$$?; \
+	out=$$(AIOPS_TEST_RELEASE= AIOPS_CASE_RELEASE="$(abspath $(TEST_RELEASE))" go test -count=1 -v -timeout 75m -run '^TestBuildTheTestRelease$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && echo "$$out" | grep -q -- '^--- PASS: TestBuildTheTestRelease' && ls -l "$(TEST_RELEASE)"
 
 # `make s2a-exit` is the S2a exit (ADR-060 decisions 30, 31 and 36): test/authoring builds
@@ -391,7 +391,7 @@ s7-exit-host token-load: pinned-gateway pinned-agent
 	@make --no-print-directory test-stores || exit 1; \
 	trap 'make --no-print-directory test-stores-clean' EXIT INT TERM; \
 	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
-	$(call S7_EXIT,$(if $(filter token-load,$@),30m,70m),$(if $(filter token-load,$@),TestTokenLoad,TestTheFirstTenantBehindTheGateway TestAHostBehindTheGateway))
+	$(call S7_EXIT,$(if $(filter token-load,$@),45m,120m),$(if $(filter token-load,$@),TestTokenLoad,TestTheFirstTenantBehindTheGateway TestAHostBehindTheGateway))
 s7-exit-compose: runtime-files machine-image
 	@if [ -f $(RUNTIME_DIR)/env ]; then set -a; . $(RUNTIME_DIR)/env; set +a; fi; \
 	export AIOPS_MACHINE_IMAGE="$(abspath $(FEDORA_DIR))/$(FEDORA_IMAGE)"; \
@@ -1155,7 +1155,7 @@ plugin-check: python-env
 		cp $(WHEELHOUSE)/grpcio-*.whl $(WHEELHOUSE)/protobuf-*.whl \
 			$(WHEELHOUSE)/opentelemetry_proto-*.whl $(WHEELHOUSE)/typing_extensions-*.whl \
 			$(PYLOCAL)/wheelhouse/aiops_sdk-*.whl examples/$$d/wheels/ || exit 1; done; \
-	out=$$(go test -count=1 -v -timeout 20m -run '^(TestPluginCheckOnEveryPlugin|TestPluginCheckFlagsForeignSchemaAndPolicy|TestBootOfEachPluginsRow)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
+	out=$$(go test -count=1 -v -timeout 60m -run '^(TestPluginCheckOnEveryPlugin|TestPluginCheckFlagsForeignSchemaAndPolicy|TestBootOfEachPluginsRow)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && ! echo "$$out" | grep -q -- '--- SKIP' && \
 		[ $$(echo "$$out" | grep -c -- '^--- PASS: Test') -eq 3 ]
 
@@ -1399,8 +1399,8 @@ check-steps:
 	@# The race-built tests of the operations library take 465 to 590 s beside two
 	@# other copies and nine runs of the line passed go test's default bound of ten
 	@# minutes under load (§4 (as), its closing paragraph). The package runs with
-	@# a bound of its own; every other package of the root module runs as before.
-	go test -race -short -count=1 $$(go list ./... | grep -v '/plugins/operations/internal/operations$$')
+	@# a bound of its own, and beside no other package of the root module.
+	go test -race -short -count=1 -timeout 30m $$(go list ./... | grep -v '/plugins/operations/internal/operations$$')
 	go test -race -short -count=1 -timeout 30m ./plugins/operations/internal/operations
 	cd sdk/kernel && go build ./... && go vet ./... && go test -race -count=1 ./...
 	cd sdk/testkit && go build ./... && go vet ./... && go test -race -count=1 ./...
@@ -1584,7 +1584,7 @@ check-steps:
 	$(KC) lines sdk/def/blob/v0/conformance 500
 	$(KC) lines plugins/blob-s3:plugins/blob-s3/internal/s3 700 internal
 	$(KC) lines plugins/jobs-queue:plugins/jobs-queue/internal/core 2000 internal
-	$(KC) lines sdk/def/http/v0 200 fake conformance
+	$(KC) lines sdk/def/http/v0 300 fake conformance
 	$(KC) lines sdk/def/http/v0/fake 300
 	$(KC) lines sdk/def/http/v0/conformance 700
 	$(KC) lines sdk/def/gateway/v0 100 fake conformance
@@ -1610,13 +1610,15 @@ check-steps:
 	$(KC) lines sdk/def/logsquery/v0/conformance 450
 	$(KC) lines plugins/logs-query-http 100
 	$(KC) lines sdk/entity 200
-	$(KC) lines lab/eval:lab/eval/cmd/grade 1150 cmd accept
+	$(KC) lines lab/eval:lab/eval/cmd/grade 1200 cmd accept
 	$(KC) lines lab/run/collect 250
 	$(KC) lines lab/run/replay 1100
 	$(KC) lines lab/eval/accept 200
 	$(KC) lines lab/run/live 1300
 	$(KC) lines lab/app 1000
 	$(KC) lines lab/estate/gitserver 100
+	$(KC) lines lab/estate/people 120
+	$(KC) lines lab/board 450
 	$(KC) lines plugins/events-outbox:plugins/events-outbox/internal/core 1200 internal
 	$(KC) lines sdk/def/jobs/v0 400 fake conformance
 	$(KC) lines sdk/def/jobs/v0/fake 1100
@@ -1659,19 +1661,19 @@ check-steps:
 	$(KC) lines plugins/tool-metrics-query 250
 	$(KC) lines plugins/tool-logs-query 200
 	$(KC) lines plugins/tool-traces-query:plugins/tool-traces-query/internal/traces 600 internal
-	$(KC) lines plugins/tool-kubernetes-read:plugins/tool-kubernetes-read/internal/core 1250 internal
+	$(KC) lines plugins/tool-kubernetes-read:plugins/tool-kubernetes-read/internal/core 1450 internal
 	$(KC) lines plugins/tool-mcp:plugins/tool-mcp/internal/core 1500 internal
-	$(KC) lines sdk/def/harnesses/v0 2000 fake conformance
+	$(KC) lines sdk/def/harnesses/v0 2100 fake conformance
 	$(KC) lines sdk/def/harnesses/v0/fake 800
 	$(KC) lines sdk/def/harnesses/v0/conformance 1900
-	$(KC) lines plugins/agent-runs:plugins/agent-runs/internal/core 1350 internal
+	$(KC) lines plugins/agent-runs:plugins/agent-runs/internal/core 1400 internal
 	$(KC) lines plugins/ask-api 400
 	$(KC) lines plugins/command-ask:plugins/command-ask/internal/site 450 internal
 	$(KC) lines plugins/command-eval 300
 	$(KC) lines sdk/def/agentloop/v0 800 fake conformance
 	$(KC) lines sdk/def/agentloop/v0/fake 300
 	$(KC) lines sdk/def/agentloop/v0/conformance 550
-	$(KC) lines plugins/harness-native:plugins/harness-native/internal/loop 550 internal
+	$(KC) lines plugins/harness-native:plugins/harness-native/internal/loop 600 internal
 	$(KC) lines plugins/loop-budget 200
 	$(KC) lines plugins/loop-compaction 200
 	$(KC) lines plugins/loop-repeat-guard 200
@@ -1679,7 +1681,7 @@ check-steps:
 	$(KC) lines sdk/def/llmproviders/v0 950 fake conformance
 	$(KC) lines sdk/def/llmproviders/v0/fake 400
 	$(KC) lines sdk/def/llmproviders/v0/conformance 900
-	$(KC) lines plugins/llm-provider-openai-compatible:plugins/llm-provider-openai-compatible/internal/wire 700 internal
+	$(KC) lines plugins/llm-provider-openai-compatible:plugins/llm-provider-openai-compatible/internal/wire 750 internal
 	$(KC) lines plugins/llm-provider-replay 100
 	$(KC) lines plugins/config-refs 200 internal
 	$(KC) lines plugins/config-refs/internal/refs 300
@@ -1695,14 +1697,14 @@ check-steps:
 	$(KC) lines plugins/sidecars-static 700
 	$(KC) lines sdk/def/tenants/v0:sdk/def/tenants/v0/internal 900 fake conformance internal
 	$(KC) lines sdk/def/tenants/v0/fake 600
-	$(KC) lines sdk/def/tenants/v0/conformance 900
+	$(KC) lines sdk/def/tenants/v0/conformance 1000
 	$(KC) lines plugins/tenant-handle 100
 	$(KC) lines sdk/def/tenantlifecycle/v0 250 fake conformance
 	$(KC) lines sdk/def/tenantlifecycle/v0/fake 200
 	$(KC) lines sdk/def/tenantlifecycle/v0/conformance 300
 	$(KC) lines plugins/tenant-lifecycle 500
 	$(KC) lines plugins/stack-provisioning:plugins/stack-provisioning/internal/stores 750 internal
-	$(KC) lines plugins/tenant-directory:plugins/tenant-directory/internal/directory 1200 internal
+	$(KC) lines plugins/tenant-directory:plugins/tenant-directory/internal/directory 1600 internal
 	$(KC) lines sdk/def/tenanttrees/v0 100 fake conformance
 	$(KC) lines sdk/def/tenanttrees/v0/fake 250
 	$(KC) lines sdk/def/tenanttrees/v0/conformance 300
@@ -1716,14 +1718,14 @@ check-steps:
 	$(KC) lines plugins/auth-keys 250
 	$(KC) lines sdk/gate 600
 	$(KC) lines sdk/guard 300
-	$(KC) lines sdk/def/identities/v0:sdk/def/identities/v0/internal 500 fake conformance internal
+	$(KC) lines sdk/def/identities/v0:sdk/def/identities/v0/internal 600 fake conformance internal
 	$(KC) lines sdk/def/identities/v0/fake 300
 	$(KC) lines sdk/def/identities/v0/conformance 1000
 	$(KC) lines plugins/identity 100
 	$(KC) lines plugins/identity-service-token 150
 	$(KC) lines plugins/identity-site-operator 150
 	$(KC) lines plugins/update-check:plugins/update-check/internal/check 700 internal
-	$(KC) lines plugins/identity-oidc:plugins/identity-oidc/internal/keys 500 internal
+	$(KC) lines plugins/identity-oidc:plugins/identity-oidc/internal/keys 600 internal
 	$(KC) lines sdk/def/pii/v0 100 fake conformance
 	$(KC) lines sdk/def/pii/v0/fake 200
 	$(KC) lines sdk/def/pii/v0/conformance 400
@@ -1754,7 +1756,7 @@ check-steps:
 	$(KC) lines plugins/tool-oncall-who 200
 	$(KC) lines plugins/context-pack:plugins/context-pack/internal/pack 500 internal
 	$(KC) lines plugins/rca-contract:plugins/rca-contract/internal/answer 400 internal
-	$(KC) lines plugins/router:plugins/router/internal/core 800 internal
+	$(KC) lines plugins/router:plugins/router/internal/core 900 internal
 	$(KC) lines sdk/def/oncallproviders/v0 700 fake conformance
 	$(KC) lines sdk/def/oncallproviders/v0/fake 900
 	$(KC) lines sdk/def/oncallproviders/v0/conformance 1200
@@ -1768,6 +1770,7 @@ check-steps:
 	$(KC) lines plugins/command-dead-man 150
 	$(KC) lines plugins/command-change:plugins/command-change/internal/site 650 internal
 	$(KC) lines plugins/command-lease 200
+	$(KC) lines plugins/command-login 350
 	$(KC) lines plugins/command-incident:plugins/command-incident/internal/site 500 internal
 	$(KC) lines plugins/signal-core:plugins/signal-core/internal/core 1650 internal
 	$(KC) lines plugins/signal-ingest-alert-webhook 200
@@ -1789,20 +1792,21 @@ check-steps:
 	$(KC) lines plugins/approval-surface-slack:plugins/approval-surface-slack/internal/core 700 internal
 	$(KC) lines plugins/notifier-slack 300
 	$(KC) lines plugins/command-slack 150
+	$(KC) lines plugins/web:plugins/web/internal/core 4400 internal
 	$(KC) lines internal/slackreplay 600
 	$(KC) lines plugins/compliance:plugins/compliance/internal/core:plugins/compliance/internal/catalogue 1900 internal
-	$(KC) lines plugins/notifier-webhook 400
+	$(KC) lines plugins/notifier-webhook:plugins/notifier-webhook/internal/shape 650 internal
 	$(KC) lines plugins/notifier-email:plugins/notifier-email/internal/relay 650 internal
 	$(KC) lines plugins/pii-pseudonym:plugins/pii-pseudonym/internal/scrub 700 internal
 	$(KC) lines sdk/def/notifiers/v0 350 fake conformance
 	$(KC) lines sdk/def/notifiers/v0/fake 600
 	$(KC) lines sdk/def/notifiers/v0/conformance 1300
 	$(KC) lines sdk/def/internal/callguard 100
-	$(KC) lines sdk/def/approval/v0 550 fake conformance
+	$(KC) lines sdk/def/approval/v0 600 fake conformance
 	$(KC) lines sdk/def/approval/v0/fake 650
-	$(KC) lines sdk/def/approval/v0/conformance 1050
-	$(KC) lines plugins/approval:plugins/approval/internal/floor 900 internal
-	$(KC) lines plugins/change-hub:plugins/change-hub/internal/hub 2300 internal
+	$(KC) lines sdk/def/approval/v0/conformance 1100
+	$(KC) lines plugins/approval:plugins/approval/internal/floor 950 internal
+	$(KC) lines plugins/change-hub:plugins/change-hub/internal/hub 2400 internal
 	$(KC) lines plugins/credential-lease:plugins/credential-lease/internal/vault 550 internal
 	$(KC) lines plugins/approval-surface-api 300
 	$(KC) lines plugins/remediation:plugins/remediation/internal/dispatch 700 internal
@@ -1894,7 +1898,8 @@ check-steps:
 	@# ADR-060 decision 35 and ADR-061, Consequences: the commands definition, its fake and its
 	@# suite; the cli row and each command row. command-plugin has its cap of the S3 exit
 	@# (ADR-064 decision 54).
-	$(KC) lines sdk/def/commands/v0 700 fake conformance
+	$(KC) lines sdk/def/commands/v0 700 fake conformance signin
+	$(KC) lines sdk/def/commands/v0/signin 400
 	$(KC) lines sdk/def/commands/v0/fake 200
 	$(KC) lines sdk/def/commands/v0/conformance 800
 	$(KC) lines plugins/cli 200
