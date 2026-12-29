@@ -635,6 +635,7 @@ Envoy enforces this table (gap-tenant-gateway §2.3, with A4 and A5 applied).
 | Rules and alerts | `/prometheus/config/v1/rules*`, `/api/v1/alerts`, `/alertmanager/*` | `metrics-store` ruler and Alertmanager | `rules:*`, `alerts:*`: `:read` for GET, `:write` for POST and DELETE | denied | backend limits |
 | Fleet | `/fleet/collector.v1.CollectorService/*` | `kernel-edge` | `fleet`, token forwarded | denied | 8 MiB (gap-remotecfg §1.4) |
 | Auth | `POST /v1/enrol`, `POST /oauth2/token`, `GET /.well-known/jwks.json` | `kernel-edge` | none; `X-Scope-OrgID` removed | n/a | 64 KiB |
+| Front, public listener | `GET /` and `HEAD /`, exactly | none: a page that the gateway itself answers | none | n/a | n/a |
 | Admin, internal listener | `/admin/metrics/{compactor/delete_tenant*, ruler/delete_tenant_config, multitenant_alertmanager/delete_tenant_config, prometheus/config/v1/rules/watchdog, api/v1/alerts, runtime_config}`, `/admin/logs/{loki/api/v1/delete, runtime_config}`, `/admin/traces/api/overrides`, `/admin/profiles/runtime_config`; `prefix_rewrite` strips `/admin/<backend>` | the named backend, one route entry per component | `admin`, from the admin-scope issuer only | denied | backend limits |
 
 Rules that hold for every route:

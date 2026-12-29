@@ -20,9 +20,11 @@ the others the site runs, and the set-up says what stands still.
 | For each Kubernetes cluster: its address, the certificate of its authority and the token of an account that only reads | What an investigation reads of a cluster | It reads the metrics, logs and traces alone |
 | A web address that takes a JSON body by POST | The notices of incidents, approvals and digests | They reach nobody |
 
-And the parts of a release: the reference of the server image by digest (the first line of `images.txt`), `aiopsctl`, `bootstrap.sql`, which
-lies beside it, and the files that this page names: `deploy-<version>.tar.gz` of the release, or this repository at its
-tag. Run the commands from the directory where you unpacked it. The host needs `curl` and `openssl`.
+And the parts of a release: the reference of the server image by digest (the first line of `images.txt`),
+`aiopsctl-<version>-linux-amd64.tar.gz`, whose directory `aiopsctl` holds the command `aiopsctl` and `bootstrap.sql`, and the
+files that this page names: `deploy-<version>.tar.gz` of the release, or this repository at its tag. Where a command says
+`<release>/bootstrap.sql`, it means the file in that directory. Run the commands from the directory where you unpacked the
+`deploy` archive. The host needs `curl` and `openssl`.
 
 ## Part A: one virtual machine
 
@@ -112,6 +114,7 @@ It hands over the key of the model and the credential of the cluster too, remove
 one command that starts what has to read a new token. Run that. The tokens live for 365 days. Thirty days before one
 ends, a notice says so to whoever gets those of incidents: run `connect.sh --renew` then, and the command that it
 prints. The certificates of the site are as old, so that run may make new ones, and then the command starts the gateway too.
+The same people get a notice 30 days before the certificate of the gateway ends, unless it was renewed by then.
 
 Go on with [the check](#check-the-site).
 
@@ -143,8 +146,9 @@ reaches no TLS, no token and no route, and the strict forms need a right that th
 
 ## Part B: a Kubernetes cluster
 
-You bring a PostgreSQL 16 server with the databases `aiops` and `dashboard` and a login `dashboard` that owns the
-second one.
+You bring a PostgreSQL server with the databases `aiops` and `dashboard` and a login `dashboard` that owns the
+second one. The tests of the project run on PostgreSQL 16, and one install on 18.7 worked. Other versions are untested. For
+a server that is not 16 set `global.database.majorVersion` in the values below, by which the dashboards write their queries.
 The kernel and the dashboards connect with `sslmode=verify-full`: the server needs a certificate of a public
 authority for the name in `--database`. With one of your own authority give `secrets.sh` the option
 `--database-tls require`, which encrypts and does not check the server, and for a server with no TLS
@@ -217,7 +221,8 @@ helm upgrade aiops aiops-0.1.1.tgz -n aiops-backends -f values.yaml
 ```
 
 Thirty days before the tokens end, `sh connect.sh --chart aiops --renew` makes the next ones, and starts the dashboards and
-the kernel again, which read them. The notes have the command for the certificate of the gateway.
+the kernel again, which read them. The certificate of the gateway ends after a year too, and then no agent gets in. A notice
+says so 30 days before to whoever gets those of incidents, and has the command for the next one, as the notes do.
 
 An uninstall leaves the volumes of the stores and of the kernel, and the Secrets. The notes of the chart say how to
 list and delete the volumes.
@@ -336,5 +341,8 @@ The route reads its token from a file, which `--token-file` names. With the port
 [More people](#check-the-site) this makes one:
 
 ```sh
-SSL_CERT_FILE=ca.pem AIOPS_API_URL=https://localhost:8081 aiopsctl ingest-token create --name alert-router
+SSL_CERT_FILE=ca.pem AIOPS_API_URL=https://localhost:8081 aiopsctl ingest-token create --name site-alert-router
 ```
+
+Any name but `alert-router` does, in each profile. In `self-host-full` the platform makes a token of that name for its own
+alert router and revokes every other one that has it, so a sender of yours with that name is refused there.

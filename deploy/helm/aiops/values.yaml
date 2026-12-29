@@ -39,6 +39,8 @@ platformHealth:
   receiver: # none is not the default
 
 global:
+  # The major version of the PostgreSQL server of the site, by which the dashboards write their queries on it.
+  database: {majorVersion: 16}
   # The S3-compatible object store. With objectStore.bundled the chart runs one.
   objectStore:
     endpoint: object-store.aiops.svc:8333 # host:port
@@ -106,6 +108,7 @@ kernel:
 # The tenant gateway: the one way to a backend, and where agents write.
 gateway:
   enabled: true
+  # The init containers of the gateway and of the kernel run sh and cp of this image, so one with no shell does not do.
   image: docker.io/envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
   replicas: 2
   # The Secret with cert.pem, key.pem and edge-ca.pem, which secrets.sh writes. The gateway reads a
@@ -398,7 +401,7 @@ dashboardUi:
           jsonData:
             database: aiops
             sslmode: $__file{/run/aiops/kernel-db-sslmode}
-            postgresVersion: 1600
+            postgresVersion: 1{{ sub (int .Values.global.database.majorVersion) 10 }}00
             maxOpenConns: 5
             maxIdleConns: 2
             connMaxLifetime: 3600

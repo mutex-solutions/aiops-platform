@@ -314,6 +314,12 @@ the pinned Helm 4.3.3, and none was installed until 2026-12-25 (decision 19).
     - **`connect.sh --renew` says what `prepare.sh` renewed.** The certificates of the site are as old as its tokens, and a run that made new ones said so to
       nobody. The gateway is then in the list of what to start again. On a cluster it restarts the kernel itself, which reads the
       token of its own series at a start alone.
+24. **What the first install on a cluster of a site found** (2026-12-29, under the owner's delegation of 2026-12-05).
+    - **`global.database.majorVersion`** is the version by which the dashboards write their queries, 16 where nobody says another. The chart
+      takes 10 to 19: the packaged chart writes a text that begins with a brace in quotes, and the dashboards want a number, so the 1 stands
+      outside of the template.
+    - **No pod is started again at the first start**, which `make charts-install` now checks. ADR-068 has how the gateway waits. That check has
+      not run yet.
 
 ## What the chart run confirms
 

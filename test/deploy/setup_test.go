@@ -715,7 +715,11 @@ func TestTheInstallPageCanBeFollowed(t *testing.T) {
 	if !strings.Contains(page, "sudo install -d") {
 		t.Error("the user of the site makes a directory below one of root")
 	}
-	for _, name := range []string{"kernel.authorities", "--metrics "} {
+	// stack-provisioning revokes each token of the name alert-router that it did not make.
+	if regexp.MustCompile(`--name alert-router\s`).MatchString(page) {
+		t.Error("the page makes a token of a name that self-host-full revokes")
+	}
+	for _, name := range []string{"kernel.authorities", "--metrics ", "aiopsctl-<version>-linux-amd64.tar.gz", "global.database.majorVersion"} {
 		if !strings.Contains(page, name) {
 			t.Errorf("the page does not name %s", name)
 		}

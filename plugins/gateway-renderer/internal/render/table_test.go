@@ -56,7 +56,7 @@ func contract() (out conformance.Table) {
 		"POST /prometheus/api/v1/admin/tsdb/delete_series", "GET /prometheus/api/v1/query/x", "GET /prometheus/api/v1/label/a/b/values", "DELETE /prometheus/api/v1/query",
 		"GET /prometheus/api/v1/rules", "POST /loki/api/v1/delete", "GET /loki/api/v1/tail", "GET /loki/api/v1/index/volume", "POST /querier.v1.QuerierService/Diff", "GET /api/search/../v1/push", "GET /api/traces/..%2f..%2fcompactor",
 		"GET /prometheus/api/v1/label/..%2F..%2Fadmin/values", "GET /prometheus/api/v1/label/%2e%2e/%2e%2e/rules", "GET /prometheus/config/v1/rulesX",
-		"GET /querier.v1.QuerierService/Other", "POST /compactor/delete_tenant", "GET /runtime_config", "GET /api/overrides")
+		"POST /", "GET /index.html", "GET /ui/", "GET /querier.v1.QuerierService/Other", "POST /compactor/delete_tenant", "GET /runtime_config", "GET /api/overrides")
 	out.Routes, out.Outside = routes, out.Routes
 	return out
 }

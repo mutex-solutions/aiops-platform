@@ -110,6 +110,12 @@ EOF
   files() { k -n aiops get configmap gateway-files -o 'jsonpath={.data}'; }
   server install aiops
   k -n aiops get deployments,statefulsets
+  # What waits for another part waits, and does not end: an operator who watches the first start would take a
+  # restart for an install that failed.
+  again=$(for n in aiops aiops-backends; do
+    k -n "$n" get pods -o 'jsonpath={range .items[*]}{.metadata.name}{" "}{.status.initContainerStatuses[*].restartCount}{" "}{.status.containerStatuses[*].restartCount}{"\n"}{end}'
+  done | awk '{ for (i = 2; i <= NF; i++) if ($i > 0) { print; break } }')
+  [ -z "$again" ] || { printf 'started again at the first start, each with its counts:\n%s\n' "$again" >&2; exit 1; }
   rows
   # The first tenant is made once the kernel has a token of a key that signs five minutes after the
   # gateway serves it, and has asked each store for its data through the gateway (ADR-068 decision 30).

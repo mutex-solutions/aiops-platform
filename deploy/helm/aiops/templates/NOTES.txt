@@ -69,8 +69,10 @@ secrets/<plugin>/<name>, with the token of a person of kernel.people.admins in A
   sh connect.sh --chart {{ .Values.controlNamespace }} --secrets secrets --secrets-only
 {{- end }}
 {{- if and .Values.gateway.enabled (eq .Values.gateway.secret "aiops-gateway-tls") }}
-The certificate of the gateway ends 365 days after secrets.sh made it, and then no agent gets in. This
-says when, and the second command makes the next one, also with another name. Give every name again:
+The certificate of the gateway ends 365 days after secrets.sh made it, and then no agent gets in. Thirty days
+before, a notice says so to whoever gets those of incidents{{ if not .Values.kernel.notices }}, which is nobody without kernel.notices or
+another notifier{{ end }}. The first command says when it ends, and the second makes the next one, also with another name. Give
+every name again:
   kubectl -n {{ .Values.controlNamespace }} get secret aiops-gateway-tls -o jsonpath='{.data.cert\.pem}' | base64 -d | openssl x509 -noout -enddate
   kubectl -n {{ .Values.controlNamespace }} get secret aiops-authority -o yaml | sh secrets.sh --renew - --namespace {{ .Values.controlNamespace }} --edge-host <name> | kubectl apply -f -
 {{ end }}
