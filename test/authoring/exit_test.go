@@ -438,7 +438,7 @@ func (x *exit) pack(m *exitenv.Machine) {
 	t.Run("help", func(t *testing.T) {
 		m.T = t
 		r := m.Must("", "aiopsctl", "help")
-		for _, c := range []string{"dist build", "dist sign", "dist use", "key generate", "plugin new", "plugin check", "plugin smoke", "plugin pack",
+		for _, c := range []string{"dist build", "dist sign", "dist use", "key generate", "key show", "plugin new", "plugin check", "plugin smoke", "plugin pack",
 			"plugin sign", "plugin push", "plugin inspect", "plugin verify", "plugin gate", "plugin install", "plugin enable", "plugin disable",
 			"plugin remove", "profile init", "profile render", "profile sanitize", "profile verify", "trust add"} {
 			if !strings.Contains(r.Out, c) {

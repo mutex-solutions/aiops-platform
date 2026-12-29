@@ -59,6 +59,10 @@ func (s served) GenerateKey(ctx context.Context, r def.KeyRequest) (def.Written,
 	return call(s, ctx, r, ops.Library.GenerateKey)
 }
 
+func (s served) ShowKey(ctx context.Context, r def.KeyShowRequest) (def.KeyShown, error) {
+	return call(s, ctx, r, ops.Library.ShowKey)
+}
+
 func (s served) SignDist(ctx context.Context, r def.SignDistRequest) (def.Written, error) {
 	return call(s, ctx, r, ops.Library.SignDist)
 }

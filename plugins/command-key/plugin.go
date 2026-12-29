@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package commandkey is the row command-key of aiops-cli: the command key generate,
-// which writes a signing key pair through the method GenerateKey of the operations
-// library (ADR-061 decisions 16, 20 and 30; ADR-020 decisions 4 and 21). It parses
-// nothing itself: it resolves the prefix against the working directory, passes the
-// environment of the invocation, from which the library reads the key password, and
-// prints what was written.
+// Package commandkey is the row command-key of aiops-cli: key generate writes a key
+// pair through GenerateKey and key show prints a key file's fingerprint through ShowKey
+// (ADR-061 decisions 16, 20 and 30; ADR-020 decisions 4 and 21; ADR-073 decision 17).
 package commandkey
 
 import (
@@ -32,13 +29,28 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 	Inject:    []kernel.Dep{kernel.Need(commands.Key), kernel.Need(operations.Key)},
 	Registers: []kernel.AnyKey{commands.Key},
 	Apply: func(c *kernel.Context, _ *Config) error {
-		return commands.Key.Of(c).Register(c, spec(), generate{operations.Key.Of(c)})
+		r, ops := commands.Key.Of(c), operations.Key.Of(c)
+		if err := r.Register(c, generateSpec(), generate{ops}); err != nil {
+			return err
+		}
+		return r.Register(c, showSpec(), show{ops})
 	},
 })
 
-func spec() commands.Spec {
+func generateSpec() commands.Spec {
 	return commands.Spec{Path: []string{"key", "generate"}, Summary: "Write a signing key pair, <prefix>.key and <prefix>.pub; the password of the private key is AIOPS_KEY_PASSWORD.",
 		Args: []string{"<prefix>"}, Min: 1, Max: 1}
+}
+func showSpec() commands.Spec {
+	return commands.Spec{Path: []string{"key", "show"}, Summary: "Print the fingerprint of a public or private key file; the password of a private key is AIOPS_KEY_PASSWORD.",
+		Args: []string{"<file>"}, Min: 1, Max: 1}
+}
+
+func usage(err error) error {
+	if errors.Is(err, operations.ErrUsage) {
+		return fmt.Errorf("%w: %w", commands.ErrUsage, err)
+	}
+	return err
 }
 
 // generate is key generate.
@@ -48,19 +60,41 @@ func (g generate) Run(ctx context.Context, inv commands.Invocation) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	prefix := inv.Args[0]
-	if !filepath.IsAbs(prefix) {
-		prefix = filepath.Join(inv.Dir, prefix)
-	}
+	prefix := resolve(inv, inv.Args[0])
 	w, err := g.ops.GenerateKey(ctx, operations.KeyRequest{Caller: operations.Caller{Env: inv.Env, Progress: inv.Err}, Prefix: prefix})
-	if errors.Is(err, operations.ErrUsage) {
-		return fmt.Errorf("%w: %w", commands.ErrUsage, err)
-	}
 	if err != nil {
-		return err
+		return usage(err)
 	}
 	for _, p := range w.Paths {
 		fmt.Fprintln(inv.Err, "wrote "+p)
 	}
+	k, err := g.ops.ShowKey(ctx, operations.KeyShowRequest{Caller: operations.Caller{Env: inv.Env, Progress: inv.Err}, Key: prefix + ".pub"})
+	if err != nil {
+		return usage(err)
+	}
+	fmt.Fprintln(inv.Err, "fingerprint "+k.Fingerprint)
 	return nil
+}
+
+// show is key show.
+type show struct{ ops operations.Operations }
+
+func (s show) Run(ctx context.Context, inv commands.Invocation) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	k, err := s.ops.ShowKey(ctx, operations.KeyShowRequest{Caller: operations.Caller{Env: inv.Env, Progress: inv.Err}, Key: resolve(inv, inv.Args[0])})
+	if err != nil {
+		return usage(err)
+	}
+	_, err = fmt.Fprintln(inv.Out, k.Fingerprint)
+	return err
+}
+
+// resolve resolves p against the working directory of the invocation.
+func resolve(inv commands.Invocation, p string) string {
+	if filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join(inv.Dir, p)
 }

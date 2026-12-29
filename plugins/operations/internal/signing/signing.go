@@ -118,6 +118,35 @@ func KeyID(der []byte) string {
 	return base64.StdEncoding.EncodeToString(sum[:])
 }
 
+// IsPrivateKey reports whether data holds the PEM block of a private key in cosign's
+// format, which KeyFingerprint decrypts with the password of its caller.
+func IsPrivateKey(data []byte) bool {
+	b, _ := pem.Decode(data)
+	return b != nil && (b.Type == privateKeyType || b.Type == olderKeyType)
+}
+
+// KeyFingerprint reads a public key file or a private key file in cosign's format,
+// decrypted with password, and returns the key id of the pair, the base64 of the
+// SHA-256 of its DER public key (ADR-020 decision 4).
+func KeyFingerprint(data, password []byte) (string, error) {
+	_, id, perr := LoadPublicKey(data)
+	if perr == nil {
+		return id, nil
+	}
+	if !IsPrivateKey(data) {
+		return "", perr
+	}
+	k, err := LoadPrivateKey(data, password)
+	if err != nil {
+		return "", err
+	}
+	der, err := x509.MarshalPKIXPublicKey(&k.PublicKey)
+	if err != nil {
+		return "", err
+	}
+	return KeyID(der), nil
+}
+
 // SignBlob signs data into a bundle that holds a message signature over the SHA-256
 // of data, the form of cosign sign-blob (ADR-020 decision 2), and returns it as JSON.
 func SignBlob(k *ecdsa.PrivateKey, data []byte) ([]byte, error) {

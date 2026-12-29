@@ -1,5 +1,8 @@
 [
   {"argv": ["key", "generate", "k"], "outcome": "ok", "stdout": "", "stderr": "k.key"},
   {"argv": ["key", "generate"], "outcome": "usage", "stdout": ""},
-  {"argv": ["key", "generate", "a", "b"], "outcome": "usage", "stdout": ""}
+  {"argv": ["key", "generate", "a", "b"], "outcome": "usage", "stdout": ""},
+  {"argv": ["key", "show", "k.pub"], "outcome": "ok", "stdout": "pgDZjw/2WEDWgSL8kX/2FuBZeWTq7P62DET/4n/nGbE=\n", "stderr": ""},
+  {"argv": ["key", "show"], "outcome": "usage", "stdout": ""},
+  {"argv": ["key", "show", "a", "b"], "outcome": "usage", "stdout": ""}
 ]

@@ -40,7 +40,7 @@ requires:
     composition: ["0.4"]
     launch: ["0.9"]
     limiter: ["0.1"]
-    operations: ["0.8"]
+    operations: ["0.9"]
     pluginindex: ["0.1"]
     plugininventory: ["0.1"]
     pluginmanager: ["0.1"]

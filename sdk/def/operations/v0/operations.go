@@ -217,6 +217,19 @@ type KeyRequest struct {
 	Prefix string
 }
 
+// KeyShowRequest is key show: the key file Key, public or private, whose fingerprint
+// the answer carries. A private key is decrypted with the password of KeyPasswordVar.
+type KeyShowRequest struct {
+	Caller
+	Key string
+}
+
+// KeyShown is what key show answers: Fingerprint is the key id, the base64 of the
+// SHA-256 of the DER public key (ADR-020 decision 4).
+type KeyShown struct {
+	Fingerprint string
+}
+
 // An image is an OCI image reference, <registry>/<repository> with :<tag> or
 // @sha256:<digest>, and optionally oci:// before it, or, since 0.3, the absolute path of
 // the OCI image layout of one image, which dist build writes. The builder writes the
@@ -734,6 +747,10 @@ type Operations interface {
 	AddTrust(ctx context.Context, r TrustRequest) (Change, error)
 	// GenerateKey is key generate. It writes no home.
 	GenerateKey(ctx context.Context, r KeyRequest) (Written, error)
+	// ShowKey is key show (added at 0.9): the fingerprint of a public key file, or
+	// of a private key file with the password of KeyPasswordVar (ADR-020 decision 4;
+	// ADR-073 decision 17). It writes no home.
+	ShowKey(ctx context.Context, r KeyShowRequest) (KeyShown, error)
 	// Build is dist build (added at 0.3): what the toolbox's builder built, the image,
 	// the signed manifest and the site's aiopsctl. It writes no home; it refuses a
 	// dist.yaml path or a module cache that is not absolute.

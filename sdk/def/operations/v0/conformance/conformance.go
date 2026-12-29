@@ -280,6 +280,42 @@ func Run(t *testing.T, mount Mount) {
 			}
 		})
 
+		rec.Run(t, "operations.O71 key show prints the fingerprint of a public or private key, the key id of trust", func(t *testing.T) {
+			u := use(t, mount, Setup{})
+			pub := u.key("a")
+			u.trust(operations.TrustRequest{KeyFile: pub, IDs: []string{"acme/*"}})
+			id := u.home().Signers[0].KeyID
+			if len(id) != 44 {
+				t.Fatalf("the signer key id is %q", id)
+			}
+			q := operations.KeyShowRequest{Key: pub}
+			if k, err := u.ops.ShowKey(t.Context(), q); err != nil || k.Fingerprint != id {
+				t.Errorf("ShowKey of the public key = %+v, %v; want fingerprint %s without a password", k, err, id)
+			}
+			q = operations.KeyShowRequest{Caller: u.caller(), Key: private(pub)}
+			if k, err := u.ops.ShowKey(t.Context(), q); err != nil || k.Fingerprint != id {
+				t.Errorf("ShowKey of the private key = %+v, %v; want fingerprint %s with the password", k, err, id)
+			}
+			q = operations.KeyShowRequest{Key: private(pub)}
+			if _, err := u.ops.ShowKey(t.Context(), q); !errors.Is(err, operations.ErrUsage) || !strings.Contains(err.Error(), operations.KeyPasswordVar) {
+				t.Errorf("ShowKey of a private key with no password: %v; want ErrUsage naming %s", err, operations.KeyPasswordVar)
+			}
+			bad := operations.Caller{Env: env(map[string]string{operations.KeyPasswordVar: "wrong"})}
+			if _, err := u.ops.ShowKey(t.Context(), operations.KeyShowRequest{Caller: bad, Key: private(pub)}); !errors.Is(err, operations.ErrRefused) {
+				t.Errorf("ShowKey with another password: %v; want ErrRefused", err)
+			}
+			badFile := filepath.Join(u.s.Dir, "none.pub")
+			if err := os.WriteFile(badFile, []byte("not a key"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := u.ops.ShowKey(t.Context(), operations.KeyShowRequest{Key: badFile}); !errors.Is(err, operations.ErrRefused) {
+				t.Errorf("ShowKey of a file that is no key: %v; want ErrRefused", err)
+			}
+			if _, err := u.ops.ShowKey(t.Context(), operations.KeyShowRequest{Key: filepath.Join(u.s.Dir, "missing.pub")}); !errors.Is(err, operations.ErrRefused) {
+				t.Errorf("ShowKey of a missing file: %v; want ErrRefused", err)
+			}
+		})
+
 		rec.Run(t, "operations.O2 trust add appends a signer with sorted sets", func(t *testing.T) {
 			u := use(t, mount, Setup{})
 			a, b := u.key("a"), u.key("b")
@@ -1362,6 +1398,10 @@ func Run(t *testing.T, mount Mount) {
 					_, err := u.ops.Sign(t.Context(), operations.SignRequest{Caller: u.caller(), Out: abs, Key: "relative"})
 					return err
 				}},
+				{"key show key file", func() error {
+					_, err := u.ops.ShowKey(t.Context(), operations.KeyShowRequest{Caller: u.caller(), Key: "relative"})
+					return err
+				}},
 				{"pack plugin directory", func() error {
 					_, err := u.ops.Pack(t.Context(), operations.PackRequest{Caller: u.caller(), Dir: "relative", Out: abs})
 					return err
@@ -1530,6 +1570,7 @@ func Run(t *testing.T, mount Mount) {
 			_, calls["Home"] = u.ops.Home(ctx, operations.HomeRequest{Caller: c, Home: u.s.Home})
 			_, calls["AddTrust"] = u.ops.AddTrust(ctx, operations.TrustRequest{Caller: c, Home: u.s.Home, KeyFile: a, IDs: []string{"acme/*"}})
 			_, calls["GenerateKey"] = u.ops.GenerateKey(ctx, operations.KeyRequest{Caller: c, Prefix: filepath.Join(u.s.Dir, "late")})
+			_, calls["ShowKey"] = u.ops.ShowKey(ctx, operations.KeyShowRequest{Caller: c, Key: a})
 			_, calls["SignDist"] = u.ops.SignDist(ctx, operations.SignDistRequest{Caller: c, Image: u.image("site"), Key: private(a)})
 			_, calls["UseDist"] = u.ops.UseDist(ctx, operations.UseRequest{Caller: c, Home: u.s.Home, Image: u.image("site")})
 			q := operations.RenderRequest{Caller: c, RenderRequest: launch.RenderRequest{Home: u.s.Home, Profile: "cli"}}

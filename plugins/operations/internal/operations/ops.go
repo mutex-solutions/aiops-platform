@@ -265,6 +265,35 @@ func (l Library) GenerateKey(_ context.Context, r def.KeyRequest) (def.Written, 
 	return def.Written{Paths: paths}, nil
 }
 
+// ShowKey is key show: the fingerprint of a public or private key file, the same
+// key id that trust reads, the base64 of the SHA-256 of the DER public key (ADR-020
+// decision 4; ADR-073 decision 17). It writes nothing.
+func (l Library) ShowKey(_ context.Context, r def.KeyShowRequest) (def.KeyShown, error) {
+	if err := absolute("the key file", r.Key); err != nil {
+		return def.KeyShown{}, err
+	}
+	b, err := os.ReadFile(r.Key)
+	if err != nil {
+		return def.KeyShown{}, refused("read the key: %v", err)
+	}
+	_, id, pubErr := signing.LoadPublicKey(b)
+	if pubErr == nil {
+		return def.KeyShown{Fingerprint: id}, nil
+	}
+	if !signing.IsPrivateKey(b) {
+		return def.KeyShown{}, refused("%s: %v", r.Key, pubErr)
+	}
+	pw, err := password(r.Caller)
+	if err != nil {
+		return def.KeyShown{}, err
+	}
+	id, err = signing.KeyFingerprint(b, pw)
+	if err != nil {
+		return def.KeyShown{}, refused("%s: %v", r.Key, err)
+	}
+	return def.KeyShown{Fingerprint: id}, nil
+}
+
 // create writes data to the new file p with mode, which it sets itself: the umask of the
 // host decides the mode that os.OpenFile asks for, and key generate promises the modes
 // that cosign writes (ADR-020 decision 21).

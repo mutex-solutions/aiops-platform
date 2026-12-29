@@ -459,6 +459,33 @@ func (s served) GenerateKey(_ context.Context, r operations.KeyRequest) (operati
 	})
 }
 
+func (s served) ShowKey(_ context.Context, r operations.KeyShowRequest) (operations.KeyShown, error) {
+	return do(s, "ShowKey", func() (operations.KeyShown, error) {
+		if err := absolute("the key file", r.Key); err != nil {
+			return operations.KeyShown{}, err
+		}
+		f := s.f
+		f.mu.Lock()
+		k, ok := f.keys[r.Key]
+		f.mu.Unlock()
+		if ok && k.private {
+			pw, err := password(r.Caller)
+			if err != nil {
+				return operations.KeyShown{}, err
+			}
+			if pw != k.password {
+				return operations.KeyShown{}, refused("%s is no private key this fake made, or the password is not its own", r.Key)
+			}
+			return operations.KeyShown{Fingerprint: k.id}, nil
+		}
+		id, err := f.publicKey(r.Key)
+		if err != nil {
+			return operations.KeyShown{}, err
+		}
+		return operations.KeyShown{Fingerprint: id}, nil
+	})
+}
+
 func (s served) SignDist(_ context.Context, r operations.SignDistRequest) (operations.Written, error) {
 	return do(s, "SignDist", func() (operations.Written, error) {
 		if !filepath.IsAbs(r.Key) {
