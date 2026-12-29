@@ -549,6 +549,84 @@ func TestInstallByIndexLocksTheDigest(t *testing.T) {
 	}
 }
 
+type trustBox struct {
+	launch.Toolbox
+	renders []launch.RenderRequest
+}
+
+func (b *trustBox) Render(ctx context.Context, r launch.RenderRequest) (launch.Rendered, error) {
+	b.renders = append(b.renders, r)
+	return b.Toolbox.Render(ctx, r)
+}
+
+func TestHomeInspectInstallAndSearchUseOnlyTheExplicitTrustFile(t *testing.T) {
+	t.Parallel()
+	m, reg := newMarket(t), ocitest.New(t, ocitest.Options{})
+	key, e := m.index("project", "acme/*"), m.packed(reg, "0.1.0", pack)
+	m.publish("project", key, bytesOf(t, document("project", 1, e)))
+	home, box := Home{Dir: m.home}, &trustBox{Toolbox: m.l.Box}
+	m.l.Box = box
+	root, explicit := home.path("trust.yaml"), filepath.Join(t.TempDir(), "operator.yaml")
+	policy, err := os.ReadFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.WriteFile(explicit, policy, 0o600), os.WriteFile(root, []byte("distributions: []\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	c := caller()
+	c.Trust = explicit
+	ctx := t.Context()
+	homeRequest := def.HomeRequest{Caller: c, Home: home.Dir}
+	specRequest := def.SpecRequest{Caller: c, Home: home.Dir, Spec: "acme/connector-x"}
+	directRequest := def.SpecRequest{Caller: c, Home: home.Dir, Spec: e.Versions[0].Artifact}
+	searchRequest := def.SearchRequest{Caller: c, Home: home.Dir}
+	installRequest := def.InstallRequest{Caller: c, Home: home.Dir, Profile: "dev", Spec: specRequest.Spec}
+	directInstall := installRequest
+	directInstall.Spec = directRequest.Spec
+	if got, err := m.l.Home(ctx, homeRequest); err != nil || len(got.Signers) != 1 || len(got.Indexes) != 1 ||
+		got.Indexes[0].Name != "project" || !slices.Equal(got.Distributions, []string{def.Release}) {
+		t.Errorf("Home: %+v, %v; want the explicit signer, index and default distribution root", got, err)
+	}
+	if got, err := m.l.Search(ctx, searchRequest); err != nil || len(got) != 1 || got[0].ID != specRequest.Spec {
+		t.Errorf("Search: %+v, %v", got, err)
+	}
+	if got, err := m.l.Inspect(ctx, specRequest); err != nil || got.ID != specRequest.Spec {
+		t.Errorf("Inspect: %+v, %v", got, err)
+	}
+	if got, err := m.l.Inspect(ctx, directRequest); err != nil || got.ID != specRequest.Spec {
+		t.Errorf("Inspect by OCI: %+v, %v", got, err)
+	}
+	if got, err := m.l.Install(ctx, installRequest); err != nil || got.Artifact.ID != specRequest.Spec || len(got.Written) == 0 {
+		t.Fatalf("Install: %+v, %v", got, err)
+	}
+	if len(box.renders) == 0 || box.renders[len(box.renders)-1].Trust != explicit || len(m.box.gates) == 0 || m.box.gates[len(m.box.gates)-1].Trust != explicit {
+		t.Errorf("install did not give the explicit trust file to the render and gate")
+	}
+	// Even a home that trusts the same key and index is no fallback if the explicit file stops reading.
+	if err := errors.Join(os.WriteFile(root, policy, 0o600), os.WriteFile(explicit, []byte("additions: unknown\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.l.Home(ctx, homeRequest); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), explicit) {
+		t.Errorf("Home with malformed trust: %v; want refusal naming %s", err, explicit)
+	}
+	if err := os.Remove(explicit); err != nil {
+		t.Fatal(err)
+	}
+	for name, ask := range map[string]func() error{
+		"Home":           func() error { _, err := m.l.Home(ctx, homeRequest); return err },
+		"Search":         func() error { _, err := m.l.Search(ctx, searchRequest); return err },
+		"Inspect":        func() error { _, err := m.l.Inspect(ctx, specRequest); return err },
+		"Inspect by OCI": func() error { _, err := m.l.Inspect(ctx, directRequest); return err },
+		"Install":        func() error { _, err := m.l.Install(ctx, installRequest); return err },
+		"Install by OCI": func() error { _, err := m.l.Install(ctx, directInstall); return err },
+	} {
+		if err := ask(); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), explicit) {
+			t.Errorf("%s: %v; want refusal naming %s", name, err, explicit)
+		}
+	}
+}
+
 // An index may have the name of a word that YAML reads as no text, and the record of what came through
 // it names it still.
 func TestAnIndexMayHaveAnyName(t *testing.T) {

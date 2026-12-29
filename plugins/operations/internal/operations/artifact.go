@@ -342,7 +342,7 @@ func (c *checkRun) seal(out string) (launch.Verdict, error) {
 		return launch.Verdict{}, err
 	}
 	der, err := x509.MarshalPKIXPublicKey(&k.PublicKey)
-	q := launch.GateRequest{Entry: entryCheck, Manifest: a.manifest, Bundle: a.bundle, Attestation: c.attestation, Digest: d.Digest.String(), Signer: signing.KeyID(der)}
+	q := launch.GateRequest{Entry: entryCheck, Trust: c.r.Trust, Manifest: a.manifest, Bundle: a.bundle, Attestation: c.attestation, Digest: d.Digest.String(), Signer: signing.KeyID(der)}
 	if err == nil && c.r.Against != "" {
 		q.Against, err = os.ReadFile(c.r.Against)
 	}
@@ -472,6 +472,11 @@ func (l Library) Inspect(ctx context.Context, r def.SpecRequest) (def.Inspected,
 	via, err := l.named(ctx, r)
 	if err != nil {
 		return def.Inspected{}, err
+	}
+	if via.Index == "" && r.Trust != "" { // index resolution already read the trust file
+		if _, err := (Home{trustFile: r.Trust}).readTrust(); err != nil {
+			return def.Inspected{}, err
+		}
 	}
 	sayVia(r.Caller, via)
 	r.Spec = via.Spec
@@ -749,7 +754,7 @@ func (l Library) Push(ctx context.Context, r def.PushRequest) (def.Pushed, error
 
 // Verify checks trust and then runs the suites as plugin check does (ADR-047 decision 2).
 func (l Library) Verify(ctx context.Context, r def.SpecRequest) (_ def.Verified, err error) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err != nil {
 		return def.Verified{}, err
 	}
@@ -831,7 +836,7 @@ type trusted struct {
 // decision 20).
 func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor, release ...trust.Key) (trusted, error) {
 	var a trusted
-	t, err := trust.Read(h.path("trust.yaml"))
+	t, err := h.readTrust()
 	if err != nil {
 		return a, err
 	}

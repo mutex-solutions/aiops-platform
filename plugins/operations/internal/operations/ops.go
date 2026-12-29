@@ -49,14 +49,33 @@ func refused(format string, a ...any) error {
 
 // home returns the home of a request: with none, $AIOPS_HOME was unset or empty, and a
 // method that needs one is a usage error (ADR-061 decision 17).
-func (l Library) home(dir string) (Home, error) {
+func (l Library) home(dir, trustFile string) (Home, error) {
 	if dir == "" {
 		return Home{}, usage("no home: %s is unset or empty", def.HomeVar)
 	}
 	if !filepath.IsAbs(dir) {
 		return Home{}, usage("the home %s is not an absolute path", dir)
 	}
-	return Home{Dir: dir, LockWait: l.LockWait}, nil
+	return Home{Dir: dir, LockWait: l.LockWait, trustFile: trustFile}, nil
+}
+
+// readTrust uses the explicit file when named, with no fallback if it does not read.
+func (h Home) readTrust() (trust.File, error) {
+	if h.trustFile == "" {
+		return trust.Read(h.path("trust.yaml"))
+	}
+	if err := absolute("the trust file", h.trustFile); err != nil {
+		return trust.File{}, err
+	}
+	b, err := os.ReadFile(h.trustFile)
+	if err != nil {
+		return trust.File{}, refused("read trust: %v", err)
+	}
+	t, err := trust.Parse(h.trustFile, b)
+	if err != nil {
+		return trust.File{}, refused("%v", err)
+	}
+	return t, nil
 }
 
 func absolute(what, p string) error {
@@ -80,11 +99,11 @@ func password(c def.Caller) ([]byte, error) {
 // Home reads what the home holds, each file whole and without the lock (ADR-061
 // decision 19), what it holds of remote code among it (remoteOf).
 func (l Library) Home(_ context.Context, r def.HomeRequest) (def.Home, error) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err != nil {
 		return def.Home{}, err
 	}
-	t, err := trust.Read(h.path("trust.yaml"))
+	t, err := h.readTrust()
 	if err != nil {
 		return def.Home{}, err
 	}
@@ -145,7 +164,7 @@ func (l Library) Home(_ context.Context, r def.HomeRequest) (def.Home, error) {
 // operation did. The number is of a queue of this process, so its caller names one that it submitted
 // there. Another write has dropped the snapshot of one that is not there.
 func (l Library) Settle(ctx context.Context, r def.SettleRequest) (def.Change, error) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err != nil || r.Reload == nil {
 		return def.Change{}, err
 	}
@@ -192,7 +211,10 @@ func readYAML(p string, v any) error {
 
 // AddTrust is trust add (ADR-020 decisions 5, 6 and 13; ADR-061 decision 17).
 func (l Library) AddTrust(ctx context.Context, r def.TrustRequest) (def.Change, error) {
-	h, err := l.home(r.Home)
+	if r.Trust != "" {
+		return def.Change{}, refused("trust add does not write with an explicit trust file %s", r.Trust)
+	}
+	h, err := l.home(r.Home, "")
 	if err != nil {
 		return def.Change{}, err
 	}

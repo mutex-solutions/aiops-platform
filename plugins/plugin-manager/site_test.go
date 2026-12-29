@@ -117,14 +117,25 @@ type site struct {
 // library is the fake of operations with one registry more, silent, which answers nothing.
 type library struct {
 	operations.Operations
-	asked chan struct{} // closed by the one install that asks silent
+	asked       chan struct{} // closed by the one install that asks silent
+	recordTrust func(string)
 }
 
 const silent = "oci://silent.test/x:1"
 
 func (l *library) silence() (string, <-chan struct{}) { return silent, l.asked }
 
+func (l *library) Inspect(ctx context.Context, q operations.SpecRequest) (operations.Inspected, error) {
+	if l.recordTrust != nil {
+		l.recordTrust(q.Trust)
+	}
+	return l.Operations.Inspect(ctx, q)
+}
+
 func (l *library) Install(ctx context.Context, q operations.InstallRequest) (operations.Change, error) {
+	if l.recordTrust != nil {
+		l.recordTrust(q.Trust)
+	}
 	if q.Spec != silent {
 		return l.Operations.Install(ctx, q)
 	}
@@ -139,9 +150,17 @@ var issuerRow = composition.Row{ID: "operators", Plugin: "aiops/identity-oidc", 
 // newSite mounts everything but, of what the row runs without, what less names.
 func newSite(t testing.TB, less ...string) *site {
 	t.Helper()
+	return newSiteWithTrust(t, "", less...)
+}
+
+func newSiteWithTrust(t testing.TB, trust string, less ...string) *site {
+	t.Helper()
 	s := &site{TB: t, home: filepath.Join(t.TempDir(), "home"), root: kerneltest.New(t), chain: &chain{}}
 	l, lp := launchfake.New()
 	l.Flags = map[string]string{"home": s.home, "profile": "dev"}
+	if trust != "" {
+		l.Flags["trust"] = trust
+	}
 	rows := launch.Rendered{Composition: launch.Composition{Rows: []launch.Row{{ID: conformance.Row, Plugin: "aiops/metrics-query-http", Enabled: true},
 		{ID: conformance.Manager, Plugin: manager.ID, Enabled: true}, {ID: "admin-api", Plugin: "aiops/admin-api", Enabled: true},
 		{ID: issuerRow.ID, Plugin: issuerRow.Plugin, Enabled: true}}}}

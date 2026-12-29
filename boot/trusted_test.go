@@ -6,8 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -135,6 +137,30 @@ func TestBootInputTrust(t *testing.T) {
 	}
 }
 
+func TestBootReadsSignersFromOnlyTheNamedTrustFile(t *testing.T) {
+	home, d := homeFor(t)
+	dists := string(home["trust.yaml"].Data)
+	home["trust.yaml"].Data = []byte(dists + "signers: [{key: " + strconv.Quote(keyP256) + ", ids: [acme/home]}]\n")
+	pub, id := testKey()
+	files := fstest.MapFS{"site.yaml": {Data: []byte(dists + "signers: [{key: " + strconv.Quote(pub) + ", ids: [acme/site]}]\n")}}
+	site, err := WithTrust(home, files, "/site.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		home fs.FS
+		id   string
+	}{{home, "acme/home"}, {site, "acme/site"}} {
+		in, _ := bootInput(c.home, "p", Composition{}, nil, d, nil, nil)
+		if in.Trusted != nil || len(in.Trust.Signers) != 1 || !slices.Equal(in.Trust.Signers[0].IDs, []string{c.id}) {
+			t.Fatalf("want only trust for %s, got %+v, %v", c.id, in.Trust, in.Trusted)
+		}
+		if c.id == "acme/site" && in.Trust.Signers[0].KeyID != id {
+			t.Fatal("site signer did not come from the named file")
+		}
+	}
+}
+
 // Boot prints allowUnsigned, the accepted licences and every departure from the release
 // bindings at every boot, and warns on each enabled row whose plugin declares a broader
 // credential (08-profiles-roadmap-adrs.md:391, :403, :404).
@@ -151,7 +177,7 @@ func TestBootInputPrints(t *testing.T) {
 	// manifest records beside the pins (ADR-044 decisions 8 and 10).
 	d.Pins = []DistPin{{Path: "example.test/dep", Version: "v0.1.0", Sum: "h1:s", GoMod: "h1:m", Unchecked: true},
 		{Path: "golang.org/x/text", Version: "v0.44.0", Sum: "h1:t", Release: "v0.43.0"}, {Path: "golang.org/x/sync", Version: "v0.24.0", Sum: "h1:y"}}
-	home := fstest.MapFS{"trust.yaml": {Data: []byte("allowUnsigned: [acme/x]\n")}}
+	home := fstest.MapFS{"trust.yaml": {Data: []byte("allowUnsigned: [acme/x]\nadditions: off\nconfirmers: ['issuer#a']\n")}}
 	// A pack states its credential class in integrates, and an in-process artifact is
 	// warned on once (08-profiles-roadmap-adrs.md:391).
 	installHome(home, packManifestText("acme/pack")+"integrates: [{system: ex, versions: \">=1\", tested: [\"1.0\"], credential: broader}]\n", "[]\n", "")

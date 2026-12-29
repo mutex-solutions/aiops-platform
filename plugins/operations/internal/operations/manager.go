@@ -45,7 +45,7 @@ type op struct {
 // process runs it, or the one that does takes no request within the connect window: nothing is done
 // then, and the caller writes the files itself, with no word to the process.
 func (l Library) managed(ctx context.Context, c def.Caller, o op) (ch def.Change, asked bool, err error) {
-	h, err := l.home(o.home)
+	h, err := l.home(o.home, c.Trust)
 	if err == nil {
 		o.profile, err = profileOf(h, o.profile)
 	}
@@ -59,7 +59,7 @@ func (l Library) managed(ctx context.Context, c def.Caller, o op) (ch def.Change
 	remote := o.remote // or the remote code whose unit the operation may leave with nobody to run it
 	switch o.command {
 	case reload.CommandDisable:
-		_, remote = l.remoteRow(ctx, def.RowRequest{Home: h.Dir, Profile: o.profile, Row: o.target})
+		_, remote = l.remoteRow(ctx, def.RowRequest{Caller: c, Home: h.Dir, Profile: o.profile, Row: o.target})
 	case reload.CommandRemove:
 		if remoteCode(h, o.target) {
 			remote = o.target

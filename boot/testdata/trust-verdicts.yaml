@@ -23,6 +23,19 @@
 - {name: an index of the release with an owner that is no name, reads: false, file: 'indexes: [{name: project, url: "https://example.com/i.json", key: release, ids: ["Aiops/*"]}]'}
 - {name: an index of the release with no ids, reads: false, file: 'indexes: [{name: project, url: "https://example.com/i.json", key: release, ids: []}]'}
 - {name: an index whose ids are not sorted, reads: false, file: 'indexes: [{name: project, url: "https://example.com/i.json", key: release, ids: [contrib/*, aiops/*]}]'}
+- {name: two people may add, reads: true, file: 'additions: two-people'}
+- {name: one person may add, reads: true, file: 'additions: one-person'}
+- {name: additions are off, reads: true, file: 'additions: off'}
+- {name: an unknown additions policy, reads: false, file: 'additions: anybody'}
+- {name: an empty additions policy, reads: false, file: 'additions: ""'}
+- {name: two confirmers, reads: true, file: 'confirmers: ["https://login.example#a", "https://login.example#b"]'}
+- {name: confirmers that are not sorted, reads: false, file: 'confirmers: ["issuer#b", "issuer#a"]'}
+- {name: a confirmer twice, reads: false, file: 'confirmers: ["issuer#a", "issuer#a"]'}
+- {name: an empty confirmer, reads: false, file: 'confirmers: [""]'}
+- {name: a confirmer without a separator, reads: false, file: 'confirmers: [subject]'}
+- {name: a confirmer without an issuer, reads: false, file: 'confirmers: ["#subject"]'}
+- {name: a confirmer without a subject, reads: false, file: 'confirmers: ["issuer#"]'}
+- {name: a confirmer with a line break, reads: false, file: 'confirmers: ["issuer#one\ntwo"]'}
 - {name: indexes with no value, reads: false, file: 'indexes:'}
 - {name: distributions with no value, reads: false, file: 'distributions:'}
 - {name: signers with no value, reads: false, file: 'signers: ~'}

@@ -105,6 +105,8 @@ type Caller struct {
 	// AcceptLoss names the definitions whose rows the caller accepts to lose where Install, Enable,
 	// Disable, Remove or the candidate of Render takes their provider away (added at 0.8).
 	AcceptLoss []string
+	// Trust is the absolute path to the site's read-only trust.yaml, or "" for the home's.
+	Trust string
 }
 
 // Purger drops what scope stored for the tenant of the site, once the external namespaces that the

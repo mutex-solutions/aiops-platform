@@ -126,6 +126,7 @@
 # 0.9 adds ShowKey (key show), KeyShowRequest and KeyShown: the fingerprint of a public or private
 # key file, the key id that trust.yaml and boot read (ADR-020 decision 4; ADR-073 decision 17).
 # compatibleFrom stays 0.1. Suite revision 27 adds its case, O71, and ShowKey among the methods of G4.
+# 0.9 also carries Caller.Trust, the read-only site trust.yaml that replaces the home's (ADR-073 decision 19).
 key: operations
 version: "0.9"
 stability: preview

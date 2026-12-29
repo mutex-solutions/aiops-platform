@@ -192,6 +192,11 @@ Once a day the site asks the project for its newest version, and first after a w
 the audience and all the people and groups, the new `--platform-admin` among them, and then the command that it prints,
 which starts the kernel again. A run without the options of people keeps the old answers and gives no new role.
 
+Which publishers the site trusts stands in `$AIOPS_HOME/trust.yaml`, to which `aiopsctl trust add` adds a key. A run with
+`--issuer` writes the people of `--approver` and `--platform-admin` into it as `confirmers`, in one line of its own: those who may
+later agree when somebody adds a publisher in the web interface. Nothing reads that line today. If you write `confirmers`
+yourself, the script leaves the file alone.
+
 It ends with `NOT SET YET` and what is missing, if anything is.
 
 **4. Start.**
@@ -359,6 +364,28 @@ list and delete the volumes.
 
 Back up the databases `aiops` and `dashboard`, the volumes of the object store and of the kernel, and `secrets.yaml` or your store,
 whose `kek-key` opens what the database holds.
+
+### Who may sign a plugin
+
+On a cluster nobody edits the volume of the server, so the values name whom the site trusts. `kernel.trust` is a whole
+`trust.yaml` as a map:
+
+```yaml
+kernel:
+  trust:
+    signers:
+      - key: |
+          -----BEGIN PUBLIC KEY-----
+          <the key of the publisher>
+          -----END PUBLIC KEY-----
+        ids: [acme/*]
+        runtimes: [remote] # leave it out for plugins without code alone
+```
+
+Compare the key with the fingerprint that the publisher shows: `aiopsctl key show <file>` prints it. Each list is sorted, and has each entry
+once. Where `kernel.trust` or `kernel.people.platformAdmins` is set, the server reads this file and no `trust.yaml` of its volume.
+The chart adds `confirmers` from `approvers` and `platformAdmins` where you write none. They and `additions` (`two-people`, `one-person` or
+`"off"`, in quotes) are for the web interface, which cannot add a publisher yet.
 
 ## Secrets from GitOps or an external store
 

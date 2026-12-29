@@ -62,6 +62,25 @@ func (s *site) until(what string, ok func() bool) {
 	}
 }
 
+func TestInspectAndInstallUseTheProcessTrustFile(t *testing.T) {
+	const trust = "/etc/aiops/operator-trust.yaml"
+	s := newSiteWithTrust(t, trust)
+	seen := make(chan string, 2)
+	s.lib.recordTrust = func(p string) { seen <- p }
+	m, ctx := s.manager(), as(t.Context(), "ann")
+	_, read := m.Inspect(ctx, s.spec, "")
+	_, write := m.Install(ctx, def.InstallRequest{Spec: s.spec}, nil)
+	if err := errors.Join(read, write); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 2 {
+		t.Fatalf("the library heard %d requests, want two", len(seen))
+	}
+	if inspected, installed := <-seen, <-seen; inspected != trust || installed != trust {
+		t.Errorf("Inspect and Install were given %q and %q; want %q for both", inspected, installed, trust)
+	}
+}
+
 func TestARevokedPermissionStopsWorkBeforeTheLibraryOrApproval(t *testing.T) {
 	s := newSite(t)
 	m, ctx := s.manager(), as(t.Context(), "ann")

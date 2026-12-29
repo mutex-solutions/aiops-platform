@@ -63,7 +63,7 @@ func (l Library) addBundle(ctx context.Context, h Home, r def.InstallRequest) (d
 			changes := []Change{{Path: at + "profile.yaml", Data: b}, {Path: at + "aiops.patch.yml", Data: patch}}
 			dir, err := view(h, changes)
 			if err == nil {
-				_, err = l.composes(ctx, Home{Dir: dir}, r.Profile)
+				_, err = l.composes(ctx, Home{Dir: dir, trustFile: h.trustFile}, r.Profile)
 			}
 			ch.Notes = append(ch.Notes, fmt.Sprintf("the rows of %s are off: %s", r.Spec, strings.Join(rows, ", ")))
 			if note != "" {
@@ -145,7 +145,7 @@ func (l Library) brings(ctx context.Context, h Home, p string, less, more []byte
 	for i, list := range [][]byte{less, more} {
 		dir, err := view(h, []Change{{Path: "profiles/" + p + "/profile.yaml", Data: list}})
 		if err == nil {
-			rows[i], err = l.Box.Render(ctx, launch.RenderRequest{Home: dir, Profile: p, Server: p != "cli", Aside: []string{"profiles/" + p + "/aiops.patch.yml", "aiops.patch.yml"}})
+			rows[i], err = l.Box.Render(ctx, launch.RenderRequest{Home: dir, Profile: p, Trust: h.trustFile, Server: p != "cli", Aside: []string{"profiles/" + p + "/aiops.patch.yml", "aiops.patch.yml"}})
 		}
 		if e := texts(rows[i].Diagnostics); err == nil && e != "" {
 			err = refused("%s does not compose: %s", p, e)

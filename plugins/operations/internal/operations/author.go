@@ -614,7 +614,7 @@ func (c *checkRun) packAndVerify() (string, []launch.Diagnostic, error) {
 // 5 and 10, is not evaluated, since no artifact was packed. A clause that denies fails
 // the step; otherwise it is not run, and says what the host lacks (ADR-061 decision 53).
 func (c *checkRun) unpacked(why error) (string, []launch.Diagnostic, error) {
-	q := launch.GateRequest{Entry: entryCheck}
+	q := launch.GateRequest{Entry: entryCheck, Trust: c.r.Trust}
 	var err error
 	if q.Manifest, err = os.ReadFile(filepath.Join(c.r.Dir, "plugin.yaml")); err == nil {
 		q.Bundle, err = os.ReadFile(filepath.Join(c.r.Dir, "bundle.yaml"))

@@ -21,7 +21,7 @@ func (l Library) Purge(ctx context.Context, r def.PurgeRequest) (def.Purged, err
 	if err := def.PurgeForm(r); err != nil {
 		return def.Purged{}, err
 	}
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err == nil {
 		r.Profile, err = profileOf(h, r.Profile)
 	}

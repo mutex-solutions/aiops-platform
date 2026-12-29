@@ -399,6 +399,28 @@ func TestRunPassesTheRefsDirAsAFlag(t *testing.T) {
 	}
 }
 
+func TestRunPassesAbsoluteTrustAndIgnoresTheHomeFile(t *testing.T) {
+	h := home(t, "[]")
+	t.Chdir(h)
+	if err := os.WriteFile("site.yaml", []byte("additions: off\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(h, "site.yaml")
+	stubBoot(t, func(_ context.Context, o boot.RunOptions) int {
+		if got := o.Flags["trust"]; got != want {
+			t.Errorf("trust flag %q, want %q", got, want)
+		}
+		if tr, err := boot.ReadTrust(o.Home); err != nil || tr.Additions != "off" {
+			t.Errorf("named trust: %+v, %v", tr, err)
+		}
+		return boot.ExitOK
+	})
+	e, stderr, _ := env("--profile", "p", "--home", h, "--trust", "site.yaml")
+	if code := Run(t.Context(), "aiops", e, distribution(t)); code != boot.ExitOK || strings.Count(stderr.String(), "does not count with --trust "+want) != 1 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+}
+
 // The switch of the update check reaches its row from the environment alone, and names the variable that
 // turned it off (ADR-069 decision 8).
 func TestRunHandsTheUpdateCheckToItsRow(t *testing.T) {

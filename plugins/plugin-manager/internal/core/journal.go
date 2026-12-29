@@ -177,7 +177,7 @@ func (m *manager) settle(ctx context.Context, e *entry) bool {
 	if err == nil {
 		outcome = string(r.Status)
 	}
-	ch, err := m.ops.Settle(ctx, operations.SettleRequest{Caller: operations.Caller{Reload: m.queue}, Home: m.home, ID: e.change.ID})
+	ch, err := m.ops.Settle(ctx, operations.SettleRequest{Caller: operations.Caller{Reload: m.queue, Trust: m.trust}, Home: m.home, ID: e.change.ID})
 	if ctx.Err() != nil {
 		return false
 	}

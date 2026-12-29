@@ -147,7 +147,7 @@ func ReadAttestation(file string, data []byte) (Attestation, error) {
 // the release binary carries (ADR-020 decision 13).
 const ReleaseRoot = "release"
 
-// Trust is trust.yaml, one file per site under $AIOPS_HOME (ADR-020 decisions 5 to 8):
+// Trust is trust.yaml, from the home or --trust (ADR-020; ADR-073 decision 19):
 //
 //	signers:                            optional
 //	  - key: <PEM PUBLIC KEY>           an ECDSA P-256 key (ADR-020 decision 2)
@@ -173,6 +173,8 @@ type Trust struct {
 	Distributions []string // key ids, ReleaseRoot among them by default
 	AllowUnsigned []string
 	Indexes       []TrustIndex
+	Additions     string
+	Confirmers    []string
 }
 
 // TrustSigner is one entry of signers. RequireAttestations lists the predicate types that
@@ -191,15 +193,52 @@ type TrustIndex struct {
 	IDs, RequireAttestations []string
 }
 
+// WithTrust replaces only trust.yaml. A named override is required, not a fallback.
+func WithTrust(home, files fs.FS, name string) (fs.FS, error) {
+	if name == "" {
+		return home, nil
+	}
+	p, err := rel(name)
+	if err != nil {
+		return nil, err
+	}
+	return trustOverlay{FS: orNone(home), file: File{FS: orNone(files), Path: p}, name: name}, nil
+}
+
+type trustOverlay struct {
+	fs.FS
+	file File
+	name string
+}
+
+func (o trustOverlay) Open(name string) (fs.File, error) {
+	if name != "trust.yaml" {
+		return o.FS.Open(name)
+	}
+	f, err := o.file.FS.Open(o.file.Path)
+	if err != nil {
+		return nil, fmt.Errorf("--trust %s does not open: %v", o.name, err) // and is no absent file, which is no trust.yaml
+	}
+	return f, nil
+}
+
 // ReadTrust reads trust.yaml of home. With no such file the release root alone is
 // trusted.
 func ReadTrust(home fs.FS) (Trust, error) {
-	t := Trust{Distributions: []string{ReleaseRoot}}
+	t := Trust{Distributions: []string{ReleaseRoot}, Additions: "two-people"}
 	r, root, err := readHome(home, "trust.yaml", RuleTrust)
 	if r == nil {
 		return t, err
 	}
-	f := r.fields(root, "trust.yaml", []string{"signers", "distributions", "allowUnsigned", "indexes"})
+	if o, named := home.(trustOverlay); named {
+		r.file = o.name
+	}
+	f := r.fields(root, "trust.yaml", []string{"signers", "distributions", "allowUnsigned", "indexes", "additions", "confirmers"})
+	t.Additions = cmp.Or(r.word(f["additions"], "additions", oneOf("two-people", "one-person", "off")), t.Additions)
+	t.Confirmers = r.set(f["confirmers"], "confirmers", func(s string) bool {
+		issuer, sub, _ := strings.Cut(s, "#")
+		return issuer != "" && sub != "" && !strings.ContainsAny(s, "\r\n\u0085\u2028\u2029")
+	})
 	for _, c := range r.list(f["signers"], "signers") {
 		e := r.fields(c, "a signer", []string{"key", "ids", "runtimes", "signed", "requireAttestations"}, "key", "ids")
 		s := TrustSigner{KeyID: r.key(e["key"], false), IDs: r.set(e["ids"], "ids", okPattern),

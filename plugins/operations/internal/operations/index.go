@@ -62,7 +62,10 @@ func (l Library) read(verified []byte, name string, now time.Time, seen uint64) 
 
 // AddIndex is index add.
 func (l Library) AddIndex(ctx context.Context, r def.IndexRequest) (def.Change, error) {
-	h, err := l.home(r.Home)
+	if r.Trust != "" {
+		return def.Change{}, refused("index add does not write with an explicit trust file %s", r.Trust)
+	}
+	h, err := l.home(r.Home, "")
 	if err != nil {
 		return def.Change{}, err
 	}
@@ -235,11 +238,11 @@ func (l Library) resolveIn(ctx context.Context, r def.SpecRequest, kept bool) (d
 	if !ok {
 		return def.Found{}, usage("%q is no spec that an index resolves: <id>@<version>, or <id> for the newest version", r.Spec)
 	}
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err != nil {
 		return def.Found{}, err
 	}
-	t, err := trust.Read(h.path("trust.yaml"))
+	t, err := h.readTrust()
 	if err != nil {
 		return def.Found{}, err
 	}
@@ -324,7 +327,7 @@ func (a *trusted) through(h Home, f def.Found) error {
 	if err := asListed(f, a.pluginYAML); err != nil {
 		return refused("%v", err)
 	}
-	t, err := trust.Read(h.path("trust.yaml"))
+	t, err := h.readTrust()
 	if err != nil {
 		return err
 	}
@@ -342,11 +345,11 @@ func (a *trusted) through(h Home, f def.Found) error {
 
 // Search is plugin search. What an index lists outside its patterns is left out.
 func (l Library) Search(ctx context.Context, r def.SearchRequest) ([]def.Found, error) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err != nil {
 		return nil, err
 	}
-	t, err := trust.Read(h.path("trust.yaml"))
+	t, err := h.readTrust()
 	if err != nil {
 		return nil, err
 	}

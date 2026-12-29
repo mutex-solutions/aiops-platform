@@ -25,7 +25,7 @@ import (
 // for the lock as a second writer does, up to two minutes, the default of the row
 // (ADR-061 decision 19).
 func Pair(ctx context.Context, dir, id string) error {
-	h, err := Library{LockWait: 2 * time.Minute}.home(dir)
+	h, err := Library{LockWait: 2 * time.Minute}.home(dir, "")
 	if err == nil {
 		_, err = h.Write(ctx, Write{Command: "pair " + id, Plan: func() ([]Change, error) { return h.pairs(id) }})
 	}

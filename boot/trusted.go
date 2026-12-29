@@ -167,6 +167,9 @@ func bootInput(home fs.FS, profile string, c Composition, mods ModuleTable, d Di
 	in := GateInput{Entry: EntryBoot, Mods: mods, Bindings: d.Bindings(), Dist: &d, Tie: tie, Artifacts: map[string]Artifact{}}
 	trust, err := ReadTrust(home)
 	in.Trust = &trust
+	if _, explicit := home.(trustOverlay); explicit {
+		in.trustErr = err
+	}
 	// The built-in record is a record of its own, so current is read only where it does
 	// not apply (ADR-020 decision 30, reading 5).
 	current, cerr := ReadCurrent(home)

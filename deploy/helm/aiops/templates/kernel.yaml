@@ -1,6 +1,24 @@
 {{- $l := dict "root" $ "role" "kernel" }}
 {{- $ns := .Values.controlNamespace }}
 {{- with .Values.kernel }}
+{{- /* Leave the release values alone; only the inferred set is sorted. */}}
+{{- $trust := dict }}
+{{- if kindIs "map" .trust }}{{ $trust = deepCopy .trust }}{{ end }}
+{{- $trustYaml := "" }}
+{{- if or $trust .people.platformAdmins }}
+{{- if and .people.issuer (not (hasKey $trust "confirmers")) }}
+{{- $confirmers := list }}
+{{- range list .people.approvers .people.platformAdmins }}
+{{- if kindIs "slice" . }}
+{{- range . }}
+{{- $confirmers = append $confirmers (printf "%s#%s" $.Values.kernel.people.issuer .) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if $confirmers }}{{ $_ := set $trust "confirmers" ($confirmers | uniq | sortAlpha) }}{{ end }}
+{{- end }}
+{{- $trustYaml = toYaml $trust }}
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -53,6 +71,11 @@ metadata:
   namespace: {{ $ns }}
   labels: {{ include "aiops.labels" $l | nindent 4 }}
 data:
+  {{- if $trustYaml }}
+  {{- /* Preserve trailing lines of any nested block string, such as a PEM public key. */}}
+  trust.yaml: |+
+    {{- $trustYaml | nindent 4 }}
+  {{- end }}
   chart.patch.yml: |
     - id: http-server
       config:
@@ -214,7 +237,9 @@ spec:
   template:
     metadata:
       labels: {{ include "aiops.selector" $l | nindent 8 }}
-      {{- include "aiops.podAnnotations" (dict "root" $ "own" (dict "aiops/patch" (printf "%s%v%v%v%v%v%v%v%v%s" .patch .telemetryToken $.Values.gateway (eq (toString $.Values.platformHealth.receiver) "none") .people .model .notices .clusterName .leases .authorities | sha256sum))) | nindent 6 }}
+      {{- $annotations := dict "aiops/patch" (printf "%s%v%v%v%v%v%v%v%v%s" .patch .telemetryToken $.Values.gateway (eq (toString $.Values.platformHealth.receiver) "none") .people .model .notices .clusterName .leases .authorities | sha256sum) }}
+      {{- if $trustYaml }}{{ $_ := set $annotations "aiops/trust" ($trustYaml | sha256sum) }}{{ end }}
+      {{- include "aiops.podAnnotations" (dict "root" $ "own" $annotations) | nindent 6 }}
     spec:
       serviceAccountName: kernel
       automountServiceAccountToken: true
@@ -237,7 +262,7 @@ spec:
           imagePullPolicy: {{ .pullPolicy }}
           # The root of a volume belongs to root, whatever fsGroup says, and the server takes a home of
           # its own user alone (ADR-047 decision 14). So the home is below it, and the server makes it.
-          args: [--profile, {{ $.Values.profile }}, --home, /var/lib/aiops/home, --refs-dir, /etc/aiops/refs, --patch, /etc/aiops/patch/chart.patch.yml, --patch, /etc/aiops/patch/site.patch.yml]
+          args: [--profile, {{ $.Values.profile }}, --home, /var/lib/aiops/home, --refs-dir, /etc/aiops/refs, --patch, /etc/aiops/patch/chart.patch.yml, --patch, /etc/aiops/patch/site.patch.yml{{ if $trustYaml }}, --trust, /etc/aiops/patch/trust.yaml{{ end }}]
           env:
             - {name: AIOPS_HOME, value: /var/lib/aiops/home}
             - {name: HOME, value: /tmp}

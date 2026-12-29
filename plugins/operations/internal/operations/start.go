@@ -109,7 +109,10 @@ func (l Library) check5(ctx context.Context, h Home, id string) (locked, string)
 		return in, "the record names no signer, and allowUnsigned covers no remote code"
 	}
 	in.entrypoint, in.pm = pm.Entrypoint, pm
-	t, err := trust.Read(h.path("trust.yaml"))
+	t, err := h.readTrust()
+	if err != nil && h.trustFile != "" {
+		return in, strings.TrimPrefix(err.Error(), def.ErrRefused.Error()+": ")
+	}
 	if owner == "aiops" || owner == "contrib" {
 		rel, rerr := l.Box.Release(ctx, "")
 		_, key, kerr := signing.LoadPublicKey(rel.Key)
@@ -264,7 +267,7 @@ func worded(x *launch.UnitRefusal, id, home, pinned string) error {
 // running container back, and waits on Docker after the attach that takes the kernel
 // container out of the no-network mode.
 func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, error) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err != nil {
 		return def.Started{}, err
 	}
@@ -496,7 +499,7 @@ func (l Library) stopUnit(ctx context.Context, h Home, id string, manager bool, 
 // it starts anything, and reports each id: restarted, not-running, or not-restarted with
 // the command to run, with ErrNotRestarted.
 func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def.Renewed, error) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err != nil {
 		return def.Renewed{}, err
 	}

@@ -29,7 +29,8 @@ What this site has. Each needs all the options of its line, and none as the firs
                              claim sub of each person who gets the roles tenant-admin and operator, and
                              of each one with the role approver, since nobody approves what he asked for,
                              and the audience of the tokens (default: aiops). Only --platform-admin names
-                             people who may manage plugins, which is to install code: by default nobody
+                             people who may manage plugins, which is to install code: by default nobody.
+                             These and the approvers are the confirmers in trust.yaml of the home
       [--group <kind>=<name>]... [--groups-claim <name>] [--client-id <id>] [--scopes "<a> <b>"]
                              in the same line: the groups of that issuer, by the whole name that its tokens
                              have. The kind is admin, for the roles of --admin and in its place too,
@@ -67,7 +68,7 @@ case $0 in */*) here=${0%/*} ;; esac
 nl='
 '
 
-health= token= state= last= n=$#
+health= token= home= state= last= n=$#
 issuer= audience= admins= approvers= platform_admins= groups= claim= client= scopes= model_url= model= price= key= tokens= clusters= notices= preset=
 # plain VALUE CLASS: VALUE has characters of the pattern CLASS alone.
 plain() { case $1 in '' | *[!$2]*) return 1 ;; esac; }
@@ -115,7 +116,10 @@ while [ "$n" -gt 0 ]; do
     continue
     ;;
   esac
-  [ "$last" != --state ] || state=${one%"${one##*[!/]}"}
+  case $last in
+  --home) home=${one%"${one##*[!/]}"} ;;
+  --state) state=${one%"${one##*[!/]}"} ;;
+  esac
   last=$one
   set -- "$@" "$one"
 done
@@ -194,6 +198,22 @@ said=$("$here/../prepare.sh" "$@")
 
 put() { cat > "$1.new" && mv -f "$1.new" "$1"; }
 
+# Who may agree to a new publisher stands in trust.yaml of the home (ADR-073 decision 17), which trust add edits
+# too. This script owns one line there, which ends in its mark, and leaves everything else as it is.
+confirmers() {
+  trust=$home/trust.yaml mark='# prepare.sh writes this line' names=
+  [ "$issuer" = none ] || names=$(printf %s "$approvers$platform_admins" | sort -u | while IFS= read -r one; do printf ', "%s#%s"' "$issuer" "$one"; done)
+  if [ -L "$trust" ] || grep -s '^["'\'']*confirmers' "$trust" | grep -qv "^confirmers: .*$mark\$" || grep -qs '^\({\|[.][.][.]\)' "$trust"; then
+    echo "$trust says itself who may agree to a new publisher, or is no file that this script can add a line to: it stays as it is."
+    return
+  fi
+  {
+    grep -sv "^confirmers: .*$mark\$" "$trust" || :
+    [ -z "$names" ] || printf 'confirmers: [%s] %s\n' "${names#, }" "$mark"
+  } | put "$trust"
+  grep -q '^[^#]' "$trust" || rm "$trust" # nothing is left that says anything
+}
+
 # The answers, each a part of the patch, which a later run without the option keeps. What the kernel
 # keeps encrypted for a tenant waits in secrets/<plugin>/<name> until connect.sh hands it over.
 mkdir -p "$state/site" "$state/secrets"
@@ -230,6 +250,7 @@ none) rm -f "$state/site/people.yml" ;;
   } | put "$state/site/people.yml"
   ;;
 esac
+[ -z "$issuer" ] || confirmers
 case $model_url in
 '') ;;
 none) rm -rf "$state/site/model.yml" "$state/secrets/llm-provider-openai-compatible" ;;

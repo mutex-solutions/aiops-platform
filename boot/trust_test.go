@@ -164,6 +164,7 @@ func TestReadTrust(t *testing.T) {
 		},
 		Distributions: []string{ReleaseRoot, keyP256ID},
 		AllowUnsigned: []string{"acme/connector-y"},
+		Additions:     "two-people",
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v\n got %+v\nwant %+v", err, got, want)
@@ -335,6 +336,18 @@ func TestReadCurrent(t *testing.T) {
 		if _, err := ReadCurrent(fstest.MapFS{"verified/current": {Data: []byte(data)}}); !errors.As(err, &e) || e.Rule != rule {
 			t.Errorf("%.20q: %v", data, err)
 		}
+	}
+}
+
+func TestTrustReadsAdditionsAndConfirmers(t *testing.T) {
+	for _, home := range []fstest.MapFS{nil, {"trust.yaml": {Data: []byte("{}")}}} {
+		if got, err := ReadTrust(home); err != nil || got.Additions != "two-people" || len(got.Confirmers) != 0 {
+			t.Fatalf("default policy: %+v, %v", got, err)
+		}
+	}
+	home := fstest.MapFS{"trust.yaml": {Data: []byte("additions: one-person\nconfirmers: ['issuer#a', 'issuer#b']\n")}}
+	if got, err := ReadTrust(home); err != nil || got.Additions != "one-person" || !slices.Equal(got.Confirmers, []string{"issuer#a", "issuer#b"}) {
+		t.Fatalf("site policy: %+v, %v", got, err)
 	}
 }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package trust is trust.yaml, one file per site under the home (ADR-020 decision 5): what trust add
+// Package trust is the site's trust.yaml (ADR-020 decision 5; ADR-073 decisions 17 and 19): what trust add
 // appends to it and what the library reads of it. boot reads the same file with its own reader
 // (boot.ReadTrust), and boot/testdata/trust-verdicts.yaml holds the two together; what trust add writes
 // keeps that reader's rules: sets sorted and unique, a key one PEM block of an ECDSA P-256 public key,
@@ -168,6 +168,8 @@ type File struct {
 	DistKeys   []Key
 	Allow      []string
 	Indexes    []Index
+	Additions  string
+	Confirmers []string
 }
 
 // Key is a key by its id, or the release root by the word release, which has no Pub here.
@@ -260,14 +262,16 @@ func plainText(b []byte) error {
 	return plain(&doc)
 }
 
-// Read reads trust.yaml at file; a missing file reads empty. It refuses what boot
+const defaultAdditions = "two-people"
+
+// Read reads trust.yaml at file; a missing file reads with the defaults. It refuses what boot
 // refuses, an unknown field among it, so that plugin start starts no unit that the next boot
 // denies, and a demand that is misspelt is not dropped. boot/testdata/trust-verdicts.yaml holds
 // the two readers together.
 func Read(file string) (File, error) {
 	b, err := os.ReadFile(file)
 	if os.IsNotExist(err) {
-		return File{}, nil
+		return File{Additions: defaultAdditions}, nil
 	}
 	if err != nil {
 		return File{}, err
@@ -285,6 +289,8 @@ func Parse(file string, b []byte) (File, error) {
 		}
 		Distributions *[]struct{ Key string }
 		AllowUnsigned []string `yaml:"allowUnsigned"`
+		Additions     *string
+		Confirmers    []string
 		Indexes       []struct {
 			Name, URL, Key      string
 			IDs                 []string
@@ -325,7 +331,24 @@ func Parse(file string, b []byte) (File, error) {
 		}
 		return Key{ID: id, Pub: pub}, err
 	}
-	t := File{Allow: f.AllowUnsigned}
+	t := File{Allow: f.AllowUnsigned, Additions: defaultAdditions, Confirmers: f.Confirmers}
+	if f.Additions != nil {
+		t.Additions = *f.Additions
+	}
+	switch t.Additions {
+	case defaultAdditions, "one-person", "off":
+	default:
+		return File{}, fmt.Errorf("%s: additions %q is not two-people, one-person or off", file, t.Additions)
+	}
+	for _, s := range t.Confirmers {
+		issuer, sub, _ := strings.Cut(s, "#")
+		if issuer == "" || sub == "" || strings.ContainsAny(s, "\r\n\u0085\u2028\u2029") {
+			return File{}, fmt.Errorf("%s: confirmers names %q, which is not a one-line issuer#subject", file, s)
+		}
+	}
+	if err := sets(t.Confirmers); err != nil {
+		return File{}, fmt.Errorf("%s: confirmers: %w", file, err)
+	}
 	if i := slices.IndexFunc(t.Allow, func(s string) bool { return !OKID(s) }); i >= 0 {
 		return File{}, fmt.Errorf("%s: allowUnsigned names %q, which is no plugin id", file, t.Allow[i])
 	}

@@ -491,7 +491,7 @@ func privateKey(c def.Caller, p string) (*ecdsa.PrivateKey, error) {
 // with no trust.yaml at all, the key that a release binary carries verifies too, and
 // the record names the signer release (ADR-020 decision 13).
 func (l Library) UseDist(ctx context.Context, r def.UseRequest) (def.Change, error) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err != nil {
 		return def.Change{}, err
 	}
@@ -525,7 +525,7 @@ func (l Library) UseDist(ctx context.Context, r def.UseRequest) (def.Change, err
 				return nil, err
 			}
 			compose = f
-			t, err := trust.Read(h.path("trust.yaml"))
+			t, err := h.readTrust()
 			if err != nil {
 				return nil, err
 			}

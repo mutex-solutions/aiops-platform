@@ -100,6 +100,7 @@ const usage = `usage: %s --profile <name> [flags]
   --role <role>      edge, api, worker or all (default: all)
   --patch <file>     layer 4 overlay; repeat for several
   --limits <file>    limits.yaml replacing the limits of the distribution
+  --trust <file>     trust.yaml replacing the home's trust.yaml
   --refs-dir <dir>   absolute directory that ${file:} references read (flag "refs-dir")
 
 Exit codes: 0 OK, 1 refused before any row mounted, 2 usage (also a Go panic),
@@ -120,6 +121,15 @@ func Run(ctx context.Context, name string, e Env, d Distribution) int {
 	role := fl.String("role", "", "")
 	limits := fl.String("limits", "", "")
 	refsDir := fl.String("refs-dir", "", "")
+	var trust string
+	fl.Func("trust", "", func(p string) error {
+		if p == "" {
+			return errors.New("--trust names a file")
+		}
+		var err error
+		trust, err = filepath.Abs(p)
+		return err
+	})
 	fl.Var(&patches, "patch", "")
 	if err := fl.Parse(e.Args); err != nil {
 		fmt.Fprintf(e.Stderr, "%s: %v\n"+usage, name, err, name)
@@ -180,6 +190,15 @@ func Run(ctx context.Context, name string, e Env, d Distribution) int {
 	publish(boot.ProcessStatus{Phase: boot.PhaseStarting, Profile: *profile})
 	lim := d.Limits
 	stores, err := readStores(filepath.Join(runDir, StoresFile))
+	var homeFS fs.FS = overlay{os.DirFS(*home), d.Shipped}
+	files := os.DirFS("/")
+	if err == nil && trust != "" {
+		homeFS, err = boot.WithTrust(homeFS, files, trust)
+		p := filepath.Join(*home, "trust.yaml")
+		if _, stat := os.Lstat(p); stat == nil {
+			fmt.Fprintf(e.Stderr, "warning: the home's %s does not count with --trust %s\n", p, trust)
+		}
+	}
 	if err == nil && *limits != "" {
 		var data []byte
 		if data, err = os.ReadFile(*limits); err == nil {
@@ -195,7 +214,7 @@ func Run(ctx context.Context, name string, e Env, d Distribution) int {
 		Profile: *profile, Role: *role,
 		Args:  e.Args,
 		Flags: map[string]string{"profile": *profile, "home": *home, "bundles": *bundles, "role": *role, "refs-dir": *refsDir},
-		Home:  overlay{os.DirFS(*home), d.Shipped}, Bundles: overlay{os.DirFS(*bundles), d.Shipped},
+		Home:  homeFS, Bundles: overlay{os.DirFS(*bundles), d.Shipped},
 		Env: e.Getenv, Signals: e.Signals, Stdout: e.Stdout, Stderr: e.Stderr,
 		// The streams of the process are the launcher's own; a server fills neither the
 		// working directory nor the environment that cmdline serves (ADR-061 decision 13).
@@ -204,7 +223,10 @@ func Run(ctx context.Context, name string, e Env, d Distribution) int {
 		Publish: publish,
 		// The toolbox reads the shipped files and the absolute paths of a request; a server
 		// carries no Tools, so each answers ErrNotCarried (ADR-061 decision 21).
-		Shipped: d.Shipped, Files: os.DirFS("/"),
+		Shipped: d.Shipped, Files: files,
+	}
+	if trust != "" {
+		opts.Flags["trust"] = trust
 	}
 	check, method, why := updatecheck.Flags(e.Getenv)
 	if why != "" {

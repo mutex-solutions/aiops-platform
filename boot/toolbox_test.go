@@ -346,6 +346,33 @@ func clauseOutcomes(v launch.Verdict) map[string]string {
 	return out
 }
 
+func TestToolboxRenderAndInstallReadTheNamedTrustFile(t *testing.T) {
+	b := newBox(t)
+	tb := b.start(t, nil)
+	b.extra["site.yaml"] = &fstest.MapFile{Data: append(slices.Clone(b.files["trust.yaml"].Data), []byte("allowUnsigned: [acme/echo]\n")...)}
+	man, _, att, digest := artifact("acme/echo")
+	q := launch.GateRequest{Entry: string(EntryInstall), Manifest: man, Attestation: att, Digest: digest, Signer: Unsigned, Home: "/h", Profile: "p",
+		Bundle: []byte("- insert:\n    - {id: echo, plugin: acme/echo, enabled: false, roles: [api]}\n")}
+	for _, name := range []string{"", "/x/site.yaml", "/x/missing.yaml"} {
+		q.Trust = name
+		v, err := tb.Gate(t.Context(), q)
+		if err != nil || (clauseOutcomes(v)["5 signer"] == launch.OutcomeDeny) != (name != "/x/site.yaml") {
+			t.Fatalf("install with trust %q: %+v, %v", name, v, err)
+		}
+		if name == "/x/missing.yaml" && !slices.ContainsFunc(v.Clauses, func(c launch.Clause) bool {
+			return c.Check == CheckTrust && c.Outcome == launch.OutcomeDeny && strings.Contains(c.Reason, name)
+		}) {
+			t.Fatalf("install did not name the missing file: %+v", v)
+		}
+		r, err := tb.Render(t.Context(), launch.RenderRequest{Home: q.Home, Profile: q.Profile, Trust: name, Server: true})
+		if err != nil || slices.ContainsFunc(r.Diagnostics, func(d launch.Diagnostic) bool {
+			return d.Warning && strings.Contains(d.Text, "trust: allowUnsigned lists acme/echo")
+		}) != (name == "/x/site.yaml") || name == "/x/missing.yaml" && !strings.Contains(strings.Join(errorTexts(r.Diagnostics), "\n"), name) {
+			t.Fatalf("render with trust %q: %+v, %v", name, r.Diagnostics, err)
+		}
+	}
+}
+
 func TestToolboxGate(t *testing.T) {
 	b := newBox(t)
 	b.files["profiles/q/profile.yaml"] = &fstest.MapFile{Data: []byte("bundles: [b]")}

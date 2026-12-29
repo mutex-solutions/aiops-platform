@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 
 	"go.yaml.in/yaml/v3"
 
@@ -902,6 +903,135 @@ func TestTheChartTakesGroupsAndASignIn(t *testing.T) {
 		"a sign-in with no ID token": issuer + ",kernel.people.admins={ann},kernel.people.login.clientID=aiops,kernel.people.login.scopes={offline_access}"} {
 		if _, err := h.Render(t, "aiops", "aiops-backends", webhook, "--set", "kernel.image="+serverImage, "--set", set); err == nil || !strings.Contains(err.Error(), "kernel.people") {
 			t.Errorf("the chart takes %s: %v", name, err)
+		}
+	}
+}
+
+func TestTheChartWritesTheTrustOfASite(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	const trustPath = "/etc/aiops/patch/trust.yaml"
+	const issuer = "https://login.example.org"
+	const people = "kernel:\n  people: {issuer: " + issuer + ", admins: [ann], approvers: [zoe, bob, bob], platformAdmins: [zoe, ann]}\n"
+	patchData := func(all []charts.Resource) map[string]any {
+		data, _ := charts.At(charts.Named(all, "ConfigMap", "kernel-patch"), "data").(map[string]any)
+		return data
+	}
+	pod := func(all []charts.Resource) any { return charts.At(workloads(all)["aiops/kernel"], "spec", "template") }
+	readTrust := func(text string) (boot.Trust, error) {
+		return boot.ReadTrust(fstest.MapFS{"trust.yaml": {Data: []byte(text)}})
+	}
+	trustText := func(all []charts.Resource) string {
+		t.Helper()
+		text, _ := patchData(all)["trust.yaml"].(string)
+		if text == "" {
+			t.Fatal("kernel-patch has no trust.yaml")
+		}
+		return text
+	}
+	args := func(all []charts.Resource) []any {
+		containers := charts.At(pod(all), "spec", "containers").([]any)
+		return charts.At(containers[0], "args").([]any)
+	}
+	checksum := func(all []charts.Resource) any { return charts.At(pod(all), "metadata", "annotations", "aiops/trust") }
+	for _, values := range []string{webhook, webhook + "kernel: {trust: {}}\n", webhook + strings.Replace(people, ", platformAdmins: [zoe, ann]", "", 1)} {
+		old := render(t, h, values, "--is-upgrade")
+		data := patchData(old)
+		if _, present := data["trust.yaml"]; present || len(data) != 2 || data["chart.patch.yml"] == nil || data["site.patch.yml"] == nil {
+			t.Error("without trust or platformAdmins kernel-patch must have only the two row patches")
+		}
+		want := []any{"--profile", "self-host-full", "--home", "/var/lib/aiops/home", "--refs-dir", "/etc/aiops/refs",
+			"--patch", "/etc/aiops/patch/chart.patch.yml", "--patch", "/etc/aiops/patch/site.patch.yml"}
+		if got := args(old); !slices.Equal(got, want) || checksum(old) != nil {
+			t.Errorf("without trust or platformAdmins the kernel has args %v and trust checksum %v", got, checksum(old))
+		}
+	}
+
+	derived := render(t, h, webhook+strings.Replace(people, "approvers: [zoe, bob, bob], ", "", 1))
+	if got := args(derived); len(got) < 2 || !slices.Equal(got[len(got)-2:], []any{"--trust", trustPath}) {
+		t.Errorf("the kernel has args %v, want --trust %s", got, trustPath)
+	}
+	if got, err := readTrust(trustText(derived)); err != nil || !slices.Equal(got.Confirmers, []string{issuer + "#ann", issuer + "#zoe"}) {
+		t.Errorf("boot reads the trust inferred from platform admins as %+v, %v", got, err)
+	}
+	b, _ := json.Marshal(charts.At(pod(derived), "spec"))
+	for _, want := range []string{`{"mountPath":"/etc/aiops/patch","name":"patch","readOnly":true}`, `{"configMap":{"name":"kernel-patch"},"name":"patch"}`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("the kernel has no %s", want)
+		}
+	}
+	text := trustText(render(t, h, webhook+people))
+	want := []string{issuer + "#ann", issuer + "#bob", issuer + "#zoe"}
+	if got, err := readTrust(text); err != nil || !slices.Equal(got.Confirmers, want) || got.Additions != "two-people" || strings.Contains(text, "additions:") {
+		t.Errorf("the inferred trust is %+v, %v; want confirmers %v and no additions field", got, err, want)
+	}
+
+	const key = `-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDPUA/g3IPqH6QTcfQ0jRwcMFM0tN
+7yQPBey7pje6bz/JcApeDVyUU/8pRp2KZLPoQlYINAMey7QYvuqN7/5CSg==
+-----END PUBLIC KEY-----
+
+`
+	const keyID = "pgDZjw/2WEDWgSL8kX/2FuBZeWTq7P62DET/4n/nGbE="
+	policy := `  trust:
+    additions: one-person
+    confirmers: [https://other.example.org#cara]
+    signers:
+      - ids: [acme/*, beta/echoer]
+        key: |+
+          ` + strings.ReplaceAll(strings.TrimRight(key, "\n"), "\n", "\n          ") + "\n\n"
+	explicit := render(t, h, webhook+"kernel:\n"+policy)
+	text = trustText(explicit)
+	var raw struct {
+		Signers []struct{ Key string }
+	}
+	if err := yaml.Unmarshal([]byte(text), &raw); err != nil || len(raw.Signers) != 1 || raw.Signers[0].Key != key {
+		t.Errorf("the signer's public key did not survive rendering byte for byte: %v", err)
+	}
+	if got, err := readTrust(text); err != nil || len(got.Signers) != 1 || got.Signers[0].KeyID != keyID || got.Additions != "one-person" || !slices.Equal(got.Confirmers, []string{"https://other.example.org#cara"}) {
+		t.Errorf("boot reads the explicit trust as %+v, %v", got, err)
+	}
+	if got := args(explicit); !slices.Contains(got, "--trust") {
+		t.Errorf("the trust map alone did not add --trust to %v", got)
+	}
+	withPeople := render(t, h, webhook+people+policy)
+	if got := trustText(withPeople); got != text {
+		t.Error("explicit confirmers are not replaced by the people of the site")
+	}
+	empty := render(t, h, webhook+people+"  trust: {additions: 'off', confirmers: []}\n")
+	if text := trustText(empty); !strings.Contains(text, "confirmers: []") {
+		t.Errorf("explicitly empty confirmers are not preserved: %s", text)
+	} else if got, err := readTrust(text); err != nil || got.Additions != "off" || len(got.Confirmers) != 0 {
+		t.Errorf("boot reads the policy with no confirmers as %+v, %v", got, err)
+	}
+	if checksum(empty) == nil || checksum(withPeople) == nil || checksum(empty) == checksum(withPeople) {
+		t.Error("editing trust without editing the people does not start the kernel again")
+	}
+	withoutPeople := trustText(render(t, h, webhook+"kernel: {trust: {additions: two-people}}\n"))
+	if strings.Contains(withoutPeople, "confirmers:") {
+		t.Errorf("the chart wrote confirmers without any people: %s", withoutPeople)
+	}
+	withApprovers := trustText(render(t, h, webhook+strings.Replace(people, ", platformAdmins: [zoe, ann]", "", 1)+"  trust: {additions: two-people}\n"))
+	if got, err := readTrust(withApprovers); err != nil || !slices.Equal(got.Confirmers, []string{issuer + "#bob", issuer + "#zoe"}) {
+		t.Errorf("boot reads the policy with only approvers as %+v, %v", got, err)
+	}
+	unsorted := trustText(render(t, h, webhook+"kernel: {trust: {allowUnsigned: [beta/b, acme/a]}}\n"))
+	if _, err := readTrust(unsorted); err == nil || !strings.Contains(err.Error(), "allowUnsigned is a set: each entry once, sorted") {
+		t.Errorf("operator-authored lists must still reach the reader unsorted: %v", err)
+	}
+}
+
+func TestTheChartRefusesBadTrustValues(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	for value, says := range map[string]string{
+		`"not a map"`:           "kernel.trust is a map",
+		`false`:                 "kernel.trust is a map",
+		`[]`:                    "kernel.trust is a map",
+		`{addition: off}`:       "kernel.trust.addition is not a field",
+		`{additions: everyone}`: "kernel.trust.additions is one of",
+		`{additions: []}`:       "kernel.trust.additions is one of",
+	} {
+		if _, err := h.Render(t, "aiops", "aiops-backends", webhook+"kernel: {trust: "+value+"}\n", "--set", "kernel.image="+serverImage); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("kernel.trust %s: %v; want %q", value, err, says)
 		}
 	}
 }
