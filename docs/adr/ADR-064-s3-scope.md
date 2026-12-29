@@ -4848,3 +4848,13 @@ decision; every requirement and every open item above stands.
   - **On `main`, `verified`:** `hygiene` alone, when a run of `ci.yml` for the event `merge_group` passed on the same commit or on the same tree. That the queue pushes the very commit it tested is seen in practice and not documented, so the tree counts too: its id names the content of every file. No answer, an unclear one or none within two minutes means `full`. The job `changes` alone reads the runs, with `actions: read`. A push below `ci/` stays `full`.
   - **A fork's pull request stays `full`.** GitHub passes no variable to it (its community discussion 44322), so its run cannot see that the queue is on. If that changes, it runs `quick` like any other.
   - **What the review has to protect.** The queue and `main` take no tier from the classifier of the pull request, and the lookup is the copy of the commit before. But a run follows the `ci.yml` of its own commit, in the queue too, and the gate is its `changes.py`. A change of `.github/workflows/` or of `scripts/ci/` can therefore switch any check off, and only the review stops it.
+
+- **2026-12-30: kernel and bootstrap tests on PostgreSQL 18.7 (issue #49).** This was decided under the owner's delegation of 2026-12-05.
+  `postgres-18` runs in `quick`, `quick-chart` and `full`, including in the merge queue. It checks the server major first,
+  then runs the bootstrap file and role checks, SQL providers, durable migrations, leader and purge, jobs, KV, outbox,
+  dashboard reader views, the shipped dev and first-boot cases, and the SQL test engine and driver cases.
+  Issue #49 asks for a green run on each pull request that touches code. One selected job avoids running all four
+  infrastructure parts twice. It aims for ten minutes on four processors and runs without `-race`;
+  the PostgreSQL 16 jobs keep the race runs.
+  The Compose default, the embedded engine and `global.database.majorVersion` stay on 16.
+  The exits and chart installs do not run on 18.

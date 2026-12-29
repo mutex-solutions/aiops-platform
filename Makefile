@@ -1332,6 +1332,7 @@ TEST_STORES_ENV := $(RUNTIME_DIR)/stores.env
 # tools/teststores and writes $(RUNTIME_DIR)/stores.env (ADR-064 decisions 36 and 55). It does not call the local
 # container-runtime target, which stops the host daemon with sudo; where a runtime is
 # present it uses it, and an existing AIOPS_TEST_DSN or AIOPS_TEST_S3 is passed through.
+# AIOPS_TEST_POSTGRES selects 16 (the default) or 18 for the database it starts.
 # With no runtime it reports no DSN, and the steps that need PostgreSQL run on the embedded
 # engine of sqlfake; for the object store, which has none, it fails and names the variable.
 .PHONY: test-stores test-stores-clean
@@ -1361,6 +1362,15 @@ infra-suites $(INFRA_SUITES): python-env
 	@make --no-print-directory test-stores || exit 1; \
 	trap 'make --no-print-directory test-stores-clean' EXIT INT TERM; \
 	set -a; . $(PYENV) || exit 1; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
+	scripts/ci/infra-suites.sh $@
+
+# `make postgres-18` runs the selected compatibility cases without -race; the 16 jobs run with it.
+.PHONY: postgres-18
+postgres-18:
+	@export AIOPS_TEST_POSTGRES=18; \
+	make --no-print-directory test-stores || exit 1; \
+	trap 'make --no-print-directory test-stores-clean' EXIT INT TERM; \
+	set -a; . "$(TEST_STORES_ENV)" || exit 1; set +a; \
 	scripts/ci/infra-suites.sh $@
 
 # `make s3-restart-full` is the full run of the restart case (ADR-064 decision 40): 30 cycles

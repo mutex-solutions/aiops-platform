@@ -246,9 +246,9 @@ reaches no TLS, no token and no route, and the strict forms need a right that th
 
 ## Part B: a Kubernetes cluster
 
-You bring a PostgreSQL server with two databases and a login that owns the dashboards database. By default the databases
-are `aiops` and `dashboard`, the role prefix is `aiops_`, and the dashboards login is `dashboard`. The tests of the project
-run on PostgreSQL 16, and one install on 18.7 worked. Other versions are untested. For
+You bring a PostgreSQL server with two databases and a login that owns the one of the dashboards. By default the databases
+are `aiops` and `dashboard`, the role prefix is `aiops_`, and the login of the dashboards is `dashboard`. The tests of the
+project run on PostgreSQL 16, and those of the kernel and of the bootstrap on 18.7 too. Other versions are untested. For
 a server that is not 16 set `global.database.majorVersion` in the values below, by which the dashboards write their queries.
 The kernel and the dashboards connect with `sslmode=verify-full`: the server needs a certificate of a public
 authority for the name in `--database`. With one of your own authority give `secrets.sh` the option

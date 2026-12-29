@@ -1693,6 +1693,24 @@ jobs:
         if: always()
         run: make test-stores-clean
 
+  postgres-18:
+    name: Kernel tests on PostgreSQL 18.7
+    needs: changes
+    if: needs.changes.outputs.tier == 'full' || startsWith(needs.changes.outputs.tier, 'quick')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      AIOPS_TEST_POSTGRES: "18"
+      AIOPS_TEST_DATABASE: memory
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - run: make postgres-18
+
   charts:
     name: The charts on the pinned Helm and agent
     needs: changes
@@ -2006,6 +2024,7 @@ jobs:
       - gateway-suite
       - sender-suite
       - dashboard-suite
+      - postgres-18
       - charts
       - charts-install
       - collector-validate

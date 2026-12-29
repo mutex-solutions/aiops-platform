@@ -35,6 +35,9 @@ const (
 	// PostgresConfigID is the config descriptor of that linux/amd64 manifest.
 	// An offline Docker load may discard RepoDigests but preserves this ID.
 	PostgresConfigID = "sha256:ba07bdb15f0f2ac1ba7a88891da731cae65ac36d663fdb7de8f698ea47e0e381"
+	// Postgres18Image and Postgres18ConfigID pin the linux/amd64 image of the postgres-18 job.
+	Postgres18Image    = "postgres:18.7-trixie@sha256:07315615d76e42127d2030b527f049d8a0af49e64f2b6fe6fcde26f9ce4bf786"
+	Postgres18ConfigID = "sha256:d476eb14946f8bdb46d61e914fdba97ba0d471db07f0d96b111235dff4b1489c"
 	// ObjectStoreImage is the register's SeaweedFS 4.57 image, the linux/amd64 manifest
 	// pinned by digest, and ObjectStoreConfigID its config descriptor.
 	ObjectStoreImage    = "chrislusf/seaweedfs:4.57@sha256:565d076faa982b4bf170651ca9431c9d5a55340b557a195c36bb8f0540027580"
@@ -57,18 +60,24 @@ const (
 // command in the container that answers 0 once the store named name is ready, the one of
 // the relay in front of it, and the URL of a client that reaches it at host and port.
 type engine struct {
-	name, label, image, config, port string
-	options, command                 []string
-	env                              func(key [2]string) []string
-	ready, relayed                   func(name string) []string
-	url                              func(key [2]string, host, port string) string
+	name, label, image, config, port, data string
+	options, command                       []string
+	env                                    func(key [2]string) []string
+	ready, relayed                         func(name string) []string
+	url                                    func(key [2]string, host, port string) string
+}
+
+// PostgreSQL 18 puts its versioned data directory under the parent volume.
+var postgresImages = map[string]struct{ image, config, data string }{
+	"16": {PostgresImage, PostgresConfigID, DatabaseData},
+	"18": {Postgres18Image, Postgres18ConfigID, "/var/lib/postgresql"},
 }
 
 // Every service of SeaweedFS that no S3 call needs is off, and so is the report of its
 // cluster to the project (weed/command/mini.go at 4.57). It reads its one identity from
 // the environment, so the store answers no unsigned call and no key is in an argument.
 var engines = []engine{{
-	name: launch.StoreDatabase, label: "postgres", image: PostgresImage, config: PostgresConfigID, port: "5432",
+	name: launch.StoreDatabase, label: "postgres", port: "5432",
 	options: []string{"--env", "POSTGRES_HOST_AUTH_METHOD=trust", "--env", "POSTGRES_DB=postgres"},
 	command: []string{"-c", "max_connections=" + strconv.Itoa(databaseConnections)},
 	env:     func([2]string) []string { return nil },
@@ -104,12 +113,20 @@ func pgReady(name string) []string {
 }
 
 // engineOf is the engine of a request, the database where name is empty.
-func engineOf(name string) (engine, error) {
+func engineOf(name, postgresMajor string) (engine, error) {
 	i := slices.IndexFunc(engines, func(e engine) bool { return e.name == cmp.Or(name, launch.StoreDatabase) })
 	if i < 0 {
 		return engine{}, fmt.Errorf("no test store %q: %s or %s", name, launch.StoreDatabase, launch.StoreObject)
 	}
-	return engines[i], nil
+	e := engines[i]
+	if e.name == launch.StoreDatabase {
+		pg, ok := postgresImages[cmp.Or(postgresMajor, "16")]
+		if !ok {
+			return engine{}, errors.New("the PostgreSQL major must be 16 or 18")
+		}
+		e.image, e.config, e.data = pg.image, pg.config, pg.data
+	}
+	return e, nil
 }
 
 // StoreRequest is the start of one test store of Engine, launch.StoreDatabase where empty,
@@ -126,10 +143,11 @@ type StoreRequest struct {
 	Loaded               string                 // ID exported by the job for its private exit daemon, or empty.
 	RelayBinary          func() (string, error) // Optional static Linux executable that calls Relay, for Docker's internal-only networks.
 	Bound                time.Duration
-	Memory               bool // The database, and no other engine, keeps its data in memory.
+	PostgresMajor        string // Selects the pinned database image; empty means 16.
+	Memory               bool   // The database, and no other engine, keeps its data in memory.
 }
 
-// DatabaseData is where the image of the database keeps its data, a volume of it, and
+// DatabaseData is the volume in which the PostgreSQL 16 image keeps its data, and
 // databaseMemory the bound of data in memory: the log has 1 GiB before a checkpoint, and the
 // databases of a run less than the rest.
 const (
@@ -185,16 +203,20 @@ func (r Runtime) storeProgram(ctx context.Context) (string, error) {
 	return "podman", nil
 }
 
-// StoreIDs returns the image IDs of the pinned manifest of an engine on containerd and
-// classic Docker stores respectively. Neither is a mutable name.
-func StoreIDs(name string) (string, string) {
-	e, _ := engineOf(name)
+// StoreIDs returns the manifest and config IDs of the pinned image on containerd and
+// classic Docker respectively. An empty postgresMajor selects PostgreSQL 16.
+func StoreIDs(name, postgresMajor string) (string, string) {
+	e, _ := engineOf(name, postgresMajor)
+	return e.ids()
+}
+
+func (e engine) ids() (string, string) {
 	_, digest, _ := strings.Cut(e.image, "@")
 	return digest, e.config
 }
 
 func (r Runtime) loadedStore(ctx context.Context, prog string, e engine, exported string) (string, error) {
-	manifest, config := StoreIDs(e.name)
+	manifest, config := e.ids()
 	if exported != manifest && exported != config {
 		return "", fmt.Errorf("%w: unrecognized store image ID", launch.ErrNoImage)
 	}
@@ -224,7 +246,7 @@ func (r Runtime) loadedStore(ctx context.Context, prog string, e engine, exporte
 // loopback unless NetworkOnly, and waits within q.Bound until it is ready. A failure
 // removes every container and network of the owner.
 func (r Runtime) StartStore(ctx context.Context, q StoreRequest) (_ Store, err error) {
-	e, err := engineOf(q.Engine)
+	e, err := engineOf(q.Engine, q.PostgresMajor)
 	if err != nil {
 		return Store{}, err
 	}
@@ -292,7 +314,7 @@ func (r Runtime) StartStore(ctx context.Context, q StoreRequest) (_ Store, err e
 	}
 	args := []string{"run"}
 	if q.Memory && e.name == launch.StoreDatabase {
-		args = append(args, "--mount", fmt.Sprintf("type=tmpfs,destination=%s,tmpfs-size=%d", DatabaseData, int64(databaseMemory)))
+		args = append(args, "--mount", fmt.Sprintf("type=tmpfs,destination=%s,tmpfs-size=%d", e.data, int64(databaseMemory)))
 	}
 	args = append(args, "-d", "--name", name, "--pull=never", "--network", network,
 		"--label", StoreLabel+"="+e.label, "--label", ownerLabel+owner)

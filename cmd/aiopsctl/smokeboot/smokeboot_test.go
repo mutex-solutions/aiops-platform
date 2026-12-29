@@ -4,14 +4,17 @@ package smokeboot
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -34,6 +37,36 @@ func TestMain(m *testing.M) {
 }
 
 var slots = make(chan struct{}, 6)
+
+func TestPostgresServerHasTheRequestedMajor(t *testing.T) {
+	want := os.Getenv("AIOPS_TEST_POSTGRES")
+	switch want {
+	case "":
+		t.Skip("AIOPS_TEST_POSTGRES is unset")
+	case "16", "18":
+	default:
+		t.Fatal("AIOPS_TEST_POSTGRES must be 16 or 18")
+	}
+	dsn := os.Getenv("AIOPS_TEST_DSN")
+	if dsn == "" {
+		t.Fatal("AIOPS_TEST_DSN is unset; make test-stores sets it")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal("could not connect to AIOPS_TEST_DSN") // the error may hold credentials
+	}
+	defer conn.Close(ctx)
+	var version string
+	if err := conn.QueryRow(ctx, "SHOW server_version_num").Scan(&version); err != nil {
+		t.Fatal("could not read server_version_num")
+	}
+	n, err := strconv.Atoi(version)
+	if err != nil || strconv.Itoa(n/10000) != want {
+		t.Fatalf("server_version_num is %q, want PostgreSQL %s", version, want)
+	}
+}
 
 // BesideOthers lets t run at once with other cases, each on a database and roles of its own.
 // The cases of smokeboot_test call it too.
