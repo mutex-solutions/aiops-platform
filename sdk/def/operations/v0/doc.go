@@ -26,4 +26,5 @@
 // Agent, added at 0.8, is agent render and agent check, through the parts Run and Agent of the
 // toolbox (ADR-061 decisions 89 and 90). AddIndex, ComposeIndex, SignIndex, VerifyIndex, Search
 // and Resolve, of 0.8 too, are the index commands and plugin search (ADR-061 decision 88).
+// ShowKey, added at 0.9, is key show: the fingerprint of a key file (ADR-073 decision 17).
 package operations

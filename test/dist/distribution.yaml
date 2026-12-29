@@ -3734,8 +3734,8 @@ plugins:
         pluginApi: "0.6"
         definitions:
           commands: ["0.1"]
-          operations: ["0.8"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"commands":{"version":"0.1","suite":1,"halves":["obligations"]},"operations":{"version":"0.8"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"b9a81bb86fec65ab34e7c5cf613cd8a41ca1f7cc47e7f4dc2fbb19c0b0144cde"},"name":"aiops/command-agent@0.1.0"}]}'
+          operations: ["0.9"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"commands":{"version":"0.1","suite":1,"halves":["obligations"]},"operations":{"version":"0.9"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"625bb7becce917537b35326cb8d60effa4d9f6dc9c920724f1ea56b1a9601084"},"name":"aiops/command-agent@0.1.0"}]}'
   aiops/command-ask:
     package: github.com/mutex-solutions/aiops-platform/plugins/command-ask
     manifest: |
@@ -3964,8 +3964,8 @@ plugins:
         pluginApi: "0.6"
         definitions:
           commands: ["0.1"]
-          operations: ["0.8"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"commands":{"version":"0.1","suite":1,"halves":["obligations"]},"operations":{"version":"0.8"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"5a896cc0a0ababdafc3ac55a9492372dfdc2c5ebb2ee95ef7d478c0998b6c48e"},"name":"aiops/command-dist@0.1.0"}]}'
+          operations: ["0.9"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"commands":{"version":"0.1","suite":1,"halves":["obligations"]},"operations":{"version":"0.9"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"4d9d1d1ad94079d13d24bca56a0512e6a98b81c6d406ca614708e863917c75a0"},"name":"aiops/command-dist@0.1.0"}]}'
   aiops/command-eval:
     package: github.com/mutex-solutions/aiops-platform/plugins/command-eval
     manifest: |
@@ -4198,8 +4198,8 @@ plugins:
         pluginApi: "0.6"
         definitions:
           commands: ["0.1"]
-          operations: ["0.8"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"commands":{"version":"0.1","suite":1,"halves":["obligations"]},"operations":{"version":"0.8"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"25e079e854925b2ff88fbd798dc0d12c1e13d458676e35c748bf7ab40f814139"},"name":"aiops/command-index@0.1.0"}]}'
+          operations: ["0.9"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"commands":{"version":"0.1","suite":1,"halves":["obligations"]},"operations":{"version":"0.9"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"2a6c2e368ef2dd02a3f86d890a8ede3ee967fd59ec34c2f290a886244edd36d5"},"name":"aiops/command-index@0.1.0"}]}'
   aiops/command-key:
     package: github.com/mutex-solutions/aiops-platform/plugins/command-key
     manifest: |
@@ -4234,8 +4234,8 @@ plugins:
         pluginApi: "0.6"
         definitions:
           commands: ["0.1"]
-          operations: ["0.8"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"commands":{"version":"0.1","suite":1,"halves":["obligations"]},"operations":{"version":"0.8"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"fd4ab0e7f2ceb10c61d198c7fef9a2383b8602170d18b3c26bb73e68c1bd3a83"},"name":"aiops/command-key@0.1.0"}]}'
+          operations: ["0.9"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"commands":{"version":"0.1","suite":1,"halves":["obligations"]},"operations":{"version":"0.9"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"2c14ddf2f175e578e92c43590ac559af86e5601e8fc358e048e8d9c7472ea2ee"},"name":"aiops/command-key@0.1.0"}]}'
   aiops/command-lease:
     package: github.com/mutex-solutions/aiops-platform/plugins/command-lease
     manifest: |
@@ -4342,8 +4342,8 @@ plugins:
         pluginApi: "0.6"
         definitions:
           commands: ["0.1"]
-          operations: ["0.8"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"commands":{"version":"0.1","suite":1,"halves":["obligations"]},"operations":{"version":"0.8"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"76c78e482a81ee6039f802ed95221af78c82c72386f9088344cfcd555699aa5b"},"name":"aiops/command-plugin@0.1.0"}]}'
+          operations: ["0.9"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"commands":{"version":"0.1","suite":1,"halves":["obligations"]},"operations":{"version":"0.9"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"0a15cf61227b5fd3c492a5d3091ded8a885bcc6b07b167aa4d02143aa7da0b94"},"name":"aiops/command-plugin@0.1.0"}]}'
   aiops/command-profile:
     package: github.com/mutex-solutions/aiops-platform/plugins/command-profile
     manifest: |
@@ -4378,8 +4378,8 @@ plugins:
         pluginApi: "0.6"
         definitions:
           commands: ["0.1"]
-          operations: ["0.8"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"commands":{"version":"0.1","suite":1,"halves":["obligations"]},"operations":{"version":"0.8"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"b205dfa8267b6e124462fb24ad0aca1f959d011fde954f3555d0974b4b7bf058"},"name":"aiops/command-profile@0.1.0"}]}'
+          operations: ["0.9"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"commands":{"version":"0.1","suite":1,"halves":["obligations"]},"operations":{"version":"0.9"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"4fa26e14a5c0d66faf989cc3fc20bb363a7a2e070a6a7f3cd094d1c96c98bdc6"},"name":"aiops/command-profile@0.1.0"}]}'
   aiops/command-signals:
     package: github.com/mutex-solutions/aiops-platform/plugins/command-signals
     manifest: |
@@ -4490,8 +4490,8 @@ plugins:
         pluginApi: "0.6"
         definitions:
           commands: ["0.1"]
-          operations: ["0.8"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"commands":{"version":"0.1","suite":1,"halves":["obligations"]},"operations":{"version":"0.8"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"c3c3e58d43326bccdf6b27441e4ffdc6f7371436cb946d91044991f288d65992"},"name":"aiops/command-trust@0.1.0"}]}'
+          operations: ["0.9"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"commands":{"version":"0.1","suite":1,"halves":["obligations"]},"operations":{"version":"0.9"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"8970ad9ee83060515d61c9985248d392a92f58618cb35e8b83d5320642c8850b"},"name":"aiops/command-trust@0.1.0"}]}'
   aiops/compliance:
     package: github.com/mutex-solutions/aiops-platform/plugins/compliance
     manifest: |
@@ -7456,8 +7456,8 @@ plugins:
         pluginApi: "0.6"
         definitions:
           launch: ["0.9"]
-          operations: ["0.8"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"launch":{"version":"0.9"},"operations":{"version":"0.8","suite":26,"halves":["obligations","guard"]}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"9d3275af5b93866f9d25d767b9f53ac1b298ceeb439ec011ca45b2231230ebe7"},"name":"aiops/operations@0.1.0"}]}'
+          operations: ["0.9"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"launch":{"version":"0.9"},"operations":{"version":"0.9","suite":27,"halves":["obligations","guard"]}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"e1b735b37f8c6412fe719d92adbc796cb33126ed92df77c86137640cd74be50c"},"name":"aiops/operations@0.1.0"}]}'
   aiops/paging:
     package: github.com/mutex-solutions/aiops-platform/plugins/paging
     manifest: |
@@ -7645,9 +7645,9 @@ plugins:
         pluginApi: "0.6"
         definitions:
           launch: ["0.9"]
-          operations: ["0.8"]
+          operations: ["0.9"]
           pluginindex: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"launch":{"version":"0.9"},"operations":{"version":"0.8"},"pluginindex":{"version":"0.1","suite":1,"halves":["obligations","guard"]}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"9cf08c275be9960d960b8df0d7b3a98b36e15c4cf8111c31e2a84e6615d7e89c"},"name":"aiops/plugin-index@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"launch":{"version":"0.9"},"operations":{"version":"0.9"},"pluginindex":{"version":"0.1","suite":1,"halves":["obligations","guard"]}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"a0e6953db435ea762903e59afc42a6ab98973b7be7533ae7bf05d888e381f39e"},"name":"aiops/plugin-index@0.1.0"}]}'
   aiops/plugin-inventory:
     package: github.com/mutex-solutions/aiops-platform/plugins/plugin-inventory
     manifest: |
@@ -7748,13 +7748,13 @@ plugins:
           composition: ["0.4"]
           launch: ["0.9"]
           limiter: ["0.1"]
-          operations: ["0.8"]
+          operations: ["0.9"]
           pluginindex: ["0.1"]
           plugininventory: ["0.1"]
           pluginmanager: ["0.1"]
           reload: ["0.4"]
           sql: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"audit":{"version":"0.1"},"composition":{"version":"0.4"},"launch":{"version":"0.9"},"limiter":{"version":"0.1"},"operations":{"version":"0.8"},"pluginindex":{"version":"0.1"},"plugininventory":{"version":"0.1"},"pluginmanager":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"reload":{"version":"0.4"},"sql":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"a3ffc1a62543d175535d02ff9d31bf08be9352f0f63845a99e6989a7bdf4d465"},"name":"aiops/plugin-manager@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"audit":{"version":"0.1"},"composition":{"version":"0.4"},"launch":{"version":"0.9"},"limiter":{"version":"0.1"},"operations":{"version":"0.9"},"pluginindex":{"version":"0.1"},"plugininventory":{"version":"0.1"},"pluginmanager":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"reload":{"version":"0.4"},"sql":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"c5e8f7a71ea2e0a1a1a82ccc2be222f474dcc25953d9c6e659e29f0b125516d0"},"name":"aiops/plugin-manager@0.1.0"}]}'
   aiops/rca-contract:
     package: github.com/mutex-solutions/aiops-platform/plugins/rca-contract
     manifest: |
@@ -12831,9 +12831,9 @@ serves:
             provider: open
             consumer: open
     operations:
-      - version: "0.8"
+      - version: "0.9"
         compatibleFrom: "0.1"
-        suite: 26
+        suite: 27
         remote: "no"
         classes:
           operations:

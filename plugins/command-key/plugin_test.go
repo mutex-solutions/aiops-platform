@@ -30,6 +30,10 @@ func (stub) GenerateKey(ctx context.Context, r operations.KeyRequest) (operation
 	return operations.Written{Paths: []string{r.Prefix + ".key", r.Prefix + ".pub"}}, ctx.Err()
 }
 
+func (stub) ShowKey(ctx context.Context, _ operations.KeyShowRequest) (operations.KeyShown, error) {
+	return operations.KeyShown{Fingerprint: "pgDZjw/2WEDWgSL8kX/2FuBZeWTq7P62DET/4n/nGbE="}, ctx.Err()
+}
+
 // MountCommands mounts the row on a root of its own for the obligations of commands,
 // as step 5 of plugin check does.
 func MountCommands(t *testing.T) (conformance.Subject, *kernel.Root) {
@@ -70,9 +74,16 @@ func dispatch(t *testing.T, rec *fake.Registry, argv ...string) (code int, out, 
 // with AIOPS_KEY_PASSWORD unset it is a usage error, exit 2, that names the variable.
 func TestGenerate(t *testing.T) {
 	rec := world(t, map[string]string{operations.KeyPasswordVar: ""})
-	if code, out, errOut := dispatch(t, rec, "key", "generate", "k"); code != 0 || out != "" ||
-		!strings.Contains(errOut, "/work/k.key") || !strings.Contains(errOut, "/work/k.pub") {
+	code, out, errOut := dispatch(t, rec, "key", "generate", "k")
+	if code != 0 || out != "" || !strings.Contains(errOut, "/work/k.key") || !strings.Contains(errOut, "/work/k.pub") ||
+		!strings.Contains(errOut, "fingerprint ") {
 		t.Errorf("key generate k: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	genErr := errOut
+	code, out, errOut = dispatch(t, rec, "key", "show", "k.pub")
+	fp := strings.TrimSpace(out)
+	if code != 0 || errOut != "" || len(fp) != 44 || !strings.Contains(genErr, "fingerprint "+fp) {
+		t.Errorf("key show k.pub: exit %d, stdout %q, stderr %q; key generate stderr %q", code, out, errOut, genErr)
 	}
 	if code, _, errOut := dispatch(t, rec, "key", "generate", "/keys/site"); code != 0 || !strings.Contains(errOut, "/keys/site.key") {
 		t.Errorf("key generate /keys/site: exit %d, stderr %q", code, errOut)
@@ -82,5 +93,28 @@ func TestGenerate(t *testing.T) {
 	}
 	if code, _, errOut := dispatch(t, world(t, nil), "key", "generate", "k"); code != 2 || !strings.Contains(errOut, operations.KeyPasswordVar) {
 		t.Errorf("no password: exit %d, stderr %q", code, errOut)
+	}
+}
+
+// key show prints the fingerprint of a public key on stdout and of a private key with
+// the password of the environment, and refuses a usage or a path with no key.
+func TestShow(t *testing.T) {
+	rec := world(t, map[string]string{operations.KeyPasswordVar: ""})
+	if code, _, errOut := dispatch(t, rec, "key", "generate", "k"); code != 0 {
+		t.Fatalf("key generate: exit %d, stderr %q", code, errOut)
+	}
+	code, out, errOut := dispatch(t, rec, "key", "show", "k.pub")
+	fp := strings.TrimSpace(out)
+	if code != 0 || errOut != "" || len(fp) != 44 {
+		t.Fatalf("key show k.pub: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out2, errOut := dispatch(t, rec, "key", "show", "/work/k.key"); code != 0 || errOut != "" || strings.TrimSpace(out2) != fp {
+		t.Errorf("key show k.key: exit %d, stdout %q, stderr %q; want %q", code, out2, errOut, fp)
+	}
+	if code, out, errOut := dispatch(t, rec, "key", "show"); code != 2 || out != "" || !strings.Contains(errOut, "usage:") {
+		t.Errorf("key show with no file: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, errOut := dispatch(t, rec, "key", "show", "/work/none.pub"); code != 1 || out != "" || errOut == "" {
+		t.Errorf("key show of a missing file: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
