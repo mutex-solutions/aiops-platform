@@ -155,6 +155,19 @@ The notifier suite passes for in-process Go, remote Go and remote Python. `make 
     is found that applies a write after its deadline. A salt that is not 32 bytes long is refused and never written over.
     Since 2026-12-24 a text whose draft was later than the 300 ms reads again and writes another, five in all: before, a slow database cost the
     first texts of a tenant, and the requests that they were in.
+  - **Note of 2026-12-29: (b) replaces (a), and there is no draft any more.** On a loaded machine 14 of 16 first texts of a tenant were refused. The
+    test did not keep their errors; the one time limit on their way was the 300 ms of the draft, and five tries did not cure it. A write that a
+    database applies after its deadline could still leave a second salt. `Secrets.PutIfAbsent` stores a value where none is there and returns the one that is there after the call. The primary
+    key of the table decides which of several first writers it is, so all of them use one salt and nobody waits for a clock. Decided with it:
+    - **The definition of `secrets` goes to 0.3**, with suite revision 3 and `compatibleFrom` still 0.1. No callback offers the method, as none offers `Put`.
+    - **The schema of `secrets` goes to version 2**, which changes no table: an operation joins the catalog with a version alone (ADR-064 decision 21), and
+      a database of 0.1 would else refuse the row for the digest of its catalog.
+    - **A draft that a process of 0.1 left behind is the salt that follows its prefix**, which is what 0.1 would have made of it. It is read as that and not
+      written again. (a) As stated; (b) the row writes it without the prefix, a write that could come over a salt that somebody put there meanwhile;
+      (c) it is refused as no salt, by which that tenant has no text until somebody deletes it. Taken: (a).
+    - **What holds while a process of 0.1 runs beside a newer one**: a salt that is there, or a draft, is one salt for both. The first text of a new tenant is the
+      exception: a process of 0.1 that found no salt writes its draft over whatever came within its 300 ms, so the texts of that moment may have
+      pseudonyms that do not come again. The chart and the compose files stop the old process before the new one starts.
   - **No salt, no text**, for a text that holds no identifier too: a consumer that sees no error may send what it got.
   - **What is recognised.** Beside the five kinds, the password of a URL and the value of a field named as a token or a key count as bearer tokens and key
     material. A telephone number needs a mark of one: a plus sign, a trunk 0, groups, or `tel:`. A bare run of ten digits is a time or an id more often,
