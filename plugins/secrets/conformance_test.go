@@ -65,6 +65,7 @@ func provision(t *testing.T) *sqlfake.Bundle {
 // site is the row on a root of its own, which is one process of a site.
 type site struct {
 	*conformance.Env
+	dir  *tenantsfake.Fake
 	refs configrefsfake.DryRun
 	db   sql.DB // of another consumer of the schema
 }
@@ -87,7 +88,7 @@ func replicaWith(t *testing.T, db *sqlfake.Bundle, kek, chain kernel.Plugin) *si
 	root := kerneltest.New(t)
 	rows := conformance.NewRows(t, root)
 	launcher.TableFn = rows.Table(secrets.ID)
-	s := &site{Env: &conformance.Env{Root: root, Rows: rows}, refs: refs}
+	s := &site{Env: &conformance.Env{Root: root, Rows: rows}, dir: directory, refs: refs}
 	var purge durable.Purge
 	kerneltest.Mount(root, lp, dp, tp, rp, kek, chain, db.Plugin, kernel.Define(kernel.Plugin{ID: "aiops-test/reader",
 		Inject: []kernel.Dep{kernel.Need(sql.Key), kernel.Need(durable.PurgeKey)},

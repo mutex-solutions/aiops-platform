@@ -89,11 +89,15 @@ func (v view) DropKey(ctx context.Context, instance string) error {
 		return err
 	}
 	defer leave()
+	// The binding first: the directory refuses a caller who may not, before the key is touched.
+	if err := v.g.tenants.DeleteBinding(ctx, bindingOf(instance)); err != nil {
+		return err
+	}
 	if err := keyed(ctx, v.g, "llm_key.deleted", instance, dropKey, instanceKey{instance}); err != nil && !errors.Is(err, sql.ErrNotFound) {
 		return err
 	}
 	v.g.poke()
-	return v.g.tenants.DeleteBinding(ctx, bindingOf(instance))
+	return nil
 }
 
 // makeKey answers an administrator with a new key for an instance of his tenant, in the place of the one

@@ -85,8 +85,10 @@ func newSite(t *testing.T, over func(tenants.Tenants) tenants.Tenants, store ...
 	if over != nil {
 		served = over(s.dir)
 	}
-	kerneltest.Mount(s.root, routes, keys, leases, kernel.Define(kernel.Plugin{ID: "aiops-test/tenants", Provides: []kernel.AnyKey{tenants.Key},
-		Apply: func(c *kernel.Context, _ any) error { return tenants.Key.Provide(c, served) }}), adminapi.Plugin)
+	kerneltest.Mount(s.root, routes, keys, leases, kernel.Define(kernel.Plugin{ID: "aiops-test/tenants", Provides: []kernel.AnyKey{tenants.Key, tenants.AuthzKey},
+		Apply: func(c *kernel.Context, _ any) error {
+			return errors.Join(tenants.Key.Provide(c, served), tenants.AuthzKey.Provide(c, authz))
+		}}), adminapi.Plugin)
 	if len(store) == 0 {
 		kerneltest.Mount(s.root, kernel.Define(kernel.Plugin{ID: "aiops-test/reader", Inject: []kernel.Dep{kernel.Need(secrets.Key)},
 			Apply: func(c *kernel.Context, _ any) error { s.row = secrets.Key.Of(c); return nil }}))

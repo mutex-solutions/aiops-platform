@@ -218,6 +218,9 @@ func (t roots) Tree(h tenants.Handle) (*kernel.Context, error) {
 
 func (d view) PutBinding(ctx context.Context, b tenants.Binding) error {
 	return d.r.change(ctx, func(w *writes) error {
+		if err := d.r.may(ctx, w, tenants.BindingsWrite); err != nil {
+			return err
+		}
 		if err := b.Validate(); err != nil {
 			return err
 		}
@@ -239,7 +242,12 @@ func bind(ctx context.Context, w *writes, b tenants.Binding) error {
 }
 
 func (d view) DeleteBinding(ctx context.Context, b tenants.Binding) error {
-	return d.r.change(ctx, func(w *writes) error { return unbind(ctx, w, grant{b.Subject, string(b.Role)}) })
+	return d.r.change(ctx, func(w *writes) error {
+		if err := d.r.may(ctx, w, tenants.BindingsWrite); err != nil {
+			return err
+		}
+		return unbind(ctx, w, grant{b.Subject, string(b.Role)})
+	})
 }
 
 func unbind(ctx context.Context, w *writes, g grant) error {
@@ -263,17 +271,25 @@ func (d view) Bindings(ctx context.Context) (out []tenants.Binding, err error) {
 }
 
 func (d view) PutPlatformUser(ctx context.Context, u tenants.PlatformUser) error {
-	return d.r.ofPlatform(ctx, func(ctx context.Context, tx sql.Tx) error {
+	return d.r.writePlatform(ctx, func(ctx context.Context, w *writes) error {
+		if err := d.r.may(ctx, w, tenants.ManagePlatform); err != nil {
+			return err
+		}
 		if err := u.Validate(); err != nil {
 			return err
 		}
-		return d.r.tell(ctx, tx, func(w *writes) error { return admit(ctx, w, u) })
+		return admit(ctx, w, u)
 	})
 }
 
 // DeletePlatformUser looks for another one in the turn of the platform, so of two at once one stays.
 func (d view) DeletePlatformUser(ctx context.Context, u tenants.PlatformUser) error {
-	return d.r.writePlatform(ctx, func(ctx context.Context, w *writes) error { return expel(ctx, w, grant{u.Subject, string(u.Role)}) })
+	return d.r.writePlatform(ctx, func(ctx context.Context, w *writes) error {
+		if err := d.r.may(ctx, w, tenants.ManagePlatform); err != nil {
+			return err
+		}
+		return expel(ctx, w, grant{u.Subject, string(u.Role)})
+	})
 }
 
 func expel(ctx context.Context, w *writes, g grant) error {
@@ -330,6 +346,34 @@ func grants[In any](ctx context.Context, tx sql.Tx, op sql.Operation[In, grant],
 
 type authz struct{ r *row }
 
+// may refuses the caller in ctx who lacks p, by what holds in the turn of the write: a role may have been taken back
+// while it waited. A role by group counts as it does for Check. No caller is the config of the site (ADR-073
+// decision 3).
+func (r *row) may(ctx context.Context, w *writes, p tenants.Permission) error {
+	who, ok := identities.FromContext(ctx)
+	if !ok {
+		return nil
+	}
+	if identities.IsSiteOperator(who) { // its one permission is ManagePlugins
+		return allows(nil, p)
+	}
+	if p.Platform() {
+		users, err := grants(ctx, w.tx, usersOf, ofSubject{who.Subject()})
+		if err != nil {
+			return err
+		}
+		return allows(named(users), p)
+	}
+	_, held, now, err := r.rolesIn(ctx, w.tx, who.Subject())
+	if err == nil && now != nil {
+		err = w.keep(ctx, *now)
+	}
+	if err != nil {
+		return err
+	}
+	return allows(held, p)
+}
+
 // Check reads the roles of subject at each call, so a role that was taken back stops at the next.
 func (a authz) Check(ctx context.Context, subject string, p tenants.Permission) (err error) {
 	defer func(ctx context.Context) {
@@ -346,12 +390,11 @@ func (a authz) Check(ctx context.Context, subject string, p tenants.Permission) 
 		return err
 	}
 	defer leave()
-	denied := fmt.Errorf("%w: %s", tenants.ErrDenied, p)
 	if who, _ := identities.FromContext(ctx); identities.IsSiteOperator(who) && who.Subject() == subject {
-		if p == tenants.ManagePlugins { // its one permission, by who vouched for it and by no role
+		if p == tenants.ManagePlugins { // no role or tenant is needed on first start
 			return nil
 		}
-		return denied
+		return fmt.Errorf("%w: %s", tenants.ErrDenied, p)
 	}
 	var held []tenants.Role
 	if p.Platform() { // by who is named for it alone, and by no group
@@ -367,8 +410,13 @@ func (a authz) Check(ctx context.Context, subject string, p tenants.Permission) 
 	if err != nil {
 		return err
 	}
+	return allows(held, p)
+}
+
+// allows refuses p to whoever holds held.
+func allows(held []tenants.Role, p tenants.Permission) error {
 	if !slices.ContainsFunc(held, func(r tenants.Role) bool { return r.Allows(p) }) {
-		return denied
+		return fmt.Errorf("%w: %s", tenants.ErrDenied, p)
 	}
 	return nil
 }

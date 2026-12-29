@@ -30,18 +30,15 @@ import (
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
-// askWait bounds the answers of the providers to Drained (ADR-062 decision 28).
-const askWait = 5 * time.Second
-
-// tellWait bounds the wait for the id of an operation that was submitted as its caller left. The queue
-// gives one at once, so only a process that has stopped is late.
-const tellWait = time.Second
-
-// maxText bounds a string of a request, in bytes.
-const maxText = 512
+const (
+	askWait  = 5 * time.Second // for the answers to Drained
+	tellWait = time.Second     // for the id of a submission as its caller left
+	maxText  = 512             // bytes of a request string
+)
 
 // Apply provides the manager on c, whose activations share j.
 func Apply(c *kernel.Context, j *Journal) error {
@@ -49,7 +46,7 @@ func Apply(c *kernel.Context, j *Journal) error {
 	profile, _ := launch.CmdlineKey.Of(c).Flag("profile")
 	m := &manager{act: c, ops: operations.Key.Of(c), queue: reload.Key.Of(c), inventory: plugininventory.Key.Of(c), index: pluginindex.Key.Of(c),
 		rows: composition.Key.Of(c), chain: audit.Key.Of(c), platform: sql.PlatformKey.Of(c), log: kernel.LoggerKey.Of(c).For(c),
-		home: home, profile: profile, journal: j}
+		home: home, profile: profile, journal: j, authz: tenants.AuthzKey.Of(c)}
 	// None of the four is a need: the row serves the rest without them.
 	m.dialer.on = c.When([]kernel.Dep{kernel.Need(dialer.Key)}, func(w *kernel.Context) error { return m.dialer.hold(w, dialer.Key.Of(w)) })
 	m.stores.on = c.When([]kernel.Dep{kernel.Need(durable.PurgeKey)}, func(w *kernel.Context) error { return m.stores.hold(w, durable.PurgeKey.Of(w)) })
@@ -88,6 +85,7 @@ type manager struct {
 	inventory     plugininventory.Inventory
 	index         pluginindex.Index
 	rows          composition.Reader
+	authz         tenants.Authz
 	chain         audit.Audit
 	platform      sql.Platform
 	log           *slog.Logger
@@ -134,6 +132,13 @@ type end[T any] struct {
 // track runs fn on a goroutine of the row, with the values of ctx and until the activation ends, or
 // returns kernel.ErrInactive where that is unloading already, which Context.Go panics with.
 func track[T any](m *manager, ctx context.Context, fn func(context.Context) (T, error)) (done chan end[T], err error) {
+	who, ok := identities.FromContext(ctx)
+	if !ok {
+		return nil, def.ErrCaller
+	}
+	if err := m.authz.Check(ctx, who.Subject(), tenants.ManagePlugins); err != nil {
+		return nil, err
+	}
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("%w: %v", kernel.ErrInactive, p)

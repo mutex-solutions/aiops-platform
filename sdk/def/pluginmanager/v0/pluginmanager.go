@@ -74,8 +74,10 @@ type PurgeRequest struct {
 // final, before the method returns. nil drops them.
 type Told func(Result)
 
-// Manager is what Key serves. Each method is of the profile of its own process alone. An operation
-// needs the caller of identities in ctx. Until it has an id, which told hears, it ends with ctx, with
+// Manager is what Key serves. Each method is of the profile of its own process alone. Each checks
+// the caller in ctx with authz for platform.plugins before doing any work (ADR-073 decision 3).
+// With no caller every method returns ErrCaller, a read too.
+// Until a change has an id, which told hears, it ends with ctx, with
 // nothing submitted and the files restored: nobody could ask how it ended. From then on it goes on when
 // ctx ends: Operation tells its result, and the files are restored where the table of ADR-062 decision
 // 11 restores them. A purge, which never has an id, goes on, and the audit chain has its end. Once the

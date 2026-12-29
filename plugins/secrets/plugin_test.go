@@ -393,6 +393,7 @@ func TestPutIsAuditedWithoutTheValue(t *testing.T) {
 	a := s.admin(t)
 	const value = "the value that no record shows"
 	ctx := as(t, "acme")
+	s.dir.Bind("acme", "fake#ann", tenants.TenantAdmin)
 	ann := identities.With(ctx, identitiesfake.Caller("acme", "ann", true))
 	for _, step := range []func() error{
 		func() error { return v.Put(ctx, "own", []byte(value)) },
@@ -413,6 +414,13 @@ func TestPutIsAuditedWithoutTheValue(t *testing.T) {
 	}
 	if err := a.Put(ann, "no scope", "token", []byte(value)); err == nil {
 		t.Error("a scope with a space is taken")
+	}
+	s.dir.Break()
+	if err := a.Delete(ann, conformance.One, "asked"); err == nil || errors.Is(err, tenants.ErrDenied) {
+		t.Error("Delete did not return the error of the directory")
+	}
+	if err := a.Put(ann, conformance.One, "asked", []byte(value)); err == nil || strings.Contains(err.Error(), value) {
+		t.Error("Put did not fail without revealing the value")
 	}
 	var got []string
 	for _, e := range events(t, chain, "acme") {

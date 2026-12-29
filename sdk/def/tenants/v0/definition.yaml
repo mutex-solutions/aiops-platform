@@ -10,6 +10,7 @@
 # tenant of its connection (00-decisions.md section 4.1; ADR-041 decision 13); no callback
 # answers for another key of it. 0.3 adds Roles to authz and the mark LastSeen, so whoever provides
 # authz has one method more to bring, and a plugin that reads it runs as it is (ADR-071).
+# Suite revision 3 checks who may write bindings and platform users (ADR-073 decision 3).
 key: tenants
 version: "0.3"
 stability: preview
@@ -21,4 +22,4 @@ class:
   tenants.Bound: {provider: bound, consumer: open}
 remote: callback
 compatibleFrom: "0.2"
-suite: 2
+suite: 3

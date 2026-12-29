@@ -115,7 +115,7 @@ type Config struct{}
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID: ID,
 	Inject: []kernel.Dep{kernel.Need(sql.Key), kernel.Need(kek.Key), kernel.Need(launch.ModuleTableKey), kernel.Need(tenants.MintKey),
-		kernel.Need(configrefs.ResolversKey), kernel.Need(tenants.Key), kernel.Need(audit.Key), kernel.Want(metrics.Key)},
+		kernel.Need(configrefs.ResolversKey), kernel.Need(tenants.Key), kernel.Need(tenants.AuthzKey), kernel.Need(audit.Key), kernel.Want(metrics.Key)},
 	Provides: []kernel.AnyKey{secrets.Key, secrets.AdminKey},
 	Durable: sd.Spec{Schema: &sd.Schema{
 		Version:    1,
@@ -133,6 +133,7 @@ type row struct {
 	modules launch.ModuleTable
 	mint    tenants.Mint
 	tenants tenants.Tenants
+	authz   tenants.Authz
 	audit   audit.Audit
 	keys    envelope.Keys // opened by this activation
 	reads   metrics.Instrument
@@ -140,7 +141,7 @@ type row struct {
 
 func apply(c *kernel.Context, _ *Config) error {
 	r := &row{act: c, db: sql.Key.Of(c), kek: kek.Key.Of(c), modules: launch.ModuleTableKey.Of(c), mint: tenants.MintKey.Of(c),
-		tenants: tenants.Key.Of(c), audit: audit.Key.Of(c),
+		tenants: tenants.Key.Of(c), authz: tenants.AuthzKey.Of(c), audit: audit.Key.Of(c),
 		reads: metrics.For(c).Counter("aiops_secrets_read_total", "The reads of a secret, those of the references in row configs among them.", "outcome")}
 	c.Go("secrets open keys", r.clearKeys)
 	// The scope of a view is read here, from the row it is resolved for, and never from the
@@ -358,12 +359,27 @@ type admin struct{ r *row }
 
 func (a admin) of(scope string) view { return view{a.r, scope, secrets.CheckScope(scope)} }
 
+// Only the site writes across scopes without a caller.
+func (a admin) write(ctx context.Context, scope, name string) (view, func(), error) {
+	v := a.of(scope)
+	_, leave, err := v.enter(ctx, name, secrets.CheckName(name))
+	if err != nil {
+		return view{}, nil, err
+	}
+	if who, ok := identities.FromContext(ctx); ok {
+		if err := a.r.authz.Check(ctx, who.Subject(), tenants.SecretsWrite); err != nil {
+			leave()
+			return view{}, nil, err
+		}
+	}
+	return v, leave, nil
+}
+
 // Put asks the directory for the tenant, since the first secret of a tenant makes its data key.
 // A row that writes its own secret is not asked that: it may do so as a step of the saga that
 // makes the tenant, before the directory has done its own.
 func (a admin) Put(ctx context.Context, scope, name string, value []byte) error {
-	v := a.of(scope)
-	_, leave, err := v.enter(ctx, name, secrets.CheckName(name))
+	v, leave, err := a.write(ctx, scope, name)
 	if err != nil {
 		return err
 	}
@@ -375,7 +391,12 @@ func (a admin) Put(ctx context.Context, scope, name string, value []byte) error 
 }
 
 func (a admin) Delete(ctx context.Context, scope, name string) error {
-	return a.of(scope).Delete(ctx, name)
+	v, leave, err := a.write(ctx, scope, name)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	return v.Delete(ctx, name)
 }
 
 func (a admin) Names(ctx context.Context, scope string) (names []string, _ error) {

@@ -327,6 +327,8 @@ func TestPrepareTakesGroupsAndASignIn(t *testing.T) {
       - {subject: "`+id+`#auth0|7", role: tenant-admin}
       - {subject: "`+id+`#auth0|7", role: operator}
       - {subject: "`+id+`#bob", role: approver}
+      - {subject: "`+id+`#ann", role: platform-admin}
+      - {subject: "`+id+`#release", role: platform-admin}
 `; got != want {
 		t.Errorf("without a group the people are\n%s\nwant\n%s", got, want)
 	}
@@ -345,6 +347,19 @@ func TestPrepareTakesGroupsAndASignIn(t *testing.T) {
 	if strings.Contains(out, "--approver") || !strings.Contains(out, "aiopsctl login") {
 		t.Errorf("with a group of approvers and a client it says\n%s", out)
 	}
+	// A group administers, and beside it one person manages plugins, whom no group can name.
+	if out, err := prepared(t, home, state, "--issuer", id, "--group", "admin=/admins", "--platform-admin", "root"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	got = configs(t, state+"/patch/aiops.patch.yml", func(name string) string { return strings.TrimSpace(read(t, state+"/refs/"+name)) })
+	if want := besideRoot(id); got["tenant-directory"] != want {
+		t.Errorf("a group and a platform-admin are %s, want %s", got["tenant-directory"], want)
+	}
+}
+
+// besideRoot is the row tenant-directory of a site that the group /admins administers and whose plugins root manages.
+func besideRoot(issuer string) string {
+	return strings.Replace(groupRows(issuer, "/admins", "tenant-admin", "/admins", "operator"), "{", `{"admins":[{"role":"platform-admin","subject":"`+issuer+`#root"}],`, 1)
 }
 
 // groupRows is the row tenant-directory with a role for each group, as configs shows it.
@@ -838,8 +853,7 @@ func TestTheChartAsksForWhatNobodyCanGuess(t *testing.T) {
 	for name, set := range map[string]string{"an issuer with nobody": "kernel.people.issuer=https://login.example.org", "an issuer in clear": "kernel.people.issuer=http://x,kernel.people.admins={ann}",
 		"an address for the notices": "kernel.notices=https://hooks.example.org/x", "a preset that there is not": "kernel.notices.preset=pager", "two forms of a notice": "kernel.notices.preset=teams,kernel.notices.template=x",
 		"a template that is no text": "kernel.notices.template.text=x",
-		"a model with no price":      "kernel.model.url=https://models.example.com/v1,kernel.model.id=m"} {
-		"a model with no price": "kernel.model.url=https://models.example.com/v1,kernel.model.id=m", "a platform admin with no issuer": "kernel.people.platformAdmins={ann}",
+		"a model with no price":      "kernel.model.url=https://models.example.com/v1,kernel.model.id=m", "a platform admin with no issuer": "kernel.people.platformAdmins={ann}",
 		"a fragment in the issuer": "kernel.people.issuer=https://login.example.org#other,kernel.people.admins={ann},kernel.people.platformAdmins={ann}"} {
 		if _, err := h.Render(t, "aiops", "aiops-backends", webhook, "--set", "kernel.image="+serverImage, "--set", set); err == nil {
 			t.Errorf("the chart renders with %s", name)
@@ -878,6 +892,9 @@ func TestTheChartTakesGroupsAndASignIn(t *testing.T) {
 	got = rows("admins: [ann], groups: null, groupsClaim: null, login: null")
 	if want := `enabled true {"audience":"aiops","issuer":"` + id + `","tenant":"default"}`; got["identity-oidc"] != want || strings.Contains(got["tenant-directory"], "groups") {
 		t.Errorf("with the values of before the rows are %s and %s", got["identity-oidc"], got["tenant-directory"])
+	}
+	if got := rows("platformAdmins: [root], groups: {admins: [/admins]}"); got["tenant-directory"] != besideRoot(id) {
+		t.Errorf("a group and a platform-admin are %s, want %s", got["tenant-directory"], besideRoot(id))
 	}
 	const issuer = "kernel.people.issuer=" + id
 	for name, set := range map[string]string{"no group of administrators": issuer + ",kernel.people.groups.approvers={a}", "a group with no issuer": "kernel.people.groups.viewers={a}",

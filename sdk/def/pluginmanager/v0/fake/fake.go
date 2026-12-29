@@ -16,6 +16,7 @@ import (
 
 	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/calllog"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	plugininventory "github.com/mutex-solutions/aiops-platform/sdk/def/plugininventory/v0"
@@ -23,6 +24,7 @@ import (
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	reloadfake "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -51,7 +53,9 @@ func New() (*Fake, kernel.Plugin) {
 	return f, kernel.Define(kernel.Plugin{ID: "aiops/plugin-manager-fake", Provides: []kernel.AnyKey{pluginmanager.Key},
 		Apply: func(c *kernel.Context, _ any) error {
 			f.changed = pluginmanager.Changed.Bind(c)
-			return pluginmanager.Key.Provide(c, view{f, c})
+			v := &view{f: f, act: c}
+			v.authz.Follow(c, tenants.AuthzKey)
+			return pluginmanager.Key.Provide(c, v)
 		}})
 }
 
@@ -109,17 +113,29 @@ func (f *Fake) Records() []audit.Record {
 func (*Fake) Inventory() []string { return nil }
 
 type view struct {
-	f   *Fake
-	act *kernel.Context
+	f     *Fake
+	act   *kernel.Context
+	authz calllog.Followed[tenants.Authz]
 }
 
 // enter is what each method does first.
-func (v view) enter(ctx context.Context) (func(), error) {
+func (v *view) enter(ctx context.Context) (func(), error) {
 	leave, ok := v.act.Enter()
 	if !ok {
 		return nil, fmt.Errorf("pluginmanager fake after release: %w", kernel.ErrInactive)
 	}
-	if err := ctx.Err(); err != nil {
+	err := ctx.Err()
+	if err == nil {
+		who, ok := identities.FromContext(ctx)
+		if a := v.authz.Get(); !ok {
+			err = pluginmanager.ErrCaller
+		} else if a == nil {
+			err = tenants.ErrDenied
+		} else {
+			err = (*a).Check(ctx, who.Subject(), tenants.ManagePlugins)
+		}
+	}
+	if err != nil {
 		leave()
 		return nil, err
 	}
@@ -130,7 +146,7 @@ func refused(format string, a ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{operations.ErrRefused}, a...)...)
 }
 
-func (v view) List(ctx context.Context) (out []plugininventory.Row, err error) {
+func (v *view) List(ctx context.Context) (out []plugininventory.Row, err error) {
 	leave, err := v.enter(ctx)
 	if err != nil {
 		return nil, err
@@ -144,7 +160,7 @@ func (v view) List(ctx context.Context) (out []plugininventory.Row, err error) {
 	return out, nil
 }
 
-func (v view) Search(ctx context.Context, query string) (out []operations.Found, err error) {
+func (v *view) Search(ctx context.Context, query string) (out []operations.Found, err error) {
 	leave, err := v.enter(ctx)
 	if err != nil {
 		return nil, err
@@ -158,7 +174,7 @@ func (v view) Search(ctx context.Context, query string) (out []operations.Found,
 	return slices.DeleteFunc(slices.Clone(v.f.found), func(x operations.Found) bool { return !x.Matches(query) }), nil
 }
 
-func (v view) Inspect(ctx context.Context, spec, _ string) (operations.Inspected, error) {
+func (v *view) Inspect(ctx context.Context, spec, _ string) (operations.Inspected, error) {
 	leave, err := v.enter(ctx)
 	if err != nil {
 		return operations.Inspected{}, err
@@ -182,7 +198,7 @@ func (f *Fake) at(spec, digest string) (operations.Inspected, error) {
 	return operations.Inspected{}, refused("nothing is offered as %s%s", spec, digest)
 }
 
-func (v view) Install(ctx context.Context, r pluginmanager.InstallRequest, told pluginmanager.Told) (operations.Change, error) {
+func (v *view) Install(ctx context.Context, r pluginmanager.InstallRequest, told pluginmanager.Told) (operations.Change, error) {
 	return v.change(ctx, pluginmanager.Install, reload.CommandInstall, r.Spec+r.Incoming, r.AcceptLoss, told, func(ch *operations.Change) (func(), error) {
 		in, err := v.f.at(r.Spec, r.Incoming)
 		if err != nil {
@@ -199,15 +215,15 @@ func (v view) Install(ctx context.Context, r pluginmanager.InstallRequest, told 
 	})
 }
 
-func (v view) Enable(ctx context.Context, row string, told pluginmanager.Told, acceptLoss ...string) (operations.Change, error) {
+func (v *view) Enable(ctx context.Context, row string, told pluginmanager.Told, acceptLoss ...string) (operations.Change, error) {
 	return v.set(ctx, pluginmanager.Enable, reload.CommandEnable, row, kernel.Active, acceptLoss, told)
 }
 
-func (v view) Disable(ctx context.Context, row string, told pluginmanager.Told, acceptLoss ...string) (operations.Change, error) {
+func (v *view) Disable(ctx context.Context, row string, told pluginmanager.Told, acceptLoss ...string) (operations.Change, error) {
 	return v.set(ctx, pluginmanager.Disable, reload.CommandDisable, row, kernel.Pending, acceptLoss, told)
 }
 
-func (v view) set(ctx context.Context, operation, command, row string, to kernel.State, acceptLoss []string, told pluginmanager.Told) (operations.Change, error) {
+func (v *view) set(ctx context.Context, operation, command, row string, to kernel.State, acceptLoss []string, told pluginmanager.Told) (operations.Change, error) {
 	return v.change(ctx, operation, command, row, acceptLoss, told, func(*operations.Change) (func(), error) {
 		x, ok := v.f.rows[row]
 		if !ok {
@@ -220,7 +236,7 @@ func (v view) set(ctx context.Context, operation, command, row string, to kernel
 	})
 }
 
-func (v view) Remove(ctx context.Context, id string, told pluginmanager.Told, acceptLoss ...string) (operations.Change, error) {
+func (v *view) Remove(ctx context.Context, id string, told pluginmanager.Told, acceptLoss ...string) (operations.Change, error) {
 	return v.change(ctx, pluginmanager.Remove, reload.CommandRemove, id, acceptLoss, told, func(ch *operations.Change) (func(), error) {
 		held, ok := v.f.has[id]
 		if !ok {
@@ -236,15 +252,15 @@ func (v view) Remove(ctx context.Context, id string, told pluginmanager.Told, ac
 
 // change runs an operation: plan says what it would do, which is done where the queue says that it
 // passed. Once it is submitted it goes on when ctx ends, and before that it ends with ctx.
-func (v view) change(ctx context.Context, operation, command, target string, acceptLoss []string, told pluginmanager.Told, plan func(*operations.Change) (func(), error)) (operations.Change, error) {
+func (v *view) change(ctx context.Context, operation, command, target string, acceptLoss []string, told pluginmanager.Told, plan func(*operations.Change) (func(), error)) (operations.Change, error) {
 	leave, err := v.enter(ctx)
 	if err != nil {
 		return operations.Change{}, err
 	}
 	who, _ := identities.FromContext(ctx)
-	if who.Subject() == "" || target == "" {
+	if target == "" {
 		leave()
-		return operations.Change{}, map[bool]error{true: pluginmanager.ErrCaller, false: operations.ErrUsage}[who.Subject() == ""]
+		return operations.Change{}, operations.ErrUsage
 	}
 	type end struct {
 		ch  operations.Change
@@ -338,16 +354,13 @@ func (f *Fake) ends(ctx context.Context, r audit.Record, apply func(), completed
 }
 
 // Purge answers a caller who leaves with the error of ctx, and goes on.
-func (v view) Purge(ctx context.Context, r pluginmanager.PurgeRequest) (operations.Purged, error) {
+func (v *view) Purge(ctx context.Context, r pluginmanager.PurgeRequest) (operations.Purged, error) {
 	leave, err := v.enter(ctx)
 	if err != nil {
 		return operations.Purged{}, err
 	}
 	who, _ := identities.FromContext(ctx)
-	if err = operations.PurgeForm(operations.PurgeRequest{Scope: r.Scope, Confirm: true, ExternalCleared: r.ExternalCleared}); err == nil && who.Subject() == "" {
-		err = pluginmanager.ErrCaller
-	}
-	if err != nil {
+	if err := operations.PurgeForm(operations.PurgeRequest{Scope: r.Scope, Confirm: true, ExternalCleared: r.ExternalCleared}); err != nil {
 		leave()
 		return operations.Purged{}, err
 	}
@@ -397,7 +410,7 @@ func (f *Fake) purge(ctx context.Context, by, scope string) (operations.Purged, 
 	return operations.Purged{Scope: scope, Namespaces: ns}, nil
 }
 
-func (v view) Operation(ctx context.Context, id reload.ID) (pluginmanager.Result, error) {
+func (v *view) Operation(ctx context.Context, id reload.ID) (pluginmanager.Result, error) {
 	leave, err := v.enter(ctx)
 	if err != nil {
 		return pluginmanager.Result{}, err
@@ -410,7 +423,7 @@ func (v view) Operation(ctx context.Context, id reload.ID) (pluginmanager.Result
 	return wire.EncodeResult(r), nil
 }
 
-func (v view) Drained(ctx context.Context) ([]wire.Drained, error) {
+func (v *view) Drained(ctx context.Context) ([]wire.Drained, error) {
 	leave, err := v.enter(ctx)
 	if err != nil {
 		return nil, err

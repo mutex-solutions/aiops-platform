@@ -3,11 +3,12 @@
 # 8, 10 and 12. The consumer side is bound, so no contributed tool can wrap it. The event is open
 # and carries no name of a person. The package wire has the bodies of the route, which operations names too,
 # and the token of the site operator (ADR-067 decisions 9 to 11).
+# Suite revision 2 checks platform.plugins on every call with a caller (ADR-073 decision 3).
 key: pluginManager
 version: "0.1"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
-suite: 1
+suite: 2
 hooks:
   plugin-manager/changed: {stages: [default], access: open, remote: "no"}

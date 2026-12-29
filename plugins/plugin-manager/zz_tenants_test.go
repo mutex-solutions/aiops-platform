@@ -15,12 +15,14 @@ import (
 	pluginindexfake "github.com/mutex-solutions/aiops-platform/sdk/def/pluginindex/v0/fake"
 	plugininventoryfake "github.com/mutex-solutions/aiops-platform/sdk/def/plugininventory/v0/fake"
 	reloadfake "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/twotenants"
 )
 
 func TestTwoTenants(t *testing.T) {
 	compositionFake, compositionPlugin := compositionfake.New()
+	tenantsFake, tenantsPlugin := tenantsfake.New()
 	sqlFake := sqlfake.For(t, zzplugin.New())
 	auditFake, auditPlugin := auditfake.New()
 	launchFake, launchPlugin := launchfake.New()
@@ -32,6 +34,7 @@ func TestTwoTenants(t *testing.T) {
 	plugininventoryFake, plugininventoryPlugin := plugininventoryfake.New()
 	twotenants.Run(t, zzplugin.New(), nil,
 		twotenants.Fake{Plugin: compositionPlugin, Fake: compositionFake},
+		twotenants.Fake{Plugin: tenantsPlugin, Fake: tenantsFake},
 		twotenants.Fake{Plugin: sqlFake.Plugin, Fake: sqlFake.Fake},
 		twotenants.Fake{Plugin: auditPlugin, Fake: auditFake},
 		twotenants.Fake{Plugin: launchPlugin, Fake: launchFake},

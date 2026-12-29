@@ -15,12 +15,14 @@ import (
 	pluginindexfake "github.com/mutex-solutions/aiops-platform/sdk/def/pluginindex/v0/fake"
 	plugininventoryfake "github.com/mutex-solutions/aiops-platform/sdk/def/plugininventory/v0/fake"
 	reloadfake "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 )
 
 func TestCycle(t *testing.T) {
 	compositionFake, compositionPlugin := compositionfake.New()
+	tenantsFake, tenantsPlugin := tenantsfake.New()
 	sqlFake := sqlfake.For(t, zzplugin.New())
 	auditFake, auditPlugin := auditfake.New()
 	launchFake, launchPlugin := launchfake.New()
@@ -32,6 +34,7 @@ func TestCycle(t *testing.T) {
 	plugininventoryFake, plugininventoryPlugin := plugininventoryfake.New()
 	cycle.Run(t, zzplugin.New(), nil, nil,
 		cycle.Fake{Plugin: compositionPlugin, Inventory: compositionFake.Inventory},
+		cycle.Fake{Plugin: tenantsPlugin, Inventory: tenantsFake.Inventory},
 		cycle.Fake{Plugin: sqlFake.Plugin, Inventory: sqlFake.Fake.Inventory},
 		cycle.Fake{Plugin: auditPlugin, Inventory: auditFake.Inventory},
 		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},

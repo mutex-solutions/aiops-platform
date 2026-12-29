@@ -20,6 +20,8 @@ var ErrScopeRequired = errors.New("secrets: a scope is the id of a plugin or of 
 // Admin is the operator's write of a secret. It alone names a scope, in which the rows of
 // that scope read the secret with Get. The scope need not have a row yet: a row whose config
 // refers to a secret loads once the secret is there. The tenant is that of the handle in ctx.
+// Put and Delete check the caller in ctx for secrets.write in that tenant. A write without a
+// caller is site config (ADR-073 decision 3). Neither rule changes a row's own Secrets view.
 // No method returns a value, and no error holds one. Every method returns kernel.ErrInactive
 // once the provider is released.
 type Admin interface {

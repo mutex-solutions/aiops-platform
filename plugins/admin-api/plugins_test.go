@@ -64,6 +64,20 @@ func (s *site) lines(as, route, body string) (int, []pluginmanager.Answer) {
 
 const plugins = "/v1/admin/plugins"
 
+// Even a route that lets everyone through cannot give either administrator the other's rights.
+func TestTheProvidersCheckTheCallerAgain(t *testing.T) {
+	s, f := newManaged(t)
+	s.http.Permit(func(context.Context, tenants.Permission) bool { return true })
+	s.wants(ann, "PUT /v1/admin/platform-users", `{"subject":"fake#ann","role":"platform-admin"}`, 403, "forbidden\n")
+	s.wants(root, "PUT /v1/admin/bindings/fake%23root/tenant-admin", "", 403, "forbidden\n")
+	s.wants(root, "PUT /v1/admin/secrets/"+part(scope)+"/k", "v", 403, "forbidden\n")
+	for route, body := range map[string]string{"/search": `{}`, "/disable": `{"row":"echo"}`} {
+		if code, _ := s.lines(ann, "POST "+plugins+route, body); code != 403 || len(f.Records()) != 0 {
+			t.Errorf("%s = %d with %d records, want 403 and none", route, code, len(f.Records()))
+		}
+	}
+}
+
 // The table of routes of ADR-067 decision 10, each for platform.plugins alone, which an
 // administrator of a tenant does not have, and each an operation on the audit chain with who asked.
 func TestEachPluginRouteAsksTheManager(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	plugininventory "github.com/mutex-solutions/aiops-platform/sdk/def/plugininventory/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/fake"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
@@ -20,6 +21,11 @@ func TestConformance(t *testing.T) { conformance.Run(t, mount) }
 func mount(t *testing.T) conformance.Site {
 	f, p := fake.New()
 	root := kerneltest.New(t)
+	deftest.Tenants(t, root)
+	_, _, dir := deftest.Consume(t, root, tenants.Key)
+	if err := dir.PutPlatformUser(t.Context(), tenants.PlatformUser{Subject: conformance.Ann.Subject(), Role: tenants.PlatformAdmin}); err != nil {
+		t.Fatal(err)
+	}
 	fiber := root.Plugin(p, nil)
 	deftest.Active(t, fiber)
 	s := conformance.Site{Root: root, Provider: fiber, Queue: f.Queue, Spec: "oci://registry.test/hours:0.1.0", ID: "acme/hours", Digest: "sha256:0a", Records: f.Records,

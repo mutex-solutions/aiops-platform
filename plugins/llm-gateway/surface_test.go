@@ -510,6 +510,7 @@ func TestAnAdministratorMakesAndDeletesAKey(t *testing.T) {
 func TestTheChainHasEachKey(t *testing.T) {
 	s, k := started(t, surface(model(llm.Runs, nil)))
 	ann := identitiesfake.Caller("acme", "ann", true)
+	s.tenants.Bind("acme", ann.Subject(), tenants.TenantAdmin)
 	ctx := identities.With(acme(t), ann)
 	var keys []string
 	for range 2 {
@@ -518,6 +519,11 @@ func TestTheChainHasEachKey(t *testing.T) {
 			t.Fatal(err)
 		}
 		keys = append(keys, key)
+	}
+	// Who may not leaves the key: the chain below has no deletion of eve.
+	eve := identities.With(acme(t), identitiesfake.Caller("acme", "eve", true))
+	if err := k.g.DropKey(eve, "harness-1"); !errors.Is(err, tenants.ErrDenied) {
+		t.Errorf("DropKey without bindings.write = %v, want ErrDenied", err)
 	}
 	for range 2 { // the second one finds none
 		if err := k.g.DropKey(ctx, "harness-1"); err != nil {
