@@ -46,7 +46,7 @@ func TestWhoTakesTheTestRelease(t *testing.T) {
 		handed = handed || built && pinned(s.Uses, "upload-artifact") && s.With["name"] == "test-release" && s.With["if-no-files-found"] == "error" &&
 			s.With["path"] == "${{ runner.temp }}/aiops-runtime/test-release.tar"
 	}
-	if !built || !handed || made.Outputs["sha256"] != "${{ steps.build.outputs.sha256 }}" || made.Needs != nil {
+	if !built || !handed || made.Outputs["sha256"] != "${{ steps.build.outputs.sha256 }}" || made.Needs != "changes" {
 		t.Errorf("the job test-release does not build the release, hand on its file and give its digest: %+v", made)
 	}
 
@@ -54,8 +54,15 @@ func TestWhoTakesTheTestRelease(t *testing.T) {
 		"s3-exit-restart": "make s3-exit-restart ", "remote-runtime": "make remote-runtime", "systemd-units": "make systemd-units", "legs-b-to-f": "make acceptance "}
 	for _, name := range slices.Sorted(maps.Keys(ci.Jobs)) {
 		job, target := ci.Jobs[name], takes[name]
+		// The jobs that a tier leaves out wait for changes, which TestTheGate holds; that is no wait for a release.
+		waits := job.Needs
+		if list, ok := waits.([]any); ok && len(list) == 2 && list[0] == "changes" {
+			waits = list[1]
+		} else if waits == "changes" {
+			waits = nil
+		}
 		if target == "" {
-			if job.Needs != nil {
+			if waits != nil && name != "gate" {
 				t.Errorf("the job %s waits for %v and takes no release", name, job.Needs)
 			}
 			continue
@@ -66,7 +73,7 @@ func TestWhoTakesTheTestRelease(t *testing.T) {
 			given = given || fetched && strings.HasPrefix(s.Run+" ", target) && s.Env["AIOPS_TEST_RELEASE"] == "${{ runner.temp }}/test-release/test-release.tar" &&
 				s.Env["AIOPS_TEST_RELEASE_SHA256"] == "${{ needs.test-release.outputs.sha256 }}"
 		}
-		if job.Needs != "test-release" || !fetched || !given {
+		if waits != "test-release" || !fetched || !given {
 			t.Errorf("the job %s does not take the release of the job test-release: needs %v, fetched %t, given to %q %t", name, job.Needs, fetched, target, given)
 		}
 	}

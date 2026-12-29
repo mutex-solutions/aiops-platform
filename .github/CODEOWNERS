@@ -1,0 +1,7 @@
+# Who a pull request asks for a review. The ruleset of main requires the approval of one of them, and a change
+# of this file needs one too.
+*            @hiento09 @dinhlongviolin1 @Minh141120
+
+# What decides which jobs run, what they may do, and what goes out as a release.
+/.github/            @hiento09 @dinhlongviolin1
+/scripts/            @hiento09 @dinhlongviolin1

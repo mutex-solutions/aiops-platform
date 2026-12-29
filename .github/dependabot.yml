@@ -1,0 +1,35 @@
+# Version updates, weekly, of nothing that is less than seven days old: a harmful release is mostly found and taken
+# back in its first days. Security updates are not delayed.
+#
+# A module or an image that is linked or shipped has its pin in tools/upstream-components.yaml too, and CI fails
+# until both agree: a maintainer writes the register entry into the pull request of Dependabot. The images of the
+# release and of deploy/compose are pinned there and are moved by hand.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directories: ["/", "/sdk", "/sdk/kernel", "/sdk/testkit", "/sdk/remote", "/sdk/remotehost", "/contrib/*"]
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    commit-message: {prefix: chore, include: scope} # the title that CI asks for
+    ignore:
+      - dependency-name: "github.com/mutex-solutions/*" # the modules of this repository
+    groups:
+      go-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    commit-message: {prefix: chore, include: scope} # the title that CI asks for
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The one Compose file that Dependabot reads by its name.
+  - package-ecosystem: docker-compose
+    directory: "/examples/reference-pack/testenv"
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    commit-message: {prefix: chore, include: scope} # the title that CI asks for

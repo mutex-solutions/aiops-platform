@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a weakness in private
+    url: https://github.com/mutex-solutions/aiops-platform/security/advisories/new
+    about: Never in a public issue. SECURITY.md says what to include.
+  - name: Install and operate
+    url: https://github.com/mutex-solutions/aiops-platform/blob/main/docs/install/self-host-full.md
+    about: How to set up a site.
