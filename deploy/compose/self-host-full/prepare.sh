@@ -380,7 +380,8 @@ fi
 if [ -n "$old" ]; then
   cat <<'EOF'
 An upgrade does not turn a tenant-admin into a platform-admin. To grant that role, give --platform-admin
-with --issuer and --admin. Omitting it does not revoke an existing grant.
+in the line of --issuer. A run with --issuer and without a name that was there takes the role from that person at
+the next start, but the last platform-admin stays until there is another one.
 EOF
 fi
 
@@ -394,7 +395,7 @@ elif ! grep -q 'role: approver' "$state/site/people.yml"; then
 fi
 if [ ! -s "$state/site/people.yml" ] || ! grep -q 'role: platform-admin' "$state/site/people.yml"; then
   lacks="$lacks
-  --platform-admin, with --issuer and --admin  no platform-admin is named to manage plugins"
+  --platform-admin, with --issuer        no platform-admin is named to manage plugins"
 fi
 [ -s "$state/site/model.yml" ] || lacks="$lacks
   --model-url, --model, --model-price    no question is answered and no incident is investigated"

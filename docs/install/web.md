@@ -92,8 +92,8 @@ query. A refused form is not sent again.
 Without a requested page, people with a tenant role that opens Now go there after sign-in. A `platform-admin`
 without a tenant role stays at the landing. The Plugins administration page is not available yet; plugin
 management still uses the internal listener. Naming a `platform-admin` does not turn on the web interface.
-See the [installation guide](self-host-full.md) to name a
-`platform-admin`. Existing `tenant-admin` grants do not gain that role on upgrade.
+See the [installation guide](self-host-full.md#check-the-site) to name a `platform-admin`: by the claim `sub`, since no
+group gives this role. A `tenant-admin` does not get it by an upgrade.
 
 | What | Role |
 |---|---|

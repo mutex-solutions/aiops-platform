@@ -86,7 +86,7 @@ kernel:
   # approver, since nobody approves what he asked for himself. Only platformAdmins names people who may manage
   # plugins, which is to install code, by the claim sub too: no group gives that, and nobody has it by default or
   # by an upgrade. Who leaves one of the three lists loses its roles at the next start, but the last platform-admin
-  # stays until another one is named.
+  # stays until there is another one.
   people:
     issuer: ""
     audience: aiops

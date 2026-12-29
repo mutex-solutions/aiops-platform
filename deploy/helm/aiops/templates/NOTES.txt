@@ -58,7 +58,8 @@ NOT SET YET, each a value of the chart:
 {{- end }}
 
 An upgrade does not turn a tenant-admin into a platform-admin. To grant that role, name the claim sub in
-kernel.people.platformAdmins. Leaving the list empty does not revoke an existing grant.
+kernel.people.platformAdmins. Who leaves the list loses the role at the next start, but the last platform-admin
+stays until there is another one.
 
 {{ if .Values.gateway.enabled -}}
 Once the first tenant is there, some minutes after the first start, this makes the service tokens by which the

@@ -46,7 +46,7 @@
 {{- fail "\nkernel.people.platformAdmins is a list of claim sub strings." }}
 {{- end }}
 {{- if .people.platformAdmins }}
-{{- if not .people.issuer }}{{ fail "\nkernel.people.platformAdmins goes with kernel.people.issuer and kernel.people.admins." }}{{ end }}
+{{- if not .people.issuer }}{{ fail "\nkernel.people.platformAdmins goes with kernel.people.issuer." }}{{ end }}
 {{- if or (contains "#" .people.issuer) (contains "?" .people.issuer) }}{{ fail "\nkernel.people.issuer must have no query or fragment." }}{{ end }}
 {{- end }}
 {{- range .people.platformAdmins }}

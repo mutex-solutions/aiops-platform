@@ -290,6 +290,7 @@ the Slack link by two clients, and he could then approve what he asked for. Ther
 | | Chart, under `kernel.people` | `prepare.sh`, with `--issuer` |
 |---|---|---|
 | Groups | `groups: {admins: [], operators: [], approvers: [], viewers: []}` | `--group admin=<name>`, `operator=`, `approver=`, `viewer=`, each as often as needed |
+| Who manages plugins, by `sub` alone (ADR-073 decision 3) | `platformAdmins: []` | `--platform-admin <sub>` |
 | Another claim | `groupsClaim: groups` | `--groups-claim <name>` |
 | The sign-in | `login: {clientID: "", scopes: [openid]}` | `--client-id <id>`, `--scopes "openid offline_access"` |
 

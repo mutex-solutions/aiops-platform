@@ -1,7 +1,8 @@
 # ADR-073: Administration in the web interface
 
 - Status: **decided 2026-12-29 under the owner's delegation of 2026-12-05**. The requirement is the owner's own, of that day: the web interface has
-  the administration too, users add plugins of their own, and there is a catalogue from which they install what they like. Nothing is built.
+  the administration too, users add plugins of their own, and there is a catalogue from which they install what they like. Pull request 1 is
+  built, and there is no page yet: until pull request 2 the landing says so to whoever is `platform-admin` alone.
   Two reviews of the same day, one by an attacker and one by a first user, changed decisions 3 to 23 and the order of the work.
 - It changes ADR-072 (decision 3, step 9 and one line of "Refused for ever"), ADR-067 decisions 2 (who writes trust) and 4 (a registry that asks
   for a password), and `08` section 2.5 (which part of a marketplace waits). Billing and entitlement stay with the enterprise edition. Related:
@@ -41,8 +42,13 @@
    and gives a link to send. Each role opens the page of its own step.
 3. **The installers name the first `platform-admin`**: `kernel.people.platformAdmins` in the chart, `--platform-admin` in `prepare.sh`. The default is
    nobody. A `tenant-admin` does not become one by itself, since that role installs code; the examples name the first person in both lists.
+   No group gives it (ADR-071 decision 3), and the lists of a tenant and of the platform are apart: an administrator by group beside a
+   `platform-admin` by `sub` is a site like any other. **Who leaves the list loses the role at the next start** (ADR-071 decision 9), also one who
+   had it by hand, but the last `platform-admin` stays until there is another one. So an empty list takes it from all but one, and no edit of
+   the settings leaves a site with nobody who can name the next: whoever writes them names him.
    **The definitions guard themselves too.** The manager asks `authz` for `platform.plugins`. The writes of platform users, bindings and secrets
-   refuse a caller who lacks their permission; a call with no caller is the config of the site, as today.
+   refuse a caller who lacks their permission; a call with no caller is the config of the site, as today. A role by group counts there as it
+   does for the route, by the token of the caller, and is in the audit chain before the write is.
 4. **An act needs a sign-in of the last 10 minutes.** For one that comes without it, the row keeps what was typed, but never a secret, for an hour
    under the session. It sends the person to the issuer with `prompt=login` and `max_age`, and gives the filled form back. The time is `auth_time` of
    the ID token, of the same subject, and not in the future beyond a minute of clock skew. The proof is a second cookie, new at each such sign-in,
