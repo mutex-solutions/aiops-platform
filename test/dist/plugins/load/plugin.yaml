@@ -67,6 +67,6 @@ requires:
     limiter: ["0.1"]
     load: ["0.1"]
     metrics: ["0.1"]
-    secrets: ["0.2"]
+    secrets: ["0.3"]
     sql: ["0.2"]
     tenants: ["0.2"]

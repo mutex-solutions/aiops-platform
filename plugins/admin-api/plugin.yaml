@@ -34,5 +34,5 @@ requires:
     http: ["0.2"]
     limiter: ["0.1"]
     pluginmanager: ["0.1"]
-    secrets: ["0.2"]
+    secrets: ["0.3"]
     tenants: ["0.2"]

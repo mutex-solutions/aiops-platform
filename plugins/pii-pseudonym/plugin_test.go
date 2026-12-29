@@ -79,6 +79,26 @@ func (p *process) Put(ctx context.Context, name string, value []byte) error {
 	return nil
 }
 
+func (p *process) PutIfAbsent(ctx context.Context, name string, value []byte) ([]byte, error) {
+	if p.write != nil {
+		if err := p.write(); err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	h, _ := tenants.FromContext(ctx)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	key := h.Tenant() + "/" + name
+	if held, ok := p.held[key]; ok {
+		return bytes.Clone(held), nil
+	}
+	p.held[key] = bytes.Clone(value)
+	return bytes.Clone(value), nil
+}
+
 func (p *process) Delete(context.Context, string) error { return errors.ErrUnsupported }
 
 func newStore() *store { return &store{held: map[string][]byte{}} }
@@ -132,12 +152,11 @@ func TestNoSaltNoText(t *testing.T) {
 		salt []byte
 		p    process
 	}{
-		"a salt that is cut":         {salt: []byte("short")},
-		"an empty salt":              {salt: []byte{}},
-		"a draft that is cut":        {salt: []byte("draft 123")},
-		"no salt and no write":       {p: process{write: func() error { return down }}},
-		"a write that is too late":   {p: process{write: func() error { time.Sleep(400 * time.Millisecond); return nil }}},
-		"a draft that stays a draft": {salt: append([]byte("draft "), make([]byte, 32)...), p: process{write: func() error { return down }}},
+		"a salt that is cut":      {salt: []byte("short")},
+		"an empty salt":           {salt: []byte{}},
+		"a draft that is cut":     {salt: []byte("draft 123")},
+		"no salt and no write":    {p: process{write: func() error { return down }}},
+		"a salt of another shape": {salt: append([]byte("drafts"), make([]byte, 32)...)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := c.p
@@ -157,8 +176,8 @@ func TestNoSaltNoText(t *testing.T) {
 			}
 		})
 	}
-	// A tenant whose text waits for its salt goes on waiting for nothing once its caller left.
-	p := &process{store: newStore()}
+	// A tenant whose first salt is slower than its caller's deadline gives no text.
+	p := &process{store: newStore(), write: func() error { time.Sleep(100 * time.Millisecond); return nil }}
 	ctx, cancel := context.WithTimeout(acme(t), 50*time.Millisecond)
 	defer cancel()
 	if got, err := start(t, p, nil).Scrub(ctx, "bob@example.org"); got != "" || !errors.Is(err, context.DeadlineExceeded) {
@@ -166,58 +185,92 @@ func TestNoSaltNoText(t *testing.T) {
 	}
 }
 
-// A store that is too slow for the first salt of a tenant, and only then, costs no text.
-func TestAFirstSaltThatIsLateIsMadeAgain(t *testing.T) {
-	s, writes := newStore(), 0
-	v := start(t, &process{store: s, write: func() error {
-		if writes++; writes < 3 {
-			time.Sleep(400 * time.Millisecond)
+// A process of 0.1 that ended too early left its salt as a draft. Its texts and those of a process of
+// 0.1 beside this one are under the salt that follows the prefix, so it is that one here too, and
+// nothing is written: neither over it, nor over a salt that somebody puts there meanwhile. The same
+// holds for a draft that comes between the read and the write of a first text.
+func TestADraftIsTheSaltThatFollowsIt(t *testing.T) {
+	salt := bytes.Repeat([]byte{7}, 32)
+	held := append([]byte("draft "), salt...)
+	s := newStore()
+	s.set("acme", held)
+	late := newStore()
+	for name, p := range map[string]*process{
+		"left behind": {store: s, write: func() error { return errors.New("the row writes") }},
+		"in between":  {store: late, write: func() error { late.set("acme", held); return nil }},
+	} {
+		v := start(t, p, nil)
+		for range 2 {
+			if got, err := v.Scrub(acme(t), "bob@example.org"); err != nil || got != want(salt, "email", "bob@example.org") {
+				t.Errorf("%s: Scrub = %q, %v; want the pseudonym under the salt of the draft", name, got, err)
+			}
 		}
+		if got := p.salt("acme"); !bytes.Equal(got, held) {
+			t.Errorf("%s: the store holds %q, want the draft as it was", name, got)
+		}
+	}
+}
+
+// A slow store does not cost the first text of a tenant: the text waits for the salt, and then
+// uses the salt that stays.
+func TestASlowFirstSaltStillGivesTheText(t *testing.T) {
+	s, entered, release := newStore(), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	p := &process{store: s, write: func() error {
+		once.Do(func() { close(entered); <-release })
 		return nil
-	}}, nil)
-	got, err := v.Scrub(acme(t), "bob@example.org")
+	}}
+	v := start(t, p, nil)
+	done := make(chan struct{})
+	var got string
+	var err error
+	go func() {
+		defer close(done)
+		got, err = v.Scrub(acme(t), "bob@example.org")
+	}()
+	select {
+	case <-entered:
+	case <-t.Context().Done():
+		t.Fatal("the first salt was never written")
+	}
+	close(release)
+	<-done
 	if salt := s.salt("acme"); err != nil || len(salt) != 32 || got != want(salt, "email", "bob@example.org") {
 		t.Errorf("Scrub = %q, %v under the salt %x", got, err, salt)
 	}
 }
 
 // Three processes get the first texts of a tenant at once. Two find no salt, and the one that is
-// slower writes after the other has; the third comes in between. All give one pseudonym, which
-// is the one that stays.
+// slower writes after the other has returned and made its salt the one that stays. All give one
+// pseudonym.
 func TestTheFirstTextsOfATenantInSeveralProcesses(t *testing.T) {
 	s := newStore()
 	var both sync.WaitGroup
 	both.Add(2)
-	wrote := make(chan struct{})
 	first := func() func() { return sync.OnceFunc(func() { both.Done(); both.Wait() }) }
 	quick := &process{store: s, read: first()}
-	slow := &process{store: s, read: first(), write: func() func() error {
-		late := sync.OnceFunc(func() { <-wrote; time.Sleep(100 * time.Millisecond) })
-		return func() error { late(); return nil }
-	}()}
+	late := make(chan struct{})
+	slow := &process{store: s, read: first(), write: func() error { <-late; return nil }}
 	views := []pii.PII{start(t, quick, nil), start(t, slow, nil), start(t, &process{store: s}, nil)}
 	got := make([]string, len(views))
+	errs := make([]error, len(views))
+	quickDone := make(chan struct{})
 	var wg sync.WaitGroup
-	for i, v := range views {
-		wg.Go(func() {
-			if i == 2 {
-				for end := time.Now().Add(10 * time.Second); len(s.salt("acme")) == 0 && time.Now().Before(end); {
-					time.Sleep(time.Millisecond)
-				}
-				close(wrote)
-			}
-			out, err := v.Scrub(acme(t), "bob@example.org")
-			if err != nil {
-				t.Errorf("process %d: %v", i, err)
-			}
-			got[i] = out
-		})
-	}
+	wg.Go(func() {
+		got[0], errs[0] = views[0].Scrub(acme(t), "bob@example.org")
+		close(quickDone)
+	})
+	wg.Go(func() { got[1], errs[1] = views[1].Scrub(acme(t), "bob@example.org") })
+	wg.Go(func() {
+		<-quickDone
+		close(late)
+		got[2], errs[2] = views[2].Scrub(acme(t), "bob@example.org")
+	})
 	wg.Wait()
 	after, err := views[0].Scrub(acme(t), "bob@example.org")
 	for i, g := range got {
-		if g != after || err != nil || !strings.HasPrefix(g, "email-") {
-			t.Errorf("process %d gave %s, and the salt that stays gives %s, %v", i, g, after, err)
+		if errs[i] != nil || g != after || err != nil || !strings.HasPrefix(g, "email-") {
+			t.Errorf("process %d gave %s, %v, and the salt that stays gives %s, %v", i, g, errs[i], after, err)
 		}
 	}
 }

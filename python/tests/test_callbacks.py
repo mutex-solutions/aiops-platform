@@ -110,7 +110,7 @@ def test_client_methods():
     value, calls = answered(work, *replies)
     assert value == "hi"
     assert [(c.definition, c.method) for c in calls] == [
-        ("kv@0.2", "Set"), ("kv@0.2", "Delete"), ("blob@0.2", "Put"), ("secrets@0.2", "Get"), ("probe@0.1", "Echo"),
+        ("kv@0.2", "Set"), ("kv@0.2", "Delete"), ("blob@0.2", "Put"), ("secrets@0.3", "Get"), ("probe@0.1", "Echo"),
     ]
     assert kv_v0.SetRequest.FromString(calls[0].payload) == kv_v0.SetRequest(key="k", value=b"v\x00", ttl_nanos=5)
     assert blob_v0.PutRequest.FromString(calls[2].payload) == blob_v0.PutRequest(key="o", value=b"x")

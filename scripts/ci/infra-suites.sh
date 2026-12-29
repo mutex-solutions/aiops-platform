@@ -318,7 +318,7 @@ part3() {
 	suite ./plugins/audit-chain TestTheRouteExportsTheChainOfTheCaller TestARequestOfNoPageIsRefused TestTheRowRunsWithoutHTTP
 	# The operator's write of a secret and the records of secrets and limiter, on their schemas
 	# and, with the routes of admin-api, booted.
-	suite ./plugins/secrets TestPutIsAuditedWithoutTheValue TestAWriteWithNoRecordIsNone TestTheOperatorWritesForATenantOfTheSite
+	suite ./plugins/secrets TestPutIsAuditedWithoutTheValue TestAWriteWithNoRecordIsNone TestADatabaseOfTheFirstReleaseTakesTheRow TestTheOperatorWritesForATenantOfTheSite
 	suite ./plugins/limiter TestAKeptAmountThatNobodyReleasedIsAudited TestAnExpiredKeptHolderWaitsForItsRecord
 	# The tokens of the agents, with fakes around the row and beside the real providers.
 	suite ./plugins/auth \

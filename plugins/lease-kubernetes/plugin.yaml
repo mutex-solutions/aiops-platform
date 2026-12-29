@@ -51,4 +51,4 @@ requires:
     clock: ["0.1"]
     credentials: ["0.1"]
     dialer: ["0.1"]
-    secrets: ["0.2"]
+    secrets: ["0.3"]

@@ -388,7 +388,7 @@ var infraSuites = []infraCase{
 	infraSuite("./plugins/change-hub", "TestConformance", "TestVerifiersConformance", "TestNothingMovesAChangeOutsideTheTable"),
 	infraSuite("./plugins/credential-lease", "TestConformance", "TestALeaseLeavesNoCredentialBehind", "TestALeaseOutlivesTheProcessInTheTableAlone"),
 	infraSuite("./plugins/audit-chain", "TestTheRouteExportsTheChainOfTheCaller", "TestARequestOfNoPageIsRefused", "TestTheRowRunsWithoutHTTP"),
-	infraSuite("./plugins/secrets", "TestPutIsAuditedWithoutTheValue", "TestAWriteWithNoRecordIsNone", "TestTheOperatorWritesForATenantOfTheSite"),
+	infraSuite("./plugins/secrets", "TestPutIsAuditedWithoutTheValue", "TestAWriteWithNoRecordIsNone", "TestADatabaseOfTheFirstReleaseTakesTheRow", "TestTheOperatorWritesForATenantOfTheSite"),
 	infraSuite("./plugins/limiter", "TestAKeptAmountThatNobodyReleasedIsAudited", "TestAnExpiredKeptHolderWaitsForItsRecord"),
 	infraSuite("./plugins/auth",
 		"TestConformance",

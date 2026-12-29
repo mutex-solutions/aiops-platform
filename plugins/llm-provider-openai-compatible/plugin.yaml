@@ -44,4 +44,4 @@ requires:
   definitions:
     dialer: ["0.1"]
     llmproviders: ["0.1"]
-    secrets: ["0.2"]
+    secrets: ["0.3"]

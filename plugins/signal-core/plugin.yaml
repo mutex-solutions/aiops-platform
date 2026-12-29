@@ -102,7 +102,7 @@ requires:
     jobs: ["0.2"]
     limiter: ["0.1"]
     metrics: ["0.1"]
-    secrets: ["0.2"]
+    secrets: ["0.3"]
     signals: ["0.1"]
     sql: ["0.2"]
     tenants: ["0.2"]

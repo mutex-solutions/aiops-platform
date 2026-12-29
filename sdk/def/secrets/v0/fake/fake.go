@@ -218,6 +218,24 @@ func (v view) Put(ctx context.Context, name string, value []byte) error {
 	return nil
 }
 
+func (v view) PutIfAbsent(ctx context.Context, name string, value []byte) ([]byte, error) {
+	k, leave, err := v.enter(ctx, "PutIfAbsent", name, value, secrets.CheckName(name))
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	v.f.mu.Lock()
+	defer v.f.mu.Unlock()
+	if s, ok := v.f.held[k]; ok {
+		if s.digest != digest(k, s.value) {
+			return nil, secrets.ErrDamaged
+		}
+		return bytes.Clone(s.value), nil
+	}
+	v.f.held[k] = stored{append([]byte{}, value...), digest(k, value)}
+	return bytes.Clone(value), nil
+}
+
 func (v view) Delete(ctx context.Context, name string) error {
 	k, leave, err := v.enter(ctx, "Delete", name, nil, secrets.CheckName(name))
 	if err != nil {
