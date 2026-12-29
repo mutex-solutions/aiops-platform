@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Trust - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>
+<body data-now="2026-12-29T03:12:04Z">
+<a class="skip" href="#main">Go to the content</a>
+<div class="frame">
+  <header class="bar">
+    <a class="brand" href="/ui/">aiops</a>
+    <button class="button open-menu" type="button" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Main">
+      <ul>
+        <li class="apart"><a href="/ui/admin/plugins" aria-current="page">Admin</a></li>
+        
+      </ul>
+      <div class="me">
+        <p><strong>root</strong></p>
+        <p class="quiet">in acme</p>
+        <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>
+      </div>
+    </nav>
+  </header>
+  <main class="page" id="main">
+    <div class="notice news" id="news" role="status" hidden><p><strong>This page has news.</strong> Nothing moves until you ask for it.</p><div class="actions"><a class="button" href="">Show it</a></div></div>
+    <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
+    <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
+    <nav class="parts" aria-label="Admin">
+      <a href="/ui/admin/plugins">Plugins</a>
+      <a href="/ui/admin/trust" aria-current="page">Trust</a>
+      
+    </nav>
+    
+<div class="head"><div><h1>Trust</h1></div></div>
+<hr class="horizon">
+
+<div class="notice told"><p>The release key is not trusted here.</p></div>
+
+<div class="split">
+  <div class="lead stack">
+    <section class="panel" aria-labelledby="keys">
+      <h2 id="keys">Publishers <span>Whose plugins may be installed</span></h2>
+      <div class="body"><p class="quiet">No publisher is trusted here.</p></div>
+      <p class="foot">No plugin runs here without a signature.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="lists">
+      <h2 id="lists">Catalogues <span>Where plugins are found</span></h2>
+      <div class="body"><p class="quiet">No catalogue is set here.</p></div>
+      <p class="foot">A catalogue only helps to find a plugin. Whether it may be installed is up to the key of its publisher.</p>
+    </section>
+  </div>
+
+  <div class="side stack">
+    <section class="panel" aria-labelledby="rule">
+      <h2 id="rule">Who may add a publisher</h2>
+      <div class="body small">
+        <p>One person asks for it, and another agrees.</p>
+        <p>Nobody can agree. Add this to <code>trust.yaml</code>:</p>
+        <pre class="log">confirmers: [&lt;issuer&gt;#&lt;subject&gt;]</pre>
+        
+        <p>These pages cannot add a publisher yet. Use <code>aiopsctl trust add</code> on the host.</p>
+      </div>
+    </section>
+  </div>
+</div>
+
+  </main>
+</div>
+</body>
+</html>

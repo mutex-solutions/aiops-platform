@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Trust - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>
+<body data-now="2026-12-29T03:12:04Z">
+<a class="skip" href="#main">Go to the content</a>
+<div class="frame">
+  <header class="bar">
+    <a class="brand" href="/ui/">aiops</a>
+    <button class="button open-menu" type="button" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Main">
+      <ul>
+        <li class="apart"><a href="/ui/admin/plugins" aria-current="page">Admin</a></li>
+        
+      </ul>
+      <div class="me">
+        <p><strong>root</strong></p>
+        <p class="quiet">in acme</p>
+        <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>
+      </div>
+    </nav>
+  </header>
+  <main class="page" id="main">
+    <div class="notice news" id="news" role="status" hidden><p><strong>This page has news.</strong> Nothing moves until you ask for it.</p><div class="actions"><a class="button" href="">Show it</a></div></div>
+    <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
+    <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
+    <nav class="parts" aria-label="Admin">
+      <a href="/ui/admin/plugins">Plugins</a>
+      <a href="/ui/admin/trust" aria-current="page">Trust</a>
+      
+    </nav>
+    
+<div class="head"><div><h1>Trust</h1></div></div>
+<hr class="horizon">
+
+
+<div class="notice bad told"><p><strong>These plugins run here without a signature:</strong> <code>local/workbench</code></p></div>
+<div class="split">
+  <div class="lead stack">
+    <section class="panel" aria-labelledby="keys">
+      <h2 id="keys">Publishers <span>Whose plugins may be installed</span></h2>
+      <ul class="rows plain high">
+        <li>
+          <div class="what"><strong>aiops</strong><p>This release, its optional parts, and <code>contrib/*</code></p><p><code class="key"><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span></code></p></div>
+          <p class="when">Built in</p>
+        </li>
+        <li>
+          <div class="what">
+            <strong>acme, office</strong>
+            <p><code>acme/*</code>, <code>acme/audit</code>, <code>office/sender</code>, and code in a process of its own, and Go code inside the server</p>
+            <p><code class="key"><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span></code></p>
+            <p class="quiet small">Set with the site</p>
+          </div>
+        </li><li>
+          <div class="what">
+            <strong>north</strong>
+            <p><code>north/pack</code>, without code</p>
+            <p><code class="key"><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span></code></p>
+            <p class="quiet small">Set with the site</p>
+          </div>
+        </li>
+      </ul>
+      
+    </section>
+
+    <section class="panel" aria-labelledby="lists">
+      <h2 id="lists">Catalogues <span>Where plugins are found</span></h2>
+      <ul class="rows plain high">
+        <li>
+          <div class="what">
+            <strong>project</strong>
+            <p>May list <code>acme/*</code></p>
+            
+            <p class="quiet small">index.example.org/index.json, issue 214, good until <time datetime="2027-01-12T00:00:00Z">12 Jan</time></p>
+            <p><code class="key"><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span><span>ab12</span></code></p>
+          </div>
+        </li><li>
+          <div class="what">
+            <strong>north</strong>
+            <p>May list <code>north/*</code></p>
+            <p><span class="mark warn">Never read</span></p>
+            <p class="quiet small">north.example.org/index.json</p>
+            <p><code class="key"><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span><span>ef56</span></code></p>
+          </div>
+        </li>
+      </ul>
+      <p class="foot">A catalogue only helps to find a plugin. Whether it may be installed is up to the key of its publisher.</p>
+    </section>
+  </div>
+
+  <div class="side stack">
+    <section class="panel" aria-labelledby="rule">
+      <h2 id="rule">Who may add a publisher</h2>
+      <div class="body small">
+        <p>One person asks for it, and another agrees.</p>
+        <p><strong>Who may agree here:</strong> https://identity.example.org#sam.</p>
+        
+        
+        <p>These pages cannot add a publisher yet. Edit <code>/etc/aiops/trust.yaml</code>, set by <code>kernel.trust</code> in the chart on a cluster.</p>
+      </div>
+    </section>
+  </div>
+</div>
+
+  </main>
+</div>
+</body>
+</html>

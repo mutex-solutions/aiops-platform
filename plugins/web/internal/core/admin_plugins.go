@@ -17,7 +17,7 @@ import (
 
 type blockedNotice struct {
 	Title, Row, Reason string
-	Cluster            bool
+	Unfit, Cluster     bool // Unfit: its bundle does not compose
 	Where, File        string
 }
 
@@ -123,7 +123,7 @@ func (s addedSite) notices(id string, cluster bool) blockers {
 	p := blockers{More: max(0, len(list)-3)}
 	for _, b := range list[:min(len(list), 3)] {
 		x := s.added[b.Added]
-		n := blockedNotice{Title: cmp.Or(x.Title, b.Added), Row: b.Row, Reason: b.Reason, Cluster: cluster}
+		n := blockedNotice{Title: cmp.Or(x.Title, b.Added), Row: b.Row, Reason: b.Reason, Unfit: x.Why != "", Cluster: cluster}
 		if i := slices.IndexFunc(x.Rows, func(r operations.AddedRow) bool { return r.ID == b.Row }); i >= 0 && x.Rows[i].EnabledBy.Above() {
 			n.Where, n.File = layerPlace(x.Rows[i].EnabledBy)
 		}
@@ -312,12 +312,14 @@ func (s addedSite) detail(x operations.Added, trust operations.SiteTrust, cluste
 		}
 		p.Secrets = append(p.Secrets, r.Secrets...)
 		if r.ConfigBy.Above() {
-			p.SettingsInGit = true
-			p.Decided = append(p.Decided, decidedView{r.ID, "Settings", file, r.ConfigBy.Layer == operations.LayerPatch})
+			git := r.ConfigBy.Layer == operations.LayerPatch
+			p.SettingsInGit = p.SettingsInGit || git
+			p.Decided = append(p.Decided, decidedView{r.ID, "Settings", file, git})
 		}
 		if r.EnabledBy.Above() {
-			p.SwitchInGit = true
-			p.Decided = append(p.Decided, decidedView{r.ID, "On or off", switchFile, r.EnabledBy.Layer == operations.LayerPatch})
+			git := r.EnabledBy.Layer == operations.LayerPatch
+			p.SwitchInGit = p.SwitchInGit || git
+			p.Decided = append(p.Decided, decidedView{r.ID, "On or off", switchFile, git})
 		}
 	}
 	slices.Sort(p.Secrets)

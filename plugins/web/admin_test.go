@@ -537,7 +537,8 @@ func TestPluginAdministrationPages(t *testing.T) {
 	has(t, "unstarted remote code", plainHTML(remote.body), true, "What is still missing", "It asks for: broker-token. A tenant admin gives them.",
 		"aiopsctl plugin start acme/queue-reader", "aiopsctl plugin enable queue-reader:queue", "aiopsctl plugin enable queue-reader:inspect", "the address in its setting endpoint")
 	has(t, "unstarted remote code", remote.body, false, "plugins.remote", "broker-token, broker-token")
-	has(t, "overrides", git.body, true, "Settings in Git", "Switched in Git", "Where it is decided", "What Git says wins over what is set here.", "It names no address: its settings may")
+	has(t, "overrides", git.body, false, "Switched in Git") // the home decides that
+	has(t, "overrides", git.body, true, "Settings in Git", "Where it is decided", "What Git says wins over what is set here.", "It names no address: its settings may")
 	has(t, "bundle", bundle.body, false, "What is still missing", "What this site knows", "What the publisher says", "Signed by", "By Brinewood")
 }
 
@@ -643,6 +644,7 @@ func TestAnOverriddenSwitchNamesTheFileInsteadOfACommand(t *testing.T) {
 		t.Fatalf("the plugin with an overridden switch = %d; want 200", out.code)
 	}
 	has(t, "an overridden switch", plainHTML(out.body), true, "till-watch: switch it on in Git, switches.yml.")
+	has(t, "an overridden switch", out.body, true, "Switched in Git")
 	has(t, "an overridden switch", out.body, false, "aiopsctl plugin enable till-watch")
 }
 
@@ -775,7 +777,8 @@ func TestPluginPagesShowOnlyTheirAllowlistedFields(t *testing.T) {
 		if out.code != http.StatusOK {
 			t.Fatalf("%s = %d; want 200", page, out.code)
 		}
-		shown = append(shown, regexp.MustCompile(`zz[A-Za-z]+(\.[A-Za-z]+)*`).FindAllString(plainHTML(out.body), -1)...)
+		body := strings.ReplaceAll(out.body, "</span><span>", "") // a fingerprint is in groups
+		shown = append(shown, regexp.MustCompile(`zz[A-Za-z]+(\.[A-Za-z]+)*`).FindAllString(body, -1)...)
 	}
 	slices.Sort(shown)
 	shown = slices.Compact(shown)

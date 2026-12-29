@@ -420,7 +420,8 @@ pre.log, details > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .wares .when { text-align: left; }
 .wares .when .mark { color: var(--foreground); }
 .rows.high > li { align-items: start; }
-.rows:is(.high, .wares) .what > p + p { margin-top: 0.25rem; }
+.rows:is(.high, .wares) .what > p + :is(p, dl) { margin-top: 0.25rem; }
+dt code { text-transform: none; }
 /* A fingerprint in groups of four, for the eye alone: a copy of it has no gaps. */
 .key { display: inline-flex; flex-wrap: wrap; gap: 0 0.5rem; font-size: 0.8125rem; }
 .tag { padding: 0 0.375rem; border: 1px solid var(--input); color: var(--muted-foreground); }

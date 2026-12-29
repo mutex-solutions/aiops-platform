@@ -62,7 +62,7 @@
         </dd></div>
         {{with .Digest}}<div><dt>Digest</dt><dd><p><code>{{.}}</code></p></dd></div>{{end}}
         {{if .Index}}<div><dt>Listed by</dt><dd><p>{{.Index}}</p></dd></div>{{else}}
-        <div><dt>Installed by</dt><dd><p>Installed by its address</p></dd></div>{{end}}
+        <div><dt>Installed</dt><dd><p>By its address</p></dd></div>{{end}}
       </dl>
     </section>
 
@@ -113,7 +113,7 @@
           {{end}}
         </tbody>
       </table>
-      <p class="foot">What Git says wins over what is set here.</p>
+      <p class="foot">What {{if or .SettingsInGit .SwitchInGit}}Git{{else}}that file{{end}} says wins over what is set here.</p>
     </section>{{end}}
   </div>
 </div>
