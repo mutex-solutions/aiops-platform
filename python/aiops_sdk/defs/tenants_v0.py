@@ -15,7 +15,7 @@ from ._tenants_v0_pb2 import InfoReply, InfoRequest
 
 
 #: The definition of this module, as Identify and the manifest name it.
-DEFINITION = Definition(name="tenants", major=0, minor=2, mark="callback")
+DEFINITION = Definition(name="tenants", major=0, minor=3, mark="callback")
 
 #: The keys that a plugin calls through the call context.
 TENANTS = Key(name="tenants", major=0, attribute="tenants")

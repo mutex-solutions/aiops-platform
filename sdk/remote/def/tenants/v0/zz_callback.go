@@ -11,9 +11,9 @@ import (
 )
 
 // Definition is the definition of the callbacks, as Identify and a Callback name it.
-const Definition = "tenants@0.2"
+const Definition = "tenants@0.3"
 
-// Client calls the callbacks of tenants@0.2 through S, the session of an activation.
+// Client calls the callbacks of tenants@0.3 through S, the session of an activation.
 type Client struct{ S remote.Session }
 
 // Info calls the callback Info.
@@ -25,7 +25,7 @@ func (c Client) Info(ctx context.Context, in *InfoRequest) (*InfoReply, error) {
 	return out, nil
 }
 
-// Callbacks answers each callback of tenants@0.2 with srv. The context of each has the handle of
+// Callbacks answers each callback of tenants@0.3 with srv. The context of each has the handle of
 // the callback (remote.Handle).
 func Callbacks(srv TenantsServer) remote.CallbackServer { return callbacks{srv} }
 

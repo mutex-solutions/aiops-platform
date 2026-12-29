@@ -472,6 +472,9 @@ func (a authz) Roles(ctx context.Context, subject string) (out []tenants.Role, e
 		return nil, err
 	}
 	defer leave()
+	if _, err := a.of(h); a.f.broken && h.Tenant() != "" {
+		return nil, err
+	}
 	who, _ := identities.FromContext(ctx)
 	if t := a.f.tenants[h.Tenant()]; t != nil && !(identities.IsSiteOperator(who) && who.Subject() == subject) {
 		for b := range t.bindings {
