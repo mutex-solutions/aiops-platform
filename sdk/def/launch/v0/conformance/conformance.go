@@ -75,6 +75,8 @@ type Setup struct {
 // Mount starts a launcher that provides the six keys as s says, and returns, once the
 // launcher has booted, the root on which the suite mounts s.Consumer and the function
 // that releases the launcher, which for a launcher is the stop of the process.
+// A bundle inserts the consumer row, the profile patch sets its config, and the
+// layer 4 file conformance.patch.yml enables it.
 type Mount func(t *testing.T, s Setup) (root *kernel.Root, release func())
 
 const (
@@ -544,6 +546,24 @@ func Run(t *testing.T, mount Mount) {
 			}
 			if got := second.of("plugin=" + u.s.Consumer.ID); len(got) != 1 || !strings.Contains(got[0], "msg=again") {
 				t.Errorf("the handler attached after it got %q", got)
+			}
+		})
+
+		rec.Run(t, "launch.O23 a composed row names the layers that set its switch and config", func(t *testing.T) {
+			u := use(t, mount)
+			c, err := u.pc.Compose(t.Context())
+			if err != nil {
+				t.Fatalf("Compose = %v", err)
+			}
+			i := slices.IndexFunc(c.Rows, func(r launch.Row) bool { return r.ID == "consumer" })
+			if i < 0 {
+				t.Fatal("Compose did not return the consumer row")
+			}
+			r := c.Rows[i]
+			enabledBy := launch.Layer{Number: 4, Source: "patch:conformance.patch.yml", File: "conformance.patch.yml"}
+			configBy := launch.Layer{Number: 2, Source: "profile:" + u.s.Profile, File: "profiles/" + u.s.Profile + "/aiops.patch.yml"}
+			if r.EnabledBy != enabledBy || r.ConfigBy != configBy {
+				t.Errorf("EnabledBy, ConfigBy = %+v, %+v; want %+v, %+v", r.EnabledBy, r.ConfigBy, enabledBy, configBy)
 			}
 		})
 

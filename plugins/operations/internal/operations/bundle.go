@@ -63,7 +63,7 @@ func (l Library) addBundle(ctx context.Context, h Home, r def.InstallRequest) (d
 			changes := []Change{{Path: at + "profile.yaml", Data: b}, {Path: at + "aiops.patch.yml", Data: patch}}
 			dir, err := view(h, changes)
 			if err == nil {
-				_, err = l.composes(ctx, Home{Dir: dir}, r.Profile)
+				_, err = l.composes(ctx, Home{Dir: dir}, r.Profile, r.Patches)
 			}
 			ch.Notes = append(ch.Notes, fmt.Sprintf("the rows of %s are off: %s", r.Spec, strings.Join(rows, ", ")))
 			if note != "" {
@@ -100,7 +100,7 @@ func (l Library) dropBundle(ctx context.Context, h Home, r def.RemoveRequest, fi
 				rows, err = l.brings(ctx, h, r.Profile, b, was)
 			}
 			if err == nil {
-				rd, err = l.composes(ctx, h, r.Profile)
+				rd, err = l.composes(ctx, h, r.Profile, r.Patches)
 			}
 			for i, row := range rd.Composition.Rows { // as those of an artifact have theirs
 				if slices.Contains(rows, row.ID) {
@@ -125,7 +125,7 @@ func (l Library) dropBundle(ctx context.Context, h Home, r def.RemoveRequest, fi
 			return changes, err
 		},
 		Submit: func(ctx context.Context) error {
-			rd, err := l.composes(ctx, h, r.Profile)
+			rd, err := l.composes(ctx, h, r.Profile, r.Patches)
 			if err == nil {
 				err = stranded(h, r.Profile, rd)
 			}

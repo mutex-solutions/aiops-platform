@@ -49,6 +49,7 @@ var others = map[string]string{
 	wire.CauseNotRecorded:  "durable: the registry holds no such namespace: external \"metrcis\" of acme/ledger",
 
 	wire.CauseRefused: "refused", wire.CauseRebuild: "rebuild", wire.CauseSubmission: "submission", wire.CauseNotStopped: "not stopped", wire.CauseNotPurged: "not purged",
+	wire.CauseGit: "a --patch file controls the row",
 }
 
 var statuses = []reload.Status{reload.Queued, reload.Running, reload.Passed, reload.RolledBack,

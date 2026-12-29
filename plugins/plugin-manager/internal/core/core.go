@@ -44,9 +44,10 @@ const (
 func Apply(c *kernel.Context, j *Journal) error {
 	home, _ := launch.CmdlineKey.Of(c).Flag("home") // with none the library refuses, by a usage error
 	profile, _ := launch.CmdlineKey.Of(c).Flag("profile")
+	patches, _ := launch.CmdlineKey.Of(c).Flag("patch")
 	m := &manager{act: c, ops: operations.Key.Of(c), queue: reload.Key.Of(c), inventory: plugininventory.Key.Of(c), index: pluginindex.Key.Of(c),
 		rows: composition.Key.Of(c), chain: audit.Key.Of(c), platform: sql.PlatformKey.Of(c), log: kernel.LoggerKey.Of(c).For(c),
-		home: home, profile: profile, journal: j, authz: tenants.AuthzKey.Of(c)}
+		home: home, profile: profile, journal: j, authz: tenants.AuthzKey.Of(c), patches: lines(patches)}
 	// None of the four is a need: the row serves the rest without them.
 	m.dialer.on = c.When([]kernel.Dep{kernel.Need(dialer.Key)}, func(w *kernel.Context) error { return m.dialer.hold(w, dialer.Key.Of(w)) })
 	m.stores.on = c.When([]kernel.Dep{kernel.Need(durable.PurgeKey)}, func(w *kernel.Context) error { return m.stores.hold(w, durable.PurgeKey.Of(w)) })
@@ -55,6 +56,14 @@ func Apply(c *kernel.Context, j *Journal) error {
 	changed := def.Changed.Bind(c)
 	c.Go("plugin-manager journal", func(ctx context.Context) error { m.write(ctx, changed); return nil })
 	return def.Key.Provide(c, view{m})
+}
+
+// lines are the paths of a flag that holds one on each line.
+func lines(flag string) []string {
+	if flag == "" {
+		return nil
+	}
+	return strings.Split(flag, "\n")
 }
 
 // maybe is a service that the row runs without.
@@ -90,6 +99,7 @@ type manager struct {
 	platform      sql.Platform
 	log           *slog.Logger
 	home, profile string
+	patches       []string
 	journal       *Journal
 
 	dialer maybe[dialer.Dialer]
@@ -191,7 +201,7 @@ func (v view) Inspect(ctx context.Context, spec, index string) (operations.Inspe
 		if err := noPath(spec); err != nil {
 			return operations.Inspected{}, err
 		}
-		return v.m.ops.Inspect(ctx, operations.SpecRequest{Caller: operations.Caller{Dial: v.m.dial}, Home: v.m.home, Spec: spec, Index: index})
+		return v.m.ops.Inspect(ctx, operations.SpecRequest{Caller: operations.Caller{Dial: v.m.dial, Patches: v.m.patches}, Home: v.m.home, Spec: spec, Index: index})
 	})
 }
 
@@ -258,7 +268,7 @@ func (m *manager) change(ctx context.Context, command, target string, acceptLoss
 	results := make(chan def.Result, 2)   // one of each submission
 	who, _ := identities.FromContext(ctx) // run refuses a request of nobody
 	queue := &following{Reload: m.queue, j: m.journal}
-	caller := operations.Caller{Dial: m.dial, Reload: queue, Actor: who.Subject(), AcceptLoss: acceptLoss, Told: func(r def.Result) { results <- r }}
+	caller := operations.Caller{Dial: m.dial, Patches: m.patches, Reload: queue, Actor: who.Subject(), AcceptLoss: acceptLoss, Told: func(r def.Result) { results <- r }}
 	return run(m, ctx, command, target, results, told, queue, func(ctx context.Context) (operations.Change, entry, error) {
 		ch, err := fn(ctx, caller)
 		return ch, ended(command, target, ch, err), err

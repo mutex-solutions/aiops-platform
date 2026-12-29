@@ -39,3 +39,4 @@ error refused	{"text":"refused","causes":["refused"]}
 error request	{"text":"operations: usage: an operation has a number","causes":["request"]}
 error submission	{"text":"submission","causes":["submission"]}
 error unavailable	{"text":"no durable row serves this process, so it reaches no store","causes":["unavailable"]}
+error git	{"text":"a --patch file controls the row","causes":["git"]}

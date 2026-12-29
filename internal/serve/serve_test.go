@@ -399,6 +399,47 @@ func TestRunPassesTheRefsDirAsAFlag(t *testing.T) {
 	}
 }
 
+func TestRunPassesTheAbsolutePatchPathsAsAFlag(t *testing.T) {
+	h, dir := t.TempDir(), t.TempDir()
+	t.Chdir(dir)
+	var got boot.RunOptions
+	stubBoot(t, func(_ context.Context, o boot.RunOptions) int { got = o; return boot.ExitOK })
+	abs := filepath.Join(h, "extra,first.yaml")
+	e, stderr, _ := env("--profile", "p", "--home", h, "--patch", abs, "--patch", "./extra second.yaml")
+	if code := Run(context.Background(), "aiops", e, Distribution{}); code != boot.ExitOK {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if want := abs + "\n" + filepath.Join(dir, "extra second.yaml"); got.Flags["patch"] != want {
+		t.Errorf("patch flag = %q, want %q", got.Flags["patch"], want)
+	}
+	if len(got.Patches) != 2 || got.Patches[1].Path != "extra second.yaml" || !reflect.DeepEqual(got.Args, e.Args) {
+		t.Errorf("boot got patches %v and args %q, want the relative name for provenance and original args", got.Patches, got.Args)
+	}
+}
+
+func TestRunRefusesALineEndInAPatchPath(t *testing.T) {
+	h, dir := t.TempDir(), t.TempDir()
+	stubBoot(t, func(context.Context, boot.RunOptions) int { t.Error("boot ran"); return boot.ExitOK })
+	refuses := func(p string) {
+		t.Helper()
+		e, stderr, _ := env("--profile", "p", "--home", h, "--patch", p)
+		if code := Run(context.Background(), "aiops", e, Distribution{}); code != boot.ExitUsage || !strings.Contains(stderr.String(), "--patch paths must not contain a line end") {
+			t.Errorf("patch %q: exit %d: %s", p, code, stderr.String())
+		}
+	}
+	refuses(filepath.Join(dir, "extra\npatch.yaml"))
+	refuses("extra\rpatch.yaml")
+	wd := filepath.Join(dir, "working\ndirectory")
+	if err := os.Mkdir(wd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(wd)
+	refuses("extra.yaml")
+	if _, err := os.Stat(filepath.Join(h, "run")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a usage error wrote the runtime directory: %v", err)
+	}
+}
+
 // The switch of the update check reaches its row from the environment alone, and names the variable that
 // turned it off (ADR-069 decision 8).
 func TestRunHandsTheUpdateCheckToItsRow(t *testing.T) {
