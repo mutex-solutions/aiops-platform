@@ -223,7 +223,7 @@ consumers:
   reload: [aiops/tenant-trees, aiops/plugin-manager, aiops/reload-watch-files, aiops-test/test-submit, aiops-test/test-state]
   durablePurge: [aiops/plugin-manager]
   operations: [aiops/command-profile, aiops/command-plugin, aiops/command-dist, aiops/command-trust, aiops/command-key, aiops/command-agent, aiops/command-index, aiops/plugin-index, aiops/plugin-manager]
-  pluginManager: [aiops/admin-api]
+  pluginManager: [aiops/admin-api, aiops/web]
   remoteHandshake: [aiops/remote]
   sidecarsRecheck: [aiops/sidecars-static]
   moduleTable: [aiops/sql-postgres, aiops/sql-platform, aiops/durable, aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops/audit-chain, aiops/telemetry, aiops/http-server, aiops-test/events-poll, aiops-test/kv-test, aiops/secrets, aiops/blob-s3, contrib/blob-dir]

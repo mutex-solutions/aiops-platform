@@ -12299,6 +12299,7 @@ bindings:
       - aiops/update-check
     pluginManager:
       - aiops/admin-api
+      - aiops/web
     profileContext:
       - aiops-test/test-state
       - aiops/loader
