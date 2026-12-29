@@ -130,6 +130,10 @@ func (g *gateway) refuse(w http.ResponseWriter, r *http.Request, err error) {
 		(&fault{http.StatusBadRequest, "instance", err.Error(), 0}).write(w)
 		return
 	}
+	if errors.Is(err, tenants.ErrDenied) { // the directory asks again (ADR-073 decision 3)
+		(&fault{http.StatusForbidden, "forbidden", "forbidden", 0}).write(w)
+		return
+	}
 	g.log.WarnContext(r.Context(), "a key of an instance was neither made nor deleted", "error", err)
 	(&fault{http.StatusInternalServerError, "failed", "the request failed", 0}).write(w)
 }

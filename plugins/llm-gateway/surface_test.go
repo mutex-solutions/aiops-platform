@@ -496,6 +496,15 @@ func TestAnAdministratorMakesAndDeletesAKey(t *testing.T) {
 	}
 	s.http.Identify(func(r *http.Request) (context.Context, bool) { return r.Context(), true })
 	s.http.Permit(func(context.Context, tenants.Permission) bool { return true })
+	s.http.Identify(func(r *http.Request) (context.Context, bool) {
+		return identities.With(r.Context(), identitiesfake.Caller("acme", "eve", true)), true
+	})
+	for _, method := range []string{http.MethodPut, http.MethodDelete} { // the route lets eve in, and the directory does not
+		if code, text := do(method, path, ""); code != http.StatusForbidden || !strings.Contains(text, "forbidden") {
+			t.Errorf("%s of who may not = %d %s", method, code, text)
+		}
+	}
+	s.http.Identify(func(r *http.Request) (context.Context, bool) { return r.Context(), true })
 	if code, text := do(http.MethodDelete, path, ""); code != http.StatusNoContent {
 		t.Errorf("DELETE = %d %s", code, text)
 	}
