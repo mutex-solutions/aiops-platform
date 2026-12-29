@@ -356,8 +356,20 @@ the pinned Helm 4.3.3, and none was installed until 2026-12-25 (decision 19).
       of its own, which settles a right narrower than `secretsAdmin`, the renewal, and what `connect.sh` does beside it. Until then a renewed
       token needs a restart of the pod that reads it.
     - Not run on a cluster yet: a site with every Secret from a store, and an install with `kernel.model.apiKey`.
+26. **Two sites and a wrapper chart** (2026-12-30, decided under the owner's delegation of 2026-12-05).
+    - **Names on a shared PostgreSQL server.** `global.database.name` and `rolePrefix` name the database the dashboards
+      read and the roles that `bootstrap.sql` makes. A non-default prefix patches just `rolePrefix` on `sql-postgres`,
+      `sql-platform` and `durable`, and rolls the kernel. `secrets.sh` takes these names and the dashboards database and
+      login. The latter two live only in `GF_DATABASE_URL` of the Secret. An alternative was one value that names
+      everything; separate names let a site keep its own naming rules. The defaults stay `aiops`, `aiops_`, `dashboard`
+      and `dashboard`.
+    - **Viewers by claim `sub`.** `kernel.people.viewers` and `prepare.sh --viewer` bind the same viewer role as the
+      issuer's viewer groups. An issuer still needs an administrator.
+    - **The chart as a dependency.** The wrapper puts the values under `aiops`. The parent chart sets
+      `logsStore.rollout_operator.enabled: false` because Helm does not carry the packaged chart's default down
+      another level. A wrapper must not add the rollout operator's cluster roles or webhooks.
 
-26. **A release publishes both charts to the OCI registry** (2026-12-30, decided under the owner's delegation of
+27. **A release publishes both charts to the OCI registry** (2026-12-30, decided under the owner's delegation of
     2026-12-05). `prepare` writes the layout for each chart and signs and checks it with the release key. The release
     keeps the original `.tgz` files and `charts-<version>.tar.gz` with the signed layouts. `publish` copies the layouts
     to `ghcr.io/mutex-solutions/charts/aiops` and `ghcr.io/mutex-solutions/charts/aiops-agent` under the chart version,

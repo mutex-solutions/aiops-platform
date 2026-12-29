@@ -50,7 +50,7 @@ func answers(t *testing.T) (dir, home, state string, all []string) {
 		}
 	}
 	return dir, home, state, []string{"--bootstrap", dir + "/bootstrap.sql", "--platform-health", "none", "--authorities", dir + "/authorities.pem",
-		"--issuer", "https://login.example.org/realms/it", "--admin", "ann", "--admin", "auth0|7", "--approver", "bob",
+		"--issuer", "https://login.example.org/realms/it", "--admin", "ann", "--admin", "auth0|7", "--approver", "bob", "--viewer", "vic", "--viewer", "auth0|8",
 		"--model-url", "https://models.example.com/v1", "--model", "org/model-1", "--model-price", "0.5,0.05,1.5", "--model-key", dir + "/model.key", "--model-tokens", "65536,8192",
 		"--cluster", "prod=" + dir + "/prod", "--cluster", "lab=" + dir + "/lab", "--notices", dir + "/notices", "--notices-preset", "discord"}
 }
@@ -155,7 +155,8 @@ func TestPrepareAsksForWhatNobodyCanGuess(t *testing.T) {
 	for id, want := range map[string][]string{
 		"identity-oidc": {"enabled true", `"issuer":"https://login.example.org/realms/it"`, `"audience":"aiops"`, `"tenant":"default"`},
 		"tenant-directory": {`{"role":"tenant-admin","subject":"https://login.example.org/realms/it#ann"}`, `{"role":"operator","subject":"https://login.example.org/realms/it#ann"}`,
-			`{"role":"tenant-admin","subject":"https://login.example.org/realms/it#auth0|7"}`, `{"role":"approver","subject":"https://login.example.org/realms/it#bob"}`},
+			`{"role":"tenant-admin","subject":"https://login.example.org/realms/it#auth0|7"}`, `{"role":"approver","subject":"https://login.example.org/realms/it#bob"}`,
+			`{"role":"viewer","subject":"https://login.example.org/realms/it#vic"}`, `{"role":"viewer","subject":"https://login.example.org/realms/it#auth0|8"}`},
 		"llm-provider-openai-compatible":                  {"enabled true", `"baseURL":"https://models.example.com/v1"`},
 		"llm-gateway":                                     {`"provider":"openai-compatible"`, `"model":"org/model-1"`, `"cachedInputPerMillion":"0.05"`, `"inputPerMillion":"0.5"`, `"outputPerMillion":"1.5"`, `"contextTokens":65536`, `"outputTokens":8192`},
 		"notifier-webhook":                                {`"url":"${file:notices-url}"`, `"preset":"discord"`, `"receives":["incidents","approvals","digests","pages"]`},
@@ -242,6 +243,9 @@ func TestPrepareRefusesHalfAnAnswer(t *testing.T) {
 	}{
 		"an issuer with nobody":          {[]string{"--issuer", "https://login.example.org"}, "--admin"},
 		"a person with no issuer":        {[]string{"--admin", "ann"}, "--issuer"},
+		"a viewer with no administrator": {[]string{"--issuer", "https://login.example.org", "--viewer", "vic"}, "--admin"},
+		"a viewer with no issuer":        {[]string{"--viewer", "vic"}, "--issuer"},
+		"a viewer that is YAML":          {[]string{"--issuer", "https://login.example.org", "--admin", "ann", "--viewer", `a", role: x`}, "--viewer"},
 		"an issuer in clear":             {[]string{"--issuer", "http://login.example.org", "--admin", "ann"}, "https"},
 		"a person that is YAML":          {[]string{"--issuer", "https://login.example.org", "--admin", `a", role: x`}, "--admin"},
 		"no group of administrators":     {[]string{"--issuer", "https://login.example.org", "--group", "approver=/approvers"}, "--group admin="},
@@ -299,6 +303,8 @@ func TestPrepareTakesGroupsAndASignIn(t *testing.T) {
       - {subject: "`+id+`#auth0|7", role: tenant-admin}
       - {subject: "`+id+`#auth0|7", role: operator}
       - {subject: "`+id+`#bob", role: approver}
+      - {subject: "`+id+`#vic", role: viewer}
+      - {subject: "`+id+`#auth0|8", role: viewer}
 `; got != want {
 		t.Errorf("without a group the people are\n%s\nwant\n%s", got, want)
 	}
@@ -729,7 +735,7 @@ func TestARenewalOnAClusterStartsTheKernel(t *testing.T) {
 func TestTheChartAsksForWhatNobodyCanGuess(t *testing.T) {
 	h := charts.New(t, serverChart, packaged...)
 	const site = webhook + `kernel:
-  people: {issuer: "https://login.example.org", admins: [ann], approvers: [bob]}
+  people: {issuer: "https://login.example.org", admins: [ann], approvers: [bob], viewers: [vic, "auth0|8"]}
   model: {url: "https://models.example.com/v1", id: "org/model-1", price: {input: "0", cachedInput: "0", output: "0"}}
   notices: true
   clusterName: prod
@@ -743,7 +749,7 @@ func TestTheChartAsksForWhatNobodyCanGuess(t *testing.T) {
 	got := configs(t, file, func(string) string { return "https://hooks.example.org/x" })
 	for id, want := range map[string]string{
 		"identity-oidc":                                   `enabled true {"audience":"aiops","issuer":"https://login.example.org","tenant":"default"}`,
-		"tenant-directory":                                `enabled true {"admins":[{"role":"tenant-admin","subject":"https://login.example.org#ann"},{"role":"operator","subject":"https://login.example.org#ann"},{"role":"approver","subject":"https://login.example.org#bob"}]}`,
+		"tenant-directory":                                `enabled true {"admins":[{"role":"tenant-admin","subject":"https://login.example.org#ann"},{"role":"operator","subject":"https://login.example.org#ann"},{"role":"approver","subject":"https://login.example.org#bob"},{"role":"viewer","subject":"https://login.example.org#vic"},{"role":"viewer","subject":"https://login.example.org#auth0|8"}]}`,
 		"llm-provider-openai-compatible":                  `enabled true {"baseURL":"https://models.example.com/v1"}`,
 		"notifier-webhook":                                `enabled true {"receives":["incidents","approvals","digests","pages"],"url":"${file:notices-url}"}`,
 		"pillar-incident:remediation-executor-kubernetes": `enabled true {"actions":["rollout-restart","scale","rollback-replicaset","delete-pod"],"clusters":{"prod":{"account":"/var/run/secrets/kubernetes.io/serviceaccount"}},"refuseManaged":true}`,
@@ -829,6 +835,7 @@ func TestTheChartTakesGroupsAndASignIn(t *testing.T) {
 	}
 	const issuer = "kernel.people.issuer=" + id
 	for name, set := range map[string]string{"no group of administrators": issuer + ",kernel.people.groups.approvers={a}", "a group with no issuer": "kernel.people.groups.viewers={a}",
+		"a viewer with no administrator": issuer + ",kernel.people.viewers={vic}", "a viewer with no issuer": "kernel.people.viewers={vic}",
 		"a client with no issuer": "kernel.people.login.clientID=aiops", "a group with a quote": issuer + `,kernel.people.groups.admins={a"b}`,
 		"a sign-in with no ID token": issuer + ",kernel.people.admins={ann},kernel.people.login.clientID=aiops,kernel.people.login.scopes={offline_access}"} {
 		if _, err := h.Render(t, "aiops", "aiops-backends", webhook, "--set", "kernel.image="+serverImage, "--set", set); err == nil || !strings.Contains(err.Error(), "kernel.people") {
@@ -960,11 +967,23 @@ func TestTheInstallPageNamesWhatThereIs(t *testing.T) {
 	}
 }
 
+// says is what secrets.sh tells an operator who gives it no name.
+func says(t *testing.T) string {
+	t.Helper()
+	var told strings.Builder
+	cmd := exec.CommandContext(t.Context(), "sh", serverChart+"/secrets.sh", "--database", "db.example.com:5432", "--passwords", t.TempDir()+"/passwords.sql")
+	cmd.Stderr = &told
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err, told.String())
+	}
+	return told.String()
+}
+
 // What a new machine and a new database need before the first command of each part works.
 func TestTheInstallPageCanBeFollowed(t *testing.T) {
 	page := read(t, root+"/docs/install/self-host-full.md")
 	// Without the prefix bootstrap.sql stops, and psql then ends well with nothing made.
-	for name, text := range map[string]string{"the page": page, "secrets.sh": read(t, serverChart+"/secrets.sh")} {
+	for name, text := range map[string]string{"the page": page, "secrets.sh": says(t)} {
 		if !strings.Contains(text, "aiops.bootstrap_role_prefix=aiops_") || !strings.Contains(text, "ON_ERROR_STOP=1") {
 			t.Errorf("%s does not say how bootstrap.sql is run", name)
 		}

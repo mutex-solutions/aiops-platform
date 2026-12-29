@@ -239,13 +239,14 @@ func TestAnIncidentIsRepaired(t *testing.T) {
 - {id: notifications, config: {digest: 1s}}
 - {id: fleet-sweeper, enabled: false}
 - {id: notifier-webhook, config: {receives: [incidents, approvals, digests, pages], url: %q}}
-- {id: tenant-directory, config: {admins: [{subject: %q, role: tenant-admin}, {subject: %q, role: operator}, {subject: %[5]q, role: approver}, {subject: %[6]q, role: approver}]}}
+- {id: tenant-directory, config: {admins: [{subject: %q, role: tenant-admin}, {subject: %q, role: operator}, {subject: %[5]q, role: approver}, {subject: %[6]q, role: approver}, {subject: %[7]q, role: viewer}]}}
 - insert:
-`, at("credential"), at("issuer"), mail.URL, sub("default", "amy"), sub("default", "ann"), sub("default", "bob")) + s.people.Rows("[edge, api, worker]", tenants...) + provider
+`, at("credential"), at("issuer"), mail.URL, sub("default", "amy"), sub("default", "ann"), sub("default", "bob"), sub("default", "vic")) + s.people.Rows("[edge, api, worker]", tenants...) + provider
 	})
 	s.whole()
 	who := func(tenant, name string) person { return person{s, s.people.At(s.Proc, tenant, name)} }
 	amy, ann, bob, eve := who("default", "amy"), who("default", "ann"), who("default", "bob"), who("acme", "eve")
+	vic := who("default", "vic")
 	s.holds("the tenants", "SELECT tenant_id FROM tenant_directory.tenant WHERE status = 'active' ORDER BY tenant_id", "acme", "default")
 	if err := smokeboot.Exec(t.Context(), s.db, "INSERT INTO tenant_directory.tenant_binding SELECT 'acme', '"+s.people.Subject("acme", "eve")+"', role, now() FROM unnest(ARRAY['tenant-admin', 'operator', 'approver']) role"); err != nil {
 		t.Fatal(err)
@@ -333,6 +334,14 @@ func TestAnIncidentIsRepaired(t *testing.T) {
 	}
 	decide, vote := "POST /v1/approvals/"+tickets.Approvals[0].ID+":decide", `{"vote":"approve","digest":"`+c.Digest+`"}`
 	ann.asks(decide, vote, http.StatusForbidden, nil)
+	for _, route := range []string{"GET /v1/incidents", "GET /v1/incidents/" + one.ID, "GET /v1/incidents/" + one.ID + "/timeline", "GET /v1/changes/" + c.ID} {
+		vic.asks(route, "", http.StatusOK, nil)
+	}
+	// Reading approvals needs a separate permission from reading an incident or change.
+	vic.asks("GET /v1/approvals?state=open", "", http.StatusForbidden, nil)
+	vic.asks("GET /v1/approvals/"+tickets.Approvals[0].ID, "", http.StatusForbidden, nil)
+	vic.asks("POST /v1/changes", restart, http.StatusForbidden, nil)
+	vic.asks(decide, vote, http.StatusForbidden, nil)
 	bob.await("the notice of the approval", func() bool { return mail.has(tickets.Approvals[0].ID) })
 	// The other tenant has the same names, every role and the ids.
 	for route, code := range map[string]int{"GET /v1/incidents/" + one.ID: 404, "GET /v1/incidents/" + one.ID + "/timeline": 404, "GET /v1/changes/" + c.ID: 404, "GET /v1/approvals/" + tickets.Approvals[0].ID: 404, decide: 404} {

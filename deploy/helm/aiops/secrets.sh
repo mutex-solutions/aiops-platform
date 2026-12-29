@@ -13,8 +13,12 @@ usage() {
 usage: secrets.sh --database <host:port> [options] > secrets.yaml
        secrets.sh --renew <file|-> --edge-host <name>... [--namespace <name>]
 
-  --database <host:port>   the PostgreSQL server of the site, with the databases aiops and dashboard
+  --database <host:port>   the PostgreSQL server of the site
   --database-tls <mode>    sslmode of the connections (default: verify-full)
+  --database-name <name>   the kernel database (default: aiops)
+  --role-prefix <prefix>   the prefix of the kernel database roles (default: aiops_)
+  --dashboards-database <name>  the dashboards database (default: dashboard)
+  --dashboards-login <name>     its login (default: dashboard)
   --edge-host <name>       a host name or an address by which agents reach the gateway; repeat it,
                            and an enrolment answers the first one
   --namespace <name>       controlNamespace of the chart (default: aiops)
@@ -23,7 +27,7 @@ usage: secrets.sh --database <host:port> [options] > secrets.yaml
   --s3-access-key <file>   its access key, and
   --s3-secret-key <file>   its secret key, each read from a file
   --passwords <file>       write the statements that set the passwords of the five logins of
-                           bootstrap.sql and of the login dashboard into this file, a new one
+                           bootstrap.sql and of the dashboards login into this file, a new one
   --platform-health <v>    who hears that the kernel is dead: the https address of a webhook, or a file
                            with the fields of a receiver of the alert router in YAML, such as
                            email_configs. It writes the Secret aiops-alert-router for
@@ -42,8 +46,19 @@ die() {
   printf 'secrets.sh: %s\n' "$*" >&2
   exit 1
 }
+check_identifier() {
+  case $2 in
+  '' | [!a-z_]* | *[!a-z0-9_]*) die "$1 must match [a-z_][a-z0-9_]* and be at most 63 bytes" ;;
+  esac
+  [ "${#2}" -le 63 ] || die "$1 must match [a-z_][a-z0-9_]* and be at most 63 bytes"
+}
+valid_prefix() {
+  [ "${#1}" -le 15 ] && [ "${1%_}" != "$1" ] || return 1
+  case ${1%_} in '' | [!a-z]* | *[!a-z0-9]*) return 1 ;; esac
+}
 
 db= mode=verify-full hosts= edge= control=aiops backends= endpoint= access= secret= passwords= health= notices= renew=
+database_name=aiops role_prefix=aiops_ dashboards_database=dashboard dashboards_login=dashboard named_database=
 while [ $# -gt 0 ]; do
   case $1 in
   -h | --help) usage; exit 0 ;;
@@ -52,6 +67,10 @@ while [ $# -gt 0 ]; do
   case $1 in
   --database) db=$2 ;;
   --database-tls) mode=$2 ;;
+  --database-name) database_name=$2 named_database=yes ;;
+  --role-prefix) role_prefix=$2 named_database=yes ;;
+  --dashboards-database) dashboards_database=$2 named_database=yes ;;
+  --dashboards-login) dashboards_login=$2 named_database=yes ;;
   --edge-host)
     case $2 in
     *[!A-Za-z0-9.:-]* | '') die "--edge-host $2 is no host name or address" ;;
@@ -74,12 +93,16 @@ while [ $# -gt 0 ]; do
   shift 2
 done
 if [ -n "$renew" ]; then
-  [ -z "$db$backends$endpoint$access$secret$passwords$health$notices" ] || die "--renew makes a certificate and nothing else: it goes with --edge-host and --namespace alone"
+  [ -z "$db$backends$endpoint$access$secret$passwords$health$notices$named_database" ] || die "--renew makes a certificate and nothing else: it goes with --edge-host and --namespace alone"
   [ -n "$hosts" ] || die "--renew needs each --edge-host again: a name that is left out is not in the certificate"
   db=none:0 passwords=none
 fi
 case $db in *[!A-Za-z0-9.:-]* | '' | :*) die "--database is the host:port of the PostgreSQL server" ;; *:*) ;; *) die "--database is the host:port of the PostgreSQL server" ;; esac
 case $mode in disable | allow | prefer | require | verify-ca | verify-full) ;; *) die "--database-tls $mode is no sslmode" ;; esac
+check_identifier --database-name "$database_name"
+valid_prefix "$role_prefix" || die "--role-prefix must match [a-z][a-z0-9]*_ and be at most 15 bytes"
+check_identifier --dashboards-database "$dashboards_database"
+check_identifier --dashboards-login "$dashboards_login"
 backends=${backends:-$control-backends}
 for n in "$control" "$backends"; do
   case $n in *[!a-z0-9-]* | '' | -* | *-) die "$n is no name of a namespace" ;; esac
@@ -152,10 +175,13 @@ signed edge "aiops kernel" "$(in_cluster kernel-edge)" 3650
 signed internal "aiops internal listener" DNS:localhost,IP:127.0.0.1 3650
 
 : > "$passwords"
-login() { # login NAME REFERENCE
+set_password() { # set_password LOGIN
   password=$(hex 24)
-  printf "ALTER ROLE aiops_s_%s PASSWORD '%s';\n" "$1" "$password" >> "$passwords"
-  printf 'postgres://aiops_s_%s:%s@%s/aiops?sslmode=%s' "$1" "$password" "$db" "$mode" | item "$2"
+  printf "ALTER ROLE \"%s\" PASSWORD '%s';\n" "$1" "$password" >> "$passwords"
+}
+login() { # login NAME REFERENCE
+  set_password "${role_prefix}s_$1"
+  printf 'postgres://%ss_%s:%s@%s/%s?sslmode=%s' "$role_prefix" "$1" "$password" "$db" "$database_name" "$mode" | item "$2"
 }
 
 printf '# The namespaces and the Secrets of the chart aiops. Keep this file like a password.\n'
@@ -212,20 +238,21 @@ if [ -n "$health" ]; then
   case $health in https://*) printf %s "$health" ;; *) cat "$health" ;; esac | item platform-health
 fi
 
-password=$(hex 24)
-printf "ALTER ROLE dashboard PASSWORD '%s';\n" "$password" >> "$passwords"
+set_password "$dashboards_login"
 head_of aiops-dashboard-ui "$control"
 printf admin | item admin-user
 hex 12 | item admin-password
-printf 'postgres://dashboard:%s@%s/dashboard?sslmode=%s' "$password" "$db" "$mode" | item GF_DATABASE_URL
+printf 'postgres://%s:%s@%s/%s?sslmode=%s' "$dashboards_login" "$password" "$db" "$dashboards_database" "$mode" | item GF_DATABASE_URL
 printf '' | item service-token
 item ca.pem < "$tmp/ca.pem"
-password=$(hex 24)
-printf "ALTER ROLE aiops_s_reader_login PASSWORD '%s';\n" "$password" >> "$passwords"
+set_password "${role_prefix}s_reader_login"
 printf %s "$password" | item kernel-db-password
 printf %s "$db" | item kernel-db-address
 printf %s "$mode" | item kernel-db-sslmode
 {
   printf 'secrets.sh: wrote the statements of the passwords to %s. Run bootstrap.sql of the release and then them, as an administrator of the server:\n' "$passwords"
-  printf "  PGOPTIONS='-c aiops.bootstrap_role_prefix=aiops_' psql -v ON_ERROR_STOP=1 -h %s -p %s -U <administrator> -d aiops -f bootstrap.sql -f %s\n" "${db%:*}" "${db##*:}" "$passwords"
+  printf "  PGOPTIONS='-c aiops.bootstrap_role_prefix=%s' psql -v ON_ERROR_STOP=1 -h %s -p %s -U <administrator> -d %s -f bootstrap.sql -f %s\n" "$role_prefix" "${db%:*}" "${db##*:}" "$database_name" "$passwords"
+  if [ "$database_name" != aiops ] || [ "$role_prefix" != aiops_ ]; then
+    printf 'secrets.sh: set these chart values:\nglobal:\n  database:\n    name: "%s"\n    rolePrefix: "%s"\n' "$database_name" "$role_prefix"
+  fi
 } >&2
