@@ -129,9 +129,15 @@ func (a *api) ask(w nethttp.ResponseWriter, r *nethttp.Request) {
 	a.going.Store(t.Run, cancel)
 	done := func() { a.going.Delete(t.Run); cancel() }
 	refused := make(chan error, 1)
-	if !a.start("a question", func(std context.Context) error {
+	if !a.start("the end of a question", func(row context.Context) error {
+		select {
+		case <-row.Done():
+			cancel()
+		case <-ctx.Done():
+		}
+		return nil
+	}) || !a.start("a question", func(context.Context) error {
 		defer done()
-		defer context.AfterFunc(std, cancel)()
 		if _, err := a.runs.Dispatch(ctx, t); err != nil {
 			refused <- err
 		}
