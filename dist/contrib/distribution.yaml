@@ -39,9 +39,9 @@ plugins:
           http: ["0.3"]
           limiter: ["0.1"]
           pluginmanager: ["0.1"]
-          secrets: ["0.2"]
+          secrets: ["0.3"]
           tenants: ["0.3"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"http":{"version":"0.3"},"limiter":{"version":"0.1"},"pluginmanager":{"version":"0.1"},"secrets":{"version":"0.2"},"tenants":{"version":"0.3"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"9feff7a49dfba0263a6bb8b2523af0440fd5b91a1a32105b6b6e4427c6488bc3"},"name":"aiops/admin-api@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"http":{"version":"0.3"},"limiter":{"version":"0.1"},"pluginmanager":{"version":"0.1"},"secrets":{"version":"0.3"},"tenants":{"version":"0.3"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"bc0bd80592abdeb031a77dbceae52672dbc673539027b16edc1e8ef0aff2c31c"},"name":"aiops/admin-api@0.1.0"}]}'
   aiops/agent-runs:
     package: github.com/mutex-solutions/aiops-platform/plugins/agent-runs
     manifest: |
@@ -217,8 +217,8 @@ plugins:
           incidents: ["0.1"]
           jobs: ["0.2"]
           pii: ["0.1"]
-          secrets: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"annotations":{"version":"0.1","suite":1,"halves":["obligations"]},"dialer":{"version":"0.1"},"events":{"version":"0.2"},"incidents":{"version":"0.1"},"jobs":{"version":"0.2"},"pii":{"version":"0.1"},"secrets":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"2478aba5fd1bd4eb527c99652965af3f2dd2505e3e69f0c3cafa1fb7c4997ef9"},"name":"aiops/annotator@0.1.0"}]}'
+          secrets: ["0.3"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"annotations":{"version":"0.1","suite":1,"halves":["obligations"]},"dialer":{"version":"0.1"},"events":{"version":"0.2"},"incidents":{"version":"0.1"},"jobs":{"version":"0.2"},"pii":{"version":"0.1"},"secrets":{"version":"0.3"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"1ed6f1dd6077cee2f2bd2f27db84f1ed49f6da0c8835f1dcb7f1553b1b0fa371"},"name":"aiops/annotator@0.1.0"}]}'
   aiops/approval:
     package: github.com/mutex-solutions/aiops-platform/plugins/approval
     manifest: |
@@ -2257,11 +2257,11 @@ plugins:
           composition: ["0.4"]
           credentials: ["0.1"]
           jobs: ["0.2"]
-          secrets: ["0.2"]
+          secrets: ["0.3"]
           sql: ["0.2"]
           tenants: ["0.3"]
           tenanttrees: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"audit":{"version":"0.1"},"changes":{"version":"0.1"},"clock":{"version":"0.1"},"composition":{"version":"0.4"},"credentials":{"version":"0.1","suite":1,"halves":["guard"]},"jobs":{"version":"0.2"},"secrets":{"version":"0.2"},"sql":{"version":"0.2"},"tenants":{"version":"0.3"},"tenanttrees":{"version":"0.1"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"65e69cdacc459c6710d16970799209ea1b1585500241baa40e8163b8948b9b02"},"name":"aiops/credential-lease@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"audit":{"version":"0.1"},"changes":{"version":"0.1"},"clock":{"version":"0.1"},"composition":{"version":"0.4"},"credentials":{"version":"0.1","suite":1,"halves":["guard"]},"jobs":{"version":"0.2"},"secrets":{"version":"0.3"},"sql":{"version":"0.2"},"tenants":{"version":"0.3"},"tenanttrees":{"version":"0.1"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"df583e8fef848ea527aa7711b3aa2925359525fcaafcfb8c4ac465d221a23b49"},"name":"aiops/credential-lease@0.1.0"}]}'
   aiops/dialer-guarded:
     package: github.com/mutex-solutions/aiops-platform/plugins/dialer-guarded
     manifest: |
@@ -3511,8 +3511,8 @@ plugins:
           clock: ["0.1"]
           credentials: ["0.1"]
           dialer: ["0.1"]
-          secrets: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"changes":{"version":"0.1"},"clock":{"version":"0.1"},"credentials":{"version":"0.1","suite":1,"halves":["obligations"]},"dialer":{"version":"0.1"},"secrets":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"2cf5ec597a4b913948c286950f3a935547bbbc664136b965e966d70f7cdb8d0e"},"name":"aiops/lease-kubernetes@0.1.0"}]}'
+          secrets: ["0.3"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"changes":{"version":"0.1"},"clock":{"version":"0.1"},"credentials":{"version":"0.1","suite":1,"halves":["obligations"]},"dialer":{"version":"0.1"},"secrets":{"version":"0.3"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"052ab07d1a4de8c55138656bb3e9a4405f9d49bc4f3aa0f5327797315e9eeb6e"},"name":"aiops/lease-kubernetes@0.1.0"}]}'
   aiops/limiter:
     package: github.com/mutex-solutions/aiops-platform/plugins/limiter
     manifest: |
@@ -3737,8 +3737,8 @@ plugins:
         definitions:
           dialer: ["0.1"]
           llmproviders: ["0.1"]
-          secrets: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"llmproviders":{"version":"0.1","suite":1,"halves":["obligations"]},"secrets":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"4ba1dce15fd3786ffed3b85e6329323f7ed8f77b5c4fca6790453b46a77fc184"},"name":"aiops/llm-provider-openai-compatible@0.1.0"}]}'
+          secrets: ["0.3"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"llmproviders":{"version":"0.1","suite":1,"halves":["obligations"]},"secrets":{"version":"0.3"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"68bb58d1b657515609116228c50b70833d770e15b89262c2ed657c2f7f28ab23"},"name":"aiops/llm-provider-openai-compatible@0.1.0"}]}'
   aiops/llm-provider-replay:
     package: github.com/mutex-solutions/aiops-platform/plugins/llm-provider-replay
     manifest: |
@@ -3909,8 +3909,8 @@ plugins:
         definitions:
           dialer: ["0.1"]
           logsquery: ["0.1"]
-          secrets: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"logsquery":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"secrets":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"aaa0b718062a6af5286b662c94546cb3514c98067ad5d0d2706fb2df41547a2e"},"name":"aiops/logs-query-http@0.1.0"}]}'
+          secrets: ["0.3"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"logsquery":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"secrets":{"version":"0.3"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"4f12ed5e037f39853ae78b69f04088f2102bcca1df9fafe25f7e6bef0e31a161"},"name":"aiops/logs-query-http@0.1.0"}]}'
   aiops/loop-budget:
     package: github.com/mutex-solutions/aiops-platform/plugins/loop-budget
     manifest: |
@@ -4126,8 +4126,8 @@ plugins:
         definitions:
           dialer: ["0.1"]
           metricsquery: ["0.1"]
-          secrets: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"metricsquery":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"secrets":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"871c0e1912321b6c74f7628e9ca1ec4a475e318ecaf3c4a8ce15e070c868d4e1"},"name":"aiops/metrics-query-http@0.1.0"}]}'
+          secrets: ["0.3"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"metricsquery":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"secrets":{"version":"0.3"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"2625a777a6bfcb79757f9fe87c6e3333ce7de3753a06e374b1a2c410eb6fd851"},"name":"aiops/metrics-query-http@0.1.0"}]}'
   aiops/notifications:
     package: github.com/mutex-solutions/aiops-platform/plugins/notifications
     manifest: |
@@ -4296,9 +4296,9 @@ plugins:
           dialer: ["0.1"]
           kv: ["0.2"]
           notifiers: ["0.1"]
-          secrets: ["0.2"]
+          secrets: ["0.3"]
           tenants: ["0.3"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"kv":{"version":"0.2"},"notifiers":{"version":"0.1","suite":1,"halves":["obligations"]},"secrets":{"version":"0.2"},"tenants":{"version":"0.3"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"c62a680338dfbd594fc9eafca53bc70559003993a2c3e620cce1bc5ecd8058cc"},"name":"aiops/notifier-email@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"kv":{"version":"0.2"},"notifiers":{"version":"0.1","suite":1,"halves":["obligations"]},"secrets":{"version":"0.3"},"tenants":{"version":"0.3"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"4245ef5d27d987049522483cbbebcb628b33e190ef84e0e35c49501ef945f940"},"name":"aiops/notifier-email@0.1.0"}]}'
   aiops/notifier-slack:
     package: github.com/mutex-solutions/aiops-platform/plugins/notifier-slack
     manifest: |
@@ -4413,9 +4413,9 @@ plugins:
           dialer: ["0.1"]
           kv: ["0.2"]
           notifiers: ["0.1"]
-          secrets: ["0.2"]
+          secrets: ["0.3"]
           tenants: ["0.3"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"kv":{"version":"0.2"},"notifiers":{"version":"0.1","suite":1,"halves":["obligations"]},"secrets":{"version":"0.2"},"tenants":{"version":"0.3"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"699a8000db3e1f76d3b185518740ff6a69cde807970ad870f0f2c18b39ef3c12"},"name":"aiops/notifier-webhook@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"kv":{"version":"0.2"},"notifiers":{"version":"0.1","suite":1,"halves":["obligations"]},"secrets":{"version":"0.3"},"tenants":{"version":"0.3"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"34c7316174b8927370b8610bd14f1e48d1bda55cecca5b9a7be57cc4d7c8b84e"},"name":"aiops/notifier-webhook@0.1.0"}]}'
   aiops/on-call-provider-external:
     package: github.com/mutex-solutions/aiops-platform/plugins/on-call-provider-external
     manifest: |
@@ -4468,9 +4468,9 @@ plugins:
         definitions:
           dialer: ["0.1"]
           oncallproviders: ["0.1"]
-          secrets: ["0.2"]
+          secrets: ["0.3"]
           sidecars: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"oncallproviders":{"version":"0.1","suite":1,"halves":["obligations"]},"secrets":{"version":"0.2"},"sidecars":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"933cf1bf05fe413848bea05fea8f238557381b3d916e4070e95d38290d38ae6c"},"name":"aiops/on-call-provider-external@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"oncallproviders":{"version":"0.1","suite":1,"halves":["obligations"]},"secrets":{"version":"0.3"},"sidecars":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"ce09832facc4e50101aa0213c27264385fd4d366081ae7bc71ccf11de1ae2d46"},"name":"aiops/on-call-provider-external@0.1.0"}]}'
   aiops/operations:
     package: github.com/mutex-solutions/aiops-platform/plugins/operations
     manifest: |
@@ -4661,8 +4661,8 @@ plugins:
         pluginApi: "0.6"
         definitions:
           pii: ["0.1"]
-          secrets: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"pii":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"secrets":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"7aa8316d6afa7afc520e1140ef6719ae6b8596c79abd2c8264a28ee3aeb14c39"},"name":"aiops/pii-pseudonym@0.1.0"}]}'
+          secrets: ["0.3"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"pii":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"secrets":{"version":"0.3"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"fdce7b19bf19eb8857bbb4bebd145225c129191eb897622fbcd7a526d3e2635f"},"name":"aiops/pii-pseudonym@0.1.0"}]}'
   aiops/plugin-index:
     package: github.com/mutex-solutions/aiops-platform/plugins/plugin-index
     manifest: |
@@ -5121,8 +5121,8 @@ plugins:
           credentials: ["0.1"]
           dialer: ["0.1"]
           executors: ["0.1"]
-          secrets: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"credentials":{"version":"0.1"},"dialer":{"version":"0.1"},"executors":{"version":"0.1","suite":1,"halves":["obligations"]},"secrets":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"de0cd1173377a9ea195fa75ada028c660de034a9647337f6c88b82fbfe432afd"},"name":"aiops/remediation-executor-kubernetes@0.1.0"}]}'
+          secrets: ["0.3"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"credentials":{"version":"0.1"},"dialer":{"version":"0.1"},"executors":{"version":"0.1","suite":1,"halves":["obligations"]},"secrets":{"version":"0.3"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"5ad31f1f050e4441b64001aab28df4d9590de5a6aa685cb63457d9297a6a728c"},"name":"aiops/remediation-executor-kubernetes@0.1.0"}]}'
   aiops/remote:
     package: github.com/mutex-solutions/aiops-platform/plugins/remote
     manifest: |
@@ -5321,7 +5321,7 @@ plugins:
         properties: {}
         type: object
       durable:
-        - {catalog: 72237d478fe6af6cc779ab96bc8b56e0d910352ff532bee6be2dc986569f4ed9, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
+        - {catalog: 3ccfba18d45b0d4e2f9fad6815bf1ccfc4c01bbe38511eca4e152060b83469a7, kind: schema, migrations: [{kind: expand, version: 1}, {kind: expand, version: 2}], migrator: false, platformTables: [], version: 2}
       requires:
         pluginApi: "0.6"
         definitions:
@@ -5330,10 +5330,10 @@ plugins:
           kek: ["0.1"]
           launch: ["0.9"]
           metrics: ["0.1"]
-          secrets: ["0.2"]
+          secrets: ["0.3"]
           sql: ["0.2"]
           tenants: ["0.3"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"audit":{"version":"0.1"},"configrefs":{"version":"0.2"},"kek":{"version":"0.1"},"launch":{"version":"0.9"},"metrics":{"version":"0.1"},"secrets":{"version":"0.2","suite":3,"halves":["obligations","guard"]},"sql":{"version":"0.2"},"tenants":{"version":"0.3"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"d285362a8e49608497cf8370cc5cf86d3bcb53fc27e7feb628454cb837ca24c1"},"name":"aiops/secrets@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"audit":{"version":"0.1"},"configrefs":{"version":"0.2"},"kek":{"version":"0.1"},"launch":{"version":"0.9"},"metrics":{"version":"0.1"},"secrets":{"version":"0.3","suite":4,"halves":["obligations","guard"]},"sql":{"version":"0.2"},"tenants":{"version":"0.3"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"385cef9b516fa8074c51272de94ae4efdf74e4303023a9002f083da0366865be"},"name":"aiops/secrets@0.1.0"}]}'
   aiops/sidecars-static:
     package: github.com/mutex-solutions/aiops-platform/plugins/sidecars-static
     manifest: |
@@ -5480,11 +5480,11 @@ plugins:
           jobs: ["0.2"]
           limiter: ["0.1"]
           metrics: ["0.1"]
-          secrets: ["0.2"]
+          secrets: ["0.3"]
           signals: ["0.1"]
           sql: ["0.2"]
           tenants: ["0.3"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"audit":{"version":"0.1"},"clock":{"version":"0.1"},"composition":{"version":"0.4"},"correlator":{"version":"0.1"},"events":{"version":"0.2"},"http":{"version":"0.3"},"jobs":{"version":"0.2"},"limiter":{"version":"0.1"},"metrics":{"version":"0.1"},"secrets":{"version":"0.2"},"signals":{"version":"0.1","suite":1,"halves":["guard"]},"sql":{"version":"0.2"},"tenants":{"version":"0.3"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"88c49219629fe47744e6a08e85258710b4542ef94f77d90091b0edae6cb7b028"},"name":"aiops/signal-core@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"audit":{"version":"0.1"},"clock":{"version":"0.1"},"composition":{"version":"0.4"},"correlator":{"version":"0.1"},"events":{"version":"0.2"},"http":{"version":"0.3"},"jobs":{"version":"0.2"},"limiter":{"version":"0.1"},"metrics":{"version":"0.1"},"secrets":{"version":"0.3"},"signals":{"version":"0.1","suite":1,"halves":["guard"]},"sql":{"version":"0.2"},"tenants":{"version":"0.3"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"838e965a96ca1fd29bd35d1036327085084e35cb943b6485ddb2bf8294646b84"},"name":"aiops/signal-core@0.1.0"}]}'
   aiops/signal-ingest-alert-webhook:
     package: github.com/mutex-solutions/aiops-platform/plugins/signal-ingest-alert-webhook
     manifest: |
@@ -6265,13 +6265,13 @@ plugins:
           loader: ["0.5"]
           metrics: ["0.1"]
           reload: ["0.4"]
-          secrets: ["0.2"]
+          secrets: ["0.3"]
           sidecars: ["0.2"]
           sql: ["0.2"]
           tenantlifecycle: ["0.1"]
           tenants: ["0.3"]
           tenanttrees: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"audit":{"version":"0.1","suite":2,"halves":["obligations","guard"]},"blob":{"version":"0.2","suite":1,"halves":["obligations","guard"]},"composition":{"version":"0.4"},"kv":{"version":"0.2","suite":1,"halves":["obligations","guard"]},"launch":{"version":"0.9"},"loader":{"version":"0.5"},"metrics":{"version":"0.1"},"reload":{"version":"0.4"},"secrets":{"version":"0.2","suite":3,"halves":["obligations","guard"]},"sidecars":{"version":"0.2","suite":2,"halves":["obligations","guard"]},"sql":{"version":"0.2","suite":3,"halves":["obligations","guard"]},"tenantlifecycle":{"version":"0.1"},"tenants":{"version":"0.3","suite":3,"halves":["obligations","guard"]},"tenanttrees":{"version":"0.1","suite":1,"halves":["obligations","guard"]}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"cf34699f3fcadbf756b066811d164f9733c9f02a3442e5fc009f788638c244eb"},"name":"aiops/tenant-trees@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"audit":{"version":"0.1","suite":2,"halves":["obligations","guard"]},"blob":{"version":"0.2","suite":1,"halves":["obligations","guard"]},"composition":{"version":"0.4"},"kv":{"version":"0.2","suite":1,"halves":["obligations","guard"]},"launch":{"version":"0.9"},"loader":{"version":"0.5"},"metrics":{"version":"0.1"},"reload":{"version":"0.4"},"secrets":{"version":"0.3","suite":4,"halves":["obligations","guard"]},"sidecars":{"version":"0.2","suite":2,"halves":["obligations","guard"]},"sql":{"version":"0.2","suite":3,"halves":["obligations","guard"]},"tenantlifecycle":{"version":"0.1"},"tenants":{"version":"0.3","suite":3,"halves":["obligations","guard"]},"tenanttrees":{"version":"0.1","suite":1,"halves":["obligations","guard"]}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"96aef1b7ca2c6f4ca97fa433664dd46c0e66fa07f7ee98d51cd67e6fd73c2890"},"name":"aiops/tenant-trees@0.1.0"}]}'
   aiops/tool-change-lookup:
     package: github.com/mutex-solutions/aiops-platform/plugins/tool-change-lookup
     manifest: |
@@ -6371,9 +6371,9 @@ plugins:
         definitions:
           clock: ["0.1"]
           dialer: ["0.1"]
-          secrets: ["0.2"]
+          secrets: ["0.3"]
           tools: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"clock":{"version":"0.1"},"dialer":{"version":"0.1"},"secrets":{"version":"0.2"},"tools":{"version":"0.1","suite":1,"halves":["obligations"]}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"be5b55bc97ca6030706bcd5e389a000722d533786248af6cbd4060d8b558393c"},"name":"aiops/tool-kubernetes-read@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"clock":{"version":"0.1"},"dialer":{"version":"0.1"},"secrets":{"version":"0.3"},"tools":{"version":"0.1","suite":1,"halves":["obligations"]}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"02ee617ee531fc1fee721512afa49e68e7b9bb41d756fbf083ac1265bf373151"},"name":"aiops/tool-kubernetes-read@0.1.0"}]}'
   aiops/tool-logs-query:
     package: github.com/mutex-solutions/aiops-platform/plugins/tool-logs-query
     manifest: |
@@ -6522,10 +6522,10 @@ plugins:
         pluginApi: "0.6"
         definitions:
           dialer: ["0.1"]
-          secrets: ["0.2"]
+          secrets: ["0.3"]
           tenants: ["0.3"]
           tools: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"secrets":{"version":"0.2"},"tenants":{"version":"0.3"},"tools":{"version":"0.1","suite":1,"halves":["obligations"]}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"4ee0760112df12d2e83169bf119bffa648d8c5df71638a4befb6bba923ab8d46"},"name":"aiops/tool-mcp@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"secrets":{"version":"0.3"},"tenants":{"version":"0.3"},"tools":{"version":"0.1","suite":1,"halves":["obligations"]}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"d201e41d2a929431490a40c1c21d42e0c33744864a8092898228d5c85c597e63"},"name":"aiops/tool-mcp@0.1.0"}]}'
   aiops/tool-metrics-query:
     package: github.com/mutex-solutions/aiops-platform/plugins/tool-metrics-query
     manifest: |
@@ -6711,9 +6711,9 @@ plugins:
         pluginApi: "0.6"
         definitions:
           dialer: ["0.1"]
-          secrets: ["0.2"]
+          secrets: ["0.3"]
           tools: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"secrets":{"version":"0.2"},"tools":{"version":"0.1","suite":1,"halves":["obligations"]}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"03d677b039f386908ed3806757f9e3be191c5f02597edcfdcd1b881ebf6b46cb"},"name":"aiops/tool-traces-query@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"secrets":{"version":"0.3"},"tools":{"version":"0.1","suite":1,"halves":["obligations"]}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"17d884360308e3395efed0b1e9951ed871e92be84caa61db2a0ac10d8687cff2"},"name":"aiops/tool-traces-query@0.1.0"}]}'
   aiops/tools:
     package: github.com/mutex-solutions/aiops-platform/plugins/tools
     manifest: |
@@ -9894,9 +9894,9 @@ serves:
             provider: open
             consumer: open
     secrets:
-      - version: "0.2"
+      - version: "0.3"
         compatibleFrom: "0.1"
-        suite: 3
+        suite: 4
         remote: callback
         classes:
           secrets:
