@@ -373,11 +373,18 @@ func aroundWith(t *testing.T, ids bool, opts siteOptions, more ...kernel.Plugin)
 	}
 	s.row = s.root.Context().Intercept(composition.Key, composition.RowInfo{ID: "web"}).Plugin(web.Plugin, config)
 	if ids {
-		if err := s.row.Await(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+		settled(t, s.root, s.row)
 	}
 	return s
+}
+
+// settled waits as the boot does before a site is ready: until the row is up, and until it has taken the
+// definitions that it runs without, which it does after that. Until then a page says that their service does not answer.
+func settled(t *testing.T, root *kernel.Root, row *kernel.Fiber) {
+	t.Helper()
+	if err := errors.Join(row.Await(t.Context()), root.Settle(t.Context())); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (s *site) bind(who string, roles ...tenants.Role) {

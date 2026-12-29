@@ -6,7 +6,9 @@ import (
 	nethttp "net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -136,5 +138,43 @@ func TestSeats(t *testing.T) {
 	}
 	if s.by["alice"] != 0 || s.take("carol") == nil {
 		t.Error("a place that was given back is not free")
+	}
+}
+
+// However many ask at once, one person gets four places and the process 256, and all of them come back.
+func TestSeatsAtOnce(t *testing.T) {
+	var s seats
+	for people, want := range map[int]int{1: perPerson, 100: perProcess} {
+		var mu sync.Mutex
+		var leave []func()
+		got := map[string]int{}
+		var all sync.WaitGroup
+		for i := range 800 {
+			who := strconv.Itoa(i % people)
+			all.Go(func() {
+				if back := s.take(who); back != nil {
+					mu.Lock()
+					defer mu.Unlock()
+					got[who]++
+					leave = append(leave, back)
+				}
+			})
+		}
+		all.Wait()
+		for who, n := range got {
+			if n > perPerson {
+				t.Errorf("one of %d people has %d places: %s", people, n, who)
+			}
+		}
+		if len(leave) != want {
+			t.Errorf("%d people have %d places, want %d", people, len(leave), want)
+		}
+		for _, back := range leave {
+			all.Go(back)
+		}
+		all.Wait()
+		if s.all != 0 || len(s.by) != 0 {
+			t.Errorf("%d places and %d people are left", s.all, len(s.by))
+		}
 	}
 }

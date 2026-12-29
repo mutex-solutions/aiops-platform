@@ -289,6 +289,10 @@ logsStore:
     sidecar: false
     persistence: {enabled: true, size: 50Gi}
     extraEnvFrom: [{secretRef: {name: aiops-object-store}}]
+    # It waits for the object store in place of ending. The image follows global.imageRegistry.
+    initContainers:
+      - {name: wait-for-object-store, image: "{{ .Values.global.imageRegistry | default \"docker.io\" }}/chrislusf/seaweedfs:4.57@sha256:565d076faa982b4bf170651ca9431c9d5a55340b557a195c36bb8f0540027580", command: [sh, /etc/aiops-wait/wait.sh], securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}, volumeMounts: [{name: wait, mountPath: /etc/aiops-wait, readOnly: true}]}
+    extraVolumes: [{name: wait, configMap: {name: wait-for-object-store}}]
     resources: {requests: {cpu: 250m, memory: 1Gi}, limits: {memory: 2Gi}}
   write: {replicas: 0}
   read: {replicas: 0}
@@ -343,6 +347,11 @@ tracesStore:
       overrides:
         defaults:
           metrics_generator: {processors: [service-graphs, span-metrics]}
+  # As that of logsStore, but this chart takes the image as it stands: with global.imageRegistry give the list
+  # again with the image of your registry, or null for no wait.
+  initContainers:
+    - {name: wait-for-object-store, image: docker.io/chrislusf/seaweedfs:4.57@sha256:565d076faa982b4bf170651ca9431c9d5a55340b557a195c36bb8f0540027580, command: [sh, /etc/aiops-wait/wait.sh], securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}, volumeMounts: [{name: wait, mountPath: /etc/aiops-wait, readOnly: true}]}
+  extraVolumes: [{name: wait, configMap: {name: wait-for-object-store}}]
   persistence: {enabled: true, size: 20Gi}
 
 dashboardUi:

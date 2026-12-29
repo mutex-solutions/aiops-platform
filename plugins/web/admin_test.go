@@ -85,9 +85,6 @@ func adminSite(t *testing.T, opts siteOptions, d *adminSource, more ...kernel.Pl
 		more = append(more, d.plugin())
 	}
 	s := aroundWith(t, true, opts, more...)
-	if err := s.root.Settle(t.Context()); err != nil {
-		t.Fatal(err)
-	}
 	s.platformAdmin("root")
 	return s
 }

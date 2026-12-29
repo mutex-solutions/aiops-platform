@@ -4,6 +4,7 @@ package deploy_test
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -149,7 +150,16 @@ func TestTheMirrorServesBothCharts(t *testing.T) {
 	for _, role := range []string{"gateway", "metricsStore", "profilesStore", "objectStore"} {
 		set += "," + role + ".image=" + to + "/" + strings.TrimPrefix(fmt.Sprint(charts.At(values, role, "image")), "docker.io/")
 	}
-	under("aiops", render(t, h, webhook, "--set", set))
+	wait := charts.At(values, "tracesStore", "initContainers").([]any)
+	wait[0].(map[string]any)["image"] = to + "/" + strings.TrimPrefix(fmt.Sprint(charts.At(values, "objectStore", "image")), "docker.io/")
+	first, err := json.Marshal(wait)
+	if err != nil {
+		t.Fatal(err)
+	}
+	under("aiops", render(t, h, webhook, "--set", set, "--set-json", "tracesStore.initContainers="+string(first)))
+	if !strings.Contains(string(out), "tracesStore.initContainers") {
+		t.Error("the script does not name tracesStore.initContainers")
+	}
 
 	a := charts.New(t, agentChart, "k8s-monitoring-4.6.0.tgz")
 	for _, key := range []string{"k8s-monitoring.global.image.registry=$to", "k8s-monitoring.global.imageRegistry=$to", "ctl.authorities=$to/grafana/alloy"} {
