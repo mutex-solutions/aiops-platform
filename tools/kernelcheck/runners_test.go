@@ -12,7 +12,7 @@ import (
 
 // temporary is where the longer jobs run: on the runners of the variable, but never for a pull request of a fork or
 // of a bot, whoever pushed to it last.
-const temporary = "${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}"
+const temporary = "${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}"
 
 // nested is where a job runs that starts a virtual machine of its own.
 var nested = strings.Replace(temporary, "vars.CI_RUNNER ", "vars.CI_RUNNER_KVM ", 1)
@@ -40,8 +40,8 @@ func TestEachJobHasItsRunner(t *testing.T) {
 		}
 	}
 	for job, want := range map[string]string{
-		"race":      `go test -race -short -count=1 $(go list ./... | grep -vE "$RACE_LONG" | grep -v '/plugins/operations/internal/operations$')`,
-		"race-long": `go test -race -short -count=1 -p 1 $(go list ./... | grep -E "$RACE_LONG")`,
+		"race":      `go test -race -short -count=1 -timeout 30m $(go list ./... | grep -vE "$RACE_LONG" | grep -v '/plugins/operations/internal/operations$')`,
+		"race-long": `go test -race -short -count=1 -timeout 30m -p 1 $(go list ./... | grep -E "$RACE_LONG")`,
 	} {
 		if all := commandsOf(t, "../../.github/workflows/ci.yml", "  "+job+":"); !slices.Contains(all, want) {
 			t.Errorf("the job %s runs %q, and not %q", job, all, want)

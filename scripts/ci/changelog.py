@@ -68,6 +68,7 @@ def missing(changed, author):
 def check():
     for p in fragments():
         parse(p.read_text(encoding="utf-8"), p.name)
+    # A merge group checks the combined fragments, not whether each PR supplied one.
     if os.environ.get("EVENT_NAME") != "pull_request":
         return
     out = subprocess.run(["git", "diff", "--name-status", "--no-renames", "-z", "HEAD^1", "HEAD"],

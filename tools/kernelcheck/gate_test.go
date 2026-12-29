@@ -33,14 +33,20 @@ func TestTheGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	set := regexp.MustCompile(`(?m)^ALWAYS = \{(.*)\}$`).FindSubmatch(script)
-	if set == nil {
-		t.Fatal("changes.py has no ALWAYS")
+	jobs := func(name string) []string {
+		t.Helper()
+		set := regexp.MustCompile(`(?m)^` + name + ` = \{(.*)\}$`).FindSubmatch(script)
+		if set == nil {
+			t.Fatalf("changes.py has no %s", name)
+		}
+		var names []string
+		for _, m := range regexp.MustCompile(`"([a-z0-9-]+)"`).FindAllSubmatch(set[1], -1) {
+			names = append(names, string(m[1]))
+		}
+		slices.Sort(names)
+		return names
 	}
-	var want, got, needed []string
-	for _, m := range regexp.MustCompile(`"([a-z0-9-]+)"`).FindAllSubmatch(set[1], -1) {
-		want = append(want, string(m[1]))
-	}
+	var docs, chart, needed []string
 	gate := ci.Jobs["gate"]
 	list, _ := gate.Needs.([]any)
 	for _, n := range list {
@@ -56,23 +62,33 @@ func TestTheGate(t *testing.T) {
 		job := ci.Jobs[name]
 		if job.Needs == nil && job.If == "" {
 			if name != "changes" {
-				got = append(got, name)
+				docs = append(docs, name)
 			}
 			continue
 		}
 		first := job.Needs
-		if l, ok := first.([]any); ok && len(l) > 0 {
-			first = l[0]
+		parents, _ := first.([]any)
+		if len(parents) > 0 {
+			first = parents[0]
 		}
 		switch {
 		case first != "changes":
 			t.Errorf("the job %s does not wait for changes first: %v", name, job.Needs)
-		case job.If != "needs.changes.outputs.tier == 'full'":
+		case job.If == "needs.changes.outputs.tier == 'full' || needs.changes.outputs.tier == 'chart'":
+			chart = append(chart, name)
+			if len(parents) > 1 {
+				t.Errorf("the chart job %s needs %v, not just changes", name, job.Needs)
+			}
+		case job.If == "needs.changes.outputs.tier == 'full'":
+			// Only full runs this job.
+		default:
 			t.Errorf("the job %s runs if %q", name, job.If)
 		}
 	}
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
-		t.Errorf("ci.yml runs %q for every pull request, changes.py names %q", got, want)
+	if want := jobs("ALWAYS"); !slices.Equal(docs, want) {
+		t.Errorf("ci.yml runs %q for every pull request, changes.py names %q", docs, want)
+	}
+	if want := jobs("CHART_JOBS"); !slices.Equal(chart, want) {
+		t.Errorf("ci.yml adds %q for chart pull requests, changes.py names %q", chart, want)
 	}
 }
