@@ -565,7 +565,7 @@ func (b *patchBox) Render(_ context.Context, q launch.RenderRequest) (launch.Ren
 				r.Enabled, r.EnabledBy = *it.Enabled, by
 			}
 			if it.ID == r.ID && it.Config != nil {
-				r.Config, r.ConfigBy = it.Config, by
+				r.Config, r.ConfigBy = refs(it.Config), by
 			}
 		}
 		return nil
@@ -583,6 +583,25 @@ func (b *patchBox) Render(_ context.Context, q launch.RenderRequest) (launch.Ren
 		}
 	}
 	return launch.Rendered{Composition: launch.Composition{Rows: []launch.Row{r}}}, nil
+}
+
+// refs puts a launch.Ref where v holds a whole reference to a secret, as the toolbox does.
+func refs(v any) any {
+	switch v := v.(type) {
+	case string:
+		if name, ok := strings.CutPrefix(v, "${secret:"); ok {
+			return launch.Ref{Scheme: "secret", Name: strings.TrimSuffix(name, "}")}
+		}
+	case map[string]any:
+		for k, x := range v {
+			v[k] = refs(x)
+		}
+	case []any:
+		for i, x := range v {
+			v[i] = refs(x)
+		}
+	}
+	return v
 }
 
 func assertLayerRefusal(t *testing.T, err error, row, value, layer string) {
