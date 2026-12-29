@@ -168,7 +168,9 @@ func Apply(c *kernel.Context, cfg *Config, files fs.FS) error {
 	c.When([]kernel.Dep{kernel.Need(incidents.Key)}, func(w *kernel.Context) error { return r.incidents.hold(w, incidents.Key.Name(), incidents.Key.Of(w)) })
 	c.When([]kernel.Dep{kernel.Need(approval.Key)}, func(w *kernel.Context) error { return r.approval.hold(w, approval.Key.Name(), approval.Key.Of(w)) })
 	c.When([]kernel.Dep{kernel.Need(changes.Key)}, func(w *kernel.Context) error { return r.changes.hold(w, changes.Key.Name(), changes.Key.Of(w)) })
-	c.When([]kernel.Dep{kernel.Need(oncallproviders.Key)}, func(w *kernel.Context) error { return r.oncall.hold(w, oncallproviders.Key.Name(), oncallproviders.Key.Of(w)) })
+	c.When([]kernel.Dep{kernel.Need(oncallproviders.Key)}, func(w *kernel.Context) error {
+		return r.oncall.hold(w, oncallproviders.Key.Name(), oncallproviders.Key.Of(w))
+	})
 	if err := r.serve(c, httpdef.Key.Of(c)); err != nil {
 		return err
 	}
