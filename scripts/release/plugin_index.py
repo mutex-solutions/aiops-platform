@@ -300,6 +300,19 @@ def verdicts(version):
     return [(c["release"], c["status"]) for c in version.get("compat", [])]
 
 
+def fields(row, *apart):
+    flat = {}
+    for name, value in row.items():
+        if name not in apart:
+            flat |= {f"{name}.{k}": v for k, v in value.items()} if isinstance(value, dict) else {name: value}
+    return flat
+
+
+def changed(label, was, now, *apart):
+    was, now = fields(was, *apart), fields(now, *apart)
+    return [f"{label}: {name} changed" for name in sorted(was.keys() | now.keys()) if was.get(name) != now.get(name)]
+
+
 def changes(before, after):
     out = []
     for name, plugin in before.items():
@@ -316,23 +329,27 @@ def changes(before, after):
         old = before.get(name, {})
         former = keyed(old.get("versions", []), "version")
         if name not in before:
-            hosts = sorted({urllib.parse.urlsplit(v["artifact"]).hostname or "" for v in plugin["versions"]})
-            out.append(f"New plugin {name}" + (f" from {', '.join(hosts)}" if hosts else ""))
+            out.append(f"New plugin {name}")
         if plugin.get("renamedTo") != old.get("renamedTo"):
             renamed = plugin.get("renamedTo")
             out.append(f"{name} renamed to {renamed}" if renamed else f"{name} no longer renamed")
-        if old and old.get("publisher", {}).get("keys") != plugin.get("publisher", {}).get("keys"):
-            out.append(f"{name}: publisher keys changed")
+        if old:
+            out += changed(name, old, plugin, "versions", "renamedTo")
         for version, now in keyed(plugin["versions"], "version").items():
             label = f"{name}@{version}"
             was = former.get(version, {})
+            at = now["artifact"].partition("@")[0]
             if not was:
-                out.append(f"New version {label}")
+                out.append(f"New version {label} at {at}")
+            elif (before_at := was["artifact"].partition("@")[0]) != at:
+                out += [f"{label}: artifact was at {before_at}", f"{label}: artifact is now at {at}"]
             if now.get("yanked") != was.get("yanked"):
                 reason = now.get("yanked")
                 out.append(f"{label} taken down: {reason}" if reason else f"{label} put back")
-            if was and verdicts(was) != verdicts(now):
-                out.append(f"{label}: compat changed")
+            if was:
+                out += changed(label, was, now, "artifact", "yanked", "compat")
+                if verdicts(was) != verdicts(now):
+                    out.append(f"{label}: compat changed")
     return out
 
 

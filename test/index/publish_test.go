@@ -498,3 +498,85 @@ func TestThePlantedGitDirectoryIsNotRead(t *testing.T) {
 	p.write(map[string]string{"next/review/plugin-index/commit": "main"})
 	p.refuses("next/review", "review", "review", false, "", "the commit of the entries is not a commit id")
 }
+
+// reviewed runs review alone on two documents and what compose found, and returns the page and what a refusal says.
+func reviewed(t *testing.T, last, next entry, findings string) (page, refusal string) {
+	t.Helper()
+	dir := t.TempDir()
+	write := func(name string, data []byte) {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, d := range map[string]entry{"last.json": last, indexFile: next} {
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(d); err != nil {
+			t.Fatal(err)
+		}
+		write(name, b.Bytes())
+	}
+	write("findings.txt", []byte(findings))
+	var out, said strings.Builder
+	cmd := exec.CommandContext(t.Context(), "python3", "-I", "../../scripts/release/plugin_index.py", "review", dir, strings.Repeat("a", 40))
+	cmd.Stdout, cmd.Stderr, cmd.Env = &out, &said, []string{"PATH=" + os.Getenv("PATH")}
+	if err := cmd.Run(); err != nil {
+		return "", said.String()
+	}
+	return out.String(), ""
+}
+
+// catalogue is a document that review takes, with one plugin and the versions in it.
+func catalogue(serial int, versions ...entry) entry {
+	vs := []any{}
+	for _, v := range versions {
+		vs = append(vs, v)
+	}
+	return entry{"indexVersion": "1.0", "name": "project", "serial": serial, "expires": time.Now().UTC().Add(30 * 24 * time.Hour).Format(time.RFC3339),
+		"plugins": []any{entry{"id": "acme/x", "publisher": entry{"id": "acme", "url": "https://acme.example", "keys": []any{"k"}}, "title": "X",
+			"source": "https://git.example/x", "support": entry{"url": "https://git.example/x/issues"}, "versions": vs}}}
+}
+
+func listed(version, at string) entry {
+	d := "sha256:" + strings.Repeat("0", 64)
+	return entry{"version": version, "artifact": at + "@" + d, "manifestDigest": d, "license": "MIT", "runtimes": []any{}, "requires": entry{"definitions": entry{}}, "compat": []any{}}
+}
+
+// section is the text of one part of the page, line by line.
+func section(t *testing.T, page, title string) []string {
+	t.Helper()
+	_, rest, ok := strings.Cut(page, "### "+title+"\n\n<pre>\n")
+	text, _, end := strings.Cut(rest, "</pre>\n")
+	if !ok || !end {
+		t.Fatalf("the page has no part %s:\n%.2000s", title, page)
+	}
+	return strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+}
+
+// What an entry says of itself anywhere is a change that the approver reads in words, not in the difference alone.
+func TestTheReviewNamesEveryChangedField(t *testing.T) {
+	t.Parallel()
+	last := catalogue(1, listed("0.1.0", "oci://one.example/x"))
+	moved := listed("0.1.0", "oci://two.example/x")
+	moved["license"], moved["requires"] = "Apache-2.0", entry{"definitions": entry{"tools": []any{"0.1"}}}
+	next := catalogue(2, listed("0.2.0", "oci://three.example/x"), moved)
+	p := next["plugins"].([]any)[0].(entry)
+	p["source"], p["title"], p["description"] = "https://other.example/x", "Y", "new"
+	p["support"], p["publisher"] = entry{"email": "a@example.com"}, entry{"id": "acme", "url": "https://evil.example", "keys": []any{"k2"}}
+	page, refusal := reviewed(t, last, next, "")
+	if refusal != "" {
+		t.Fatal(refusal)
+	}
+	want := []string{"acme/x: description changed", "acme/x: publisher.keys changed", "acme/x: publisher.url changed", "acme/x: source changed",
+		"acme/x: support.email changed", "acme/x: support.url changed", "acme/x: title changed", "New version acme/x@0.2.0 at oci://three.example/x",
+		"acme/x@0.1.0: artifact was at oci://one.example/x", "acme/x@0.1.0: artifact is now at oci://two.example/x",
+		"acme/x@0.1.0: license changed", "acme/x@0.1.0: requires.definitions changed"}
+	if got := section(t, page, "Changes"); !slices.Equal(got, want) {
+		t.Errorf("the changes are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if page, refusal = reviewed(t, last, catalogue(2, listed("0.1.0", "oci://one.example/x")), ""); refusal != "" || !slices.Equal(section(t, page, "Changes"), []string{"none in the entries"}) {
+		t.Errorf("a renewal has changes: %s%s", refusal, page)
+	}
+}
