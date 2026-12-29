@@ -797,6 +797,49 @@ func TestTheKernelReadsTheReceiverOfASecret(t *testing.T) {
 	}
 }
 
+// The key of the model stands in a Secret of the site. The kernel mounts that one key beside its other references, in each
+// profile, and the row of the provider takes it from there. A site that names none has the row as before.
+func TestTheKeyOfTheModelIsInASecretOfTheSite(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	reg, _, _, err := dist.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const model = "kernel: {model: {url: \"https://models.example.com/v1\", id: m, price: {input: \"0\", cachedInput: \"0\", output: \"0\"}%s}}\n"
+	for profile, values := range map[string]string{"self-host-full": webhook, "aiops-only": read(t, serverChart+"/values-aiops-only.yaml")} {
+		for key, want := range map[string]string{", apiKey: {secret: aiops-model, key: token}": "${file:model-api-key}", "": "", ", apiKey: null": ""} {
+			in := map[string]any{}
+			if err := errors.Join(yaml.Unmarshal([]byte(values), &in), yaml.Unmarshal(fmt.Appendf(nil, model, key), &in)); err != nil {
+				t.Fatal(err)
+			}
+			text, err := yaml.Marshal(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			all := render(t, h, string(text))
+			volumes, _ := json.Marshal(charts.At(workloads(all)["aiops/kernel"], "spec", "template", "spec", "volumes"))
+			if has := strings.Contains(string(volumes), `{"secret":{"items":[{"key":"token","path":"model-api-key"}],"name":"aiops-model"}}`); has != (want != "") || !strings.Contains(string(volumes), `{"secret":{"name":"aiops-kernel"}}`) {
+				t.Errorf("%s with %q: the kernel mounts %s", profile, key, volumes)
+			}
+			config, _ := patch(t, all, "chart.patch.yml")["llm-provider-openai-compatible"]["config"].(map[string]any)
+			if got, _ := config["key"].(string); got != want {
+				t.Errorf("%s with %q: the key of the row is %q", profile, key, got)
+			}
+			if want != "" {
+				config["key"] = "the-key\n"
+			}
+			if _, err := reg.Modules["aiops/llm-provider-openai-compatible"].Plugin.(kernel.Plugin).Decode(config); err != nil {
+				t.Errorf("%s with %q: the row says %v", profile, key, err)
+			}
+		}
+	}
+}
+
+// helm upgrade --reuse-values gives the templates the values of the older release, which lack what is new since.
+func TestTheValuesOfAnOlderReleaseRender(t *testing.T) {
+	render(t, charts.New(t, serverChart, packaged...), read(t, serverChart+"/values-aiops-only.yaml"), "--set", "global.database=null,kernel.model.apiKey=null")
+}
+
 // An issuer or a model behind an authority of the site needs that one in the kernel, whose image has none.
 func TestTheAuthoritiesOfASite(t *testing.T) {
 	h := charts.New(t, serverChart, packaged...)
@@ -855,6 +898,9 @@ func TestTheServerChartRefuses(t *testing.T) {
 		"another profile":                  {webhook, "profile=dev", "profile"},
 		"a namespace with everything":      {webhook, "controlNamespace=aiops-backends", "namespace of its own"},
 		"the bundled store somewhere else": {webhook, "global.objectStore.endpoint=s3.example.com:443", "objectStore.bundled"},
+		"the key of the model itself":      {webhook, "kernel.model.apiKey=hidden", "names a Secret"},
+		"half a Secret of the model":       {webhook, "kernel.model.apiKey.secret=aiops-model", "one of the two is missing"},
+		"the key of no model":              {webhook, "kernel.model.apiKey.secret=aiops-model,kernel.model.apiKey.key=api-key", "kernel.model.url"},
 		"a database of no major version":   {webhook, "global.database.majorVersion=18.7", "global.database.majorVersion"},
 		"a remote plugin with no identity": {webhook + "plugins: {remote: [{name: a, image: \"r/a@sha256:" + strings.Repeat("3", 64) + "\", entrypoint: [/a]}]}\n", "a=b", "identitySecret"},
 	} {
@@ -1036,6 +1082,7 @@ func TestTheSecretsOfASite(t *testing.T) {
 	delete(refs, "telemetry-authorization") // which a running site issues
 	delete(refs, "platform-health")         // of a Secret that the chart makes from its values
 	delete(refs, "notices-url")             // which --notices writes, for kernel.notices
+	delete(refs, "model-api-key")           // of the Secret that kernel.model.apiKey names
 	kernel := have["aiops/aiops-kernel"]
 	if kernel["edge-url"] != "https://edge.example.com:8443" {
 		t.Errorf("an enrolment answers the address %q, want that of the first --edge-host", kernel["edge-url"])
@@ -1073,6 +1120,49 @@ func TestTheSecretsOfASite(t *testing.T) {
 		if out, err := run(args...); err == nil || out != "" {
 			t.Errorf("secrets.sh %q wrote %d bytes, %v", args, len(out), err)
 		}
+	}
+}
+
+// A site with a store of its own for secrets makes each Secret by the table of the install page, which has every key that
+// secrets.sh writes and the one that a running site issues, and no other. The page has it that the text of kek-key in the
+// file of secrets.sh is a form that the kernel takes.
+func TestTheInstallPageListsEverySecret(t *testing.T) {
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl is not installed")
+	}
+	out, err := secrets(t, "", "--database", "db.example.com:5432", "--passwords", filepath.Join(t.TempDir(), "p.sql"), "--platform-health", "https://pager.example.org/x", "--notices", "https://hooks.example.org/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"aiops/aiops-kernel telemetry-authorization": true}
+	for secret, data := range secretsOf(t, out) {
+		for key := range data {
+			want[secret+" "+key] = true
+		}
+	}
+	got, name := map[string]bool{}, regexp.MustCompile("`([^`]+)`")
+	for _, line := range strings.Split(read(t, root+"/docs/install/self-host-full.md"), "\n") {
+		cells := strings.Split(line, "|")
+		if !strings.HasPrefix(line, "| `aiops-") || len(cells) != 7 {
+			continue
+		}
+		where := name.FindAllStringSubmatch(cells[1], -1) // the Secret, then its namespaces
+		for _, ns := range where[1:] {
+			for _, key := range name.FindAllStringSubmatch(cells[2], -1) {
+				got[ns[1]+"/"+where[0][1]+" "+key[1]] = true
+			}
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("the page lists\n%q\nand the chart reads\n%q", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
+	}
+	reg, _, _, err := dist.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := base64.StdEncoding.EncodeToString([]byte(secretsOf(t, out)["aiops/aiops-kernel"]["kek-key"]))
+	if _, err := reg.Modules["aiops/kek-local-file"].Plugin.(kernel.Plugin).Decode(map[string]any{"key": text}); err != nil {
+		t.Errorf("the text of kek-key: %v", err)
 	}
 }
 

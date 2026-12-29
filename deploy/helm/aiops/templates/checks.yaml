@@ -34,9 +34,16 @@
 {{- end }}
 {{- if and .authorities (not (contains "-----BEGIN CERTIFICATE-----" .authorities)) }}{{ fail "\nkernel.authorities holds no certificate in PEM: it is the text itself, --set-file kernel.authorities=<file>." }}{{ end }}
 {{- if and .model.id (not .model.url) }}{{ fail "\nkernel.model.id has no kernel.model.url." }}{{ end }}
+{{- with .model.apiKey }}
+{{- if not (kindIs "map" .) }}{{ fail "\nkernel.model.apiKey is not the key itself, which Helm would keep in the release: it names a Secret and the key in it, {secret: <name>, key: <key>}." }}{{ end }}
+{{- if ne (empty .secret) (empty .key) }}{{ fail "\nkernel.model.apiKey names a Secret and the key in it, {secret: <name>, key: <key>}, and one of the two is missing." }}{{ end }}
+{{- if and .secret (not $.Values.kernel.model.url) }}{{ fail "\nkernel.model.apiKey has no kernel.model.url." }}{{ end }}
 {{- end }}
-{{- if not (regexMatch "^1[0-9]$" (toString .Values.global.database.majorVersion)) }}
-{{- fail (printf "\nglobal.database.majorVersion %v is no major version of PostgreSQL from 10 to 19, such as 16." .Values.global.database.majorVersion) }}
+{{- end }}
+{{- /* An upgrade with --reuse-values has the values of the older release, which know no version. */}}
+{{- $major := dig "database" "majorVersion" 16 .Values.global }}
+{{- if not (regexMatch "^1[0-9]$" (toString $major)) }}
+{{- fail (printf "\nglobal.database.majorVersion %v is no major version of PostgreSQL from 10 to 19, such as 16." $major) }}
 {{- end }}
 {{- $stack := list .Values.gateway.enabled .Values.metricsStore.enabled .Values.logsStore.enabled .Values.tracesStore.enabled .Values.profilesStore.enabled .Values.dashboardUi.enabled }}
 {{- if and (eq .Values.profile "self-host-full") (has false $stack) }}

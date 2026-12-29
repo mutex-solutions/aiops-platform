@@ -3,9 +3,9 @@
 // Package llmprovideropenaicompatible is the row llm-provider-openai-compatible: one upstream that
 // serves models over the OpenAI-compatible API, a server that the customer runs, a hosted one, or
 // a proxy in front of others (00-decisions.md section 2.1 row 13; 03-c3-kernel.md section 7). It
-// reaches the upstream through dialer and reads its key from secrets for each call, so no model is
-// called and no key is held while nobody asks. Only the dispatcher of llmProviders calls it, after
-// it has scrubbed the request.
+// reaches the upstream through dialer and reads its key from secrets for each call, unless the row config
+// has the key, so no model is called while nobody asks. Only the dispatcher of llmProviders calls it,
+// after it has scrubbed the request.
 package llmprovideropenaicompatible
 
 import (
@@ -34,6 +34,10 @@ type Config struct {
 	// BaseURL is the address of the API with its version, http or https, such as
 	// https://models.example.com/v1, with no user and no query.
 	BaseURL string `json:"baseURL"`
+	// Key is the key of the upstream for every tenant, normally a ${file:...} reference to a file that the
+	// deployment mounts. A line end behind it is no part of it. With it KeySecret is not read, so a key that
+	// was handed over before never stands in for it. An empty one, and so an empty file, is none.
+	Key string `json:"key"`
 	// KeySecret names the secret of the row, of the tenant that a call is for, that holds the key of
 	// the upstream. While there is no such secret a call carries no key, for a server that asks for
 	// none.
@@ -56,21 +60,34 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 		}
 		hc := dialer.Client(dialer.Key.Of(c), 0) // the context of a call bounds it
 		c.Defer("llm-provider-openai-compatible connections", func(context.Context) error { hc.CloseIdleConnections(); return nil })
-		p := wire.New(hc, wire.Config{BaseURL: strings.TrimRight(cfg.BaseURL, "/"), LimitField: cfg.LimitField, Key: key(secrets.Key.Of(c), cfg.KeySecret)})
+		p := wire.New(hc, wire.Config{BaseURL: strings.TrimRight(cfg.BaseURL, "/"), LimitField: cfg.LimitField, Key: key(secrets.Key.Of(c), cfg)})
 		return llmproviders.Key.Of(c).Register(c, cfg.Name, llmproviders.Bind(c, p))
 	},
 })
 
-// key returns the read of the secret name, "" where there is none.
-func key(s secrets.Secrets, name string) func(context.Context) (string, error) {
+// given returns the key of the row config, "" where it has none.
+func (cfg *Config) given() string { return strings.TrimRight(cfg.Key, "\r\n") }
+
+// isKey reports whether s can go in a header as a key.
+func isKey(s string) bool {
+	return s != "" && !strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r > '~' })
+}
+
+// key returns the read of the key: that of cfg or, where it has none, the secret that it names, "" where there
+// is no such secret.
+func key(s secrets.Secrets, cfg *Config) func(context.Context) (string, error) {
+	name, given := cfg.KeySecret, cfg.given()
 	return func(ctx context.Context) (string, error) {
+		if given != "" {
+			return given, nil
+		}
 		b, err := s.Get(ctx, name)
 		switch {
 		case errors.Is(err, secrets.ErrNotFound):
 			return "", nil
 		case err != nil:
 			return "", fmt.Errorf("read the secret %s: %w", name, err)
-		case len(b) == 0 || strings.ContainsFunc(string(b), func(r rune) bool { return r <= ' ' || r > '~' }):
+		case !isKey(string(b)):
 			return "", fmt.Errorf("the secret %s is no key: it is empty, or holds a space, a line end or a character outside ASCII", name)
 		}
 		return string(b), nil
@@ -86,7 +103,9 @@ func validate(cfg *Config) error {
 	case err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "":
 		return errors.New("baseURL must be an http or https URL with a host")
 	case u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
-		return errors.New("baseURL must hold no user, query or fragment: the key goes in the secret that keySecret names")
+		return errors.New("baseURL must hold no user, query or fragment: the key goes in key or in the secret that keySecret names")
+	case cfg.Key != "" && !isKey(cfg.given()):
+		return errors.New("key is no key: it is empty, or holds a space, a line end or a character outside ASCII")
 	case secrets.CheckName(cfg.KeySecret) != nil:
 		return errors.New("keySecret must be the name of a secret")
 	case cfg.LimitField != "max_tokens" && cfg.LimitField != "max_completion_tokens":

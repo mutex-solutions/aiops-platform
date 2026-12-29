@@ -49,7 +49,7 @@ func TestValidate(t *testing.T) {
 	good := map[string]any{"baseURL": "https://models.example.com/v1"}
 	for field, values := range map[string][]any{
 		"baseURL": {"", "models.example.com", "ftp://models.example.com", "https://", "https://u:hidden@models.example.com", "https://models.example.com?key=hidden", "https://models.example.com?", "https://models.example.com#hidden"},
-		"name":    {""}, "keySecret": {"", "a\nhidden"}, "limitField": {"", "hidden"},
+		"name":    {""}, "key": {"\n", "hidden hidden", "hid\nden\n"}, "keySecret": {"", "a\nhidden"}, "limitField": {"", "hidden"},
 	} {
 		for _, v := range values {
 			cfg := map[string]any{"baseURL": good["baseURL"]}
@@ -101,6 +101,28 @@ func TestTheKeyIsTheTenants(t *testing.T) {
 	}
 	if _, err := p.Complete(t.Context(), ask("a")); err == nil || len(got) != 4 {
 		t.Errorf("a call with no tenant = %v after %d calls, want an error and no call", err, len(got))
+	}
+}
+
+// A key in the row config, the content of a file that the deployment mounts, is that of every tenant. A secret that was
+// handed over before does not stand in for it.
+func TestTheKeyOfTheRowConfig(t *testing.T) {
+	var got []string
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("Authorization"))
+		_, _ = io.WriteString(w, done)
+	}))
+	defer s.Close()
+	r := around(t)
+	r.secrets.Seed("acme", llmprovideropenaicompatible.ID, "", "api-key", []byte("key-of-before"))
+	p, _ := provider(t, r, "openai-compatible", map[string]any{"baseURL": s.URL, "key": "key-of-the-site\n"})
+	for _, tenant := range []string{"acme", "globex"} {
+		if _, err := p.Complete(as(t, tenant), ask("a")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := "Bearer key-of-the-site|Bearer key-of-the-site"; strings.Join(got, "|") != want {
+		t.Errorf("the calls carried %q, want %q", strings.Join(got, "|"), want)
 	}
 }
 

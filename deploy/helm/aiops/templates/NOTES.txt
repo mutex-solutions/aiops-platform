@@ -54,8 +54,9 @@ NOT SET YET, each a value of the chart:
 
 {{ if .Values.gateway.enabled -}}
 Once the first tenant is there, some minutes after the first start, this makes the service tokens by which the
-kernel and the dashboards read the stores, and hands over the secrets of the directory, such as the key of the
-model in secrets/llm-provider-openai-compatible/api-key. AIOPS_API_TOKEN is the token of a person of
+kernel and the dashboards read the stores, and hands over the secrets of the directory
+{{- if not (include "aiops.modelSecret" .) }}, such as the key of the
+model in secrets/llm-provider-openai-compatible/api-key{{ end }}. AIOPS_API_TOKEN is the token of a person of
 kernel.people.admins:
   sh connect.sh --chart {{ .Values.controlNamespace }} --secrets secrets
 {{- if and (not .Values.kernel.telemetryDisabled) (not .Values.kernel.telemetryToken) }}

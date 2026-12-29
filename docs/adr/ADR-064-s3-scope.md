@@ -1329,6 +1329,15 @@ applies to a profile that is not a server profile (ADR-061:1153-1158). ADR-062 d
       row config names through a `file:` reference. It refuses its load
       when the file is missing, naming the file; the deployment writes the file (the test
       harness at S3, compose and Helm from S7). Upstream: none.
+    - **Note of 2026-12-29 on the form of the key** (decided under the owner's delegation of
+      2026-12-05). The file has the 32 bytes as they are, as before, or their standard base64
+      of 44 characters, for a store of secrets that takes text alone. The length tells the two
+      apart, both give the same key and the same key id, so a site may go from one to the other,
+      and a text that does not decode to exactly 32 bytes is refused, so no key gets shorter by
+      its text. A password of 32 characters is taken for the bytes, as it always was, and the
+      install page says not to use one. Alternatives: a second field of the row config
+      for the text, which the deployment then has to choose; and hexadecimal too, which adds a
+      form and no store that needs it. The set-up scripts go on to write the bytes.
     - Consumer that proves it: `secrets`.
     - **Definition note of 2026-12-22** (decided under the owner's delegation of
       2026-12-05).
