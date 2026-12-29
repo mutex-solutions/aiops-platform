@@ -224,7 +224,8 @@ func TestTheChartAddsThePodAnnotationsOfTheSite(t *testing.T) {
 	h := charts.New(t, serverChart, packaged...)
 	own := podAnnotations(render(t, h, webhook))
 	all := podAnnotations(render(t, h, webhook+
-		"podAnnotations: {example.com/team: platform, aiops/patch: of-the-site, aiops/config: of-the-site, aiops/alert-router: of-the-site}\n"))
+		"podAnnotations: &pods {example.com/team: platform, aiops/patch: of-the-site, aiops/config: of-the-site, aiops/alert-router: of-the-site}\n"+
+		"logsStore: {loki: {podAnnotations: *pods}}\ntracesStore: {podAnnotations: *pods}\ndashboardUi: {podAnnotations: *pods}\n")) // the chart does not render without them
 	for name := range ours {
 		ann, seen := all[name]
 		if !seen {
