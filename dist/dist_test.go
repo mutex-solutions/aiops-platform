@@ -98,7 +98,7 @@ func TestLoadHoldsTheCoreRowsAndTheirBindings(t *testing.T) {
 			t.Errorf("%s is missing from the module table", id)
 		}
 	}
-	if len(reg.Modules) != 132 || reg.LoaderConfig == nil || len(reg.Hooks) != 3 {
+	if len(reg.Modules) != 133 || reg.LoaderConfig == nil || len(reg.Hooks) != 3 {
 		t.Fatalf("%d modules, %d hooks", len(reg.Modules), len(reg.Hooks))
 	}
 	if !slices.Equal(man.RequiredRows, []string{"loader", "readiness", "reload", "restart-policy"}) ||

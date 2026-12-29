@@ -195,7 +195,7 @@ func TestDistributionHoldsTheReleaseTablePlusTheTestPlugins(t *testing.T) {
 	// rows of the two Slack bundles, and command-findings, command-signals and command-platform-health, command-change, command-lease and command-login; annotator with its consumer annotations-probe; reload-watch-files; and the toys of
 	// test/policy-bypass: freeze-toy, freeze-tree, rogue-approval and rogue-consumer; and the three plugins of the
 	// external harness, which the release holds back; and from 0.1.1 update-check (ADR-069), and web (ADR-072).
-	if len(d.Registry.Modules) != 207 {
+	if len(d.Registry.Modules) != 208 {
 		t.Fatalf("%d modules", len(d.Registry.Modules))
 	}
 	// The test table is the release table plus the test plugins, never the other way.

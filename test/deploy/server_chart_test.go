@@ -395,6 +395,40 @@ func TestTheGatewayWaitsForItsFirstFile(t *testing.T) {
 	}
 }
 
+// Every pod has the annotations of the site, those of the packaged charts by the values of these, and what the
+// chart writes on a pod itself stays.
+func TestTheAnnotationsOfTheSiteAreOnEveryPod(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	const site = webhook + "podAnnotations: &pods {example.com/team: platform, aiops/patch: theirs, aiops/config: theirs}\nlogsStore: {loki: {podAnnotations: *pods}}\ntracesStore: {podAnnotations: *pods}\ndashboardUi: {podAnnotations: *pods}\n"
+	more := []string{"--set", "oncallEngine.image=r/a@sha256:" + strings.Repeat("3", 64)}
+	of := func(all []charts.Resource) map[string]map[string]any {
+		out := map[string]map[string]any{}
+		for _, r := range all {
+			if charts.At(r, "spec", "template", "spec") != nil {
+				out[fmt.Sprint(charts.At(r, "metadata", "name"))], _ = charts.At(r, "spec", "template", "metadata", "annotations").(map[string]any)
+			}
+		}
+		return out
+	}
+	plain, with := of(render(t, h, webhook, more...)), of(render(t, h, site, more...))
+	if len(with) != 10 {
+		t.Errorf("the pods are %v", slices.Sorted(maps.Keys(with)))
+	}
+	for name, has := range with {
+		if has["example.com/team"] != "platform" {
+			t.Errorf("%s has the annotations %v", name, has)
+		}
+		for k, v := range plain[name] {
+			if has[k] != v {
+				t.Errorf("%s had %s: %v, and with those of the site %v", name, k, v, has[k])
+			}
+		}
+	}
+	if _, err := h.Render(t, "aiops", "aiops-backends", webhook+"podAnnotations: {a: b}\n", "--set", "kernel.image="+serverImage); err == nil || !strings.Contains(err.Error(), "podAnnotations does not reach") {
+		t.Errorf("a packaged chart with none of them: %v", err)
+	}
+}
+
 // The dashboards write their queries for the version of the server that the site names, as a number.
 func TestTheDashboardsKnowTheVersionOfTheDatabase(t *testing.T) {
 	h := charts.New(t, serverChart, packaged...)
