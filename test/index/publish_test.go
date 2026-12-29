@@ -508,6 +508,14 @@ func TestThePlantedGitDirectoryIsNotRead(t *testing.T) {
 	p.refuses("next/review", "review", "review", false, "", "the commit of the entries is not a commit id")
 }
 
+// script is plugin_index.py of the tree. The test reads it, or go test would keep a result of an older one.
+func script(t *testing.T) string {
+	t.Helper()
+	const at = "../../scripts/release/plugin_index.py"
+	readFile(t, at)
+	return at
+}
+
 // reviewed runs review alone on two documents and what compose found, and returns the page and what a refusal says.
 func reviewed(t *testing.T, last, next entry, findings string) (page, refusal string) {
 	t.Helper()
@@ -529,7 +537,7 @@ func reviewed(t *testing.T, last, next entry, findings string) (page, refusal st
 	}
 	write("findings.txt", []byte(findings))
 	var out, said strings.Builder
-	cmd := exec.CommandContext(t.Context(), "python3", "-I", "../../scripts/release/plugin_index.py", "review", dir, strings.Repeat("a", 40))
+	cmd := exec.CommandContext(t.Context(), "python3", "-I", script(t), "review", dir, strings.Repeat("a", 40))
 	cmd.Stdout, cmd.Stderr, cmd.Env = &out, &said, []string{"PATH=" + os.Getenv("PATH")}
 	if err := cmd.Run(); err != nil {
 		return "", said.String()
@@ -731,7 +739,7 @@ func TestTheLogTakesNoCommandFromAnEntry(t *testing.T) {
 		}
 	}
 	run := func(args ...string) string {
-		cmd := exec.CommandContext(t.Context(), "python3", append([]string{"-I", "../../scripts/release/plugin_index.py"}, args...)...)
+		cmd := exec.CommandContext(t.Context(), "python3", append([]string{"-I", script(t)}, args...)...)
 		cmd.Env = []string{"PATH=" + filepath.Join(dir, "bin") + string(os.PathListSeparator) + os.Getenv("PATH"), "GITHUB_ACTIONS=true"}
 		b, err := cmd.CombinedOutput()
 		if err == nil {
