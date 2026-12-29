@@ -111,6 +111,10 @@ func TestTheTableHandsOnTheFactoryOfTheRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	const fn = "func Remote() func(manifest []byte, limits launch.RemoteLimits, report func(string)) (kernel.Plugin, error) {\n\treturn "
+	const fresh = `reg.NewModules = func() (boot.ModuleTable, error) {
+		fresh, err := table()
+		return fresh.Modules, err
+	}`
 	for _, c := range []struct {
 		name  string
 		table []tablePlugin
@@ -122,7 +126,8 @@ func TestTheTableHandsOnTheFactoryOfTheRelease(t *testing.T) {
 	} {
 		src := siteGo(c.table, "")
 		if _, err := parser.ParseFile(token.NewFileSet(), "site.go", src, 0); err != nil ||
-			!bytes.Contains(src, []byte(fn+c.want+"\n}")) || !bytes.Contains(src, []byte("dist.Table(Remote(), Modules()...)")) {
+			!bytes.Contains(src, []byte(fn+c.want+"\n}")) || !bytes.Contains(src, []byte("dist.Table(Remote(), Modules()...)")) ||
+			!bytes.Contains(src, []byte(fresh)) {
 			t.Errorf("%s: %v\n%s", c.name, err, src)
 		}
 	}

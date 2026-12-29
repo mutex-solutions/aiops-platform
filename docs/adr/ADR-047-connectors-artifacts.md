@@ -6446,10 +6446,16 @@ scenario this is, and the reading that decision 84 left to the build.
 
       Taken: (a).
     - **The pack is in the home as `install` keeps it**: its files, its lock and its content under its digests,
-      admitted by `allowUnsigned`, with a statement of the suites that step 5 ran and of the scenario itself.
+      with a statement of the suites that step 5 ran and of the scenario itself. Drafts outside the reserved
+      owners use `allowUnsigned`.
       So its rows mount in the group of the pack, and their secrets and their runbook are the pack's. The rows
       are enabled with their own config, the default rows that read a store are off, and what the scenario
       sets is the endpoint of a `tool-mcp` row and the URL of a `notifier-webhook` row.
+      A `contrib/` draft is signed with a throwaway release key for that replay home alone
+      (decided under the owner's delegation of 2026-12-05). Replay of a signed reserved pack
+      from the index or `plugin verify` uses the original artifact and the binary's release
+      key, not the draft key. Both use install's signature check and kept files. `contrib/`
+      packs need that release signature; `aiops/` packs remain refused.
     - **Replay is held by the dialer.** `dialer-guarded` of the site refuses every address that is not of this
       host, whatever a config names, so no run of a scenario asks a live system. The database is that of
       `AIOPS_TEST_DSN`, else one that the toolbox starts, else the embedded engine. The object store is an

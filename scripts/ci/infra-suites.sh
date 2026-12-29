@@ -108,7 +108,8 @@ part1() {
 	)
 	suite ./test/dist "${cases[@]}"
 	# The connector scenario with the default pack and with the reference pack.
-	suite ./test/connector TestTheDefaultPackOnDSN TestTheReferencePackIsGreenOnDSN TestAPackOfEveryRowOnDSN TestAPackOfLargeAnswersOnDSN TestWhatTheScenarioCatchesOnDSN
+	suite ./test/connector TestTheDefaultPackOnDSN TestTheReferencePackIsGreenOnDSN TestContribReplayRequiresTheReleaseSignatureOnDSN TestAPackOfEveryRowOnDSN TestAPackOfLargeAnswersOnDSN TestWhatTheScenarioCatchesOnDSN
+	suite ./test/index TestTheIndexReplaysAReleaseSignedContribPackOnDSN
 	restart_short sql-postgres
 }
 

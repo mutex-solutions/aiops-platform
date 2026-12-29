@@ -96,6 +96,9 @@ func Run(ctx context.Context, q Request) (launch.ScenarioReport, error) {
 	if err := s.end(); err != nil {
 		fails = append(fails, err.Error())
 	}
+	if len(fails) == 0 && q.Progress != nil && s.published {
+		fmt.Fprintf(q.Progress, "connector scenario: replay passed for %s\n", p.id)
+	}
 	r.Failures = fails
 	return r, nil
 }

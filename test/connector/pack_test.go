@@ -135,6 +135,7 @@ func needsDatabase(t *testing.T) string {
 type desk struct {
 	*testing.T
 	work, home string
+	release    *boot.Release
 }
 
 func newDesk(t *testing.T) *desk {
@@ -143,7 +144,7 @@ func newDesk(t *testing.T) *desk {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &desk{t, t.TempDir(), t.TempDir()}
+	d := &desk{T: t, work: t.TempDir(), home: t.TempDir()}
 	trusted.Write(t, d.home, signed)
 	return d
 }
@@ -158,7 +159,7 @@ func (d *desk) run(dir string, args ...string) (code int, out, errOut string) {
 	var stdout, stderr bytes.Buffer
 	code = aiopsctl.Run(d.Context(), args, aiopsctl.Process{In: strings.NewReader(""), Out: &stdout, Err: &stderr, Dir: dir, Files: os.DirFS("/"),
 		Environ: []string{"PWD=" + dir, "AIOPS_HOME=" + d.home, "AIOPS_KEY_PASSWORD=test"}},
-		aiopsctl.Distribution{Registry: reg, Signed: signed, Limits: lim, Shipped: dist.Shipped(), Suites: suites(d.T)})
+		aiopsctl.Distribution{Registry: reg, Signed: signed, Release: d.release, Limits: lim, Shipped: dist.Shipped(), Suites: suites(d.T)})
 	return code, stdout.String(), stderr.String()
 }
 
@@ -194,6 +195,45 @@ func TestTheReferencePackIsGreenOnDSN(t *testing.T) {
 	dump := d.does(d.work, "profile", "render", "--profile", "aiops-only", "--dump")
 	if i := strings.Index(dump, "row connector-victorialogs:logs plugin=aiops/tool-mcp enabled=true"); i < 0 {
 		t.Errorf("the profile has no enabled row of the pack:\n%s", dump)
+	}
+}
+
+func TestContribReplayRequiresTheReleaseSignatureOnDSN(t *testing.T) {
+	needsDatabase(t)
+	d := newDesk(t)
+	dir := edit(t, "plugin.yaml", "example/connector-victorialogs", "contrib/connector-victorialogs")
+	file := filepath.Join(dir, "plugin.yaml")
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.WriteFile(file, []byte(strings.Replace(string(b), "{id: example}", "{id: contrib}", 1)), 0o644),
+		os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module github.com/mutex-solutions/aiops-platform/contrib/connector-victorialogs\n"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	// Packing must replay the draft without the private key of a release.
+	layout := filepath.Join(d.work, "artifact")
+	d.passes(d.checks(dir))
+	d.does(dir, "plugin", "pack", "--out", layout)
+	d.does(d.work, "key", "generate", "other")
+	_, signed, _, err := dist.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.release = trusted.Release(t, signed)
+	other := filepath.Join(d.work, "other-artifact")
+	if err := os.CopyFS(other, os.DirFS(layout)); err != nil {
+		t.Fatal(err)
+	}
+	d.does(d.work, "plugin", "sign", "--key", "other.key", "--out", other)
+	for _, artifact := range []string{layout, other} {
+		if code, _, stderr := d.run(d.work, "plugin", "verify", artifact); code != 1 || !strings.Contains(stderr, "check 5") {
+			t.Errorf("verify without the release signature: exit %d, %s", code, stderr)
+		}
+	}
+	trusted.SignPack(t, layout)
+	if out := d.does(d.work, "plugin", "verify", layout); !strings.Contains(out, "connector scenario") {
+		t.Errorf("verify did not run the connector scenario: %s", out)
 	}
 }
 
@@ -306,7 +346,7 @@ func TestTheLintOfAPack(t *testing.T) {
 		"a rule that records a series": {"", "content/rules/x.yaml", "groups: [{rules: [{record: a}]}]", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			d := &desk{t, d.work, d.home}
+			d := &desk{T: t, work: d.work, home: d.home}
 			var dir string
 			if c.file != "" {
 				if dir = edit(t, c.file, c.old, c.new); name == "a tool that writes" {

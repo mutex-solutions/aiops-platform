@@ -91,8 +91,12 @@ func gateRequest(ctx context.Context, src source, d ocispec.Descriptor) (launch.
 // recorded returns the statement of the attestation of d as it stands, unverified: the
 // unsigned statement that pack recorded, or the payload of the bundle that sign wrote.
 func recorded(ctx context.Context, src source, d ocispec.Descriptor) ([]byte, error) {
-	ms, err := referrers(ctx, src, d, signing.StatementType)
-	if err == nil && len(ms) > 0 && len(ms[0].Layers) == 1 {
+	ms, _ := referrers(ctx, src, d, signing.StatementType)
+	return recordedStatement(ctx, src, d, ms)
+}
+
+func recordedStatement(ctx context.Context, src source, d ocispec.Descriptor, ms []referrer) ([]byte, error) {
+	if len(ms) > 0 && len(ms[0].Layers) == 1 {
 		return fetch(ctx, src, ms[0].Layers[0])
 	}
 	bs, err := bundles(ctx, src, d, attestationURI)
@@ -450,7 +454,7 @@ func (l Library) admit(ctx context.Context, h Home, p string, src source, d ocis
 	if err != nil {
 		return err
 	}
-	if e := errorsOf(rd.Diagnostics); e != "" {
+	if e := texts(rd.Diagnostics); e != "" {
 		return refused("%s does not compose with the bundle of %s: %s", p, a.ID, e)
 	}
 	ch.Verdict, err = l.Box.Gate(ctx, launch.GateRequest{Entry: "plugin install", Manifest: a.file, Bundle: bundle,
@@ -474,16 +478,6 @@ func (l Library) admit(ctx context.Context, h Home, p string, src source, d ocis
 			def.ErrRebuildRequired, a.ID)
 	}
 	return nil
-}
-
-func errorsOf(ds []launch.Diagnostic) string {
-	var out []string
-	for _, d := range ds {
-		if !d.Warning {
-			out = append(out, d.Text)
-		}
-	}
-	return strings.Join(out, "; ")
 }
 
 // moduleOf reads module.json of in-process code a, its path, version and sum (ADR-047
@@ -921,7 +915,7 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 			}
 			base, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: r.Profile, Server: r.Profile != "cli", Aside: []string{layer, "aiops.patch.yml"}})
 			var patch []byte
-			if x := rowOf(base, r.Row); err == nil && errorsOf(base.Diagnostics) == "" && x != nil && x.Enabled == on {
+			if x := rowOf(base, r.Row); err == nil && texts(base.Diagnostics) == "" && x != nil && x.Enabled == on {
 				patch, _, err = profile.Forget(h.path(layer), func(id string) bool { return id == r.Row })
 			} else {
 				patch, err = profile.Enabled(h.path(layer), on, r.Row)
@@ -1093,7 +1087,7 @@ func view(h Home, cs []Change) (string, error) {
 // not compose (ADR-060 decision 17).
 func (l Library) composes(ctx context.Context, h Home, p string) (launch.Rendered, error) {
 	rd, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: p, Server: p != "cli"})
-	if e := errorsOf(rd.Diagnostics); err == nil && e != "" {
+	if e := texts(rd.Diagnostics); err == nil && e != "" {
 		err = refused("%s does not compose: %s", p, e)
 	}
 	return rd, err

@@ -619,6 +619,66 @@ func TestTableHandsOnTheFactoryOfTheTable(t *testing.T) {
 	}
 }
 
+func TestEachModuleTableHasItsOwnTenantTreesEntry(t *testing.T) {
+	reg, _, _, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reg.NewModules == nil {
+		t.Fatal("the release does not carry the module constructor")
+	}
+	const id = "aiops/tenant-trees"
+	root := kerneltest.New(t)
+	host, _ := kernel.EntryOf(root.Context())
+	entry := func(m boot.ModuleEntry) kernel.Entry {
+		t.Helper()
+		p, ok := m.Plugin.(kernel.Plugin)
+		if !ok || p.ID != id {
+			t.Fatalf("the table has no plugin %s", id)
+		}
+		// Read the entry without starting tenant trees.
+		p.Inject, p.Provides, p.Hooks, p.Decode = nil, nil, nil, nil
+		read := make(chan kernel.Entry, 1)
+		p.Apply = func(c *kernel.Context, _ any) error {
+			e, _ := kernel.EntryOf(c)
+			read <- e
+			return nil
+		}
+		if err := root.Plugin(p, nil).Await(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		var e kernel.Entry
+		select {
+		case e = <-read:
+		default:
+			t.Fatalf("the entry of %s was not read", id)
+		}
+		if e == host || e == (kernel.Entry{}) {
+			t.Fatalf("%s has no kernel entry of its own", id)
+		}
+		return e
+	}
+	seen := map[kernel.Entry]bool{entry(reg.Modules[id]): true}
+	for range 2 {
+		fresh, err := reg.NewModules()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fresh[id].ID != id || len(fresh) != len(reg.Modules) {
+			t.Fatal("a fresh table does not carry the same modules")
+		}
+		e := entry(fresh[id])
+		if seen[e] {
+			t.Fatalf("a fresh table shares the kernel entry for %s", id)
+		}
+		seen[e] = true
+		delete(fresh, id)
+		if reg.Modules[id].ID != id {
+			t.Fatal("a fresh table changed the original table")
+		}
+	}
+}
+
 // The generated module table sets only Plugin and Manifest; Module.Entry derives
 // Durable from the plugin's Spec so moduleTable and moduleSchemas see the
 // declarations, Catalog and Migrations of the built-in durable row.

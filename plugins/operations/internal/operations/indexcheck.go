@@ -259,7 +259,11 @@ func (l Library) artifact(ctx context.Context, c def.Caller, p index.Plugin, v i
 			finding(checkReview, true, "the row %s of %s offers %q: a reviewer signs off this list (07-c4-plugin-sdk.md section 9)", r.ID, toolPlugin, r.Config["allow"])
 		}
 	}
-	if len(o.Runtimes) == 0 {
+	reserved := reservedOwner(p.ID)
+	if len(o.Runtimes) == 0 && (key != nil || !reserved) {
+		if reserved {
+			ctx = l.replayArtifact(ctx, o.src, o.d)
+		}
 		bundle, err := fetchLayer(ctx, o.src, o.m, layerBundle)
 		if err != nil {
 			return index.Found{}, err
@@ -294,15 +298,17 @@ func (l Library) replay(ctx context.Context, c def.Caller, what string, files ma
 	}
 	name := scenarioOf(m.Requires.Definitions)
 	rep, err := l.Box.Scenario(ctx, launch.ScenarioRequest{Dir: dir, Name: name})
-	if errors.Is(err, launch.ErrNotCarried) {
+	switch {
+	case errors.Is(err, launch.ErrNotCarried):
 		say(c, "%s: the %s scenario is not evaluated: %v", what, name, err)
-		return nil
-	}
-	if err != nil {
+	case errors.Is(err, def.ErrRefused):
+		finding(checkScenario, false, "the %s scenario fails: %v", name, err)
+	case err != nil:
 		return err
-	}
-	for _, f := range rep.Failures {
-		finding(checkScenario, false, "the %s scenario fails: %s", name, f)
+	default:
+		for _, f := range rep.Failures {
+			finding(checkScenario, false, "the %s scenario fails: %s", name, f)
+		}
 	}
 	return nil
 }
@@ -349,9 +355,8 @@ func misstated(p index.Plugin, v index.Release, newest bool, file []byte) []stri
 // Under a reserved owner it is the release key that this binary carries, as for install
 // (ADR-067 decision 20).
 func (l Library) publisherKey(ctx context.Context, p index.Plugin, o opened) (*ecdsa.PublicKey, string, error) {
-	owner, _, _ := strings.Cut(p.ID, "/")
 	release := l.releaseKey(ctx)
-	reserved := owner == "aiops" || owner == "contrib"
+	reserved := reservedOwner(p.ID)
 	sigs, err := bundles(ctx, o.src, o.d, signURI)
 	if err != nil {
 		return nil, "", err
@@ -370,6 +375,7 @@ func (l Library) publisherKey(ctx context.Context, p index.Plugin, o opened) (*e
 		}
 	}
 	if reserved {
+		owner, _, _ := strings.Cut(p.ID, "/")
 		return nil, fmt.Sprintf("the owner %s is reserved: only the release key signs its artifacts, publisher.keys states it, and aiopsctl of a release carries it", owner), nil
 	}
 	return nil, fmt.Sprintf("no signature of %s verifies with a key of publisher.keys", o.d.Digest), nil
