@@ -118,7 +118,7 @@ func packs(ctx context.Context, dir, repo, prepared string, out io.Writer) error
 	// A new package may start private. Name them all, so that the run has to start again once.
 	var private []error
 	for _, p := range list {
-		if err := p.public(ctx, repo+"/"+p.ID); err != nil {
+		if err := readPublic(ctx, repo+"/"+p.ID, p.Version, p.all); err != nil {
 			private = append(private, fmt.Errorf("%s cannot be read without a login: make the package public and start this run again: %w", p.Artifact, err))
 		}
 	}
@@ -211,19 +211,26 @@ func (p *pack) read(ctx context.Context, name, repo string) error {
 	return nil
 }
 
-// A fresh client has no login. A pull must find both bundles through the registry's listing.
-func (p pack) public(ctx context.Context, to string) error {
+// A fresh client has no login. A pull must find the tag and the bundles in the registry's listing.
+func readPublic(ctx context.Context, to, tag string, all []ocispec.Descriptor) error {
 	src, err := remote.NewRepository(to)
 	if err != nil {
 		return err
 	}
 	src.PlainHTTP = os.Getenv("REGISTRY_PLAIN_HTTP") != ""
-	refs, err := registry.Referrers(ctx, src, p.all[0], bundleType)
+	d, err := src.Resolve(ctx, tag)
+	if err != nil {
+		return err
+	}
+	if d.Digest != all[0].Digest {
+		return fmt.Errorf("%s has digest %s, want %s", tag, d.Digest, all[0].Digest)
+	}
+	refs, err := registry.Referrers(ctx, src, d, bundleType)
 	if err != nil {
 		return err
 	}
 	kept := memory.New()
-	for i, d := range p.all {
+	for i, d := range all {
 		if i > 0 && !slices.ContainsFunc(refs, func(r ocispec.Descriptor) bool { return r.Digest == d.Digest }) {
 			return fmt.Errorf("no referrer %s", d.Digest)
 		}

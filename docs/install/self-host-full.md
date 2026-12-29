@@ -319,11 +319,37 @@ kernel:
         limits: {runBudgets: {incident/investigate: {steps: 60}}}
 ```
 
-**3. Start.** The archive of the release has the digest of the server image in its values.
+**3. Start.** The chart has the digest of the server image in its values. Use the chart version of your release. The
+version in these commands matches `Chart.yaml`. Charts are published to OCI only for final releases from `0.2.0` on.
+For earlier releases or candidates, skip the OCI commands.
+
+```sh
+helm install aiops oci://ghcr.io/mutex-solutions/charts/aiops --version 0.1.1 -n aiops-backends -f values.yaml
+```
+
+For an older release or a site without a network, use the `.tgz` from the release instead:
 
 ```sh
 helm install aiops aiops-0.1.1.tgz -n aiops-backends -f values.yaml
 ```
+
+To check the signature of a chart in the registry before you install it, save the project's
+[`docs/release.pub`](https://github.com/mutex-solutions/aiops-platform/blob/main/docs/release.pub) as `release.pub`:
+
+```sh
+cosign verify --key release.pub --insecure-ignore-tlog=true ghcr.io/mutex-solutions/charts/aiops:0.1.1
+```
+
+Omit `--version` to see the newest chart, or give a range to see the newest one that matches it:
+
+```sh
+helm show chart oci://ghcr.io/mutex-solutions/charts/aiops
+helm show chart oci://ghcr.io/mutex-solutions/charts/aiops --version '~0.2.0'
+```
+
+Use the OCI address directly with `helm pull` and `helm install`. For a chart dependency, use the parent address
+`oci://ghcr.io/mutex-solutions/charts` as its repository, and `aiops` or `aiops-agent` as its name. There is no index:
+`helm repo add` and `helm search repo` are for the older kind of repository and do not work with an OCI address.
 
 An issuer or a model with a certificate of your own authority needs `--set-file kernel.authorities=<file in PEM>` here and
 at each later upgrade, or the text under `kernel.authorities` of the values. The public ones stay trusted beside it. The
@@ -348,6 +374,12 @@ With `--secrets secrets` it also hands over the secrets of the plugins, each in 
 Without `kernel.model.apiKey` the key of the model is one of them, `secrets/llm-provider-openai-compatible/api-key`.
 
 Now add `telemetryToken: true` under `kernel` in `values.yaml` and keep it there: an upgrade without it ends the watch over the page path.
+
+```sh
+helm upgrade aiops oci://ghcr.io/mutex-solutions/charts/aiops --version 0.1.1 -n aiops-backends -f values.yaml
+```
+
+Or use the archive of the same release:
 
 ```sh
 helm upgrade aiops aiops-0.1.1.tgz -n aiops-backends -f values.yaml
@@ -453,12 +485,20 @@ On the host, trust the authority of the site, `tls/ca.pem` of the state director
 `aiops-authority`, and run `agent/install/install.sh --edge-url https://aiops.example.com:8443 --token-file <file>`.
 
 **The first cluster.** To send the metrics and logs of a Kubernetes cluster, install the chart `aiops-agent` there.
+As in part B, use the OCI form only for final releases from `0.2.0` on.
 
 ```sh
 aiopsctl agent token create > cluster.token
 kubectl create namespace telemetry
 kubectl -n telemetry create secret generic aiops-agent-token --from-file=token=cluster.token
 aiopsctl agent render --profile agent-k8s --edge-url https://aiops.example.com:8443 --cluster prod --ca <ca.pem> > agent.yaml
+helm install aiops-agent oci://ghcr.io/mutex-solutions/charts/aiops-agent --version 0.1.1 -n telemetry -f agent.yaml --set enrol.tokenSecret=aiops-agent-token
+```
+
+For the signature check, use `ghcr.io/mutex-solutions/charts/aiops-agent:<version>` with the same key. For an older
+release or a site without a network, use its archive:
+
+```sh
 helm install aiops-agent aiops-agent-0.1.1.tgz -n telemetry -f agent.yaml --set enrol.tokenSecret=aiops-agent-token
 ```
 

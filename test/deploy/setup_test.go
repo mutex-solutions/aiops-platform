@@ -929,6 +929,20 @@ func TestTheInstallPageNamesWhatThereIs(t *testing.T) {
 	if !strings.Contains(page, "aiops-agent") {
 		t.Error("the page does not name the chart aiops-agent")
 	}
+	for chart, commands := range map[string][]string{serverChart: {"install", "upgrade"}, agentChart: {"install"}} {
+		var metadata struct{ Name, Version string }
+		if err := yaml.Unmarshal([]byte(read(t, chart+"/Chart.yaml")), &metadata); err != nil {
+			t.Fatal(err)
+		}
+		for _, command := range commands {
+			prefix := "\nhelm " + command + " " + metadata.Name + " "
+			registry := strings.Index(page, prefix+"oci://ghcr.io/mutex-solutions/charts/"+metadata.Name+" --version "+metadata.Version+" ")
+			archive := strings.Index(page, prefix+metadata.Name+"-"+metadata.Version+".tgz ")
+			if registry < 0 || archive < registry {
+				t.Errorf("the page must show the registry and then the archive for helm %s %s %s", command, metadata.Name, metadata.Version)
+			}
+		}
+	}
 	// The values of part B and those for a site with stores of its own render.
 	h := charts.New(t, serverChart, packaged...)
 	for _, part := range []string{"platformHealth: {receiver: {secret", "  patch: |"} {
@@ -965,6 +979,12 @@ func TestTheInstallPageCanBeFollowed(t *testing.T) {
 	for _, name := range []string{"kernel.authorities", "--metrics ", "aiopsctl-<version>-linux-amd64.tar.gz", "global.database.majorVersion"} {
 		if !strings.Contains(page, name) {
 			t.Errorf("the page does not name %s", name)
+		}
+	}
+	for _, text := range []string{"final releases from `0.2.0` on", "cosign verify --key release.pub --insecure-ignore-tlog=true", "docs/release.pub",
+		"\nhelm show chart oci://ghcr.io/mutex-solutions/charts/aiops\n", "--version '~0.2.0'", "`helm repo add` and `helm search repo`"} {
+		if !strings.Contains(page, text) {
+			t.Errorf("the page does not say %q", text)
 		}
 	}
 }

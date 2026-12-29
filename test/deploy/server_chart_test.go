@@ -34,6 +34,7 @@ import (
 	updatecheck "github.com/mutex-solutions/aiops-platform/plugins/update-check"
 	oncallproviders "github.com/mutex-solutions/aiops-platform/sdk/def/oncallproviders/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 	"github.com/mutex-solutions/aiops-platform/test/internal/charts"
 )
 
@@ -1342,7 +1343,16 @@ func TestTheChartsOfAReleaseArePackaged(t *testing.T) {
 	if s, err := run(serverImage); err != nil {
 		t.Fatalf("%v: %s", err, s)
 	}
-	h.Chart = filepath.Join(out, "aiops-0.1.1.tgz")
+	version := func(chart string) string {
+		var m struct{ Version string }
+		if err := yaml.Unmarshal([]byte(read(t, chart+"/Chart.yaml")), &m); err != nil || m.Version == "" {
+			t.Fatalf("%s has no chart version: %v", chart, err)
+		}
+		return m.Version
+	}
+	serverVersion, agentVersion := version(serverChart), version(agentChart)
+	serverArchive, agentArchive := "aiops-"+serverVersion+".tgz", "aiops-agent-"+agentVersion+".tgz"
+	h.Chart = filepath.Join(out, serverArchive)
 	all, err := h.Render(t, "aiops", "aiops-backends", webhook)
 	if err != nil {
 		t.Fatal(err)
@@ -1351,8 +1361,8 @@ func TestTheChartsOfAReleaseArePackaged(t *testing.T) {
 		t.Errorf("the archive runs %v", got)
 	}
 	// Helm unpacks the charts that it packages, with every file as it was.
-	for archive, want := range map[string][]string{"aiops-0.1.1.tgz": {"aiops/THIRD_PARTY_LICENSES/SOURCES", "aiops/secrets.sh", "aiops/values-aiops-only.yaml", "aiops/charts/loki/charts/rollout-operator/Chart.yaml",
-		"aiops/charts/tempo/Chart.yaml", "aiops/charts/grafana/Chart.yaml"}, "aiops-agent-0.1.1.tgz": {"aiops-agent/THIRD_PARTY_LICENSES/Apache-2.0-LICENSE", "aiops-agent/values.schema.json", "aiops-agent/charts/k8s-monitoring/Chart.yaml"}} {
+	for archive, want := range map[string][]string{serverArchive: {"aiops/THIRD_PARTY_LICENSES/SOURCES", "aiops/secrets.sh", "aiops/values-aiops-only.yaml", "aiops/charts/loki/charts/rollout-operator/Chart.yaml",
+		"aiops/charts/tempo/Chart.yaml", "aiops/charts/grafana/Chart.yaml"}, agentArchive: {"aiops-agent/THIRD_PARTY_LICENSES/Apache-2.0-LICENSE", "aiops-agent/values.schema.json", "aiops-agent/charts/k8s-monitoring/Chart.yaml"}} {
 		b, err := exec.CommandContext(t.Context(), "tar", "-tzf", filepath.Join(out, archive)).Output()
 		if err != nil {
 			t.Fatal(err)
@@ -1366,6 +1376,34 @@ func TestTheChartsOfAReleaseArePackaged(t *testing.T) {
 			t.Errorf("%s holds a source of its values", archive)
 		}
 	}
+	t.Run("Helm reads the chart from an OCI registry", func(t *testing.T) {
+		reg := ocitest.New(t, ocitest.Options{})
+		goBin := filepath.Join(t.TempDir(), "release")
+		cmd := exec.CommandContext(t.Context(), "go", "build", "-o", goBin, "./tools/release")
+		cmd.Dir = root
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("release command: %v\n%s", err, b)
+		}
+		repo, layout := reg.Host+"/charts/aiops", filepath.Join(t.TempDir(), "layout")
+		for _, args := range [][]string{{"chart", h.Chart, layout}, {"push", "v" + serverVersion, layout + ":" + serverVersion, repo}} {
+			cmd := exec.CommandContext(t.Context(), goBin, args...)
+			cmd.Env = append(os.Environ(), "REGISTRY_PLAIN_HTTP=1", "REGISTRY_USER=", "REGISTRY_PASSWORD=")
+			if b, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("release %s: %v\n%s", args[0], err, b)
+			}
+		}
+		minor := serverVersion[:strings.LastIndexByte(serverVersion, '.')]
+		for _, more := range [][]string{nil, {"--version", "~" + minor + ".0"}} {
+			b, err := h.Run(t, append([]string{"show", "chart", "oci://" + repo, "--plain-http"}, more...)...)
+			if err != nil {
+				t.Fatalf("helm show chart %v: %v", more, err)
+			}
+			var m struct{ Name, Version string }
+			if err := yaml.Unmarshal([]byte(b), &m); err != nil || m.Name != "aiops" || m.Version != serverVersion {
+				t.Errorf("helm show chart %v: %v\n%s", more, err, b)
+			}
+		}
+	})
 }
 
 // An uninstall leaves the volumes of the site, those of the packaged charts too, and the notes say so with a

@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command release is what the scripts of scripts/release/ run (ADR-020 decision 13; ADR-060 decision 22). For
-// prepare.sh: the two phases of a release build, each for the image aiops and for aiops-contrib, between which
-// the script signs the two manifests with cosign, and the statement of where the files of the release come
-// from. For publish.sh alone, behind the confirmation of the owner: push and push-packs, which copy the
-// prepared layouts to a registry. Neither signs anything.
+// Command release serves scripts/release/ (ADR-020 decision 13; ADR-060 decision 22).
+// For prepare.sh it builds the two server images in phases, lays out and signs the charts,
+// and records where the release files come from. For publish.sh it copies the prepared
+// image, pack and chart layouts, and checks that the charts read without a login.
 //
 //	go run ./tools/release manifest <version> <modules> <work>    work/manifests/<image>.yaml
 //	go run ./tools/release link <version> <modules> <work>        work/images/<image>/, with work/manifests/<image>.yaml.sigstore.json and work/release.pub
 //	go run ./tools/release pack-sources <contrib>                 names of the data packs, before any suite runs
 //	go run ./tools/release packs <layouts> <repository>           packs.json, to the standard output
+//	go run ./tools/release chart <file.tgz> <layout>               a Helm OCI layout, tagged with the chart version
+//	go run ./tools/release sign-chart <layout>:<tag> <repository> <key> <public-key>   a verified signature in the layout
 //	go run ./tools/release push-packs <layouts> <repository> <packs.json>
 //	go run ./tools/release provenance <version> <commit> <files>  a statement on files/SHA256SUMS, to the standard output
 //	go run ./tools/release push <version> <layout> <repository>   what the layout holds, with the server image under the version
-//	go run ./tools/release push <version> <layout>:<tag> <repository>   the one image that the layout has under the tag
+//	go run ./tools/release push <version> <layout>:<tag> <repository>   the tagged artifact and its signature referrers
+//	go run ./tools/release check-charts <version> <layouts> <repository>   a read of both charts and signatures without a login
 //
 // modules is a directory in the download layout of the module proxy protocol. manifest adds the modules of the
 // repository at the version to it. The suites of every plugin run in each phase, on the stores that
@@ -38,6 +40,7 @@ import (
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/errdef"
+	"oras.land/oras-go/v2/registry"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/retry"
@@ -62,6 +65,10 @@ func run(ctx context.Context, args []string, out, log io.Writer) error {
 		return packSources(args[1], out)
 	case len(args) == 3 && args[0] == "packs":
 		return packs(ctx, args[1], args[2], "", out)
+	case len(args) == 3 && args[0] == "chart":
+		return chart(ctx, args[1], args[2])
+	case len(args) == 5 && args[0] == "sign-chart":
+		return signChart(ctx, args[1], args[2], args[3], args[4])
 	case len(args) == 4 && args[0] == "push-packs":
 		if args[3] == "" {
 			return errors.New("push-packs needs the prepared packs.json")
@@ -69,7 +76,7 @@ func run(ctx context.Context, args []string, out, log io.Writer) error {
 		return packs(ctx, args[1], args[2], args[3], out)
 	}
 	if len(args) != 4 {
-		return errors.New("usage: release manifest|link <version> <modules> <work>, release provenance <version> <commit> <files>, release push <version> <layout> <repository>, release pack-sources <contrib>, release packs <layouts> <repository>, or release push-packs <layouts> <repository> <packs.json>")
+		return errors.New("usage: release manifest|link <version> <modules> <work>, release provenance <version> <commit> <files>, release push <version> <layout>[:<tag>] <repository>, release pack-sources <contrib>, release packs <layouts> <repository>, release push-packs <layouts> <repository> <packs.json>, release chart <file.tgz> <layout>, release sign-chart <layout>:<tag> <repository> <key> <public-key>, or release check-charts <version> <layouts> <repository>")
 	}
 	if !version.MatchString(args[1]) {
 		return fmt.Errorf("%q is no version of a release, such as v0.1.0 or v0.1.0-rc.1", args[1])
@@ -79,6 +86,8 @@ func run(ctx context.Context, args []string, out, log io.Writer) error {
 		return provenance(args[1], args[2], args[3], out)
 	case "push":
 		return push(ctx, args[1], args[2], args[3], out)
+	case "check-charts":
+		return checkCharts(ctx, strings.TrimPrefix(args[1], "v"), args[2], args[3])
 	}
 	modules, err := filepath.Abs(args[2])
 	work, werr := filepath.Abs(args[3])
@@ -165,7 +174,7 @@ func each(build func(q builder.Request, name string) error) error {
 
 // push copies what the image layout at from holds into the repository to: the server image under the tag of the
 // version, and every other manifest by its digest alone, since the release artifact names them so. With a tag
-// behind a colon it copies the one image that the layout has under it. A tag that is there with another digest is refused.
+// behind a colon it copies the artifact under it and its bundle referrers. A tag with another digest is refused.
 // REGISTRY_USER and REGISTRY_PASSWORD are the login, and REGISTRY_PLAIN_HTTP is for a registry of a test.
 func push(ctx context.Context, version, from, to string, out io.Writer) error {
 	dir, image, one := strings.Cut(from, ":")
@@ -183,7 +192,11 @@ func push(ctx context.Context, version, from, to string, out io.Writer) error {
 	}
 	tagged := all[i]
 	if one {
-		all = []ocispec.Descriptor{tagged}
+		refs, err := registry.Referrers(ctx, src, tagged, bundleType)
+		if err != nil {
+			return err
+		}
+		all = append([]ocispec.Descriptor{tagged}, refs...)
 	}
 	return copyLayout(ctx, src, to, tag, tagged, all, out)
 }

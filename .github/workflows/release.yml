@@ -6,10 +6,10 @@ name: Release
 # A release takes two runs. The first one has no confirmation: the job prepare builds, signs and checks everything
 # and publishes nothing. Whoever is logged in can load an artifact of a run of a public repository, so what it keeps is
 # encrypted with the password of the release key. The sums, provenance, register report, images.txt and packs.json
-# lie beside it. The signed layouts in packs-<version>.tar.gz stay encrypted. The second run takes the words of
-# the owner, "publish <tag> to <images>", and the id of the first run. It publishes those files and builds none.
-# publish.sh compares the words again, and the sums with the signature of the release key. With any other
-# words neither job runs.
+# lie beside it. The signed layouts in packs-<version>.tar.gz and charts-<version>.tar.gz stay encrypted.
+# The second run takes the words of the owner, "publish <tag> to <images>", and the id of the first run.
+# It publishes those files and builds none. publish.sh checks the words and the signed sums again.
+# With any other words neither job runs.
 # Behind it the job announce starts publish-update.yml, by which the sites hear of the version (ADR-069 decision 17).
 #
 # The environment release holds the key of the project: RELEASE_KEY, RELEASE_PUBLIC_KEY and RELEASE_KEY_PASSWORD, as
@@ -115,7 +115,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write # the release of the repository
-      packages: write # the images and data packs
+      packages: write # the images, data packs and charts
       actions: read # the files of the run that prepared them
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
