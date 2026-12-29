@@ -14,12 +14,13 @@
 //
 // modules is a directory in the download layout of the module proxy protocol. manifest adds the modules of the
 // repository at the version to it. The suites of every plugin run in each phase, on the stores that
-// AIOPS_TEST_DSN and AIOPS_TEST_S3 name.
+// AIOPS_TEST_DSN and AIOPS_TEST_S3 name. link alone reads the key of the update check (updateKeyVar).
 package main
 
 import (
 	"bufio"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -90,7 +91,8 @@ func run(ctx context.Context, args []string, out, log io.Writer) error {
 	case "link":
 		key, err := os.ReadFile(filepath.Join(work, "release.pub"))
 		def, derr := os.ReadFile(filepath.Join("dist", "builder", "image.yaml"))
-		if err := errors.Join(err, derr); err != nil {
+		update, uerr := updateKey()
+		if err := errors.Join(err, derr, uerr); err != nil {
 			return err
 		}
 		return each(func(q builder.Request, name string) error {
@@ -101,12 +103,32 @@ func run(ctx context.Context, args []string, out, log io.Writer) error {
 				return err
 			}
 			q.Root, q.ModCache, q.Cache, q.Out, q.Progress = args[1], modules, filepath.Join(work, "cache"), filepath.Join(work, "images", name), log
-			q.Signed = &builder.Signed{Manifest: manifest, Bundle: bundle, Key: key, Definition: def}
+			q.Signed, q.UpdateKey = &builder.Signed{Manifest: manifest, Bundle: bundle, Key: key, Definition: def}, update
 			_, err = builder.Build(ctx, q)
 			return err
 		})
 	}
 	return fmt.Errorf("%q is no command", args[0])
+}
+
+// updateKeyVar names the file with the key of the update check of the one version, 64 hexadecimal characters, as
+// scripts/release/update_check_key.py derives it. With none the two servers have no key (ADR-069 decision 13).
+const updateKeyVar = "AIOPS_RELEASE_UPDATE_KEY"
+
+func updateKey() ([]byte, error) {
+	file := os.Getenv(updateKeyVar)
+	if file == "" {
+		return nil, nil
+	}
+	text, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	key, err := hex.DecodeString(strings.TrimSpace(string(text)))
+	if err != nil || len(key) != 32 {
+		return nil, fmt.Errorf("the file that %s names does not hold 64 hexadecimal characters", updateKeyVar) // never its text: the log is public
+	}
+	return key, nil
 }
 
 // each builds the two images of a release, one after the other: both on the same modules and stores.
@@ -179,7 +201,8 @@ func push(ctx context.Context, version, from, to string, out io.Writer) error {
 const repository = "https://github.com/mutex-solutions/aiops-platform"
 
 // provenance writes an in-toto statement of the SLSA provenance type on each file that SHA256SUMS of the
-// directory lists: the commit, the toolchain and the workflow that made them. The script signs it with the
+// directory lists: the commit, the toolchain and the workflow that made them, and whether the servers have the one
+// input that is not public, the key of the update check (ADR-069 decision 16). The script signs it with the
 // release key, as a blob, so no public log hears of it (ADR-020 decision 2).
 func provenance(version, commit, files string, out io.Writer) error {
 	if !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(commit) {
@@ -210,6 +233,7 @@ func provenance(version, commit, files string, out io.Writer) error {
 	return enc.Encode(map[string]any{"_type": "https://in-toto.io/Statement/v1", "subject": subjects, "predicateType": "https://slsa.dev/provenance/v1",
 		"predicate": map[string]any{
 			"buildDefinition": map[string]any{"buildType": repository + "/scripts/release/prepare.sh", "externalParameters": map[string]string{"version": version},
+				"internalParameters": map[string]bool{"updateCheckKey": os.Getenv(updateKeyVar) != ""},
 				"resolvedDependencies": []any{map[string]any{"uri": "git+" + repository, "digest": map[string]string{"gitCommit": commit}},
 					map[string]any{"uri": "pkg:golang/" + builder.Toolchain + "@" + builder.ToolchainVersion}}},
 			"runDetails": map[string]any{"builder": map[string]string{"id": by}, "metadata": map[string]string{"invocationId": run}}}})

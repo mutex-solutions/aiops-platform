@@ -399,6 +399,63 @@ func TestRunPassesTheRefsDirAsAFlag(t *testing.T) {
 	}
 }
 
+// The switch of the update check reaches its row from the environment alone, and names the variable that
+// turned it off (ADR-069 decision 8).
+func TestRunHandsTheUpdateCheckToItsRow(t *testing.T) {
+	h := home(t, "[]")
+	for _, c := range []struct {
+		env          map[string]string
+		mode, method string
+	}{
+		{nil, "on", "unknown"},
+		{map[string]string{"AIOPS_UPDATE_CHECK": "on", "DO_NOT_TRACK": "", "AIOPS_INSTALL_METHOD": "compose"}, "on", "compose"},
+		{map[string]string{"AIOPS_UPDATE_CHECK": "log", "AIOPS_INSTALL_METHOD": "helm"}, "log", "helm"},
+		{map[string]string{"AIOPS_UPDATE_CHECK": "false", "AIOPS_INSTALL_METHOD": "of the site"}, "off: AIOPS_UPDATE_CHECK", "unknown"},
+		{map[string]string{"AIOPS_UPDATE_CHECK": "on", "DO_NOT_TRACK": "1"}, "off: DO_NOT_TRACK", "unknown"},
+	} {
+		var flags map[string]string
+		stubBoot(t, func(_ context.Context, o boot.RunOptions) int { flags = o.Flags; return boot.ExitOK })
+		e, stderr, _ := env("--profile", "p", "--home", h)
+		e.Getenv = func(n string) string { return c.env[n] }
+		if code := Run(context.Background(), "aiops", e, distribution(t)); code != boot.ExitOK || flags["update-check"] != c.mode || flags["install-method"] != c.method {
+			t.Errorf("%v: exit %d, flags %v, want %q and %q: %s", c.env, code, flags, c.mode, c.method, stderr.String())
+		}
+	}
+}
+
+// The line of aiopsctl names a plain version above the one that runs, and nothing else that the file holds
+// reaches the terminal. cmd/aiopsctl holds that it stands on a terminal alone.
+func TestANewerVersionIsAPlainOneAboveTheOneThatRuns(t *testing.T) {
+	h := t.TempDir()
+	if got := newer(h); got != "" {
+		t.Errorf("with no file the line is %q", got)
+	}
+	for state, want := range map[string]string{
+		`{"version":"0.1.1","latest":"0.1.2","id":"x"}`: "0.1.2",
+		`{"version":"0.9.0","latest":"0.10.0"}`:         "0.10.0",
+		`{"version":"0.1.2-rc.1","latest":"0.1.2"}`:     "0.1.2",
+		`{"version":"0.1.2","latest":"0.1.2"}`:          "",
+		`{"version":"0.1.2","latest":"0.1.1"}`:          "",
+		`{"version":"0.1.1","latest":""}`:               "",
+		`{"version":"0.1.1","latest":"0.1.2-rc.1"}`:     "",
+		`{"version":"0.1.1","latest":"0.2"}`:            "",
+		`{"version":"0.1.1","latest":"0.1.2\u001b[2J"}`: "",
+		`{"version":"(devel)","latest":"0.1.2"}`:        "",
+		`{"version":"0.1.1","latest":"0.1.2"`:           "",
+	} {
+		if err := os.MkdirAll(filepath.Join(h, "run"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(h, "run", "update-check.json"), []byte(state), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := newer(h)
+		if (got == "") != (want == "") || want != "" && (!strings.HasPrefix(got, "aiops "+want+" is out") || !strings.HasSuffix(got, "/releases/tag/v"+want+"\n")) {
+			t.Errorf("for %s the line is %q, want one for %q", state, got, want)
+		}
+	}
+}
+
 // The status file carries each row's state and what it waits for (ADR-059 decision 31
 // as amended), and leaves the field out before boot has read the rows.
 func TestStatusFileCarriesTheRows(t *testing.T) {

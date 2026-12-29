@@ -675,8 +675,12 @@ Note of 2026-12-25, by the same rule: `plugins/jobs-queue` is measured with the 
 and the queues that join its client one after the other, which came from two lines (ADR-064, the notes
 of 2026-12-24 and 2026-12-25), 1,752 lines, so its cap is 2,000 for 1,700.
 
+Note of 2026-12-29, by the same rule: `internal/builder` is measured with the file that gives a release
+the key of its update check (ADR-069 decision 12), 4,955 lines, so its cap is 5,500 for 4,900.
+
 | Package | Measured | Cap |
 |---|---|---|
+| `internal/builder` | 4,955 | 5,500 |
 | `internal/vet` | 1,667 | 1,900 |
 | `plugins/http-server:plugins/http-server/internal/core` | 913 | 1,100 |
 | `plugins/jobs-queue:plugins/jobs-queue/internal/core` | 1,752 | 2,000 |

@@ -546,7 +546,7 @@ func refused(s *status.Status, trailer metadata.MD, framed bool) error {
 }
 
 // overrun says whether s is the refusal of a message over limit by a size limit of the
-// transport, in a text of grpc-go v1.82.1, and returns its size: the send limit of the
+// transport, in a text of grpc-go v1.83.2, and returns its size: the send limit of the
 // kernel side, or the receive limit of either side, as encoded or once decompressed by a
 // registered compressor, which reads one byte past the limit and names no size. A receive
 // limit refuses the message before any code reads it, and gRPC writes that status itself,

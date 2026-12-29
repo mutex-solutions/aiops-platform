@@ -131,7 +131,7 @@ func pluginRoot(t testing.TB, files map[string]string) string {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	files["go.mod"] = "module example.test/r\n\ngo 1.26.0\n\nrequire google.golang.org/protobuf v1.36.11\n"
+	files["go.mod"] = "module example.test/r\n\ngo 1.26.0\n\nrequire google.golang.org/protobuf v1.36.12\n"
 	files["go.sum"], files["tools/proto-roots.txt"] = string(sum), ".\n"
 	files["sdk/remote/remote.go"] = "package remote\n\n// Majors returns the majors of the protocol.\nfunc Majors() []uint32 { return []uint32{0} }\n"
 	for name, content := range files {
@@ -166,7 +166,7 @@ func TestGenerateReadsNothingOfTheMachine(t *testing.T) {
 		{"protoc-gen-go under a go.work", map[string]string{"go.work": "go 1.26.0\n\nuse .\n\nreplace google.golang.org/protobuf => ./fake\n",
 			"fake/go.mod": "module google.golang.org/protobuf\n\ngo 1.26.0\n", "fake/cmd/protoc-gen-go/main.go": workspace}, ""},
 		{"protoc-gen-go under GOFLAGS that name another go.mod", map[string]string{
-			"alt.mod":     "module example.test/r\n\ngo 1.26.0\n\nrequire google.golang.org/protobuf v1.36.11\n\nreplace google.golang.org/protobuf => ./fake\n",
+			"alt.mod":     "module example.test/r\n\ngo 1.26.0\n\nrequire google.golang.org/protobuf v1.36.12\n\nreplace google.golang.org/protobuf => ./fake\n",
 			"fake/go.mod": "module google.golang.org/protobuf\n\ngo 1.26.0\n", "fake/cmd/protoc-gen-go/main.go": workspace}, "-modfile=alt.mod"},
 		{"the default roots of the compiler", map[string]string{}, ""},
 	} {
@@ -180,8 +180,8 @@ func TestGenerateReadsNothingOfTheMachine(t *testing.T) {
 			t.Setenv("GOPROXY", "off")
 			fakeCompiler(t, "#!/bin/sh\nfor a; do case $a in --plugin=protoc-gen-go=*) \"${a#--plugin=protoc-gen-go=}\" --version;; esac; done\necho \"protoc at $0\"\nexit 1\n")
 			err := run(context.Background(), root, false)
-			if err == nil || !strings.Contains(err.Error(), "protoc-gen-go v1.36.11\n") {
-				t.Fatalf("the run: %v; want the protoc-gen-go of the pin, v1.36.11", err)
+			if err == nil || !strings.Contains(err.Error(), "protoc-gen-go v1.36.12\n") {
+				t.Fatalf("the run: %v; want the protoc-gen-go of the pin, v1.36.12", err)
 			}
 			_, at, _ := strings.Cut(err.Error(), "protoc at ")
 			rel, rerr := filepath.Rel(tmp, strings.TrimSpace(at))
@@ -575,9 +575,9 @@ func TestGlueBuildsOnGRPC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mod := "module example.test/x\n\ngo 1.26.0\n\nrequire (\n\tgoogle.golang.org/grpc v1.82.1\n\tgoogle.golang.org/protobuf v1.36.11\n" +
+	mod := "module example.test/x\n\ngo 1.26.0\n\nrequire (\n\tgoogle.golang.org/grpc v1.83.2\n\tgoogle.golang.org/protobuf v1.36.12\n" +
 		"\tgolang.org/x/net v0.59.0\n\tgolang.org/x/sys v0.48.0\n\tgolang.org/x/text v0.43.0\n" +
-		"\tgoogle.golang.org/genproto/googleapis/rpc v0.0.0-20260526163538-3dc84a4a5aaa\n)\n"
+		"\tgoogle.golang.org/genproto/googleapis/rpc v0.0.0-20260928230214-8a89bd6388cc\n)\n"
 	for name, content := range map[string]string{"go.mod": mod, "go.sum": string(sum), "zz_x.go": string(glued),
 		"x.go": "package x\n\ntype Req struct{}\n\ntype Res struct{}\n\ntype Res_Part struct{}\n"} {
 		if err := os.WriteFile(filepath.Join(d, name), []byte(content), 0o644); err != nil {
@@ -588,7 +588,7 @@ func TestGlueBuildsOnGRPC(t *testing.T) {
 	cmd.Dir = d
 	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod -tags=grpcnotrace", "GOPROXY=off", "GOWORK=off")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("the golden glue does not build on grpc-go v1.82.1: %v\n%s", err, out)
+		t.Fatalf("the golden glue does not build on grpc-go v1.83.2: %v\n%s", err, out)
 	}
 }
 

@@ -132,8 +132,9 @@ import (
 	p125 "github.com/mutex-solutions/aiops-platform/plugins/tool-runbook-fetch"
 	p126 "github.com/mutex-solutions/aiops-platform/plugins/tool-traces-query"
 	p127 "github.com/mutex-solutions/aiops-platform/plugins/tools"
-	p128 "github.com/mutex-solutions/aiops-platform/plugins/verify-alert-cleared"
-	p129 "github.com/mutex-solutions/aiops-platform/plugins/verify-readback"
+	p128 "github.com/mutex-solutions/aiops-platform/plugins/update-check"
+	p129 "github.com/mutex-solutions/aiops-platform/plugins/verify-alert-cleared"
+	p130 "github.com/mutex-solutions/aiops-platform/plugins/verify-readback"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -271,8 +272,9 @@ func Modules() []Module {
 		{Plugin: p125.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tool-runbook-fetch")},
 		{Plugin: p126.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tool-traces-query")},
 		{Plugin: p127.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tools")},
-		{Plugin: p128.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/verify-alert-cleared")},
-		{Plugin: p129.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/verify-readback")},
+		{Plugin: p128.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/update-check")},
+		{Plugin: p129.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/verify-alert-cleared")},
+		{Plugin: p130.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/verify-readback")},
 	}
 }
 

@@ -76,12 +76,16 @@ func TestNoHandleSeesZeroRows(t *testing.T) {
 	s := newSite(t)
 	want, plugins := schemas(t)
 	profile, enable, files := []string{"aiops-core", "aiops-base", "aiops-selfhost"}, "", map[string]string{}
-	base, err := os.ReadFile("../../dist/bundles/aiops-base/bundle.yaml")
-	if err != nil {
-		t.Fatal(err)
+	var shipped string // the rows that the profile has already
+	for _, bundle := range profile {
+		b, err := os.ReadFile("../../dist/bundles/" + bundle + "/bundle.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		shipped += string(b)
 	}
 	for _, id := range plugins {
-		if strings.Contains(string(base), "plugin: "+id+"\n") {
+		if strings.Contains(shipped, "plugin: "+id+"\n") || strings.Contains(shipped, "plugin: "+id+",") {
 			continue
 		}
 		// The bundle of the plugin itself holds its row, disabled and with a config that it takes.

@@ -106,6 +106,7 @@ var dirs = map[string]string{
 	"aiops/tenant-directory":                "plugins/tenant-directory",
 	"aiops/admin-api":                       "plugins/admin-api",
 	"aiops/tenant-lifecycle":                "plugins/tenant-lifecycle",
+	"aiops/update-check":                    "plugins/update-check",
 	"aiops/tenant-trees":                    "plugins/tenant-trees",
 	"aiops/identity":                        "plugins/identity",
 	"aiops/auth":                            "plugins/auth",

@@ -64,6 +64,10 @@ kernel:
   # The key telemetry-authorization of the Secret is `Bearer ` and a service token of the scope
   # metrics:write. Until it is there, the alert on the page path is off, and the notes say so.
   telemetryToken: false
+  # The update check: once a day, and first after a whole day of running, the server asks the project for its newest
+  # version (https://github.com/mutex-solutions/aiops-platform/blob/main/docs/update-check.md). "off" turns it off, and
+  # "log" writes the request to the log and sends nothing. YAML takes an off without quotes for false, which is off too.
+  updateCheck: "on"
   # What nobody can guess of a site; the notes name each that is not set, and what stands still without it.
   # The people of the site: the OpenID Connect issuer, as its tokens name it, the audience of the tokens,
   # the claim sub of each person who gets the roles tenant-admin and operator, and of each one with the role

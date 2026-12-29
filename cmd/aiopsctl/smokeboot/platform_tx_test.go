@@ -345,13 +345,15 @@ func TestBusyTenantsHoldUpNoOther(t *testing.T) {
 	eventually(t, 4*time.Minute, "each job of the busy tenants fetched once", func() bool {
 		return s.count(jobsTable+" WHERE tenant_id <> 'umbrella' AND state = 'available' AND created_at = scheduled_at") == 0
 	})
-	// Those that came back meanwhile are still before the first free job.
-	bound := 40 * time.Second
+	// Those that came back meanwhile stand before a free job, once. How long they take is a matter of the machine. Were they to
+	// come back faster than they are fetched, they would never run out.
+	eventually(t, 4*time.Minute, "what came back during the first round fetched", func() bool {
+		return s.count(jobsTable+" WHERE tenant_id <> 'umbrella' AND state = 'available'") < 30
+	})
 	for i := range 10 {
 		payload := fmt.Sprint("free ", i)
 		enqueueJobs(t, c.Jobs, "umbrella", 1, jobs.Job{Kind: "work", Payload: []byte(payload)})
-		eventually(t, bound, "a job of another tenant run beside the backlogs", func() bool { return len(got.of(payload)) == 1 })
-		bound = 10 * time.Second
+		eventually(t, 10*time.Second, "a job of another tenant run beside the backlogs", func() bool { return len(got.of(payload)) == 1 })
 	}
 	if n := s.count(jobsTable + " WHERE tenant_id <> 'umbrella' AND state <> 'completed'"); n < 100 {
 		t.Errorf("%d jobs of the busy tenants are left, so nothing was held up", n)

@@ -43,3 +43,6 @@ func ReleaseManifest(ctx context.Context, q Request, attested map[string]string)
 	}
 	return Manifest{Graph: pkgs, Licences: l.Modules, Pins: pins, Release: b.input, Site: b.site.Bindings, Contrib: b.contrib, Attested: attested}.Write()
 }
+
+// UpdateKeyGo is updateKeyGo.
+func UpdateKeyGo(version string, key []byte) []byte { return updateKeyGo(version, key) }

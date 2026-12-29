@@ -164,12 +164,12 @@ func TestDistBuildSignAndUse(t *testing.T) {
 	// strict-version check, since the release pipeline builds no gRPC module, and the
 	// build fails at the deny-list scan on the codec registration, whose exception
 	// names the version it was read at, the release's, which a site cannot add to.
-	rpc := bumpPlugin(t, src, echo, "rpc", "google.golang.org/grpc", "v1.82.1", "v1.82.2")
+	rpc := bumpPlugin(t, src, echo, "rpc", "google.golang.org/grpc", "v1.83.2", "v1.83.3")
 	allow = []string{"google.golang.org/grpc"}
 	_, _, err = build(t.TempDir(), rpc)
 	allow = nil
 	for _, want := range []string{"init deny-list: a global codec: google.golang.org/grpc/encoding.RegisterCodecV2 in google.golang.org/grpc/encoding/proto.init",
-		"; the exception names it at google.golang.org/grpc v1.82.1, the version it was read at, and this build links v1.82.2"} {
+		"; the exception names it at google.golang.org/grpc v1.83.2, the version it was read at, and this build links v1.83.3"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("a raise of gRPC with --allow-bump: the refusal lacks %q: %v", want, err)
 		}

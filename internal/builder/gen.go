@@ -116,6 +116,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/dist"
 	"github.com/mutex-solutions/aiops-platform/internal/egress"
 	"github.com/mutex-solutions/aiops-platform/internal/serve"
+	updatecheck "github.com/mutex-solutions/aiops-platform/plugins/update-check"
 	"github.com/mutex-solutions/aiops-platform/site/site"
 )
 
@@ -123,6 +124,13 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "egress" {
 		ctx, _ := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		os.Exit(egress.Run(ctx, os.Args[2:], os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "update-check" {
+		if err := updatecheck.Describe(os.Stdout, os.Getenv); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(boot.ExitInternal)
+		}
+		return
 	}
 	reg, signed, lim, err := site.Load()
 	if err != nil {

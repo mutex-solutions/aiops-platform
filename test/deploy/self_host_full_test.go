@@ -19,6 +19,8 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
+
+	updatecheck "github.com/mutex-solutions/aiops-platform/plugins/update-check"
 )
 
 const selfHost = compose + "/self-host-full"
@@ -47,7 +49,7 @@ func TestSelfHostFullIsDevAndNoMoreThanItSays(t *testing.T) {
 				differs = append(differs, k)
 			}
 		}
-		may := map[string][]string{"kernel": {"command", "networks"}, "kernel-db": {"volumes"}, "metrics-store": {"command", "networks", "volumes"}, "dashboard-ui": {"environment"}}[name]
+		may := map[string][]string{"kernel": {"command", "environment", "networks"}, "kernel-db": {"volumes"}, "metrics-store": {"command", "networks", "volumes"}, "dashboard-ui": {"environment"}}[name]
 		if !slices.Equal(differs, may) || len(s) != len(want) {
 			t.Errorf("%s differs from dev in %v, want %v", name, differs, may)
 		}
@@ -184,6 +186,65 @@ func TestPrepareTellsOfAnotherReceiver(t *testing.T) {
 		if err != nil || strings.Contains(out, "self-host-full.yaml up --detach --force-recreate metrics-store") != c.again {
 			t.Errorf("%q: %v, want a start of metrics-store: %v\n%s", c.args, err, c.again, out)
 		}
+	}
+}
+
+// What prepare.sh is given for the update check reaches the server, a later run keeps it, and .env never
+// stands without it (ADR-069 decision 8).
+func TestPrepareKeepsTheUpdateCheck(t *testing.T) {
+	_, home, state, all := answers(t)
+	kernel := mapping(t, compose+"/self-host-full.yaml")["services"].(map[string]any)["kernel"].(map[string]any)["environment"].(map[string]any)
+	// passed is what the server of the compose file reads, with the last line of .env for each variable, as Compose takes it.
+	passed := func() (mode, method, why string) {
+		env := map[string]string{}
+		for _, l := range strings.Split(read(t, state+"/.env"), "\n") {
+			name, value, _ := strings.Cut(l, "=")
+			env[name] = value
+		}
+		return updatecheck.Flags(func(name string) string {
+			value, _ := kernel[name].(string)
+			return os.Expand(strings.ReplaceAll(value, "§", "$"), func(s string) string { s, _, _ = strings.Cut(s, ":-"); return env[s] })
+		})
+	}
+	for i, c := range []struct{ check, track, mode, why string }{
+		{"", "", "on", ""},
+		{"off", "", "off", "AIOPS_UPDATE_CHECK"},
+		{"", "", "off", "AIOPS_UPDATE_CHECK"},
+		{"log", "", "log", ""},
+		{"", "", "log", ""},
+		{"on", "1", "off", "DO_NOT_TRACK"},
+		{"", "", "off", "DO_NOT_TRACK"},
+		{"", "0", "on", ""},
+	} {
+		t.Setenv("AIOPS_UPDATE_CHECK", c.check)
+		t.Setenv("DO_NOT_TRACK", c.track)
+		var more []string
+		if i == 0 {
+			more = all
+		}
+		out, err := prepared(t, home, state, more...)
+		if err != nil || strings.Count(out, "docs/update-check.md") != 1 {
+			t.Fatalf("run %d: %v: %s", i, err, out)
+		}
+		if mode, method, why := passed(); mode != c.mode || why != c.why || method != "compose" {
+			t.Errorf("run %d with %q and %q: the server is told %s by %q, installed by %s; want %s by %q", i, c.check, c.track, mode, why, method, c.mode, c.why)
+		}
+	}
+	// The operator may write the line into .env himself, behind the one that is there.
+	t.Setenv("DO_NOT_TRACK", "")
+	if err := os.WriteFile(state+"/.env", []byte(read(t, state+"/.env")+"AIOPS_UPDATE_CHECK=off\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := prepared(t, home, state); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if mode, _, _ := passed(); mode != "off" {
+		t.Errorf("a line of the operator in .env is lost: the check is %s", mode)
+	}
+	before := read(t, state+"/.env")
+	t.Setenv("AIOPS_UPDATE_CHECK", "on\nAIOPS_IMAGE=another")
+	if out, err := prepared(t, home, state); err == nil || !strings.Contains(out, "AIOPS_UPDATE_CHECK is ") || read(t, state+"/.env") != before {
+		t.Errorf("a value of two lines is taken: %v: %s", err, out)
 	}
 }
 

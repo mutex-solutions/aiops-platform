@@ -80,7 +80,7 @@ and the cluster its agent, as `docs/adr/ADR-005-charts.md` has it:
 admin --data-binary @$ESTATE/reader.kubeconfig "https://127.0.0.1:8081/v1/admin/secrets/aiops%2Ftool-kubernetes-read/cluster"
 aiopsctl agent render --profile agent-k8s --edge-url https://$EDGE:8443 --cluster shop-east --ca $SITE/tls/ca.pem > $LAB/agent.yaml
 export KUBECONFIG=$ESTATE/kubeconfig
-helm install aiops-agent <release>/aiops-agent-0.1.0.tgz -n telemetry --create-namespace -f $LAB/agent.yaml --set enrol.tokenSecret=<a Secret with shop-east.token>
+helm install aiops-agent <release>/aiops-agent-0.1.1.tgz -n telemetry --create-namespace -f $LAB/agent.yaml --set enrol.tokenSecret=<a Secret with shop-east.token>
 ```
 
 Add the row `- {id: "pillar-incident:tool-kubernetes-read", config: {kubeconfig: cluster}}` to

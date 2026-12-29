@@ -116,10 +116,9 @@ jobs:
         # github.com/mutex-solutions/aiops-platform/sdk/remotehost, nested at sdk/remotehost.
         # By the owner answers of 2026-12-04 on group 1 and the second of that date, answer
         # 4 (ADR-041 decision 35), it builds on every platform on which grpc-go, which it
-        # links, builds, the Unix socket form only on unix. grpc-go v1.82.1 does not build
-        # for plan9, a limit of grpc-go, so neither does the module. The package is named,
-        # since a pattern alone matches no package that the constraints exclude, and the
-        # build then passes.
+        # links, builds, the Unix socket form only on unix. The package is named, since a
+        # pattern alone matches no package that the constraints exclude, and the build then
+        # passes.
         working-directory: sdk/remotehost
         run: |
           go build ./...
@@ -222,7 +221,7 @@ jobs:
           go run ./tools/kernelcheck lines cmd/aiopsctl/smokeboot/intrees 100
           go run ./tools/kernelcheck lines cmd/aiopsctl/connector 1900
           go run ./tools/kernelcheck lines cmd/aiopsctl:internal/aiopsctl 300 smokeboot connector
-          go run ./tools/kernelcheck lines internal/builder 4900
+          go run ./tools/kernelcheck lines internal/builder 5500
           go run ./tools/kernelcheck lines plugins/operations 200 internal
           go run ./tools/kernelcheck lines plugins/operations/internal/operations 9500
           go run ./tools/kernelcheck lines plugins/operations/internal/index 900
@@ -462,6 +461,7 @@ jobs:
           go run ./tools/kernelcheck lines plugins/identity 100
           go run ./tools/kernelcheck lines plugins/identity-service-token 150
           go run ./tools/kernelcheck lines plugins/identity-site-operator 150
+          go run ./tools/kernelcheck lines plugins/update-check:plugins/update-check/internal/check 700 internal
           go run ./tools/kernelcheck lines plugins/identity-oidc:plugins/identity-oidc/internal/keys 500 internal
           go run ./tools/kernelcheck lines sdk/def/pii/v0 100 fake conformance
           go run ./tools/kernelcheck lines sdk/def/pii/v0/fake 200

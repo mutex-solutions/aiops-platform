@@ -62,6 +62,7 @@ type Request struct {
 	Input     []byte            // a release build: the release input
 	Contrib   []byte            // a release build of aiops-contrib: dist/contrib.yaml, which extends Input
 	Root      string            // a release build: the version of the root module
+	UpdateKey []byte            // a release build's second phase: the 32 bytes with which the server signs its update check; nil for none
 	ModCache  string            // the module source, in the download layout of the module proxy protocol
 	Mirrors   map[string]string // --mirror
 	AllowBump []string          // --allow-bump
@@ -1013,7 +1014,7 @@ func (b *build) link(ctx context.Context, res Result, pkgs []Package, l Licences
 	if b.release == nil {
 		ctlGo = g // the release aiopsctl, which the builder image holds
 	}
-	if _, err := g.Run(ctx, "build", "-trimpath", "-tags=grpcnotrace", "-o", res.Aiops, "./cmd/aiops"); err != nil {
+	if err := b.linkServer(ctx, g, res.Aiops); err != nil {
 		return res, err
 	}
 	var suites [][]Package // the graphs of the suite binaries that the release aiopsctl embeds

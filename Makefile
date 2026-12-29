@@ -573,7 +573,8 @@ cosign:
 # licence texts, the SBOMs and the MPL-2.0 sources, the charts, the Python SDK, the Go modules in the layout of a
 # module proxy, the sums and the provenance, both signed. RELEASE_VERSION is v0.1.0, or v0.1.0-rc.1 for a candidate;
 # RELEASE_IMAGES is the repository where the images will stand; RELEASE_WORK is a directory that is not there yet; and
-# AIOPS_RELEASE_KEY and AIOPS_KEY_PASSWORD are the release key. `make release-rehearsal` is the same with a key that it
+# AIOPS_RELEASE_KEY and AIOPS_KEY_PASSWORD are the release key. AIOPS_RELEASE_UPDATE_KEY may name the file with the key
+# of the update check of that version (scripts/release/update_check_key.py). `make release-rehearsal` is the same with a key that it
 # makes and throws away, and its files are for nobody. The CI job is release.yml, by hand alone.
 RELEASE_IMAGES ?= ghcr.io/mutex-solutions
 RELEASE_WORK   ?= $(RUNTIME_DIR)/release-$(RELEASE_VERSION)
@@ -1409,10 +1410,9 @@ check-steps:
 	cd sdk/remotehost && go build ./... && go vet ./... && go test -race -count=1 ./...
 	@# The owner answers of 2026-12-04 on group 1 and the second of that date, answer 4
 	@# (ADR-041 decision 35): sdk/remotehost builds on every platform on which grpc-go,
-	@# which it links, builds, the Unix socket form only on unix. grpc-go v1.82.1 does not
-	@# build for plan9, a limit of grpc-go, so neither does sdk/remotehost. The package is
-	@# named, since a pattern alone matches no package that the constraints exclude, and
-	@# the build then passes.
+	@# which it links, builds, the Unix socket form only on unix. The package is named, since a
+	@# pattern alone matches no package that the constraints exclude, and the build then
+	@# passes.
 	cd sdk/remotehost && GOOS=windows go build . ./... && GOOS=darwin go build . ./...
 	@# ADR-060 decision 42: the handshake freeze, in the module sdk/remote (ADR-063 decision 6).
 	cd sdk/remote && go test -count=1 ./handshake
@@ -1445,7 +1445,7 @@ check-steps:
 	$(KC) lines cmd/aiopsctl/smokeboot/intrees 100
 	$(KC) lines cmd/aiopsctl/connector 1900
 	$(KC) lines cmd/aiopsctl:internal/aiopsctl 300 smokeboot connector
-	$(KC) lines internal/builder 4900
+	$(KC) lines internal/builder 5500
 	@# ADR-061: the operations library, plugins/operations: the row package, internal/
 	@# skipped, and its internal package, with the client of the plugin manager
 	@# (ADR-067 decision 10), each. The exit cap follows ADR-063 decision 36. The internal
@@ -1721,6 +1721,7 @@ check-steps:
 	$(KC) lines plugins/identity 100
 	$(KC) lines plugins/identity-service-token 150
 	$(KC) lines plugins/identity-site-operator 150
+	$(KC) lines plugins/update-check:plugins/update-check/internal/check 700 internal
 	$(KC) lines plugins/identity-oidc:plugins/identity-oidc/internal/keys 500 internal
 	$(KC) lines sdk/def/pii/v0 100 fake conformance
 	$(KC) lines sdk/def/pii/v0/fake 200

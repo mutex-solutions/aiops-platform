@@ -1654,6 +1654,8 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
       no reading under this decision; its licence reading is ADR-063 decision 35's.
     - The deny-list reads server binaries (decision 11). The binary of decision 31, a
       plugin built on `sdk/remotehost` and the process of a remote plugin are none.
+    - Note of 2026-12-29: the pin moved to v1.83.2 for three advisories of grpc-go. The
+      four things were read again at that version, and the exception names it.
 37. **Tests.** A test that is committed before its code is marked as ADR-063 decision
     29 says. Each test of the first list fails on its base.
     - **The modules.** The served `go.mod` of each of the six. The zips of decision 29.
@@ -2683,3 +2685,26 @@ them. This says who runs them for a release, and how nothing is published by the
   `docs/install` alone, and no site starts from these: the service `alert-rules` mounts a script of the chart. The Compose file of a test
   stays out. `TestTheDeployArchiveIsWhole` packs it as the script does and looks for each name.
 - **Not verified:** no run of the workflow. It needs the default branch, a tag and the key.
+
+## Addition of 2026-12-29 (0.1.1, the key of the update check)
+
+Status: **accepted 2026-12-29 under the owner's delegation of 2026-12-05**, with ADR-069, whose decisions 12 to 17 have the
+reasons and the alternatives.
+
+- **The link of a release server may have one generated file more.** `Request.UpdateKey` is the key with which the server
+  signs its update check. With it `link` writes `cmd/aiops/update_check_key.go` into the scratch module just before `go build
+  ./cmd/aiops`, with the key masked, and removes it behind that, also when the build fails. The manifest is signed by then
+  and does not change, and neither do a module, a sum, the build list or the licences. No other binary that the builder links
+  is built with the file.
+- **Only `tools/release link` gives a key**, from the file that `AIOPS_RELEASE_UPDATE_KEY` names. `tools/release manifest`
+  and `aiopsctl dist build` give none. `update_check_key.py check` stops `prepare.sh` before the sums are signed when a
+  server does not sign as the version of the release, or when a file shows the key.
+- **The two servers of a release cannot be rebuilt byte for byte by a stranger**, since that file is not public. `aiopsctl`
+  can. The provenance says it: `internalParameters.updateCheckKey`.
+- **The release job has a step with a second secret and a third job.** The step behind the check of the tag alone has
+  `UPDATE_CHECK_MASTER` of the environment `release`, and derives the key of the one version from it. Without the secret, or for a
+  tag of a time before the check, the release goes on without a key. The job `announce`, behind `publish` and for no
+  candidate, may start `publish-update.yml` and do nothing else, and has neither the environment nor a checkout.
+  `TestTheReleaseJobPublishesOnTheOwnersWordAlone` holds the workflow to this.
+- **Not verified:** no run of the step, of `announce` or of `publish-update.yml`. They need the default branch, the secret and
+  a service that knows the app.

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 960" width="1200" height="960" role="img">
+<title>How your servers, one agent, your observability stack, aiops-platform and your team work together</title>
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e3f4ee"/><stop offset="1" stop-color="#fbf9f4"/></linearGradient></defs>
+<rect x="1.5" y="1.5" width="1197" height="957" rx="32" fill="url(#g)" stroke="#cfe5dc" stroke-width="3"/>
+<rect x="56" y="56" width="450" height="236" rx="26" fill="#ffffff" stroke="#cfe5dc" stroke-width="3"/>
+<rect x="714" y="56" width="430" height="236" rx="26" fill="#ffffff" stroke="#cfe5dc" stroke-width="3"/>
+<rect x="56" y="452" width="1088" height="168" rx="26" fill="#0b7a63" stroke="#0b7a63" stroke-width="3"/>
+<rect x="300" y="784" width="600" height="120" rx="26" fill="#ffffff" stroke="#cfe5dc" stroke-width="3"/>
+<rect x="92" y="196" width="378" height="66" rx="33" fill="#d8f0e8"/><circle cx="124" cy="229" r="10" fill="#0b7a63"/>
+<path d="M526 226H688" stroke="#0b7a63" stroke-width="7" stroke-linecap="round" fill="none"/><path d="M674 210l16 16-16 16" fill="none" stroke="#0b7a63" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M929 312V428" stroke="#0b7a63" stroke-width="7" stroke-linecap="round" fill="none"/><path d="M913 414l16 16 16-16" fill="none" stroke="#0b7a63" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M281 432V316" stroke="#0b7a63" stroke-width="7" stroke-linecap="round" fill="none"/><path d="M265 330l16-16 16 16" fill="none" stroke="#0b7a63" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M480 640V760" stroke="#0b7a63" stroke-width="7" stroke-linecap="round" fill="none"/><path d="M464 746l16 16 16-16" fill="none" stroke="#0b7a63" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M720 764V644" stroke="#0b7a63" stroke-width="7" stroke-linecap="round" fill="none"/><path d="M704 658l16-16 16 16" fill="none" stroke="#0b7a63" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<g font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" fill="#14231f">
+<g font-size="40" font-weight="700" text-anchor="middle">
+<text x="281" y="116">Your servers</text><text x="281" y="164">and clusters</text>
+<text x="929" y="116">Your Grafana®</text><text x="929" y="164">stack</text>
+<text x="600" y="526" font-size="48" fill="#ffffff">aiops-platform</text>
+<text x="600" y="858">Your team</text></g>
+<g font-size="36" text-anchor="middle">
+<text x="300" y="240" font-size="33" font-weight="600">one agent on each</text>
+<text x="929" y="240" fill="#556660">stores and dashboards</text>
+<text x="600" y="582" fill="#ffffff">one incident, its cause, a plan to repair</text>
+<text x="610" y="150" font-size="33">metrics,</text><text x="610" y="190" font-size="33">logs, traces</text></g>
+<g font-size="36">
+<text x="901" y="384" text-anchor="end">alerts, evidence</text>
+<text x="309" y="362">approved change,</text><text x="309" y="406">clusters only</text>
+<text x="456" y="712" text-anchor="end">cause and question</text>
+<text x="744" y="712">approval</text></g></g>
+</svg>

@@ -28,6 +28,7 @@ var outside = map[string][]string{
 	"storm-mode":         {"audit"},
 	"tenant-directory":   {"tenants"},
 	"tenant-lifecycle":   {"sql", "tenants", "audit"},
+	"update-check":       {"sql", "tenants", "audit"},
 }
 
 // Every plugin with a schema injects sql, tenants and audit, or 03-c3-kernel.md section 3 names it

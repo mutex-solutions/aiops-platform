@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump
-digest sha256:d91915f20b49bf31a1c6d250d01254ebe2e6570ae66be76d7055971fbf27f2a4
+digest sha256:ab70d074a156eaf56491e7d34c71472875196a37f91e4d9e4330f26d307bac1e
 roles all
 
 ##  (layer 0)
@@ -181,12 +181,12 @@ row telemetry-otlp plugin=aiops/telemetry-otlp enabled=false required=false grou
 
 row llm-gateway plugin=aiops/llm-gateway enabled=true required=false group=false roles=api,worker
   config {models: [{alias: "default", contextTokens: int(32768), model: "local", outputTokens: int(4096), price: {cachedInputPerMillion: "0", inputPerMillion: "0", outputPerMillion: "0"}, provider: "openai-compatible"}]}
-  # config set by layer 1 (bundle:aiops-dev) bundles/aiops-dev/bundle.yaml:18
+  # config set by layer 1 (bundle:aiops-dev) bundles/aiops-dev/bundle.yaml:20
 
 row llm-provider-openai-compatible plugin=aiops/llm-provider-openai-compatible enabled=true required=false group=false roles=api,worker
   config {baseURL: "http://localhost:8000/v1"}
-  # config set by layer 1 (bundle:aiops-dev) bundles/aiops-dev/bundle.yaml:17
-  # enabled set by layer 1 (bundle:aiops-dev) bundles/aiops-dev/bundle.yaml:17
+  # config set by layer 1 (bundle:aiops-dev) bundles/aiops-dev/bundle.yaml:19
+  # enabled set by layer 1 (bundle:aiops-dev) bundles/aiops-dev/bundle.yaml:19
 
 row tools plugin=aiops/tools enabled=true required=false group=false roles=api,worker
   config {}
@@ -347,6 +347,10 @@ row operations plugin=aiops/operations enabled=true required=false group=false r
 row identity-site-operator plugin=aiops/identity-site-operator enabled=true required=false group=false roles=api,edge,worker
   config {}
 
+row update-check plugin=aiops/update-check enabled=false required=false group=false roles=worker
+  config {}
+  # enabled set by layer 1 (bundle:aiops-dev) bundles/aiops-dev/bundle.yaml:18
+
 ## bundle:aiops-dev (layer 1)
 
 row llm-provider-replay plugin=aiops/llm-provider-replay enabled=false required=false group=false roles=api,worker
@@ -450,7 +454,7 @@ logs, read by the kernel: logs-query-http (bundle:aiops-datasources)
 on-call: none
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:540b5e478a76debe69763e0be9fc1fd1892b5f4b4e860b78dbe3bdbc467be00d is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:395e8dcd862e8c17cb11764d71f7addfde8e2548cd145e7d8529da11cc5c5e4b is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)

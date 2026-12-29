@@ -47,6 +47,29 @@ func TestTheGeneratedServerServesTheAllowList(t *testing.T) {
 	}
 }
 
+// The file with the key of the update check is in the main package while the server is linked, and gone after it, also
+// when the link fails. Without a key there is none (ADR-069 decision 12). The program that links is a shell here.
+func TestTheUpdateKeyIsThereForTheLinkAlone(t *testing.T) {
+	for _, c := range []struct {
+		key    []byte
+		end    string
+		during string
+	}{{nil, "0", ""}, {make([]byte, 32), "0", "update_check_key.go\n"}, {make([]byte, 32), "1", "update_check_key.go\n"}} {
+		dir := moduleDir(t, map[string]string{"build": "ls cmd/aiops > seen\nexit " + c.end + "\n"})
+		main := filepath.Join(dir, "cmd", "aiops")
+		if err := os.MkdirAll(main, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		b := &build{scratch: dir, q: Request{Root: "v0.1.1", UpdateKey: c.key}}
+		err := b.linkServer(t.Context(), Go{Bin: "sh", Dir: dir}, filepath.Join(dir, "out"))
+		seen, serr := os.ReadFile(filepath.Join(dir, "seen"))
+		left, lerr := os.ReadDir(main)
+		if (err == nil) != (c.end == "0") || serr != nil || string(seen) != c.during || lerr != nil || len(left) > 0 {
+			t.Errorf("the key %x, exit %s: %v, the link sees %q (%v) and leaves %v (%v)", c.key, c.end, err, seen, serr, left, lerr)
+		}
+	}
+}
+
 // The table that dist build writes, of a release and of a site, hands on its factory,
 // Proxy of the package that declares aiops/remote in one of the six release modules, in
 // one function more beside Modules, which the generated Load passes to dist.Table, and

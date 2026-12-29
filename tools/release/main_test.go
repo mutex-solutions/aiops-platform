@@ -39,6 +39,7 @@ func TestAVersionThatIsNone(t *testing.T) {
 // The statement has each file with its sum, and the commit, and a list that is none is refused.
 func TestTheProvenance(t *testing.T) {
 	dir, sum, commit := t.TempDir(), fmt.Sprintf("%x", sha256.Sum256([]byte("a"))), strings.Repeat("ab", 20)
+	t.Setenv(updateKeyVar, "")
 	write(t, filepath.Join(dir, "SHA256SUMS"), sum+"  a.tar.gz\n")
 	var out bytes.Buffer
 	if err := run(t.Context(), []string{"provenance", "v0.1.0-rc.1", commit, dir}, &out, &out); err != nil {
@@ -59,10 +60,36 @@ func TestTheProvenance(t *testing.T) {
 		st.Predicate.BuildDefinition.ResolvedDependencies[0].Digest["gitCommit"] != commit {
 		t.Errorf("the statement is %s, %v", out.String(), err)
 	}
+	t.Setenv(updateKeyVar, "a file")
+	var with bytes.Buffer
+	if err := run(t.Context(), []string{"provenance", "v0.1.0-rc.1", commit, dir}, &with, &with); err != nil || !strings.Contains(out.String(), `"updateCheckKey": false`) || !strings.Contains(with.String(), `"updateCheckKey": true`) {
+		t.Errorf("the statement does not say whether the servers have a key of the update check: %v\n%s\n%s", err, out.String(), with.String())
+	}
 	for _, text := range []string{"", "a.tar.gz\n", "zz  a.tar.gz\n"} {
 		write(t, filepath.Join(dir, "SHA256SUMS"), text)
 		if err := run(t.Context(), []string{"provenance", "v0.1.0", commit, dir}, &out, &out); err == nil {
 			t.Errorf("the sums %q are taken", text)
+		}
+	}
+}
+
+// The key of the update check is 32 bytes or none, and a file that holds something else is refused without its text.
+func TestTheKeyOfTheUpdateCheck(t *testing.T) {
+	t.Setenv(updateKeyVar, "")
+	if key, err := updateKey(); key != nil || err != nil {
+		t.Errorf("with no file: %x, %v", key, err)
+	}
+	file := filepath.Join(t.TempDir(), "key")
+	t.Setenv(updateKeyVar, file)
+	if _, err := updateKey(); err == nil {
+		t.Error("a file that is not there is taken for no key")
+	}
+	good := strings.Repeat("0a", 32)
+	for text, ok := range map[string]bool{good: true, good + "\n": true, "": false, good[2:]: false, good + "0a": false, "zz" + good[2:]: false} {
+		write(t, file, text)
+		key, err := updateKey()
+		if ok != (err == nil) || ok != bytes.Equal(key, bytes.Repeat([]byte{10}, 32)) || err != nil && text != "" && strings.Contains(err.Error(), text) {
+			t.Errorf("%q: %x, %v", text, key, err)
 		}
 	}
 }

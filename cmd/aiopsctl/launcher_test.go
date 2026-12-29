@@ -4,14 +4,19 @@ package main
 
 import (
 	"bytes"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/fstest"
+	"unsafe"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/dist"
+	"github.com/mutex-solutions/aiops-platform/internal/runfile"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
 
@@ -322,6 +327,72 @@ func TestABrokenHomeCLIProfile(t *testing.T) {
 			if !ran || !strings.Contains(r.errOut, want) || !strings.Contains(r.errOut, "shipped cli profile alone") {
 				t.Errorf("%s, %q: exit %d; stderr:\n%s", name, args, r.code, r.errOut)
 			}
+		}
+	}
+}
+
+// terminal is a pseudo-terminal: what a program writes to tty is read from master.
+func terminal(t *testing.T) (master, tty *os.File) {
+	t.Helper()
+	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Skipf("this machine gives no terminal: %v", err)
+	}
+	t.Cleanup(func() { _ = master.Close() })
+	var locked, n int32
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, master.Fd(), syscall.TIOCSPTLCK, uintptr(unsafe.Pointer(&locked))); errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, master.Fd(), syscall.TIOCGPTN, uintptr(unsafe.Pointer(&n))); errno != 0 {
+		t.Fatal(errno)
+	}
+	if tty, err = os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|syscall.O_NOCTTY, 0); err != nil {
+		t.Fatal(err)
+	}
+	return master, tty
+}
+
+// Behind the output of a command one line says that a newer version is out, once and at a terminal alone: a
+// command whose output or whose errors go into a pipe, as those of a script, says nothing of it (ADR-069
+// decision 5).
+func TestANewerVersionIsToldAtATerminalAlone(t *testing.T) {
+	d, err := released()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Release = &boot.Release{KeyID: "test-release"}
+	home := t.TempDir()
+	if err := runfile.Write(runfile.Dir(home), "update-check.json", []byte(`{"version":"0.1.1","latest":"0.1.2"}`)); err != nil {
+		t.Fatal(err)
+	}
+	const line = "aiops 0.1.2 is out, and this site runs 0.1.1: https://github.com/mutex-solutions/aiops-platform/releases/tag/v0.1.2"
+	for name, c := range map[string]struct{ outPiped, errPiped, tells bool }{"a terminal": {tells: true}, "the output in a pipe": {outPiped: true}, "the errors in a pipe": {errPiped: true}} {
+		master, tty := terminal(t)
+		from, pipe, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, errOut := tty, tty
+		if c.outPiped {
+			out = pipe
+		}
+		if c.errPiped {
+			errOut = pipe
+		}
+		var seen, piped bytes.Buffer
+		read := make(chan struct{}, 2)
+		go func() { _, _ = io.Copy(&seen, master); read <- struct{}{} }() // ends with an error once the terminal is closed
+		go func() { _, _ = io.Copy(&piped, from); read <- struct{}{} }()
+		run(t.Context(), []string{"nope"}, process{In: strings.NewReader(""), Out: out, Err: errOut, Environ: []string{"AIOPS_HOME=" + home}, Dir: "/", Files: os.DirFS("/")}, d)
+		_, _ = tty.Close(), pipe.Close()
+		<-read
+		<-read
+		_ = from.Close()
+		if seen.Len()+piped.Len() == 0 {
+			t.Errorf("%s: the command said nothing", name)
+		}
+		if strings.HasSuffix(seen.String(), "\n"+line+"\r\n") != c.tells || strings.Count(seen.String(), line) > 1 || strings.Contains(piped.String(), line) {
+			t.Errorf("%s: the terminal shows\n%s\nand the pipe has\n%s", name, seen.String(), piped.String())
 		}
 	}
 }

@@ -28,6 +28,10 @@ services:
     command: [--profile, self-host-full, --refs-dir, "${AIOPS_STATE}/refs", --patch, "${AIOPS_STATE}/patch/aiops.patch.yml"]
     environment:
       AIOPS_HOME: ${AIOPS_HOME}
+      # The update check (docs/update-check.md), which prepare.sh keeps in .env.
+      AIOPS_UPDATE_CHECK: ${AIOPS_UPDATE_CHECK:-}
+      DO_NOT_TRACK: ${DO_NOT_TRACK:-}
+      AIOPS_INSTALL_METHOD: compose
     # The container form of ADR-047 decision 15: the home, the references and the patch at
     # the paths that they have on the host, and the files of the gateway at the one path that
     # the row gateway-renderer and the proxy both know.

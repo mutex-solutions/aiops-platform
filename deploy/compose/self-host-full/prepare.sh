@@ -42,6 +42,10 @@ What this site has. Each needs all the options of its line, and none as the firs
   --notices <url|file>       the web address to which notifier-webhook posts the notices of incidents,
                              approvals and digests, or a file that holds it, since many hold a token
 
+Once a day the server asks the project for its newest version, and first after a whole day of running.
+AIOPS_UPDATE_CHECK=off in the environment turns that off, log shows the request in the log and sends nothing, and on
+turns it on again. DO_NOT_TRACK=1 turns it off whatever the other says. A later run keeps both.
+
 EOF
   "$here/../prepare.sh" --help
 }
@@ -308,6 +312,8 @@ Prove that the platform-health receiver reaches a person, with an aiopsctl whose
             aiopsctl platform-health test --url http://<address>:8080/alertmanager
 EOF
 fi
+check=$(grep -E '^(AIOPS_UPDATE_CHECK|DO_NOT_TRACK)=.' "$state/.env" | tr '\n' ' ')
+echo "Update check: ${check:-once a day, and first after a whole day, the server asks for the newest version. AIOPS_UPDATE_CHECK=off in front of this script turns it off }(https://github.com/mutex-solutions/aiops-platform/blob/main/docs/update-check.md)"
 echo "Both watchers of the page path run on this machine, so its loss tells nobody: a receiver or a monitor outside of it does."
 if [ -n "$old" ] && [ "$old" != "$(cat "$state/patch/aiops.patch.yml")" ]; then
   echo "The patch of the kernel is another one, which it reads at a start alone:"

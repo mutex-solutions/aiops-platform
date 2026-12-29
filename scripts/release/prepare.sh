@@ -11,7 +11,9 @@
 # version is v0.1.0 or v0.1.0-rc.1, and the repository is where the images will stand, for the charts name each by
 # its digest there. work is a directory that is not there yet. The environment has the test stores
 # (AIOPS_TEST_DSN, AIOPS_TEST_S3), COSIGN, the program, AIOPS_RELEASE_KEY, the file of the release key as cosign
-# generate-key-pair writes it with its public half beside it, and AIOPS_KEY_PASSWORD, its password.
+# generate-key-pair writes it with its public half beside it, and AIOPS_KEY_PASSWORD, its password. With
+# AIOPS_RELEASE_UPDATE_KEY, the file of update_check_key.py derive, the two servers have the key of the update check;
+# without it they never ask for a newer version (ADR-069 decision 13).
 set -euo pipefail
 export LC_ALL=C
 
@@ -26,6 +28,7 @@ version=$1 repository=$2 bare=${1#v}
 key=$(cd "$(dirname "$AIOPS_RELEASE_KEY")" && pwd)/$(basename "$AIOPS_RELEASE_KEY")
 pub=${key%.key}.pub
 [ -f "$key" ] && [ -f "$pub" ] || die "$key or $pub is not there"
+[ -z "${AIOPS_RELEASE_UPDATE_KEY:-}" ] || [ -f "$AIOPS_RELEASE_UPDATE_KEY" ] || die "AIOPS_RELEASE_UPDATE_KEY names no file"
 [ -z "$(git status --porcelain --untracked-files=no)" ] || die "the checkout has changes: a release is of a commit"
 commit=$(git rev-parse HEAD)
 mkdir "$3" || die "$3 is there already: a release is built from nothing"
@@ -148,6 +151,9 @@ make --no-print-directory python-dist AIOPS_RELEASE="$version" PYDIST="$work/pyt
 cp "$work"/python/*.whl "$work"/python/aiops_sdk-*.tar.gz "$files/"
 pack "python-sources-$bare.tar.gz" "$work/python" mpl-sources
 printf '%s\n' "$server" "$ctlimage" "$contrib" > "$files/images.txt"
+
+step "the update check: each server signs with the key of the version, which no file shows, or has none"
+python3 -I scripts/release/update_check_key.py check "$version" "$work"
 
 step "the sums, where the files come from, and their signatures"
 # The files are packed from these directories. The programs know the word of a private key, so its body is looked for.
