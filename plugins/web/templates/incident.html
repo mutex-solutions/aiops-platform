@@ -59,7 +59,7 @@
           {{with .Reason}}<div><dt>Why</dt><dd>{{.}}</dd></div>{{end}}
           {{with .Target}}<div><dt>Where</dt><dd>{{.}}</dd></div>{{end}}
           <div><dt>Asked by</dt><dd>{{name .Requester}} at {{template "at" .Created}}</dd></div>
-          <div><dt>Tier</dt><dd>{{.Tier}}</dd></div>
+          <div><dt>Level</dt><dd>L{{.Tier}}</dd></div>
           {{with .Undo}}<div><dt>Undo</dt><dd>{{.}}</dd></div>{{end}}
           <div><dt>Since</dt><dd>{{template "at" .Updated}}</dd></div>
           {{with .Warning}}<div><dt>Warning</dt><dd>{{.}}</dd></div>{{end}}

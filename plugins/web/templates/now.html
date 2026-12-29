@@ -10,10 +10,10 @@
     {{with .Tickets}}{{if .Note}}{{template "note" .Note}}{{else}}
     {{if .List}}<ul class="rows">
       {{range .List}}<li>
-        <span class="badge" title="Tier {{.Tier}}">T{{.Tier}}</span>
+        <span class="badge" title="Level {{.Tier}}">L{{.Tier}}</span>
         <div class="what">
           <a href="/ui/approvals/{{.ID}}">{{.Action}}{{with .Targets}} on {{.}}{{end}}</a>
-          <p class="quiet">{{name .Requester}} asks. Tier {{.Tier}}, approvals needed: {{.Quorum}}. The ticket ends at {{template "at" .Expires}}.</p>
+          <p class="quiet">{{name .Requester}} asks. Level {{.Tier}}, approvals needed: {{.Quorum}}. The ticket ends at {{template "at" .Expires}}.</p>
           {{with .Warning}}<p><span class="mark warn">{{.}}</span></p>{{end}}
         </div>
       </li>{{end}}
