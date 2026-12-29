@@ -431,9 +431,6 @@ func GateWith(c Composition, in GateInput) GateResult {
 			}
 		}
 	}
-	if in.trustErr != nil {
-		add([]RowResult{g.fail(CheckTrust, Row{ID: LoaderRowID}, RuleTrust, true, "%v", in.trustErr)})
-	}
 	// The rows of an installed artifact are evaluated disabled too: install, plugin check
 	// and plugin gate --against hold them so (ADR-060 decision 17).
 	for _, r := range c.Rows {

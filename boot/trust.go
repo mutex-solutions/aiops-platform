@@ -199,10 +199,7 @@ func WithTrust(home, files fs.FS, name string) (fs.FS, error) {
 		return home, nil
 	}
 	p, err := rel(name)
-	if err != nil {
-		return nil, err
-	}
-	return trustOverlay{FS: orNone(home), file: File{FS: orNone(files), Path: p}, name: name}, nil
+	return trustOverlay{FS: orNone(home), file: File{FS: orNone(files), Path: p}, name: name}, err
 }
 
 type trustOverlay struct {

@@ -410,9 +410,6 @@ func (r *run) run(ctx context.Context) int {
 	// (08-profiles-roadmap-adrs.md:455) is satisfied by boot's own mount. The gate
 	// reads what boot holds (bootInput), whose trust state boot prints at every boot.
 	in, lines := bootInput(o.Home, o.Profile, WithLoader(comp), mods, signed, o.Release, tie)
-	if in.trustErr != nil {
-		return r.fail(ExitRefused, "%v", in.trustErr)
-	}
 	for _, l := range append(lines, tied...) {
 		fmt.Fprintln(r.errw, l)
 	}

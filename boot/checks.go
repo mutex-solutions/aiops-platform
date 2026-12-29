@@ -48,8 +48,7 @@ type GateInput struct {
 	// result of the module tie (ADR-020 decision 12). Nil where no binary runs.
 	Tie map[string]Tie
 	// Trust is trust.yaml; nil where the entry point has none.
-	Trust    *Trust
-	trustErr error // an explicit site file that did not read stops admission
+	Trust *Trust
 	// Artifacts are the installed artifacts by plugin id.
 	Artifacts map[string]Artifact
 }

@@ -371,7 +371,7 @@ func TestRunRefusesAnUnreadableTrustOverride(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if code := Run(t.Context(), f.opt); code != ExitRefused || !strings.Contains(f.lastStatus().Detail, "/"+name) {
+			if code := Run(t.Context(), f.opt); code != ExitRefused || !strings.Contains(f.errb.String(), "error: denied: gate check 5 (Trust)") || !strings.Contains(f.errb.String(), "--trust /"+name) {
 				t.Fatalf("exit %d, status %+v, stderr %s", code, f.lastStatus(), f.errb.String())
 			}
 		})
