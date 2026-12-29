@@ -172,7 +172,7 @@ data:
     {{- end }}
     {{- if .notices }}
     # The classes are those of aiops-base.
-    - {id: notifier-webhook, config: {url: "${file:notices-url}", receives: [incidents, approvals, digests, pages]}}
+    - {id: notifier-webhook, config: {url: "${file:notices-url}", {{ range $k, $v := kindIs "map" .notices | ternary .notices dict }}{{ $k }}: {{ toJson $v }}, {{ end }}receives: [incidents, approvals, digests, pages]}}
     {{- end }}
     {{- if and .leases.enabled .clusterName }}
     # This cluster, read with the account of the pod and changed with the leases of its issuer (ADR-019).

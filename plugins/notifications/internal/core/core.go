@@ -126,9 +126,9 @@ type target struct {
 	receives []notifiers.Class
 }
 
-func (t target) takes(class notifiers.Class) error {
+func (t target) takes(ctx context.Context, class notifiers.Class) error {
 	switch {
-	case !slices.Contains(t.receives, class):
+	case !slices.Contains(t.receives, class) || !notifiers.Reaches(ctx, t.Notifier, class):
 		return notifiers.ErrNotReceived
 	case class == notifiers.Page && !t.can.Direct:
 		return notifiers.ErrNotDirect
@@ -209,7 +209,7 @@ func (r registry) Targets(ctx context.Context, class notifiers.Class) (out []str
 	}
 	away := r.d.table.Away(ctx) // before the names are read: a row that comes meanwhile is asked for once too often
 	for _, e := range r.d.table.All(ctx) {
-		if e.Value.takes(class) == nil {
+		if e.Value.takes(ctx, class) == nil {
 			out = append(out, e.Name)
 		}
 	}
@@ -273,7 +273,7 @@ func (d *dispatcher) find(ctx context.Context, name string, class notifiers.Clas
 		e, err = d.table.Lookup(ctx, name)
 	}
 	if err == nil {
-		err = e.Value.takes(class)
+		err = e.Value.takes(ctx, class)
 	}
 	return e, err
 }

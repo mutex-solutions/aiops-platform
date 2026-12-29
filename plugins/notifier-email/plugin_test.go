@@ -223,6 +223,11 @@ func TestWhoGetsTheMail(t *testing.T) {
 	sends(t, n, "acme", page("k1", "alice@example.com"))
 	sends(t, n, "globex", notice("k1"))
 	fails(t, n, notice("k2"), "no address in to for the tenant")
+	for tenant, want := range map[string]bool{"acme": false, "globex": true} {
+		if got := notifiers.Reaches(tenantsfake.As(t.Context(), tenant), n, notifiers.Incident); got != want {
+			t.Errorf("a notice of %s reaches somebody: %t, want %t", tenant, got, want)
+		}
+	}
 	got := s.relay.mails()
 	if len(got) != 2 || !slices.Equal(got[0].to, []string{"alice@example.com"}) || !slices.Equal(got[1].to, []string{"ops@globex.example"}) {
 		t.Errorf("the mails are %+v", got)

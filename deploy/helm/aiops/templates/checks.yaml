@@ -46,6 +46,13 @@
 {{- fail "\nkernel.model has a url, an id and a price of three numbers in quotes, each \"0\" for a model that costs nothing: a model with no price does not start (ADR-012 decision 7)." }}
 {{- end }}
 {{- if and .authorities (not (contains "-----BEGIN CERTIFICATE-----" .authorities)) }}{{ fail "\nkernel.authorities holds no certificate in PEM: it is the text itself, --set-file kernel.authorities=<file>." }}{{ end }}
+{{- if kindIs "map" .notices }}
+{{- if or (ne (len .notices) 1) (omit .notices "preset" "template") (and .notices.preset (not (has .notices.preset (list "discord" "teams")))) (not (or .notices.preset .notices.template)) (and .notices.template (not (kindIs "string" .notices.template))) }}
+{{- fail "\nkernel.notices is true, for the JSON object of this product, {preset: discord}, {preset: teams} or {template: '<JSON with {{title}} and {{body}} inside its strings>'}." }}
+{{- end }}
+{{- else if not (has (toString .notices) (list "true" "false" "<nil>")) }}
+{{- fail "\nkernel.notices is false, true, or a map with a preset or a template. The address is no value of the chart: secrets.sh --notices writes it into the Secret." }}
+{{- end }}
 {{- if and .model.id (not .model.url) }}{{ fail "\nkernel.model.id has no kernel.model.url." }}{{ end }}
 {{- with .model.apiKey }}
 {{- if not (kindIs "map" .) }}{{ fail "\nkernel.model.apiKey is not the key itself, which Helm would keep in the release: it names a Secret and the key in it, {secret: <name>, key: <key>}." }}{{ end }}

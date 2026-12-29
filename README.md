@@ -74,7 +74,8 @@ Helm](#on-a-kubernetes-cluster), or [beside the stores you already have](#beside
   site](docs/install/self-host-full.md#the-people-and-their-issuer) and two groups in it: who administers, and who
   approves;
 - a model behind an OpenAI-compatible API, hosted or your own, with its key and price;
-- a web address that takes a JSON message by POST, for the notices of incidents and approvals;
+- a web address that takes a JSON message by POST, or an incoming webhook of Discord or Microsoft Teams, for the
+  notices of incidents and approvals;
 - an https webhook outside of this machine, or a mail relay, that tells somebody when the platform itself is down.
 
 The install stops without the last one, unless you say `none`. Without the sign-in service nobody can use the site.

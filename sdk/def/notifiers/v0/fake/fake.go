@@ -364,7 +364,7 @@ func (r registry) Targets(ctx context.Context, class notifiers.Class) (out []str
 		return nil, err
 	}
 	for _, e := range r.a.table.All(ctx) {
-		if e.Value.takes(class) == nil {
+		if e.Value.takes(ctx, class) == nil {
 			out = append(out, e.Name)
 		}
 	}
@@ -373,9 +373,9 @@ func (r registry) Targets(ctx context.Context, class notifiers.Class) (out []str
 	return out, r.a.f.away
 }
 
-func (e entry) takes(class notifiers.Class) error {
+func (e entry) takes(ctx context.Context, class notifiers.Class) error {
 	switch {
-	case !slices.Contains(e.receives, class):
+	case !slices.Contains(e.receives, class) || !notifiers.Reaches(ctx, e.n, class):
 		return notifiers.ErrNotReceived
 	case class == notifiers.Page && !e.can.Direct:
 		return notifiers.ErrNotDirect
@@ -396,7 +396,7 @@ func (r registry) Notify(ctx context.Context, n notifiers.Notification) (string,
 	}
 	e, err := a.table.Lookup(ctx, n.Target)
 	if err == nil {
-		err = e.Value.takes(n.Class)
+		err = e.Value.takes(ctx, n.Class)
 	}
 	if err == nil {
 		err = ctx.Err()
