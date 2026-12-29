@@ -98,6 +98,18 @@ func TestPluginIndexSignsOnlyTheReviewedCandidate(t *testing.T) {
 			t.Errorf("%s has unexpected checkout settings", want.name)
 		}
 	}
+	// What compose uploaded is unpacked apart, and the files that a job needs are copied one by one by name.
+	for job, copies := range map[string]string{
+		"review":  `for f in index.json findings.txt commit; do cp "$RUNNER_TEMP/candidate/$f" "$RUNNER_TEMP/plugin-index/$f"; done`,
+		"publish": `cp "$RUNNER_TEMP/candidate/index.json" "$RUNNER_TEMP/plugin-index/index.json"`,
+	} {
+		steps := w.Jobs[job].Steps
+		i := slices.IndexFunc(steps, func(s indexWorkflowStep) bool { return strings.HasPrefix(s.Uses, "actions/download-artifact@") })
+		if i < 0 || i+1 == len(steps) || steps[i].With["path"] != "${{ runner.temp }}/candidate" ||
+			strings.TrimSpace(steps[i+1].Run) != "mkdir \"$RUNNER_TEMP/plugin-index\"\n"+copies {
+			t.Errorf("%s must unpack the candidate apart from its work and copy its files by name", job)
+		}
+	}
 	const script = `python3 -I platform/scripts/release/plugin_index.py `
 	review := w.Jobs["review"]
 	if step := namedIndexStep(t, review.Steps, "review"); step.ID != "review" || !strings.Contains(step.Run, script+`review "$RUNNER_TEMP/plugin-index" "$commit" >> "$GITHUB_STEP_SUMMARY"`) ||

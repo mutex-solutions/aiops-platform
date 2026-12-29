@@ -7,7 +7,7 @@ commit on the branch plugin-index of this repository (docs/plugin-index.md; ADR-
     python3 -I scripts/release/plugin_index.py tools DIR
     python3 -I scripts/release/plugin_index.py before DIR first|next|any
     python3 -I scripts/release/plugin_index.py compose REPO DIR [--check]
-    python3 -I scripts/release/plugin_index.py review DIR [COMMIT]
+    python3 -I scripts/release/plugin_index.py review DIR COMMIT
     python3 -I scripts/release/plugin_index.py sign DIR SHA256
     python3 -I scripts/release/plugin_index.py push DIR
     python3 -I scripts/release/plugin_index.py watch [--wait SECONDS]
@@ -195,6 +195,8 @@ def before(work, mode):
     elif mode == "first":
         raise Refused("the plugin-index branch is already there")
     repo = work / "git"
+    if repo.exists():
+        shutil.rmtree(repo)  # its config would choose where git fetches and pushes
     git(["init", "--quiet", "--bare", "--template=", repo], "the bare repository could not be initialized")
     if not refs:
         return
@@ -375,6 +377,8 @@ def candidate(work):
 
 
 def review(work, commit):
+    if not COMMIT_ID.fullmatch(commit):
+        raise Refused("the commit of the entries is not a commit id")
     data = candidate(work)
     doc, old, plugins, old_data, words = judge(work, data)
     sha = hashlib.sha256(data).hexdigest()
@@ -386,8 +390,7 @@ def review(work, commit):
         parent = (work / "parent").read_text(encoding="ascii").strip()
         if COMMIT_ID.fullmatch(parent):
             page += f"- Previous publication: [{parent}](https://github.com/{PLATFORM}/commit/{parent})\n"
-    if commit and re.fullmatch(r"[0-9a-fA-F]{40}", commit):
-        page += f"- Entries: [{commit}](https://github.com/mutex-solutions/aiops-plugin-index/commit/{commit})\n"
+    page += f"- Entries: [{commit}](https://github.com/mutex-solutions/aiops-plugin-index/commit/{commit})\n"
     diff = difflib.unified_diff(list(io.StringIO(old_data.decode("utf-8"))), list(io.StringIO(data.decode("utf-8"))),
                                 fromfile=LAST, tofile=INDEX)
     findings = work / "findings.txt"
@@ -530,8 +533,8 @@ def main(args):
             before(directory(work), mode)
         case ["compose", repo, work] | ["compose", repo, work, "--check"]:
             return compose(Path(repo).resolve(), directory(work), len(args) == 4)
-        case ["review", work, *commit] if len(commit) <= 1:
-            review(directory(work), commit[0] if commit else None)
+        case ["review", work, commit]:
+            review(directory(work), commit)
         case ["sign", work, sha]:
             sign(directory(work), sha)
         case ["push", work]:

@@ -79,7 +79,12 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: candidate
-          path: ${{ runner.temp }}/plugin-index
+          path: ${{ runner.temp }}/candidate
+      # Only these files: whatever else the artifact brought stays away from git and the key.
+      - name: candidate
+        run: |
+          mkdir "$RUNNER_TEMP/plugin-index"
+          for f in index.json findings.txt commit; do cp "$RUNNER_TEMP/candidate/$f" "$RUNNER_TEMP/plugin-index/$f"; done
       - name: before
         env:
           FIRST: ${{ inputs.first }}

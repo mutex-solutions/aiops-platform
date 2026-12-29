@@ -268,8 +268,8 @@ func (p *publication) copyCandidate(from, to string) {
 func (p *publication) prepare(run string, first bool) string {
 	p.t.Helper()
 	p.compose(run+"/compose", first)
-	p.copyCandidate(run+"/compose", run+"/review/plugin-index")
-	p.steps(run+"/review", "review", first, "", "before", "review")
+	p.copyCandidate(run+"/compose", run+"/review/candidate")
+	p.steps(run+"/review", "review", first, "", "candidate", "before", "review")
 	p.copyCandidate(run+"/compose", run+"/publish/candidate")
 	p.steps(run+"/publish", "publish", first, "", "candidate", "tools", "before")
 	output := strings.TrimSpace(p.read(run + "/review/outputs"))
@@ -418,8 +418,8 @@ func TestAnExpiredPublicationKeepsItsSerialAndAWithdrawalKeepsItsVersion(t *test
 		t.Errorf("the site does not report the reason for the withdrawal: %s", r.errOut)
 	}
 	p.compose("missing/compose", false)
-	p.copyCandidate("missing/compose", "missing/review/plugin-index")
-	p.steps("missing/review", "review", false, "", "before")
+	p.copyCandidate("missing/compose", "missing/review/candidate")
+	p.steps("missing/review", "review", false, "", "candidate", "before")
 	file := "missing/review/plugin-index/" + indexFile
 	var doc entry
 	if err := json.Unmarshal([]byte(p.read(file)), &doc); err != nil {
@@ -477,4 +477,24 @@ func TestPublicationRefusesLossOfContinuityOrUnreviewedBytes(t *testing.T) {
 	p.refuses("wrong-sums", "compose", "tools", false, "", "the signature does not verify")
 	p.write(map[string]string{assets + "SHA256SUMS.sigstore.json": sig, assets + newestArchive: p.read(assets+newestArchive) + " changed"})
 	p.refuses("wrong-archive", "compose", "tools", false, "", newestArchive+" does not match")
+}
+
+// A file of the artifact that nobody asked for never reaches git: a config beside the candidate would name the remote
+// that the last publication is read from.
+func TestThePlantedGitDirectoryIsNotRead(t *testing.T) {
+	p := newPublication(t)
+	p.entries()
+	p.publish("first", true)
+	const config = "[core]\n\tbare = true\n[url \"/nowhere/\"]\n\tinsteadOf = /\n"
+	p.compose("next/compose", false)
+	p.copyCandidate("next/compose", "next/review/candidate")
+	p.write(map[string]string{"next/review/candidate/git/config": config})
+	p.steps("next/review", "review", false, "", "candidate")
+	if _, err := os.Stat(p.path("next/review/plugin-index/git")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the job review took the planted directory into its work: %v", err)
+	}
+	p.write(map[string]string{"next/review/plugin-index/git/config": config})
+	p.steps("next/review", "review", false, "", "before", "review")
+	p.write(map[string]string{"next/review/plugin-index/commit": "main"})
+	p.refuses("next/review", "review", "review", false, "", "the commit of the entries is not a commit id")
 }
