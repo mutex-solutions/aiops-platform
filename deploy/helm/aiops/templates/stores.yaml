@@ -29,13 +29,13 @@ spec:
   template:
     metadata:
       labels: {{ include "aiops.selector" $l | nindent 8 }}
-      {{- $own := dict "aiops/config" ($config | sha256sum) }}
-      {{- if eq $role "metrics-store" }}
-      # It reads the file of the alert router at a start alone. What a Secret of the site holds is not
-      # seen here: after a change of it the operator starts the pod again.
-      {{- $_ := set $own "aiops/alert-router" (include "aiops.alertRouter" $ | sha256sum) }}
-      {{- end }}
-      {{- include "aiops.podAnnotations" (dict "root" $ "own" $own) | nindent 6 }}
+      annotations:
+        aiops/config: {{ $config | sha256sum }}
+        {{- if eq $role "metrics-store" }}
+        # It reads the file of the alert router at a start alone. What a Secret of the site holds is not
+        # seen here: after a change of it the operator starts the pod again.
+        aiops/alert-router: {{ include "aiops.alertRouter" $ | sha256sum }}
+        {{- end }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false

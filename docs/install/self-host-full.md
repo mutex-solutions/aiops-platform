@@ -191,9 +191,6 @@ kernel:
 Hosts and other clusters reach the service `gateway`, port 8443, under the name of `--edge-host`, so set
 `gateway.service.type: LoadBalancer` or forward TCP to it: the TLS ends in the gateway. A cluster that watches itself needs no load balancer.
 
-`podAnnotations` puts annotations of yours on every pod, such as those of a service mesh. The comment at the value
-in `values.yaml` of the chart shows how the three packaged charts get them.
-
 **3. Start.** The archive of the release has the digest of the server image in its values.
 
 ```sh

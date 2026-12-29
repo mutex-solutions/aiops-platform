@@ -31,15 +31,6 @@ profile: self-host-full
 platformHealth:
   receiver: # none is not the default
 
-# Annotations for every pod that the chart makes, such as those of an admission policy or a service mesh. What the
-# chart itself writes on a pod stays. The three packaged charts read their own values alone, so give them the same
-# ones, or others. The chart does not render while one has none:
-#   podAnnotations: &pods {example.com/team: platform}
-#   logsStore: {loki: {podAnnotations: *pods}}
-#   tracesStore: {podAnnotations: *pods}
-#   dashboardUi: {podAnnotations: *pods}
-podAnnotations: {}
-
 global:
   # The major version of the PostgreSQL server of the site, by which the dashboards write their queries on it.
   database: {majorVersion: 16}

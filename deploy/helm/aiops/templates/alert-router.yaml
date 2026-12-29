@@ -61,7 +61,6 @@ spec:
   template:
     metadata:
       labels: {app.kubernetes.io/name: alert-rules, app.kubernetes.io/instance: {{ .Release.Name }}}
-      {{- with include "aiops.podAnnotations" (dict "root" $) }}{{ . | nindent 6 }}{{ end }}
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false

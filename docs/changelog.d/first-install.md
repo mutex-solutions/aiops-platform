@@ -1,6 +1,5 @@
 ### Added
 
-- **`podAnnotations`** adds annotations to every pod of the chart. See #27.
 - **A notice before the certificate of the gateway ends**, 30 days ahead, with the command that renews it. See #20.
 - **The public address answers at `/`** with a small page that says what runs there. See #17.
 

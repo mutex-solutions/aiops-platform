@@ -38,12 +38,6 @@
 {{- if not (regexMatch "^1[0-9]$" (toString .Values.global.database.majorVersion)) }}
 {{- fail (printf "\nglobal.database.majorVersion %v is no major version of PostgreSQL from 10 to 19, such as 16." .Values.global.database.majorVersion) }}
 {{- end }}
-{{- /* A packaged chart reads its own values alone, so the annotations of the site stand there too. */}}
-{{- if .Values.podAnnotations }}
-{{- range $key, $has := dict "logsStore.loki.podAnnotations" (or (not .Values.logsStore.enabled) .Values.logsStore.loki.podAnnotations) "tracesStore.podAnnotations" (or (not .Values.tracesStore.enabled) .Values.tracesStore.podAnnotations) "dashboardUi.podAnnotations" (or (not .Values.dashboardUi.enabled) .Values.dashboardUi.podAnnotations) }}
-{{- if not $has }}{{ fail (printf "\npodAnnotations does not reach the pod of a packaged chart: give the same annotations as %s, or others." $key) }}{{ end }}
-{{- end }}
-{{- end }}
 {{- $stack := list .Values.gateway.enabled .Values.metricsStore.enabled .Values.logsStore.enabled .Values.tracesStore.enabled .Values.profilesStore.enabled .Values.dashboardUi.enabled }}
 {{- if and (eq .Values.profile "self-host-full") (has false $stack) }}
 {{- fail "\nthe profile self-host-full needs the gateway, the four stores and the dashboards. For a site that has its own, use -f values-aiops-only.yaml." }}
