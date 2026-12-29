@@ -61,15 +61,19 @@ model, the stores and the cluster, and `make acceptance` runs all of that test w
 
 | Your pull request | What runs |
 |---|---|
-| Documents alone, with this guide, the change log and the issue forms | Hygiene and secret scan, and the jobs whose tests read documents |
-| Anything else, and every push to `main` | Every job of [ci.yml](.github/workflows/ci.yml) |
+| `docs`: Documents alone, with this guide, the change log and the issue forms | Hygiene and secret scan, and the jobs whose tests read documents |
+| `chart`: Server chart sources and deployment tests, with or without documents, except inputs shared with other checks | The `docs` jobs, plus chart rendering and live install and upgrade |
+| `full`: Anything else, and every push to `main` | Every job of [ci.yml](.github/workflows/ci.yml) |
 
-The one required check is **CI passed**: it is green when every job that your change needed passed. To see which of
-the two yours is:
+The one required check is **CI passed**: it is green when every job that your change needed passed. To see which
+tier yours is:
 
 ```sh
 git diff --name-only --no-renames origin/main...HEAD | scripts/ci/changes.py classify
 ```
+
+The merge queue tests reviewed pull requests together with the current `main`, running every job of CI
+regardless of the pull request tier. It merges a group only after that group's **CI passed** check passes.
 
 A release is another workflow, [release.yml](.github/workflows/release.yml), started by hand and approved by the
 owner.
