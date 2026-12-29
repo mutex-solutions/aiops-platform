@@ -173,8 +173,8 @@ func TestEnableOutcomesOnARunningProcess(t *testing.T) {
 	edit(site, "- {id: extra, enabled: false}\n")
 	before = read(patch)
 	r = ctlRun(t, env, "plugin", "enable", "extra", "--profile", "dev")
-	if r.code != 1 || (r.out != "" || !strings.Contains(r.errOut, "result passed, generation ")) || !strings.Contains(r.errOut, "does not show") || read(patch) == before {
-		t.Errorf("enable extra under a site layer that disables it: %s; want passed, exit 1 and the files kept", say(r))
+	if r.code != 1 || r.out != "" || !strings.Contains(r.errOut, "a later layer controls the row: the row extra has enabled: false in the site layer "+site) || read(patch) != before {
+		t.Errorf("enable extra under a site layer that disables it: %s; want a refusal that names the layer, and nothing written", say(r))
 	}
 	if err := os.Remove(site); err != nil {
 		t.Fatal(err)
