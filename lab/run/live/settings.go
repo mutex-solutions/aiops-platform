@@ -88,8 +88,14 @@ type arm struct {
 		Quantisation  string `yaml:"quantisation"`
 		Server        string `yaml:"server"`
 		ServerVersion string `yaml:"serverVersion"`
+		Unpinned      bool   `yaml:"unpinned"` // it has a name alone, for try (ADR-070 decision 7)
+		Thinking      string `yaml:"thinking"`
+		ContextTokens int    `yaml:"contextTokens"` // the last four say what bind gives the site
+		AnswerTokens  int    `yaml:"answerTokens"`
+		AnswerFormat  string `yaml:"answerFormat"`
+		ExtraFields   bool   `yaml:"extraFields"`
 	} `yaml:"model"`
-	Server   string `yaml:"server"`   // the base of its API, such as http://127.0.0.1:8000/v1
+	Server   string `yaml:"server"`   // the base of its API, such as http://127.0.0.1:8000/v1; an unpinned arm may have none
 	NoEgress bool   `yaml:"noEgress"` // the site reaches no public address while the arm runs
 }
 
@@ -189,8 +195,8 @@ func (s *settings) check() error {
 			bad = append(bad, fmt.Errorf("the arm %s: %w", a.Name, err))
 		}
 		need(a.Name != "" && !seen[a.Name], fmt.Sprintf("the arm %q has no name of its own", a.Name))
-		need(len(a.Bind) > 0 && a.Server != "", fmt.Sprintf("the arm %s has a program to bind it and a server", a.Name))
-		need(a.Model.Server == "vLLM", fmt.Sprintf("the arm %s is not on vLLM, as every reading is", a.Name))
+		need(len(a.Bind) > 0 && (a.Server != "" || a.Model.Unpinned), fmt.Sprintf("the arm %s has a program to bind it and a server", a.Name))
+		need(a.Model.Server == "vLLM" || a.Model.Unpinned, fmt.Sprintf("the arm %s is not on vLLM, as every reading is", a.Name))
 		need(!a.NoEgress || len(s.Egress) > 0, fmt.Sprintf("the arm %s has no way out, and egress names no program that closes it", a.Name))
 		seen[a.Name] = true
 	}

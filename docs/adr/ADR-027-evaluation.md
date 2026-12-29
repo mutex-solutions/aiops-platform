@@ -660,6 +660,20 @@ the runner has made a reading on a real process of the product with its database
     No text of the product names a case, a thing of the shop or a cause. An answer that was wrong on evidence that was
     there stays wrong, and nothing is mended for it.
 
+## Addition of 2026-12-29: the cases of the board, and an arm that nobody pinned
+
+ADR-070 lets a user try a model and share the result. Of this record it changes three points and no other:
+
+- *Decision 12, the weights.* `eval.Model` has a second form, `unpinned`, with a name that its user chose and with no
+  revision, licence or version, since nobody checked one. The conditions of decision 12 hold as before for each arm of a reading.
+- *Decision 23, the grader.* Six cases have the tag `short`, so the case set has another hash. No reading was made with
+  the old one, and the version of the grader stays, since no outcome is another one. `table` refuses an unpinned row, and
+  so does leg E.
+- *Decision 33, the runner.* `try` takes an unpinned arm and does not ask its server what it has loaded. `run` refuses
+  it before anything runs. `try` ends such an arm once the budget of the day cut an investigation, or one still waits when the
+  runner gives it up. `bind.sh` takes a price, a limit in dollars a day and two settings of the provider, and with its five
+  arguments writes what it wrote before.
+
 ## Part two (open, P2 start)
 
 The fault engine and its host daemon (`09` A2 has Chaos Mesh as the working choice); the generator of

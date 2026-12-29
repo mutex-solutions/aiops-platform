@@ -4,6 +4,9 @@ The project is not ready for feature contributions yet. Issues, questions and
 design feedback are welcome. The plan for community plugins and connector
 packs is in the [community record](docs/design/community-first-2026-11.md).
 
+One thing from outside is merged today: [the result of a model that you
+tried](#results-for-the-board).
+
 Report a weakness in private, as the [security policy](SECURITY.md) describes.
 
 ## Roadmap
@@ -49,6 +52,38 @@ s3-exit` the exit of S3. The [CI workflow](.github/workflows/ci.yml) shows the r
 stand-ins for the model, the stores and the cluster, and `make acceptance` runs all of that test which
 needs no live service. The [S8b report](docs/design/s8b-report.md) says what each part covers.
 
+## Results for the board
+
+[The guide](docs/leaderboard.md) says how to try a model of yours and share the result. Such a file goes below
+`lab/board/results`, and nowhere else is a file from outside merged. The rules are in
+[ADR-070](docs/adr/ADR-070-board.md).
+
+A maintainer does four things before the merge:
+
+1. Look at the changed files, and then approve the run of the workflows. GitHub may hold it for a first contribution from a
+   fork, and no check starts before that.
+2. The pull request adds one file below `lab/board/results` and changes nothing else.
+3. The name is that of a model, and no advertisement, person or insult.
+4. The check is green. The step `The files of the board` of the job `hygiene` says within minutes of its start what is wrong with a
+   file. It is no proof that the runs happened, and the page says so.
+
+After the merge the maintainer writes the page anew and commits it:
+
+```sh
+go run ./lab/board page lab/board
+```
+
+A version takes results once its record is there. After a release a maintainer writes it from a checkout of the tag,
+since `main` may have other cases by then, and commits it with the page. The digest is that of the server image, the
+first line of `images.txt`:
+
+```sh
+mkdir -p lab/board/releases
+git worktree add ../board-<version> v<version>
+(cd ../board-<version> && go run ./lab/board open lab <version> "$(git rev-parse HEAD)" sha256:<hex>) > lab/board/releases/<version>.json
+git worktree remove ../board-<version>
+```
+
 ## Repository layout
 
 | Path | Contents |
@@ -64,4 +99,5 @@ needs no live service. The [S8b report](docs/design/s8b-report.md) says what eac
 | [`python/`](python/) | The Python SDK for remote plugins |
 | [`plugins/`](plugins/) | The first-party plugins |
 | [`test/infra/`](test/infra/) | The exit test of S3 |
+| [`lab/board/`](lab/board/README.md) | What users shared of a model that they tried, with its check and its page |
 | [`docs/images/readme/`](docs/images/readme/) | The pictures of the README. All but the logo have a light and a dark SVG: change both |

@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -41,6 +42,11 @@ type Config struct {
 	BaseURL string // with no slash at its end
 	// LimitField is the field of a request that holds MaxTokens.
 	LimitField string
+	// AnswerFormat is json_object for an upstream that takes no schema, which then stands in the text of the
+	// request. Every other value is json_schema.
+	AnswerFormat string
+	// Extra are more fields of a chat request, none of which Writes names.
+	Extra map[string]json.RawMessage
 	// Key returns the key of the upstream for a call, "" for none.
 	Key func(context.Context) (string, error)
 }
@@ -127,6 +133,13 @@ type answer struct {
 // success.
 func faulty(e json.RawMessage) bool { return len(e) > 0 && string(e) != "null" }
 
+// written are the fields of a chat request that a config does not set by Extra: those of body, and n, since one
+// choice is read.
+var written = []string{"model", "messages", "tools", "tool_choice", "response_format", "max_tokens", "max_completion_tokens", "temperature", "stop", "stream", "stream_options", "n"}
+
+// Writes reports whether field is one of them, in any case: some servers read a name without regard to it.
+func Writes(field string) bool { return slices.Contains(written, strings.ToLower(field)) }
+
 // body is req in the terms of the API.
 func (c *Client) body(req *llmproviders.CompletionRequest, stream bool) map[string]any {
 	messages := make([]message, len(req.Messages))
@@ -140,6 +153,21 @@ func (c *Client) body(req *llmproviders.CompletionRequest, stream bool) map[stri
 		}
 		messages[i] = out
 	}
+	var format any
+	switch {
+	case req.Answer == nil:
+	case c.cfg.AnswerFormat == "json_object":
+		format = map[string]any{"type": "json_object"}
+		text := "Answer with one JSON object of this JSON Schema and nothing else:\n" + string(req.Answer)
+		if last := &messages[len(messages)-1]; last.Role == string(llmproviders.User) {
+			text = *last.Content + "\n\n" + text
+			last.Content = &text // another text, since the one that is there is of req
+		} else {
+			messages = append(messages, message{Role: string(llmproviders.User), Content: &text})
+		}
+	default:
+		format = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "answer", "schema": req.Answer}}
+	}
 	b := map[string]any{"model": req.Model, "messages": messages}
 	if len(req.Tools) > 0 {
 		tools := make([]tool, len(req.Tools))
@@ -151,8 +179,8 @@ func (c *Client) body(req *llmproviders.CompletionRequest, stream bool) map[stri
 			b["tool_choice"] = req.ToolChoice
 		}
 	}
-	if req.Answer != nil {
-		b["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "answer", "schema": req.Answer}}
+	if format != nil {
+		b["response_format"] = format
 	}
 	if req.MaxTokens > 0 {
 		b[c.cfg.LimitField] = req.MaxTokens
@@ -165,6 +193,9 @@ func (c *Client) body(req *llmproviders.CompletionRequest, stream bool) map[stri
 	}
 	if stream {
 		b["stream"], b["stream_options"] = true, map[string]any{"include_usage": true}
+	}
+	for field, v := range c.cfg.Extra {
+		b[field] = v
 	}
 	return b
 }

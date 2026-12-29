@@ -119,7 +119,8 @@ type Harness struct {
 	Version string `json:"version"`
 }
 
-// Model is the weights and what served them (decision 12).
+// Model is the weights and what served them (decision 12), or, unpinned, what a user says of a model that
+// nobody checked. The type of the settings of lab/run/live has the same fields in the same order.
 type Model struct {
 	Repository    string `json:"repository"` // of the publisher, <owner>/<name>
 	Revision      string `json:"revision"`   // a full commit
@@ -127,6 +128,13 @@ type Model struct {
 	Quantisation  string `json:"quantisation"`
 	Server        string `json:"server"`
 	ServerVersion string `json:"serverVersion"`
+	Unpinned      bool   `json:"unpinned,omitempty"` // nobody checked which weights answered (ADR-070 decision 7)
+	Thinking      string `json:"thinking,omitempty"` // of an unpinned one: on, off or ""
+	// What the site was told of an unpinned one, since it moves the score.
+	ContextTokens int    `json:"contextTokens,omitempty"`
+	AnswerTokens  int    `json:"answerTokens,omitempty"`
+	AnswerFormat  string `json:"answerFormat,omitempty"` // json_schema or json_object
+	ExtraFields   bool   `json:"extraFields,omitempty"`  // a request has more fields, which may be private
 }
 
 // Usage is what the run spent.
@@ -177,6 +185,12 @@ func (x Investigated) stopped() string {
 		return x.Answer.StoppedBy
 	}
 	return x.Ended
+}
+
+// Spent reports whether the budget of the day cut an investigation, or one still waits, for that budget or for
+// the server of the model. The next case would fare no better.
+func (r Record) Spent() bool {
+	return slices.ContainsFunc(r.all(), func(x Investigated) bool { return x.stopped() == "budget" || x.stopped() == "waiting" })
 }
 
 // Alert is one that fired, and how many seconds after tookHold.
@@ -357,34 +371,64 @@ var (
 	// not heal from the case before, or a leak check failed. A reading counts the leaks.
 	voidForm = regexp.MustCompile(`^(fault|heal|leak): \S`)
 	repoForm = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+	// chosenForm is a name that a user chose, addressForm what none holds (an address, a port and a host name
+	// before a slash), and madeForm a quantisation.
+	chosenForm  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)?(:[A-Za-z0-9][A-Za-z0-9._-]*)?$`)
+	addressForm = regexp.MustCompile(`[0-9]+(\.[0-9]+){3}|:[0-9]+$|\.[A-Za-z]+/`)
+	madeForm    = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]{0,23})?$`)
 )
 
-// Check refuses a run whose reading nobody could repeat: the release check fails on a row
-// without the repository, the revision and the licence tag of its weights (decision 12).
-func (r Run) Check() error {
+// field is one condition of a Check. Its error names the field and never what it holds.
+type field struct {
+	ok   bool
+	what string
+}
+
+func check(fields ...field) error {
 	var bad []error
-	for _, f := range []struct {
-		ok   bool
-		what string
-	}{
-		{nameForm.MatchString(r.Reading), "reading"},
-		{idForm.MatchString(r.Case), "case"},
-		{r.Run > 0, "run"},
-		{nameForm.MatchString(r.Arm), "arm"},
-		{commitForm.MatchString(r.Product.Commit), "product.commit, a full one"},
-		{digestForm.MatchString(r.Product.Digest), "product.digest, sha256:<hex>"},
-		{r.Harness.ID != "" && r.Harness.Version != "", "harness, its id and version"},
-		{repoForm.MatchString(r.Model.Repository), "model.repository, <owner>/<name>"},
-		{commitForm.MatchString(r.Model.Revision), "model.revision, a full commit"},
-		{r.Model.Licence == "Apache-2.0" || r.Model.Licence == "MIT", "model.licence, Apache-2.0 or MIT"},
-		{r.Model.Quantisation != "", "model.quantisation, none or the one that the publisher made"},
-		{r.Model.Server != "" && r.Model.ServerVersion != "", "model.server and its version"},
-	} {
+	for _, f := range fields {
 		if !f.ok {
 			bad = append(bad, errors.New("no valid "+f.what))
 		}
 	}
 	return errors.Join(bad...)
+}
+
+// Check refuses a run whose reading nobody could repeat: the release check fails on a row
+// without the repository, the revision and the licence tag of its weights (decision 12).
+func (r Run) Check() error {
+	return errors.Join(check(
+		field{nameForm.MatchString(r.Reading), "reading"},
+		field{idForm.MatchString(r.Case), "case"},
+		field{r.Run > 0, "run"},
+		field{nameForm.MatchString(r.Arm), "arm"},
+		field{commitForm.MatchString(r.Product.Commit), "product.commit, a full one"},
+		field{digestForm.MatchString(r.Product.Digest), "product.digest, sha256:<hex>"},
+		field{r.Harness.ID != "" && r.Harness.Version != "", "harness, its id and version"},
+	), r.Model.Check())
+}
+
+// Check refuses weights that nobody could find again, or, of an unpinned model, a text outside its form.
+func (m Model) Check() error {
+	if m.Unpinned {
+		return check(
+			field{len(m.Repository) <= 80 && chosenForm.MatchString(m.Repository) && !addressForm.MatchString(m.Repository), "model.repository, a name such as example/model-a, of 80 bytes at most and with no address, port or host name"},
+			field{m.Server == "hosted" || m.Server == "own", "model.server, hosted or own"},
+			field{madeForm.MatchString(m.Quantisation) && !addressForm.MatchString(m.Quantisation), "model.quantisation, one word or none"},
+			field{slices.Contains([]string{"", "on", "off"}, m.Thinking), "model.thinking, on, off or none"},
+			field{min(m.ContextTokens, m.AnswerTokens) > 0 && max(m.ContextTokens, m.AnswerTokens) < 10_000_000, "model.contextTokens and answerTokens, each from 1 to 9999999"},
+			field{m.AnswerFormat == "json_schema" || m.AnswerFormat == "json_object", "model.answerFormat, json_schema or json_object"},
+			field{m.Revision+m.Licence+m.ServerVersion == "", "model: an unpinned one has no revision, licence or serverVersion, since nobody checked them"},
+		)
+	}
+	return check(
+		field{repoForm.MatchString(m.Repository), "model.repository, <owner>/<name>"},
+		field{commitForm.MatchString(m.Revision), "model.revision, a full commit"},
+		field{m.Licence == "Apache-2.0" || m.Licence == "MIT", "model.licence, Apache-2.0 or MIT"},
+		field{m.Quantisation != "", "model.quantisation, none or the one that the publisher made"},
+		field{m.Server != "" && m.ServerVersion != "", "model.server and its version"},
+		field{m.Thinking+m.AnswerFormat == "" && m.ContextTokens == 0 && m.AnswerTokens == 0 && !m.ExtraFields, "model.thinking or a setting of the site, which an unpinned one alone has"},
+	)
 }
 
 // Read decodes JSON lines, of records or of results, and refuses a key that T does not have.

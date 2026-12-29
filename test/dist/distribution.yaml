@@ -6674,7 +6674,12 @@ plugins:
         $schema: https://json-schema.org/draft/2020-12/schema
         additionalProperties: false
         properties:
+          answerFormat:
+            default: json_schema
+            type: string
           baseURL:
+            type: string
+          extra:
             type: string
           keySecret:
             default: api-key
@@ -6694,7 +6699,7 @@ plugins:
           dialer: ["0.1"]
           llmproviders: ["0.1"]
           secrets: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"llmproviders":{"version":"0.1","suite":1,"halves":["obligations"]},"secrets":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"fb16beabc62b5fc48284fc8f63405bd7d0d02174a9686dec32f59f999b62dc4e"},"name":"aiops/llm-provider-openai-compatible@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"dialer":{"version":"0.1"},"llmproviders":{"version":"0.1","suite":1,"halves":["obligations"]},"secrets":{"version":"0.2"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"2c966cb6638f73db564f9a58f1c7df68949f8e89a0839631f17c3c0f7e7ac171"},"name":"aiops/llm-provider-openai-compatible@0.1.0"}]}'
   aiops/llm-provider-replay:
     package: github.com/mutex-solutions/aiops-platform/plugins/llm-provider-replay
     manifest: |

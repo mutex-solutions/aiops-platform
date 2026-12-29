@@ -58,6 +58,11 @@ func (r *reading) say(format string, a ...any) {
 
 // all makes the reading, or the part of it that this estate has.
 func (r *reading) all(ctx context.Context) error {
+	for _, a := range r.Arms {
+		if a.Model.Unpinned {
+			return fmt.Errorf("the arm %s is unpinned: a reading has pinned weights alone, and try takes it", a.Name)
+		}
+	}
 	if err := r.keep(); err != nil {
 		return err
 	}
@@ -109,7 +114,11 @@ func (r *reading) keep() error {
 
 // arm runs the cases n times on the model of the arm.
 func (r *reading) arm(ctx context.Context, a arm, ids []string, n int) error {
-	r.say("the arm %s: %s at %s", a.Name, a.Model.Repository, a.Model.Revision)
+	at := "at " + a.Model.Revision
+	if a.Model.Unpinned {
+		at = "not pinned"
+	}
+	r.say("the arm %s: %s %s", a.Name, a.Model.Repository, at)
 	if a.NoEgress {
 		if err := r.program(ctx, r.Egress, "deny"); err != nil {
 			return fmt.Errorf("the way out does not close: %w", err)
@@ -168,8 +177,12 @@ func (r *reading) program(ctx context.Context, argv []string, more ...string) er
 }
 
 // serves asks the server of the arm for what it has loaded. It names a model by its repository and its
-// revision, as weights.sh starts it, so a row says of no weights that they ran which did not.
+// revision, as weights.sh starts it, so a row says of no weights that they ran which did not. An unpinned arm
+// claims none, and its server may ask for a key that only the site has.
 func (r *reading) serves(ctx context.Context, a arm) error {
+	if a.Model.Unpinned {
+		return nil
+	}
 	s, err := remote{URL: a.Server}.open()
 	if err != nil {
 		return err
@@ -260,6 +273,9 @@ func (r *reading) caseRun(ctx context.Context, a arm, c eval.Case, run int) erro
 			return nil
 		default:
 			r.say("%s, run %d, arm %s: %d alerts, answered %t", c.ID, run, a.Name, len(rec.Alerts), rec.Answer != nil)
+			if a.Model.Unpinned && rec.Spent() {
+				return errors.New("the budget of the day is spent, or an investigation still waits for it or for the server of the model")
+			}
 			return nil
 		}
 	}

@@ -3,6 +3,7 @@
 version: 1
 id: report-shop-closed
 target: none
+tags: [short]
 needs: [cluster]
 path: app
 inject:   {run: inject.sh, timeout: 2m}
