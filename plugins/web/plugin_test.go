@@ -479,7 +479,6 @@ func TestSignIn(t *testing.T) {
 	}
 }
 
-// A cookie that somebody made up costs a hash: it reaches no store, by whichever path.
 // A request of a page has the groups of the sign-in: without them authz would take away the roles that they give.
 func TestASessionKeepsTheGroups(t *testing.T) {
 	s := around(t, true)
@@ -493,6 +492,7 @@ func TestASessionKeepsTheGroups(t *testing.T) {
 	}
 }
 
+// A cookie that somebody made up costs a hash: it reaches no store, by whichever path.
 func TestAMadeUpCookieReachesNoStore(t *testing.T) {
 	s := around(t, true)
 	s.bind("alice", tenants.Viewer)
