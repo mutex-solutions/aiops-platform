@@ -255,6 +255,7 @@ part3() {
 	# an alert to its page.
 	suite ./plugins/casefile \
 		TestAnIncidentFromItsFirstAlertToItsLast \
+		TestADatabaseOfTheFirstReleaseKeepsItsInvestigations \
 		TestADeliveryThatComesAgain \
 		TestTheMarkerAndInvestigateAgain \
 		TestWhoIsInvestigated \
