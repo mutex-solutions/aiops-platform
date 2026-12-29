@@ -440,17 +440,17 @@ jobs:
           go run ./tools/kernelcheck lines plugins/tool-traces-query:plugins/tool-traces-query/internal/traces 600 internal
           go run ./tools/kernelcheck lines plugins/tool-kubernetes-read:plugins/tool-kubernetes-read/internal/core 1250 internal
           go run ./tools/kernelcheck lines plugins/tool-mcp:plugins/tool-mcp/internal/core 1500 internal
-          go run ./tools/kernelcheck lines sdk/def/harnesses/v0 2000 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/harnesses/v0 2100 fake conformance
           go run ./tools/kernelcheck lines sdk/def/harnesses/v0/fake 800
           go run ./tools/kernelcheck lines sdk/def/harnesses/v0/conformance 1900
-          go run ./tools/kernelcheck lines plugins/agent-runs:plugins/agent-runs/internal/core 1350 internal
+          go run ./tools/kernelcheck lines plugins/agent-runs:plugins/agent-runs/internal/core 1400 internal
           go run ./tools/kernelcheck lines plugins/ask-api 400
           go run ./tools/kernelcheck lines plugins/command-ask:plugins/command-ask/internal/site 450 internal
           go run ./tools/kernelcheck lines plugins/command-eval 300
           go run ./tools/kernelcheck lines sdk/def/agentloop/v0 800 fake conformance
           go run ./tools/kernelcheck lines sdk/def/agentloop/v0/fake 300
           go run ./tools/kernelcheck lines sdk/def/agentloop/v0/conformance 550
-          go run ./tools/kernelcheck lines plugins/harness-native:plugins/harness-native/internal/loop 550 internal
+          go run ./tools/kernelcheck lines plugins/harness-native:plugins/harness-native/internal/loop 600 internal
           go run ./tools/kernelcheck lines plugins/loop-budget 200
           go run ./tools/kernelcheck lines plugins/loop-compaction 200
           go run ./tools/kernelcheck lines plugins/loop-repeat-guard 200

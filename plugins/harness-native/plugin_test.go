@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	harnessnative "github.com/mutex-solutions/aiops-platform/plugins/harness-native"
@@ -492,6 +493,86 @@ func TestTheWrapUp(t *testing.T) {
 			}
 		})
 	}
+}
+
+// takes is a model that works for d.
+func takes(ctx context.Context, d time.Duration) error {
+	select {
+	case <-time.After(d):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// A model that is slower than the wrap-up has in mind still answers: the time of the last request follows
+// that of the ones before it, and leaves half of the run to read. The caps are the initial ones of a question.
+func TestTheLastRequestOfASlowModel(t *testing.T) {
+	for name, c := range map[string]struct {
+		each, last time.Duration
+		reads      int
+		by         harnesses.StoppedBy
+	}{
+		"as the budget has it": {20 * time.Second, 50 * time.Second, 11, harnesses.Steps},
+		"slower":               {31 * time.Second, 70 * time.Second, 6, harnesses.Deadline},
+		"slower still":         {70 * time.Second, 100 * time.Second, 2, harnesses.Deadline},
+		"over half of the run": {160 * time.Second, 120 * time.Second, 1, harnesses.Deadline},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := newSite(t)
+				s.caps(tenants.RunBudget{})
+				s.tool("look", params, reads("BODY"))
+				s.script(func(ctx context.Context, turn int, r *llmproviders.CompletionRequest) (*llmproviders.Message, error) {
+					if len(r.Tools) == 0 {
+						return said("because"), takes(ctx, c.last)
+					}
+					return calls(fmt.Sprintf(`look {"q":"%d"}`, turn)), takes(ctx, c.each)
+				})
+				r, steps := s.ran(question("why?"))
+				n := 0
+				for _, k := range kinds(steps) {
+					if k == "result ok" {
+						n++
+					}
+				}
+				if r.Answer.Text != "because" || r.StoppedBy != c.by || n != c.reads {
+					t.Errorf("the run ends as %+v after %d reads, want the answer after %d, by %s", r, n, c.reads, c.by)
+				}
+			})
+		})
+	}
+}
+
+// A run whose last request does not end either has no answer. It says what it read, and the question that
+// follows it goes on from that.
+func TestAQuestionBehindARunWithNoAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newSite(t)
+		s.caps(tenants.RunBudget{})
+		s.tool("look", params, reads("BODY"))
+		s.script(func(ctx context.Context, turn int, _ *llmproviders.CompletionRequest) (*llmproviders.Message, error) {
+			if turn == 0 {
+				return calls(`look {"q":"up"}`), nil
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		before, _, err := s.dispatch(acme(t), question("EARLIER"))
+		if err != nil || before.Answer != nil || before.StoppedBy != harnesses.Deadline || !strings.Contains(before.Digest, "[r1] look: ok") {
+			t.Fatalf("the run = %+v, %v; want none but a digest at the deadline", before, err)
+		}
+		s.script(func(context.Context, int, *llmproviders.CompletionRequest) (*llmproviders.Message, error) {
+			return said("because"), nil
+		})
+		q := question("and now?")
+		q.Follows = before.Run
+		s.ran(q)
+		m := s.requests()[0].Messages
+		if len(m) != 4 || !strings.Contains(m[1].Text, "EARLIER") || m[2].Role != llmproviders.Assistant || !strings.Contains(m[2].Text, "look: ok\nBODY") || !strings.Contains(m[3].Text, "and now?") {
+			t.Errorf("the next question goes out as %+v, want it behind what the run before it read", m)
+		}
+	})
 }
 
 // A cap or a budget by which the view of the models refuses a request with tools leaves the last one.

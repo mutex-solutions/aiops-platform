@@ -69,7 +69,7 @@ func (d *dispatcher) hand(ctx context.Context, task harnesses.Task, priority int
 	if _, _, err := harnesses.PillarOf(g, task.Agent, task.Kind); err != nil && !errors.As(err, &w) {
 		return nil, err
 	}
-	if _, _, err := harnesses.HistoryOf(&task, func(id string) (*harnesses.Record, error) { return d.record(ctx, id) }); err != nil {
+	if _, _, err := harnesses.HistoryOf(&task, func(id string) (*harnesses.Record, error) { return d.earlier(ctx, id) }); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(payload{task.Run})

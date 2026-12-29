@@ -25,6 +25,10 @@ import (
 // atOnce is how many calls of one answer run at the same time (ADR-052 decision 6). The others wait.
 const atOnce = 4
 
+// toRead is how long the calls of an answer may take where the time of the last request has come, or is near,
+// since a run that asked late has read nothing else. The wrap-up of the budget still ends them.
+const toRead = 10 * time.Second
+
 // Harness implements harnesses.Harness.
 type Harness struct {
 	C     *kernel.Context // of the row
@@ -51,6 +55,7 @@ type run struct {
 	ids     map[string]bool // of the calls
 	made    int             // the ids that the loop gave
 	bare    int64           // the estimate of the last request with no step in it
+	longest time.Duration   // that a request took
 }
 
 // Run implements harnesses.Harness.
@@ -130,11 +135,10 @@ func (r *run) do(ctx context.Context) error {
 		ends = time.Now().Add(r.req.Budget.Deadline)
 	}
 	// At the wrap-up whatever is in flight is given up for the last request.
-	soon, cancel := context.WithDeadline(ctx, ends.Add(-r.req.Budget.WrapUp))
-	defer cancel()
+	wrap := ends.Add(-r.req.Budget.WrapUp)
 	for {
 		var err error
-		if soon.Err() != nil {
+		if ctx.Err() != nil || !time.Now().Before(wrap) {
 			err = r.course.Move("", agentloop.AnswerNow, harnesses.Deadline)
 		}
 		for _, do := range []func() error{r.limits, func() error { return r.course.PreStep(ctx) }, r.limits} { // a listener may choose another tier
@@ -177,7 +181,9 @@ func (r *run) do(ctx context.Context) error {
 			}
 			return r.send(r.answer(got.Message.Text, cmp.Or(cut(got), why)))
 		}
+		soon, stop := context.WithDeadline(ctx, wrap)
 		got, used, err := r.ask(soon, false)
+		stop()
 		if why := given(err); why != "" && ctx.Err() == nil {
 			if err := r.course.Move("", agentloop.AnswerNow, why); err != nil {
 				return err
@@ -185,12 +191,14 @@ func (r *run) do(ctx context.Context) error {
 			continue
 		}
 		if err != nil {
-			if ctx.Err() == nil && soon.Err() != nil {
+			if ctx.Err() == nil && !time.Now().Before(wrap) {
 				p.Spent.InputTokens += used.InputTokens // which the model may have read, so it stays charged
 				continue                                // which finds the wrap-up
 			}
 			return err
 		}
+		// A slower model than the budget has in mind gets its last request earlier.
+		wrap = ends.Add(-r.req.Budget.Kept(r.longest))
 		text, calls := got.Message.Text, r.read(&got.Message)
 		if len(calls) == 0 && cut(got) == "" && r.satisfied(text) {
 			return r.send(r.answer(text, harnesses.Done))
@@ -206,7 +214,9 @@ func (r *run) do(ctx context.Context) error {
 		if len(calls) == 0 { // the model has ended by itself, and what it said is no answer yet
 			err = r.course.Move("", agentloop.AnswerNow, harnesses.Done)
 		} else {
-			err = r.serve(ctx, soon, calls)
+			reads, stop := context.WithDeadline(ctx, ends.Add(-max(r.req.Budget.WrapUp, min(r.req.Budget.Kept(r.longest), time.Until(ends)-toRead))))
+			err = r.serve(ctx, reads, calls)
+			stop()
 		}
 		if err != nil {
 			return err
@@ -266,6 +276,7 @@ func (r *run) ask(ctx context.Context, last bool) (*llmproviders.CompletionRespo
 	}
 	r.asked++
 	step := &harnesses.ModelCall{Request: r.asked, Tier: tier, Took: time.Since(at)}
+	r.longest = max(r.longest, step.Took)
 	used := llmproviders.Usage{InputTokens: q.Estimate()}
 	if got != nil {
 		written := len(got.Message.Text)

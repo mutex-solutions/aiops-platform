@@ -67,8 +67,9 @@ func spec() commands.Spec {
 	return commands.Spec{Path: []string{"ask"}, Summary: "Ask the agent of a pillar a question, and print its answer with what it cites.", Args: []string{"[<question>]"}, Max: 1, Flags: []commands.Flag{
 		{Name: "pillar", Kind: commands.String, Value: "<id>", Usage: "whose agent is asked (default: that of the site)"},
 		{Name: "about", Kind: commands.String, Value: "<reference>", Usage: "what the question is about, an entity or an incident"},
-		{Name: "follows", Kind: commands.String, Value: "<run>", Usage: "go on from the question and the answer of this run"},
+		{Name: "follows", Kind: commands.String, Value: "<run>", Usage: "go on from this run: its question, and its answer or what it read without one"},
 		{Name: "run", Kind: commands.String, Value: "<run>", Usage: "ask nothing, and show this run again, from its start to its end"},
+		{Name: "cancel", Kind: commands.String, Value: "<run>", Usage: "ask nothing, and end this run, which else goes on when this command is cut off"},
 		{Name: "quiet", Kind: commands.Bool, Usage: "say nothing of what the run does"},
 	}}
 }
@@ -84,13 +85,17 @@ func (x command) Run(ctx context.Context, inv commands.Invocation) error {
 		return err
 	}
 	method, path, body := "POST", "v1/ask", any(nil)
-	switch run := inv.Value("run"); {
-	case run != "" && (len(inv.Args) > 0 || inv.Value("pillar")+inv.Value("about")+inv.Value("follows") != ""):
-		return usage("--run shows a run and takes no question")
+	switch run, end := inv.Value("run"), inv.Value("cancel"); {
+	case run != "" && end != "":
+		return usage("--run shows a run and --cancel ends one")
+	case run+end != "" && (len(inv.Args) > 0 || inv.Value("pillar")+inv.Value("about")+inv.Value("follows") != ""):
+		return usage("--run and --cancel name a run, and each takes no question")
 	case run != "":
 		method, path = "GET", "v1/ask/"+url.PathEscape(run)
+	case end != "":
+		method, path = "DELETE", "v1/ask/"+url.PathEscape(end)
 	case len(inv.Args) == 0 || strings.TrimSpace(inv.Args[0]) == "":
-		return usage("ask takes a question, in quotes, or --run")
+		return usage("ask takes a question, in quotes, or --run or --cancel")
 	default:
 		body = map[string]string{"question": inv.Args[0], "pillar": inv.Value("pillar"), "subject": inv.Value("about"), "follows": inv.Value("follows")}
 	}
@@ -100,7 +105,12 @@ func (x command) Run(ctx context.Context, inv commands.Invocation) error {
 		}
 	}
 	cites := map[string]*harnesses.ToolResult{}
-	id, end, err := x.client.Ask(ctx, inv, method, path, body, func(s *harnesses.Written) {
+	began := func(run string) {
+		if method == "POST" {
+			say("run %s: it goes on without this command; --run shows it again, and --cancel ends it", run)
+		}
+	}
+	id, end, err := x.client.Ask(ctx, inv, method, path, body, began, func(s *harnesses.Written) {
 		switch {
 		case s.ToolCall != nil:
 			say("%s %s", s.ToolCall.Name, s.ToolCall.Args)
@@ -119,12 +129,17 @@ func (x command) Run(ctx context.Context, inv commands.Invocation) error {
 		}
 		return err
 	}
+	if end == nil {
+		say("the run %s has ended", inv.Value("cancel"))
+		return nil
+	}
 	if end.Instead != "" {
 		fmt.Fprintln(inv.Err, plain(fmt.Sprintf("the harness %s answered, in place of %s, which is not active or has no questions", end.Harness, end.Instead)))
 	}
 	if end.Answer == nil {
 		if end.Digest != "" {
 			fmt.Fprintln(inv.Err, plain(end.Digest))
+			fmt.Fprintf(inv.Err, "aiopsctl ask --follows %s goes on from what it read\n", end.Run)
 		}
 		return fmt.Errorf("the run %s gave no answer: it ended as %s%s", end.Run, end.StoppedBy, plain(because(end.Failure)))
 	}

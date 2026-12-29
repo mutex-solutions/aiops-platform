@@ -294,8 +294,11 @@ func (d *dispatcher) record(ctx context.Context, id string) (*harnesses.Record, 
 // earlier is record for a run that another one follows.
 func (d *dispatcher) earlier(ctx context.Context, id string) (*harnesses.Record, error) {
 	rec, err := d.record(ctx, id)
-	if err != nil || rec.Result.Answer == nil {
+	if err != nil || rec.Result.StoppedBy == "" {
 		return rec, err
+	}
+	if rec.Result.Answer == nil {
+		return rec, d.readSoFar(ctx, rec)
 	}
 	if err := d.db.InTx(ctx, func(tx sql.Tx) error {
 		rows, err := sql.ExecList(ctx, tx, getArtifact, artifactKey{id, opaque})
@@ -331,6 +334,26 @@ func (d *dispatcher) earlier(ctx context.Context, id string) (*harnesses.Record,
 		return nil, err
 	}
 	return rec, nil
+}
+
+// readSoFar puts into rec what the last attempt of a run without an answer had read.
+func (d *dispatcher) readSoFar(ctx context.Context, rec *harnesses.Record) error {
+	var all []*harnesses.Step
+	for after := int64(0); ; {
+		got, err := d.steps(ctx, rec.Task.Run, after)
+		if err != nil {
+			return err
+		}
+		for _, w := range got {
+			if after = w.Seq; w.Attempt == rec.Attempt {
+				all = append(all, &w.Step)
+			}
+		}
+		if len(got) < page {
+			rec.ReadSoFar = harnesses.ReadSoFar(all)
+			return nil
+		}
+	}
 }
 
 func kindOf(s *harnesses.Step) string {
