@@ -86,13 +86,13 @@ func (s *agents) ran(what string, r *agentsite.Run, name, instead string) {
 }
 
 // held checks e on the process, whose row "fault" is harness-rogue:row.
-func (s *agents) held(e boot.Expect, p *agentsite.Proc) result {
+func (s *agents) held(e boot.Expect, got harness.Snapshot) result {
 	e.States = slices.Clone(e.States)
 	for i := range e.States {
 		e.States[i].Row = rogueRow
 	}
-	s.problems = append(s.problems, checkRunning(e, plan{}, p.Snap())...)
-	return result{s.problems, p.Output()}
+	s.problems = append(s.problems, checkRunning(e, plan{}, got)...)
+	return result{s.problems, got.Output}
 }
 
 const (
@@ -130,9 +130,11 @@ func selectedAtBoot(t *testing.T, e boot.Expect) result {
 	s := newAgents(t, "harness-rogue", agentsite.Options{}, func(i *harness.Instance) error { return i.Stop() })
 	p := s.Start("", rogueOn)
 	p.Ready("ask-api", "harness-native", rogueRow+"=PENDING")
+	got := p.Snap()
 	s.operators()
 	s.ran("beside a harness that is PENDING", p.Ask("default", "ann", "are you there?"), "harness-native", "harness-rogue")
-	res := s.held(e, p)
+	got.Output = p.Output() // the run, not the boot, gives the diagnostic of the fallback
+	res := s.held(e, got)
 	if err := s.instance.Continue(); err != nil {
 		s.bad("%v", err)
 	}
@@ -166,7 +168,7 @@ func selectedLive(t *testing.T, e boot.Expect) result {
 	}
 	p.Ready(rogueRow)
 	fails("changes", departing)
-	res := s.held(e, p)
+	res := s.held(e, p.Snap())
 	p.Ready(rogueRow)
 	s.ran("after the rollback", p.Ask("default", "ann", "are you there?"), "harness-rogue", "")
 	if err := s.instance.Stop(); err != nil {
@@ -209,7 +211,7 @@ func selectedLater(t *testing.T, e boot.Expect) result {
 	if again := p.Again("default", "ann", r.ID); again.Result.Instead != "harness-rogue" || again.Result.Harness != "harness-native" {
 		s.bad("the run again does not name both: %+v", again.Result)
 	}
-	res := s.held(e, p)
+	res := s.held(e, p.Snap())
 	if err := s.instance.Continue(); err != nil {
 		s.bad("%v", err)
 	}
@@ -242,7 +244,7 @@ func selectedInATree(t *testing.T, e boot.Expect) result {
 	})
 	s.ran("of the tenant whose harness failed", p.Ask("acme", "ann", "are you there?"), "harness-native", "harness-toy")
 	s.ran("of the other tenant", p.Ask("globex", "ann", "are you there?"), "harness-toy", "")
-	res := s.held(e, p)
+	res := s.held(e, p.Snap())
 	p.Stopped()
 
 	never := s.Start("", row("failFor: acme"))
@@ -414,7 +416,7 @@ func revoked(t *testing.T, e boot.Expect) result {
 	if err := errors.Join(s.instance.Continue()); err != nil { // a signal that does nothing to a process that runs
 		s.bad("the process of the instance was gone before its identity: %v", err)
 	}
-	res := s.held(e, p)
+	res := s.held(e, p.Snap())
 	p.Stopped()
 	return result{s.problems, res.output}
 }
