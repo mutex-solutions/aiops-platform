@@ -3302,7 +3302,7 @@ list against the code and the texts at `bbfd839` shows these facts:
       |---|---|---|
       | `kv` | `Get`: `key`; `value`, `found`. `Set`: `key`, `value`, `ttl_nanos`. `Delete`: `key` | `SetTx`, `DeleteTx`, `Sweep`, `Drained` |
       | `blob` | `Put`: `key`, `value`. `Get`: `key`; `value`, `found`. `Delete`: `key` | `Drained` |
-      | `secrets` | `Get`: `name`; `value`, `found` | `Put`, `Delete` |
+      | `secrets` | `Get`: `name`; `value`, `found` | `Put`, `PutIfAbsent`, `Delete` |
       | `metrics` | `Export`: `data`, one OTLP `MetricsData`; `dropped` | `Register`, `Gather`, `Inventory` |
       | `tracer` | `Export`: `data`, one OTLP `TracesData`; `dropped` | `Record`, `Finished` |
 

@@ -39,4 +39,4 @@ requires:
   pluginApi: "0.6"
   definitions:
     pii: ["0.1"]
-    secrets: ["0.2"]
+    secrets: ["0.3"]

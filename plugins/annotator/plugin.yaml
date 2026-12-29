@@ -67,4 +67,4 @@ requires:
     incidents: ["0.1"]
     jobs: ["0.2"]
     pii: ["0.1"]
-    secrets: ["0.2"]
+    secrets: ["0.3"]

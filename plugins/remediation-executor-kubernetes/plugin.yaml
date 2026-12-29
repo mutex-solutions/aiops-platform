@@ -60,4 +60,4 @@ requires:
     credentials: ["0.1"]
     dialer: ["0.1"]
     executors: ["0.1"]
-    secrets: ["0.2"]
+    secrets: ["0.3"]

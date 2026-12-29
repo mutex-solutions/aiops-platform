@@ -212,14 +212,15 @@ func TestSecretsAreReadOnly(t *testing.T) {
 		t.Errorf("Get of no name: %v", err)
 	}
 	n.noCall(t, func() {
-		for what, err := range map[string]error{"Put": p.secrets.Put(ctx, "api-token", []byte("x")), "Delete": p.secrets.Delete(ctx, "api-token")} {
+		_, absent := p.secrets.PutIfAbsent(ctx, "api-token", []byte("x"))
+		for what, err := range map[string]error{"Put": p.secrets.Put(ctx, "api-token", []byte("x")), "PutIfAbsent": absent, "Delete": p.secrets.Delete(ctx, "api-token")} {
 			if !errors.Is(err, remote.ErrNotOffered) {
 				t.Errorf("%s: %v, want remote.ErrNotOffered", what, err)
 			}
 		}
 	})
 	// A plugin that writes the frame itself finds no method that writes.
-	for _, method := range []string{"Put", "Delete"} {
+	for _, method := range []string{"Put", "PutIfAbsent", "Delete"} {
 		if _, err := p.raw.Callback(ctx, remotesecrets.Definition, method, nil, nil); !isStatus(err, codes.Unimplemented, remote.ReasonUnknown) {
 			t.Errorf("the callback %s: %v, want unknown", method, err)
 		}
