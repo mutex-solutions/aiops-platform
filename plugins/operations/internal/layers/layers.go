@@ -27,6 +27,15 @@ import (
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
 
+// KeptDigest identifies the record of an artifact when the profile has no lock entry.
+func KeptDigest(home fs.FS, id string) string {
+	b, err := fs.ReadFile(home, "bundles/"+id+"/artifact.json")
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(b))
+}
+
 // Files returns the regular files under dir by slash path relative to it, nil when dir
 // does not exist. A link, a device or a path that is not valid UTF-8 and clean fails.
 func Files(dir string) (map[string][]byte, error) {

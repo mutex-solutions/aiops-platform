@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"go.yaml.in/yaml/v3"
@@ -19,6 +20,23 @@ import (
 
 func refused(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", def.ErrRefused, fmt.Sprintf(format, a...))
+}
+
+// ReadLock returns the entries of plugins.lock, with none for an absent file.
+func ReadLock(home, p string) ([]def.Locked, error) {
+	var lock struct{ Artifacts []def.Locked }
+	file := filepath.Join(home, "profiles", p, "plugins.lock")
+	b, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err == nil {
+		err = yaml.Unmarshal(b, &lock)
+	}
+	if err != nil {
+		err = fmt.Errorf("%s: %w", file, err)
+	}
+	return lock.Artifacts, err
 }
 
 // Bundles returns the profile file b with its bundle list edited.

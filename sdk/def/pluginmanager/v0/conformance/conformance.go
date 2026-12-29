@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package conformance holds the manager to its permissions, audit, events and the life of an
-// operation (ADR-067 decisions 2 to 8, 10 and 12; ADR-073 decision 3). The suite of operations
+// operation (ADR-067 decisions 2 to 8, 10 and 12; ADR-073 decisions 3 and 23). The suite of operations
 // checks the files. Each case mounts a provider of its own.
 package conformance
 
@@ -30,10 +30,12 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
-// The rows of the site of each case, both ACTIVE, and the scope for which its stores hold Stored.
+// The rows of the site of each case, the first two ACTIVE and the third switched off, and the scope for
+// which its stores hold Stored.
 const (
 	Row     = "connector-x:logs" // of a plugin that the site composes
 	Manager = "plugin-manager"   // the row of aiops/plugin-manager
+	OffRow  = "connector-x:off"  // added to the site but not mounted
 	Scope   = "acme/ledger"
 )
 
@@ -354,6 +356,15 @@ func Run(t *testing.T, mount Mount) {
 				t.Errorf("Disable by the site operator: %v", err)
 			}
 		})
+		rec.Run(t, "pluginmanager.O11 Site reports additions and only their mounted rows", func(t *testing.T) {
+			u := use(t, mount)
+			s, err := u.Manager.Site(u.asks())
+			if err != nil || len(s.Added) != 1 || s.Added[0].ID != Scope || len(s.Added[0].Rows) != 2 ||
+				!slices.ContainsFunc(s.Added[0].Rows, func(r operations.AddedRow) bool { return r.ID == OffRow && !r.Enabled }) ||
+				len(s.Mounted) != 1 || s.Mounted[0].ID != Row || s.Mounted[0].State != kernel.Active {
+				t.Errorf("Site = %+v, %v; want addition %s with only %s mounted", s, err, Scope, Row)
+			}
+		})
 	})
 	rec.Run(t, "guard", func(t *testing.T) {
 		rec.Run(t, "pluginmanager.G1 after release every method fails with ErrInactive", func(t *testing.T) {
@@ -378,22 +389,17 @@ func Run(t *testing.T, mount Mount) {
 }
 
 func (u *user) all(ctx context.Context) map[string]error {
-	all := u.each(ctx)
+	all := map[string]error{}
 	_, all["List"] = u.List(ctx)
+	_, all["Site"] = u.Manager.Site(ctx)
 	_, all["Search"] = u.Search(ctx, "")
 	_, all["Inspect"] = u.Inspect(ctx, u.Spec, "")
 	_, all["Operation"] = u.Operation(ctx, 1)
 	_, all["Drained"] = u.Drained(ctx)
+	_, all["Install"] = u.Install(ctx, pluginmanager.InstallRequest{Spec: u.Spec}, nil)
+	_, all["Enable"] = u.Enable(ctx, Row, nil)
+	_, all["Disable"] = u.Disable(ctx, Row, nil)
+	_, all["Remove"] = u.Remove(ctx, u.ID, nil)
+	_, all["Purge"] = u.Purge(ctx, pluginmanager.PurgeRequest{Scope: Scope})
 	return all
-}
-
-// each asks for every change once under ctx.
-func (u *user) each(ctx context.Context) map[string]error {
-	errs := map[string]error{}
-	_, errs["Install"] = u.Install(ctx, pluginmanager.InstallRequest{Spec: u.Spec}, nil)
-	_, errs["Enable"] = u.Enable(ctx, Row, nil)
-	_, errs["Disable"] = u.Disable(ctx, Row, nil)
-	_, errs["Remove"] = u.Remove(ctx, u.ID, nil)
-	_, errs["Purge"] = u.Purge(ctx, pluginmanager.PurgeRequest{Scope: Scope})
-	return errs
 }

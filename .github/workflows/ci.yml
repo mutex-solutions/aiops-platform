@@ -315,6 +315,7 @@ jobs:
           go run ./tools/kernelcheck lines plugins/operations/internal/profile 250
           go run ./tools/kernelcheck lines plugins/operations/internal/seed 200
           go run ./tools/kernelcheck lines plugins/operations/internal/signing 300
+          go run ./tools/kernelcheck lines plugins/operations/internal/site 400
           go run ./tools/kernelcheck lines plugins/operations/internal/submit 600
           go run ./tools/kernelcheck lines plugins/operations/internal/trust 500
           go run ./tools/kernelcheck lines plugins/operations/internal/served 200

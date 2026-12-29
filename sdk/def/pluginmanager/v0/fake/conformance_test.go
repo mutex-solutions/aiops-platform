@@ -9,6 +9,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	plugininventory "github.com/mutex-solutions/aiops-platform/sdk/def/plugininventory/v0"
+	pluginmanager "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/fake"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
@@ -32,8 +33,11 @@ func mount(t *testing.T) conformance.Site {
 		Silent:   func() (string, <-chan struct{}) { return "oci://silent.test/x:1", f.Silence("oci://silent.test/x:1") },
 		Dropping: f.Dropping,
 		Approve:  func(_ *testing.T, scope string, _ identities.Caller) { f.Approve(scope) }}
-	f.Put(plugininventory.Row{ID: conformance.Row, Plugin: "aiops/metrics-query-http", State: kernel.Active})
+	row := plugininventory.Row{ID: conformance.Row, Plugin: "aiops/metrics-query-http", State: kernel.Active}
+	f.Put(row)
 	f.Put(plugininventory.Row{ID: conformance.Manager, Plugin: "aiops/plugin-manager", State: kernel.Active})
+	f.SetSite(pluginmanager.Site{Site: operations.Site{Added: []operations.Added{{ID: conformance.Scope,
+		Rows: []operations.AddedRow{{ID: row.ID, Enabled: true}, {ID: conformance.OffRow}}}}}, Mounted: []plugininventory.Row{row}})
 	f.Offer(s.Spec, operations.Inspected{ID: s.ID, Digest: s.Digest})
 	f.Store(conformance.Scope, conformance.Stored)
 	return s

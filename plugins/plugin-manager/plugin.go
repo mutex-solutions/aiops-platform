@@ -13,6 +13,9 @@
 // (internal/core/purge.go). The rules on what may be disabled or removed are those of the definition of
 // operations, which aiopsctl keeps too.
 //
+// Site, a read, says what the site added and whom it trusts, with no value of a config in it (ADR-073
+// decision 23).
+//
 // Where no operations is composed the row is PENDING, and says so. With no dialer it takes the
 // artifact alone that aiopsctl left under incoming/ of the home.
 package manager

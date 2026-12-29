@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -384,10 +383,7 @@ func incoming(ctx context.Context, h Home, r def.InstallRequest) (source, ocispe
 // kept one (ADR-047 decisions 7 and 16); and a note for each profile whose files do not
 // read, which it does not check.
 func holders(h Home, p, id string) (string, map[string]string, []string) {
-	kept := ""
-	if b, err := os.ReadFile(h.path("bundles/" + id + "/artifact.json")); err == nil {
-		kept = fmt.Sprintf("sha256:%x", sha256.Sum256(b))
-	}
+	kept := layers.KeptDigest(os.DirFS(h.Dir), id)
 	held, unread := map[string]string{}, []string(nil)
 	files := h.glob("profiles/*/profile.yaml")
 	for _, f := range files {
@@ -654,9 +650,7 @@ func withLock(h Home, p, id string, e *def.Locked) ([]byte, error) {
 }
 
 func readLock(h Home, p string) ([]def.Locked, error) {
-	var lock struct{ Artifacts []def.Locked }
-	err := readYAML(h.path("profiles/"+p+"/plugins.lock"), &lock)
-	return lock.Artifacts, err
+	return profile.ReadLock(h.Dir, p)
 }
 
 // submitted is the end of a write of Install, Enable, Disable or Remove for c, which runs under the
@@ -917,7 +911,7 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 				if i < 0 {
 					return nil, refused("the endpoint table of %s holds no endpoint of %s, the plugin of the row %s: run \"aiopsctl plugin start %s\"", h.Dir, remote, r.Row, remote)
 				}
-				if _, err := os.Stat(h.path("remote/pins/" + remote + "/cert.pem")); err != nil {
+				if !h.hasPin(remote) {
 					return nil, refused("%s holds no pin of %s, the plugin of the row %s: its credential was revoked: run \"aiopsctl plugin start %s\"", h.Dir, remote, r.Row, remote)
 				}
 				if attempt, err = withLine(h, remote, t.Endpoints[i].Address); err != nil {

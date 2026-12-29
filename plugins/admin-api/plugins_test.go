@@ -38,6 +38,7 @@ func newManaged(t *testing.T) (*site, *managerfake.Fake) {
 	f, p := managerfake.New()
 	f.Put(plugininventory.Row{ID: "echo", Plugin: "acme/echo", State: kernel.Active})
 	f.Put(plugininventory.Row{ID: "plugin-manager", Plugin: "aiops/plugin-manager", State: kernel.Active})
+	f.SetSite(pluginmanager.Site{Site: operations.Site{Added: []operations.Added{{ID: "acme/echo"}}}})
 	f.Offer(spec, operations.Inspected{ID: "acme/hours", Version: "0.1.0", Digest: "sha256:0a", Rows: []operations.Row{{ID: "quiet", Plugin: "acme/hours"}}},
 		operations.Found{Index: "project", ID: "acme/hours", Version: "0.1.0", Spec: spec})
 	f.Store("acme/ledger", wire.Namespace{Kind: "kv", Name: "acme/ledger"})
@@ -78,8 +79,7 @@ func TestTheProvidersCheckTheCallerAgain(t *testing.T) {
 	}
 }
 
-// The table of routes of ADR-067 decision 10, each for platform.plugins alone, which an
-// administrator of a tenant does not have, and each an operation on the audit chain with who asked.
+// Each plugin route needs platform.plugins. Only mutations leave an audit row naming the caller.
 func TestEachPluginRouteAsksTheManager(t *testing.T) {
 	for _, c := range []struct {
 		route, body string
@@ -87,6 +87,7 @@ func TestEachPluginRouteAsksTheManager(t *testing.T) {
 		record      string // "<action> <object> <outcome>"
 	}{
 		{"GET " + plugins, "", `{"plugins":[{"id":"echo","plugin":"acme/echo","version":"","runtime":"","origin":"","signer":"","scope":"","state":"ACTIVE",`, ""},
+		{"GET " + plugins + "/site", "", `{"site":{"added":[{"id":"acme/echo",`, ""},
 		{"POST " + plugins + "/inspect", `{"spec": "` + spec + `"}`, `{"digest":"sha256:0a","id":"acme/hours","version":"0.1.0",`, ""},
 		{"POST " + plugins + "/search", `{"query": "hours"}`, `{"found":[{"index":"project","id":"acme/hours",`, ""},
 		{"POST " + plugins + "/install", `{"spec": "` + spec + `"}`, `"artifact":{"id":"acme/hours","digest":"sha256:0a"}`, "plugin.install acme/hours passed"},
@@ -125,7 +126,7 @@ func TestEachPluginRouteAsksTheManager(t *testing.T) {
 		t.Errorf("a removal = %d %+v", code, as)
 	}
 	n := slices.DeleteFunc(s.http.Inventory(), func(l string) bool { return !strings.Contains(l, " "+plugins) })
-	if len(n) != 10 {
+	if len(n) != 11 {
 		t.Errorf("the routes %q", n)
 	}
 }

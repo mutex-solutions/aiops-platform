@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -193,6 +194,28 @@ func read[T any](v view, ctx context.Context, fn func(context.Context) (T, error
 
 func (v view) List(ctx context.Context) ([]plugininventory.Row, error) {
 	return read(v, ctx, v.m.inventory.List)
+}
+
+// Site has the library read the files, and adds the rows of the additions that are mounted.
+func (v view) Site(ctx context.Context) (def.Site, error) {
+	m := v.m
+	return read(v, ctx, func(ctx context.Context) (def.Site, error) {
+		site, err := m.ops.Site(ctx, operations.SiteRequest{Caller: m.caller, Home: m.home, Profile: m.profile})
+		if err != nil {
+			return def.Site{}, err
+		}
+		ids := map[string]bool{}
+		for _, a := range site.Added {
+			for _, row := range a.Rows {
+				ids[row.ID] = row.Enabled && row.Denied == ""
+			}
+		}
+		rows, err := m.inventory.List(ctx)
+		if err != nil {
+			return def.Site{}, err
+		}
+		return def.Site{Site: site, Mounted: slices.DeleteFunc(append([]plugininventory.Row{}, rows...), func(row plugininventory.Row) bool { return !ids[row.ID] })}, nil
+	})
 }
 
 func (v view) Search(ctx context.Context, query string) ([]operations.Found, error) {

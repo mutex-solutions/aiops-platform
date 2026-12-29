@@ -129,10 +129,12 @@
 # 0.9 also carries Caller.Patches, the running profile's --patch files, and ErrLayer, the refusal
 # of a switch that the site layer or a --patch file overrides (ADR-073 decisions 21 and 23).
 # 0.9 also carries Caller.Trust, the read-only site trust.yaml that replaces the home's (ADR-073 decision 19).
+# 0.9 also adds Site, the read-only inventory of site additions, rows with their layers and setting and
+# secret names, and trust (ADR-073 decisions 21 and 23). Suite revision 28 adds O72 and Site to G4.
 key: operations
 version: "0.9"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 27
+suite: 28
