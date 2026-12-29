@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump
-digest sha256:b62ebafcab87c31754810bc0e5de70526d89d1b7cf97efed42fe1b843ceaa828
+digest sha256:a5f3653ebc8972b774578c0a2d72f4e1eefa95c9423b38b4569e077fe64f3c53
 roles all
 
 ##  (layer 0)
@@ -345,6 +345,9 @@ row identity-site-operator plugin=aiops/identity-site-operator enabled=true requ
 row update-check plugin=aiops/update-check enabled=true required=false group=false roles=worker
   config {}
 
+row web plugin=aiops/web enabled=false required=false group=false roles=api
+  config {}
+
 ## required set
 rows loader, readiness, reload, restart-policy
 keys none
@@ -440,7 +443,7 @@ logs, read by the kernel: logs-query-http (bundle:aiops-datasources)
 on-call: none
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:1aaa31020536ec92b699a2022aa26273a7e74a4558e0bc80b98130b151415762 is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:f31fe72570a0c180634357e34f261c6dfe9a24e3657adcd5f3d0ef46d8fd8f5a is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)

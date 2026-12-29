@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump
-digest sha256:93f243a038bfaa007abb03e57d5340bf34f171c998d449f79f573a854d7e8fd5
+digest sha256:ca782e5b158bfcbd32f9945910167f03f509b9c70b5aeda42c4b864f43357cfe
 roles worker
 
 ##  (layer 0)
@@ -439,7 +439,7 @@ logs, read by the kernel: logs-query-http (bundle:aiops-datasources)
 on-call: none
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:1aaa31020536ec92b699a2022aa26273a7e74a4558e0bc80b98130b151415762 is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:f31fe72570a0c180634357e34f261c6dfe9a24e3657adcd5f3d0ef46d8fd8f5a is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)

@@ -136,6 +136,7 @@ import (
 	p129 "github.com/mutex-solutions/aiops-platform/plugins/update-check"
 	p130 "github.com/mutex-solutions/aiops-platform/plugins/verify-alert-cleared"
 	p131 "github.com/mutex-solutions/aiops-platform/plugins/verify-readback"
+	p132 "github.com/mutex-solutions/aiops-platform/plugins/web"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -277,6 +278,7 @@ func Modules() []Module {
 		{Plugin: p129.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/update-check")},
 		{Plugin: p130.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/verify-alert-cleared")},
 		{Plugin: p131.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/verify-readback")},
+		{Plugin: p132.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/web")},
 	}
 }
 

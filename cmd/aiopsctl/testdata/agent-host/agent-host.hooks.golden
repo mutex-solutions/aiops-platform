@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump-hooks
-digest sha256:11f71c5711c3cda9f9b856b519d523d6aa3468a03dbd2502f74d4985a6943630
+digest sha256:809dada9f3367b1e7e31e0da9ce017d7030a758249a143bca08e0665d7e52671
 roles all
 
 no hook chains
