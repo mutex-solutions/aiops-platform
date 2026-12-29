@@ -68,6 +68,9 @@ type Row struct {
 	// installed artifact whose bundle did not compose is listed so too, with its ID alone
 	// (added at 0.3; ADR-066 decision 6).
 	Denied bool
+	// Elsewhere is set in Generation.Unmounted on a row that is enabled, under groups that are, and not of the role
+	// of the process: one of another role mounts it, where the site has such a process (0.4; ADR-072).
+	Elsewhere bool
 	// Registers lists, in a Generation, the registries that the plugin of the row
 	// contributes to (Spec.Registers), by key name. So a registry knows of a contribution
 	// of a tenant's tree that has not come yet (added at 0.3; ADR-065 decision 5). On a Denied

@@ -110,7 +110,7 @@ func TestAWriteComesFromThisSite(t *testing.T) {
 }
 
 func TestConfig(t *testing.T) {
-	good := Config{PublicURL: "https://aiops.example.com", Issuer: "https://idp.example.com", ClientID: "a", ClientSecret: "b", Token: "id_token", Session: maxSession}
+	good := Config{PublicURL: "https://aiops.example.com", Issuer: "https://idp.example.com", ClientID: "a", ClientSecret: "b", Token: "id_token", Session: maxSession, Pillar: "incident"}
 	if err := Validate(&good); err != nil {
 		t.Fatal(err)
 	}
@@ -122,6 +122,7 @@ func TestConfig(t *testing.T) {
 		"another token":      func(c *Config) { c.Token = "refresh_token" },
 		"a session too long": func(c *Config) { c.Session = maxSession + 1 },
 		"no session":         func(c *Config) { c.Session = 0 },
+		"no pillar":          func(c *Config) { c.Pillar = "" },
 	} {
 		c := good
 		change(&c)

@@ -16,13 +16,13 @@
 </div>
 
 <div class="split">
-  <section class="lead panel" aria-labelledby="cause">
+  {{if and .Work (not .Answer)}}{{template "work" .Work}}{{else}}<section class="lead panel" aria-labelledby="cause">
     {{with .Answer}}
     <h2 id="cause">What the agent found <span>Ended {{template "at" .Ended}}</span></h2>
     <div class="body">
       {{with $.Body.Last}}<div class="notice"><p>{{.}}</p></div>{{end}}
       {{with .Summary}}<p class="finding">{{.}}</p>{{end}}
-      {{with .Uncovered}}<div class="notice"><p>{{.}}</p></div>{{end}}
+      {{with .Uncovered}}<div class="notice"><p>{{.}}</p>{{if $.Body.Acts.Investigate}}{{template "investigate" $.Body}}{{end}}</div>{{end}}
       {{range .Marks}}<div class="notice"><p>{{.}}</p></div>{{end}}
       <div class="prose">
         {{with .Cause}}<p>{{.}}</p>{{end}}
@@ -37,7 +37,7 @@
     <h2 id="cause">What the agent found</h2>
     {{template "note" .Last}}
     {{end}}
-  </section>
+  </section>{{end}}
 
   <div class="side stack">
     {{if .Runs}}<section class="panel" aria-labelledby="work">
@@ -53,7 +53,7 @@
     {{with .Change}}<section class="panel" aria-labelledby="change">
       <h2 id="change">Change</h2>
       {{if .Note}}{{template "note" .Note}}{{else}}<div class="body">
-        <p><strong>{{.Action}}</strong></p>
+        <p><strong><a href="/ui/changes/{{.ID}}">{{.Action}}</a></strong></p>
         <dl class="pairs small">
           <div><dt>State</dt><dd>{{.State}}{{with .Verdict}}, verdict: {{.}}{{end}}</dd></div>
           {{with .Reason}}<div><dt>Why</dt><dd>{{.}}</dd></div>{{end}}
@@ -72,12 +72,36 @@
       <h2 id="page">On-call page</h2>
       {{with .Pages}}{{if .Note}}{{template "note" .Note}}{{else}}<div class="body">
         {{range .List}}<p>{{template "mark" .State}}{{with .By}} by {{name .}}{{end}}, asked {{template "at" .Asked}}</p>{{else}}<p class="quiet">There is no page for this incident.</p>{{end}}
+        {{if $.Body.Acts.Ack}}<form class="actions" method="post" action="/ui/incidents/{{$.Body.ID}}/ack"><button class="button" type="submit">Acknowledge</button></form>{{end}}
         {{if .List}}<p class="quiet small">To acknowledge a page says that it has arrived. It does not say that somebody repairs it.</p>{{end}}
       </div>{{end}}{{end}}
+    </section>
+
+    <section class="panel" aria-labelledby="more">
+      <h2 id="more">What you can do</h2>
+      {{with .Acts.No}}<div class="body"><p class="quiet">You cannot acknowledge, investigate, resolve or merge this incident. {{.}}</p></div>{{end}}
+      {{if or .Ask (not .Acts.No)}}<ul class="rows plain">
+        {{if .Ask}}<li><a href="/ui/ask?about={{.ID}}">Ask about this incident</a></li>{{end}}
+        {{with .Acts}}{{if .Investigate}}{{if not (and $.Body.Answer $.Body.Answer.Uncovered)}}<li>{{template "investigate" $.Body}}</li>{{end}}{{end}}
+        {{if .Merge}}<li><a href="/ui/incidents/{{$.Body.ID}}/merge">Merge it into another incident</a></li>{{end}}
+        {{if .Resolve}}<li><details>
+          <summary>Mark it as resolved</summary>
+          <form class="prose" method="post" action="/ui/incidents/{{$.Body.ID}}/resolve">
+            {{if .Waiting}}<div class="notice"><p>A change waits for an approval. It is not taken back by this: whoever may can still approve it.</p></div>{{end}}
+            {{if .Firing}}<div class="notice"><p>Alerts still fire. When their sender tells of them again, a new incident may open.</p></div>{{end}}
+            <label class="field"><span>What fixed it, if you know</span><textarea name="fix" rows="2" maxlength="4096"></textarea></label>
+            <button class="button" type="submit">Resolve it</button>
+          </form>
+        </details></li>{{end}}
+        {{with .Says}}<li><p class="quiet small">{{.}}</p></li>{{end}}{{end}}
+      </ul>{{end}}
     </section>
   </div>
 
   <div class="rest stack">
+    {{- if and .Work .Answer}}
+    {{template "work" .Work}}
+    {{end}}
     {{with .Answer}}{{if .Evidence}}<section class="panel" aria-labelledby="evidence">
       <h2 id="evidence">Evidence <span>What the agent says that it read</span></h2>
       <ol class="evidence">
@@ -87,11 +111,17 @@
             <p><strong>{{.Shows}}</strong></p>
             {{if .Found}}<p class="quiet small">{{.Tool}} {{.Operation}}{{if not .From.IsZero}}, {{template "at" .From}} to {{template "at" .To}}{{end}}. {{if .Link}}<a href="{{.Link}}" rel="noreferrer">Open at {{.Host}}</a>{{end}}</p>
             {{with .Query}}<details><summary>What was asked</summary><pre>{{.}}</pre></details>{{end}}
+            {{- with index $.Body.Read .Result}}
+            {{template "back" .}}
+            {{- end}}
             {{else}}<p><span class="mark warn">The investigation has no result of this name</span></p>{{end}}
           </div>
         </li>{{end}}
       </ol>
       {{if .CutEvidence}}<p class="foot">The list is cut: the agent named more.</p>{{end}}
+      {{- with $.Body.NoBack}}
+      <p class="foot">What the tools gave back is not shown. {{.}}</p>
+      {{- end}}
     </section>{{end}}{{end}}
 
     <section class="panel" aria-labelledby="alerts">
@@ -114,6 +144,25 @@
       </ol>{{end}}{{end}}
       {{if or .After .Next}}<p class="foot">{{if .After}}This list begins after line {{.After}}. <a href="/ui/incidents/{{.ID}}">From the first line</a>. {{end}}{{if .Next}}The list is cut. <a href="/ui/incidents/{{.ID}}?after={{.Next}}">Later lines</a>{{end}}</p>{{end}}
     </section>
+
+    {{if or .Answer .Acts.Said.List}}<section class="panel" aria-labelledby="right">
+      <h2 id="right">Was the agent right?</h2>
+      {{with .Acts}}{{if .Said.List}}<ul class="rows plain">
+        {{range .Said.List}}<li><div class="what">
+          <p><strong>{{name .By}}</strong>{{with .Word}} says that {{.}}{{end}}</p>
+          {{with .Fix}}<p>What fixed it: {{.}}</p>{{end}}
+          <p class="quiet small">{{template "at" .At}}</p>
+        </div></li>{{end}}
+      </ul>{{end}}
+      {{if .Said.Capped}}<p class="foot">The list is cut: more people said something.</p>{{end}}
+      {{if .No}}<p class="foot">You cannot answer this. {{.No}}</p>{{else if $.Body.Answer}}<form class="body" method="post" action="/ui/incidents/{{$.Body.ID}}/feedback">
+        <label class="field"><span>What fixed it, if you know</span><textarea name="fix" rows="2" maxlength="4096"></textarea></label>
+        <div class="actions"><button class="button" name="rating" value="helpful">It helped</button><button class="button" name="rating" value="wrong">It was wrong</button></div>
+        <p class="quiet small">It is kept with your name, and the last thing that you say takes the place of the one before.</p>
+      </form>{{end}}{{end}}
+    </section>{{end}}
   </div>
 </div>
 {{end}}{{end}}
+
+{{define "investigate"}}<form class="actions" method="post" action="/ui/incidents/{{.ID}}/investigate"><button class="button" type="submit">{{if .Acts.Again}}Investigate again{{else}}Investigate now{{end}}</button></form>{{end}}

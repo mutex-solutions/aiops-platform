@@ -67,7 +67,7 @@ requires:
   definitions:
     chatsurfaces: ["0.1"]
     clock: ["0.1"]
-    composition: ["0.3"]
+    composition: ["0.4"]
     identities: ["0.1"]
     incidents: ["0.1"]
     jobs: ["0.2"]

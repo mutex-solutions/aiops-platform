@@ -1,0 +1,62 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <h1>Findings</h1>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+<div class="split">
+  <section class="lead panel" aria-labelledby="score">
+    {{with .Score}}<h2 id="score">Score {{with .Name}}<span>{{.}}</span>{{end}}</h2>
+    {{if .Note}}{{template "note" .Note}}{{else}}<div class="body">
+      <p class="finding">{{if .Evaluated}}{{.Passed}} of {{.Evaluated}} evaluated controls pass{{else}}No control is evaluated yet{{end}}</p>
+      {{if not .At.IsZero}}<p class="quiet small">Counted {{template "seen" .At}}</p>{{end}}
+      {{if .Unknown}}<div class="notice">
+        <p><strong>What the score does not know</strong></p>
+        {{range .Unknown}}<p>{{.}}</p>{{end}}
+      </div>{{end}}
+    </div>
+    {{if .Sources}}<table>
+      <thead><tr><th scope="col">Scanner</th><th scope="col">Cluster</th><th scope="col" class="right">Last listing</th></tr></thead>
+      <tbody>
+        {{range .Sources}}<tr><td>{{.Scanner}}</td><td>{{.Cluster}}</td><td class="right">{{if .Listed.IsZero}}<span class="mark warn">Never</span>{{else if .Stale}}<span class="mark long warn"><span>Old: {{template "seen" .Listed}}</span></span>{{else}}{{template "seen" .Listed}}{{end}}</td></tr>
+        {{end}}
+      </tbody>
+    </table>{{end}}
+    <p class="foot">The score counts the controls of this list and claims nothing more. It is no certificate.</p>{{end}}{{end}}
+  </section>
+
+  <div class="side stack">
+    <section class="panel" aria-labelledby="trend">
+      <h2 id="trend">Day by day <span>The last 14 days</span></h2>
+      {{with .Trend}}{{if .Note}}{{template "note" .Note}}{{else if .List}}<table>
+        <thead><tr><th scope="col">Day</th><th scope="col">Pass</th><th scope="col" class="right">Version</th></tr></thead>
+        <tbody>
+          {{range .List}}<tr><td class="nowrap num">{{.Day}}</td><td class="num">{{.Passed}} of {{.Evaluated}}{{if .Accepted}}<p class="quiet small">Risks accepted: {{.Accepted}}</p>{{end}}</td><td class="right num">{{.Version}}</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+      <p class="foot">Two days compare only where the list of controls has the same version. A day with no score is not here.</p>{{else}}{{template "note" "No score was counted in these days."}}{{end}}{{end}}
+    </section>
+  </div>
+
+  <div class="rest stack">
+    {{template "openFindings" .Open}}
+
+    <section class="panel" aria-labelledby="decisions">
+      <h2 id="decisions">Decisions on risks</h2>
+      {{template "decisions" .Decisions}}
+    </section>
+
+    <section class="panel" aria-labelledby="controls">
+      <h2 id="controls">Controls <span>What fails is first</span></h2>
+      {{with .Controls}}{{if .Note}}{{template "note" .Note}}{{else if .List}}<table>
+        <thead><tr><th scope="col">Control</th><th scope="col">State</th><th scope="col" class="right">Findings</th></tr></thead>
+        <tbody>
+          {{range .List}}<tr><td><a href="/ui/findings/controls/{{.ID}}">{{.Title}}</a></td><td>{{template "mark" .State}}</td><td class="right num">{{.Open}}</td></tr>
+          {{end}}
+        </tbody>
+      </table>{{else}}{{template "note" "The list has no control."}}{{end}}{{end}}
+    </section>
+  </div>
+</div>
+{{end}}{{end}}

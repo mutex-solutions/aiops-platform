@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	approval "github.com/mutex-solutions/aiops-platform/sdk/def/approval/v0"
+	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	incidents "github.com/mutex-solutions/aiops-platform/sdk/def/incidents/v0"
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	notifiers "github.com/mutex-solutions/aiops-platform/sdk/def/notifiers/v0"
@@ -77,7 +79,7 @@ func (r *row) notice(ctx context.Context, w work) (*notifiers.Notification, erro
 		return n, nil
 	}
 	if slices.Contains(oncallproviders.Notices(), w.Topic) {
-		return n, paging(n, w)
+		return n, r.paging(n, w)
 	}
 	if w.Topic == tokens.ExpiringTopic {
 		return n, expiring(n, w)
@@ -110,7 +112,7 @@ func (r *row) notice(ctx context.Context, w work) (*notifiers.Notification, erro
 	// Two incidents may follow each other on one key, and each has a thread and a window of its own.
 	n.Pillar, n.IncidentKey, n.Severity = route.Pillar, e.Key.String()+"#"+e.Incident, e.Priority
 	n.DedupeKey = strings.Join([]string{e.Incident, w.Target, w.Topic, strconv.Itoa(e.Entry)}, "/") // whichever job sends it
-	n.Fields = []notifiers.Field{{Name: "incident", Value: e.Incident}, {Name: "key", Value: e.Key.String()}, {Name: "priority", Value: e.Priority}}
+	n.Fields = r.about(e.Incident, e.Key, e.Priority)
 	if !says(n, w.Topic, e, in, lines[0].Text) {
 		return nil, nil
 	}
@@ -124,6 +126,22 @@ func (r *row) notice(ctx context.Context, w work) (*notifiers.Notification, erro
 		}
 	}
 	return n, nil
+}
+
+// about names the incident of a notice, with its address where the site says a public one. The row of the pages has
+// the role api alone, so the worker reads of the composition that they are on (ADR-072, step 3).
+func (r *row) about(incident string, key entity.Ref, priority string) []notifiers.Field {
+	out := []notifiers.Field{{Name: "incident", Value: incident}, {Name: "key", Value: key.String()}, {Name: "priority", Value: priority}}
+	if r.site == "" {
+		return out
+	}
+	at := "/v1/incidents/"
+	g, _ := r.comp.Committed(composition.ScopeProcess)
+	pages := func(x composition.Row) bool { return x.Plugin == "aiops/web" }
+	if slices.ContainsFunc(g.Rows, pages) || slices.ContainsFunc(g.Unmounted, func(x composition.Row) bool { return pages(x) && x.Elsewhere }) {
+		at = "/ui/incidents/"
+	}
+	return append(out, notifiers.Field{Name: "link", Value: strings.TrimRight(r.site, "/") + at + url.PathEscape(incident)})
 }
 
 // expiring fills n with a service token that ends within tokens.Warn. The rows that query the stores and the
@@ -146,7 +164,7 @@ func expiring(n *notifiers.Notification, w work) error {
 // paging fills n with what the dispatcher of the on-call providers tells: how a page ended, and that the
 // beat of the alerting path stopped or is back (ADR-021 decision 4). It is a notice and no page: nobody is
 // chosen, and nothing waits for an answer.
-func paging(n *notifiers.Notification, w work) error {
+func (r *row) paging(n *notifiers.Notification, w work) error {
 	n.Pillar = "incident"
 	if w.Topic == oncallproviders.TopicMissed || w.Topic == oncallproviders.TopicRecovered {
 		var e oncallproviders.WatchEvent
@@ -169,7 +187,7 @@ func paging(n *notifiers.Notification, w work) error {
 	}
 	n.Pillar, n.IncidentKey, n.Severity = cmp.Or(e.Pillar, n.Pillar), e.Key.String()+"#"+e.Incident, e.Priority
 	n.DedupeKey = strings.Join([]string{e.Incident, w.Target, w.Topic, w.ID}, "/")
-	n.Fields = []notifiers.Field{{Name: "incident", Value: e.Incident}, {Name: "key", Value: e.Key.String()}, {Name: "priority", Value: e.Priority}}
+	n.Fields = r.about(e.Incident, e.Key, e.Priority)
 	at := e.Priority + ": " + e.Key.String()
 	switch w.Topic {
 	case oncallproviders.TopicAcked:

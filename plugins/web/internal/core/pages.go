@@ -29,7 +29,8 @@ import (
 
 // Each section of a page asks for the permission that the public route of the same data names, then the
 // definition in this process, and copies the fields that the route shows into a struct of the page: a
-// template sees nothing else (ADR-072 decision 12). The pages are read only.
+// template sees nothing else (ADR-072 decision 12). What is here reads; the writes are in act.go, ask.go and
+// tickets.go.
 
 const (
 	rows  = 50   // of a list; a longer one says that it is cut
@@ -45,6 +46,7 @@ var funcs = template.FuncMap{
 	"iso":   func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 	"when":  func(t time.Time) string { return t.UTC().Format("2 Jan, 15:04") + " UTC" },
 	"short": func(t time.Time) string { return t.UTC().Format("2 Jan 15:04") },
+	"clock": func(t time.Time) string { return t.UTC().Format(time.TimeOnly) },
 }
 
 func parse(files fs.FS, issuer string) (pages, error) {
@@ -52,8 +54,8 @@ func parse(files fs.FS, issuer string) (pages, error) {
 	// name is a person as the issuer of the site calls them. Every other subject stands whole: two issuers may
 	// give one name to two people.
 	name := template.FuncMap{"name": func(subject string) string { return strings.TrimPrefix(subject, issuer+"#") }}
-	for _, page := range []string{"door", "now", "incidents", "incident", "message"} {
-		set := []string{"templates/layout.html", "templates/" + page + ".html"}
+	for _, page := range []string{"door", "now", "incidents", "incident", "message", "merge", "refused", "ask", "question", "changes", "change", "tickets", "ticket", "findings", "finding", "control", "fleet", "agent", "site"} {
+		set := []string{"templates/layout.html", "templates/plan.html", "templates/steps.html", "templates/" + page + ".html"}
 		t, err := template.New(page).Funcs(funcs).Funcs(name).ParseFS(files, set...)
 		if err != nil {
 			return nil, err
@@ -70,6 +72,14 @@ func straight(c rune) rune {
 		return 0xfffd
 	}
 	return c
+}
+
+// clip returns the first most bytes of a text at most, with no character torn, and whether that is less than all.
+func clip(s string, most int) (string, bool) {
+	if len(s) <= most {
+		return s, false
+	}
+	return strings.ToValidUTF8(s[:most], ""), true
 }
 
 func (r *row) render(w nethttp.ResponseWriter, code int, name, block string, data any) {
@@ -116,6 +126,12 @@ func (r *row) landing(w nethttp.ResponseWriter, q *nethttp.Request) {
 		link += "?" + url.Values{"to": {to}}.Encode()
 	}
 	switch {
+	case to == "" && (code == "401" || code == "403" && err == nil): // it was no GET, but a button of a page
+		d := door{Says: "You are not signed in, or your session has ended. If you pressed a button, nothing was done: sign in and press it again.", SignIn: link}
+		if code == "403" {
+			d = door{Says: "You have no right to do this, and nothing was done. Ask whoever runs this site for a role.", Subject: claim.PlatformSubject()}
+		}
+		r.door(w, map[string]int{"401": nethttp.StatusUnauthorized, "403": nethttp.StatusForbidden}[code], d)
 	case code == "403" && err == nil:
 		r.door(w, nethttp.StatusForbidden, door{Says: "You have no right to see this page. Ask whoever runs this site for a role.", Subject: claim.PlatformSubject()})
 	case code == "403":
@@ -168,12 +184,15 @@ func (a *asker) refused(p tenants.Permission) string {
 	switch err := a.r.authz.Check(a.ctx, who.Subject(), p); {
 	case errors.Is(err, tenants.ErrDenied):
 		var may []string
-		for _, role := range []tenants.Role{tenants.Viewer, tenants.Operator, tenants.Approver, tenants.TenantAdmin} {
+		for _, role := range []tenants.Role{tenants.Viewer, tenants.Operator, tenants.Approver, tenants.TenantAdmin, tenants.PlatformAdmin} {
 			if role.Allows(p) {
 				may = append(may, string(role))
 			}
 		}
-		note = "This is for the roles " + strings.Join(may, ", ") + "."
+		if note = "This is for the roles "; len(may) == 1 {
+			note = "This is for the role "
+		}
+		note += strings.Join(may, ", ") + "."
 	case err != nil:
 		a.r.log.WarnContext(a.ctx, "a permission cannot be checked", "permission", p, "error", err)
 		note = "The right to see this cannot be checked now."
@@ -198,6 +217,24 @@ func (a *asker) frame(title, at string, body any) frame {
 	}
 	if _, ok := a.r.incidents.get(); ok && a.refused(tenants.IncidentsView) == "" {
 		f.Menu = append(f.Menu, entry{"Incidents", listPath})
+	}
+	if _, ok := a.r.runs.get(); ok && a.refused(tenants.ChatAsk) == "" {
+		f.Menu = append(f.Menu, entry{"Ask", askPath})
+	}
+	// A tenant-admin reads tickets and no change.
+	if _, ok := a.r.changes.get(); ok && a.refused(tenants.IncidentsView) == "" {
+		f.Menu = append(f.Menu, entry{"Changes", changesPath})
+	} else if _, ok := a.r.approval.get(); ok && a.refused(tenants.ApprovalsRead) == "" {
+		f.Menu = append(f.Menu, entry{"Changes", ticketsPath})
+	}
+	if _, ok := a.r.compliance.get(); ok && a.refused(tenants.ReportView) == "" {
+		f.Menu = append(f.Menu, entry{"Findings", findingsPath})
+	}
+	if a.refused(tenants.FleetView) == "" {
+		if _, ok := a.r.fleet.get(); ok {
+			f.Menu = append(f.Menu, entry{"Fleet", fleetPath})
+		}
+		f.Menu = append(f.Menu, entry{"Site", sitePath})
 	}
 	return f
 }
@@ -280,6 +317,7 @@ type paged struct {
 	Incident, Title, Priority, By string
 	State                         mark
 	Asked                         time.Time
+	Ack                           bool // it waits, and the person may acknowledge it
 }
 
 // pagesOf returns the pages of one incident.
@@ -301,7 +339,8 @@ func (a *asker) pagesOf(id, title, priority string) ([]paged, string) {
 		if !ok {
 			state = mark{string(p.Status), ""}
 		}
-		out = append(out, paged{id, title, priority, p.AckedBy, state, p.Asked})
+		waits := slices.Contains([]oncallproviders.Status{oncallproviders.Pending, oncallproviders.Sent, oncallproviders.Unacknowledged}, p.Status)
+		out = append(out, paged{id, title, priority, p.AckedBy, state, p.Asked, waits && a.refused(tenants.IncidentsAct) == ""})
 	}
 	return out, ""
 }
@@ -355,9 +394,12 @@ type ticket struct {
 	ID, Action, Targets, Requester, Warning string
 	Tier, Quorum                            int
 	Expires                                 time.Time
+	State                                   mark
+	Open                                    bool
 }
 
-func (a *asker) tickets() part[ticket] {
+// tickets are those in the state, or all for "".
+func (a *asker) tickets(state approval.State) part[ticket] {
 	if no := a.refused(tenants.ApprovalsRead); no != "" {
 		return part[ticket]{Note: no}
 	}
@@ -365,17 +407,25 @@ func (a *asker) tickets() part[ticket] {
 	if !ok {
 		return part[ticket]{Note: a.failed("approvals", nil)}
 	}
-	list, err := d.List(a.ctx, approval.Open)
+	list, err := d.List(a.ctx, state)
 	if err != nil {
 		return part[ticket]{Note: a.failed("approvals", err)}
 	}
 	var out []ticket
+	names := map[[32]byte]string{}
+	if len(list) > 0 {
+		names = a.names()
+	}
 	for _, t := range list {
 		targets := make([]string, len(t.Targets))
 		for i, x := range t.Targets {
 			targets[i] = x.String()
 		}
-		out = append(out, ticket{t.ID, t.ActionClass, strings.Join(targets, ", "), t.Requester, t.Warning, t.Tier, t.Quorum, t.Expires})
+		name := cmp.Or(names[t.Digest], t.ActionClass)
+		if names[t.Digest] == "" && t.For.Kind == approval.ForChange { // the ticket does not tell the two apart
+			name += ", or its rollback,"
+		}
+		out = append(out, ticket{t.ID, name, strings.Join(targets, ", "), t.Requester, t.Warning, t.Tier, t.Quorum, t.Expires, ticketState(t, a.r.clk.Now()), t.State == approval.Open && !t.Over(a.r.clk.Now())})
 	}
 	return cut(out)
 }
@@ -385,12 +435,13 @@ type nowPage struct {
 	Nobody  string // why nobody is paged, "" else
 	Pages   part[paged]
 	Tickets part[ticket]
+	NoAck   string // who may acknowledge, where this person may not
 }
 
 func (r *row) now(w nethttp.ResponseWriter, q *nethttp.Request) {
 	a := r.asks(q)
 	open := a.list(incidents.Filter{Open: true})
-	r.render(w, nethttp.StatusOK, "now", "page", a.frame("Now", "Now", nowPage{open, a.unpaged(), a.waiting(open), a.tickets()}))
+	r.render(w, nethttp.StatusOK, "now", "page", a.frame("Now", "Now", nowPage{open, a.unpaged(), a.waiting(open), a.tickets(approval.Open), a.refused(tenants.IncidentsAct)}))
 }
 
 // incidentID is the form of the id of an incident. What has another one is no incident, and may be no text
@@ -441,6 +492,7 @@ func away(link string) (to, host string) {
 
 // answer is what an investigation gave. Its texts are those of a model: escaped text, never markup.
 type answer struct {
+	Run                             string // the id of the investigation
 	Summary, Cause, Text, Uncovered string
 	Marks                           []string // what code says of the answer
 	Ended                           time.Time
@@ -507,7 +559,7 @@ func found(ended []incidents.Run) (*answer, string) {
 }
 
 func answerOf(x incidents.Run) *answer {
-	out := &answer{Uncovered: x.Uncovered(), Marks: marks(x), Ended: x.Ended, Sure: -1}
+	out := &answer{Run: x.ID, Uncovered: x.Uncovered(), Marks: marks(x), Ended: x.Ended, Sure: -1}
 	var rca incidents.RCA
 	if json.Unmarshal(x.RCA, &rca) != nil || rca.Summary+rca.Cause == "" {
 		out.Text = x.Answer()
@@ -526,7 +578,7 @@ func answerOf(x incidents.Run) *answer {
 }
 
 type change struct {
-	Note                                                             string
+	Note, ID                                                         string
 	Action, Target, State, Requester, Reason, Verdict, Warning, Undo string
 	Tier                                                             int
 	Created, Updated                                                 time.Time
@@ -557,7 +609,7 @@ func (a *asker) change(id string) *change {
 	case undo == changes.Noop:
 		undo = "Nothing undoes it"
 	}
-	return &change{Action: c.Plan.Name(), Target: c.Plan.Target.String(), State: strings.ReplaceAll(string(c.State), "_", " "), Requester: c.Requester,
+	return &change{ID: c.ID, Action: c.Plan.Name(), Target: c.Plan.Target.String(), State: strings.ReplaceAll(string(c.State), "_", " "), Requester: c.Requester,
 		Reason: c.Reason, Verdict: string(c.Verdict), Warning: c.Plan.Warning(), Undo: undo, Tier: c.Tier, Created: c.Created, Updated: c.Updated}
 }
 
@@ -568,6 +620,7 @@ type line struct {
 
 type incidentPage struct {
 	summary
+	agentRead
 	Into    string
 	Answer  *answer
 	Last    string // of the last investigation, where the answer is not of it
@@ -575,6 +628,7 @@ type incidentPage struct {
 	Alerts  []alert
 	Change  *change
 	Pages   part[paged]
+	Acts    acts
 	History part[line]
 	After   int // the seq after which this part of the history begins, 0 for all of it
 	Next    int // the one after which it goes on, 0 for no more
@@ -583,26 +637,13 @@ type incidentPage struct {
 func (r *row) incident(w nethttp.ResponseWriter, q *nethttp.Request) {
 	a, id := r.asks(q), q.PathValue("id")
 	// The permission of the route is that of the main section, and it is asked again as any other.
-	if no := a.refused(tenants.IncidentsView); no != "" {
-		r.message(w, a, nethttp.StatusForbidden, "No right", no)
-		return
-	}
-	d, ok := r.incidents.get()
+	d, ok := theOne(a, w, tenants.IncidentsView, &r.incidents, "incidents")
 	if !ok {
-		r.message(w, a, nethttp.StatusServiceUnavailable, "Not available", a.failed("incidents", nil))
 		return
 	}
-	var rec incidents.Record
-	err := incidents.ErrNotFound
-	if incidentID.MatchString(id) {
-		rec, err = d.Get(q.Context(), id)
-	}
-	switch {
-	case errors.Is(err, incidents.ErrNotFound):
-		r.message(w, a, nethttp.StatusNotFound, "Not found", "There is no such incident.")
-		return
-	case err != nil:
-		r.message(w, a, nethttp.StatusServiceUnavailable, "Not available", a.failed("incidents", err))
+	rec, err := a.one(id)
+	if err != nil {
+		r.none(w, a, err, incidents.ErrNotFound, "There is no such incident.", "incidents")
 		return
 	}
 	p := incidentPage{summary: summed([]incidents.Record{rec})[0], Into: rec.Into}
@@ -625,7 +666,9 @@ func (r *row) incident(w nethttp.ResponseWriter, q *nethttp.Request) {
 		p.Alerts = append(p.Alerts, alert{m.Name, m.Severity, m.Firing, m.Joined, m.Seen})
 	}
 	p.Change = a.change(rec.Change)
+	p.agentRead = a.agent(rec, p.Answer, p.Last)
 	p.Pages.List, p.Pages.Note = a.pagesOf(rec.ID, rec.Title, rec.Priority)
+	p.Acts = a.acts(rec, p.Pages.List)
 	after, _ := strconv.Atoi(q.URL.Query().Get("after"))
 	p.After = max(after, 0)
 	entries, err := d.Timeline(q.Context(), id, p.After)

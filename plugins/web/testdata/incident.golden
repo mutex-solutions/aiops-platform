@@ -18,6 +18,8 @@
       <ul>
         <li><a href="/ui/now">Now</a></li>
         <li><a href="/ui/incidents" aria-current="page">Incidents</a></li>
+        <li><a href="/ui/changes">Changes</a></li>
+        <li><a href="/ui/site">Site</a></li>
         
       </ul>
       <div class="me">
@@ -83,7 +85,7 @@
     <section class="panel" aria-labelledby="change">
       <h2 id="change">Change</h2>
       <div class="body">
-        <p><strong>rollback</strong></p>
+        <p><strong><a href="/ui/changes/c-1">rollback</a></strong></p>
         <dl class="pairs small">
           <div><dt>State</dt><dd>pending approval</dd></div>
           
@@ -102,8 +104,15 @@
       <h2 id="page">On-call page</h2>
       <div class="body">
         <p><span class="mark warn">Sent, and not acknowledged</span>, asked <time datetime="2026-12-29T03:00:04Z">29 Dec, 03:00 UTC</time></p>
+        
         <p class="quiet small">To acknowledge a page says that it has arrived. It does not say that somebody repairs it.</p>
       </div>
+    </section>
+
+    <section class="panel" aria-labelledby="more">
+      <h2 id="more">What you can do</h2>
+      <div class="body"><p class="quiet">You cannot acknowledge, investigate, resolve or merge this incident. This is for the role operator.</p></div>
+      
     </section>
   </div>
 
@@ -158,6 +167,13 @@
         
       </ol>
       
+    </section>
+
+    <section class="panel" aria-labelledby="right">
+      <h2 id="right">Was the agent right?</h2>
+      
+      
+      <p class="foot">You cannot answer this. This is for the role operator.</p>
     </section>
   </div>
 </div>

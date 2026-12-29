@@ -96,7 +96,7 @@ func TestCommittedListsUnmounted(t *testing.T) {
 			{ID: "g", Plugin: def.GroupPlugin, Origin: "acme/pack", State: kernel.Pending},
 			{ID: "g:in", Plugin: def.GroupPlugin, Parent: "g", Origin: "acme/pack", State: kernel.Pending},
 			{ID: "g:in:c", Plugin: "t/a", Parent: "g:in", Origin: "acme/pack", State: kernel.Pending},
-			{ID: "w", Plugin: "t/a", State: kernel.Pending},
+			{ID: "w", Plugin: "t/a", State: kernel.Pending, Elsewhere: true},
 		}
 		if !deepEqual(gen.Unmounted, want) {
 			t.Errorf("%s: unmounted %+v\nwant %+v", when, gen.Unmounted, want)

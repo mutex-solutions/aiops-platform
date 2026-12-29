@@ -77,11 +77,11 @@ durable:
 requires:
   pluginApi: "0.6"
   definitions:
-    approval: ["0.1"]
+    approval: ["0.2"]
     audit: ["0.1"]
     changes: ["0.1"]
     clock: ["0.1"]
-    composition: ["0.3"]
+    composition: ["0.4"]
     events: ["0.2"]
     jobs: ["0.2"]
     metrics: ["0.1"]

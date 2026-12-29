@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Checkout is failing  - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>
+<body data-now="2026-12-29T03:12:04Z">
+<a class="skip" href="#main">Go to the content</a>
+<div class="frame">
+  <header class="bar">
+    <a class="brand" href="/ui/now">aiops</a>
+    <button class="button open-menu" type="button" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Main">
+      <ul>
+        <li><a href="/ui/now">Now</a></li>
+        <li><a href="/ui/incidents" aria-current="page">Incidents</a></li>
+        <li><a href="/ui/changes">Changes</a></li>
+        <li><a href="/ui/site">Site</a></li>
+        
+      </ul>
+      <div class="me">
+        <p><strong>alice</strong></p>
+        <p class="quiet">in acme</p>
+        <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>
+      </div>
+    </nav>
+  </header>
+  <main class="page" id="main" data-watch="15">
+    <div class="notice news" id="news" role="status" hidden><p><strong>This page has news.</strong> Nothing moves until you ask for it.</p><div class="actions"><a class="button" href="">Show it</a></div></div>
+    <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
+    <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
+    
+<div class="head">
+  <div>
+    <a class="up" href="/ui/incidents">All incidents</a>
+    <h1>Checkout is failing </h1>
+  </div>
+  <p class="quiet small">As of <time data-asof datetime="2026-12-29T03:12:04Z">29 Dec, 03:12 UTC</time></p>
+</div>
+<hr class="horizon">
+<div class="facts">
+  <span class="badge top">P1</span>
+  <span class="mark">Open</span>
+  <span>Open for <time datetime="2026-12-29T03:00:04Z" data-span>29 Dec, 03:00 UTC</time></span>
+  <span>1 of 2 alerts firing</span>
+  
+</div>
+
+<div class="split">
+  <section class="lead panel" aria-labelledby="cause">
+    
+    <h2 id="cause">What the agent found <span>Ended <time datetime="2026-12-29T03:07:04Z">29 Dec, 03:07 UTC</time></span></h2>
+    <div class="body">
+      
+      <p class="finding">Payments fail </p>
+      <div class="notice"><p>1 alert and 0 changes arrived after this analysis started and are not accounted for.</p><form class="actions" method="post" action="/ui/incidents/i-1/investigate"><button class="button" type="submit">Investigate again</button></form></div>
+      <div class="notice"><p>The cause is named as the model spelled it: no one entity goes by that name.</p></div>
+      <div class="prose">
+        <p>No connection </p>
+        
+        <p><strong>What to do next</strong></p>
+        <ol><li>Roll back </li></ol>
+        
+      </div>
+    </div>
+    <p class="foot">The agent calls itself 86 % sure. That is its own word and not a measurement.</p>
+    
+  </section>
+
+  <div class="side stack">
+    
+
+    <section class="panel" aria-labelledby="change">
+      <h2 id="change">Change</h2>
+      <div class="body">
+        <p><strong><a href="/ui/changes/c-1">rollback</a></strong></p>
+        <dl class="pairs small">
+          <div><dt>State</dt><dd>pending approval</dd></div>
+          
+          
+          <div><dt>Asked by</dt><dd>sam at <time datetime="2026-12-29T03:00:04Z">29 Dec, 03:00 UTC</time></dd></div>
+          <div><dt>Tier</dt><dd>1</dd></div>
+          <div><dt>Undo</dt><dd>roll forward </dd></div>
+          <div><dt>Since</dt><dd><time datetime="2026-12-29T03:00:04Z">29 Dec, 03:00 UTC</time></dd></div>
+          
+        </dl>
+        <p class="quiet small">A change that is written is not a problem that is solved.</p>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="page">
+      <h2 id="page">On-call page</h2>
+      <div class="body">
+        <p><span class="mark warn">Sent, and not acknowledged</span>, asked <time datetime="2026-12-29T03:00:04Z">29 Dec, 03:00 UTC</time></p>
+        <form class="actions" method="post" action="/ui/incidents/i-1/ack"><button class="button" type="submit">Acknowledge</button></form>
+        <p class="quiet small">To acknowledge a page says that it has arrived. It does not say that somebody repairs it.</p>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="more">
+      <h2 id="more">What you can do</h2>
+      
+      <ul class="rows plain">
+        
+        
+        <li><a href="/ui/incidents/i-1/merge">Merge it into another incident</a></li>
+        <li><details>
+          <summary>Mark it as resolved</summary>
+          <form class="prose" method="post" action="/ui/incidents/i-1/resolve">
+            
+            <div class="notice"><p>Alerts still fire. When their sender tells of them again, a new incident may open.</p></div>
+            <label class="field"><span>What fixed it, if you know</span><textarea name="fix" rows="2" maxlength="4096"></textarea></label>
+            <button class="button" type="submit">Resolve it</button>
+          </form>
+        </details></li>
+        
+      </ul>
+    </section>
+  </div>
+
+  <div class="rest stack">
+    <section class="panel" aria-labelledby="evidence">
+      <h2 id="evidence">Evidence <span>What the agent says that it read</span></h2>
+      <ol class="evidence">
+        <li>
+          <span class="ref">r3</span>
+          <div class="got">
+            <p><strong>All in use </strong></p>
+            <p class="quiet small">metrics query, <time datetime="2026-12-29T02:12:04Z">29 Dec, 02:12 UTC</time> to <time datetime="2026-12-29T03:12:04Z">29 Dec, 03:12 UTC</time>. </p>
+            <details><summary>What was asked</summary><pre>up </pre></details>
+            
+          </div>
+        </li><li>
+          <span class="ref">r4</span>
+          <div class="got">
+            <p><strong>A runbook </strong></p>
+            <p class="quiet small">runbook fetch. <a href="https://git.example.com/runbooks/checkout" rel="noreferrer">Open at git.example.com</a></p>
+            
+            
+          </div>
+        </li><li>
+          <span class="ref">r9</span>
+          <div class="got">
+            <p><strong>Nothing </strong></p>
+            <p><span class="mark warn">The investigation has no result of this name</span></p>
+          </div>
+        </li>
+      </ol>
+      <p class="foot">The list is cut: the agent named more.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="alerts">
+      <h2 id="alerts">Alerts <span>1 of 2, the newest</span></h2>
+      <table>
+        <thead><tr><th scope="col">State</th><th scope="col">Alert</th><th scope="col" class="right">Joined</th></tr></thead>
+        <tbody>
+          <tr><td><span class="mark error">Firing</span></td><td>Payments fail  (critical)</td><td class="right nowrap"><time datetime="2026-12-29T03:00:04Z">29 Dec, 03:00 UTC</time></td></tr>
+          
+        </tbody>
+      </table>
+    </section>
+
+    <section class="panel" aria-labelledby="history">
+      <h2 id="history">History <span>UTC</span></h2>
+      
+      <ol class="line exact">
+        <li><time datetime="2026-12-29T03:00:04Z">29 Dec 03:00</time><div><p>The incident opens </p></div></li>
+        <li class="person"><time datetime="2026-12-29T03:12:04Z">29 Dec 03:12</time><div><p>A page is acknowledged</p><p class="quiet small">kim</p></div></li>
+        
+      </ol>
+      
+    </section>
+
+    <section class="panel" aria-labelledby="right">
+      <h2 id="right">Was the agent right?</h2>
+      <ul class="rows plain">
+        <li><div class="what">
+          <p><strong>kim</strong> says that it helped</p>
+          
+          <p class="quiet small"><time datetime="2026-12-29T03:12:04Z">29 Dec, 03:12 UTC</time></p>
+        </div></li>
+      </ul>
+      
+      <form class="body" method="post" action="/ui/incidents/i-1/feedback">
+        <label class="field"><span>What fixed it, if you know</span><textarea name="fix" rows="2" maxlength="4096"></textarea></label>
+        <div class="actions"><button class="button" name="rating" value="helpful">It helped</button><button class="button" name="rating" value="wrong">It was wrong</button></div>
+        <p class="quiet small">It is kept with your name, and the last thing that you say takes the place of the one before.</p>
+      </form>
+    </section>
+  </div>
+</div>
+
+  </main>
+</div>
+</body>
+</html>

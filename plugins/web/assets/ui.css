@@ -35,6 +35,7 @@
   --primary-foreground: light-dark(#141414, #0D0D0C);
   --primary-text: light-dark(#A83B00, #FF8F52);
   --destructive: light-dark(#B91C1C, #EF4444);
+  --destructive-text: light-dark(#B91C1C, #F87171);
   --ok: light-dark(#10B981, #34D399);
   --warn: light-dark(#F59E0B, #FBBF24);
   --border: light-dark(#CFCCC0, #2D2D2A);
@@ -71,7 +72,7 @@ a:hover { text-decoration-thickness: 2px; }
 
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
-time { font-variant-numeric: tabular-nums; }
+time, .num { font-variant-numeric: tabular-nums; }
 
 /* A label: mono capitals. */
 .panel > h2, .button, .menu a, .badge, th, dt {
@@ -189,7 +190,20 @@ h1 { font-family: var(--mono); font-size: 1.625rem; font-weight: 600; letter-spa
 .badge { display: inline-block; justify-self: start; padding: 0 0.375rem; border: 1px solid var(--border-strong); white-space: nowrap; }
 .badge.top { background: var(--foreground); color: var(--background); }
 
-/* ── Buttons ──────────────────────────────────────────────────────────────── */
+/* The cursor of a terminal: the agent is at work here, now. */
+.cursor::after {
+  content: "";
+  display: inline-block;
+  width: 0.55em;
+  height: 1.05em;
+  margin-left: 0.375rem;
+  background: var(--primary);
+  vertical-align: text-bottom;
+  animation: blink 1s step-end infinite;
+}
+@keyframes blink { 50% { opacity: 0; } }
+
+/* ── Buttons and fields ───────────────────────────────────────────────────── */
 
 .button {
   display: inline-flex;
@@ -208,8 +222,23 @@ h1 { font-family: var(--mono); font-size: 1.625rem; font-weight: 600; letter-spa
 .button:hover { background: var(--muted); }
 .button.primary { background: var(--primary); color: var(--primary-foreground); font-weight: 600; }
 .button.primary:hover { filter: brightness(1.1); }
+.button.deny { border-color: var(--destructive); color: var(--destructive-text); }
+.button:disabled { cursor: not-allowed; opacity: 0.5; }
 
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+
+.field { display: grid; gap: 0.375rem; }
+textarea, select, input:not([type="hidden"], [type="checkbox"]) {
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--input);
+  border-radius: 0;
+  background: var(--popover);
+  color: inherit;
+  font: inherit;
+}
+textarea { display: block; resize: vertical; }
 
 /* ── Panels ───────────────────────────────────────────────────────────────── */
 
@@ -224,9 +253,12 @@ h1 { font-family: var(--mono); font-size: 1.625rem; font-weight: 600; letter-spa
 }
 .panel > h2 > span { color: var(--muted-foreground); font-weight: 400; }
 .panel > .body { display: grid; gap: 0.875rem; padding: 1rem; }
+.panel > .rows + .body { border-top: 1px solid var(--border); }
 .panel > .foot { padding: 0.625rem 1rem; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: 0.875rem; }
 
 .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; align-content: start; }
+
+.halves { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; align-items: start; }
 
 /* One column to read and a narrow one beside it. In the source, and on a phone: lead, side, rest. */
 .split {
@@ -244,6 +276,8 @@ h1 { font-family: var(--mono); font-size: 1.625rem; font-weight: 600; letter-spa
 .notice.bad { border-left-color: var(--destructive); }
 .notice.news:not(.warn, .bad) { border-left-color: var(--primary); }
 .notice .actions { margin-top: 0.625rem; }
+.notice.told { margin-bottom: 1.5rem; }
+.notice li { margin-top: 0.25rem; }
 /* What ui.js shows while a person reads. It floats, and it moves nothing that they read. */
 .notice.news { position: sticky; top: 1rem; z-index: 2; margin-bottom: 1.5rem; box-shadow: 4px 4px 0 var(--shadow-offset); }
 .notice[hidden] { display: none; }
@@ -268,11 +302,22 @@ h1 { font-family: var(--mono); font-size: 1.625rem; font-weight: 600; letter-spa
 .rows > li > .button { z-index: 1; }
 .rows .when { text-align: right; color: var(--muted-foreground); font-size: 0.875rem; }
 .rows.plain > li { grid-template-columns: minmax(0, 1fr) auto; }
+/* A form in a row: above the link that takes the row, and one that opens looks as the links beside it. */
+.rows .when > form { position: relative; z-index: 1; margin-top: 0.375rem; }
+.rows summary { color: var(--primary-text); font-size: inherit; text-decoration: underline 1px; text-underline-offset: 0.2em; list-style: none; }
+.rows summary::-webkit-details-marker { display: none; }
 
 /* ── Names with their values ──────────────────────────────────────────────── */
 
 .pairs { display: grid; gap: 0.75rem; }
 .pairs dt { color: var(--muted-foreground); }
+
+/* The paper on which a person decides: every line is there to be read. */
+.paper > div { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 0 1.5rem; padding: 0.875rem 1rem; }
+.paper > div + div { border-top: 1px solid var(--border); }
+.paper dt { padding-top: 0.125rem; color: var(--muted-foreground); }
+.paper dd > p + p, .paper dd > p + pre, .paper dd > pre + p { margin-top: 0.25rem; }
+.paper .main { font-size: 1.125rem; font-weight: 600; line-height: 1.4; }
 
 /* ── Tables ───────────────────────────────────────────────────────────────── */
 
@@ -280,6 +325,8 @@ table { width: 100%; border-collapse: collapse; }
 th, td { padding: 0.5625rem 0.5rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
 th { color: var(--muted-foreground); overflow-wrap: normal; }
 td .mark { white-space: nowrap; }
+td .mark.long { white-space: normal; }
+.body + table, .body + .line { border-top: 1px solid var(--border); }
 tr > :first-child { padding-left: 1rem; }
 tr > :last-child { padding-right: 1rem; }
 tbody tr:last-child > * { border-bottom: 0; }
@@ -292,6 +339,8 @@ tbody tr:last-child > * { border-bottom: 0; }
 .prose { display: grid; gap: 0.75rem; max-width: 44rem; }
 .prose ul, .prose ol { display: grid; gap: 0.375rem; padding-left: 1.25rem; list-style: square; }
 .prose ol { list-style: decimal; }
+/* What a person or a model wrote, with the ends of its lines. */
+.as-written { white-space: pre-line; }
 
 /* The mark of a source in a text, and the same mark on the source. */
 .ref {
@@ -305,9 +354,11 @@ tbody tr:last-child > * { border-bottom: 0; }
   line-height: 1.35;
   text-decoration: none;
 }
+a.ref:hover { background: var(--foreground); color: var(--background); }
 
-.evidence > li { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); padding: 1rem; }
+.evidence > li { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); padding: 1rem; scroll-margin-top: 1rem; }
 .body + .evidence, .evidence > li + li { border-top: 1px solid var(--border); }
+.evidence > li:target { box-shadow: inset 4px 0 0 var(--primary); }
 .evidence .ref { justify-self: start; align-self: start; margin-top: 0.1875rem; }
 .evidence .got { display: grid; gap: 0.5rem; min-width: 0; }
 
@@ -328,7 +379,7 @@ details > summary { width: fit-content; color: var(--muted-foreground); font-siz
 details[open] > summary { margin-bottom: 0.375rem; }
 pre.log, details > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* ── The history of an incident ───────────────────────────────────────────── */
+/* ── Time lines: the steps of an agent, and the history of an incident ────── */
 
 .line > li { position: relative; display: grid; grid-template-columns: 3.75rem minmax(0, 1fr); padding: 0 1rem 0.875rem; }
 .line > li:first-child { padding-top: 1rem; }
@@ -340,6 +391,8 @@ pre.log, details > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .line.exact > li { grid-template-columns: 5rem minmax(0, 1fr); }
 /* A thing that a person did has an open mark. */
 .line > .person > div::before { border: 1px solid var(--foreground); background: var(--card); }
+.line > .said > div { font-weight: 600; }
+.line > .said > div::before { background: var(--primary); }
 
 /* ── The page before the sign-in ──────────────────────────────────────────── */
 
@@ -353,6 +406,7 @@ pre.log, details > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 @media (max-width: 70rem) {
   .split { grid-template: "lead" "side" "rest" / minmax(0, 1fr); }
+  .halves { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 48rem) {
@@ -378,7 +432,7 @@ pre.log, details > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   h1 { font-size: 1.375rem; }
   .horizon { margin-bottom: 1.25rem; }
   .facts { gap: 0.375rem 1.25rem; margin-bottom: 1.25rem; }
-  .stack, .split { gap: 1.25rem; }
+  .stack, .split, .halves { gap: 1.25rem; }
 
   .button { min-height: 2.75rem; }
   .panel .actions > .button { flex: 1 1 auto; }
@@ -390,4 +444,13 @@ pre.log, details > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .rows > li > .button { grid-column: 2; margin-top: 0.625rem; }
   .rows > li > .button:not(.primary) { display: none; } /* the row itself opens */
   .rows.plain > li { grid-template-columns: minmax(0, 1fr) auto; }
+  .rows.plain > li > .when { grid-column: 1 / -1; }
+  .paper > div { grid-template-columns: minmax(0, 1fr); gap: 0.125rem; }
+
+  /* A field below 16px makes a phone zoom into it. */
+  textarea, select, input:not([type="hidden"], [type="checkbox"]) { min-height: 2.75rem; font-size: 1rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cursor::after { animation: none; }
 }

@@ -343,7 +343,7 @@ func (l floor) Request(ctx context.Context, r approval.Request) (approval.Ticket
 		return approval.Ticket{}, err
 	}
 	now := time.Now()
-	next := approval.Ticket{Digest: r.Digest, ActionClass: r.ActionClass, Targets: r.Targets, Requester: r.Requester, Warning: r.Warning, Asked: r.Tier, State: approval.Open, Created: now}
+	next := approval.Ticket{Digest: r.Digest, ActionClass: r.ActionClass, Targets: r.Targets, Requester: r.Requester, Warning: r.Warning, For: r.For, Asked: r.Tier, State: approval.Open, Created: now}
 	verdict, reason, err := l.ask(ctx, next)
 	if err != nil {
 		return approval.Ticket{}, err
@@ -385,20 +385,34 @@ func (l floor) Request(ctx context.Context, r approval.Request) (approval.Ticket
 // errMoved is a ticket that has got votes or a tier since it was read.
 var errMoved = errors.New("approval fake: the ticket has changed since it was read")
 
-func (l floor) Decide(ctx context.Context, id string, by identities.Caller, v approval.Vote, digest [32]byte, source string) (approval.Ticket, error) {
+func (l floor) Rule(ctx context.Context, t approval.Ticket) (approval.Tier, error) {
+	tenant, leave, err := l.enter(ctx, "Rule", t.ID)
+	if err != nil {
+		return approval.Tier{}, err
+	}
+	defer leave()
+	table, err := l.table(tenant)
+	if err != nil {
+		return approval.Tier{}, err
+	}
+	_, rule := table.At(t.ActionClass, t.Tier, false)
+	return rule, nil
+}
+
+func (l floor) Decide(ctx context.Context, id string, by identities.Caller, v approval.Vote, digest [32]byte, source string, read approval.Revision) (approval.Ticket, error) {
 	tenant, leave, err := l.enter(ctx, "Decide", id, by.Subject(), source)
 	if err != nil {
 		return approval.Ticket{}, err
 	}
 	defer leave()
 	for {
-		if t, err := l.decide(ctx, tenant, id, by, v, digest, source); !errors.Is(err, errMoved) {
+		if t, err := l.decide(ctx, tenant, id, by, v, digest, source, read); !errors.Is(err, errMoved) {
 			return t, err
 		}
 	}
 }
 
-func (l floor) decide(ctx context.Context, tenant, id string, by identities.Caller, v approval.Vote, digest [32]byte, source string) (approval.Ticket, error) {
+func (l floor) decide(ctx context.Context, tenant, id string, by identities.Caller, v approval.Vote, digest [32]byte, source string, read approval.Revision) (approval.Ticket, error) {
 	if err := approval.CheckVote(tenant, by, v, source); err != nil {
 		return approval.Ticket{}, err
 	}
@@ -441,6 +455,9 @@ func (l floor) decide(ctx context.Context, tenant, id string, by identities.Call
 	at := f.find(tenant, id)
 	if err := at.Admits(by.Subject(), digest, time.Now()); err != nil { // another vote came first
 		return approval.Ticket{}, err
+	}
+	if read != "" && at.Revision() != read {
+		return approval.Ticket{}, approval.ErrRevision
 	}
 	if at.Tier > tier || len(rule.Roles) > 0 && !slices.Equal(at.Approvers(), t.Approvers()) {
 		return approval.Ticket{}, errMoved

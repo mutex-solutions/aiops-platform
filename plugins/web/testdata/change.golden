@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>scale on workload:eu-1/shop/Deployment/checkout - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>
+<body data-now="2026-12-29T03:12:04Z">
+<a class="skip" href="#main">Go to the content</a>
+<div class="frame">
+  <header class="bar">
+    <a class="brand" href="/ui/now">aiops</a>
+    <button class="button open-menu" type="button" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Main">
+      <ul>
+        <li><a href="/ui/now">Now</a></li>
+        <li><a href="/ui/incidents">Incidents</a></li>
+        <li><a href="/ui/changes" aria-current="page">Changes</a></li>
+        <li><a href="/ui/site">Site</a></li>
+        
+      </ul>
+      <div class="me">
+        <p><strong>alice</strong></p>
+        <p class="quiet">in acme</p>
+        <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>
+      </div>
+    </nav>
+  </header>
+  <main class="page" id="main" data-watch="15">
+    <div class="notice news" id="news" role="status" hidden><p><strong>This page has news.</strong> Nothing moves until you ask for it.</p><div class="actions"><a class="button" href="">Show it</a></div></div>
+    <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
+    <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
+    
+<div class="head">
+  <div>
+    <a class="up" href="/ui/changes">All changes</a>
+    <h1>scale</h1>
+  </div>
+  <p class="quiet small">As of <time data-asof datetime="2026-12-29T03:12:04Z">29 Dec, 03:12 UTC</time></p>
+</div>
+<hr class="horizon">
+<div class="facts">
+  <span class="badge" title="Level 1">L1</span>
+  <span class="mark warn">Waits for an approval</span>
+  <span>Since <time datetime="2026-12-29T03:08:04Z">29 Dec, 03:08 UTC</time></span>
+  
+</div>
+
+<div class="split">
+  <section class="lead panel" aria-labelledby="what">
+    <h2 id="what">The plan <span>Change c-1</span></h2>
+    <dl class="paper">
+      <div>
+        <dt>What is written</dt>
+        <dd><p class="main">scale</p>
+          <p class="quiet small">parameters</p><pre class="log">{
+  &#34;why&#34;: &#34;it hangs&#34;
+}</pre>
+          <p class="quiet small">The executor kubernetes writes it.</p></dd>
+      </div>
+      <div>
+        <dt>Where</dt>
+        <dd><p>Cluster eu-1, namespace shop, deployment checkout</p><p class="quiet small"><code>workload:eu-1/shop/Deployment/checkout</code></p></dd>
+      </div>
+      <div>
+        <dt>What else it touches</dt>
+        <dd><p>The plan names nothing else.</p></dd>
+      </div>
+      <div>
+        <dt>What was found there</dt>
+        <dd><pre class="log">{
+  &#34;note&#34;: &#34;found&#34;,
+  &#34;uid&#34;: &#34;u-1&#34;
+}</pre></dd>
+      </div>
+      
+      <div>
+        <dt>Warning</dt>
+        <dd><p>None is known.</p></dd>
+      </div>
+      <div>
+        <dt>How to undo it</dt>
+        <dd><p>scale back</p></dd>
+      </div>
+      <div>
+        <dt>Who asks</dt>
+        <dd><p>sam, at <time datetime="2026-12-29T03:08:04Z">29 Dec, 03:08 UTC</time></p></dd>
+      </div>
+      <div>
+        <dt>Ticket</dt>
+        <dd><p>It has no open ticket now: the platform is about to ask for one, or has not heard yet how the last one ended.</p></dd>
+      </div>
+    </dl>
+  </section>
+
+  <div class="side stack">
+    <section class="panel" aria-labelledby="outcome">
+      <h2 id="outcome">What came of it</h2>
+      <div class="body">
+        <p><span class="mark warn">Waits for an approval</span></p>
+        
+        <dl class="pairs small">
+          <div><dt>Receipt</dt><dd>There is none.</dd></div>
+          <div><dt>Checks</dt><dd>Nothing is written yet, so nothing is checked.</dd></div>
+        </dl>
+        <p class="quiet small">A receipt is the word of who wrote. A change that is written is not a problem that is solved.</p>
+      </div>
+    </section>
+    <section class="panel" aria-labelledby="why">
+      <h2 id="why">Why</h2>
+      <div class="body">
+        <p>For the incident <a href="/ui/incidents/i-1">Checkout is failing </a></p>
+        <p>Payments fail </p>
+        <p class="quiet small">Found by the agent, which calls itself 86 % sure.</p>
+        <p class="small"><a href="/ui/incidents/i-1">Read the evidence</a></p>
+        
+      </div>
+    </section>
+  </div>
+
+  
+</div>
+
+  </main>
+</div>
+</body>
+</html>

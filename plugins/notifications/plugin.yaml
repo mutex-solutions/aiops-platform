@@ -73,7 +73,7 @@ requires:
   definitions:
     audit: ["0.1"]
     clock: ["0.1"]
-    composition: ["0.3"]
+    composition: ["0.4"]
     events: ["0.2"]
     jobs: ["0.2"]
     kv: ["0.2"]

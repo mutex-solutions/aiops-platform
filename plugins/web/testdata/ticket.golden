@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>May scale run on checkout? - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>
+<body data-now="2026-12-29T03:12:04Z">
+<a class="skip" href="#main">Go to the content</a>
+<div class="frame">
+  <header class="bar">
+    <a class="brand" href="/ui/now">aiops</a>
+    <button class="button open-menu" type="button" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Main">
+      <ul>
+        <li><a href="/ui/now">Now</a></li>
+        <li><a href="/ui/incidents">Incidents</a></li>
+        <li><a href="/ui/changes" aria-current="page">Changes</a></li>
+        <li><a href="/ui/site">Site</a></li>
+        
+      </ul>
+      <div class="me">
+        <p><strong>alice</strong></p>
+        <p class="quiet">in acme</p>
+        <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>
+      </div>
+    </nav>
+  </header>
+  <main class="page" id="main" data-watch="15">
+    <div class="notice news" id="news" role="status" hidden><p><strong>This ticket has changed since you opened it.</strong> The buttons are off. Read it again before you decide.</p><div class="actions"><a class="button" href="">Show it</a></div></div>
+    <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
+    <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
+    
+<div class="head">
+  <div>
+    <a class="up" href="/ui/approvals">All tickets</a>
+    <h1>May scale run on checkout?</h1>
+  </div>
+  <p class="quiet small">As of <time data-asof datetime="2026-12-29T03:12:04Z">29 Dec, 03:12 UTC</time></p>
+</div>
+<hr class="horizon">
+
+<div class="split">
+  <section class="lead panel" aria-labelledby="what">
+    <h2 id="what">What you decide on <span>Ticket t1</span></h2>
+    <dl class="paper">
+      <div>
+        <dt>What is written</dt>
+        <dd><p class="main">scale</p>
+          <p class="quiet small">parameters</p><pre class="log">{
+  &#34;why&#34;: &#34;it hangs&#34;
+}</pre>
+          <p class="quiet small">The executor kubernetes writes it.</p></dd>
+      </div>
+      <div>
+        <dt>Where</dt>
+        <dd><p>Cluster eu-1, namespace shop, deployment checkout</p><p class="quiet small"><code>workload:eu-1/shop/Deployment/checkout</code></p></dd>
+      </div>
+      <div>
+        <dt>What else it touches</dt>
+        <dd><p>The plan names nothing else.</p></dd>
+      </div>
+      <div>
+        <dt>What was found there</dt>
+        <dd><pre class="log">{
+  &#34;note&#34;: &#34;found&#34;,
+  &#34;uid&#34;: &#34;u-1&#34;
+}</pre></dd>
+      </div>
+      
+      
+      
+      <div>
+        <dt>Warning</dt>
+        <dd><div class="notice"><p>Traffic stops </p></div></dd>
+      </div>
+      <div>
+        <dt>How to undo it</dt>
+        <dd><p>scale back</p></dd>
+      </div>
+      <div>
+        <dt>Who asks</dt>
+        <dd><p>sam, at <time datetime="2026-12-29T03:08:04Z">29 Dec, 03:08 UTC</time>, for the incident <a href="/ui/incidents/i-1">Checkout is failing </a></p>
+          <p class="quiet small">The change is <a href="/ui/changes/c-1">c-1</a></p>
+          
+          </dd>
+      </div>
+      <div>
+        <dt>Who may vote</dt>
+        <dd><p>1 approval is needed, at the level L1. Whoever has the role approver may give one. sam asks, and so has no vote. One denial ends the ticket.</p></dd>
+      </div>
+      <div>
+        <dt>Who has voted</dt>
+        <dd><p>Nobody has voted yet.</p>
+          <p><strong>0 of 1 approval counts now. 1 more is needed.</strong></p></dd>
+      </div>
+      <div>
+        <dt>It ends</dt>
+        <dd><p>In <time datetime="2026-12-29T03:38:04Z" data-span>29 Dec, 03:38 UTC</time>, at <time datetime="2026-12-29T03:38:04Z">29 Dec, 03:38 UTC</time>. If it is not approved by then, it ends, and nothing is done.</p></dd>
+      </div>
+    </dl>
+  </section>
+
+  <div class="side stack">
+    <section class="panel" aria-labelledby="why">
+      <h2 id="why">Why</h2>
+      <div class="body">
+        <p>For the incident <a href="/ui/incidents/i-1">Checkout is failing </a></p>
+        <p>Payments fail </p>
+        <p class="quiet small">Found by the agent, which calls itself 86 % sure.</p>
+        <p class="small"><a href="/ui/incidents/i-1">Read the evidence</a></p>
+        
+      </div>
+    </section>
+    <section class="panel" aria-labelledby="then">
+      <h2 id="then">If it is approved</h2>
+      <div class="body">
+        <div class="prose small"><ol>
+          <li>The platform plans the write again. If the plan is not this one, nothing is written, and the change comes back for a vote.</li>
+          <li>It writes the change, with a credential for this one write.</li>
+          <li>It checks whether the problem is gone, for 10 min at most, and says so on the change. Written is not solved.</li>
+          
+        </ol></div>
+      </div>
+    </section>
+  </div>
+
+  <section class="rest panel" aria-labelledby="decide">
+    <h2 id="decide">Your decision</h2>
+    <form class="body" method="post" action="/ui/approvals/t1" data-frozen autocomplete="off">
+      <button type="submit" formmethod="dialog" hidden></button>
+      <input type="hidden" name="digest" value="d51f20f6fa86067356c94cc73ef1c0bce1a2dbf78d2150ebc8655f08763c869d">
+      <input type="hidden" name="revision" value="5115dc4246c7d5cab63e504e4190835719c51f9fce926fd64c98cb5d1c8a0929">
+      <input type="hidden" name="read" value="{&#34;Asked&#34;:1,&#34;Tier&#34;:1,&#34;Quorum&#34;:1,&#34;Ends&#34;:&#34;2026-12-29T03:38:04Z&#34;,&#34;Votes&#34;:null}">
+      <p>Your vote is for what stands above and nothing else. You cannot take it back.</p>
+      
+      
+      <div class="actions">
+        <button class="button primary" type="submit" name="vote" value="approve">Approve it</button>
+        <button class="button deny" type="submit" name="vote" value="deny">Deny it</button>
+      </div>
+    </form>
+    <p class="foot">Fingerprint of the plan: <code>d51f 20f6 fa86 0673</code></p>
+  </section>
+</div>
+
+  </main>
+</div>
+</body>
+</html>

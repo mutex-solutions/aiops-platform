@@ -1,0 +1,31 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <h1>Fleet</h1>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+<div class="stack">
+  <section class="panel" aria-labelledby="agents">
+    <h2 id="agents">Agents</h2>
+    {{with .Agents}}{{if .Note}}{{template "note" .Note}}{{else if .List}}<ul class="rows plain">
+      {{range .List}}<li>
+        <div class="what">
+          <a href="/ui/fleet/{{.ID}}">{{.Name}}</a>
+          <p>{{template "mark" .Heard}}</p>
+          <p>{{template "mark" .Config}}</p>
+          {{with .Error}}<p class="quiet small">It says: {{.}}</p>{{end}}
+          {{with .Withheld}}<p><span class="mark warn">Its new configuration is withheld: {{.}}</span></p>{{end}}
+        </div>
+        <p class="when">{{if .Seen.IsZero}}No contact yet{{else}}Last contact {{template "seen" .Seen}}{{end}}<br>{{with .Version}}Version {{.}}{{else}}Version not known{{end}}</p>
+      </li>{{end}}
+    </ul>{{else}}{{if $.Body.After}}{{template "note" "No agent comes after these."}}{{else}}{{template "note" "There is no agent."}}{{end}}{{end}}{{end}}
+    {{if or .After .Older}}<p class="foot">{{if .After}}<a href="/ui/fleet">From the first agent</a> {{end}}{{if .Older}}The list is cut, in the order of the ids. <a href="/ui/fleet?after={{.Older}}">More agents</a>{{end}}</p>{{end}}
+  </section>
+
+  <section class="panel" aria-labelledby="documents">
+    <h2 id="documents">Published configuration</h2>
+    {{with .Documents}}{{if .Note}}{{template "note" .Note}}{{else if .List}}{{template "documents" .List}}
+    {{if .Capped}}<p class="foot">The list is cut: there are more documents.</p>{{end}}{{else}}{{template "note" "Nothing is published. An agent gets the defaults of the platform alone."}}{{end}}{{end}}
+  </section>
+</div>
+{{end}}{{end}}

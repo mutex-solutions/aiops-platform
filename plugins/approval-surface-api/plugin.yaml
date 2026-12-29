@@ -28,5 +28,5 @@ durable: []
 requires:
   pluginApi: "0.6"
   definitions:
-    approval: ["0.1"]
+    approval: ["0.2"]
     http: ["0.3"]

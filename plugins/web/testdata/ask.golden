@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Ask - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>
+<body data-now="2026-12-29T03:12:04Z">
+<a class="skip" href="#main">Go to the content</a>
+<div class="frame">
+  <header class="bar">
+    <a class="brand" href="/ui/now">aiops</a>
+    <button class="button open-menu" type="button" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Main">
+      <ul>
+        <li><a href="/ui/now">Now</a></li>
+        <li><a href="/ui/incidents">Incidents</a></li>
+        <li><a href="/ui/ask" aria-current="page">Ask</a></li>
+        <li><a href="/ui/changes">Changes</a></li>
+        <li><a href="/ui/site">Site</a></li>
+        
+      </ul>
+      <div class="me">
+        <p><strong>operator</strong></p>
+        <p class="quiet">in acme</p>
+        <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>
+      </div>
+    </nav>
+  </header>
+  <main class="page" id="main">
+    <div class="notice news" id="news" role="status" hidden><p><strong>This page has news.</strong> Nothing moves until you ask for it.</p><div class="actions"><a class="button" href="">Show it</a></div></div>
+    <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
+    <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
+    
+<div class="head"><h1>Ask</h1></div>
+<hr class="horizon">
+<div class="stack">
+  
+  <section class="panel" aria-labelledby="q">
+    <h2 id="q">Your question</h2>
+    <div class="body"><p class="quiet small">About the incident <a href="/ui/incidents/i-1">Checkout is failing </a></p></div>
+    <form class="body" method="post" action="/ui/ask">
+  <input type="hidden" name="once" value="ONCE">
+  
+  <input type="hidden" name="about" value="i-1">
+  <label class="field"><span>What do you want to know?</span><textarea name="question" rows="5" required maxlength="8000"></textarea></label>
+  <div class="actions"><button class="button primary" type="submit">Ask</button><span class="quiet small">The agent reads and never writes.</span></div>
+</form>
+    <p class="foot">The question gets a page of its own, which nobody but you sees. Keep its address: there is no list of your questions here.</p>
+  </section>
+</div>
+
+  </main>
+</div>
+</body>
+</html>

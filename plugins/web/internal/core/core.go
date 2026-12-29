@@ -21,14 +21,20 @@ import (
 	"time"
 
 	approval "github.com/mutex-solutions/aiops-platform/sdk/def/approval/v0"
+	audit "github.com/mutex-solutions/aiops-platform/sdk/def/audit/v0"
 	changes "github.com/mutex-solutions/aiops-platform/sdk/def/changes/v0"
 	clock "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0"
+	compliance "github.com/mutex-solutions/aiops-platform/sdk/def/compliance/v0"
 	dialer "github.com/mutex-solutions/aiops-platform/sdk/def/dialer/v0"
+	fleet "github.com/mutex-solutions/aiops-platform/sdk/def/fleet/v0"
+	harnesses "github.com/mutex-solutions/aiops-platform/sdk/def/harnesses/v0"
 	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
 	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
 	incidents "github.com/mutex-solutions/aiops-platform/sdk/def/incidents/v0"
 	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
 	oncallproviders "github.com/mutex-solutions/aiops-platform/sdk/def/oncallproviders/v0"
+	plugininventory "github.com/mutex-solutions/aiops-platform/sdk/def/plugininventory/v0"
+	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -71,6 +77,8 @@ type Config struct {
 	Token string `json:"token" default:"id_token"`
 	// Session is how long a session lasts from the sign-in, 24h at most. Use does not make it longer.
 	Session time.Duration `json:"session" default:"8h"`
+	// Pillar is the one whose agent gets a question of the page Ask, as in the row ask-api.
+	Pillar string `json:"pillar" default:"incident"`
 }
 
 // Validate names a field and never its value: one may be a secret.
@@ -88,6 +96,8 @@ func Validate(cfg *Config) error {
 		return errors.New("token is id_token or access_token")
 	case cfg.Session < time.Minute || cfg.Session > maxSession:
 		return fmt.Errorf("session must be from 1m to %s", maxSession)
+	case cfg.Pillar == "":
+		return errors.New("pillar is empty")
 	}
 	return nil
 }
@@ -148,6 +158,16 @@ type row struct {
 	approval  late[approval.Approval]
 	changes   late[changes.Changes]
 	oncall    late[oncallproviders.Registry]
+	runs      late[harnesses.Registry]
+	seats     seats
+
+	// Of the pages Findings, Fleet and Site.
+	compliance late[compliance.Compliance]
+	fleet      late[fleet.Fleet]
+	audit      late[audit.Audit]
+	signals    late[signals.Registry]
+	inventory  late[plugininventory.Inventory]
+	directory  tenants.Tenants
 }
 
 // Apply registers the verifier of the sessions and the routes of the pages. files holds assets/ and
@@ -157,7 +177,8 @@ func Apply(c *kernel.Context, cfg *Config, files fs.FS) error {
 	client := dialer.Client(dialer.Key.Of(c), callTime)
 	c.Defer("connections to the issuer", func(context.Context) error { client.CloseIdleConnections(); return nil })
 	r := &row{act: c, cfg: *cfg, origin: origin(site), ids: identities.Key.Of(c), authz: tenants.AuthzKey.Of(c), mint: tenants.MintKey.Of(c), kv: kv.Key.Of(c),
-		clk: clock.Key.Of(c), log: kernel.LoggerKey.Of(c).For(c), files: files, way: issuer{http: client}}
+		clk: clock.Key.Of(c), log: kernel.LoggerKey.Of(c).For(c), files: files, way: issuer{http: client},
+		directory: tenants.Key.Of(c)}
 	var err error
 	if r.seal, err = newSeal(cfg.ClientSecret); err != nil {
 		return err
@@ -171,6 +192,16 @@ func Apply(c *kernel.Context, cfg *Config, files fs.FS) error {
 	c.When([]kernel.Dep{kernel.Need(oncallproviders.Key)}, func(w *kernel.Context) error {
 		return r.oncall.hold(w, oncallproviders.Key.Name(), oncallproviders.Key.Of(w))
 	})
+	c.When([]kernel.Dep{kernel.Need(compliance.Key)}, func(w *kernel.Context) error {
+		return r.compliance.hold(w, compliance.Key.Name(), compliance.Key.Of(w))
+	})
+	c.When([]kernel.Dep{kernel.Need(fleet.Key)}, func(w *kernel.Context) error { return r.fleet.hold(w, fleet.Key.Name(), fleet.Key.Of(w)) })
+	c.When([]kernel.Dep{kernel.Need(audit.Key)}, func(w *kernel.Context) error { return r.audit.hold(w, audit.Key.Name(), audit.Key.Of(w)) })
+	c.When([]kernel.Dep{kernel.Need(signals.Key)}, func(w *kernel.Context) error { return r.signals.hold(w, signals.Key.Name(), signals.Key.Of(w)) })
+	c.When([]kernel.Dep{kernel.Need(plugininventory.Key)}, func(w *kernel.Context) error {
+		return r.inventory.hold(w, plugininventory.Key.Name(), plugininventory.Key.Of(w))
+	})
+	c.When([]kernel.Dep{kernel.Need(harnesses.Key)}, func(w *kernel.Context) error { return r.runs.hold(w, harnesses.Key.Name(), harnesses.Key.Of(w)) })
 	if err := r.serve(c, httpdef.Key.Of(c)); err != nil {
 		return err
 	}
@@ -200,6 +231,29 @@ func (r *row) routes() []httpdef.Route {
 		page("GET "+nowPath, tenants.FleetView, r.now),
 		page("GET "+listPath, tenants.IncidentsView, r.list),
 		page("GET "+listPath+"/{id}", tenants.IncidentsView, r.incident),
+		page("GET "+listPath+"/{id}/merge", tenants.IncidentsView, r.merge),
+		page("GET "+listPath+"/{id}/runs/{run}/steps", tenants.IncidentsView, r.incidentSteps),
+		// The writes ask for what their API routes ask for.
+		page("POST "+listPath+"/{id}/ack", tenants.IncidentsAct, r.writes(r.ack)),
+		page("POST "+listPath+"/{id}/investigate", tenants.IncidentsAct, r.writes(r.ofIncidents(investigate))),
+		page("POST "+listPath+"/{id}/resolve", tenants.IncidentsAct, r.writes(r.ofIncidents(resolve))),
+		page("POST "+listPath+"/{id}/merge", tenants.IncidentsAct, r.writes(r.join)),
+		page("POST "+listPath+"/{id}/feedback", tenants.IncidentsAct, r.writes(r.ofIncidents(rate))),
+		page("GET "+askPath, tenants.ChatAsk, r.ask),
+		page("POST "+askPath, tenants.ChatAsk, r.send),
+		page("GET "+askPath+"/{run}", tenants.ChatAsk, r.question),
+		page("GET "+askPath+"/{run}/steps", tenants.ChatAsk, r.questionSteps),
+		page("GET "+changesPath, tenants.IncidentsView, r.changeList),
+		page("GET "+changesPath+"/{id}", tenants.IncidentsView, r.change),
+		page("GET "+ticketsPath, tenants.ApprovalsRead, r.ticketList),
+		page("GET "+ticketsPath+"/{id}", tenants.ApprovalsRead, r.ticket),
+		page("POST "+ticketsPath+"/{id}", tenants.ApprovalsDecide, r.decide),
+		page("GET "+findingsPath, tenants.ReportView, r.findingsPage),
+		page("GET "+findingsPath+"/{id}", tenants.ReportView, r.findingPage),
+		page("GET "+controlsPath+"/{id}", tenants.ReportView, r.controlPage),
+		page("GET "+fleetPath, tenants.FleetView, r.fleetPage),
+		page("GET "+fleetPath+"/{id}", tenants.FleetView, r.agentPage),
+		page("GET "+sitePath, tenants.FleetView, r.sitePage), // as Now
 	}
 }
 
@@ -238,6 +292,28 @@ func (r *row) answer(do nethttp.HandlerFunc) nethttp.Handler {
 func (r *row) ownWrite(q *nethttp.Request) bool {
 	site := q.Header.Get("Sec-Fetch-Site")
 	return q.Header.Get("Origin") == r.origin && (site == "" || site == "same-origin")
+}
+
+// sent returns the form of a write, or the code and the sentence that refuse it: no page of this site sent it, its
+// body is longer than most bytes, or it is no form. The caller adds what was not done.
+func (r *row) sent(w nethttp.ResponseWriter, q *nethttp.Request, most int64) (form url.Values, code int, no string) {
+	if !r.ownWrite(q) {
+		return nil, nethttp.StatusForbidden, "This request did not come from a page of this site."
+	}
+	q.Body = nethttp.MaxBytesReader(w, q.Body, most)
+	err, long := q.ParseForm(), (*nethttp.MaxBytesError)(nil)
+	switch {
+	case errors.As(err, &long):
+		return nil, nethttp.StatusRequestEntityTooLarge, "The form is too long."
+	case err != nil:
+		return nil, nethttp.StatusBadRequest, "The form cannot be read."
+	}
+	return q.PostForm, 0, ""
+}
+
+// typed is what a person wrote into a field. A form ends its lines as no other text of the platform does.
+func typed(form url.Values, field string) string {
+	return strings.TrimSpace(strings.ReplaceAll(form.Get(field), "\r\n", "\n"))
 }
 
 func (r *row) asset(w nethttp.ResponseWriter, q *nethttp.Request) {

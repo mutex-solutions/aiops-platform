@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -36,8 +37,8 @@ import (
 
 // Config is the row config.
 type Config struct {
-	// PublicURL is the address of the public listener as people reach it. With it a page has a link to
-	// its incident.
+	// PublicURL is the address of the public listener as people reach it. With it a page has a link to its
+	// incident: the page of the web interface where the row of that is on, and else the address of the API.
 	PublicURL string `json:"publicUrl" default:""`
 	// Attempts is how often a provider is asked for one page before the page has failed. They come a
 	// minute apart at most, so the default is about an hour. Twice as often, and half a minute apart, it is
@@ -98,6 +99,7 @@ type row struct {
 	log     *slog.Logger
 	db      sql.DB
 	kv      kv.KV
+	comp    composition.Reader
 	jobs    jobs.Jobs
 	events  events.Events
 	clk     clock.Clock
@@ -112,7 +114,7 @@ type row struct {
 // says on each incident that nobody is paged (ADR-055 part 2, decision 3).
 func Apply(c *kernel.Context, cfg *Config) error {
 	dir, log, clk := tenants.Key.Of(c), kernel.LoggerKey.Of(c).For(c), clock.Key.Of(c)
-	r := &row{cfg: *cfg, act: c, log: log, db: sql.Key.Of(c), kv: kv.Key.Of(c), jobs: jobs.Key.Of(c), events: events.Key.Of(c), clk: clk,
+	r := &row{cfg: *cfg, act: c, log: log, db: sql.Key.Of(c), kv: kv.Key.Of(c), comp: composition.Key.Of(c), jobs: jobs.Key.Of(c), events: events.Key.Of(c), clk: clk,
 		table: tenants.NewTable[oncallproviders.Provider](c, oncallproviders.Key, dir, composition.Key.Of(c)), trees: tenanttrees.Follow(c),
 		guard:   guard.New(guard.Limits{Deadline: cfg.Guard.Deadline, InFlight: cfg.Guard.InFlight, BreakAfter: cfg.Guard.BreakAfter, Rest: cfg.Guard.Rest}, clk.Now, log.With("registry", oncallproviders.Key.Name())),
 		started: clk.Now().UTC().Truncate(time.Microsecond)}
@@ -322,10 +324,17 @@ func (r *row) usable(ctx context.Context, b oncallproviders.Binding, bound bool)
 	return err
 }
 
-// link is the address of an incident, "" where the site says no public one.
+// link is the address of an incident, "" where the site says no public one. The row of the pages has the role api
+// alone, so a process of another role reads of the composition that they are on (ADR-072, step 3).
 func (r *row) link(incident string) string {
 	if r.cfg.PublicURL == "" {
 		return ""
 	}
-	return strings.TrimRight(r.cfg.PublicURL, "/") + "/v1/incidents/" + url.PathEscape(incident)
+	at := "/v1/incidents/"
+	g, _ := r.comp.Committed(composition.ScopeProcess)
+	pages := func(x composition.Row) bool { return x.Plugin == "aiops/web" }
+	if slices.ContainsFunc(g.Rows, pages) || slices.ContainsFunc(g.Unmounted, func(x composition.Row) bool { return pages(x) && x.Elsewhere }) {
+		at = "/ui/incidents/"
+	}
+	return strings.TrimRight(r.cfg.PublicURL, "/") + at + url.PathEscape(incident)
 }

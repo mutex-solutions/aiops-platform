@@ -134,7 +134,7 @@ func TestRemediationOnDSN(t *testing.T) {
 	s := newWriteSite(t, map[string]any{"window": "1s"})
 	c := s.proposes("acme", executornoop.Mark, `{"mark":"a"}`)
 	k := s.ticket("acme", c.ID)
-	if _, err := s.floor.Decide(s.as("acme"), k.ID, identitiesfake.Caller("acme", "alice", true), approval.VoteApprove, k.Digest, "test"); !errors.Is(err, approval.ErrRequester) {
+	if _, err := s.floor.Decide(s.as("acme"), k.ID, identitiesfake.Caller("acme", "alice", true), approval.VoteApprove, k.Digest, "test", ""); !errors.Is(err, approval.ErrRequester) {
 		t.Errorf("the vote of who asks = %v", err)
 	}
 	if all, writes := s.far.Traffic(); all != 1 || writes != 0 {
@@ -338,7 +338,7 @@ func TestAVoteThatIsHeardOfLateIsNotWrittenOnDSN(t *testing.T) {
 	c := s.proposes("acme", executornoop.Mark, `{"mark":"a"}`)
 	k := s.ticket("acme", c.ID)
 	s.unload(s.hub)
-	if got, err := s.floor.Decide(s.as("acme"), k.ID, identitiesfake.Caller("acme", "ann", true), approval.VoteApprove, k.Digest, "test"); err != nil || got.State != approval.Approved {
+	if got, err := s.floor.Decide(s.as("acme"), k.ID, identitiesfake.Caller("acme", "ann", true), approval.VoteApprove, k.Digest, "test", ""); err != nil || got.State != approval.Approved {
 		t.Fatalf("the vote gives %+v, %v", got, err)
 	}
 	s.sql("UPDATE approval.approval_request SET created_at = created_at - interval '1 day', updated_at = updated_at - interval '1 day'")

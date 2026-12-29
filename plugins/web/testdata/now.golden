@@ -18,6 +18,8 @@
       <ul>
         <li><a href="/ui/now" aria-current="page">Now</a></li>
         <li><a href="/ui/incidents">Incidents</a></li>
+        <li><a href="/ui/changes">Changes</a></li>
+        <li><a href="/ui/site">Site</a></li>
         
       </ul>
       <div class="me">
@@ -45,10 +47,9 @@
       <li>
         <span class="badge" title="Tier 1">T1</span>
         <div class="what">
-          <strong>rollback</strong>
+          <a href="/ui/approvals/t1">rollback</a>
           <p class="quiet">sam asks. Tier 1, approvals needed: 1. The ticket ends at <time datetime="2026-12-29T03:42:04Z">29 Dec, 03:42 UTC</time>.</p>
           <p><span class="mark warn">Traffic stops </span></p>
-          <p class="quiet small">Decide with <code>aiopsctl approvals show t1</code></p>
         </div>
       </li>
     </ul>
@@ -66,9 +67,11 @@
           <a href="/ui/incidents/i-1">Checkout is failing </a>
           <p><span class="mark warn">Sent, and not acknowledged</span></p>
         </div>
-        <p class="when">Asked <time datetime="2026-12-29T03:00:04Z">29 Dec, 03:00 UTC</time></p>
+        <div class="when">Asked <time datetime="2026-12-29T03:00:04Z">29 Dec, 03:00 UTC</time>
+          </div>
       </li>
     </ul>
+    <p class="foot">You cannot acknowledge a page. This is for the role operator.</p>
     
   </section>
 

@@ -8,12 +8,16 @@ import (
 
 	zzplugin "github.com/mutex-solutions/aiops-platform/plugins/web"
 	clockfake "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0/fake"
+	compliancefake "github.com/mutex-solutions/aiops-platform/sdk/def/compliance/v0/fake"
 	dialerfake "github.com/mutex-solutions/aiops-platform/sdk/def/dialer/v0/fake"
+	fleetfake "github.com/mutex-solutions/aiops-platform/sdk/def/fleet/v0/fake"
 	httpfake "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0/fake"
 	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
 	incidentsfake "github.com/mutex-solutions/aiops-platform/sdk/def/incidents/v0/fake"
 	kvfake "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0/fake"
 	oncallprovidersfake "github.com/mutex-solutions/aiops-platform/sdk/def/oncallproviders/v0/fake"
+	plugininventoryfake "github.com/mutex-solutions/aiops-platform/sdk/def/plugininventory/v0/fake"
+	signalsfake "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0/fake"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/twotenants"
 )
@@ -22,19 +26,27 @@ func TestTwoTenants(t *testing.T) {
 	tenantsFake, tenantsPlugin := tenantsfake.New()
 	identitiesFake, identitiesPlugin := identitiesfake.New()
 	clockFake, clockPlugin := clockfake.New()
+	complianceFake, compliancePlugin := compliancefake.New()
 	dialerFake, dialerPlugin := dialerfake.New()
+	fleetFake, fleetPlugin := fleetfake.New()
 	httpFake, httpPlugin := httpfake.New()
+	signalsFake, signalsPlugin := signalsfake.New()
 	incidentsFake, incidentsPlugin := incidentsfake.New()
 	kvFake, kvPlugin := kvfake.New()
 	oncallprovidersFake, oncallprovidersPlugin := oncallprovidersfake.New()
+	plugininventoryFake, plugininventoryPlugin := plugininventoryfake.New()
 	twotenants.Run(t, zzplugin.Plugin, map[string]any{"clientID": "aiops", "clientSecret": "synthetic", "issuer": "http://127.0.0.1:1", "publicURL": "https://aiops.example.com"},
 		twotenants.Fake{Plugin: tenantsPlugin, Fake: tenantsFake},
 		twotenants.Fake{Plugin: identitiesPlugin, Fake: identitiesFake},
 		twotenants.Fake{Plugin: clockPlugin, Fake: clockFake},
+		twotenants.Fake{Plugin: compliancePlugin, Fake: complianceFake},
 		twotenants.Fake{Plugin: dialerPlugin, Fake: dialerFake},
+		twotenants.Fake{Plugin: fleetPlugin, Fake: fleetFake},
 		twotenants.Fake{Plugin: httpPlugin, Fake: httpFake},
+		twotenants.Fake{Plugin: signalsPlugin, Fake: signalsFake},
 		twotenants.Fake{Plugin: incidentsPlugin, Fake: incidentsFake},
 		twotenants.Fake{Plugin: kvPlugin, Fake: kvFake},
 		twotenants.Fake{Plugin: oncallprovidersPlugin, Fake: oncallprovidersFake},
+		twotenants.Fake{Plugin: plugininventoryPlugin, Fake: plugininventoryFake},
 	)
 }

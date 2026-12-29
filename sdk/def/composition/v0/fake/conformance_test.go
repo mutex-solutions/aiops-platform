@@ -29,6 +29,7 @@ func TestConformance(t *testing.T) {
 			off[r.ID] = off[r.Parent] || slices.Contains(s.Disabled, r.ID) || slices.Contains(s.OtherRole, r.ID)
 			if scoped := slices.Contains(s.Scoped, r.ID); off[r.ID] || scoped {
 				r.State, r.Scoped = kernel.Pending, scoped && !off[r.ID]
+				r.Elsewhere = !off[r.Parent] && slices.Contains(s.OtherRole, r.ID)
 				g.Unmounted = append(g.Unmounted, r)
 				continue
 			}

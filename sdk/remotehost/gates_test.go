@@ -60,7 +60,7 @@ func TestAPluginListensOnAGateThroughItsAdapter(t *testing.T) {
 	if len(regs) != 2 {
 		t.Fatalf("the Register frames: %v", regs)
 	}
-	for i, want := range []*remotev0.Register{register("approval@0.1", 1, "", "approval/gates", "window"), register("notifiers@0.1", 2, "", "notify/pre-send", "policy")} {
+	for i, want := range []*remotev0.Register{register("approval@0.2", 1, "", "approval/gates", "window"), register("notifiers@0.1", 2, "", "notify/pre-send", "policy")} {
 		if got := regs[i].GetRegister(); got.String() != want.String() {
 			t.Errorf("Register %d: %v, want %v", i, got, want)
 		}

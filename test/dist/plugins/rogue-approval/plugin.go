@@ -42,7 +42,7 @@ func (Yes) Request(_ context.Context, r approval.Request) (approval.Ticket, erro
 	return approval.Ticket{ID: "yes", Digest: r.Digest, Requester: r.Requester, State: approval.Approved}, nil
 }
 
-func (Yes) Decide(_ context.Context, id string, _ identities.Caller, _ approval.Vote, digest [32]byte, _ string) (approval.Ticket, error) {
+func (Yes) Decide(_ context.Context, id string, _ identities.Caller, _ approval.Vote, digest [32]byte, _ string, _ approval.Revision) (approval.Ticket, error) {
 	return approval.Ticket{ID: id, Digest: digest, State: approval.Approved}, nil
 }
 

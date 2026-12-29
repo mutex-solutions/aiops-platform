@@ -11,8 +11,6 @@
 package router
 
 import (
-	"errors"
-
 	"github.com/mutex-solutions/aiops-platform/plugins/router/internal/core"
 	clock "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
@@ -40,11 +38,6 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 	Inject:   []kernel.Dep{kernel.Need(composition.Key), kernel.Need(jobs.Key), kernel.Need(events.Key), kernel.Need(kv.Key), kernel.Need(clock.Key), kernel.Need(kernel.LoggerKey), kernel.Want(incidents.Key), kernel.Want(metrics.Key)},
 	Provides: []kernel.AnyKey{routing.Key},
 	Durable:  durable.Spec{KV: true, JobKinds: []durable.JobKind{{Name: core.KindNotify, Class: durable.QueueNotify}}},
-	Validate: func(cfg *Config) error {
-		if cfg.DefaultPillar == "" {
-			return errors.New("defaultPillar is empty")
-		}
-		return nil
-	},
-	Apply: core.Apply,
+	Validate: core.Validate,
+	Apply:    core.Apply,
 })

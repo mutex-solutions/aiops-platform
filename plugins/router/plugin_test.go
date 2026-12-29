@@ -100,7 +100,9 @@ type site struct {
 	sinks  map[string]*sink
 }
 
-func newSite(t *testing.T) *site {
+func newSite(t *testing.T) *site { t.Helper(); return newSiteWith(t, map[string]any{}) }
+
+func newSiteWith(t *testing.T, cfg map[string]any) *site {
 	t.Helper()
 	s := &site{T: t, root: kerneltest.New(t), sinks: map[string]*sink{}}
 	var clk, comp, work, cases, sends kernel.Plugin
@@ -118,7 +120,7 @@ func newSite(t *testing.T) *site {
 	kerneltest.Mount(s.root, clk, comp, work, relay, store, meters, kits, cases, sqlfake.New(t).Plugin)
 	s.floor = s.root.Plugin(sends, nil)
 	s.pillars(map[string]string{"incident": ""})
-	s.fiber = s.root.Plugin(router.Plugin, nil)
+	s.fiber = s.root.Plugin(router.Plugin, cfg)
 	if err := s.fiber.Await(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -235,6 +237,56 @@ func MountRouting(t *testing.T) *conformance.Env {
 func TestConfig(t *testing.T) {
 	if _, err := router.Plugin.Decode(map[string]any{"defaultPillar": ""}); err == nil || !strings.Contains(err.Error(), "defaultPillar") {
 		t.Errorf("no default pillar: %v", err)
+	}
+	if _, err := router.Plugin.Decode(map[string]any{"publicUrl": "aiops.example.com"}); err == nil || !strings.Contains(err.Error(), "publicUrl") {
+		t.Errorf("an address with no scheme: %v", err)
+	}
+}
+
+// A notice of an incident, and one of its page, has a link where the site says its address: to the page of the
+// incident where the web interface is on, also in a process of another role, and else to the API (ADR-072, step 3).
+func TestTheLinkOfANotice(t *testing.T) {
+	web := composition.Row{ID: "web", Plugin: "aiops/web"}
+	elsewhere := web
+	elsewhere.Elsewhere = true
+	for name, c := range map[string]struct {
+		site string
+		row  *composition.Row
+		want string // before the id, "" for no link
+	}{
+		"no address":     {"", &elsewhere, ""},
+		"no such row":    {"https://aiops.example.com/", nil, "https://aiops.example.com/v1/incidents/"},
+		"switched off":   {"https://aiops.example.com", &web, "https://aiops.example.com/v1/incidents/"},
+		"on, by the api": {"https://aiops.example.com/", &elsewhere, "https://aiops.example.com/ui/incidents/"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSiteWith(t, map[string]any{"publicUrl": c.site})
+			g := composition.Generation{Scope: composition.ScopeProcess, Rows: []composition.Row{{ID: harnesses.PillarRow("incident"), Plugin: "core:group"}}}
+			if c.row != nil {
+				g.Unmounted = []composition.Row{*c.row}
+			}
+			s.comp.Commit(g)
+			k := s.receives("mail", notifiers.Incident)
+			in, e := s.opens("service:prod/shop/cart")
+			s.tells("acme", incidents.TopicOpened, e)
+			s.tells("acme", oncallproviders.TopicFailed, oncallproviders.PageEvent{Incident: in.ID, Key: in.Key, Priority: "P2", Provider: "pager"})
+			if err := s.sends.Elapse(); err != nil {
+				t.Fatal(err)
+			}
+			all := k.sent()
+			if len(all) == 0 {
+				t.Fatal("nothing is sent")
+			}
+			for _, n := range all {
+				said := n.Body // a digest has the fields of its notices there
+				for _, f := range n.Fields {
+					said += "\n" + f.Name + ": " + f.Value
+				}
+				if want := "link: " + c.want + in.ID; strings.Contains(said, "link: ") != (c.want != "") || c.want != "" && !strings.Contains(said, want) {
+					t.Errorf("the notice %s says %q, want %q", n.Title, said, want)
+				}
+			}
+		})
 	}
 }
 

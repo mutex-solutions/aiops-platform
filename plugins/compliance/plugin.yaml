@@ -50,7 +50,7 @@ requires:
     audit: ["0.1"]
     clock: ["0.1"]
     compliance: ["0.1"]
-    composition: ["0.3"]
+    composition: ["0.4"]
     events: ["0.2"]
     http: ["0.3"]
     incidents: ["0.1"]

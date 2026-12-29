@@ -61,7 +61,7 @@ requires:
     audit: ["0.1"]
     changes: ["0.1"]
     clock: ["0.1"]
-    composition: ["0.3"]
+    composition: ["0.4"]
     credentials: ["0.1"]
     jobs: ["0.2"]
     secrets: ["0.2"]

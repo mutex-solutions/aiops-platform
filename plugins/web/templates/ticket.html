@@ -1,0 +1,109 @@
+{{define "news"}}<p><strong>This ticket has changed since you opened it.</strong>{{if and .Body.Open (not .Body.NoVote)}} The buttons are off. Read it again before you decide.{{end}}</p>{{end}}
+
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <div>
+    <a class="up" href="/ui/approvals">All tickets</a>
+    <h1>{{.Title}}</h1>
+  </div>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+{{with .Told}}<div class="notice bad told" role="alert">
+  <p><strong>{{.}}</strong></p>
+  {{if $.Body.Unlike}}<ul>{{range $.Body.Unlike}}
+    <li>{{with .Who}}{{name .}} {{end}}{{.Text}}</li>{{end}}
+  </ul>{{else if $.Body.Again}}<p>What is different cannot be told here, so read all of it.</p>{{end}}
+</div>
+{{end}}
+<div class="split">
+  <section class="lead panel" aria-labelledby="what">
+    <h2 id="what">What {{if .NoVote}}is decided on{{else if .Open}}you decide on{{else}}was decided on{{end}} <span>Ticket {{.ID}}</span></h2>
+    <dl class="paper">
+      {{if .Plan}}{{template "planRows" .Plan}}
+      {{else if .Says}}<div>
+        <dt>What is decided</dt>
+        <dd>{{if eq .Kind "risk"}}<p class="main">What to do about the risk of a finding</p><p class="quiet small">The finding is <code>{{.About}}</code></p>{{else if eq .Kind "purge"}}<p class="main">The data of a plugin is dropped</p><p class="quiet small">The plugin is <code>{{.About}}</code></p>{{end}}</dd>
+      </div>
+      {{range .Says}}<div>
+        <dt>{{index . 0}}</dt>
+        <dd><pre class="log">{{index . 1}}</pre></dd>
+      </div>
+      {{end}}{{else}}<div>
+        <dt>What is written</dt>
+        <dd><div class="notice bad"><p><strong>It is not shown here.</strong> {{.NoPlan}}</p></div>
+          <p class="quiet small">The ticket names the action {{.Action}}. That of a rollback is the one that it undoes.</p></dd>
+      </div>{{end}}
+      {{if not .Plan}}<div>
+        <dt>Where</dt>
+        <dd>{{range .Targets}}<p><code>{{.}}</code></p>{{end}}</dd>
+      </div>{{end}}
+      {{template "warningRow" .Warning}}
+      {{with .Plan}}<div>
+        <dt>How to undo it</dt>
+        <dd><p>{{.Undo}}</p></dd>
+      </div>{{end}}
+      <div>
+        <dt>Who asks</dt>
+        <dd><p>{{name .Requester}}, at {{template "at" .Created}}{{with .For}}{{if .ID}}, for the incident <a href="/ui/incidents/{{.ID}}">{{.Title}}</a>{{end}}{{end}}</p>
+          {{with .Change}}<p class="quiet small">The change is <a href="/ui/changes/{{.}}">{{.}}</a></p>{{end}}
+          {{if .Others}}<p>Other changes have this very plan and wait on this ticket: {{range $i, $x := .Others}}{{if $i}}, {{end}}<a href="/ui/changes/{{$x}}">{{$x}}</a>{{end}}. An approval is for {{.Change}} alone, and the others ask again. A denial is for all of them.</p>{{end}}
+          {{if and .Plan .Unsure}}<p>Other changes may have this very plan and wait on this ticket too: that cannot be told now. An approval is for the oldest of them alone. A denial is for all.</p>{{end}}</dd>
+      </div>
+      <div>
+        <dt>Who may vote</dt>
+        <dd>{{if .Open}}<p>{{if .NoRule}}{{.NoRule}}{{else}}{{.Need}} {{if eq .Need 1}}approval is{{else}}approvals of different people are{{end}} needed, at the level L{{.Tier}}. Whoever has the role approver{{range .Roles}} and the role {{.}}{{end}} may give one.{{end}} {{name .Requester}} asks, and so has no vote. One denial ends the ticket.</p>{{else}}<p>Nobody any more. It needed {{.Need}} {{if eq .Need 1}}approval{{else}}approvals of different people{{end}}, at the level L{{.Tier}}.</p>{{end}}</dd>
+      </div>
+      <div>
+        <dt>Who has voted</dt>
+        <dd>{{range .Votes}}<p>{{name .Who}} {{if .Yes}}approved{{else}}denied{{end}} at {{template "at" .At}}{{if .Void}}. This vote does not count any more, since who gave it lost a right to it{{end}}</p>{{else}}<p>Nobody has voted{{if .Open}} yet{{end}}.</p>{{end}}
+          {{if and .Open (not .NoRule)}}<p><strong>{{.Have}} of {{.Need}} {{if eq .Need 1}}approval counts{{else}}approvals count{{end}} now. {{if .Lack}}{{.Lack}} more {{if eq .Lack 1}}is{{else}}are{{end}} needed.{{else}}The next approval decides.{{end}}</strong></p>{{end}}</dd>
+      </div>
+      <div>
+        <dt>{{if .Open}}It ends{{else}}Its end{{end}}</dt>
+        <dd>{{if .Open}}<p>In {{template "span" .Ends}}, at {{template "at" .Ends}}. If it is not approved by then, it ends, and nothing is done.</p>{{else}}<p>{{template "mark" .State}}</p>{{with .Reason}}<p>{{.}}</p>{{end}}{{end}}</dd>
+      </div>
+    </dl>
+  </section>
+
+  <div class="side stack">
+    {{with .For}}{{template "why" .}}{{end}}
+    {{if .Open}}<section class="panel" aria-labelledby="then">
+      <h2 id="then">If it is approved</h2>
+      <div class="body">
+        <div class="prose small"><ol>
+          {{if .Plan}}{{if .Plan.Back}}<li>The platform writes back what stands here. It does not plan that again.</li>{{else}}<li>The platform plans the write again. If the plan is not this one, nothing is written, and the change comes back for a vote.</li>{{end}}
+          <li>It writes the change, with a credential for this one write.</li>
+          <li>It checks whether the problem is gone{{with .Plan.Window}}, for {{.}} at most{{end}}, and says so on the change. Written is not solved.</li>
+          {{else if eq .Kind "purge"}}<li>Whoever asked runs the purge again, once. It then drops the data, and nothing brings that back.</li>
+          {{else if eq .Kind "risk"}}<li>The decision stands until the time that it names. It writes nothing to the target.</li>
+          {{else}}<li>That is not known here.</li>{{end}}
+        </ol></div>
+      </div>
+    </section>{{end}}
+  </div>
+
+  <section class="rest panel" aria-labelledby="decide">
+    <h2 id="decide">{{if .Open}}Your decision{{else}}The outcome{{end}}</h2>
+    {{if not .Open}}<div class="body">
+      <p>{{template "mark" .State}}</p>
+      {{if and .Plan .Change}}<p>What became of the write is on <a href="/ui/changes/{{.Change}}">the page of the change</a>. Approved is not written, and written is not solved.</p>{{end}}
+    </div>{{else if .NoVote}}<div class="body">
+      <p>{{.NoVote}}</p>
+    </div>{{else}}<form class="body" method="post" action="/ui/approvals/{{.ID}}" data-frozen autocomplete="off">
+      {{/* The Enter key presses the first button of a form that is not off. This one sends nothing, so a vote takes a press of its own. */}}<button type="submit" formmethod="dialog" hidden></button>
+      <input type="hidden" name="digest" value="{{.Digest}}">
+      <input type="hidden" name="revision" value="{{.Revision}}">
+      <input type="hidden" name="read" value="{{.Read}}">
+      <p>Your vote is for what stands above and nothing else. You cannot take it back.{{if gt .Lack 1}} After your approval more are needed.{{end}}</p>
+      {{if .Mine}}<p>Your vote of {{template "at" .Mine.At}} does not count any more. You may give another one.</p>{{end}}
+      {{if .Again}}<p><label><input type="checkbox" required> I have read the ticket again</label></p>{{end}}
+      <div class="actions">
+        <button class="button primary" type="submit" name="vote" value="approve">Approve it</button>
+        <button class="button deny" type="submit" name="vote" value="deny">Deny it</button>
+      </div>
+    </form>{{end}}
+    <p class="foot">Fingerprint of the plan: <code>{{.Print}}</code></p>
+  </section>
+</div>
+{{end}}{{end}}

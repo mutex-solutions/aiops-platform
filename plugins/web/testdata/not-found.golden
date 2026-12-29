@@ -18,6 +18,8 @@
       <ul>
         <li><a href="/ui/now">Now</a></li>
         <li><a href="/ui/incidents">Incidents</a></li>
+        <li><a href="/ui/changes">Changes</a></li>
+        <li><a href="/ui/site">Site</a></li>
         
       </ul>
       <div class="me">

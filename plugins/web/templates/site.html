@@ -1,0 +1,90 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <h1>Site</h1>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+<div class="halves">
+  <div class="stack">
+    <section class="panel" aria-labelledby="oncall">
+      <h2 id="oncall">Who is called</h2>
+      {{with .OnCall}}{{if .Note}}{{template "note" .Note}}{{else}}
+      <div class="body">
+        {{with .Nobody}}<div class="notice bad"><p>{{.}}</p></div>{{end}}
+        {{if .NoneBeat}}<p class="quiet">{{.NoneBeat}}</p>
+        {{else if .Missed}}<div class="notice bad"><p><strong>The alert router is not heard.</strong> An alert that fires now may reach nobody. {{if not .Beat.IsZero}}Its last beat came {{template "at" .Beat}}.{{end}}</p></div>
+        {{else if .Beat.IsZero}}<p><span class="mark warn">No beat of the alert router has come yet</span></p>
+        {{else}}{{/* No mark of good health: the worker says that a beat is missed, and a worker that is down says nothing. */}}<p>The last beat of the alert router came {{template "seen" .Beat}}</p>
+        <p class="quiet small">Nothing has reported a missed beat. A beat that is hours old is no good sign.</p>{{end}}
+      </div>
+      {{if .Duties}}<table>
+        <thead><tr><th scope="col">For</th><th scope="col">On call now</th><th scope="col" class="right">Pages from</th></tr></thead>
+        <tbody>
+          {{range .Duties}}<tr><td>{{.For}}<p class="quiet small">{{.Provider}}, policy {{.Policy}}</p></td><td>{{if .State.Word}}<span class="mark long {{.State.Tone}}">{{.State.Word}}</span>{{else}}{{range $i, $who := .Names}}{{if $i}}, {{end}}{{name $who}}{{end}}{{end}}</td><td class="right">{{.From}}</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+      {{if not .Every}}<p class="foot">An incident that is for none of these pages nobody.</p>{{end}}{{end}}{{end}}{{end}}
+    </section>
+
+    <section class="panel" aria-labelledby="people">
+      <h2 id="people">People and roles</h2>
+      {{with .People}}{{if .Note}}{{template "note" .Note}}{{else if .List}}<table>
+        <thead><tr><th scope="col">Name</th><th scope="col">May</th></tr></thead>
+        <tbody>
+          {{range .List}}<tr><td>{{name .Subject}}</td><td>{{.May}}<p class="quiet small">{{.Roles}}</p></td></tr>
+          {{end}}
+        </tbody>
+      </table>
+      {{if .Capped}}<p class="foot">The list is cut: there are more people.</p>{{end}}{{else}}{{template "note" "Nobody has a role."}}{{end}}{{end}}
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="panel" aria-labelledby="senders">
+      <h2 id="senders">Who may send us alerts</h2>
+      {{with .Senders}}{{if .Note}}{{template "note" .Note}}{{else if .List}}<table>
+        <thead><tr><th scope="col">Sender</th><th scope="col" class="right">Has a token since</th></tr></thead>
+        <tbody>
+          {{range .List}}<tr><td>{{.Name}}</td><td class="right">{{template "at" .Since}}</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+      {{if .Capped}}<p class="foot">The list is cut: there are more senders.</p>{{end}}{{else}}{{template "note" "No sender has a token."}}{{end}}{{end}}
+    </section>
+
+    <section class="panel" aria-labelledby="plugins">
+      <h2 id="plugins">Plugins <span>Of the process that wrote this page</span></h2>
+      {{with .Plugins}}{{if .Note}}{{template "note" .Note}}{{else}}<div class="body">
+        <p>{{.Well}} of {{len .All}} are on and say nothing against themselves.</p>
+        {{range .Ill}}<p><strong>{{.ID}}</strong><br>{{template "mark" .State}}</p>{{end}}
+        {{if .Ill}}<p class="quiet small">Why a plugin failed is in <code>GET /v1/admin/plugins</code> on the internal listener.</p>{{end}}
+        <details><summary>See all plugins</summary>
+          <table>
+            <thead><tr><th scope="col">Plugin</th><th scope="col">Version</th><th scope="col">State</th></tr></thead>
+            <tbody>
+              {{range .All}}<tr><td>{{.ID}}<p class="quiet small">{{.Plugin}}</p></td><td>{{with .Version}}{{.}}{{else}}Not known{{end}}</td><td><span class="mark long {{.State.Tone}}">{{.State.Word}}</span></td></tr>
+              {{end}}
+            </tbody>
+          </table>
+        </details>
+      </div>{{end}}{{end}}
+    </section>
+
+    <section class="panel" aria-labelledby="audit">
+      <h2 id="audit">Audit log <span>The newest first</span></h2>
+      {{with .Audit}}{{if .Note}}{{template "note" .Note}}{{else}}<div class="body">
+        {{if .Sealed}}<p>Sealed up to entry {{.Sealed}}{{if not .SealedAt.IsZero}}, {{template "at" .SealedAt}}{{end}}</p>
+        <p class="quiet small"><code>{{.Hash}}</code></p>
+        <p class="quiet small">Nothing shows yet whether somebody changes an entry after that one.</p>{{else}}<p><span class="mark warn">Nothing is sealed yet</span></p>{{end}}
+        <p class="small"><a href="https://github.com/mutex-solutions/aiops-platform/blob/main/docs/install/web.md#export-the-audit-log" rel="noreferrer">Export and check all of it</a> with <code>aiopsctl audit export</code></p>
+      </div>
+      {{if .List}}<ol class="line exact">
+        {{range .List}}<li{{if .Actor}} class="person"{{end}}><time datetime="{{iso .At}}">{{short .At}}</time><div><p>{{.Action}}{{with .Object}}: {{.}}{{end}}</p><p class="quiet small">Entry {{.Seq}}, {{with .Actor}}by {{name .}}{{else}}by the platform{{end}}{{with .Row}}, through {{.}}{{end}}</p></div></li>
+        {{end}}
+      </ol>{{end}}
+      {{if .Later}}<p class="foot">There may be later entries than these.</p>{{end}}{{end}}{{end}}
+    </section>
+  </div>
+</div>
+{{end}}{{end}}

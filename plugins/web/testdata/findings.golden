@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Findings - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>
+<body data-now="2026-12-29T03:12:04Z">
+<a class="skip" href="#main">Go to the content</a>
+<div class="frame">
+  <header class="bar">
+    <a class="brand" href="/ui/now">aiops</a>
+    <button class="button open-menu" type="button" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Main">
+      <ul>
+        <li><a href="/ui/now">Now</a></li>
+        <li><a href="/ui/incidents">Incidents</a></li>
+        <li><a href="/ui/changes">Changes</a></li>
+        <li><a href="/ui/findings" aria-current="page">Findings</a></li>
+        <li><a href="/ui/fleet">Fleet</a></li>
+        <li><a href="/ui/site">Site</a></li>
+        
+      </ul>
+      <div class="me">
+        <p><strong>alice</strong></p>
+        <p class="quiet">in acme</p>
+        <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>
+      </div>
+    </nav>
+  </header>
+  <main class="page" id="main" data-watch="60">
+    <div class="notice news" id="news" role="status" hidden><p><strong>This page has news.</strong> Nothing moves until you ask for it.</p><div class="actions"><a class="button" href="">Show it</a></div></div>
+    <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
+    <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
+    
+<div class="head">
+  <h1>Findings</h1>
+  <p class="quiet small">As of <time data-asof datetime="2026-12-29T03:12:04Z">29 Dec, 03:12 UTC</time></p>
+</div>
+<hr class="horizon">
+<div class="split">
+  <section class="lead panel" aria-labelledby="score">
+    <h2 id="score">Score <span>aiops baseline, version 1</span></h2>
+    <div class="body">
+      <p class="finding">1 of 2 evaluated controls pass</p>
+      <p class="quiet small">Counted <time datetime="2026-12-29T02:12:04Z" data-asof data-span="ago">29 Dec, 02:12 UTC</time></p>
+      <div class="notice">
+        <p><strong>What the score does not know</strong></p>
+        <p>Controls that it leaves out: 1 of 3. Nothing gives evidence for them, or somebody excepted in the scanner what had failed.</p><p>Findings that it leaves out, since somebody accepted their risk: 1.</p><p>A scanner below has listed nothing for too long, so a part of the score may be old.</p>
+      </div>
+    </div>
+    <table>
+      <thead><tr><th scope="col">Scanner</th><th scope="col">Cluster</th><th scope="col" class="right">Last listing</th></tr></thead>
+      <tbody>
+        <tr><td>sample</td><td>prod</td><td class="right"><time datetime="2026-12-29T02:12:04Z" data-asof data-span="ago">29 Dec, 02:12 UTC</time></td></tr>
+        <tr><td>sample</td><td>lab</td><td class="right"><span class="mark warn">Never</span></td></tr>
+        
+      </tbody>
+    </table>
+    <p class="foot">The score counts the controls of this list and claims nothing more. It is no certificate.</p>
+  </section>
+
+  <div class="side stack">
+    <section class="panel" aria-labelledby="trend">
+      <h2 id="trend">Day by day <span>The last 14 days</span></h2>
+      <table>
+        <thead><tr><th scope="col">Day</th><th scope="col">Pass</th><th scope="col" class="right">Version</th></tr></thead>
+        <tbody>
+          <tr><td class="nowrap num">2026-12-29</td><td class="num">1 of 2<p class="quiet small">Risks accepted: 1</p></td><td class="right num">1</td></tr>
+          <tr><td class="nowrap num">2026-12-28</td><td class="num">0 of 2</td><td class="right num">1</td></tr>
+          
+        </tbody>
+      </table>
+      <p class="foot">Two days compare only where the list of controls has the same version. A day with no score is not here.</p>
+    </section>
+  </div>
+
+  <div class="rest stack">
+    <section class="panel" aria-labelledby="findings">
+  <h2 id="findings">Open findings</h2>
+  <ul class="rows plain">
+    <li>
+      <div class="what">
+        <a href="/ui/findings/f-1">Nothing runs as root</a>
+        <p>shop/Deployment/cart in prod</p>
+        <p class="quiet small"><span class="mark error">high</span></p>
+      </div>
+      <p class="when">Found <time datetime="2026-12-29T02:12:04Z">29 Dec, 02:12 UTC</time></p>
+    </li><li>
+      <div class="what">
+        <a href="/ui/findings/f-2">a rule with no control of ours</a>
+        <p>shop/Deployment/pay in prod</p>
+        <p class="quiet small">The scanner gives no severity. Its risk is accepted, so it is out of the score</p>
+      </div>
+      <p class="when">Found <time datetime="2026-12-29T02:12:04Z">29 Dec, 02:12 UTC</time></p>
+    </li>
+  </ul>
+  
+</section>
+
+    <section class="panel" aria-labelledby="decisions">
+      <h2 id="decisions">Decisions on risks</h2>
+      <ul class="rows plain">
+  <li>
+    <div class="what">
+      <a href="/ui/findings/f-2">Accept the risk</a>
+      <p><span class="mark ok">Signed: its finding is out of the score</span></p>
+      <p>The node is retired</p>
+      <p class="quiet small">Of the finding <code>f-2</code></p>
+      <p class="quiet small">Asked for by sam, <time datetime="2026-12-29T02:12:04Z">29 Dec, 02:12 UTC</time>. Signed by kim</p>
+    </div>
+    <p class="when">Ends <time datetime="2026-12-30T03:12:04Z">30 Dec, 03:12 UTC</time></p>
+  </li><li>
+    <div class="what">
+      <a href="/ui/findings/f-1">Make the risk smaller</a>
+      <p><span class="mark warn">Waits for a signature</span></p>
+      <p>The node is retired</p>
+      <p class="quiet small">Of the finding <code>f-1</code></p>
+      <p class="quiet small">Asked for by sam, <time datetime="2026-12-29T02:12:04Z">29 Dec, 02:12 UTC</time>. Signed by kim</p>
+    </div>
+    <p class="when">Ends <time datetime="2026-12-31T03:12:04Z">31 Dec, 03:12 UTC</time></p>
+  </li><li>
+    <div class="what">
+      <a href="/ui/findings/f-1">Accept the risk</a>
+      <p><span class="mark warn">Was signed, and holds no more</span></p>
+      <p>The node is retired</p>
+      <p class="quiet small">Of the finding <code>f-1</code></p>
+      <p class="quiet small">Asked for by sam, <time datetime="2026-12-29T02:12:04Z">29 Dec, 02:12 UTC</time>. Signed by kim</p>
+    </div>
+    <p class="when">Ended <time datetime="2026-12-29T02:12:04Z">29 Dec, 02:12 UTC</time></p>
+  </li>
+</ul>
+
+    </section>
+
+    <section class="panel" aria-labelledby="controls">
+      <h2 id="controls">Controls <span>What fails is first</span></h2>
+      <table>
+        <thead><tr><th scope="col">Control</th><th scope="col">State</th><th scope="col" class="right">Findings</th></tr></thead>
+        <tbody>
+          <tr><td><a href="/ui/findings/controls/workload-01">Nothing runs as root</a></td><td><span class="mark error">Fails</span></td><td class="right num">1</td></tr>
+          <tr><td><a href="/ui/findings/controls/network-01">Traffic is closed</a></td><td><span class="mark warn">Not evaluated</span></td><td class="right num">0</td></tr>
+          <tr><td><a href="/ui/findings/controls/access-01">Few hold every right</a></td><td><span class="mark ok">Passes</span></td><td class="right num">0</td></tr>
+          
+        </tbody>
+      </table>
+    </section>
+  </div>
+</div>
+
+  </main>
+</div>
+</body>
+</html>

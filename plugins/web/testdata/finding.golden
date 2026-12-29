@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Nothing runs as root - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>
+<body data-now="2026-12-29T03:12:04Z">
+<a class="skip" href="#main">Go to the content</a>
+<div class="frame">
+  <header class="bar">
+    <a class="brand" href="/ui/now">aiops</a>
+    <button class="button open-menu" type="button" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Main">
+      <ul>
+        <li><a href="/ui/now">Now</a></li>
+        <li><a href="/ui/incidents">Incidents</a></li>
+        <li><a href="/ui/changes">Changes</a></li>
+        <li><a href="/ui/findings" aria-current="page">Findings</a></li>
+        <li><a href="/ui/fleet">Fleet</a></li>
+        <li><a href="/ui/site">Site</a></li>
+        
+      </ul>
+      <div class="me">
+        <p><strong>alice</strong></p>
+        <p class="quiet">in acme</p>
+        <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>
+      </div>
+    </nav>
+  </header>
+  <main class="page" id="main" data-watch="60">
+    <div class="notice news" id="news" role="status" hidden><p><strong>This page has news.</strong> Nothing moves until you ask for it.</p><div class="actions"><a class="button" href="">Show it</a></div></div>
+    <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
+    <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
+    
+<div class="head">
+  <div>
+    <a class="up" href="/ui/findings">All findings</a>
+    <h1>Nothing runs as root</h1>
+  </div>
+  <p class="quiet small">As of <time data-asof datetime="2026-12-29T03:12:04Z">29 Dec, 03:12 UTC</time></p>
+</div>
+<hr class="horizon">
+<div class="facts">
+  <span class="mark warn">Open</span>
+  <span class="mark error">high</span>
+  <span>Found <time datetime="2026-12-29T02:12:04Z">29 Dec, 02:12 UTC</time></span>
+  
+</div>
+<div class="stack">
+  <section class="panel" aria-labelledby="what">
+    <h2 id="what">What was found</h2>
+    <div class="body">
+      <pre class="log">runs as root</pre>
+      <dl class="pairs small">
+        <div><dt>Resource</dt><dd>shop/Deployment/cart</dd></div>
+        <div><dt>Cluster</dt><dd>prod</dd></div>
+        <div><dt>Scanner and its rule</dt><dd>sample, root-user</dd></div>
+        <div><dt>Control</dt><dd><a href="/ui/findings/controls/workload-01">workload-01</a></dd></div>
+        <div><dt>In a listing last</dt><dd><time datetime="2026-12-29T03:12:04Z" data-asof data-span="ago">29 Dec, 03:12 UTC</time></dd></div>
+        
+      </dl>
+    </div>
+  </section>
+  <section class="panel" aria-labelledby="decisions">
+    <h2 id="decisions">Decisions on its risk</h2>
+    <ul class="rows plain">
+  <li>
+    <div class="what">
+      <a href="/ui/findings/f-1">Make the risk smaller</a>
+      <p><span class="mark warn">Waits for a signature</span></p>
+      <p>The node is retired</p>
+      <p class="quiet small">Of the finding <code>f-1</code></p>
+      <p class="quiet small">Asked for by sam, <time datetime="2026-12-29T02:12:04Z">29 Dec, 02:12 UTC</time>. Signed by kim</p>
+    </div>
+    <p class="when">Ends <time datetime="2026-12-31T03:12:04Z">31 Dec, 03:12 UTC</time></p>
+  </li><li>
+    <div class="what">
+      <a href="/ui/findings/f-1">Accept the risk</a>
+      <p><span class="mark warn">Was signed, and holds no more</span></p>
+      <p>The node is retired</p>
+      <p class="quiet small">Of the finding <code>f-1</code></p>
+      <p class="quiet small">Asked for by sam, <time datetime="2026-12-29T02:12:04Z">29 Dec, 02:12 UTC</time>. Signed by kim</p>
+    </div>
+    <p class="when">Ended <time datetime="2026-12-29T02:12:04Z">29 Dec, 02:12 UTC</time></p>
+  </li>
+</ul>
+
+  </section>
+</div>
+
+  </main>
+</div>
+</body>
+</html>

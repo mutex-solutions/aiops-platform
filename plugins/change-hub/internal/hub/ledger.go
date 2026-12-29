@@ -277,7 +277,8 @@ func (r *row) gone(ctx context.Context, id, token string) error {
 
 func request(c held) approval.Request {
 	q := c.Request(c.Plan)
-	return approval.Request{Digest: q.Digest, ActionClass: q.ActionClass, Targets: q.Targets, Tier: c.Tier, Requester: c.Requester, Warning: c.Plan.Warning()}
+	return approval.Request{Digest: q.Digest, ActionClass: q.ActionClass, Targets: q.Targets, Tier: c.Tier, Requester: c.Requester, Warning: c.Plan.Warning(),
+		For: approval.Matter{Kind: approval.ForChange, ID: c.ID}}
 }
 
 // unasked reports whether c waits for an approval that nobody was asked for yet.

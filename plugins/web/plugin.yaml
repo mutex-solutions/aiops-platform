@@ -5,7 +5,7 @@ manifestVersion: "1.0"
 id: aiops/web
 version: 0.1.0
 title: Web interface
-description: Pages under /ui/ that show what waits, the incidents and what an investigation found, to a person who signed in at the issuer of the site. It reads; it writes nothing but its own sessions.
+description: Pages under /ui/ for a person who signed in at the issuer of the site. They show what waits, incidents, changes, tickets, findings, the fleet and the site, and take acts on an incident, questions to the agent and votes on a ticket, each with the permission of the API.
 license: Apache-2.0
 publisher: {id: aiops}
 stability: experimental
@@ -16,14 +16,19 @@ capabilities: {network: ["config:/issuer"]}
 uses:
   - {key: authz, major: 0, as: need}
   - {key: clock, major: 0, as: need}
+  - {key: compliance, major: 0, as: want}
   - {key: dialer, major: 0, as: need}
+  - {key: fleet, major: 0, as: want}
   - {key: http, major: 0, as: need}
   - {key: identities, major: 0, as: need}
   - {key: incidents, major: 0, as: want}
   - {key: kv, major: 0, as: need}
   - {key: logger, major: 0, as: need}
   - {key: oncallProviders, major: 0, as: want}
+  - {key: pluginInventory, major: 0, as: want}
+  - {key: signals, major: 0, as: want}
   - {key: tenantMint, major: 0, as: need}
+  - {key: tenants, major: 0, as: need}
 provides: []
 registers:
   - {key: identities, major: 0}
@@ -37,6 +42,9 @@ configSchema:
     clientSecret:
       type: string
     issuer:
+      type: string
+    pillar:
+      default: incident
       type: string
     publicURL:
       type: string
@@ -57,10 +65,14 @@ requires:
   pluginApi: "0.6"
   definitions:
     clock: ["0.1"]
+    compliance: ["0.1"]
     dialer: ["0.1"]
+    fleet: ["0.1"]
     http: ["0.3"]
     identities: ["0.1"]
     incidents: ["0.1"]
     kv: ["0.2"]
     oncallproviders: ["0.1"]
+    plugininventory: ["0.1"]
+    signals: ["0.1"]
     tenants: ["0.2"]

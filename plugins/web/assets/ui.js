@@ -5,12 +5,17 @@
 //
 //   <body data-now="2026-12-29T03:12:00Z">  the clock of the server when it wrote the page
 //   <time datetime="…" data-span>03:00 UTC</time>
-//                             becomes the time between that moment and now: "12 min"
+//                             becomes the time between that moment and now: "12 min"; with
+//                             data-span="ago" it is "12 min ago"
 //   <main data-watch="15">    asks for the page again every 15 seconds while a person sees it. It never
 //                             moves what they read: where the words differ it shows #news. So a page
 //                             writes moments, never spans, or it differs from itself each minute.
+//   <form data-frozen>        a decision on what the page shows: it closes when the page has news
+//   <ol data-live="/ui/…">    one list of a page: server-sent events, of which "step" is one <li> with an id,
+//                             which takes the place of the one with that id or goes to the end, and "end"
+//                             says that it is over
 //   #news, #stale, #left      notices of the class news that the page has, hidden
-//   [data-asof]               a <time> of the last answer of the server
+//   [data-asof]               a <time> that each answer of the server moves, and that is no news
 
 (() => {
   const main = document.querySelector("main");
@@ -20,7 +25,7 @@
   // The words of a page, without the parts that this file changes itself.
   const words = (el) => {
     const copy = el.cloneNode(true);
-    copy.querySelectorAll("[data-asof], [hidden], .news").forEach((x) => x.remove());
+    copy.querySelectorAll("[data-live], [data-asof], [hidden], .news").forEach((x) => x.remove());
     return copy.textContent.replace(/\s+/g, " ").trim();
   };
   const first = main && words(main);
@@ -38,13 +43,41 @@
   const tick = () => {
     for (const t of document.querySelectorAll("time[data-span]")) {
       t.title ||= t.textContent;
-      t.textContent = span(now() - Date.parse(t.dateTime));
+      t.textContent = `${span(now() - Date.parse(t.dateTime))} ${t.dataset.span}`.trim();
     }
   };
   if (!isNaN(ahead)) {
     tick();
     setInterval(tick, 10000);
   }
+
+  // The steps of an agent, as they come. The browser connects again by itself, with the id of the last one. Where
+  // it has given up, as when the server refused it, each look below takes the steps out of the page that it asked
+  // for, and connects anew.
+  const live = document.querySelector("[data-live]");
+  let from, last;
+  const put = (step) => {
+    const old = document.getElementById(step.id);
+    if (!old) live.append(step);
+    else if (old.textContent !== step.textContent) old.replaceWith(step);
+  };
+  const follow = () => {
+    const to = new URL(live.dataset.live, location.href);
+    if (last) to.searchParams.set("after", last);
+    const source = (from = new EventSource(to));
+    source.addEventListener("step", (e) => {
+      const t = document.createElement("template");
+      t.innerHTML = e.data; // of the templates of the server, which escape what a tool or a model said
+      put(t.content.firstElementChild);
+      last = e.lastEventId;
+    });
+    source.addEventListener("end", () => {
+      source.close();
+      from = null;
+      show("news");
+    });
+  };
+  if (live) follow();
 
   // What is new since the page was written.
   const look = async () => {
@@ -55,9 +88,17 @@
       if (!r.ok) throw new Error(r.statusText);
       const next = new DOMParser().parseFromString(await r.text(), "text/html");
       hide("stale");
-      if (words(next.querySelector("main")) !== first) return show("news");
-      const [asof, was] = [next, document].map((d) => d.querySelector("[data-asof]"));
-      if (asof && was) was.replaceWith(asof);
+      if (from?.readyState === EventSource.CLOSED) {
+        next.querySelectorAll("[data-live] > li").forEach(put);
+        follow();
+      }
+      if (words(next.querySelector("main")) !== first) {
+        document.querySelectorAll("form[data-frozen] button").forEach((b) => (b.disabled = true));
+        return show("news");
+      }
+      const [asof, was] = [next, document].map((d) => d.querySelectorAll("[data-asof]"));
+      if (asof.length === was.length) was.forEach((t, i) => t.replaceWith(asof[i]));
+      tick();
     } catch {
       show("stale");
     }
@@ -69,6 +110,7 @@
 
   // One press of a button is one request. A page that comes back out of the memory of the browser may ask again.
   document.addEventListener("submit", (e) => {
+    if (e.submitter?.formMethod === "dialog") return; // the Enter key in a form that takes a press of a button: it sends nothing
     if (e.target.dataset.sent) e.preventDefault();
     e.target.dataset.sent = "yes";
   });

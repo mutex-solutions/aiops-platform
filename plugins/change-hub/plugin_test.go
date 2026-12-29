@@ -40,9 +40,12 @@ func TestAWriteThatGitOpsUndoesIsShownAsOne(t *testing.T) {
 	const owner = "kustomize.toolkit.fluxcd.io/name=shop"
 	mine, theirs := plan(1), plan(2)
 	theirs.Resolved = json.RawMessage(`{"uid":"u-2","managedBy":"` + owner + `"}`)
-	s.propose("acme", mine)
+	first := s.propose("acme", mine)
 	s.propose("acme", theirs)
 	tickets := s.floor.Tickets("acme")
+	if got := tickets[0].For; got.Kind != approval.ForChange || got.ID != first.ID || len(got.Says) != 0 {
+		t.Errorf("the ticket of %s stands for %+v", first.ID, got)
+	}
 	if len(tickets) != 2 || strings.Contains(fmt.Sprintf("%+v", tickets[0]), "GitOps") || !strings.Contains(fmt.Sprintf("%+v", tickets[1]), "GitOps") || !strings.Contains(fmt.Sprintf("%+v", tickets[1]), owner) {
 		t.Errorf("the tickets are %+v, want the warning with its owner on the second alone", tickets)
 	}

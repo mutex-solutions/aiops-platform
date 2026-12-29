@@ -67,6 +67,7 @@ var start = time.Date(2026, 12, 29, 3, 12, 4, 0, time.UTC)
 // The stand-ins for the definitions that the pages read. Each answers for the tenant acme alone.
 type cases struct {
 	incidents.Incidents
+	*book
 	mu      sync.Mutex
 	records []incidents.Record
 	lines   []incidents.Entry
@@ -106,35 +107,49 @@ func (c *cases) Timeline(_ context.Context, _ string, after int) (out []incident
 	return out, c.fail
 }
 
+// floor has the tickets that a test gives it, or hands each call to Approval where that is set.
 type floor struct {
 	approval.Approval
 	tickets []approval.Ticket
+	rule    approval.Tier
+	fail    error
 }
 
-func (f *floor) List(ctx context.Context, _ approval.State) ([]approval.Ticket, error) {
+func (f *floor) List(ctx context.Context, state approval.State) ([]approval.Ticket, error) {
+	if f.Approval != nil {
+		return f.Approval.List(ctx, state)
+	}
 	if !ofAcme(ctx) {
 		return nil, nil
 	}
-	return f.tickets, nil
+	return f.tickets, f.fail
 }
 
 type ledger struct {
 	changes.Changes
 	change changes.Change
+	more   []changes.Change // the older ones
+	fail   error
 }
 
-func (l *ledger) Get(_ context.Context, id string) (changes.Change, error) {
-	if id != l.change.ID {
-		return changes.Change{}, changes.ErrUnknown
+func (l *ledger) Get(ctx context.Context, id string) (changes.Change, error) {
+	for _, c := range append([]changes.Change{l.change}, l.more...) {
+		if ofAcme(ctx) && c.ID == id {
+			return c, l.fail
+		}
 	}
-	return l.change, nil
+	return changes.Change{}, errors.Join(changes.ErrUnknown, l.fail)
 }
 
 type rota struct {
 	oncallproviders.Registry
+	*book
 	pages     []oncallproviders.Page
 	providers []string
 	bindings  []oncallproviders.Binding
+	duties    []oncallproviders.Duty
+	watch     oncallproviders.Watch
+	fail      error // of the duties and the watch
 }
 
 func (r *rota) Providers(context.Context) ([]string, error) { return r.providers, nil }
@@ -277,6 +292,7 @@ type site struct {
 	floor    *floor
 	ledger   *ledger
 	rota     *rota
+	book     *book // what cases and rota were asked to do
 	registry identities.Registry
 	authz    tenants.Authz
 	kv       kv.KV
@@ -284,10 +300,11 @@ type site struct {
 }
 
 // around mounts the row. With ids false nothing provides identities, so that the suite of identities brings
-// its own.
-func around(t *testing.T, ids bool) *site {
+// its own. more is mounted before the row.
+func around(t *testing.T, ids bool, more ...kernel.Plugin) *site {
 	t.Helper()
-	s := &site{T: t, root: kerneltest.New(t), cases: &cases{}, floor: &floor{}, ledger: &ledger{}, rota: &rota{}}
+	asked := &book{}
+	s := &site{T: t, root: kerneltest.New(t), cases: &cases{book: asked}, floor: &floor{}, ledger: &ledger{}, rota: &rota{book: asked}, book: asked}
 	var dir, routes, clk, store kernel.Plugin
 	s.dir, dir = tenantsfake.New()
 	s.http, routes = httpfake.New()
@@ -305,6 +322,7 @@ func around(t *testing.T, ids bool) *site {
 			}}),
 		kernel.Define(kernel.Plugin{ID: "aiops-test/reads", Inject: []kernel.Dep{kernel.Need(tenants.AuthzKey), kernel.Need(kv.Key)},
 			Apply: func(c *kernel.Context, _ any) error { s.authz, s.kv = tenants.AuthzKey.Of(c), kv.Key.Of(c); return nil }}))
+	kerneltest.Mount(s.root, more...)
 	if ids {
 		_, p := identitiesfake.New()
 		kerneltest.Mount(s.root, p, kernel.Define(kernel.Plugin{ID: "aiops-test/tokens", Inject: []kernel.Dep{kernel.Need(identities.Key)},
@@ -355,9 +373,13 @@ type got struct {
 	body   string
 }
 
-func (b *browser) do(method, target string, header ...string) got {
+// sends is one request of the browser under a context, with a form as its body where there is one.
+func (b *browser) sends(ctx context.Context, method, target, body string, header ...string) got {
 	b.s.Helper()
-	r := httptest.NewRequest(method, target, nil)
+	r := httptest.NewRequestWithContext(ctx, method, target, strings.NewReader(body))
+	if method == "POST" {
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
 	for i := 0; i+1 < len(header); i += 2 {
 		r.Header.Set(header[i], header[i+1])
 	}
@@ -366,11 +388,18 @@ func (b *browser) do(method, target string, header ...string) got {
 	}
 	res := b.s.http.Do(httpdef.Public, r)
 	defer res.Body.Close()
-	body, err := io.ReadAll(res.Body)
+	out, err := io.ReadAll(res.Body)
 	if err != nil {
-		b.s.Fatal(err)
+		b.s.Error(err) // and not Fatal: a test may call this on a goroutine
 	}
-	for _, c := range res.Cookies() {
+	return got{res.StatusCode, res.Header, string(out)}
+}
+
+// do is a request with no form, whose cookies the browser keeps.
+func (b *browser) do(method, target string, header ...string) got {
+	b.s.Helper()
+	out := b.sends(b.s.Context(), method, target, "", header...)
+	for _, c := range (&http.Response{Header: out.header}).Cookies() {
 		if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Domain != "" {
 			b.s.Errorf("the cookie %s is %+v", c.Name, c)
 		}
@@ -380,7 +409,16 @@ func (b *browser) do(method, target string, header ...string) got {
 			b.cookies[c.Name] = c.Value
 		}
 	}
-	return got{res.StatusCode, res.Header, string(body)}
+	return out
+}
+
+// ours are the headers that a browser sends with a form of a page of the site.
+var ours = []string{"Origin", siteURL, "Sec-Fetch-Site", "same-origin"}
+
+// posts sends a form.
+func (b *browser) posts(target, body string, header ...string) got {
+	b.s.Helper()
+	return b.sends(b.s.Context(), "POST", target, body, header...)
 }
 
 // signs is the whole road of a sign-in, and returns the answer of the callback.
@@ -627,6 +665,49 @@ func signedIn(s *site, who string) *browser {
 	return b
 }
 
+// of is a browser with a session of who in the tenant, where that person gets the roles: the issuer of the tests, for
+// whom all are of acme, cannot give one.
+func (s *site) of(tenant, who string, roles ...tenants.Role) *browser {
+	s.Helper()
+	for _, r := range roles {
+		s.dir.Bind(tenant, s.idp.server.URL+"#"+who, r)
+	}
+	random := strings.Repeat(who[:1], 26)
+	sum := sha256.Sum256([]byte(random))
+	raw, _ := json.Marshal(map[string]any{"i": s.idp.server.URL, "s": who, "v": true})
+	if err := s.kv.Set(tenantsfake.As(s.Context(), tenant), "session."+hex.EncodeToString(sum[:]), raw, time.Hour); err != nil {
+		s.Fatal(err)
+	}
+	b := s.browser()
+	b.cookies[session] = tagged(s.T, tenant+"."+random)
+	return b
+}
+
+// golden holds pages to their files: go test ./plugins/web -update writes them anew.
+func (s *site) golden(pages map[string]got) {
+	s.Helper()
+	issuer, _ := url.Parse(s.idp.server.URL)
+	for name, out := range pages {
+		if out.code != 200 && name != "not-found" {
+			s.Errorf("the page %s = %d", name, out.code)
+		}
+		body, file := strings.ReplaceAll(out.body, issuer.Host, "idp.example.com"), "testdata/"+name+".golden" // the port changes with each run
+		if *update {
+			if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+				s.Fatal(err)
+			}
+			continue
+		}
+		want, err := os.ReadFile(file)
+		if err != nil {
+			s.Fatal(err)
+		}
+		if body != string(want) {
+			s.Errorf("the page %s differs from %s:\n%s", name, file, body)
+		}
+	}
+}
+
 func has(t *testing.T, page, body string, want bool, texts ...string) {
 	t.Helper()
 	for _, x := range texts {
@@ -645,7 +726,7 @@ func TestEachSectionAsksForItsPermission(t *testing.T) {
 
 	out := signedIn(s, "viewer").do("GET", "/ui/now").body
 	has(t, "a viewer", out, true, "Checkout is failing", "Sent, and not acknowledged", "This is for the roles approver, tenant-admin.")
-	has(t, "a viewer", out, false, "Traffic stops", "aiopsctl approvals show")
+	has(t, "a viewer", out, false, "Traffic stops", `href="/ui/approvals`)
 
 	admin := signedIn(s, "admin")
 	out = admin.do("GET", "/ui/now").body
@@ -803,7 +884,7 @@ func TestThePagesShowTheseFieldsAlone(t *testing.T) {
 	s.bind("alice", tenants.Approver)
 	b := signedIn(s, "alice")
 	var got []string
-	for _, page := range []string{"/ui/now", "/ui/incidents", "/ui/incidents/i-1"} {
+	for _, page := range []string{"/ui/now", "/ui/incidents", "/ui/incidents/i-1", "/ui/incidents/i-1/merge"} {
 		out := b.do("GET", page)
 		if out.code != 200 {
 			t.Fatalf("%s = %d %s", page, out.code, out.body)
@@ -814,7 +895,7 @@ func TestThePagesShowTheseFieldsAlone(t *testing.T) {
 	got = slices.Compact(got)
 	want := []string{"Change.Plan.Action", "Change.Plan.Rollback", "Change.Plan.Target", "Change.Reason", "Change.Requester", "Change.State", "Change.Verdict",
 		"Entry.Actor", "Entry.Text",
-		"Incident.Into", "Incident.Members.Name", "Incident.Members.Severity", "Incident.Priority", "Incident.Runs.Flags", "Incident.Runs.Harness", "Incident.Runs.StoppedBy", "Incident.Runs.Waits", "Incident.State", "Incident.Title",
+		"Incident.Feedback.By", "Incident.Feedback.Fix", "Incident.Into", "Incident.Members.Name", "Incident.Members.Severity", "Incident.Priority", "Incident.Runs.Flags", "Incident.Runs.Harness", "Incident.Runs.StoppedBy", "Incident.Runs.Waits", "Incident.State", "Incident.Title",
 		"Page.AckedBy", "Page.Status",
 		"RCA.Cause", "RCA.Evidence.Link", "RCA.Evidence.Operation", "RCA.Evidence.Query", "RCA.Evidence.Result", "RCA.Evidence.Shows", "RCA.Evidence.Tool", "RCA.FollowUps", "RCA.Summary",
 		"Ticket.ActionClass", "Ticket.ID", "Ticket.Requester", "Ticket.Targets", "Ticket.Warning"}
@@ -902,32 +983,13 @@ func TestTheNoticeHoldsTheLicencesOfTheFonts(t *testing.T) {
 	}
 }
 
-// Each page has a golden: go test ./plugins/web -update writes them anew.
 func TestPages(t *testing.T) {
 	s := around(t, true)
 	seeded(s, "")
 	s.bind("alice", tenants.Approver)
 	door := s.browser().do("GET", "/ui/")
 	b := signedIn(s, "alice")
-	pages := map[string]got{"door": door, "now": b.do("GET", "/ui/now"), "incidents": b.do("GET", "/ui/incidents"), "incident": b.do("GET", "/ui/incidents/i-1"), "not-found": b.do("GET", "/ui/incidents/none")}
-	issuer, _ := url.Parse(s.idp.server.URL)
-	for name, out := range pages {
-		body := strings.ReplaceAll(out.body, issuer.Host, "idp.example.com") // the port changes with each run
-		file := "testdata/" + name + ".golden"
-		if *update {
-			if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			continue
-		}
-		want, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if body != string(want) {
-			t.Errorf("the page %s differs from %s:\n%s", name, file, body)
-		}
-	}
+	s.golden(map[string]got{"door": door, "now": b.do("GET", "/ui/now"), "incidents": b.do("GET", "/ui/incidents"), "incident": b.do("GET", "/ui/incidents/i-1"), "not-found": b.do("GET", "/ui/incidents/none")})
 }
 
 // tagged is the value of a cookie for text, by the client secret of the site.

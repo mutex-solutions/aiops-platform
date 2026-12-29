@@ -75,20 +75,22 @@ type api struct {
 
 // ticket is an approval.Ticket as an answer holds it. The list has no decisions.
 type ticket struct {
-	ID          string         `json:"id"`
-	Digest      string         `json:"digest"` // in hex
-	ActionClass string         `json:"actionClass"`
-	Targets     []entity.Ref   `json:"targets"`
-	Requester   string         `json:"requester"`
-	Asked       int            `json:"asked"`
-	Tier        int            `json:"tier"`
-	Quorum      int            `json:"quorum"`
-	State       approval.State `json:"state"`
-	Reason      string         `json:"reason,omitempty"`
-	Warning     string         `json:"warning,omitempty"`
-	Decisions   []decision     `json:"decisions,omitzero"`
-	Created     time.Time      `json:"created"`
-	Expires     time.Time      `json:"expires"`
+	ID          string          `json:"id"`
+	Digest      string          `json:"digest"` // in hex
+	ActionClass string          `json:"actionClass"`
+	Targets     []entity.Ref    `json:"targets"`
+	Requester   string          `json:"requester"`
+	Asked       int             `json:"asked"`
+	Tier        int             `json:"tier"`
+	Quorum      int             `json:"quorum"`
+	State       approval.State  `json:"state"`
+	Reason      string          `json:"reason,omitempty"`
+	Warning     string          `json:"warning,omitempty"`
+	For         approval.Matter `json:"for,omitzero"`   // what it stands for
+	Roles       []string        `json:"roles,omitzero"` // that each approver holds beside approvals.decide: of one ticket alone, and absent where the tier table does not hold
+	Decisions   []decision      `json:"decisions,omitzero"`
+	Created     time.Time       `json:"created"`
+	Expires     time.Time       `json:"expires"`
 }
 
 type decision struct {
@@ -101,7 +103,7 @@ type decision struct {
 
 func shown(t approval.Ticket) ticket {
 	return ticket{ID: t.ID, Digest: hex.EncodeToString(t.Digest[:]), ActionClass: t.ActionClass, Targets: t.Targets, Requester: t.Requester,
-		Asked: t.Asked, Tier: t.Tier, Quorum: t.Quorum, State: t.State, Reason: t.Reason, Warning: t.Warning, Created: t.Created, Expires: t.Expires}
+		Asked: t.Asked, Tier: t.Tier, Quorum: t.Quorum, State: t.State, Reason: t.Reason, Warning: t.Warning, For: t.For, Created: t.Created, Expires: t.Expires}
 }
 
 func whole(t approval.Ticket) ticket {
@@ -144,7 +146,13 @@ func (a *api) get(r *nethttp.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return whole(t), nil
+	out := whole(t)
+	if rule, err := a.floor.Rule(r.Context(), t); err != nil {
+		a.log.WarnContext(r.Context(), "the rule of a ticket cannot be read", "error", err)
+	} else {
+		out.Roles = append([]string{}, rule.Roles...)
+	}
+	return out, nil
 }
 
 // decide hands the vote of the caller on. The body has two fields: one that names a voter, a tenant
@@ -177,7 +185,7 @@ func (a *api) decide(r *nethttp.Request) (any, error) {
 		return nil, bad(`the body is no JSON object {"vote": "approve" or "deny", "digest": the digest of the ticket}: the voter is the caller of the request`)
 	}
 	by, _ := identities.FromContext(r.Context()) // approval refuses nobody's vote
-	t, err := a.floor.Decide(r.Context(), id, by, body.Vote, [32]byte(digest), source)
+	t, err := a.floor.Decide(r.Context(), id, by, body.Vote, [32]byte(digest), source, "")
 	if err != nil {
 		return nil, err
 	}
