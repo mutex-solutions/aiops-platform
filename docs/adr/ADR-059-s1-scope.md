@@ -717,3 +717,39 @@ passed, on a shared host. The times are those of the restarted provider, in mill
 - `dist/limits.yaml` keeps its values, and its comment points here.
 - **Owed before 0.1.0**: the same runs on a dedicated host with its data on a disk. If they
   pass a third of a deadline, the rule applies to them.
+
+## Addition of 2026-12-30: one field of a config (`set`)
+
+Status: decided under the owner's delegation of 2026-12-05.
+
+A site that wants one different setting, such as the step limit of an incident run, has to repeat the row's
+whole `config`. In Helm, a site that forgets to copy the people from the chart's `tenant-directory` patch
+loses its administrators. The copy also hides later changes to other settings: `config` replaces the whole map.
+
+**Decision.** A patch by `id` in layers 1 to 4 may use `set`, a non-empty mapping of top-level config fields.
+Each named field is replaced in full, even when its value is a map or a list; fields it does not name stay as
+they were. A patch item can have `config` or `set`, not both. `config` still replaces the whole config. An unknown
+id still warns. Values in `set` follow the same typing, reference and size rules as values in `config`; anchors
+are not allowed. Items apply in order. `set` is refused in layer 5, in an `insert` or an installed artifact's
+bundle, on `core:include`, and on a `core:group` whose `config` is a list of rows. It can patch the data map of
+a group that keeps its children in `group`, but the data may not contain references, as with a whole `config`.
+
+`config` in provenance names the item that last wrote any of the config. After a `set`, `Provenance.Fields`
+also lists one origin for each top-level config field, as `config.<field>` after the ten row fields, like
+`intercept.<key>`. The named fields get the new origin and the others keep theirs, inherited from the insert
+or a prior patch. In `aiopsctl profile render --dump`, `config.admins` can then name one file and `config.limits`
+another. A later whole `config` clears those per-field origins. With no `set`, the dump and its goldens stay
+byte for byte as they were.
+
+**Alternatives.**
+
+- A deep merge of `config` would change what every existing site patch means and leave no way to take a list
+  or a key away.
+- A chart value for each limit would cover only the limits somebody thought of, in one of three ways to install.
+- A path such as `limits.runBudgets.incident/investigate.steps` would be a small language of its own, with quoting rules.
+
+The administration pages to come replace the whole config of a row that a site added in the profile layer. For
+a row kept in Git they show what lines to put there. They can show `set` for a single field, so both ways use the
+same patch mechanism. No page or call writes with `set` yet.
+
+An older server refuses `set` as an unknown patch field. Upgrade the server before changing its patch to use it.

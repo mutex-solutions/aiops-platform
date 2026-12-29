@@ -482,6 +482,7 @@ Tenant isolation rests on the gateway injecting `X-Scope-OrgID`, because none of
 |---|---|---|
 | `insert` | A new id only; an existing id fails in every layer. `plugin` and `roles` are fixed at insert and no patch changes them | Never |
 | `config` | Replaces the whole config; there is no deep merge | Only fields the schema marks tenant-writable, validated when written, volatile by rule, literal values |
+| `set` | A non-empty mapping in a patch by `id`, not alongside `config`. Replaces each named top-level config field as a whole and leaves other fields alone. Never in an `insert` or an installed artifact's bundle, or on `core:include` or a group whose `config` is a list (ADR-059, the addition of 2026-12-30) | Never |
 | `enabled` | Yes, except the last enabled provider of a provider-bound key | Only on a `scope: tenant` row or a tenant-toggleable process-scope row; never a row in a required set, a row that listens on a gate, or a provider of a bound key |
 | `required` | May be raised, never lowered | Never |
 | `inject`, `isolate`, `group` | Yes, never on a required row, a provider of a bound key, or a group that holds one | Never |

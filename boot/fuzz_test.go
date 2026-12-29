@@ -14,6 +14,7 @@ func FuzzCompose(f *testing.F) {
 	for _, s := range []string{
 		"", "[]", "- {id: a, enabled: false}", "- insert: [{id: z, plugin: o/z, roles: [api]}]",
 		"- id: a\n  config: {k: '${env:X}'}", "- &x {id: a}\n- *x", "---\n[]\n---\n[]",
+		"- {id: a, set: {k: 2, extra: [true, '${env:X}']}}",
 		"- {id: a, config: {k: 0755}}", "- {id: req, required: false}", "[[[[[[[", "\x00\xff",
 		"- insert: [{id: g, plugin: core:group, roles: [api], config: [{id: c, plugin: o/c, roles: [api]}]}]",
 		"- insert: [{id: i, plugin: core:include, roles: [api], config: {path: ../x}}]",

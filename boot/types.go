@@ -140,8 +140,8 @@ type Row struct {
 	Revision  string
 }
 
-// FieldName names one of the ten row fields, or "intercept.<key>", the provenance of
-// one key of a row's intercept (see Provenance).
+// FieldName names one of the ten row fields, or a provenance entry for a top-level
+// config field or intercept key (see Provenance).
 type FieldName string
 
 // The ten row fields, in canonical order.
@@ -165,12 +165,13 @@ func FieldNames() []FieldName {
 }
 
 // Patch is a layer item that targets a row by id
-// (08-profiles-roadmap-adrs.md:157). A nil pointer means the field is absent;
-// a patch that omits config leaves it untouched. plugin and roles cannot
-// appear in a patch (07-c4-plugin-sdk.md:1307-1308), so they are not here.
+// (08-profiles-roadmap-adrs.md:157). A nil pointer means the field is absent.
+// Config replaces the whole config; Set replaces only the fields it names.
+// Plugin and roles cannot appear in a patch (07-c4-plugin-sdk.md:1307-1308).
 type Patch struct {
 	ID        string
 	Config    *Value
+	Set       *Value
 	Enabled   *bool
 	Required  *bool
 	Inject    *[]string
@@ -218,15 +219,15 @@ type FieldOrigin struct {
 
 // Provenance holds, for each of the ten fields in canonical order, the
 // origin of its current value: the insert, or the latest patch that set it.
-// After the ten, Compose appends one field "intercept.<key>" per key the row's
-// intercept has held, with the origin of the item that last added, changed or
-// removed that key (compose.go interceptField).
+// The config origin names the last item that wrote any of it. After the ten, Compose appends
+// one entry "config.<field>" per top-level config field after a set. A whole config
+// patch clears those entries. It then appends one "intercept.<key>" per key the row's
+// intercept has held, with the origin of the item that last added, changed or removed it.
 type Provenance struct {
 	Fields []FieldOrigin
 }
 
-// Of returns the origin of a row field or of an "intercept.<key>" entry, and false
-// for any other name.
+// Of returns the origin of a named entry, and false if there is none.
 func (p Provenance) Of(f FieldName) (Origin, bool) {
 	for _, fo := range p.Fields {
 		if fo.Field == f {

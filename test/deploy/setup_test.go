@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 
 	"go.yaml.in/yaml/v3"
 
@@ -833,6 +834,48 @@ func TestTheChartTakesGroupsAndASignIn(t *testing.T) {
 		if _, err := h.Render(t, "aiops", "aiops-backends", webhook, "--set", "kernel.image="+serverImage, "--set", set); err == nil || !strings.Contains(err.Error(), "kernel.people") {
 			t.Errorf("the chart takes %s: %v", name, err)
 		}
+	}
+}
+
+// The three lines of the install page change one limit of a row whose other fields the chart wrote: a site that sets
+// it keeps its administrators (ADR-059, the addition of 2026-12-30).
+func TestASiteSetsOneLimitAndKeepsItsPeople(t *testing.T) {
+	const lines = `- id: tenant-directory
+  set:
+    limits: {runBudgets: {incident/investigate: {steps: 60}}}
+`
+	inValues := "  patch: |\n    " + strings.ReplaceAll(strings.TrimSpace(lines), "\n", "\n    ") + "\n"
+	if !strings.Contains(read(t, root+"/docs/install/self-host-full.md"), "kernel:\n"+inValues) {
+		t.Error("the install page has other lines")
+	}
+	all := render(t, charts.New(t, serverChart, packaged...), webhook+"kernel:\n  people: {issuer: \"https://login.example.org\", admins: [ann], approvers: [bob]}\n"+inValues)
+	reg, _, _, err := dist.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, patches := fstest.MapFS{}, []boot.File{}
+	for _, name := range []string{"chart.patch.yml", "site.patch.yml"} { // in the order of the arguments of the kernel
+		text, _ := charts.At(charts.Named(all, "ConfigMap", "kernel-patch"), "data", name).(string)
+		files[name] = &fstest.MapFile{Data: []byte(text)}
+		patches = append(patches, boot.File{FS: files, Path: name})
+	}
+	c, warnings, err := boot.Compose(boot.Sources{Profile: "self-host-full", Home: dist.Shipped(), Bundles: dist.Shipped(), Patches: patches}, boot.Options{Server: true, Modules: reg.Modules})
+	if err != nil || len(warnings) > 0 {
+		t.Fatal(err, warnings)
+	}
+	const person = `{role: "%s", subject: "https://login.example.org#%s"}`
+	want := "{admins: [" + fmt.Sprintf(person, "tenant-admin", "ann") + ", " + fmt.Sprintf(person, "operator", "ann") + ", " + fmt.Sprintf(person, "approver", "bob") +
+		"], limits: {runBudgets: {incident/investigate: {steps: int(60)}}}}"
+	i := slices.IndexFunc(c.Rows, func(r boot.ComposedRow) bool { return r.ID == "tenant-directory" })
+	if got := boot.ShowValue(c.Rows[i].Config); got != want {
+		t.Errorf("the row has %s, want %s", got, want)
+	}
+	cfg, err := boot.ParseConfig("limits", []byte("limits: {runBudgets: {incident/investigate: {steps: 60}}}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Modules["aiops/tenant-directory"].Plugin.(kernel.Plugin).Decode(cfg); err != nil {
+		t.Error("the row refuses the limit:", err)
 	}
 }
 

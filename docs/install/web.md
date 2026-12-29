@@ -70,15 +70,17 @@ You change nothing here when you switch `web` on or off.
 
 ```yaml
 - id: paging
-  config: {publicUrl: "https://aiops.example.com"}
+  set: {publicUrl: "https://aiops.example.com"}
 - id: router
-  config: {publicUrl: "https://aiops.example.com"}
+  set: {publicUrl: "https://aiops.example.com"}
 ```
 
-A patch replaces the whole `config` of a row. Where your patch has the row `paging` already, as in
-`deploy/compose/self-host-full/kernel.patch.yml` with `watchdog: expected`, add `publicUrl` to that line and keep
-the rest. In a notice the address goes through the same scrubbing as every text, so one that is an IP address is
-masked: use a name. The dashboards do not link to these pages yet.
+These `set` entries change only `publicUrl`, so a later patch can keep settings such as `watchdog: expected` on
+`paging`. If you are editing the existing `config` entry itself, as in
+`deploy/compose/self-host-full/kernel.patch.yml`, add `publicUrl` to that map and keep the rest: `config` replaces
+the whole config, and one patch item cannot have both `config` and `set`. In a notice the address goes through
+the same scrubbing as every text, so one that is an IP address is masked: use a name. The dashboards do not
+link to these pages yet.
 
 ## Who sees what
 

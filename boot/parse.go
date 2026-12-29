@@ -396,11 +396,12 @@ func (p *parser) names(n *yaml.Node, row, what string) ([]string, error) {
 	return out, nil
 }
 
-// fieldBag holds the ten row fields as written; nil means absent.
+// fieldBag holds the row fields and the patch-only set as written; nil means absent.
 type fieldBag struct {
 	id        *string
 	plugin    *string
 	config    *yaml.Node
+	set       *yaml.Node
 	enabled   *bool
 	required  *bool
 	roles     *[]Role
@@ -413,7 +414,7 @@ type fieldBag struct {
 	rolesAt   *yaml.Node
 }
 
-func (p *parser) bag(prs []pair, row string, depth int) (fieldBag, error) {
+func (p *parser) bag(prs []pair, row string, depth int, patch bool) (fieldBag, error) {
 	var b fieldBag
 	for _, pr := range prs {
 		var err error
@@ -430,6 +431,11 @@ func (p *parser) bag(prs []pair, row string, depth int) (fieldBag, error) {
 			}
 		case "config":
 			b.config = pr.v
+		case "set":
+			if !patch {
+				return b, p.err(pr.k, RuleUnknownField, row, "set is only accepted in a patch")
+			}
+			b.set = pr.v
 		case "enabled":
 			var v bool
 			if v, err = p.boolean(pr.v, row, "enabled"); err == nil {
@@ -538,7 +544,7 @@ func (p *parser) insertRow(n *yaml.Node, depth int) (ParsedRow, error) {
 		return ParsedRow{}, err
 	}
 	row := label(prs)
-	b, err := p.bag(prs, row, depth)
+	b, err := p.bag(prs, row, depth, false)
 	if err != nil {
 		return ParsedRow{}, err
 	}
@@ -721,7 +727,7 @@ func (p *parser) item(n *yaml.Node) (Item, error) {
 		return it, nil
 	}
 	row := label(prs)
-	b, err := p.bag(prs, row, 0)
+	b, err := p.bag(prs, row, 0, true)
 	if err != nil {
 		return Item{}, err
 	}
@@ -734,6 +740,8 @@ func (p *parser) item(n *yaml.Node) (Item, error) {
 		return Item{}, p.err(b.rolesAt, RuleFixedField, row, "roles are fixed at insert")
 	case !okID(*b.id, true):
 		return Item{}, p.err(n, RuleSyntaxID, row, "id %q is not a row id", *b.id)
+	case b.config != nil && b.set != nil:
+		return Item{}, p.err(b.set, RuleType, row, "a patch may hold config or set, not both")
 	}
 	if b.children != nil {
 		return Item{}, p.err(b.children, RuleGroup, row, "the children of a group are rows of their own; patch each by its id")
@@ -746,6 +754,16 @@ func (p *parser) item(n *yaml.Node) (Item, error) {
 			return Item{}, err
 		}
 		pt.Config = &v
+	}
+	if b.set != nil {
+		v, err := p.value(b.set, row, 1)
+		if err != nil {
+			return Item{}, err
+		}
+		if v.Kind != KindMap || len(v.Map) == 0 {
+			return Item{}, p.err(b.set, RuleType, row, "set must be a nonempty mapping")
+		}
+		pt.Set = &v
 	}
 	return Item{Line: n.Line, Patch: &pt}, nil
 }

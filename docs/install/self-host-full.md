@@ -304,6 +304,18 @@ Hosts and other clusters reach the service `gateway`, port 8443, under the name 
 `podAnnotations` puts annotations of yours on every pod, such as those of a service mesh. The comment at the value
 in `values.yaml` of the chart shows how the three packaged charts get them.
 
+**One limit of a row.** In `kernel.patch`, `config` replaces everything in a row's config. Use `set` to replace
+one top-level field and leave the rest, such as the people of the row below, alone. This gives an investigation
+60 steps. It replaces the whole `limits`, so write there each other limit that an earlier patch of yours has set.
+
+```yaml
+kernel:
+  patch: |
+    - id: tenant-directory
+      set:
+        limits: {runBudgets: {incident/investigate: {steps: 60}}}
+```
+
 **3. Start.** The archive of the release has the digest of the server image in its values.
 
 ```sh
