@@ -39,6 +39,33 @@ func TestSay(t *testing.T) {
 	}
 }
 
+// The notice of the last request has the number of tokens that the answer may have: the least of the bound of the model, of the
+// rest of the cap of the run, and of the half that the question leaves of the context.
+func TestTheLengthOfTheLastAnswer(t *testing.T) {
+	for want, c := range map[string]struct {
+		limits llm.Limits
+		spent  int64
+		loop   string
+	}{
+		"IT HAS 4096.":                         {llm.Limits{ContextTokens: 32_768, OutputTokens: 4096}, 0, `{"notices": {"answer-now": "IT HAS {tokens}."}}`},
+		"[answer-now: why steps, tokens 8192]": {llm.Limits{ContextTokens: 200_000, OutputTokens: 64_000}, 7000, ""},
+		"[answer-now: why steps, tokens 1500]": {llm.Limits{ContextTokens: 200_000, OutputTokens: 64_000}, 14_500, ""},
+		"[answer-now: why steps, tokens 1000]": {llm.Limits{ContextTokens: 3000, OutputTokens: 3000}, 0, ""},
+		"[answer-now: why steps, tokens 1]":    {llm.Limits{ContextTokens: 32_768, OutputTokens: 4096}, 17_000, ""},
+	} {
+		p := agentloop.Plan{Of: agentloop.Of{Budget: harnesses.BudgetOf(tenants.Limits{}, "", harnesses.Ask), Limits: c.limits, Loop: json.RawMessage(c.loop)},
+			Spent: agentloop.Spent{OutputTokens: c.spent}, History: agentloop.HistoryView{Bytes: 3000}}
+		noted := ""
+		course, err := agentloop.NewCourse("x", agentloop.Hooks{}, nil, p, func(s harnesses.Step) error { noted = s.Note.Text; return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := course.Move("", agentloop.AnswerNow, harnesses.Steps); err != nil || noted != want || course.Plan.Notices[0].Text != want {
+			t.Errorf("the notice is %+v and the note %q, %v; want %q", course.Plan.Notices, noted, err, want)
+		}
+	}
+}
+
 func TestSettings(t *testing.T) {
 	type config struct {
 		At    int `json:"at"`

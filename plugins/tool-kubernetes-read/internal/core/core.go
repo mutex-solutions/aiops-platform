@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package core is the row tool-kubernetes-read (ADR-053 decisions 9 to 15). This file has the config and
-// the way of a call, reads.go the operations, objects.go what is shown of an object, and cluster.go the
-// credential and the requests.
+// the way of a call, reads.go the operations, node.go the one on a node, objects.go what is shown of an
+// object, and cluster.go the credential and the requests.
 package core
 
 import (
@@ -81,8 +81,11 @@ func (cfg *Config) link(a *args, got answer) string {
 		return url.QueryEscape(t.Format(time.RFC3339))
 	}
 	kind, name := a.Kind, a.Name
-	if a.Operation == "logs" {
+	switch a.Operation {
+	case "logs":
 		kind, name = "Pod", a.Pod
+	case "node":
+		kind = "Node"
 	}
 	return strings.NewReplacer("{operation}", a.Operation, "{kind}", kind, "{namespace}", a.Namespace, "{name}", name,
 		"{from}", stamp(got.from), "{to}", stamp(got.to)).Replace(cfg.LinkTemplate)
@@ -119,7 +122,7 @@ type tool struct {
 type args struct {
 	Operation, Kind, Namespace, Name, Pod, Container string
 	Selector                                         map[string]string
-	Since                                            string
+	Since, Until                                     string
 	Limit                                            int64
 	Previous                                         bool
 }
@@ -127,7 +130,7 @@ type args struct {
 // given names the fields that hold something. A model that fills every field leaves the others empty.
 func (a *args) given() (out []string) {
 	for name, is := range map[string]bool{"kind": a.Kind != "", "namespace": a.Namespace != "", "name": a.Name != "", "pod": a.Pod != "", "container": a.Container != "",
-		"selector": len(a.Selector) > 0, "since": a.Since != "", "limit": a.Limit != 0, "previous": a.Previous} {
+		"selector": len(a.Selector) > 0, "since": a.Since != "", "until": a.Until != "", "limit": a.Limit != 0, "previous": a.Previous} {
 		if is {
 			out = append(out, name)
 		}
@@ -151,6 +154,7 @@ func operations() []operation {
 		{"events", []string{"since", "limit"}, []string{"namespace", "name"}, 200, (*read).events},
 		{"logs", []string{"namespace", "pod", "since", "limit"}, []string{"container", "previous"}, 500, (*read).logs},
 		{"rollout", []string{"kind", "namespace", "name"}, nil, 0, (*read).rollout},
+		{"node", []string{"name", "since", "limit"}, []string{"until"}, 100, (*read).node},
 	}
 }
 
@@ -158,7 +162,7 @@ func operations() []operation {
 // of the API elsewhere.
 const named = `^([a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?)?$`
 
-// longest is how far back events and logs reach.
+// longest is how far back events, logs and node reach.
 const longest = 24 * time.Hour
 
 // spec is what the tool says of itself. An object has one state, so get, list and rollout take no
@@ -176,14 +180,17 @@ func spec() *tools.ToolSpec {
 		Description: "Reads one Kubernetes cluster. get: one object with its state. list: a table of the objects of a kind (at most 100). " +
 			"events: what the cluster reported, the newest first (at most 200, back to 24 hours). logs: the end of a pod log (at most 500 lines, back to 24 hours; " +
 			"previous for the container before its last restart). rollout: a Deployment, StatefulSet or DaemonSet with its revisions. " +
+			"node: what started, ended or restarted on one node, of every namespace, the oldest first (at most the last 100, back to 24 hours). Ask it where a container was killed, " +
+			"above all for memory, or a node is short of something, for the minutes before until just after: the trigger may be another pod that had just started there. " +
 			"With no namespace, list and events read all of them. Secrets are not readable, and a ConfigMap shows a size and a hash for each value.",
 		Params: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["operation"],"properties":{` +
 			`"operation":{"type":"string","enum":` + quoted(names) + `},` +
 			`"kind":{"type":"string","enum":` + quoted(offered()) + `},` +
-			`"namespace":` + fmt.Sprintf(name, "") + `,"name":` + fmt.Sprintf(name, `,"description":"Of the object; for events, of the object that they are about."`) + `,` +
+			`"namespace":` + fmt.Sprintf(name, "") + `,"name":` + fmt.Sprintf(name, `,"description":"Of the object; for events, of the object that they are about; for node, of the node."`) + `,` +
 			`"pod":` + fmt.Sprintf(name, "") + `,"container":` + fmt.Sprintf(name, "") + `,"previous":{"type":"boolean"},` +
 			`"selector":{"type":"object","additionalProperties":{"type":"string"},"description":"Labels that must match."},` +
 			`"since":{"type":"string","description":"UTC, RFC 3339, such as 2026-12-23T07:00:00Z."},` +
+			`"until":{"type":"string","description":"For node: the end of the time, as since has it. Without it, now."},` +
 			`"limit":{"type":"integer","minimum":1,"maximum":500,"description":"The most entries to return."}}}`),
 		Operations:    ops,
 		Effects:       tools.Read,
@@ -335,6 +342,16 @@ func (r *read) check(o operation) error {
 	case r.now.Sub(r.since) > longest:
 		return refuse("The operation %s reaches back 24 hours at most, and it is %s now.", o.name, r.now.Format(time.RFC3339))
 	}
-	r.since = r.since.UTC()
+	r.since, r.until = r.since.UTC(), r.now
+	if r.Until != "" && slices.Contains(takes, "until") {
+		switch until, err := time.Parse(time.RFC3339, r.Until); {
+		case err != nil:
+			return refuse("until must be a time in RFC 3339, such as 2026-12-23T07:00:00Z.")
+		case until.Before(r.since):
+			return refuse("until is before since.")
+		case until.Before(r.now):
+			r.until = until.UTC()
+		}
+	}
 	return nil
 }

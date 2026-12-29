@@ -147,7 +147,7 @@ func (r *run) do(ctx context.Context) error {
 			}
 		}
 		last := *p // the least that the last request carries, had it to come after the next one
-		last.History.Steps, last.Notices = nil, append(slices.Clip(p.Notices), agentloop.Notice{Text: p.Say("answer-now", "why", string(harnesses.InputTokens)) + p.Say("results", "left-out", "100")})
+		last.History.Steps, last.Notices = nil, append(slices.Clip(p.Notices), agentloop.Notice{Text: p.Say("answer-now", "why", string(harnesses.InputTokens), "tokens", fmt.Sprint(p.LastTokens())) + p.Say("results", "left-out", "100")})
 		switch {
 		case err != nil:
 		case p.Directive == agentloop.Stop:

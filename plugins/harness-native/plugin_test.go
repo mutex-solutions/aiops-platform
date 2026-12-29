@@ -230,6 +230,29 @@ func TestAnAnswerThatWasCut(t *testing.T) {
 	}
 }
 
+// The model reads how long its last answer may be, and the request asks for no fewer tokens than that: with the bound of the model,
+// and with results that fill the context, which are shortened first.
+func TestTheLastRequestSaysHowLongTheAnswerMayBe(t *testing.T) {
+	for _, bytes := range []int{10, 2700} {
+		s := newSite(t)
+		s.pillar(`{"notices": {"answer-now": "AT MOST {tokens} TOKENS"}}`)
+		s.caps(tenants.RunBudget{Steps: 2, Deadline: 10 * time.Second})
+		s.tool("look", `{"type":"object"}`, reads(strings.Repeat("a", bytes)))
+		s.script(func(_ context.Context, turn int, _ *llmproviders.CompletionRequest) (*llmproviders.Message, error) {
+			if turn == 0 {
+				return calls(`look {}`), nil
+			}
+			return said("because"), nil
+		})
+		_, steps := s.ran(question("why?"))
+		all := s.requests()
+		last := all[len(all)-1]
+		if want := fmt.Sprintf("AT MOST %d TOKENS", llmfake.OutputTokens); len(all) != 2 || last.MaxTokens != llmfake.OutputTokens || !strings.Contains(last.Messages[len(last.Messages)-1].Text, want) {
+			t.Errorf("behind %d bytes the last request of %d asks for %d tokens and says %+v after %q, want %q", bytes, len(all), last.MaxTokens, last.Messages, kinds(steps), want)
+		}
+	}
+}
+
 // Results of one step that are together more than the model takes at once do not end the run with no
 // answer: for the last request the loop shortens them itself, the oldest first and as few as it can, and
 // one that a row pinned after the others.

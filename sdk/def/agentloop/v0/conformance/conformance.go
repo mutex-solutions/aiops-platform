@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -235,14 +236,15 @@ var cases = []check{
 		s := four()
 		s.Turns[1] = s.Turns[0]
 		r := e.ran(s)
+		now := regexp.MustCompile(`\[answer-now: why repeat, unavailable read, tokens [1-9][0-9]*\]`)
 		if want := [][]string{{"look", "read"}, {"look"}, {"look"}, {}}; !slices.EqualFunc(r.Offered, want, func(a, b []string) bool { return slices.Equal(a, b) }) {
 			e.fail("the requests offer %v, want %v", r.Offered, want)
 		}
-		if strings.Count(r.Said, "MIND THIS") != 1 || !strings.Contains(r.Said, "[answer-now: why repeat, unavailable read]") {
-			e.fail("the last request says %q, want the notice once, and why to answer now and what is not there", r.Said)
+		if strings.Count(r.Said, "MIND THIS") != 1 || !now.MatchString(r.Said) {
+			e.fail("the last request says %q, want the notice once, and why to answer now, what is not there and how long the answer may be", r.Said)
 		}
 		for _, want := range []harnesses.Note{{Kind: harnesses.ToolWithdrawn, By: "tightens", Tool: "read"}, {Kind: harnesses.Notice, By: "tightens", Text: "MIND THIS"},
-			{Kind: harnesses.AnswerNow, By: "tightens", Text: "[answer-now: why repeat, unavailable read]"}} {
+			{Kind: harnesses.AnswerNow, By: "tightens", Text: now.FindString(r.Said)}} {
 			if got := r.Notes(want.Kind); !slices.Equal(got, []harnesses.Note{want}) {
 				e.fail("the notes of the kind %s are %+v, want %+v", want.Kind, got, want)
 			}
