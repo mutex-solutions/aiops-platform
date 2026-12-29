@@ -368,8 +368,13 @@ func TestHookSealedKernelHooksListenOnlyFromTheLauncher(t *testing.T) {
 	r := newBound(t, nil, nil) // New with empty maps: the sealed rule is enforced.
 	ctx := frontCtx(t)
 	var seen atomic.Int64
-	InternalStatus.On(r.Context(), DefaultStage, func(context.Context, LedgerEvent) (any, error) { seen.Add(1); return nil, nil })
-	if err := InternalStatus.emit(ctx, Unscoped, LedgerEvent{}); err != nil || seen.Load() != 1 {
+	InternalStatus.On(r.Context(), DefaultStage, func(_ context.Context, e LedgerEvent) (any, error) {
+		if e.Kind == "" {
+			seen.Add(1)
+		}
+		return nil, nil
+	})
+	if err := InternalStatus.emit(ctx, r, LedgerEvent{}); err != nil || seen.Load() != 1 {
 		t.Fatalf("launcher listener: %v, %d", err, seen.Load())
 	}
 	// A plugin may declare it, and is still refused.
@@ -709,14 +714,105 @@ func TestHookQuiescingListenerInASnapshotIsSkipped(t *testing.T) {
 	}
 }
 
-func TestHookForeignKernelListenerNeverMatchesAScopedAudience(t *testing.T) {
+func TestEventDispatchStaysInItsKernel(t *testing.T) {
+	fx, other := newHookFx(t), newHookFx(t)
+	ev, d := newEv[int](fx, "t/local")
+	var local, foreign, scoped atomic.Int64
+	listen := func(hits *atomic.Int64) EventListener[int] {
+		return func(context.Context, int) (any, error) { hits.Add(1); return nil, nil }
+	}
+	want(t, fx.mountIn("", listenEvent(ev, "local", DefaultStage, listen(&local))), Active)
+	want(t, other.mountIn("", listenEvent(ev, "foreign", DefaultStage, listen(&foreign))), Active)
+	want(t, fx.mountIn("A", listenEvent(ev, "scoped", DefaultStage, listen(&scoped))), Active)
+	want(t, other.mountIn("A", listenEvent(ev, "foreign-scoped", DefaultStage, listen(&foreign))), Active)
+	ctx := frontCtx(t)
+	for name, run := range map[string]func(Audience) error{
+		"Emit":     func(a Audience) error { return d.Emit(ctx, a, 0) },
+		"Serial":   func(a Audience) error { _, err := d.Serial(ctx, a, 0); return err },
+		"Parallel": func(a Audience) error { return d.Parallel(ctx, a, 0) },
+		"Bail":     func(a Audience) error { _, err := d.Bail(ctx, a, 0); return err },
+	} {
+		for _, tc := range []struct {
+			name          string
+			aud           Audience
+			local, scoped int64
+		}{
+			{"unscoped", Unscoped, 1, 0},
+			{"local scope", fx.aud("A"), 0, 1},
+			{"foreign scope", other.aud("A"), 0, 0},
+		} {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				err := run(tc.aud)
+				if l, f, s := local.Swap(0), foreign.Swap(0), scoped.Swap(0); err != nil || l != tc.local || f != 0 || s != tc.scoped {
+					t.Errorf("calls local %d, foreign %d, scoped %d, err %v; want %d, 0, %d and no error", l, f, s, err, tc.local, tc.scoped)
+				}
+			})
+		}
+	}
+}
+
+func TestWaterfallDispatchStaysInItsKernel(t *testing.T) {
+	fx, other := newHookFx(t), newHookFx(t)
+	w, d := newWf[int, int](fx, "t/local")
+	want(t, other.mountIn("", listenWaterfall(w, "foreign", DefaultStage, func(context.Context, int, Next[int]) (int, error) {
+		return 9, nil
+	})), Active)
+	want(t, fx.mountIn("", listenWaterfall(w, "local", DefaultStage, func(_ context.Context, _ int, next Next[int]) (int, error) {
+		n, err := next()
+		return n + 1, err
+	})), Active)
+	ctx := frontCtx(t)
+	for _, tc := range []struct {
+		name string
+		run  func() (int, error)
+		want int
+	}{
+		{"Run", func() (int, error) { return d.Run(ctx, Unscoped, 0) }, 1},
+		{"RunWith", func() (int, error) {
+			return d.RunWith(ctx, Unscoped, 0, func(context.Context, int) (int, error) { return 1, nil })
+		}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if n, err := tc.run(); err != nil || n != tc.want {
+				t.Errorf("waterfall = %d, %v; want %d and no error", n, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestHookSelectionWithoutAKernelReachesNobody(t *testing.T) {
 	fx := newHookFx(t)
-	other := newKernel(t)
-	ev, evD := newEv[int](fx, "t/foreign")
-	var n atomic.Int64
-	want(t, other.Plugin(listenEvent(ev, "o", DefaultStage, func(context.Context, int) (any, error) { n.Add(1); return nil, nil }), nil), Active)
-	if err := evD.Emit(frontCtx(t), fx.aud("A"), 0); err != nil || n.Load() != 0 {
-		t.Fatalf("%v, %d", err, n.Load())
+	ev, _ := newEv[int](fx, "t/no-root")
+	want(t, fx.mountIn("", listenEvent(ev, "listener", DefaultStage, noop)), Active)
+	if list, err := ev.table.pick(nil, Unscoped, nil); err != nil || len(list) != 0 {
+		t.Fatalf("selected %d listeners, err %v; want none and no error", len(list), err)
+	}
+}
+
+func TestKernelEventsReachScopedListenersInTheirKernel(t *testing.T) {
+	fx, other := newHookFx(t), newHookFx(t)
+	ctx := frontCtx(t)
+	for _, tc := range []struct {
+		hook *Event[LedgerEvent]
+		kind string
+	}{{InternalPlugin, "mount"}, {InternalStatus, "state"}, {InternalService, "provide"}} {
+		t.Run(tc.hook.Name(), func(t *testing.T) {
+			var local, foreign atomic.Int64
+			listen := func(hits *atomic.Int64) EventListener[LedgerEvent] {
+				return func(_ context.Context, e LedgerEvent) (any, error) {
+					if e.Plugin == "t/relay" {
+						hits.Add(1)
+					}
+					return nil, nil
+				}
+			}
+			want(t, fx.mountIn("A", listenEvent(tc.hook, tc.kind, DefaultStage, listen(&local))), Active)
+			want(t, other.mountIn("A", listenEvent(tc.hook, tc.kind, DefaultStage, listen(&foreign))), Active)
+			fx.r.dispatchKernel(ctx, LedgerEvent{Kind: tc.kind, Plugin: "t/relay"})
+			if l, f := local.Load(), foreign.Load(); l != 1 || f != 0 {
+				t.Errorf("calls local %d, foreign %d; want 1, 0", l, f)
+			}
+		})
 	}
 }
 
