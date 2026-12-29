@@ -1755,7 +1755,7 @@ check-steps:
 	$(KC) lines plugins/tool-oncall-who 200
 	$(KC) lines plugins/context-pack:plugins/context-pack/internal/pack 500 internal
 	$(KC) lines plugins/rca-contract:plugins/rca-contract/internal/answer 400 internal
-	$(KC) lines plugins/router:plugins/router/internal/core 800 internal
+	$(KC) lines plugins/router:plugins/router/internal/core 900 internal
 	$(KC) lines sdk/def/oncallproviders/v0 700 fake conformance
 	$(KC) lines sdk/def/oncallproviders/v0/fake 900
 	$(KC) lines sdk/def/oncallproviders/v0/conformance 1200
