@@ -1,0 +1,58 @@
+name: Plugin index expiry
+
+# Read the served pair as a site does. After the first publication, open an issue if it does not verify or
+# has fewer than ten days left; close it when another publication puts it right (docs/plugin-index.md).
+on:
+  schedule:
+    - cron: '43 5 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: plugin-index-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: platform
+          persist-credentials: false
+      - name: watch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          published=$(gh run list --workflow plugin-index.yml --status success --limit 1 --json databaseId --jq length \
+            --branch main --repo "$GITHUB_REPOSITORY")
+          if [ "$published" = 0 ]; then exit 0; fi
+
+          if status=$(python3 -I platform/scripts/release/plugin_index.py watch); then
+            healthy=true
+          else
+            healthy=false
+          fi
+          [ -n "$status" ] || { echo '::error::The plugin index check returned no status.' >&2; exit 1; }
+
+          title='The plugin index needs a publication'
+          issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --author app/github-actions --limit 1000 \
+            --json number,title --jq 'map(select(.title == "The plugin index needs a publication")) | .[0].number // empty')
+          if [ "$healthy" = true ]; then
+            if [ -n "$issue" ]; then
+              gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --comment "$status"
+            fi
+          elif [ -z "$issue" ]; then
+            printf -v body '%s\n\n%s\n\n%s' "$status" \
+              'Start the workflow Plugin index, read the page of the job review, and approve the publication.' \
+              "[Watch run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi

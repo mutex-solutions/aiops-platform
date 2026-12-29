@@ -1,0 +1,137 @@
+name: Plugin index
+
+# Compose the project index twice a month, or start it by hand. Before approving the environment release, read
+# the page of the job review: it shows the changes and the SHA-256 of the exact document that publish will sign.
+# See docs/plugin-index.md and ADR-067, the note of 2026-12-29 on the publishing of the project index.
+on:
+  schedule:
+    - cron: '17 4 1,15 * *'
+  workflow_dispatch:
+    inputs:
+      first:
+        description: 'The first publication: there is no branch plugin-index yet'
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: plugin-index
+  cancel-in-progress: true
+
+jobs:
+  compose:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45 # the scenario of each new pack runs
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: platform
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: mutex-solutions/aiops-plugin-index
+          ref: main
+          path: index
+          persist-credentials: false
+      - name: tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I platform/scripts/release/plugin_index.py tools "$RUNNER_TEMP/plugin-index"
+      - name: before
+        env:
+          FIRST: ${{ inputs.first }}
+        run: |
+          mode=next
+          if [ "$FIRST" = true ]; then mode=first; fi
+          python3 -I platform/scripts/release/plugin_index.py before "$RUNNER_TEMP/plugin-index" "$mode"
+      - name: compose
+        run: |
+          python3 -I platform/scripts/release/plugin_index.py compose index "$RUNNER_TEMP/plugin-index"
+          git -C index rev-parse HEAD > "$RUNNER_TEMP/plugin-index/commit"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: candidate
+          path: |
+            ${{ runner.temp }}/plugin-index/index.json
+            ${{ runner.temp }}/plugin-index/findings.txt
+            ${{ runner.temp }}/plugin-index/commit
+          if-no-files-found: error
+
+  # On a machine of its own: compose has read what publishers wrote.
+  review:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    needs: compose
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.review.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: platform
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/plugin-index
+      - name: before
+        env:
+          FIRST: ${{ inputs.first }}
+        run: |
+          mode=next
+          if [ "$FIRST" = true ]; then mode=first; fi
+          python3 -I platform/scripts/release/plugin_index.py before "$RUNNER_TEMP/plugin-index" "$mode"
+      - name: review
+        id: review
+        run: |
+          commit=$(cat "$RUNNER_TEMP/plugin-index/commit")
+          python3 -I platform/scripts/release/plugin_index.py review "$RUNNER_TEMP/plugin-index" "$commit" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    needs: review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release # a person approves, after the page of the job review
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: platform
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/candidate
+      - name: candidate
+        run: |
+          mkdir "$RUNNER_TEMP/plugin-index"
+          cp "$RUNNER_TEMP/candidate/index.json" "$RUNNER_TEMP/plugin-index/index.json"
+      - name: tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I platform/scripts/release/plugin_index.py tools "$RUNNER_TEMP/plugin-index"
+      - name: before
+        env:
+          FIRST: ${{ inputs.first }}
+        run: |
+          mode=next
+          if [ "$FIRST" = true ]; then mode=first; fi
+          python3 -I platform/scripts/release/plugin_index.py before "$RUNNER_TEMP/plugin-index" "$mode"
+      - name: sign
+        env:
+          REVIEWED_SHA256: ${{ needs.review.outputs.sha256 }}
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+          AIOPS_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: python3 -I platform/scripts/release/plugin_index.py sign "$RUNNER_TEMP/plugin-index" "$REVIEWED_SHA256"
+      - name: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I platform/scripts/release/plugin_index.py push "$RUNNER_TEMP/plugin-index"
