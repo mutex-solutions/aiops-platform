@@ -1,0 +1,6 @@
+{{define "blocked"}}{{range .List}}
+<div class="notice bad told">
+  <p><strong>{{if .Title}}{{.Title}} does not fit, and it blocks every other change.{{else}}The row <code>{{.Row}}</code> is refused, and it blocks every other change.{{end}}</strong>{{with .Reason}} {{.}}{{end}}</p>
+  <p>{{if .Where}}It is switched on {{.Where}}{{with .File}}, <code>{{.}}</code>{{end}}. Switch it off there.{{else if .Cluster}}To switch off <code>{{.Row}}</code>, use <code>POST /v1/admin/plugins/disable</code> on the internal listener.{{else}}Use <code>aiopsctl plugin disable {{.Row}}</code> on the machine of the site.{{end}}</p>
+</div>
+{{end}}{{if .More}}<p class="told">{{.More}} more {{if eq .More 1}}row blocks{{else}}rows block{{end}} changes.</p>{{end}}{{end}}

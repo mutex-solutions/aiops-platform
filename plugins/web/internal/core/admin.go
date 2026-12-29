@@ -9,13 +9,25 @@ import (
 	"time"
 
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	pluginmanager "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 )
 
 const adminPluginsPath, trustPath = "/ui/admin/plugins", "/ui/admin/trust"
 
-func (r *row) adminPlugins(w nethttp.ResponseWriter, q *nethttp.Request) {
-	r.render(w, nethttp.StatusOK, "admin-plugins", "page", r.asks(q).frame("Plugins", "Admin", nil))
+func (a *asker) adminSite() (site pluginmanager.Site, code int, note string) {
+	if no := a.refused(tenants.ManagePlugins); no != "" {
+		return site, nethttp.StatusForbidden, no
+	}
+	d, ok := a.r.manager.get()
+	if !ok {
+		return site, nethttp.StatusServiceUnavailable, a.failed("the plugins", nil)
+	}
+	site, err := d.Site(a.ctx)
+	if err != nil {
+		return pluginmanager.Site{}, nethttp.StatusServiceUnavailable, a.failed("the plugins", err)
+	}
+	return site, nethttp.StatusOK, ""
 }
 
 type trustView struct {
@@ -68,15 +80,8 @@ func trustOf(t operations.SiteTrust) trustView {
 
 func (r *row) trustPage(w nethttp.ResponseWriter, q *nethttp.Request) {
 	a := r.asks(q)
-	code, p := nethttp.StatusServiceUnavailable, trustView{}
-	if p.Note = a.refused(tenants.ManagePlugins); p.Note != "" {
-		code = nethttp.StatusForbidden
-	} else if d, ok := r.manager.get(); !ok {
-		p.Note = a.failed("the plugins", nil)
-	} else if site, err := d.Site(a.ctx); err != nil {
-		p.Note = a.failed("the plugins", err)
-	} else {
-		code, p = nethttp.StatusOK, trustOf(site.Trust)
-	}
+	site, code, note := a.adminSite()
+	p := trustOf(site.Trust)
+	p.Note = note
 	r.render(w, code, "trust", "page", a.frame("Trust", "Admin", p))
 }

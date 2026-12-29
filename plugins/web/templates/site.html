@@ -60,13 +60,7 @@
         {{range .Ill}}<p><strong>{{.ID}}</strong><br>{{template "mark" .State}}</p>{{end}}
         {{if .Ill}}<p class="quiet small">Why a plugin failed is in <code>GET /v1/admin/plugins</code> on the internal listener.</p>{{end}}
         <details><summary>See all plugins</summary>
-          <table>
-            <thead><tr><th scope="col">Plugin</th><th scope="col">Version</th><th scope="col">State</th></tr></thead>
-            <tbody>
-              {{range .All}}<tr><td>{{.ID}}<p class="quiet small">{{.Plugin}}</p></td><td>{{with .Version}}{{.}}{{else}}Not known{{end}}</td><td><span class="mark long {{.State.Tone}}">{{.State.Word}}</span></td></tr>
-              {{end}}
-            </tbody>
-          </table>
+          {{template "inventory" .All}}
         </details>
       </div>{{end}}{{end}}
     </section>

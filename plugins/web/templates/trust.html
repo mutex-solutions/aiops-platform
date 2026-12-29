@@ -1,5 +1,3 @@
-{{/* A copied fingerprint has no gaps. */}}
-{{define "key"}}{{if .}}<p><code class="key">{{range .}}<span>{{.}}</span>{{end}}</code></p>{{end}}{{end}}
 {{define "patterns"}}{{range $i, $id := .}}{{if $i}}{{if eq (len $) 2}} and {{else}}, {{end}}{{end}}<code>{{$id}}</code>{{end}}{{end}}
 {{define "day"}}<time datetime="{{iso .}}">{{.UTC.Format "2 Jan"}}</time>{{end}}
 

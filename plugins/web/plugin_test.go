@@ -307,6 +307,7 @@ type site struct {
 type siteOptions struct {
 	config map[string]any
 	env    map[string]string
+	flags  map[string]string
 	log    slog.Handler
 }
 
@@ -332,6 +333,7 @@ func aroundWith(t *testing.T, ids bool, opts siteOptions, more ...kernel.Plugin)
 	s.dial, dial = dialerfake.New()
 	launcher, lp := launchfake.New()
 	launcher.Environment = opts.env
+	launcher.Flags = opts.flags
 	s.idp = newIDP(t, s.clock.Now)
 	kerneltest.Mount(s.root, dir, routes, clk, store, dial, lp,
 		kernel.Define(kernel.Plugin{ID: "aiops-test/defs", Provides: []kernel.AnyKey{incidents.Key, approval.Key, changes.Key, oncallproviders.Key},
