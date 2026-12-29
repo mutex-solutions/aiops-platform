@@ -1,0 +1,120 @@
+{{define "names"}}{{range $i, $name := .}}{{if $i}}, {{end}}<code>{{$name}}</code>{{end}}{{end}}
+
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <div><a class="up" href="/ui/admin/plugins">Plugins</a><h1>{{.Title}}</h1></div>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+{{template "blocked" .Blocked}}
+<div class="facts">
+  {{template "mark" .State}}
+  {{if .Bundle}}<span>Of this release</span>{{end}}
+  {{with .Version}}<span>Version {{.}}</span>{{end}}
+  {{with .Publisher}}<span>By {{.}}</span>{{end}}
+  {{with .License}}<span>{{.}}</span>{{end}}
+  {{if .SettingsInGit}}<span class="tag">Settings in Git</span>{{end}}
+  {{if .SwitchInGit}}<span class="tag">Switched in Git</span>{{end}}
+</div>
+<div class="split">
+  <div class="lead stack">
+    {{if .Missing}}<section class="panel" aria-labelledby="missing">
+      <h2 id="missing">What is still missing</h2>
+      <ol class="steps wide">
+        {{if .Trusted}}<li class="done"><p>Trusted</p></li>{{else}}<li><p>Not trusted: no signer of this site covers it.</p></li>{{end}}
+        <li class="done"><p>Installed</p></li>
+        {{if .Remote}}{{if .Started}}<li class="done"><p>Its process has been started.</p></li>{{else}}
+        <li><div><p>Its process has not been started.</p>
+          <p>{{if .Cluster}}Set its entry in <code>plugins.remote</code> on the cluster.{{else}}Use <code>aiopsctl plugin start {{.ID}}</code> on the machine of the site.{{end}}</p>
+        </div></li>{{end}}{{end}}
+        {{if .Off}}<li><div><p>Still switched off:</p>
+          {{range .Off}}<p>{{if .Held}}<code>{{.Row}}</code>: it cannot be switched on while it is refused.
+          {{else if .Where}}<code>{{.Row}}</code>: switch it on {{.Where}}{{with .File}}, <code>{{.}}</code>{{end}}.
+          {{else if $.Body.Cluster}}<code>{{.Row}}</code>: use <code>POST /v1/admin/plugins/enable</code> on the internal listener.
+          {{else}}<code>aiopsctl plugin enable {{.Row}}</code>{{end}}</p>{{end}}
+        </div></li>{{else if .Rows}}<li class="done"><p>Switched on</p></li>{{end}}
+      </ol>
+      {{if .Secrets}}<p class="foot">It asks for: {{template "names" .Secrets}}. A tenant admin gives them.</p>{{end}}
+    </section>{{end}}
+
+    <section class="panel" aria-labelledby="settings">
+      <h2 id="settings">Settings</h2>
+      {{if .Rows}}<dl class="paper">
+        {{range .Rows}}<div><dt><code>{{.ID}}</code></dt><dd>
+          <p>{{if .Settings}}{{template "names" .Settings}}{{else}}No settings{{end}}</p>
+          {{if .SetBy}}<p class="quiet small">Set {{.SetBy}}{{with .File}}, <code>{{.}}</code>{{end}}</p>{{end}}
+        </dd></div>{{end}}
+      </dl>{{end}}
+      <p class="foot">Their values are not shown yet.</p>
+    </section>
+
+    {{if not .Bundle}}<section class="panel" aria-labelledby="knows">
+      <h2 id="knows">What this site knows</h2>
+      <dl class="paper">
+        <div><dt>Whole name</dt><dd><p class="main"><code>{{.ID}}</code></p></dd></div>
+        <div><dt>Signed by</dt><dd>
+          {{if .Pattern}}<p><span class="mark ok"><span>A key that may sign <code>{{.Pattern}}</code> here</span></span></p>
+          {{else if .Unsigned}}<p><span class="mark warn">Nobody: this site lets it in with no signature</span></p>
+          {{else if .Trusted}}<p><span class="mark ok">The trusted release key</span></p>
+          {{else if .Key}}<p><span class="mark warn">No signer of this site covers it</span></p>
+          {{else}}<p><span class="mark warn">No signature is recorded</span></p>{{end}}
+          {{template "key" .Key}}
+        </dd></div>
+        {{with .Digest}}<div><dt>Digest</dt><dd><p><code>{{.}}</code></p></dd></div>{{end}}
+        {{if .Index}}<div><dt>Listed by</dt><dd><p>{{.Index}}</p></dd></div>{{else}}
+        <div><dt>Installed by</dt><dd><p>Installed by its address</p></dd></div>{{end}}
+      </dl>
+    </section>
+
+    <section class="panel" aria-labelledby="what">
+      <h2 id="what">What the publisher says</h2>
+      {{if or .Description .Source .Support}}<div class="body">
+        {{with .Description}}<p class="finding as-written">{{.}}</p>{{end}}
+        {{if or .Source .Support}}<p class="quiet small">{{with .Source}}Source: <code>{{.}}</code>{{end}}{{if and .Source .Support}}<br>{{end}}{{with .Support}}Help: {{template "names" .}}{{end}}</p>{{end}}
+      </div>{{end}}
+      <p class="foot">A signature says who made it and that nobody changed it since. It does not say that it is good.</p>
+    </section>{{end}}
+
+    {{if or (not .Bundle) .Secrets}}<section class="panel" aria-labelledby="may">
+      <h2 id="may">What it may do{{with .Version}} <span>By its description, version {{.}}</span>{{end}}</h2>
+      <dl class="paper">
+        {{if not .Bundle}}
+        <div><dt>It adds</dt><dd>{{if .Registers}}{{range .Registers}}<p>{{.}}</p>{{end}}{{else}}<p>Nothing in a registry, by its description</p>{{end}}</dd></div>
+        <div><dt>It reaches</dt><dd>{{if .Network}}{{range .Network}}<p>{{if .Setting}}the address in its setting {{end}}<code>{{.Address}}</code></p>{{end}}{{else}}<p>{{.NoNetwork}}</p>{{end}}</dd></div>
+        {{end}}
+        {{with .Secrets}}<div><dt>It is given</dt><dd><p>{{template "names" .}}</p></dd></div>{{end}}
+        {{with .RunsAs}}<div><dt>It runs as</dt><dd>{{range .}}<p>{{.}}</p>{{end}}</dd></div>{{end}}
+      </dl>
+      {{if and .Secrets (not .Missing)}}<p class="foot">It asks for: {{template "names" .Secrets}}. A tenant admin gives them.</p>{{end}}
+    </section>{{end}}
+  </div>
+
+  <div class="side stack">
+    <section class="panel" aria-labelledby="health">
+      <h2 id="health">How it is</h2>
+      {{if .Rows}}<ul class="rows plain high">
+        {{range .Rows}}<li><div class="what">
+          <strong><code>{{.ID}}</code></strong>
+          <p>{{template "mark" .State}}</p>
+          {{with .Reason}}<p>{{.}}</p>{{end}}
+          {{if .Mounted}}<dl class="pairs small">
+            {{with .Health}}<div><dt>Health</dt><dd>{{.}}</dd></div>{{end}}
+            <div><dt>Started</dt><dd>{{.Activations}} {{if eq .Activations 1}}time{{else}}times{{end}}</dd></div>
+          </dl>{{end}}
+        </div></li>{{end}}
+      </ul>{{else}}{{template "note" "No rows to show."}}{{end}}
+    </section>
+    {{if .Decided}}<section class="panel" aria-labelledby="holds">
+      <h2 id="holds">Where it is decided</h2>
+      <table>
+        <thead><tr><th scope="col">What</th><th scope="col">Where</th></tr></thead>
+        <tbody>
+          {{range .Decided}}<tr><td>{{.What}}<p class="quiet small"><code>{{.Row}}</code></p></td><td>{{if .Git}}Git{{with .File}}<p class="quiet small"><code>{{.}}</code></p>{{end}}{{else}}<code>aiops.patch.yml</code> of the home{{end}}</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+      <p class="foot">What Git says wins over what is set here.</p>
+    </section>{{end}}
+  </div>
+</div>
+{{end}}{{end}}

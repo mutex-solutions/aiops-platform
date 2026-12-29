@@ -1,5 +1,5 @@
 {{define "main"}}
-<div class="head"><h1>{{.Title}}</h1></div>
+<div class="head"><h1{{if eq .At "Admin"}} id="message"{{end}}>{{.Title}}</h1></div>
 <hr class="horizon">
-<section class="panel"><div class="body"><p>{{.Body}}</p><p><a href="/ui/now">Go to Now</a></p></div></section>
+<section class="panel"{{if eq .At "Admin"}} aria-labelledby="message"{{end}}><div class="body"><p>{{.Body}}</p><p>{{if eq .At "Admin"}}<a href="/ui/admin/plugins">Go to Plugins</a>{{else}}<a href="/ui/now">Go to Now</a>{{end}}</p></div></section>
 {{end}}

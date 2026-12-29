@@ -1,5 +1,33 @@
-{{define "main"}}
+{{define "main"}}{{with .Body}}
 <div class="head"><div><h1>Plugins</h1></div></div>
 <hr class="horizon">
-<p>Not here yet.</p>
-{{end}}
+{{if .Note}}<div class="notice"><p>{{.Note}}</p></div>{{else}}
+{{template "blocked" .Blocked}}
+<div class="split">
+  <section class="lead panel" aria-labelledby="yours">
+    <h2 id="yours">What this site has added <span>{{len .Added}}</span></h2>
+    {{if .Added}}<ul class="rows wares">
+      {{range .Added}}<li>
+        <div class="what">
+          {{if .Path}}<a href="{{.Path}}">{{.Title}}</a>{{else}}<strong>{{.Title}}</strong>{{end}}
+          {{with .Description}}<p>{{.}}</p>{{end}}
+          {{if .Bundle}}<p class="quiet small">Of this release</p>{{else if or .Version .Publisher}}<p class="quiet small">{{if .Version}}Version {{.Version}}{{if .Publisher}}, by {{.Publisher}}{{end}}{{else}}By {{.Publisher}}{{end}}</p>{{end}}
+        </div>
+        <p class="when">{{template "mark" .State}}{{with .Reason}}<br>{{.}}{{end}}</p>
+      </li>{{end}}
+    </ul>{{else}}{{template "note" "This site has added nothing. All that runs is of the release."}}{{end}}
+  </section>
+  <div class="side stack">
+    <section class="panel" aria-labelledby="release">
+      <h2 id="release">What aiops brings{{with .Version}} <span>{{.}}</span>{{end}}</h2>
+      {{with .Release}}{{if .Note}}{{template "note" .Note}}{{else}}<div class="body">
+        <p>{{.Well}} of {{len .All}} are on and say nothing against themselves.</p>
+        {{range .Ill}}<p><strong>{{.ID}}</strong><br>{{template "mark" .State}}</p>{{end}}
+        <details><summary>See all {{len .All}}</summary>
+          {{template "inventory" .All}}
+        </details>
+      </div>{{end}}{{end}}
+    </section>
+  </div>
+</div>
+{{end}}{{end}}{{end}}

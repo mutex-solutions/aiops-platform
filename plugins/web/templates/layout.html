@@ -87,7 +87,7 @@
     <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
     <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
     {{if .Parts}}<nav class="parts" aria-label="Admin">
-      {{range .Parts}}<a href="{{.Path}}"{{if eq .Name $.Title}} aria-current="page"{{end}}>{{.Name}}</a>
+      {{range .Parts}}<a href="{{.Path}}"{{if eq .Name $.Part}} aria-current="page"{{end}}>{{.Name}}</a>
       {{end}}
     </nav>
     {{end}}{{template "main" .}}

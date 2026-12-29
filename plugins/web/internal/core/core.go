@@ -15,6 +15,7 @@ import (
 	nethttp "net/http"
 	"net/url"
 	"path"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -170,7 +171,7 @@ type row struct {
 	runs      late[harnesses.Registry]
 	seats     seats
 
-	// Of the pages Findings, Fleet, Site and Trust.
+	// Of the pages Findings, Fleet, Site and Admin.
 	compliance late[compliance.Compliance]
 	fleet      late[fleet.Fleet]
 	audit      late[audit.Audit]
@@ -178,6 +179,8 @@ type row struct {
 	inventory  late[plugininventory.Inventory]
 	manager    late[pluginmanager.Manager]
 	directory  tenants.Tenants
+	cluster    bool
+	release    string
 }
 
 // Apply registers the verifier of the sessions and the routes of the pages. files holds assets/ and
@@ -189,8 +192,15 @@ func Apply(c *kernel.Context, cfg *Config, files fs.FS) error {
 	r := &row{act: c, cfg: *cfg, origin: origin(site), ids: identities.Key.Of(c), authz: tenants.AuthzKey.Of(c), mint: tenants.MintKey.Of(c), kv: kv.Key.Of(c),
 		clk: clock.Key.Of(c), log: kernel.LoggerKey.Of(c).For(c), files: files, way: issuer{http: client},
 		directory: tenants.Key.Of(c)}
-	admin, _ := launch.CmdlineKey.Of(c).Env("AIOPS_REF_ADMINISTRATION")
+	cmdline := launch.CmdlineKey.Of(c)
+	admin, _ := cmdline.Env("AIOPS_REF_ADMINISTRATION")
 	r.cfg.Administration = cfg.Administration || admin == "on"
+	method, _ := cmdline.Flag("install-method")
+	r.cluster = method == "helm"
+	if r.cfg.Administration {
+		info, _ := debug.ReadBuildInfo()
+		r.release = releaseVersion(info)
+	}
 	var err error
 	if r.seal, err = newSeal(cfg.ClientSecret); err != nil {
 		return err
@@ -264,7 +274,11 @@ func (r *row) routes() []httpdef.Route {
 	}
 	if r.cfg.Administration {
 		all = append(all, page("GET /ui/admin/{$}", tenants.ManagePlugins, nethttp.RedirectHandler(adminPluginsPath, nethttp.StatusSeeOther).ServeHTTP),
-			page("GET "+adminPluginsPath, tenants.ManagePlugins, r.adminPlugins), page("GET "+trustPath, tenants.ManagePlugins, r.trustPage))
+			page("GET "+adminPluginsPath, tenants.ManagePlugins, r.adminPlugins),
+			page("GET "+adminPluginsPath+"/{name}", tenants.ManagePlugins, r.adminPlugin),
+			page("GET "+adminPluginsPath+"/{owner}/{name}", tenants.ManagePlugins, r.adminPlugin),
+			page("GET "+adminPluginsPath+"/{rest...}", tenants.ManagePlugins, r.noAdminPlugin),
+			page("GET "+trustPath, tenants.ManagePlugins, r.trustPage))
 	}
 	return all
 }

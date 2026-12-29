@@ -121,10 +121,18 @@ Administration is off by default. Set `administration: true` in the `config` of 
 `AIOPS_REF_ADMINISTRATION=on` when using the reference installer. The pages are on the public listener and require
 `platform-admin`. Open **Admin** in the menu or go to `/ui/admin/`.
 
-The entry opens **Plugins** (`/ui/admin/plugins`), a placeholder. The process's plugin inventory is still on
-[Site](#findings-fleet-and-site). **Trust** (`/ui/admin/trust`) reads the site's trust settings for plugin publishers
-and indexes from the plugin manager in the same process. There is no catalogue page. These pages are read-only:
-they cannot install plugins or change trust settings. Plugin management still uses the internal listener.
+**Plugins** (`/ui/admin/plugins`) shows what this site has added and how it is running, apart from what comes with
+the release. The release inventory shows which of its mounted rows are well. If a row blocks other changes,
+the page shows why and where to switch it off.
+
+Open an added plugin to see what is still missing, its rows and their health, and the names of its settings and
+where they are set, including overrides of settings and switches from the home or Git. The page shows what the
+site knows about the installed artifact and, separately, what the publisher says it may do. It shows the names
+of secrets the plugin asks for, not whether they are there. No values of settings or secrets are shown.
+
+**Trust** (`/ui/admin/trust`) shows the site's trust settings for plugin publishers and indexes. These pages read
+the plugin manager in the same process. There is no catalogue page. Nothing can be changed here; plugin management
+still uses the host or the internal listener.
 
 ## The live steps
 
@@ -173,7 +181,8 @@ role away here: a bound one by the API, one by group in the configuration.
 
 People and roles, the senders and the plugins were on the internal listener alone before. With the row `web` on, a
 person who signed in and has the role reads them on the public listener too. A `platform-admin` needs a role in the
-tenant as well to open the page. Why a plugin failed stays on the internal listener, at `GET /v1/admin/plugins`.
+tenant as well to open the page. Site does not show why a plugin failed. The internal listener shows it at
+`GET /v1/admin/plugins`; [Administration](#the-administration) shows the reasons for rows of an added plugin.
 
 ### Export the audit log
 

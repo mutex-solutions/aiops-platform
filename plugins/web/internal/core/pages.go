@@ -54,8 +54,17 @@ func parse(files fs.FS, issuer string) (pages, error) {
 	// name is a person as the issuer of the site calls them. Every other subject stands whole: two issuers may
 	// give one name to two people.
 	name := template.FuncMap{"name": func(subject string) string { return strings.TrimPrefix(subject, issuer+"#") }}
-	for _, page := range []string{"door", "now", "incidents", "incident", "message", "merge", "refused", "ask", "question", "changes", "change", "tickets", "ticket", "findings", "finding", "control", "fleet", "agent", "site", "admin-plugins", "trust"} {
+	for _, page := range []string{"door", "now", "incidents", "incident", "message", "merge", "refused", "ask", "question", "changes", "change", "tickets", "ticket", "findings", "finding", "control", "fleet", "agent", "site", "admin-plugins", "admin-plugin", "trust"} {
 		set := []string{"templates/layout.html", "templates/plan.html", "templates/steps.html", "templates/" + page + ".html"}
+		if page == "admin-plugins" || page == "admin-plugin" {
+			set = append(set, "templates/blocked.html")
+		}
+		if page == "admin-plugins" || page == "site" {
+			set = append(set, "templates/inventory.html")
+		}
+		if page == "admin-plugin" || page == "trust" {
+			set = append(set, "templates/key.html")
+		}
 		t, err := template.New(page).Funcs(funcs).Funcs(name).ParseFS(files, set...)
 		if err != nil {
 			return nil, err
@@ -202,6 +211,7 @@ func (r *row) home(w nethttp.ResponseWriter, q *nethttp.Request) {
 // frame is what every page inside the frame has.
 type frame struct {
 	Title, At, Who, Tenant string // At is the entry of the menu.
+	Part                   string // the entry of the administration strip
 	Now                    time.Time
 	Watch                  int
 	Menu, Parts            []entry
@@ -293,6 +303,7 @@ func (a *asker) frame(title, at string, body any) frame {
 	}
 	if at == "Admin" {
 		f.Watch, f.Parts = 0, []entry{{"Plugins", adminPluginsPath}, {"Trust", trustPath}}
+		f.Part = title
 	}
 	return f
 }

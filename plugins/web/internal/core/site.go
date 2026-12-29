@@ -225,10 +225,14 @@ func ran(x plugininventory.Row) (mark, bool) {
 	return mark{"Not on: " + strings.ToLower(string(x.State)), "warn"}, false
 }
 
-func (a *asker) plugins() (out pluginsView) {
-	if out.Note = a.refused(tenants.ManagePlugins); out.Note != "" {
-		return out
+func (a *asker) plugins() pluginsView {
+	if no := a.refused(tenants.ManagePlugins); no != "" {
+		return pluginsView{Note: no}
 	}
+	return a.inventoryOf(nil)
+}
+
+func (a *asker) inventoryOf(omit func(plugininventory.Row) bool) (out pluginsView) {
 	d, ok := a.r.inventory.get()
 	if !ok {
 		out.Note = a.failed("the plugins", nil)
@@ -240,7 +244,7 @@ func (a *asker) plugins() (out pluginsView) {
 		return out
 	}
 	for _, x := range list {
-		if strings.HasPrefix(x.Plugin, "core:") { // a group, which runs no plugin
+		if strings.HasPrefix(x.Plugin, "core:") || omit != nil && omit(x) { // a group runs no plugin
 			continue
 		}
 		state, well := ran(x)
