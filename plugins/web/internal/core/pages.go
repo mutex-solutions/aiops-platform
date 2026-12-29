@@ -54,7 +54,7 @@ func parse(files fs.FS, issuer string) (pages, error) {
 	// name is a person as the issuer of the site calls them. Every other subject stands whole: two issuers may
 	// give one name to two people.
 	name := template.FuncMap{"name": func(subject string) string { return strings.TrimPrefix(subject, issuer+"#") }}
-	for _, page := range []string{"door", "now", "incidents", "incident", "message", "merge", "refused", "ask", "question", "changes", "change", "tickets", "ticket", "findings", "finding", "control", "fleet", "agent", "site", "admin-plugins", "admin-plugin", "trust"} {
+	for _, page := range []string{"door", "now", "incidents", "incident", "message", "merge", "refused", "ask", "question", "changes", "change", "change-reported", "tickets", "ticket", "findings", "finding", "control", "fleet", "agent", "site", "admin-plugins", "admin-plugin", "trust"} {
 		set := []string{"templates/layout.html", "templates/plan.html", "templates/steps.html", "templates/" + page + ".html"}
 		if page == "admin-plugins" || page == "admin-plugin" {
 			set = append(set, "templates/blocked.html")
@@ -563,6 +563,7 @@ func away(link string) (to, host string) {
 type answer struct {
 	Run                             string // the id of the investigation
 	Summary, Cause, Text, Uncovered string
+	SuspectID                       string
 	Marks                           []string // what code says of the answer
 	Ended                           time.Time
 	Sure                            int // percent by the word of the agent, -1 for none
@@ -630,7 +631,11 @@ func found(ended []incidents.Run) (*answer, string) {
 func answerOf(x incidents.Run) *answer {
 	out := &answer{Run: x.ID, Uncovered: x.Uncovered(), Marks: marks(x), Ended: x.Ended, Sure: -1}
 	var rca incidents.RCA
-	if json.Unmarshal(x.RCA, &rca) != nil || rca.Summary+rca.Cause == "" {
+	err := json.Unmarshal(x.RCA, &rca)
+	if err == nil && rca.SuspectListed {
+		out.SuspectID = rca.SuspectChangeID
+	}
+	if err != nil || rca.Summary+rca.Cause == "" {
 		out.Text = x.Answer()
 		return out
 	}
@@ -658,18 +663,18 @@ func (a *asker) change(id string) *change {
 		return nil
 	}
 	if no := a.refused(tenants.IncidentsView); no != "" {
-		return &change{Note: no}
+		return &change{ID: changeText(id), Note: no}
 	}
 	d, ok := a.r.changes.get()
 	if !ok {
-		return &change{Note: a.failed("changes", nil)}
+		return &change{ID: changeText(id), Note: a.failed("changes", nil)}
 	}
 	c, err := d.Get(a.ctx, id)
 	switch {
 	case errors.Is(err, changes.ErrUnknown):
-		return &change{Note: "The ledger of changes has no entry " + id + "."}
+		return &change{Note: "The ledger of changes has no entry " + changeText(id) + "."}
 	case err != nil:
-		return &change{Note: a.failed("changes", err)}
+		return &change{ID: changeText(id), Note: a.failed("changes", err)}
 	}
 	undo := c.Plan.Rollback
 	switch {
@@ -680,6 +685,37 @@ func (a *asker) change(id string) *change {
 	}
 	return &change{ID: c.ID, Action: c.Plan.Name(), Target: c.Plan.Target.String(), State: strings.ReplaceAll(string(c.State), "_", " "), Requester: c.Requester,
 		Reason: c.Reason, Verdict: string(c.Verdict), Warning: c.Plan.Warning(), Undo: undo, Tier: c.Tier, Created: c.Created, Updated: c.Updated}
+}
+
+type suspectChange struct {
+	ID, Note, Name string
+	State          mark
+	Reported       *reportedChange
+}
+
+func (a *asker) suspect(id string) *suspectChange {
+	out := &suspectChange{ID: changeText(id)}
+	if no := a.refused(tenants.IncidentsView); no != "" {
+		out.Note = no
+		return out
+	}
+	d, ok := a.r.changes.get()
+	if !ok {
+		out.Note = a.failed("changes", nil)
+		return out
+	}
+	c, reported, err := readChange(a.ctx, d, id)
+	switch {
+	case errors.Is(err, changes.ErrUnknown):
+		out.Note = "The ledger of changes has no entry of this id."
+	case err != nil:
+		out.Note = a.failed("changes", err)
+	case reported != nil:
+		out.Reported = reported
+	default:
+		out.Name, out.State = c.Plan.Name()+" on "+where(c.Plan.Target), changeState(c)
+	}
+	return out
 }
 
 type line struct {
@@ -701,6 +737,9 @@ type incidentPage struct {
 	History part[line]
 	After   int // the seq after which this part of the history begins, 0 for all of it
 	Next    int // the one after which it goes on, 0 for no more
+
+	Suspect     *suspectChange
+	SameSuspect bool
 }
 
 func (r *row) incident(w nethttp.ResponseWriter, q *nethttp.Request) {
@@ -735,6 +774,14 @@ func (r *row) incident(w nethttp.ResponseWriter, q *nethttp.Request) {
 		p.Alerts = append(p.Alerts, alert{m.Name, m.Severity, m.Firing, m.Joined, m.Seen})
 	}
 	p.Change = a.change(rec.Change)
+	if p.Answer != nil && p.Answer.SuspectID != "" {
+		id := p.Answer.SuspectID
+		if id == rec.Change {
+			p.SameSuspect = true
+		} else {
+			p.Suspect = a.suspect(id)
+		}
+	}
 	p.agentRead = a.agent(rec, p.Answer, p.Last)
 	p.Pages.List, p.Pages.Note = a.pagesOf(rec.ID, rec.Title, rec.Priority)
 	p.Acts = a.acts(rec, p.Pages.List)

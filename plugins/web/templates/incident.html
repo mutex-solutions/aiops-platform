@@ -66,6 +66,24 @@
         </dl>
         <p class="quiet small">A change that is written is not a problem that is solved.</p>
       </div>{{end}}
+      {{- if $.Body.SameSuspect}}
+      <p class="foot">The agent suspects this change.{{if and .Note .ID}} <code>{{.ID}}</code>{{end}}</p>
+      {{- end}}
+    </section>{{end}}
+    {{- with .Suspect}}
+
+    <section class="panel" aria-labelledby="suspect">
+      <h2 id="suspect">Suspect change <span>By the agent’s own word</span></h2>
+      <div class="body">
+        {{if .Note}}<p><code>{{.ID}}</code></p>
+        <p class="quiet">{{.Note}}</p>{{else if .Reported}}<p><strong><a href="/ui/changes/{{.ID}}">{{.Reported.Summary}}</a></strong></p>
+        <dl class="pairs small">
+          {{template "reportedFacts" .Reported}}
+        </dl>{{if .Reported.Targets.Capped}}<p class="quiet small">The list of targets is cut.</p>{{end}}{{else}}<p><strong><a href="/ui/changes/{{.ID}}">{{.Name}}</a></strong></p>
+        <dl class="pairs small">
+          <div><dt>State</dt><dd>{{template "mark" .State}}</dd></div>
+        </dl>{{end}}
+      </div>
     </section>{{end}}
 
     <section class="panel" aria-labelledby="page">

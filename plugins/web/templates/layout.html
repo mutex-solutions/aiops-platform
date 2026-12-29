@@ -15,6 +15,11 @@
 {{define "badge"}}<span class="badge{{if eq . "P1"}} top{{end}}">{{.}}</span>{{end}}
 {{define "mark"}}<span class="mark{{with .Tone}} {{.}}{{end}}">{{.Word}}</span>{{end}}
 
+{{define "reportedFacts"}}<div><dt>Source</dt><dd>{{.Source}}</dd></div>
+          <div><dt>Outcome</dt><dd>{{.Outcome}}</dd></div>
+          {{range .Targets.List}}<div><dt>Target</dt><dd>{{.Where}}{{if ne .Where .Ref}} <code class="quiet">{{.Ref}}</code>{{end}}</dd></div>
+          {{end}}<div><dt>At</dt><dd>{{if .At.IsZero}}Not known{{else}}{{template "at" .At}}{{end}}</dd></div>{{end}}
+
 {{define "incidentRow"}}<li>
   {{template "badge" .Priority}}
   <div class="what">

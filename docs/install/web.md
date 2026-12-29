@@ -4,12 +4,13 @@ The server has pages for people, under `/ui/` of its public listener. The design
 [ADR-072](https://github.com/mutex-solutions/aiops-platform/blob/main/docs/adr/ADR-072-web-interface.md).
 
 - **Now**: tickets that wait, pages that nobody acknowledged, whether anybody can be paged at all, open incidents.
-- **Incidents**: one incident with its alerts, what the investigation found, its change, its pages and its history. A
-  person can acknowledge a page, ask for an investigation, resolve an incident, merge it into another one, and say
-  whether the agent was right.
+- **Incidents**: one incident with its alerts, what the investigation found, any listed suspect change, its change,
+  its pages and its history. A suspect is not a confirmed cause. A person can acknowledge a page, ask for an
+  investigation, resolve an incident, merge it into another one, and say whether the agent was right.
 - **Ask**: a question to the agent, with the steps of its work as they happen, and its answer.
-- **Changes**, with [the tickets that wait for an approval](#voting-on-a-ticket), on which an approver votes. To ask
-  for a change stays with `aiopsctl`, the API and chat.
+- **Changes**: the list shows only changes asked for here. A change reported by a sender, such as a GitOps sync,
+  opens by ID or from an incident that names it. An approver votes on [tickets that wait for an approval](#voting-on-a-ticket).
+  To ask for a change stays with `aiopsctl`, the API and chat.
 - **[Findings, Fleet and Site](#findings-fleet-and-site)**, which read alone.
 
 It is the row `web`, which ships **switched off**: it needs the address of your site and a client of your

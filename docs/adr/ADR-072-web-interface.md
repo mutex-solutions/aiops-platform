@@ -207,6 +207,8 @@ the fleet, and decide nothing.
     permissions, so their route names `fleet.view`, the one permission that all four roles of people hold (`sdk/def/tenants/v0/roles.go`); a
     tenant-admin has no `incidents.view`. A test holds that this stays so.
 
+    **2026-12-30:** Under `incidents.view`, an incident shows the answer's listed suspect; `/ui/changes/{id}` also reads reported changes, while `/ui/changes` lists only requested changes.
+
 ### The fonts
 
 18. **The server embeds IBM Plex Sans and IBM Plex Mono, under OFL-1.1, which is admitted by name for these two alone.** Decided on

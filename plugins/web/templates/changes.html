@@ -9,7 +9,7 @@
   {{if .List}}<ul class="rows">
     {{range .List}}{{template "changeRow" .}}{{end}}
   </ul>{{else}}{{template "note" "Nobody has asked for a change."}}{{end}}{{end}}{{end}}
-  <p class="foot">{{if .After}}<a href="/ui/changes">The newest</a>. {{end}}{{if .Older}}The list is cut. <a href="/ui/changes?after={{.Older}}">Older changes</a>. {{end}}A change that is written is not a problem that is solved.{{if .Tickets}} <a href="/ui/approvals">Tickets that wait for a vote</a>{{end}}</p>
+  <p class="foot">{{if .After}}<a href="/ui/changes">The newest</a>. {{end}}{{if .Older}}The list is cut. <a href="/ui/changes?after={{.Older}}">Older changes</a>. {{end}}This list shows only changes asked for here. A change that is written is not a problem that is solved.{{if .Tickets}} <a href="/ui/approvals">Tickets that wait for a vote</a>{{end}}</p>
 </section>
 {{end}}{{end}}
 

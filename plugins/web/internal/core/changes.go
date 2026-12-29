@@ -5,6 +5,7 @@ package core
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,7 +25,7 @@ import (
 
 const changesPath = "/ui/changes"
 
-// changeID is the form of changes.Change.ID, and ticketID that of approval.Ticket.ID.
+// changeID is the form of an id in either ledger, and ticketID that of approval.Ticket.ID.
 //
 //kernelcheck:allow-var compiled patterns, which nothing writes
 var (
@@ -224,6 +225,61 @@ func (r *row) changeList(w nethttp.ResponseWriter, q *nethttp.Request) {
 	r.render(w, nethttp.StatusOK, "changes", "page", a.frame("Changes", "Changes", p))
 }
 
+type changeTarget struct{ Where, Ref string }
+
+type reportedChange struct {
+	ID, Summary, Source, Outcome, Who string
+	At                                time.Time
+	Targets                           part[changeTarget]
+}
+
+// changeText keeps a sender's text on one line, with room for the application, revision and summary.
+func changeText(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	s = strings.Map(func(c rune) rune {
+		if !unicode.IsGraphic(c) {
+			return '\ufffd'
+		}
+		return c
+	}, s)
+	const most, ellipsis = 2 << 10, "…"
+	if len(s) > most {
+		s, _ = clip(s, most-len(ellipsis))
+		s += ellipsis
+	}
+	return s
+}
+
+func reportedOf(c changes.Candidate) *reportedChange {
+	out := &reportedChange{ID: changeText(c.ID), Summary: cmp.Or(changeText(c.Summary), "Reported change"),
+		Source: cmp.Or(changeText(c.Source), "Not known"), Outcome: cmp.Or(changeText(c.Outcome), "Not known"), Who: "Not known", At: c.Start}
+	if c.Actor == changes.Automation {
+		out.Who = "A controller or pipeline of the site"
+	}
+	targets := cut(c.Targets)
+	out.Targets.Capped = targets.Capped
+	for _, ref := range targets.List {
+		out.Targets.List = append(out.Targets.List, changeTarget{changeText(where(ref)), changeText(ref.String())})
+	}
+	return out
+}
+
+// readChange looks in the ledger of reported changes only when the first ledger does not know the id.
+func readChange(ctx context.Context, d changes.Changes, id string) (changes.Change, *reportedChange, error) {
+	if !changeID.MatchString(id) {
+		return changes.Change{}, nil, changes.ErrUnknown
+	}
+	c, err := d.Get(ctx, id)
+	if !errors.Is(err, changes.ErrUnknown) {
+		return c, nil, err
+	}
+	x, err := d.Told(ctx, id)
+	if err != nil {
+		return changes.Change{}, nil, err
+	}
+	return changes.Change{}, reportedOf(x), nil
+}
+
 // because is the open incident that a change is for, with what the agent found.
 type because struct {
 	Note, ID, Title, Summary string
@@ -289,12 +345,13 @@ func (r *row) change(w nethttp.ResponseWriter, q *nethttp.Request) {
 	if !ok {
 		return
 	}
-	c, err := changes.Change{}, changes.ErrUnknown
-	if changeID.MatchString(id) {
-		c, err = d.Get(q.Context(), id)
-	}
+	c, reported, err := readChange(a.ctx, d, id)
 	if err != nil {
 		r.none(w, a, err, changes.ErrUnknown, "There is no such change.", "changes")
+		return
+	}
+	if reported != nil {
+		r.render(w, nethttp.StatusOK, "change-reported", "page", a.frame(reported.Summary, "Changes", reported))
 		return
 	}
 	p := changePage{ID: c.ID, Requester: c.Requester, Warning: c.Plan.Warning(), Reason: cmp.Or(reasons[c.Reason], c.Reason), Checked: checked(c), State: changeState(c), Tier: c.Tier,

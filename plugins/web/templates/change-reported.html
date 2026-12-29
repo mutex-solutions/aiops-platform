@@ -1,0 +1,24 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <div>
+    <a class="up" href="/ui/changes">Changes</a>
+    <h1>{{.Summary}}</h1>
+  </div>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+<section class="panel" aria-labelledby="reported">
+  <h2 id="reported">Reported change</h2>
+  <div class="body">
+    <dl class="pairs small">
+          {{template "reportedFacts" .}}
+          <div><dt>Who</dt><dd>{{.Who}}</dd></div>
+          <div><dt>ID</dt><dd><code>{{.ID}}</code></dd></div>
+    </dl>
+    {{- if .Targets.Capped}}
+    <p class="quiet small">The list of targets is cut.</p>
+    {{- end}}
+  </div>
+  <p class="foot">A sender reported this change. It was neither asked for nor approved here.</p>
+</section>
+{{end}}{{end}}
