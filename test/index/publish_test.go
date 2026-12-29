@@ -717,3 +717,38 @@ func TestAnOlderDocumentOnTheBranchIsNoticed(t *testing.T) {
 		t.Errorf("an older pair is served: %q, %v", said, err)
 	}
 }
+
+// A line of the log that begins with two colons is a command to the runner. What aiopsctl says of an entry stands between
+// two words that no entry can know.
+func TestTheLogTakesNoCommandFromAnEntry(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	const said, warned = "::add-mask::x", "::error::forged"
+	for name, text := range map[string]string{"aiopsctl": "#!/bin/sh\necho '" + said + "'\nprintf '" + warned + "' >&2\nexit 1\n", "index/index.yaml": "name: project\n",
+		"bin/git": "#!/bin/sh\necho '" + said + "' >&2\nexit 1\n"} {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755), os.WriteFile(filepath.Join(dir, name), []byte(text), 0o755)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(args ...string) string {
+		cmd := exec.CommandContext(t.Context(), "python3", append([]string{"-I", "../../scripts/release/plugin_index.py"}, args...)...)
+		cmd.Env = []string{"PATH=" + filepath.Join(dir, "bin") + string(os.PathListSeparator) + os.Getenv("PATH"), "GITHUB_ACTIONS=true"}
+		b, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Errorf("%q passes", args)
+		}
+		return string(b)
+	}
+	tokens := map[string]bool{}
+	for _, args := range [][]string{{"compose", filepath.Join(dir, "index"), dir}, {"compose", filepath.Join(dir, "index"), dir, "--check"}} {
+		lines := strings.Split(strings.TrimSpace(run(args...)), "\n")
+		token, stops := strings.CutPrefix(lines[0], "::stop-commands::")
+		if !stops || len(token) != 32 || tokens[token] || !slices.Equal(lines[1:], []string{said, warned, "::" + token + "::"}) {
+			t.Errorf("%q logs %q", args, lines)
+		}
+		tokens[token] = true
+	}
+	if lines := strings.Split(run("before", dir, "any"), "\n"); !strings.HasPrefix(lines[0], "::stop-commands::") || lines[1] != said {
+		t.Errorf("what git says of a failure is logged as %q", lines)
+	}
+}

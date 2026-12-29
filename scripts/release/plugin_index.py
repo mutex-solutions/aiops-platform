@@ -22,6 +22,7 @@ import json
 import math
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -59,11 +60,20 @@ def environment(*names):
     return {name: os.environ[name] for name in names if name in os.environ}
 
 
+def show(data, stream):
+    # The runner takes a line that begins with :: as a command, and a program repeats what a publisher wrote.
+    if data and os.environ.get("GITHUB_ACTIONS") == "true":
+        token = secrets.token_hex(16).encode()
+        data = b"::stop-commands::" + token + b"\n" + data + b"\n::" + token + b"::\n"
+    stream.flush()
+    stream.buffer.write(data)
+    stream.flush()
+
+
 def run(args, problem, *, env=None, data=None):
     result = subprocess.run(args, input=data, capture_output=True, env=env)
     if result.returncode:
-        sys.stderr.buffer.write(result.stderr)
-        sys.stderr.flush()
+        show(result.stderr, sys.stderr)
         raise Refused(problem)
     return result.stdout
 
@@ -251,9 +261,9 @@ def compose(repo, work, check):
     env = environment("PATH", "HOME", "TMPDIR", "LANG", "DOCKER_HOST", "AIOPS_TEST_DSN")
     env["AIOPS_HOME"] = str(work / "home")
     result = subprocess.run(cmd, capture_output=True, env=env)
-    sys.stdout.buffer.write(result.stdout)
-    sys.stderr.buffer.write(result.stderr)
-    (work / "findings.txt").write_bytes(result.stdout + result.stderr)
+    said = result.stdout + result.stderr
+    show(said, sys.stdout)  # one stream, whose order the runner keeps
+    (work / "findings.txt").write_bytes(said)
     if result.returncode:
         return result.returncode if result.returncode > 0 else 1
     if any(b" scenario is not evaluated:" in line for line in result.stderr.splitlines()):
@@ -599,4 +609,4 @@ if __name__ == "__main__":
     except Refused as exc:
         sys.exit(str(exc))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError, tarfile.TarError) as exc:
-        sys.exit(f"the plugin index command could not read, write or run what it needs: {type(exc).__name__}: {exc}")
+        sys.exit(f"the plugin index command could not read, write or run what it needs: {exc!r}")
