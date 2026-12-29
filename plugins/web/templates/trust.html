@@ -1,0 +1,65 @@
+{{/* A copied fingerprint has no gaps. */}}
+{{define "key"}}{{if .}}<p><code class="key">{{range .}}<span>{{.}}</span>{{end}}</code></p>{{end}}{{end}}
+{{define "patterns"}}{{range $i, $id := .}}{{if $i}}{{if eq (len $) 2}} and {{else}}, {{end}}{{end}}<code>{{$id}}</code>{{end}}{{end}}
+{{define "day"}}<time datetime="{{iso .}}">{{.UTC.Format "2 Jan"}}</time>{{end}}
+
+{{define "main"}}{{with .Body}}
+<div class="head"><div><h1>Trust</h1></div></div>
+<hr class="horizon">
+{{if .Note}}<div class="notice"><p>{{.Note}}</p></div>{{else}}
+{{if not .Release}}<div class="notice told"><p>The release key is not trusted here.</p></div>{{end}}
+{{with .Unsigned}}<div class="notice bad told"><p><strong>These plugins run here without a signature:</strong> {{template "patterns" .}}</p></div>{{end}}
+<div class="split">
+  <div class="lead stack">
+    <section class="panel" aria-labelledby="keys">
+      <h2 id="keys">Publishers <span>Whose plugins may be installed</span></h2>
+      {{if or .Release .Publishers}}<ul class="rows plain high">
+        {{if .Release}}<li>
+          <div class="what"><strong>aiops</strong><p>This release, its optional parts, and <code>contrib/*</code></p>{{template "key" .ReleaseKey}}</div>
+          <p class="when">Built in</p>
+        </li>{{end}}
+        {{range .Publishers}}<li>
+          <div class="what">
+            <strong>{{range $i, $owner := .Owners}}{{if $i}}, {{end}}{{$owner}}{{end}}</strong>
+            <p>{{template "patterns" .IDs}}{{if .Remote}}, and code in a process of its own{{end}}{{if .Inproc}}, and Go code inside the server{{end}}{{if not (or .Remote .Inproc)}}, without code{{end}}</p>
+            {{template "key" .Key}}
+            <p class="quiet small">Set with the site</p>
+          </div>
+        </li>{{end}}
+      </ul>{{else}}{{template "note" "No publisher is trusted here."}}{{end}}
+      {{if not .Unsigned}}<p class="foot">No plugin runs here without a signature.</p>{{end}}
+    </section>
+
+    <section class="panel" aria-labelledby="lists">
+      <h2 id="lists">Catalogues <span>Where plugins are found</span></h2>
+      {{if .Catalogues}}<ul class="rows plain high">
+        {{range .Catalogues}}<li>
+          <div class="what">
+            <strong>{{.Name}}</strong>
+            <p>May list {{template "patterns" .IDs}}</p>
+            {{if not .Serial}}<p><span class="mark warn">Never read</span></p>{{else if not ($.Now.Before .Expires)}}<p><span class="mark warn"><span>Out of date since {{template "day" .Expires}}</span></span></p>{{end}}
+            <p class="quiet small">{{.Address}}{{if .Serial}}, issue {{.Serial}}, good until {{template "day" .Expires}}{{end}}</p>
+            {{template "key" .Key}}
+          </div>
+        </li>{{end}}
+      </ul>{{else}}{{template "note" "No catalogue is set here."}}{{end}}
+      <p class="foot">A catalogue only helps to find a plugin. Whether it may be installed is up to the key of its publisher.</p>
+    </section>
+  </div>
+
+  <div class="side stack">
+    <section class="panel" aria-labelledby="rule">
+      <h2 id="rule">Who may add a publisher</h2>
+      <div class="body small">
+        {{if eq .Additions "one-person"}}<p>One person can add a publisher.</p>
+        {{else if eq .Additions "two-people" ""}}<p>One person asks for it, and another agrees.</p>
+        {{if .Confirmers}}<p><strong>Who may agree here:</strong> {{range $i, $who := .Confirmers}}{{if $i}}, {{end}}{{name $who}}{{end}}.</p>
+        {{else}}<p>Nobody can agree. Add this to <code>trust.yaml</code>:</p>
+        <pre class="log">confirmers: [&lt;issuer&gt;#&lt;subject&gt;]</pre>{{end}}
+        {{else}}<p>Nobody can add a publisher in these pages: the site has switched that off.</p>{{end}}
+        <p>These pages cannot add a publisher yet. {{if .File}}Edit <code>{{.File}}</code>, set by <code>kernel.trust</code> in the chart on a cluster.{{else}}Use <code>aiopsctl trust add</code> on the host.{{end}}</p>
+      </div>
+    </section>
+  </div>
+</div>
+{{end}}{{end}}{{end}}

@@ -388,7 +388,7 @@ type depUse struct{ where, call, key, text, in string }
 // the texts of the bundles without the two, and says that it cannot read a repository (ADR-053 decision 41).
 // stack-provisioning does its work while no notice can leave (ADR-068, the addition of 2026-12-29).
 // web shows the rest of a page where no ticket, no change and no audit chain can be read and no agent runs (ADR-072
-// decision 12).
+// decision 12). Trust says so where no manager is in the process (ADR-073 decision 24).
 // operations needs the registry of
 // agent compose in the composition of an agent host, which the launcher boots for it on a root
 // of its own. The proxy, aiops/remote, takes what the manifest of its row names, which the gate
@@ -420,7 +420,7 @@ var whenAllow = map[string][]string{
 	"aiops/plugin-index":              {modPath + "/sdk/def/dialer/v0.Key"},
 	"aiops/command-audit":             {modPath + "/sdk/def/dialer/v0.Key"},
 	"aiops/stack-provisioning":        {modPath + "/sdk/def/notifiers/v0.Key"},
-	"aiops/web":                       {modPath + "/sdk/def/approval/v0.Key", modPath + "/sdk/def/changes/v0.Key", modPath + "/sdk/def/audit/v0.Key", modPath + "/sdk/def/harnesses/v0.Key"},
+	"aiops/web":                       {modPath + "/sdk/def/approval/v0.Key", modPath + "/sdk/def/changes/v0.Key", modPath + "/sdk/def/audit/v0.Key", modPath + "/sdk/def/harnesses/v0.Key", modPath + "/sdk/def/pluginmanager/v0.Key"},
 	"aiops/content":                   {modPath + "/sdk/def/dialer/v0.Key", modPath + "/sdk/def/secrets/v0.Key"},
 }
 

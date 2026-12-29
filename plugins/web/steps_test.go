@@ -29,6 +29,7 @@ import (
 	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
 	kvfake "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0/fake"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	tools "github.com/mutex-solutions/aiops-platform/sdk/def/tools/v0"
@@ -297,7 +298,8 @@ func TestAStreamEndsWithTheSessionAndTheRole(t *testing.T) {
 				kept.Modules(func(kernel.Entry, string) (launch.ModuleInfo, bool) { return launch.ModuleInfo{Scope: "web"}, true })
 				_, dial := dialerfake.New()
 				_, ids := identitiesfake.New()
-				kerneltest.Mount(root, dir, at, clock, store, dial, ids, d.plugin(),
+				_, launcher := launchfake.New()
+				kerneltest.Mount(root, dir, at, clock, store, dial, ids, launcher, d.plugin(),
 					kernel.Define(kernel.Plugin{ID: "aiops-test/reads", Inject: []kernel.Dep{kernel.Need(tenants.AuthzKey), kernel.Need(tenants.Key), kernel.Need(kv.Key), kernel.Need(identities.Key)},
 						Apply: func(c *kernel.Context, _ any) error {
 							authz, registry, w.dir, w.store = tenants.AuthzKey.Of(c), identities.Key.Of(c), tenants.Key.Of(c), kv.Key.Of(c)

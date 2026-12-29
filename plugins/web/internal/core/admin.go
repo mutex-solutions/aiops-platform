@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package core
+
+import (
+	nethttp "net/http"
+	"slices"
+	"strings"
+	"time"
+
+	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+)
+
+const adminPluginsPath, trustPath = "/ui/admin/plugins", "/ui/admin/trust"
+
+func (r *row) adminPlugins(w nethttp.ResponseWriter, q *nethttp.Request) {
+	r.render(w, nethttp.StatusOK, "admin-plugins", "page", r.asks(q).frame("Plugins", "Admin", nil))
+}
+
+type trustView struct {
+	Note, File, Additions            string
+	Release                          bool
+	ReleaseKey, Unsigned, Confirmers []string
+	Publishers                       []publisher
+	Catalogues                       []catalogue
+}
+
+type publisher struct {
+	Owners, IDs, Key []string
+	Remote, Inproc   bool
+}
+
+type catalogue struct {
+	Name, Address string
+	IDs, Key      []string
+	Serial        uint64
+	Expires       time.Time
+}
+
+func keyGroups(key string) (out []string) {
+	for i, rs := 0, []rune(key); i < len(rs); i += 4 {
+		out = append(out, string(rs[i:min(i+4, len(rs))]))
+	}
+	return out
+}
+
+func trustOf(t operations.SiteTrust) trustView {
+	p := trustView{File: t.File, Additions: t.Additions, Release: t.Release, ReleaseKey: keyGroups(t.ReleaseKey), Unsigned: slices.Clone(t.AllowUnsigned), Confirmers: slices.Clone(t.Confirmers)}
+	for _, s := range t.Signers {
+		var owners []string
+		for _, id := range s.IDs {
+			if owner, _, _ := strings.Cut(id, "/"); !slices.Contains(owners, owner) {
+				owners = append(owners, owner)
+			}
+		}
+		p.Publishers = append(p.Publishers, publisher{owners, slices.Clone(s.IDs), keyGroups(s.KeyID), slices.Contains(s.Runtimes, "remote"), slices.Contains(s.Runtimes, "inproc")})
+	}
+	for _, x := range t.Indexes {
+		c := catalogue{x.Name, strings.TrimPrefix(strings.TrimPrefix(x.URL, "https://"), "http://"), slices.Clone(x.IDs), keyGroups(x.KeyID), x.Serial, x.Expires}
+		if x.KeyID == operations.Release && t.ReleaseKey != "" {
+			c.Key = p.ReleaseKey
+		}
+		p.Catalogues = append(p.Catalogues, c)
+	}
+	return p
+}
+
+func (r *row) trustPage(w nethttp.ResponseWriter, q *nethttp.Request) {
+	a := r.asks(q)
+	code, p := nethttp.StatusServiceUnavailable, trustView{}
+	if p.Note = a.refused(tenants.ManagePlugins); p.Note != "" {
+		code = nethttp.StatusForbidden
+	} else if d, ok := r.manager.get(); !ok {
+		p.Note = a.failed("the plugins", nil)
+	} else if site, err := d.Site(a.ctx); err != nil {
+		p.Note = a.failed("the plugins", err)
+	} else {
+		code, p = nethttp.StatusOK, trustOf(site.Trust)
+	}
+	r.render(w, code, "trust", "page", a.frame("Trust", "Admin", p))
+}
