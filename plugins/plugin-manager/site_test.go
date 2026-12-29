@@ -139,9 +139,17 @@ var issuerRow = composition.Row{ID: "operators", Plugin: "aiops/identity-oidc", 
 // newSite mounts everything but, of what the row runs without, what less names.
 func newSite(t testing.TB, less ...string) *site {
 	t.Helper()
+	return newSiteWithPatchFlag(t, "", less...)
+}
+
+func newSiteWithPatchFlag(t testing.TB, patchFlag string, less ...string) *site {
+	t.Helper()
 	s := &site{TB: t, home: filepath.Join(t.TempDir(), "home"), root: kerneltest.New(t), chain: &chain{}}
 	l, lp := launchfake.New()
 	l.Flags = map[string]string{"home": s.home, "profile": "dev"}
+	if patchFlag != "" {
+		l.Flags["patch"] = patchFlag
+	}
 	rows := launch.Rendered{Composition: launch.Composition{Rows: []launch.Row{{ID: conformance.Row, Plugin: "aiops/metrics-query-http", Enabled: true},
 		{ID: conformance.Manager, Plugin: manager.ID, Enabled: true}, {ID: "admin-api", Plugin: "aiops/admin-api", Enabled: true},
 		{ID: issuerRow.ID, Plugin: issuerRow.Plugin, Enabled: true}}}}

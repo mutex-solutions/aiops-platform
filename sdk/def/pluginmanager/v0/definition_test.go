@@ -5,6 +5,7 @@ package pluginmanager_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -74,6 +75,7 @@ func TestCauses(t *testing.T) {
 		operations.ErrUsage: {wire.CauseRequest}, operations.ErrRefused: {wire.CauseRefused}, operations.ErrLocked: {wire.CauseBusy},
 		operations.ErrRebuildRequired: {wire.CauseRebuild}, operations.ErrSubmission: {wire.CauseSubmission},
 		operations.ErrNotStopped: {wire.CauseNotStopped}, operations.ErrNotPurged: {wire.CauseNotPurged},
+		operations.ErrLayer:       {wire.CauseRefused, wire.CauseGit},
 		pluginmanager.ErrApproval: {wire.CauseApproval}, pluginmanager.ErrCaller: {wire.CausePeer},
 		reload.ErrUnknown: {wire.CauseUnknown}, kernel.ErrInactive: {wire.CauseClosed}, errors.New("else"): {},
 	} {
@@ -87,5 +89,23 @@ func TestCauses(t *testing.T) {
 	}
 	if got := pluginmanager.Failure(nil); got != nil || pluginmanager.Err(nil) != nil {
 		t.Errorf("no error: %+v", got)
+	}
+}
+
+func TestLayerRefusalRoundTrip(t *testing.T) {
+	want := fmt.Errorf("%w: git.yaml sets enabled of echo", operations.ErrLayer)
+	var a pluginmanager.Answer
+	if err := json.Unmarshal(pluginmanager.Changes(operations.Change{}, want).Line(), &a); err != nil {
+		t.Fatal(err)
+	}
+	if a.Error == nil || !slices.Equal(a.Error.Causes, []string{wire.CauseRefused, wire.CauseGit}) {
+		t.Fatalf("a layer refusal answers %+v, want refused and git", a.Error)
+	}
+	ch, err := a.Ended()
+	if len(ch.Written) != 0 || !errors.Is(err, operations.ErrLayer) || !errors.Is(err, operations.ErrRefused) || err.Error() != want.Error() {
+		t.Errorf("a layer refusal reads back as %+v, %v; want ErrLayer and ErrRefused with nothing written", ch, err)
+	}
+	if err := pluginmanager.Err(wire.NewError("git decides", wire.CauseGit)); !errors.Is(err, operations.ErrLayer) || !errors.Is(err, operations.ErrRefused) {
+		t.Errorf("git alone reads back as %v; want ErrLayer and ErrRefused", err)
 	}
 }

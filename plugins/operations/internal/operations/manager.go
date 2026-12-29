@@ -59,7 +59,7 @@ func (l Library) managed(ctx context.Context, c def.Caller, o op) (ch def.Change
 	remote := o.remote // or the remote code whose unit the operation may leave with nobody to run it
 	switch o.command {
 	case reload.CommandDisable:
-		_, remote = l.remoteRow(ctx, def.RowRequest{Home: h.Dir, Profile: o.profile, Row: o.target})
+		_, remote = l.remoteRow(ctx, def.RowRequest{Caller: c, Home: h.Dir, Profile: o.profile, Row: o.target})
 	case reload.CommandRemove:
 		if remoteCode(h, o.target) {
 			remote = o.target

@@ -4,6 +4,7 @@
 # and carries no name of a person. The package wire has the bodies of the route, which operations names too,
 # and the token of the site operator (ADR-067 decisions 9 to 11).
 # Suite revision 2 checks platform.plugins on every call with a caller (ADR-073 decision 3).
+# The wire adds the git cause to a refusal when the site layer or a --patch file controls the row (ADR-073 decisions 21 and 23).
 key: pluginManager
 version: "0.1"
 stability: preview

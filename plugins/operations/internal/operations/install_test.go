@@ -128,6 +128,24 @@ func TestInstallKeepsAPack(t *testing.T) {
 	}
 }
 
+func TestInstallRefusesARowEnabledByAPatch(t *testing.T) {
+	b := &patchBox{installBox: installBox{&packBox{sum: packSummary()}}}
+	l := Library{Box: b, LockWait: time.Second}
+	h := Home{Dir: filepath.Join(t.TempDir(), "home")}
+	spec := signedPack(t, l, h.Dir, pack, "acme")
+	patches := Home{Dir: t.TempDir()}
+	put(t, patches, "git.yml", "- {id: 'connector-x:logs', enabled: true}\n")
+	before := tree(t, h)
+	q, _ := reloadfake.New()
+	ch, err := l.Install(t.Context(), def.InstallRequest{
+		Caller: def.Caller{Reload: q, Patches: []string{patches.path("git.yml")}}, Home: h.Dir, Profile: "dev", Spec: spec,
+	})
+	assertLayerRefusal(t, err, "connector-x:logs", "enabled: true", patches.path("git.yml")+", a --patch file of the process")
+	if !equal(before, tree(t, h)) || len(ch.Written) != 0 || len(q.Submissions()) != 0 {
+		t.Error("the refused install wrote or submitted a change")
+	}
+}
+
 // handPack writes the layout of an artifact of acme/connector-x with layers as given,
 // the statement that pack records naming its digest, and signs it with a new key that
 // trust.yaml of home lists for acme/* and in-process code: a layout that plugin pack
@@ -513,6 +531,123 @@ func TestEnableWritesOnlyADeparture(t *testing.T) {
 	}
 	if got := tree(t, h)["profiles/dev/aiops.patch.yml"]; strings.Contains(got, "clock") || !strings.Contains(got, "other") {
 		t.Errorf("the profile layer after an enable back to the bundle's value: %q; want the item of clock dropped and other kept", got)
+	}
+}
+
+// patchBox reads the switches of one row in layer order, including in a view of the home.
+type patchBox struct {
+	installBox
+	requests []launch.RenderRequest
+}
+
+func (b *patchBox) Render(_ context.Context, q launch.RenderRequest) (launch.Rendered, error) {
+	b.requests = append(b.requests, q)
+	r := launch.Row{ID: "echo", Plugin: "acme/echo", EnabledBy: launch.Layer{Number: 1}}
+	if q.Append.ID != "" {
+		r.ID, r.Origin = def.Group(q.Append.ID)+":logs", q.Append.ID
+	}
+	apply := func(p string, n int) error {
+		var items []struct {
+			ID      string
+			Enabled *bool
+			Config  map[string]any
+		}
+		if err := readYAML(p, &items); err != nil {
+			return err
+		}
+		by := launch.Layer{Number: n, File: strings.TrimPrefix(p, "/")}
+		for _, it := range items {
+			if it.ID == r.ID && it.Enabled != nil {
+				r.Enabled, r.EnabledBy = *it.Enabled, by
+			}
+			if it.ID == r.ID && it.Config != nil {
+				r.Config, r.ConfigBy = it.Config, by
+			}
+		}
+		return nil
+	}
+	for i, name := range []string{"profiles/" + q.Profile + "/aiops.patch.yml", "aiops.patch.yml"} {
+		if !slices.Contains(q.Aside, name) {
+			if err := apply(filepath.Join(q.Home, name), i+2); err != nil {
+				return launch.Rendered{}, err
+			}
+		}
+	}
+	for _, p := range q.Patches {
+		if err := apply(p, 4); err != nil {
+			return launch.Rendered{}, err
+		}
+	}
+	return launch.Rendered{Composition: launch.Composition{Rows: []launch.Row{r}}}, nil
+}
+
+func assertLayerRefusal(t *testing.T, err error, row, value, layer string) {
+	t.Helper()
+	if !errors.Is(err, def.ErrLayer) || !errors.Is(err, def.ErrRefused) ||
+		!strings.Contains(err.Error(), row) || !strings.Contains(err.Error(), value) || !strings.Contains(err.Error(), layer) {
+		t.Errorf("got %v; want ErrLayer and ErrRefused naming %s, %s and %s", err, row, value, layer)
+	}
+}
+
+func TestLaterSwitchRefusesWithoutWriting(t *testing.T) {
+	for _, tc := range []struct {
+		name, value string
+		site        bool
+	}{
+		{"enable under a process patch", "false", false},
+		{"enable under the site layer", "false", true},
+		{"disable under a process patch", "true", false},
+		{"disable under the site layer", "true", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHome(t)
+			put(t, h, "profiles/dev/profile.yaml", "bundles: [aiops-core]\n")
+			q, _ := reloadfake.New()
+			r := def.RowRequest{Caller: def.Caller{Reload: q}, Home: h.Dir, Profile: "dev", Row: "echo"}
+			patches, file := Home{Dir: t.TempDir()}, "git.yml"
+			where := patches.path(file) + ", a --patch file of the process"
+			if tc.site {
+				patches, file = h, "aiops.patch.yml"
+				where = "the site layer " + h.path(file)
+			} else {
+				r.Caller.Patches = []string{patches.path(file)}
+			}
+			put(t, patches, file, "- {id: echo, enabled: "+tc.value+"}\n")
+			before := tree(t, h)
+			b := &patchBox{}
+			l := Library{Box: b, LockWait: time.Second}
+			call := l.Enable
+			if tc.value == "true" {
+				call = l.Disable
+			}
+			ch, err := call(t.Context(), r)
+			assertLayerRefusal(t, err, "echo", "enabled: "+tc.value, where)
+			if len(b.requests) != 1 || !equal(before, tree(t, h)) || len(ch.Written) != 0 || len(q.Submissions()) != 0 {
+				t.Error("the refused switch rendered a candidate, wrote or submitted a change")
+			}
+		})
+	}
+}
+
+func TestPatchWithoutAnOpposingSwitchAllowsEnable(t *testing.T) {
+	for _, value := range []string{"config: {level: 2}", "enabled: true"} {
+		t.Run(value, func(t *testing.T) {
+			h, patches := newHome(t), Home{Dir: t.TempDir()}
+			put(t, h, "profiles/dev/profile.yaml", "bundles: [aiops-core]\n")
+			put(t, patches, "git.yml", "- {id: echo, "+value+"}\n")
+			b := &patchBox{}
+			l := Library{Box: b, LockWait: time.Second}
+			r := def.RowRequest{Caller: def.Caller{Patches: []string{patches.path("git.yml")}}, Home: h.Dir, Profile: "dev", Row: "echo"}
+			ch, err := l.Enable(t.Context(), r)
+			layer := "profiles/dev/aiops.patch.yml"
+			if err != nil || !slices.Equal(ch.Written, []string{h.path(layer)}) || !strings.Contains(tree(t, h)[layer], "enabled: true") {
+				t.Errorf("enable = %+v, %v; want the usual departure", ch, err)
+			}
+			if len(b.requests) != 3 || !slices.Equal(b.requests[0].Patches, r.Patches) || len(b.requests[1].Patches) != 0 ||
+				!slices.Equal(b.requests[1].Aside, []string{layer, "aiops.patch.yml"}) || !slices.Equal(b.requests[2].Patches, r.Patches) {
+				t.Errorf("renders = %+v; want process patches except in the bundle-only render", b.requests)
+			}
+		})
 	}
 }
 

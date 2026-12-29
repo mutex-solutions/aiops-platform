@@ -62,6 +62,7 @@ var named = []struct {
 	{operations.ErrUsage, wire.CauseRequest}, {operations.ErrRefused, wire.CauseRefused}, {operations.ErrLocked, wire.CauseBusy},
 	{operations.ErrRebuildRequired, wire.CauseRebuild}, {operations.ErrSubmission, wire.CauseSubmission}, {operations.ErrNotStopped, wire.CauseNotStopped},
 	{operations.ErrNotPurged, wire.CauseNotPurged}, {ErrApproval, wire.CauseApproval}, {ErrCaller, wire.CausePeer},
+	{operations.ErrLayer, wire.CauseGit},
 }
 
 // Failure is err as an answer carries it, with every cause that it matches, nil for nil.
@@ -123,8 +124,8 @@ func (a answered) Error() string { return a.e.Text }
 
 func (a answered) Is(target error) bool {
 	for _, c := range named {
-		if c.err == target {
-			return a.e.Has(c.cause)
+		if a.e.Has(c.cause) && errors.Is(c.err, target) {
+			return true
 		}
 	}
 	return false

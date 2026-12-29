@@ -30,8 +30,21 @@ import (
 // the site enters.
 const dialerGuarded = "aiops/dialer-guarded"
 
-// rowRef names a row of a profile; the zero value names none.
-type rowRef struct{ profile, row string }
+// rowRef names a row of a profile; the zero value names none. patches are the --patch files of the process that
+// runs the profile running.
+type rowRef struct {
+	profile, row string
+	running      string
+	patches      []string
+}
+
+// of returns the --patch files that count for the profile p.
+func (r rowRef) of(p string) []string {
+	if p != r.running {
+		return nil
+	}
+	return r.patches
+}
 
 // egressOf returns the allow-list of remote code id whose manifest lists entries, nil for
 // none, and what it says of it. The image is the one that image.yaml of h names. An entry
@@ -75,7 +88,7 @@ func (l Library) egressOf(ctx context.Context, h Home, id string, pm pluginYAML,
 		if p == "" {
 			continue
 		}
-		rd, err := l.composes(ctx, h, p)
+		rd, err := l.composes(ctx, h, p, on.of(p))
 		if err != nil {
 			if p == on.profile {
 				return nil, nil, err
@@ -89,7 +102,13 @@ func (l Library) egressOf(ctx context.Context, h Home, id string, pm pluginYAML,
 				continue
 			}
 			named = true
-			if !x.Enabled && (rowRef{p, x.ID}) != on {
+			enables := p == on.profile && x.ID == on.row
+			if enables { // refused before the unit is written again
+				if err := overruled(h, &x, true); err != nil {
+					return nil, nil, err
+				}
+			}
+			if !x.Enabled && !enables {
 				continue
 			}
 			for _, at := range pointers {

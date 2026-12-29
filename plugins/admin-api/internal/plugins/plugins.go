@@ -222,7 +222,7 @@ func status(a pluginmanager.Answer) int {
 		{nethttp.StatusNotFound, []string{wire.CauseUnknown}},
 		{nethttp.StatusTooManyRequests, []string{wire.CauseBusy, wire.CauseQueueFull}},
 		{nethttp.StatusServiceUnavailable, []string{wire.CauseClosed, wire.CauseNotCommitter, wire.CauseStateUnknown}},
-		{nethttp.StatusConflict, []string{wire.CauseRefused, wire.CauseRebuild, wire.CauseApproval, wire.CauseSubmission}},
+		{nethttp.StatusConflict, []string{wire.CauseRefused, wire.CauseRebuild, wire.CauseApproval, wire.CauseSubmission, wire.CauseGit}},
 	} {
 		if slices.ContainsFunc(x.causes, a.Error.Has) {
 			return x.code

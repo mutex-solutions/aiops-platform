@@ -52,7 +52,7 @@ func (v view) Purge(ctx context.Context, r def.PurgeRequest) (operations.Purged,
 		ticket, use, err := m.approved(ctx, who.Subject(), r)
 		var out operations.Purged
 		if err == nil {
-			q.Reload, q.Purger = m.queue, func(ctx context.Context, scope string, cleared []string) (*wire.Purged, *wire.Error) {
+			q.Patches, q.Reload, q.Purger = m.patches, m.queue, func(ctx context.Context, scope string, cleared []string) (*wire.Purged, *wire.Error) {
 				return m.drop(ctx, who.Subject(), scope, cleared)
 			}
 			out, err = m.ops.Purge(ctx, q)

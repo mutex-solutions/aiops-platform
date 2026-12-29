@@ -35,7 +35,9 @@ func TestConformance(t *testing.T) {
 			l.Keys[k.Name()] = k
 		}
 		l.Box = fake.Box{Summary: conformance.ManifestRead}
-		c := launch.Composition{Rows: []launch.Row{{ID: "a", Plugin: s.Consumer.ID, Enabled: true}}, Digest: launch.Digest{1}}
+		c := launch.Composition{Rows: []launch.Row{{ID: "consumer", Plugin: s.Consumer.ID, Enabled: true, Config: map[string]any{},
+			EnabledBy: launch.Layer{Number: 4, Source: "patch:conformance.patch.yml", File: "conformance.patch.yml"},
+			ConfigBy:  launch.Layer{Number: 2, Source: "profile:" + s.Profile, File: "profiles/" + s.Profile + "/aiops.patch.yml"}}}, Digest: launch.Digest{1}}
 		l.ComposeFn = func(context.Context) (launch.Composition, error) { return c, nil }
 		root := kerneltest.New(t, kerneltest.WithConfig(func(cfg *kernel.Config) { cfg.LogHandler = l.LogHandler() }))
 		l.RecheckFn = func() error { return root.Notify(context.Background(), s.Sidecars) }

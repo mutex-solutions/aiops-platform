@@ -133,6 +133,20 @@ func Run(ctx context.Context, name string, e Env, d Distribution) int {
 		fmt.Fprintf(e.Stderr, "%s: --refs-dir %q is not an absolute path to a directory that exists\n"+usage, name, *refsDir, name)
 		return boot.ExitUsage
 	}
+	// The manager gets absolute paths, without changing the names boot uses for provenance.
+	var patchPaths []string
+	for _, p := range patches {
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			fmt.Fprintf(e.Stderr, "%s: --patch: %v\n"+usage, name, err, name)
+			return boot.ExitUsage
+		}
+		if strings.ContainsAny(p, "\r\n") || strings.ContainsAny(abs, "\r\n") {
+			fmt.Fprintf(e.Stderr, "%s: --patch paths must not contain a line end\n"+usage, name, name)
+			return boot.ExitUsage
+		}
+		patchPaths = append(patchPaths, abs)
+	}
 	if *bundles == "" {
 		*bundles = *home
 	}
@@ -194,7 +208,7 @@ func Run(ctx context.Context, name string, e Env, d Distribution) int {
 	opts := boot.RunOptions{
 		Profile: *profile, Role: *role,
 		Args:  e.Args,
-		Flags: map[string]string{"profile": *profile, "home": *home, "bundles": *bundles, "role": *role, "refs-dir": *refsDir},
+		Flags: map[string]string{"profile": *profile, "home": *home, "bundles": *bundles, "role": *role, "refs-dir": *refsDir, "patch": strings.Join(patchPaths, "\n")},
 		Home:  overlay{os.DirFS(*home), d.Shipped}, Bundles: overlay{os.DirFS(*bundles), d.Shipped},
 		Env: e.Getenv, Signals: e.Signals, Stdout: e.Stdout, Stderr: e.Stderr,
 		// The streams of the process are the launcher's own; a server fills neither the

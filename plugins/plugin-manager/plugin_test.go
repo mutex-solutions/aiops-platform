@@ -357,13 +357,74 @@ func TestTheLibraryPullsThroughTheDialerWithNoCredential(t *testing.T) {
 			t.Errorf("Install = %v", err)
 		}
 		q := rec.asked
-		if q.Env != nil || q.Reload == nil || q.Home != s.home || q.Profile != "dev" || q.Index != "i" || q.Incoming != "sha256:ab" {
+		if q.Env != nil || q.Patches != nil || q.Reload == nil || q.Home != s.home || q.Profile != "dev" || q.Index != "i" || q.Incoming != "sha256:ab" {
 			t.Fatalf("the library was asked for %+v", q)
 		}
 		s.dial.Refuse("registry.example:443")
 		_, err = q.Dial(t.Context(), "tcp", "registry.example:443")
 		if through := len(s.dial.Calls()) == 1; err == nil || through != (less == nil) || less != nil && (!errors.Is(err, operations.ErrRefused) || !strings.Contains(err.Error(), "aiopsctl pulls")) {
 			t.Errorf("without %q a dial gives %v, through the dialer %v", less, err, through)
+		}
+	}
+}
+
+type patchLibrary struct {
+	operations.Operations
+	seen chan []string
+}
+
+func (l patchLibrary) Inspect(_ context.Context, q operations.SpecRequest) (operations.Inspected, error) {
+	l.seen <- q.Patches
+	return operations.Inspected{}, nil
+}
+
+func (l patchLibrary) Install(ctx context.Context, q operations.InstallRequest) (operations.Change, error) {
+	l.seen <- q.Patches
+	id, err := q.Reload.Submit(ctx, reload.Op{Source: "test"})
+	if err != nil {
+		return operations.Change{}, err
+	}
+	return operations.Change{IDs: []reload.ID{id}}, operations.ErrSubmission
+}
+
+func (l patchLibrary) Settle(_ context.Context, q operations.SettleRequest) (operations.Change, error) {
+	l.seen <- q.Patches
+	return operations.Change{}, nil
+}
+
+func (l patchLibrary) Purge(_ context.Context, q operations.PurgeRequest) (operations.Purged, error) {
+	l.seen <- q.Patches
+	return operations.Purged{Scope: q.Scope}, nil
+}
+
+func TestTheLibraryGetsThePatchesOfTheProcess(t *testing.T) {
+	want := []string{"/site/first,part.yaml", "/site/second part.yaml"}
+	s := newSiteWithPatchFlag(t, strings.Join(want, "\n"), "operations")
+	lib := patchLibrary{seen: make(chan []string, 4)}
+	kerneltest.Mount(s.root, provides("aiops-test/patch-library", operations.Key, operations.Operations(lib)))
+	m, ctx := s.manager(), as(t.Context(), "ann")
+	const spec = "oci://registry.example/x:1"
+	_, err := m.Inspect(ctx, spec, "")
+	s.must(err)
+	ch, err := m.Install(ctx, def.InstallRequest{Spec: spec}, nil)
+	if !errors.Is(err, operations.ErrSubmission) || len(ch.IDs) != 1 {
+		t.Fatalf("Install = %+v, %v; want a submitted operation to settle", ch, err)
+	}
+	_, err = m.Operation(ctx, ch.IDs[0])
+	s.must(err)
+	r := def.PurgeRequest{Scope: conformance.Scope}
+	if _, err := m.Purge(ctx, r); !errors.Is(err, def.ErrApproval) {
+		t.Fatalf("Purge without approval = %v, want ErrApproval", err)
+	}
+	s.approve()
+	_, err = m.Purge(ctx, r)
+	s.must(err)
+	if n := len(lib.seen); n != 4 {
+		t.Fatalf("the library recorded %d calls, want four", n)
+	}
+	for _, op := range []string{"Inspect", "Install", "Settle", "Purge"} {
+		if got := <-lib.seen; !slices.Equal(got, want) {
+			t.Errorf("%s got patches %q, want %q", op, got, want)
 		}
 	}
 }

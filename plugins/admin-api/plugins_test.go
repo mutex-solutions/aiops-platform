@@ -224,6 +224,26 @@ func TestARefusalHasAStatusAndItsCauses(t *testing.T) {
 	}
 }
 
+// patched is a manager that refuses a change to a row controlled by a --patch file.
+type patched struct{ pluginmanager.Manager }
+
+func (patched) Disable(context.Context, string, pluginmanager.Told, ...string) (operations.Change, error) {
+	return operations.Change{}, fmt.Errorf("%w: git.yaml sets enabled of echo", operations.ErrLayer)
+}
+
+func TestALayerRefusalIsAConflict(t *testing.T) {
+	s := newSite(t, nil)
+	s.bind(root, tenants.PlatformAdmin)
+	kerneltest.Mount(s.root, kernel.Define(kernel.Plugin{ID: "aiops-test/patched", Provides: []kernel.AnyKey{pluginmanager.Key},
+		Apply: func(c *kernel.Context, _ any) error {
+			return pluginmanager.Key.Provide(c, pluginmanager.Manager(patched{}))
+		}}))
+	if code, as := s.lines(root, "POST "+plugins+"/disable", `{"row":"echo"}`); code != nethttp.StatusConflict || len(as) != 1 ||
+		!as[0].Error.Has(wire.CauseGit) || !as[0].Error.Has(wire.CauseRefused) {
+		t.Errorf("a Git-owned row: %d %+v; want 409 with git and refused", code, as)
+	}
+}
+
 // half is a manager one of whose indexes does not answer.
 type half struct{ pluginmanager.Manager }
 
