@@ -1440,35 +1440,6 @@ jobs:
           name: s7-exit-logs
           path: ${{ runner.temp }}/aiops-runtime/s7-exit-logs
 
-  token-load:
-    name: 300 tokens a second for five minutes
-    needs: changes
-    if: needs.changes.outputs.tier == 'full'
-    # ADR-002 and ADR-068, X5: make token-load measures the token endpoint of the release behind the
-    # pinned gateway proxy over PostgreSQL, all on this runner with what makes the load. The figure is
-    # in the log and in token-load.json; it has no threshold before S9b.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version: "1.26.8" # toolchain directive in go.mod
-      - name: Start test stores
-        run: |
-          make test-stores
-          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
-      - run: make token-load
-      - name: Keep the logs
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: token-load-logs
-          path: ${{ runner.temp }}/aiops-runtime/s7-exit-logs
-      - name: Stop test stores
-        if: always()
-        run: make test-stores-clean
-
   s8a-exit:
     name: S8a exit, a question to the agents
     needs: changes
@@ -1961,7 +1932,6 @@ jobs:
       - s5-exit
       - s7-exit-host
       - s7-exit
-      - token-load
       - s8a-exit
       - leg-a
       - legs-b-to-f

@@ -93,18 +93,27 @@ func targetBody(t testing.TB, mk, target string) string {
 }
 
 // ADR-064 decision 55: the CI jobs test, race, race-long, plugin-check, builder, builder-image, s6a-exit,
-// s1-suites, infra-suites, test-release, remote-runtime, systemd-units, s4a-exit, s5-exit, s7-exit-host, token-load,
-// leg-a and charts-install start the test stores through make test-stores after make container-runtime where the job runs it, append stores.env to $GITHUB_ENV, and end with an
-// always-run make test-stores-clean step. The exits of S2a and S2b and the compose part of that of S7
-// start none: their harness does, for the pipeline too. None of them adds a service container or --skip.
+// s1-suites, infra-suites, test-release, remote-runtime, systemd-units, s4a-exit, s5-exit, s7-exit-host, leg-a,
+// charts-install and the nightly token-load start test stores after container-runtime where the job runs it.
+// They append stores.env to $GITHUB_ENV and end with an always-run make test-stores-clean step.
+// The S2a and S2b exits and the Compose part of S7 start none: their harness does, for the pipeline too.
+// None of them adds a service container or --skip.
 func TestCITestStoresWiring(t *testing.T) {
 	b, err := os.ReadFile("../../.github/workflows/ci.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	ci := string(b)
-	for _, name := range []string{"test", "race", "race-long", "plugin-check", "builder", "builder-image", "s6a-exit", "s1-suites", "test-release", "remote-runtime", "systemd-units", "infra-suites", "s4a-exit", "s5-exit", "s7-exit-host", "token-load", "leg-a", "charts-install"} {
-		job := jobBlock(t, ci, name)
+	b, err = os.ReadFile("../../.github/workflows/token-load.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"test", "race", "race-long", "plugin-check", "builder", "builder-image", "s6a-exit", "s1-suites", "test-release", "remote-runtime", "systemd-units", "infra-suites", "s4a-exit", "s5-exit", "s7-exit-host", "leg-a", "charts-install", "token-load"} {
+		workflow := ci
+		if name == "token-load" {
+			workflow = string(b)
+		}
+		job := jobBlock(t, workflow, name)
 		steps := stepBlocks(job)
 		if len(steps) == 0 {
 			t.Errorf("%s: no steps", name)
