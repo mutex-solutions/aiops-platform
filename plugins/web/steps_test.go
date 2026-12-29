@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"strings"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -224,117 +223,158 @@ func TestAStreamWaitsForTheIncident(t *testing.T) {
 	}
 }
 
-func TestStreamsAreBounded(t *testing.T) {
-	s, d := withAgents(t)
-	s.investigated(d, "n-2", tools.PlatformActor, "")
-	b, other := signedIn(s, "operator"), signedIn(s, "viewer")
-	const path = "/ui/incidents/i-1/runs/n-2/steps"
-	ctx, leave := context.WithCancel(t.Context())
-	defer leave()
-	var open sync.WaitGroup
-	for range 4 {
-		open.Go(func() {
-			for ctx.Err() == nil { // a try below can have the place of one
-				b.sends(ctx, "GET", path, "")
-				time.Sleep(10 * time.Millisecond)
-			}
+// world is a row in a bubble of synctest, with a question that goes on for each of its people: run-<who>.
+type world struct {
+	*testing.T
+	clock *clockfake.Clock
+	store kv.KV
+	dir   tenants.Tenants
+	http  *httpfake.Fake
+}
+
+const issuer = "https://idp.example.com"
+
+// random is that of the cookie of who, and kept the key of the session in the store.
+func random(who string) string { return strings.Repeat(who[:1], 26) }
+
+func kept(who string) string {
+	sum := sha256.Sum256([]byte(random(who)))
+	return "session." + hex.EncodeToString(sum[:])
+}
+
+func streaming(t *testing.T, who ...string) *world {
+	t.Helper()
+	w := &world{T: t}
+	var registry identities.Registry
+	var authz tenants.Authz
+	root, d := kerneltest.New(t), newDesk()
+	people, dir := tenantsfake.New()
+	routes, at := httpfake.New()
+	clk, clock := clockfake.NewAt(start)
+	w.clock, w.http = clk, routes
+	values, store := kvfake.NewWith(clk.Now)
+	values.Modules(func(kernel.Entry, string) (launch.ModuleInfo, bool) { return launch.ModuleInfo{Scope: "web"}, true })
+	_, dial := dialerfake.New()
+	_, ids := identitiesfake.New()
+	kerneltest.Mount(root, dir, at, clock, store, dial, ids, d.plugin(),
+		kernel.Define(kernel.Plugin{ID: "aiops-test/reads", Inject: []kernel.Dep{kernel.Need(tenants.AuthzKey), kernel.Need(tenants.Key), kernel.Need(kv.Key), kernel.Need(identities.Key)},
+			Apply: func(c *kernel.Context, _ any) error {
+				authz, registry, w.dir, w.store = tenants.AuthzKey.Of(c), identities.Key.Of(c), tenants.Key.Of(c), kv.Key.Of(c)
+				return nil
+			}}))
+	row := root.Context().Intercept(composition.Key, composition.RowInfo{ID: "web"}).Plugin(web.Plugin, map[string]any{"publicURL": siteURL, "issuer": issuer, "clientID": "aiops", "clientSecret": "synthetic"})
+	settled(t, root, row)
+	routes.Identify(func(r *http.Request) (context.Context, bool) {
+		by, err := registry.Verify(r.Context(), r)
+		return identities.With(tenantsfake.As(r.Context(), by.Tenant()), by), err == nil
+	})
+	routes.Permit(func(ctx context.Context, p tenants.Permission) bool {
+		by, _ := identities.FromContext(ctx)
+		return authz.Check(ctx, by.Subject(), p) == nil
+	})
+	for _, who := range who {
+		people.Bind("acme", issuer+"#"+who, tenants.Operator)
+		if err := w.store.Set(tenantsfake.As(t.Context(), "acme"), kept(who), []byte(`{"i":"`+issuer+`","s":"`+who+`","v":true}`), 8*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		d.set(func() {
+			run := "run-" + who
+			d.recs[run] = &harnesses.Record{Task: harnesses.Task{Kind: harnesses.Ask, Question: "Why?", Actor: issuer + "#" + who, Run: run}, Started: start}
 		})
 	}
-	// try opens one more for a moment.
-	try := func(b *browser) int {
-		within, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-		defer cancel()
-		return b.sends(within, "GET", path, "").code
-	}
-	till := time.Now().Add(10 * time.Second)
-	for try(b) != http.StatusTooManyRequests {
-		if time.Now().After(till) {
-			t.Fatal("one person opens more than 4 streams")
+	return w
+}
+
+// gets asks for the page of the question of who, or with "/steps" for its stream, and sends the answer once it is whole.
+func (w *world) gets(ctx context.Context, who, of string) <-chan *http.Response {
+	r := httptest.NewRequestWithContext(ctx, "GET", "/ui/ask/run-"+who+of, nil)
+	r.AddCookie(&http.Cookie{Name: session, Value: tagged(w.T, "acme."+random(who))})
+	done := make(chan *http.Response, 1)
+	go func() { done <- w.http.Do(httpdef.Public, r) }()
+	return done
+}
+
+// A person has four streams at once, another person as many, and each that ends makes room for one.
+func TestStreamsAreBounded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := streaming(t, "alice", "robin")
+		type stream struct {
+			done  <-chan *http.Response
+			leave context.CancelFunc
 		}
-	}
-	if code := try(other); code != 200 {
-		t.Errorf("the stream of another person = %d", code)
-	}
-	if out := b.do("GET", "/ui/incidents/i-1"); out.code != 200 {
-		t.Errorf("the page beside the streams = %d", out.code)
-	}
-	leave()
-	open.Wait()
-	if code := try(b); code != 200 {
-		t.Errorf("a stream after the others have gone = %d", code)
-	}
+		open := func(who string) stream {
+			ctx, leave := context.WithCancel(t.Context())
+			done := w.gets(ctx, who, "/steps")
+			synctest.Wait() // until it waits for the next step, or has its answer
+			return stream{done, leave}
+		}
+		goes := func(name string, s stream) stream {
+			t.Helper()
+			select {
+			case out := <-s.done:
+				t.Fatalf("%s has ended with %d", name, out.StatusCode)
+			default:
+			}
+			return s
+		}
+		refused := func(name string) {
+			t.Helper()
+			s := open("alice")
+			defer s.leave()
+			select {
+			case out := <-s.done:
+				if out.StatusCode != http.StatusTooManyRequests || out.Header.Get("Retry-After") == "" {
+					t.Errorf("%s = %d, Retry-After %q", name, out.StatusCode, out.Header.Get("Retry-After"))
+				}
+			default:
+				t.Errorf("%s is a fifth one", name)
+			}
+		}
+		var all []stream
+		for range 4 {
+			all = append(all, goes("one of four", open("alice")))
+		}
+		refused("one more")
+		other := goes("that of another person", open("robin"))
+		if out := <-w.gets(t.Context(), "alice", ""); out.StatusCode != 200 {
+			t.Errorf("the page beside the streams = %d", out.StatusCode)
+		}
+		for _, s := range all {
+			s.leave()
+			if out := <-s.done; out.StatusCode != 200 {
+				t.Errorf("a stream whose reader left = %d", out.StatusCode)
+			}
+			next := goes("the one that has its place", open("alice"))
+			defer next.leave()
+			refused("one more after a change")
+		}
+		time.Sleep(time.Minute) // some beats
+		refused("one more after a minute")
+		goes("that of another person", other).leave()
+	})
 }
 
 // A stream shows signs of life, and ends with the session and with the role: within one beat of 15 seconds.
 func TestAStreamEndsWithTheSessionAndTheRole(t *testing.T) {
-	type world struct {
-		clock *clockfake.Clock
-		store kv.KV
-		dir   tenants.Tenants
-	}
-	const who, issuer = "alice", "https://idp.example.com"
-	random := strings.Repeat("a", 26)
-	sum := sha256.Sum256([]byte(random))
-	key := "session." + hex.EncodeToString(sum[:])
-	for name, stop := range map[string]func(context.Context, world) error{
-		"the session is over":   func(_ context.Context, w world) error { w.clock.Advance(9 * time.Hour); return nil },
-		"the person signed out": func(ctx context.Context, w world) error { return w.store.Delete(ctx, key) },
-		"the role is gone": func(ctx context.Context, w world) error {
+	const who = "alice"
+	for name, stop := range map[string]func(context.Context, *world) error{
+		"the session is over":   func(_ context.Context, w *world) error { w.clock.Advance(9 * time.Hour); return nil },
+		"the person signed out": func(ctx context.Context, w *world) error { return w.store.Delete(ctx, kept(who)) },
+		"the role is gone": func(ctx context.Context, w *world) error {
 			return w.dir.DeleteBinding(ctx, tenants.Binding{Subject: issuer + "#" + who, Role: tenants.Operator})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				var w world
-				var registry identities.Registry
-				var authz tenants.Authz
-				root, d := kerneltest.New(t), newDesk()
-				people, dir := tenantsfake.New()
-				routes, at := httpfake.New()
-				clk, clock := clockfake.NewAt(start)
-				w.clock = clk
-				kept, store := kvfake.NewWith(clk.Now)
-				kept.Modules(func(kernel.Entry, string) (launch.ModuleInfo, bool) { return launch.ModuleInfo{Scope: "web"}, true })
-				_, dial := dialerfake.New()
-				_, ids := identitiesfake.New()
-				kerneltest.Mount(root, dir, at, clock, store, dial, ids, d.plugin(),
-					kernel.Define(kernel.Plugin{ID: "aiops-test/reads", Inject: []kernel.Dep{kernel.Need(tenants.AuthzKey), kernel.Need(tenants.Key), kernel.Need(kv.Key), kernel.Need(identities.Key)},
-						Apply: func(c *kernel.Context, _ any) error {
-							authz, registry, w.dir, w.store = tenants.AuthzKey.Of(c), identities.Key.Of(c), tenants.Key.Of(c), kv.Key.Of(c)
-							return nil
-						}}))
-				row := root.Context().Intercept(composition.Key, composition.RowInfo{ID: "web"}).Plugin(web.Plugin, map[string]any{"publicURL": siteURL, "issuer": issuer, "clientID": "aiops", "clientSecret": "synthetic"})
-				if err := row.Await(t.Context()); err != nil {
-					t.Fatal(err)
-				}
-				synctest.Wait() // the row takes the definitions that it runs without, the agent among them, after it is ACTIVE
-				routes.Identify(func(r *http.Request) (context.Context, bool) {
-					by, err := registry.Verify(r.Context(), r)
-					return identities.With(tenantsfake.As(r.Context(), by.Tenant()), by), err == nil
-				})
-				routes.Permit(func(ctx context.Context, p tenants.Permission) bool {
-					by, _ := identities.FromContext(ctx)
-					return authz.Check(ctx, by.Subject(), p) == nil
-				})
-				people.Bind("acme", issuer+"#"+who, tenants.Operator)
-				acme := tenantsfake.As(t.Context(), "acme")
-				if err := w.store.Set(acme, key, []byte(`{"i":"`+issuer+`","s":"`+who+`","v":true}`), 8*time.Hour); err != nil {
-					t.Fatal(err)
-				}
-				d.set(func() {
-					d.recs["run-0001"] = &harnesses.Record{Task: harnesses.Task{Kind: harnesses.Ask, Question: "Why?", Actor: issuer + "#" + who, Run: "run-0001"}, Started: start}
-				})
-				r := httptest.NewRequestWithContext(t.Context(), "GET", "/ui/ask/run-0001/steps", nil)
-				r.AddCookie(&http.Cookie{Name: session, Value: tagged(t, "acme."+random)})
-				done := make(chan *http.Response, 1)
-				go func() { done <- routes.Do(httpdef.Public, r) }()
+				w := streaming(t, who)
+				done := w.gets(t.Context(), who, "/steps")
 				time.Sleep(46 * time.Second)
 				select {
 				case out := <-done:
 					t.Fatalf("the stream ended with %d while the session holds", out.StatusCode)
 				default:
 				}
-				if err := stop(acme, w); err != nil {
+				if err := stop(tenantsfake.As(t.Context(), "acme"), w); err != nil {
 					t.Fatal(err)
 				}
 				time.Sleep(15 * time.Second)
