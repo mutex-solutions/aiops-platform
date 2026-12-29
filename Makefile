@@ -29,7 +29,7 @@ s1-suites:
 	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
 	r=$$(mktemp -d); s=0; \
 	GOFLAGS='$(GOFLAGS) -race' GORACE="log_path=$$r/report" \
-		go test -count=1 ./test/failure-matrix/... ./test/recomposition/... ./test/loader-smoke/... || s=$$?; \
+		go test -count=1 -timeout 30m ./test/failure-matrix/... ./test/recomposition/... ./test/loader-smoke/... || s=$$?; \
 	GOFLAGS='$(GOFLAGS) -race' GORACE="log_path=$$r/report" \
 		go test -count=1 -run '^(TestInstallAndEnableReachARunningProcess|TestEnableOutcomesOnARunningProcess)$$' ./cmd/aiopsctl || s=$$?; \
 	go test -count=1 -run '^TestAnOperationOutlivesTheRowsOfItsRoute$$' ./cmd/aiopsctl || s=$$?; \
@@ -79,9 +79,9 @@ builder:
 	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
 	go mod download $(TOOLCHAIN) $(SPDXDATA) || exit 1; \
 	go run ./tools/spdxcorpus . || exit 1; \
-	out=$$(go test -count=1 -v -timeout 30m -run '^(TestBoringReading|TestStdNotices|TestLicenceReport|TestGRPCNeedsTheTag|TestToolchainLicenceFiles|TestThirdPartyJobsMigrator|TestReleaseBuildTakesContribModules|TestContribManifestListsEveryReleasePluginUnchanged|TestContribModuleMayNotRaiseAPin|TestSiteBuildStillRefusesTheContribOwner)$$' ./internal/builder 2>&1 && \
+	out=$$(go test -count=1 -v -timeout 90m -run '^(TestBoringReading|TestStdNotices|TestLicenceReport|TestGRPCNeedsTheTag|TestToolchainLicenceFiles|TestThirdPartyJobsMigrator|TestReleaseBuildTakesContribModules|TestContribManifestListsEveryReleasePluginUnchanged|TestContribModuleMayNotRaiseAPin|TestSiteBuildStillRefusesTheContribOwner)$$' ./internal/builder 2>&1 && \
 		go test -count=1 -v -timeout 10m -run '^TestTheContribDistributionInTheRepository$$' ./tools/plugingen 2>&1 && \
-		go test -count=1 -v -timeout 40m -run '^(TestDistBuildSignAndUse|TestTestRelease)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
+		go test -count=1 -v -timeout 120m -run '^(TestDistBuildSignAndUse|TestTestRelease)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && ! echo "$$out" | grep -q -- '--- SKIP' && \
 		[ $$(echo "$$out" | grep -c -- '--- PASS') -eq 13 ]
 
@@ -99,7 +99,7 @@ builder:
 builder-image:
 	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
 	go mod download $(TOOLCHAIN) && \
-	out=$$(go test -count=1 -v -timeout 40m -run '^TestReleaseAndBuilderImage$$' ./cmd/aiopsctl 2>&1); s=$$?; \
+	out=$$(go test -count=1 -v -timeout 90m -run '^TestReleaseAndBuilderImage$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && echo "$$out" | grep -q -- '--- PASS: TestReleaseAndBuilderImage'
 
 # `make contrib` holds the modules under contrib/ on every commit (08-profiles-roadmap-adrs.md
@@ -216,7 +216,7 @@ TEST_RELEASE ?= $(RUNTIME_DIR)/test-release.tar
 test-release:
 	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
 	go mod download $(TOOLCHAIN) && mkdir -p "$(dir $(TEST_RELEASE))" && \
-	out=$$(AIOPS_TEST_RELEASE= AIOPS_CASE_RELEASE="$(abspath $(TEST_RELEASE))" go test -count=1 -v -timeout 45m -run '^TestBuildTheTestRelease$$' ./cmd/aiopsctl 2>&1); s=$$?; \
+	out=$$(AIOPS_TEST_RELEASE= AIOPS_CASE_RELEASE="$(abspath $(TEST_RELEASE))" go test -count=1 -v -timeout 75m -run '^TestBuildTheTestRelease$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && echo "$$out" | grep -q -- '^--- PASS: TestBuildTheTestRelease' && ls -l "$(TEST_RELEASE)"
 
 # `make s2a-exit` is the S2a exit (ADR-060 decisions 30, 31 and 36): test/authoring builds
@@ -391,7 +391,7 @@ s7-exit-host token-load: pinned-gateway pinned-agent
 	@make --no-print-directory test-stores || exit 1; \
 	trap 'make --no-print-directory test-stores-clean' EXIT INT TERM; \
 	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
-	$(call S7_EXIT,$(if $(filter token-load,$@),30m,70m),$(if $(filter token-load,$@),TestTokenLoad,TestTheFirstTenantBehindTheGateway TestAHostBehindTheGateway))
+	$(call S7_EXIT,$(if $(filter token-load,$@),45m,120m),$(if $(filter token-load,$@),TestTokenLoad,TestTheFirstTenantBehindTheGateway TestAHostBehindTheGateway))
 s7-exit-compose: runtime-files machine-image
 	@if [ -f $(RUNTIME_DIR)/env ]; then set -a; . $(RUNTIME_DIR)/env; set +a; fi; \
 	export AIOPS_MACHINE_IMAGE="$(abspath $(FEDORA_DIR))/$(FEDORA_IMAGE)"; \
@@ -1154,7 +1154,7 @@ plugin-check: python-env
 		cp $(WHEELHOUSE)/grpcio-*.whl $(WHEELHOUSE)/protobuf-*.whl \
 			$(WHEELHOUSE)/opentelemetry_proto-*.whl $(WHEELHOUSE)/typing_extensions-*.whl \
 			$(PYLOCAL)/wheelhouse/aiops_sdk-*.whl examples/$$d/wheels/ || exit 1; done; \
-	out=$$(go test -count=1 -v -timeout 20m -run '^(TestPluginCheckOnEveryPlugin|TestPluginCheckFlagsForeignSchemaAndPolicy|TestBootOfEachPluginsRow)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
+	out=$$(go test -count=1 -v -timeout 60m -run '^(TestPluginCheckOnEveryPlugin|TestPluginCheckFlagsForeignSchemaAndPolicy|TestBootOfEachPluginsRow)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && ! echo "$$out" | grep -q -- '--- SKIP' && \
 		[ $$(echo "$$out" | grep -c -- '^--- PASS: Test') -eq 3 ]
 
@@ -1398,8 +1398,8 @@ check-steps:
 	@# The race-built tests of the operations library take 465 to 590 s beside two
 	@# other copies and nine runs of the line passed go test's default bound of ten
 	@# minutes under load (§4 (as), its closing paragraph). The package runs with
-	@# a bound of its own; every other package of the root module runs as before.
-	go test -race -short -count=1 $$(go list ./... | grep -v '/plugins/operations/internal/operations$$')
+	@# a bound of its own, and beside no other package of the root module.
+	go test -race -short -count=1 -timeout 30m $$(go list ./... | grep -v '/plugins/operations/internal/operations$$')
 	go test -race -short -count=1 -timeout 30m ./plugins/operations/internal/operations
 	cd sdk/kernel && go build ./... && go vet ./... && go test -race -count=1 ./...
 	cd sdk/testkit && go build ./... && go vet ./... && go test -race -count=1 ./...

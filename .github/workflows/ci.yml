@@ -28,6 +28,9 @@ concurrency:
   group: ci-${{ github.event_name }}-${{ github.event_name != 'push' && github.ref || github.run_id }}
   cancel-in-progress: true
 
+# A timeout ends a job that hangs and measures nothing. It is about three times the longest run seen, or more,
+# since a pull request from outside runs on four processors (ADR-064, the note of 2026-12-29).
+
 env:
   GOTOOLCHAIN: local
   # Every build has the tag grpcnotrace, which drops golang.org/x/net/trace and the two
@@ -99,8 +102,8 @@ jobs:
 
   test:
     name: Build, vet, race tests
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 50
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 75
     env:
       AIOPS_TEST_DATABASE: memory # as infra-suites: no case of it measures the disk of the runner
     steps:
@@ -764,8 +767,8 @@ jobs:
     # A job of its own since 2026-12-24, as race-long is (the note of that date in ADR-064): the race
     # tests of the root module left the test job with the packages of S4a to S7. It leaves out the
     # packages of RACE_LONG, and race-long runs those alone.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 45
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 100
     env:
       AIOPS_TEST_DATABASE: memory # as infra-suites: no case of it measures the disk of the runner
     steps:
@@ -791,7 +794,7 @@ jobs:
       # minutes under load (§4 (as), its closing paragraph). The package runs with
       # a bound of its own.
       - run: |
-          go test -race -short -count=1 $(go list ./... | grep -vE "$RACE_LONG" | grep -v '/plugins/operations/internal/operations$')
+          go test -race -short -count=1 -timeout 30m $(go list ./... | grep -vE "$RACE_LONG" | grep -v '/plugins/operations/internal/operations$')
           go test -race -short -count=1 -timeout 30m ./plugins/operations/internal/operations
       - name: Stop test stores
         if: always()
@@ -799,11 +802,10 @@ jobs:
 
   race-long:
     name: Race tests of the root module, the four long packages
-    # The packages with the most cases that wait or build run two at a time, since each has the ten
-    # minutes that go test gives it, and the connections of the one database are for two. -short is
-    # said at the job race.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 45
+    # The packages with the most cases that wait or build, each with a bound of its own in place of the
+    # ten minutes of go test, which smokeboot has reached. -short is said at the job race.
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 75
     env:
       AIOPS_TEST_DATABASE: memory # as infra-suites: no case of it measures the disk of the runner
     steps:
@@ -822,7 +824,7 @@ jobs:
           make test-stores
           cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       # One package at a time: smokeboot measures how fast a site is, and the builder took its processors.
-      - run: go test -race -short -count=1 -p 1 $(go list ./... | grep -E "$RACE_LONG")
+      - run: go test -race -short -count=1 -timeout 30m -p 1 $(go list ./... | grep -E "$RACE_LONG")
       - name: Stop test stores
         if: always()
         run: make test-stores-clean
@@ -833,8 +835,8 @@ jobs:
     if: needs.changes.outputs.tier == 'full'
     # A job of its own since 2026-12-24: the step took ten minutes of the test job, which
     # passed its 50 minutes (the note of that date in ADR-064).
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 50
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -878,8 +880,8 @@ jobs:
     # this job; there is no list of known deviations (ADR-059 decisions 12 to 15).
     # ADR-063 decisions 20 and 29: the failure matrix runs every cell whose step is S1,
     # S2b, S3 or S5, including all five S2b cells without marks.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 30
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -931,8 +933,8 @@ jobs:
     # decision 38); and from S6a the builds of aiops-contrib from a contrib input (ADR-044;
     # see the builder target of the Makefile). Nothing is pushed or published.
     # The Python template runs in the templates job, not on this test release.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 100
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Room on a runner of GitHub
@@ -964,8 +966,8 @@ jobs:
     # runner's container runtime and compared with the local path (see the builder-image
     # target of the Makefile). The registry is the case's own, on the loopback interface;
     # nothing is pushed or published, and the pulled image is removed.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 50
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Room on a runner of GitHub
@@ -1079,8 +1081,8 @@ jobs:
     # of this job, and fail unless it is that file, passes dist use, and is of their own checkout
     # (test/release). No other job waits for this one, and none builds this release a second time
     # but builder, whose case is the build. TestWhoTakesTheTestRelease holds both.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 50
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 100
     env:
       AIOPS_TEST_DATABASE: memory # no suite of a plugin measures the disk of the runner
     outputs:
@@ -1378,8 +1380,8 @@ jobs:
     # release, the pinned proxy and the pinned agent, each fetched by SHA-256, run as processes, and
     # recorders stand in for the four stores. Race-built, servers included; a race report or a
     # skip fails the job. Nothing is pushed or published.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 80
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 150
     env:
       AIOPS_TEST_DATABASE: memory # no case of it measures the disk of the runner
     steps:
@@ -1660,8 +1662,8 @@ jobs:
     # server chart and the agent chart with them, and removes the cluster. Every row of the server
     # is ACTIVE there, the first tenant is made through the gateway, and an upgrade keeps the home
     # and the files of the gateway. Nothing is pushed.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 100
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Room on a runner of GitHub
@@ -1854,8 +1856,8 @@ jobs:
     # ADR-064 decisions 36 and 55: the PostgreSQL 16.15 image is pinned by digest here
     # (the register's entry) and started by tools/teststores on the runner's container
     # runtime, never as a service container; no local container-runtime or sudo step.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 45
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !endsWith(github.event.pull_request.user.login, '[bot]'))) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 75
     # One part of make infra-suites in each job; TestInfraSuitesPartsAreTheFullList holds
     # the parts to the full list. A part that fails stops no other.
     strategy:

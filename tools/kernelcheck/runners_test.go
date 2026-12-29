@@ -40,8 +40,8 @@ func TestEachJobHasItsRunner(t *testing.T) {
 		}
 	}
 	for job, want := range map[string]string{
-		"race":      `go test -race -short -count=1 $(go list ./... | grep -vE "$RACE_LONG" | grep -v '/plugins/operations/internal/operations$')`,
-		"race-long": `go test -race -short -count=1 -p 1 $(go list ./... | grep -E "$RACE_LONG")`,
+		"race":      `go test -race -short -count=1 -timeout 30m $(go list ./... | grep -vE "$RACE_LONG" | grep -v '/plugins/operations/internal/operations$')`,
+		"race-long": `go test -race -short -count=1 -timeout 30m -p 1 $(go list ./... | grep -E "$RACE_LONG")`,
 	} {
 		if all := commandsOf(t, "../../.github/workflows/ci.yml", "  "+job+":"); !slices.Contains(all, want) {
 			t.Errorf("the job %s runs %q, and not %q", job, all, want)

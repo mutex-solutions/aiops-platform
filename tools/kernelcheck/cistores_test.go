@@ -205,7 +205,7 @@ type infraCase struct {
 
 // infraSuite is the case that runs the named tests of a package and no other.
 func infraSuite(pkg string, names ...string) infraCase {
-	return infraCase{cmd: "go test -race -count=1 -v -run ^(" + strings.Join(names, "|") + ")$ " + pkg, names: names}
+	return infraCase{cmd: "go test -race -count=1 -timeout 30m -v -run ^(" + strings.Join(names, "|") + ")$ " + pkg, names: names}
 }
 
 const smokeboot = "./cmd/aiopsctl/smokeboot"
@@ -218,7 +218,7 @@ const noDSN = "AIOPS_TEST_DSN= AIOPS_TEST_EMBEDDED=1 "
 var infraSuites = []infraCase{
 	{cmd: "go test -count=1 ./internal/container ./tools/teststores"},
 	{cmd: "go test -count=1 -v -run ^TestObjectStoreAnswersOnS3$ ./tools/teststores", names: []string{"TestObjectStoreAnswersOnS3"}},
-	{cmd: "go -C sdk/testkit test -race -count=1 -v -run OnDSN$ ./sqlfake", names: []string{
+	{cmd: "go -C sdk/testkit test -race -count=1 -timeout 30m -v -run OnDSN$ ./sqlfake", names: []string{
 		"TestOpenOnDSN",
 		"TestProvisionSchemaOnDSN",
 		"TestTwoInstancesOnOneServerOnDSN",
@@ -237,7 +237,7 @@ var infraSuites = []infraCase{
 		"TestAReaderSeesTheViewsAloneOnDSN",
 		"TestAPlainViewShowsAReaderNoOtherTenantOnDSN",
 	}},
-	{cmd: "AIOPS_TEST_DSN= AIOPS_TEST_EMBEDDED=1 go -C sdk/testkit test -race -count=1 -v -run ^(TestOpenOnEmbedded|TestConformanceOnEmbedded|TestTwoInstancesOnEmbedded|TestProvisionSchemaOnDSN|TestFourKeysOnDSN|TestTypedOperationsOnDSN|TestBadMigrationRollsBackOnDSN|TestProvisionThroughAMigratorOnDSN|TestAFileReachesTheRowsOfEveryTenantOnDSN|TestApplyNamespaceAfterAnEndBetweenStepsOnDSN|TestNamespaceVersionsAndRightsOnDSN|TestGrantNamespaceRunsAgainAfterADeadlockOnDSN|TestTwoInstancesOfAnEventsProviderOnDSN|TestForMakesWhatThePluginDeclaresOnDSN|TestStopLeavesNoProcess|TestServerEndsWithItsProcess)$ ./sqlfake/...", names: []string{
+	{cmd: "AIOPS_TEST_DSN= AIOPS_TEST_EMBEDDED=1 go -C sdk/testkit test -race -count=1 -timeout 30m -v -run ^(TestOpenOnEmbedded|TestConformanceOnEmbedded|TestTwoInstancesOnEmbedded|TestProvisionSchemaOnDSN|TestFourKeysOnDSN|TestTypedOperationsOnDSN|TestBadMigrationRollsBackOnDSN|TestProvisionThroughAMigratorOnDSN|TestAFileReachesTheRowsOfEveryTenantOnDSN|TestApplyNamespaceAfterAnEndBetweenStepsOnDSN|TestNamespaceVersionsAndRightsOnDSN|TestGrantNamespaceRunsAgainAfterADeadlockOnDSN|TestTwoInstancesOfAnEventsProviderOnDSN|TestForMakesWhatThePluginDeclaresOnDSN|TestStopLeavesNoProcess|TestServerEndsWithItsProcess)$ ./sqlfake/...", names: []string{
 		"TestOpenOnEmbedded",
 		"TestConformanceOnEmbedded",
 		"TestTwoInstancesOnEmbedded",
@@ -277,11 +277,11 @@ var infraSuites = []infraCase{
 		"TestSQLDriverWaitsForRolesAndNamespacesOnDSN", "TestParticipantWithoutSchemaReachesNoTableByNameOnDSN",
 		"TestCatalogOfTheBinaryIsCheckedOnDSN", "TestFullPoolHoldsUpNoCheckOnDSN", "TestNoTenantReachesNoRowOnDSN",
 		"TestMigrationEndsWithItsConsumerOnDSN", "TestTwoPacksReadOnlyTheirOwnOnDSN"),
-	{cmd: "go test -race -count=1 -v -run ^(TestConformance)$ ./plugins/sql-postgres ./plugins/sql-platform ./plugins/kv-postgres ./plugins/limiter ./plugins/jobs-queue ./plugins/events-outbox ./test/dist/plugins/events-poll ./plugins/secrets ./plugins/llm-gateway ./plugins/notifications ./plugins/signal-core ./plugins/compliance ./plugins/agent-runs ./plugins/casefile ./plugins/paging", names: []string{"TestConformance"}, passes: 15},
+	{cmd: "go test -race -count=1 -timeout 30m -v -run ^(TestConformance)$ ./plugins/sql-postgres ./plugins/sql-platform ./plugins/kv-postgres ./plugins/limiter ./plugins/jobs-queue ./plugins/events-outbox ./test/dist/plugins/events-poll ./plugins/secrets ./plugins/llm-gateway ./plugins/notifications ./plugins/signal-core ./plugins/compliance ./plugins/agent-runs ./plugins/casefile ./plugins/paging", names: []string{"TestConformance"}, passes: 15},
 	infraSuite("./plugins/blob-s3", "TestConformance"),
-	{cmd: "go test -race -count=1 -v -run ^(TestConformance)$ ./plugins/config-refs ./plugins/durable ./plugins/http-server ./plugins/kek-local-file ./plugins/tenant-handle ./test/dist/plugins/kv-test", names: []string{"TestConformance"}, passes: 6},
+	{cmd: "go test -race -count=1 -timeout 30m -v -run ^(TestConformance)$ ./plugins/config-refs ./plugins/durable ./plugins/http-server ./plugins/kek-local-file ./plugins/tenant-handle ./test/dist/plugins/kv-test", names: []string{"TestConformance"}, passes: 6},
 	infraSuite("./plugins/telemetry", "TestMetricsConformance", "TestTracerConformance"),
-	{cmd: "go -C sdk test -race -count=1 -v -run ^(TestConformance)$ ./def/blob/v0/fake ./def/configrefs/v0/fake ./def/durable/v0/fake ./def/events/v0/fake ./def/http/v0/fake ./def/jobs/v0/fake ./def/kek/v0/fake ./def/kv/v0/fake ./def/limiter/v0/fake ./def/metrics/v0/fake ./def/secrets/v0/fake ./def/tenants/v0/fake ./def/tracer/v0/fake", names: []string{"TestConformance"}, passes: 13},
+	{cmd: "go -C sdk test -race -count=1 -timeout 30m -v -run ^(TestConformance)$ ./def/blob/v0/fake ./def/configrefs/v0/fake ./def/durable/v0/fake ./def/events/v0/fake ./def/http/v0/fake ./def/jobs/v0/fake ./def/kek/v0/fake ./def/kv/v0/fake ./def/limiter/v0/fake ./def/metrics/v0/fake ./def/secrets/v0/fake ./def/tenants/v0/fake ./def/tracer/v0/fake", names: []string{"TestConformance"}, passes: 13},
 	infraSuite(smokeboot,
 		"TestShippedRefsReachTheStoreOnS3"),
 	infraSuite("./test/internal/exitenv", "TestObjectsOfABusyBucketOnS3"),
@@ -455,8 +455,8 @@ var infraSuites = []infraCase{
 	infraSuite("./cmd/aiopsctl", "TestSecretRefInTheCliProfile"),
 	infraSuite("./test/recomposition", "TestASecondCommitterIsRefusedAndNamesComposer", "TestALostLeaseDropsReadiness", "TestAHolderWithoutItsSessionCommitsNothing", "TestAGenerationThatRestartsSqlPlatformKeepsTheLock", "TestRestoreIsAudited", "TestJudgeFailureRollsBack", "TestJudgeRunsAgainAfterTheRollback"),
 	infraSuite("./test/dist/plugins/load/internal/core", "TestDoIsIdempotentByID", "TestRowsShowWhatAProviderLoses", "TestDoneLeavesNoResultOut", "TestHoldNeedsEveryPart"),
-	{cmd: "go test -race -count=1 -v -run ^TestRestartShort$/^sql-postgres$ ./test/infra", names: []string{"TestRestartShort/sql-postgres"}},
-	{cmd: "go test -race -count=1 -v -run ^TestRestartShort$/^http-server$ ./test/infra", names: []string{"TestRestartShort/http-server"}},
+	{cmd: "go test -race -count=1 -timeout 30m -v -run ^TestRestartShort$/^sql-postgres$ ./test/infra", names: []string{"TestRestartShort/sql-postgres"}},
+	{cmd: "go test -race -count=1 -timeout 30m -v -run ^TestRestartShort$/^http-server$ ./test/infra", names: []string{"TestRestartShort/http-server"}},
 	infraSuite("./test/infra", "TestRestartFaults"),
 	infraSuite("./test/infra", "TestEventsPullSuiteOnDSN", "TestEventFaultsOnDSN"),
 	infraSuite("./test/dist",
@@ -465,7 +465,7 @@ var infraSuites = []infraCase{
 		"TestAUsedApprovalStaysUsedOnDSN", "TestAFailedGenerationRestoresTheFiles"),
 	infraSuite("./test/dist/plugins/events-poll", "TestRelayOnDSN", "TestSubscriberLeavesInAnOutageOnDSN"),
 	infraSuite("./test/spike/s3/onetx", "TestMeasureCommandOnDSN", "TestProbesSeeAWayOutOnDSN"),
-	{cmd: "go -C sdk test -race -count=1 -v -run ^(TestCheckCatalogRefusesMissingTableAndColumnOnDSN|TestUpsertWithoutTenantIndexRefusedOnDSN)$ ./def/sql/v0/driver", names: []string{
+	{cmd: "go -C sdk test -race -count=1 -timeout 30m -v -run ^(TestCheckCatalogRefusesMissingTableAndColumnOnDSN|TestUpsertWithoutTenantIndexRefusedOnDSN)$ ./def/sql/v0/driver", names: []string{
 		"TestCheckCatalogRefusesMissingTableAndColumnOnDSN", "TestUpsertWithoutTenantIndexRefusedOnDSN",
 	}},
 	infraSuite("./plugins/sql-postgres", "TestRolePoolIsResetOnSchemaNotice", "TestTheProbeAsksTheDatabaseOnDSN"),
@@ -475,17 +475,17 @@ var infraSuites = []infraCase{
 	infraSuite("./lab/app", "TestTheShopSellsOnDSN", "TestTheSwitchesOnDSN", "TestTheArchiveOnDSN", "TestAWrongSettingEndsTheShopOnDSN"),
 	infraSuite("./lab/run/live", "TestALiveReadingOnDSN"),
 	infraSuite("./test/contrib", "TestSelfHostFullBootsAlikeOnBothImagesOnDSN", "TestARowKeepsItsObjectInTheDirectoryOnDSN"),
-	{cmd: noDSN + "go test -race -count=1 -v -run ^(TestSmokeWithNoDSNUsesTheEngine)$ " + smokeboot, names: []string{"TestSmokeWithNoDSNUsesTheEngine"}},
-	{cmd: noDSN + "go test -race -count=1 -v -run ^(TestEventsOutboxDatabaseCrashOnEmbedded)$ " + smokeboot, names: []string{"TestEventsOutboxDatabaseCrashOnEmbedded"}},
-	{cmd: noDSN + "go test -race -count=1 -v -run ^(TestBootsTheShippedDevProfile)$ ./cmd/aiops", names: []string{"TestBootsTheShippedDevProfile"}},
-	{cmd: noDSN + "go test -race -count=1 -v -run ^TestPluginCheckOnEveryPlugin$/^plugins$/^durable$ ./cmd/aiopsctl", names: []string{"TestPluginCheckOnEveryPlugin/plugins/durable"}},
+	{cmd: noDSN + "go test -race -count=1 -timeout 30m -v -run ^(TestSmokeWithNoDSNUsesTheEngine)$ " + smokeboot, names: []string{"TestSmokeWithNoDSNUsesTheEngine"}},
+	{cmd: noDSN + "go test -race -count=1 -timeout 30m -v -run ^(TestEventsOutboxDatabaseCrashOnEmbedded)$ " + smokeboot, names: []string{"TestEventsOutboxDatabaseCrashOnEmbedded"}},
+	{cmd: noDSN + "go test -race -count=1 -timeout 30m -v -run ^(TestBootsTheShippedDevProfile)$ ./cmd/aiops", names: []string{"TestBootsTheShippedDevProfile"}},
+	{cmd: noDSN + "go test -race -count=1 -timeout 30m -v -run ^TestPluginCheckOnEveryPlugin$/^plugins$/^durable$ ./cmd/aiopsctl", names: []string{"TestPluginCheckOnEveryPlugin/plugins/durable"}},
 	infraSuite("./cmd/aiopsctl", "TestBootOfEachPluginsRow"),
 	infraSuite("./test/independence", "TestTheReleaseBootsWithoutEachUpstreamBundleOnDSN", "TestThePythonToolPassesItsSuite", "TestAPythonToolIsARemotePluginOnDSN", "TestAHarnessIsSwappedLiveAndBackOnDSN"),
-	{cmd: "go test -race -count=1 -v -run ^TestPluginCheckOnEveryPlugin$/^plugins$/^(durable|sql-postgres|sql-platform|tenant-handle|kek-local-file|secrets|limiter|blob-s3)$ ./cmd/aiopsctl", names: []string{
+	{cmd: "go test -race -count=1 -timeout 30m -v -run ^TestPluginCheckOnEveryPlugin$/^plugins$/^(durable|sql-postgres|sql-platform|tenant-handle|kek-local-file|secrets|limiter|blob-s3)$ ./cmd/aiopsctl", names: []string{
 		"TestPluginCheckOnEveryPlugin/plugins/durable", "TestPluginCheckOnEveryPlugin/plugins/sql-postgres", "TestPluginCheckOnEveryPlugin/plugins/sql-platform", "TestPluginCheckOnEveryPlugin/plugins/tenant-handle",
 		"TestPluginCheckOnEveryPlugin/plugins/kek-local-file", "TestPluginCheckOnEveryPlugin/plugins/secrets", "TestPluginCheckOnEveryPlugin/plugins/limiter", "TestPluginCheckOnEveryPlugin/plugins/blob-s3",
 	}},
-	{cmd: "MATRIX_STEP=S3 go test -race -count=1 -v -run ^(TestFailureMatrix|TestKernelDBOutage|TestGiveUpOnARealProvider)$ ./test/failure-matrix", names: []string{"TestFailureMatrix", "TestKernelDBOutage", "TestGiveUpOnARealProvider"}},
+	{cmd: "MATRIX_STEP=S3 go test -race -count=1 -timeout 30m -v -run ^(TestFailureMatrix|TestKernelDBOutage|TestGiveUpOnARealProvider)$ ./test/failure-matrix", names: []string{"TestFailureMatrix", "TestKernelDBOutage", "TestGiveUpOnARealProvider"}},
 }
 
 // infraRun runs argv at the root of the repository with a go that answers each listed case
