@@ -3299,7 +3299,7 @@ plugins:
         properties: {}
         type: object
       durable:
-        - {catalog: 0a7505e9393938aab04ba4850bfae62b953fa7fca5b683c30c6a61e398abf371, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
+        - {catalog: 0a7505e9393938aab04ba4850bfae62b953fa7fca5b683c30c6a61e398abf371, kind: schema, migrations: [{kind: expand, version: 1}, {kind: expand, version: 2}], migrator: false, platformTables: [], version: 2}
         - {class: investigate, kind: jobKind, name: investigate}
         - {class: reconcile, kind: jobKind, name: withdraw}
       requires:
@@ -3318,7 +3318,7 @@ plugins:
           sql: ["0.2"]
           tenants: ["0.3"]
           tenanttrees: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"audit":{"version":"0.1"},"clock":{"version":"0.1"},"composition":{"version":"0.4"},"events":{"version":"0.2"},"incidents":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"jobs":{"version":"0.2"},"launch":{"version":"0.9"},"metrics":{"version":"0.1"},"routing":{"version":"0.1"},"signals":{"version":"0.1"},"sql":{"version":"0.2"},"tenants":{"version":"0.3"},"tenanttrees":{"version":"0.1"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"4a148d34f257398502cce442769c511939f70491f18a314c61a2dcb710bb45e2"},"name":"aiops/casefile@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"audit":{"version":"0.1"},"clock":{"version":"0.1"},"composition":{"version":"0.4"},"events":{"version":"0.2"},"incidents":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"jobs":{"version":"0.2"},"launch":{"version":"0.9"},"metrics":{"version":"0.1"},"routing":{"version":"0.1"},"signals":{"version":"0.1"},"sql":{"version":"0.2"},"tenants":{"version":"0.3"},"tenanttrees":{"version":"0.1"}},"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"0952c76a821ac131e720e59d328101dbe7171424f76c027c3b4a2a51c0ee3be2"},"name":"aiops/casefile@0.1.0"}]}'
   aiops/change-hub:
     package: github.com/mutex-solutions/aiops-platform/plugins/change-hub
     manifest: |

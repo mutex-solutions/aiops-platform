@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	changes "github.com/mutex-solutions/aiops-platform/sdk/def/changes/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/changes/v0/conformance"
@@ -23,6 +24,7 @@ import (
 	httpfake "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0/fake"
 	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
 	identitiesfake "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0/fake"
+	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/entity"
@@ -230,6 +232,38 @@ func TestARequestOverTheRouteIsOneInTheProcess(t *testing.T) {
 	if got := answers[entry](s, "acme vic", "GET /v1/changes/"+c.ID, "", 200); got.State != "applied" || got.Receipt == nil || got.Receipt.Ref != "r-1" || got.Receipt.Detail != "3 replicas" {
 		t.Errorf("the applied change reads %+v", got)
 	}
+}
+
+func TestTheSenderChangeHasItsOwnLedgerEntry(t *testing.T) {
+	s := newRouted(t)
+	cluster, err := entity.New(entity.Cluster, "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	namespace, err := entity.New(entity.Namespace, "prod", "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := s.clock.Now().UTC().Truncate(time.Second).Add(-time.Minute)
+	targets := []entity.Ref{namespace, cluster}
+	s.lands("acme", "gitops", signals.Signal{Kind: signals.Change, State: signals.Firing, SourceID: "storefront", IdempotencyKey: "storefront-r1", StartsAt: at,
+		Targets: targets, Change: &signals.ChangeDetail{Source: "argo-cd", App: "storefront", Revision: "r1", Outcome: signals.Synced, Summary: "sync finished"}})
+	list, err := s.hub.Candidates(s.as("acme"), changes.Scope{Key: namespace, Began: at})
+	if err != nil || len(list.List) != 1 {
+		t.Fatalf("the ledger candidates are %+v, %v", list, err)
+	}
+	id := list.List[0].ID
+	route := "GET /v1/changes/" + id
+	type external struct {
+		ID, Source, App, Revision, Outcome, Actor, Summary string
+		Targets                                            []entity.Ref
+		At                                                 time.Time
+	}
+	got := answers[external](s, "acme vic", route, "", 200)
+	if got.ID != id || got.Source != "argo-cd" || got.App != "storefront" || got.Revision != "r1" || got.Outcome != "synced" || got.Actor != "automation" || got.Summary != "sync finished" || !slices.Equal(got.Targets, targets) || !got.At.Equal(at) {
+		t.Errorf("the reported change reads %+v", got)
+	}
+	s.wants("globex vic", route, "", 404, changes.ErrUnknown.Error())
 }
 
 // A body says what is asked for and nothing else: who asks is the caller, the tenant is that of the

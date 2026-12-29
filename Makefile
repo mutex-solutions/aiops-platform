@@ -419,7 +419,7 @@ s7-exit-compose: runtime-files machine-image
 # of the compose file. The run is in model-run.json.
 S8A_EXIT_LOGS ?= $(RUNTIME_DIR)/s8a-exit-logs
 S8A_HOST      := TestTheSuiteOnThreeHarnesses TestTheQuestionOnAReplayedModel TestTheQuestionOnTheRemoteHarness TestTheComposeFile \
-	TestTheShippedProfilesAreWhole TestAnIncidentIsRepaired TestTheGraverIncidentGoesFirst TestASiteOfTheInstallGuide \
+	TestTheShippedProfilesAreWhole TestAnIncidentIsRepaired TestASyncIsCitedInTheAnswer TestTheGraverIncidentGoesFirst TestASiteOfTheInstallGuide \
 	TestTheTableIsWhole TestARunThatNobodyBars TestBypass TestFailureMatrix TestTierV0 TestTheCommandMakesTheReading
 S8A_COMPOSE   := TestTheQuestionOnAReplayedModel TestTheQuestionOnTheRemoteHarness TestTheTracesToolOnItsStore
 S8A_MODEL     := TestTheQuestionOnALocalModel
