@@ -77,10 +77,10 @@ func (c Client) token(inv commands.Invocation) (string, error) {
 	return raw, nil
 }
 
-// Ask makes one request of the route and hands each step to step. It returns the id of the run once the
-// site has said it, also with an error, and the result at the end of the run. It follows no redirect,
-// which would carry the question elsewhere.
-func (c Client) Ask(ctx context.Context, inv commands.Invocation, method, path string, body any, step func(*harnesses.Written)) (run string, end *harnesses.Result, err error) {
+// Ask makes one request of the route and hands the id of the run to began, once the site has said it, and each
+// step to step. It returns the id too, also with an error, and the result at the end of the run, nil for a DELETE.
+// It follows no redirect, which would carry the question elsewhere.
+func (c Client) Ask(ctx context.Context, inv commands.Invocation, method, path string, body any, began func(run string), step func(*harnesses.Written)) (run string, end *harnesses.Result, err error) {
 	at, _ := inv.Env(URLVariable)
 	if at = cmp.Or(at, c.URL); at == "" {
 		return "", nil, fmt.Errorf("no address of a site: set %s, or url of the row command-ask", URLVariable)
@@ -116,6 +116,9 @@ func (c Client) Ask(ctx context.Context, inv commands.Invocation, method, path s
 		return "", nil, err
 	}
 	defer func() { _ = got.Body.Close() }()
+	if method == http.MethodDelete && got.StatusCode == http.StatusNoContent {
+		return "", nil, nil
+	}
 	if got.StatusCode != http.StatusOK || !strings.HasPrefix(got.Header.Get("Content-Type"), "text/event-stream") {
 		return "", nil, refused(got)
 	}
@@ -135,8 +138,10 @@ func (c Client) Ask(ctx context.Context, inv commands.Invocation, method, path s
 		var is struct{ Run, Error string }
 		switch name {
 		case "run":
-			err = json.Unmarshal([]byte(value), &is)
-			run = is.Run
+			if err = json.Unmarshal([]byte(value), &is); err == nil {
+				run = is.Run
+				began(run)
+			}
 		case "step":
 			s := &harnesses.Written{}
 			if err = json.Unmarshal([]byte(value), s); err == nil {

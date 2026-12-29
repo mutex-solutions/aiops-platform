@@ -7,15 +7,17 @@
 //
 //	POST /v1/ask         chat.ask   {"question", "pillar", "subject", "follows"}; question alone is needed
 //	GET  /v1/ask/{run}   chat.ask   the run again, from its first step or behind ?after=<seq>
+//	DELETE /v1/ask/{run} chat.ask   cancels the run; 409 where another process works it
 //
-// Both answer with server-sent events, each of one line of JSON: "run" {"run"} first, "step" for each
+// The first two answer with server-sent events, each of one line of JSON: "run" {"run"} first, "step" for each
 // step of the run as it is written (harnesses.Written), and "end" with its result (harnesses.Result). A
 // question that cannot start now is refused before the first event, with 429 or 503, why, and when to
 // try again.
 //
-// Where the process of the route works the run, a client that leaves cancels it, and where another
-// process does, the run goes on and GET has it. A run is shown to the caller who asked and to nobody
-// else, since what it read is what that caller may.
+// A client that leaves once it has the event "run" leaves the run to go on, and GET has it. DELETE ends it,
+// and else its deadline does: it has its slot, its budget and its caps like any other (ADR-051, the addition of
+// 2026-12-29). A client that leaves before that event cancels a run of this process, which nobody could
+// find. A run is shown to the caller who asked and to nobody else, since what it read is what that caller may.
 package askapi
 
 import (
@@ -27,6 +29,7 @@ import (
 	"log/slog"
 	nethttp "net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	harnesses "github.com/mutex-solutions/aiops-platform/sdk/def/harnesses/v0"
@@ -45,6 +48,7 @@ const (
 	maxBody = harnesses.MaxQuestion + 4<<10 // of a request, in bytes
 	beat    = 15 * time.Second              // between two signs of life of a stream, for the proxies on its way
 	patient = 2 * beat                      // how long one event may take to leave, to a client that reads slowly
+	look    = time.Second                   // how often the route asks whether a run has begun, whose id the client then gets
 )
 
 // Config is the row config.
@@ -65,7 +69,7 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 	},
 	Apply: func(c *kernel.Context, cfg *Config) error {
 		a := &api{c: c, runs: harnesses.Key.Of(c), pillar: cfg.Pillar, log: kernel.LoggerKey.Of(c).For(c)}
-		for pattern, do := range map[string]nethttp.HandlerFunc{"POST /v1/ask": a.ask, "GET /v1/ask/{run}": a.again} {
+		for pattern, do := range map[string]nethttp.HandlerFunc{"POST /v1/ask": a.ask, "GET /v1/ask/{run}": a.again, "DELETE /v1/ask/{run}": a.cancel} {
 			if err := httpdef.Key.Of(c).Handle(c, httpdef.Route{Listener: httpdef.Public, Pattern: pattern, Permission: tenants.ChatAsk, Handler: do}); err != nil {
 				return err
 			}
@@ -79,6 +83,7 @@ type api struct {
 	runs   harnesses.Registry
 	pillar string
 	log    *slog.Logger
+	going  sync.Map // the context.CancelFunc of each run that this process works for the route, by its id
 }
 
 // question is the body of a POST.
@@ -119,20 +124,27 @@ func (a *api) ask(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 	defer leave()
-	// The run is followed from its rows, whichever process works it.
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
+	// The run ends with the row, and not with the request.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	a.going.Store(t.Run, cancel)
+	done := func() { a.going.Delete(t.Run); cancel() }
 	refused := make(chan error, 1)
-	if !a.start("a question", func(context.Context) error { // ctx ends with the row
+	if !a.start("a question", func(std context.Context) error {
+		defer done()
+		defer context.AfterFunc(std, cancel)()
 		if _, err := a.runs.Dispatch(ctx, t); err != nil {
 			refused <- err
 		}
 		return nil
 	}) {
+		done()
 		a.refuse(w, r, kernel.ErrInactive)
 		return
 	}
-	a.stream(ctx, w, r, t.Run, 0, refused)
+	// The run is followed from its rows, whichever process works it.
+	if !a.stream(r.Context(), w, r, t.Run, 0, refused) {
+		cancel()
+	}
 }
 
 // start runs do on a goroutine of the row. It is false where the row began to unload after the request
@@ -156,11 +168,7 @@ func (a *api) again(w nethttp.ResponseWriter, r *nethttp.Request) {
 		nethttp.Error(w, "after is the seq of a step", nethttp.StatusBadRequest)
 		return
 	}
-	rec, err := a.runs.Get(r.Context(), r.PathValue("run"))
-	who, _ := identities.FromContext(r.Context())
-	if err == nil && (rec.Task.Kind != harnesses.Ask || rec.Task.Actor != who.Subject()) {
-		err = harnesses.ErrNotFound
-	}
+	rec, err := a.own(r)
 	if err != nil {
 		a.refuse(w, r, err)
 		return
@@ -174,9 +182,36 @@ func (a *api) again(w nethttp.ResponseWriter, r *nethttp.Request) {
 	a.stream(r.Context(), w, r, rec.Task.Run, after, nil)
 }
 
-// stream follows a run to its end. An error of refused before the first event is the answer. It ends with
-// the first event that does not leave, since it holds the row meanwhile, and with the row.
-func (a *api) stream(ctx context.Context, w nethttp.ResponseWriter, r *nethttp.Request, run string, after int64, refused <-chan error) {
+// own returns the run that a request names, where it is a question of the caller.
+func (a *api) own(r *nethttp.Request) (*harnesses.Record, error) {
+	rec, err := a.runs.Get(r.Context(), r.PathValue("run"))
+	who, _ := identities.FromContext(r.Context())
+	if err == nil && (rec.Task.Kind != harnesses.Ask || rec.Task.Actor != who.Subject()) {
+		err = harnesses.ErrNotFound
+	}
+	return rec, err
+}
+
+func (a *api) cancel(w nethttp.ResponseWriter, r *nethttp.Request) {
+	end, here := a.going.Load(r.PathValue("run")) // before the record, or a run that ends between the two is taken for one elsewhere
+	rec, err := a.own(r)
+	switch {
+	case err != nil:
+		a.refuse(w, r, err)
+		return
+	case here:
+		end.(context.CancelFunc)()
+	case rec.Result.StoppedBy == "":
+		nethttp.Error(w, "another process works the run, which ends at its deadline", nethttp.StatusConflict)
+		return
+	}
+	w.WriteHeader(nethttp.StatusNoContent)
+}
+
+// stream follows a run to its end, and reports whether it told the client of the run. An error of refused before
+// the first event is the answer. It ends with the first event that does not leave, since it holds the row
+// meanwhile, and with the row.
+func (a *api) stream(ctx context.Context, w nethttp.ResponseWriter, r *nethttp.Request, run string, after int64, refused <-chan error) (begun bool) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	steps, ended := make(chan *harnesses.Written), make(chan error, 1)
@@ -197,7 +232,7 @@ func (a *api) stream(ctx context.Context, w nethttp.ResponseWriter, r *nethttp.R
 		a.refuse(w, r, kernel.ErrInactive)
 		return
 	}
-	control, begun := nethttp.NewResponseController(w), false
+	control := nethttp.NewResponseController(w)
 	hurry := func() { _ = control.SetWriteDeadline(time.Now().Add(time.Second)) }
 	// A run can outlast an ordinary request, but no single write may hold the row that long.
 	renew := func() {
@@ -246,7 +281,7 @@ func (a *api) stream(ctx context.Context, w nethttp.ResponseWriter, r *nethttp.R
 		err := control.Flush()
 		return err == nil || errors.Is(err, nethttp.ErrNotSupported)
 	}
-	alive := time.NewTicker(beat)
+	alive := time.NewTicker(look)
 	defer alive.Stop()
 	for {
 		select {
@@ -258,13 +293,14 @@ func (a *api) stream(ctx context.Context, w nethttp.ResponseWriter, r *nethttp.R
 			if !begun && refused != nil {
 				// A heartbeat commits 200 too. Until the run is recorded, Dispatch can still refuse it.
 				renew()
-				look, stop := context.WithTimeout(ctx, time.Second)
-				_, err := a.runs.Get(look, run)
+				within, stop := context.WithTimeout(ctx, look)
+				_, err := a.runs.Get(within, run)
 				stop()
 				if err != nil {
 					continue // Dispatch and Follow report the errors of the run
 				}
 			}
+			alive.Reset(beat)
 			if !send("", nil) {
 				return
 			}

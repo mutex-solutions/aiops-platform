@@ -1121,7 +1121,7 @@ type RunBudget struct {
 	Steps, ToolCalls          int           // model requests, and tool calls, those of child agents included
 	InputTokens, OutputTokens int64         // over the run
 	Deadline                  time.Duration // the wall-clock limit of the run
-	WrapUp                    time.Duration // at Deadline minus WrapUp a conforming harness sends one last request without tools
+	WrapUp                    time.Duration // at Deadline minus WrapUp, or earlier on a slow model (Budget.Kept), a conforming harness sends one last request without tools
 }
 
 // sdk/def/harnesses/v0
@@ -1136,7 +1136,7 @@ type Budget struct {
 | `Steps` | model requests | The model view of the run and `llm-gateway`: a request after the ceiling, or a request with tools at the ceiling, is refused. `harness-native` also holds the ceiling itself and sends its last request without tools |
 | `ToolCalls` | tool calls | The tool set of the run, which refuses the call after the cap and any tool outside the offered set |
 | `InputTokens`, `OutputTokens` | tokens | The model view and `llm-gateway`, from the provider's usage fields; a harness's reported usage and a static price table are the fallback meters (§2.1 row 13) |
-| `Deadline`, `WrapUp` | seconds | `agent-runs` cancels the run's context at the deadline, with a short grace. Steps already sent stay. With no answer the dispatcher builds a digest from the step rows, the run is flagged `incomplete` and an incident stays open |
+| `Deadline`, `WrapUp` | seconds | `agent-runs` cancels the run's context at the deadline, with a short grace. Steps already sent stay. The wrap-up is the least that is kept for the last request: `harness-native` keeps three times its longest request until then, up to half of the deadline (ADR-052, the addition of 2026-12-29). With no answer the dispatcher builds a digest from the step rows, the run is flagged `incomplete` and an incident stays open; a run that follows it goes on from what it had read (ADR-051, the addition of 2026-12-29) |
 | `USD` | money | Not enforced at this boundary. It is present only where the price table states a rate. `llm-gateway` enforces the daily budget, in USD or, where the price is an explicit zero, in runs; an absent price is a configuration error (§2.1 row 13) |
 
 None of these is enforced from the stream a harness reports: the stream is transcript only (harness record §2.3). Run slots are not a field. `agent-runs` takes a slot lease and a budget lease from `limiter` before the run and releases them after it (03 §8.2); the tenant total is the smaller of 2 and the model endpoint's parallelism, and incident runs are taken before chat turns (§5.5).

@@ -215,7 +215,7 @@ func (r registry) Get(ctx context.Context, id string) (*harnesses.Record, error)
 	defer leave()
 	rec, err := r.a.f.record(h.Tenant(), id)
 	if err == nil {
-		rec.Opaque = nil
+		rec.Opaque, rec.ReadSoFar = nil, ""
 	}
 	return rec, err
 }
@@ -228,6 +228,15 @@ func (f *Fake) record(tenant, id string) (*harnesses.Record, error) {
 		return nil, harnesses.ErrNotFound
 	}
 	rec := at.rec
+	if rec.Result.StoppedBy != "" && rec.Result.Answer == nil {
+		var steps []*harnesses.Step
+		for _, w := range at.steps {
+			if w.Attempt == rec.Attempt {
+				steps = append(steps, &w.Step)
+			}
+		}
+		rec.ReadSoFar = harnesses.ReadSoFar(steps)
+	}
 	return &rec, nil
 }
 

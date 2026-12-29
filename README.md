@@ -236,8 +236,9 @@ command. The shop is made up, and the answer was written by hand for the test: n
 aiopsctl ask 'Which hosts do you see?'
 ```
 
-The answer cites what the agent read. Add `--follows <run>` to go on from an earlier answer, or `--about` to ask about one
-incident, server or workload.
+The answer cites what the agent read. Add `--follows <run>` to go on from an earlier run, or `--about` to ask about one
+incident, server or workload. A question goes on when the command is cut off: `--run <run>` shows it again, and
+`--cancel <run>` ends it.
 
 ### Repairs that wait for a second person
 

@@ -1660,17 +1660,17 @@ check-steps:
 	$(KC) lines plugins/tool-traces-query:plugins/tool-traces-query/internal/traces 600 internal
 	$(KC) lines plugins/tool-kubernetes-read:plugins/tool-kubernetes-read/internal/core 1250 internal
 	$(KC) lines plugins/tool-mcp:plugins/tool-mcp/internal/core 1500 internal
-	$(KC) lines sdk/def/harnesses/v0 2000 fake conformance
+	$(KC) lines sdk/def/harnesses/v0 2100 fake conformance
 	$(KC) lines sdk/def/harnesses/v0/fake 800
 	$(KC) lines sdk/def/harnesses/v0/conformance 1900
-	$(KC) lines plugins/agent-runs:plugins/agent-runs/internal/core 1350 internal
+	$(KC) lines plugins/agent-runs:plugins/agent-runs/internal/core 1400 internal
 	$(KC) lines plugins/ask-api 400
 	$(KC) lines plugins/command-ask:plugins/command-ask/internal/site 450 internal
 	$(KC) lines plugins/command-eval 300
 	$(KC) lines sdk/def/agentloop/v0 800 fake conformance
 	$(KC) lines sdk/def/agentloop/v0/fake 300
 	$(KC) lines sdk/def/agentloop/v0/conformance 550
-	$(KC) lines plugins/harness-native:plugins/harness-native/internal/loop 550 internal
+	$(KC) lines plugins/harness-native:plugins/harness-native/internal/loop 600 internal
 	$(KC) lines plugins/loop-budget 200
 	$(KC) lines plugins/loop-compaction 200
 	$(KC) lines plugins/loop-repeat-guard 200

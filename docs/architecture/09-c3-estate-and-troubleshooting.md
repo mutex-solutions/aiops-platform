@@ -454,7 +454,7 @@ A cap is held where the harness has no say: at the two views it is given, never 
 | Steps per run | Loop length | The model view and `llm-gateway` refuse a request after the step ceiling and a request with tools at the ceiling, so the last request answers without tools | P1 |
 | Tool calls per run | How much one run reads | The run's tool set refuses the call after the cap and any tool outside the offered set | P1 |
 | Tokens per run, input and output | The cost of one run | The model view and `llm-gateway` refuse a request past the cap | P1 |
-| Seconds per run, with a wrap-up time | How long one run holds a slot | The context of the run. Cancelling it is the only cancel, with a grace of 5 s. At the deadline minus the wrap-up time the default harness sends one last request without tools | P1 |
+| Seconds per run, with a wrap-up time | How long one run holds a slot | The context of the run. Cancelling it is the only cancel, with a grace of 5 s. At the deadline minus the wrap-up time, or earlier on a slow model, the default harness sends one last request without tools | P1 |
 | Per tool call | One read | Each read tool: a required time range and limit, a maximum of response bytes read, and concurrent reads per run and per tenant from a `limiter` lease. The `tools` dispatcher caps the output | P1 |
 | Slots | Concurrent runs per tenant | Lease rows in `limiter.tenant_lease`, taken by `agent-runs` (03 §8.2): the smaller of 2 and the model endpoint's parallelism, an operator value until the probe | P1 |
 | Runs per day | A runaway day where the price is an explicit zero | `llm_gateway.llm_budget` with its typed unit | P1 |

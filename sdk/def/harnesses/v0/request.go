@@ -179,6 +179,13 @@ func BudgetOf(l tenants.Limits, agent string, kind Kind) Budget {
 	return Budget{RunBudget: b}
 }
 
+// Kept is the time that is kept for the last request of a run whose longest request until now took longest.
+// It is three times that, since the last one writes the whole answer, but never less than WrapUp says, and by
+// itself never more than half of the deadline, so that a run on a slow model has the other half to read.
+func (b Budget) Kept(longest time.Duration) time.Duration {
+	return max(b.WrapUp, min(3*longest, b.Deadline/2))
+}
+
 // Names reports whether the row that c belongs to is the one that a pillar group names as by, the By
 // of First and Check.
 func Names(c *kernel.Context, by string) bool {

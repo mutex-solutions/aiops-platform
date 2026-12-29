@@ -37,7 +37,8 @@ func TestAskOnDSN(t *testing.T) {
 		return code, out.String(), said.String()
 	}
 	code, out, said := ask("alice", "ask", "why is it down?")
-	_, run, ok := strings.Cut(strings.TrimSpace(said), "run ")
+	_, run, ok := strings.Cut(said, "run ")
+	run, _, _ = strings.Cut(run, ":")
 	if code != 0 || out != "It is the disk of web-1.\n" || !ok {
 		t.Fatalf("ask: exit %d, %q, %q; want the answer and the id of the run", code, out, said)
 	}

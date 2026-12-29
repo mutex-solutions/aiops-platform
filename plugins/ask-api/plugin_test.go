@@ -210,50 +210,113 @@ func TestAQuestionThatIsHandedOver(t *testing.T) {
 	}
 }
 
-// A client that leaves cancels the run that this process works.
-func TestAClientThatLeaves(t *testing.T) {
+// A run that gives no answer ends with what it did, and a question may go on from it.
+func TestAQuestionWithNoAnswer(t *testing.T) {
 	s := newSite(t)
-	kept := make(chan *harnesses.Request, 1)
-	root := kerneltest.New(t)
-	runs, p := harnessesfake.New()
-	var routes kernel.Plugin
-	s.http, routes = httpfake.New()
-	kerneltest.Mount(root, routes, p, askapi.Plugin, kernel.Define(kernel.Plugin{ID: "test/loop", Inject: []kernel.Dep{kernel.Need(harnesses.Key)},
-		Apply: func(c *kernel.Context, _ any) error {
-			s.reg = harnesses.Key.Of(c)
-			return s.reg.Register(c, harnessesfake.Default, hang{kept})
-		}}))
-	s.http.Identify(func(r *nethttp.Request) (context.Context, bool) {
-		return identities.With(tenantsfake.As(r.Context(), "acme"), identitiesfake.Caller("acme", "alice", true)), true
-	})
-	s.http.Permit(func(context.Context, tenants.Permission) bool { return true })
-	in, leave := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		s.http.Do(httpdef.Public, httptest.NewRequestWithContext(in, "POST", "/v1/ask", strings.NewReader(`{"question": "why?"}`)))
-	}()
-	var id string
-	select {
-	case req := <-kept:
-		id = req.Run.ID
-	case <-done:
-		t.Fatal("the route answered without a run")
+	s.runs.Script(&harnesses.Step{Message: &harnesses.Message{Text: "the disk is full"}})
+	_, text, got := s.asks("acme alice", "POST /v1/ask", `{"question": "why?"}`)
+	var end harnesses.Result
+	if last := got[len(got)-1]; last.name != "end" || json.Unmarshal([]byte(last.data), &end) != nil || end.Answer != nil || !strings.Contains(end.Digest, "the disk is full") {
+		t.Fatalf("a run with no answer gives %q, want its digest", text)
 	}
-	leave()
-	<-done
-	within, cancel := context.WithTimeout(tenantsfake.As(t.Context(), "acme"), 10*time.Second)
-	defer cancel()
-	if rec, err := s.reg.Follow(within, id, 0, func(*harnesses.Written) error { return nil }); err != nil || rec.Result.StoppedBy != harnesses.Cancelled {
-		t.Errorf("the run of a client that left is %+v, %v; want it cancelled", rec, err)
+	s.script()
+	if resp, text, _ := s.asks("acme alice", "POST /v1/ask", `{"question": "and then?", "follows": "`+end.Run+`"}`); resp.StatusCode != 200 || !strings.Contains(text, "because") {
+		t.Errorf("a question that follows it = %d %q, want its answer", resp.StatusCode, text)
 	}
-	if held := runs.Inventory(); !slices.Equal(held, []string{harnesses.Label(harnessesfake.Default)}) {
-		t.Errorf("after it the dispatcher holds %v, want the harness alone", held)
+}
+
+// A client that leaves once it has the id of its run finds the answer there later, and an explicit cancel
+// ends a run. One that leaves before it has the id leaves nothing behind.
+func TestAClientThatLeaves(t *testing.T) {
+	type client struct {
+		*httptest.ResponseRecorder
+		leave context.CancelFunc
+	}
+	for name, do := range map[string]func(t *testing.T, h hang, ask func() client, call func(method, run string) *httptest.ResponseRecorder){
+		"with the id": func(t *testing.T, h hang, ask func() client, call func(string, string) *httptest.ResponseRecorder) {
+			c := ask()
+			id := (<-h.got).Run.ID
+			time.Sleep(2 * time.Second)
+			synctest.Wait()
+			if !strings.HasPrefix(c.Body.String(), "event: run\ndata: {\"run\":\""+id+"\"}\n\n") {
+				t.Fatalf("after two seconds the client has %q, want the id of its run", c.Body)
+			}
+			c.leave()
+			synctest.Wait()
+			close(h.release)
+			synctest.Wait()
+			if got := call("GET", id).Body.String(); !strings.Contains(got, "event: end\n") || !strings.Contains(got, `"text":"because"`) {
+				t.Errorf("the run of a client that left is %q, want its answer", got)
+			}
+		},
+		"before the id": func(t *testing.T, h hang, ask func() client, call func(string, string) *httptest.ResponseRecorder) {
+			c := ask()
+			id := (<-h.got).Run.ID
+			c.leave()
+			synctest.Wait()
+			if got := call("GET", id).Body.String(); !strings.Contains(got, `"stoppedBy":"cancelled"`) {
+				t.Errorf("the run that nobody knows of is %q, want it cancelled", got)
+			}
+		},
+		"with a cancel": func(t *testing.T, h hang, ask func() client, call func(string, string) *httptest.ResponseRecorder) {
+			c := ask()
+			id := (<-h.got).Run.ID
+			time.Sleep(2 * time.Second)
+			for range 2 { // the second one finds it ended
+				if got := call("DELETE", id); got.Code != nethttp.StatusNoContent {
+					t.Errorf("DELETE = %d %q, want 204", got.Code, got.Body)
+				}
+				synctest.Wait()
+			}
+			if got := c.Body.String(); !strings.Contains(got, "event: end\n") || !strings.Contains(got, `"stoppedBy":"cancelled"`) {
+				t.Errorf("the client of a run that was cancelled has %q, want its end", got)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := hang{make(chan *harnesses.Request, 1), make(chan struct{})}
+				runs, p := harnessesfake.New()
+				d, _ := serve(t, p, kernel.Define(kernel.Plugin{ID: "test/loop", Inject: []kernel.Dep{kernel.Need(harnesses.Key)},
+					Apply: func(c *kernel.Context, _ any) error {
+						return harnesses.Key.Of(c).Register(c, harnessesfake.Default, h)
+					}}))
+				do(t, h, func() client {
+					in, leave := context.WithCancel(t.Context())
+					c := client{httptest.NewRecorder(), leave}
+					go d.ServeHTTP(c, httptest.NewRequestWithContext(in, "POST", "/v1/ask", strings.NewReader(`{"question": "why?"}`)))
+					return c
+				}, func(method, run string) *httptest.ResponseRecorder {
+					w := httptest.NewRecorder()
+					d.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), method, "/v1/ask/"+run, nil))
+					return w
+				})
+				synctest.Wait()
+				if held := runs.Inventory(); !slices.Equal(held, []string{harnesses.Label(harnessesfake.Default)}) {
+					t.Errorf("after it the dispatcher holds %v, want the harness alone", held)
+				}
+			})
+		})
+	}
+}
+
+// A person cancels a run of his own, and one that another process works says so.
+func TestWhoMayCancel(t *testing.T) {
+	s := newSite(t)
+	s.runs.HandOver(true)
+	const run = "run-00000001"
+	if _, err := s.reg.Dispatch(tenantsfake.As(t.Context(), "acme"), &harnesses.Task{Kind: harnesses.Ask, Agent: "incident", Question: "why?", Actor: "fake#alice", Run: run}); err != nil {
+		t.Fatal(err)
+	}
+	for as, want := range map[string]int{"acme alice": 409, "acme carol": 404, "globex alice": 404, "acme bob": 403} {
+		if resp, text, _ := s.asks(as, "DELETE /v1/ask/"+run, ""); resp.StatusCode != want {
+			t.Errorf("DELETE of %s = %d %q, want %d", as, resp.StatusCode, text, want)
+		}
 	}
 }
 
 // unloading is the context of a request that the row unloads under: do runs as the request makes a
-// context of its own of it, which is after the row took the request and before it starts any work.
+// context of its own of it, which is after the row took the request and before it follows the run.
 type unloading struct {
 	context.Context
 	once sync.Once
@@ -311,12 +374,12 @@ func (d *door) Handle(_ *kernel.Context, r httpdef.Route) error {
 	return nil
 }
 
-func serve(t *testing.T, p kernel.Plugin) (*door, *kernel.Fiber) {
+func serve(t *testing.T, ps ...kernel.Plugin) (*door, *kernel.Fiber) {
 	t.Helper()
 	root := kerneltest.New(t)
 	d := &door{}
-	kerneltest.Mount(root, p, kernel.Define(kernel.Plugin{ID: "test/door", Provides: []kernel.AnyKey{httpdef.Key},
-		Apply: func(c *kernel.Context, _ any) error { return httpdef.Key.Provide(c, httpdef.Routes(d)) }}))
+	kerneltest.Mount(root, append(ps, kernel.Define(kernel.Plugin{ID: "test/door", Provides: []kernel.AnyKey{httpdef.Key},
+		Apply: func(c *kernel.Context, _ any) error { return httpdef.Key.Provide(c, httpdef.Routes(d)) }}))...)
 	row := root.Plugin(askapi.Plugin, nil)
 	if err := row.Await(t.Context()); err != nil {
 		t.Fatal(err)
@@ -535,15 +598,22 @@ func TestAClientThatDoesNotRead(t *testing.T) {
 	}
 }
 
-// hang is a harness that waits for the end of its run.
-type hang struct{ got chan *harnesses.Request }
+// hang is a harness that answers once it is released, and else waits for the end of its run.
+type hang struct {
+	got     chan *harnesses.Request
+	release chan struct{}
+}
 
 func (hang) Describe() *harnesses.Descriptor {
 	return &harnesses.Descriptor{ID: "test/hang", Version: "1", Kinds: harnesses.Kinds()}
 }
 
-func (h hang) Run(ctx context.Context, req *harnesses.Request, _ harnesses.Sink) error {
+func (h hang) Run(ctx context.Context, req *harnesses.Request, out harnesses.Sink) error {
 	h.got <- req
-	<-ctx.Done()
-	return ctx.Err()
+	select {
+	case <-h.release:
+		return out.Send(&harnesses.Step{Run: req.Run.ID, Answer: &harnesses.Answer{Text: "because", StoppedBy: harnesses.Done}})
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }

@@ -129,10 +129,12 @@ func (l *Live) next() (b Budget, ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var told llmproviders.Usage // by the harness, whose requests need not have come through the view
+	longest := time.Duration(0)
 	b, l.before = l.Budget, 0
 	for _, s := range l.steps {
 		if s.ModelCall != nil {
 			l.before++
+			longest = max(longest, s.ModelCall.Took)
 			if u := s.ModelCall.Usage; u != nil {
 				told.InputTokens, told.OutputTokens = told.InputTokens+u.InputTokens, told.OutputTokens+u.OutputTokens
 			}
@@ -145,6 +147,7 @@ func (l *Live) next() (b Budget, ok bool) {
 	if ends, ok := l.ctx.Deadline(); ok {
 		b.Deadline = max(time.Until(ends), 0)
 		b.WrapUp = min(b.WrapUp, b.Deadline/2)
+		b.WrapUp = b.Kept(longest) // the requests of the turns before are those of this run too
 	}
 	return b, b.Steps > 0 && b.InputTokens > 0 && b.OutputTokens > 0 && l.ctx.Err() == nil
 }
