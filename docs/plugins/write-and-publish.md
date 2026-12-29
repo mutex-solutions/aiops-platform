@@ -244,9 +244,9 @@ aiopsctl plugin check ./connector-x
 - The version is a Semantic Versioning 2.0.0 version with no leading `v`, such as `0.1.0`. It must also be a tag a registry holds, so `pack` and
   `push` refuse a version with build metadata or over 128 bytes.
 - The manifest's `requires` states what the plugin needs: `pluginApi` for in-process code, the majors of `remoteProtocol` for remote code, and the
-  definitions as `name: ["major.minor"]`. The gate denies a manifest a release does not admit. At a stable major a minor is additive; at major 0
-  every minor may break, so a plugin whose definitions are `v0` is rebuilt or re-attested at every release, and an index reports it `incompatible`
-  until then.
+  definitions as `name: ["major.minor"]`. The gate denies a manifest a release does not admit. At a stable major a minor is additive. At major 0 a
+  release admits the minor it serves and older ones back to the `compatibleFrom` of the definition, so a plugin on an older minor than that is
+  rebuilt or re-attested, and an index reports it `incompatible` until then.
 - A site holds one digest of a plugin id. A new version arrives by `plugin remove` and `plugin install` again.
 - In-process code always needs the rebuild chain; a remote plugin or a pack needs no rebuild.
 - A yanked version is skipped, and refused by name with its reason.

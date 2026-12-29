@@ -22,4 +22,4 @@ configSchema: {}
 durable:
   - {kind: kv}
   - {kind: secretScope}
-requires: {remoteProtocol: [0], definitions: {kv: ["0.2"], metrics: ["0.1"], secrets: ["0.2"], tenants: ["0.2"]}}
+requires: {remoteProtocol: [0], definitions: {kv: ["0.2"], metrics: ["0.1"], secrets: ["0.3"], tenants: ["0.2"]}}
