@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Site - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>
+<body data-now="2026-12-29T03:12:04Z">
+<a class="skip" href="#main">Go to the content</a>
+<div class="frame">
+  <header class="bar">
+    <a class="brand" href="/ui/now">aiops</a>
+    <button class="button open-menu" type="button" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Main">
+      <ul>
+        <li><a href="/ui/now">Now</a></li>
+        <li><a href="/ui/incidents">Incidents</a></li>
+        <li><a href="/ui/changes">Changes</a></li>
+        <li><a href="/ui/findings">Findings</a></li>
+        <li><a href="/ui/fleet">Fleet</a></li>
+        <li><a href="/ui/site" aria-current="page">Site</a></li>
+        
+      </ul>
+      <div class="me">
+        <p><strong>alice</strong></p>
+        <p class="quiet">in acme</p>
+        <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>
+      </div>
+    </nav>
+  </header>
+  <main class="page" id="main" data-watch="60">
+    <div class="notice news" id="news" role="status" hidden><p><strong>This page has news.</strong> Nothing moves until you ask for it.</p><div class="actions"><a class="button" href="">Show it</a></div></div>
+    <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
+    <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
+    
+<div class="head">
+  <h1>Site</h1>
+  <p class="quiet small">As of <time data-asof datetime="2026-12-29T03:12:04Z">29 Dec, 03:12 UTC</time></p>
+</div>
+<hr class="horizon">
+<div class="halves">
+  <div class="stack">
+    <section class="panel" aria-labelledby="oncall">
+      <h2 id="oncall">Who is called</h2>
+      
+      <div class="body">
+        
+        <p>The last beat of the alert router came <time datetime="2026-12-29T03:11:04Z" data-asof data-span="ago">29 Dec, 03:11 UTC</time></p>
+        <p class="quiet small">Nothing has reported a missed beat. A beat that is hours old is no good sign.</p>
+      </div>
+      <table>
+        <thead><tr><th scope="col">For</th><th scope="col">On call now</th><th scope="col" class="right">Pages from</th></tr></thead>
+        <tbody>
+          <tr><td>Every incident<p class="quiet small">pager, policy first</p></td><td>Sam Rivera, u2</td><td class="right">P2</td></tr>
+          <tr><td>service:prod/shop/cart<p class="quiet small">pager, policy cart</p></td><td><span class="mark long warn">Nobody</span></td><td class="right">P2</td></tr>
+          <tr><td>service:prod/shop/pay<p class="quiet small">pager, policy pay</p></td><td><span class="mark long warn">Not known now</span></td><td class="right">P1</td></tr>
+          <tr><td>service:prod/office/*<p class="quiet small">gone, policy office</p></td><td><span class="mark long error">Nobody: the provider is not there</span></td><td class="right">P1</td></tr>
+          
+        </tbody>
+      </table>
+      
+    </section>
+
+    <section class="panel" aria-labelledby="people">
+      <h2 id="people">People and roles</h2>
+      <table>
+        <thead><tr><th scope="col">Name</th><th scope="col">May</th></tr></thead>
+        <tbody>
+          <tr><td>alice</td><td>Manage the site and read the audit log, read<p class="quiet small">tenant-admin, viewer</p></td></tr>
+          
+        </tbody>
+      </table>
+      
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="panel" aria-labelledby="senders">
+      <h2 id="senders">Who may send us alerts</h2>
+      <table>
+        <thead><tr><th scope="col">Sender</th><th scope="col" class="right">Has a token since</th></tr></thead>
+        <tbody>
+          <tr><td>Alert router</td><td class="right"><time datetime="2026-12-26T03:12:04Z">26 Dec, 03:12 UTC</time></td></tr>
+          
+        </tbody>
+      </table>
+      
+    </section>
+
+    <section class="panel" aria-labelledby="plugins">
+      <h2 id="plugins">Plugins <span>Of the process that wrote this page</span></h2>
+      <div class="body">
+        <p>1 of 3 are on and say nothing against themselves.</p>
+        <p><strong>kv</strong><br><span class="mark warn">On, with less than it should have</span></p><p><strong>notifier</strong><br><span class="mark error">Failed</span></p>
+        <p class="quiet small">Why a plugin failed is in <code>GET /v1/admin/plugins</code> on the internal listener.</p>
+        <details><summary>See all plugins</summary>
+          <table>
+            <thead><tr><th scope="col">Plugin</th><th scope="col">Version</th><th scope="col">State</th></tr></thead>
+            <tbody>
+              <tr><td>sql<p class="quiet small">aiops/sql-postgres</p></td><td>0.1.1</td><td><span class="mark long ok">On</span></td></tr>
+              <tr><td>kv<p class="quiet small">aiops/kv</p></td><td>0.1.1</td><td><span class="mark long warn">On, with less than it should have</span></td></tr>
+              <tr><td>notifier<p class="quiet small">aiops/notifier</p></td><td>0.1.1</td><td><span class="mark long error">Failed</span></td></tr>
+              
+            </tbody>
+          </table>
+        </details>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="audit">
+      <h2 id="audit">Audit log <span>The newest first</span></h2>
+      <div class="body">
+        <p>Sealed up to entry 2, <time datetime="2026-12-29T03:11:04Z">29 Dec, 03:11 UTC</time></p>
+        <p class="quiet small"><code>ab00000000000000000000000000000000000000000000000000000000000000</code></p>
+        <p class="quiet small">Nothing shows yet whether somebody changes an entry after that one.</p>
+        <p class="small"><a href="https://github.com/mutex-solutions/aiops-platform/blob/main/docs/install/web.md#export-the-audit-log" rel="noreferrer">Export and check all of it</a> with <code>aiopsctl audit export</code></p>
+      </div>
+      <ol class="line exact">
+        <li><time datetime="2026-12-29T03:11:04Z">29 Dec 03:11</time><div><p>chain.sealed</p><p class="quiet small">Entry 3, by the platform, through audit-chain</p></div></li>
+        <li><time datetime="2026-12-29T02:12:04Z">29 Dec 02:12</time><div><p>approval.decided: t-1</p><p class="quiet small">Entry 2, by the platform, through approval</p></div></li>
+        <li class="person"><time datetime="2026-12-29T01:12:04Z">29 Dec 01:12</time><div><p>binding.added: bob</p><p class="quiet small">Entry 1, by alice, through tenant-directory</p></div></li>
+        
+      </ol>
+      
+    </section>
+  </div>
+</div>
+
+  </main>
+</div>
+</body>
+</html>

@@ -1,0 +1,55 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <div>
+    <a class="up" href="/ui/incidents/{{.From.ID}}">{{.From.Title}}</a>
+    <h1>Merge into another incident</h1>
+  </div>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+{{if .No}}<section class="panel"><div class="body"><p>{{.No}}</p></div></section>
+{{else if .Into.ID}}<div class="stack">
+  <section class="panel" aria-labelledby="both">
+    <h2 id="both">The two incidents</h2>
+    <dl class="paper">
+      <div><dt>This one ends</dt><dd><p class="main">{{.From.Title}}</p><p class="actions">{{template "badge" .From.Priority}} {{template "mark" .From.State}}</p><p class="quiet small">Opened {{template "at" .From.Opened}}, {{.From.Firing}} of {{.From.Total}} alerts firing</p></dd></div>
+      <div><dt>This one goes on</dt><dd><p class="main"><a href="/ui/incidents/{{.Into.ID}}">{{.Into.Title}}</a></p><p class="actions">{{template "badge" .Into.Priority}} {{template "mark" .Into.State}}</p><p class="quiet small">Opened {{template "at" .Into.Opened}}, {{.Into.Firing}} of {{.Into.Total}} alerts firing</p></dd></div>
+    </dl>
+  </section>
+  <section class="panel" aria-labelledby="then">
+    <h2 id="then">What happens</h2>
+    <div class="body">
+      {{with .Change}}<div class="notice"><p><strong>A change waits for an approval on the incident that ends, and it is taken back.</strong> {{if .Note}}{{.Note}}{{else}}It is {{.Action}}{{with .Target}} on {{.}}{{end}}, asked by {{name .Requester}}.{{end}} The incident that goes on offers the actions again.</p></div>{{end}}
+      <div class="prose"><ul>
+        <li>All alerts of the one go to the other, which takes the higher priority of the two.</li>
+        <li>Each change that waits on the one that ends is taken back, also one that is approved and not begun, or that comes before you press the button.</li>
+        <li>An investigation of the one that ends is cancelled. Its history stays.</li>
+        <li>An on-call page of the one that ends is closed, also one that nobody acknowledged.</li>
+        <li>Nothing here takes a merge apart again.</li>
+      </ul></div>
+      <form class="actions" method="post" action="/ui/incidents/{{.From.ID}}/merge"><input type="hidden" name="into" value="{{.Into.ID}}"><button class="button primary" type="submit">Merge</button><a class="button" href="/ui/incidents/{{.From.ID}}">Leave it</a></form>
+    </div>
+  </section>
+</div>
+{{else}}<section class="panel" aria-labelledby="which">
+  <h2 id="which">Into which one</h2>
+  {{if .Wrong}}<div class="body"><div class="notice bad"><p>That is no other open incident. It may have ended meanwhile.</p></div></div>{{end}}
+  {{with .Others}}{{if .Note}}{{template "note" .Note}}{{else}}
+  {{if .List}}<ul class="rows">
+    {{range .List}}<li>
+      {{template "badge" .Priority}}
+      <div class="what">
+        <a href="/ui/incidents/{{$.Body.From.ID}}/merge?into={{.ID}}">{{.Title}}</a>
+        <p>{{template "mark" .State}}</p>
+      </div>
+      <p class="when">Open for {{template "span" .Opened}}<br>{{.Firing}} of {{.Total}} alerts firing</p>
+    </li>{{end}}
+  </ul>{{else}}{{template "note" "No other incident is open."}}{{end}}
+  {{if .Capped}}<form class="body" method="get" action="/ui/incidents/{{$.Body.From.ID}}/merge">
+    <p class="quiet">The list is cut: these are the newest.</p>
+    <label class="field"><span>The id of another one</span><input name="into" maxlength="60" required></label>
+    <div class="actions"><button class="button" type="submit">Look at it</button></div>
+  </form>{{end}}{{end}}{{end}}
+  <p class="foot">Nothing is merged before you have seen what happens.</p>
+</section>{{end}}
+{{end}}{{end}}

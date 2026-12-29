@@ -48,6 +48,9 @@ var (
 	ErrDigest = errors.New("approval: the vote is on another plan")
 	// ErrClosed refuses a vote on a ticket that is decided or whose time is over.
 	ErrClosed = errors.New("approval: the ticket is not open")
+	// ErrRevision refuses a vote on a ticket that is not any more what the voter read (Ticket.Revision).
+	// The same call is refused again: the person has to read the ticket anew.
+	ErrRevision = errors.New("approval: the ticket is not the one that was read")
 	// ErrPolicy refuses every call that could let a write through while the tier table of the
 	// tenant cannot be read, is not valid, or asks less than that of the site.
 	ErrPolicy = errors.New("approval: the tier table of the tenant does not hold")
@@ -72,7 +75,14 @@ type Approval interface {
 	// one that raises puts it one tier higher than it was asked for. Where the tier asks for roles,
 	// an earlier approval of somebody who lacks one is void. source is the id of the surface. Two
 	// votes at once are counted one after the other.
-	Decide(ctx context.Context, id string, by identities.Caller, v Vote, digest [32]byte, source string) (Ticket, error)
+	//
+	// read is the Revision of the ticket that the person had before them, or "" from a surface that has
+	// none. A ticket with another one takes no vote (ErrRevision), and nothing is written. What this very
+	// vote brings about, as a listener that raises, does not refuse it.
+	Decide(ctx context.Context, id string, by identities.Caller, v Vote, digest [32]byte, source string, read Revision) (Ticket, error)
+	// Rule returns what the tier of t asks for by the table of the tenant as it is now: how many people, and
+	// which roles each of them holds beside approvals.decide. It is ErrPolicy while the table does not hold.
+	Rule(ctx context.Context, t Ticket) (Tier, error)
 	// Recheck reads the bindings of everybody whose approval counts for the ticket and voids those
 	// that are gone. An approved ticket whose quorum does not hold any more is open again, for the
 	// time of its tier, with the votes that still count; where another ticket for the digest is open
@@ -99,7 +109,31 @@ type Request struct {
 	// Warning is what whoever decides has to know of the write beside its plan, on one line of at most
 	// MaxWarning bytes, "" for nothing. It is shown and changes no rule.
 	Warning string
+	For     Matter // the zero Matter for a caller that does not say
 }
+
+// Matter is what a ticket stands for: the write or the decision that its digest is of. Whoever asks says it,
+// so that a surface can show it to whoever votes. It changes no rule.
+type Matter struct {
+	Kind Kind   `json:"kind"`
+	ID   string `json:"id,omitempty"` // of the change, the finding or the plugin
+	// Says is what is decided, as names with their values and MaxSays bytes at most, where no other
+	// definition shows it. A change says nothing here: its plan has the digest of the ticket.
+	Says [][2]string `json:"says,omitempty"`
+}
+
+// Kind is what a Matter is.
+type Kind string
+
+// The kinds.
+const (
+	ForChange Kind = "change" // ID is the change that opened the ticket: others of the same plan may wait on it too
+	ForRisk   Kind = "risk"   // a decision on the risk of a finding
+	ForPurge  Kind = "purge"  // the data of a plugin is dropped
+)
+
+// MaxSays bounds the texts of a Matter together, in bytes.
+const MaxSays = 8000
 
 // MaxWarning bounds Request.Warning, in bytes.
 const MaxWarning = 1000
@@ -144,6 +178,7 @@ type Ticket struct {
 	State       State
 	Reason      string // names the rows of Gates that denied it, or is ReasonSuperseded or ReasonWithdrawn, "" else
 	Warning     string // of the request
+	For         Matter // of the request that opened the ticket
 	Decisions   []Decision
 	Created     time.Time
 	Expires     time.Time // while it is open: nobody decides on it from then on
@@ -160,7 +195,7 @@ type Decision struct {
 
 // Clone returns a copy of t that shares nothing with it.
 func (t Ticket) Clone() Ticket {
-	t.Targets, t.Decisions = slices.Clone(t.Targets), slices.Clone(t.Decisions)
+	t.Targets, t.Decisions, t.For.Says = slices.Clone(t.Targets), slices.Clone(t.Decisions), slices.Clone(t.For.Says)
 	return t
 }
 

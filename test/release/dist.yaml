@@ -149,6 +149,7 @@ modules:
   - github.com/mutex-solutions/aiops-platform/plugins/tool-traces-query
   - github.com/mutex-solutions/aiops-platform/plugins/tools
   - github.com/mutex-solutions/aiops-platform/plugins/update-check
+  - github.com/mutex-solutions/aiops-platform/plugins/web
   # The toy plugins of the test release, its control row, the provider of probe and the
   # rows of the swap of events.
   - github.com/mutex-solutions/aiops-platform/examples/caller
@@ -241,13 +242,13 @@ consumers:
   logs: [aiops/telemetry-otlp]
   migrationSql: [aiops/durable]
   platformSql: [aiops/durable, aiops/reload, aiops/tenant-lifecycle, aiops/auth, aiops/gateway-renderer, aiops/fleet-sweeper, aiops/auth-keys, aiops/plugin-manager, aiops/chat-surface-slack, aiops/update-check]
-  tenantMint: [aiops/chat-surface-slack, aiops/identity-link-slack, aiops/chat, aiops/signal-core, aiops/paging, aiops/stack-provisioning, aiops/fleet-sweeper, aiops/durable, aiops/jobs-queue, aiops/events-outbox, aiops-test/events-poll, aiops-test/ledger, aiops-test/ledger-two, aiops-test/load, aiops/secrets, aiops/remote, aiops/example-scoped, aiops/tenant-lifecycle, aiops/tenant-directory, aiops/tenant-trees, aiops/example-caller, aiops/http-server, aiops/llm-gateway, aiops/auth, aiops/fleet-agentapi, aiops/tool-mcp]
-  identities: [aiops/identity-link-slack, aiops/http-server, aiops/chat, aiops/identity-oidc, aiops/identity-service-token, aiops/identity-site-operator, aiops/llm-gateway, aiops/approval, aiops/auth-endpoints]
+  tenantMint: [aiops/chat-surface-slack, aiops/identity-link-slack, aiops/chat, aiops/signal-core, aiops/paging, aiops/stack-provisioning, aiops/fleet-sweeper, aiops/durable, aiops/jobs-queue, aiops/events-outbox, aiops-test/events-poll, aiops-test/ledger, aiops-test/ledger-two, aiops-test/load, aiops/secrets, aiops/remote, aiops/example-scoped, aiops/tenant-lifecycle, aiops/tenant-directory, aiops/tenant-trees, aiops/example-caller, aiops/http-server, aiops/llm-gateway, aiops/auth, aiops/fleet-agentapi, aiops/tool-mcp, aiops/web]
+  identities: [aiops/identity-link-slack, aiops/http-server, aiops/chat, aiops/identity-oidc, aiops/identity-service-token, aiops/identity-site-operator, aiops/llm-gateway, aiops/approval, aiops/auth-endpoints, aiops/web]
   # A signed key: the ledger asks, the dispatcher of executors works only beside it (03-c3-kernel.md
   # section 8.3, rule 7), the surfaces hand on what a verified caller decides, and
   # authorise nothing, the plugin manager asks for the approval of a purge (ADR-042
   # decision 9), and compliance for that of a risk that somebody accepts (ADR-018 decision 17).
-  approval: [aiops/approval-surface-slack, aiops/change-hub, aiops/remediation, aiops/approval-surface-api, aiops/plugin-manager, aiops/compliance]
+  approval: [aiops/approval-surface-slack, aiops/change-hub, aiops/remediation, aiops/approval-surface-api, aiops/plugin-manager, aiops/compliance, aiops/web]
   # A write credential goes to the dispatcher of executors alone (00-decisions.md section 2.2).
   credentials: [aiops/remediation]
 sealedHooks:

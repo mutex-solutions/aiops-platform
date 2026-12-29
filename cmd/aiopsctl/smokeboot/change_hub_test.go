@@ -136,7 +136,7 @@ func (s *hubSite) votes(vote approval.Vote) func(*testing.T, string, string) {
 		t.Helper()
 		k := s.ticket(tenant, id)
 		for _, who := range voters {
-			got, err := s.floor.Decide(s.as(tenant), k.ID, identitiesfake.Caller(tenant, who, true), vote, k.Digest, "test")
+			got, err := s.floor.Decide(s.as(tenant), k.ID, identitiesfake.Caller(tenant, who, true), vote, k.Digest, "test", "")
 			if errors.Is(err, approval.ErrVoted) || errors.Is(err, tenants.ErrDenied) {
 				continue // the role of this one was taken
 			}
@@ -461,7 +461,7 @@ func TestVotesAndReportsAtOnceOnDSN(t *testing.T) {
 	for w := range 4 {
 		all.Go(func() {
 			for i := w; i < n; i += 4 {
-				if _, err := s.floor.Decide(s.as("acme"), votes[i].ID, identitiesfake.Caller("acme", "ann", true), approval.VoteApprove, votes[i].Digest, "test"); err != nil {
+				if _, err := s.floor.Decide(s.as("acme"), votes[i].ID, identitiesfake.Caller("acme", "ann", true), approval.VoteApprove, votes[i].Digest, "test", ""); err != nil {
 					t.Errorf("Decide = %v", err)
 				}
 			}

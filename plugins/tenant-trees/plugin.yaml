@@ -48,7 +48,7 @@ requires:
   definitions:
     audit: ["0.1"]
     blob: ["0.2"]
-    composition: ["0.3"]
+    composition: ["0.4"]
     kv: ["0.2"]
     launch: ["0.9"]
     loader: ["0.5"]

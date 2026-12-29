@@ -1791,6 +1791,7 @@ check-steps:
 	$(KC) lines plugins/approval-surface-slack:plugins/approval-surface-slack/internal/core 700 internal
 	$(KC) lines plugins/notifier-slack 300
 	$(KC) lines plugins/command-slack 150
+	$(KC) lines plugins/web:plugins/web/internal/core 4400 internal
 	$(KC) lines internal/slackreplay 600
 	$(KC) lines plugins/compliance:plugins/compliance/internal/core:plugins/compliance/internal/catalogue 1900 internal
 	$(KC) lines plugins/notifier-webhook:plugins/notifier-webhook/internal/shape 650 internal
@@ -1800,10 +1801,10 @@ check-steps:
 	$(KC) lines sdk/def/notifiers/v0/fake 600
 	$(KC) lines sdk/def/notifiers/v0/conformance 1300
 	$(KC) lines sdk/def/internal/callguard 100
-	$(KC) lines sdk/def/approval/v0 550 fake conformance
+	$(KC) lines sdk/def/approval/v0 600 fake conformance
 	$(KC) lines sdk/def/approval/v0/fake 650
-	$(KC) lines sdk/def/approval/v0/conformance 1050
-	$(KC) lines plugins/approval:plugins/approval/internal/floor 900 internal
+	$(KC) lines sdk/def/approval/v0/conformance 1100
+	$(KC) lines plugins/approval:plugins/approval/internal/floor 950 internal
 	$(KC) lines plugins/change-hub:plugins/change-hub/internal/hub 2400 internal
 	$(KC) lines plugins/credential-lease:plugins/credential-lease/internal/vault 550 internal
 	$(KC) lines plugins/approval-surface-api 300

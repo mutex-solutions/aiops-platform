@@ -1,0 +1,36 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <div>
+    <a class="up" href="/ui/findings">All findings</a>
+    <h1>{{.Title}}</h1>
+  </div>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+<div class="facts">
+  {{template "mark" .State}}
+  {{if .Severity.Word}}{{template "mark" .Severity}}{{end}}
+  <span>Found {{template "at" .Opened}}</span>
+  {{if .Accepted}}<span>Its risk is accepted, so it is out of the score</span>{{end}}
+</div>
+<div class="stack">
+  <section class="panel" aria-labelledby="what">
+    <h2 id="what">What was found</h2>
+    <div class="body">
+      {{with .Text}}<pre class="log">{{.}}</pre>{{else}}<p class="quiet">The words of the scanner are not shown: its rule is not known to be free of a restricted source.</p>{{end}}
+      <dl class="pairs small">
+        <div><dt>Resource</dt><dd>{{.Resource}}</dd></div>
+        <div><dt>Cluster</dt><dd>{{.Cluster}}</dd></div>
+        <div><dt>Scanner and its rule</dt><dd>{{.Scanner}}, {{.Rule}}</dd></div>
+        <div><dt>Control</dt><dd>{{with .Control}}<a href="/ui/findings/controls/{{.}}">{{.}}</a>{{else}}None of ours, so it is not in the score{{end}}</dd></div>
+        <div><dt>In a listing last</dt><dd>{{template "seen" .Seen}}</dd></div>
+        {{if not .Closed.IsZero}}<div><dt>Closed</dt><dd>{{template "at" .Closed}}</dd></div>{{end}}
+      </dl>
+    </div>
+  </section>
+  <section class="panel" aria-labelledby="decisions">
+    <h2 id="decisions">Decisions on its risk</h2>
+    {{template "decisions" .Decisions}}
+  </section>
+</div>
+{{end}}{{end}}

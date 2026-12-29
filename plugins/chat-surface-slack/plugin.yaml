@@ -79,7 +79,7 @@ requires:
     audit: ["0.1"]
     chatsurfaces: ["0.1"]
     clock: ["0.1"]
-    composition: ["0.3"]
+    composition: ["0.4"]
     dialer: ["0.1"]
     kek: ["0.1"]
     kv: ["0.2"]

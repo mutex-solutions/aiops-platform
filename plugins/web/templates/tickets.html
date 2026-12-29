@@ -1,0 +1,23 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <h1>{{if .All}}Tickets{{else}}Tickets that wait{{end}}</h1>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+<section class="panel" aria-label="Tickets, the newest first">
+  {{with .Tickets}}{{if .Note}}{{template "note" .Note}}{{else}}
+  {{if .List}}<ul class="rows">
+    {{range .List}}<li>
+      <span class="badge" title="Level {{.Tier}}">L{{.Tier}}</span>
+      <div class="what">
+        <a href="/ui/approvals/{{.ID}}">{{.Action}}{{with .Targets}} on {{.}}{{end}}</a>
+        <p>{{template "mark" .State}}</p>
+        <p class="quiet">{{name .Requester}} asks. Approvals needed: {{.Quorum}}.</p>
+        {{with .Warning}}<p><span class="mark warn">{{.}}</span></p>{{end}}
+      </div>
+      {{if .Open}}<p class="when">Ends in {{template "span" .Expires}}</p>{{end}}
+    </li>{{end}}
+  </ul>{{else}}{{template "note" "There is no ticket."}}{{end}}{{end}}{{end}}
+  <p class="foot">{{if .Tickets.Capped}}The list is cut: these are the newest. <code>aiopsctl approvals list</code> shows more. {{end}}{{if .All}}<a href="/ui/approvals">Those that wait alone</a>{{else}}<a href="/ui/approvals?all=yes">Those that have ended too</a>{{end}}</p>
+</section>
+{{end}}{{end}}

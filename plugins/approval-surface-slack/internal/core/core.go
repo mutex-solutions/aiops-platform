@@ -130,7 +130,7 @@ func (r *row) vote(v approval.Vote) run {
 		if !found || wrong != nil || len(digest) != 32 || subtle.ConstantTimeCompare([]byte(nonce), []byte(c.Nonce)) != 1 {
 			return nil, no("This card is not known here any more. Decide with aiopsctl or the API.")
 		}
-		t, err := r.floor.Decide(ctx, id, inv.By, v, [32]byte(digest), r.source)
+		t, err := r.floor.Decide(ctx, id, inv.By, v, [32]byte(digest), r.source, "")
 		for _, x := range []struct {
 			err  error
 			says string

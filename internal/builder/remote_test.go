@@ -87,7 +87,7 @@ func TestRemoteSuiteTest(t *testing.T) {
 		{"a served major with no package of its own", func(t testing.TB) {
 			d := read(t, "dist/distribution.yaml")
 			d.Packages = nil
-			if _, err := RemoteSuiteTest(d); err == nil || !strings.Contains(err.Error(), "the served major approval@0.1 is marked no, and the manifest names no package that ends in /def/approval/v0") {
+			if _, err := RemoteSuiteTest(d); err == nil || !strings.Contains(err.Error(), "the served major approval@0.2 is marked no, and the manifest names no package that ends in /def/approval/v0") {
 				t.Errorf("a served major with no package: %v", err)
 			}
 		}},

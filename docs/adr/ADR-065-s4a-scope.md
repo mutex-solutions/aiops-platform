@@ -677,7 +677,8 @@ and the queues that join its client one after the other, which came from two lin
 of 2026-12-24 and 2026-12-25), 1,752 lines, so its cap is 2,000 for 1,700.
 
 Note of 2026-12-29, by the same rule: `internal/builder` is measured with the file that gives a release
-the key of its update check (ADR-069 decision 12), 4,955 lines, so its cap is 5,500 for 4,900.
+the key of its update check (ADR-069 decision 12), 4,955 lines, so its cap is 5,500 for 4,900. By it too,
+`sdk/def/http/v0` is measured with `Landing` (ADR-072 decision 11), 217 lines, so its cap is 300 for 200.
 
 Note of 2026-12-29, by the same rule: the roles by group and the sign-in (ADR-071) grow two of them.
 `sdk/def/http/v0` has the route of the sign-in, 210 lines, so its cap is 300 for 200, and
@@ -696,6 +697,7 @@ Note of 2026-12-29, by the same rule: the roles by group and the sign-in (ADR-07
 | `sdk/def/blob/v0` | 148 | 200 |
 | `sdk/def/durable/v0/conformance` | 495 | 600 |
 | `sdk/def/durable/v0/fake` | 402 | 500 |
+| `sdk/def/http/v0` | 217 | 300 |
 | `sdk/def/http/v0/conformance` | 583 | 700 |
 | `sdk/def/http/v0` | 210 | 300 |
 | `sdk/def/jobs/v0/fake` | 917 | 1,100 |

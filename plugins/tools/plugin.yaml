@@ -73,7 +73,7 @@ requires:
   definitions:
     audit: ["0.1"]
     clock: ["0.1"]
-    composition: ["0.3"]
+    composition: ["0.4"]
     limiter: ["0.1"]
     metrics: ["0.1"]
     pii: ["0.1"]

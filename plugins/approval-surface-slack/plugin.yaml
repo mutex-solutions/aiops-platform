@@ -38,7 +38,7 @@ durable:
 requires:
   pluginApi: "0.6"
   definitions:
-    approval: ["0.1"]
+    approval: ["0.2"]
     changes: ["0.1"]
     chatsurfaces: ["0.1"]
     events: ["0.2"]

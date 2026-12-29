@@ -95,7 +95,7 @@ requires:
   definitions:
     audit: ["0.1"]
     clock: ["0.1"]
-    composition: ["0.3"]
+    composition: ["0.4"]
     correlator: ["0.1"]
     events: ["0.2"]
     http: ["0.3"]

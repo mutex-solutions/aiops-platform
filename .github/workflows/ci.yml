@@ -574,6 +574,7 @@ jobs:
           go run ./tools/kernelcheck lines plugins/approval-surface-slack:plugins/approval-surface-slack/internal/core 700 internal
           go run ./tools/kernelcheck lines plugins/notifier-slack 300
           go run ./tools/kernelcheck lines plugins/command-slack 150
+          go run ./tools/kernelcheck lines plugins/web:plugins/web/internal/core 4400 internal
           go run ./tools/kernelcheck lines internal/slackreplay 600
           go run ./tools/kernelcheck lines plugins/compliance:plugins/compliance/internal/core:plugins/compliance/internal/catalogue 1900 internal
           go run ./tools/kernelcheck lines plugins/notifier-webhook:plugins/notifier-webhook/internal/shape 650 internal
@@ -583,10 +584,10 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/notifiers/v0/fake 600
           go run ./tools/kernelcheck lines sdk/def/notifiers/v0/conformance 1300
           go run ./tools/kernelcheck lines sdk/def/internal/callguard 100
-          go run ./tools/kernelcheck lines sdk/def/approval/v0 550 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/approval/v0 600 fake conformance
           go run ./tools/kernelcheck lines sdk/def/approval/v0/fake 650
-          go run ./tools/kernelcheck lines sdk/def/approval/v0/conformance 1050
-          go run ./tools/kernelcheck lines plugins/approval:plugins/approval/internal/floor 900 internal
+          go run ./tools/kernelcheck lines sdk/def/approval/v0/conformance 1100
+          go run ./tools/kernelcheck lines plugins/approval:plugins/approval/internal/floor 950 internal
           go run ./tools/kernelcheck lines plugins/change-hub:plugins/change-hub/internal/hub 2400 internal
           go run ./tools/kernelcheck lines plugins/credential-lease:plugins/credential-lease/internal/vault 550 internal
           go run ./tools/kernelcheck lines plugins/approval-surface-api 300

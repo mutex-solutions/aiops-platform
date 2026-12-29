@@ -61,7 +61,7 @@ func TestTheKeysOfTheDatabaseHaveTheirConsumersAlone(t *testing.T) {
 	for key, want := range map[string][]string{
 		"sqlDriver": {"aiops/audit-chain", "aiops/events-outbox", "aiops/jobs-queue", "aiops/kv-postgres"},
 		"tenantMint": {"aiops/auth", "aiops/chat", "aiops/chat-surface-slack", "aiops/durable", "aiops/events-outbox", "aiops/fleet-agentapi", "aiops/fleet-sweeper", "aiops/http-server", "aiops/identity-link-slack", "aiops/jobs-queue", "aiops/llm-gateway", "aiops/paging",
-			"aiops/remote", "aiops/secrets", "aiops/signal-core", "aiops/stack-provisioning", "aiops/tenant-directory", "aiops/tenant-lifecycle", "aiops/tenant-trees", "aiops/tool-mcp"},
+			"aiops/remote", "aiops/secrets", "aiops/signal-core", "aiops/stack-provisioning", "aiops/tenant-directory", "aiops/tenant-lifecycle", "aiops/tenant-trees", "aiops/tool-mcp", "aiops/web"},
 	} {
 		if got := of(bindings(t, signed), key); !slices.Equal(got, want) {
 			t.Errorf("the consumers of %s are %v, want %v", key, got, want)
@@ -205,7 +205,7 @@ func TestAiopsCoreHoldsTheManagerAndAiopsCLIDisablesIt(t *testing.T) {
 	}
 	var ids []string
 	for _, r := range core.Rows {
-		if ids = append(ids, r.ID); r.Enabled == slices.Contains([]string{"telemetry-otlp", "notifier-email", "llm-provider-replay", "update-check"}, r.ID) { // its receivers, its relay and its recordings are the site's, and it is no installation to count
+		if ids = append(ids, r.ID); r.Enabled == slices.Contains([]string{"telemetry-otlp", "notifier-email", "llm-provider-replay", "update-check", "web"}, r.ID) { // its receivers, its relay and its recordings are the site's, and it is no installation to count
 			t.Errorf("row %s of dev is enabled: %v", r.ID, r.Enabled)
 		}
 	}
@@ -261,8 +261,8 @@ func TestDevListsAiopsSelfhost(t *testing.T) {
 		return out
 	}
 	alone := fstest.MapFS{"profiles/selfhost/profile.yaml": {Data: []byte("bundles: [aiops-selfhost]\n")}}
-	if got := ids("selfhost", alone); !slices.Equal(got, []string{"sidecars-static", "operations", "identity-site-operator", "update-check"}) {
-		t.Errorf("aiops-selfhost holds the rows %v, want sidecars-static, operations, identity-site-operator and update-check", got)
+	if got := ids("selfhost", alone); !slices.Equal(got, []string{"sidecars-static", "operations", "identity-site-operator", "update-check", "web"}) {
+		t.Errorf("aiops-selfhost holds the rows %v, want sidecars-static, operations, identity-site-operator, update-check and web", got)
 	}
 	want := []string{"clock", "config-refs", "restart-policy", "reload", "readiness", "telemetry", "plugin-inventory", "plugin-index", "plugin-manager", "log-export",
 		"sql-postgres", "sql-platform", "durable", "tenant-handle", "kek-local-file", "secrets", "kv-postgres", "jobs-queue", "identity", "identity-oidc", "identity-service-token", "http-server", "events-outbox", "audit-chain", "tenant-directory", "tenant-lifecycle", "tenant-trees", "admin-api",
@@ -272,7 +272,7 @@ func TestDevListsAiopsSelfhost(t *testing.T) {
 		"auth", "auth-endpoints", "auth-keys", "gateway-renderer", "fleet", "fleet-agentapi", "fleet-sweeper", "stack-provisioning", "annotator",
 		"fleet-composer", "fleet-template-host-metrics", "fleet-template-host-logs", "fleet-template-otlp-receiver", "fleet-template-self-monitoring", "fleet-template-ebpf-traces", "fleet-template-ebpf-profiles",
 		"pillar-incident", "pillar-incident:tool-change-lookup", "pillar-incident:tool-runbook-fetch", "pillar-incident:tool-kubernetes-read", "pillar-incident:remediation-executor-kubernetes", "pillar-incident:lease-kubernetes", "pillar-change", "pillar-change:signal-ingest-gitops-webhook", "pillar-compliance", "pillar-compliance:signal-ingest-policyreport", "pillar-compliance:compliance",
-		"sidecars-static", "operations", "identity-site-operator", "update-check", "llm-provider-replay", "reload-watch-files"} // the last two are of aiops-dev
+		"sidecars-static", "operations", "identity-site-operator", "update-check", "web", "llm-provider-replay", "reload-watch-files"} // the last two are of aiops-dev
 	if got := ids("dev", s); !slices.Equal(got, want) {
 		t.Errorf("dev composes %v, want %v", got, want)
 	}

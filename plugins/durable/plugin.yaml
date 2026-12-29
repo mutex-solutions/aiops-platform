@@ -47,7 +47,7 @@ durable:
 requires:
   pluginApi: "0.6"
   definitions:
-    composition: ["0.3"]
+    composition: ["0.4"]
     durable: ["0.2"]
     launch: ["0.9"]
     loader: ["0.5"]

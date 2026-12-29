@@ -1,0 +1,67 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <div>
+    <a class="up" href="/ui/changes">All changes</a>
+    <h1>{{.Title}}</h1>
+  </div>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+<div class="facts">
+  <span class="badge" title="Level {{.Tier}}">L{{.Tier}}</span>
+  {{template "mark" .State}}
+  <span>Since {{template "at" .Updated}}</span>
+  {{with .Undoes}}<a href="/ui/changes/{{.}}">The change that it undoes</a>{{end}}
+</div>
+
+<div class="split">
+  <section class="lead panel" aria-labelledby="what">
+    <h2 id="what">The plan <span>Change {{.ID}}</span></h2>
+    <dl class="paper">
+      {{template "planRows" .Plan}}
+      {{template "warningRow" .Warning}}
+      <div>
+        <dt>How to undo it</dt>
+        <dd><p>{{.Plan.Undo}}</p></dd>
+      </div>
+      <div>
+        <dt>Who asks</dt>
+        <dd><p>{{name .Requester}}, at {{template "at" .Created}}</p></dd>
+      </div>
+      {{if .Waits}}<div>
+        <dt>Ticket</dt>
+        <dd>{{with .Ticket}}<p><a href="/ui/approvals/{{.}}">Read the ticket, and vote there</a></p>{{else}}<p>{{.NoTicket}}</p>{{end}}</dd>
+      </div>{{end}}
+    </dl>
+  </section>
+
+  <div class="side stack">
+    <section class="panel" aria-labelledby="outcome">
+      <h2 id="outcome">What came of it</h2>
+      <div class="body">
+        <p>{{template "mark" .State}}</p>
+        {{with .Reason}}<p>{{.}}</p>{{end}}
+        <dl class="pairs small">
+          <div><dt>Receipt</dt><dd>{{if .Receipt}}{{.Ref}}{{with .Detail}}<br>{{.}}{{end}}{{else}}There is none.{{end}}</dd></div>
+          <div><dt>Checks</dt><dd>{{.Checked}}</dd></div>
+        </dl>
+        <p class="quiet small">A receipt is the word of who wrote. A change that is written is not a problem that is solved.</p>
+      </div>
+    </section>
+    {{template "why" .For}}
+  </div>
+
+  {{with .Undone}}{{if or .Note .List}}<section class="rest panel" aria-labelledby="undone">
+    <h2 id="undone">Its rollback</h2>
+    {{if .Note}}{{template "note" .Note}}{{else}}<ul class="rows plain">
+      {{range .List}}<li>
+        <div class="what">
+          <a href="/ui/changes/{{.ID}}">{{.Action}}</a>
+          <p>{{template "mark" .State}}</p>
+        </div>
+        <p class="when">Asked {{template "at" .Created}}</p>
+      </li>{{end}}
+    </ul>{{end}}
+  </section>{{end}}{{end}}
+</div>
+{{end}}{{end}}

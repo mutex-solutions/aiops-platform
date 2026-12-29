@@ -98,7 +98,7 @@ requires:
   definitions:
     audit: ["0.1"]
     clock: ["0.1"]
-    composition: ["0.3"]
+    composition: ["0.4"]
     http: ["0.3"]
     identities: ["0.2"]
     launch: ["0.9"]

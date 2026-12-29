@@ -89,7 +89,7 @@ func TestAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if k, err = floor.Decide(ctx, k.ID, identitiesfake.Caller("acme", "bob", true), approval.VoteApprove, k.Digest, "test"); err != nil || k.State != approval.Approved {
+	if k, err = floor.Decide(ctx, k.ID, identitiesfake.Caller("acme", "bob", true), approval.VoteApprove, k.Digest, "test", ""); err != nil || k.State != approval.Approved {
 		t.Fatalf("the ticket is %+v, %v", k, err)
 	}
 	// The scripted decisions, for a consumer with no people.

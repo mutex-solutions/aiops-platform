@@ -62,9 +62,11 @@ func (v view) Request(ctx context.Context, by identities.Caller, q compliance.Ri
 	if err != nil {
 		return fail(err)
 	}
+	// Whoever signs reads the same request on the ticket.
+	says := approval.Matter{Kind: approval.ForRisk, ID: q.Finding, Says: [][2]string{{"decision", string(q.Risk) + " the risk"}, {"reason", q.Reason}, {"holds until", q.Expires.Format(time.RFC3339)}}}
 	// The ticket binds to the digest of the whole request. The same one asked again has the ticket
 	// that is open, which a decision may have already.
-	t, err := (*floor).Request(ctx, approval.Request{Digest: sha256.Sum256(text), ActionClass: string(q.Risk) + "-risk", Targets: []entity.Ref{f.Entity}, Tier: tier, Requester: by.Subject()})
+	t, err := (*floor).Request(ctx, approval.Request{Digest: sha256.Sum256(text), ActionClass: string(q.Risk) + "-risk", Targets: []entity.Ref{f.Entity}, Tier: tier, Requester: by.Subject(), For: says})
 	if err != nil {
 		return fail(err)
 	}

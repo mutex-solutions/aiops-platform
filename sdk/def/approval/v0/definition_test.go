@@ -82,6 +82,38 @@ func TestAt(t *testing.T) {
 	}
 }
 
+// A revision changes with each thing that a person votes on, and with nothing else.
+func TestRevision(t *testing.T) {
+	at := time.Date(2026, 12, 29, 3, 0, 0, 1000, time.UTC)
+	read := approval.Ticket{ID: "t", Digest: [32]byte{1}, Asked: 1, Tier: 1, Quorum: 2, State: approval.Open, Warning: "w", Expires: at,
+		Decisions: []approval.Decision{{Subject: "i#ann", Vote: approval.VoteApprove, At: at}, {Subject: "i#bob", Vote: approval.VoteApprove, Void: true, At: at}}}
+	for name, c := range map[string]struct {
+		do   func(*approval.Ticket)
+		same bool
+	}{
+		"nothing":            {func(*approval.Ticket) {}, true},
+		"another zone":       {func(t *approval.Ticket) { t.Expires = at.In(time.FixedZone("x", 3600)) }, true},
+		"the order of votes": {func(t *approval.Ticket) { t.Decisions[0], t.Decisions[1] = t.Decisions[1], t.Decisions[0] }, true},
+		"no void vote":       {func(t *approval.Ticket) { t.Decisions = t.Decisions[:1] }, true},
+		"the plan":           {func(t *approval.Ticket) { t.Digest[31] = 1 }, false},
+		"the tier asked for": {func(t *approval.Ticket) { t.Asked = 0 }, false},
+		"the tier":           {func(t *approval.Ticket) { t.Tier = 2 }, false},
+		"the quorum":         {func(t *approval.Ticket) { t.Quorum = 1 }, false},
+		"the warning":        {func(t *approval.Ticket) { t.Warning = "" }, false},
+		"what it stands for": {func(t *approval.Ticket) { t.For.Kind = approval.ForRisk }, false},
+		"the end":            {func(t *approval.Ticket) { t.Expires = at.Add(time.Microsecond) }, false},
+		"a vote more":        {func(t *approval.Ticket) { t.Decisions[1].Void = false }, false},
+		"a vote less":        {func(t *approval.Ticket) { t.Decisions[0].Void = true }, false},
+		"another vote":       {func(t *approval.Ticket) { t.Decisions[0].Vote = approval.VoteDeny }, false},
+	} {
+		now := read.Clone()
+		c.do(&now)
+		if got := now.Revision() == read.Revision(); got != c.same || len(now.Revision()) != 64 {
+			t.Errorf("%s: the same revision = %v, want %v", name, got, c.same)
+		}
+	}
+}
+
 // A table of a tenant can only raise that of the site, whose raises it keeps.
 func TestOver(t *testing.T) {
 	site := table(raise(approval.Raises{"scale": "L2"}), set("3", approval.Tier{Approvers: 2, Roles: []string{"operator"}, TTL: h}))

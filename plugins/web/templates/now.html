@@ -1,0 +1,52 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <h1>Now</h1>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+<div class="stack">
+  <section class="panel" aria-labelledby="tickets">
+    <h2 id="tickets">Tickets that wait</h2>
+    {{with .Tickets}}{{if .Note}}{{template "note" .Note}}{{else}}
+    {{if .List}}<ul class="rows">
+      {{range .List}}<li>
+        <span class="badge" title="Level {{.Tier}}">L{{.Tier}}</span>
+        <div class="what">
+          <a href="/ui/approvals/{{.ID}}">{{.Action}}{{with .Targets}} on {{.}}{{end}}</a>
+          <p class="quiet">{{name .Requester}} asks. Level {{.Tier}}, approvals needed: {{.Quorum}}. The ticket ends at {{template "at" .Expires}}.</p>
+          {{with .Warning}}<p><span class="mark warn">{{.}}</span></p>{{end}}
+        </div>
+      </li>{{end}}
+    </ul>{{else}}{{template "note" "No ticket waits."}}{{end}}
+    {{if .Capped}}<p class="foot">The list is cut: there are more tickets.</p>{{end}}{{end}}{{end}}
+  </section>
+
+  <section class="panel" aria-labelledby="pages">
+    <h2 id="pages">Pages not acknowledged</h2>
+    {{with .Nobody}}<div class="body"><div class="notice bad"><p>{{.}}</p></div></div>{{end}}
+    {{with .Pages}}{{if .Note}}{{template "note" .Note}}{{else}}
+    {{if .List}}<ul class="rows">
+      {{range .List}}<li>
+        {{template "badge" .Priority}}
+        <div class="what">
+          <a href="/ui/incidents/{{.Incident}}">{{.Title}}</a>
+          <p>{{template "mark" .State}}</p>
+        </div>
+        <div class="when">Asked {{template "at" .Asked}}
+          {{if .Ack}}<form method="post" action="/ui/incidents/{{.Incident}}/ack"><input type="hidden" name="from" value="now"><button class="button" type="submit" aria-label="Acknowledge the page for {{.Title}}">Acknowledge</button></form>{{end}}</div>
+      </li>{{end}}
+    </ul>
+    {{with $.Body.NoAck}}<p class="foot">You cannot acknowledge a page. {{.}}</p>{{end}}{{else}}{{template "note" "No page of the incidents below waits."}}{{end}}
+    {{if .Capped}}<p class="foot">Only the pages of the incidents below were looked at, and there are more incidents.</p>{{end}}{{end}}{{end}}
+  </section>
+
+  <section class="panel" aria-labelledby="open">
+    <h2 id="open">Open incidents</h2>
+    {{with .Open}}{{if .Note}}{{template "note" .Note}}{{else}}
+    {{if .List}}<ul class="rows">
+      {{range .List}}{{template "incidentRow" .}}{{end}}
+    </ul>{{else}}{{template "note" "No incident is open."}}{{end}}
+    <p class="foot">{{if .Capped}}The list is cut: these are the newest. {{end}}<a href="/ui/incidents">See all incidents</a></p>{{end}}{{end}}
+  </section>
+</div>
+{{end}}{{end}}

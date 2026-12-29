@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,11 +42,26 @@ import (
 type Config struct {
 	// DefaultPillar is the one that gets what names no pillar, or one that the composition does not have.
 	DefaultPillar string `json:"defaultPillar" default:"incident"`
+	// PublicURL is the address of the public listener as people reach it, as that of the row paging. With it a notice
+	// of an incident has a link: to its page where the row of the web interface is on, and else to the API.
+	PublicURL string `json:"publicUrl" default:""`
+}
+
+// Validate refuses a config with which a notice names no pillar, or a link that leads nowhere.
+func Validate(cfg *Config) error {
+	u, err := url.Parse(cfg.PublicURL)
+	switch {
+	case cfg.DefaultPillar == "":
+		return errors.New("defaultPillar is empty")
+	case cfg.PublicURL != "" && (err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != ""):
+		return errors.New("publicUrl is the address of the public listener, with no user, query or fragment")
+	}
+	return nil
 }
 
 // Apply provides routing on c.
 func Apply(c *kernel.Context, cfg *Config) error {
-	r := &row{act: c, log: kernel.LoggerKey.Of(c).For(c), comp: composition.Key.Of(c), jobs: jobs.Key.Of(c), kv: kv.Key.Of(c), clk: clock.Key.Of(c), pillar: cfg.DefaultPillar,
+	r := &row{act: c, log: kernel.LoggerKey.Of(c).For(c), comp: composition.Key.Of(c), jobs: jobs.Key.Of(c), kv: kv.Key.Of(c), clk: clock.Key.Of(c), pillar: cfg.DefaultPillar, site: cfg.PublicURL,
 		first: metrics.For(c).Histogram("aiops_notify_first_seconds", "The time from the opening of an incident until its notice left for a target, or was held back for a place in its pace or by a listener.", []float64{.1, .25, .5, 1, 2, 5, 10, 30, 60, 300}, "outcome")}
 	out := events.Key.Of(c)
 	// The subscriptions outlive a dispatcher that is away: the outbox keeps what they missed.
@@ -91,6 +107,7 @@ type row struct {
 	kv      kv.KV
 	clk     clock.Clock
 	pillar  string
+	site    string // Config.PublicURL
 	sends   atomic.Pointer[notifiers.Registry]
 	cases   atomic.Pointer[incidents.Incidents]
 	actions atomic.Pointer[executors.Registry]

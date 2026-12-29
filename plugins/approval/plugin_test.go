@@ -118,7 +118,7 @@ func TestAVoteByGroup(t *testing.T) {
 	}
 	votes := func(name string, groups ...string) (def.Ticket, error) {
 		by := identitiesfake.CallerOf("acme", identities.Claim{Issuer: identitiesfake.Issuer, Subject: name, Verified: true, Groups: groups})
-		return floor.Decide(identities.With(as, by), k.ID, by, def.VoteApprove, k.Digest, "test")
+		return floor.Decide(identities.With(as, by), k.ID, by, def.VoteApprove, k.Digest, "test", "")
 	}
 	if _, err := votes("alice", "approvers"); !errors.Is(err, def.ErrRequester) {
 		t.Errorf("the vote of who asks, by a group = %v, want ErrRequester", err)
@@ -129,7 +129,7 @@ func TestAVoteByGroup(t *testing.T) {
 	if got, err := votes("ann", "approvers"); err != nil || got.State != def.Open {
 		t.Fatalf("the first vote leaves %+v, %v", got, err)
 	}
-	if _, err := floor.Decide(as, k.ID, identitiesfake.Caller("acme", "bob", true), def.VoteApprove, k.Digest, "chat"); !errors.Is(err, tenants.ErrDenied) {
+	if _, err := floor.Decide(as, k.ID, identitiesfake.Caller("acme", "bob", true), def.VoteApprove, k.Digest, "chat", ""); !errors.Is(err, tenants.ErrDenied) {
 		t.Errorf("a vote with no request behind it = %v, want ErrDenied", err)
 	}
 	if got, err := votes("bob", "approvers"); err != nil || got.State != def.Approved {
@@ -173,7 +173,7 @@ func TestEachTicketIsSweptAtItsEnd(t *testing.T) {
 	if got, err := floor.Get(ctx, a.ID); err != nil || got.State != def.Open || len(waiting()) != 2 {
 		t.Errorf("a sweep that came early leaves %+v, %v and %d sweeps", got, err, len(waiting()))
 	}
-	if _, err := floor.Decide(ctx, a.ID, identitiesfake.Caller("acme", "ann", true), def.VoteApprove, a.Digest, "test"); err != nil {
+	if _, err := floor.Decide(ctx, a.ID, identitiesfake.Caller("acme", "ann", true), def.VoteApprove, a.Digest, "test", ""); err != nil {
 		t.Fatal(err)
 	}
 	s.Tenants.Bind("acme", "fake#ann", tenants.Viewer)
@@ -197,6 +197,26 @@ func (s *site) directory(t *testing.T) (d tenants.Tenants) {
 		t.Fatal(err)
 	}
 	return d
+}
+
+// A ticket from before version 2 of the schema says of nothing what it stands for, and is voted on as before.
+func TestATicketOfTheVersionBefore(t *testing.T) {
+	s, floor := running(t)
+	ctx := tenantsfake.As(t.Context(), "acme")
+	q := conformance.Request(1, 1)
+	q.For = def.Matter{Kind: def.ForChange, ID: "c-1"}
+	a, err := floor.Request(ctx, q)
+	if err != nil || a.For.ID != "c-1" {
+		t.Fatalf("Request = %+v, %v", a, err)
+	}
+	s.exec("acme", "UPDATE approval_request SET stands_for = DEFAULT")
+	old, err := floor.Get(ctx, a.ID)
+	if err != nil || old.For.Kind != "" || old.For.ID != "" {
+		t.Fatalf("Get = %+v, %v; want a ticket that says nothing", old, err)
+	}
+	if got, err := floor.Decide(ctx, a.ID, identitiesfake.Caller("acme", "ann", true), def.VoteApprove, a.Digest, "test", old.Revision()); err != nil || got.State != def.Approved {
+		t.Errorf("a vote on it = %+v, %v", got, err)
+	}
 }
 
 // A sweep ends more tickets than one page holds, each once.
@@ -236,7 +256,7 @@ func TestTheWaitIsMeasured(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, who := range []string{"ann", "bob"} {
-		if _, err := floor.Decide(ctx, a.ID, identitiesfake.Caller("acme", who, true), def.VoteApprove, a.Digest, "test"); err != nil {
+		if _, err := floor.Decide(ctx, a.ID, identitiesfake.Caller("acme", who, true), def.VoteApprove, a.Digest, "test", ""); err != nil {
 			t.Fatal(err)
 		}
 	}

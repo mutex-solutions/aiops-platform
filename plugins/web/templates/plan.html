@@ -1,0 +1,39 @@
+{{/* What a change writes, on the page of the change and on that of its ticket: rows of a list with the class paper. */}}
+{{define "planRows"}}<div>
+        <dt>What is written</dt>
+        <dd><p class="main">{{.Action}}</p>{{range .Says}}
+          <p class="quiet small">{{index . 0}}</p><pre class="log">{{index . 1}}</pre>{{end}}
+          <p class="quiet small">The executor {{.Executor}} writes it.</p></dd>
+      </div>
+      <div>
+        <dt>Where</dt>
+        <dd><p>{{.Where}}</p>{{if ne .Where .Target}}<p class="quiet small"><code>{{.Target}}</code></p>{{end}}</dd>
+      </div>
+      <div>
+        <dt>What else it touches</dt>
+        <dd>{{range .Touches}}<p>{{.}}</p>{{else}}<p>The plan names nothing else.</p>{{end}}</dd>
+      </div>
+      {{with .Found}}<div>
+        <dt>What was found there</dt>
+        <dd><pre class="log">{{.}}</pre></dd>
+      </div>{{end}}
+      {{if .Cut}}<div>
+        <dt>Not shown</dt>
+        <dd><div class="notice bad"><p>This plan is too long for this page: a part of it is not shown.</p></div></dd>
+      </div>{{end}}{{end}}
+
+{{define "warningRow"}}<div>
+        <dt>Warning</dt>
+        <dd>{{with .}}<div class="notice"><p>{{.}}</p></div>{{else}}<p>None is known.</p>{{end}}</dd>
+      </div>{{end}}
+
+{{define "why"}}<section class="panel" aria-labelledby="why">
+      <h2 id="why">Why</h2>
+      <div class="body">
+        {{if .ID}}<p>For the incident <a href="/ui/incidents/{{.ID}}">{{.Title}}</a></p>{{end}}
+        {{with .Summary}}<p>{{.}}</p>
+        <p class="quiet small">Found by the agent{{if ge $.Sure 0}}, which calls itself {{$.Sure}} % sure{{end}}.</p>
+        <p class="small"><a href="/ui/incidents/{{$.ID}}">Read the evidence</a></p>{{end}}
+        {{with .Note}}<p class="quiet">{{.}}</p>{{end}}
+      </div>
+    </section>{{end}}

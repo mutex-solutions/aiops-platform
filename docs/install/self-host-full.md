@@ -534,6 +534,12 @@ docker compose --env-file /srv/aiops/state/.env -f deploy/compose/self-host-full
 kubectl -n aiops exec deployment/kernel -- /aiops update-check
 ```
 
+## The web interface
+
+The server has pages for people: incidents, questions to the agent, changes, tickets, findings, the fleet and the
+site. They are switched off until you name the address of your site and a client of your issuer:
+[the web interface](web.md).
+
 ## A site that has its own observability
 
 The profile `aiops-only` is the server alone. Install the chart as in part B with `-f values-aiops-only.yaml` before your

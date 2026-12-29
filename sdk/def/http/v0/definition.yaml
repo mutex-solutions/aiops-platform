@@ -7,13 +7,14 @@
 # decision 34), and that of the public keys, KeySet, which is for everybody (as built, there). It says where
 # the internal listener of a process is, Admin in run/admin.json, and which certificate a request
 # came in on (ADR-067 decisions 9 and 10). 0.3 adds the second route that is for everybody, SignIn on
-# the public listener, with its answer, and a plugin of 0.2 runs as it is (ADR-071 decision 13).
+# the public listener, with its answer (ADR-071 decision 13), and Landing, where a refused request of a browser
+# goes (ADR-072 decision 11). A route of 0.2 has neither, and a plugin of 0.2 runs as it is; suite revision 3 runs it.
 key: http
 version: "0.3"
 stability: preview
 class: {provider: bound, consumer: open}
 remote: "no"
 compatibleFrom: "0.2"
-suite: 2
+suite: 3
 hooks:
   http/request: {stages: [default], access: signed, remote: "no"}

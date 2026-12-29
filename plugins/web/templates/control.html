@@ -1,0 +1,34 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <div>
+    <a class="up" href="/ui/findings">All findings</a>
+    <h1>{{.Title}}</h1>
+  </div>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+<div class="facts">
+  <span class="badge">{{.ID}}</span>
+  {{template "mark" .State}}
+  {{if not .Since.IsZero}}<span>Since {{template "at" .Since}}</span>{{end}}
+  <span>Findings that count: {{.Open}}</span>
+  {{if .Accepted}}<span>Left out, since their risk is accepted: {{.Accepted}}</span>{{end}}
+</div>
+<div class="stack">
+  {{if .Unknown}}<div class="notice"><p>This control is not in the score: nothing gives evidence for it, or somebody excepted in the scanner what had failed.</p></div>{{end}}
+  {{with .Retired}}<div class="notice"><p>This control left the list with its version {{.}}.</p></div>{{end}}
+  <section class="panel" aria-labelledby="control">
+    <h2 id="control">The control</h2>
+    <div class="body">
+      <p class="finding">{{.Statement}}</p>
+      <dl class="pairs">
+        <div><dt>Why</dt><dd>{{.Why}}</dd></div>
+        <div><dt>What to do</dt><dd>{{.Fix}}</dd></div>
+        <div><dt>Taken from</dt><dd>{{range .Sources}}<p>{{.}}</p>{{else}}No source is named{{end}}</dd></div>
+      </dl>
+    </div>
+    {{with .Notice}}<p class="foot">{{.}}</p>{{end}}
+  </section>
+  {{template "openFindings" .Findings}}
+</div>
+{{end}}{{end}}

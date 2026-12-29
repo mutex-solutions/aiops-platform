@@ -3,11 +3,16 @@
 # ADR-066 decisions 2 and 5 to 7 and its additions on P08 and P17. The proto beside it is the wire
 # form of the hook alone, whose remote listeners are in sdk/remote/def/approval/v0: no plugin of
 # another process reaches the key.
+#
+# 0.2 adds what a ticket stands for, Rule, and the revision that a vote names (ADR-072 decisions 15 and 16).
+# compatibleFrom is 0.1 for the listeners of the hook, whose wire form is the same. A consumer in Go gives
+# Decide one argument more, "" for a surface that has no revision, and is compiled with the distribution.
 key: approval
-version: "0.1"
+version: "0.2"
 stability: preview
 class: {provider: bound, consumer: signed}
 remote: "no"
-suite: 1
+compatibleFrom: "0.1"
+suite: 2
 hooks:
   approval/gates: {stages: [window, policy], access: open, remote: "yes"}
