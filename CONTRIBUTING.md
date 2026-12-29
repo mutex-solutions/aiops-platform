@@ -6,6 +6,11 @@ packs is in the [community record](docs/design/community-first-2026-11.md).
 
 Report a weakness in private, as the [security policy](SECURITY.md) describes.
 
+## Write a plugin
+
+The guide for an author outside the project, from `plugin new` to a site that installs
+it, is [write and publish](docs/plugins/write-and-publish.md).
+
 ## Roadmap
 
 | Phase | Goal | State |
