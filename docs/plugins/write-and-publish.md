@@ -227,16 +227,19 @@ The project can keep a pack for you, under `contrib/` of this repository, by a p
 `contrib/<name>`, and it has no `go.mod`. From `contrib/` of a checkout:
 
 ```sh
-aiopsctl plugin new connector contrib/connector-x --contrib
+aiopsctl plugin new connector acme/connector-x --contrib
 aiopsctl plugin check ./connector-x
 ```
+
+`--contrib` puts `contrib` in place of the owner, so this writes `contrib/connector-x`; an id that names `contrib` itself is refused. Remove the
+`.github/` that it writes: the CI of this repository checks the pack.
 
 - Only the release key signs it. You run `plugin check` and `plugin pack`, which sign the replay with a throwaway key, and never `plugin sign`;
   `plugin verify` refuses the artifact until the release has signed it.
 - CI replays each pack of `contrib/` (`make connector`).
 - Each release checks, packs, signs and publishes the pack as an artifact of its own, at the version of its `plugin.yaml`. The file `packs.json` of
   the release has its address by digest. A published version does not change, so a pull request that changes the manifest, the bundle, the content or
-  the fixtures raises `version`; otherwise the next release stops at that pack.
+  the fixtures raises `version`; otherwise the next release cannot be published.
 - A site needs no `trust add` for it: `aiopsctl` of the release carries the key.
 
 ## Versions and what breaks a site
