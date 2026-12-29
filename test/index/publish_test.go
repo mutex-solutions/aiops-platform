@@ -6,10 +6,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
-	"crypto/ecdsa"
-	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -26,10 +23,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/secure-systems-lab/go-securesystemslib/encrypted"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
+	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
 const (
@@ -60,6 +58,7 @@ func publicationRelease(path string) *boot.Release {
 type publication struct {
 	*market
 	flow        workflow
+	signed      int
 	gitPath     string
 	remote, bin string
 }
@@ -142,25 +141,28 @@ esac
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 
+// signSums is the bundle of a signature of sums by the release key. dist sign makes one over whatever stands in the place of
+// a manifest, so the test reads no private key.
 func (p *publication) signSums(sums string) string {
 	p.t.Helper()
-	block, _ := pem.Decode(readFile(p.t, p.path("release.key")))
-	der, err := encrypted.Decrypt(block.Bytes, []byte("test"))
-	if err != nil {
-		p.t.Fatal(err)
+	p.signed++
+	name := fmt.Sprintf("sums-%d", p.signed)
+	img := p.reg.Artifact(name, "1", "application/vnd.example.image.v1", nil)
+	p.reg.Artifact(name, "", operations.DistributionType, &img, ocitest.Layer{MediaType: operations.DistributionLayer, Data: []byte(sums)})
+	p.do(0, "dist", "sign", "oci://"+p.reg.Host+"/"+name+":1", "--key", "release.key")
+	for _, d := range p.reg.Referrers(name, img.Digest) {
+		raw, _ := p.reg.Fetch(name, d.Digest)
+		var m struct{ Layers []struct{ Digest string } }
+		if err := json.Unmarshal(raw, &m); err != nil {
+			p.t.Fatal(err)
+		}
+		if d.ArtifactType == operations.DistributionType && len(m.Layers) == 2 {
+			b, _ := p.reg.Fetch(name, m.Layers[1].Digest)
+			return string(b)
+		}
 	}
-	key, err := x509.ParsePKCS8PrivateKey(der)
-	if err != nil {
-		p.t.Fatal(err)
-	}
-	digest := sha256.Sum256([]byte(sums))
-	sig, err := ecdsa.SignASN1(rand.Reader, key.(*ecdsa.PrivateKey), digest[:])
-	if err != nil {
-		p.t.Fatal(err)
-	}
-	return fmt.Sprintf(`{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","verificationMaterial":{"publicKey":{"hint":%q}},`+
-		`"messageSignature":{"messageDigest":{"algorithm":"SHA2_256","digest":%q},"signature":%q}}`,
-		p.release.KeyID, base64.StdEncoding.EncodeToString(digest[:]), base64.StdEncoding.EncodeToString(sig))
+	p.t.Fatal("dist sign left no signature")
+	return ""
 }
 
 func (p *publication) git(args ...string) string {
