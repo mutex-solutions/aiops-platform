@@ -390,6 +390,12 @@ func TestTheLibraryPullsThroughTheDialerWithNoCredential(t *testing.T) {
 type patchLibrary struct {
 	operations.Operations
 	seen chan []string
+	site chan operations.SiteRequest
+}
+
+func (l patchLibrary) Site(_ context.Context, q operations.SiteRequest) (operations.Site, error) {
+	l.site <- q
+	return operations.Site{}, nil
 }
 
 func (l patchLibrary) Inspect(_ context.Context, q operations.SpecRequest) (operations.Inspected, error) {
@@ -418,12 +424,23 @@ func (l patchLibrary) Purge(_ context.Context, q operations.PurgeRequest) (opera
 
 func TestTheLibraryGetsThePatchesOfTheProcess(t *testing.T) {
 	want := []string{"/site/first,part.yaml", "/site/second part.yaml"}
-	s := newSiteWith(t, map[string]string{"patch": strings.Join(want, "\n")}, "operations")
-	lib := patchLibrary{seen: make(chan []string, 4)}
+	const trust = "/site/trust.yaml"
+	s := newSiteWith(t, map[string]string{"patch": strings.Join(want, "\n"), "trust": trust}, "operations")
+	lib := patchLibrary{seen: make(chan []string, 4), site: make(chan operations.SiteRequest, 1)}
 	kerneltest.Mount(s.root, provides("aiops-test/patch-library", operations.Key, operations.Operations(lib)))
 	m, ctx := s.manager(), as(t.Context(), "ann")
+	_, err := m.Site(ctx)
+	s.must(err)
+	select {
+	case q := <-lib.site:
+		if q.Home != s.home || q.Profile != "dev" || q.Trust != trust || !slices.Equal(q.Patches, want) || q.Dial == nil || q.Env != nil || q.Reload != nil {
+			t.Errorf("Site request = %+v; want the running profile with its dialer, trust and ordered patches", q)
+		}
+	default:
+		t.Fatal("Site did not ask the operations library")
+	}
 	const spec = "oci://registry.example/x:1"
-	_, err := m.Inspect(ctx, spec, "")
+	_, err = m.Inspect(ctx, spec, "")
 	s.must(err)
 	ch, err := m.Install(ctx, def.InstallRequest{Spec: spec}, nil)
 	if !errors.Is(err, operations.ErrSubmission) || len(ch.IDs) != 1 {

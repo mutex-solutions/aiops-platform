@@ -166,6 +166,10 @@ func newSiteWith(t testing.TB, flags map[string]string, less ...string) *site {
 		{ID: conformance.Manager, Plugin: manager.ID, Enabled: true}, {ID: "admin-api", Plugin: "aiops/admin-api", Enabled: true},
 		{ID: issuerRow.ID, Plugin: issuerRow.Plugin, Enabled: true}}}}
 	ops, op := operationsfake.NewWith(operationsfake.Config{Rendered: map[string]launch.Rendered{"dev": rows},
+		Site: func(context.Context, operations.SiteRequest) (operations.Site, error) {
+			return operations.Site{Added: []operations.Added{{ID: conformance.Scope,
+				Rows: []operations.AddedRow{{ID: conformance.Row, Enabled: true}, {ID: conformance.OffRow}}}}}, nil
+		},
 		Shipped: map[string][]byte{"profiles/dev/profile.yaml": []byte("bundles: [aiops-core]\n")}, Artifact: operations.Inspected{ID: artifact, Version: "0.1.0"}})
 	queue, qp := reloadfake.New()
 	comp, cp := compositionfake.New()

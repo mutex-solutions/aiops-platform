@@ -534,15 +534,19 @@ func TestEnableWritesOnlyADeparture(t *testing.T) {
 	}
 }
 
-// patchBox reads the switches of one row in layer order, including in a view of the home.
+// patchBox reads overrides of one row in layer order, including in a view of the home.
 type patchBox struct {
 	installBox
+	base     *launch.Row
 	requests []launch.RenderRequest
 }
 
 func (b *patchBox) Render(_ context.Context, q launch.RenderRequest) (launch.Rendered, error) {
 	b.requests = append(b.requests, q)
 	r := launch.Row{ID: "echo", Plugin: "acme/echo", EnabledBy: launch.Layer{Number: 1}}
+	if b.base != nil {
+		r = *b.base
+	}
 	if q.Append.ID != "" {
 		r.ID, r.Origin = def.Group(q.Append.ID)+":logs", q.Append.ID
 	}

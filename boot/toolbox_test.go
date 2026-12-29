@@ -174,6 +174,9 @@ func TestToolboxRender(t *testing.T) {
 	if ids := rowIDs(r.Composition); err != nil || !slices.Equal(ids, []string{"store", "user", "probe", "x", "x:x"}) || r.Composition.Rows[4].Origin != "acme/x" {
 		t.Errorf("append: %v, %v", ids, err)
 	}
+	if len(r.Composition.Rows) == 5 && r.Composition.Rows[4].InsertedBy.Source != "bundle:acme/x" {
+		t.Error("the render lost the layer that inserted the row")
+	}
 }
 
 func TestToolboxRenderRefuses(t *testing.T) {

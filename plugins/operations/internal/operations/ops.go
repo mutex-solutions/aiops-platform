@@ -16,6 +16,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
+	inventory "github.com/mutex-solutions/aiops-platform/plugins/operations/internal/site"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
@@ -61,21 +62,19 @@ func (l Library) home(dir, trustFile string) (Home, error) {
 
 // readTrust uses the explicit file when named, with no fallback if it does not read.
 func (h Home) readTrust() (trust.File, error) {
-	if h.trustFile == "" {
-		return trust.Read(h.path("trust.yaml"))
+	return trust.ReadHome(h.Dir, h.trustFile)
+}
+
+// Site reads the active profile and the additions it names without a write or a submission.
+func (l Library) Site(ctx context.Context, r def.SiteRequest) (def.Site, error) {
+	h, err := l.home(r.Home, r.Trust)
+	if err == nil {
+		r.Profile, err = profileOf(h, r.Profile)
 	}
-	if err := absolute("the trust file", h.trustFile); err != nil {
-		return trust.File{}, err
-	}
-	b, err := os.ReadFile(h.trustFile)
 	if err != nil {
-		return trust.File{}, refused("read trust: %v", err)
+		return def.Site{}, err
 	}
-	t, err := trust.Parse(h.trustFile, b)
-	if err != nil {
-		return trust.File{}, refused("%v", err)
-	}
-	return t, nil
+	return inventory.Read(ctx, l.Box, r, os.DirFS(h.Dir), h.started)
 }
 
 func absolute(what, p string) error {

@@ -53,6 +53,17 @@ type table struct {
 	Endpoints    []line `json:"endpoints"`
 }
 
+func (h Home) hasPin(id string) bool {
+	_, err := os.Stat(h.path("remote/pins/" + id + "/cert.pem"))
+	return err == nil
+}
+
+// started checks the files that enable requires, not the state of the instance.
+func (h Home) started(id string) bool {
+	t, err := readTable(h)
+	return err == nil && slices.ContainsFunc(t.Endpoints, func(e line) bool { return e.Name == id }) && h.hasPin(id)
+}
+
 // readTable reads the endpoint table of h; an absent file is an empty table. It reads
 // the closed form that sidecars-static reads (ADR-047 decisions 29, 53, 55 and 62): one
 // object with exactly tableVersion, which is 1, and endpoints, each an object with

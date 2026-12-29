@@ -1458,6 +1458,7 @@ check-steps:
 	$(KC) lines plugins/operations/internal/profile 250
 	$(KC) lines plugins/operations/internal/seed 200
 	$(KC) lines plugins/operations/internal/signing 300
+	$(KC) lines plugins/operations/internal/site 400
 	$(KC) lines plugins/operations/internal/submit 600
 	$(KC) lines plugins/operations/internal/trust 500
 	$(KC) lines plugins/operations/internal/served 200

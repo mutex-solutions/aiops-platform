@@ -69,14 +69,13 @@ func roleNames(rs []Role) []string {
 
 // launchRow converts a composed row to the row of the launch definition.
 func launchRow(r ComposedRow) launch.Row {
-	enabledBy, _ := r.Provenance.Of(FieldEnabled)
-	configBy, _ := r.Provenance.Of(FieldConfig)
+	from := func(f FieldName) launch.Layer { o, _ := r.Provenance.Of(f); return launchLayer(o) }
 	return launch.Row{
 		ID: r.ID, Plugin: r.Plugin, Parent: r.Parent, Config: plain(r.Config), Enabled: r.Enabled,
 		Required: r.Required, Group: r.Group, Roles: roleNames(r.Roles), Inject: refsInject(r),
 		Isolate: slices.Clone(r.Isolate), Intercept: rowIntercept(r), Origin: installedBundle(r), Scoped: r.Scoped,
 		Denied: r.Denied, Hooks: slices.Clone(r.Hooks), Registers: slices.Clone(r.Registers), Revision: r.Revision,
-		EnabledBy: launchLayer(enabledBy), ConfigBy: launchLayer(configBy),
+		EnabledBy: from(FieldEnabled), ConfigBy: from(FieldConfig), InsertedBy: from(FieldID),
 	}
 }
 

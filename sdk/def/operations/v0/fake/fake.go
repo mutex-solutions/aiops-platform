@@ -94,6 +94,9 @@ type Config struct {
 	Judge func(config string) string
 	// Built is what dist build answers.
 	Built launch.Built
+	// Site answers the inventory of the requested profile. It receives the caller's
+	// patches and trust path; nil answers an empty site with the default trust policy.
+	Site func(context.Context, operations.SiteRequest) (operations.Site, error)
 	// Remote are the remote artifacts that every home holds, by plugin id, and Runtime
 	// what the container runtime answers until SetRuntime (added at 0.5).
 	Remote  map[string]Remote

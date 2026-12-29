@@ -42,6 +42,7 @@ type Fake struct {
 	dropping func()                   // of the next purge
 	records  []audit.Record
 	found    []operations.Found
+	site     pluginmanager.Site
 	changed  kernel.EventDispatcher[pluginmanager.Change]
 }
 
@@ -64,6 +65,13 @@ func (f *Fake) Put(r plugininventory.Row) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rows[r.ID] = r.Clone()
+}
+
+// SetSite scripts the Site answer. Its contents are treated as immutable.
+func (f *Fake) SetSite(site pluginmanager.Site) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.site = site
 }
 
 // Offer has the spec name the artifact in, and an index list found.
@@ -158,6 +166,17 @@ func (v *view) List(ctx context.Context) (out []plugininventory.Row, err error) 
 		out = append(out, v.f.rows[id].Clone())
 	}
 	return out, nil
+}
+
+func (v *view) Site(ctx context.Context) (pluginmanager.Site, error) {
+	leave, err := v.enter(ctx)
+	if err != nil {
+		return pluginmanager.Site{}, err
+	}
+	defer leave()
+	v.f.mu.Lock()
+	defer v.f.mu.Unlock()
+	return v.f.site, nil
 }
 
 func (v *view) Search(ctx context.Context, query string) (out []operations.Found, err error) {

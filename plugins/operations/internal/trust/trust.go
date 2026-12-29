@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -263,6 +264,25 @@ func plainText(b []byte) error {
 }
 
 const defaultAdditions = "two-people"
+
+// ReadHome uses an explicit file when named, with no fallback if it does not read.
+func ReadHome(home, file string) (File, error) {
+	if file == "" {
+		return Read(filepath.Join(home, "trust.yaml"))
+	}
+	if !filepath.IsAbs(file) {
+		return File{}, fmt.Errorf("%w: the trust file %q is not an absolute path", def.ErrUsage, file)
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return File{}, refused("read trust: %v", err)
+	}
+	t, err := Parse(file, b)
+	if err != nil {
+		return File{}, refused("%v", err)
+	}
+	return t, nil
+}
 
 // Read reads trust.yaml at file; a missing file reads with the defaults. It refuses what boot
 // refuses, an unknown field among it, so that plugin start starts no unit that the next boot
