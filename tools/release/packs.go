@@ -111,15 +111,18 @@ func packs(ctx context.Context, dir, repo, prepared string, out io.Writer) error
 		return errors.New("the pack layouts and repository do not match the prepared packs.json")
 	}
 	for _, p := range list {
-		to := repo + "/" + p.ID
-		if err := copyLayout(ctx, p.src, to, p.Version, p.all[0], p.all, out); err != nil {
+		if err := copyLayout(ctx, p.src, repo+"/"+p.ID, p.Version, p.all[0], p.all, out); err != nil {
 			return err
 		}
-		if err := p.public(ctx, to); err != nil {
-			return fmt.Errorf("%s cannot be read without a login: make the package public and start this run again: %w", p.Artifact, err)
+	}
+	// A new package may start private. Name them all, so that the run has to start again once.
+	var private []error
+	for _, p := range list {
+		if err := p.public(ctx, repo+"/"+p.ID); err != nil {
+			private = append(private, fmt.Errorf("%s cannot be read without a login: make the package public and start this run again: %w", p.Artifact, err))
 		}
 	}
-	return nil
+	return errors.Join(private...)
 }
 
 const (

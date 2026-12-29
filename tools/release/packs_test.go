@@ -152,13 +152,14 @@ func TestAPackNeedsItsConformanceAttestationAndAPublicRead(t *testing.T) {
 		t.Error("two signatures stand in for an attestation")
 	}
 	packLayout(t, dir, "alerts", boot.AttestationType)
+	packLayout(t, dir, "rules", boot.AttestationType)
 	var out bytes.Buffer
 	if err := packs(t.Context(), dir, repo, "", &out); err != nil {
 		t.Fatal(err)
 	}
 	write(t, file, out.String())
-	if err := packs(t.Context(), dir, repo, file, io.Discard); err == nil || !strings.Contains(err.Error(), "without a login") {
-		t.Errorf("a registry that asks for a login: %v", err)
+	if err := packs(t.Context(), dir, repo, file, io.Discard); err == nil || strings.Count(err.Error(), "without a login") != 2 {
+		t.Errorf("a registry that asks for a login has to be told of each pack: %v", err)
 	}
 }
 
