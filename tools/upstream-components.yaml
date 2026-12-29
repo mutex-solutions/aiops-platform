@@ -255,6 +255,7 @@ entries:
       - {dir: lab/app, decision: "ADR-027 decision 6: the demo application of the lab, over a PostgreSQL of its own"}
       - {dir: lab/run/live, decision: "ADR-027 decision 33: the runner of the lab reads the transcript of a run where agent-runs keeps it, since no route serves it"}
       - {dir: test/dist/plugins/events-poll, decision: "ADR-064 decision 12: the second allowed provider of events, in the test release alone"}
+      - {dir: plugins/casefile, tests: true, decision: "ADR-064 decisions 21, 23 and 27: the schema upgrade test reads the view as the bootstrap reader login"}
       - {dir: test/dashboards, tests: true, decision: "ADR-053 decision 47: the tests read the views as the reader login of the dashboards does, on a connection of their own"}
       - {dir: test/acceptance, tests: true, decision: "ADR-053 decision 47: leg A runs the queries of the dashboards as their reader login, on a connection of its own"}
       - {dir: sdk/def/sql/v0/driver, decision: "ADR-064 decisions 8 and 22: the PostgreSQL dialect driver, never the root sql definition package"}

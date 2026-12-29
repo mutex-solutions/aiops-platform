@@ -345,6 +345,7 @@ var infraSuites = []infraCase{
 	infraSuite("./test/dashboards", "TestEachViewIsOfTheTenantDefaultOnDSN", "TestEachPanelReadsTheViewsOnDSN"),
 	infraSuite("./plugins/casefile",
 		"TestAnIncidentFromItsFirstAlertToItsLast",
+		"TestADatabaseOfTheFirstReleaseKeepsItsInvestigations",
 		"TestADeliveryThatComesAgain",
 		"TestTheMarkerAndInvestigateAgain",
 		"TestWhoIsInvestigated",
