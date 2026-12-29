@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Which jobs of ci.yml a pull request needs, the verdict of the required check over them, and its title.
+
+  changes.py detect     prints tier=full|docs for the job changes (EVENT_NAME; in a checkout of the merge commit)
+  changes.py classify   the same for a list of paths on stdin, to try a change:
+                        git diff --name-only --no-renames origin/main...HEAD | scripts/ci/changes.py classify
+  changes.py gate       reads NEEDS, toJSON(needs) of the job gate, and fails unless each job passed, or was
+                        skipped and the tier did not ask for it
+  changes.py title      fails when the title of a pull request (EVENT_NAME, TITLE) cannot be a commit of main
+  changes.py test       checks itself
+
+A push, any doubt about the diff and any path that DOCUMENT does not name run everything.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+# Documents and the files of the community. Tests of the jobs of ALWAYS read them, some every .md and .yml of the
+# tree. Anything else under docs/, such as a key, runs everything, and so does the page whose values
+# TestTheInstallPageNamesWhatThereIs renders in the job charts.
+DOCUMENT = re.compile(
+    r"(README|CONTRIBUTING|CODE_OF_CONDUCT|SECURITY|SUPPORT|CHANGELOG)\.md"
+    r"|(?!docs/install/self-host-full\.md)docs/.*\.md|docs/images/.*\.(png|svg|gif)"
+    r"|\.github/(ISSUE_TEMPLATE/[^/]+|pull_request_template\.md|CODEOWNERS|dependabot\.yml)"
+)
+# The jobs that run for every pull request, those with no `if` in ci.yml. TestTheGate holds the two together.
+ALWAYS = {"hygiene", "test", "race", "race-long", "s1-suites", "oracle"}
+# A pull request is squashed and its title is the commit. GitHub runs nothing for a commit with one of SKIPS.
+TITLE = re.compile(r"(feat|fix|chore|test|refactor|docs|style|perf|build|ci|revert)(\([^()]+\))?!?: \S.*")
+SKIPS = ("[skip ci]", "[ci skip]", "[no ci]", "[skip actions]", "[actions skip]")
+
+
+def classify(paths):
+    paths = [p for p in paths if p]
+    return "docs" if paths and all(DOCUMENT.fullmatch(p) for p in paths) else "full"
+
+
+def titled(title):
+    return bool(TITLE.fullmatch(title)) and not any(s in title.lower() for s in SKIPS)
+
+
+def detect():
+    if os.environ.get("EVENT_NAME") != "pull_request":
+        return "full"
+    # The checkout of a pull request is its merge into the base, so the first parent is the base.
+    diff = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"], capture_output=True)
+    if diff.returncode:
+        return "full"
+    return classify(diff.stdout.decode("utf-8", "replace").split("\0"))
+
+
+def gate(needs):
+    """The jobs that hold the pull request back; empty when it may be merged."""
+    changes = needs.get("changes", {})
+    tier = changes.get("outputs", {}).get("tier")
+    if changes.get("result") != "success" or tier not in ("full", "docs"):
+        return ["changes"]
+    bad = []
+    for job, n in needs.items():
+        asked = tier == "full" or job in ALWAYS
+        if job != "changes" and not (n.get("result") == "success" or (n.get("result") == "skipped" and not asked)):
+            bad.append(job)
+    return sorted(bad)
+
+
+def test():
+    assert classify(["CONTRIBUTING.md", ".github/ISSUE_TEMPLATE/bug.yml", "docs/changelog.d/x.md"]) == "docs"
+    assert classify(["docs/adr/ADR-001-x.md", "SECURITY.md"]) == "docs"
+    for path in ("go.mod", "docs/release.pub", ".github/workflows/ci.yml", "scripts/ci/changes.py", "x/README.md", "new-thing",
+                 "docs/install/self-host-full.md"):
+        assert classify(["README.md", path]) == "full", path
+    assert classify([]) == "full"
+
+    def needs(tier, **results):
+        return {"changes": {"result": "success", "outputs": {"tier": tier}}, **{j: {"result": r} for j, r in results.items()}}
+
+    assert gate(needs("docs", hygiene="success", race="success", builder="skipped")) == []
+    assert gate(needs("docs", race="skipped")) == ["race"]
+    assert gate(needs("full", builder="skipped")) == ["builder"]
+    assert gate(needs("docs", builder="failure")) == ["builder"]
+    assert gate(needs("none", hygiene="success")) == ["changes"]
+    assert gate(needs("full", builder="cancelled")) == ["builder"]
+    assert gate({"changes": {"result": "failure", "outputs": {}}}) == ["changes"]
+    for title in ("fix(router): keep the last route", "feat!: x", "chore(deps): Bump a from 1 to 2"):
+        assert titled(title), title
+    for title in ("Fix the router", "fix:x", "wip: x", "docs: repair a link [skip ci]", "docs: x [CI Skip]", "fix: a\nb"):
+        assert not titled(title), title
+
+
+def main(command):
+    if command == "detect":
+        print("tier=" + detect())
+    elif command == "classify":
+        print("tier=" + classify(sys.stdin.read().splitlines()))
+    elif command == "gate":
+        needs = json.loads(os.environ["NEEDS"])
+        for job, n in sorted(needs.items()):
+            print(f"{job}: {n.get('result')}")
+        bad = gate(needs)
+        if bad:
+            sys.exit("blocked by: " + ", ".join(bad))
+    elif command == "title":
+        title = os.environ.get("TITLE", "")
+        if os.environ.get("EVENT_NAME") == "pull_request" and not titled(title):
+            sys.exit(f"{title!r} becomes the commit on main: make it a Conventional Commit, such as \"fix(router): keep "
+                     "the last route\", with no marker that skips CI; then push, or close and reopen the pull request")
+    elif command == "test":
+        test()
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1] if len(sys.argv) == 2 else "")

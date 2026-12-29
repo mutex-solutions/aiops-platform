@@ -3,11 +3,15 @@ name: CI
 # A pull request runs once, for its own event. A push runs on main, and on a branch below ci/,
 # which is a run without a pull request.
 #
+# The job changes says which jobs a pull request needs (scripts/ci/changes.py): all of them, but for one
+# that changes documents alone. A push runs all. The job gate, "CI passed", is the one check that the
+# branch rules require: it fails unless every job that was needed passed. A new job is named in its needs.
+#
 # The variable CI_RUNNER of the repository, where it is set, is the label of the runners of the
 # longer jobs: one virtual machine for each job, thrown away after it. The jobs systemd-units,
 # s6a-exit and s7-exit run a machine of their own, so they have the variable CI_RUNNER_KVM, the label
-# of the runners that may start one. A pull request of a fork never gets a runner of either, and every
-# job runs on ubuntu-24.04 where its variable is not set.
+# of the runners that may start one. A pull request of a fork or of a bot never gets a runner of either,
+# whoever pushes to it, and every job runs on ubuntu-24.04 where its variable is not set.
 on:
   push:
     branches: [main, "ci/**"]
@@ -18,7 +22,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
+  # A push to a pull request ends the run before it. Each push to main is a group of its own, since a group
+  # keeps one waiting run alone and drops the others, so every commit of main is run to its end.
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -33,6 +39,23 @@ env:
   RACE_LONG: /(cmd/aiopsctl|cmd/aiopsctl/smokeboot|internal/builder|test/dist)$
 
 jobs:
+  changes:
+    name: What this pull request needs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tier: ${{ steps.detect.outputs.tier }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2 # the merge commit of a pull request and its base
+      - id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python3 -I scripts/ci/changes.py test
+          python3 -I scripts/ci/changes.py detect | tee -a "$GITHUB_OUTPUT"
+
   hygiene:
     name: Hygiene and secret scan
     runs-on: ubuntu-24.04
@@ -44,6 +67,18 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
+      - name: Title of the pull request
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: python3 -I scripts/ci/changes.py title
+      - name: Change log fragment
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          python3 -I scripts/ci/changelog.py test
+          python3 -I scripts/ci/changelog.py check
       - name: Local paths, private addresses, denylist
         env:
           HYGIENE_DENYLIST: ${{ secrets.HYGIENE_DENYLIST }}
@@ -55,7 +90,7 @@ jobs:
 
   test:
     name: Build, vet, race tests
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 50
     env:
       AIOPS_TEST_DATABASE: memory # as infra-suites: no case of it measures the disk of the runner
@@ -720,7 +755,7 @@ jobs:
     # A job of its own since 2026-12-24, as race-long is (the note of that date in ADR-064): the race
     # tests of the root module left the test job with the packages of S4a to S7. It leaves out the
     # packages of RACE_LONG, and race-long runs those alone.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 45
     env:
       AIOPS_TEST_DATABASE: memory # as infra-suites: no case of it measures the disk of the runner
@@ -758,7 +793,7 @@ jobs:
     # The packages with the most cases that wait or build run two at a time, since each has the ten
     # minutes that go test gives it, and the connections of the one database are for two. -short is
     # said at the job race.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 45
     env:
       AIOPS_TEST_DATABASE: memory # as infra-suites: no case of it measures the disk of the runner
@@ -785,9 +820,11 @@ jobs:
 
   plugin-check:
     name: plugin check and boot of every plugin
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # A job of its own since 2026-12-24: the step took ten minutes of the test job, which
     # passed its 50 minutes (the note of that date in ADR-064).
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -832,7 +869,7 @@ jobs:
     # this job; there is no list of known deviations (ADR-059 decisions 12 to 15).
     # ADR-063 decisions 20 and 29: the failure matrix runs every cell whose step is S1,
     # S2b, S3 or S5, including all five S2b cells without marks.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -854,6 +891,8 @@ jobs:
 
   python:
     name: "Python SDK on CPython 3.12: tests, fixture, manifest parity, line count"
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # ADR-063 decisions 18, 36 and 37; ADR-041 decisions 30 and 34: the pinned interpreter
     # in a job of its own, fetched by URL and SHA-256 into a cache outside the tree
     # (G4-D2); the line cap of the hand-written Python counted here as in make check
@@ -872,6 +911,8 @@ jobs:
 
   builder:
     name: Builder, licence report and dist build on the local path
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # ADR-060 decisions 22 and 36; ADR-044: the corpus of the licence classifier against
     # the pinned SPDX data; the cases of the builder on the tree of the pinned toolchain
     # module, the licence report of aiops and aiopsctl with THIRD_PARTY_LICENSES/, the
@@ -881,10 +922,13 @@ jobs:
     # decision 38); and from S6a the builds of aiops-contrib from a contrib input (ADR-044;
     # see the builder target of the Makefile). Nothing is pushed or published.
     # The Python template runs in the templates job, not on this test release.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Room on a runner of GitHub
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci/free-disk.sh
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
@@ -901,6 +945,8 @@ jobs:
 
   builder-image:
     name: Builder image, release build and dist build on the image path
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # ADR-060 decisions 22 and 36; ADR-044 decisions 1, 3 to 6 and 17; ADR-020 decision
     # 13: the release built in two phases, the builder image written from
     # dist/builder/image.yaml on no base layer, the licence report of the release image
@@ -909,10 +955,13 @@ jobs:
     # runner's container runtime and compared with the local path (see the builder-image
     # target of the Makefile). The registry is the case's own, on the loopback interface;
     # nothing is pushed or published, and the pulled image is removed.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Room on a runner of GitHub
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci/free-disk.sh
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
@@ -929,6 +978,8 @@ jobs:
 
   contrib:
     name: The modules under contrib/
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # 08-profiles-roadmap-adrs.md sections 1.5 and 2.2: on every commit the suites of each module
     # under contrib/, plugin check on it, and each of its rows disabled and none needed by a row of
     # the release (see the contrib target of the Makefile). The job test scans the licences of what
@@ -944,6 +995,8 @@ jobs:
 
   s6a-exit:
     name: S6a exit, aiops-contrib and the plugin manager on self-host-full
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # ADR-067, "Exit, made checkable": the images aiops and aiops-contrib built in one step, and on
     # that one build the same steps three times, with a kernel as a process of the runner, in a
     # container of the pinned Docker, and on the rootless Podman of the pinned Fedora machine, as in
@@ -953,12 +1006,15 @@ jobs:
     # tools/teststores; the test starts those of the other two. Race-built, but for the servers, which
     # are those of the release; a race report or a skip fails the job. Nothing is pushed or published
     # outside the job, and no key outlives it.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_KVM || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER_KVM || 'ubuntu-24.04' }}
     timeout-minutes: 240
     env:
       AIOPS_TEST_DATABASE: memory # no case of it measures the disk of the runner
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Room on a runner of GitHub
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci/free-disk.sh
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
@@ -1005,6 +1061,8 @@ jobs:
 
   test-release:
     name: The test release, built once for the jobs that run on one
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # ADR-064, the note of 2026-12-25 on it: the builder makes the test release of ADR-060 decision
     # 38 in two phases, each with the suites of every first-party plugin, with a throwaway release
     # key that signs its manifest and its image and that no file of it holds. The jobs that need a
@@ -1012,7 +1070,7 @@ jobs:
     # of this job, and fail unless it is that file, passes dist use, and is of their own checkout
     # (test/release). No other job waits for this one, and none builds this release a second time
     # but builder, whose case is the build. TestWhoTakesTheTestRelease holds both.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 50
     env:
       AIOPS_TEST_DATABASE: memory # no suite of a plugin measures the disk of the runner
@@ -1020,6 +1078,9 @@ jobs:
       sha256: ${{ steps.build.outputs.sha256 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Room on a runner of GitHub
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci/free-disk.sh
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
@@ -1059,11 +1120,15 @@ jobs:
     # starts the stores of each environment, so the job starts none (ADR-064 decision 55).
     # Race-built; a race report or a skip fails the job. Nothing is pushed or published
     # outside the job, and no key outlives it.
-    needs: test-release
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    needs: [changes, test-release]
+    if: needs.changes.outputs.tier == 'full'
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Room on a runner of GitHub
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci/free-disk.sh
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
@@ -1082,11 +1147,15 @@ jobs:
     # ADR-060 decision 30: the second job runs the clean machine's steps with a local
     # toolchain, the pinned toolchain module that the module proxy serves; the rest is the
     # s2a-exit job's.
-    needs: test-release
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    needs: [changes, test-release]
+    if: needs.changes.outputs.tier == 'full'
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Room on a runner of GitHub
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci/free-disk.sh
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
@@ -1105,11 +1174,15 @@ jobs:
     # ADR-063 decisions 27 and 37: a separate runner and a job-local
     # registry. The test runs on a release, that of the job test-release, and not on a checkout
     # in a container. Its harness starts the stores, as that of the s2a-exit job.
-    needs: test-release
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    needs: [changes, test-release]
+    if: needs.changes.outputs.tier == 'full'
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 170
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Room on a runner of GitHub
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci/free-disk.sh
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
@@ -1136,11 +1209,15 @@ jobs:
     # fails the job. The output stays as an artifact, with that of every container of a run
     # that failed. Nothing is pushed or published outside the job, and no key outlives it. X5
     # is the job s3-exit-restart.
-    needs: test-release
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    needs: [changes, test-release]
+    if: needs.changes.outputs.tier == 'full'
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Room on a runner of GitHub
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci/free-disk.sh
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
@@ -1175,8 +1252,9 @@ jobs:
     # stays as an artifact, with the output of every container of a run that failed. Nothing is
     # pushed or published outside the job, and no key outlives it. TestCIMatrixIsTheProviderList
     # holds the matrix to the providers.
-    needs: test-release
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    needs: [changes, test-release]
+    if: needs.changes.outputs.tier == 'full'
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -1184,6 +1262,9 @@ jobs:
         providers: [sql-postgres sql-platform, durable kv-postgres, jobs-queue events-outbox, secrets kek-local-file, limiter blob-s3, http-server telemetry, tenant-handle]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Room on a runner of GitHub
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci/free-disk.sh
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
@@ -1214,11 +1295,13 @@ jobs:
 
   s4a-exit:
     name: S4a exit, tenancy and generations on one process
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # ADR-065, its section on the exit: N1 to N5, the five tests of test/tenancy, on built
     # binaries with the real providers of aiops-base. The stores are those of tools/teststores,
     # never a service container (ADR-064 decision 55). Race-built, servers included; a race
     # report or a skip fails the job. Nothing is pushed or published, and no key outlives it.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env:
       AIOPS_TEST_DATABASE: memory # no case of it measures the disk of the runner
@@ -1244,13 +1327,15 @@ jobs:
 
   s5-exit:
     name: S5 exit, no way around the policy spine
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # ADR-066, its section on the exit: the attempts of test/policy-bypass on the built test
     # distribution with the real providers of aiops-base, two tenants and a webhook, and the cells
     # of S5 of the failure matrix. The stores are
     # those of tools/teststores, never a service container (ADR-064 decision 55). Race-built,
     # servers included; a race report or a skip fails the job. Nothing is pushed or published, and
     # no key outlives it.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env:
       AIOPS_TEST_DATABASE: memory # no case of it measures the disk of the runner
@@ -1276,13 +1361,15 @@ jobs:
 
   s7-exit-host:
     name: S7 exit, a site behind the pinned gateway proxy
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # ADR-068, "Exit, made checkable": the first tenant of a site that starts as the dev compose
     # does, and a host that install.sh makes one of the fleet: four signals under the tenant, their
     # stamps, and no write lost while the signing key turns and while its secret is another one. The
     # release, the pinned proxy and the pinned agent, each fetched by SHA-256, run as processes, and
     # recorders stand in for the four stores. Race-built, servers included; a race report or a
     # skip fails the job. Nothing is pushed or published.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 80
     env:
       AIOPS_TEST_DATABASE: memory # no case of it measures the disk of the runner
@@ -1308,6 +1395,8 @@ jobs:
 
   s7-exit:
     name: S7 exit, the dev compose and a machine that installs the agent
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # ADR-068, X1 to X4 and X7: make s7-exit-compose starts deploy/compose/dev.yaml, whose images
     # the pinned engine pulls by digest, with an image of the server that the job builds and keeps
     # in a registry of its own; a machine of the pinned Fedora image under QEMU runs install.sh,
@@ -1315,10 +1404,13 @@ jobs:
     # runner opens the pages of the dashboards. The harness starts every store, so the job starts
     # none (ADR-064 decision 55). The logs hold each answer that the exit read, from which part 5 of
     # ADR-025 and decision 7 of ADR-053 are written. Nothing is pushed or published outside the job.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_KVM || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER_KVM || 'ubuntu-24.04' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Room on a runner of GitHub
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci/free-disk.sh
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
@@ -1345,10 +1437,12 @@ jobs:
 
   token-load:
     name: 300 tokens a second for five minutes
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # ADR-002 and ADR-068, X5: make token-load measures the token endpoint of the release behind the
     # pinned gateway proxy over PostgreSQL, all on this runner with what makes the load. The figure is
     # in the log and in token-load.json; it has no threshold before S9b.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1372,6 +1466,8 @@ jobs:
 
   s8a-exit:
     name: S8a exit, a question to the agents
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # docs/architecture/08-profiles-roadmap-adrs.md section 2.2: make s8a-exit-host runs what needs no
     # container, the suite on three harnesses, the question on a replayed model, the eight attempts of
     # test/policy-bypass/agents, the cells of S8a of the failure matrix and evaluation tier V0; make
@@ -1380,7 +1476,7 @@ jobs:
     # included; a race report or a skip fails the job. No model is called: the case on a local model is
     # make s8a-exit-model, by hand (ask-model.yml). The logs hold what the traces store answered. Nothing is
     # pushed or published. Each part starts the test stores for itself and removes them, so no step hands some on.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1402,6 +1498,8 @@ jobs:
 
   leg-a:
     name: Leg A of the release test, the operator
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # docs/architecture/00-decisions.md section 7.1: make leg-a runs the six steps of the demo and its host
     # leg on the profiles self-host-full and dev, on the release binary behind the pinned gateway proxy, with
     # the pinned agent, each fetched by SHA-256, a recorded model, and stand-ins for the stores, the cluster
@@ -1409,7 +1507,7 @@ jobs:
     # provider ships (ADR-055). It is built as a release is, since it measures the hot path. A skip fails the
     # job. The logs hold the record of each run with its latencies. The part on a real cluster, with a real
     # model and people, is make leg-a-live, by hand. Nothing is pushed or published.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1440,13 +1538,17 @@ jobs:
     # D run on the test release of this commit. No model, cluster, chat service or on-call engine of the world is
     # asked, and nothing is pushed or published. A skip fails the job. Each leg starts the test stores for itself and
     # removes them, so no step hands some on.
-    needs: test-release
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    needs: [changes, test-release]
+    if: needs.changes.outputs.tier == 'full'
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
     env:
       AIOPS_TEST_DATABASE: memory # a server of the test release has a second for each row, and no leg measures the disk of the runner
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Room on a runner of GitHub
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci/free-disk.sh
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
@@ -1471,6 +1573,8 @@ jobs:
 
   cosign:
     name: cosign and aiopsctl, both ways in key mode
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # ADR-060 decision 36; ADR-020 decisions 1, 2 and 4 (07-c4-plugin-sdk.md:75, :1852):
     # cosign verifies an artifact and a distribution manifest that aiopsctl signs, and
     # aiopsctl verifies ones that cosign signs, on a registry inside the case, with keys
@@ -1489,6 +1593,8 @@ jobs:
 
   gateway-suite:
     name: Gateway suite on the pinned proxy
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # 08-profiles-roadmap-adrs.md section 2.2, S7; 04-c3-agent-fleet-gateway.md section 4.1:
     # make gateway-suite fetches the release binary of the gateway proxy by version and
     # SHA-256 (register entry gateway-proxy), runs the HTTP suite of the gateway definition
@@ -1506,13 +1612,15 @@ jobs:
 
   sender-suite:
     name: Real senders against the busy answer
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # 07-c4-plugin-sdk.md section 8.2, "Sender retry"; 03-c3-kernel.md section 10, A11: make
     # sender-suite fetches the alert router and the dashboard server by version and SHA-256 and
     # builds the posting code of two GitOps controllers from their modules (register entries
     # alert-router-sender, grafana and gitops-senders), has each meet the busy answer of its family
     # and fails unless the payload comes again and is read by the shipped row, and on a skip. The
     # receiver is the suite's own, on the loopback interface; nothing is pushed or published.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1523,6 +1631,8 @@ jobs:
 
   dashboard-suite:
     name: The dashboards on the pinned server
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # ADR-053 decision 47: make dashboard-suite fetches the dashboard server by version and SHA-256
     # (register entry grafana), has it load the provisioning files of the release and answer each query
     # of a panel on the kernel from PostgreSQL by the reader login, and runs the suite of annotations on it.
@@ -1545,12 +1655,14 @@ jobs:
 
   charts:
     name: The charts on the pinned Helm and agent
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # 08-profiles-roadmap-adrs.md sections 4.1 and 5.1 L5, L6 and L15; ADR-005: make charts fetches
     # Helm, the packaged charts and the package of the agent, each by version and SHA-256 (register
     # entries helm, cluster-collection-chart, community-charts and agent), lints and renders both
     # charts, holds each image to a digest of the register and each nested chart to its licence, has
     # the agent validate every collector over the feature space of clusters, and fails on a skip.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1561,15 +1673,20 @@ jobs:
 
   charts-install:
     name: The charts on a cluster
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # ADR-005, "What the chart run confirms": make charts-install makes a cluster of the pinned kind
     # and node image on the pinned container runtime, builds the images of this tree, installs the
     # server chart and the agent chart with them, and removes the cluster. Every row of the server
     # is ACTIVE there, the first tenant is made through the gateway, and an upgrade keeps the home
     # and the files of the gateway. Nothing is pushed.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Room on a runner of GitHub
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci/free-disk.sh
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
@@ -1587,6 +1704,8 @@ jobs:
 
   collector-validate:
     name: Every agent configuration on the pinned agent
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # 04-c3-agent-fleet-gateway.md section 8; 08-profiles-roadmap-adrs.md section 5.1, L11:
     # make collector-validate fetches the package of the agent by version and SHA-256
     # (register entry agent) from its upstream release, has aiopsctl agent check compose each of
@@ -1599,7 +1718,7 @@ jobs:
     # by version and SHA-256 (register entry fleet-oracle): the same agent and its messages go to
     # both. Agent and oracle run unmodified on this runner and are copied into nothing that is
     # published.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1611,6 +1730,8 @@ jobs:
 
   rule-lint:
     name: Alert rules on the pinned rule checker
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     runs-on: ubuntu-24.04
     # make rule-lint fetches the rule checker by version and SHA-256 and runs tools/rulelint
     # with it (ADR-026 decision 8). It reads the ids of the commit before.
@@ -1626,6 +1747,8 @@ jobs:
 
   templates:
     name: Templates of plugin new
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # ADR-060 decisions 24 and 36 (08-profiles-roadmap-adrs.md:1263; 07-c4-plugin-sdk.md:1563):
     # through the built aiopsctl on a home that trusts it with a throwaway key, a plugin
     # generated from the template of each registry compiles, passes T0 and the generated
@@ -1656,11 +1779,15 @@ jobs:
     # Makefile). The registry is the cases' own, on the loopback interface; nothing is
     # pushed or published outside the job. The test job builds the remote Python
     # example's image in plugin check; this job does not run that example.
-    needs: test-release
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    needs: [changes, test-release]
+    if: needs.changes.outputs.tier == 'full'
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Room on a runner of GitHub
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci/free-disk.sh
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
@@ -1696,11 +1823,15 @@ jobs:
     # which the target packs the remote example, for the machine that also gets the test
     # release of the job test-release (G3-D7; ADR-054 decision 34, its note of 2026-12-09).
     # The machine's network reaches no other host; nothing is pushed or published outside the job.
-    needs: test-release
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_KVM || 'ubuntu-24.04' }}
+    needs: [changes, test-release]
+    if: needs.changes.outputs.tier == 'full'
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER_KVM || 'ubuntu-24.04' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Room on a runner of GitHub
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci/free-disk.sh
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
@@ -1738,10 +1869,12 @@ jobs:
 
   infra-suites:
     name: S3 infrastructure suites on PostgreSQL 16.15, part ${{ matrix.part }}
+    needs: changes
+    if: needs.changes.outputs.tier == 'full'
     # ADR-064 decisions 36 and 55: the PostgreSQL 16.15 image is pinned by digest here
     # (the register's entry) and started by tools/teststores on the runner's container
     # runtime, never as a service container; no local container-runtime or sudo step.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && !endsWith(github.event.pull_request.user.login, '[bot]') && vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 45
     # One part of make infra-suites in each job; TestInfraSuitesPartsAreTheFullList holds
     # the parts to the full list. A part that fails stops no other.
@@ -1796,3 +1929,55 @@ jobs:
           S0_ORACLE_RUN: "1"
           S0_CAUSAL_RUN: "1"
         run: go test -race -count=1 ./test/spike/s0/replay
+
+  gate:
+    name: CI passed
+    if: ${{ always() }}
+    needs:
+      - changes
+      - hygiene
+      - test
+      - race
+      - race-long
+      - plugin-check
+      - s1-suites
+      - python
+      - builder
+      - builder-image
+      - contrib
+      - s6a-exit
+      - test-release
+      - s2a-exit
+      - s2a-exit-local
+      - s2b-exit
+      - s3-exit
+      - s3-exit-restart
+      - s4a-exit
+      - s5-exit
+      - s7-exit-host
+      - s7-exit
+      - token-load
+      - s8a-exit
+      - leg-a
+      - legs-b-to-f
+      - cosign
+      - gateway-suite
+      - sender-suite
+      - dashboard-suite
+      - charts
+      - charts-install
+      - collector-validate
+      - rule-lint
+      - templates
+      - remote-runtime
+      - systemd-units
+      - infra-suites
+      - oracle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Every job that was needed passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 -I scripts/ci/changes.py gate

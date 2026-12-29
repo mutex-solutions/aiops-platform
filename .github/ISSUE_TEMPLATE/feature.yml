@@ -1,0 +1,14 @@
+name: Feature
+description: Something the platform should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes: {label: "What are you trying to do, and what is in the way?"}
+    validations: {required: true}
+  - type: textarea
+    id: proposal
+    attributes: {label: What would help}
+  - type: textarea
+    id: alternatives
+    attributes: {label: "What you do today, and what else you considered"}

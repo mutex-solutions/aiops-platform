@@ -67,7 +67,7 @@ func commandsOf(t testing.TB, file, start string) []string {
 		if !in(l) {
 			break
 		}
-		if m := job.FindStringSubmatch(l); m != nil && yml && !holds(m[1], m[2]) {
+		if m := job.FindStringSubmatch(l); m != nil && yml && !holds(m[1], m[2]) && !(m[1] == "if" && tiered.MatchString(m[2])) {
 			return nil
 		}
 		if m := key.FindStringSubmatch(l); m != nil && yml {
@@ -93,6 +93,10 @@ func commandsOf(t testing.TB, file, start string) []string {
 	flush()
 	return out
 }
+
+// tiered is the one condition of a job that the reading takes: it leaves the job out of a pull request of
+// documents alone, which TestTheGate and scripts/ci/changes.py hold.
+var tiered = regexp.MustCompile(`^ needs\.changes\.outputs\.tier == 'full'$`)
 
 // uncomment returns l up to the # that starts a comment of the shell: one outside quotes,
 // at the start of l or after a blank.
