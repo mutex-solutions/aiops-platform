@@ -1632,7 +1632,7 @@ jobs:
   charts:
     name: The charts on the pinned Helm and agent
     needs: changes
-    if: needs.changes.outputs.tier == 'full'
+    if: needs.changes.outputs.tier == 'full' || needs.changes.outputs.tier == 'chart'
     # 08-profiles-roadmap-adrs.md sections 4.1 and 5.1 L5, L6 and L15; ADR-005: make charts fetches
     # Helm, the packaged charts and the package of the agent, each by version and SHA-256 (register
     # entries helm, cluster-collection-chart, community-charts and agent), lints and renders both
@@ -1650,7 +1650,7 @@ jobs:
   charts-install:
     name: The charts on a cluster
     needs: changes
-    if: needs.changes.outputs.tier == 'full'
+    if: needs.changes.outputs.tier == 'full' || needs.changes.outputs.tier == 'chart'
     # ADR-005, "What the chart run confirms": make charts-install makes a cluster of the pinned kind
     # and node image on the pinned container runtime, builds the images of this tree, installs the
     # server chart and the agent chart with them, and removes the cluster. Every row of the server
