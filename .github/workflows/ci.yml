@@ -725,7 +725,7 @@ jobs:
         # vocabulary). An upstream name leaves it in the commit that adds the register entry
         # carrying it, from which the name lint U1 reads it (ADR-054 decisions 14 and 20).
         run: |
-          go run ./tools/kernelcheck lines boot 13600
+          go run ./tools/kernelcheck lines boot 15100
           go run ./tools/kernelcheck vocab boot tools/kernelcheck/vocabulary-boot.txt
           go run ./tools/kernelcheck coverage cover-boot.out github.com/mutex-solutions/aiops-platform/boot
       - name: Loader structural checks

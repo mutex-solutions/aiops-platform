@@ -1880,8 +1880,8 @@ check-steps:
 	go test -count=1 -coverprofile=cover-boot.out ./boot
 	go test -count=1 -coverprofile=cover-loader.out ./loader
 	@# ADR-064 decision 54: boot's cap settled at the S3 exit, above the 11,900 of S2b (ADR-063
-	@# decision 36).
-	$(KC) lines boot 13600
+	@# decision 36). 15,100 since `set` and the trust file of the administration (ADR-065, the caps that a later step grows).
+	$(KC) lines boot 15100
 	$(KC) vocab boot tools/kernelcheck/vocabulary-boot.txt
 	$(KC) coverage cover-boot.out $(MOD)/boot
 	$(KC) lines loader 1300

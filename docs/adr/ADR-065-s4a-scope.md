@@ -691,8 +691,12 @@ Note of 2026-12-29, step 2 of ADR-073: `plugins/operations/internal/site` is new
 pages of plugins take `plugins/web` from 4,399 to 4,842 lines, so its cap is 5,400 for 4,400. `Site` takes `plugins/plugin-manager` to 941, cap 1,100
 for 900, and of `sdk/def/pluginmanager/v0` the fake to 453 and the suite to 405, cap 500 each for 450 and 400.
 
+Note of 2026-12-30, by the same rule: `boot` is measured with `set` of a patch (ADR-059, the addition of that date) and with the trust file
+that a cluster gives and the refusals that show no value (ADR-073, step 2), 13,650 lines, so its cap is 15,100 for 13,600.
+
 | Package | Measured | Cap |
 |---|---|---|
+| `boot` | 13,650 | 15,100 |
 | `internal/builder` | 4,955 | 5,500 |
 | `internal/vet` | 1,667 | 1,900 |
 | `plugins/http-server:plugins/http-server/internal/core` | 913 | 1,100 |
