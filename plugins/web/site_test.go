@@ -189,6 +189,12 @@ func TestTheLandingDoesNotSendPeopleToNowWithoutATenantRole(t *testing.T) {
 	l.platformAdmin("both")
 	l.bind("both", tenants.TenantAdmin)
 	l.bind("tenant", tenants.TenantAdmin)
+	l.dir.BindGroup("acme", l.idp.server.URL+"#/readers", tenants.Viewer)
+	l.idp.lies = func(claims map[string]any) {
+		if claims["sub"] == "grouped" {
+			claims["groups"] = []string{"/readers"}
+		}
+	}
 	for _, c := range []struct {
 		who, says string
 		code      int
@@ -197,6 +203,7 @@ func TestTheLandingDoesNotSendPeopleToNowWithoutATenantRole(t *testing.T) {
 		{"nobody", "Ask whoever runs this site for a role.", 403},
 		{"tenant", "", 303},
 		{"both", "", 303},
+		{"grouped", "", 303},
 	} {
 		b := l.browser()
 		if out := b.signs(c.who, ""); out.code != 303 || out.header.Get("Location") != "/ui/" {

@@ -144,7 +144,7 @@ func (r *row) landing(w nethttp.ResponseWriter, q *nethttp.Request) {
 		}
 		r.door(w, nethttp.StatusUnauthorized, door{Says: says, SignIn: link})
 	case err == nil:
-		r.home(w, q, claim)
+		r.home(w, q)
 	default:
 		r.door(w, nethttp.StatusOK, door{SignIn: link})
 	}
@@ -163,21 +163,26 @@ func (r *row) deniedPage(w nethttp.ResponseWriter, q *nethttp.Request, to, subje
 	r.door(w, nethttp.StatusForbidden, d)
 }
 
-// home does not send a signed-in person to a page they cannot open.
-func (r *row) home(w nethttp.ResponseWriter, q *nethttp.Request, claim identities.Claim) {
-	subject := claim.PlatformSubject()
-	d := door{Subject: subject, Says: "Ask whoever runs this site for a role."}
-	h, err := r.mint.Mint(claim.Tenant)
+// home does not send a signed-in person to a page they cannot open. It asks as the route of that page does, with
+// the caller of the session: a group gives its role to no other.
+func (r *row) home(w nethttp.ResponseWriter, q *nethttp.Request) {
+	d := door{Says: "Ask whoever runs this site for a role."}
+	who, err := r.ids.Verify(q.Context(), q)
+	var h tenants.Handle
 	if err == nil {
-		ctx, stop := context.WithTimeout(tenants.With(q.Context(), h), storeTime)
+		d.Subject = who.Subject()
+		h, err = r.mint.Mint(who.Tenant())
+	}
+	if err == nil {
+		ctx, stop := context.WithTimeout(identities.With(tenants.With(q.Context(), h), who), storeTime)
 		defer stop()
-		err = r.authz.Check(ctx, subject, tenants.FleetView)
+		err = r.authz.Check(ctx, d.Subject, tenants.FleetView)
 		if err == nil {
 			nethttp.Redirect(w, q, nowPath, nethttp.StatusSeeOther)
 			return
 		}
 		if errors.Is(err, tenants.ErrDenied) {
-			err = r.authz.Check(ctx, subject, tenants.ManagePlugins)
+			err = r.authz.Check(ctx, d.Subject, tenants.ManagePlugins)
 			if err == nil {
 				d.Says = "You can manage plugins on the internal listener. The Plugins page is not available yet. Ask for a tenant role to open other pages."
 			}
