@@ -512,7 +512,7 @@ entries:
       - {source: "golang.org/x/mod@v0.42.0 LICENSE (BSD-3-Clause, Copyright 2009 The Go Authors), PATENTS and go.mod", read: "2026-11-24", version: v0.42.0}
     mark: needs-approval
     importers:
-      - {dir: lab/board, decision: "ADR-070 decision 12: the versions of the releases in their order"}
+      - {dir: lab/board, decision: "ADR-070 decision 9: the versions of the releases in their order"}
       - {dir: internal/authoring, decision: "ADR-047 decision 1; ADR-044, Consequences: the module zip of the toolbox, for the module layer and the SBOM of in-process code"}
       - {dir: internal/builder, decision: "ADR-044 decisions 7, 8, 10, 16 and 23: the scratch go.mod, the module zips and their h1 sums, the strict versions, the toolchain module and the served go.mod copies"}
       - {dir: cmd/aiopsctl, decision: "ADR-044 decision 9: the case of dist build fills a module source with module zips, as a site does"}
