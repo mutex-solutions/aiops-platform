@@ -176,7 +176,7 @@ func (u *user) do(ctx context.Context, r Config) (string, error) {
 	case "secrets.put":
 		return u.putSecret(ctx, r)
 	case "tenants.info": // the manifest does not use it
-		_, err := secretsOf.Load().Callback(ctx, "tenants@0.2", "Info", nil, nil)
+		_, err := secretsOf.Load().Callback(ctx, "tenants@0.3", "Info", nil, nil)
 		if err == nil {
 			return "", errors.New("the kernel answered a callback that uses does not list")
 		}
