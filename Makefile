@@ -552,7 +552,7 @@ leg-e-live:
 
 # `make cosign` is the cosign job (ADR-060 decision 36; ADR-020 decisions 1, 2 and 4):
 # cosign verifies an artifact and a distribution manifest that aiopsctl signs, and
-# aiopsctl verifies ones that cosign signs, in key mode, on a registry inside the case.
+# aiopsctl verifies ones that cosign signs. Cosign also verifies a release chart.
 # cosign is a CI tool that no artifact carries (ADR-060 decision 34): it is built from
 # its module at the pin with go install, by the toolchain that the go 1.27 of its go.mod
 # needs, each fetched through the module proxy and checked against the checksum
@@ -564,8 +564,9 @@ COSIGN_TOOLCHAIN := go1.27.4
 cosign:
 	b=$$(mktemp -d); s=0; \
 	GOFLAGS= GOTOOLCHAIN=$(COSIGN_TOOLCHAIN) GOBIN=$$b go install -trimpath $(COSIGN) || s=$$?; \
-	out=$$(AIOPS_COSIGN=$$b/cosign go test -count=1 -v -run '^TestCosignInterop$$' ./cmd/aiopsctl 2>&1) || s=$$?; \
-	echo "$$out"; rm -rf $$b; [ $$s -eq 0 ] && echo "$$out" | grep -q -- '--- PASS: TestCosignInterop'
+	out=$$(AIOPS_COSIGN=$$b/cosign go test -count=1 -v -run '^(TestCosignInterop|TestTheChartKeepsItsArchiveVersionAndSignature)$$' ./cmd/aiopsctl ./tools/release 2>&1) || s=$$?; \
+	echo "$$out"; rm -rf $$b; [ $$s -eq 0 ] && echo "$$out" | grep -q -- '--- PASS: TestCosignInterop' && \
+	  echo "$$out" | grep -q -- '--- PASS: TestTheChartKeepsItsArchiveVersionAndSignature'
 
 # `make release-prepare` builds, signs and checks the artifacts of a release and publishes nothing
 # (scripts/release/prepare.sh; ADR-044, the addition of 2026-12-25 on the release job): the two phases of the

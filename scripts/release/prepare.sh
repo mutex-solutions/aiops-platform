@@ -4,7 +4,8 @@
 # Builds, signs and checks the artifacts of a release from a clean checkout of its commit, and publishes
 # nothing: it pushes to no registry, no index and no repository, and no public log hears of a signature (ADR-020
 # decision 2). make release-prepare runs it, by hand or in the job of .github/workflows/release.yml, and what it
-# leaves in <work>/files is what scripts/release/publish.sh would publish.
+# leaves in <work>/files is what scripts/release/publish.sh would publish, including the two chart archives and
+# charts-<version>.tar.gz with their signed OCI layouts.
 #
 #   prepare.sh <version> <repository of the images> <work>
 #
@@ -168,6 +169,15 @@ server=$repository/aiops@$(digest_of "$work/images/aiops/image" latest)
 ctlimage=$repository/aiopsctl@$(digest_of "$work/images/aiops/image" aiopsctl)
 contrib=$repository/aiops-contrib@$(digest_of "$work/images/aiops-contrib/image" latest)
 make --no-print-directory charts-package CHARTS_OUT="$files" AIOPS_IMAGE="$server" AIOPSCTL_IMAGE="$ctlimage"
+step "the chart layouts and their signatures"
+chart_version=${bare%-rc.*}
+# Only the signer needs the password, not the layout writer.
+for name in aiops aiops-agent; do
+  layout=$work/charts/$name
+  go run ./tools/release chart "$files/$name-$chart_version.tgz" "$layout"
+  AIOPS_KEY_PASSWORD=$AIOPS_KEY_PASSWORD go run ./tools/release sign-chart "$layout:$chart_version" "$repository/charts/$name" "$key" "$work/release.pub"
+done
+pack "charts-$bare.tar.gz" "$work" charts
 make --no-print-directory python-dist AIOPS_RELEASE="$version" PYDIST="$work/python"
 cp "$work"/python/*.whl "$work"/python/aiops_sdk-*.tar.gz "$files/"
 pack "python-sources-$bare.tar.gz" "$work/python" mpl-sources
@@ -178,7 +188,7 @@ python3 -I scripts/release/update_check_key.py check "$version" "$work"
 
 step "the sums, where the files come from, and their signatures"
 # The files are packed from these directories. The programs know the word of a private key, so its body is looked for.
-! grep -rlFf <(sed -n 3p "$key") "$work/images" "$work/manifests" "$work/python" "$work/own" "$work/packs" "$files" || die "a file holds the private key"
+! grep -rlFf <(sed -n 3p "$key") "$work/images" "$work/manifests" "$work/python" "$work/own" "$work/packs" "$work/charts" "$files" || die "a file holds the private key"
 (cd "$files" && find . -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs sha256sum > SHA256SUMS)
 go run ./tools/release provenance "$version" "$commit" "$files" > "$files/provenance.json"
 for f in SHA256SUMS provenance.json; do sign_blob "$files/$f"; done

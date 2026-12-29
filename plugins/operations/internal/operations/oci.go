@@ -465,6 +465,48 @@ func (l Library) SignDist(ctx context.Context, r def.SignDistRequest) (def.Writt
 	return w, nil
 }
 
+// SignLayout uses the same bundle as dist sign, without needing a distribution referrer.
+func SignLayout(ctx context.Context, dir, tag, name, key, pub, password string) error {
+	keyPEM, err := os.ReadFile(key)
+	if err != nil {
+		return err
+	}
+	k, err := signing.LoadPrivateKey(keyPEM, []byte(password))
+	if err != nil {
+		return err
+	}
+	pubPEM, err := os.ReadFile(pub)
+	if err != nil {
+		return err
+	}
+	p, _, err := signing.LoadPublicKey(pubPEM)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(dir, ocispec.ImageLayoutFile)); err != nil {
+		return err
+	}
+	s, err := oci.NewWithContext(ctx, dir)
+	if err != nil {
+		return err
+	}
+	d, err := s.Resolve(ctx, tag)
+	if err != nil {
+		return err
+	}
+	// The tag belongs to the layout index, not the subject in the signature manifest.
+	d.Annotations = nil
+	b, err := signing.SignStatement(k, signatureOf(name, d.Digest.Encoded()))
+	if err != nil {
+		return err
+	}
+	if _, err := signing.VerifyStatement(p, b, mustDecode(d.Digest.Encoded())); err != nil {
+		return err
+	}
+	_, err = pushBundle(ctx, s, &d, signURI, b)
+	return err
+}
+
 // privateKey reads the private key file p with the password of the caller's
 // environment.
 func privateKey(c def.Caller, p string) (*ecdsa.PrivateKey, error) {

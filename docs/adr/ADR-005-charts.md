@@ -357,6 +357,20 @@ the pinned Helm 4.3.3, and none was installed until 2026-12-25 (decision 19).
       token needs a restart of the pod that reads it.
     - Not run on a cluster yet: a site with every Secret from a store, and an install with `kernel.model.apiKey`.
 
+26. **A release publishes both charts to the OCI registry** (2026-12-30, decided under the owner's delegation of
+    2026-12-05). `prepare` writes the layout for each chart and signs and checks it with the release key. The release
+    keeps the original `.tgz` files and `charts-<version>.tar.gz` with the signed layouts. `publish` copies the layouts
+    to `ghcr.io/mutex-solutions/charts/aiops` and `ghcr.io/mutex-solutions/charts/aiops-agent` under the chart version,
+    with the signatures as referrers. The bundles use key mode, without a transparency log (ADR-020 decision 2).
+    It does not push the charts of a candidate: Helm requires the tag to match the version in `Chart.yaml`, which is
+    the final version.
+
+    | Option | Result |
+    |---|---|
+    | (a) OCI layouts made and signed in `prepare` | Taken. Helm takes the address directly for `show chart`, `pull`, `install` and chart dependencies. It can find the newest version or select a range. |
+    | (b) A static index as a release asset or on a page of its own | The index must list every version ever published, or a dependency pinned to an older version stops resolving. It is a second place to keep on a host of its own for the same bytes. |
+    | (c) `helm push` in `publish` | It would make the manifest there and leave it unsigned. Only `prepare` has the release key. |
+
 ## What the chart run confirms
 
 | Point | By |
