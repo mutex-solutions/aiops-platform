@@ -148,7 +148,7 @@ part2() {
 		TestTwoPacksReadOnlyTheirOwnOnDSN
 	)
 	suite $smokeboot "${cases[@]}"
-	suite ./plugins/jobs-queue/internal/core TestARunIsUniqueInItsMinuteOnDSN TestAClientTakesWhatItCanRunOnDSN
+	suite ./plugins/jobs-queue/internal/core TestARunIsUniqueInItsMinuteOnDSN TestAClientTakesWhatItCanRunOnDSN TestAJobRingsAtItsCommitOnDSN
 	# The command that measures ADR-045, in a rehearsal.
 	suite ./test/spike/s3/onetx TestMeasureCommandOnDSN TestProbesSeeAWayOutOnDSN
 	cases=(

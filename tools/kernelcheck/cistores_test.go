@@ -433,7 +433,7 @@ var infraSuites = []infraCase{
 		"TestAnEmptyKeySet",
 		"TestTheReadBackFindsWhatDidNotLand"),
 	infraSuite("./test/agent", "TestTheCallsOfAnAgentOnTheEdge"),
-	infraSuite("./plugins/jobs-queue/internal/core", "TestARunIsUniqueInItsMinuteOnDSN", "TestAClientTakesWhatItCanRunOnDSN"),
+	infraSuite("./plugins/jobs-queue/internal/core", "TestARunIsUniqueInItsMinuteOnDSN", "TestAClientTakesWhatItCanRunOnDSN", "TestAJobRingsAtItsCommitOnDSN"),
 	infraSuite("./plugins/events-outbox/internal/core", "TestPassOnDSN", "TestAttemptGoesOnOnDSN", "TestAnAttemptThatEndedHoldsUpNoneOnDSN", "TestAJobThatIsHeldBrieflyHoldsUpNoneOnDSN", "TestAnEventThatWasTakenMeanwhileIsNotDeliveredOnDSN", "TestAnUnloadWarnsOfNothingOnDSN", "TestCallsReadNoBacklogOnDSN"),
 	infraSuite("./test/dist",
 		"TestRemoveDetachesDisableKeepsOnDSN", "TestStandbyBootsAndServesOnDSN",

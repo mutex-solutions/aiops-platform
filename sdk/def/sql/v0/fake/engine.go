@@ -7,6 +7,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 	"sync/atomic"
 
 	"github.com/jackc/pgx/v5"
@@ -292,7 +293,7 @@ func (e *engine) run(ctx context.Context, pool *pgxpool.Pool, role string, platf
 
 // listen opens a connection of its own under the plugin's role, which no pool ever holds.
 func (e *engine) listen(ctx context.Context, channel string, owners ...*kernel.Context) (driver.Listener, error) {
-	if !identifier.MatchString(channel) {
+	if !identifier.MatchString(strings.ReplaceAll(channel, ".", "_")) { // a dot is part of the name
 		return nil, errors.New("sql fake: invalid channel")
 	}
 	s, err := driver.OpenDedicated(ctx, e.pool.Config().ConnConfig, func(ctx context.Context, conn *pgx.Conn) error {

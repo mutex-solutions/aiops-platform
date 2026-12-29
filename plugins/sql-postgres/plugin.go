@@ -1055,7 +1055,7 @@ func validChannel(channel string) error {
 		return fmt.Errorf("sql-postgres: invalid channel name")
 	}
 	for _, r := range channel {
-		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_') {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '.') { // it is quoted, and a dot is part of its name
 			return fmt.Errorf("sql-postgres: invalid channel name")
 		}
 	}
