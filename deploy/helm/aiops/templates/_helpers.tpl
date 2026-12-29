@@ -38,6 +38,14 @@ affinity: {{ toYaml . | nindent 2 }}
 {{- end }}
 {{- end }}
 
+{{/* The annotations of a pod: those of the site and, over them, what the chart itself writes there:
+(dict "root" $ "own" (dict …)). */}}
+{{- define "aiops.podAnnotations" -}}
+{{- with merge (.own | default dict) (.root.Values.podAnnotations | default dict) -}}
+annotations: {{ toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+
 {{- define "aiops.claim" -}}
 accessModes: [ReadWriteOnce]
 {{- with .storageClass }}

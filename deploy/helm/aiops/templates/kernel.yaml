@@ -183,7 +183,8 @@ spec:
   template:
     metadata:
       labels: {{ include "aiops.selector" $l | nindent 8 }}
-      annotations: {aiops/patch: {{ printf "%s%v%v%v%v%v%v%v%s" .patch .telemetryToken $.Values.gateway (eq (toString $.Values.platformHealth.receiver) "none") .people .model .notices .clusterName .authorities | sha256sum }}}
+      {{- $patch := printf "%s%v%v%v%v%v%v%v%s" .patch .telemetryToken $.Values.gateway (eq (toString $.Values.platformHealth.receiver) "none") .people .model .notices .clusterName .authorities | sha256sum }}
+      {{- include "aiops.podAnnotations" (dict "root" $ "own" (dict "aiops/patch" $patch)) | nindent 6 }}
     spec:
       serviceAccountName: kernel
       automountServiceAccountToken: true

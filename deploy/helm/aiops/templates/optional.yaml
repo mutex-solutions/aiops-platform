@@ -24,6 +24,7 @@ spec:
   template:
     metadata:
       labels: {{ include "aiops.selector" $l | nindent 8 }}
+      {{- with include "aiops.podAnnotations" (dict "root" $) }}{{ . | nindent 6 }}{{ end }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false

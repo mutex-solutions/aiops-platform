@@ -31,7 +31,18 @@ profile: self-host-full
 platformHealth:
   receiver: # none is not the default
 
+# Annotations for every pod that the chart makes, such as those of an admission policy or a service mesh. What the
+# chart itself writes on a pod stays. The three packaged charts read their own values alone, so give them the same
+# ones, or others. The chart does not render while one has none:
+#   podAnnotations: &pods {example.com/team: platform}
+#   logsStore: {loki: {podAnnotations: *pods}}
+#   tracesStore: {podAnnotations: *pods}
+#   dashboardUi: {podAnnotations: *pods}
+podAnnotations: {}
+
 global:
+  # The major version of the PostgreSQL server of the site, by which the dashboards write their queries on it.
+  database: {majorVersion: 16}
   # The S3-compatible object store. With objectStore.bundled the chart runs one.
   objectStore:
     endpoint: object-store.aiops.svc:8333 # host:port
@@ -99,6 +110,7 @@ kernel:
 # The tenant gateway: the one way to a backend, and where agents write.
 gateway:
   enabled: true
+  # The init containers of the gateway and of the kernel run sh and cp of this image, so one with no shell does not do.
   image: docker.io/envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
   replicas: 2
   # The Secret with cert.pem, key.pem and edge-ca.pem, which secrets.sh writes. The gateway reads a

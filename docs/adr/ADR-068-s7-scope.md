@@ -1021,6 +1021,35 @@ Before the merge to `main`; decided under the owner's delegation of 2026-12-05.
 - **X7 judges each page of the dashboards** (ADR-053 decision 7): one that made no query of its data source, and any call that is answered
   with 400 or more, fail the case, and X1 wants the rows of the kernel to be there. The case has not run on containers yet.
 
+## Additions of 2026-12-29
+
+What the first install of the chart on a cluster showed (each choice decided under the owner's delegation of 2026-12-05).
+
+- **The pod of the gateway waits for its first file** (decision 13). Until the kernel had rendered it, the replicas ended four
+  times in that install, with a growing pause, which looks like an install that failed. An init container now waits for `bootstrap.json`, the last
+  file that a render writes, and says so in its log. It runs `sh` of the image of the gateway, as the init container of the kernel
+  runs `cp` of it, so no other image is pulled, and an image of the proxy with no shell does not do. (a) As stated; (b) a start-up
+  probe, which does not help a process that has ended; (c) an image of ours, which has no shell either. Taken: (a). The compose files
+  keep `restart: unless-stopped`: nothing there calls a restart a failure.
+- **`/` of the public listener answers a page** with 200, for GET and HEAD, with no token. It says what this is, names the version and links
+  to the install page. It has no script and nothing of the site. The version is that of the project in the build information of the
+  binary, and is left out where that is no release. Every other path of no route keeps its 404. The suite of the definition takes a page at
+  `/` or a 4xx, and no call of an upstream in either case; `/no-such-path` takes the place that `/` had in it. An interface for people takes
+  the page over later.
+- **A notice says that the certificate of the gateway ends** (decision 19), 30 days before, as for a service token (ADR-002 decision 4). The read-back
+  of `gateway-renderer` checks that certificate each minute and refuses one that has ended, so it says so too late.
+  `stack-provisioning` calls the same listener, runs a round over the tenants each minute and may mint their handles, so it
+  reads the end there and sends the notice to every target of the class `incident`, once for each certificate.
+
+  | Option | Result |
+  |---|---|
+  | (a) `stack-provisioning` reads the end and sends the notice through `notifiers` | One more key that a row may take, and no new right |
+  | (b) An event of `gateway-renderer`, which `router` turns into a notice | An event of the platform has no tenant, so one of the two rows needs `tenantMint` for this alone |
+  | (c) A metric and a rule of the release | Opens an incident, and says nothing on a site with no token for the series of the kernel |
+
+  Taken: (a). For a certificate that lives less than four months the notice comes in the last quarter of its life: a
+  controller of the site renews such a one earlier, and a notice each time would be noise.
+
 ---
 
 The Grafana Labs Marks are trademarks of Grafana Labs, and are used with Grafana Labs' permission. We are not affiliated with, endorsed or sponsored by Grafana Labs or its affiliates.

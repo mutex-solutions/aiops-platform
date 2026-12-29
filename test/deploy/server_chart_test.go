@@ -74,7 +74,9 @@ func onCluster(t *testing.T, file, data string) string {
 func TestTheChartRunsWhatTheComposeFileRuns(t *testing.T) {
 	values := read(t, serverChart+"/values.src.yaml")
 	for name, text := range map[string]string{"logs-store.yaml": onCluster(t, "logs-store.yaml", "/var/loki"), "traces-store.yaml": onCluster(t, "traces-store.yaml", "/var/tempo"),
-		"datasources.yaml": read(t, compose+"/config/dashboard-ui/datasources/datasources.yaml"), "dashboards.yaml": read(t, compose+"/config/dashboard-ui/dashboards/dashboards.yaml")} {
+		// The 1 stands outside of the template: the packaged chart writes a text that begins with a brace in quotes, and the
+		// dashboards want a number. templates/checks.yaml takes the versions 10 to 19.
+		"datasources.yaml": strings.Replace(read(t, compose+"/config/dashboard-ui/datasources/datasources.yaml"), "postgresVersion: 1600", "postgresVersion: 1{{ sub (int .Values.global.database.majorVersion) 10 }}00", 1), "dashboards.yaml": read(t, compose+"/config/dashboard-ui/dashboards/dashboards.yaml")} {
 		mark := "@@" + name + "@@\n"
 		if strings.Count(values, mark) != 1 {
 			t.Fatalf("values.src.yaml has %q %d times", mark, strings.Count(values, mark))
@@ -311,6 +313,103 @@ func TestTheServerChart(t *testing.T) {
 	}
 	if rows["telemetry-otlp"]["enabled"] != true {
 		t.Error("the kernel has a token and exports nothing")
+	}
+}
+
+// The first start of a site has no file for the proxy until the kernel has rendered one. The pod waits for it, and
+// says so, where the proxy would end and be started again.
+func TestTheGatewayWaitsForItsFirstFile(t *testing.T) {
+	pod := charts.At(workloads(render(t, charts.New(t, serverChart, packaged...), webhook))["aiops/gateway"], "spec", "template", "spec")
+	first, _ := charts.At(pod, "initContainers").([]any)
+	if len(first) != 1 || charts.At(first[0], "image") != charts.At(charts.At(pod, "containers").([]any)[0], "image") {
+		t.Fatalf("the gateway starts behind %v", first)
+	}
+	command := texts(charts.At(first[0], "command"))
+	if mounts, _ := json.Marshal(charts.At(first[0], "volumeMounts")); len(command) != 3 || !strings.Contains(string(mounts), `{"mountPath":"/etc/gateway","name":"files","readOnly":true}`) {
+		t.Fatalf("it runs %q with %s", command, mounts)
+	}
+	dir := t.TempDir()
+	var said bytes.Buffer
+	cmd := exec.CommandContext(t.Context(), command[0], command[1], strings.ReplaceAll(command[2], "/etc/gateway", dir))
+	cmd.Stdout = &said
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	select {
+	case err := <-ended:
+		t.Fatalf("with no file it ends: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := os.WriteFile(dir+"/bootstrap.json", []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-ended:
+		if err != nil || !strings.Contains(said.String(), "waiting for "+dir+"/bootstrap.json") {
+			t.Errorf("with the file it ends with %v and has said %q", err, said.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("it waits on, and the file is there")
+	}
+}
+
+// Every pod has the annotations of the site, those of the packaged charts by the values of these, and what the
+// chart writes on a pod itself stays.
+func TestTheAnnotationsOfTheSiteAreOnEveryPod(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	const site = webhook + "podAnnotations: &pods {example.com/team: platform, aiops/patch: theirs, aiops/config: theirs}\nlogsStore: {loki: {podAnnotations: *pods}}\ntracesStore: {podAnnotations: *pods}\ndashboardUi: {podAnnotations: *pods}\n"
+	more := []string{"--set", "oncallEngine.image=r/a@sha256:" + strings.Repeat("3", 64)}
+	of := func(all []charts.Resource) map[string]map[string]any {
+		out := map[string]map[string]any{}
+		for _, r := range all {
+			if charts.At(r, "spec", "template", "spec") != nil {
+				out[fmt.Sprint(charts.At(r, "metadata", "name"))], _ = charts.At(r, "spec", "template", "metadata", "annotations").(map[string]any)
+			}
+		}
+		return out
+	}
+	plain, with := of(render(t, h, webhook, more...)), of(render(t, h, site, more...))
+	if len(with) != 10 {
+		t.Errorf("the pods are %v", slices.Sorted(maps.Keys(with)))
+	}
+	for name, has := range with {
+		if has["example.com/team"] != "platform" {
+			t.Errorf("%s has the annotations %v", name, has)
+		}
+		for k, v := range plain[name] {
+			if has[k] != v {
+				t.Errorf("%s had %s: %v, and with those of the site %v", name, k, v, has[k])
+			}
+		}
+	}
+	if _, err := h.Render(t, "aiops", "aiops-backends", webhook+"podAnnotations: {a: b}\n", "--set", "kernel.image="+serverImage); err == nil || !strings.Contains(err.Error(), "podAnnotations does not reach") {
+		t.Errorf("a packaged chart with none of them: %v", err)
+	}
+}
+
+// The dashboards write their queries for the version of the server that the site names, as a number.
+func TestTheDashboardsKnowTheVersionOfTheDatabase(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	for set, want := range map[string]int{"a=b": 1600, "global.database.majorVersion=18": 1800} {
+		text, _ := charts.At(charts.Named(render(t, h, webhook, "--set", set), "ConfigMap", "dashboard-ui"), "data", "datasources.yaml").(string)
+		var file struct {
+			Datasources []struct {
+				Name string
+				Data map[string]any `yaml:"jsonData"`
+			}
+		}
+		if err := yaml.Unmarshal([]byte(text), &file); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]any{}
+		for _, d := range file.Datasources {
+			got[d.Name] = d.Data["postgresVersion"]
+		}
+		if got["Kernel"] != want {
+			t.Errorf("with %s the versions of the data sources are %v, want %d", set, got, want)
+		}
 	}
 }
 
@@ -750,6 +849,7 @@ func TestTheServerChartRefuses(t *testing.T) {
 		"another profile":                  {webhook, "profile=dev", "profile"},
 		"a namespace with everything":      {webhook, "controlNamespace=aiops-backends", "namespace of its own"},
 		"the bundled store somewhere else": {webhook, "global.objectStore.endpoint=s3.example.com:443", "objectStore.bundled"},
+		"a database of no major version":   {webhook, "global.database.majorVersion=18.7", "global.database.majorVersion"},
 		"a remote plugin with no identity": {webhook + "plugins: {remote: [{name: a, image: \"r/a@sha256:" + strings.Repeat("3", 64) + "\", entrypoint: [/a]}]}\n", "a=b", "identitySecret"},
 	} {
 		if _, err := h.Render(t, "aiops", "aiops-backends", c.values, "--set", "kernel.image="+serverImage, "--set", c.set); err == nil || !strings.Contains(err.Error(), c.says) {
