@@ -116,7 +116,7 @@ func loadStore(ctx context.Context, socket, engine, image string) (string, error
 	if !filepath.IsAbs(socket) {
 		return "", fmt.Errorf("private runtime socket must be absolute")
 	}
-	digest, config := container.StoreIDs(engine)
+	digest, config := container.StoreIDs(engine, "")
 	name, _, _ := strings.Cut(image, ":")
 	id, err := imageID(name + "@" + digest)
 	if err != nil {

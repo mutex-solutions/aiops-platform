@@ -171,7 +171,7 @@ func TestMakefileTestStoresWiring(t *testing.T) {
 			t.Errorf("Makefile target %s does not call tools/teststores:\n%s", target, body)
 		}
 	}
-	for _, target := range []string{"check", "infra-suites $(INFRA_SUITES)", "s4a-exit", "s5-exit", "s7-exit-host token-load", "s8a-exit-host s8a-exit-compose s8a-exit-model", "leg-a"} {
+	for _, target := range []string{"check", "infra-suites $(INFRA_SUITES)", "postgres-18", "s4a-exit", "s5-exit", "s7-exit-host token-load", "s8a-exit-host s8a-exit-compose s8a-exit-model", "leg-a"} {
 		body := targetBody(t, mk, target)
 		if !strings.Contains(body, "$(TEST_STORES_ENV)") || !strings.Contains(body, "test-stores-clean") || !strings.Contains(body, "trap") {
 			t.Errorf("Makefile target %s does not source stores.env and trap cleanup:\n%s", target, body)
@@ -496,6 +496,11 @@ var infraSuites = []infraCase{
 // stores and the command line for the rest, the output, and whether argv passed.
 func infraRun(t testing.TB, env []string, broken int, drop, extra string, code int, argv ...string) ([]string, string, bool) {
 	t.Helper()
+	return runInfraCases(t, infraSuites, env, broken, drop, extra, code, argv...)
+}
+
+func runInfraCases(t testing.TB, cases []infraCase, env []string, broken int, drop, extra string, code int, argv ...string) ([]string, string, bool) {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "infra")
 	if err != nil {
 		t.Error(err)
@@ -507,13 +512,13 @@ func infraRun(t testing.TB, env []string, broken int, drop, extra string, code i
 cmd="${MATRIX_STEP:+MATRIX_STEP=$MATRIX_STEP }${AIOPS_TEST_EMBEDDED:+AIOPS_TEST_DSN=$AIOPS_TEST_DSN AIOPS_TEST_EMBEDDED=$AIOPS_TEST_EMBEDDED }go $*"
 case $cmd in
 "go run ./tools/teststores "*" -clean") cmd=clean ;;
-"go run ./tools/teststores "*) cmd=start; echo AIOPS_TEST_DSN=d; echo AIOPS_TEST_S3=s ;;
+"go run ./tools/teststores "*) cmd="start${AIOPS_TEST_POSTGRES:+-$AIOPS_TEST_POSTGRES}"; echo AIOPS_TEST_DSN=d; echo AIOPS_TEST_S3=s ;;
 esac
 echo "$cmd" >> "$INFRA_LOG"
 case $cmd in
-start|clean) exit 0 ;;
+start|start-*|clean) exit 0 ;;
 `)
-	for i, c := range infraSuites {
+	for i, c := range cases {
 		var out strings.Builder
 		for _, n := range c.names {
 			for p := range max(c.passes, 1) {
@@ -689,6 +694,74 @@ func TestInfraSuitesTargetsOwnTheirStores(t *testing.T) {
 			if want := code != 0 && (target == "infra-suites" || target == targets[1]); failed != want {
 				t.Errorf("with a case of %s that exits %d, %s fails: %v\n%s", targets[1], code, target, failed, out)
 			}
+		}
+	}
+}
+
+func TestPostgres18ChecksTheServerBeforeSelectedInfraSuites(t *testing.T) {
+	const probe = "TestPostgresServerHasTheRequestedMajor"
+	const bootstrap = "TestBootstrapFileOnDSN"
+	cases := []infraCase{
+		infraSuite(smokeboot, probe),
+		infraSuite(smokeboot,
+			"TestBootstrapOnDSN", bootstrap, "TestBootstrapTwoDBConnectIsolationOnDSN", "TestBootstrapRoleSwitchingOnDSN",
+			"TestSQLPostgresOnDSN", "TestSQLPlatformOnDSN", "TestPlatformLoginCannotEnterAnotherRole", "TestSQLDriverWaitsForRolesAndNamespacesOnDSN",
+			"TestDurableOnDSN", "TestDurableSuiteOnDSN", "TestStaticMigratorOnDSN", "TestOldBinaryRunsOnNewerSchemaOnDSN",
+			"TestDurableLeaderLockOnDSN", "TestStandbyTakesOverOnDSN", "TestLeaderRecoversAfterSessionLossOnDSN", "TestDurablePurgeOnDSN",
+			"TestJobsQueueSuiteOnDSN", "TestJobsQueueSchemaOnDSN", "TestJobsQueueReplicaOnDSN",
+			"TestKVPostgresOnDSN", "TestKVPostgresSuiteOnDSN",
+			"TestEventsOutboxOnDSN", "TestEventsOutboxSuiteOnDSN", "TestEventsOutboxTwoProcessesOnDSN",
+			"TestFirstBootCreatesDefaultOnce"),
+		infraSuite("./plugins/sql-postgres ./plugins/sql-platform ./plugins/kv-postgres ./plugins/jobs-queue ./plugins/events-outbox", "TestConformance"),
+		infraSuite("./test/dashboards", "TestEachViewIsOfTheTenantDefaultOnDSN", "TestEachPanelReadsTheViewsOnDSN"),
+		infraSuite("./cmd/aiops", "TestBootsTheShippedDevProfile"),
+	}
+	cases[2].passes = 5
+	full := map[string]bool{}
+	for _, c := range infraSuites {
+		for _, name := range c.names {
+			full[name] = true
+		}
+		if strings.HasPrefix(c.cmd, "go -C sdk/testkit test -race -count=1 -timeout 30m -v -run OnDSN$ ") ||
+			strings.HasSuffix(c.cmd, " ./def/sql/v0/driver") {
+			cases = append(cases, c)
+		}
+	}
+	want := []string{"start-18"}
+	for i, c := range cases {
+		for _, name := range c.names {
+			if name != probe && !full[name] {
+				t.Errorf("%s is not in the full list", name)
+			}
+		}
+		cases[i].cmd = strings.Replace(c.cmd, " -race ", " ", 1)
+		want = append(want, cases[i].cmd)
+	}
+	want = append(want, "clean")
+	for _, c := range []struct {
+		broken int
+		drop   string
+		extra  string
+		calls  []string
+	}{
+		{-1, "", "", want},
+		{0, probe, "", []string{"start-18", cases[0].cmd, "clean"}},
+		{1, bootstrap, "", want},
+		{1, "", "    --- SKIP: TestX/case (0.00s)\n", want},
+	} {
+		calls, out, ok := runInfraCases(t, cases, nil, c.broken, c.drop, c.extra, 0, "make", "postgres-18")
+		if ok != (c.broken < 0) || !slices.Equal(calls, c.calls) {
+			t.Errorf("postgres-18 with case %d broken ran %q, want %q:\n%s", c.broken, calls, c.calls, out)
+		}
+	}
+	b, err := os.ReadFile("../../.github/workflows/ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := jobBlock(t, string(b), "postgres-18")
+	for _, want := range []string{"      AIOPS_TEST_POSTGRES: \"18\"\n", "      - run: make postgres-18\n"} {
+		if !strings.Contains(job, want) {
+			t.Errorf("the job postgres-18 lacks %q", want)
 		}
 	}
 }

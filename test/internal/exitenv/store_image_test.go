@@ -133,7 +133,7 @@ esac
 		t.Fatal(err)
 	}
 	for _, e := range storeEngines {
-		_, config := container.StoreIDs(e[0])
+		_, config := container.StoreIDs(e[0], "")
 		t.Setenv("CONFIG", config)
 		for _, tc := range []struct{ stage, reason string }{
 			{"inspect", "does not hold the pinned"}, {"save", "save the pinned"}, {"load", "load the " + e[0]},

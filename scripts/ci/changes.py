@@ -15,6 +15,7 @@
 
 A push, a merge group, any doubt about the diff and any path outside the two smaller tiers run everything. Where the
 merge queue is on, it does that for a pull request, which itself runs the tier quick, or quick-chart, in place of full.
+The postgres-18 job runs in quick, quick-chart and full, including in the merge queue.
 A push of what the queue has tested is the tier verified (merge_group.py).
 A merge group has no single pull request title or fork to check; those checks belong to the pull request.
 """
@@ -42,7 +43,7 @@ CHART = re.compile(
 # TestTheGate holds these sets to the job conditions in ci.yml.
 ALWAYS = {"hygiene", "test", "race", "race-long", "s1-suites", "oracle"}
 CHART_JOBS = {"charts", "charts-install"}
-QUICK_JOBS = {"plugin-check", "python", "dashboard-suite", "rule-lint", "templates"}
+QUICK_JOBS = {"plugin-check", "python", "dashboard-suite", "postgres-18", "rule-lint", "templates"}
 # The jobs of each tier; full is all of them.
 TIERS = {
     "verified": {"hygiene"},

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/internal/container"
 )
 
 // entryOf returns the entry id of the register of the repository, failing t without it.
@@ -31,6 +33,18 @@ func repositoryRegister(t testing.TB) register {
 		t.Fatal(err)
 	}
 	return r
+}
+
+func TestThePostgres18StoreUsesTheRegisteredImage(t *testing.T) {
+	e := entryOf(t, repositoryRegister(t), "postgresql")
+	if !slices.Contains(e.Images, image{Ref: container.Postgres18Image, Key: "postgres-18"}) {
+		t.Error("the postgresql entry does not pin the image of the postgres-18 job")
+	}
+	if !slices.ContainsFunc(e.Evidence, func(ev evidence) bool {
+		return ev.Version == "18.7-trixie" && strings.Contains(ev.Source, container.Postgres18ConfigID)
+	}) {
+		t.Error("the postgresql entry does not record the config ID of the postgres-18 image")
+	}
 }
 
 // holdsNames checks the entries ids of r against the form of ADR-054 decision 34 for a
