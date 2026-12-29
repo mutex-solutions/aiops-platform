@@ -26,6 +26,8 @@ issuer.
   of that row. If it is not, have the issuer put the audience of that row into an access token of this client,
   and set `token: access_token`. Do not add a second `identity-oidc` row for the same issuer with another
   audience: the two refuse each other's tokens.
+- **The groups in that token**, where a role comes [by a group](self-host-full.md#the-people-and-their-issuer): give this client the
+  same mapper. A token without the claim says that the person is in no group.
 
 ## Switch it on
 
@@ -81,7 +83,7 @@ masked: use a name. The dashboards do not link to these pages yet.
 ## Who sees what
 
 Each section of a page, and each button, asks for the permission of the API route of the same data, by the roles that
-you bind (`viewer`, `operator`, `approver`, `tenant-admin`). Whoever lacks the role reads which one it takes. A person
+you bind or give a group (`viewer`, `operator`, `approver`, `tenant-admin`). Whoever lacks the role reads which one it takes. A person
 with no role gets a page that names the subject to bind.
 
 | What | Role |
@@ -126,7 +128,8 @@ it had is over, some minutes later. The same goes for a question that waits and 
 ## Sessions
 
 Signing out ends the session here, not at your issuer. A new client secret ends every session. A person
-whom the issuer locks out keeps a session until it ends; take the role away to stop them at once.
+whom the issuer locks out, or takes out of a group, keeps the session and its roles until it ends. To stop them at once, take the
+role away here: a bound one by the API, one by group in the configuration.
 
 ## Findings, Fleet and Site
 

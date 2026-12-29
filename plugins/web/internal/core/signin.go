@@ -235,7 +235,7 @@ func (r *row) finish(ctx context.Context, w nethttp.ResponseWriter, q *nethttp.R
 	if name != r.cfg.Issuer {
 		return "", fmt.Errorf("the verifiers name the issuer %q and the row names %q", name, r.cfg.Issuer)
 	}
-	kept, err := json.Marshal(session{Issuer: name, Subject: subject, Verified: by.Verified()})
+	kept, err := json.Marshal(session{Issuer: name, Subject: subject, Verified: by.Verified(), Groups: by.Groups()})
 	if err != nil {
 		return "", err
 	}

@@ -9,8 +9,8 @@
   `aiops-dashboard-app` and the rows `approval-surface-app` and `identity-dashboard-token`. ADR-006 and ADR-023 were questions about it alone
   and close. "A portal SPA" stays out of scope (`00` section 1).
 - Related: ADR-066 (identity, the order of a request, approvals), ADR-068 decisions 2 and 34 (a credential names its tenant; the route of a
-  mint point), ADR-044 (the builder), ADR-054 (the register), ADR-021 (paging). ADR-071, on another branch, is about roles by groups of the
-  issuer (decision 8). `00` to `09` are the files of `docs/architecture/`.
+  mint point), ADR-044 (the builder), ADR-054 (the register), ADR-021 (paging), ADR-071 (roles by groups of the issuer,
+  decision 8). `00` to `09` are the files of `docs/architecture/`.
 
 ## Context
 
@@ -33,6 +33,7 @@ the fleet, and decide nothing.
 1. **Pages of `html/template`, in one first-party plugin `aiops/web`, one row `web` on the role `api`, under `/ui/`.** The row is in
    `aiops-selfhost` with `enabled: false`, as `identity-oidc` is in `aiops-base`: it needs the address of the site and a client of the issuer.
    With the row off, `/` and `/ui/` answer 404 as today. With it on, exactly `/` goes to `/ui/`, and every other unknown path keeps its 404.
+   This is the listener of the server: `/` of the gateway keeps the page of its own (ADR-068, the additions of 2026-12-29).
    Templates, one stylesheet and small scripts are readable files, embedded with `go:embed`: no Node, no build step, no chart.
    Alternative: a program in the browser, with a JSON contract for each page, a second place that keeps permissions and a second graph of
    dependencies. What is lost: no component is shared with the sister projects, and who knows React has to learn templates.
@@ -62,8 +63,8 @@ the fleet, and decide nothing.
    Its value is `<tenant>.<random text of 128 bits or more>.<tag>`: a credential names its tenant (ADR-068 decision 2). The tag is an HMAC
    over the rest, under a second key derived from the client secret. A cookie that somebody made up is refused by it before a handle is made
    or `kv` is read, so it takes no place among the checks of the real sessions.
-7. **Sessions live in `kv`, under the tenant of the cookie.** The key is the SHA-256 of the random part and the value is issuer, subject and
-   whether that is verified: what is stored opens nothing. `kv` keeps the TTL, sweeps, and has a provider on every role. A session lasts 8
+7. **Sessions live in `kv`, under the tenant of the cookie.** The key is the SHA-256 of the random part and the value is issuer, subject,
+   whether that is verified, and the groups: what is stored opens nothing. `kv` keeps the TTL, sweeps, and has a provider on every role. A session lasts 8
    hours from sign-in, 24 at most by config, and is not made longer by use. Sign-out deletes it, and so does the next
    sign-in in the same browser. Sign-out does not sign the person out at the issuer.
 
@@ -79,8 +80,9 @@ the fleet, and decide nothing.
    check of the origin. The claim is that of the stored session; one of another issuer than the config names is refused. Only `identities`
    makes a `Caller`, so a vote from a page is of a verified person exactly where the issuer's token would have been. Roles are read at each
    request (`tenants.Authz.Check`), so a role that is taken away is gone at once. A person whom the issuer locks out keeps a session to its
-   end, unless the role goes too. If a `Claim` gains the groups of a person (ADR-071), a session has to keep them, and is as old as its
-   sign-in.
+   end, unless the role goes too. A session keeps the groups that the token of its sign-in named, since a claim with none takes away the roles
+   that they gave (ADR-071 decision 6). They are as old as the sign-in: who leaves a group at the issuer has its role on the pages until the
+   session ends, and one day after that at most for what was set in motion.
 9. **Six routes ask for no identity, and they are routes of a mint point.** They bring `tenantMint` (`Route.Mint`), as the sign-in of
    `identity-link-slack` does.
 
@@ -260,12 +262,12 @@ the fleet, and decide nothing.
 6. Ask. A stream that broke is taken up again; a question is never sent twice. Built:
    - The id of a run is a hash over a random number of the form, the person and what is asked. So a form that is sent twice is one run, and
      nobody can name the run of another person. The answer to the `POST` is 303 to the page of the run, once that has begun or is recorded.
-   - The run does not end with the request, unlike that of `POST /v1/ask`: who opens the page later finds its answer. A question that cannot
+   - The run does not end with the request, as that of `POST /v1/ask` does not (ADR-051, the addition of 2026-12-29): who opens the page later finds its answer. A question that cannot
      begin comes back in its form with the reason, and only the person sends it again.
    - A run that a process works itself and that has to wait after it began, as for an overloaded model, is taken up again by nobody. Its page says
      that it may not go on, and that it failed once the time of the run is over.
    - *No list of earlier questions:* no definition lists the runs of a person, and a list of our own would be a second store.
-   - *No button to cancel:* `harnesses.Registry` has no such call. The end of the context of `Dispatch` cancels a run only in the process that
+   - *No button to cancel:* `harnesses.Registry` has no such call, and `DELETE /v1/ask/{run}` knows the runs of its own route alone. The end of the context of `Dispatch` cancels a run only in the process that
      works it, which is another one once the roles are split. Both wait for a minor of `harnesses`.
 7. Changes to read, and the page of a ticket to read, with the read parts of `approval`. Built, as decision 15 says.
 8. The vote with its revision. Built, as decision 16 says. The request for a change follows in a pull request of its own.

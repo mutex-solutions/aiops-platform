@@ -274,10 +274,11 @@ func (b bearer) Verify(_ context.Context, r *http.Request) (identities.Claim, er
 		return identities.Claim{}, err
 	}
 	var claims struct {
-		Sub string `json:"sub"`
+		Sub    string   `json:"sub"`
+		Groups []string `json:"groups"`
 	}
 	err = json.Unmarshal(raw, &claims)
-	return identities.Claim{Tenant: "acme", Issuer: b.idp.server.URL, Subject: claims.Sub, Verified: true}, err
+	return identities.Claim{Tenant: "acme", Issuer: b.idp.server.URL, Subject: claims.Sub, Verified: true, Groups: claims.Groups}, err
 }
 
 type site struct {
@@ -479,6 +480,19 @@ func TestSignIn(t *testing.T) {
 }
 
 // A cookie that somebody made up costs a hash: it reaches no store, by whichever path.
+// A request of a page has the groups of the sign-in: without them authz would take away the roles that they give.
+func TestASessionKeepsTheGroups(t *testing.T) {
+	s := around(t, true)
+	s.idp.lies = func(claims map[string]any) { claims["groups"] = []string{"/operators", "/a,b"} }
+	b := s.browser()
+	b.signs("alice", "")
+	r := httptest.NewRequest("GET", "/ui/now", nil)
+	r.AddCookie(&http.Cookie{Name: session, Value: b.cookies[session]})
+	if by, err := s.registry.Verify(t.Context(), r); err != nil || !slices.Equal(by.Groups(), []string{"/operators", "/a,b"}) {
+		t.Errorf("the caller of a page has the groups %q, %v", by.Groups(), err)
+	}
+}
+
 func TestAMadeUpCookieReachesNoStore(t *testing.T) {
 	s := around(t, true)
 	s.bind("alice", tenants.Viewer)

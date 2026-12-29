@@ -26,9 +26,10 @@ const sessionCookie = "__Host-aiops-session"
 // session is what is kept of a sign-in, under the tenant of the cookie and the hash of its random part:
 // what is stored opens nothing.
 type session struct {
-	Issuer   string `json:"i"`
-	Subject  string `json:"s"`
-	Verified bool   `json:"v"`
+	Issuer   string   `json:"i"`
+	Subject  string   `json:"s"`
+	Verified bool     `json:"v"`
+	Groups   []string `json:"g,omitempty"` // of the token of the sign-in: with none, authz takes the person for one who left them (ADR-071 decision 6)
 }
 
 // tenantID is the form of a tenant id, as identities has it.
@@ -90,7 +91,7 @@ func (r *row) claim(ctx context.Context, q *nethttp.Request) (identities.Claim, 
 	if !found || json.Unmarshal(raw, &s) != nil || s.Issuer != r.cfg.Issuer {
 		return identities.Claim{}, errNoSession
 	}
-	return identities.Claim{Tenant: tenant, Issuer: s.Issuer, Subject: s.Subject, Verified: s.Verified}, nil
+	return identities.Claim{Tenant: tenant, Issuer: s.Issuer, Subject: s.Subject, Verified: s.Verified, Groups: s.Groups}, nil
 }
 
 // end deletes the session of the cookie of q, where it has one.

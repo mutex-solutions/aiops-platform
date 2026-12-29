@@ -76,7 +76,8 @@ machine than the browser.
 
 5. **In a request the token of the request decides.** `Check` with the subject of the caller in the context takes the
    groups of that caller, computed at each call, where the tenant of the caller is the one of the handle. So a person who leaves a group loses the role with the next token,
-   and the life of a token is the bound: at Keycloak five minutes by default.
+   and the life of a token is the bound: at Keycloak five minutes by default. A session of the web interface has the groups of its sign-in, so
+   there the bound is the session, 8 hours by default (ADR-072 decision 8).
 
 6. **Behind the request, what was seen last counts for one day, for two askers alone.** `tenant-directory` keeps one line per
    person, `group_member`: the groups that the config maps, the roles that they gave, and when they were seen. It is written
