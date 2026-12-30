@@ -39,7 +39,7 @@ type Config struct {
 	// Echoer is the name of the echoer.
 	Echoer string `default:"toy"`
 	// Token is a text that "get" answers, which a test points at the secret of the tenant.
-	Token string
+	Token string `aiops:"secret" title:"Test token" description:"A synthetic token echoed by the get command to verify tenant-scoped secret resolution. Do not use a live credential."`
 	// FailFor is a tenant for which the row does not start.
 	FailFor string
 }

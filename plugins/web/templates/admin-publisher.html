@@ -1,0 +1,25 @@
+{{define "names"}}{{range $i, $name := .}}{{if $i}}, {{end}}<code>{{$name}}</code>{{end}}{{end}}
+
+{{define "publisher"}}{{if not .Bundle}}<section class="panel" aria-labelledby="what">
+  <h2 id="what">What the publisher says</h2>
+  {{if or .Review .Description .Source .Support}}<div class="body">
+    {{if .Review}}<p><strong>{{.Title}}</strong>{{with .Publisher}} · By {{.}}{{end}}</p>{{end}}
+    {{with .Description}}<p class="finding as-written">{{.}}</p>{{end}}
+    {{if .Review}}{{with .License}}<p>Licence: {{.}}</p>{{end}}{{end}}
+    {{if or .Source .Support}}<p class="quiet small">{{with .Source}}Source: <code>{{.}}</code>{{end}}{{if and .Source .Support}}<br>{{end}}{{with .Support}}Help: {{template "names" .}}{{end}}</p>{{end}}
+  </div>{{end}}
+  <p class="foot">A signature says who made it and that nobody changed it since. It does not say that it is good.</p>
+</section>{{end}}
+
+{{if or (not .Bundle) .Secrets}}<section class="panel" aria-labelledby="may">
+  <h2 id="may">What it may do{{with .Version}} <span>By its description, version {{.}}</span>{{end}}</h2>
+  <dl class="paper">
+    {{if not .Bundle}}
+    <div><dt>It adds</dt><dd>{{if .Registers}}{{range .Registers}}<p>{{.}}</p>{{end}}{{else}}<p>Nothing in a registry, by its description</p>{{end}}</dd></div>
+    <div><dt>It reaches</dt><dd>{{if .Network}}{{range .Network}}<p>{{if .Setting}}the address in its setting {{end}}<code>{{.Address}}</code></p>{{end}}{{else}}<p>{{.NoNetwork}}</p>{{end}}</dd></div>
+    {{end}}
+    {{with .Secrets}}<div><dt>It is given</dt><dd><p>{{template "names" .}}</p></dd></div>{{end}}
+    {{with .RunsAs}}<div><dt>It runs as</dt><dd>{{range .}}<p>{{.}}</p>{{end}}</dd></div>{{end}}
+  </dl>
+  {{if and .Secrets .ShowSecretsFoot}}<p class="foot">It asks for: {{template "names" .Secrets}}. A tenant admin gives them.</p>{{end}}
+</section>{{end}}{{end}}

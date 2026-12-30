@@ -49,6 +49,14 @@ type Write struct {
 	Applied func(*Done) error               // runs once the renames are done, before the submission; an error restores
 	Submit  func(ctx context.Context) error // the submission once the renames are done; an error restores, but a pending one
 	After   func(*Done)                     // runs under the lock once the write is kept and no restore undoes it
+	Stage   func(string)                    // hears written and restored under the lock
+}
+
+func stageOf(c def.Caller) func(string) {
+	if c.Reload != nil {
+		return c.Stage
+	}
+	return nil
 }
 
 // pending is the error of a submission that the queue of this process took and whose end the write
@@ -127,6 +135,9 @@ func (h Home) Write(ctx context.Context, w Write) (Done, error) {
 	}
 	kept := slices.Clone(done.Notes) // what the write kept, before Applied adds its notes
 	err = h.apply(ctx, changes, &done)
+	if err == nil && w.Stage != nil {
+		w.Stage(def.StageWritten)
+	}
 	if err == nil && w.Applied != nil {
 		err = w.Applied(&done)
 	}
@@ -162,6 +173,9 @@ func (h Home) Write(ctx context.Context, w Write) (Done, error) {
 		stays, rerr := h.restore(rctx)
 		if rerr != nil {
 			return Done{}, fmt.Errorf("%w; the restore stopped, and the next writer restores %s: %v", err, h.path(snapshotDir), rerr)
+		}
+		if w.Stage != nil {
+			w.Stage(def.StageRestored)
 		}
 		return Done{Notes: slices.Concat(kept, []string{"restored the home from its snapshot"}, stays)}, err
 	}

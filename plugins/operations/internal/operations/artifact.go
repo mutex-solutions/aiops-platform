@@ -31,6 +31,8 @@ import (
 	"oras.land/oras-go/v2/content/oci"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/layers"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/repos"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/review"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/seed"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
@@ -442,12 +444,12 @@ type source interface {
 // open returns the source of spec and the descriptor of its artifact.
 func open(ctx context.Context, c def.Caller, spec string) (source, ocispec.Descriptor, error) {
 	if strings.HasPrefix(spec, "oci://") {
-		repo, err := remoteRepo(c, spec)
+		repo, err := repos.Open(c, spec)
 		if err != nil {
 			return nil, ocispec.Descriptor{}, err
 		}
-		d, err := resolve(ctx, repo)
-		return repo, d, err
+		d, err := repos.Resolve(ctx, repo)
+		return repo, d, review.Unreachable(err)
 	}
 	return openLayout(ctx, spec)
 }
@@ -515,7 +517,7 @@ func inspect(ctx context.Context, r def.SpecRequest, via def.Found) (def.Inspect
 			return refuse(refused("%s: the annotation %s of image.json is %q, which is no digest sha256:<64 hex> (ADR-047 decision 23)", r.Spec, imageDigestKey, in.Image))
 		}
 		if strings.HasPrefix(r.Spec, "oci://") {
-			repo, err := remoteRepo(r.Caller, r.Spec)
+			repo, err := repos.Parse(r.Spec)
 			if err != nil {
 				return refuse(err)
 			}
@@ -547,6 +549,9 @@ func inspect(ctx context.Context, r def.SpecRequest, via def.Found) (def.Inspect
 		err = cmp.Or(readable(pm, in.Content), asListed(via, pm))
 	}
 	if err != nil {
+		if errors.Is(err, def.ErrUnreachable) {
+			return refuse(err)
+		}
 		return refuse(refused("%s: %v", r.Spec, err))
 	}
 	in.ID, in.Version, in.Runtimes = pm.ID, pm.Version, pm.Runtimes
@@ -724,7 +729,7 @@ func (l Library) Push(ctx context.Context, r def.PushRequest) (def.Pushed, error
 	if err != nil {
 		return def.Pushed{}, err
 	}
-	repo, err := remoteRepo(r.Caller, r.Registry)
+	repo, err := repos.Open(r.Caller, r.Registry)
 	if err != nil {
 		return def.Pushed{}, err
 	}
@@ -815,6 +820,7 @@ type trusted struct {
 	raw []byte
 	pluginYAML
 	signer              string
+	pattern, claim      string
 	sig, att, statement []byte
 	types               []string
 	mod                 *launch.Module
@@ -835,6 +841,10 @@ type trusted struct {
 // either owner (ADR-047 decision 2; ADR-020 decisions 8, 13, 14, 38 and 49; ADR-067
 // decision 20).
 func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor, release ...trust.Key) (trusted, error) {
+	return readVerified(ctx, h, src, d, false, release...)
+}
+
+func readVerified(ctx context.Context, h Home, src source, d ocispec.Descriptor, peek bool, release ...trust.Key) (trusted, error) {
 	var a trusted
 	t, err := h.readTrust()
 	if err != nil {
@@ -863,19 +873,29 @@ func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor, rel
 			}
 		}
 	}
+	if peek {
+		a.claim = review.Claim(sigs, d.Digest.Encoded(), signURI)
+	}
+	var untrusted *def.Stop
 	if len(found) == 0 && len(t.Allow) == 0 {
-		return a, refused("check 5: no signature of %s verifies with a key that trust.yaml lists, and allowUnsigned lists no id", d.Digest)
+		untrusted = review.Stop(def.StopUntrusted, "check 5: no signature of %s verifies with a key that trust.yaml lists, and allowUnsigned lists no id", d.Digest)
+		if !peek {
+			return a, untrusted
+		}
 	}
 	seen := map[string]bool{}
 	twice := func(l ocispec.Descriptor) bool { t := seen[l.MediaType]; seen[l.MediaType] = true; return t }
 	if a.raw, err = fetch(ctx, src, d); err == nil && (json.Unmarshal(a.raw, &a.m) != nil || a.m.MediaType != ocispec.MediaTypeImageManifest || slices.ContainsFunc(a.m.Layers, twice)) {
-		err = refused("%s is not the OCI image manifest of a plugin artifact, each layer type once (ADR-047 decision 1)", d.Digest)
+		err = review.Stop(def.StopGate, "%s is not the OCI image manifest of a plugin artifact, each layer type once (ADR-047 decision 1)", d.Digest)
 	}
 	if err == nil {
 		a.pluginYAML, err = pluginOf(ctx, src, a.m)
 	}
 	if err != nil {
-		return a, err
+		return a, review.GateError(err)
+	}
+	if untrusted != nil {
+		return a, untrusted
 	}
 	id := a.ID + "@" + a.Version
 	var key *ecdsa.PublicKey
@@ -891,20 +911,22 @@ func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor, rel
 	}
 	switch {
 	case slices.Contains(a.Runtimes, "wasm"): // no signer covers what the schema does not serve
-		return a, refused("check 1: %s lists the runtime wasm, which this schema version does not serve (ADR-060 decision 58)", id)
+		return a, review.Stop(def.StopUntrusted, "check 1: %s lists the runtime wasm, which this schema version does not serve (ADR-060 decision 58)", id)
 	case reserved && i < 0:
 		// As the gate's check 5.
-		return a, refused("check 5: %s has no module and its id is under the reserved owner %s, where only the release key the binary carries signs, remote code and the packs of contrib/ (ADR-048 decision 14; ADR-067 decision 20)", id, owner)
+		return a, review.Stop(def.StopUntrusted, "check 5: %s has no module and its id is under the reserved owner %s, where only the release key the binary carries signs, remote code and the packs of contrib/ (ADR-048 decision 14; ADR-067 decision 20)", id, owner)
 	case i >= 0:
-		key, a.signer, a.sig = t.SignerKeys[found[i].signer], t.Signers[found[i].signer].KeyID, found[i].bundle
+		n := found[i].signer
+		key, a.signer, a.sig = t.SignerKeys[n], t.Signers[n].KeyID, found[i].bundle
+		a.pattern = review.Pattern(t.Signers[n].IDs, a.ID, n >= listed)
 	case slices.Contains(t.Allow, a.ID) && slices.Contains(a.Runtimes, "remote"):
 		// No remote code runs unless a key that the site lists vouches for it (ADR-020
 		// decision 45).
-		return a, refused("check 5: no signature of %s verifies with a key that trust.yaml lists for %s and the runtime remote, and allowUnsigned covers no remote code (ADR-020 decision 45)", d.Digest, id)
+		return a, review.Stop(def.StopUntrusted, "check 5: no signature of %s verifies with a key that trust.yaml lists for %s and the runtime remote, and allowUnsigned covers no remote code (ADR-020 decision 45)", d.Digest, id)
 	case slices.Contains(t.Allow, a.ID):
 		a.signer = "unsigned"
 	default:
-		return a, refused("check 5: no signature of %s verifies with a key that trust.yaml lists for %s and the runtimes %v, and allowUnsigned does not list it", d.Digest, id, a.Runtimes)
+		return a, review.Stop(def.StopUntrusted, "check 5: no signature of %s verifies with a key that trust.yaml lists for %s and the runtimes %v, and allowUnsigned does not list it", d.Digest, id, a.Runtimes)
 	}
 	if a.statement, a.att, err = attestation(ctx, src, d, key, id); err == nil && key != nil {
 		a.types, err = attested(ctx, src, d, key)
@@ -912,7 +934,7 @@ func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor, rel
 	if why := t.Lacks(a.signer, a.ID, a.Runtimes, a.types); err == nil && why != "" {
 		err = refused("check 5: %s at %s %s", id, d.Digest, why)
 	}
-	return a, err
+	return a, review.GateError(err)
 }
 
 // attested returns the predicate types, but those of the signature and of the conformance

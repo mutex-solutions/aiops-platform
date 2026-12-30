@@ -23,7 +23,7 @@ hooks: []
 configSchema: {}
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     audit: ["0.1"]
-    launch: ["0.10"]
+    launch: ["0.11"]

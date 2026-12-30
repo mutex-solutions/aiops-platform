@@ -30,7 +30,7 @@ durable:
   - {kind: kv}
   - {class: reconcile, kind: jobKind, name: probe}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     jobs: ["0.2"]
     kv: ["0.2"]

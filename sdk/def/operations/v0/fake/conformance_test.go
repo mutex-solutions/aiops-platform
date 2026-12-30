@@ -45,8 +45,12 @@ func mount(t *testing.T, s conformance.Setup) conformance.Subject {
 	for id, r := range s.Remote {
 		remote[id] = fake.Remote(r)
 	}
+	settings := map[string]fake.SettingPlugin{}
+	for id, p := range s.Settings {
+		settings[id] = fake.SettingPlugin{Schema: p.Schema, Network: p.Network}
+	}
 	f, p := fake.NewWith(fake.Config{LockWait: s.LockWait, Held: s.Held, Interrupted: s.Interrupted, Shipped: s.Shipped, Rendered: s.Rendered,
-		Images: images, Artifact: s.Artifact, Site: s.Site,
+		Images: images, Artifact: s.Artifact, Site: s.Site, Reviews: s.Reviews, SettingPlugins: settings, PatchRender: s.PatchRender,
 		Template: s.Template, PyTemplate: s.PyTemplate, Summary: s.Plugin.Summary, Failed: s.Plugin.Failed, Skipped: s.Plugin.Skipped,
 		Verdict: s.Verdict, Result: s.Result, Process: s.Process, Built: s.Built, Running: s.Result != nil || s.Process != "" || s.Purge != nil, Purge: s.Purge, Judge: s.Judge, Remote: remote})
 	root := kerneltest.New(t)

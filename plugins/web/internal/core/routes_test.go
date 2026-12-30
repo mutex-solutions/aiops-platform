@@ -26,8 +26,12 @@ func TestTheRoutesThatAskForNoIdentity(t *testing.T) {
 			case r.Landing != root || r.Mint != nil:
 				t.Errorf("%s: a page lands at %s and brings no mint", r.Pattern, root)
 			}
-			if strings.Contains(r.Pattern, "/ui/admin/") && (!on || r.Listener != httpdef.Public || r.Permission != tenants.ManagePlugins) {
-				t.Errorf("%s: an administration page is public, off by default, and asks for %s", r.Pattern, tenants.ManagePlugins)
+			p := tenants.ManagePlugins
+			if strings.Contains(r.Pattern, adminSecretsPath) {
+				p = tenants.SecretsWrite
+			}
+			if strings.Contains(r.Pattern, "/ui/admin/") && (!on || r.Listener != httpdef.Public || r.Permission != p) {
+				t.Errorf("%s: an administration page is public, off by default, and asks for %s", r.Pattern, p)
 			}
 		}
 		if !slices.Equal(open, want) {

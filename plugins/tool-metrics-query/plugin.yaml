@@ -24,15 +24,19 @@ configSchema:
   additionalProperties: false
   properties:
     linkTemplate:
+      description: URL template for a result page. Use {operation}, {query}, {from}, and {to}, or leave blank to omit links.
+      title: Query result link
       type: string
     pillars:
+      description: Pillars whose runs can use the metrics query tool.
       items:
         type: string
+      title: Pillars
       type: array
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     metricsquery: ["0.1"]
     tools: ["0.1"]

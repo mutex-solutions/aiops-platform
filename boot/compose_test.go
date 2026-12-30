@@ -649,6 +649,16 @@ func TestSetReplacesOnlyNamedConfigFields(t *testing.T) {
 			if got := r.Provenance.Fields[numFields:]; !slices.Equal(got, tc.fields) {
 				t.Errorf("field origins %+v, want %+v", got, tc.fields)
 			}
+			var fields map[string]launch.Layer
+			if len(tc.fields) > 0 {
+				fields = map[string]launch.Layer{}
+				for _, f := range tc.fields {
+					fields[strings.TrimPrefix(string(f.Field), "config.")] = launchLayer(f.Origin)
+				}
+			}
+			if got := launchRow(r).ConfigFields; !reflect.DeepEqual(got, fields) {
+				t.Errorf("launch field origins %+v, want %+v", got, fields)
+			}
 		})
 	}
 }

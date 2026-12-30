@@ -44,13 +44,13 @@ configSchema:
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     audit: ["0.1"]
     blob: ["0.2"]
     composition: ["0.4"]
     kv: ["0.2"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     loader: ["0.5"]
     metrics: ["0.1"]
     reload: ["0.4"]

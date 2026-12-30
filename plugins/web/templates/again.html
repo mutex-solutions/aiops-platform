@@ -1,0 +1,19 @@
+{{define "main"}}{{with .Body}}
+<div class="head"><h1 id="again">{{$.Title}}</h1></div>
+<hr class="horizon">
+<section class="panel" aria-labelledby="again"><div class="body">
+  <p>Nothing has been sent yet. Check what will be sent, then go on.</p>
+  {{if .Retype}}<p>These fields were not kept and will not be sent. Go back to the settings page to type them again:</p>
+  <ul>{{range .Retype}}<li>{{.}}</li>{{end}}</ul>
+  <p><a href="{{.Back}}">Go back to the settings</a></p>{{end}}
+  <form method="post" action="{{.Path}}">
+    <input type="hidden" name="_again" value="{{.Name}}">
+    {{if .Fields}}<dl>{{range .Fields}}{{if and .Label (index .Values 0)}}
+      <dt>{{.Label}}</dt>{{range .Values}}<dd><pre class="log">{{.}}</pre></dd>{{end}}
+    {{end}}{{end}}</dl>{{end}}
+    {{$receiptOnly := .ReceiptOnly}}{{range .Fields}}{{$name := .Name}}{{range .Values}}
+    <input type="hidden" name="{{$name}}" value="{{.}}"{{if $receiptOnly}} disabled{{end}}>{{end}}{{end}}
+    <div class="actions"><button class="button primary" type="submit">Go on</button></div>
+  </form>
+</div></section>
+{{end}}{{end}}

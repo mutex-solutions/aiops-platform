@@ -52,11 +52,11 @@ const (
 type Config struct {
 	// Endpoint is the address of the engine, http or https, with the path that it is served under. With
 	// none the row uses the process oncall-engine of the site, and waits while there is none.
-	Endpoint string `json:"endpoint"`
+	Endpoint string `json:"endpoint" title:"On-call engine endpoint" description:"HTTP or HTTPS base URL of the on-call engine. Leave blank to use the site's oncall-engine process."`
 	// CA is the PEM text of the authorities to trust in place of those of the system, normally a
 	// ${file:...} reference.
-	CA        string    `json:"ca"`
-	Heartbeat Heartbeat `json:"heartbeat"`
+	CA        string    `json:"ca" title:"Trusted certificates" description:"PEM certificate authorities for HTTPS; leave blank to use the system trust store."`
+	Heartbeat Heartbeat `json:"heartbeat" title:"Heartbeat monitors" description:"Configure separate monitors for the platform and alert router, or leave both blank to notify without paging on silence."`
 }
 
 // Heartbeat has the ids of the monitors of the engine, each the last part of the address that the engine
@@ -65,10 +65,10 @@ type Config struct {
 type Heartbeat struct {
 	// Monitor is beaten by the platform for each beat of the dead-man watch that came the whole way. With
 	// none a silence is told to the notifiers, and nobody is paged for it.
-	Monitor string `json:"monitor"`
+	Monitor string `json:"monitor" title:"Platform heartbeat monitor" description:"ID at the end of the platform monitor URL. Leave blank to notify without paging when the heartbeat stops." aiops:"secret"`
 	// Direct is another monitor, which the alert router beats itself, past the kernel. It is not the first
 	// one: beaten by both, that one would not show that the way to the kernel is broken.
-	Direct string `json:"direct"`
+	Direct string `json:"direct" title:"Direct heartbeat monitor" description:"ID of the separate monitor the alert router beats directly; leave blank if there is no independent alert router check." aiops:"secret"`
 }
 
 func validate(cfg *Config) error {

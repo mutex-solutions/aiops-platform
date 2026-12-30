@@ -26,7 +26,7 @@ configSchema:
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     commands: ["0.1"]
     dialer: ["0.1"]

@@ -158,9 +158,11 @@ gaps:
    `plugin` package, declared once in the `plugin` package as `major.minor` at `0.y`
    (`08:918`; community:152). `plugingen` writes the version a plugin was built against
    into its `requires`, and the builder writes the version a binary carries into
-   `serves`. While it is `0.y`, check 1 needs the exact minor (`08:497`, `:918`). A CI
-   check compares the exported API of both packages with a recorded copy and fails when
-   it changed and the version did not.
+   `serves`. While it is `0.y`, check 1 needs the exact minor (`08:497`, `:918`), except
+   that `0.7` also serves plugins requiring `0.6`: the config schema annotations added
+   by ADR-073 decision 14 do not change the meaning of existing schemas. A CI check
+   compares the exported API of both packages with a recorded copy and fails when it
+   changed and the version did not.
 9. **`requires` and `serves`.** `requires.definitions` is keyed by definition name, the
    `<name>` of `sdk/def/<name>/v<N>`; `plugingen` maps each key and hook a `Spec` names
    to its definition through the package that declares it. The kernel built-ins

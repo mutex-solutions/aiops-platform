@@ -64,12 +64,12 @@ durable:
   - {catalog: 4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945, kind: schema, line: main, migrations: [{kind: expand, version: 1}, {kind: expand, version: 2}, {kind: expand, version: 3}, {kind: expand, version: 4}, {kind: expand, version: 5}, {kind: expand, version: 6}, {kind: expand, version: 7}, {kind: expand, version: 8}], migrator: true, platformTables: [], version: 8}
   - {kind: kv}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     clock: ["0.1"]
     jobs: ["0.2"]
     kv: ["0.2"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     metrics: ["0.1"]
     sql: ["0.2"]
     tenants: ["0.3"]

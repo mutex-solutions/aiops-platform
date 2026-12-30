@@ -75,7 +75,7 @@ a:hover { text-decoration-thickness: 2px; }
 time, .num { font-variant-numeric: tabular-nums; }
 
 /* A label: mono capitals. */
-.panel > h2, .button, .menu a, .parts a, .badge, .tag, .steps.wide > li::before, th, dt {
+.panel > h2, .button, .menu a, .parts a, .badge, .tag, .steps:is(.wide, .numbered) > li::before, th, dt {
   font-family: var(--mono);
   font-size: 0.75rem;
   font-weight: 500;
@@ -239,6 +239,24 @@ textarea, select, input:not([type="hidden"], [type="checkbox"]) {
   font: inherit;
 }
 textarea { display: block; resize: vertical; }
+.field > input.code { min-width: 0; font-family: var(--mono); }
+.field .wrong { color: var(--destructive-text); }
+.field [aria-invalid="true"] { border: 2px solid var(--destructive); }
+.check { display: grid; grid-template-columns: 1.125rem minmax(0, 1fr); gap: 0 0.75rem; align-items: start; cursor: pointer; }
+.check > input { width: 1.125rem; height: 1.125rem; margin: 0.1875rem 0 0; accent-color: var(--foreground); }
+.settings-fields, .settings-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.875rem; min-width: 0; }
+.settings-group { border: 1px solid var(--border); padding: 0.875rem; }
+.settings-fields label, .settings-group legend { font-weight: 600; }
+.settings-fields .wrong, .settings-group .wrong { color: var(--destructive-text); }
+textarea.code { font-family: var(--mono); }
+.settings-group :disabled { opacity: 0.6; }
+.body > .stack + .stack { border-top: 1px solid var(--border); margin-top: 1.25rem; padding-top: 1.25rem; }
+@media (min-width: 48.001rem) {
+  .settings-group > .field { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); grid-template-rows: auto 1fr; column-gap: 1rem; align-items: start; }
+  .settings-group > .field > :is(label, div) { grid-column: 1; }
+  .settings-group > .field > :is(input, select, textarea) { grid-column: 2; grid-row: 1 / span 2; }
+  .settings-group > .field > .wrong { grid-column: 2; }
+}
 
 /* ── Panels ───────────────────────────────────────────────────────────────── */
 
@@ -393,6 +411,7 @@ pre.log, details > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .line > .person > div::before { border: 1px solid var(--foreground); background: var(--card); }
 .line > .said > div { font-weight: 600; }
 .line > .said > div::before { background: var(--primary); }
+.line > .bad > div::before { background: var(--destructive); }
 
 /* ── The page before the sign-in ──────────────────────────────────────────── */
 
@@ -427,17 +446,31 @@ dt code { text-transform: none; }
 .tag { padding: 0 0.375rem; border: 1px solid var(--input); color: var(--muted-foreground); }
 
 /* What a person does, in this order. */
-.steps.wide { counter-reset: step; }
-.steps.wide > li { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); counter-increment: step; padding: 1rem; }
-.steps.wide > li::before { content: counter(step); align-self: start; width: 1.25rem; margin-top: 0.125rem; border: 1px solid var(--border-strong); text-align: center; letter-spacing: 0; line-height: 1.125rem; }
+.steps:is(.wide, .numbered) { counter-reset: step; }
+.steps:is(.wide, .numbered) > li { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); counter-increment: step; }
+.steps:is(.wide, .numbered) > li::before { content: counter(step); align-self: start; width: 1.25rem; margin-top: 0.125rem; border: 1px solid var(--border-strong); text-align: center; letter-spacing: 0; line-height: 1.125rem; }
+.steps.numbered > li + li { margin-top: 0.875rem; }
+.steps.wide > li { padding: 1rem; }
 .steps.wide > .done::before { background: var(--foreground); color: var(--background); }
 .steps.wide > li + li { border-top: 1px solid var(--border); }
+.steps.wide form { margin-top: 0.75rem; }
+
+/* Put the consequences of switching off and removing side by side. */
+.ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(6, auto); gap: 0 1.5rem; }
+.ways > section { display: grid; grid-row: span 6; grid-template-rows: subgrid; }
+.ways dl { display: grid; grid-row: span 4; grid-template-rows: subgrid; }
+.ways dl > div { padding: 0.75rem 1rem; border-bottom: 1px solid var(--border); }
+.ways dt { color: var(--muted-foreground); }
+.ways .actions { align-content: start; padding: 1rem; }
+.ways + .after, .after + .after { margin-top: 1.5rem; }
 
 /* ── Narrower, and a phone ────────────────────────────────────────────────── */
 
 @media (max-width: 70rem) {
   .split { grid-template: "lead" "side" "rest" / minmax(0, 1fr); }
   .halves { grid-template-columns: minmax(0, 1fr); }
+  .ways { grid-template: none / minmax(0, 1fr); gap: 1.25rem; }
+  .ways > section, .ways dl { display: block; grid-row: auto; }
 }
 
 @media (max-width: 48rem) {

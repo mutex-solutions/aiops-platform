@@ -29,7 +29,7 @@ configSchema:
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
-    launch: ["0.10"]
-    operations: ["0.9"]
+    launch: ["0.11"]
+    operations: ["0.11"]

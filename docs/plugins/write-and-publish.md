@@ -88,6 +88,27 @@ the methods there. The image installs everything from the wheels of `wheels/`, w
 compares `plugin.toml` and `plugin.yaml` on every field. The working ones in this repository are `examples/stamper-remote` and
 `examples/notifier-remote-python`.
 
+## Describe the settings
+
+Give each setting a short `title` and a `description` that tells an operator what to enter and what happens if they leave it blank. Give both to every
+credential field and mark it as secret. In Go, put the metadata on the config struct:
+
+```go
+type Config struct {
+    Endpoint string `title:"Service URL" description:"Base HTTPS URL of the service; this is required."`
+    APIKey   string `title:"API key" description:"API key issued by the service; requests fail without it." aiops:"secret"`
+}
+```
+
+Use `aiops:"tenant,secret"` on a tenant-writable `plugin.Volatile[string]`. In a Python config dataclass, use
+`field(metadata={"title": "API key", "description": "API key issued by the service; requests fail without it.", "x-aiops-secret": True})`.
+Regenerate `plugin.yaml` from the config type instead of editing `configSchema` by hand.
+
+These annotations require a distribution that serves `pluginApi` 0.7 or later. `x-aiops-secret` is for a string that holds a credential, not a name
+used to look one up. A marked value is hidden in settings, where only `${secret:<name>}` is accepted. The mark does not change what Git or host config
+accepts. `plugin check` warns if a field name looks like a credential and lacks the mark. List an outbound address set in config under
+`capabilities.network` as a JSON Pointer, for example `config:/endpoint`.
+
 ## What the checks mean when they fail
 
 `aiopsctl plugin check` runs eight steps in order and stops at the first that fails; the steps after it are skipped. `--json` prints the report. A
@@ -95,7 +116,7 @@ step that did not run is not a failed step: where no step failed, the check exit
 
 | # | Step | It fails when |
 |---|---|---|
-| 1 | Manifest | An unknown `manifestVersion` major or an unknown field, a publisher that differs from the owner of the id, a reserved owner, a missing or non-SPDX `license`, an unknown key, hook or stage, a deny-listed mark in an id, a title or a content path |
+| 1 | Manifest | An unknown `manifestVersion` major or an unknown field, a publisher that differs from the owner of the id, a reserved owner, a missing or non-SPDX `license`, an unknown key, hook or stage, a deny-listed mark in an id, a title or a content path, or a config schema that uses the 0.7 annotations without 0.7 support |
 | 2 | Manifest parity | The generated half, `requires` included, differs from what `plugingen`, `aiops-sdk manifest` or `plugin check --write` produces now |
 | 3 | Static | An import of another plugin or of a `fake` outside tests, a vet finding, a config example that does not validate against the derived schema; for a pack, a content lint, among them a row with no digest of the recorded list and recorded text from a server whose licence is not open |
 | 4 | Alone | The generated cycle or two-tenant test fails, or any test of the plugin under `-race`; for remote code the runner starts the entrypoint as a local process |
@@ -257,7 +278,8 @@ aiopsctl plugin check ./connector-x
   `push` refuse a version with build metadata or over 128 bytes.
 - The manifest's `requires` states what the plugin needs: `pluginApi` for in-process code, the majors of `remoteProtocol` for remote code, and the
   definitions as `name: ["major.minor"]`. The gate denies a manifest a release does not admit. At a stable major a minor is additive. At major 0 a
-  release admits the minor it serves and older ones back to the `compatibleFrom` of the definition, so a plugin on an older minor than that is
+  release serves the exact `pluginApi` minor, except that 0.7 also admits 0.6 because the new schema annotations are additive. For a definition,
+  a release admits the minor it serves and older ones back to the definition's `compatibleFrom`, if set. A plugin on an incompatible minor is
   rebuilt or re-attested, and an index reports it `incompatible` until then.
 - A site holds one digest of a plugin id. A new version arrives by `plugin remove` and `plugin install` again.
 - In-process code always needs the rebuild chain; a remote plugin or a pack needs no rebuild.

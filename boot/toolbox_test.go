@@ -335,6 +335,10 @@ func TestToolboxRefusesAfterRelease(t *testing.T) {
 	if _, err := tb.Render(ended, launch.RenderRequest{}); !errors.Is(err, context.Canceled) {
 		t.Errorf("Render with an ended context = %v", err)
 	}
+	// Even invalid data: the ended context is read before the parser.
+	if got, err := tb.ParseConfig(ended, []byte("a: ["), false); got != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("ParseConfig with an ended context = %#v, %v; want nil and context.Canceled", got, err)
+	}
 	stopAndWait(t, b.fixture, done)
 	ctx := t.Context()
 	_, errRender := tb.Render(ctx, launch.RenderRequest{})
@@ -591,6 +595,30 @@ func TestToolboxReadManifest(t *testing.T) {
 	}
 }
 
+// A settings schema reads the author API from the signed manifest of --against; one
+// that does not read is an error of the call, and no summary and no diagnostic of
+// step 1 come with it.
+func TestToolboxReadManifestAgainstThatDoesNotRead(t *testing.T) {
+	b := newBox(t)
+	b.extra["settings/plugin.yaml"] = &fstest.MapFile{Data: []byte(manifestText("acme/settings", settingsSchema,
+		"runtimes: [remote]", "requires: {remoteProtocol: [0], definitions: {}}"))}
+	b.extra["bad.yaml"] = &fstest.MapFile{Data: []byte("distVersion: 2\n")}
+	tb := b.start(t, nil)
+	for name, tc := range map[string]struct {
+		against string
+		want    string
+	}{
+		"relative":  {"dist/distribution.yaml", "not an absolute path"},
+		"missing":   {"/x/none.yaml", "none.yaml"},
+		"malformed": {"/x/bad.yaml", "/x/bad.yaml"},
+	} {
+		s, ds, err := tb.ReadManifest(t.Context(), launch.ManifestRequest{Dir: "/x/settings", Against: tc.against})
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !reflect.DeepEqual(s, launch.ManifestSummary{}) || len(ds) != 0 {
+			t.Errorf("%s: %+v, %v, %v; want an error holding %q and no summary or diagnostic", name, s, ds, err, tc.want)
+		}
+	}
+}
+
 // The lints of step 1 of plugin check on the data that aiopsctl hands in (ADR-061
 // decision 21; ADR-048 decisions 15, 19 and 23; 07-c4-plugin-sdk.md:1567): the reserved
 // owners by the module path of the go.mod at or above the plugin, each id of license and
@@ -804,5 +832,24 @@ func TestToolboxRenderNamesTheDurableKeys(t *testing.T) {
 	}
 	if len(r.Keys) < 2 || !slices.Equal(durable, []string{"store"}) {
 		t.Errorf("the durable keys of the render are %v among %+v; want store alone", durable, r.Keys)
+	}
+}
+
+// A form is read as a layer is: with its references and types, and with the line of what is wrong.
+func TestToolboxParsesAConfig(t *testing.T) {
+	tb := newBox(t).start(t, nil)
+	got, err := tb.ParseConfig(t.Context(), []byte("key: ${secret:token}\nn: 1\n"), false)
+	if want := (map[string]any{"key": launch.Ref{Scheme: "secret", Name: "token"}, "n": int64(1)}); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("a config = %#v, %v; want %#v", got, err, want)
+	}
+	if got, err := tb.ParseConfig(t.Context(), []byte(`{"n": 1.5}`), true); err != nil || !reflect.DeepEqual(got, map[string]any{"n": 1.5}) {
+		t.Errorf("a JSON object = %#v, %v", got, err)
+	}
+	var at interface{ ConfigLine() int }
+	if _, err := tb.ParseConfig(t.Context(), []byte("a: 1\nb: &x 2\n"), false); !errors.As(err, &at) || at.ConfigLine() != 2 {
+		t.Errorf("an anchor = %v, want an error on line 2", err)
+	}
+	if _, err := tb.ParseConfig(t.Context(), []byte("a: 1"), true); err == nil {
+		t.Error("YAML passes for a JSON object")
 	}
 }

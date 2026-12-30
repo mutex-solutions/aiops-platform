@@ -7,6 +7,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -72,7 +73,7 @@ func (d *decoder) overlay(path []string, tree any, out reflect.Value, writable b
 				return pathErr(with(path, key), "unknown field")
 			}
 			at := d.fields[t][i].index
-			if err := d.overlay(with(path, key), m[key], out.Field(at), t.Field(at).Tag.Get("aiops") == "tenant"); err != nil {
+			if err := d.overlay(with(path, key), m[key], out.Field(at), strings.HasPrefix(t.Field(at).Tag.Get("aiops"), "tenant")); err != nil {
 				return err
 			}
 		}

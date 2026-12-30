@@ -45,7 +45,7 @@ const (
 
 // Config is the row config.
 type Config struct {
-	Receives []string `json:"receives"` // the classes the row takes: incidents, approvals, digests, pages
+	Receives []string `json:"receives" title:"Notification classes" description:"Choose incidents, approvals, digests, or pages to send; an empty list sends none."`
 }
 
 // Plugin is the row.

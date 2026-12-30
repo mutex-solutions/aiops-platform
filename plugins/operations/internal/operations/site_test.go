@@ -215,6 +215,10 @@ const siteReleaseYAML = "- insert: [{id: chat-surface-slack, plugin: aiops/chat-
 
 type siteBundleBox struct{ patchBox }
 
+func (siteBundleBox) ParseConfig(context.Context, []byte, bool) (any, error) {
+	return nil, launch.ErrNotCarried
+}
+
 func (siteBundleBox) Shipped(context.Context) (map[string][]byte, error) {
 	return map[string][]byte{
 		"profiles/dev/profile.yaml":                     []byte("bundles: [aiops-core]\n"),

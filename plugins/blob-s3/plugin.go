@@ -35,15 +35,15 @@ const ID = "aiops/blob-s3"
 // this row does not see.
 type Config struct {
 	// Endpoint is the address of the server, http or https, with no user and no query.
-	Endpoint string `json:"endpoint"`
-	Region   string `json:"region" default:"us-east-1"`
-	Bucket   string `json:"bucket"`
+	Endpoint string `json:"endpoint" title:"S3 endpoint" description:"HTTP or HTTPS address of the S3 server with no credentials or query string."`
+	Region   string `json:"region" default:"us-east-1" title:"S3 region" description:"Region used to sign requests to the bucket."`
+	Bucket   string `json:"bucket" title:"Bucket name" description:"Bucket where the plugin stores objects under the aiops/ prefix."`
 	// AccessKey and SecretKey are normally ${file:...} references. The key may read, write,
 	// delete and list the bucket.
-	AccessKey string `json:"accessKey"`
-	SecretKey string `json:"secretKey"`
+	AccessKey string `json:"accessKey" title:"S3 access key ID" description:"Required access key ID for the account that can read, write, delete, and list the bucket." aiops:"secret"`
+	SecretKey string `json:"secretKey" title:"S3 secret access key" description:"Required secret access key paired with the access key ID for the bucket." aiops:"secret"`
 	// MaxObjectBytes is the size of the largest object, which is held in memory whole.
-	MaxObjectBytes int64 `json:"maxObjectBytes" default:"67108864"`
+	MaxObjectBytes int64 `json:"maxObjectBytes" default:"67108864" title:"Object size limit" description:"Maximum object size in bytes. Objects are held in memory in full."`
 }
 
 const (

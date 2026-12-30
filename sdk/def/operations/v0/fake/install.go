@@ -26,13 +26,19 @@ type layer struct {
 	bundles []string
 	enabled map[string]bool
 	locked  []operations.Locked
+	configs map[string]rowConfig              // profile departures, by row ID
+	keeps   map[string]map[string]keptSetting // saved departures, by keep name and row ID
 }
 
-// rowResult says what row did: whether the change was kept, whether it wrote a
-// departure of the row, and whether an enabled row of another profile or of the
-// changed profile still names the plugin.
+// rowResult says whether the change was kept and which remote units it affected.
 type rowResult struct {
-	kept, wrote, left bool
+	kept  bool
+	units []rowUnit
+}
+
+type rowUnit struct {
+	id, row     string
+	wrote, left bool
 }
 
 func (s served) Gate(_ context.Context, r operations.GateRequest) (launch.Verdict, error) {
@@ -51,16 +57,28 @@ func (s served) Gate(_ context.Context, r operations.GateRequest) (launch.Verdic
 func (s served) Install(ctx context.Context, r operations.InstallRequest) (operations.Change, error) {
 	return do(s, "Install", func() (operations.Change, error) {
 		ch := operations.Change{Verdict: s.f.cfg.Verdict}
+		if err := cmp.Or(homeOf(r.Home), operations.ProfileName(r.Profile)); err != nil {
+			return ch, err
+		}
 		if r.Incoming != "" { // what it packed stands for what aiopsctl left there
 			r.Spec = s.f.byDigest(r.Incoming)
 		}
-		a, signer, via, err := s.f.signer(ctx, operations.SpecRequest{Caller: r.Caller, Home: r.Home, Spec: r.Spec, Index: r.Index})
-		if err == nil {
-			err = operations.ProfileName(r.Profile)
+		a, via, err := s.f.artifactFor(ctx, operations.SpecRequest{Caller: r.Caller, Home: r.Home, Spec: r.Spec, Index: r.Index})
+		if err != nil {
+			return ch, err
 		}
+		if r.Digest != "" && r.Digest != a.in.Digest {
+			return ch, &operations.Stop{Cause: operations.StopGate, Reason: "The artifact is not the digest that was reviewed."}
+		}
+		stage(r.Caller, operations.StageFetched)
+		signer, err := s.f.trustedKey(r.Home, a)
+		if err != nil {
+			return ch, &operations.Stop{Cause: operations.StopUntrusted, Reason: strings.TrimPrefix(err.Error(), operations.ErrRefused.Error()+": ")}
+		}
+		stage(r.Caller, operations.StageVerified)
 		for _, c := range ch.Verdict.Clauses {
 			if c.Outcome == launch.OutcomeDeny && err == nil {
-				err = refused("check %d denies: %s", c.Check, c.Reason)
+				err = &operations.Stop{Cause: operations.StopGate, Reason: fmt.Sprintf("check %d denies: %s", c.Check, c.Reason)}
 			}
 		}
 		switch {
@@ -68,18 +86,25 @@ func (s served) Install(ctx context.Context, r operations.InstallRequest) (opera
 			return ch, err
 		case ch.Verdict.RebuildRequired:
 			ch.DistLines = []string{"plugins:", fmt.Sprintf("  - {module: %s, version: %s, sum: %s}", a.module[0], a.module[1], a.module[2])}
-			return ch, operations.ErrRebuildRequired
+			return ch, &operations.Stop{Cause: operations.StopRebuild, Reason: "The distribution does not link the artifact's module."}
 		case r.Profile == "cli" && !slices.Contains(a.in.Runtimes, "inproc"):
 			return ch, refused("into the profile cli only in-process code installs (ADR-061 decision 40)")
 		}
 		ch.Artifact = operations.Locked{ID: a.in.ID, Digest: a.in.Digest}
 		ch, _, err = s.f.change(ctx, r.Caller, r.Home, r.Profile, reload.CommandInstall, a.in.ID, &ch, func(l *layer, st *state) error {
+			if slices.ContainsFunc(st.records, func(x operations.Record) bool {
+				return x.Kind == "artifact" && x.ID == a.in.ID && x.Signer != signer && x.Signer != "unsigned"
+			}) {
+				return &operations.Stop{Cause: operations.StopKey, Reason: "The artifact was installed by another key."}
+			}
 			held, kept := st.holders(r.Profile, a.in.ID), st.kept[a.in.ID]
 			clash := slices.IndexFunc(l.bundles, func(b string) bool { return operations.Group(b) == operations.Group(a.in.ID) })
 			switch {
 			case len(held) > 0 && kept != a.in.Digest:
 				return refused("the profiles %s name %s at %s, and a site holds one digest of a plugin id (ADR-047 decision 7)",
 					strings.Join(held, ", "), a.in.ID, cmp.Or(kept, "no kept files"))
+			case slices.Contains(l.bundles, a.in.ID):
+				return &operations.Stop{Cause: operations.StopInstalled, Reason: "The profile already installs the artifact."}
 			case clash >= 0:
 				return refused("%s holds %s, an artifact of the name %s (ADR-047 decision 17)", r.Profile, l.bundles[clash], operations.Group(a.in.ID))
 			case kept != "" && len(held) == 0:
@@ -117,68 +142,140 @@ func (s served) Enable(ctx context.Context, r operations.RowRequest) (operations
 func (s served) Disable(ctx context.Context, r operations.RowRequest) (operations.Change, error) {
 	return do(s, "Disable", func() (operations.Change, error) {
 		ch, res, err := s.f.row(ctx, r, false)
-		if !res.kept || !res.wrote && !res.left {
-			return ch, err
+		if res.kept {
+			for _, u := range res.units {
+				if u.wrote || u.left {
+					ch, err = s.f.stop(r.Home, u.id, u.left, ch, err)
+				}
+			}
 		}
-		return s.f.stop(r.Home, s.f.originOf(r.Profile, r.Row), res.left, ch, err)
+		return ch, err
 	})
 }
 
-// row writes the enabled departure of r.Row from the Rendered of the config, or drops
-// the one the profile holds, after the rules of that Rendered.
+// row writes the enabled departures together, or drops those that repeat the bundle.
 func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (operations.Change, rowResult, error) {
 	rd, command := f.cfg.Rendered[r.Profile], reload.CommandEnable
-	err := cmp.Or(homeOf(r.Home), f.composes(r.Profile))
-	switch {
-	case err != nil:
-	case !on:
-		command, err = reload.CommandDisable, operations.CannotDisable(rd, r.Profile, r.Row)
-	case !slices.ContainsFunc(rd.Composition.Rows, func(x launch.Row) bool { return x.ID == r.Row }):
-		err = refused("%s composes no row %q", r.Profile, r.Row)
+	if !on {
+		command = reload.CommandDisable
 	}
-	if err != nil {
+	if err := cmp.Or(homeOf(r.Home), f.composes(r.Profile)); err != nil {
 		return operations.Change{}, rowResult{}, err
+	}
+	ids := append([]string{r.Row}, r.More...)
+	var site operations.Site
+	if (r.Person || len(r.More) > 0) && f.cfg.Site != nil {
+		var err error
+		site, err = f.cfg.Site(ctx, operations.SiteRequest{Caller: r.Caller, Home: r.Home, Profile: r.Profile})
+		if err != nil {
+			return operations.Change{}, rowResult{}, err
+		}
 	}
 	var ch operations.Change
 	var res rowResult
-	id := f.originOf(r.Profile, r.Row)
 	var renderNotes []string
+	var wrote bool
 	noWrite := errors.New("no departure to write")
-	ch, res.kept, err = f.change(ctx, r.Caller, r.Home, r.Profile, command, r.Row, &ch, func(l *layer, st *state) error {
-		// A remote row is enabled only with its endpoint and its pin (ADR-061 decision 52).
-		if x, ok := st.remote[id]; on && ok && (x.endpoint == "" || x.pin == "") {
-			return refused("%s holds no endpoint or no pin of %s: run \"aiopsctl plugin start %s\"", r.Home, id, id)
+	ch, kept, err := f.change(ctx, r.Caller, r.Home, r.Profile, command, r.Row, &ch, func(l *layer, st *state) error {
+		if len(ids) > 1 && !on {
+			rd.Composition.Rows, rd.Keys = slices.Clone(rd.Composition.Rows), slices.Clone(rd.Keys)
 		}
-		// A value that the bundle layers give the row is no departure (08:375).
-		old, held := l.enabled[r.Row]
-		if i := slices.IndexFunc(rd.Composition.Rows, func(x launch.Row) bool { return x.ID == r.Row }); i >= 0 && rd.Composition.Rows[i].Enabled == on {
-			if held {
-				delete(l.enabled, r.Row)
-				res.wrote = true
+		var owner, plugin string
+		for i, id := range ids {
+			if id == "" || slices.Contains(ids[:i], id) {
+				return usage("a row switch takes each row once, not %q", id)
 			}
-		} else if !held || old != on {
-			l.enabled[r.Row] = on
-			res.wrote = true
-		}
-		if _, remote := st.remote[id]; !on && remote {
-			res.left = f.stillEnabled(l, r.Profile, id, r.Row) || f.enabledElsewhere(st, r.Profile, id, r.Row, &renderNotes)
-			if res.wrote && !res.left {
-				st.revoke(id)
+			x, err := rowOfChange(rd, r, id, on)
+			if err != nil {
+				return err
+			}
+			added := x.Origin
+			if !slices.Contains(l.bundles, added) {
+				added = ""
+			}
+			for _, a := range site.Added {
+				if slices.ContainsFunc(a.Rows, func(row operations.AddedRow) bool { return row.ID == id }) {
+					added = a.ID
+					break
+				}
+			}
+			if added == "" && !on && operations.Lost(rd, id) {
+				for _, b := range l.bundles {
+					if group := operations.Group(b); group != "" && (id == group || strings.HasPrefix(id, group+":")) {
+						added = b
+						break
+					}
+				}
+			}
+			if i == 0 {
+				owner, plugin = added, x.Plugin
+			}
+			if added != owner {
+				owner = ""
+			}
+			if x.Plugin != plugin || strings.HasPrefix(plugin, "core:") {
+				plugin = ""
+			}
+			if i > 0 && owner == "" && plugin == "" {
+				return usage("rows of one switch must belong to the same plugin or bundle")
+			}
+			if r.Person {
+				blocked := x.Denied || slices.Contains(rd.Composition.Lost, id) ||
+					slices.ContainsFunc(rd.Admission.Denied, func(d launch.Denial) bool { return d.Row == id }) ||
+					slices.ContainsFunc(site.Blocked, func(b operations.Blocked) bool { return b.Row == id })
+				if added == "" && (on || !blocked) {
+					return operations.ErrNotAdded
+				}
+				if on && slices.ContainsFunc(x.Registers, func(s string) bool { return s == "identities" || strings.EqualFold(s, "chatSurfaces") }) {
+					return operations.ErrTwoPeople
+				}
+			}
+			u, remote := st.remote[x.Origin]
+			if on && remote && (u.endpoint == "" || u.pin == "") {
+				return refused("%s holds no endpoint or no pin of %s: run \"aiopsctl plugin start %s\"", r.Home, x.Origin, x.Origin)
+			}
+			changed := switchRow(l, x, on)
+			wrote = wrote || changed
+			if len(ids) > 1 && !on {
+				if j := slices.IndexFunc(rd.Composition.Rows, func(row launch.Row) bool { return row.ID == id }); j >= 0 {
+					rd.Composition.Rows[j].Enabled = false
+				}
+				for j, k := range rd.Keys {
+					if slices.Contains(rd.Required.Keys, k.Name) && slices.Equal(k.Rows, []string{id}) {
+						return refused("%s is the last enabled provider of the required key %s", id, k.Name)
+					}
+					rd.Keys[j].Rows = slices.DeleteFunc(slices.Clone(k.Rows), func(row string) bool { return row == id })
+				}
+			}
+			if !on && remote {
+				if j := slices.IndexFunc(res.units, func(u rowUnit) bool { return u.id == x.Origin }); j >= 0 {
+					res.units[j].wrote = res.units[j].wrote || changed
+				} else {
+					res.units = append(res.units, rowUnit{id: x.Origin, row: id, wrote: changed})
+				}
 			}
 		}
-		if !res.wrote {
+		for i := range res.units {
+			u := &res.units[i]
+			u.left = f.stillEnabled(l, r.Profile, u.id) || f.enabledElsewhere(st, r.Profile, u.id, u.row, &renderNotes)
+			if u.wrote && !u.left {
+				st.revoke(u.id)
+			}
+		}
+		if !wrote {
 			// Return before change commits a copied profile or asks the process.
 			return noWrite
 		}
 		return nil
-	})
+	}, r.More...)
+	res.kept = kept
 	if err == noWrite {
 		res.kept, err = true, nil
 		// A process that runs the profile is given the layers as they stand, but for a disable of
 		// a remote row (ADR-061 decision 17).
-		if _, remote := f.cfg.Remote[id]; (on || !remote) && (r.Reload != nil || f.cfg.Result != nil || f.cfg.Process != "") {
+		if (len(res.units) == 0 || len(r.More) != 0) && (r.Reload != nil || f.cfg.Result != nil || f.cfg.Process != "") {
 			keeps, restores := f.submission(ctx, r.Caller, command, &ch)
-			err = shown(&ch, cmp.Or(restores, keeps), command, r.Row)
+			err = shown(&ch, cmp.Or(restores, keeps), command, r.Row, r.More...)
 		}
 	}
 	if res.kept {
@@ -187,11 +284,42 @@ func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (opera
 	return ch, res, err
 }
 
+func rowOfChange(rd launch.Rendered, r operations.RowRequest, id string, on bool) (launch.Row, error) {
+	if !on {
+		if err := operations.CannotDisable(rd, r.Profile, id); err != nil {
+			return launch.Row{}, err
+		}
+	}
+	for _, x := range rd.Composition.Rows {
+		if x.ID == id {
+			if x.Enabled != on && x.EnabledBy.Number >= 3 {
+				return launch.Row{}, fmt.Errorf("%w: %s", operations.ErrLayer, id)
+			}
+			return x, nil
+		}
+	}
+	if !on && operations.Lost(rd, id) {
+		return launch.Row{ID: id, Enabled: true}, nil
+	}
+	return launch.Row{}, refused("%s composes no row %q", r.Profile, id)
+}
+
+// A value that the bundle layers give the row is no departure (08:375).
+func switchRow(l *layer, x launch.Row, on bool) bool {
+	old, held := l.enabled[x.ID]
+	if x.Enabled == on {
+		delete(l.enabled, x.ID)
+		return held
+	}
+	l.enabled[x.ID] = on
+	return !held || old != on
+}
+
 // stillEnabled checks the other rows of the changed profile under layer l
 // (ADR-061 decision 49).
-func (f *Fake) stillEnabled(l *layer, profile, id, row string) bool {
+func (f *Fake) stillEnabled(l *layer, profile, id string) bool {
 	for _, r := range f.cfg.Rendered[profile].Composition.Rows {
-		if r.Plugin != id || r.ID == row {
+		if r.Plugin != id {
 			continue
 		}
 		on := r.Enabled
@@ -247,11 +375,21 @@ func (f *Fake) enabledElsewhere(st *state, profile, id, row string, notes *[]str
 // the id and the submission succeeded or no process was running.
 func (s served) Remove(ctx context.Context, r operations.RemoveRequest) (operations.Change, error) {
 	return do(s, "Remove", func() (operations.Change, error) {
+		var site operations.Site
+		if r.Person && s.f.cfg.Site != nil {
+			var err error
+			site, err = s.f.cfg.Site(ctx, operations.SiteRequest{Caller: r.Caller, Home: r.Home, Profile: r.Profile})
+			if err != nil {
+				return operations.Change{}, err
+			}
+		}
 		var ch operations.Change
 		var left bool
 		ch, kept, err := s.f.change(ctx, r.Caller, r.Home, r.Profile, reload.CommandRemove, r.ID, &ch, func(l *layer, st *state) error {
 			i, err := slices.Index(l.bundles, r.ID), cmp.Or(operations.CannotRemove(s.f.cfg.Rendered[r.Profile], r.Profile, r.ID), s.f.composes(r.Profile))
 			switch _, kept := st.kept[r.ID]; {
+			case r.Person && (s.f.cfg.Site == nil && (i < 0 || !kept) || s.f.cfg.Site != nil && !slices.ContainsFunc(site.Added, func(a operations.Added) bool { return a.ID == r.ID })):
+				return operations.ErrNotAdded
 			case i < 0:
 				return refused("%s does not install %s", r.Profile, r.ID)
 			case !kept:
@@ -339,8 +477,13 @@ func (f *Fake) copyProfile(st *state, profile string) (bool, error) {
 	}
 	st.profiles = append(st.profiles, profile)
 	slices.Sort(st.profiles)
-	// Shipped profiles use a single inline bundle list after any comments.
-	var l layer
+	st.layers[profile] = layer{bundles: shippedBundles(b)}
+	return true, nil
+}
+
+// Shipped profiles use a single inline bundle list after any comments.
+func shippedBundles(b []byte) []string {
+	var out []string
 	for line := range strings.Lines(string(b)) {
 		list, ok := strings.CutPrefix(strings.TrimSpace(line), "bundles:")
 		if !ok {
@@ -349,13 +492,12 @@ func (f *Fake) copyProfile(st *state, profile string) (bool, error) {
 		list, _, _ = strings.Cut(list, "#")
 		for item := range strings.SplitSeq(strings.Trim(strings.TrimSpace(list), "[]"), ",") {
 			if name := strings.TrimSpace(item); name != "" {
-				l.bundles = append(l.bundles, name)
+				out = append(out, name)
 			}
 		}
 		break
 	}
-	st.layers[profile] = l
-	return true, nil
+	return out
 }
 
 // change runs edit on the layer of profile under the lock of the home, after a copy of
@@ -364,7 +506,7 @@ func (f *Fake) copyProfile(st *state, profile string) (bool, error) {
 // Result that does not pass and a refusal of Process restore the home; a pass that does
 // not show the change and the other outcomes of Process keep it, and each fails with
 // ErrSubmission.
-func (f *Fake) change(ctx context.Context, c operations.Caller, home, profile, command, target string, ch *operations.Change, edit func(*layer, *state) error) (operations.Change, bool, error) {
+func (f *Fake) change(ctx context.Context, c operations.Caller, home, profile, command, target string, ch *operations.Change, edit func(*layer, *state) error, more ...string) (operations.Change, bool, error) {
 	if err := homeOf(home); err != nil {
 		return *ch, false, err
 	}
@@ -373,7 +515,14 @@ func (f *Fake) change(ctx context.Context, c operations.Caller, home, profile, c
 	}
 	var notes []string
 	var submit error // the outcome of a submission that keeps the files
-	written, err := f.write(ctx, home, func(st *state) error {
+	staged := func(name string) {
+		if command == configureCommand && c.Stage != nil {
+			c.Stage(name)
+		} else {
+			stage(c, name)
+		}
+	}
+	written, err := f.writeWith(ctx, home, func(st *state) error {
 		if copied, err := f.copyProfile(st, profile); err != nil {
 			return err
 		} else if copied {
@@ -388,12 +537,21 @@ func (f *Fake) change(ctx context.Context, c operations.Caller, home, profile, c
 			return err
 		}
 		st.layers[profile] = l
-		var err error
-		submit, err = f.submission(ctx, c, command, ch)
-		if err != nil {
+		return nil
+	}, func() {
+		if command == reload.CommandInstall {
+			stage(c, operations.StageFits)
+		}
+	}, func() error {
+		staged(operations.StageWritten)
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return nil
+		var restore error
+		submit, restore = f.submission(ctx, c, command, ch)
+		return restore
+	}, func() {
+		staged(operations.StageRestored)
 	})
 	kept := err == nil
 	if kept {
@@ -402,7 +560,7 @@ func (f *Fake) change(ctx context.Context, c operations.Caller, home, profile, c
 		ch.Notes = written
 	}
 	if err == nil {
-		err = shown(ch, submit, command, target)
+		err = shown(ch, submit, command, target, more...)
 	}
 	return *ch, kept, err
 }
@@ -439,9 +597,13 @@ func (f *Fake) submission(ctx context.Context, c operations.Caller, command stri
 
 // shown is the error of a submission that kept the files: err, or that of a result which
 // passed and does not show the change.
-func shown(ch *operations.Change, err error, command, target string) error {
-	if err == nil && ch.Result != nil && !operations.Shows(ch.Result, command, target) {
-		err = fmt.Errorf("%w: passed, and a later layer overrides %s %s", operations.ErrSubmission, command, target)
+func shown(ch *operations.Change, err error, command, target string, more ...string) error {
+	if err == nil && ch.Result != nil {
+		for _, id := range append([]string{target}, more...) {
+			if !operations.Shows(ch.Result, command, id) {
+				return fmt.Errorf("%w: passed, and a later layer overrides %s %s", operations.ErrSubmission, command, id)
+			}
+		}
 	}
 	return err
 }
@@ -454,6 +616,7 @@ func here(ctx context.Context, c operations.Caller, command string, ch *operatio
 		return nil, nil, fmt.Errorf("%w: %s: %s", operations.ErrSubmission, operations.SubmitRefused, ch.Error.Text)
 	}
 	ch.IDs = append(ch.IDs, id)
+	stage(c, operations.StageSubmitted)
 	if now, ok := c.Reload.Result(id); ok && !now.Status.Done() && c.Told != nil {
 		c.Told(wire.EncodeResult(now))
 	}
@@ -466,4 +629,10 @@ func here(ctx context.Context, c operations.Caller, command string, ch *operatio
 		restore = fmt.Errorf("%w: %s", operations.ErrSubmission, r.Status)
 	}
 	return &end, nil, restore
+}
+
+func stage(c operations.Caller, name string) {
+	if c.Reload != nil && c.Stage != nil {
+		c.Stage(name)
+	}
 }

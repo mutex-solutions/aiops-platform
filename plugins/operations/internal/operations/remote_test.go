@@ -84,6 +84,10 @@ func (b *remoteBox) ReadManifest(ctx context.Context, q launch.ManifestRequest) 
 	return sum, ds, err
 }
 
+func (*remoteBox) ParseConfig(context.Context, []byte, bool) (any, error) {
+	return nil, launch.ErrNotCarried
+}
+
 func (*remoteBox) Shipped(context.Context) (map[string][]byte, error) {
 	return map[string][]byte{"profiles/dev/profile.yaml": []byte("bundles: [aiops-core]\n"), "profiles/ops/profile.yaml": []byte("bundles: [aiops-core]\n"),
 		"profiles/cli/profile.yaml": []byte("bundles: [aiops-core, aiops-cli]\n")}, nil

@@ -15,6 +15,10 @@ refuses:
   ``Tenant[T]`` marks it ``x-aiops-tenant`` and ``x-aiops-volatile``, since every
   tenant-writable field is volatile (ADR-048 decisions 9 and 35).
 
+Use ``dataclasses.field(metadata={"title": "…", "description": "…"})`` for help on a
+field, and ``metadata={"x-aiops-secret": True}`` to mark a string field for secret
+references in the manager (ADR-073 decision 14). These annotations do not change decoding.
+
 The cases that both derivations share stand in ``sdk/plugin/testdata/derivation.json``,
 which the Go test of ``sdk/plugin`` and ``python/tests/test_schema.py`` both read, so the
 two cannot drift on a type that both have (G4-D33).
@@ -32,6 +36,9 @@ DIALECT = "https://json-schema.org/draft/2020-12/schema"
 #: The two annotation keywords on the subschema of a field (ADR-048 decision 9).
 VOLATILE = "x-aiops-volatile"
 TENANT = "x-aiops-tenant"
+
+#: The annotation for a field that takes a secret reference in the manager (ADR-073 decision 14).
+SECRET = "x-aiops-secret"
 
 T = typing.TypeVar("T")
 
@@ -163,10 +170,23 @@ def _class_schema(config: type, path: str, open: tuple[type, ...]) -> dict:
     open += (config,)
     properties = {}
     for field, annotation in _fields(config, path):
-        schema = _schema_of(annotation, f"{path}.{field.name}", open)
+        field_path = f"{path}.{field.name}"
+        schema = _schema_of(annotation, field_path, open)
         default = field.default
         if isinstance(default, (bool, int, float, str)) and default is not dataclasses.MISSING:
             schema["default"] = default
+        for key in ("title", "description"):
+            if key in field.metadata:
+                value = field.metadata[key]
+                if not isinstance(value, str):
+                    raise SchemaError(f"{field_path}: {key} must be a string")
+                schema[key] = value
+        if SECRET in field.metadata:
+            if field.metadata[SECRET] is not True:
+                raise SchemaError(f"{field_path}: {SECRET} must be true")
+            if schema["type"] != "string":
+                raise SchemaError(f"{field_path}: {SECRET} marks only a string field")
+            schema[SECRET] = True
         properties[field.name] = schema
     return {"type": "object", "properties": properties, "additionalProperties": False}
 

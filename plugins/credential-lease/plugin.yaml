@@ -56,7 +56,7 @@ durable:
   - {class: reconcile, kind: jobKind, name: sweep}
   - {kind: secretScope}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     audit: ["0.1"]
     changes: ["0.1"]

@@ -40,11 +40,11 @@ durable:
   - {catalog: 2fc41ddf30c00ac52f21dc76b7cb7c3b2a2beaec8e490a05be26584acff380d8, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [lifecycle_step], version: 1}
   - {class: reconcile, kind: jobKind, name: create}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     composition: ["0.4"]
     jobs: ["0.2"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     metrics: ["0.1"]
     sql: ["0.2"]
     tenantlifecycle: ["0.1"]

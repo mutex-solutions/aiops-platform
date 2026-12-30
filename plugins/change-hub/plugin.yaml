@@ -75,7 +75,7 @@ durable:
   - {class: remediate, kind: jobKind, name: verify}
   - {class: reconcile, kind: jobKind, name: watch}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     approval: ["0.2"]
     audit: ["0.1"]

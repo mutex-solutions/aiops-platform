@@ -1,0 +1,44 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <div><a class="up" href="{{.Path}}">{{.Manifest.Title}}</a><h1>{{$.Title}}</h1></div>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+{{template "blocked" .Blocked}}
+<div class="facts"><span>Three ways, and each goes further than the one before it.</span></div>
+<div class="ways">
+  <section class="panel" aria-labelledby="off">
+    <h2 id="off">Switch it off</h2>
+    <dl>
+      <div><dt>What stops</dt><dd>{{if .Switch}}These rows are switched off: {{template "names" .Switch.Rows}}.{{else if not .Rows}}None of its rows are switched on.{{end}}
+        {{range .Rows}}{{if .Where}}<p><code>{{.Row}}</code>: switch it off {{.Where}}{{with .File}}, <code>{{.}}</code>{{end}}.</p>{{end}}{{end}}</dd></div>
+      <div><dt>What stays</dt><dd>The {{if .Manifest.Bundle}}bundle{{else}}plugin{{end}}{{if .Settings}}, its settings{{end}}{{with .Manifest.Secrets}}, the secrets it asks for ({{template "names" .}}){{end}}, and any data it stored.</dd></div>
+      <div><dt>What is lost</dt><dd>Nothing stored.{{if and .Manifest.Remote .Manifest.Started}} If no rows still use its process, its credential is revoked.{{end}}</dd></div>
+      <div><dt>The way back</dt><dd>{{if .Manifest.Remote}}If its process is not running, start it first. {{end}}Switch the rows back on.</dd></div>
+    </dl>
+    {{template "admin-switch" .Switch}}
+  </section>
+  <section class="panel" aria-labelledby="out">
+    <h2 id="out">Remove it</h2>
+    <dl>
+      <div><dt>What stops</dt><dd>{{if .Rows}}The rows that are on: {{range $i, $r := .Rows}}{{if $i}}, {{end}}<code>{{$r.Row}}</code>{{end}}.{{else}}None of its rows are switched on.{{end}}</dd></div>
+      <div><dt>What stays</dt><dd>Any data it stored{{if .Settings}}, its saved settings{{end}}{{if .Manifest.Secrets}}, and the secrets it asks for{{end}}. These are kept for the day that you install it again.</dd></div>
+      <div><dt>What is lost</dt><dd>The {{if .Manifest.Bundle}}bundle{{else}}plugin{{end}} is no longer part of this site's profile.{{if and .Manifest.Remote .Manifest.Started}} If no other profile uses its process, its credential is revoked.{{end}}</dd></div>
+      <div><dt>The way back</dt><dd>{{if .Manifest.Bundle}}Install it again with <code>aiopsctl plugin install {{.ID}}</code> on the host.{{else}}Install it again by its address.{{end}}
+        {{if .Manifest.Remote}}{{if .Cluster}}Set its entry in <code>plugins.remote</code> on the cluster.{{else}}Start it with <code>aiopsctl plugin start {{.ID}}</code> on the host.{{end}} {{end}}Switch it on.</dd></div>
+    </dl>
+    <form method="post" action="/ui/admin/remove" class="actions">
+      <input type="hidden" name="id" value="{{.ID}}">
+      <input type="hidden" name="once" value="{{.Once}}">
+      <button class="button deny" type="submit">Remove it</button>
+    </form>
+  </section>
+</div>
+<p class="after">To erase its stored data too, the operator runs <code>aiopsctl plugin purge {{.ID}} --confirm</code> on the host after removing it. Another approver has to agree.</p>
+{{if .Manifest.Remote}}<section class="panel after" aria-labelledby="host">
+  <h2 id="host">What is left for you to do {{if .Cluster}}on the cluster{{else}}on the host{{end}}</h2>
+  <div class="body">
+    <p>The server never stops a process that it did not start. Once the rows are off or removed, {{if .Cluster}}stop its process on the cluster if nothing else uses it.{{else}}the activity page gives the command to run on the host if its process needs to stop.{{end}}</p>
+  </div>
+</section>{{end}}
+{{end}}{{end}}

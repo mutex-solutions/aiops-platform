@@ -313,7 +313,10 @@ jobs:
           go run ./tools/kernelcheck lines plugins/operations/internal/index 900
           go run ./tools/kernelcheck lines plugins/operations/internal/layers 250
           go run ./tools/kernelcheck lines plugins/operations/internal/profile 250
+          go run ./tools/kernelcheck lines plugins/operations/internal/repos 500
+          go run ./tools/kernelcheck lines plugins/operations/internal/review 800
           go run ./tools/kernelcheck lines plugins/operations/internal/seed 200
+          go run ./tools/kernelcheck lines plugins/operations/internal/settings 1800
           go run ./tools/kernelcheck lines plugins/operations/internal/signing 300
           go run ./tools/kernelcheck lines plugins/operations/internal/site 400
           go run ./tools/kernelcheck lines plugins/operations/internal/submit 600
@@ -397,12 +400,12 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/pluginindex/v0/conformance 250
           go run ./tools/kernelcheck lines plugins/plugin-index 150
           # The plugin manager of S6a with its definition, and its routes (ADR-067, the note on S6A-09).
-          go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0 250 fake conformance wire
+          go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0 500 fake conformance wire
           go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/wire 550
-          go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/fake 500
-          go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/conformance 500
-          go run ./tools/kernelcheck lines plugins/plugin-manager:plugins/plugin-manager/internal/core 1100 internal
-          go run ./tools/kernelcheck lines plugins/admin-api/internal/plugins 250
+          go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/fake 1700
+          go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/conformance 900
+          go run ./tools/kernelcheck lines plugins/plugin-manager:plugins/plugin-manager/internal/core 3400 internal
+          go run ./tools/kernelcheck lines plugins/admin-api/internal/plugins 400
           go run ./tools/kernelcheck lines sdk/def/logs/v0 150 fake conformance
           go run ./tools/kernelcheck lines sdk/def/logs/v0/fake 150
           go run ./tools/kernelcheck lines sdk/def/logs/v0/conformance 300
@@ -619,7 +622,7 @@ jobs:
           go run ./tools/kernelcheck lines plugins/approval-surface-slack:plugins/approval-surface-slack/internal/core 700 internal
           go run ./tools/kernelcheck lines plugins/notifier-slack 300
           go run ./tools/kernelcheck lines plugins/command-slack 150
-          go run ./tools/kernelcheck lines plugins/web:plugins/web/internal/core 5400 internal
+          go run ./tools/kernelcheck lines plugins/web:plugins/web/internal/core 8300 internal
           go run ./tools/kernelcheck lines internal/slackreplay 600
           go run ./tools/kernelcheck lines plugins/compliance:plugins/compliance/internal/core:plugins/compliance/internal/catalogue 1900 internal
           go run ./tools/kernelcheck lines plugins/notifier-webhook:plugins/notifier-webhook/internal/shape 650 internal
@@ -789,9 +792,9 @@ jobs:
         # suite are packages of their own, above their caps of the S3 exit (ADR-064 decision
         # 54), by the table of ADR-065.
         run: |
-          go run ./tools/kernelcheck lines sdk/def/operations/v0 1600 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 2700
-          go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 3100
+          go run ./tools/kernelcheck lines sdk/def/operations/v0 2500 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 4000
+          go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 3600
       - name: Failure matrix, the cells of S2b
         # ADR-063 decision 37: the S2b cells of the failure matrix, in the test job. The
         # race tests are short and skip the harness, so this step runs it, held to

@@ -75,9 +75,12 @@ func TestCauses(t *testing.T) {
 		operations.ErrUsage: {wire.CauseRequest}, operations.ErrRefused: {wire.CauseRefused}, operations.ErrLocked: {wire.CauseBusy},
 		operations.ErrRebuildRequired: {wire.CauseRebuild}, operations.ErrSubmission: {wire.CauseSubmission},
 		operations.ErrNotStopped: {wire.CauseNotStopped}, operations.ErrNotPurged: {wire.CauseNotPurged},
-		operations.ErrLayer:       {wire.CauseRefused, wire.CauseGit},
+		operations.ErrLayer: {wire.CauseRefused, wire.CauseGit}, operations.ErrNotAdded: {wire.CauseRefused, wire.CauseNotAdded},
+		operations.ErrTwoPeople: {wire.CauseRefused, wire.CauseTwoPeople}, operations.ErrUnreachable: {wire.CauseRefused, wire.CauseUnreachable},
+		operations.ErrChanged: {wire.CauseRefused, wire.CauseChanged}, pluginmanager.ErrSecretsWriteDenied: {wire.CauseSecretsWrite},
 		pluginmanager.ErrApproval: {wire.CauseApproval}, pluginmanager.ErrCaller: {wire.CausePeer},
-		reload.ErrUnknown: {wire.CauseUnknown}, kernel.ErrInactive: {wire.CauseClosed}, errors.New("else"): {},
+		pluginmanager.ErrNoAct: {wire.CauseUnknown},
+		reload.ErrUnknown:      {wire.CauseUnknown}, kernel.ErrInactive: {wire.CauseClosed}, errors.New("else"): {},
 	} {
 		if got := pluginmanager.Failure(err); got.Text != err.Error() || !slices.Equal(got.Causes, want) {
 			t.Errorf("%v: %+v, want the causes %q", err, got, want)
@@ -89,6 +92,48 @@ func TestCauses(t *testing.T) {
 	}
 	if got := pluginmanager.Failure(nil); got != nil || pluginmanager.Err(nil) != nil {
 		t.Errorf("no error: %+v", got)
+	}
+}
+
+func TestFieldErrorNamesConfigWithoutLosingUsage(t *testing.T) {
+	err := fmt.Errorf("configure: %w", &operations.FieldError{Row: "echo", Fields: map[string]string{"label": "must be text"}})
+	got := pluginmanager.Failure(err)
+	if got.Text != err.Error() || !slices.Equal(got.Causes, []string{wire.CauseRequest, wire.CauseConfig}) {
+		t.Error("the field error did not carry its text and causes")
+	}
+	if !errors.Is(pluginmanager.Err(got), operations.ErrUsage) || !errors.Is(pluginmanager.Err(wire.NewError("invalid settings", wire.CauseConfig)), operations.ErrUsage) {
+		t.Error("the field error did not read back as usage")
+	}
+}
+
+func TestInstallStopRoundTrip(t *testing.T) {
+	for _, tc := range []struct{ stop, cause string }{
+		{operations.StopUntrusted, wire.CauseUntrusted}, {operations.StopGate, wire.CauseGate},
+		{operations.StopTaken, wire.CauseTakenDown}, {operations.StopInstalled, wire.CauseInstalled},
+		{operations.StopKey, wire.CauseKeyChanged},
+	} {
+		t.Run(tc.cause, func(t *testing.T) {
+			stop := &operations.Stop{Cause: tc.stop, Reason: "cannot install this version"}
+			var a pluginmanager.Answer
+			if err := json.Unmarshal(pluginmanager.Changes(operations.Change{}, stop).Line(), &a); err != nil {
+				t.Fatal(err)
+			}
+			if a.Error == nil || !slices.Equal(a.Error.Causes, []string{wire.CauseRefused, tc.cause}) {
+				t.Fatalf("the refusal answers %+v; want refused and %s", a.Error, tc.cause)
+			}
+			_, err := a.Ended()
+			if got, ok := errors.AsType[*operations.Stop](err); !errors.Is(err, operations.ErrRefused) || !ok || *got != *stop || err.Error() != stop.Error() {
+				t.Errorf("the refusal reads back as %v (%+v); want %+v and ErrRefused", err, got, stop)
+			}
+		})
+	}
+	wrapped := fmt.Errorf("install: %w", errors.Join(
+		&operations.Stop{Cause: operations.StopKey},
+		&operations.Stop{Cause: "another stop"},
+		&operations.Stop{Cause: operations.StopGate},
+	))
+	if got := pluginmanager.Failure(wrapped).Causes; !slices.Equal(got, []string{wire.CauseRefused, wire.CauseGate, wire.CauseKeyChanged}) {
+		t.Errorf("joined stops answer %v; want refused, gate and key-changed", got)
 	}
 }
 

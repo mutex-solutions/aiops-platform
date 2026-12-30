@@ -97,6 +97,17 @@ type Config struct {
 	// Site answers the inventory of the requested profile. It receives the caller's
 	// patches and trust path; nil answers an empty site with the default trust policy.
 	Site func(context.Context, operations.SiteRequest) (operations.Site, error)
+	// SettingPlugins supplies config schemas and manifest destinations keyed by row plugin ID.
+	SettingPlugins map[string]SettingPlugin
+	// PatchRender models what later layers do to the fixture's rendered profile.
+	PatchRender func(launch.RenderRequest, launch.Rendered) launch.Rendered
+	// WholeConfigBy names a later whole config whose origin is obscured by a set.
+	WholeConfigBy func(launch.RenderRequest, string) launch.Layer
+	// DecodeConfig supplies the layer parser for non-JSON YAML when a test uses it. The fake
+	// handles the JSON subset of YAML itself.
+	DecodeConfig func(string) (map[string]any, error)
+	// Reviews is what Review answers, by spec. A spec not offered is unreachable.
+	Reviews map[string]operations.Review
 	// Remote are the remote artifacts that every home holds, by plugin id, and Runtime
 	// what the container runtime answers until SetRuntime (added at 0.5).
 	Remote  map[string]Remote
@@ -304,29 +315,57 @@ func (f *Fake) lock(ctx context.Context, dir string) (*home, func(), error) {
 // write runs change on the state of the home at dir under its lock, after it restores
 // an interrupted write; a change that fails leaves the state as it was.
 func (f *Fake) write(ctx context.Context, dir string, change func(*state) error) ([]string, error) {
+	return f.writeWith(ctx, dir, change, nil, nil, nil)
+}
+
+// writeWith lets submit observe the new state while the home is still locked for writes.
+func (f *Fake) writeWith(ctx context.Context, dir string, change func(*state) error, beforeWrite func(), submit func() error, restored func()) ([]string, error) {
 	h, unlock, err := f.lock(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	var notes []string
-	if h.snapshot != nil {
-		h.state, h.snapshot = *h.snapshot, nil
-		notes = append(notes, "restored the snapshot that an interrupted write left")
-	}
-	next := h.state
-	next.signers, next.dists, next.records = slices.Clone(next.signers), slices.Clone(next.dists), slices.Clone(next.records)
-	next.profiles, next.layers, next.kept = slices.Clone(next.profiles), maps.Clone(next.layers), maps.Clone(next.kept)
-	next.remote, next.indexes, next.seen = maps.Clone(next.remote), slices.Clone(next.indexes), maps.Clone(next.seen)
-	if next.layers == nil { // a home no write has kept: kept is nil too
-		next.layers, next.kept = map[string]layer{}, map[string]string{}
+	var before, next state
+	func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if h.snapshot != nil {
+			h.state, h.snapshot = *h.snapshot, nil
+			notes = append(notes, "restored the snapshot that an interrupted write left")
+		}
+		before = h.state
+		next = before
+		next.signers, next.dists, next.records = slices.Clone(next.signers), slices.Clone(next.dists), slices.Clone(next.records)
+		next.profiles, next.layers, next.kept = slices.Clone(next.profiles), maps.Clone(next.layers), maps.Clone(next.kept)
+		next.remote, next.indexes, next.seen = maps.Clone(next.remote), slices.Clone(next.indexes), maps.Clone(next.seen)
+		if next.layers == nil { // a home no write has kept: kept is nil too
+			next.layers, next.kept = map[string]layer{}, map[string]string{}
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return notes, err
 	}
 	if err := change(&next); err != nil {
 		return notes, err
 	}
+	if beforeWrite != nil {
+		beforeWrite()
+	}
+	f.mu.Lock()
 	h.state = next
+	f.mu.Unlock()
+	if submit != nil {
+		if err := submit(); err != nil {
+			f.mu.Lock()
+			h.state = before
+			f.mu.Unlock()
+			if restored != nil {
+				restored()
+			}
+			return notes, err
+		}
+	}
 	return notes, nil
 }
 
@@ -347,6 +386,9 @@ func (s served) Home(_ context.Context, r operations.HomeRequest) (operations.Ho
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		h := f.home(r.Home)
+		if r.IndexesOnly {
+			return operations.Home{Indexes: slices.Clone(h.state.indexes)}, nil
+		}
 		out := operations.Home{Profiles: slices.Clone(h.state.profiles), Signers: slices.Clone(h.state.signers), Indexes: slices.Clone(h.state.indexes), Distributions: slices.Clone(h.state.dists),
 			Records: slices.Clone(h.state.records), Current: h.state.current, Image: h.state.image, Snapshot: h.snapshot != nil}
 		if out.Distributions == nil {
@@ -606,6 +648,23 @@ func (f *Fake) render(ctx context.Context, r operations.RenderRequest) (launch.R
 		return launch.Rendered{}, err
 	}
 	out := f.cfg.Rendered[r.Profile]
+	if r.Home != "" {
+		f.mu.Lock()
+		l := f.home(r.Home).state.layers[r.Profile]
+		f.mu.Unlock()
+		if len(f.cfg.SettingPlugins) != 0 || len(l.configs) != 0 {
+			if slices.Contains(r.Aside, "profiles/"+r.Profile+"/aiops.patch.yml") {
+				l = layer{}
+			}
+			patches := r.RenderRequest.Patches
+			if len(r.Caller.Patches) != 0 {
+				patches = r.Caller.Patches
+			}
+			out = f.settingsRender(operations.SiteRequest{Home: r.Home, Profile: r.Profile, Caller: operations.Caller{
+				Patches: patches, Trust: cmp.Or(r.RenderRequest.Trust, r.Caller.Trust),
+			}}, l)
+		}
+	}
 	if out.Dumps != nil {
 		dumps := map[string]string{}
 		for _, d := range r.Dumps {

@@ -1,0 +1,18 @@
+{{define "main"}}{{with .Body}}
+<div class="head"><div><h1>Activity</h1></div><p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p></div>
+<hr class="horizon">
+<div class="split">
+  <section class="lead panel" aria-labelledby="acts">
+    <h2 id="acts">What was done here <span>The last 90 days</span></h2>
+    {{template "adminActList" .}}
+    {{with .Older}}<p class="foot"><a href="/ui/admin/activity?next={{.}}">Older</a></p>{{end}}
+  </section>
+  <section class="side panel" aria-labelledby="undo">
+    <h2 id="undo">The way back</h2>
+    <div class="body">
+      <p>Each entry says how it ended, and has Undo where there is a way back.</p>
+      <p class="quiet small">What stands here is kept for 90 days. The audit log keeps it for good.</p>
+    </div>
+  </section>
+</div>
+{{end}}{{end}}

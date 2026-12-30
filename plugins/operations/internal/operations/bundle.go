@@ -13,6 +13,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/profile"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/review"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
@@ -42,7 +43,8 @@ func (l Library) addBundle(ctx context.Context, h Home, r def.InstallRequest) (d
 		return ch, err
 	}
 	ch, res, at := def.Change{Artifact: def.Locked{ID: r.Spec}}, error(nil), "profiles/"+r.Profile+"/"
-	done, err := h.Write(ctx, Write{Command: "plugin install " + r.Spec,
+	stage := stageOf(r.Caller)
+	done, err := h.Write(ctx, Write{Command: "plugin install " + r.Spec, Stage: stage,
 		Plan: func() ([]Change, error) {
 			was, note, err := l.profile(ctx, h, r.Profile)
 			var b []byte
@@ -56,7 +58,7 @@ func (l Library) addBundle(ctx context.Context, h Home, r def.InstallRequest) (d
 			if err != nil {
 				return nil, err
 			}
-			patch, err := profile.Enabled(h.path(at+"aiops.patch.yml"), false, rows...)
+			patch, err := profile.Switch(h.path(at+"aiops.patch.yml"), false, nil, rows...)
 			if err != nil {
 				return nil, err
 			}
@@ -69,7 +71,10 @@ func (l Library) addBundle(ctx context.Context, h Home, r def.InstallRequest) (d
 			if note != "" {
 				ch.Notes = append(ch.Notes, note)
 			}
-			return changes, errors.Join(err, h.drop())
+			if err = errors.Join(err, h.drop()); err == nil && stage != nil {
+				stage(def.StageFits)
+			}
+			return changes, err
 		},
 		Submit: submitted(h, r.Caller, r.Profile, reload.CommandInstall, "", waits, &ch, &res, nil)})
 	return changed(done, ch, err, res)
@@ -80,8 +85,11 @@ func (l Library) addBundle(ctx context.Context, h Home, r def.InstallRequest) (d
 func (l Library) dropBundle(ctx context.Context, h Home, r def.RemoveRequest, files map[string][]byte) (def.Change, error) {
 	ch, res, at := def.Change{Artifact: def.Locked{ID: r.ID}}, error(nil), "profiles/"+r.Profile+"/"
 	submit := submitted(h, r.Caller, r.Profile, reload.CommandRemove, r.ID, [2]time.Duration{r.ConnectWait, r.Wait}, &ch, &res, nil)
-	done, err := h.Write(ctx, Write{Command: "plugin remove " + r.ID,
+	done, err := h.Write(ctx, Write{Command: "plugin remove " + r.ID, Stage: stageOf(r.Caller),
 		Plan: func() ([]Change, error) {
+			if err := l.canRemove(ctx, h, r); err != nil {
+				return nil, err
+			}
 			var own struct{ Bundles []string }
 			if err := yaml.Unmarshal(files[at+"profile.yaml"], &own); err != nil {
 				return nil, err
@@ -155,7 +163,7 @@ func (l Library) brings(ctx context.Context, h Home, p string, less, more []byte
 		}
 	}
 	for _, row := range rows[1].Composition.Rows {
-		if rowOf(rows[0], row.ID) == nil && row.Plugin != "core:group" {
+		if review.Row(rows[0], row.ID) == nil && row.Plugin != "core:group" {
 			out = append(out, row.ID)
 		}
 	}

@@ -33,6 +33,7 @@
     <nav class="parts" aria-label="Admin">
       <a href="/ui/admin/plugins">Plugins</a>
       <a href="/ui/admin/trust" aria-current="page">Trust</a>
+      <a href="/ui/admin/activity">Activity</a>
       
     </nav>
     

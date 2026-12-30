@@ -54,31 +54,31 @@ const tokenLife = 5 * time.Minute
 type Config struct {
 	// Gateway is the https URL of the internal listener of the gateway, the one that takes the
 	// tokens of administrators, with no path.
-	Gateway string `json:"gateway"`
+	Gateway string `json:"gateway" title:"Gateway URL" description:"HTTPS origin of the gateway's internal listener, with no path."`
 	// CA is the PEM text of the certificates to trust in place of those of the system, normally
 	// a ${file:...} reference.
-	CA string `json:"ca"`
+	CA string `json:"ca" title:"Trusted gateway certificates" description:"PEM certificates to trust instead of the system certificate authorities for calls to the gateway."`
 	// Timeout bounds one call to a store.
-	Timeout time.Duration `json:"timeout" default:"10s"`
+	Timeout time.Duration `json:"timeout" default:"10s" title:"Store request timeout" description:"Maximum time for one call to a store."`
 	// AlertRouter is what the alert router of each tenant is told. With no ingest a tenant keeps the
 	// configuration that the site gives every tenant, and nothing sends its alerts to the platform.
-	AlertRouter AlertRouter `json:"alertRouter"`
+	AlertRouter AlertRouter `json:"alertRouter" title:"Tenant alert router" description:"Tenant alert routing and external delivery settings."`
 }
 
 // AlertRouter is the part of the site in the configuration of a tenant's alert router (ADR-021).
 type AlertRouter struct {
 	// Ingest is the address of the route signal-ingest-alert-webhook as the alert router reaches it, and
 	// CA the PEM text of its authority where that is not one of the system.
-	Ingest string `json:"ingest" default:""`
-	CA     string `json:"ca" default:""`
+	Ingest string `json:"ingest" default:"" title:"Alert ingestion URL" description:"Alert webhook URL as seen by the router. Leave blank to retain the site's default routing."`
+	CA     string `json:"ca" default:"" title:"Trusted ingestion certificates" description:"PEM certificates to trust for the ingestion endpoint if it does not use a system-trusted certificate."`
 	// PlatformHealth is who hears that the kernel is dead, as the operator gave it to the store for the
 	// tenants with no configuration of their own: an https address, the fields of a receiver in YAML, or
 	// none. The configuration of a tenant has to keep that route.
-	PlatformHealth string `json:"platformHealth" default:""`
+	PlatformHealth string `json:"platformHealth" default:"" title:"Platform health receiver" description:"External HTTPS webhook or receiver YAML for kernel outage alerts; leave blank to omit the external receiver." aiops:"secret"`
 	// GroupInterval and RepeatInterval are those of the route of the beat. The watchdogRoute of paging
 	// has the same ones.
-	GroupInterval  time.Duration `json:"groupInterval" default:"1m"`
-	RepeatInterval time.Duration `json:"repeatInterval" default:"30s"`
+	GroupInterval  time.Duration `json:"groupInterval" default:"1m" title:"Heartbeat group interval" description:"Alert router interval between sends for the same heartbeat group."`
+	RepeatInterval time.Duration `json:"repeatInterval" default:"30s" title:"Heartbeat repeat interval" description:"Alert router interval at which to repeat an unchanged heartbeat alert."`
 }
 
 func (a AlertRouter) with(token, target string) (string, error) {

@@ -41,62 +41,98 @@ configSchema:
       toolListDigest: sha256:0000000000000000000000000000000000000000000000000000000000000000
   properties:
     allow:
+      description: List at least one exact server tool name; only the listed tools are offered.
       items:
         type: string
+      title: Allowed tools
       type: array
     auth:
       additionalProperties: false
+      description: Set the secret name and authentication scheme, or leave blank for unauthenticated requests.
       properties:
         scheme:
           default: bearer
+          description: Bearer token authentication, or basic authentication with a username and password in the named secret.
+          title: Authentication scheme
           type: string
         secret:
+          description: Name of the secret to read for each tenant, not its value or a reference expression. Leave blank for unauthenticated requests.
+          title: Credential secret name
           type: string
+      title: Server authentication
       type: object
     ca:
+      description: PEM certificate authorities for HTTPS; leave blank to use the system trust store.
+      title: Trusted certificates
       type: string
     describe:
       additionalProperties:
         type: string
+      description: Replacement descriptions keyed by server tool name; leave empty to use the server's wording.
+      title: Tool descriptions
       type: object
     dialect:
+      description: Query language or dialect the tools expect.
+      title: Query dialect
       type: string
     effects:
+      description: Set to read to assert that none of the allowed tools writes; no other value is accepted.
+      title: Tool effects
       type: string
     endpoint:
+      description: Required Streamable HTTP URL of the MCP server, with no user, query or fragment.
+      title: Server endpoint
       type: string
     maxBytes:
       default: 8388608
+      description: Maximum response size in bytes; defaults to 8388608 (8 MiB).
+      title: Response size limit
       type: integer
     pillars:
+      description: Pillars whose runs can use these tools.
       items:
         type: string
+      title: Pillars
       type: array
     reads:
+      description: Allowed tools asserted to be read-only despite their names or annotations.
       items:
         type: string
+      title: Read-only overrides
       type: array
     runbook:
+      description: Runbook reference to show with each tool.
+      title: Runbook
       type: string
     scopeNote:
+      description: Explain what data the tools can read and any limits on that access.
+      title: Tool scope
       type: string
     signal:
+      description: Kind of signal the tools return.
+      title: Signal type
       type: string
     timeout:
       default: 30s
+      description: Maximum time for one call, including opening its session; defaults to 30s.
       pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
+      title: Call timeout
       type: string
     toolDigests:
       additionalProperties:
         type: string
+      description: Optional sha256 digests keyed by tool name, used to identify which tools changed.
+      title: Individual tool digests
       type: object
     toolListDigest:
+      description: 'Required digest of the recorded tool list, written as sha256: followed by 64 lowercase hex digits.'
+      title: Tool list digest
       type: string
   type: object
 durable:
   - {kind: secretScope}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     dialer: ["0.1"]
     secrets: ["0.3"]

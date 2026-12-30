@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Till watch was not installed - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>
+<body data-now="2026-12-29T03:12:04Z">
+<a class="skip" href="#main">Go to the content</a>
+<div class="frame">
+  <header class="bar">
+    <a class="brand" href="/ui/">aiops</a>
+    <button class="button open-menu" type="button" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Main">
+      <ul>
+        <li class="apart"><a href="/ui/admin/plugins" aria-current="page">Admin</a></li>
+        
+      </ul>
+      <div class="me">
+        <p><strong>root</strong></p>
+        <p class="quiet">in acme</p>
+        <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>
+      </div>
+    </nav>
+  </header>
+  <main class="page" id="main">
+    <div class="notice news" id="news" role="status" hidden><p><strong>This page has news.</strong> Nothing moves until you ask for it.</p><div class="actions"><a class="button" href="">Show it</a></div></div>
+    <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
+    <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
+    <nav class="parts" aria-label="Admin">
+      <a href="/ui/admin/plugins">Plugins</a>
+      <a href="/ui/admin/trust">Trust</a>
+      <a href="/ui/admin/activity" aria-current="page">Activity</a>
+      
+    </nav>
+    
+<div class="head">
+  <div><a class="up" href="/ui/admin/plugins/acme/till-watch">Till watch</a><h1>Till watch was not installed</h1></div>
+  <p class="quiet small">As of <time data-asof datetime="2026-12-29T03:12:04Z">29 Dec, 03:12 UTC</time></p>
+</div>
+<hr class="horizon">
+
+<div class="notice bad told">
+  <p><strong>Climate alarms does not fit, and it blocks every other change.</strong> It asks for an older plugin API.</p>
+  
+  <p>Switch off <code>climate:alarms</code>, and you can install and change plugins again once no other row blocks changes.</p>
+  <form method="post" action="/ui/admin/switch" class="actions">
+  <input type="hidden" name="once" value="ONCE">
+  <input type="hidden" name="on" value="no">
+  <input type="hidden" name="row" value="climate:alarms">
+  <button class="button" type="submit">Switch it off</button>
+</form>
+  
+</div>
+
+<div class="facts">
+  <span class="mark error">Stopped and undone</span>
+  <span>Version 0.3.0</span>
+  <span>Asked by you at <time datetime="2026-12-29T03:11:04Z">29 Dec, 03:11 UTC</time></span>
+</div>
+<div class="split">
+  <div class="lead stack">
+    
+    <section class="panel" aria-labelledby="why">
+      <h2 id="why">Why</h2>
+      <div class="body">
+        <p class="finding">The site refuses a row, and with it the change.</p>
+        
+        
+        
+        
+      </div>
+    </section>
+    
+    <section class="panel" aria-labelledby="steps">
+      <h2 id="steps">What happened</h2>
+      <ol class="line exact">
+        <li><time datetime="2026-12-29T03:11:04Z">03:11:04</time><div><p>The server recorded the request</p></div></li><li><time datetime="2026-12-29T03:11:06Z">03:11:06</time><div><p>Fetched from registry.shop.example</p></div></li><li><time datetime="2026-12-29T03:11:10Z">03:11:10</time><div><p>A key this site trusts signed it</p></div></li><li><time datetime="2026-12-29T03:11:10Z">03:11:10</time><div><p>It fits this site</p></div></li><li><time datetime="2026-12-29T03:11:11Z">03:11:11</time><div><p>Added to the site, switched off</p><p class="quiet small">What stood there before is kept until the end, to go back to.</p></div></li><li><time datetime="2026-12-29T03:11:12Z">03:11:12</time><div><p>The server took the change</p></div></li><li><time datetime="2026-12-29T03:12:04Z">03:12:04</time><div><p>Everything was put back</p></div></li>
+        
+        <li class="bad"><time datetime="2026-12-29T03:12:04Z">03:12:04</time><div><p><strong>The server did not finish the change as asked</strong></p><details><summary>What the server said</summary><pre>The gate refuses climate:alarms.</pre></details></div></li>
+      </ol>
+      
+    </section>
+  </div>
+  
+  <section class="side panel" aria-labelledby="now">
+    <h2 id="now">How the site is now</h2>
+    <div class="body">
+      
+        <p><span class="mark ok">As it was before you asked</span></p>
+        <p>The files from before are back. The audit log records both the request and that it was undone.</p>
+      
+      <p>Plugin: <code>acme/till-watch</code></p>
+      
+      
+      
+      <dl class="pairs"><div><dt><code>till-watch</code></dt><dd><span class="mark ok">On</span></dd></div></dl>
+      
+      
+      
+      <div class="actions"><a class="button" href="/ui/admin/add?spec=oci%3A%2F%2Fregistry.shop.example%2Fplugins%2Ftill-watch%3A0.3.0">Read the plugin again</a></div>
+      
+    </div>
+  </section>
+  
+</div>
+
+  </main>
+</div>
+</body>
+</html>

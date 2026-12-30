@@ -31,6 +31,10 @@ import (
 // render with no diagnostic.
 type installBox struct{ *packBox }
 
+func (installBox) ParseConfig(context.Context, []byte, bool) (any, error) {
+	return nil, launch.ErrNotCarried
+}
+
 func (installBox) Shipped(context.Context) (map[string][]byte, error) {
 	return map[string][]byte{"profiles/dev/profile.yaml": []byte("bundles: [aiops-core]\n")}, nil
 }
@@ -40,16 +44,21 @@ func (installBox) Render(context.Context, launch.RenderRequest) (launch.Rendered
 }
 
 // signedPack packs files, signs the artifact with a new author's key that trust.yaml of
-// home lists for owner/*, and returns its layout.
-func signedPack(t *testing.T, l Library, home string, files map[string]string, owner string) string {
+// home lists for owner/*, and returns its layout. A given key signs another version.
+func signedPack(t *testing.T, l Library, home string, files map[string]string, owner string, keys ...string) string {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "artifact")
 	if _, err := l.Pack(t.Context(), def.PackRequest{Caller: caller(), Dir: pluginDir(t, files), Out: out}); err != nil {
 		t.Fatal(err)
 	}
-	prefix := generate(t, t.TempDir(), "author")
-	if _, err := l.AddTrust(t.Context(), def.TrustRequest{Caller: caller(), Home: home, KeyFile: prefix + ".pub", IDs: []string{owner + "/*"}}); err != nil {
-		t.Fatal(err)
+	var prefix string
+	if len(keys) > 0 {
+		prefix = keys[0]
+	} else {
+		prefix = generate(t, t.TempDir(), "author")
+		if _, err := l.AddTrust(t.Context(), def.TrustRequest{Caller: caller(), Home: home, KeyFile: prefix + ".pub", IDs: []string{owner + "/*"}}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := l.Sign(t.Context(), def.SignRequest{Caller: caller(), Out: out, Key: prefix + ".key"}); err != nil {
 		t.Fatal(err)
@@ -851,10 +860,14 @@ func TestInstallKeepsOneDigestPerID(t *testing.T) {
 	l := Library{Box: installBox{&packBox{sum: packSummary()}}, LockWait: time.Second}
 	home := filepath.Join(t.TempDir(), "home")
 	h := Home{Dir: home}
-	v1 := signedPack(t, l, home, pack, "acme")
+	author := generate(t, t.TempDir(), "author")
+	if _, err := l.AddTrust(t.Context(), def.TrustRequest{Caller: caller(), Home: home, KeyFile: author + ".pub", IDs: []string{"acme/*"}}); err != nil {
+		t.Fatal(err)
+	}
+	v1 := signedPack(t, l, home, pack, "acme", author)
 	other := maps.Clone(pack)
 	other["content/labels.yaml"] = "service: y\n"
-	v2 := signedPack(t, l, home, other, "acme")
+	v2 := signedPack(t, l, home, other, "acme", author)
 	install := func(spec, p string) (def.Change, error) {
 		return l.Install(t.Context(), def.InstallRequest{Caller: caller(), Home: home, Profile: p, Spec: spec})
 	}

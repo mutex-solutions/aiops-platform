@@ -17,6 +17,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/review"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
@@ -30,12 +31,12 @@ import (
 // the site enters.
 const dialerGuarded = "aiops/dialer-guarded"
 
-// rowRef names a row of a profile; the zero value names none. patches are the --patch files of the process that
-// runs the profile running.
+// rowRef names the rows of a profile that are about to be enabled, and the process's patch files.
 type rowRef struct {
-	profile, row string
-	running      string
-	patches      []string
+	profile string
+	rows    []string
+	running string
+	patches []string
 }
 
 // of returns the --patch files that count for the profile p.
@@ -102,9 +103,9 @@ func (l Library) egressOf(ctx context.Context, h Home, id string, pm pluginYAML,
 				continue
 			}
 			named = true
-			enables := p == on.profile && x.ID == on.row
+			enables := p == on.profile && slices.Contains(on.rows, x.ID)
 			if enables { // refused before the unit is written again
-				if err := overruled(h, &x, true); err != nil {
+				if err := review.Overruled(h.Dir, &x, true); err != nil {
 					return nil, nil, err
 				}
 			}

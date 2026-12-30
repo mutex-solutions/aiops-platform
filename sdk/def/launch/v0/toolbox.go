@@ -38,7 +38,7 @@ var (
 	ErrNoRun = errors.New("no suite run")
 )
 
-// Toolbox is the launcher's toolbox. Render, Gate, ReadManifest, Shipped and Release
+// Toolbox is the launcher's toolbox. Render, Gate, ReadManifest, ParseConfig, Shipped and Release
 // are boot's; Tools are the parts that only aiopsctl links and hands to boot.
 type Toolbox interface {
 	// Render composes a named profile from a home, bundles and patch files, admits it
@@ -52,6 +52,10 @@ type Toolbox interface {
 	Gate(ctx context.Context, r GateRequest) (Verdict, error)
 	// ReadManifest is boot's reader of plugin.yaml in strict mode (ADR-048 decision 15).
 	ReadManifest(ctx context.Context, r ManifestRequest) (ManifestSummary, []Diagnostic, error)
+	// ParseConfig reads the config of a row under the rules of a layer, or with example as a JSON object, and returns
+	// the tree that Row.Config holds. The error may have a method ConfigLine() int, the line in data (added at 0.11;
+	// ADR-073 decision 15).
+	ParseConfig(ctx context.Context, data []byte, example bool) (any, error)
 	// Shipped returns the bundles and profiles that the binary embeds, by path.
 	Shipped(ctx context.Context) (map[string][]byte, error)
 	// Release returns the signed manifest that the binary embeds, or with against the

@@ -18,15 +18,15 @@ import (
 type Config struct {
 	// Endpoint is the URL that stands before the path of the API: that of the store itself, or of
 	// the read route of the gateway with its prefix.
-	Endpoint string `json:"endpoint"`
-	Auth     Auth   `json:"auth"`
+	Endpoint string `json:"endpoint" title:"Store endpoint" description:"Base HTTP or HTTPS URL of the store or gateway read route, including any path prefix; this is required."`
+	Auth     Auth   `json:"auth" title:"Store authentication" description:"Choose how each tenant authenticates to the store; leave blank for unauthenticated access at a single-tenant site."`
 	// CA is the PEM text of the authorities to trust in place of those of the system, normally a
 	// ${file:...} reference.
-	CA string `json:"ca"`
+	CA string `json:"ca" title:"Trusted certificates" description:"PEM certificate authorities for an HTTPS endpoint; leave blank to use the system trust store."`
 	// Timeout bounds one call, the body included.
-	Timeout time.Duration `json:"timeout" default:"30s"`
+	Timeout time.Duration `json:"timeout" default:"30s" title:"Request timeout" description:"Maximum time to receive a complete response, with a unit such as 30s; defaults to 30s."`
 	// MaxBytes is the size of the largest answer.
-	MaxBytes int64 `json:"maxBytes" default:"8388608"`
+	MaxBytes int64 `json:"maxBytes" default:"8388608" title:"Response size limit" description:"Largest response to accept in bytes; defaults to 8388608 (8 MiB)."`
 }
 
 // Auth is the credential for the store.
@@ -35,9 +35,9 @@ type Auth struct {
 	// scope of this row, read for each call. It is a name and no ${secret:...} reference, which
 	// would be resolved once, for one tenant. With none a call carries no credential, and the row
 	// serves the tenant of a site with one and no other.
-	Secret string `json:"secret"`
+	Secret string `json:"secret" title:"Credential secret name" description:"Name of the secret to read for each tenant, not its value or a reference expression; leave blank for unauthenticated access."`
 	// Scheme says how it is sent: bearer, or basic, whose secret is user:password.
-	Scheme string `json:"scheme" default:"bearer"`
+	Scheme string `json:"scheme" default:"bearer" title:"Authentication scheme" description:"Use bearer for a token or basic for a secret holding username:password; defaults to bearer."`
 }
 
 // maxCap is the highest byte cap. An answer is held in memory whole, and more than once.

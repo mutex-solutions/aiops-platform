@@ -32,20 +32,31 @@ configSchema:
         additionalProperties: false
         properties:
           account:
+            description: Absolute directory containing the lease issuer's token and certificate; leave blank when using a named secret.
+            title: Service account directory
             type: string
+            x-aiops-secret: true
           address:
+            description: HTTPS address of the API server. With a mounted service account, leave blank to use the local cluster.
+            title: API address
             type: string
           authority:
+            description: PEM certificate of the API server's certificate authority. Leave blank to use the service account CA or the system trust store.
+            title: Trusted certificates
             type: string
           issuer:
+            description: Name of the tenant secret that holds the lease issuer's token, not its value or a reference expression.
+            title: Issuer secret name
             type: string
         type: object
+      description: Clusters that can issue leases, keyed by the cluster name used in target references.
+      title: Clusters
       type: object
   type: object
 durable:
   - {kind: secretScope}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     changes: ["0.1"]
     clock: ["0.1"]

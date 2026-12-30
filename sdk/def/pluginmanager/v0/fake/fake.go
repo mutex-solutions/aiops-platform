@@ -44,18 +44,35 @@ type Fake struct {
 	found    []operations.Found
 	site     pluginmanager.Site
 	changed  kernel.EventDispatcher[pluginmanager.Change]
+
+	reviews map[string]pluginmanager.Review
+	acts    map[string]*actRecord
+	order   []string
+	pending []*actRecord
+	wake    chan struct{}
+	holds   map[string]actHold
+
+	settings map[string]operations.RowSettings
+	saved    map[string]settingsUndo
+	wants    map[string][]operations.Want
+	secrets  map[string]bool
+	formKey  sync.Once
+	formSalt [32]byte
 }
 
 // New returns the fake with no row, and the plugin that provides pluginmanager.Key.
 func New() (*Fake, kernel.Plugin) {
 	q, _ := reloadfake.New()
 	f := &Fake{Queue: q, rows: map[string]plugininventory.Row{}, offered: map[string]operations.Inspected{}, has: map[string]operations.Locked{},
-		stored: map[string][]wire.Namespace{}, approved: map[string]bool{}, silent: map[string]chan struct{}{}}
+		stored: map[string][]wire.Namespace{}, approved: map[string]bool{}, silent: map[string]chan struct{}{},
+		reviews: map[string]pluginmanager.Review{}, acts: map[string]*actRecord{}, wake: make(chan struct{}, 1), holds: map[string]actHold{},
+		settings: map[string]operations.RowSettings{}, saved: map[string]settingsUndo{}, wants: map[string][]operations.Want{}, secrets: map[string]bool{}}
 	return f, kernel.Define(kernel.Plugin{ID: "aiops/plugin-manager-fake", Provides: []kernel.AnyKey{pluginmanager.Key},
 		Apply: func(c *kernel.Context, _ any) error {
 			f.changed = pluginmanager.Changed.Bind(c)
 			v := &view{f: f, act: c}
 			v.authz.Follow(c, tenants.AuthzKey)
+			c.Go("plugin manager fake acts", f.workActs)
 			return pluginmanager.Key.Provide(c, v)
 		}})
 }
@@ -128,6 +145,10 @@ type view struct {
 
 // enter is what each method does first.
 func (v *view) enter(ctx context.Context) (func(), error) {
+	return v.enterFor(ctx, tenants.ManagePlugins)
+}
+
+func (v *view) enterFor(ctx context.Context, permission tenants.Permission) (func(), error) {
 	leave, ok := v.act.Enter()
 	if !ok {
 		return nil, fmt.Errorf("pluginmanager fake after release: %w", kernel.ErrInactive)
@@ -135,12 +156,12 @@ func (v *view) enter(ctx context.Context) (func(), error) {
 	err := ctx.Err()
 	if err == nil {
 		who, ok := identities.FromContext(ctx)
-		if a := v.authz.Get(); !ok {
+		if a := v.authz.Get(); !ok || who.Subject() == "" {
 			err = pluginmanager.ErrCaller
 		} else if a == nil {
 			err = tenants.ErrDenied
 		} else {
-			err = (*a).Check(ctx, who.Subject(), tenants.ManagePlugins)
+			err = (*a).Check(ctx, who.Subject(), permission)
 		}
 	}
 	if err != nil {
@@ -251,7 +272,7 @@ func (v *view) set(ctx context.Context, operation, command, row string, to kerne
 		if to != kernel.Active && x.Plugin == "aiops/plugin-manager" {
 			return nil, refused("%s is the plugin manager itself", row)
 		}
-		return func() { x.State = to; v.f.rows[row] = x }, nil
+		return func() { x.State = to; v.f.rows[row] = x; v.f.setSettingsEnabled(row, to == kernel.Active) }, nil
 	})
 }
 
@@ -264,6 +285,7 @@ func (v *view) Remove(ctx context.Context, id string, told pluginmanager.Told, a
 		ch.Artifact = held
 		return func() {
 			delete(v.f.has, id)
+			maps.DeleteFunc(v.f.settings, func(_ string, row operations.RowSettings) bool { return row.Added == id })
 			maps.DeleteFunc(v.f.rows, func(_ string, r plugininventory.Row) bool { return r.Origin == id })
 		}, nil
 	})

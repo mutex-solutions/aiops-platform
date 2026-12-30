@@ -244,6 +244,9 @@ func ReadManifest(file string, data []byte, mode ManifestMode) (Manifest, error)
 		m.Durable = r.durable(n, m.Instantiable)
 	}
 	m.Requires = r.requires(f["requires"], m.Runtimes)
+	if m.Requires.PluginAPI != "" && !hasSchemaSettingsAPI(m.Requires.PluginAPI) && schemaHasSettings(m.ConfigSchema) {
+		r.fail(f["configSchema"], "%s", schemaSettingsAPIReq)
+	}
 	switch n, rt := f["entrypoint"], f["runtimes"]; {
 	case (n != nil) != slices.Contains(m.Runtimes, "remote"):
 		r.fail(cmp.Or(n, root), "entrypoint is present exactly when runtimes holds remote (ADR-048 decision 43)")

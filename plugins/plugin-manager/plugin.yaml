@@ -31,20 +31,34 @@ hooks: []
 configSchema:
   $schema: https://json-schema.org/draft/2020-12/schema
   additionalProperties: false
-  properties: {}
+  properties:
+    registries:
+      description: Registries the server may reach on non-public addresses. Name each authority once.
+      items:
+        additionalProperties: false
+        properties:
+          credentials:
+            description: An absolute path in the server to a registry config.json that may only pull, or empty for anonymous pulls.
+            type: string
+          host:
+            description: The OCI authority, with a port when not 443, and no wildcard.
+            type: string
+        type: object
+      type: array
   type: object
-durable: []
+durable:
+  - {catalog: 480aa9670147399e41917c35dff713440e2c5668aa09a02c46046765f314112f, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [act], version: 1}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     audit: ["0.1"]
     composition: ["0.4"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     limiter: ["0.1"]
-    operations: ["0.9"]
+    operations: ["0.11"]
     pluginindex: ["0.1"]
     plugininventory: ["0.1"]
-    pluginmanager: ["0.2"]
+    pluginmanager: ["0.4"]
     reload: ["0.4"]
     sql: ["0.2"]
     tenants: ["0.3"]

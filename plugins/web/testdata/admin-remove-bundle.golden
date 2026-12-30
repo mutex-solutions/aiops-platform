@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Switch off or remove aiops-chatops-slack - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>
+<body data-now="2026-12-29T03:12:04Z">
+<a class="skip" href="#main">Go to the content</a>
+<div class="frame">
+  <header class="bar">
+    <a class="brand" href="/ui/">aiops</a>
+    <button class="button open-menu" type="button" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Main">
+      <ul>
+        <li class="apart"><a href="/ui/admin/plugins" aria-current="page">Admin</a></li>
+        
+      </ul>
+      <div class="me">
+        <p><strong>root</strong></p>
+        <p class="quiet">in acme</p>
+        <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>
+      </div>
+    </nav>
+  </header>
+  <main class="page" id="main">
+    <div class="notice news" id="news" role="status" hidden><p><strong>This page has news.</strong> Nothing moves until you ask for it.</p><div class="actions"><a class="button" href="">Show it</a></div></div>
+    <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
+    <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
+    <nav class="parts" aria-label="Admin">
+      <a href="/ui/admin/plugins" aria-current="page">Plugins</a>
+      <a href="/ui/admin/trust">Trust</a>
+      <a href="/ui/admin/activity">Activity</a>
+      
+    </nav>
+    
+<div class="head">
+  <div><a class="up" href="/ui/admin/plugins/aiops-chatops-slack">aiops-chatops-slack</a><h1>Switch off or remove aiops-chatops-slack</h1></div>
+  <p class="quiet small">As of <time data-asof datetime="2026-12-29T03:12:04Z">29 Dec, 03:12 UTC</time></p>
+</div>
+<hr class="horizon">
+
+<div class="facts"><span>Three ways, and each goes further than the one before it.</span></div>
+<div class="ways">
+  <section class="panel" aria-labelledby="off">
+    <h2 id="off">Switch it off</h2>
+    <dl>
+      <div><dt>What stops</dt><dd>These rows are switched off: <code>chatops-slack:identity</code>.
+        </dd></div>
+      <div><dt>What stays</dt><dd>The bundle, its settings, the secrets it asks for (<code>slack-token</code>), and any data it stored.</dd></div>
+      <div><dt>What is lost</dt><dd>Nothing stored.</dd></div>
+      <div><dt>The way back</dt><dd>Switch the rows back on.</dd></div>
+    </dl>
+    <form method="post" action="/ui/admin/switch" class="actions">
+  <input type="hidden" name="once" value="ONCE">
+  <input type="hidden" name="on" value="no">
+  <input type="hidden" name="row" value="chatops-slack:identity">
+  <button class="button" type="submit">Switch it off</button>
+</form>
+  </section>
+  <section class="panel" aria-labelledby="out">
+    <h2 id="out">Remove it</h2>
+    <dl>
+      <div><dt>What stops</dt><dd>The rows that are on: <code>chatops-slack:identity</code>.</dd></div>
+      <div><dt>What stays</dt><dd>Any data it stored, its saved settings, and the secrets it asks for. These are kept for the day that you install it again.</dd></div>
+      <div><dt>What is lost</dt><dd>The bundle is no longer part of this site's profile.</dd></div>
+      <div><dt>The way back</dt><dd>Install it again with <code>aiopsctl plugin install aiops-chatops-slack</code> on the host.
+        Switch it on.</dd></div>
+    </dl>
+    <form method="post" action="/ui/admin/remove" class="actions">
+      <input type="hidden" name="id" value="aiops-chatops-slack">
+      <input type="hidden" name="once" value="ONCE">
+      <button class="button deny" type="submit">Remove it</button>
+    </form>
+  </section>
+</div>
+<p class="after">To erase its stored data too, the operator runs <code>aiopsctl plugin purge aiops-chatops-slack --confirm</code> on the host after removing it. Another approver has to agree.</p>
+
+
+  </main>
+</div>
+</body>
+</html>

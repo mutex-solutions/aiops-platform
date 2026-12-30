@@ -45,6 +45,8 @@ type Request struct {
 	// ConnectWait bounds each connection, retried every 100 ms; Wait bounds the
 	// whole wait for the final result. Zero takes the default.
 	ConnectWait, Wait time.Duration
+	// Stage hears submitted once, as soon as Here has the first operation id.
+	Stage func(string)
 }
 
 // Kind is the row of the outcome table of ADR-062 decision 11 that applies.

@@ -121,6 +121,10 @@ func (*packBox) Render(context.Context, launch.RenderRequest) (launch.Rendered, 
 	return launch.Rendered{}, launch.ErrNotCarried
 }
 
+func (*packBox) ParseConfig(context.Context, []byte, bool) (any, error) {
+	return nil, launch.ErrNotCarried
+}
+
 func (*packBox) Shipped(context.Context) (map[string][]byte, error) { return nil, nil }
 
 // Release answers a release that serves the key echoers under echoers, which step 5

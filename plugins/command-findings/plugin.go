@@ -31,12 +31,12 @@ type Config struct {
 	// may list the reports and the namespaces, with token and ca.crt. Each is empty for that of the
 	// pod of the command.
 	APIURL  string `json:"apiUrl"`
-	Account string `json:"account"`
+	Account string `json:"account" title:"Service account directory" description:"Absolute directory containing the findings reader's token and certificate; leave blank to use the pod's account." aiops:"secret"`
 	// CAFile holds the authorities of the certificate of the site, in PEM. Empty takes those of the
 	// system.
 	CAFile string `json:"caFile"`
 	// TokenFile holds the signal-ingest token where neither a flag nor the environment gives one.
-	TokenFile string `json:"tokenFile"`
+	TokenFile string `json:"tokenFile" title:"Signal ingestion token file" description:"Absolute path to the signal ingestion token file, used when neither a flag nor the environment supplies the token." aiops:"secret"`
 }
 
 // Plugin is the row.

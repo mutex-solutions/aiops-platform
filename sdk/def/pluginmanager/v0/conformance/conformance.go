@@ -33,10 +33,11 @@ import (
 // The rows of the site of each case, the first two ACTIVE and the third switched off, and the scope for
 // which its stores hold Stored.
 const (
-	Row     = "connector-x:logs" // of a plugin that the site composes
-	Manager = "plugin-manager"   // the row of aiops/plugin-manager
-	OffRow  = "connector-x:off"  // added to the site but not mounted
-	Scope   = "acme/ledger"
+	Row         = "connector-x:logs"     // of a plugin that the site composes
+	Manager     = "plugin-manager"       // the row of aiops/plugin-manager
+	OffRow      = "connector-x:off"      // added to the site but not mounted
+	IdentityRow = "connector-x:identity" // an added row that says who a person is
+	Scope       = "acme/ledger"
 )
 
 // Stored is what a purge of Scope drops.
@@ -59,6 +60,8 @@ type Site struct {
 	Records func() []audit.Record
 	// Approve has somebody approve the purge of the scope that who asked for.
 	Approve func(t *testing.T, scope string, who identities.Caller)
+	// PutSecret has the store hold a secret of the plugin of Row.
+	PutSecret func()
 }
 
 // Mount mounts a provider on a root of its own.
@@ -337,7 +340,7 @@ func Run(t *testing.T, mount Mount) {
 			u.recorded(2)
 			u.left(2, pluginmanager.Purge, Scope, "purged", true)
 		})
-		rec.Run(t, "pluginmanager.O10 every call checks platform.plugins before any work", func(t *testing.T) {
+		rec.Run(t, "pluginmanager.O10 calls other than Wants check platform.plugins before any work", func(t *testing.T) {
 			u := use(t, mount)
 			_, _, dir := deftest.Consume(t, u.Root, tenants.Key)
 			ctx, who := tenantsfake.As(t.Context(), "default"), identitiesfake.Caller("default", "eve", true)
@@ -345,6 +348,9 @@ func Run(t *testing.T, mount Mount) {
 				t.Fatal(err)
 			}
 			for name, err := range u.all(identities.With(ctx, who)) {
+				if name == "Wants" { // this tenant administrator holds secrets.write
+					continue
+				}
 				if !errors.Is(err, tenants.ErrDenied) {
 					t.Errorf("%s by a tenant administrator: %v, want ErrDenied", name, err)
 				}
@@ -359,12 +365,20 @@ func Run(t *testing.T, mount Mount) {
 		rec.Run(t, "pluginmanager.O11 Site reports additions and only their mounted rows", func(t *testing.T) {
 			u := use(t, mount)
 			s, err := u.Manager.Site(u.asks())
-			if err != nil || len(s.Added) != 1 || s.Added[0].ID != Scope || len(s.Added[0].Rows) != 2 ||
-				!slices.ContainsFunc(s.Added[0].Rows, func(r operations.AddedRow) bool { return r.ID == OffRow && !r.Enabled }) ||
+			i := slices.IndexFunc(s.Added, func(a operations.Added) bool { return a.ID == Scope })
+			if err != nil || i < 0 || len(s.Added[i].Rows) != 2 ||
+				!slices.ContainsFunc(s.Added[i].Rows, func(r operations.AddedRow) bool { return r.ID == OffRow && !r.Enabled }) ||
 				len(s.Mounted) != 1 || s.Mounted[0].ID != Row || s.Mounted[0].State != kernel.Active {
 				t.Errorf("Site = %+v, %v; want addition %s with only %s mounted", s, err, Scope, Row)
 			}
 		})
+		rec.Run(t, "pluginmanager.O12 review and one act outlive the caller", func(t *testing.T) { use(t, mount).progress() })
+		rec.Run(t, "pluginmanager.O13 refused acts have records and no changes", func(t *testing.T) { use(t, mount).refusals() })
+		rec.Run(t, "pluginmanager.O14 an act can be undone once", func(t *testing.T) { use(t, mount).undo() })
+		rec.Run(t, "pluginmanager.O15 acts page in newest-first order", func(t *testing.T) { use(t, mount).pages() })
+		rec.Run(t, "pluginmanager.O16 settings and wants check their own permissions", func(t *testing.T) { use(t, mount).settingsPermissions() })
+		rec.Run(t, "pluginmanager.O17 configure keeps names in its record and can be undone", func(t *testing.T) { use(t, mount).configure() })
+		rec.Run(t, "pluginmanager.O18 configuring a plugin with a secret takes secrets.write", func(t *testing.T) { use(t, mount).secretConfigure() })
 	})
 	rec.Run(t, "guard", func(t *testing.T) {
 		rec.Run(t, "pluginmanager.G1 after release every method fails with ErrInactive", func(t *testing.T) {
@@ -401,5 +415,11 @@ func (u *user) all(ctx context.Context) map[string]error {
 	_, all["Disable"] = u.Disable(ctx, Row, nil)
 	_, all["Remove"] = u.Remove(ctx, u.ID, nil)
 	_, all["Purge"] = u.Purge(ctx, pluginmanager.PurgeRequest{Scope: Scope})
+	_, all["Review"] = u.Review(ctx, u.Spec, "")
+	_, all["Start"] = u.Start(ctx, pluginmanager.Ask{ID: actID(1), Do: pluginmanager.Install, Spec: u.Spec, Digest: u.Digest})
+	_, all["Settings"] = u.Settings(ctx, Row)
+	_, all["Wants"] = u.Wants(ctx, Scope)
+	_, all["Act"] = u.Act(ctx, actID(1))
+	_, all["Acts"] = u.Acts(ctx, "")
 	return all
 }

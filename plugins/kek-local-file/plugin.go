@@ -33,7 +33,7 @@ const ID = "aiops/kek-local-file"
 type Config struct {
 	// Key is the 32 bytes of the key as they are or their text in base64, normally the reference
 	// ${file:kek-key}. Whoever loses the file loses every secret.
-	Key string `json:"key"`
+	Key string `json:"key" title:"Key encryption key" description:"32-byte key, raw or base64-encoded, that protects the site's stored secrets." aiops:"secret"`
 }
 
 // Plugin is the row.

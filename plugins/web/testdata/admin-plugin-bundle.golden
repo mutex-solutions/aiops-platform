@@ -33,6 +33,7 @@
     <nav class="parts" aria-label="Admin">
       <a href="/ui/admin/plugins" aria-current="page">Plugins</a>
       <a href="/ui/admin/trust">Trust</a>
+      <a href="/ui/admin/activity">Activity</a>
       
     </nav>
     
@@ -44,12 +45,15 @@
 
 <div class="facts">
   <span class="mark ok">On</span>
+  
   <span>Of this release</span>
   
   
   
   
   
+  
+  <a href="/ui/admin/remove/aiops-chatops-slack">Switch off or remove</a>
 </div>
 <div class="split">
   <div class="lead stack">
@@ -57,29 +61,35 @@
 
     <section class="panel" aria-labelledby="settings">
       <h2 id="settings">Settings</h2>
+      <div class="body"><p class="quiet">Settings cannot be read now.</p></div>
       <dl class="paper">
         <div><dt><code>chatops-slack:identity</code></dt><dd>
           <p><code>workspace</code></p>
           <p class="quiet small">Set on this site</p>
         </dd></div>
       </dl>
-      <p class="foot">Their values are not shown yet.</p>
     </section>
 
     
 
-    <section class="panel" aria-labelledby="may">
-      <h2 id="may">What it may do</h2>
-      <dl class="paper">
-        
-        <div><dt>It is given</dt><dd><p><code>slack-token</code></p></dd></div>
-        
-      </dl>
-      <p class="foot">It asks for: <code>slack-token</code>. A tenant admin gives them.</p>
-    </section>
+    
+
+<section class="panel" aria-labelledby="may">
+  <h2 id="may">What it may do</h2>
+  <dl class="paper">
+    
+    <div><dt>It is given</dt><dd><p><code>slack-token</code></p></dd></div>
+    
+  </dl>
+  <p class="foot">It asks for: <code>slack-token</code>. A tenant admin gives them.</p>
+</section>
   </div>
 
   <div class="side stack">
+    <section class="panel" aria-labelledby="secret">
+      <h2 id="secret">Its secrets</h2>
+      <div class="body"><p>A tenant admin gives them. <a href="https://aiops.example.com/ui/admin/secrets/aiops-chatops-slack">Send them this link</a>.</p></div>
+    </section>
     <section class="panel" aria-labelledby="health">
       <h2 id="health">How it is</h2>
       <ul class="rows plain high">

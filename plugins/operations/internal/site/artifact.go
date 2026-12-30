@@ -13,6 +13,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/layers"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
 
@@ -36,6 +37,14 @@ func readArtifact(a *def.Added, home fs.FS, digest string) {
 			a.Signer, a.Index = rec.Signer, rec.Index
 		}
 	}
+	b, err := fs.ReadFile(home, "bundles/"+a.ID+"/plugin.yaml")
+	if err == nil {
+		Manifest(a, b)
+	}
+}
+
+// Manifest adds only the bounded publisher text that Site presents.
+func Manifest(a *def.Added, b []byte) {
 	var m struct {
 		Title, Description, Version, License, Source string
 		Publisher                                    struct{ ID, Name string }
@@ -44,8 +53,7 @@ func readArtifact(a *def.Added, home fs.FS, digest string) {
 		Registers                                    []struct{ Key string }
 		Capabilities                                 struct{ Network []string }
 	}
-	b, err := fs.ReadFile(home, "bundles/"+a.ID+"/plugin.yaml")
-	if err != nil || yaml.Unmarshal(b, &m) != nil {
+	if yaml.Unmarshal(b, &m) != nil {
 		return // keep the addition even if its manifest is no longer readable
 	}
 	a.Title, a.Description = text(m.Title), text(m.Description)
@@ -57,6 +65,34 @@ func readArtifact(a *def.Added, home fs.FS, digest string) {
 	for _, r := range m.Registers {
 		a.Registers = appendTexts(a.Registers, r.Key)
 	}
+}
+
+// Artifact describes the rows as written, before a profile can override them.
+func Artifact(id, digest, signer, index string, manifest, bundle []byte) def.Added {
+	a := newAdded(id)
+	a.Digest, a.Signer, a.Index = digest, signer, index
+	Manifest(&a, manifest)
+	var items []struct {
+		Insert []struct {
+			ID, Plugin string
+			Config     map[string]any
+		}
+	}
+	if yaml.Unmarshal(bundle, &items) != nil {
+		return a // the gate names the failure without exposing the bundle
+	}
+	l := launch.Layer{Number: 1}
+	for _, it := range items {
+		for _, row := range it.Insert {
+			r := addedRow(launch.Row{ID: text(def.Group(id) + ":" + row.ID), Plugin: text(row.Plugin), Config: row.Config, EnabledBy: l, ConfigBy: l}, "")
+			a.Rows = append(a.Rows, r)
+		}
+	}
+	return a
+}
+
+func newAdded(id string) def.Added {
+	return def.Added{ID: id, Rows: []def.AddedRow{}, Support: []string{}, Runtimes: []string{}, Registers: []string{}, Network: []string{}}
 }
 
 func appendTexts(dst []string, items ...string) []string {

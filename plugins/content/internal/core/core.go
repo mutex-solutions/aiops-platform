@@ -32,38 +32,38 @@ import (
 // Config is the row config.
 type Config struct {
 	// Sources are the repositories that hold runbooks of the tenant.
-	Sources plugin.Volatile[[]Source] `json:"sources" aiops:"tenant"`
+	Sources plugin.Volatile[[]Source] `json:"sources" title:"Runbook sources" description:"Repositories that provide runbooks for the tenant." aiops:"tenant"`
 	// Refresh is how old the copy of a repository is at most.
-	Refresh time.Duration `json:"refresh" default:"5m"`
+	Refresh time.Duration `json:"refresh" default:"5m" title:"Refresh interval" description:"Maximum age of a cached repository before it is refreshed."`
 	// Timeout bounds one read of a repository, and MaxBytes the size of its archive.
-	Timeout  time.Duration `json:"timeout" default:"30s"`
-	MaxBytes int64         `json:"maxBytes" default:"8388608"`
+	Timeout  time.Duration `json:"timeout" default:"30s" title:"Download timeout" description:"Maximum time to read one repository archive."`
+	MaxBytes int64         `json:"maxBytes" default:"8388608" title:"Archive size limit" description:"Maximum repository archive size in bytes."`
 }
 
 // Source is one repository, read as the archive that its forge serves of a branch.
 type Source struct {
 	// Name is the source in the names of its files, "source:<name>/<path in the repository>".
-	Name string `json:"name"`
+	Name string `json:"name" title:"Source name" description:"Name used to refer to files from this repository in runbooks."`
 	// Archive is the URL of the archive of the branch, a tar compressed with gzip. Every forge has one,
 	// such as https://git.example.com/api/v1/repos/ops/docs/archive/main.tar.gz.
-	Archive string `json:"archive"`
+	Archive string `json:"archive" title:"Archive URL" description:"URL the forge serves for a branch as a gzip-compressed tar archive."`
 	// Directory is the one in the repository that holds the runbooks, "" for the whole of it.
-	Directory string `json:"directory"`
+	Directory string `json:"directory" title:"Runbook directory" description:"Directory containing runbooks. Leave blank to use the repository root."`
 	// Pages is the URL that stands before the path of a file on its page for a person, and ends in a
 	// slash. By it a runbook has a link, and the address in an alert finds its runbook.
-	Pages string `json:"pages"`
-	Auth  Auth   `json:"auth"`
+	Pages string `json:"pages" title:"File page base URL" description:"URL prefix for links to files in the repository. End it with a slash."`
+	Auth  Auth   `json:"auth" title:"Repository authentication" description:"Choose the secret name and authentication scheme for downloads."`
 	// CA is the PEM text of the authorities to trust in place of those of the system.
-	CA string `json:"ca"`
+	CA string `json:"ca" title:"Trusted certificates" description:"PEM certificates to trust instead of the system certificate authorities."`
 }
 
 // Auth is the credential for a repository.
 type Auth struct {
 	// Secret is the name of the secret of the tenant that holds it, read for each read of the
 	// repository, "" for a public one.
-	Secret string `json:"secret"`
+	Secret string `json:"secret" title:"Credential secret name" description:"Name of the tenant secret to read for each download, not its value or a reference expression. Leave blank for a public repository."`
 	// Scheme is bearer, which is also what "" says, or basic for a secret that is user:password.
-	Scheme string `json:"scheme"`
+	Scheme string `json:"scheme" title:"Authentication scheme" description:"Bearer token authentication by default, or basic authentication with a username and password in the named secret."`
 }
 
 const maxSources = 20

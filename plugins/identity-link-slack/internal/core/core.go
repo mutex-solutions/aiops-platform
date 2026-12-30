@@ -33,30 +33,30 @@ const surface = "slack"
 type Config struct {
 	// PublicURL is the https address at which the browser of a person reaches the public listener of the
 	// site. Slack does not have to reach it.
-	PublicURL string `json:"publicURL"`
+	PublicURL string `json:"publicURL" title:"Public site URL" description:"HTTPS origin users open in their browsers. Leave blank to disable sign-in."`
 	// ClientID and ClientSecret are those of the Slack app, whose redirect URLs have
 	// <publicURL>/slack/link/slack.
-	ClientID     string `json:"clientID"`
-	ClientSecret string `json:"clientSecret"`
+	ClientID     string `json:"clientID" title:"Client ID" description:"OAuth client ID of the chat app; required when the public site URL is set."`
+	ClientSecret string `json:"clientSecret" title:"Client secret" description:"OAuth client secret of the chat app; required when the public site URL is set." aiops:"secret"`
 	// URL is the address of Slack: empty for https://slack.com, and another one for a workspace of a
 	// government.
-	URL string `json:"url"`
+	URL string `json:"url" title:"Server URL" description:"Server of this workspace. Leave blank for the public one."`
 	// SignIn is the way in to the site.
-	SignIn SignIn `json:"signIn"`
+	SignIn SignIn `json:"signIn" title:"Site sign-in" description:"Identity provider settings used to link a person of the site to a chat user."`
 }
 
 // SignIn names the identity provider of the tenant, whose tokens a row identity-oidc checks.
 type SignIn struct {
 	// Issuer is that of the row identity-oidc, and ClientID and ClientSecret those of a client there whose
 	// redirect URLs have <publicURL>/slack/link/site. A public client has no secret.
-	Issuer       string `json:"issuer"`
-	ClientID     string `json:"clientID"`
-	ClientSecret string `json:"clientSecret"`
+	Issuer       string `json:"issuer" title:"Identity provider issuer" description:"Issuer URL matching the site's identity provider; required when sign-in is enabled."`
+	ClientID     string `json:"clientID" title:"Site client ID" description:"OAuth client ID registered for the site's sign-in callback; required when sign-in is enabled."`
+	ClientSecret string `json:"clientSecret" title:"Site client secret" description:"OAuth client secret for site sign-in. Leave blank for a public client." aiops:"secret"`
 	// Scopes are asked for beside openid.
-	Scopes []string `json:"scopes"`
+	Scopes []string `json:"scopes" title:"Additional scopes" description:"List scopes to request in addition to openid; leave empty for openid alone."`
 	// Token says which token the site takes: id_token, whose audience is the client, or access_token, for
 	// an API that has an audience of its own.
-	Token string `json:"token" default:"id_token"`
+	Token string `json:"token" default:"id_token" title:"Token type" description:"Defaults to id_token for the client audience; choose access_token for a separate API audience."`
 }
 
 // Validate names a field and never its value: one may be a secret.

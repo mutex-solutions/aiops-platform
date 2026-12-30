@@ -33,6 +33,7 @@
     <nav class="parts" aria-label="Admin">
       <a href="/ui/admin/plugins" aria-current="page">Plugins</a>
       <a href="/ui/admin/trust">Trust</a>
+      <a href="/ui/admin/activity">Activity</a>
       
     </nav>
     
@@ -45,11 +46,14 @@
 <div class="facts">
   <span class="mark ok">On</span>
   
+  
   <span>Version 1.1.0</span>
   <span>By Brinewood</span>
   <span>Apache-2.0</span>
   
   
+  
+  <a href="/ui/admin/remove/acme/runbooks">Switch off or remove</a>
 </div>
 <div class="split">
   <div class="lead stack">
@@ -57,13 +61,13 @@
 
     <section class="panel" aria-labelledby="settings">
       <h2 id="settings">Settings</h2>
+      <div class="body"><p class="quiet">Settings cannot be read now.</p></div>
       <dl class="paper">
         <div><dt><code>runbooks</code></dt><dd>
           <p>No settings</p>
           <p class="quiet small">Set with the plugin</p>
         </dd></div>
       </dl>
-      <p class="foot">Their values are not shown yet.</p>
     </section>
 
     <section class="panel" aria-labelledby="knows">
@@ -81,29 +85,32 @@
     </section>
 
     <section class="panel" aria-labelledby="what">
-      <h2 id="what">What the publisher says</h2>
-      <div class="body">
-        <p class="finding as-written">The runbooks of checkout, search and stock</p>
-        <p class="quiet small">Source: <code>https://code.brinewood.example/runbooks</code><br>Help: <code>help@brinewood.example</code>, <code>https://help.brinewood.example</code></p>
-      </div>
-      <p class="foot">A signature says who made it and that nobody changed it since. It does not say that it is good.</p>
-    </section>
+  <h2 id="what">What the publisher says</h2>
+  <div class="body">
+    
+    <p class="finding as-written">The runbooks of checkout, search and stock</p>
+    
+    <p class="quiet small">Source: <code>https://code.brinewood.example/runbooks</code><br>Help: <code>help@brinewood.example</code>, <code>https://help.brinewood.example</code></p>
+  </div>
+  <p class="foot">A signature says who made it and that nobody changed it since. It does not say that it is good.</p>
+</section>
 
-    <section class="panel" aria-labelledby="may">
-      <h2 id="may">What it may do <span>By its description, version 1.1.0</span></h2>
-      <dl class="paper">
-        
-        <div><dt>It adds</dt><dd><p>runbooks</p></dd></div>
-        <div><dt>It reaches</dt><dd><p>Nothing on the network, by its description</p></dd></div>
-        
-        
-        <div><dt>It runs as</dt><dd><p>Settings and texts, and no code of its own</p></dd></div>
-      </dl>
-      
-    </section>
+<section class="panel" aria-labelledby="may">
+  <h2 id="may">What it may do <span>By its description, version 1.1.0</span></h2>
+  <dl class="paper">
+    
+    <div><dt>It adds</dt><dd><p>runbooks</p></dd></div>
+    <div><dt>It reaches</dt><dd><p>Nothing on the network, by its description</p></dd></div>
+    
+    
+    <div><dt>It runs as</dt><dd><p>Settings and texts, and no code of its own</p></dd></div>
+  </dl>
+  
+</section>
   </div>
 
   <div class="side stack">
+    
     <section class="panel" aria-labelledby="health">
       <h2 id="health">How it is</h2>
       <ul class="rows plain high">

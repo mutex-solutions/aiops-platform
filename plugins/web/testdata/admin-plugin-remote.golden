@@ -33,6 +33,7 @@
     <nav class="parts" aria-label="Admin">
       <a href="/ui/admin/plugins" aria-current="page">Plugins</a>
       <a href="/ui/admin/trust">Trust</a>
+      <a href="/ui/admin/activity">Activity</a>
       
     </nav>
     
@@ -45,11 +46,14 @@
 <div class="facts">
   <span class="mark">Switched off</span>
   
+  
   <span>Version 1.4.0</span>
   <span>By Brinewood</span>
   
   
   
+  
+  <a href="/ui/admin/remove/acme/queue-reader">Switch off or remove</a>
 </div>
 <div class="split">
   <div class="lead stack">
@@ -59,18 +63,30 @@
         <li class="done"><p>Trusted</p></li>
         <li class="done"><p>Installed</p></li>
         
+        <li><div><p><strong>Its settings</strong></p>
+          
+          
+          <p><a class="button" href="#settings">Open its settings</a></p>
+        </div></li>
+        
+        <li><div><p><strong>Its secrets</strong>: <code>broker-token</code></p>
+          <p><span class="mark warn">You cannot do this step</span></p><p>A tenant admin gives them. Send them this link:</p><p><a href="https://aiops.example.com/ui/admin/secrets/acme/queue-reader">https://aiops.example.com/ui/admin/secrets/acme/queue-reader</a></p>
+        </div></li>
+        
         <li><div><p>Its process has not been started.</p>
           <p>Use <code>aiopsctl plugin start acme/queue-reader</code> on the machine of the site.</p>
         </div></li>
         <li><div><p>Still switched off:</p>
-          <p><code>aiopsctl plugin enable queue-reader:queue</code></p><p><code>aiopsctl plugin enable queue-reader:inspect</code></p>
+          <p><code>queue-reader:queue</code></p><p><code>queue-reader:inspect</code></p>
+          
+          <div class="actions"><button class="button" type="button" disabled>Switch it on</button><span class="quiet small">Start its process first.</span></div>
         </div></li>
       </ol>
-      <p class="foot">It asks for: <code>broker-token</code>. A tenant admin gives them.</p>
     </section>
 
     <section class="panel" aria-labelledby="settings">
       <h2 id="settings">Settings</h2>
+      <div class="body"><p class="quiet">Settings cannot be read now.</p></div>
       <dl class="paper">
         <div><dt><code>queue-reader:queue</code></dt><dd>
           <p><code>endpoint</code>, <code>token</code></p>
@@ -80,7 +96,6 @@
           <p class="quiet small">Set with the plugin</p>
         </dd></div>
       </dl>
-      <p class="foot">Their values are not shown yet.</p>
     </section>
 
     <section class="panel" aria-labelledby="knows">
@@ -99,29 +114,35 @@
     </section>
 
     <section class="panel" aria-labelledby="what">
-      <h2 id="what">What the publisher says</h2>
-      <div class="body">
-        <p class="finding as-written">Shows what is waiting in the broker.</p>
-        
-      </div>
-      <p class="foot">A signature says who made it and that nobody changed it since. It does not say that it is good.</p>
-    </section>
+  <h2 id="what">What the publisher says</h2>
+  <div class="body">
+    
+    <p class="finding as-written">Shows what is waiting in the broker.</p>
+    
+    
+  </div>
+  <p class="foot">A signature says who made it and that nobody changed it since. It does not say that it is good.</p>
+</section>
 
-    <section class="panel" aria-labelledby="may">
-      <h2 id="may">What it may do <span>By its description, version 1.4.0</span></h2>
-      <dl class="paper">
-        
-        <div><dt>It adds</dt><dd><p>Functions for investigations</p><p>Functions from connectors</p></dd></div>
-        <div><dt>It reaches</dt><dd><p>the address in its setting <code>endpoint</code></p><p><code>help.brinewood.example</code></p></dd></div>
-        
-        <div><dt>It is given</dt><dd><p><code>broker-token</code></p></dd></div>
-        <div><dt>It runs as</dt><dd><p>A process of its own, beside the server</p></dd></div>
-      </dl>
-      
-    </section>
+<section class="panel" aria-labelledby="may">
+  <h2 id="may">What it may do <span>By its description, version 1.4.0</span></h2>
+  <dl class="paper">
+    
+    <div><dt>It adds</dt><dd><p>Functions for investigations</p><p>Functions from connectors</p></dd></div>
+    <div><dt>It reaches</dt><dd><p>the address in its setting <code>endpoint</code></p><p><code>help.brinewood.example</code></p></dd></div>
+    
+    <div><dt>It is given</dt><dd><p><code>broker-token</code></p></dd></div>
+    <div><dt>It runs as</dt><dd><p>A process of its own, beside the server</p></dd></div>
+  </dl>
+  
+</section>
   </div>
 
   <div class="side stack">
+    <section class="panel" aria-labelledby="secret">
+      <h2 id="secret">Its secrets</h2>
+      <div class="body"><p>A tenant admin gives them. <a href="https://aiops.example.com/ui/admin/secrets/acme/queue-reader">Send them this link</a>.</p></div>
+    </section>
     <section class="panel" aria-labelledby="health">
       <h2 id="health">How it is</h2>
       <ul class="rows plain high">

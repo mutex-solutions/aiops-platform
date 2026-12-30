@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package core is the manager behind plugins/plugin-manager: core.go holds the row and runs an
-// operation, journal.go the audit rows and the events, and purge.go a purge and its approval.
+// operation, journal.go the audit rows and the events, acts.go the acts, and purge.go a purge and its approval.
 package core
 
 import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -30,6 +30,7 @@ import (
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
+	secrets "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -42,7 +43,7 @@ const (
 )
 
 // Apply provides the manager on c, whose activations share j.
-func Apply(c *kernel.Context, j *Journal) error {
+func Apply(c *kernel.Context, j *Journal, registries []operations.Registry) error {
 	cmd := launch.CmdlineKey.Of(c)
 	home, _ := cmd.Flag("home") // with none the library refuses, by a usage error
 	profile, _ := cmd.Flag("profile")
@@ -50,15 +51,20 @@ func Apply(c *kernel.Context, j *Journal) error {
 	patches, _ := cmd.Flag("patch")
 	m := &manager{act: c, ops: operations.Key.Of(c), queue: reload.Key.Of(c), inventory: plugininventory.Key.Of(c), index: pluginindex.Key.Of(c),
 		rows: composition.Key.Of(c), chain: audit.Key.Of(c), platform: sql.PlatformKey.Of(c), log: kernel.LoggerKey.Of(c).For(c),
-		home: home, profile: profile, journal: j, authz: tenants.AuthzKey.Of(c)}
-	m.caller = operations.Caller{Dial: m.dial, Trust: trust, Patches: lines(patches)}
-	// None of the four is a need: the row serves the rest without them.
+		home: home, profile: profile, journal: j, authz: tenants.AuthzKey.Of(c), expiryChanged: make(chan struct{}, 1),
+		progress: make(map[string]def.Act), progressWake: make(chan struct{}, 1)}
+	m.acts = actStore{db: m.platform}
+	m.caller = operations.Caller{Dial: m.dial, Trust: trust, Patches: lines(patches), Registries: registries}
+	// None is a need: the row serves the rest without them.
 	m.dialer.on = c.When([]kernel.Dep{kernel.Need(dialer.Key)}, func(w *kernel.Context) error { return m.dialer.hold(w, dialer.Key.Of(w)) })
 	m.stores.on = c.When([]kernel.Dep{kernel.Need(durable.PurgeKey)}, func(w *kernel.Context) error { return m.stores.hold(w, durable.PurgeKey.Of(w)) })
 	m.floor.on = c.When([]kernel.Dep{kernel.Need(approval.Key)}, func(w *kernel.Context) error { return m.floor.hold(w, approval.Key.Of(w)) })
 	m.uses.on = c.When([]kernel.Dep{kernel.Need(limiter.Key)}, func(w *kernel.Context) error { return m.uses.hold(w, limiter.Key.Of(w)) })
+	m.secrets.on = c.When([]kernel.Dep{kernel.Need(secrets.AdminKey)}, func(w *kernel.Context) error { return m.secrets.hold(w, secrets.AdminKey.Of(w)) })
 	changed := def.Changed.Bind(c)
 	c.Go("plugin-manager journal", func(ctx context.Context) error { m.write(ctx, changed); return nil })
+	c.Go("plugin-manager acts", m.keepActs)
+	c.Go("plugin-manager act progress", m.writeProgress)
 	return def.Key.Provide(c, view{m})
 }
 
@@ -105,20 +111,18 @@ type manager struct {
 	home, profile string
 	caller        operations.Caller // of each call: how this process dials, and what it was started with
 	journal       *Journal
+	acts          actStore
+	actWrites     sync.Mutex // joins an insert to the journal before startup can close it
+	expiryChanged chan struct{}
+	progressMu    sync.Mutex
+	progress      map[string]def.Act
+	progressWake  chan struct{}
 
-	dialer maybe[dialer.Dialer]
-	stores maybe[durable.Purge]
-	floor  maybe[approval.Approval]
-	uses   maybe[limiter.Limiter]
-}
-
-// dial is how the library reaches a registry or an index: with no credential, and not at all while
-// there is no dialer.
-func (m *manager) dial(ctx context.Context, network, address string) (net.Conn, error) {
-	if d := m.dialer.get(ctx); d != nil {
-		return (*d).DialContext(ctx, network, address)
-	}
-	return nil, fmt.Errorf("%w: no dialer is composed, and the kernel reaches a registry or an index through it alone: aiopsctl pulls the artifact on the host (ADR-067 decision 4)", operations.ErrRefused)
+	dialer  maybe[dialer.Dialer]
+	stores  maybe[durable.Purge]
+	floor   maybe[approval.Approval]
+	uses    maybe[limiter.Limiter]
+	secrets maybe[secrets.Admin]
 }
 
 // view is what the key serves.
@@ -137,6 +141,13 @@ func (c carried) Value(key any) any {
 	return c.of.Value(key)
 }
 
+func requestValues(ctx context.Context) context.Context {
+	if c, ok := ctx.(carried); ok {
+		return context.WithoutCancel(c.of)
+	}
+	return context.WithoutCancel(ctx)
+}
+
 // end is what a function of track came to.
 type end[T any] struct {
 	v   T
@@ -146,11 +157,21 @@ type end[T any] struct {
 // track runs fn on a goroutine of the row, with the values of ctx and until the activation ends, or
 // returns kernel.ErrInactive where that is unloading already, which Context.Go panics with.
 func track[T any](m *manager, ctx context.Context, fn func(context.Context) (T, error)) (done chan end[T], err error) {
+	return trackFor(m, ctx, tenants.ManagePlugins, fn)
+}
+
+func trackFor[T any](m *manager, ctx context.Context, p tenants.Permission, fn func(context.Context) (T, error)) (done chan end[T], err error) {
+	if m.act.Std().Err() != nil {
+		return nil, kernel.ErrInactive
+	}
 	who, ok := identities.FromContext(ctx)
-	if !ok {
+	if !ok || who.Subject() == "" {
 		return nil, def.ErrCaller
 	}
-	if err := m.authz.Check(ctx, who.Subject(), tenants.ManagePlugins); err != nil {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err := m.authz.Check(ctx, who.Subject(), p); err != nil {
 		return nil, err
 	}
 	defer func() {
@@ -169,9 +190,13 @@ func track[T any](m *manager, ctx context.Context, fn func(context.Context) (T, 
 
 // read is track for a request that changes nothing, and that ends with ctx too.
 func read[T any](v view, ctx context.Context, fn func(context.Context) (T, error)) (T, error) {
+	return readFor(v, ctx, tenants.ManagePlugins, fn)
+}
+
+func readFor[T any](v view, ctx context.Context, p tenants.Permission, fn func(context.Context) (T, error)) (T, error) {
 	var none T
 	stop := make(chan context.CancelFunc, 1)
-	done, err := track(v.m, ctx, func(ctx context.Context) (T, error) {
+	done, err := trackFor(v.m, ctx, p, func(ctx context.Context) (T, error) {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		stop <- cancel
@@ -200,7 +225,7 @@ func (v view) List(ctx context.Context) ([]plugininventory.Row, error) {
 func (v view) Site(ctx context.Context) (def.Site, error) {
 	m := v.m
 	return read(v, ctx, func(ctx context.Context) (def.Site, error) {
-		site, err := m.ops.Site(ctx, operations.SiteRequest{Caller: m.caller, Home: m.home, Profile: m.profile})
+		site, err := m.site(ctx)
 		if err != nil {
 			return def.Site{}, err
 		}
@@ -218,6 +243,17 @@ func (v view) Site(ctx context.Context) (def.Site, error) {
 	})
 }
 
+func (m *manager) site(ctx context.Context) (operations.Site, error) {
+	return m.ops.Site(ctx, operations.SiteRequest{Caller: m.callerFor(ctx), Home: m.home, Profile: m.profile})
+}
+
+func (m *manager) callerFor(ctx context.Context) operations.Caller {
+	c := m.caller
+	who, ok := identities.FromContext(ctx)
+	c.Actor, c.Person = who.Subject(), ok && !identities.IsSiteOperator(who)
+	return c
+}
+
 func (v view) Search(ctx context.Context, query string) ([]operations.Found, error) {
 	return read(v, ctx, func(ctx context.Context) ([]operations.Found, error) { return v.m.index.Search(ctx, query) })
 }
@@ -227,7 +263,19 @@ func (v view) Inspect(ctx context.Context, spec, index string) (operations.Inspe
 		if err := noPath(spec); err != nil {
 			return operations.Inspected{}, err
 		}
-		return v.m.ops.Inspect(ctx, operations.SpecRequest{Caller: v.m.caller, Home: v.m.home, Spec: spec, Index: index})
+		out, err := v.m.ops.Inspect(ctx, operations.SpecRequest{Caller: v.m.callerFor(ctx), Home: v.m.home, Spec: spec, Index: index})
+		return out, named(err)
+	})
+}
+
+func (v view) Review(ctx context.Context, spec, index string) (def.Review, error) {
+	m := v.m
+	return read(v, ctx, func(ctx context.Context) (def.Review, error) {
+		if err := noPath(spec); err != nil {
+			return def.Review{}, err
+		}
+		out, err := m.ops.Review(ctx, operations.ReviewRequest{Caller: m.callerFor(ctx), Home: m.home, Profile: m.profile, Spec: spec, Index: index})
+		return out, named(err)
 	})
 }
 
@@ -258,48 +306,106 @@ func (v view) Drained(ctx context.Context) ([]wire.Drained, error) {
 
 func (v view) Install(ctx context.Context, r def.InstallRequest, told def.Told) (operations.Change, error) {
 	target := r.Spec
-	if r.Spec != "" || r.Incoming == "" {
-		if err := noPath(r.Spec); err != nil {
-			return operations.Change{}, err
-		}
-	} else {
+	if r.Spec == "" && r.Incoming != "" {
 		target = r.Incoming
 	}
-	return v.m.change(ctx, def.Install, target, r.AcceptLoss, told, func(ctx context.Context, c operations.Caller) (operations.Change, error) {
-		return v.m.ops.Install(ctx, operations.InstallRequest{Caller: c, Home: v.m.home, Profile: v.m.profile, Spec: r.Spec, Index: r.Index, Incoming: r.Incoming})
-	})
+	return v.m.change(ctx, changeRequest{do: def.Install, target: target, spec: r.Spec, index: r.Index, incoming: r.Incoming}, r.AcceptLoss, told, nil)
 }
 
 func (v view) Enable(ctx context.Context, row string, told def.Told, acceptLoss ...string) (operations.Change, error) {
-	return v.m.change(ctx, def.Enable, row, acceptLoss, told, func(ctx context.Context, c operations.Caller) (operations.Change, error) {
-		return v.m.ops.Enable(ctx, operations.RowRequest{Caller: c, Home: v.m.home, Profile: v.m.profile, Row: row})
-	})
+	return v.m.change(ctx, changeRequest{do: def.Enable, target: row, rows: []string{row}}, acceptLoss, told, nil)
 }
 
 func (v view) Disable(ctx context.Context, row string, told def.Told, acceptLoss ...string) (operations.Change, error) {
-	return v.m.change(ctx, def.Disable, row, acceptLoss, told, func(ctx context.Context, c operations.Caller) (operations.Change, error) {
-		return v.m.ops.Disable(ctx, operations.RowRequest{Caller: c, Home: v.m.home, Profile: v.m.profile, Row: row})
-	})
+	return v.m.change(ctx, changeRequest{do: def.Disable, target: row, rows: []string{row}}, acceptLoss, told, nil)
 }
 
 func (v view) Remove(ctx context.Context, id string, told def.Told, acceptLoss ...string) (operations.Change, error) {
-	return v.m.change(ctx, def.Remove, id, acceptLoss, told, func(ctx context.Context, c operations.Caller) (operations.Change, error) {
-		return v.m.ops.Remove(ctx, operations.RemoveRequest{Caller: c, Home: v.m.home, Profile: v.m.profile, ID: id})
-	})
+	return v.m.change(ctx, changeRequest{do: def.Remove, target: id}, acceptLoss, told, nil)
+}
+
+type changeRequest struct {
+	do, target, spec, index, incoming, digest string
+	rows                                      []string
+	settings                                  []operations.RowConfig
+	on                                        bool
+	keep, back                                string
+}
+
+func (m *manager) callChange(ctx context.Context, c operations.Caller, q changeRequest) (operations.Change, error) {
+	switch q.do {
+	case def.Install:
+		ch, err := m.ops.Install(ctx, operations.InstallRequest{Caller: c, Home: m.home, Profile: m.profile, Spec: q.spec, Index: q.index, Incoming: q.incoming, Digest: q.digest})
+		return ch, named(err)
+	case def.Enable, def.Disable:
+		r := operations.RowRequest{Caller: c, Home: m.home, Profile: m.profile, Row: q.rows[0], More: q.rows[1:]}
+		if q.do == def.Enable {
+			return m.ops.Enable(ctx, r)
+		}
+		return m.ops.Disable(ctx, r)
+	case def.Remove:
+		return m.ops.Remove(ctx, operations.RemoveRequest{Caller: c, Home: m.home, Profile: m.profile, ID: q.target})
+	case def.Configure:
+		return m.ops.Configure(ctx, operations.ConfigureRequest{Caller: c, Home: m.home, Profile: m.profile, Rows: q.settings, On: q.on, Keep: q.keep, Back: q.back})
+	}
+	return operations.Change{}, operations.ErrUsage
 }
 
 // change runs an operation of the library that submits. told hears it on the goroutine of the
 // caller, and no more once the method has returned.
-func (m *manager) change(ctx context.Context, command, target string, acceptLoss []string, told def.Told, fn func(context.Context, operations.Caller) (operations.Change, error)) (operations.Change, error) {
-	results := make(chan def.Result, 2)   // one of each submission
-	who, _ := identities.FromContext(ctx) // run refuses a request of nobody
+func (m *manager) change(ctx context.Context, q changeRequest, acceptLoss []string, told def.Told, act *activity) (operations.Change, error) {
+	results := make(chan def.Result, 2) // one of each submission
 	queue := &following{Reload: m.queue, j: m.journal}
-	caller := m.caller
-	caller.Reload, caller.Actor, caller.AcceptLoss, caller.Told = queue, who.Subject(), acceptLoss, func(r def.Result) { results <- r }
-	return run(m, ctx, command, target, results, told, queue, func(ctx context.Context) (operations.Change, entry, error) {
-		ch, err := fn(ctx, caller)
-		return ch, ended(command, target, ch, err), err
+	caller := m.callerFor(ctx)
+	caller.Reload, caller.AcceptLoss, caller.Told = queue, acceptLoss, func(r def.Result) { results <- r }
+	return run(m, ctx, q.do, q.target, results, told, queue, act != nil, func(ctx context.Context, ready error) (operations.Change, entry, error) {
+		if act != nil {
+			return m.performAct(ctx, act, caller, queue, ready)
+		}
+		if ready != nil {
+			return operations.Change{}, entry{}, ready
+		}
+		if q.do == def.Install && (q.spec != "" || q.incoming == "") {
+			if err := noPath(q.spec); err != nil {
+				return operations.Change{}, ended(q.do, "", operations.Change{}, err), err
+			}
+		}
+		ch, err := m.callChange(ctx, caller, q)
+		return ch, ended(q.do, q.target, ch, err), err
 	})
+}
+
+// execute joins the same turn and journal for a call that waits and an act that does not.
+func execute[T any](m *manager, std, work context.Context, queue *following, fn func(context.Context, error) (T, entry, error)) (T, error) {
+	if queue != nil {
+		defer queue.done()
+	}
+	var ready error
+	select {
+	case m.journal.turn <- struct{}{}:
+		defer func() { <-m.journal.turn }()
+		if ready = m.journal.settled(work, 0); ready == nil && work.Err() != nil {
+			ready = work.Err()
+		}
+	case <-work.Done():
+		ready = work.Err()
+	}
+	v, e, err := fn(work, ready)
+	if e.record.Action != "" {
+		who, _ := identities.FromContext(std)
+		e.record.Actor = who.Subject()
+		if e.awaits {
+			e.from = requestValues(std)
+		}
+		if late := m.journal.add(std, e); late != nil {
+			if e.change.Operation == def.Configure {
+				m.log.Warn("the audit row of an operation is late", "operation", e.change.Operation, "target", e.change.Target)
+			} else {
+				m.log.Warn("the audit row of an operation is late", "operation", e.change.Operation, "target", e.change.Target, "error", late)
+			}
+		}
+	}
+	return v, err
 }
 
 // run runs an operation of who stands in ctx on a goroutine of the row, which goes on when ctx
@@ -308,15 +414,11 @@ func (m *manager) change(ctx context.Context, command, target string, acceptLoss
 // ctx. One that was submitted a moment ago has its id told first, or its answer given. It ends with the
 // activation. The entry that fn returns is on the chain, or known to be late, before the operation is
 // answered, and queue is told then.
-func run[T any](m *manager, ctx context.Context, command, target string, results chan def.Result, told def.Told, queue *following, fn func(context.Context) (T, entry, error)) (T, error) {
+func run[T any](m *manager, ctx context.Context, command, target string, results chan def.Result, told def.Told, queue *following, onRow bool, fn func(context.Context, error) (T, entry, error)) (T, error) {
+	if onRow { // Start is already on a tracked goroutine of this row.
+		return execute(m, ctx, ctx, queue, fn)
+	}
 	var none T
-	who, ok := identities.FromContext(ctx)
-	if !ok || who.Subject() == "" {
-		return none, def.ErrCaller
-	}
-	if !oneLine(target) {
-		return none, fmt.Errorf("%w: %s takes one line of text of at most %d bytes", operations.ErrUsage, command, maxText)
-	}
 	var stop context.CancelFunc
 	begun := make(chan struct{})
 	done, err := track(m, ctx, func(std context.Context) (T, error) {
@@ -324,19 +426,10 @@ func run[T any](m *manager, ctx context.Context, command, target string, results
 		work, stop = context.WithCancel(std)
 		defer stop()
 		close(begun)
-		if err := m.journal.settled(work, 0); err != nil {
-			return none, err
+		if !oneLine(target) {
+			return none, fmt.Errorf("%w: %s takes one line of text of at most %d bytes", operations.ErrUsage, command, maxText)
 		}
-		v, e, err := fn(work)
-		ctx := std // the record of an operation that ended with its caller is written too
-		e.record.Actor = who.Subject()
-		if late := m.journal.add(ctx, e); late != nil {
-			m.log.Warn("the audit row of an operation is late", "operation", command, "target", target, "error", late)
-		}
-		if queue != nil {
-			queue.done()
-		}
-		return v, err
+		return execute(m, std, work, queue, fn)
 	})
 	if err != nil {
 		return none, err
@@ -381,16 +474,12 @@ func run[T any](m *manager, ctx context.Context, command, target string, results
 	}
 }
 
-// noPath refuses a spec that is a path of the host, which no request may name (ADR-067 decision 4). The name of
-// a bundle of the release is none.
+// noPath refuses a host path or userinfo before the spec can enter a record (ADR-067 decision 4).
 func noPath(spec string) error {
-	if operations.BundleName(spec) {
+	if _, _, ok := operations.IndexSpec(spec); ok || operations.BundleName(spec) || operations.OCISpec(spec) {
 		return nil
 	}
-	if _, _, ok := operations.IndexSpec(spec); !ok && (!strings.HasPrefix(spec, "oci://") || !oneLine(spec)) {
-		return fmt.Errorf("%w: %q is no spec: oci:// and a reference, <id>@<version> of an index, or a bundle of the release", operations.ErrUsage, spec)
-	}
-	return nil
+	return fmt.Errorf("%w: use a registry reference without credentials, <id>@<version> of an index, or a bundle of the release", operations.ErrUsage)
 }
 
 func oneLine(s string) bool {

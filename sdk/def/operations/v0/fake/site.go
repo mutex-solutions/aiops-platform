@@ -33,3 +33,16 @@ func (s served) Site(ctx context.Context, r operations.SiteRequest) (operations.
 		}}, nil
 	})
 }
+
+func (s served) Review(ctx context.Context, r operations.ReviewRequest) (operations.Review, error) {
+	return do(s, "Review", func() (operations.Review, error) {
+		if err := cmp.Or(ctx.Err(), homeOf(r.Home), operations.ProfileName(r.Profile)); err != nil {
+			return operations.Review{}, err
+		}
+		answer, ok := s.f.cfg.Reviews[r.Spec]
+		if !ok {
+			return operations.Review{}, operations.ErrUnreachable
+		}
+		return answer, nil
+	})
+}

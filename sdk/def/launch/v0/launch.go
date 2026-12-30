@@ -121,6 +121,9 @@ type Row struct {
 	EnabledBy  Layer `json:"-" yaml:"-"`
 	ConfigBy   Layer `json:"-" yaml:"-"`
 	InsertedBy Layer `json:"-" yaml:"-"`
+	// ConfigFields, added at 0.11, has the layer of each field at the top of the config once a patch used set, and
+	// is nil before that, where ConfigBy stands for all of them (ADR-059, the addition of 2026-12-30).
+	ConfigFields map[string]Layer `json:"-" yaml:"-"`
 }
 
 // Composition is one immutable composed tree: rows in final order, parents before

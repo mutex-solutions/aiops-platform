@@ -418,8 +418,9 @@ func TestToolboxIsTheBox(t *testing.T) {
 	_, _, errRead := tb.ReadManifest(ctx, launch.ManifestRequest{})
 	_, errShipped := tb.Shipped(ctx)
 	_, errRelease := tb.Release(ctx, "")
+	_, errParse := tb.ParseConfig(ctx, nil, false)
 	for name, err := range map[string]error{"Render": errRender, "Gate": errGate, "ReadManifest": errRead,
-		"Shipped": errShipped, "Release": errRelease} {
+		"Shipped": errShipped, "Release": errRelease, "ParseConfig": errParse} {
 		if !errors.Is(err, launch.ErrNotCarried) {
 			t.Errorf("%s with no Box = %v, want ErrNotCarried", name, err)
 		}

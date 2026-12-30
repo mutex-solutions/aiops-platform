@@ -184,6 +184,37 @@ func openLines(g GateResult) []string {
 	return out
 }
 
+func TestAuthorAPICompatibilityAtBoot(t *testing.T) {
+	for _, tc := range []struct {
+		need, served string
+		want         bool
+	}{
+		{"0.6", "0.6", true},
+		{"0.7", "0.7", true},
+		{"0.6", "0.7", true},
+		{"0.5", "0.7", false},
+		{"0.7", "0.6", false},
+		{"0.6", "0.8", false},
+	} {
+		t.Run(tc.need+" on "+tc.served, func(t *testing.T) {
+			requires := fmt.Sprintf(`requires: {pluginApi: %q, definitions: {}}`, tc.need)
+			m, err := ReadManifest("plugin.yaml", []byte(manifestText("o/plain", requires)), ManifestLenient)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := gate{in: GateInput{Entry: EntryBoot, Dist: &Distribution{Serves: Serves{PluginAPI: tc.served}}}}
+			got := g.versions(ComposedRow{Row: Row{ID: "plain"}}, &subject{man: m}, "o/plain")
+			if tc.want {
+				if len(got) != 0 {
+					t.Errorf("check 1 denied compatible author API: %v", got)
+				}
+			} else if len(got) != 1 || got[0].Check != CheckManifest || got[0].Rule != RuleAuthorAPI {
+				t.Errorf("check 1 did not deny incompatible author API: %v", got)
+			}
+		})
+	}
+}
+
 func TestGateS2aChecksAtBoot(t *testing.T) {
 	every := func(check int, rule Rule) []string {
 		var out []string

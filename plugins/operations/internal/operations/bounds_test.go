@@ -24,6 +24,7 @@ import (
 	"oras.land/oras-go/v2/content/oci"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/layers"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/repos"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
@@ -154,7 +155,7 @@ func TestReferrersAreBoundedAcrossPages(t *testing.T) {
 			}
 			_, _ = w.Write(b)
 		}))
-		repo, err := remoteRepo(caller(), strings.TrimPrefix(srv.URL, "http://")+"/acme/x")
+		repo, err := repos.Open(caller(), strings.TrimPrefix(srv.URL, "http://")+"/acme/x")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -184,7 +185,7 @@ func TestAStalledAnswerFailsSoon(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	resp, err := registryClient(200 * time.Millisecond).Do(req)
+	resp, err := repos.Client(200 * time.Millisecond).Do(req)
 	if err == nil {
 		_, err = io.ReadAll(resp.Body)
 		resp.Body.Close()
@@ -210,7 +211,7 @@ func TestAnUnansweringRegistryFailsSoon(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	resp, err := registryClient(200 * time.Millisecond).Do(req)
+	resp, err := repos.Client(200 * time.Millisecond).Do(req)
 	if err == nil {
 		resp.Body.Close()
 	}

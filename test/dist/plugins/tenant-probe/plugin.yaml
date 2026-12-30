@@ -27,7 +27,7 @@ configSchema:
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     durable: ["0.2"]
     tenants: ["0.3"]

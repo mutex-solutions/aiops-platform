@@ -95,8 +95,10 @@
 # (ADR-073 decision 21). compatibleFrom stays 0.1. Suite revision 9 has the case in O23.
 # It also adds Row.InsertedBy so Site can tell which bundle brought a row (decision 23).
 # 0.10 adds Trust to RenderRequest and GateRequest for a site trust.yaml outside the home (ADR-073 decision 19).
+# 0.11 adds Row.ConfigFields, the layer of each field of a config that a patch wrote with set (ADR-073 decision 21).
+# It also adds Toolbox.ParseConfig, the reader of a config that a form brings (ADR-073 decision 15).
 key: launch
-version: "0.10"
+version: "0.11"
 stability: preview
 class:
   profileContext: {provider: bound, consumer: bound}

@@ -28,7 +28,7 @@ durable:
   - {catalog: 1913104ab8922c11ae64442820084386bba6be4ba344f6c5f9cdee7ccbc87d3e, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
   - {kind: kv}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     sql: ["0.2"]
     tenants: ["0.3"]

@@ -165,6 +165,50 @@ def test_a_nested_marker_is_found_where_the_subschema_stands():
     }
 
 
+def test_field_metadata_annotates_the_schema_without_changing_decoding():
+    """Manager help and secret metadata belong to each field, including nested fields."""
+    from aiops_sdk import Volatile
+
+    _schema = schema()
+    inner = config(
+        [
+            ("alias", str, dataclasses.field(metadata={"title": "Alias", "description": "", "unrelated": None})),
+            ("token", Volatile[str], dataclasses.field(metadata={"x-aiops-secret": True})),
+        ]
+    )
+    outer = config([("accounts", list[inner], dataclasses.field(metadata={"description": "Remote accounts"}))])
+    accounts = _schema.derive(outer)["properties"]["accounts"]
+    assert accounts["description"] == "Remote accounts"
+    assert accounts["items"]["properties"] == {
+        "alias": {"type": "string", "title": "Alias", "description": ""},
+        "token": {"type": "string", "x-aiops-secret": True, "x-aiops-volatile": True},
+    }
+    assert _schema.volatile_paths(outer) == (("accounts", "*", "token"),)
+    decoded = _schema.decode(outer, {"accounts": [{"alias": "test", "token": "resolved"}]})
+    assert decoded == outer(accounts=[inner(alias="test", token="resolved")])
+
+
+@pytest.mark.parametrize(
+    "annotation, key, value",
+    [
+        (str, "title", True),
+        (str, "description", None),
+        (str, "x-aiops-secret", False),
+        (str, "x-aiops-secret", None),
+        (str, "x-aiops-secret", 1),
+        (str, "x-aiops-secret", "true"),
+        (int, "x-aiops-secret", True),
+        (list[str], "x-aiops-secret", True),
+    ],
+)
+def test_bad_field_metadata_names_the_path_and_keyword(annotation, key, value):
+    """Invalid metadata is refused before it reaches the manifest, at the annotated field."""
+    _schema = schema()
+    inner = config([("value", annotation, dataclasses.field(metadata={key: value}))])
+    with pytest.raises(_schema.SchemaError, match=rf"config\.inner\.value: {key}"):
+        _schema.derive(config([("inner", inner)]))
+
+
 #: REFUSALS name each annotation that the map refuses (ADR-048 decision 35).
 REFUSALS = (
     "a mapping keyed by an int",

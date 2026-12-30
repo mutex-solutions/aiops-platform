@@ -40,3 +40,14 @@ error request	{"text":"operations: usage: an operation has a number","causes":["
 error submission	{"text":"submission","causes":["submission"]}
 error unavailable	{"text":"no durable row serves this process, so it reaches no store","causes":["unavailable"]}
 error git	{"text":"a --patch file controls the row","causes":["git"]}
+error gate	{"text":"the artifact does not fit this release or profile","causes":["gate"]}
+error installed	{"text":"the id is already installed","causes":["installed"]}
+error key-changed	{"text":"the id came by another key before","causes":["key-changed"]}
+error not-added	{"text":"the site did not add this row","causes":["not-added"]}
+error taken-down	{"text":"an index of the site took this digest down","causes":["taken-down"]}
+error two-people	{"text":"this takes two people","causes":["two-people"]}
+error unreachable	{"text":"the registry does not give it","causes":["unreachable"]}
+error untrusted	{"text":"no trusted key signed this artifact for its id","causes":["untrusted"]}
+error changed	{"text":"somebody changed these settings meanwhile","causes":["changed"]}
+error config	{"text":"the settings do not hold","causes":["config"]}
+error secrets-write	{"text":"changing the settings needs secrets.write","causes":["secrets-write"]}

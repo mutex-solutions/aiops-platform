@@ -36,13 +36,13 @@ type LabelMap []Rule
 // Rule takes the first label of From that is not empty.
 type Rule struct {
 	// To is a canonical label, "" where Kind is set.
-	To   string   `json:"to"`
-	From []string `json:"from"`
+	To   string   `json:"to" title:"Destination label" description:"Canonical label to write from the matched value; leave blank when setting an entity kind instead."`
+	From []string `json:"from" title:"Source labels" description:"List the source label names in order; if none has a value, this rule writes nothing."`
 	// Kind makes the value the name of an entity of that kind, placed by the canonical labels: a
 	// host is one of the form ext.
-	Kind entity.Kind `json:"kind"`
+	Kind entity.Kind `json:"kind" title:"Entity kind" description:"Entity kind, such as service or host, to name from the matched value; leave blank when writing a destination label."`
 	// StripPort takes the port off the value.
-	StripPort bool `json:"stripPort"`
+	StripPort bool `json:"stripPort" title:"Strip port" description:"Remove a trailing port from the matched value; leave off to keep the value as received."`
 }
 
 // CheckDefault returns an error that matches ErrMap for a map that no family may ship.

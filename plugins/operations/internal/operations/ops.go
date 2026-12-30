@@ -106,6 +106,9 @@ func (l Library) Home(_ context.Context, r def.HomeRequest) (def.Home, error) {
 	if err != nil {
 		return def.Home{}, err
 	}
+	if r.IndexesOnly {
+		return def.Home{Indexes: t.Listed()}, nil
+	}
 	out := def.Home{Signers: t.Signers, Distributions: t.Dists, AllowUnsigned: t.Allow, Indexes: t.Listed()}
 	profiles := h.glob("profiles/*/profile.yaml")
 	for _, p := range profiles {
@@ -189,6 +192,9 @@ func (l Library) Settle(ctx context.Context, r def.SettleRequest) (def.Change, e
 	stays, err := h.restore(ctx)
 	if err != nil {
 		return def.Change{}, fmt.Errorf("operation %d ended as %s; the restore stopped, and the next writer restores %s: %w", r.ID, end.Status, h.path(snapshotDir), err)
+	}
+	if r.Stage != nil {
+		r.Stage(def.StageRestored)
 	}
 	return def.Change{Notes: append([]string{fmt.Sprintf("restored the home from its snapshot, since operation %d ended as %s", r.ID, end.Status)}, stays...)}, nil
 }

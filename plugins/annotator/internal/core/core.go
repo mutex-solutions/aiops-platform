@@ -30,29 +30,29 @@ import (
 // Config is the row config.
 type Config struct {
 	// URL is where the API of the dashboard server begins, http or https, such as http://dashboard-ui:3000.
-	URL string `json:"url"`
+	URL string `json:"url" title:"Dashboard server URL" description:"HTTP or HTTPS base URL of the dashboard API."`
 	// Auth is the credential for it.
-	Auth Auth `json:"auth"`
+	Auth Auth `json:"auth" title:"Dashboard authentication" description:"Select the secret that holds the dashboard service account token."`
 	// CA is the PEM text of the authorities to trust in place of those of the system.
-	CA string `json:"ca"`
+	CA string `json:"ca" title:"Trusted certificates" description:"PEM certificates to trust instead of the system certificate authorities."`
 	// Timeout bounds one call.
-	Timeout time.Duration `json:"timeout" default:"10s"`
+	Timeout time.Duration `json:"timeout" default:"10s" title:"Request timeout" description:"Maximum time for one dashboard API request."`
 	// Pages are the links of the annotations.
-	Pages Pages `json:"pages"`
+	Pages Pages `json:"pages" title:"Annotation links" description:"Page templates for incident and change links in annotations."`
 }
 
 // Auth is the credential for the server.
 type Auth struct {
 	// Secret is the name of the secret of the tenant, in the scope of this row, that holds the token of a
 	// service account of its organisation. It is read for each write (00-decisions.md section 5.4).
-	Secret string `json:"secret" default:"annotation-token"`
+	Secret string `json:"secret" default:"annotation-token" title:"Token secret name" description:"Name of the tenant secret holding the dashboard token, not its value or a reference expression."`
 }
 
 // Pages are the pages of an incident and of a change, as Annotation.Link takes them, with {id} in the
 // place of the id. The defaults are the dashboards of aiops-dashboards. "" is no link.
 type Pages struct {
-	Incident string `json:"incident" default:"/d/aiops-incident?var-incident={id}"`
-	Change   string `json:"change" default:"/d/aiops-changes?var-change={id}"`
+	Incident string `json:"incident" default:"/d/aiops-incident?var-incident={id}" title:"Incident page" description:"Incident page template. Use {id} for the incident ID or leave blank to omit the link."`
+	Change   string `json:"change" default:"/d/aiops-changes?var-change={id}" title:"Change page" description:"Change page template. Use {id} for the change ID or leave blank to omit the link."`
 }
 
 // Validate checks a config.

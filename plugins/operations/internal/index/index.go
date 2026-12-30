@@ -232,15 +232,25 @@ func (d *Document) Resolve(id, version string) (Resolved, error) {
 	r := p.release(version)
 	switch {
 	case r == nil && version == "":
-		return Resolved{}, fmt.Errorf("%w: the index %s lists no version of %s that was not taken down", ErrNotListed, d.Name, p.ID)
+		err := fmt.Errorf("%w: the index %s lists no version of %s that was not taken down", ErrNotListed, d.Name, p.ID)
+		if len(p.Versions) != 0 {
+			out.Release = p.Versions[0]
+			return out, allTaken{err}
+		}
+		return Resolved{}, err
 	case r == nil:
 		return Resolved{}, fmt.Errorf("%w: the index %s lists no %s@%s", ErrNotListed, d.Name, p.ID, version)
 	case r.Yanked != "":
-		return Resolved{}, fmt.Errorf("%w: %s@%s: %s", ErrYanked, p.ID, version, r.Yanked)
+		out.Release = *r // review still needs the artifact identity of a refused version
+		return out, fmt.Errorf("%w: %s@%s: %s", ErrYanked, p.ID, version, r.Yanked)
 	}
 	out.Release = *r
 	return out, nil
 }
+
+type allTaken struct{ error }
+
+func (e allTaken) Unwrap() []error { return []error{ErrYanked, e.error} }
 
 func (d *Document) plugin(id string) (Plugin, bool) {
 	i, ok := slices.BinarySearchFunc(d.Plugins, id, func(p Plugin, id string) int { return strings.Compare(p.ID, id) })

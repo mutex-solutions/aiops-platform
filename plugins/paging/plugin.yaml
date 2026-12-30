@@ -87,7 +87,7 @@ durable:
   - {class: notify, kind: jobKind, name: settle}
   - {class: reconcile, kind: jobKind, name: turn}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     clock: ["0.1"]
     composition: ["0.4"]

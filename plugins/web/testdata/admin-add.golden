@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Add by address - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>
+<body data-now="2026-12-29T03:12:04Z">
+<a class="skip" href="#main">Go to the content</a>
+<div class="frame">
+  <header class="bar">
+    <a class="brand" href="/ui/">aiops</a>
+    <button class="button open-menu" type="button" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Main">
+      <ul>
+        <li class="apart"><a href="/ui/admin/plugins" aria-current="page">Admin</a></li>
+        
+      </ul>
+      <div class="me">
+        <p><strong>root</strong></p>
+        <p class="quiet">in acme</p>
+        <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>
+      </div>
+    </nav>
+  </header>
+  <main class="page" id="main">
+    <div class="notice news" id="news" role="status" hidden><p><strong>This page has news.</strong> Nothing moves until you ask for it.</p><div class="actions"><a class="button" href="">Show it</a></div></div>
+    <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
+    <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
+    <nav class="parts" aria-label="Admin">
+      <a href="/ui/admin/plugins" aria-current="page">Plugins</a>
+      <a href="/ui/admin/trust">Trust</a>
+      <a href="/ui/admin/activity">Activity</a>
+      
+    </nav>
+    
+<div class="head">
+  <div><a class="up" href="/ui/admin/plugins">Plugins</a><h1>Add by address</h1></div>
+  <p class="quiet small">As of <time data-asof datetime="2026-12-29T03:12:04Z">29 Dec, 03:12 UTC</time></p>
+</div>
+<hr class="horizon">
+<div class="split">
+  <section class="lead panel" aria-labelledby="where">
+    <h2 id="where">Where is it?</h2>
+    <form class="body" method="post" action="/ui/admin/add">
+      <div class="field">
+        <label for="spec"><strong>Address of the plugin</strong></label>
+        <input class="code" id="spec" name="spec" value="oci://registry.shop.example/plugins/till-watch:0.3.0" aria-describedby="spec-help" autocomplete="off" spellcheck="false" required>
+        
+        <p class="quiet small" id="spec-help">As its maker gave it to you: an <code>oci://</code> address in a registry, or a name and version such as <code>pellgrove/queue-reader@1.4.0</code> that one of your catalogues lists.</p>
+      </div>
+      <div class="actions"><button class="button primary" type="submit">Read what it is</button></div>
+      <p class="quiet small">The server then reads the description of the plugin. You decide on the next page.</p>
+    </form>
+  </section>
+  <section class="side panel" aria-labelledby="needs">
+    <h2 id="needs">What has to be so</h2>
+    <div class="body small">
+      <p><strong>The server can read the registry.</strong> It asks without a password, and reaches none inside your network.</p>
+      <p>For another one, whoever runs the server names it in <code>registries</code>, with a password that can only pull: in the values of the chart, or with <code>prepare.sh</code>.</p>
+      <p><strong>This site trusts who signed it.</strong> <a href="/ui/admin/trust">See whom it trusts</a></p>
+    </div>
+  </section>
+  <section class="rest panel" aria-labelledby="write">
+    <h2 id="write">You have none yet?</h2>
+    <div class="body">
+      <p>Whoever writes it starts with these commands. They make a key and write a skeleton for the first version.</p>
+      <pre class="log">aiopsctl key generate shop
+aiopsctl plugin new signals shop/till-watch --lang python
+cd till-watch</pre>
+      <p>After writing the plugin, they check it as this site will and put it into their registry:</p>
+      <pre class="log">aiopsctl plugin check ./
+aiopsctl plugin pack --out artifact
+aiopsctl plugin sign --key ../shop.key --out artifact
+aiopsctl plugin push registry.shop.example/plugins/till-watch --out artifact
+aiopsctl key show ../shop.pub</pre>
+      <p><strong>Then you need three things from that person:</strong> the address that the push printed, the file <code>shop.pub</code>, and the fingerprint that the last command prints. Take the fingerprint by another way than the file, on the phone for example.</p>
+      <p class="small"><a href="https://github.com/mutex-solutions/aiops-platform/blob/main/docs/plugins/write-and-publish.md">How to write a plugin</a></p>
+    </div>
+  </section>
+</div>
+
+  </main>
+</div>
+</body>
+</html>

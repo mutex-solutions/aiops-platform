@@ -304,7 +304,9 @@ func (g *gate) versions(r ComposedRow, s *subject, what string) []RowResult {
 	if slices.Contains(s.man.Runtimes, "inproc") && slices.Contains(s.man.Runtimes, "remote") {
 		f(CheckManifest, RuleAuthorAPI, "runtimes lists inproc and remote together, a pair that no step serves yet (ADR-048 decision 45)")
 	}
-	if q.PluginAPI != "" && !minorServed(q.PluginAPI, serves.PluginAPI, "") {
+	if !hasSchemaSettingsAPI(serves.PluginAPI) && schemaHasSettings(s.man.ConfigSchema) {
+		f(CheckManifest, RuleAuthorAPI, "%s", schemaSettingsAPIReq)
+	} else if q.PluginAPI != "" && !authorAPIServed(q.PluginAPI, serves.PluginAPI) {
 		f(CheckManifest, RuleAuthorAPI, "requires.pluginApi %s is not the author API %s that the distribution serves", q.PluginAPI, serves.PluginAPI)
 	}
 	for _, name := range slices.Sorted(maps.Keys(q.Definitions)) {
@@ -431,6 +433,12 @@ func (g *gate) servedKey(key string, major int) (ServedDefinition, KeyClass) {
 		}
 	}
 	return ServedDefinition{}, KeyClass{}
+}
+
+// authorAPIServed applies the minor rule without the definitions' compatibleFrom.
+// The 0.7 config schema annotations are additive to 0.6 (ADR-073 decision 14).
+func authorAPIServed(need, served string) bool {
+	return minorServed(need, served, "") || need == "0.6" && served == "0.7"
 }
 
 // minorServed is the minor rule of check 2 (08-profiles-roadmap-adrs.md:498): the same

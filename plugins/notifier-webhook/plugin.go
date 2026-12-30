@@ -74,18 +74,18 @@ type Config struct {
 	// URL is where the notices of the tenant go, http or https. It is often a credential, so it
 	// may be ${secret:webhook-url}, and no error or log line holds it. With none the tenant gets no
 	// notice, and a page still reaches a recipient whose address is a URL.
-	URL plugin.Volatile[string] `json:"url" aiops:"tenant"`
+	URL plugin.Volatile[string] `json:"url" title:"Webhook URL" description:"HTTP or HTTPS delivery URL supplied by the receiver; leave blank to skip notices to this webhook." aiops:"tenant,secret"`
 	// Preset is the form of the body for the service at the URL: discord, or teams, the incoming webhooks of the
 	// two. With none the body is the JSON object of this product. A form goes with the url: a tenant that sets its
 	// own url sets its own form, and one that does not has that of the site.
-	Preset plugin.Volatile[string] `json:"preset" aiops:"tenant"`
+	Preset plugin.Volatile[string] `json:"preset" title:"Payload preset" description:"Choose discord or teams. Leave blank for the platform's JSON payload or use a custom template." aiops:"tenant"`
 	// Template is the body for any other service: a text of JSON with {{title}}, {{body}}, {{fields}}, {{severity}},
 	// {{kind}}, {{class}}, {{pillar}}, {{incidentKey}}, {{id}}, {{sentAt}} or {{recipient}} inside its strings.
-	Template plugin.Volatile[string] `json:"template" aiops:"tenant"`
+	Template plugin.Volatile[string] `json:"template" title:"Payload template" description:"Custom JSON body with placeholders such as {{title}} and {{body}}; leave blank to use the preset or standard payload." aiops:"tenant"`
 	// Timeout bounds one request, its answer included.
-	Timeout time.Duration `json:"timeout" default:"10s"`
+	Timeout time.Duration `json:"timeout" default:"10s" title:"Request timeout" description:"Maximum time for a webhook request and its response; defaults to 10s."`
 	// Receives are the classes that the row takes: incidents, approvals, digests, pages.
-	Receives []string `json:"receives"`
+	Receives []string `json:"receives" title:"Notification classes" description:"Choose incidents, approvals, digests, or pages; an empty list sends none."`
 }
 
 func validate(cfg *Config) error {

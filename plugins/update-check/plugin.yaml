@@ -32,10 +32,10 @@ durable:
   - {catalog: dd572720179c667d258f1ac31b4d42ef61daa86c213c1e33a79530d4ea0dde26, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [installation], version: 1}
   - {class: reconcile, kind: jobKind, name: look}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     clock: ["0.1"]
     dialer: ["0.1"]
     jobs: ["0.2"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     sql: ["0.2"]

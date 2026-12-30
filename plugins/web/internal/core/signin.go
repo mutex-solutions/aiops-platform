@@ -17,6 +17,7 @@ import (
 	nethttp "net/http"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -44,8 +45,8 @@ const (
 
 // seal has the two keys that come from the client secret.
 type seal struct {
-	aead cipher.AEAD // of a sign-in under way
-	mac  []byte      // of the tag of a session
+	aead cipher.AEAD // of a sign-in under way and the forms kept apart from it
+	mac  []byte      // of the tags of a session and its proof
 }
 
 func newSeal(secret string) (seal, error) {
@@ -72,6 +73,7 @@ type flow struct {
 	Nonce    string    `json:"n"`
 	To       string    `json:"t"`
 	Until    time.Time `json:"u"`
+	Act      *actFlow  `json:"a,omitempty"` // only a POST can begin this kind of sign-in
 }
 
 func (s seal) close(f flow) (string, error) {
@@ -169,19 +171,27 @@ func cookie(name, value string, maxAge int) *nethttp.Cookie {
 
 // start sends the browser to the issuer.
 func (r *row) start(w nethttp.ResponseWriter, q *nethttp.Request) {
+	r.beginSignIn(w, q, flow{To: below(q.URL.Query().Get("to"))})
+}
+
+func (r *row) beginSignIn(w nethttp.ResponseWriter, q *nethttp.Request, f flow) {
 	_, conf, err := r.discover(oidc.ClientContext(q.Context(), r.way.http))
-	f := flow{State: rand.Text(), Verifier: oauth2.GenerateVerifier(), Nonce: rand.Text(), To: below(q.URL.Query().Get("to")), Until: r.clk.Now().Add(goodFor)}
+	f.State, f.Verifier, f.Nonce, f.Until = rand.Text(), oauth2.GenerateVerifier(), rand.Text(), r.clk.Now().Add(goodFor)
 	var text string
 	if err == nil {
 		text, err = r.seal.close(f)
 	}
 	if err != nil {
 		r.log.WarnContext(q.Context(), "a sign-in cannot begin", "error", err)
-		r.door(w, nethttp.StatusBadGateway, door{Says: "The sign-in service does not answer. Try again in a moment."})
+		r.signInMessage(w, q, f, told{nethttp.StatusBadGateway, "The sign-in service does not answer. Try again in a moment."})
 		return
 	}
+	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(f.Verifier), oidc.Nonce(f.Nonce)}
+	if f.Act != nil {
+		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"), oauth2.SetAuthURLParam("max_age", strconv.Itoa(int(freshFor/time.Second))))
+	}
 	nethttp.SetCookie(w, cookie(flowCookie, text, int(goodFor.Seconds())))
-	nethttp.Redirect(w, q, conf.AuthCodeURL(f.State, oauth2.S256ChallengeOption(f.Verifier), oidc.Nonce(f.Nonce)), nethttp.StatusSeeOther)
+	nethttp.Redirect(w, q, conf.AuthCodeURL(f.State, opts...), nethttp.StatusSeeOther)
 }
 
 // told is an end of a sign-in that the person can read.
@@ -197,7 +207,17 @@ func (t told) Error() string { return t.says }
 // bounds how often it is asked. No code, cookie or token reaches the log.
 func (r *row) back(w nethttp.ResponseWriter, q *nethttp.Request) {
 	nethttp.SetCookie(w, cookie(flowCookie, "", -1))
-	to, err := r.finish(oidc.ClientContext(q.Context(), r.way.http), w, q)
+	var f flow
+	if c, err := q.Cookie(flowCookie); err == nil {
+		if opened, err := r.seal.open(c.Value); err == nil {
+			f = opened
+		}
+	}
+	if f.Act != nil && !r.cfg.Administration {
+		nethttp.NotFound(w, q)
+		return
+	}
+	to, err := r.finish(oidc.ClientContext(q.Context(), r.way.http), w, q, f)
 	if err == nil {
 		nethttp.Redirect(w, q, to, nethttp.StatusSeeOther)
 		return
@@ -206,28 +226,31 @@ func (r *row) back(w nethttp.ResponseWriter, q *nethttp.Request) {
 	if !errors.As(err, &end) {
 		r.log.WarnContext(q.Context(), "a sign-in failed", "error", err)
 	}
-	r.door(w, end.code, door{Says: end.says})
+	r.signInMessage(w, q, f, end)
 }
 
-func (r *row) finish(ctx context.Context, w nethttp.ResponseWriter, q *nethttp.Request) (string, error) {
-	var f flow
-	c, err := q.Cookie(flowCookie)
-	if err == nil {
-		f, err = r.seal.open(c.Value)
+func (r *row) signInMessage(w nethttp.ResponseWriter, q *nethttp.Request, f flow, end told) {
+	if f.Act != nil {
+		r.bareMessage(w, q, end.code, "Sign-in not finished", end.says)
+	} else {
+		r.door(w, end.code, door{Says: end.says})
 	}
+}
+
+func (r *row) finish(ctx context.Context, w nethttp.ResponseWriter, q *nethttp.Request, f flow) (string, error) {
 	v := q.URL.Query()
-	if err != nil || !r.clk.Now().Before(f.Until) || f.State == "" || subtle.ConstantTimeCompare([]byte(v.Get("state")), []byte(f.State)) != 1 {
+	if !r.clk.Now().Before(f.Until) || f.State == "" || subtle.ConstantTimeCompare([]byte(v.Get("state")), []byte(f.State)) != 1 {
 		return "", told{nethttp.StatusBadRequest, "This sign-in did not begin in this browser, or it took too long. Sign in again."}
 	}
 	code := v.Get("code")
 	if code == "" {
 		return "", told{nethttp.StatusBadRequest, "The sign-in was not finished. Sign in again."}
 	}
-	credential, err := r.exchange(ctx, code, f)
+	token, err := r.exchange(ctx, code, f)
 	if err != nil {
 		return "", err
 	}
-	by, err := r.who(q.Context(), credential)
+	by, err := r.who(q.Context(), token.credential)
 	if err != nil {
 		return "", err
 	}
@@ -246,6 +269,11 @@ func (r *row) finish(ctx context.Context, w nethttp.ResponseWriter, q *nethttp.R
 	random := rand.Text()
 	as, stop := context.WithTimeout(tenants.With(q.Context(), h), storeTime)
 	defer stop()
+	value := by.Tenant() + "." + random
+	value += "." + r.seal.tag(value)
+	if f.Act != nil {
+		return r.finishAct(w, q, as, by, f, token, random, value, kept)
+	}
 	if err := r.kv.Set(as, kvKey(random), kept, r.cfg.Session); err != nil {
 		return "", err
 	}
@@ -253,19 +281,24 @@ func (r *row) finish(ctx context.Context, w nethttp.ResponseWriter, q *nethttp.R
 	if err := r.end(q); err != nil {
 		r.log.WarnContext(q.Context(), "the session before this sign-in cannot be ended", "error", err)
 	}
-	value := by.Tenant() + "." + random
-	nethttp.SetCookie(w, cookie(sessionCookie, value+"."+r.seal.tag(value), int(r.cfg.Session.Seconds())))
+	nethttp.SetCookie(w, cookie(sessionCookie, value, int(r.cfg.Session.Seconds())))
 	if f.To == "" {
 		return root, nil
 	}
 	return f.To, nil
 }
 
+// signed is the token that the site takes, and the ID token of the same sign-in.
+type signed struct {
+	credential string
+	id         *oidc.IDToken
+}
+
 // exchange gives the code to the issuer, checks the ID token, and returns the token that the site takes.
-func (r *row) exchange(ctx context.Context, code string, f flow) (credential string, err error) {
+func (r *row) exchange(ctx context.Context, code string, f flow) (_ signed, err error) {
 	free := r.way.places.take(r.clk.Now())
 	if free == nil {
-		return "", told{nethttp.StatusServiceUnavailable, "Too many sign-ins come back at once. Sign in again in a moment."}
+		return signed{}, told{nethttp.StatusServiceUnavailable, "Too many sign-ins come back at once. Sign in again in a moment."}
 	}
 	defer func() {
 		at := r.clk.Now()
@@ -276,21 +309,21 @@ func (r *row) exchange(ctx context.Context, code string, f flow) (credential str
 	}()
 	p, conf, err := r.discover(ctx)
 	if err != nil {
-		return "", err
+		return signed{}, err
 	}
 	t, err := conf.Exchange(ctx, code, oauth2.VerifierOption(f.Verifier))
 	if err != nil {
-		return "", errors.New("the issuer gives no token: " + brief(err))
+		return signed{}, errors.New("the issuer gives no token: " + brief(err))
 	}
 	raw, _ := t.Extra("id_token").(string)
 	id, err := p.Verifier(&oidc.Config{ClientID: r.cfg.ClientID, Now: r.clk.Now}).Verify(ctx, raw)
 	if err != nil || subtle.ConstantTimeCompare([]byte(id.Nonce), []byte(f.Nonce)) != 1 {
-		return "", errors.New("the ID token does not verify, or is not of this sign-in")
+		return signed{}, errors.New("the ID token does not verify, or is not of this sign-in")
 	}
-	if r.cfg.Token == "id_token" {
-		return raw, nil
+	if r.cfg.Token != "id_token" {
+		raw = t.AccessToken
 	}
-	return t.AccessToken, nil
+	return signed{raw, id}, nil
 }
 
 // who hands the token to the verifiers of the site, as in a request with that token: they alone say whose it

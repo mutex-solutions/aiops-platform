@@ -36,11 +36,11 @@ durable:
   - {class: reconcile, kind: jobKind, name: seal}
   - {digest: 2390bc1c4498c57e945e860b820360d78e46c146e87d6e23b538da1ddef21688, key: audit, kind: definitionOwned, name: audit_chain, version: 1}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     audit: ["0.1"]
     clock: ["0.1"]
     jobs: ["0.2"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     metrics: ["0.1"]
     sql: ["0.2"]

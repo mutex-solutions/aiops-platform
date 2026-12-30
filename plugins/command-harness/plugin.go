@@ -49,7 +49,7 @@ type Config struct {
 	// URL is the address of the internal listener of the site, as this host reaches it.
 	URL string `json:"url"`
 	// TokenFile is the absolute path of the file that holds the token of the administrator.
-	TokenFile string `json:"tokenFile"`
+	TokenFile string `json:"tokenFile" title:"Administrator token file" description:"Absolute path of the file containing the administrator's API token." aiops:"secret"`
 }
 
 // Plugin is the row.

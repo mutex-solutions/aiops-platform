@@ -28,7 +28,7 @@ configSchema:
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     credentials: ["0.1"]
     executors: ["0.1"]

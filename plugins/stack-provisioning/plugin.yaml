@@ -39,32 +39,51 @@ configSchema:
   properties:
     alertRouter:
       additionalProperties: false
+      description: Tenant alert routing and external delivery settings.
       properties:
         ca:
           default: ""
+          description: PEM certificates to trust for the ingestion endpoint if it does not use a system-trusted certificate.
+          title: Trusted ingestion certificates
           type: string
         groupInterval:
           default: 1m
+          description: Alert router interval between sends for the same heartbeat group.
           pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
+          title: Heartbeat group interval
           type: string
         ingest:
           default: ""
+          description: Alert webhook URL as seen by the router. Leave blank to retain the site's default routing.
+          title: Alert ingestion URL
           type: string
         platformHealth:
           default: ""
+          description: External HTTPS webhook or receiver YAML for kernel outage alerts; leave blank to omit the external receiver.
+          title: Platform health receiver
           type: string
+          x-aiops-secret: true
         repeatInterval:
           default: 30s
+          description: Alert router interval at which to repeat an unchanged heartbeat alert.
           pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
+          title: Heartbeat repeat interval
           type: string
+      title: Tenant alert router
       type: object
     ca:
+      description: PEM certificates to trust instead of the system certificate authorities for calls to the gateway.
+      title: Trusted gateway certificates
       type: string
     gateway:
+      description: HTTPS origin of the gateway's internal listener, with no path.
+      title: Gateway URL
       type: string
     timeout:
       default: 10s
+      description: Maximum time for one call to a store.
       pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
+      title: Store request timeout
       type: string
   type: object
 durable:
@@ -74,7 +93,7 @@ durable:
   - {kind: external, name: profiles-store}
   - {kind: external, name: traces-store}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     clock: ["0.1"]
     composition: ["0.4"]
@@ -82,7 +101,7 @@ requires:
     durable: ["0.2"]
     gateway: ["0.1"]
     kv: ["0.2"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     oncallproviders: ["0.1"]
     signals: ["0.1"]
     tenantlifecycle: ["0.1"]

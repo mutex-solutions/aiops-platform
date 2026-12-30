@@ -33,7 +33,7 @@ import (
 type Config struct {
 	// Clusters are the clusters that the row makes leases for, by the name that the reference of a
 	// target has.
-	Clusters map[string]Cluster `json:"clusters"`
+	Clusters map[string]Cluster `json:"clusters" title:"Clusters" description:"Clusters that can issue leases, keyed by the cluster name used in target references."`
 }
 
 // Cluster is one cluster, with its lease issuer: the token of an account that may ask for tokens of
@@ -41,16 +41,16 @@ type Config struct {
 type Cluster struct {
 	// Address is the https URL of the API server. With an account it may be left out: then it is the
 	// cluster that the kernel runs in.
-	Address string `json:"address"`
+	Address string `json:"address" title:"API address" description:"HTTPS address of the API server. With a mounted service account, leave blank to use the local cluster."`
 	// Authority is the certificate of the authority of the server, in PEM. With none it is the ca.crt
 	// of the account, or else an authority of the system.
-	Authority string `json:"authority"`
+	Authority string `json:"authority" title:"Trusted certificates" description:"PEM certificate of the API server's certificate authority. Leave blank to use the service account CA or the system trust store."`
 	// Issuer is the name of the secret that holds the token of the issuer: that of the tenant of the
 	// call in the scope of this row, read for each lease.
-	Issuer string `json:"issuer"`
+	Issuer string `json:"issuer" title:"Issuer secret name" description:"Name of the tenant secret that holds the lease issuer's token, not its value or a reference expression."`
 	// Account is, in place of issuer, the directory where the Secret of the issuer is mounted, with
 	// token and ca.crt. It serves the tenant of a site with one and no other.
-	Account string `json:"account"`
+	Account string `json:"account" title:"Service account directory" description:"Absolute directory containing the lease issuer's token and certificate; leave blank when using a named secret." aiops:"secret"`
 }
 
 // inCluster is the address of the API server for a pod, whose certificate every cluster has.

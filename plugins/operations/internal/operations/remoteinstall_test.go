@@ -23,6 +23,7 @@ import (
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content/oci"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/repos"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
@@ -729,7 +730,7 @@ func handSpec(t *testing.T, p *publisher, subject string) (string, string) {
 		t.Fatal(err)
 	}
 	// The layout holds no image, so the artifact and its referrers are copied alone.
-	repo, err := remoteRepo(caller(), p.reg.Host+"/echo-remote")
+	repo, err := repos.Open(caller(), p.reg.Host+"/echo-remote")
 	if err == nil {
 		src, desc, oerr := openLayout(t.Context(), out)
 		if err = oerr; err == nil {

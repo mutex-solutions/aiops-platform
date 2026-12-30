@@ -29,10 +29,10 @@ const (
 // Config is the row config.
 type Config struct {
 	// Pillars are the ids of the pillars whose runs get the tool.
-	Pillars []string `json:"pillars"`
+	Pillars []string `json:"pillars" title:"Pillars" description:"Pillars whose runs can use the metrics query tool."`
 	// LinkTemplate makes the link of an answer to a page for a person, "" for none: a URL in which
 	// {operation}, {query}, {from} and {to} stand for those of the call.
-	LinkTemplate string `json:"linkTemplate"`
+	LinkTemplate string `json:"linkTemplate" title:"Query result link" description:"URL template for a result page. Use {operation}, {query}, {from}, and {to}, or leave blank to omit links."`
 }
 
 // The bounds of ADR-053 decision 9. A step is at least minStep and the range over maxSteps.

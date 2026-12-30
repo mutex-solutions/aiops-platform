@@ -49,7 +49,7 @@ type Config struct {
 	URL string `json:"url"`
 	// TokenFile is the absolute path of the file that holds the token of the operator, read at
 	// each call.
-	TokenFile string `json:"tokenFile"`
+	TokenFile string `json:"tokenFile" title:"Operator token file" description:"Absolute path of the file containing the operator's API token, read for each call." aiops:"secret"`
 }
 
 // Plugin is the row.

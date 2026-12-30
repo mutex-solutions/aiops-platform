@@ -45,28 +45,28 @@ const maxSkew = 5 * time.Minute
 // Config is the row config.
 type Config struct {
 	// Issuer is the issuer as its tokens name it, byte for byte: https, or http on this host.
-	Issuer string
+	Issuer string `title:"Identity provider issuer" description:"Issuer URL exactly as it appears in tokens. Use HTTPS unless the provider is on this host."`
 	// Audience is the one that a token must be for.
-	Audience string
+	Audience string `title:"Token audience" description:"Audience the provider's tokens must name to be accepted."`
 	// Tenant is the tenant of every subject of the issuer.
-	Tenant string
+	Tenant string `title:"Tenant" description:"Tenant assigned to identities from this issuer."`
 	// SubjectClaim is the claim that names the subject. One that a person can change makes him
 	// another subject. The claim email counts only beside a true email_verified.
-	SubjectClaim string `default:"sub"`
+	SubjectClaim string `default:"sub" title:"Subject claim" description:"Claim that provides the stable user ID. For email, the email_verified claim must be true."`
 	// GroupsClaim is the claim that lists the groups of the subject, by its whole name: a dot in it is
 	// none of a path. One that a person can edit gives him each role that he types.
-	GroupsClaim string `default:"groups"`
+	GroupsClaim string `default:"groups" title:"Groups claim" description:"Full name of the claim listing a user's groups. A dot is part of the claim name, not a path separator."`
 	// Login is how a person signs in with aiopsctl. Without a client nothing says so.
-	Login Login
+	Login Login `title:"Command-line sign-in" description:"Public OAuth client settings for aiopsctl. Leave the client ID blank to omit this sign-in option."`
 	// ClockSkew is how far the clocks of the issuer and of this host may be apart.
-	ClockSkew time.Duration `default:"1m"`
+	ClockSkew time.Duration `default:"1m" title:"Clock skew allowance" description:"Largest allowed difference between the issuer's clock and this host's clock."`
 }
 
 // Login is the public client of the issuer that aiopsctl signs in with.
 type Login struct {
-	ClientID string
+	ClientID string `title:"Public client ID" description:"OAuth client ID registered with the issuer for aiopsctl."`
 	// Scopes are what it asks for, openid alone where none is named.
-	Scopes []string
+	Scopes []string `title:"Sign-in scopes" description:"Scopes to request during command-line sign-in. Leave blank for openid only."`
 }
 
 func (l Login) scopes() []string {

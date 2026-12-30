@@ -35,17 +35,17 @@ const Name = "kubernetes"
 // Config is the row config.
 type Config struct {
 	// Clusters are the clusters that the row acts on, by the name that the reference of a target has.
-	Clusters map[string]Cluster `json:"clusters"`
+	Clusters map[string]Cluster `json:"clusters" title:"Clusters" description:"Clusters available to the executor, keyed by the cluster name used in target references."`
 	// Actions are the actions of the catalogue that the row offers, all five where it names none.
-	Actions []string `json:"actions"`
+	Actions []string `json:"actions" title:"Available actions" description:"Actions to offer from the executor's catalog. Leave empty to offer all of them."`
 	// MaxReplicas is the most that an action scales a workload to.
-	MaxReplicas int `json:"maxReplicas" default:"100"`
+	MaxReplicas int `json:"maxReplicas" default:"100" title:"Maximum replicas" description:"Largest replica count a scaling action may request."`
 	// Window is how long the checks after a write of any action go on. It has room for a rollout, and for
 	// the sender of an alert, which says in its own time that it is over.
-	Window time.Duration `json:"window" default:"15m"`
+	Window time.Duration `json:"window" default:"15m" title:"Post-action check window" description:"Time allowed for checks after a write, including rollout and health signals."`
 	// RefuseManaged refuses a scale and a rollback of a workload that a GitOps controller owns, which would undo
 	// them. Without it the plan carries a warning, and whoever approves decides.
-	RefuseManaged bool `json:"refuseManaged"`
+	RefuseManaged bool `json:"refuseManaged" title:"Refuse GitOps-managed changes" description:"Block scale and rollback for GitOps-managed workloads. Otherwise the plan warns the approver."`
 }
 
 // Cluster is one cluster, with the read credential of a plan and of a read-back (ADR-019 decision 6): get
@@ -53,16 +53,16 @@ type Config struct {
 type Cluster struct {
 	// Address is the https URL of the API server. With an account it may be left out: then it is the
 	// cluster that the kernel runs in.
-	Address string `json:"address"`
+	Address string `json:"address" title:"API address" description:"HTTPS address of the API server. With a mounted service account, leave blank to use the local cluster."`
 	// Authority is the certificate of the authority of the server, in PEM. With none it is the ca.crt
 	// of the account, or else an authority of the system.
-	Authority string `json:"authority"`
+	Authority string `json:"authority" title:"Trusted certificates" description:"PEM certificate of the API server's certificate authority. Leave blank to use the service account CA or the system trust store."`
 	// Credential is the name of the secret that holds the token of a read-only account: that of the
 	// tenant of the call in the scope of this row, read for each call.
-	Credential string `json:"credential"`
+	Credential string `json:"credential" title:"Read credential secret name" description:"Name of the tenant secret with the read-only account token for planning and verification, not its value or a reference expression."`
 	// Account is, in place of credential, the directory of a mounted service account, with token and
 	// ca.crt, such as that of the pod. It serves the tenant of a site with one and no other.
-	Account string `json:"account"`
+	Account string `json:"account" title:"Service account directory" description:"Absolute directory containing the read-only account's token and certificate; leave blank when using a named secret." aiops:"secret"`
 }
 
 // inCluster is the address of the API server for a pod, whose certificate every cluster has.

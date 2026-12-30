@@ -69,7 +69,31 @@ func TestTheQueueOfTheProcessDecidesOnTheFiles(t *testing.T) {
 			before := tree(t, h)
 			q, _ := reloadfake.New()
 			q.Next, q.SubmitErr = c.next, c.submit
-			ch, err := l.Disable(t.Context(), def.RowRequest{Caller: def.Caller{Reload: q, Actor: "fake#ann", AcceptLoss: []string{"kv"}}, Home: h.Dir, Profile: "dev", Row: "echo"})
+			var stages []string
+			caller := def.Caller{Reload: q, Actor: "fake#ann", AcceptLoss: []string{"kv"}, Stage: func(stage string) {
+				stages = append(stages, stage)
+				switch stage {
+				case def.StageWritten:
+					if got := tree(t, h); got["profiles/dev/aiops.patch.yml"] != echoOff || got[snapshotList] == "" || len(q.Submissions()) != 0 {
+						t.Error("written did not follow the write and precede submission")
+					}
+				case def.StageRestored:
+					if got := tree(t, h); !equal(got, before) {
+						t.Errorf("restored with home %v, want %v", got, before)
+					}
+				}
+			}}
+			ch, err := l.Disable(t.Context(), def.RowRequest{Caller: caller, Home: h.Dir, Profile: "dev", Row: "echo"})
+			want := []string{def.StageWritten}
+			if c.submit == nil {
+				want = append(want, def.StageSubmitted)
+			}
+			if !c.kept {
+				want = append(want, def.StageRestored)
+			}
+			if !slices.Equal(stages, want) {
+				t.Errorf("stages %v, want %v", stages, want)
+			}
 			if c.text == "" != (err == nil) || err != nil && (!errors.Is(err, def.ErrSubmission) || !strings.Contains(err.Error(), c.text)) {
 				t.Errorf("Disable: %v; want an error with %q", err, c.text)
 			}
@@ -98,15 +122,30 @@ func TestTheCallerIsToldBeforeTheEnd(t *testing.T) {
 	q, _ := reloadfake.New()
 	q.Next = &reload.Result{Status: reload.Running, Stage: reload.StageApply}
 	var told []wire.Result
-	ch, err := l.Disable(t.Context(), def.RowRequest{Caller: def.Caller{Reload: q, Told: func(r wire.Result) {
+	var stages []string
+	caller := def.Caller{Reload: q, Stage: func(stage string) { stages = append(stages, stage) }, Told: func(r wire.Result) {
+		if want := []string{def.StageWritten, def.StageSubmitted}; !slices.Equal(stages, want) {
+			t.Errorf("stages at the first result %v, want %v", stages, want)
+		}
 		told = append(told, r)
 		q.Finish(r.ID, reload.Result{Status: reload.Passed, Generation: 4})
-	}}, Home: h.Dir, Profile: "dev", Row: "echo"})
+	}}
+	ch, err := l.Disable(t.Context(), def.RowRequest{Caller: caller, Home: h.Dir, Profile: "dev", Row: "echo"})
 	if err != nil || ch.Result == nil || ch.Result.Generation != 4 {
 		t.Fatalf("Disable = %+v, %v", ch, err)
 	}
 	if len(told) != 1 || told[0].Status != reload.Running || told[0].ID != 1 {
 		t.Errorf("told %+v, want the running operation 1", told)
+	}
+}
+
+func TestAWriteWithoutReloadHasNoStages(t *testing.T) {
+	l, h := echoHome(t)
+	put(t, h, "run/status.json", `{"phase":"stopped","profile":"dev"}`)
+	caller := def.Caller{Stage: func(stage string) { t.Errorf("offline stage %q", stage) }}
+	ch, err := l.Disable(t.Context(), def.RowRequest{Caller: caller, Home: h.Dir, Profile: "dev", Row: "echo"})
+	if err != nil || len(ch.Written) != 1 || ch.Outcome != def.NotRunning {
+		t.Errorf("Disable = %+v, %v; want the change written for the next start", ch, err)
 	}
 }
 
@@ -118,12 +157,21 @@ func TestAWriteWhoseVerdictWasNotHeardIsSettled(t *testing.T) {
 		t.Run(string(status), func(t *testing.T) {
 			l, h, q, before := unheard(t)
 			q.Finish(1, reload.Result{Status: status})
-			if ch, err := l.Settle(t.Context(), def.SettleRequest{Caller: def.Caller{Reload: q}, Home: h.Dir, ID: 2}); !errors.Is(err, reload.ErrUnknown) || len(ch.Notes) != 0 {
+			var stages []string
+			caller := def.Caller{Reload: q, Stage: func(stage string) { stages = append(stages, stage) }}
+			if ch, err := l.Settle(t.Context(), def.SettleRequest{Caller: caller, Home: h.Dir, ID: 2}); !errors.Is(err, reload.ErrUnknown) || len(ch.Notes) != 0 || len(stages) != 0 {
 				t.Errorf("Settle of another operation = %+v, %v", ch, err)
 			}
-			ch, err := l.Settle(t.Context(), def.SettleRequest{Caller: def.Caller{Reload: q}, Home: h.Dir, ID: 1})
+			ch, err := l.Settle(t.Context(), def.SettleRequest{Caller: caller, Home: h.Dir, ID: 1})
 			if err != nil || kept != (len(ch.Notes) == 0) || !kept && !strings.Contains(ch.Notes[0], "operation 1 ended as "+string(status)) {
 				t.Errorf("Settle = %+v, %v", ch, err)
+			}
+			var want []string
+			if !kept {
+				want = []string{def.StageRestored}
+			}
+			if !slices.Equal(stages, want) {
+				t.Errorf("Settle stages %v, want %v", stages, want)
 			}
 			if kept {
 				before["profiles/dev/aiops.patch.yml"] = echoOff
@@ -156,7 +204,8 @@ func TestSettleWhoseMarkStays(t *testing.T) {
 			if err := os.Chmod(dir, 0o500); err != nil {
 				t.Fatal(err)
 			}
-			ch, err := l.Settle(t.Context(), def.SettleRequest{Caller: def.Caller{Reload: q}, Home: h.Dir, ID: 1})
+			caller := def.Caller{Reload: q, Stage: func(stage string) { t.Errorf("stage %q after a failed restore", stage) }}
+			ch, err := l.Settle(t.Context(), def.SettleRequest{Caller: caller, Home: h.Dir, ID: 1})
 			if cerr := os.Chmod(dir, 0o700); cerr != nil {
 				t.Fatal(cerr)
 			}
@@ -205,13 +254,18 @@ func TestASubmissionOfNoWriteIsUnheardToo(t *testing.T) {
 	q, _ := reloadfake.New()
 	q.Next = &reload.Result{Status: reload.Running}
 	ctx, cancel := context.WithCancel(t.Context())
-	ch, err := l.Enable(ctx, def.RowRequest{Caller: def.Caller{Reload: q, Told: func(wire.Result) { cancel() }}, Home: h.Dir, Profile: "dev", Row: "echo"})
+	var stages []string
+	caller := def.Caller{Reload: q, Told: func(wire.Result) { cancel() }, Stage: func(stage string) { stages = append(stages, stage) }}
+	ch, err := l.Enable(ctx, def.RowRequest{Caller: caller, Home: h.Dir, Profile: "dev", Row: "echo"})
 	if !errors.Is(err, def.ErrSubmission) || !strings.Contains(err.Error(), def.VerdictUnknown) || !slices.Equal(ch.IDs, []reload.ID{1}) || len(ch.Written) != 0 {
 		t.Fatalf("Enable = %+v, %v; want verdict-unknown of operation 1", ch, err)
 	}
 	q.Finish(1, reload.Result{Status: reload.RolledBack})
-	if ch, err := l.Settle(t.Context(), def.SettleRequest{Caller: def.Caller{Reload: q}, Home: h.Dir, ID: 1}); err != nil || len(ch.Notes) != 0 {
+	if ch, err := l.Settle(t.Context(), def.SettleRequest{Caller: caller, Home: h.Dir, ID: 1}); err != nil || len(ch.Notes) != 0 {
 		t.Errorf("Settle = %+v, %v", ch, err)
+	}
+	if want := []string{def.StageSubmitted}; !slices.Equal(stages, want) {
+		t.Errorf("stages %v, want %v", stages, want)
 	}
 	if got := tree(t, h); !equal(got, before) {
 		t.Errorf("the home holds %v, want %v", got, before)

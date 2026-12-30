@@ -33,10 +33,11 @@
     <nav class="parts" aria-label="Admin">
       <a href="/ui/admin/plugins" aria-current="page">Plugins</a>
       <a href="/ui/admin/trust">Trust</a>
+      <a href="/ui/admin/activity">Activity</a>
       
     </nav>
     
-<div class="head"><div><h1>Plugins</h1></div></div>
+<div class="head"><div><h1>Plugins</h1></div><a class="button" href="/ui/admin/add">Add by address</a></div>
 <hr class="horizon">
 
 
@@ -62,6 +63,11 @@
           </table>
         </details>
       </div>
+    </section>
+    <section class="panel" aria-labelledby="last">
+      <h2 id="last">Last changes</h2>
+      <div class="body"><p class="quiet">Nothing was done here yet.</p></div>
+      <p class="foot"><a href="/ui/admin/activity">All that was done</a></p>
     </section>
   </div>
 </div>

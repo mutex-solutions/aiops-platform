@@ -36,19 +36,19 @@ const maxCap = 64 << 20
 // Config is the row config.
 type Config struct {
 	// Pillars are the pillars whose runs get the tool, beside those that name it.
-	Pillars []string `json:"pillars"`
+	Pillars []string `json:"pillars" title:"Pillars" description:"Pillars whose runs can use the read tool."`
 	// Kubeconfig is the name of the secret that holds a read-only kubeconfig: that of the tenant of the
 	// call in the scope of this row, read for each call. With none the tool reads the cluster that the
 	// kernel runs in with the ServiceAccount of its pod, for the tenant of a site with one and for no
 	// other.
-	Kubeconfig string `json:"kubeconfig"`
+	Kubeconfig string `json:"kubeconfig" title:"Kubeconfig secret name" description:"Name of the tenant secret holding a read-only kubeconfig, not its contents or a reference expression. Leave blank to use the pod's service account on a single-tenant site."`
 	// LinkTemplate is the URL of a page that shows what a call read, where the site has one. It may
 	// hold {operation}, {kind}, {namespace}, {name}, {from} and {to}.
-	LinkTemplate string `json:"linkTemplate"`
+	LinkTemplate string `json:"linkTemplate" title:"Query result link" description:"URL template with any of {operation}, {kind}, {namespace}, {name}, {from}, and {to}. Leave blank to omit links."`
 	// Timeout bounds one call, every request of it included.
-	Timeout time.Duration `json:"timeout" default:"30s"`
+	Timeout time.Duration `json:"timeout" default:"30s" title:"Query timeout" description:"Maximum time for one tool call, including all requests to the cluster."`
 	// MaxBytes is the size of the largest answer of the cluster.
-	MaxBytes int64 `json:"maxBytes" default:"8388608"`
+	MaxBytes int64 `json:"maxBytes" default:"8388608" title:"Response size limit" description:"Maximum size of a response of the cluster in bytes."`
 }
 
 // Validate refuses a config under which no call is served. No error repeats a value.

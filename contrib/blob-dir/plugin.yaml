@@ -26,14 +26,18 @@ configSchema:
   additionalProperties: false
   properties:
     dir:
+      description: An existing directory on the host, dedicated to this plugin row. Create it and mount any backing disk before enabling the row.
+      title: Storage directory
       type: string
     maxObjectBytes:
       default: 67108864
+      description: Limit in bytes for a single object. Each object is held in memory in full, so choose a limit that fits the available memory.
+      title: Maximum object size (bytes)
       type: integer
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     blob: ["0.2"]
-    launch: ["0.10"]
+    launch: ["0.11"]

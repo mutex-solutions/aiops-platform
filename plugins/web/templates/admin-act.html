@@ -1,0 +1,85 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <div>{{if .Plugin}}<a class="up" href="{{.Plugin}}">{{.PluginName}}</a>{{else}}<a class="up" href="/ui/admin/plugins">Plugins</a>{{end}}<h1>{{.Title}}</h1></div>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+{{template "blocked" .Blocked}}
+<div class="facts">
+  {{if and (not .End) (not .Wait.IsZero)}}<span class="cursor">Waiting until the site is steady again</span>{{else if .State.Word}}{{template "mark" .State}}{{else}}<span class="mark error">End not known</span>{{end}}
+  {{with .Version}}<span>Version {{.}}</span>{{end}}
+  {{if not .At.IsZero}}<span>Asked{{with .By}} by {{name .}}{{end}} at {{template "at" .At}}</span>{{end}}
+</div>
+<div class="split">
+  <div class="lead stack">
+    {{if or .Why (eq .Cause "two-people") (eq .End "git" "refused")}}
+    <section class="panel" aria-labelledby="why">
+      <h2 id="why">Why</h2>
+      <div class="body">
+        {{with .Why}}<p class="finding">{{.}}</p>{{end}}
+        {{if .FieldErrors}}<dl class="pairs">{{range .FieldErrors}}<div><dt><code>{{.Row}}{{with .Path}} · {{.}}{{end}}</code></dt><dd>{{.Says}}</dd></div>{{end}}</dl>{{end}}
+        {{if eq .Cause "untrusted"}}<p><a href="/ui/admin/trust">See which publishers this site trusts</a>.</p>{{end}}
+        {{if and (eq .Cause "two-people") (eq .Do "plugin.configure")}}<p>These settings take two people. Ask the operator of the site.</p>
+        {{else if eq .Cause "two-people"}}<p>This row says who a person is, so one person cannot switch it on here.</p>
+          {{range .Rows}}<p>The operator of the host can run <code>aiopsctl plugin enable {{.}}</code>.</p>{{else}}{{with .Target}}<p>The operator of the host can run <code>aiopsctl plugin enable {{.}}</code>.</p>{{end}}{{end}}
+        {{else if and (eq .End "refused") (not .Why) (not .Blocked.List)}}<p>{{if .Says}}See what the server said below.{{else}}The server gave no reason. Ask the operator of the site to look at the audit log.{{end}}</p>
+        {{end}}
+        {{if eq .End "git"}}
+          {{range .Git}}<p><code>{{.Row}}</code>: the change belongs {{.Where}}{{with .File}}, in <code>{{.}}</code>{{end}}.</p>
+          {{else}}<p>{{if .Rows}}The change for {{range $i, $row := .Rows}}{{if $i}}, {{end}}<code>{{$row}}</code>{{end}}{{else}}The change{{end}} belongs in the file that decides the {{if eq .Do "plugin.configure"}}settings{{else}}switch{{end}} in Git.</p>{{end}}
+        {{end}}
+      </div>
+    </section>
+    {{end}}
+    {{if or (not .End) .Steps .Says}}<section class="panel" aria-labelledby="steps">
+      <h2 id="steps">{{if .End}}What happened{{else}}What happens{{end}}</h2>
+      <ol class="line exact">
+        {{range .Steps}}<li><time datetime="{{iso .At}}">{{clock .At}}</time><div><p>{{if and .Written (eq $.Body.Do "plugin.install")}}Added to the site, switched off{{else}}{{.Word}}{{end}}</p>{{if .Written}}<p class="quiet small">What stood there before is kept until the end, to go back to.</p>{{end}}</div></li>{{end}}
+        {{if and (not .End) (not .Wait.IsZero)}}<li><time datetime="{{iso .Wait}}">{{clock .Wait}}</time><div><p class="cursor">Waiting until the site is steady again</p><p class="quiet small">If one thing that ran does not come back, the change is undone.</p></div></li>{{end}}
+        {{if and .End .Says}}<li{{if .Bad}} class="bad"{{end}}>{{if not .Ended.IsZero}}<time datetime="{{iso .Ended}}">{{clock .Ended}}</time>{{else}}<span></span>{{end}}<div>{{if .Bad}}<p><strong>The server did not finish the change as asked</strong></p>{{end}}<details><summary>What the server said</summary><pre>{{.Says}}</pre></details></div></li>{{end}}
+      </ol>
+      {{if not .End}}<p class="foot">You can leave this page. {{if eq .Do "plugin.install"}}The install{{else}}The change{{end}} goes on. <a href="">Look again</a> to see how it ends.</p>{{end}}
+    </section>{{end}}
+  </div>
+  {{if .End}}
+  <section class="side panel" aria-labelledby="now">
+    <h2 id="now">How the site is now</h2>
+    <div class="body">
+      {{if eq .End "passed"}}
+        <p>{{.Result}}{{if not .Ended.IsZero}} Done at {{template "at" .Ended}}.{{end}}</p>
+      {{else if eq .End "undone"}}
+        <p><span class="mark ok">As it was before you asked</span></p>
+        <p>The files from before are back. The audit log records both the request and that it was undone.</p>
+      {{else if or (eq .End "refused") (eq .End "git")}}
+        <p>Nothing was changed.</p>
+      {{else}}
+        <p>{{if eq .End "interrupted"}}The server restarted before the act ended. {{end}}The site may be between two states.</p>
+        <p>To see what runs now, {{if .Cluster}}use <code>GET /v1/admin/plugins</code> on the internal listener{{else}}run <code>cat "$AIOPS_HOME/run/status.json"</code> on the host{{end}}.</p>
+      {{end}}
+      {{with .Target}}<p>Plugin: <code>{{.}}</code></p>{{end}}
+      {{if .Rows}}<p>Rows: {{range $i, $row := .Rows}}{{if $i}}, {{end}}<code>{{$row}}</code>{{end}}</p>{{end}}
+      {{if .Fields}}<p>Settings: {{range $i, $field := .Fields}}{{if $i}}, {{end}}<code>{{$field}}</code>{{end}}</p>{{end}}
+      {{if .Restarted}}<p>Rows that restarted: {{range $i, $row := .Restarted}}{{if $i}}, {{end}}<code>{{$row}}</code>{{end}}.</p>{{end}}
+      {{if .Current}}<dl class="pairs">{{range .Current}}<div><dt><code>{{.ID}}</code></dt><dd>{{template "mark" .State}}</dd></div>{{end}}</dl>{{end}}
+      {{with .SiteNote}}<p class="quiet small">{{.}}</p>{{end}}
+      {{with .Command}}<p>On the host: <code>{{.}}</code></p>{{end}}
+      {{if .Once}}<form class="actions" method="post" action="/ui/admin/undo">
+        <input type="hidden" name="act" value="{{.ID}}"><input type="hidden" name="once" value="{{.Once}}">
+        <button class="button" type="submit">Undo</button>
+      </form>{{end}}
+      {{with .Retry}}<div class="actions"><a class="button" href="{{.}}">{{if eq $.Body.Do "plugin.install"}}Read the plugin again{{else}}Go back to the form{{end}}</a></div>{{end}}
+      {{with .Switch}}{{template "admin-switch" .}}{{end}}
+    </div>
+  </section>
+  {{else if eq .Do "plugin.install"}}
+  <section class="side panel" aria-labelledby="next">
+    <h2 id="next">Then it is your turn</h2>
+    <ol class="steps wide small">
+      {{if .Secrets}}<li><p>Give it its secrets: {{range $i, $secret := .Secrets}}{{if $i}}, {{end}}<code>{{$secret}}</code>{{end}}.</p></li>{{end}}
+      {{if .Remote}}<li><p>{{if .Cluster}}Set up its process in <code>plugins.remote</code>.{{else}}Start its process on the host.{{end}}</p></li>{{end}}
+      <li><p>Switch it on.</p></li>
+    </ol>
+  </section>
+  {{end}}
+</div>
+{{end}}{{end}}

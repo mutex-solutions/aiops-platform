@@ -22,7 +22,7 @@ const ID = "contrib/signal-ingest-sample"
 type Config struct {
 	// Name is the name the parser registers under. The route is that of the row:
 	// /v1/ingest/<the id of the row>.
-	Name string `default:"signal-ingest-sample"`
+	Name string `default:"signal-ingest-sample" title:"Parser registration name" description:"Name used to register the parser. The ingest URL uses the plugin row ID, not this name."`
 }
 
 // routes are the routes that the platform opens for the senders of the family. The platform says

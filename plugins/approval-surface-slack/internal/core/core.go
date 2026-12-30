@@ -40,7 +40,7 @@ const (
 // Config is the row config.
 type Config struct {
 	// Pillar is the one whose channel gets the card of a ticket that nobody asked for in Slack.
-	Pillar string `json:"pillar" default:"incident"`
+	Pillar string `json:"pillar" default:"incident" title:"Approval pillar" description:"Pillar whose channel receives cards for approval requests started outside the chat."`
 }
 
 // Validate refuses a config with which no card would have a place.

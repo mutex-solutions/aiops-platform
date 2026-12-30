@@ -19,6 +19,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"go.yaml.in/yaml/v3"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/repos"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -115,7 +116,7 @@ func (l Library) verifyRemote(ctx context.Context, r def.SpecRequest, h Home, sr
 		suites.Reason = "the step image did not pass"
 		return nil
 	}
-	repo, err := remoteRepo(r.Caller, r.Spec)
+	repo, err := repos.Parse(r.Spec)
 	if err != nil {
 		return err
 	}
@@ -299,7 +300,7 @@ func attestedText(defs map[string]def.Attested) string {
 // releasedImage is the image of the release artifact that the spec against names by
 // digest: its subject, in the same repository (ADR-061 decision 55, the released image).
 func releasedImage(ctx context.Context, c def.Caller, against string) (string, error) {
-	repo, err := remoteRepo(c, against)
+	repo, err := repos.Open(c, against)
 	if err != nil {
 		return "", err
 	}
@@ -331,14 +332,14 @@ func (l Library) smokeRemote(ctx context.Context, r def.BuildRequest, sum launch
 	if r.Repository == "" {
 		return launch.Built{}, usage("plugin smoke of remote code takes --repository <repository>: remote code runs from a registry only")
 	}
-	repo, err := remoteRepo(r.Caller, r.Repository)
+	repo, err := repos.Open(r.Caller, r.Repository)
 	if err != nil {
 		return launch.Built{}, err
 	}
 	if repo.Reference.Reference != "" {
 		return launch.Built{}, usage("plugin push takes a repository, %s, with no tag or digest", r.Repository)
 	}
-	if ar, err := remoteRepo(r.Caller, r.Against); err != nil || ar.Reference.ValidateReferenceAsDigest() != nil || !filepath.IsAbs(r.Plugin) {
+	if ar, err := repos.Open(r.Caller, r.Against); err != nil || ar.Reference.ValidateReferenceAsDigest() != nil || !filepath.IsAbs(r.Plugin) {
 		return launch.Built{}, usage("plugin smoke takes the plugin directory %q, an absolute path, and the release artifact of --against by digest, not %q (08:401)", r.Plugin, r.Against)
 	}
 	row, err := bundleRow(r.Plugin, sum.ID)

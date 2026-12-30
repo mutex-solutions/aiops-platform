@@ -61,7 +61,7 @@ func memoryBlob(t *testing.T, signed []byte) (dist.Module, []byte) {
 			return fake.Apply(c, nil)
 		}})
 	man := manifestOf(t, p, "blob", "launch")
-	signed, err := trusted.With(signed, dist.ModulePath+"/test/dist", man, `{"blob": {"version": "0.2", "suite": 1}, "launch": {"version": "0.10"}}`)
+	signed, err := trusted.With(signed, dist.ModulePath+"/test/dist", man, `{"blob": {"version": "0.2", "suite": 1}, "launch": {"version": "0.11"}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,9 @@ func startFull(t *testing.T, d serve.Distribution, patch string, files ...string
 	if err != nil {
 		t.Fatal(err)
 	}
-	refs["sql-runtime-dsn"] = append(refs["sql-runtime-dsn"], "&pool_min_conns=4&pool_max_conns=4&pool_health_check_period=1s"...) // see load-driver/internal/run
+	for _, key := range []string{"sql-runtime-dsn", "sql-platform-dsn"} { // see load-driver/internal/run
+		refs[key] = append(refs[key], "&pool_min_conns=4&pool_max_conns=4&pool_health_check_period=1s"...)
+	}
 	p := &proc{t: t, home: t.TempDir(), out: &buf{ready: make(chan struct{})}, errb: &buf{}, sig: make(chan os.Signal, 1), done: make(chan int, 1)}
 	// The registry that it starts ends with its test, and its connections are none of the process.
 	t.Run("home", func(t *testing.T) { trusted.Write(t, p.home, d.Signed) })

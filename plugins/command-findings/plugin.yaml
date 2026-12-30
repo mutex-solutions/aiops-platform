@@ -24,17 +24,23 @@ configSchema:
   additionalProperties: false
   properties:
     account:
+      description: Absolute directory containing the findings reader's token and certificate; leave blank to use the pod's account.
+      title: Service account directory
       type: string
+      x-aiops-secret: true
     apiUrl:
       type: string
     caFile:
       type: string
     tokenFile:
+      description: Absolute path to the signal ingestion token file, used when neither a flag nor the environment supplies the token.
+      title: Signal ingestion token file
       type: string
+      x-aiops-secret: true
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     commands: ["0.1"]
     dialer: ["0.1"]

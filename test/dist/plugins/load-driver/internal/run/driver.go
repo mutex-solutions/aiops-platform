@@ -4,11 +4,9 @@
 // schedule and the ledger of the operations, holds work in flight, asks the loader for the
 // restart, and accounts for each cycle in the form that restartgate judges.
 //
-// A pool that opens a connection when it needs one has another count of them at each reading,
-// and no reading tells such a one from a leaked one. The site of a run therefore gives its
-// runtime DSN pool_min_conns and pool_max_conns of one value, so that each pool holds that
-// many from its first use on, and a pool_health_check_period of a second, after which a pool
-// has another connection in place of one that ended with a restart.
+// The site fixes the runtime and platform pool sizes so restartgate does not mistake
+// on-demand connections for leaks. A one-second health check replenishes connections
+// that ended with a restart.
 package run
 
 import (

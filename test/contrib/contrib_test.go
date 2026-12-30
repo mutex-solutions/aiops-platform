@@ -60,7 +60,7 @@ func withContrib() (serve.Distribution, error) {
 		return d, err
 	}
 	d.Registry.Keys = keys
-	defs := map[string]string{"contrib/blob-dir": `{"blob": {"version": "0.2", "suite": 1}, "launch": {"version": "0.10"}}`, "contrib/signal-ingest-sample": `{"signals": {"version": "0.1", "suite": 1}}`}
+	defs := map[string]string{"contrib/blob-dir": `{"blob": {"version": "0.2", "suite": 1}, "launch": {"version": "0.11"}}`, "contrib/signal-ingest-sample": `{"signals": {"version": "0.1", "suite": 1}}`}
 	for _, m := range contribModules() {
 		if d.Signed, err = trusted.With(d.Signed, dist.ModulePath+"/"+m.Plugin.ID, m.Manifest, defs[m.Plugin.ID]); err != nil {
 			return d, err

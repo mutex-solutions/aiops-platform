@@ -38,13 +38,13 @@ durable:
   - {class: ingest, kind: jobKind, name: work}
   - {kind: secretScope}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     blob: ["0.2"]
     events: ["0.2"]
     jobs: ["0.2"]
     kv: ["0.2"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     secrets: ["0.3"]
     sql: ["0.2"]
     tenants: ["0.3"]

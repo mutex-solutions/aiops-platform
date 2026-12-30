@@ -691,8 +691,22 @@ Note of 2026-12-29, step 2 of ADR-073: `plugins/operations/internal/site` is new
 pages of plugins take `plugins/web` from 4,399 to 4,842 lines, so its cap is 5,400 for 4,400. `Site` takes `plugins/plugin-manager` to 941, cap 1,100
 for 900, and of `sdk/def/pluginmanager/v0` the fake to 453 and the suite to 405, cap 500 each for 450 and 400.
 
+Note of 2026-12-30, step 3 of ADR-073: the library gives two packages away and stays at 9,500 (9,348). `plugins/operations/internal/review` with 800
+(718) is what a review and an install check alike, and `plugins/operations/internal/repos` with 500 (379) the client for a registry, with its
+credentials. The seam is that neither knows the home as a thing that is written. The record of an act, its undo and the registries take
+`plugins/plugin-manager` to 2,450, cap 2,700 for 1,100; the pages and the fresh sign-in take `plugins/web` to 5,712, cap 6,300 for 5,400; four routes take
+`plugins/admin-api/internal/plugins` to 278, cap 400 for 250. The definitions follow: `sdk/def/pluginmanager/v0` 399, cap 500 for 250, its suite 599, cap 700
+for 500, and its fake 1,082, cap 1,200 for 500; `sdk/def/operations/v0` 1,676, cap 1,900 for 1,600, and its suite 3,211, cap 3,600 for 3,100.
+
 Note of 2026-12-30, by the same rule: `boot` is measured with `set` of a patch (ADR-059, the addition of that date) and with the trust file
 that a cluster gives and the refusals that show no value (ADR-073, step 2), 13,650 lines, so its cap is 15,100 for 13,600.
+
+Note of 2026-12-30, step 4 of ADR-073: the settings of a row are `plugins/operations/internal/settings` with 1,800 (1,612), which reads and edits the
+profile layer and knows neither an artifact nor a registry; `plugins/operations/internal/operations` stays at 9,500 (9,457). What the library and its
+fake have to agree on, the digest of a config, its references and where a secret goes, stands in `sdk/def/operations/v0`, 2,236 lines, cap 2,500
+for 1,900, and its fake keeps layers of its own, 3,600, cap 4,000 for 2,700. The acts on settings and their undo take `plugins/plugin-manager` to 3,016, cap
+3,400 for 2,700, the fake of its definition to 1,522, cap 1,700 for 1,200, and its suite to 732, cap 900 for 700. The pages of settings and secrets take
+`plugins/web` to 7,543, cap 8,300 for 6,300.
 
 | Package | Measured | Cap |
 |---|---|---|
@@ -713,9 +727,9 @@ that a cluster gives and the refusals that show no value (ADR-073, step 2), 13,6
 | `sdk/def/jobs/v0/fake` | 917 | 1,100 |
 | `sdk/def/kv/v0` | 166 | 200 |
 | `sdk/def/launch/v0` | 1,402 | 1,600 |
-| `sdk/def/operations/v0` | 1,396 | 1,600 |
-| `sdk/def/operations/v0/conformance` | 2,791 | 3,100 |
-| `sdk/def/operations/v0/fake` | 2,423 | 2,700 |
+| `sdk/def/operations/v0` | 2,236 | 2,500 |
+| `sdk/def/operations/v0/conformance` | 3,211 | 3,600 |
+| `sdk/def/operations/v0/fake` | 3,600 | 4,000 |
 | `sdk/def/reload/v0/conformance` | 256 | 300 |
 | `sdk/def/secrets/v0` | 162 | 200 |
 | `sdk/def/secrets/v0/conformance` | 475 | 600 |

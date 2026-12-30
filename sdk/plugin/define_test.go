@@ -144,9 +144,19 @@ func TestDefineRefusesABadConfigType(t *testing.T) {
 		}, "must be a plugin.Volatile"},
 		{"unknown aiops tag", func() {
 			plugin.Define(plugin.Spec[struct {
-				U plugin.Volatile[string] `aiops:"secret"`
+				U plugin.Volatile[string] `aiops:"secret,tenant"`
 			}]{ID: "t/x"})
-		}, `the only value is "tenant"`},
+		}, `the values are "tenant", "secret" and "tenant,secret"`},
+		{"secret field not a string", func() {
+			plugin.Define(plugin.Spec[struct {
+				U []string `aiops:"secret"`
+			}]{ID: "t/x"})
+		}, "must be a string"},
+		{"tenant and secret field not volatile", func() {
+			plugin.Define(plugin.Spec[struct {
+				U string `aiops:"tenant,secret"`
+			}]{ID: "t/x"})
+		}, "must be a plugin.Volatile"},
 		{"embedded field", func() { plugin.Define(plugin.Spec[embedded]{ID: "t/x"}) }, "an embedded field is not config"},
 		{"pointer", func() { plugin.Define(plugin.Spec[struct{ P *int }]{ID: "t/x"}) }, "kind ptr is not a config type"},
 		{"interface", func() { plugin.Define(plugin.Spec[struct{ A any }]{ID: "t/x"}) }, "kind interface is not a config type"},

@@ -416,7 +416,8 @@ aiopsctl login https://aiops.example.com
 AIOPS_API_URL=https://aiops.example.com sh connect.sh --chart aiops --secrets secrets
 ```
 
-With `--secrets secrets` it also hands over the secrets of the plugins, each in a file `secrets/<plugin>/<name of the secret>`.
+With `--secrets secrets` it also hands over the secrets of the plugins, each in a file `secrets/<plugin>/<name of the secret>`,
+or `secrets/<owner>/<plugin>/<name of the secret>` for a plugin that is not of `aiops`.
 Without `kernel.model.apiKey` the key of the model is one of them, `secrets/llm-provider-openai-compatible/api-key`.
 
 Now add `telemetryToken: true` under `kernel` in `values.yaml` and keep it there: an upgrade without it ends the watch over the page path.
@@ -493,6 +494,45 @@ release name and pair of namespaces. The logs store's rollout operator stays off
 set `aiops: {logsStore: {rollout_operator: {enabled: false}}}` in the wrapper, and put its `.tgz` into the directory `charts/`
 of the wrapper, since the registry has the charts from `0.2.0` on. The scripts `secrets.sh` and `connect.sh` are
 in the packaged chart archive and in the deploy archive of the release.
+
+## Plugin registries
+
+For a plugin installed through the web interface, the server reaches the registry. Name a registry that asks
+for a password or resolves to a private address. Write the OCI authority, with no scheme or repository:
+`registry.example.org`, `registry.example.org:5443` for a port other than 443, or `[fd00::1]:5443` for IPv6.
+Use the same authority in the plugin address and in the `auths` entry of Docker's `config.json`. Give the
+credential permission to pull and nothing else. A credential helper on the host is not a credential file for the server.
+
+**Compose.** Pass `--registry registry.example.org:5443=/path/to/config.json` to
+`deploy/compose/self-host-full/prepare.sh`, or `--registry mirror.internal.example.org` with no file for an
+anonymous registry. Repeat the option for the whole list. With no `--registry` options a later run keeps the
+list in `AIOPS_REGISTRIES` in `.env`. The installer copies each file to `patch/registries/<authority>/config.json`
+of the state directory, which the server mounts read-only outside its file references. After changing
+the list, use `docker compose up --detach` as in step 4. To rotate a credential, replace the copy with the same
+owner and mode; the next pull reads it again.
+Replacing the list does not erase the copies for registries you removed. Remove those files when you no longer need them.
+
+**Helm.** In the control namespace, give each registry that needs a credential an existing Secret with the
+Docker config JSON. Put the Secret's name, not its contents, in the values:
+
+```yaml
+kernel:
+  registries:
+    - host: registry.example.org:5443
+      existingSecret: plugin-pulls
+      key: .dockerconfigjson
+    - host: mirror.internal.example.org
+```
+
+`key` defaults to `.dockerconfigjson` when you name a Secret. Leave out both fields for an anonymous registry.
+The pod can start before the Secret arrives; a pull that needs the file is refused until it is mounted.
+The server reads the new credential on the next pull after the volume picks up a Secret change.
+
+Both installers pass `AIOPS_REF_REGISTRIES`, a JSON list of `{host, credentials}` entries with an absolute path
+**in the server** or `credentials: ""`. A `registries` key in the `plugin-manager` row config takes precedence
+over that list, even when set to `[]`. The row checks the exact form of each authority when it starts. Registry
+entries do not override a refusal from the site's dialer. A token realm or redirect at a different private
+authority must also be named as a registry (no credential needed) or as an index in the operator's `trust.yaml`.
 
 ## Secrets from GitOps or an external store
 

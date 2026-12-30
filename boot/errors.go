@@ -182,6 +182,9 @@ func (e *Error) Error() string {
 // Unwrap returns the underlying cause.
 func (e *Error) Unwrap() error { return e.Err }
 
+// ConfigLine locates a config parse error without exposing its text.
+func (e *Error) ConfigLine() int { return e.Line }
+
 // WarningKind classifies a warning.
 type WarningKind string
 

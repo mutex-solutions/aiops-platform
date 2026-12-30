@@ -33,7 +33,7 @@ configSchema:
 durable:
   - {catalog: 9354c5f1b11a88642988aeb05761ecb2c3b9f27de2d3ff602a807dc47266a0a1, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     events: ["0.2"]
     sql: ["0.2"]

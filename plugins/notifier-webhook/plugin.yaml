@@ -36,23 +36,34 @@ configSchema:
       url: https://hooks.example.com/aiops
   properties:
     preset:
+      description: Choose discord or teams. Leave blank for the platform's JSON payload or use a custom template.
+      title: Payload preset
       type: string
       x-aiops-tenant: true
       x-aiops-volatile: true
     receives:
+      description: Choose incidents, approvals, digests, or pages; an empty list sends none.
       items:
         type: string
+      title: Notification classes
       type: array
     template:
+      description: Custom JSON body with placeholders such as {{title}} and {{body}}; leave blank to use the preset or standard payload.
+      title: Payload template
       type: string
       x-aiops-tenant: true
       x-aiops-volatile: true
     timeout:
       default: 10s
+      description: Maximum time for a webhook request and its response; defaults to 10s.
       pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
+      title: Request timeout
       type: string
     url:
+      description: HTTP or HTTPS delivery URL supplied by the receiver; leave blank to skip notices to this webhook.
+      title: Webhook URL
       type: string
+      x-aiops-secret: true
       x-aiops-tenant: true
       x-aiops-volatile: true
   type: object
@@ -60,7 +71,7 @@ durable:
   - {kind: kv}
   - {kind: secretScope}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     dialer: ["0.1"]
     kv: ["0.2"]

@@ -15,6 +15,15 @@ import (
 
 const adminPluginsPath, trustPath = "/ui/admin/plugins", "/ui/admin/trust"
 
+func (r *row) secretsLanding(w nethttp.ResponseWriter, q *nethttp.Request) {
+	a := r.asks(q)
+	if no := a.refused(tenants.SecretsWrite); no != "" {
+		r.adminMessage(w, a, nethttp.StatusForbidden, "Secrets", no)
+		return
+	}
+	r.adminMessage(w, a, nethttp.StatusOK, "Secrets", "Open the link to a plugin’s secrets from a platform admin.")
+}
+
 func (a *asker) adminSite() (site pluginmanager.Site, code int, note string) {
 	if no := a.refused(tenants.ManagePlugins); no != "" {
 		return site, nethttp.StatusForbidden, no

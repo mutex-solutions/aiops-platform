@@ -27,7 +27,7 @@ configSchema:
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     logsquery: ["0.1"]
     metricsquery: ["0.1"]

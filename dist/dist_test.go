@@ -136,6 +136,10 @@ func TestLoadHoldsTheCoreRowsAndTheirBindings(t *testing.T) {
 	if i := slices.IndexFunc(man.Consumers, func(b boot.Binding) bool { return b.Key == "pluginManager" }); i < 0 || !slices.Equal(man.Consumers[i].Plugins, []string{"aiops/admin-api", "aiops/web"}) {
 		t.Fatalf("consumers %+v", man.Consumers)
 	}
+	if i := slices.IndexFunc(man.Consumers, func(b boot.Binding) bool { return b.Key == "secretsAdmin" }); i < 0 ||
+		!slices.Equal(man.Consumers[i].Plugins, []string{"aiops/admin-api", "aiops/plugin-manager", "aiops/web"}) {
+		t.Fatalf("consumers %+v", man.Consumers)
+	}
 	// The operations library reaches the toolbox of the launcher through profileContext,
 	// and no command row does (ADR-061 decisions 20 and 33); plugin-inventory reads the
 	// committed composition through it (ADR-059 decision 55).

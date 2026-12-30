@@ -7,12 +7,16 @@
 # The wire adds the git cause to a refusal when the site layer or a --patch file controls the row (ADR-073 decisions 21 and 23).
 # 0.2 adds Site, a local read of site additions, their mounted rows and trust (ADR-073 decision 23).
 # Existing 0.1 calls are unchanged. Suite revision 3 checks the Site answer and guards.
+# 0.3 adds Review, and the acts of a person: Start, Act and Acts (ADR-073 decisions 6, 10 and 11).
+# Suite revision 4 checks Review and act records, progress, undo and permissions.
+# 0.4 adds Settings and Wants, and Configure among the acts (ADR-073 decisions 13 to 16).
+# Suite revision 5 checks settings, their undo, secret permissions and the absence of values from act records.
 key: pluginManager
-version: "0.2"
+version: "0.4"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 3
+suite: 5
 hooks:
   plugin-manager/changed: {stages: [default], access: open, remote: "no"}

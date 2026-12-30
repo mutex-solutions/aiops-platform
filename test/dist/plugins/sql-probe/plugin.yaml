@@ -32,8 +32,8 @@ configSchema:
 durable:
   - {catalog: f349193368869e6c39438bc7f3d4c3eaa076d58b8094129f3ee1bd31327b9de6, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
-    launch: ["0.10"]
+    launch: ["0.11"]
     sql: ["0.2"]
     tenants: ["0.3"]

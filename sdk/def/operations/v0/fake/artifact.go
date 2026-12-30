@@ -211,31 +211,40 @@ func (s served) Verify(ctx context.Context, r operations.SpecRequest) (operation
 // signer returns the artifact that r names, the first signer of its home that covers its id and
 // runtimes and signed it, and what an index lists of it.
 func (f *Fake) signer(ctx context.Context, r operations.SpecRequest) (*artifact, string, operations.Found, error) {
-	dir := r.Home
-	if err := homeOf(dir); err != nil {
-		return nil, "", operations.Found{}, err
+	a, via, err := f.artifactFor(ctx, r)
+	if err != nil {
+		return nil, "", via, err
+	}
+	signer, err := f.trustedKey(r.Home, a)
+	return a, signer, via, err
+}
+
+func (f *Fake) artifactFor(ctx context.Context, r operations.SpecRequest) (*artifact, operations.Found, error) {
+	if err := homeOf(r.Home); err != nil {
+		return nil, operations.Found{}, err
 	}
 	via, err := f.named(ctx, r)
 	if err != nil {
-		return nil, "", via, err
+		return nil, via, err
 	}
 	a, err := f.artifactAt(via.Spec)
 	if err == nil {
 		err = asListed(via, a)
 	}
-	if err != nil {
-		return nil, "", via, err
-	}
+	return a, via, err
+}
+
+func (f *Fake) trustedKey(dir string, a *artifact) (string, error) {
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	signers := f.home(dir).state.signers
-	f.mu.Unlock()
 	owner, _, _ := strings.Cut(a.in.ID, "/")
 	i := slices.IndexFunc(signers, func(sg operations.Signer) bool {
 		return slices.Contains(a.signers, sg.KeyID) && (slices.Contains(sg.IDs, a.in.ID) || slices.Contains(sg.IDs, owner+"/*")) &&
 			!slices.ContainsFunc(a.in.Runtimes, func(rt string) bool { return !slices.Contains(sg.Runtimes, rt) })
 	})
 	if i < 0 {
-		return nil, "", via, refused("check 5: no signer of the home that covers %s signed it", a.in.ID)
+		return "", refused("check 5: no signer of the home that covers %s signed it", a.in.ID)
 	}
-	return a, signers[i].KeyID, via, nil
+	return signers[i].KeyID, nil
 }

@@ -39,6 +39,29 @@ func (s served) Site(ctx context.Context, r def.SiteRequest) (def.Site, error) {
 	return call(s, ctx, r, ops.Library.Site)
 }
 
+func (s served) Review(ctx context.Context, r def.ReviewRequest) (def.Review, error) {
+	return call(s, ctx, r, ops.Library.Review)
+}
+
+func (s served) Settings(ctx context.Context, r def.SettingsRequest) (def.RowSettings, error) {
+	return call(s, ctx, r, ops.Library.Settings)
+}
+
+func (s served) Wants(ctx context.Context, r def.WantsRequest) ([]def.Want, error) {
+	return call(s, ctx, r, ops.Library.Wants)
+}
+
+func (s served) Configure(ctx context.Context, r def.ConfigureRequest) (def.Change, error) {
+	return call(s, ctx, r, ops.Library.Configure)
+}
+
+func (s served) Forget(ctx context.Context, r def.ForgetRequest) error {
+	_, err := call(s, ctx, r, func(lib ops.Library, ctx context.Context, r def.ForgetRequest) (struct{}, error) {
+		return struct{}{}, lib.Forget(ctx, r)
+	})
+	return err
+}
+
 func (s served) Render(ctx context.Context, r def.RenderRequest) (launch.Rendered, error) {
 	return call(s, ctx, r, ops.Library.Render)
 }

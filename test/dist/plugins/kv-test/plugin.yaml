@@ -25,7 +25,7 @@ hooks: []
 configSchema: {}
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     kv: ["0.2"]
-    launch: ["0.10"]
+    launch: ["0.11"]

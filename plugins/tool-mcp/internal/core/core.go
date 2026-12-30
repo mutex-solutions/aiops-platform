@@ -30,36 +30,36 @@ const maxCap = 256 << 20
 // Config is the row config (ADR-047 decision 76).
 type Config struct {
 	// Endpoint is the Streamable HTTP URL of the server. A pack leaves it to the site.
-	Endpoint string `json:"endpoint"`
-	Auth     Auth   `json:"auth"`
+	Endpoint string `json:"endpoint" title:"Server endpoint" description:"Required Streamable HTTP URL of the MCP server, with no user, query or fragment."`
+	Auth     Auth   `json:"auth" title:"Server authentication" description:"Set the secret name and authentication scheme, or leave blank for unauthenticated requests."`
 	// CA is the PEM text of the authorities to trust in place of those of the system.
-	CA string `json:"ca"`
+	CA string `json:"ca" title:"Trusted certificates" description:"PEM certificate authorities for HTTPS; leave blank to use the system trust store."`
 	// Timeout bounds one call, a session that is opened for it included.
-	Timeout time.Duration `json:"timeout" default:"30s"`
+	Timeout time.Duration `json:"timeout" default:"30s" title:"Call timeout" description:"Maximum time for one call, including opening its session; defaults to 30s."`
 	// MaxBytes is the size of the largest answer.
-	MaxBytes int64 `json:"maxBytes" default:"8388608"`
+	MaxBytes int64 `json:"maxBytes" default:"8388608" title:"Response size limit" description:"Maximum response size in bytes; defaults to 8388608 (8 MiB)."`
 	// Signal, Dialect, ScopeNote and Runbook are what each tool of the row says of itself, and
 	// Pillars are those whose runs get the tools.
-	Signal    string   `json:"signal"`
-	Dialect   string   `json:"dialect"`
-	ScopeNote string   `json:"scopeNote"`
-	Runbook   string   `json:"runbook"`
-	Pillars   []string `json:"pillars"`
+	Signal    string   `json:"signal" title:"Signal type" description:"Kind of signal the tools return."`
+	Dialect   string   `json:"dialect" title:"Query dialect" description:"Query language or dialect the tools expect."`
+	ScopeNote string   `json:"scopeNote" title:"Tool scope" description:"Explain what data the tools can read and any limits on that access."`
+	Runbook   string   `json:"runbook" title:"Runbook" description:"Runbook reference to show with each tool."`
+	Pillars   []string `json:"pillars" title:"Pillars" description:"Pillars whose runs can use these tools."`
 	// Allow are the tools that are offered, by the names that the server gives them. None other is.
-	Allow []string `json:"allow"`
+	Allow []string `json:"allow" title:"Allowed tools" description:"List at least one exact server tool name; only the listed tools are offered."`
 	// Describe is a description of the publisher's own for a name of Allow, which the model sees in
 	// place of the server's.
-	Describe map[string]string `json:"describe"`
+	Describe map[string]string `json:"describe" title:"Tool descriptions" description:"Replacement descriptions keyed by server tool name; leave empty to use the server's wording."`
 	// Reads are the names of Allow that only read, by the word of the publisher, though their name or
 	// their annotations say that they write.
-	Reads []string `json:"reads"`
+	Reads []string `json:"reads" title:"Read-only overrides" description:"Allowed tools asserted to be read-only despite their names or annotations."`
 	// ToolListDigest is the digest of the whole recorded list, and ToolDigests that of each tool in
 	// it, by which a row that is FAILED names the tools that differ. The row writes both of a list
 	// that it refuses to its log.
-	ToolListDigest string            `json:"toolListDigest"`
-	ToolDigests    map[string]string `json:"toolDigests"`
+	ToolListDigest string            `json:"toolListDigest" title:"Tool list digest" description:"Required digest of the recorded tool list, written as sha256: followed by 64 lowercase hex digits."`
+	ToolDigests    map[string]string `json:"toolDigests" title:"Individual tool digests" description:"Optional sha256 digests keyed by tool name, used to identify which tools changed."`
 	// Effects is read, the one value: by it the pack asserts that no tool of Allow writes.
-	Effects string `json:"effects"`
+	Effects string `json:"effects" title:"Tool effects" description:"Set to read to assert that none of the allowed tools writes; no other value is accepted."`
 }
 
 // Auth is the credential for the server.
@@ -67,9 +67,9 @@ type Auth struct {
 	// Secret is the name of the secret that holds it: that of the tenant of the call in the scope of
 	// the pack, read for each request. With none a request carries no credential, and the row serves
 	// the tenant of a site with one and no other (ADR-028 decision 5).
-	Secret string `json:"secret"`
+	Secret string `json:"secret" title:"Credential secret name" description:"Name of the secret to read for each tenant, not its value or a reference expression. Leave blank for unauthenticated requests."`
 	// Scheme is bearer, or basic for a secret that is user:password.
-	Scheme string `json:"scheme" default:"bearer"`
+	Scheme string `json:"scheme" default:"bearer" title:"Authentication scheme" description:"Bearer token authentication, or basic authentication with a username and password in the named secret."`
 }
 
 func isDigest(s string) bool {

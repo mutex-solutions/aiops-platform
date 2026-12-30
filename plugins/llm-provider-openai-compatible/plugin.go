@@ -31,27 +31,27 @@ const ID = "aiops/llm-provider-openai-compatible"
 // Config is the row config.
 type Config struct {
 	// Name is what the row registers under. Two rows, two upstreams, have a name each.
-	Name string `json:"name" default:"openai-compatible"`
+	Name string `json:"name" default:"openai-compatible" title:"Provider name" description:"Name used by model configurations to select this provider. Use different names for different upstreams."`
 	// BaseURL is the address of the API with its version, http or https, such as
 	// https://models.example.com/v1, with no user and no query.
-	BaseURL string `json:"baseURL"`
+	BaseURL string `json:"baseURL" title:"API base URL" description:"HTTP or HTTPS base URL including the API version path, with no credentials or query string."`
 	// Key is the key of the upstream for every tenant, normally a ${file:...} reference to a file that the
 	// deployment mounts. A line end behind it is no part of it. With it KeySecret is not read, so a key that
 	// was handed over before never stands in for it. An empty one, and so an empty file, is none.
-	Key string `json:"key"`
+	Key string `json:"key" title:"Shared API key" description:"Upstream API key used by every tenant. Leave blank to look up a key for each tenant instead." aiops:"secret"`
 	// KeySecret names the secret of the row, of the tenant that a call is for, that holds the key of
 	// the upstream. While there is no such secret a call carries no key, for a server that asks for
 	// none.
-	KeySecret string `json:"keySecret" default:"api-key"`
+	KeySecret string `json:"keySecret" default:"api-key" title:"API key secret name" description:"Name of the tenant secret to read when no shared key is set, not its value or a reference expression."`
 	// LimitField is the field of a request that bounds the tokens of its answer: max_tokens, or
 	// max_completion_tokens for an upstream that refuses that.
-	LimitField string `json:"limitField" default:"max_tokens"`
+	LimitField string `json:"limitField" default:"max_tokens" title:"Output limit field" description:"API request field for the output token limit: max_tokens or max_completion_tokens."`
 	// AnswerFormat is how a request asks for an answer of a schema: json_schema, or json_object for an
 	// upstream that has no more, which then reads the schema as text.
-	AnswerFormat string `json:"answerFormat" default:"json_schema"`
+	AnswerFormat string `json:"answerFormat" default:"json_schema" title:"Structured response format" description:"Use json_schema when supported, or json_object for servers that only support JSON mode."`
 	// Extra is a JSON object with more fields of a chat request, for what an upstream has of its own. It
 	// names no field that the row writes, and holds no secret.
-	Extra string `json:"extra"`
+	Extra string `json:"extra" title:"Extra request fields" description:"JSON object of additional upstream request fields. Do not include credentials or override fields this provider sets."`
 }
 
 // Plugin is the row.

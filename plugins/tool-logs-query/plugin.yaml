@@ -24,17 +24,23 @@ configSchema:
   additionalProperties: false
   properties:
     linkTemplate:
+      description: URL template for a result page. Use {operation}, {query}, {from}, and {to}, or leave blank to omit links.
+      title: Query result link
       type: string
     pillars:
+      description: Pillars whose runs can use the log query tool.
       items:
         type: string
+      title: Pillars
       type: array
     runbook:
+      description: Runbook name in the content plugin for this store. Leave blank to omit it.
+      title: Store runbook
       type: string
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     logsquery: ["0.1"]
     tools: ["0.1"]

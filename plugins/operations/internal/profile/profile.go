@@ -87,14 +87,17 @@ func Without(b []byte, p, id string) ([]byte, error) {
 	})
 }
 
-// Enabled returns the profile layer at p with the departure {id, enabled: on} for each of ids: the enabled of
-// an item of the row is set, or such an item is appended.
-func Enabled(p string, on bool, ids ...string) ([]byte, error) {
+// Switch sets the switches of ids in p, dropping ones for which the bundle layers suffice.
+func Switch(p string, on bool, forget map[string]bool, ids ...string) ([]byte, error) {
 	doc, err := items(p)
 	if err != nil {
 		return nil, err
 	}
 	seq := doc.Content[0]
+	changed, _ := forgetItems(seq, func(id string) bool { return forget[id] })
+	if !changed && len(ids) == 0 && len(forget) != 0 {
+		return nil, nil
+	}
 	for _, id := range ids {
 		value := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: fmt.Sprint(on)}
 		if i := slices.IndexFunc(seq.Content, func(it *yaml.Node) bool {
@@ -109,16 +112,23 @@ func Enabled(p string, on bool, ids ...string) ([]byte, error) {
 	return yaml.Marshal(doc)
 }
 
-// Forget returns the profile layer at p with the enabled field of every item of
-// an id that match takes dropped, and an item left with its id alone, nil where
-// nothing changes; and, as JSON, each such item that stays (ADR-047 decision 10).
+// Forget drops matching switches and returns each remaining matching item as JSON (ADR-047 decision 10).
 func Forget(p string, match func(id string) bool) ([]byte, []string, error) {
 	doc, err := items(p)
 	if err != nil {
 		return nil, nil, err
 	}
+	changed, kept := forgetItems(doc.Content[0], match)
+	if !changed {
+		return nil, kept, nil
+	}
+	b, err := yaml.Marshal(doc)
+	return b, kept, err
+}
+
+func forgetItems(seq *yaml.Node, match func(string) bool) (bool, []string) {
 	changed, kept := false, []string(nil)
-	doc.Content[0].Content = slices.DeleteFunc(doc.Content[0].Content, func(it *yaml.Node) bool {
+	seq.Content = slices.DeleteFunc(seq.Content, func(it *yaml.Node) bool {
 		if id := field(it, "id"); id == nil || !match(id.Value) {
 			return false
 		}
@@ -138,11 +148,7 @@ func Forget(p string, match func(id string) bool) ([]byte, []string, error) {
 		kept = append(kept, string(y))
 		return false
 	})
-	if !changed {
-		return nil, kept, nil
-	}
-	b, err := yaml.Marshal(doc)
-	return b, kept, err
+	return changed, kept
 }
 
 // items reads the profile layer at p as a list of items, an empty one where it is

@@ -89,7 +89,9 @@ consumers:
   moduleSchemas: [aiops/durable]
   configRefsResolvers: [aiops/secrets]
   kek: [aiops/chat-surface-slack, aiops/secrets, aiops/auth, aiops-test/load]
-  secretsAdmin: [aiops/admin-api]
+  # As in the release: the manager wants the key to check for scoped secrets when available;
+  # web needs it for the secrets page (ADR-073 decisions 15 and 23).
+  secretsAdmin: [aiops/admin-api, aiops/plugin-manager, aiops/web]
   availabilityRecheck: [aiops/sql-postgres, aiops/durable, aiops/config-refs]
   sqlDriver: [aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops/audit-chain, aiops-test/events-poll, aiops-test/load]
   drained: [aiops/kv-postgres, aiops/jobs-queue, aiops/events-outbox, aiops/kek-local-file, aiops/blob-s3, aiops-test/kv-test, aiops-test/jobs-test, aiops-test/events-poll]

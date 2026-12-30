@@ -42,12 +42,12 @@ const (
 type Config struct {
 	// LabelMap maps the labels of the sender, after those that already have the names of the
 	// platform. The label maps of a tenant come after it.
-	LabelMap signals.LabelMap `json:"labelMap"`
+	LabelMap signals.LabelMap `json:"labelMap" title:"Label mapping" description:"Map sender labels to platform labels and entities. Tenant mappings apply after these rules."`
 	// Busy is what the sender is answered when the platform takes no more: 429, or 503 for one that
 	// tries only a 5xx again.
-	Busy int `json:"busy" default:"429"`
+	Busy int `json:"busy" default:"429" title:"Overload response" description:"HTTP status when ingestion is busy: 429, or 503 for senders that retry only server errors."`
 	// NoResolve says that the sender never says that a thing is well again.
-	NoResolve bool `json:"noResolve"`
+	NoResolve bool `json:"noResolve" title:"No resolution events" description:"Enable when the sender never reports that a signal has resolved."`
 }
 
 func (cfg *Config) routes() *signals.RouteList {

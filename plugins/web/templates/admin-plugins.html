@@ -1,5 +1,5 @@
 {{define "main"}}{{with .Body}}
-<div class="head"><div><h1>Plugins</h1></div></div>
+<div class="head"><div><h1>Plugins</h1></div><a class="button" href="/ui/admin/add">Add by address</a></div>
 <hr class="horizon">
 {{if .Note}}<div class="notice"><p>{{.Note}}</p></div>{{else}}
 {{template "blocked" .Blocked}}
@@ -27,6 +27,11 @@
           {{template "inventory" .All}}
         </details>
       </div>{{end}}{{end}}
+    </section>
+    <section class="panel" aria-labelledby="last">
+      <h2 id="last">Last changes</h2>
+      {{template "adminActList" .Recent}}
+      <p class="foot"><a href="/ui/admin/activity">All that was done</a></p>
     </section>
   </div>
 </div>
